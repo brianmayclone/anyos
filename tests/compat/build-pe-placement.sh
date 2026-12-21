@@ -13,8 +13,8 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 options=()
-if [[ ${2:-} == --open ]]; then
-    options+=(-DTEST_OPEN)
+if [[ ${2:-} == --open || ${2:-} == --save ]]; then
+    if [[ $2 == --save ]]; then options+=(-DTEST_SAVE); else options+=(-DTEST_OPEN); fi
     imports ole32 CoInitializeEx CoUninitialize CoCreateInstance CoTaskMemFree
 fi
 imports kernel32 GetModuleHandleA ExitProcess CreateFileW ReadFile CloseHandle

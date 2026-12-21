@@ -192,7 +192,7 @@ fn build_graphics() {
         ),
         ("user32", "GetSysColor GetForegroundWindow GetCursorPos WxeNativeCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent WxeGetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem WxeClipboardSequenceNumber WxeEnableWindow WxeShowWindow WxeDeviceChange WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets WxeClientFrame IsProcessDPIAware SetProcessDpiAwarenessContext GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeChildLayer WxeChildSprites WxeSvgRender WxeWindowIcon WxeWindowProgress WxeControlPixels WxeReparentChild WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb WxeNtClose WxeNtCreateFile"),
-        ("comdlg32", "GetOpenFileNameW CommDlgExtendedError"),
+        ("comdlg32", "GetOpenFileNameW GetSaveFileNameW CommDlgExtendedError"),
         ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),

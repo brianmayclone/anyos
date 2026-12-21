@@ -21,9 +21,10 @@ static uint32_t item_attributes(uint32_t flags) {
     if (flags & 2) available |= 0x00080000u;
     return available;
 }
-uint32_t WIN(SHParseDisplayName, 20)
-SHParseDisplayName(const uint16_t *name, void *ctx, uint16_t **out, uint32_t mask, uint32_t *attrs) {
-    (void)ctx;
+// A native Save As result names a validated destination that may not
+// exist yet. Public SHParseDisplayName must still require an existing item.
+static uint32_t parse_item_path(const uint16_t *name, uint16_t **out, uint32_t mask,
+                                uint32_t *attrs, int selected_save_path) {
     if (attrs) *attrs = 0;
     if (!out) return BAD_PTR;
     *out = NULL;
@@ -55,7 +56,7 @@ SHParseDisplayName(const uint16_t *name, void *ctx, uint16_t **out, uint32_t mas
         ++start;
     }
     buf[used++] = 0;
-    uint32_t flags = GetFileAttributesW(name);
+    uint32_t flags = selected_save_path ? 0 : GetFileAttributesW(name);
     if (flags == UINT32_MAX) return 0x80070002u;
     uint16_t *list = CoTaskMemAlloc(used * sizeof(*list));
     if (!list) return 0x8007000eu;
@@ -63,6 +64,11 @@ SHParseDisplayName(const uint16_t *name, void *ctx, uint16_t **out, uint32_t mas
     *out = list;
     if (attrs) *attrs = mask & item_attributes(flags);
     return 0;
+}
+uint32_t WIN(SHParseDisplayName, 20)
+SHParseDisplayName(const uint16_t *name, void *ctx, uint16_t **out, uint32_t mask, uint32_t *attrs) {
+    (void)ctx;
+    return parse_item_path(name, out, mask, attrs, 0);
 }
 typedef uint16_t *ItemList;
 // Shell item lists can contain opaque, odd-sized records. Read each

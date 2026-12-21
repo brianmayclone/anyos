@@ -95,9 +95,9 @@ def image(args, work, apps):
             dest = root / f"System/bin/{app}.exe"
             if app == "pathprobe":
                 stage_document_paths(root, Path(tmp))
-            elif app == "openprobe":
+            elif app in ("openprobe", "saveprobe"):
                 subprocess.run(["bash", Path(__file__).with_name("build-pe-placement.sh"),
-                                dest, "--open"], check=True)
+                                dest, "--save" if app == "saveprobe" else "--open"], check=True)
             else:
                 stage(getattr(args, app), dest)
         if args.documents or args.file_dialogs:
@@ -359,14 +359,15 @@ def check_rejected_document(guest, app, path, mode):
     print(f"PASS {app} rejected {path} remains intact", flush=True)
 
 
-def check_open_dialog(guest):
-    """Cancel, select the only Desktop file, then verify its bytes in the PE."""
-    guest.enter("wxe run /system/bin/openprobe.exe")
-    pattern = rb"first_present tid=\d+ win=\d+ size=784x494\b"
+def check_file_dialog(guest, app):
+    """Cancel first, then open a known file or confirm a new destination."""
+    guest.enter(f"wxe run /system/bin/{app}.exe")
+    save = app == "saveprobe"
+    pattern = rb"first_present tid=\d+ win=\d+ size=784x" + (rb"534\b" if save else rb"494\b")
     for tag in ("cancel", "select"):
         check(re.search(pattern, guest.wait(pattern + b"|" + FINISHED, 30)),
-              f"missing FileOpenDialog for {tag}")
-        if tag == "select":
+              f"missing {app} dialog for {tag}")
+        if tag == "select" and not save:
             guest.key("end")
         guest.screenshot(tag)
         guest.key("esc" if tag == "cancel" else "ret")
@@ -422,8 +423,8 @@ def run_app(args, disk, app):
                     check_wide_document(guest, app)
                 if app == "pathprobe":
                     check_document_paths(guest)
-                elif app == "openprobe":
-                    check_open_dialog(guest)
+                elif app in ("openprobe", "saveprobe"):
+                    check_file_dialog(guest, app)
                 elif app == "minipaint":
                     from windows_paint import exercise
                     exercise(guest, path + ".qmp", launch, close_window)
@@ -455,6 +456,8 @@ def main():
     parser.add_argument("--tcg", action="store_true")
     parser.add_argument("--open-dialog", action="store_true",
                         help="test Win64 IFileOpenDialog with a standalone PE probe")
+    parser.add_argument("--save-dialog", action="store_true",
+                        help="test Win64 IFileSaveDialog with a standalone PE probe")
     parser.add_argument("--document-paths", action="store_true",
                         help="read RTF and DOCX headers through absolute Windows path arguments")
     parser.add_argument("--documents", action="store_true",
@@ -471,10 +474,12 @@ def main():
     apps = [name for name in APPS if getattr(args, name)]
     if args.open_dialog:
         apps.append("openprobe")
+    if args.save_dialog:
+        apps.append("saveprobe")
     if args.document_paths:
         apps.append("pathprobe")
     if not apps:
-        parser.error("supply an external x86-64 executable, --open-dialog or --document-paths")
+        parser.error("supply an external x86-64 executable, --open-dialog, --save-dialog or --document-paths")
     edit_tests = args.documents or args.file_dialogs or args.wide_documents or args.guard_documents
     if edit_tests and not (args.notepad or args.wordpad):
         parser.error("document checks require --notepad or --wordpad")

@@ -144,7 +144,9 @@ static const Guid xsl_template60 = {{0x08, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0
 #ifndef _M_IX86
 static const Guid file_open_class = {{0x9c,0x5a,0x1c,0xdc,0x8a,0xe8,0xde,0x4d,
                                       0xa5,0xa1,0x60,0xf8,0x2a,0x20,0xae,0xf7}};
-static uint32_t file_open_factory(const Guid *, void **);
+static const Guid file_save_class = {{0xf3,0xe2,0xb4,0xc0,0x21,0xba,0x73,0x47,
+                                      0x8d,0xba,0x33,0x5e,0xc9,0x46,0xeb,0x8b}};
+static uint32_t file_dialog_factory(const Guid *, void **, int);
 static const Guid wic_class = {{0x62,0xf2,0xca,0xca,0x70,0x93,0x15,0x46,0xa1,0x3b,0x9f,0x55,0x39,0xda,0x4c,0x0a}};
 uint32_t wxe_wic_factory(const uint8_t *, void **);
 #endif
@@ -533,7 +535,9 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_xsl_factory(iid->bytes, out);
 #ifndef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_open_class))
-        return file_open_factory(iid, out);
+        return file_dialog_factory(iid, out, 0);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_save_class))
+        return file_dialog_factory(iid, out, 1);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
         return wxe_wic_factory(iid->bytes, out);
 #endif

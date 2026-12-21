@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+// Build with build-pe-placement.sh output.exe --save. Cancel once, then
+// confirm the suggested filename in a folder without a file of that name.
+typedef uint16_t W;
+typedef unsigned char B;
+API U CoInitializeEx(void *, U);
+API void CoUninitialize(void);
+API U CoCreateInstance(const B *, void *, U, const B *, void **);
+API void CoTaskMemFree(void *);
+API H CreateFileW(const W *, U, U, void *, U, U, H);
+API int CloseHandle(H);
+
+typedef struct {
+    U (*query)(void *, const B *, void **);
+    void *add;
+    U (*release)(void *);
+    U (*show)(void *, H);
+    U (*types)(void *, U, const W *const *);
+    void *unused[4];
+    U (*set_options)(void *, U);
+    U (*options)(void *, U *);
+    void *folders[4];
+    U (*set_name)(void *, const W *);
+    U (*name)(void *, W **);
+    void *labels[3];
+    U (*result)(void *, void **);
+    void *place;
+    U (*extension)(void *, const W *);
+} SaveDialog;
+typedef struct {
+    void *unknown[2];
+    U (*release)(void *);
+    void *unused[2];
+    U (*name)(void *, U, W **);
+} Item;
+static int same_name(const W *s, const W *expected) {
+    if (!s) return 0;
+    while (*s && *s == *expected) { ++s; ++expected; }
+    return *s == *expected;
+}
+static void check_save(H owner) {
+    static const B cls[] = {0xf3,0xe2,0xb4,0xc0,0x21,0xba,0x73,0x47,
+                            0x8d,0xba,0x33,0x5e,0xc9,0x46,0xeb,0x8b};
+    static const B save[] = {0x23,0xcd,0xbc,0x84,0xde,0x5f,0xdb,0x4c,
+                             0xae,0xa4,0xaf,0x64,0xb8,0x3d,0x78,0xab};
+    static const B open[] = {0x88,0x72,0x7c,0xd5,0xad,0xd4,0x68,0x47,
+                             0xbe,0x02,0x9d,0x96,0x95,0x32,0xd9,0x60};
+    SaveDialog **d;
+    Item **selected = (Item **)1;
+    U flags;
+    W *name;
+    static const W *const types[] = {L"Text", L"*.txt"};
+    if (CoInitializeEx(0, 2) > 1 || CoCreateInstance(cls, 0, 1, save, (void **)&d)) ExitProcess(11);
+    if ((*d)->query(d, open, (void **)&selected) != 0x80004002u || selected) ExitProcess(12);
+    if ((*d)->options(d, &flags) || !(flags & 2) || (*d)->set_options(d, flags | 64)) ExitProcess(13);
+    if ((*d)->types(d, 1, types) || (*d)->set_name(d, L"WXE-Save-800") ||
+        (*d)->extension(d, L"txt") || (*d)->name(d, &name) || !same_name(name, L"WXE-Save-800"))
+        ExitProcess(14);
+    CoTaskMemFree(name);
+    if ((*d)->show(d, owner) != 0x800704c7u) ExitProcess(15);
+    if (!(*d)->result(d, (void **)&selected) || selected) ExitProcess(16);
+    if ((*d)->show(d, owner)) ExitProcess(17);
+    if ((*d)->result(d, (void **)&selected) || !selected || (*d)->release(d)) ExitProcess(18);
+    if ((*selected)->name(selected, 0, &name) || !same_name(name, L"WXE-Save-800.txt")) ExitProcess(19);
+    CoTaskMemFree(name);
+    if ((*selected)->name(selected, 0x80058000u, &name) || !name || !*name) ExitProcess(20);
+    // Choosing a destination must not create it or truncate existing data.
+    H file = CreateFileW(name, 0x80000000u, 7, 0, 3, 0, 0);
+    if (file != ~(H)0) { CloseHandle(file); ExitProcess(21); }
+    CoTaskMemFree(name);
+    if ((*selected)->release(selected)) ExitProcess(22);
+    CoUninitialize();
+}
