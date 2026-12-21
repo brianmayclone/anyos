@@ -230,6 +230,68 @@ pub(crate) fn windows_job_retirement(ctx: &mut TestContext) {
     );
 }
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
+    use crate::task::thread::WorkerStart;
+    let mut sched = Scheduler::new();
+    let pd = crate::memory::address::PhysAddr::new(0x44000);
+    let cpu = get_cpu_id();
+    let mut add = |state, start| {
+        let mut t = kunit_make_pinned_user_thread(state, cpu, cpu);
+        t.abi = crate::task::abi::AbiPersonality::WindowsX86_64;
+        t.page_directory = Some(pd);
+        t.pd_shared = state == ThreadState::Blocked;
+        t.worker_start = start;
+        insert(&mut sched, t)
+    };
+    let leader = add(ThreadState::Running, WorkerStart::Normal);
+    let setup = add(ThreadState::Blocked, WorkerStart::Preparing);
+    let held = add(ThreadState::Blocked, WorkerStart::PreparingSuspended);
+    let resumed = add(ThreadState::Blocked, WorkerStart::PreparingSuspended);
+    let early = add(ThreadState::Blocked, WorkerStart::PreparingSuspended);
+    let cancelled = add(ThreadState::Blocked, WorkerStart::Preparing);
+    let tid = |i: usize| sched.threads[i].tid;
+    let (a, b, c, d, e) = (tid(setup), tid(held), tid(resumed), tid(early), tid(cancelled));
+    ctx.expect_true(sched.worker_parent_mask(leader, pd).is_some(), "live owner can publish");
+    sched.finish_worker(b, false);
+    sched.wake_thread_inner(b);
+    ctx.expect_true(sched.threads[held].state == ThreadState::Blocked, "CREATE_SUSPENDED waits for ResumeThread");
+    sched.finish_worker(c, false);
+    ctx.expect_true(
+        sched.resume_worker(c).is_some_and(|(count, _)| count == 1)
+            && sched.resume_worker(c).is_some_and(|(count, _)| count == 0)
+            && kunit_count_tid_in_runqueues(&sched, c) == 1,
+        "ResumeThread wakes a published worker only once",
+    );
+    ctx.expect_true(
+        sched.resume_worker(d).is_some_and(|(count, _)| count == 1)
+            && sched.threads[early].state == ThreadState::Blocked,
+        "early resume cannot expose unfinished TLS or handles",
+    );
+    sched.finish_worker(d, false);
+    ctx.expect_true(sched.threads[early].state == ThreadState::Ready, "early resume survives publication");
+    sched.finish_worker(e, true);
+    ctx.expect_true(
+        sched.threads[cancelled].retirement_requested() && sched.threads[cancelled].state == ThreadState::Ready,
+        "failed setup retires via the trampoline",
+    );
+    sched.request_windows_exit(leader, 73);
+    ctx.expect_true(sched.worker_parent_mask(leader, pd).is_none(), "retiring owner cannot publish more workers");
+    ctx.expect_true(
+        sched.threads[held].retirement_requested() && sched.threads[held].state == ThreadState::Ready,
+        "retire a suspended worker without running its user entry point",
+    );
+    ctx.expect_true(
+        sched.threads[setup].retirement_requested() && sched.threads[setup].state == ThreadState::Blocked,
+        "job exit cannot dispatch a partially prepared worker",
+    );
+    sched.finish_worker(a, false);
+    ctx.expect_true(
+        sched.threads[setup].state == ThreadState::Ready && kunit_count_tid_in_runqueues(&sched, a) == 1,
+        "finish setup before retiring the worker",
+    );
+}
+
 pub(crate) fn old_pd_after_switch(ctx: &mut TestContext) {
     let mut sched = Scheduler::new();
     let pd = crate::memory::address::PhysAddr::new(0x42000);

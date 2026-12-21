@@ -2,7 +2,7 @@
 
 use super::{alloc_thread_box, clamp_priority, get_cpu_id, SCHEDULER};
 use crate::fs::fd_table::{FdKind, FdTable};
-use crate::task::thread::Thread;
+use crate::task::thread::{Thread, ThreadState, WorkerStart};
 
 /// Create a new kernel thread and add it to the ready queue.
 pub fn spawn(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
@@ -48,6 +48,10 @@ fn spawn_kernel(
 /// Spawn a kernel thread in Blocked state (not added to any ready queue).
 /// The thread will NOT run until [`wake_thread`] is called.
 pub fn spawn_blocked(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
+    spawn_blocked_inner(entry, priority, name, WorkerStart::Normal)
+}
+
+fn spawn_blocked_inner(entry: extern "C" fn(), priority: u8, name: &str, start: WorkerStart) -> u32 {
     let priority = clamp_priority(priority, name);
     let tid = {
         // Allocate the Thread object BEFORE acquiring SCHEDULER — same
@@ -70,6 +74,7 @@ pub fn spawn_blocked(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
             // finishes installing its ABI and the rest of the credentials.
             thread.linux_identity.devices = parent.linux_identity.devices.clone();
         }
+        thread.worker_start = start;
         let new_tid = sched.add_thread_blocked(thread);
         // Set parent_tid inside the same lock (avoids separate lock acquisition).
         let caller_tid = sched.per_cpu[get_cpu_id()].current_tid.unwrap_or(0);
@@ -115,6 +120,80 @@ fn emit_spawn_event(tid: u32, name: &str) {
     ));
 }
 
+impl super::Scheduler {
+    pub(super) fn worker_parent_mask(&self, parent: usize, pd: crate::memory::address::PhysAddr) -> Option<u64> {
+        let t = &self.threads[parent];
+        (t.page_directory == Some(pd) && !t.retirement_requested()
+            && t.state != ThreadState::Terminated).then_some(t.process_mask)
+    }
+
+    /// The launch record and all ABI-specific worker state are now valid.
+    /// A pending exit overrides CREATE_SUSPENDED so the trampoline can retire.
+    pub(super) fn finish_worker(&mut self, tid: u32, abort: bool) -> Option<usize> {
+        let idx = self.find_idx(tid)?;
+        let t = &mut self.threads[idx];
+        if !t.worker_start.preparing() || t.state != ThreadState::Blocked {
+            return None;
+        }
+        if abort && !t.retirement_requested() {
+            t.linux_retire_requested = true;
+            t.parent_tid = 0;
+            t.retain_exit_status = false;
+        }
+        t.worker_start = if t.worker_start == WorkerStart::PreparingSuspended && !t.retirement_requested() {
+            WorkerStart::Suspended
+        } else {
+            WorkerStart::Normal
+        };
+        self.wake_thread_inner(tid)
+    }
+
+    pub(super) fn resume_worker(&mut self, tid: u32) -> Option<(u32, Option<usize>)> {
+        let caller = self.current_idx(get_cpu_id())?;
+        let pd = self.threads[caller].page_directory?;
+        let idx = self.find_idx(tid)?;
+        let t = &mut self.threads[idx];
+        if t.page_directory != Some(pd) || t.retirement_requested() {
+            return None;
+        }
+        match t.worker_start {
+            WorkerStart::PreparingSuspended => {
+                // A handle can become visible shortly before final publication.
+                t.worker_start = WorkerStart::Preparing;
+                Some((1, None))
+            }
+            WorkerStart::Suspended => {
+                t.worker_start = WorkerStart::Normal;
+                Some((1, self.wake_thread_inner(tid)))
+            }
+            _ => Some((0, None)),
+        }
+    }
+}
+
+fn finish_worker(tid: u32, abort: bool) {
+    let kick = SCHEDULER.lock().as_mut().and_then(|sched| sched.finish_worker(tid, abort));
+    if let Some(cpu) = kick {
+        super::lifecycle::kick_resched_cpu(cpu);
+    }
+}
+
+pub(crate) fn publish_worker(tid: u32) {
+    finish_worker(tid, false);
+}
+
+pub(crate) fn abort_worker(tid: u32) {
+    finish_worker(tid, true);
+}
+
+pub(crate) fn resume_windows_worker(tid: u32) -> u32 {
+    let result = SCHEDULER.lock().as_mut().and_then(|sched| sched.resume_worker(tid));
+    if let Some((_, Some(cpu))) = result {
+        super::lifecycle::kick_resched_cpu(cpu);
+    }
+    result.map_or(0, |(count, _)| count)
+}
+
 /// Create a new thread within the same address space as the currently running thread.
 pub fn create_thread_in_current_process(
     entry_rip: u64,
@@ -123,9 +202,9 @@ pub fn create_thread_in_current_process(
     name: &str,
     priority: u8,
 ) -> u32 {
-    let tid = prepare_thread_in_current_process(entry_rip, user_rsp, user_lr, name, priority);
+    let tid = prepare_thread_in_current_process(entry_rip, user_rsp, user_lr, name, priority, false);
     if tid != 0 {
-        super::wake_thread(tid);
+        publish_worker(tid);
     }
     tid
 }
@@ -138,6 +217,7 @@ pub(crate) fn prepare_thread_in_current_process(
     user_lr: u64,
     name: &str,
     priority: u8,
+    suspended: bool,
 ) -> u32 {
     let (
         pd,
@@ -207,15 +287,24 @@ pub(crate) fn prepare_thread_in_current_process(
     };
     let effective_pri = if priority == 0 { parent_pri } else { priority };
     let effective_pri = clamp_priority(effective_pri, name);
-    let tid = spawn_blocked(
+    let tid = spawn_blocked_inner(
         crate::task::loader::thread_create_trampoline,
         effective_pri,
         name,
+        if suspended { WorkerStart::PreparingSuspended } else { WorkerStart::Preparing },
     );
     if tid == 0 {
         return 0;
     }
 
+    if !crate::task::loader::store_pending_thread(tid, entry_rip, user_rsp, user_lr) {
+        crate::serial_println!(
+            "create_thread_in_current_process: pending-program table full for tid={}",
+            tid
+        );
+        super::kill_thread(tid);
+        return 0;
+    }
     let fd_table_installed = {
         crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_CREATE_THREAD);
         let mut guard = SCHEDULER.lock();
@@ -225,13 +314,13 @@ pub(crate) fn prepare_thread_in_current_process(
         };
         // The process mask may have changed while the new worker was
         // blocked without an address space. Join it under the same lock.
-        let mask = sched.current_idx(get_cpu_id()).map(|i| sched.threads[i].process_mask);
-        if let Some(thread) = sched.thread_by_tid_mut(tid) {
-            if let Some(mask) = mask {
-                thread.process_mask = mask;
-                if !parent_abi.is_linux() || thread.cpu_mask & mask == 0 { thread.cpu_mask = mask; }
-                thread.cpu_mask &= mask;
-            }
+        let mask = sched.current_idx(get_cpu_id()).and_then(|i| sched.worker_parent_mask(i, pd));
+        if let (Some(mask), Some(thread)) = (mask, sched.thread_by_tid_mut(tid).filter(|t| {
+            t.state == ThreadState::Blocked && t.worker_start.preparing()
+        })) {
+            thread.process_mask = mask;
+            if !parent_abi.is_linux() || thread.cpu_mask & mask == 0 { thread.cpu_mask = mask; }
+            thread.cpu_mask &= mask;
             thread.page_directory = Some(pd);
             thread.pcid = parent_pcid; // Same address space = same PCID
             #[cfg(target_arch = "x86_64")]
@@ -259,18 +348,11 @@ pub(crate) fn prepare_thread_in_current_process(
         }
     };
     if !fd_table_installed {
+        crate::task::loader::discard_pending_thread(tid);
         super::kill_thread(tid);
         return 0;
     }
 
-    if !crate::task::loader::store_pending_thread(tid, entry_rip, user_rsp, user_lr) {
-        crate::serial_println!(
-            "create_thread_in_current_process: pending-program table full for tid={}",
-            tid
-        );
-        super::kill_thread(tid);
-        return 0;
-    }
     tid
 }
 

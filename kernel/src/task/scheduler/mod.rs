@@ -2041,6 +2041,12 @@ impl Scheduler {
     /// releasing the scheduler lock.
     fn wake_thread_inner(&mut self, tid: u32) -> Option<usize> {
         if let Some(idx) = self.find_idx(tid) {
+            let t = &self.threads[idx];
+            if t.worker_start.preparing() || (t.worker_start == crate::task::thread::WorkerStart::Suspended
+                && !t.retirement_requested())
+            {
+                return None;
+            }
             if self.threads[idx].state == ThreadState::Blocked {
                 self.threads[idx].state.set(ThreadState::Ready);
                 self.threads[idx].wake_at_tick = None;

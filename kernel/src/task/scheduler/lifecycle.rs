@@ -27,7 +27,7 @@ fn safe_cpu_id(cpu_id: usize) -> usize {
 }
 
 #[inline]
-fn kick_resched_cpu(cpu: usize) {
+pub(super) fn kick_resched_cpu(cpu: usize) {
     #[cfg(target_arch = "x86_64")]
     crate::arch::x86::smp::resched_cpu(cpu);
     #[cfg(target_arch = "aarch64")]

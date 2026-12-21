@@ -96,6 +96,22 @@ static NEXT_TID: AtomicU32 = AtomicU32::new(1);
 // (CS=0x2B) since 32-bit user space was dropped. The previous Native64 /
 // Compat32 distinction is no longer meaningful.
 
+/// A newly created worker is blocked before it can safely run. A normal
+/// blocked syscall already owns a runnable kernel continuation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkerStart {
+    Normal,
+    Preparing,
+    PreparingSuspended,
+    Suspended,
+}
+
+impl WorkerStart {
+    pub(crate) fn preparing(self) -> bool {
+        matches!(self, Self::Preparing | Self::PreparingSuspended)
+    }
+}
+
 /// Execution state of a thread in the scheduler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -251,6 +267,7 @@ pub struct Thread {
     /// External WXE termination. Unlike a retiring sibling this leader
     /// still owns the PD and must finish its own cleanup and exit status.
     pub(crate) windows_exit_requested: bool,
+    pub(crate) worker_start: WorkerStart,
     /// Current program break (end of data/heap segment) for user processes.
     /// 64-bit virtual address; current user space still lives below 4 GiB
     /// but the field is widened to permit a future upper-half user layout.
@@ -562,6 +579,7 @@ impl Thread {
             cascade: Default::default(),
             linux_retire_requested: false,
             windows_exit_requested: false,
+            worker_start: WorkerStart::Normal,
             brk: 0,
             brk_start: 0,
             args: [0u8; 256],

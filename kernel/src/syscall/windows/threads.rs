@@ -5,7 +5,7 @@ use crate::syscall::handlers::{self, helpers};
 use crate::sync::mutex::Mutex;
 use crate::task::scheduler;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 pub(super) const DISABLE_THREAD_CALLS: u32 = 0x028d;
 
@@ -109,7 +109,6 @@ pub(super) fn loader(pd: u64) -> Option<Arc<Mutex<()>>> {
 
 pub(super) struct Worker {
     pub tid: u32,
-    suspended: AtomicBool,
     status: AtomicU32,
     storage: Storage,
     stack_size: u64,
@@ -411,6 +410,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         0,
         "Win32 worker",
         NORMAL_PRIORITY + super::priority_boost(Some(pd)),
+        flags & CREATE_SUSPENDED != 0,
     );
     if tid == 0 {
         storage.release();
@@ -427,10 +427,8 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         scheduler::set_thread_windows_gs_base(tid, start);
         write_user_u64(start + 0x48, tid as u64)
     };
-    let suspended = flags & CREATE_SUSPENDED != 0;
     let worker = Arc::new(Worker {
         tid,
-        suspended: AtomicBool::new(suspended),
         status: AtomicU32::new(STILL_ACTIVE),
         storage,
         stack_size: stack,
@@ -446,18 +444,22 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         || (id_out != 0 && !write_user_u32(id_out, tid))
     {
         handles::close(handle);
-        scheduler::kill_thread(tid);
+        scheduler::abort_worker(tid);
         worker.storage.release();
         return None;
     }
     {
         let mut processes = WXE_PROCESSES.lock();
-        let process = processes.iter_mut().find(|p| p.pd == pd)?;
+        let Some(process) = processes.iter_mut().find(|p| p.pd == pd) else {
+            drop(processes);
+            handles::close(handle);
+            scheduler::abort_worker(tid);
+            worker.storage.release();
+            return None;
+        };
         process.workers.running.push(worker);
     }
-    if !suspended {
-        scheduler::wake_thread(tid);
-    }
+    scheduler::publish_worker(tid);
     Some(handle)
 }
 
@@ -512,10 +514,7 @@ fn resolve(handle: u64, required: u32) -> Result<(u32, Option<Arc<Worker>>), u32
 
 pub(super) fn resume(handle: u64) -> u64 {
     match resolve(handle, SUSPEND_RESUME) {
-        Ok((tid, Some(worker))) if worker.suspended.swap(false, Ordering::AcqRel) => {
-            scheduler::wake_thread(tid);
-            1
-        }
+        Ok((tid, Some(_))) => scheduler::resume_windows_worker(tid) as u64,
         Ok(_) => 0,
         Err(code) => fail(code, u32::MAX as u64),
     }

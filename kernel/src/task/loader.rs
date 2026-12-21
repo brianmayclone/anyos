@@ -1412,12 +1412,24 @@ pub fn store_pending_thread(tid: u32, entry: u64, user_stack: u64, user_lr: u64)
     try_store_pending_program(tid, entry, user_stack, user_lr)
 }
 
+/// Roll back a worker whose parent left before the PD could be published.
+pub(crate) fn discard_pending_thread(tid: u32) {
+    let mut slots = PENDING_PROGRAMS.lock();
+    if let Some(slot) = slots.iter_mut().find(|s| s.used && s.tid == tid) {
+        slot.used = false;
+    }
+}
+
 /// Trampoline for intra-process threads created via SYS_THREAD_CREATE.
 /// Identical to `user_thread_trampoline` — looks up the pending slot and jumps to user mode.
 pub extern "C" fn thread_create_trampoline() {
     enable_irqs_before_user_entry();
     let tid = crate::task::scheduler::current_tid();
     let (entry, user_stack, user_lr) = take_pending_program(tid, "thread_create trampoline");
+    // A worker may have been retired before first dispatch, including one
+    // created suspended. Release its pending slot but never enter user code.
+    #[cfg(target_arch = "x86_64")]
+    crate::task::scheduler::stop_retired_user_thread();
 
     let _ = user_lr;
     #[cfg(target_arch = "x86_64")]
