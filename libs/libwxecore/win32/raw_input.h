@@ -37,7 +37,24 @@ typedef struct {
 } RawPointer;
 static RawPointer raw_pointers[WINDOWS];
 
-static RawDevice registration[2];
+// Registrations describe requested HID top-level collections, regardless
+// of whether a matching device is currently connected. Reserve the first
+// two slots for the mouse and keyboard so dispatch stays constant-time.
+enum { RAW_REGISTRATIONS = 128 };
+static RawDevice registration[RAW_REGISTRATIONS];
+
+static unsigned raw_index(const RawDevice *devices, RawDevice d) {
+    if (d.page == 1 && (d.usage == 2 || d.usage == 6))
+        return d.usage == 6;
+    unsigned empty = RAW_REGISTRATIONS;
+    for (unsigned i = 2; i < RAW_REGISTRATIONS; ++i) {
+        if (devices[i].page == d.page && devices[i].usage == d.usage)
+            return i;
+        if (!devices[i].usage && empty == RAW_REGISTRATIONS)
+            empty = i;
+    }
+    return empty;
+}
 typedef struct {
     uintptr_t target;
     u32 token, tid, removed;
@@ -50,7 +67,8 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
     if (!devices || !n || n > 256 || size != sizeof(RawDevice))
         return fail(87);
     enter();
-    RawDevice next[2] = {registration[0], registration[1]};
+    RawDevice next[RAW_REGISTRATIONS];
+    __builtin_memcpy(next, registration, sizeof next);
     for (u32 i = 0; i < n; ++i) {
         RawDevice d = devices[i];
         if (!d.page || !d.usage || ((d.flags & 1) && d.target) ||
@@ -59,7 +77,7 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             return fail(87);
         }
         // No system-wide hooks, device notifications or legacy suppression.
-        if (d.page != 1 || (d.usage != 2 && d.usage != 6) || (d.flags & ~1u)) {
+        if (d.flags & ~1u) {
             leave();
             return fail(50);
         }
@@ -67,10 +85,16 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             leave();
             return fail(1400);
         }
-        next[d.usage == 6] = d.flags ? (RawDevice){0} : d;
+        unsigned slot = raw_index(next, d);
+        if (slot == RAW_REGISTRATIONS) {
+            if (d.flags & 1)
+                continue;
+            leave();
+            return fail(8);
+        }
+        next[slot] = d.flags ? (RawDevice){0} : d;
     }
-    registration[0] = next[0];
-    registration[1] = next[1];
+    __builtin_memcpy(registration, next, sizeof next);
     leave();
     return 1;
 }
@@ -80,10 +104,10 @@ u32 WIN(GetRegisteredRawInputDevices, 12) GetRegisteredRawInputDevices(RawDevice
         fail(87);
         return UINT32_MAX;
     }
-    RawDevice devices[2];
+    RawDevice devices[RAW_REGISTRATIONS];
     u32 n = 0;
     enter();
-    for (unsigned i = 0; i < 2; ++i)
+    for (unsigned i = 0; i < RAW_REGISTRATIONS; ++i)
         if (registration[i].usage)
             devices[n++] = registration[i];
     leave();
@@ -141,7 +165,7 @@ static void raw_destroy(uintptr_t h) {
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (raw_pointers[i].h == h)
             raw_pointers[i] = (RawPointer){0};
-    for (unsigned i = 0; i < 2; ++i)
+    for (unsigned i = 0; i < RAW_REGISTRATIONS; ++i)
         if (registration[i].target == h)
             registration[i] = (RawDevice){0};
     for (unsigned i = 0; i < 1024; ++i)
@@ -174,10 +198,11 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l) {
         return;
     RawInput input = {.type = key, .size = RAW_HEADER + (key ? 16 : 24), .device = key ? 2 : 1};
     if (key) {
-        // anyUI reports virtual keys. A zero MakeCode denotes no scan code.
+        // The native message carries a set-1 scan code and the E0 bit.
+        input.key.scan = (l >> 16) & 255;
         input.key.vk = w;
         input.key.message = msg;
-        input.key.flags = msg == 0x101;
+        input.key.flags = (msg == 0x101) | (((l >> 24) & 1) << 1);
     } else {
         static const u32 button[] = {0, 1, 2, 0, 4, 8};
         input.mouse.buttons = button[msg - 0x200];
@@ -216,7 +241,7 @@ static void raw_release_thread(u32 tid) {
     for (unsigned i = 0; i < 1024; ++i)
         if (raw_slots[i].tid == tid)
             raw_slots[i] = (RawSlot){0};
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < RAW_REGISTRATIONS; ++i) {
         uintptr_t h = registration[i].target;
         if (h) {
             u32 owner = raw_owner(h);

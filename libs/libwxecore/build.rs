@@ -122,6 +122,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/api_information.h");
     println!("cargo:rerun-if-changed=win32/ro_error.h");
     println!("cargo:rerun-if-changed=win32/device_notify.h");
+    println!("cargo:rerun-if-changed=win32/raw_input.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     println!("cargo:rerun-if-env-changed=LLD_LINK");

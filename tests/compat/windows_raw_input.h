@@ -19,7 +19,7 @@ RAW_API unsigned GetRawInputData(uintptr_t, unsigned, void *, unsigned *, unsign
 
 static unsigned raw_buttons;
 static int raw_registration_test(uintptr_t h, int interactive) {
-    ProbeRawDevice devices[2] = {{1, 2, 0, h}, {1, 6, 0, 0}}, copy[2];
+    ProbeRawDevice devices[2] = {{1, 2, 0, h}, {1, 6, 0, 0}}, copy[3];
     unsigned count = 0, size = sizeof *devices;
     if (RegisterRawInputDevices(devices, 1, 8) || GetLastError() != 87 ||
         !RegisterRawInputDevices(devices, 2, size) || GetRegisteredRawInputDevices(0, &count, size) || count != 2)
@@ -28,6 +28,22 @@ static int raw_registration_test(uintptr_t h, int interactive) {
     if (GetRegisteredRawInputDevices(copy, &count, size) != ~0u || count != 2 || GetLastError() != 122 ||
         GetRegisteredRawInputDevices(copy, &count, size) != 2 || copy[0].target != h ||
         copy[1].page != 1 || copy[1].usage != 6)
+        return 0;
+    // A keyboard subscription may be bundled with an absent multi-axis
+    // controller. Register, retarget and remove the latter independently.
+    ProbeRawDevice mixed[2] = {{1, 6, 0, 0}, {1, 8, 0, 0}};
+    count = 3;
+    if (!RegisterRawInputDevices(mixed, 2, size) ||
+        GetRegisteredRawInputDevices(copy, &count, size) != 3 || copy[2].usage != 8)
+        return 0;
+    mixed[1].target = h;
+    if (!RegisterRawInputDevices(mixed, 2, size) ||
+        GetRegisteredRawInputDevices(copy, &count, size) != 3 || copy[2].target != h)
+        return 0;
+    mixed[1].target = 0;
+    mixed[1].flags = 1;
+    if (!RegisterRawInputDevices(&mixed[1], 1, size) ||
+        GetRegisteredRawInputDevices(copy, &count, size) != 2 || copy[1].usage != 6)
         return 0;
     devices[0].flags = 1;
     if (RegisterRawInputDevices(devices, 1, size) || GetLastError() != 87)
