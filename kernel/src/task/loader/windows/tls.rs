@@ -190,8 +190,7 @@ fn install_slot(
     Ok(pages)
 }
 
-// The high half of the 512-entry vector is reserved for dynamically
-// loaded modules. Leave room for a 1 MiB TLS template and a code page.
+// Leave room for a 1 MiB TLS template and a code page per dynamic module.
 const PLUGIN_TEMPLATE: u64 = WXE_PROCESS_BLOCK_BASE + 0x1000_0000;
 const PLUGIN_STRIDE: u64 = 0x20_0000;
 
@@ -201,11 +200,17 @@ pub(super) fn plugin(
     info: &PeImageInfo,
     index: usize,
 ) -> Result<(u64, u32), &'static str> {
-    let slot = 256 + index;
+    // The executable and its startup DLLs consume at most one TLS slot
+    // each. The module table includes all of them and never recycles
+    // indices, even after a failed DllMain. Its next index is therefore
+    // also a free TLS slot, including for threads created before this load.
+    let slot = index;
+    if slot >= crate::syscall::windows::MAX_WXE_DYNAMIC_MODULES64 {
+        return Err("wxe: plugin TLS vector full");
+    }
     let template = PLUGIN_TEMPLATE + index as u64 * PLUGIN_STRIDE;
     let end = template + 0x10_0000 + PAGE_SIZE;
-    if slot >= 512
-        || !crate::syscall::handlers::helpers::is_user_range_writable(
+    if !crate::syscall::handlers::helpers::is_user_range_writable(
             SLOT_ARRAY + slot as u64 * 8,
             8,
         )

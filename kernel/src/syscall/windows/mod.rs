@@ -163,6 +163,10 @@ const FILE_CURRENT: u64 = 1;
 const FILE_END: u64 = 2;
 const MAX_WXE_STRING: usize = 4096;
 pub(crate) const MAX_WXE_MODULES_PER_PROCESS: usize = 192;
+// Win64 dynamic modules use one index in the existing one-page TLS vector.
+// Keep launch-time import graphs and PE32 at their existing smaller bound.
+#[cfg(target_arch = "x86_64")]
+pub(crate) const MAX_WXE_DYNAMIC_MODULES64: usize = 4096 / 8;
 // Name lookup uses binary search. Allow the full 16-bit ordinal index range.
 pub(crate) const MAX_WXE_SYMBOL_BYTES: usize = 4096;
 pub(crate) const MAX_WXE_EXPORTS: usize = u16::MAX as usize + 1;
@@ -1781,7 +1785,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     let pe32 = {
         let table = WXE_PROCESSES.lock();
         let process = table.iter().find(|p| p.pd == pd)?;
-        if process.modules.len() >= MAX_WXE_MODULES_PER_PROCESS {
+        if process.pe32_imports.is_some() && process.modules.len() >= MAX_WXE_MODULES_PER_PROCESS {
             return None;
         }
         process.pe32_imports.clone().map(|imports| {
@@ -1827,7 +1831,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             let table = WXE_PROCESSES.lock();
             table.iter().find(|p| p.pd == pd)?.modules.len()
         };
-        if index + pending.len() > MAX_WXE_MODULES_PER_PROCESS {
+        if index + pending.len() > MAX_WXE_DYNAMIC_MODULES64 {
             return None;
         }
         let mut missing = None;

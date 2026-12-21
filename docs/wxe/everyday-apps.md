@@ -43,8 +43,10 @@ The results below distinguish the two paths.
   library. After correcting the Win64 address-wait exports, it passed that
   stage. Exporting the legacy MSVCRT error table as data fixed a second
   crash while reporting a missing plug-in cache. The legacy wide-character
-  search now completes. VLC reported 226 modules and selected WaveOut.
-  Another 199 plug-in DLLs failed to load, including the Qt GUI and MP4 demuxer.
+  search now completes. With Win64 dynamic loading using the full TLS vector,
+  VLC's module count went from 226 to 484. Plug-in DLL load failures dropped
+  from 199 to 8. The Qt GUI and MP4 demuxer now load, but Qt exits when it
+  checks for layered window updates. Selecting WaveOut did not prove playback.
 - **jq** initially repeated an unresolved `fgets` call while reading JSON.
   The same input now produces the expected three array elements.
 
