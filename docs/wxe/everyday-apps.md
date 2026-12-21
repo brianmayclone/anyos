@@ -16,7 +16,15 @@ The results below distinguish the two paths.
 | 4 | PuTTY 0.85 | Portable EXE | Yes | Typed a local host label, switched from Session to Bell and back with the mouse. The label persisted. | Saved-session list and radio selection indicators incomplete. No live connection tested. |
 | 5 | VLC 3.0.24 | Portable ZIP | No | Attempted playback of a 25-second 320 × 240 MP4 with a test tone. | [Startup failure](https://github.com/brianmayclone/anyos/issues/1956) before the player window. No audio, picture or seeking verified. |
 | 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
+| 25 | gVim 9.2.1563 | Portable ZIP | Yes | Declined OLE registration, typed two lines, saved with `:w`, edited, saved again, reloaded with `:e` and exited with `:q` (exit 0). An independent disk reader confirmed all 12 bytes including both CRLF pairs. | The text area and status line work. Menu and toolbar are incomplete. OLE type library registration remains unsupported. |
 | 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
+
+## Additional applications and games
+
+| Application | Package | Tested interaction | Limits |
+|---|---|---|---|
+| [OpenTTD 16.0](https://github.com/brianmayclone/anyos/issues/1991) | Win64 ZIP and OpenGFX 7.1 | Generated a 256 × 256 temperate world, zoomed out, selected railway construction and built track. With the default font, Nanford Transport spent £90 and the simulation advanced to 11 January 1950. A separate sprite-font run also completed the task. | Used the Win32 video driver. Audio disabled. Saving, multiplayer and longer sessions untested. |
+| Godot 4.8 | Win64 portable editor | Tried to open a local 2D project with Vulkan and dismissed the error dialog. | The editor failed to create its main window. The project could not be edited. |
 
 ## Retests
 
@@ -76,7 +84,6 @@ recorded above once the application has been exercised.
 | 22 | CMake | Configure a minimal project and generate a build file. |
 | 23 | AkelPad | Open a document and edit two lines. |
 | 24 | Geany | Open a source file and use syntax highlighting. |
-| 25 | Vim | Save a document in the Windows editor. |
 | 26 | Emacs | Create a text file and reopen it. |
 | 27 | Zim | Create a notebook and follow a link. |
 | 28 | AbiWord | Edit and save a formatted document. |

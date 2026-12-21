@@ -168,3 +168,46 @@ passed both on Linux and in LXE. It checks inode identity, link counts,
 shared mappings after unlink and named POSIX semaphores. The comparison
 used a seven-byte document containing `sample` and a line feed, against
 an empty text file. The editor reported identical files after the merge.
+
+## Larger applications and games
+
+These additional checks are separate from the 50 applications above.
+The [LXE follow-up](https://github.com/brianmayclone/anyos/issues/1991)
+used a private overlay of the x86-64 image at `ed7c0327fb4e`, four KVM
+vCPUs, 6 GiB RAM and a 1024 × 768 desktop. Both Debian packages were
+installed with `lxe apt install` and tested as an unprivileged user.
+
+### Krita 5.1.5
+
+Debian `krita` version `1:5.1.5+dfsg-2+deb12u1` passed the drawing and
+save test. Open `lxe gui --user /usr/bin/krita` and allow the first launch
+to populate the brush database. The test created a 2480 × 3508 RGB/alpha
+document, drew a freehand line with a 40 px brush on the paint layer and
+saved the two-layer document as `test.kra`. Closing the document and
+opening it again from disk restored the stroke and both layers. Ctrl+Q
+returned to the terminal. An independent check of the saved archive on
+the offline test disk verified the ZIP checksums and counted 163,319
+non-white pixels in its merged image.
+
+### Warzone 2100 4.3.3
+
+Debian `warzone2100` version `4.3.3-3` passed the Fast Play test with
+software OpenGL and, after the texture fix below, VirGL. Use `--software`
+instead of `--virgl` for the CPU renderer. Both tests disabled sound.
+
+```sh
+lxe gui --user --virgl /usr/games/warzone2100 --window --resolution=800x600 --gfxbackend=opengl --nosound
+```
+
+Choose **Tutorial → Fast Play**. The optional campaign videos were missing,
+but the notification could be dismissed. Dragging a selection rectangle
+around six tanks and clicking open ground moved all six units. Combat
+effects were visible. Esc opened the pause menu and quitting returned to
+the main menu. Exiting the game then returned to the terminal.
+
+On the original image, the OpenGL 4.3 menu worked but two attempts to
+load Fast Play ended with SIGSEGV. The VirGL bridge closed the connection
+on a 1024 × 1024 BC7 texture upload. A private LXEGUI build with BC6H
+and BC7 block transfers passed the same test and exited with status 0.
+The [transfer regression test](../../tests/compat/virpipe.rs) also checks
+small mip levels and non-multiple-of-four dimensions.
