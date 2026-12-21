@@ -65,7 +65,7 @@ impl Freeze {
 
 #[derive(Default)]
 pub(super) struct Buttons {
-    bindings: BTreeMap<(u32, u8, u8), (u16, bool, u8)>,
+    bindings: BTreeMap<(u32, u8, u8), (u16, bool, u8, u32)>,
 }
 
 impl Buttons {
@@ -78,10 +78,6 @@ impl Buttons {
         let (button, modifiers) = if grab {
             if b[1] > 1 || b[10] > 1 || b[11] > 1 {
                 return Err((2, 0));
-            }
-            // Confinement requires a separate pointer barrier.
-            if id(b, 12) != 0 {
-                return Err((8, window));
             }
             (b[20], word(b, 22))
         } else {
@@ -107,7 +103,7 @@ impl Buttons {
             }
             let freeze = (b[10] == 0) as u8 | (((b[11] == 0) as u8) << 1);
             for key in keys {
-                self.bindings.insert(key, (word(b, 8), b[1] != 0, freeze));
+                self.bindings.insert(key, (word(b, 8), b[1] != 0, freeze, id(b, 12)));
             }
         } else {
             for key in keys {
@@ -117,18 +113,18 @@ impl Buttons {
         Ok(())
     }
 
-    pub fn activate(&self, windows: impl IntoIterator<Item = u32>, button: u8, state: u16) -> Option<(u32, u16, bool, u8)> {
+    pub fn activate(&self, windows: impl IntoIterator<Item = u32>, button: u8, state: u16) -> Option<(u32, u16, bool, u8, u32)> {
         if state & 0x1f00 != 0 {
             return None;
         }
         windows.into_iter().filter(|&w| w != 0).find_map(|w| {
-            let &(mask, owner, freeze) = self.bindings.get(&(w, button, state as u8))?;
-            Some((w, mask, owner, freeze))
+            let &(mask, owner, freeze, confine) = self.bindings.get(&(w, button, state as u8))?;
+            Some((w, mask, owner, freeze, confine))
         })
     }
 
     pub fn retire(&mut self, valid: impl Fn(u32) -> bool) {
-        self.bindings.retain(|&(win, _, _), _| valid(win));
+        self.bindings.retain(|&(win, _, _), binding| valid(win) && (binding.3 == 0 || valid(binding.3)));
     }
 }
 

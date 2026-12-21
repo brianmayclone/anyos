@@ -2101,20 +2101,20 @@ fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
     let path = [1, 3, 18];
     assert_eq!(buttons.activate(path, 1, state.modifiers()), None);
     state.key_event(37, true);
-    assert_eq!(buttons.activate(path, 1, state.modifiers()), Some((18, 12, true, 0)));
+    assert_eq!(buttons.activate(path, 1, state.modifiers()), Some((18, 12, true, 0, 0)));
     assert_eq!(buttons.activate(path, 1, 0x104), None);
     assert_eq!(buttons.activate([1, 3, 17], 1, 4), None);
     put32(&mut grab, 4, 3);
     grab[20] = 0;
     put16(&mut grab, 22, 0x8000);
     buttons.request(&grab).unwrap();
-    assert_eq!(buttons.activate(path, 1, 4), Some((3, 12, true, 0)));
+    assert_eq!(buttons.activate(path, 1, 4), Some((3, 12, true, 0, 0)));
     let mut ungrab = req(29, 1, 12);
     put32(&mut ungrab, 4, 3);
     put16(&mut ungrab, 8, 4);
     buttons.request(&ungrab).unwrap();
-    assert_eq!(buttons.activate(path, 1, 4), Some((18, 12, true, 0)));
-    assert_eq!(buttons.activate(path, 2, 4), Some((3, 12, true, 0)));
+    assert_eq!(buttons.activate(path, 1, 4), Some((18, 12, true, 0, 0)));
+    assert_eq!(buttons.activate(path, 2, 4), Some((3, 12, true, 0, 0)));
     buttons.retire(|win| win != 18);
     assert_eq!(buttons.activate(path, 1, 4), None);
     assert_eq!(buttons.request(&grab[..12]), Err((16, 0)));
@@ -2357,7 +2357,7 @@ fn synchronous_button_grabs_hold_motion_and_replay_only_the_triggering_event() {
     b[20] = 1;
     buttons.request(&b).unwrap();
     let result = buttons.activate([1, 4, 5, 6, 7], 1, 0).unwrap();
-    assert_eq!(result, (7, 12, true, 1));
+    assert_eq!(result, (7, 12, true, 1, 0));
     let mut freeze = buttons::Freeze::default();
     let event = (4, 1, 22, 33, 0);
     freeze.begin(result.3, 4, event);
@@ -2374,4 +2374,29 @@ fn synchronous_button_grabs_hold_motion_and_replay_only_the_triggering_event() {
     assert!(freeze.blocked(6));
     freeze.allow(6);
     assert!(!freeze.blocked(2) && !freeze.blocked(5));
+}
+
+#[test]
+fn confined_passive_grabs_follow_mapped_ancestors_and_retire_with_target() {
+    let mut tree = Drawables::default();
+    let mut top = window(4, 1, 120, 100);
+    put16(&mut top, 12, 20);
+    put16(&mut top, 14, 30);
+    tree.create(&top).unwrap();
+    let mut child = window(5, 4, 50, 25);
+    put16(&mut child, 12, 100);
+    tree.create(&child).unwrap();
+    tree.get_mut(5).unwrap().mapped = true;
+    assert_eq!(tree.pointer_bounds(5, (640, 480)), None);
+    tree.get_mut(4).unwrap().mapped = true;
+    assert_eq!(tree.pointer_bounds(5, (640, 480)), Some((120, 30, 139, 54)));
+    assert_eq!(tree.pointer_bounds(5, (125, 48)), Some((120, 30, 124, 47)));
+    let mut buttons = buttons::Buttons::default();
+    let mut b = req(28, 1, 24);
+    put32(&mut b, 4, 4);
+    put32(&mut b, 12, 5);
+    buttons.request(&b).unwrap();
+    assert_eq!(buttons.activate([1, 4], 1, 0).unwrap().4, 5);
+    buttons.retire(|win| win != 5);
+    assert_eq!(buttons.activate([1, 4], 1, 0), None);
 }

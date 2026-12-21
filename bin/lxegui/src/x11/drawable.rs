@@ -904,6 +904,25 @@ impl Drawables {
         }
         Ok((x, y))
     }
+    /// Intersect a confined window with the screen and all ancestors.
+    /// No visible interior means the passive grab cannot activate.
+    pub fn pointer_bounds(&self, mut window: u32, screen: (u32, u32)) -> Option<(i32, i32, i32, i32)> {
+        let (mut l, mut t, mut r, mut b) = (0, 0, screen.0 as i32, screen.1 as i32);
+        let (mut x, mut y) = self.origin(window).ok()?;
+        while window != 1 {
+            let surface = self.get(window).ok()?;
+            if !surface.mapped { return None; }
+            l = l.max(x);
+            t = t.max(y);
+            r = r.min(x + surface.w as i32);
+            b = b.min(y + surface.h as i32);
+            x -= surface.x;
+            y -= surface.y;
+            window = surface.parent;
+        }
+        (l < r && t < b).then_some((l, t, r - 1, b - 1))
+    }
+
     /// X11 WarpPointer uses a source rectangle as a condition, and a
     /// destination of None makes the signed offsets relative to the pointer.
     pub fn warp_pointer(

@@ -206,6 +206,7 @@ struct Display {
     keys: buttons::Keys,
     activating_key: Option<u8>,
     passive_active: bool,
+    confine: u32,
     freeze: buttons::Freeze,
     replay: Option<(u32, u32)>,
     pointer_grab: Option<(u32, u16, bool)>,
@@ -632,6 +633,7 @@ impl Display {
                             if self.pointer_grab.is_some_and(|(xid, _, _)| xid == ROOT || belongs(xid)) {
                                 self.pointer_grab = None;
                                 self.passive_active = false;
+                                self.confine = 0;
                                 self.freeze = Default::default();
                                 self.pointer_offset = (0, 0);
                             }
@@ -682,7 +684,8 @@ impl Display {
                     };
                     (coord(x, w, cw) + self.pointer_offset.0, coord(y, h, ch) + self.pointer_offset.1)
                 };
-                let root = (main.x + x, main.y + y);
+                let root = self.confined((main.x + x, main.y + y));
+                let (x, y) = (root.0 - main.x, root.1 - main.y);
                 if let Some((ax, ay)) = view.drag_anchor.get() {
                     if kind == 6 {
                         view.move_client(root.0 - ax, root.1 - ay, self.desktop.scale);
@@ -757,11 +760,14 @@ impl Display {
                     // grab, nor grabs belonging to its ancestors.
                     let start = self.replay.take().filter(|r| r.0 == top)
                         .and_then(|r| path.iter().position(|w| *w == r.1)).map_or(0, |i| i + 1);
-                    if let Some((win, mask, owner, sync)) =
+                    if let Some((win, mask, owner, sync, confine)) =
                         self.buttons.activate(path.into_iter().skip(start), detail, state)
+                            .filter(|binding| binding.4 == 0 ||
+                                self.tree.pointer_bounds(binding.4, self.desktop.screen).is_some())
                     {
                         self.pointer_grab = Some((win, mask, owner));
                         self.passive_active = true;
+                        self.confine = confine;
                         self.freeze.begin(sync, top, event);
                     }
                 }
@@ -774,9 +780,12 @@ impl Display {
                     } else {
                         0
                     };
+                    // A newly activated grab may move the logical
+                    // pointer, but the triggering event keeps its origin.
+                    let pos = if kind == 4 { self.confined(root) } else { root };
                     self.pointer = (
-                        main.x + x,
-                        main.y + y,
+                        pos.0,
+                        pos.1,
                         match kind {
                             4 => self.pointer.2 | button,
                             5 => self.pointer.2 & !button,
@@ -785,6 +794,7 @@ impl Display {
                     );
                     if kind == 5 && self.passive_active && self.pointer.2 == 0 {
                         self.passive_active = false;
+                        self.confine = 0;
                         self.freeze = Default::default();
                         self.pointer_grab = None;
                         self.pointer_offset = (0, 0);
@@ -848,8 +858,19 @@ impl Display {
         }
     }
 
+    fn confined(&self, pos: (i32, i32)) -> (i32, i32) {
+        if self.confine != 0 {
+            if let Some((l, t, r, b)) = self.tree.pointer_bounds(self.confine, self.desktop.screen) {
+                return (pos.0.clamp(l, r), pos.1.clamp(t, b));
+            }
+        }
+        pos
+    }
+
     fn release_grabs(&mut self, xid: u32) {
-        if xid == self.tree.top || self.pointer_grab.is_some_and(|g| g.0 == xid) {
+        if xid == self.tree.top || self.pointer_grab.is_some_and(|g| g.0 == xid)
+            || (self.confine != 0 && self.tree.belongs(self.confine, xid))
+        {
             self.release_pointer();
         }
         if xid == self.tree.top || self.keyboard_grab.is_some_and(|g| g.0 == xid) {
@@ -860,6 +881,7 @@ impl Display {
     fn release_pointer(&mut self) {
         self.freeze = Default::default();
         self.passive_active = false;
+        self.confine = 0;
         if let Some((xid, _, _)) = self.pointer_grab.take() {
             if let Some(view) = self.views.get(&xid) {
                 view.set_pointer_lock(false);
@@ -1634,6 +1656,12 @@ impl Display {
                         return send(fd, &protocol::error(seq, 3, b[0], win));
                     }
                 }
+                if b[0] == 28 && b.len() == 24 {
+                    let target = id(b, 12);
+                    if target > ROOT && !self.tree.get(target).is_ok_and(|s| s.parent != 0) {
+                        return send(fd, &protocol::error(seq, 3, 28, target));
+                    }
+                }
                 let result = if b[0] >= 33 { self.keys.request(b) } else { self.buttons.request(b) };
                 if let Err((code, value)) = result {
                     return send(fd, &protocol::error(seq, code, b[0], value));
@@ -1691,7 +1719,7 @@ impl Display {
                     }
                     Ok(None) => return Ok(()),
                     Ok(Some(pos)) if pos == (old_x, old_y) => return Ok(()),
-                    Ok(Some(pos)) => pos,
+                    Ok(Some(pos)) => self.confined(pos),
                 };
                 if self.pointer_grab.is_some_and(|(xid, _, _)| {
                     !self.views.get(&xid).is_some_and(|view| view.locked.get())
