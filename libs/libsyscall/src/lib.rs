@@ -83,6 +83,7 @@ pub use libgpu_abi::*;
 pub mod encoder;
 
 // AVM (anyOS Virtual Machine), KVM-style ioctl ABI.
+pub const SYS_AVM_LAN: u32 = 622;
 pub const SYS_AVM_IOCTL: u32 = 630;
 
 // Shared memory

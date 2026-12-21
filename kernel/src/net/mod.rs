@@ -2,6 +2,7 @@
 //! Provides global network configuration, packet polling, and sub-module access.
 
 pub mod arp;
+pub(crate) mod avm;
 pub(crate) mod changes;
 pub mod checksum;
 pub mod dhcp;
