@@ -289,7 +289,14 @@ for dll in shlwapi setupapi rpc locale util_heap util_math util_runtime util_tim
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
-clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -I"$tmp" -c "$(dirname "$0")/windows_runtime.c" -o "$tmp/runtime.obj"
+# WXE_JOB_STRESS=1 exercises 30 explicit terminations and 30 job closes
+# before the normal ShellExecuteExW checks, with the original wait deadlines.
+runtime_flags=()
+if [[ ${WXE_JOB_STRESS:-0} == 1 ]]; then
+    runtime_flags+=(-DWXE_JOB_STRESS)
+fi
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -I"$tmp" \
+    "${runtime_flags[@]}" -c "$(dirname "$0")/windows_runtime.c" -o "$tmp/runtime.obj"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_winsock.c" -o "$tmp/winsock.obj"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_msi.c" -o "$tmp/msi.obj"
 llvm-rc /fo "$tmp/version.res" "$(dirname "$0")/windows_version.rc"

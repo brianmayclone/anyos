@@ -179,7 +179,12 @@ static void test_child_job(void) {
     if (!terminate) ExitProcess(3259);
     // Exercise both termination paths while a newly dispatched PE child
     // may still be entering its trampoline on another CPU.
-    for (unsigned trial = 0; trial < 8; ++trial) {
+#ifdef WXE_JOB_STRESS
+    enum { JOB_TRIALS = 60 };
+#else
+    enum { JOB_TRIALS = 8 };
+#endif
+    for (unsigned trial = 0; trial < JOB_TRIALS; ++trial) {
         unsigned explicit_exit = trial & 1;
         job = create(NULL, NULL);
         limits[4] = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
