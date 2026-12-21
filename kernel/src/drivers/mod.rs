@@ -62,6 +62,9 @@ pub mod thermal;
 #[path = "../../../drivers/usb/mod.rs"]
 pub mod usb;
 #[cfg(target_arch = "x86_64")]
+#[path = "../../../drivers/usb4/dp.rs"]
+pub(crate) mod usb4_dp;
+#[cfg(target_arch = "x86_64")]
 pub mod vga_text;
 #[cfg(target_arch = "x86_64")]
 pub mod virtio;
