@@ -1,6 +1,6 @@
 use super::Package;
 use alloc::format;
-use anyos_std::{println, process};
+use anyos_std::{fs, println, process};
 use core::sync::atomic::{AtomicU8, Ordering};
 use libanyui_client as ui;
 
@@ -21,9 +21,35 @@ pub fn verify(path: &str) -> Result<(), &'static str> {
 
 pub fn inspect(path: &str) -> Result<(), &'static str> {
     let (path, properties) = path.split_once(" -- ").unwrap_or((path, ""));
-    let input = read(path, super::compound::MAX_INPUT)
-        .ok_or("Cannot read MSI or package exceeds 16 MiB.")?;
-    super::preview_with_properties(&input, properties, |p| {
+    // Reading tables must not materialize the embedded media. Hold the same
+    // file handle for every sector and reject short reads after a seek.
+    let size = check(path, 0).ok_or("Cannot stat MSI package.")?;
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return Err("Cannot open MSI package.");
+    }
+    let db = super::compound::decode_metadata(size, |offset, mut buf| {
+        if fs::lseek64(fd, offset as i64, 0)? != offset as u64 {
+            return None;
+        }
+        while !buf.is_empty() {
+            let n = fs::read(fd, buf) as usize;
+            if n == 0 || n > buf.len() {
+                return None;
+            }
+            buf = &mut buf[n..];
+        }
+        Some(())
+    });
+    fs::close(fd);
+    let db = db.ok_or("Cannot read MSI database tables.")?;
+    println!("MSI metadata only. {} bytes in package. Embedded files have not been verified.", size);
+    for name in ["File", "Media", "ServiceInstall", "DuplicateFile", "CustomAction", "InstallExecuteSequence"] {
+        if let Some(rows) = super::table_rows(&db, name) {
+            println!("Table {}: {} rows", name, rows);
+        }
+    }
+    super::preview_tables(&db, properties, |p| {
         println!("MSI preview only. No actions run. VersionNT=603, VersionNT64=603.");
         println!(
             "{} execute sequence rows, {} custom action definitions",

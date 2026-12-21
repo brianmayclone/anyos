@@ -432,10 +432,9 @@ pub(super) fn cost<'a>(
     props.entry("REMOVE").or_insert("");
     let mut custom = BTreeMap::new();
     if let Some(table) = db.get("!CustomAction") {
-        // Type, Source, Target and ExtendedType. Older schemas without the
-        // final column require a separate decoder.
-        let rows = table.len() / 12;
-        if rows > 4096 || rows * 12 != table.len() {
+        let width = super::action_width(db, &pool)?;
+        let rows = table.len() / width;
+        if rows > 4096 || rows * width != table.len() {
             return None;
         }
         for r in 0..rows {
@@ -455,7 +454,7 @@ pub(super) fn cost<'a>(
                         && (options.immediate || !actions.iter().any(|a| a.name == name)))
                     && !super::resources::empty_scheduler(db, name, ty, source, target)
                     && !(options.deferred && super::deferred::supported(ty)))
-                    || super::long(table, 8 * rows + r * 4)? != 0)
+                    || (width == 12 && super::long(table, 8 * rows + r * 4)? != 0))
             {
                 return None;
             }
@@ -969,6 +968,11 @@ mod tests {
             "TRUE",
             "Test",
             "NOT MODERN",
+            "CustomAction",
+            "Action",
+            "Type",
+            "Source",
+            "Target",
         ] {
             pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
             pool.extend_from_slice(&[1, 0]);
@@ -989,5 +993,18 @@ mod tests {
             words(&[1, 2, 0, 3, 0x8000 + 1000, 0x8000 + 1001]),
         );
         assert_eq!(preview(&db).unwrap().components, [("Test", None)]);
+
+        // A pre-ExtendedType schema has four fields, all two bytes wide.
+        db.insert("!_Columns".into(), words(&[
+            8, 8, 8, 8, 0x8001, 0x8002, 0x8003, 0x8004, 9, 10, 11, 12,
+            0xad48, 0x8502, 0x9d40, 0x9dff,
+        ]));
+        db.get_mut("!CustomAction").unwrap().truncate(8);
+        assert_eq!(super::super::table_rows(&db, "CustomAction"), Some(1));
+        assert_eq!(preview(&db).unwrap().components, [("Test", None)]);
+        assert!(super::super::schedule::early(&db).unwrap().is_empty());
+        db.get_mut("!_Columns").unwrap()[10] = 1;
+        assert!(preview(&db).is_none());
+        assert!(super::super::schedule::early(&db).is_none());
     }
 }

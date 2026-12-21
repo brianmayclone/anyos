@@ -12,15 +12,16 @@ pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
         return Some(Vec::new());
     };
     let pool = strings(db)?;
-    let count = table.len() / 12;
-    if count > 4096 || table.len() != count * 12 {
+    let width = super::action_width(db, &pool)?;
+    let count = table.len() / width;
+    if count > 4096 || table.len() != count * width {
         return None;
     }
     let mut actions = BTreeMap::new();
     for r in 0..count {
         let name = *pool.get(word(table, 2 * r)?)?;
         let kind = word(table, 2 * (count + r))? ^ 0x8000;
-        let extra = long(table, 8 * count + 4 * r)?;
+        let extra = if width == 12 { long(table, 8 * count + 4 * r)? } else { 0 };
         if !identifier(name) || actions.insert(name, (kind, extra)).is_some() {
             return None;
         }
@@ -35,6 +36,13 @@ pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
     else {
         return Some(Vec::new());
     };
+    // No action may be dispatched while its order relative to costing
+    // or another prefix action is ambiguous, including at the boundary.
+    if ordered.windows(2).take(last + 1).any(|pair| {
+        pair[0].order > 0 && pair[0].order == pair[1].order
+    }) {
+        return None;
+    }
     let mut plan = Vec::new();
     for step in &ordered[..=last] {
         if step.order <= 0 {
@@ -84,6 +92,13 @@ mod tests {
             words(&[2, 1, 3, 0, 0, 0, 0x8002, 0x8001, 0x8003]),
         );
         assert_eq!(early(&db).unwrap(), ["First", "Second"]);
+        for order in [0x8001, 0x8003] {
+            db.insert(
+                "!InstallExecuteSequence".into(),
+                words(&[2, 1, 3, 0, 0, 0, order, 0x8001, 0x8003]),
+            );
+            assert!(early(&db).is_none());
+        }
         db.insert(
             "!InstallExecuteSequence".into(),
             words(&[2, 1, 3, 0, 4, 0, 0x8002, 0x8001, 0x8003]),

@@ -25,8 +25,75 @@ pub fn preview_with_properties(
     show: impl FnOnce(Preview<'_>),
 ) -> Option<()> {
     let db = compound::decode(input)?;
+    preview_tables(&db, line, show)
+}
+
+// Count physical rows using the declared column widths, even for an MSI
+// whose actions the transaction planner cannot yet execute.
+fn table_rows(db: &Streams, name: &str) -> Option<usize> {
+    let pool = strings(db)?;
+    let width = table_width(db, &pool, name)?;
+    let len = db.get(&alloc::format!("!{name}"))?.len();
+    (len % width == 0).then_some(len / width)
+}
+
+fn table_width(db: &Streams, pool: &[&str], name: &str) -> Option<usize> {
+    let table = pool.iter().position(|&s| s == name)?;
+    let columns = db.get("!_Columns")?;
+    if columns.len() % 8 != 0 {
+        return None;
+    }
+    let count = columns.len() / 8;
+    let (mut width, mut seen) = (0, 0u64);
+    for i in 0..count {
+        if word(columns, 2 * i)? != table {
+            continue;
+        }
+        let number = word(columns, 2 * (count + i))? ^ 0x8000;
+        let bit = 1u64.checked_shl(number.checked_sub(1)? as u32)?;
+        if seen & bit != 0 {
+            return None;
+        }
+        seen |= bit;
+        let kind = word(columns, 2 * (3 * count + i))? ^ 0x8000;
+        if name == "CustomAction" {
+            let field = *pool.get(word(columns, 2 * (2 * count + i))?)?;
+            let valid = match (number, field) {
+                (1, "Action") | (3, "Source") | (4, "Target") => kind & 0x800 != 0,
+                (2, "Type") => kind & 0x8ff == 2,
+                (5, "ExtendedType") => kind & 0x8ff == 4,
+                _ => false,
+            };
+            if !valid {
+                return None;
+            }
+        }
+        width += match kind & 0x8ff {
+            2 => 2,
+            4 => 4,
+            _ if kind & 0x800 != 0 => 2,
+            _ => return None,
+        };
+    }
+    (width != 0 && seen & seen.wrapping_add(1) == 0).then_some(width)
+}
+
+// The optional fifth CustomAction field is a four-byte integer. Never
+// guess from length: three old rows occupy the same space as two new ones.
+fn action_width(db: &Streams, pool: &[&str]) -> Option<usize> {
+    if !db.contains_key("!_Columns") {
+        return Some(12);
+    }
+    table_width(db, pool, "CustomAction").filter(|w| matches!(w, 8 | 12))
+}
+
+fn preview_tables(
+    db: &Streams,
+    line: &str,
+    show: impl FnOnce(Preview<'_>),
+) -> Option<()> {
     let options = options::Options::parse(line).ok()?;
-    show(sequence::with_options(&db, &options)?);
+    show(sequence::with_options(db, &options)?);
     Some(())
 }
 #[allow(dead_code)]
@@ -38,7 +105,7 @@ pub mod install;
 pub(crate) mod transaction;
 #[cfg(not(any(feature = "host", test)))]
 pub(crate) mod worker;
-#[cfg(not(feature = "host"))]
+#[cfg(not(any(feature = "host", test)))]
 pub(crate) mod service;
 
 pub struct Package {

@@ -92,8 +92,15 @@ MSI File table and available MsiFileHash entries. It accepts databases up
 to 16 MiB. It neither validates a publisher signature nor executes actions.
 The three Office integration packages passed this check for all 381 files.
 
-The read-only `/inspect` command accepts a larger subset of CFB v3 and v4
-databases up to 16 MiB. It previews component conditions using the
+The read-only `/inspect` command reads CFB v3 and v4 tables by file offset.
+It follows extended FAT directories and skips embedded cabinets. The 16 MiB
+budget for retained streams allows inspection of much larger packages.
+For example, the [Age of Empires III trial](https://github.com/brianmayclone/anyos/issues/1989)
+preview found 306 files, 25 custom actions and 88 execution steps in a
+439,024,128-byte MSI. Installation and payload verification still need
+[streaming support](https://github.com/brianmayclone/anyos/issues/1994).
+
+The preview evaluates component conditions using the
 [Windows 10 Installer version](https://learn.microsoft.com/en-us/troubleshoot/windows-client/application-management/versionnt-value-for-windows-10-server)
 and supported type 51 property assignments before costing. The optional `--` separator
 accepts public MSI properties for the preview. Feature counts reflect the

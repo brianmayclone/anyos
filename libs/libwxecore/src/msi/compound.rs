@@ -7,24 +7,122 @@ pub(super) fn long(b: &[u8], i: usize) -> Option<usize> {
     Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize)
 }
 const END: usize = 0xffff_fffe;
-fn chain(src: &[u8], fat: &[u8], size: usize, mut i: usize, len: Option<usize>) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let cap = len.unwrap_or(128 * 512);
-    if len.is_some() && cap > src.len() {
+const FREE: usize = 0xffff_ffff;
+const FAT_SECTOR: usize = 0xffff_fffd;
+const DIFAT_SECTOR: usize = 0xffff_fffc;
+const DIRECTORY_LIMIT: usize = 128 * 512;
+const FAT_LIMIT: usize = 8 * 1024 * 1024;
+type ReadAt<'a> = dyn FnMut(usize, &mut [u8]) -> Option<()> + 'a;
+
+fn reserve(bytes: usize) -> Option<Vec<u8>> {
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(bytes).ok()?;
+    Some(buffer)
+}
+
+// Extension sectors hold additional FAT IDs followed by a link DWORD.
+fn read_fat(
+    header: &[u8],
+    sector: usize,
+    sectors: usize,
+    read: &mut ReadAt<'_>,
+) -> Option<Vec<u8>> {
+    let count = long(header, 44)?;
+    let pages = long(header, 72)?;
+    let per_page = sector / 4 - 1;
+    let size = count.checked_mul(sector)?;
+    if count < sectors.div_ceil(sector / 4)
+        || size > FAT_LIMIT
+        || pages != count.saturating_sub(109).div_ceil(per_page)
+        || count.checked_add(pages)? > sectors
+    {
         return None;
     }
-    while i != END {
-        if out.len() >= cap {
+    let mut seen = reserve(sectors.div_ceil(8))?;
+    seen.resize(sectors.div_ceil(8), 0);
+    let mut claim = |id: usize| {
+        if id >= sectors {
             return None;
         }
-        let at = i.checked_mul(size)?;
-        out.extend_from_slice(src.get(at..at.checked_add(size)?)?);
-        i = long(fat, i * 4)?;
+        let mask = 1 << (id % 8);
+        let slot = &mut seen[id / 8];
+        if *slot & mask != 0 {
+            return None;
+        }
+        *slot |= mask;
+        Some((id + 1) * sector)
+    };
+    let mut fat = reserve(size)?;
+    let mut markers = Vec::new();
+    markers.try_reserve_exact(count + pages).ok()?;
+    let mut page = reserve(sector)?;
+    page.resize(sector, 0);
+    let mut next = long(header, 68)?;
+    for index in 0..=pages {
+        let ids = if index == 0 {
+            &header[76..512]
+        } else {
+            read(claim(next)?, &mut page)?;
+            markers.push((next, DIFAT_SECTOR));
+            next = long(&page, sector - 4)?;
+            &page[..sector - 4]
+        };
+        for slot in ids.chunks_exact(4) {
+            if fat.len() == size {
+                break;
+            }
+            let id = long(slot, 0)?;
+            let pos = fat.len();
+            fat.resize(pos + sector, 0);
+            read(claim(id)?, &mut fat[pos..])?;
+            markers.push((id, FAT_SECTOR));
+        }
     }
-    if len.is_some_and(|n| out.len() < n) {
+    // Older MSI writers also use FREE for the last extension link.
+    if pages > 0 && !matches!(next, END | FREE) {
         return None;
     }
-    out.truncate(cap);
+    for (id, expected) in markers {
+        if long(&fat, id * 4)? != expected {
+            return None;
+        }
+    }
+    Some(fat)
+}
+
+// Destructively consume each FAT entry exactly once. This bounds cyclic or
+// aliased chains even for skipped streams. Never touch a skipped payload.
+fn chain(
+    fat: &mut [u8],
+    sectors: usize,
+    size: usize,
+    mut id: usize,
+    len: Option<usize>,
+    mut read: Option<&mut ReadAt<'_>>,
+) -> Option<Vec<u8>> {
+    let cap = len.unwrap_or(DIRECTORY_LIMIT);
+    let mut out = reserve(if read.is_some() { cap } else { 0 })?;
+    let mut used = 0;
+    while id != END {
+        if id >= sectors || used >= cap {
+            return None;
+        }
+        let next = long(fat, id * 4)?;
+        if next != END && next >= sectors {
+            return None;
+        }
+        fat[id * 4..id * 4 + 4].fill(0xff);
+        let end = (used + size).min(cap);
+        if let Some(fetch) = read.as_mut() {
+            out.resize(end, 0);
+            fetch(id * size, &mut out[used..end])?;
+        }
+        used = end;
+        id = next;
+    }
+    if len.is_some() && used != cap {
+        return None;
+    }
     Some(out)
 }
 fn stream_name(entry: &[u8]) -> Option<String> {
@@ -52,31 +150,59 @@ fn stream_name(entry: &[u8]) -> Option<String> {
 pub(super) type Streams = BTreeMap<String, Vec<u8>>;
 pub(super) const MAX_INPUT: usize = 16 * 1024 * 1024;
 pub(super) fn decode(b: &[u8]) -> Option<Streams> {
+    if b.len() > MAX_INPUT {
+        return None;
+    }
+    decode_storage(b.len(), false, &mut |at, out| {
+        out.copy_from_slice(b.get(at..at.checked_add(out.len())?)?);
+        Some(())
+    })
+}
+
+/// Table-only scan for inventory and preflight. The callback must fill the
+/// whole slice from the requested absolute file offset. Never use this map
+/// as an installation payload.
+pub(super) fn decode_metadata(
+    size: usize,
+    mut read_at: impl FnMut(usize, &mut [u8]) -> Option<()>,
+) -> Option<Streams> {
+    decode_storage(size, true, &mut read_at)
+}
+
+fn metadata_name(name: &str) -> bool {
+    name.starts_with('!') || name == "\u{5}SummaryInformation"
+}
+
+fn decode_storage(size: usize, metadata: bool, read_at: &mut ReadAt<'_>) -> Option<Streams> {
+    if size < 512 {
+        return None;
+    }
+    let mut header = [0; 512];
+    read_at(0, &mut header)?;
+    let b = &header[..];
     let sector = match b.get(26..34)? {
         [3, 0, 254, 255, 9, 0, 6, 0] => 512,
         [4, 0, 254, 255, 12, 0, 6, 0] => 4096,
         _ => return None,
     };
-    if b.len() > MAX_INPUT
-        || b.len() < sector
-        || b.len() % sector != 0
+    if size < sector
+        || size % sector != 0
         || b.get(..8)? != [208, 207, 17, 224, 161, 177, 26, 225]
         || long(b, 56)? != 4096
-        || long(b, 72)? != 0
     {
         return None;
     }
-    let sectors = &b[sector..];
-    let mut fat = Vec::new();
-    let count = long(b, 44)?;
-    if count > 109 {
-        return None;
-    }
-    for n in 0..count {
-        let off = long(b, 76 + n * 4)?.checked_mul(sector)?;
-        fat.extend_from_slice(sectors.get(off..off.checked_add(sector)?)?)
-    }
-    let dir = chain(sectors, &fat, sector, long(b, 48)?, None)?;
+    let sectors = size / sector - 1;
+    let mut fat = read_fat(b, sector, sectors, read_at)?;
+    let mut read = |offset: usize, out: &mut [u8]| read_at(offset.checked_add(sector)?, out);
+    let dir = chain(
+        &mut fat,
+        sectors,
+        sector,
+        long(b, 48)?,
+        None,
+        Some(&mut read),
+    )?;
     if (sector == 4096 && long(b, 40)? != dir.len() / sector)
         || long(&dir, 124)? != 0
         || *dir.get(66)? != 5
@@ -87,22 +213,34 @@ pub(super) fn decode(b: &[u8]) -> Option<Streams> {
     {
         return None;
     }
+    let mini_size = long(&dir, 120)?;
+    let index_size = long(b, 64)?.checked_mul(sector)?;
+    if mini_size > MAX_INPUT || index_size > MAX_INPUT / 16 {
+        return None;
+    }
     let mini = chain(
+        &mut fat,
         sectors,
-        &fat,
         sector,
         long(&dir, 116)?,
-        Some(long(&dir, 120)?),
+        Some(mini_size),
+        Some(&mut read),
     )?;
-    let index = chain(
+    let mut index = chain(
+        &mut fat,
         sectors,
-        &fat,
         sector,
         long(b, 60)?,
-        Some(long(b, 64)?.checked_mul(sector)?),
+        Some(index_size),
+        Some(&mut read),
     )?;
+    let mut read_mini = |at: usize, out: &mut [u8]| {
+        out.copy_from_slice(mini.get(at..at.checked_add(out.len())?)?);
+        Some(())
+    };
     let mut streams = Streams::new();
-    let mut budget = b.len();
+    let mut budget = size.min(MAX_INPUT);
+    let mut logical = size;
     for e in dir.chunks_exact(128).skip(1) {
         if e[66] == 0 {
             continue;
@@ -111,26 +249,111 @@ pub(super) fn decode(b: &[u8]) -> Option<Streams> {
             return None;
         }
         let len = long(e, 120)?;
-        budget = budget.checked_sub(len)?;
+        logical = logical.checked_sub(len)?;
         let name = stream_name(e)?;
         let first = long(e, 116)?;
+        let keep = !metadata || metadata_name(&name);
+        if keep {
+            budget = budget.checked_sub(len)?;
+        }
         let data = if len == 0 {
             Vec::new()
         } else if len < 4096 {
-            chain(&mini, &index, 64, first, Some(len))?
+            chain(
+                &mut index,
+                mini.len() / 64,
+                64,
+                first,
+                Some(len),
+                if keep { Some(&mut read_mini) } else { None },
+            )?
         } else {
-            chain(sectors, &fat, sector, first, Some(len))?
+            chain(
+                &mut fat,
+                sectors,
+                sector,
+                first,
+                Some(len),
+                if keep { Some(&mut read) } else { None },
+            )?
         };
         if streams.insert(name, data).is_some() {
             return None;
         }
     }
+    if metadata {
+        streams.retain(|name, _| metadata_name(name));
+    }
+    normalize_pool(&mut streams)?;
     Some(streams)
+}
+
+// MSI string lengths are byte counts in the database code page. Normalize
+// both streams together so table references retain the same string IDs.
+fn normalize_pool(streams: &mut Streams) -> Option<()> {
+    let Some(pool) = streams.get("!_StringPool") else { return Some(()) };
+    if long(pool, 0)? != 1252 {
+        return Some(());
+    }
+    let raw = streams.get("!_StringData")?;
+    if raw.is_ascii() {
+        return Some(());
+    }
+    if pool.len() % 4 != 0 || pool.len() > 65536 * 4 {
+        return None;
+    }
+    let mut index = pool.clone();
+    index[..4].copy_from_slice(&65001u32.to_le_bytes());
+    let mut text = String::new();
+    let mut rest = raw.as_slice();
+    const C1: [u16; 32] = [
+        0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021,
+        0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+        0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+        0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+    ];
+    for entry in index[4..].chunks_exact_mut(4) {
+        let n = word(entry, 0)?;
+        let start = text.len();
+        for &byte in rest.get(..n)? {
+            let code = match byte {
+                0x80..=0x9f => C1[(byte - 0x80) as usize],
+                _ => byte as u16,
+            };
+            let ch = char::from_u32(code as u32)?;
+            if text.len() + ch.len_utf8() > MAX_INPUT {
+                return None;
+            }
+            text.try_reserve(ch.len_utf8()).ok()?;
+            text.push(ch);
+        }
+        let bytes = u16::try_from(text.len() - start).ok()?;
+        entry[..2].copy_from_slice(&bytes.to_le_bytes());
+        rest = &rest[n..];
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    streams.insert("!_StringPool".into(), index);
+    streams.insert("!_StringData".into(), text.into_bytes());
+    Some(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ansi_strings_keep_their_ids_and_reference_counts() {
+        let mut db = Streams::new();
+        db.insert("!_StringPool".into(), vec![228, 4, 0, 0, 2, 0, 5, 0, 1, 0, 1, 0]);
+        db.insert("!_StringData".into(), vec![b'S', 0xed, 0x80]);
+        normalize_pool(&mut db).unwrap();
+        assert_eq!(db["!_StringData"], "Sí€".as_bytes());
+        assert_eq!(db["!_StringPool"], [233, 253, 0, 0, 3, 0, 5, 0, 3, 0, 1, 0]);
+        db.insert("!_StringPool".into(), vec![228, 4, 0, 0, 8, 0, 1, 0]);
+        assert!(normalize_pool(&mut db).is_none());
+    }
+
     #[test]
     fn version_four_sector_offsets() {
         let mut b = vec![0u8; 4096 * 3];
@@ -155,5 +378,139 @@ mod tests {
         assert!(decode(&b).unwrap().is_empty());
         b[40] = 2;
         assert!(decode(&b).is_none());
+    }
+    fn set(b: &mut [u8], at: usize, value: usize) {
+        b[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    }
+
+    // Only the header, FAT, DIFAT, directory and one table are materialized.
+    // The following 16+ MiB data stream must never reach read_at.
+    const FAT: usize = 370;
+    const SECTORS: usize = FAT * 128;
+    const DIF: usize = (FAT + 1) * 512;
+    const DIR: usize = (FAT + 3 + 1) * 512;
+    const DATA: usize = FAT + 3 + 1 + 8;
+    fn sparse() -> Vec<u8> {
+        let mut b = vec![0u8; (DATA + 1) * 512];
+        b[..8].copy_from_slice(&[208, 207, 17, 224, 161, 177, 26, 225]);
+        b[26..34].copy_from_slice(&[3, 0, 254, 255, 9, 0, 6, 0]);
+        for (off, value) in [
+            (44, FAT),
+            (48, FAT + 3),
+            (56, 4096),
+            (60, END),
+            (68, FAT),
+            (72, 3),
+        ] {
+            set(&mut b, off, value);
+        }
+        for i in 0..FAT {
+            let at = if i < 109 {
+                76 + i * 4
+            } else {
+                DIF + (i - 109) / 127 * 512 + (i - 109) % 127 * 4
+            };
+            set(&mut b, at, i);
+            set(&mut b, 512 + i * 4, FAT_SECTOR);
+        }
+        for i in 0..3 {
+            set(
+                &mut b,
+                DIF + i * 512 + 508,
+                if i == 2 { FREE } else { FAT + i + 1 },
+            );
+            set(&mut b, 512 + (FAT + i) * 4, DIFAT_SECTOR);
+        }
+        for i in FAT + 3..SECTORS {
+            set(
+                &mut b,
+                512 + i * 4,
+                if [FAT + 3, DATA - 1, SECTORS - 1].contains(&i) {
+                    END
+                } else {
+                    i + 1
+                },
+            );
+        }
+        b[DIR + 66] = 5;
+        b[DIR + 80..DIR + 96].copy_from_slice(&[
+            0x84, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+        ]);
+        set(&mut b, DIR + 116, END);
+        for (at, name, first, len) in [
+            (DIR + 128, "\u{4840}File", DATA - 8, 4096),
+            (DIR + 256, "test.cab", DATA, (SECTORS - DATA) * 512),
+        ] {
+            for (i, c) in name.encode_utf16().enumerate() {
+                b[at + i * 2..at + i * 2 + 2].copy_from_slice(&c.to_le_bytes());
+            }
+            b[at + 64] = (name.encode_utf16().count() * 2 + 2) as u8;
+            b[at + 66] = 2;
+            set(&mut b, at + 116, first);
+            set(&mut b, at + 120, len);
+        }
+        b[DIR + 512..].fill(42);
+        b
+    }
+    fn scan_sparse(b: &[u8]) -> Option<Streams> {
+        decode_metadata((SECTORS + 1) * 512, |at, out| {
+            assert!(at + out.len() <= b.len(), "skipped data read at {at}");
+            out.copy_from_slice(&b[at..at + out.len()]);
+            Some(())
+        })
+    }
+
+    #[test]
+    fn difat_pages_and_skipped_data() {
+        let mut b = sparse();
+        let db = scan_sparse(&b).unwrap();
+        assert_eq!(db.len(), 1);
+        assert_eq!(db["!File"], vec![42; 4096]);
+        set(&mut b, DIF + 2 * 512 + 508, END);
+        assert!(scan_sparse(&b).is_some());
+        // Relabel the same stream as a table. Retained bytes must still
+        // fit the old package budget, even in a metadata-only decode.
+        b[DIR + 256..DIR + 258].copy_from_slice(&0x4840u16.to_le_bytes());
+        assert!(scan_sparse(&b).is_none());
+    }
+
+    #[test]
+    fn difat_duplicates_loops_truncation_and_bad_markers() {
+        for (at, value) in [
+            (72, 1),
+            (68, SECTORS),
+            (DIF + 508, FAT),
+            (DIF + 2 * 512 + 508, FAT),
+            (DIF, 1),
+            (DIF, FAT),
+            (DIF, SECTORS),
+            (512 + 4 * FAT, FAT_SECTOR),
+            (512, FREE),
+            (512 + 4 * DATA, END),
+            (512 + 4 * DATA, DATA),
+            (512 + 4 * DATA, DATA - 1),
+        ] {
+            let mut b = sparse();
+            set(&mut b, at, value);
+            assert!(
+                scan_sparse(&b).is_none(),
+                "unexpected success {at} = {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_read_never_yields_a_partial_map() {
+        let b = sparse();
+        for stop in [0, 512, DIF, DIR, DIR + 512] {
+            assert!(decode_metadata((SECTORS + 1) * 512, |at, out| {
+                if at == stop {
+                    return None;
+                }
+                out.copy_from_slice(&b[at..at + out.len()]);
+                Some(())
+            })
+            .is_none());
+        }
     }
 }

@@ -44,6 +44,10 @@ pub(super) fn action(name: &str) -> bool {
 
 fn actions(db: &Streams, pool: &[&str]) -> Option<()> {
     let custom = db.get("!CustomAction")?;
+    // This WiX schedule requires the ExtendedType column.
+    if super::action_width(db, pool)? != 12 {
+        return None;
+    }
     let n = custom.len() / 12;
     if n > 4096 || n * 12 != custom.len() {
         return None;
