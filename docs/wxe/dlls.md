@@ -131,9 +131,13 @@ conflicting images remains open.
 gets a TEB in GS, a guarded stack, its own static TLS templates and a
 separate value for every allocated Win32 TLS index. Workers can start
 suspended. The user-mode entry code invokes TLS and DLL callbacks before
-the thread function and runs detach callbacks on normal return. Explicit
-`ExitThread`, loading new TLS modules while other workers run, and the full
-Windows synchronization API still need work.
+the thread function. On Win64, returning from that function, calling
+`ExitThread` and calling `_endthreadex` all run fiber cleanup and invoke
+the startup callbacks in reverse order for thread detach. This gives
+destructors access to static TLS until the kernel releases worker storage.
+The [TLS fixture](../../tests/compat/windows_dll.c) checks both explicit
+exits and normal return. This check does not cover forced termination,
+`FreeLibraryAndExitThread` or callbacks registered by a later plugin load.
 
 `CreateFileMappingA/W` supports unnamed read-only and read/write file
 sections up to 128 MiB. Views of the same section share frames and use

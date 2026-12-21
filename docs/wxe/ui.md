@@ -173,12 +173,44 @@ WXE_WGL_CORE43=1 bash tests/compat/build-pe-wgl.sh build/wxe-mesa/provider/wgl.e
 ```
 
 This variant checks the reported version and profile, clears a single
-cubemap face at mip level one and verifies the returned pixel. It creates
-a second, shared context on a hidden system window and switches back
-to the main window for the remaining checks. Exit 34 means the
-driver could not complete the switch to a core context. Exit 35 means the
-active context did not meet the version or profile requirement. Results
-depend on the adapter and the capabilities exposed through VirGL.
+cubemap face at mip level one and verifies the returned pixel. It also
+round-trips 32-bit floating-point depth values and compiles shaders on
+the main thread and a worker with a shared context on a hidden window.
+Exit 34 means the driver could not switch to a core context. Exit 35
+means the active context did not meet the version or profile requirement.
+Exit 47 indicates a worker failure and exit 50 a depth mismatch.
+
+#### Blender 4.5.18 LTS for Windows
+
+Use the portable x64 archive and verify it against the upstream SHA-256
+list. The tested ZIP had digest
+`a30713554b8fe83e92114d7792a75cbc5204333b6edd886852c82195572a6c34`.
+Run the [background test](../../tests/compat/windows_blender.py) on the
+host to check the version, Cycles CPU render, PNG reload and project
+save/reopen independently of the editor.
+
+```sh
+python3 tests/compat/windows_blender.py --app /path/to/blender-4.5.18-windows-x64 \
+  --output build/blender-check --render
+```
+
+For the interactive test, stage the extracted folder at
+`/System/var/wxe/drive_c/Blender` in a private guest. Place the same
+`opengl32.dll` and `wxe_gallium_wgl.dll` used for the WGL probe next
+to `blender.exe`. Run these commands inside anyOS.
+
+```sh
+wxe setup
+wxe run /System/var/wxe/drive_c/Blender/blender.exe --factory-startup
+```
+
+The WGL probe reported OpenGL 4.3 Core with Mesa 25.0.7 on VirGL
+using the integrated AMD Radeon GPU (Ryzen 9 9950X, radeonsi).
+Clicking Continue in Quick Setup revealed the default cube, grid,
+Outliner and properties. Tab and F3 did not produce visible changes
+in this run. Recheck keyboard input before relying on interactive
+editing. Confirm the renderer and version on each adapter. The editor
+check does not establish Cycles GPU support or installer compatibility.
 
 ### Zink on Vulkan
 
