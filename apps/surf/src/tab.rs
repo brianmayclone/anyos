@@ -1108,7 +1108,9 @@ fn traverse(forward: bool) {
     if !move_within_document(st.active_tab, offset) {
         let st = crate::state();
         st.tabs[st.active_tab].history_pos = pos;
-        navigate(&url);
+        // A redirect during traversal updates the selected history entry.
+        // Appending its final URL would discard the remaining forward path.
+        navigate_with_history(&url, true);
     }
 }
 
@@ -1139,6 +1141,6 @@ pub(crate) fn reload() {
     let st = crate::state();
     let url = st.tabs[st.active_tab].url_text.clone();
     if !url.is_empty() {
-        navigate(&url);
+        navigate_with_history(&url, true);
     }
 }

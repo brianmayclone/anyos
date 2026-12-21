@@ -53,6 +53,19 @@ python3 tests/browser/guest_search.py --disk build/surf-dialog.qcow2 \
   --output build/surf-search
 ```
 
+## History after redirects
+
+This local HTTP fixture redirects the original page on Back, then redirects
+the new destination on Reload. Both actions must preserve the later entry.
+The test checks the displayed pages, toolbar buttons and HTTP request order in
+a private snapshot of the current shared image.
+
+```bash
+python3 tests/browser/guest_history_redirect.py --output build/surf-history-redirect
+```
+
+Use `--surf path/to/Surf` to inject a newly built executable into the snapshot.
+
 ## Worker lifetime and repeated navigation
 
 Use a private overlay of the current shared baseline. Replace the Surf
