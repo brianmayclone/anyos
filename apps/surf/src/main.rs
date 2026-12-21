@@ -3918,6 +3918,12 @@ fn main() {
 
         if devtools::debug_key(key) {
             return;
+        } else if keyboard::history_shortcut(&e) {
+            if key == ui_lib::KEY_LEFT {
+                tab::go_back();
+            } else {
+                tab::go_forward();
+            }
         } else if key == ui_lib::KEY_F11 {
             media::fullscreen::toggle();
         } else if state().fullscreen && key == ui_lib::KEY_ESCAPE {

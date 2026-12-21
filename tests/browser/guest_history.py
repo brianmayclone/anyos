@@ -73,12 +73,16 @@ def exercise(args, port):
             ("back", (86, 73), (185, 122, 78), (False, True)),
             ("forward", (122, 73), (89, 130, 119), (True, True)),
             ("same-url-forward", (122, 73), (114, 76, 168), (True, False)),
+            ("key-back", "alt-left", (89, 130, 119), (True, True)),
+            ("key-forward", "alt-right", (114, 76, 168), (True, False)),
             ("same-url-script-back", (130, 187), (89, 130, 119), (True, True)),
             ("script-back", (130, 187), (185, 122, 78), (False, True)),
             ("script-forward", (330, 187), (89, 130, 119), (True, True)),
             ("script-go", (530, 187), (185, 122, 78), (False, True)),
         ]:
-            if button:
+            if isinstance(button, str):
+                guest.key(button)
+            elif button:
                 mouse(button, "left-down", "left-up")
             mouse((480, 360))
             time.sleep(1)

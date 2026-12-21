@@ -6,6 +6,12 @@ use alloc::string::{String, ToString};
 use libanyui_client as ui;
 use libwebview::js::EventData;
 
+/// Keep the same Alt+Arrow combinations reserved on both event routes.
+pub(crate) fn history_shortcut(event: &ui::KeyEvent) -> bool {
+    event.alt() && !event.ctrl() && !event.shift()
+        && matches!(event.keycode, ui::KEY_LEFT | ui::KEY_RIGHT)
+}
+
 pub(crate) fn receive(control: u32, down: bool) {
     let st = crate::state();
     let index = st.active_tab;
@@ -16,6 +22,9 @@ pub(crate) fn receive(control: u32, down: bool) {
         return;
     }
     let event = ui::get_key_info();
+    if history_shortcut(&event) {
+        return; // Window callback handles the navigation once.
+    }
     let shortcut = char::from_u32(event.keycode)
         .unwrap_or_default()
         .to_ascii_uppercase();
