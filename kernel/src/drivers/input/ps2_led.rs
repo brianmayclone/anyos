@@ -5,6 +5,17 @@ const SET_LEDS: u8 = 0xed;
 const TIMEOUT_MS: u32 = 100;
 const RETRIES: u8 = 2;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Recovery {
+    Idle,
+    EnablePort,
+    EnableReporting,
+    Reply,
+    Passed,
+    Failed,
+    Skipped,
+}
+
 pub(super) struct State {
     queued: Option<u8>,
     byte: Option<u8>,
@@ -12,6 +23,9 @@ pub(super) struct State {
     waiting: bool,
     retries: u8,
     since: u32,
+    recovery: Recovery,
+    recovery_since: u32,
+    led_sent: bool,
 }
 
 impl State {
@@ -23,6 +37,9 @@ impl State {
             waiting: false,
             retries: 0,
             since: 0,
+            recovery: Recovery::Idle,
+            recovery_since: 0,
+            led_sent: false,
         }
     }
 
@@ -37,6 +54,11 @@ impl State {
     pub(super) fn reply(&mut self, status: u8, data: u8, now: u32) -> bool {
         if status & 0xe1 != 1 || !matches!(data, 0xfa | 0xfe | 0xfc | 0xfd) {
             return false;
+        }
+        self.expire_recovery(now);
+        if self.recovery == Recovery::Reply {
+            self.recovery = if data == 0xfa { Recovery::Passed } else { Recovery::Failed };
+            return true;
         }
         self.expire(now);
         if self.waiting {
@@ -61,8 +83,61 @@ impl State {
         }
     }
 
+    pub(super) fn start_recovery(&mut self, received: bool, now: u32) {
+        if self.recovery != Recovery::Idle {
+            return;
+        }
+        // A previous LED command could have a delayed ACK or an outstanding
+        // parameter. Only start recovery on an unused keyboard command stream.
+        self.recovery = if received || self.led_sent {
+            Recovery::Skipped
+        } else {
+            Recovery::EnablePort
+        };
+        self.recovery_since = now;
+    }
+
+    pub(super) fn recovery_status(&self) -> u8 {
+        match self.recovery {
+            Recovery::Idle => 0,
+            Recovery::EnablePort | Recovery::EnableReporting | Recovery::Reply => 1,
+            Recovery::Passed => 2,
+            Recovery::Failed => 3,
+            Recovery::Skipped => 4,
+        }
+    }
+
+    fn expire_recovery(&mut self, now: u32) {
+        if self.recovery_status() == 1 && now.wrapping_sub(self.recovery_since) >= TIMEOUT_MS {
+            self.recovery = Recovery::Failed;
+        }
+    }
+
+    pub(super) fn poll_recovery(&mut self, status: u8, now: u32) -> Option<(u16, u8)> {
+        self.expire_recovery(now);
+        if status & 3 != 0 {
+            return None;
+        }
+        match self.recovery {
+            Recovery::EnablePort => {
+                self.recovery = Recovery::EnableReporting;
+                Some((0x64, 0xae))
+            }
+            Recovery::EnableReporting => {
+                self.recovery = Recovery::Reply;
+                Some((0x60, 0xf4))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn poll(&mut self, status: u8, now: u32) -> Option<u8> {
         self.expire(now);
+        // Serialize LED traffic with the recovery, including a potentially
+        // delayed F4 ACK after a timeout. Failed recovery only disables LEDs.
+        if matches!(self.recovery, Recovery::EnablePort | Recovery::EnableReporting | Recovery::Reply | Recovery::Failed) {
+            return None;
+        }
         if self.byte.is_none() {
             self.mask = self.queued.take()?;
             self.byte = Some(SET_LEDS);
@@ -74,6 +149,7 @@ impl State {
             return None;
         }
         self.waiting = true;
+        self.led_sent = true;
         self.since = now;
         self.byte
     }

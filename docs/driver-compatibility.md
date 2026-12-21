@@ -534,7 +534,7 @@ Companion controller for shared I2C access. Requires matching platform and ACPI 
 <a id="driver-input-i2c_hid"></a>
 ### HID over I²C
 
-Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases.
+Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap.
 
 - **Models** `PNP0C50`
 - **Source** [kernel/src/drivers/input/i2c_hid.rs](../kernel/src/drivers/input/i2c_hid.rs)
@@ -562,11 +562,11 @@ Polled HID transfers require a matching ACPI description, an idle controller and
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Controller and keyboard initialization with optional UEFI K translated notebook sequence and reset fallback. LOQ input pending hardware verification.
+Controller and keyboard initialization with optional UEFI K translated notebook sequence, reset fallback and one late Setup re-enable. LOQ input pending hardware verification.
 
 - **Models** `i8042`
 - **Source** [kernel/src/drivers/input/ps2.rs](../kernel/src/drivers/input/ps2.rs)
-- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/compat/installer_boot.py](../tests/compat/installer_boot.py)
+- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/drivers/ps2_led.rs](../tests/drivers/ps2_led.rs), [tests/compat/installer_boot.py](../tests/compat/installer_boot.py)
 
 <a id="driver-input-mouse"></a>
 ### PS/2 mouse

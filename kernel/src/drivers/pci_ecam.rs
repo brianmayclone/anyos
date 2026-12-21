@@ -31,7 +31,9 @@ impl McfgSegment {
             AmlRegion::Denied
         } else if end <= first || start >= limit {
             AmlRegion::Outside
-        } else if self.segment_group == 0 && start >= first && end <= (start & !4095) + 256 {
+        } else if self.segment_group == 0 && start >= first && (end <= (start & !4095) + 256
+            // RPCF declares the whole function. Accesses remain header-only.
+            || (start & 4095 == 0 && end - start == 4096)) {
             AmlRegion::Header
         } else {
             AmlRegion::Denied

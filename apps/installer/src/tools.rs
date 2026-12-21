@@ -40,9 +40,12 @@ fn system() -> String {
     }
     let flags = sys::sysinfo(21, &mut []);
     if flags != u32::MAX {
+        let late = match (flags >> 16) & 7 {
+            1 => "pending", 2 => "ACK", 3 => "failed", 4 => "skipped", _ => "off",
+        };
         let flag = |mask: u32| if flags & mask != 0 { "yes" } else { "no" };
-        let _ = writeln!(report, "PS/2   keyboard={}   IRQ1={}   poll={}   data={}   port64={:02X}",
-            flag(32), flag(16), flag(1), flag(2), (flags >> 8) & 255);
+        let _ = writeln!(report, "PS/2   keyboard={}   IRQ1={}   poll={}   data={}   port64={:02X}   late={}",
+            flag(32), flag(16), flag(1), flag(2), (flags >> 8) & 255, late);
         let _ = writeln!(report, "PS/2   key in Setup={}   status error={}   discarded AUX={}", flag(128), flag(4), flag(8));
     }
     // Preserve the interpreter's failure context separately from device logs.

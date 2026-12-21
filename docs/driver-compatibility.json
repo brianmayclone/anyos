@@ -2447,10 +2447,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Controller and keyboard initialization with optional UEFI K translated notebook sequence and reset fallback. LOQ input pending hardware verification.",
+    "scope": "Controller and keyboard initialization with optional UEFI K translated notebook sequence, reset fallback and one late Setup re-enable. LOQ input pending hardware verification.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
+      "tests/drivers/ps2_led.rs",
       "tests/compat/installer_boot.py"
     ]
   },
@@ -2484,7 +2485,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases.",
+    "scope": "Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap.",
     "source": "kernel/src/drivers/input/i2c_hid.rs",
     "evidence": [
       "kernel/src/drivers/pci_ecam.rs",

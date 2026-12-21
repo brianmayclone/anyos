@@ -154,3 +154,54 @@ fn repeated_make_does_not_toggle_or_enqueue_more_caps_events() {
     assert!(!keyboard::modifiers().caps_lock);
     assert_eq!(&*legacy::REQUESTS.lock().unwrap(), &[true, false]);
 }
+
+#[test]
+fn late_enable_serializes_leds_and_requires_clean_ack() {
+    let mut led = State::new();
+    led.request(true);
+    led.start_recovery(false, 0);
+    assert_eq!(led.recovery_status(), 1);
+    assert_eq!(led.poll_recovery(1, 1), None);
+    assert_eq!(led.poll(1, 1), None);
+    assert_eq!(led.poll_recovery(0, 2), Some((0x64, 0xae)));
+    assert_eq!(led.poll(0, 2), None);
+    assert_eq!(led.poll_recovery(0, 3), Some((0x60, 0xf4)));
+    assert!(!led.reply(1, 0x1e, 4));
+    assert!(!led.reply(0x21, 0xfa, 4));
+    assert!(led.reply(1, 0xfa, 5));
+    assert_eq!(led.recovery_status(), 2);
+    assert_eq!(led.poll(0, 6), Some(0xed));
+    led.start_recovery(false, 7);
+    assert_eq!(led.recovery_status(), 2);
+}
+
+#[test]
+fn late_enable_skips_existing_input_or_prior_led_transaction() {
+    let mut led = State::new();
+    led.start_recovery(true, 0);
+    assert_eq!(led.recovery_status(), 4);
+    assert_eq!(led.poll_recovery(0, 1), None);
+    let mut led = State::new();
+    led.request(false);
+    assert_eq!(led.poll(0, 0), Some(0xed));
+    led.start_recovery(false, 1);
+    assert_eq!(led.recovery_status(), 4);
+}
+
+#[test]
+fn late_enable_times_out_or_rejects_without_sending_further_commands() {
+    for reply in [None, Some(0xfe), Some(0xfc)] {
+        let mut led = State::new();
+        led.start_recovery(false, u32::MAX - 50);
+        assert_eq!(led.poll_recovery(0, u32::MAX - 49), Some((0x64, 0xae)));
+        assert_eq!(led.poll_recovery(0, u32::MAX - 48), Some((0x60, 0xf4)));
+        if let Some(reply) = reply {
+            assert!(led.reply(1, reply, u32::MAX - 47));
+        }
+        assert_eq!(led.poll_recovery(0, 50), None);
+        assert_eq!(led.recovery_status(), 3);
+        led.request(true);
+        assert!(led.reply(1, 0xfa, 51));
+        assert_eq!(led.poll(0, 52), None);
+    }
+}

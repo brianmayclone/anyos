@@ -33,6 +33,51 @@ static ECAM: Spinlock<Option<McfgSegment>> = Spinlock::new(None);
 pub(crate) fn set_ecam(segment: McfgSegment) {
     *ECAM.lock() = Some(segment);
 }
+// CB-01 SSDT initialization stores GZ13. Suppress that one Preserve
+// transaction during discovery without mapping or programming the EC.
+use core::sync::atomic::{AtomicU8, Ordering};
+static EC_STORE: AtomicU8 = AtomicU8::new(0);
+const EC_READY: u8 = 1;
+const EC_READ: u8 = 2;
+const EC_STORED: u8 = 3;
+
+static BG_LENGTH: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn lenovo_fields(ssdt: &[u8]) -> (bool, bool) {
+    if ssdt.get(10..24) != Some(b"LENOVOCB-01   ") {
+        return (false, false);
+    }
+    let has = |pat: &[u8]| ssdt.windows(pat.len()).any(|w| w == pat);
+    let store = has(b"EMWK\x01GZ13\x01GZ22\x01")
+        && has(b"\x70\x01\x5c\x2f\x05_SB_PC00LPCBEC0_GZ13")
+        && has(b"\x70\x00\x5c\x2f\x05_SB_PC00LPCBEC0_GZ13");
+    // Unpatched firmware placeholder for an optional SystemIO trap.
+    let placeholder = has(b"\x5b\x80BGNV\x00\x0c\x00\x00\xff\xff\x0b\x55\xaa")
+        && has(b"BGMA\x40\x04BGMS\x08BGIA\x10BGIL\x10");
+    (store, placeholder)
+}
+
+pub(crate) fn configure_ec_store(dsdt: &[u8], gz13: bool, bgnv: bool) {
+    let declaration = b"\x5b\x80ECMM\x00\x0c\x00\x04\x0b\xfe\x0b\x00\x10";
+    if gz13 && dsdt.get(10..24) == Some(b"LENOVOCB-01   ")
+        && dsdt.windows(declaration.len()).any(|w| w == declaration)
+    {
+        EC_STORE.store(EC_READY, Ordering::Release);
+        if bgnv {
+            BG_LENGTH.store(1, Ordering::Release);
+        }
+    }
+}
+
+extern "C" {
+    fn uacpi_get_current_init_level() -> u32;
+}
+
+fn loading_tables() -> bool {
+    // UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED
+    unsafe { uacpi_get_current_init_level() == 1 }
+}
+
 static FIRMWARE: Spinlock<Vec<E820Entry>> = Spinlock::new(Vec::new());
 
 pub(crate) fn init(info: &BootInfo) {
@@ -165,7 +210,7 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
                 let Some(page) = used.iter().position(|v| matches!(v, PageUse::Free)) else {
                     return failed;
                 };
-                used[page] = PageUse::Ecam { bdf, len: len as u16 };
+                used[page] = PageUse::Ecam { bdf, len: len.min(256) as u16 };
                 return (BASE + page as u64 * 4096 + (phys & 255)) as *mut u8;
             }
         }
@@ -179,6 +224,16 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
         }) =>
         {
             0x13
+        }
+        _ if phys == 0xfe0b0400 && len == 4096
+            && EC_STORE.load(Ordering::Acquire) == EC_READY && loading_tables() =>
+        {
+            return EC_STORE.as_ptr();
+        }
+        _ if phys == 0xffff0000 && len == 0xaa55
+            && BG_LENGTH.load(Ordering::Acquire) == 1 && loading_tables() =>
+        {
+            return BG_LENGTH.as_ptr();
         }
         _ => {
             crate::serial_verbose_println!("AML region: blocked {:#x}+{} MCFG={:?}", phys, len,
@@ -205,6 +260,23 @@ extern "C" {
 
 #[no_mangle]
 unsafe extern "C" fn anyos_aml_memory_read(ptr: *mut u8, off: usize, width: u8, out: *mut u64) -> u32 {
+    if ptr == BG_LENGTH.as_ptr() {
+        // An unassigned BGIL cannot describe a usable I/O range.
+        if !matches!(off, 11 | 12) || width != 1 || !loading_tables() {
+            return 8;
+        }
+        out.write_unaligned(0);
+        return 0;
+    }
+    if ptr == EC_STORE.as_ptr() {
+        if off != 0x0b || width != 1 || !loading_tables()
+            || EC_STORE.compare_exchange(EC_READY, EC_READ, Ordering::AcqRel, Ordering::Acquire).is_err()
+        {
+            return 8;
+        }
+        out.write_unaligned(0);
+        return 0;
+    }
     if let Some((bdf, len)) = ecam_handle(ptr) {
         if !McfgSegment::aml_read(ptr as usize, len, off, width) {
             return 7; // UACPI_STATUS_INVALID_ARGUMENT
@@ -224,7 +296,16 @@ unsafe extern "C" fn anyos_aml_memory_read(ptr: *mut u8, off: usize, width: u8, 
 
 #[no_mangle]
 unsafe extern "C" fn anyos_aml_memory_write(ptr: *mut u8, off: usize, width: u8, value: u64) -> u32 {
-    if ecam_handle(ptr).is_some() {
+    if ptr == EC_STORE.as_ptr() {
+        if off != 0x0b || width != 1 || value > 1 || !loading_tables()
+            || EC_STORE.compare_exchange(EC_READ, EC_STORED, Ordering::AcqRel, Ordering::Acquire).is_err()
+        {
+            return 8;
+        }
+        crate::serial_verbose_println!("AML region: Lenovo EC GZ13 store suppressed during discovery");
+        return 0;
+    }
+    if ptr == BG_LENGTH.as_ptr() || ecam_handle(ptr).is_some() {
         return 8; // UACPI_STATUS_UNIMPLEMENTED
     }
     uacpi_system_memory_write(ptr, off, width, value)
@@ -309,6 +390,7 @@ fn release(first: usize, mapped: usize, reserved: usize) {
 
 #[no_mangle]
 extern "C" fn uacpi_kernel_unmap(addr: usize, len: usize) {
+    if addr == EC_STORE.as_ptr() as usize || addr == BG_LENGTH.as_ptr() as usize { return; }
     if !(BASE..BASE + PAGES as u64 * 4096).contains(&(addr as u64)) {
         unsafe { uacpi_kernel_free(addr as *mut u8) };
         return;

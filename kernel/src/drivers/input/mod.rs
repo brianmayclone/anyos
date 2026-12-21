@@ -41,6 +41,12 @@ pub(crate) mod legacy {
     const AUX_DISCARDED: u8 = 8;
     const SETUP_STARTED: u8 = 16;
     const SETUP_MAKE: u8 = 128;
+    static LATE_ALLOWED: AtomicBool = AtomicBool::new(false);
+    static LATE_REQUEST: AtomicBool = AtomicBool::new(false);
+
+    pub fn request_late_enable(allowed: bool) {
+        LATE_ALLOWED.store(allowed, Ordering::Release);
+    }
 
     fn observe(flag: u8) {
         if OBSERVED.load(Ordering::Relaxed) & flag == 0 {
@@ -52,7 +58,12 @@ pub(crate) mod legacy {
         // The first installer query marks the start of the input test.
         // Ignore boot-menu key releases and controller replies.
         let seen = OBSERVED.fetch_or(SETUP_STARTED, Ordering::Relaxed);
-        (u32::from(LAST_STATUS.load(Ordering::Relaxed)) << 8)
+        if seen & SETUP_STARTED == 0 && LATE_ALLOWED.load(Ordering::Acquire) {
+            LATE_REQUEST.store(true, Ordering::Release);
+            service();
+        }
+        (u32::from(LEDS.lock().recovery_status()) << 16)
+            | (u32::from(LAST_STATUS.load(Ordering::Relaxed)) << 8)
             | u32::from(seen & (0x0f | SETUP_MAKE))
             | (u32::from(super::keyboard::irq_seen()) << 4)
             | (u32::from(PORTS.load(Ordering::Acquire)) << 5)
@@ -109,9 +120,17 @@ pub(crate) mod legacy {
             }
         }
         if ports & 1 != 0 {
-            let byte = LEDS.lock().poll(status, crate::arch::x86::pit::get_ticks());
-            if let Some(byte) = byte {
-                unsafe { outb(0x60, byte) };
+            let now = crate::arch::x86::pit::get_ticks();
+            let action = {
+                let mut leds = LEDS.lock();
+                if LATE_REQUEST.swap(false, Ordering::AcqRel) {
+                    leds.start_recovery(OBSERVED.load(Ordering::Relaxed) & RECEIVED != 0, now);
+                }
+                leds.poll_recovery(status, now)
+                    .or_else(|| leds.poll(status, now).map(|byte| (0x60, byte)))
+            };
+            if let Some((port, byte)) = action {
+                unsafe { outb(port, byte) };
             }
         }
         READING.store(false, Ordering::Release);

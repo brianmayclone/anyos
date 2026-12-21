@@ -262,6 +262,7 @@ fn register_input_irqs(has_acpi: bool) {
     }
     // A full IRQ chain can still use the timer-driven fallback.
     drivers::input::legacy::enable(detected.0, detected.1);
+    drivers::input::legacy::request_late_enable(requested && uefi && detected.0 && !detected.1);
     drivers::input::legacy::service();
 }
 

@@ -122,6 +122,9 @@ notebook sequence from [Linux atkbd](https://github.com/torvalds/linux/blob/mast
 It disables scanning, sets LEDs and repeat rate, then enables scanning.
 No initial reset, keyboard ID or scan-set command is required. An uncertain
 parameter transaction or failed activation triggers a reset and self-test.
+On the first Setup query, K can re-enable the keyboard port and scanning
+once if no scan data or previous LED command was observed. **late=ACK**
+confirms the command response. That response alone may trigger IRQ1.
 The PS/2 mouse port stays disabled during this test. Native
 set 1 without controller translation is unverified. Without an AT path,
 K requests the bounded standard probe. Both modes leave I²C enabled.
@@ -132,7 +135,12 @@ since boot. **key in Setup** indicates a PS/2 make byte after startup.
 **port64** shows the most recent controller status byte. No key values
 are recorded. **AML region** and **AML attach** identify blocked regions.
 Conventional PCI headers aliased by SystemMemory in a trusted MCFG window
-use read-only PCI configuration transactions without mapping firmware pages. I2C-HID reports the failing AML phase.
+use read-only PCI configuration transactions without mapping firmware pages.
+For matching Lenovo CB-01 tables only, if the normal firmware mapping is
+blocked, namespace loading can suppress the single GZ13 bit update and
+treat the unpatched BGNV trap length as zero. No EC memory is mapped by
+these fallbacks. Runtime field accesses remain unsupported.
+I2C-HID reports the failing AML phase.
 Include the last ACPI AML lines with the table name or method if present.
 Use the normal boot first. If probing causes a shutdown, use **P** and
 external USB input on the next boot. Record the installer version and the

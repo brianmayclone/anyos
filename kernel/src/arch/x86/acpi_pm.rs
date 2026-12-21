@@ -200,6 +200,8 @@ pub fn init(rsdp_hint: u32) {
     let mut fadt = None;
     let mut complete = true;
     let mut remaining = MAX_AML_BYTES;
+    let mut gz13 = false;
+    let mut bgnv = false;
     for (index, &phys) in addresses.iter().enumerate() {
         if addresses[..index].contains(&phys) {
             continue;
@@ -225,6 +227,9 @@ pub fn init(rsdp_hint: u32) {
                     continue;
                 };
                 remaining -= bytes.len();
+                let (store, placeholder) = super::pad_host::lenovo_fields(&bytes);
+                gz13 |= store;
+                bgnv |= placeholder;
                 inspect_aml_table(&bytes);
             }
             _ => {}
@@ -252,6 +257,7 @@ pub fn init(rsdp_hint: u32) {
     *S5_TYPES.lock() = parse_s5_sleep_types(&dsdt);
 
     if complete && dsdt.len() <= remaining {
+        super::pad_host::configure_ec_store(&dsdt, gz13, bgnv);
         *RSDP_PHYS.lock() = Some(rsdp);
     } else {
         crate::serial_verbose_println!("  ACPI PM: AML namespace validation failed");
