@@ -212,6 +212,9 @@ pub fn run(args: &str) {
         // kernel publishes the normal Win32 repeat count in MSG.lParam.
         let ch = match vk {
             8 | 9 | 13 | 27 => vk,
+            // A Ctrl-letter chord produces a control code, never the literal
+            // shortcut letter. Preserve translated AltGr text (Ctrl+Alt).
+            0x41..=0x5a if k.ctrl() && !k.alt() => vk - 0x40,
             _ => k.char_code,
         };
         // Preserve Shift, Control and Alt on the event itself. Looking up

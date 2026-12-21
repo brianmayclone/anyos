@@ -106,12 +106,14 @@ static void unicode_probe(H expected) {
     if (!dc || !TextOutW(dc, 2, 4, received, 5) || !ReleaseDC(expected, dc)) ExitProcess(43);
 }
 #endif
-// For --comma send one comma to the initial window. For other probes,
+// For --comma send a comma, for --ctrl send Ctrl+S to the initial window. For other probes,
 // send A after the green child appears and send A again
 // after it is destroyed to verify routing returns to the root.
 static void key_probe(H expected) {
 #ifdef TEST_COMMA
     const U vk = 0xbc, ch = ','; // VK_OEM_COMMA
+#elif defined(TEST_CTRL)
+    const U vk = 'S', ch = 19; // Ctrl+S must never insert a literal 's'.
 #else
     const U vk = 'A', ch = 'a';
 #endif
@@ -137,6 +139,9 @@ static void key_probe(H expected) {
             if (!key_is_down(vk, 0)) ExitProcess(35);
             seen |= 2;
         }
+#ifdef TEST_CTRL
+        if (message[1] == 0x102 && message[2] != ch) ExitProcess(98);
+#endif
         if (message[1] == 0x102 && message[2] == ch) seen |= 4;
     }
     if (seen != 7) ExitProcess(31);
@@ -456,7 +461,7 @@ void mainCRTStartup(void) {
     H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 160, 160, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
-#ifdef TEST_COMMA
+#if defined(TEST_COMMA) || defined(TEST_CTRL)
     key_probe(root);
     DestroyWindow(root);
     ExitProcess(0);
