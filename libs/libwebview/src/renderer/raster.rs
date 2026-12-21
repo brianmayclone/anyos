@@ -569,7 +569,7 @@ pub(super) fn rasterize_masked_cmd(
     // A solid primitive under uniform opacity needs neither a scratch
     // surface nor a second traversal. Spatial masks and transformed shapes
     // still require the generic compositing path.
-    if cmd.rotation.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+    if cmd.grayscale == 0 && cmd.rotation.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
         && spans::paint_solid(
             buf, stride, buf_h, (cmd.x, draw_y, cmd.w, cmd.h), clip, &cmd.kind, Some(cmd.opacity),
         )
@@ -607,6 +607,17 @@ pub(super) fn rasterize_masked_cmd(
     );
     if cmd.rotation.is_none() {
         premultiply_glyphs(cmd, &mut scratch);
+    }
+    if cmd.grayscale != 0 {
+        let amount = u32::from(cmd.grayscale);
+        for px in &mut scratch {
+            let r = (*px >> 16) & 255;
+            let g = (*px >> 8) & 255;
+            let b = *px & 255;
+            let gray = (2126 * r + 7152 * g + 722 * b + 5000) / 10000;
+            let mix = |v| (v * (10000 - amount) + gray * amount + 5000) / 10000;
+            *px = (*px & 0xff000000) | (mix(r) << 16) | (mix(g) << 8) | mix(b);
+        }
     }
     composite_masked_scratch(
         images,
@@ -1867,6 +1878,7 @@ mod tests {
             masks: Vec::new(),
             rounded_clips: Vec::new(),
             opacity: 128,
+            grayscale: 0,
             rotation: None,
         };
 

@@ -180,6 +180,35 @@ mod tests {
     }
 
     #[test]
+    fn grayscale_filters_child_icons_without_altering_shared_pixels() {
+        let mut page = WebView::new_child_frame(120, 60);
+        page.set_html_no_js(
+            r#"
+            <style>
+                body {margin:0}
+                a {display:block;width:40px;height:12px;
+                    background-image:url("data:image/svg+xml,%3Csvg%2F%3E")}
+            </style>
+            <body><a style="filter:grayscale(1)"></a>
+            <div style="filter:grayscale(50%)"><a></a></div>
+            <a></a></body>
+        "#,
+        );
+        page.set_frame_image_renderers(
+            |_, _, _| None,
+            |_| None,
+            Some(|_| Some((alloc::vec![0xffff0000; 40*12], 40, 12))),
+        );
+        page.refresh_frame_svgs();
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0;120*60];
+        page.snapshot_viewport_pixels(&mut pixels, 120, 60, 0);
+        assert_eq!(pixels[6 * 120 + 5], 0xff363636);
+        assert_eq!(pixels[18 * 120 + 5], 0xff9b1b1b);
+        assert_eq!(pixels[30 * 120 + 5], 0xffff0000);
+    }
+
+    #[test]
     fn child_rechecks_image_sources_after_script_changes() {
         let mut page = WebView::new_child_frame(240, 96);
         page.set_html_no_js("<body><img src='data:image/png;base64,QQ=='></body>");

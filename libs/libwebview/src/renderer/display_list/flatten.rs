@@ -11,6 +11,7 @@ impl DisplayList {
             mask_stack: Vec::new(),
             rounded_clip_stack: Vec::new(),
             opacity_stack: Vec::new(),
+            grayscale: 0,
             rotation_stack: Vec::new(),
             cull_y_range: None,
             selection: None,
@@ -37,6 +38,7 @@ impl DisplayList {
         self.mask_stack.clear();
         self.rounded_clip_stack.clear();
         self.opacity_stack.clear();
+        self.grayscale = 0;
         self.rotation_stack.clear();
         for row in &mut self.tile_cmds {
             row.clear();
@@ -234,7 +236,7 @@ impl DisplayList {
             // parent is opaque and has square corners.
             let clipped_text = matches!(cmd.kind, DrawKind::Text { .. })
                 && (cx, cy, cw, ch) != (cmd.x, draw_y, cmd.w, cmd.h);
-            if cmd.opacity == 255 && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+            if cmd.opacity == 255 && cmd.grayscale == 0 && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
                 && !clipped_text
             {
                 rasterize_draw_cmd(
@@ -386,6 +388,13 @@ impl DisplayList {
             return;
         }
 
+        // Grayscale is a linear color transform. Apply it to each
+        // premultiplied primitive, never to the page behind the subtree.
+        let parent_grayscale = self.grayscale;
+        if bx.filter.grayscale > 0 {
+            let amount = bx.filter.grayscale.min(10000) as u32;
+            self.grayscale += (((10000 - self.grayscale as u32) * amount + 5000) / 10000) as u16;
+        }
         let parent_opacity = self.opacity_stack.last().copied().unwrap_or(255) as i32;
         let effective_opacity =
             ((parent_opacity * bx.opacity.clamp(0, 255) + 127) / 255).clamp(0, 255) as u8;
@@ -1150,6 +1159,7 @@ impl DisplayList {
         if pushed_mask {
             self.mask_stack.pop();
         }
+        self.grayscale = parent_grayscale;
         if pushed_opacity {
             self.opacity_stack.pop();
         }
