@@ -227,6 +227,8 @@ pub mod exit_reason {
     /// Internal control-register access handled by the kernel.
     pub const CR_ACCESS_EMULATED: u32 = 0x106;
     pub const MSR_EMULATED: u32 = 0x107;
+    /// Coherent guest writeback completed by the backend.
+    pub const CACHE_EMULATED: u32 = 0x108;
 }
 
 /// Information returned to userspace after a VM-exit.

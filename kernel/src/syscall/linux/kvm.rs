@@ -464,6 +464,7 @@ fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
         | reason::EXTERNAL_INTERRUPT
         | reason::CPUID_EMULATED
         | reason::CR_ACCESS_EMULATED
+        | reason::CACHE_EMULATED
         | reason::MSR_EMULATED => return linux_err(EINTR),
         _ => {
             crate::serial_verbose_println!(

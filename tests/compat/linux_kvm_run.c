@@ -161,7 +161,7 @@ static int run_guest(int shared, enum probe op) {
         puts("LXE_KVM_SLOT_REUSE_OK");
     }
     // Write after registering the slot to rule out a snapshot of RAM.
-    unsigned char code[] = {0xb8, 0x2a, 0x00, 0xf4}; // mov ax,42; hlt
+    unsigned char code[] = {0xb8, 0x2a, 0x00, 0x0f, 0x09, 0xf4}; // mov ax,42; wbinvd; hlt
     memcpy(ram + bytes - 16, code, sizeof(code));
     if (!shared) {
         pid_t child = fork();
@@ -350,7 +350,7 @@ static int run_guest(int shared, enum probe op) {
         CHECK(regs.rax == 42 && regs.rip == 0xfff7);
         puts("LXE_KVM_MMIO_OK");
     } else {
-        CHECK(regs.rax == 42 && regs.rip == (op == MOV ? 0xfff4 : op == PIO ? 0xfff8 : 0xfff9));
+        CHECK(regs.rax == 42 && regs.rip == (op == MOV ? 0xfff6 : op == PIO ? 0xfff8 : 0xfff9));
     }
     CHECK(munmap(run, size) == 0 && munmap(ram, bytes) == 0);
     CHECK(close(cpu) == 0 && close(vm) == 0 && close(sys) == 0);

@@ -83,25 +83,36 @@ also created an AVM machine, duplicated the machine descriptor, created a
 vCPU, closed the parent descriptors and round-tripped all 18 general
 register fields. The same test passed on Linux KVM.
 
-The [execution test](../../tests/compat/linux_kvm_run.c) registers a writable
-shared memfd, writes x86 instructions at the reset vector, maps the vCPU
-run page and calls `KVM_RUN`. Both Linux KVM and LXE with AMD-V returned
-`KVM_EXIT_HLT`, RAX 42 and RIP 0xfff4. Overlapping slots were rejected and
-the `immediate_exit` flag interrupted entry.
+### What the emulator tests cover
 
-The same probe also passes with a 2 MiB + 4 KiB private anonymous mapping
-spanning two page tables. A forked child changes a byte in its own copy
-without changing the instruction executed by the parent VM. Private guest
-pages stay out of swap for the lifetime of their mapping. On AMD-V the
-probe removes a memory slot, splits it into adjacent slots and joins them
-again before entering the guest. Slot removal on Intel, emulated device
-exits and full Android boot remain open.
+The [execution test](../../tests/compat/linux_kvm_run.c) runs small x86
+programs through `KVM_RUN` on Linux KVM and on LXE with AMD-V. The
+repeatable checks include the following.
+
+| Area | Verified result |
+| --- | --- |
+| Execution | Code at the reset vector runs `MOV`, `WBINVD` and `HLT`. RAX is 42 at RIP 0xfff6. `immediate_exit` interrupts entry. |
+| Guest RAM | Shared memfd and a 2 MiB + 4 KiB private mapping work. An overlapping slot is rejected. Adjacent slots can be split and joined on AMD-V. Forking before or after registration preserves the child's private copy. |
+| CPU state | Guest `CPUID` and `RDMSR` read the supplied values. DS, GDT limit, CR2 and an XMM register survive a round trip. A reserved PAT memory type is rejected. |
+| Clocks | Guest `RDMSR` and `RDTSC` see the vCPU timestamp offset. The [KVM clock records](https://docs.kernel.org/virt/kvm/x86/msr.html) contain versioned wall and per-vCPU time data. |
+| Virtual devices | A guest writes 0x8f to virtual port 0x70 and reads 42 at 0x71. Another transfers 300 bytes via `REP INSB` and `REP OUTSB` with both guard bytes intact. A 16-bit MMIO read returns 42 and a write sends it back through an adjacent register. |
+
+The tests access virtual devices only. On LXE, private guest pages remain
+out of swap while mapped. Slot removal on Intel remains open. The AMD-V
+string and MMIO paths currently handle unpaged firmware. The MMIO path
+shares its x86 MOV decoder with the native AVM monitor.
+
+### Android device boot
 
 The Studio-created AVD requested 12 GiB free on its own volume. With
 `libpulse0` installed and the AVD directory on a separate 28 GiB test
 volume, the headless emulator created its Android filesystems and started
-its bundled QEMU with `-enable-kvm`. A successful preflight does not
-establish Android boot or app execution. See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
+its bundled QEMU with `-enable-kvm`. The BIOS entered 32-bit protected mode,
+read its firmware configuration and accessed the virtual local APIC.
+A later memory registration at 0xfeb80000 failed after a helper fork.
+Resolving copy-on-write pages before pinning let the same BIOS reach
+`WBINVD` at 0xec75e. Full Android boot and app execution remain open.
+See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks
 

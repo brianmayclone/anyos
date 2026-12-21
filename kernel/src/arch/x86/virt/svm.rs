@@ -856,6 +856,24 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
             );
         }
 
+        if kvm && exit_code == VMEXIT_WBINVD {
+            if vmcb.state.cpl != 0 {
+                vmcb.control.event_inj = 13 | (3 << 8) | (1 << 11) | (1 << 31);
+            } else {
+                // All KVM slots use coherent CPU memory. Order prior writes
+                // for device emulation without flushing the host's caches.
+                core::sync::atomic::fence(Ordering::SeqCst);
+                vmcb.state.rip = vmcb.state.rip.wrapping_add(instr_len as u64);
+                vmcb.control.interrupt_shadow &= !1;
+            }
+            return Some(VmExitInfo {
+                reason: super::exit_reason::CACHE_EMULATED,
+                hw_reason: exit_code as u32,
+                instruction_len: instr_len,
+                ..Default::default()
+            });
+        }
+
         // VMLOAD and VMSAVE switch this state. Keep architectural MSRs in
         // the VMCB so SWAPGS and SYSCALL see the guest's current values.
         if exit_code == VMEXIT_MSR {
@@ -1126,7 +1144,7 @@ fn svm_exit_instruction_len(exit_code: u64, vmcb: &Vmcb) -> u32 {
     }
 
     match exit_code {
-        VMEXIT_CPUID | VMEXIT_MSR => 2,
+        VMEXIT_CPUID | VMEXIT_MSR | VMEXIT_WBINVD => 2,
         VMEXIT_HLT => 1,
         VMEXIT_XSETBV | VMEXIT_VMRUN | VMEXIT_VMMCALL => 3,
         _ => 0,
