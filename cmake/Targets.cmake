@@ -348,6 +348,7 @@ add_custom_command(
   DEPENDS
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/Cargo.toml
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/main.rs
+    ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/mode.rs
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/pci.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/pci.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/smbios.rs

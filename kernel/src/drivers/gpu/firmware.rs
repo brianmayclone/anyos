@@ -140,6 +140,10 @@ impl GpuDriver for FirmwareGpu {
 
     fn stats(&self) -> libgpu_abi::adapter::Stats {
         let mut stats = libgpu_abi::adapter::Stats::default();
+        if self.driver_type == "intel" {
+            // Live scanout including row padding, not the PCI aperture or dedicated VRAM.
+            stats.shared_buffers = u64::from(self.pitch) * u64::from(self.modes[0].1);
+        }
         if self.has_accel() { stats.submissions = self.completed_blits; }
         #[cfg(all(target_arch = "x86_64", not(test)))]
         if self.driver_type == "amd" {

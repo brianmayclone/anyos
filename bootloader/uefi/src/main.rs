@@ -87,9 +87,7 @@ const KERNEL_HIGH_MAP_SIZE: u64 = 128 * 1024 * 1024;
 /// the higher-half 2 MiB page mapping can preserve the kernel's 1 MiB LMA.
 const KERNEL_LOAD_CANDIDATES: [u64; 4] = [KERNEL_LOAD_ADDR, 0x0110_0000, 0x0210_0000, 0x0410_0000];
 
-/// Preferred video mode.
-const PREFERRED_WIDTH: usize = 1024;
-const PREFERRED_HEIGHT: usize = 768;
+mod mode;
 
 /// Splash timeout before booting the default entry.
 const BOOT_TIMEOUT_SECONDS: u64 = 5;
@@ -348,8 +346,8 @@ fn main() -> Status {
     // -- Step 1: Set up GOP framebuffer ---------------------------------------
     serial_print("[UEFI] Querying GOP...\n");
     let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>().expect("GOP not available");
-    let gop_pci = gop_location(gop_handle).unwrap_or([0; 3]);
-    let (fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format) = setup_gop(gop_handle);
+    let (gop_pci, intel) = gop_location(gop_handle).unwrap_or(([0; 3], false));
+    let (fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format) = setup_gop(gop_handle, intel);
     serial_print("[UEFI] Framebuffer: ");
     serial_print_hex(fb_addr);
     serial_print(" ");
@@ -609,7 +607,7 @@ fn active_edid(handle: Handle) -> Option<[u8; 128]> {
         && base.iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) == 0).then_some(base)
 }
 
-fn gop_location(gop: Handle) -> Option<[u8; 3]> {
+fn gop_location(gop: Handle) -> Option<([u8; 3], bool)> {
     use uefi::proto::device_path::DevicePath;
     let params = |handle| boot::OpenProtocolParams {
         handle,
@@ -625,7 +623,13 @@ fn gop_location(gop: Handle) -> Option<[u8; 3]> {
     let pci = unsafe {
         boot::open_protocol::<PciIo>(params(handle), boot::OpenProtocolAttributes::GetProtocol).ok()?
     };
-    pci_location(pci.get()?)
+    let io = pci.get()?;
+    let owner = pci_location(io)?;
+    let mut id = 0;
+    let intel = owner == [0xb7, 0, 0x10]
+        && unsafe { (io.read)(io, 2, 0, 1, &mut id) } == Status::SUCCESS
+        && id as u16 == 0x8086;
+    Some((owner, intel))
 }
 
 fn pci_location(io: &PciIo) -> Option<[u8; 3]> {
@@ -637,31 +641,23 @@ fn pci_location(io: &PciIo) -> Option<[u8; 3]> {
     Some([0xb7, bus as u8, (slot << 3 | function) as u8])
 }
 
-fn setup_gop(gop_handle: Handle) -> (u64, u32, u32, u32, u8, FramebufferFormat) {
+fn setup_gop(gop_handle: Handle, intel: bool) -> (u64, u32, u32, u32, u8, FramebufferFormat) {
+    let native = if intel { active_edid(gop_handle).as_ref().and_then(mode::panel) } else { None };
     let mut gop =
         boot::open_protocol_exclusive::<GraphicsOutput>(gop_handle).expect("Failed to open GOP");
 
-    // Try to find 1024x768x32 mode
-    let mut best_mode = None;
-
-    for mode in gop.modes() {
-        let info = mode.info();
-        let (w, h) = info.resolution();
-        let fmt = info.pixel_format();
-
-        if w == PREFERRED_WIDTH && h == PREFERRED_HEIGHT {
-            match fmt {
-                PixelFormat::Bgr | PixelFormat::Rgb => {
-                    best_mode = Some(mode);
-                    break;
-                }
-                _ => {}
-            }
+    let best = gop.modes().filter_map(|m| {
+        let info = m.info();
+        if !matches!(info.pixel_format(), PixelFormat::Bgr | PixelFormat::Rgb) {
+            return None;
         }
-    }
-
-    if let Some(mode) = best_mode {
-        gop.set_mode(&mode).expect("Failed to set GOP mode");
+        let rank = mode::rank(intel, native, info.resolution(), info.stride())?;
+        Some((rank, m))
+    }).max_by_key(|(rank, _)| *rank);
+    if let Some((_, mode)) = best {
+        if gop.set_mode(&mode).is_err() {
+            serial_print("[UEFI] GOP rejected mode, retaining firmware output\n");
+        }
     }
 
     let mode_info = gop.current_mode_info();
