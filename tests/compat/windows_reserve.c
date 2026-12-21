@@ -4,6 +4,10 @@ typedef uint32_t U;
 typedef uint64_t H;
 typedef struct { void *base, *allocation; U initial, pad; H size; U state, protection, kind, tail; } Info;
 #define API __declspec(dllimport)
+API H GetProcessHeap(void);
+API void *HeapAlloc(H, U, H);
+API H HeapSize(H, U, const void *);
+API int HeapFree(H, U, void *);
 API void *VirtualAlloc(void *, H, U, U);
 API U DiscardVirtualMemory(void *, H);
 API H CreateFileMappingW(H, void *, U, U, U, const uint16_t *);
@@ -244,5 +248,16 @@ void mainCRTStartup(void) {
     if (!VirtualProtect(p, 8192, 0x20, &old) || old != 0x40 ||
         !IsBadWritePtr(p + 4096, 1) || p[4096] != 51 ||
         !VirtualFree(p, 0, 0x8000)) ExitProcess(43);
+    // Managed runtimes query interior addresses of page-backed function tables.
+    H heap = GetProcessHeap();
+    p = HeapAlloc(heap, 0, 8193);
+    if (!p || HeapSize(heap, 0, p) != 8193 ||
+        VirtualQuery(p + 4100, &info, sizeof info) != sizeof info ||
+        info.state != 0x1000 || info.kind != 0x20000 || info.protection != 4 ||
+        info.initial != 4 || (H)info.allocation > (H)p ||
+        (H)info.base != (((H)p + 4100) & ~(H)4095) ||
+        (H)info.base + info.size < (H)p + 8193) ExitProcess(44);
+    if (!HeapFree(heap, 0, p) || !VirtualQuery(p, &info, sizeof info) ||
+        info.state != 0x10000) ExitProcess(45);
     ExitProcess(0);
 }

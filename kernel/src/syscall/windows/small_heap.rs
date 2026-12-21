@@ -33,6 +33,7 @@ impl Page {
 #[derive(Default)]
 pub(super) struct Pool {
     pages: BTreeMap<u64, Page>,
+    large: BTreeMap<u64, u64>, // allocation base -> requested size
     available: BTreeSet<(u64, u64)>,
 }
 
@@ -57,6 +58,16 @@ impl Pool {
             self.available.remove(&(stride, base));
         }
         Some(base + slot as u64 * stride)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn bounds(&self, page: u64) -> Option<(u64, u64)> {
+        if self.pages.contains_key(&page) {
+            return Some((page, page + PAGE_SIZE));
+        }
+        let (&start, &size) = self.large.range(..=page).next_back()?;
+        let end = start + super::align_up(size, PAGE_SIZE);
+        (page < end).then_some((start, end))
     }
 
     // Some(0) distinguishes a free or interior slot from a non-pool address.
@@ -97,8 +108,19 @@ pub(super) fn take(size: u64, fresh: Option<u64>) -> Option<u64> {
     with_pool(|pool| pool.take(size, fresh))
 }
 pub(super) fn size(ptr: u64) -> Option<u64> {
-    with_pool(|pool| pool.size(ptr))
+    with_pool(|pool| pool.size(ptr).or_else(|| pool.large.get(&ptr).copied()))
 }
 pub(super) fn release(ptr: u64) -> Option<bool> {
     with_pool(|pool| pool.release(ptr))
+}
+
+pub(super) fn track_large(base: u64, size: u64) -> bool {
+    with_pool(|pool| {
+        pool.large.insert(base, size);
+        Some(())
+    }).is_some()
+}
+
+pub(super) fn release_large(ptr: u64) -> Option<u64> {
+    with_pool(|pool| pool.large.remove(&ptr))
 }

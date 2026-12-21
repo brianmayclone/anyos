@@ -1,7 +1,7 @@
 //! wxe CRT / Win32 helper services.
 //!
 //! These back the C runtime and the higher-level Win32 surface that cmd.exe
-//! relies on: a header-tracked heap, UTF-16 <-> UTF-8 console I/O, environment
+//! relies on: a process-local heap, UTF-16 <-> UTF-8 console I/O, environment
 //! and directory queries, a minimal wide `printf`, and `mem*`. They return
 //! their result directly in RAX (not an NTSTATUS) and are dispatched from
 //! `super::dispatch`. Being a child module, this file can use the parent's
@@ -11,7 +11,7 @@ use super::small_heap;
 use super::{
     align_up, current_process_pd, dos_path_to_native, is_syscall_error, map_fd_handle,
     read_user_cstr_owned, read_user_u16, read_user_u64, read_user_utf16_z, stack_arg,
-    write_u16_raw, write_u32_raw, write_u64_raw, write_user_u32, INVALID_HANDLE_VALUE,
+    write_u16_raw, write_u32_raw, write_user_u32, INVALID_HANDLE_VALUE,
     MAX_NT_IO_COPY, MAX_WXE_STRING, PAGE_SIZE, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
     STD_OUTPUT_HANDLE, WXE_DRIVE_C_ROOT, WXE_PROCESSES, WXE_PROCESS_BLOCK_BASE,
 };
@@ -19,11 +19,10 @@ use crate::syscall::SyscallRegs;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const WXE_HEAP_HEADER: u64 = 16;
 const WXE_HEAP_MAX_BLOCK: u64 = 0x4000_0000; // 1 GiB sanity cap
 
-/// Keep large blocks page-backed with a [mapped length, requested size]
-/// header. Smaller allocations share pages with other slots of the same size.
+/// Large blocks own entire mappings. Smaller allocations share pages with
+/// slots of the same size. Ownership and lengths stay in the process pool.
 pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
     let req = if size == 0 { 1 } else { size };
     if req > WXE_HEAP_MAX_BLOCK {
@@ -40,7 +39,10 @@ pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
             return ptr;
         }
     }
-    let total = align_up(req + WXE_HEAP_HEADER, PAGE_SIZE);
+    let total = align_up(req, PAGE_SIZE);
+    #[cfg(target_arch = "x86_64")]
+    let base = crate::syscall::handlers::map_thread_storage(total, !is_pe32());
+    #[cfg(not(target_arch = "x86_64"))]
     let base = if is_pe32() {
         let address = crate::syscall::handlers::sys_mmap(total as u32);
         if address == u32::MAX { return 0; }
@@ -58,11 +60,11 @@ pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
         unmap(base, total);
         return 0;
     }
-    unsafe {
-        write_u64_raw(base, 0, total);
-        write_u64_raw(base, 8, req);
+    if !small_heap::track_large(base, req) {
+        unmap(base, total);
+        return 0;
     }
-    base + WXE_HEAP_HEADER
+    base
 }
 
 fn unmap(base: u64, total: u64) {
@@ -91,11 +93,10 @@ pub(super) fn wxe_heap_free(ptr: u64) -> u64 {
         }
         return 1;
     }
-    let size = large_size(ptr);
-    if size == 0 {
+    let Some(size) = small_heap::release_large(ptr) else {
         return 0;
-    }
-    unmap(ptr - WXE_HEAP_HEADER, align_up(size + WXE_HEAP_HEADER, PAGE_SIZE));
+    };
+    unmap(ptr, align_up(size, PAGE_SIZE));
     1
 }
 
@@ -125,30 +126,7 @@ pub(super) fn wxe_heap_realloc(ptr: u64, size: u64) -> u64 {
 }
 
 pub(super) fn wxe_heap_size(ptr: u64) -> u64 {
-    small_heap::size(ptr).unwrap_or_else(|| large_size(ptr))
-}
-
-fn large_size(ptr: u64) -> u64 {
-    // Large allocations start one header past a page boundary.
-    // The header lives in user memory. Reject an inconsistent size or
-    // mapping instead of exposing arbitrary preceding data as a length.
-    let Some(base) = ptr.checked_sub(WXE_HEAP_HEADER) else {
-        return 0;
-    };
-    if base == 0 || base % PAGE_SIZE != 0 {
-        return 0;
-    }
-    let Some(header) = crate::syscall::handlers::helpers::copy_user_bytes(base, 16, 16) else {
-        return 0;
-    };
-    let total = u64::from_le_bytes(header[..8].try_into().unwrap());
-    let size = u64::from_le_bytes(header[8..].try_into().unwrap());
-    if !(1..=WXE_HEAP_MAX_BLOCK).contains(&size)
-        || total != align_up(size + WXE_HEAP_HEADER, PAGE_SIZE)
-    {
-        return 0;
-    }
-    size
+    small_heap::size(ptr).unwrap_or(0)
 }
 
 /// WriteConsoleW: convert `count` UTF-16 units to UTF-8 and write to the fd.

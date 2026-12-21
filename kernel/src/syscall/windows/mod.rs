@@ -1453,6 +1453,9 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         let pd = current_process_pd()?;
         let processes = WXE_PROCESSES.lock();
         let process = processes.iter().find(|p| p.pd == pd)?;
+        if let Some((start, end)) = process.pool.bounds(page) {
+            return Some((start, end, 4, 4, false));
+        }
         let (low, high) = process.main_stack;
         let (start, end) = if (low..high).contains(&page) {
             (low, high)
