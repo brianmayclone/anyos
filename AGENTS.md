@@ -19,6 +19,18 @@ have tester and reviewer independently verify the integrated implementation.
 Resolve escalations centrally and summarize results and remaining risks.
 If a role is unavailable, perform its checks directly and disclose any gaps.
 
+## Driver compatibility
+
+Every agent changing device matching, driver functionality or test coverage
+updates the relevant records in `docs/driver-compatibility.json` in the same
+milestone. Coordinate edits with the main agent when several drivers change.
+Split inventory-only, diagnostic and operational matches. Record exact IDs,
+subsystem restrictions, source, scope and test evidence. Host fixtures do
+not prove physical operation. Leave stability null until repeatable runtime
+evidence supports a conclusion. Run `python3 tests/compat/driver_catalog.py --write`
+and `python3 tests/compat/driver_catalog.py --check`. Commit the generated
+Markdown index alongside the JSON.
+
 ## GitHub Issues
 
 - Track development work in [GitHub Issues](https://github.com/brianmayclone/anyos/issues). At the start of a task, search open and closed issues for the same scope. Reuse an existing issue when possible. Automatically open an issue for a new feature, reproducible bug or independent follow-up.
