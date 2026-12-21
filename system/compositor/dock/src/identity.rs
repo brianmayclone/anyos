@@ -52,7 +52,24 @@ pub fn owner(records: &[u8], tid: u32) -> Option<(String, Option<LinuxLaunch>)> 
     }
     // Ignore pthreads and native helper threads.
     if let Some(child) = processes().find(|p| p.parent() == tid && p.0[7] & 1 == 0) {
-        launch.program = child.name().into();
+        // dbus-run-session owns both the private bus and the application.
+        // Match only the direct program, never an editor's helpers or a
+        // terminal's running shell. Refuse ambiguous process snapshots.
+        let program = if child.name() == "dbus-run-session" {
+            let mut candidates = processes().filter(|p| {
+                p.parent() == child.tid() && p.0[7] & 1 == 0
+                    && !matches!(p.name(), "dbus-daemon" | "lxe-tray")
+            });
+            match (candidates.next(), candidates.next()) {
+                (Some(p), None) => Some(p),
+                _ => None,
+            }
+        } else {
+            Some(child)
+        };
+        if let Some(program) = program {
+            launch.program = program.name().into();
+        }
     }
     Some((name.into(), Some(launch)))
 }
@@ -110,6 +127,25 @@ mod tests {
         buf[8..8 + name.len()].copy_from_slice(name.as_bytes());
         buf[60..64].copy_from_slice(&parent.to_le_bytes());
         buf
+    }
+
+    #[test]
+    fn private_bus_does_not_replace_the_desktop_application() {
+        let mut threads = vec![
+            record(10, 0, "lxegui"),
+            record(11, 10, "dbus-run-session"),
+            record(12, 11, "dbus-daemon"),
+            record(13, 11, "qterminal"),
+            record(14, 13, "bash"),
+            record(15, 11, "worker"),
+        ];
+        threads[5][7] = 1;
+        let launch = owner(&threads.concat(), 10).unwrap().1.unwrap();
+        assert_eq!(launch.program, "qterminal");
+        assert_eq!(launch.score("/Applications/QTerminal.app", "lxe_desktop=qterminal.desktop"), 3);
+        assert_eq!(launch.score("/Applications/Bash.app", "lxe_desktop=bash.desktop"), 0);
+        threads.push(record(16, 11, "other"));
+        assert!(owner(&threads.concat(), 10).unwrap().1.unwrap().program.is_empty());
     }
 
     #[test]

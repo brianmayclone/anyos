@@ -1678,6 +1678,7 @@ add_custom_command(
     ${DOCK_SRC_DIR}/Cargo.toml
     ${DOCK_SRC_DIR}/build.rs
     ${DOCK_SRC_DIR}/src/main.rs
+    ${DOCK_SRC_DIR}/src/identity.rs
     ${STDLIB_DEPS}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: dock"
