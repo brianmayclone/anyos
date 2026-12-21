@@ -10,12 +10,16 @@ an empty timeline, then use Generate Script and Render to File on Full project.
 The default requires all 50 frames. Pass --timeline-frames 49 to reproduce
 the short insertion via V in Debian Bookworm. Never infer the timeline
 duration from the MP4 container or the length of the background track.
+
+Use --log on the serial log of a single run to check teardown. Capture
+through Ctrl+Q, Do Not Save, and the return to the shell (or timeout).
 """
 
 import argparse
 from fractions import Fraction
 import json
 from pathlib import Path
+import re
 import subprocess
 import xml.etree.ElementTree as ET
 
@@ -72,11 +76,40 @@ def inspect_mlt(path, clip):
     return entries[0], span(consumer)
 
 
+def check_exit(path):
+    # The render helper double-forks, so follow the successful exec's TID
+    # rather than treating the immediate child's wait status as its result.
+    names = ("dbus-run-session", "dbus-daemon", "kdenlive", "kdenlive_render", "melt-7")
+    launched = {}
+    finished = {}
+    with path.open("rb") as stream:
+        for line in stream:
+            start = re.search(rb"lxe linux execve: tid=(\d+) linux='/usr/bin/([^']+)'", line)
+            if start:
+                name = start[2].decode(errors="replace")
+                if name in names:
+                    check(name not in launched, f"expected one launch of {name}")
+                    launched[name] = int(start[1])
+            end = re.search(rb"lxe exit: tid=(\d+) parent=\d+ code=(-?\d+) ", line)
+            if end and int(end[1]) in launched.values():
+                finished[int(end[1])] = int(end[2])
+    check(set(launched) == set(names), f"missing launches: {sorted(set(names) - launched.keys())}")
+    for name in names:
+        tid = launched[name]
+        print(f"{name} tid={tid} exit={finished.get(tid, 'unobserved')}")
+    check(all(tid in finished for tid in launched.values()), "incomplete process teardown")
+    # dbus-run-session stops its daemon via SIGTERM on normal shutdown.
+    for name in names:
+        if name != "dbus-daemon":
+            check(finished[launched[name]] == 0, f"{name} returned a failure status")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("mlt", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--log", type=Path)
     parser.add_argument("--timeline-frames", type=int, choices=(49, 50), default=50)
     args = parser.parse_args()
     source, _ = probe(args.source)
@@ -88,6 +121,8 @@ def main():
     check(requested == tracks, "render range differs from timeline")
     check(actual == requested, "decoded length differs from MLT render request")
     check(abs(audio - Fraction(actual, 25)) < Fraction(1, 25), "audio differs by at least one frame")
+    if args.log:
+        check_exit(args.log)
     check(tracks == args.timeline_frames, "unexpected insertion length")
 
 
