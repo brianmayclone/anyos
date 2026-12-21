@@ -526,10 +526,9 @@ long WIN(PathCchSkipRoot, 8) PathCchSkipRoot(const u16 *path, const u16 **end) {
 
 // Lexical only. Do not query the filesystem, expand relative paths against
 // the current directory or treat forward slashes as Win32 separators.
-long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity, const u16 *in) {
+static long canonical_path(u16 *out, size_t capacity, const u16 *in, u16 *path, size_t limit) {
     if (!out || !capacity || capacity > 32768 || !in)
         return 0x80070057u;
-    u16 path[260];
     size_t n = 0, root = 0;
     int unc = in[0] == '\\' && in[1] == '\\';
     if (unc && in[2] == '?' && in[3] == '\\') {
@@ -549,11 +548,11 @@ long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity,
         // Protect the server and share from parent traversal.
         for (int i = 0; i < 2; ++i) {
             while (*in && *in != '\\') {
-                if (n >= 259) goto too_long;
+                if (n >= limit - 1) goto too_long;
                 path[n++] = *in++;
             }
             if (!*in) break;
-            if (n >= 259) goto too_long;
+            if (n >= limit - 1) goto too_long;
             path[n++] = *in++;
         }
     } else {
@@ -575,7 +574,7 @@ long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity,
             if (n > root) --n;
             continue;
         }
-        if (len > 256 || n + (n > root) + len >= 260) goto too_long;
+        if (len > 256 || n + (n > root) + len >= limit) goto too_long;
         if (n > root) path[n++] = '\\';
         for (size_t i = 0; i < len; ++i) path[n++] = part[i];
     }
@@ -591,6 +590,45 @@ long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity,
 too_long:
     out[0] = 0;
     return 0x800700ceu;
+}
+
+long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity, const u16 *in) {
+    u16 path[260];
+    return canonical_path(out, capacity, in, path, 260);
+}
+
+long WIN(PathCchCombineEx, 20) PathCchCombineEx(u16 *out, size_t cap, const u16 *base,
+                                              const u16 *more, u32 flags) {
+    // Support default and ALLOW_LONG_PATHS. Both inputs may alias out.
+    if (!out || !cap || cap > 32768 || (!base && !more) || (flags & ~1u))
+        return 0x80070057u;
+    if (!base) base = L"";
+    if (!more) more = L"";
+    const u16 *root;
+    size_t a = 0, b = 0;
+    if ((more[0] == '\\' && more[1] == '\\') || (more[0] && more[1] == ':')) {
+        base = L"";
+    } else if (*more == '\\' && !PathCchSkipRoot(base, &root)) {
+        a = root - base;
+        ++more;
+    }
+    if (!a) while (a < 32768 && base[a]) ++a;
+    while (b < 32768 && more[b]) ++b;
+    int slash = a && b && base[a - 1] != '\\';
+    size_t chars = a + slash + b + 1;
+    if (chars > 32768) {
+        out[0] = 0;
+        return 0x800700ceu;
+    }
+    uintptr_t heap = GetProcessHeap();
+    u16 *buf = HeapAlloc(heap, 0, (chars * 2 + 2) * sizeof(u16));
+    if (!buf) return 0x8007000eu;
+    for (size_t i = 0; i < a; ++i) buf[i] = base[i];
+    if (slash) buf[a++] = '\\';
+    for (size_t i = 0; i <= b; ++i) buf[a + i] = more[i];
+    long result = canonical_path(out, cap, buf, buf + chars, flags ? 32768 : 260);
+    HeapFree(heap, 0, buf);
+    return result;
 }
 #endif
 

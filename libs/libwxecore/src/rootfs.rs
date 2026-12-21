@@ -240,6 +240,7 @@ userenv.dll!ExpandEnvironmentStringsForUserW=forward:wxegdi.dll!ExpandEnvironmen
 userenv.dll!GetUserProfileDirectoryW=forward:wxegdi.dll!GetUserProfileDirectoryW
 api-ms-win-core-path-l1-1-0.dll!PathCchCanonicalize=forward:wxegdi.dll!PathCchCanonicalize
 api-ms-win-core-path-l1-1-0.dll!PathCchSkipRoot=forward:wxegdi.dll!PathCchSkipRoot
+api-ms-win-core-path-l1-1-0.dll!PathCchCombineEx=forward:wxegdi.dll!PathCchCombineEx
 api-ms-win-core-winrt-error-l1-1-0.dll!GetRestrictedErrorInfo=forward:wxegdi.dll!GetRestrictedErrorInfo
 api-ms-win-core-winrt-error-l1-1-0.dll!SetRestrictedErrorInfo=forward:wxegdi.dll!SetRestrictedErrorInfo
 api-ms-win-core-winrt-error-l1-1-0.dll!RoOriginateErrorW=forward:wxegdi.dll!RoOriginateErrorW

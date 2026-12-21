@@ -540,6 +540,19 @@ static __declspec(noinline) void test_path_root(uintptr_t paths) {
         skip_root(L"relative", &root_end) >= 0 || root_end ||
         skip_root(0, &root_end) >= 0 || skip_root(drive, 0) >= 0)
         ExitProcess(585);
+    long (*combine)(Unit *, size_t, const Unit *, const Unit *, unsigned) =
+        GetProcAddress(paths, "PathCchCombineEx");
+    static Unit buf[32] = L"C:\\dir";
+    if (!combine || combine(buf, 32, buf, L"..\\lib", 1) ||
+        buf[3] != 'l' || buf[4] != 'i' || buf[5] != 'b' || buf[6] ||
+        combine(buf, 32, buf, L"\\root", 0) || buf[3] != 'r' || buf[7] ||
+        combine(buf, 32, L"D:\\dir", buf, 0) || buf[0] != 'C' ||
+        combine(buf, 3, 0, L"abc", 1) >= 0 || buf[0])
+        ExitProcess(586);
+    static Unit deep[384];
+    for (unsigned i = 0; i < 300; ++i) deep[i] = i % 2 ? '\\' : 'a';
+    if (combine(deep, 384, L"C:\\", deep, 1) || deep[301] != 'a' || deep[302])
+        ExitProcess(587);
 }
 
 void test_runtime(void) {
