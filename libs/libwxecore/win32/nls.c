@@ -16,15 +16,20 @@ __declspec(dllimport) void SetLastError(u32);
 #endif
 extern int __stdcall GetVersionExW(u32 *);
 
-#ifdef _M_IX86
-#define LEGACY_STRINGS(T, S) \
-    T *WIN(lstrcpyn##S, 12) lstrcpyn##S(T *out, const T *src, int count) { \
+#define BOUNDED_COPY(T, S) \
+    WIN(lstrcpyn##S, 12) T *lstrcpyn##S(T *out, const T *src, int count) { \
         if (!out || !src || count <= 0) return NULL; \
         int n = 0; \
         while (n < count - 1 && src[n]) { out[n] = src[n]; ++n; } \
         out[n] = 0; \
         return out; \
-    } \
+    }
+BOUNDED_COPY(char, A)
+BOUNDED_COPY(u16, W)
+#undef BOUNDED_COPY
+
+#ifdef _M_IX86
+#define LEGACY_STRINGS(T, S) \
     T *WIN(lstrcpy##S, 8) lstrcpy##S(T *out, const T *src) { \
         return lstrcpyn##S(out, src, INT32_MAX); \
     } \

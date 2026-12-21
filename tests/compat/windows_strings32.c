@@ -7,6 +7,8 @@ API uint32_t GetLastError(void);
 API void SetLastError(uint32_t);
 API int lstrlenA(const char *);
 API int lstrlenW(const uint16_t *);
+API char *lstrcpynA(char *, const char *, int);
+API uint16_t *lstrcpynW(uint16_t *, const uint16_t *, int);
 API __declspec(noreturn) void ExitProcess(uint32_t);
 #ifdef _M_IX86
 #define CRT __declspec(dllimport)
@@ -51,7 +53,6 @@ static void crt_strings(void) {
 }
 
 typedef uint16_t W;
-API W *lstrcpynW(W *, const W *, int);
 API W *lstrcatW(W *, const W *);
 API uint32_t GetVersion(void);
 API uint32_t GetWindowsDirectoryW(W *, uint32_t);
@@ -98,6 +99,15 @@ void mainCRTStartup(void) {
         ExitProcess(1);
     if (lstrlenW(0) || lstrlenW(L"") || lstrlenW(pair) != 3 || lstrlenW(L"abc") != 3)
         ExitProcess(2);
+    char clipped[] = "XXXX";
+    uint16_t wide_copy[5] = {0, 0, 0, 1, 123};
+    if (lstrcpynA(clipped, "long", 3) != clipped || clipped[0] != 'l' ||
+        clipped[1] != 'o' || clipped[2] || clipped[3] != 'X' ||
+        lstrcpynA(clipped, "empty", 1) != clipped || clipped[0] || clipped[1] != 'o')
+        ExitProcess(21);
+    if (lstrcpynW(wide_copy, pair, 4) != wide_copy || wide_copy[0] != 'A' ||
+        wide_copy[1] != 0xd83d || wide_copy[2] != 0xde00 || wide_copy[3] ||
+        wide_copy[4] != 123) ExitProcess(22);
     char bytes[8];
     int used = 1;
     // PE32 resolves the legacy code pages to UTF-8. Win64 uses ANSI 1252.
