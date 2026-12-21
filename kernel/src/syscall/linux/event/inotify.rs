@@ -2,7 +2,7 @@
 //! and queues belong to the open file description, including across dup/fork.
 //! No filesystem work or user copies occur under the event locks.
 use super::*;
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 
 pub(crate) const ACCESS: u32 = 0x01;
 pub(crate) const MODIFY: u32 = 0x02;
@@ -21,13 +21,47 @@ const DONT_FOLLOW: u32 = 1 << 25;
 const MASK_CREATE: u32 = 1 << 28;
 const MASK_ADD: u32 = 1 << 29;
 const ONE_SHOT: u32 = 1 << 31;
-pub(crate) const MAX_WATCHES: usize = 128;
+// Account to the native creator, including watches installed via a
+// duplicated or inherited descriptor. The global bound limits kernel
+// allocations across users. No other lock is taken under this lock.
+pub(crate) const MAX_WATCHES: usize = 16_384;
+const MAX_SYSTEM_WATCHES: usize = 32_768;
+static USAGE: Spinlock<(usize, BTreeMap<u16, usize>)> = Spinlock::new((0, BTreeMap::new()));
+
+struct Charge(u16);
+impl Charge {
+    fn new(uid: u16) -> Option<Self> {
+        let mut usage = USAGE.lock();
+        if usage.0 >= MAX_SYSTEM_WATCHES {
+            return None;
+        }
+        let count = usage.1.entry(uid).or_default();
+        if *count >= MAX_WATCHES {
+            return None;
+        }
+        *count += 1;
+        usage.0 += 1;
+        Some(Self(uid))
+    }
+}
+impl Drop for Charge {
+    fn drop(&mut self) {
+        let mut usage = USAGE.lock();
+        if let Some(count) = usage.1.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                usage.1.remove(&self.0);
+            }
+            usage.0 -= 1;
+        }
+    }
+}
 const MAX_EVENTS: usize = 256;
 static ACTIVE: AtomicU32 = AtomicU32::new(0);
 static COOKIE: AtomicU32 = AtomicU32::new(1);
 
 struct PathWatch {
-    path: String,
+    _charge: Charge,
     wd: u32,
     mask: u32,
     directory: bool,
@@ -35,7 +69,9 @@ struct PathWatch {
 
 #[derive(Default)]
 struct State {
-    watches: Vec<PathWatch>,
+    owner: u16,
+    watches: BTreeMap<Arc<str>, PathWatch>,
+    paths: BTreeMap<u32, Arc<str>>,
     next: u32,
     queue: VecDeque<Vec<u8>>,
     sequence: u64,
@@ -116,42 +152,58 @@ impl State {
             self.sequence = self.sequence.wrapping_add(1);
         }
     }
+    fn remove(&mut self, wd: u32) -> bool {
+        let Some(path) = self.paths.remove(&wd) else {
+            return false;
+        };
+        self.watches.remove(&path);
+        self.push(wd, IGNORED, 0, "");
+        true
+    }
+
     fn deliver(&mut self, path: &str, event: u32, cookie: u32, new_path: Option<&str>) {
-        let mut i = 0;
-        while i < self.watches.len() {
-            let watch = &mut self.watches[i];
-            let wd = watch.wd;
-            let direct = path == watch.path;
-            let (mask, name) = if direct {
-                let kind = match event {
-                    DELETE => DELETE_SELF,
-                    0x40 => MOVE_SELF,
-                    0x80 | CREATE => 0,
-                    other => other,
-                };
-                (kind, "")
-            } else if watch.directory && path.rsplit_once('/').is_some_and(|(p, _)| p == watch.path)
-            {
-                (event, path.rsplit('/').next().unwrap_or(""))
-            } else {
-                i += 1;
-                continue;
-            };
-            let selected = watch.mask & mask != 0;
-            let remove = direct && event == DELETE || selected && watch.mask & ONE_SHOT != 0;
-            if direct {
-                if let Some(new) = new_path {
-                    watch.path = String::from(new);
+        // Only the exact path and its immediate parent can match. Keep
+        // delivery cost independent of unrelated project directories.
+        if let Some((parent, name)) = path.rsplit_once('/') {
+            let parent = if parent.is_empty() { "/" } else { parent };
+            if let Some(w) = self.watches.get(parent) {
+                if w.directory && w.mask & event != 0 {
+                    let (wd, once) = (w.wd, w.mask & ONE_SHOT != 0);
+                    self.push(wd, event, cookie, name);
+                    if once {
+                        self.remove(wd);
+                    }
                 }
             }
-            if selected {
-                self.push(wd, mask, if direct { 0 } else { cookie }, name);
+        }
+        let Some(w) = self.watches.get(path) else {
+            return;
+        };
+        let (wd, mask) = (w.wd, w.mask);
+        let kind = match event {
+            DELETE => DELETE_SELF,
+            0x40 => MOVE_SELF,
+            0x80 | CREATE => 0,
+            other => other,
+        };
+        let selected = mask & kind != 0;
+        if selected {
+            self.push(wd, kind, 0, "");
+        }
+        if event == DELETE || selected && mask & ONE_SHOT != 0 {
+            self.remove(wd);
+        } else if let Some(new) = new_path {
+            if let Some(replaced) = self.watches.get(new) {
+                let (old, flags) = (replaced.wd, replaced.mask);
+                if flags & DELETE_SELF != 0 {
+                    self.push(old, DELETE_SELF, 0, "");
+                }
+                self.remove(old);
             }
-            if remove {
-                self.watches.remove(i);
-                self.push(wd, IGNORED, 0, "");
-            } else {
-                i += 1;
+            if let Some(watch) = self.watches.remove(path) {
+                let key: Arc<str> = Arc::from(new);
+                self.paths.insert(wd, key.clone());
+                self.watches.insert(key, watch);
             }
         }
     }
@@ -161,9 +213,13 @@ pub(in crate::syscall::linux) fn init(flags: u32) -> u64 {
     if flags & !(CLOEXEC | NONBLOCK) != 0 {
         return linux_err(EINVAL);
     }
+    let state = State {
+        owner: scheduler::current_thread_uid(),
+        ..State::default()
+    };
     ACTIVE.fetch_add(1, Ordering::Relaxed);
     install(
-        Arc::new(Object::Inotify(Notify(Spinlock::new(State::default())))),
+        Arc::new(Object::Inotify(Notify(Spinlock::new(state)))),
         flags,
     )
 }
@@ -203,7 +259,7 @@ pub(in crate::syscall::linux) fn add(fd: u32, ptr: u64, mask: u32) -> u64 {
         return linux_err(ENOTDIR);
     }
     let mut s = notify.0.lock();
-    if let Some(w) = s.watches.iter_mut().find(|w| w.path == path) {
+    if let Some(w) = s.watches.get_mut(path.as_str()) {
         if mask & MASK_CREATE != 0 {
             return linux_err(EEXIST);
         }
@@ -214,17 +270,25 @@ pub(in crate::syscall::linux) fn add(fd: u32, ptr: u64, mask: u32) -> u64 {
         };
         return w.wd as u64;
     }
-    if s.watches.len() >= MAX_WATCHES || s.next == i32::MAX as u32 {
+    if s.next == i32::MAX as u32 {
         return linux_err(28);
     }
+    let Some(charge) = Charge::new(s.owner) else {
+        return linux_err(28);
+    };
     s.next += 1;
     let wd = s.next;
-    s.watches.push(PathWatch {
-        path,
-        wd,
-        mask,
-        directory,
-    });
+    let key: Arc<str> = Arc::from(path);
+    s.paths.insert(wd, key.clone());
+    s.watches.insert(
+        key,
+        PathWatch {
+            _charge: charge,
+            wd,
+            mask,
+            directory,
+        },
+    );
     wd as u64
 }
 pub(in crate::syscall::linux) fn remove(fd: u32, wd: u32) -> u64 {
@@ -236,11 +300,9 @@ pub(in crate::syscall::linux) fn remove(fd: u32, wd: u32) -> u64 {
         return linux_err(EINVAL);
     };
     let mut s = notify.0.lock();
-    let Some(i) = s.watches.iter().position(|w| w.wd == wd) else {
+    if !s.remove(wd) {
         return linux_err(EINVAL);
-    };
-    s.watches.remove(i);
-    s.push(wd, IGNORED, 0, "");
+    }
     0
 }
 pub(in crate::syscall::linux) fn active() -> bool {

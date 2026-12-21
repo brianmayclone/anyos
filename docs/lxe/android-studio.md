@@ -47,8 +47,7 @@ After **Finish**, open **New Project** and select **Phone and large
 screens → Empty Activity**. With the defaults (Jetpack Compose, minimum
 API 24), the IDE created and opened **My Application**. The first launch
 warned that password storage would use memory because no native keychain
-was available. Studio also warned that external changes may be slow to
-appear. LXE currently permits 128 watched paths per inotify instance.
+was available.
 The project opened in `MainActivity.kt`. The IDE downloaded Gradle
 9.6.0 and synchronized the project with Android Gradle Plugin 9.5.3 and
 Kotlin 2.2.10. The first Gradle sync reported **BUILD SUCCESSFUL in
@@ -106,3 +105,15 @@ nor the app launched.
   file limit could interrupt Gradle with `Too many open files`. A
   [two-process test](../../tests/compat/linux_open_files.c) verifies 1,200
   concurrent opens while retaining the per-process limit of 1,024.
+* Studio previously disabled file watching after exhausting the old
+  128-watch limit. LXE now indexes watches by path and descriptor and
+  allows up to 16,384 watches per native user and 32,768 system-wide.
+  The [inotify test](../../tests/compat/inotify.c) follows a renamed file
+  among 320 watches. On reopening the project, an externally created
+  Kotlin file appeared in the Project tree after returning to the IDE.
+  A second file created with `touch` in Studio's terminal appeared
+  without switching windows. **Generate APKs** succeeded again.
+* One separate reopen aborted in glibc's allocator. Its cause is still
+  unknown. The IDE also reported an error during the successful retest.
+  The log recorded division by zero in `AppIdleMemoryCleaner` when switching
+  windows. Whether that exception caused the notification remains open.

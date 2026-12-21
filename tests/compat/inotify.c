@@ -4,13 +4,49 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); return 1; } } while (0)
 
+// IDEs install many watches and replace targets while rebuilding caches.
+static int project(void) {
+    char dir[] = "/tmp/watches-XXXXXX", path[80], renamed[80];
+    enum { count = 320 };
+    int watches[count], in = inotify_init1(IN_NONBLOCK);
+    CHECK(in >= 0 && mkdtemp(dir));
+    for (int i = 0; i < count; ++i) {
+        snprintf(path, sizeof(path), "%s/%d", dir, i);
+        int fd = open(path, O_CREAT | O_WRONLY | O_EXCL, 0600);
+        CHECK(fd >= 0 && close(fd) == 0);
+        watches[i] = inotify_add_watch(in, path, IN_MOVE_SELF | IN_OPEN);
+        CHECK(watches[i] > 0);
+    }
+    int last = watches[count - 1];
+    snprintf(renamed, sizeof(renamed), "%s/moved", dir);
+    CHECK(!rename(path, renamed));
+    CHECK(inotify_add_watch(in, renamed, IN_OPEN) == last);
+    int fd = open(renamed, O_RDONLY);
+    CHECK(fd >= 0 && !close(fd));
+    CHECK(!inotify_rm_watch(in, last));
+    struct inotify_event events[3];
+    CHECK(read(in, events, sizeof(events)) == sizeof(events));
+    CHECK(events[0].wd == last && events[0].mask == IN_MOVE_SELF);
+    CHECK(events[1].wd == last && events[1].mask == IN_OPEN);
+    CHECK(events[2].wd == last && events[2].mask == IN_IGNORED);
+    CHECK(!close(in) && !unlink(renamed));
+    for (int i = 0; i < count - 1; ++i) {
+        snprintf(path, sizeof(path), "%s/%d", dir, i);
+        CHECK(!unlink(path));
+    }
+    CHECK(!rmdir(dir));
+    return 0;
+}
+
 int main(void) {
+    CHECK(project() == 0);
     const char *path = "/tmp/watched-file", *renamed = "/tmp/watched-renamed";
     unlink(path);
     unlink(renamed);
