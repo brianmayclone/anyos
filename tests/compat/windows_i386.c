@@ -961,6 +961,19 @@ static int template_test(void) {
     SetFocus(details);
     if (!IsDialogMessageW(second, enter) || details_commands != 1 || default_commands)
         return 53;
+    u32 access[7] = {second, 0x106, 'd'};
+    if (!IsDialogMessageW(second, access) || details_commands != 2 || default_commands)
+        return 54;
+    access[2] = 'D';
+    if (!IsDialogMessageA(second, access) || details_commands != 3 || default_commands)
+        return 55;
+    access[2] = 'X'; // &&X is literal text, not an accelerator
+    IsDialogMessageW(second, access);
+    if (details_commands != 3) return 56;
+    access[2] = 'D';
+    if (EnableWindow(details, 0)) return 57;
+    IsDialogMessageA(second, access);
+    if (details_commands != 3 || !EnableWindow(details, 1)) return 58;
     SetFocus(button);
     if (!second || !button || init_count != 2 || EnableWindow(button, 0) ||
         !IsDialogMessageA(second, enter) || default_commands || !EnableWindow(button, 1) ||

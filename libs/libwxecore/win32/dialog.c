@@ -403,7 +403,35 @@ int __stdcall GetMessageW(u32 *, u32, u32, u32);
 int __stdcall TranslateMessage(const u32 *);
 int __stdcall DispatchMessageW(const u32 *);
 
+// Hardware Alt chords are resolved in wxeui. Windows clients may also
+// feed WM_SYSCHAR directly into the dialog message loop.
+static int push_mnemonic(u32 window, u32 key) {
+    if (key >= 'a' && key <= 'z') key -= 'a' - 'A';
+    if (!((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')))
+        return 0;
+    u32 child = GetWindow(window, 5); // GW_CHILD, then GW_HWNDNEXT
+    for (unsigned i = 0; child && i < 128; ++i, child = GetWindow(child, 2)) {
+        if (!(wxe_button_dialog_code(child) & 0x30) ||
+            !IsWindowEnabled(child) || !IsWindowVisible(child))
+            continue;
+        u16 text[256];
+        int n = GetWindowTextW(child, text, 256);
+        for (int j = 0; j + 1 < n && j < 255; ++j) {
+            if (text[j] != '&') continue;
+            u16 c = text[++j]; // && encodes one literal ampersand
+            if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+            if (c != key) continue;
+            u32 id = GetWindowLongW(child, -12) & 0xffff;
+            forward(window, 0x111, id, child);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int dialog_key(u32 window, const u32 *msg) {
+    if (msg[1] == 0x106 && dialog_for(window))
+        return push_mnemonic(window, msg[2]);
     if (msg[1] != 0x100)
         return 0;
     u32 key = msg[2], target = msg[0];
