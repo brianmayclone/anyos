@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT
-"""Generate a small two-block MSZIP fixture with a cross-block reference."""
+"""Generate stored, MSZIP and LZX cabinet fixtures."""
 from struct import pack
 import zlib
 
 
-def block(data, dictionary):
-    encoder = zlib.compressobj(9, wbits=-15, zdict=dictionary)
-    packed = b"CK" + encoder.compress(data) + encoder.flush()
+def block(data, dictionary=None):
+    packed = data
+    if dictionary is not None:
+        encoder = zlib.compressobj(9, wbits=-15, zdict=dictionary)
+        packed = b"CK" + encoder.compress(data) + encoder.flush()
     payload = pack("<HH", len(packed), len(data)) + packed
     # The final partial word uses the reverse byte order.
     checksum = 0
@@ -24,6 +26,14 @@ offset = 36 + 8 + len(entry)
 header = pack("<4sIIIIIBBHHHHH", b"MSCF", 0, offset + len(blocks), 0, 44, 0, 3, 1, 1, 1, 0, 7, 0)
 archive = header + pack("<IHH", offset, 2, 1) + entry + blocks
 print("static unsigned char cabinet[] = {", ",".join(map(str, archive)), "};")
+# Reuse the same file and folder boundaries with no compression.
+stored = block(first) + block(second)
+print("#ifdef _M_IX86")
+plain = header[:8] + pack("<I", offset + len(stored)) + header[12:]
+plain += pack("<IHH", offset, 2, 0) + entry + stored
+print("static const unsigned char stored_cab[] = {", ",".join(map(str, plain)), "};")
+print("#endif")
+
 
 
 def lzx_record(bits):

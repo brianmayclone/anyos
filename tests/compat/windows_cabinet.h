@@ -169,6 +169,13 @@ static int cabinet_test(void) {
     if (FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) ||
         err[0] != 4 || !err[2] || delivered || closed != 5)
         return 0;
+    // A failed copy must leave the context usable for stored folders too.
+    cab_data = stored_cab;
+    cab_size = sizeof stored_cab;
+    delivered = 0;
+    if (!FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) ||
+        delivered != 33792 || err[2] || closed != 6)
+        return 0;
     return FDIDestroy(ctx) && !allocs && setup_cabinet_test();
 }
 #endif
