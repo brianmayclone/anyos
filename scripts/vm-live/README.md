@@ -4,6 +4,8 @@ Start the read-only dashboard before launching the guests from the same
 checkout and user account. A linked Git worktree without a local dashboard
 can publish to the primary checkout by setting a valid
 `ANYOS_VM_PREVIEW_LABEL` such as `WXE/Blender` on the test process.
+The dashboard also accepts `WXE · Blender` with spaces around the middle dot.
+A slash always takes precedence as the group separator.
 Unnamed previews stay local to their checkout.
 
 ```sh

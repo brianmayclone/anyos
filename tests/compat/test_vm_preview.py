@@ -58,6 +58,13 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL="Agent 3 / Steam WXE s6"),
                          {"group": "Agent 3", "name": "Steam WXE s6"})
 
+    def test_middle_dot_between_group_and_name(self):
+        for label, name in (("WXE · console1", "console1"),
+                            ("WXE · PuTTY · dialog", "PuTTY - dialog")):
+            with self.subTest(label=label):
+                self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL=label),
+                                 {"group": "WXE", "name": name})
+
     def test_middle_dot_in_explicit_label(self):
         label = "0 A.D./Windows · Acropolis Bay · gpu78"
         self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL=label),
@@ -68,7 +75,8 @@ class PreviewTests(unittest.TestCase):
 
     def test_invalid_labels_fail_closed(self):
         for label in ("", "A", "A/", "A/../secret", "A/name\n", "A/" + "a" * 49,
-                      "A /  ", " / Test", "A / ../secret", "A /\nTest", "A / B / C"):
+                      "A /  ", " / Test", "A / ../secret", "A /\nTest", "A / B / C",
+                      "A · ..", "A · .hidden", "A ·  ", "A·B", "A · " + "b" * 49):
             with self.subTest(label=label):
                 self.assertIsNone(self.details("log", ANYOS_VM_PREVIEW_LABEL=label))
 
