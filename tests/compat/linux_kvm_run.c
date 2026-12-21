@@ -104,6 +104,11 @@ static int run_guest(int shared, int cpuid) {
     }
     int cpu = ioctl(vm, KVM_CREATE_VCPU, 0);
     CHECK(cpu >= 0);
+    CHECK(ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_MP_STATE) > 0);
+    struct kvm_mp_state mp = {0};
+    CHECK(ioctl(cpu, KVM_GET_MP_STATE, &mp) == 0);
+    CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
+    CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
     if (cpuid) {
         CHECK(set_cpuid(sys, cpu) == 0);
         // mov eax,0x80000002; cpuid; hlt
@@ -122,6 +127,16 @@ static int run_guest(int shared, int cpuid) {
     }
     CHECK(rc == 0);
     CHECK(run->exit_reason == KVM_EXIT_HLT);
+    CHECK(ioctl(cpu, KVM_GET_MP_STATE, &mp) == 0);
+    // Without an in-kernel irqchip Linux may resume a halted vCPU immediately.
+    CHECK(mp.mp_state == KVM_MP_STATE_HALTED || mp.mp_state == KVM_MP_STATE_RUNNABLE);
+    if (mp.mp_state == KVM_MP_STATE_HALTED) {
+        mp.mp_state = KVM_MP_STATE_RUNNABLE;
+        CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
+        CHECK(ioctl(cpu, KVM_GET_MP_STATE, &mp) == 0);
+        CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
+        puts("LXE_KVM_MP_RESUME_OK");
+    }
     struct kvm_regs regs = {0};
     CHECK(ioctl(cpu, KVM_GET_REGS, &regs) == 0);
     CHECK(regs.rax == 42 && regs.rip == (cpuid ? 0xfff9 : 0xfff4));

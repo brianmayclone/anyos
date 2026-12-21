@@ -164,7 +164,7 @@ fn extension(cap: u64) -> u64 {
         10 => 32,
         // Intel still needs EPT invalidation on all CPUs that ran the VM.
         4 | 7 | 21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
-        3 | 105 | 136 => 1,
+        3 | 14 | 105 | 136 => 1,
         _ => 0,
     }
 }
@@ -239,6 +239,8 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
             let ret = match cmd {
                 0x4008ae90 if extension(7) != 0 => cpuid::set(vm.id, *cpu, arg),
                 0xc008ae91 if extension(7) != 0 => cpuid::get(arg, Some((vm.id, *cpu))),
+                0x8004ae98 => mp_state(vm.id, *cpu, arg, false),
+                0x4004ae99 => mp_state(vm.id, *cpu, arg, true),
                 0xae80 if arg == 0 => run(vm.id, *cpu, page),
                 0x8090ae81 => regs(vm.id, *cpu, arg, false),
                 0x4090ae82 => regs(vm.id, *cpu, arg, true),
@@ -323,6 +325,40 @@ fn regs(id: u32, cpu: u32, ptr: u64, write: bool) -> u64 {
     0
 }
 
+fn mp_state(id: u32, cpu: u32, ptr: u64, write: bool) -> u64 {
+    use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+    use virt::VcpuMpState;
+    if write {
+        let Some(bytes) = copy_user_bytes(ptr, 4, 4) else {
+            return linux_err(EFAULT);
+        };
+        let value = u32::from_ne_bytes(bytes[..].try_into().unwrap());
+        let state = match value {
+            0 => VcpuMpState::Runnable,
+            1 => VcpuMpState::Uninitialized,
+            2 => VcpuMpState::InitReceived,
+            3 => VcpuMpState::Halted,
+            _ => return linux_err(EINVAL),
+        };
+        if virt::syscalls::sys_vcpu_set_mp_state(id, cpu, state as u32) != 0 {
+            return linux_err(EIO);
+        }
+    } else {
+        let value = virt::syscalls::sys_vcpu_get_mp_state(id, cpu);
+        let state: u32 = match VcpuMpState::from_u32(value) {
+            Some(VcpuMpState::Runnable) => 0,
+            Some(VcpuMpState::Uninitialized) => 1,
+            Some(VcpuMpState::InitReceived) => 2,
+            Some(VcpuMpState::Halted) => 3,
+            None => return linux_err(EIO),
+        };
+        if !copy_to_user_bytes(ptr, &state.to_ne_bytes(), 4) {
+            return linux_err(EFAULT);
+        }
+    }
+    0
+}
+
 fn set_memory(id: u32, ptr: u64) -> u64 {
     let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, 32, 32) else {
         return linux_err(EFAULT);
@@ -383,6 +419,11 @@ fn run(id: u32, cpu: u32, page: &shm::Object) -> u64 {
     };
     if unsafe { ptr.add(1).read_volatile() } != 0 {
         return linux_err(EINTR);
+    }
+    match virt::VcpuMpState::from_u32(virt::syscalls::sys_vcpu_get_mp_state(id, cpu)) {
+        Some(virt::VcpuMpState::Runnable) => {}
+        Some(_) => return linux_err(EAGAIN),
+        None => return linux_err(EIO),
     }
     let result = match virt::virt_type() {
         virt::VirtType::Vmx => virt::vmx::vcpu_run(id, cpu),
