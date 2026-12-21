@@ -63,6 +63,7 @@ EXPORTS
  GetComputerNameW
  GetCurrentThreadId
  CreateThread
+ ExitThread
  ResumeThread
  GetExitCodeThread
  GetThreadPriority
@@ -226,7 +227,7 @@ EXPORTS
  CopyFileW
 DEF
 llvm-dlltool -m i386:x86-64 -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
-printf 'LIBRARY ucrtbase.dll\nEXPORTS\n wcsftime\n _get_wide_winmain_command_line\n _get_narrow_winmain_command_line\n _wtol\n _errno\n _get_initial_wide_environment\n _wmakepath_s\n _wsplitpath_s\n' > "$tmp/ucrt.def"
+printf 'LIBRARY ucrtbase.dll\nEXPORTS\n _endthreadex\n wcsftime\n _get_wide_winmain_command_line\n _get_narrow_winmain_command_line\n _wtol\n _errno\n _get_initial_wide_environment\n _wmakepath_s\n _wsplitpath_s\n' > "$tmp/ucrt.def"
 printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_s\n strnlen\n tolower\n towlower\n towupper\n iswalpha\n iswspace\n isxdigit\n wcstok_s\n wcsnlen\n wcsncmp\n _wcsnicmp\n _strnicmp\n _strnicmp_l\n wmemcpy_s\n strcpy_s\n wcscspn\n strcspn\n strspn\n' > "$tmp/string.def"
 printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n strtod\n _strtod_l\n atof\n wcstod\n wcstol\n wcstoll\n strtoull\n _itow_s\n' > "$tmp/convert.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n strchr\n' > "$tmp/vcrt.def"
@@ -325,7 +326,7 @@ lld-link /dll /nodefaultlib /entry:attach /base:0x293000000 /out:"$dir/blocked.d
     "$tmp/refused.obj" "$tmp/reject.lib"
 "${compile[@]}" -o "$tmp/client.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/tls.exe" \
-    "$tmp/client.obj" "$tmp/adjacent.lib" "$tmp/kernel32.lib"
+    "$tmp/client.obj" "$tmp/adjacent.lib" "$tmp/kernel32.lib" "$tmp/ucrt.lib"
 
 printf 'LIBRARY KERNEL32.dll\nEXPORTS\n GetCommandLineA\n RaiseException\n AddVectoredExceptionHandler\n RemoveVectoredExceptionHandler\n SetUnhandledExceptionFilter\n RtlCaptureContext\n RtlCaptureStackBackTrace\n RtlPcToFileHeader\n RtlLookupFunctionEntry\n RtlVirtualUnwind\n RtlUnwindEx\n' > "$tmp/seh.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __C_specific_handler\n __std_terminate\n __CxxFrameHandler3\n _CxxThrowException\n __uncaught_exceptions\n __current_exception\n __current_exception_context\n __processing_throw\n __RTDynamicCast\n __RTtypeid\n __AdjustPointer\n __std_exception_copy\n __std_exception_destroy\n' > "$tmp/eh.def"

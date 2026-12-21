@@ -117,6 +117,20 @@ int dllmain(Handle module, U32 reason, void *reserved) {
 IMPORT int dll_ready(void);
 static U32 dynamic_slot, pid, tid;
 static volatile int detached;
+IMPORT void ExitThread(U32);
+IMPORT void _endthreadex(U32);
+
+static U32 explicit_exit(void *crt) {
+    if (data()[1] != 25)
+        return 2;
+    data()[1] = 66;
+    if (crt)
+        _endthreadex(0);
+    else
+        ExitThread(0);
+    return 3;
+}
+
 static int (*plugin_ready)(void);
 static int (*claim_template)(U32);
 static Handle plugin;
@@ -269,6 +283,12 @@ void mainCRTStartup(void) {
         ExitProcess(19);
     if (destructors != 2 || FlsGetValue(fiber) != &slot || !FlsFree(fiber) || destructors != 3)
         ExitProcess(34);
+    for (int crt = 0; crt < 2; crt++) {
+        detached = 0;
+        if (!completed(CreateThread(0, 0, explicit_exit, crt ? &slot : 0, 0, 0)) ||
+            detached != 1)
+            ExitProcess(35 + crt);
+    }
     ExitProcess(43);
 }
 #endif
@@ -278,7 +298,7 @@ static void attach(Handle module, U32 reason, void *reserved) {
     if (slot != 0)
         ExitProcess(60);
     if (reason == 3 && data()[1] == 66)
-        detached = 1;
+        detached++;
 #endif
     if ((reason != 1 && reason != 2) || slot == ~0u || !data() || data()[0] != initial || data()[1])
         return;

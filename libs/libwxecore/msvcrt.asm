@@ -132,6 +132,38 @@ endfunction
     add rsp,64
 %endmacro
 
+; WXE reserves the end of each two-page Win64 TEB for the completed
+; attach list. ExitThread and _endthreadex abandon the worker stack,
+; but must still run TLS destructors before the kernel frees the slots.
+%define WXE_ATTACH_END 0x1fe0
+%define WXE_ATTACH_COUNT 0x1fe8
+
+; r12d holds status. Enter with RSP aligned. Clear the list before
+; invoking callbacks so a nested ExitThread cannot detach twice.
+%macro finish_worker 0
+    xor ebx,ebx
+    xchg rbx,[gs:WXE_ATTACH_COUNT]
+    mov rsi,[gs:WXE_ATTACH_END]
+    release_fiber
+    sub rsp,32
+%%detach:
+    test rbx,rbx
+    jz %%exit
+    sub rsi,16
+    dec rbx
+    mov rcx,[rsi]
+    mov edx,3                       ; DLL_THREAD_DETACH
+    xor r8d,r8d
+    call [rsi+8]
+    jmp %%detach
+%%exit:
+    mov edx,r12d
+    xor r10d,r10d
+    mov eax,2                       ; NtTerminateThread
+    syscall
+    ud2
+%endmacro
+
 ; CreateThread and _beginthreadex share a six-argument Win64 ABI.
 ; The kernel publishes a private stack and TEB before waking the worker.
 function CreateThread
@@ -163,26 +195,12 @@ function CreateThread
     inc rbx
     jmp .attach
 .start:
+    mov [gs:WXE_ATTACH_END],rsi
+    mov [gs:WXE_ATTACH_COUNT],rbx
     mov rcx,r13
     call r12
     mov r12d,eax
-    release_fiber
-.detach:
-    test rbx,rbx
-    jz .exit
-    sub rsi,16
-    dec rbx
-    mov rcx,[rsi]
-    mov edx,3                       ; DLL_THREAD_DETACH
-    xor r8d,r8d
-    call [rsi+8]
-    jmp .detach
-.exit:
-    mov edx,r12d
-    xor r10d,r10d
-    mov eax,2                       ; NtTerminateThread
-    syscall
-    ud2
+    finish_worker
 endfunction
 
 ; Execute in kernelbase, outside the module being released.
@@ -201,12 +219,8 @@ endfunction
 
 function ExitThread
     push rcx
-    release_fiber
-    pop rdx
-    xor r10d,r10d
-    mov eax,2
-    syscall
-    ud2
+    mov r12d,ecx
+    finish_worker
 endfunction
 
 ; The UCRT API sets use one process-local data area. Offsets agree
