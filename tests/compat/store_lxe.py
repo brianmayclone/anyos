@@ -5,7 +5,8 @@ Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The calc variant requires a preloaded LXE base with Pillow on the host.
-The XZoom check covers opening a window. It does not check magnification.
+The claude-progress variant verifies the LXE setup UI and Dock, stopping
+before app installation. The XZoom check covers opening a window. It does not check magnification.
 """
 import argparse
 import re
@@ -36,10 +37,38 @@ def wait_for_code(guest):
         frame.unlink(missing_ok=True)
 
 
+def check_bootstrap(guest, click):
+    # The stock theme draws a blue progress bar at the bottom of Store.
+    # Require pixels in the actual bar, independent of the status text.
+    frame = guest.log.with_name("bootstrap.ppm")
+    try:
+        for _ in range(24):
+            guest.send(f'screendump "{frame}"')
+            header, _, pixels = frame.read_bytes().partition(b"\n255\n")
+            check(b"1024 768" in header, "unexpected display dimensions")
+            if pixels[676 * 3072:686 * 3072].count(bytes((0, 122, 255))) >= 16:
+                break
+            time.sleep(.2)
+        else:
+            guest.screenshot("no-progress")
+            raise TimeoutError("no visible LXE progress bar")
+    finally:
+        frame.unlink(missing_ok=True)
+    guest.screenshot("progress")
+    click(542, 726)  # Terminal on the stock Dock
+    started = guest.wait(rb"spawn: '/Applications/Terminal.app' -> T(\d+) ", 8)
+    tid = re.search(rb"-> T(\d+) $", started)[1]
+    guest.wait(rb"first_present tid=" + tid + rb" win=\d+ size=640x400", 8)
+    # A stalled Dock could deliver the click only after the setup finished.
+    guest.wait(rb"LXE-PROGRESS (?:fetch|unpack|install) ", 15)
+    guest.screenshot("terminal")
+    print("PASS visible LXE bootstrap and responsive Dock during installation")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "calc"), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "calc", "claude-progress"), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -90,7 +119,14 @@ def main():
                     from libreoffice import store_calc
                     store_calc(guest, click)
                     return
-                if args.package == "code":
+                if args.package == "claude-progress":
+                    action = (552, 189)
+                    click(85, 87)
+                    for key in "claude":
+                        guest.key(key)
+                    time.sleep(1)
+                    guest.screenshot("results")
+                elif args.package == "code":
                     action = (553, 410)  # Discover, first editor's pick
                     guest.screenshot("discover")
                 else:
@@ -110,6 +146,9 @@ def main():
                 guest.screenshot("runtime-approval")
                 click(620, 505)
                 guest.wait(rb"LXE-PROGRESS fetch ", 180)
+                if args.package == "claude-progress":
+                    check_bootstrap(guest, click)
+                    return
                 guest.screenshot("progress")
                 for name in ("details", "reopened"):
                     click(919, 659)

@@ -223,12 +223,18 @@ rustc +stable --edition 2021 --test tests/compat/store.rs -o /tmp/store-test
 /tmp/store-test
 python3 tests/compat/store_lxe.py build/anyos-uefi.img
 python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code
+python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package claude-progress
 ```
 
-Both online tests use a fresh desktop in a disposable snapshot. The default
+The online tests use a fresh desktop in a disposable snapshot. The default
 test covers denial and retry,
 opening and reopening package details, both administrator approvals and the
 first XZoom window. [Desktop magnification remains open](https://github.com/brianmayclone/anyos/issues/486).
+
+The Claude progress check uses a fresh image without a preinstalled LXE
+runtime. It checks for a visible progress bar, launches Terminal from the
+Dock and verifies that setup continues after the first Terminal frame.
+It ends the disposable VM before installing Claude.
 
 Use a 6 GiB or larger guest disk for the VS Code test. It starts with
 **Get** in Discover, waits for LXE setup and Microsoft package verification,
