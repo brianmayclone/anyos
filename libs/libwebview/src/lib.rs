@@ -5038,6 +5038,14 @@ impl WebView {
         })
     }
 
+    // A block rebuild only knows the parent dimensions. Fixed descendants
+    // need the viewport alignment pass from a page layout, even when their
+    // wrapper is in flow. Inspect the new boxes since a mutation may have
+    // just inserted the overlay and subtree flags have not been computed yet.
+    fn needs_viewport_alignment(bx: &LayoutBox) -> bool {
+        bx.is_fixed || bx.children.iter().any(Self::needs_viewport_alignment)
+    }
+
     fn reflow_target_child_in_parent(
         &mut self,
         dom: &dom::Dom,
@@ -5080,6 +5088,9 @@ impl WebView {
             self.page_width,
             parent_box.height,
         );
+        if Self::needs_viewport_alignment(&new_child) {
+            return false;
+        }
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut new_child);
         }
@@ -5266,6 +5277,9 @@ impl WebView {
                 child_node,
                 prev,
             ) {
+                if Self::needs_viewport_alignment(&child) {
+                    return false;
+                }
                 new_children.push(child);
             }
         }
@@ -7664,6 +7678,37 @@ mod tests {
             wv.resolved_style_ref(panel).expect("panel after").display,
             Display::Block
         ));
+    }
+
+    #[test]
+    fn fixed_dialog_keeps_viewport_geometry_after_wrapper_mutation() {
+        let mut view = WebView::new_headless(900, 600);
+        view.set_html_no_js(r#"<html><body style="margin:0"><div id="article" style="height:12000px"></div><div id="wrap">
+            <div id="shade" style="position:fixed;top:0;left:0;width:100%;height:100%"></div>
+            <div id="dialog" style="position:fixed;top:15%;left:0;right:0;margin:0 auto;width:600px;height:340px"></div>
+        </div></body></html>"#);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let dialog = find_node_by_id(dom, "dialog");
+        let shade = find_node_by_id(dom, "shade");
+        let check = |view: &WebView| {
+            let root = view.layout_root.as_ref().unwrap();
+            let panel = find_layout_box_by_node(root, dialog).unwrap();
+            assert_eq!((panel.x, panel.y), (150, 90));
+            assert_eq!(find_layout_box_by_node(root, shade).unwrap().height, 600);
+            assert_eq!(view.hit_test_node_viewport(350, 200, 0), Some(dialog));
+        };
+        check(&view);
+        assert!(view.execute_js(&[String::from(
+            "document.getElementById('wrap').style.height='1px'",
+        )]));
+        check(&view);
+        // A structural change in a sibling can also rebuild all children.
+        assert!(view.execute_js(&[String::from(
+            "document.getElementById('article').innerHTML='<p>Title</p>';
+             document.getElementById('wrap').style.height='2px'",
+        )]));
+        check(&view);
     }
 
     #[test]
