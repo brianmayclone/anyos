@@ -1833,5 +1833,650 @@
     "evidence": [
       "tests/drivers/smsc95xx_peer.py"
     ]
+  },
+  {
+    "id": "platform.mei",
+    "name": "Intel Management Engine Interface",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:02E0",
+      "8086:51E0"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Read-only firmware status on 00:16.0. No mailbox transactions.",
+    "source": "drivers/platform/comet.rs",
+    "evidence": [
+      "tests/drivers/intel_platform.rs"
+    ]
+  },
+  {
+    "id": "platform.spi",
+    "name": "Intel PCH SPI",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:02A4",
+      "8086:51A4"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Read-only flash lock monitoring on 00:1F.5. No flash commands.",
+    "source": "drivers/platform/comet.rs",
+    "evidence": [
+      "tests/drivers/intel_platform.rs"
+    ]
+  },
+  {
+    "id": "platform.thermal",
+    "name": "Intel PCH thermal sensor",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:02F9"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Temperature telemetry on 00:12.0 with BAR validation.",
+    "source": "drivers/platform/comet.rs",
+    "evidence": [
+      "tests/drivers/intel_platform.rs"
+    ]
+  },
+  {
+    "id": "platform.processor",
+    "name": "Intel processor thermal sensors",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:1903",
+      "8086:A71D"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Package digital thermal sensor or absolute temperature registers depending on controller. Firmware cooling policy stays in control.",
+    "source": "drivers/platform/comet.rs",
+    "evidence": [
+      "tests/drivers/intel_platform.rs"
+    ]
+  },
+  {
+    "id": "platform.sram",
+    "name": "Intel PCH Shared SRAM",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:02EF",
+      "8086:51EF"
+    ],
+    "classes": [],
+    "models": [],
+    "present": false,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Device Manager identification only. No dedicated driver is bound.",
+    "source": "apps/devicemanager/src/platform_details.rs",
+    "evidence": []
+  },
+  {
+    "id": "power.battery",
+    "name": "ACPI battery",
+    "category": "power",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "PNP0C0A"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Battery discovery and status decoding. Readings depend on the firmware methods supported by the AML interpreter.",
+    "source": "kernel/src/arch/x86/acpi_pm/battery.rs",
+    "evidence": [
+      "tests/drivers/platform.rs"
+    ]
+  },
+  {
+    "id": "platform.tpm2",
+    "name": "Trusted Platform Module 2.0",
+    "category": "platform",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "TPM2",
+      "CRB",
+      "TIS"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "TPM2 table and bounded read-only controller probes. No key management or provisioning.",
+    "source": "drivers/platform/tpm2.rs",
+    "evidence": [
+      "tests/drivers/platform.rs"
+    ]
+  },
+  {
+    "id": "usb.synaptics",
+    "name": "Synaptics fingerprint reader",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [
+      "06CB:00BD"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "GET_VERSION on the matching command interface only. Fingerprint capture and authentication are unavailable.",
+    "source": "drivers/usb/synaptics.rs",
+    "evidence": [
+      "tests/drivers/synaptics.rs"
+    ]
+  },
+  {
+    "id": "storage.ata",
+    "name": "ATA IDE",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "01:01"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "ATA disk access through supported IDE interfaces.",
+    "source": "kernel/src/drivers/storage/ata.rs",
+    "evidence": []
+  },
+  {
+    "id": "storage.ahci",
+    "name": "SATA AHCI",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "01:06:01"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "AHCI controller and SATA disk I/O. Requires a usable AHCI register mapping.",
+    "source": "drivers/storage/ahci/mod.rs",
+    "evidence": []
+  },
+  {
+    "id": "storage.nvme",
+    "name": "NVM Express",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "01:08:02"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "PCI NVMe controller and block namespace I/O.",
+    "source": "kernel/src/drivers/storage/nvme.rs",
+    "evidence": []
+  },
+  {
+    "id": "storage.rts522a",
+    "name": "Realtek RTS522A",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [
+      "10EC:522A"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Read-only one-bit 3.3 V SDHC and SDXC using single-block reads.",
+    "source": "drivers/storage/rts522a/mod.rs",
+    "evidence": []
+  },
+  {
+    "id": "storage.lsi",
+    "name": "LSI Logic Fusion-MPT 53C1030",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [
+      "1000:0030"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Fusion-MPT request and reply queues for SCSI disks.",
+    "source": "kernel/src/drivers/storage/lsi_scsi.rs",
+    "evidence": []
+  },
+  {
+    "id": "audio.ac97",
+    "name": "AC’97 audio",
+    "category": "audio",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "04:01"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Legacy audio controller probe. Codec support depends on the controller.",
+    "source": "kernel/src/drivers/audio/ac97.rs",
+    "evidence": []
+  },
+  {
+    "id": "audio.hda",
+    "name": "High Definition Audio",
+    "category": "audio",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "04:03"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "HDA controller and codec routing. A controller match alone cannot confirm speaker output.",
+    "source": "kernel/src/drivers/audio/hda.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.uhci",
+    "name": "UHCI host controller",
+    "category": "usb",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "0C:03:00"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "source": "drivers/usb/uhci.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.ohci",
+    "name": "OHCI host controller",
+    "category": "usb",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "0C:03:10"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "source": "drivers/usb/ohci.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.ehci",
+    "name": "EHCI host controller",
+    "category": "usb",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "0C:03:20"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "source": "drivers/usb/ehci.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.xhci",
+    "name": "XHCI host controller",
+    "category": "usb",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "0C:03:30"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "source": "drivers/usb/xhci.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.storage",
+    "name": "USB Mass Storage",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "08:02:50",
+      "08:06:50"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Bulk-only transport for ATAPI and transparent SCSI devices.",
+    "source": "drivers/usb/storage.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.uas",
+    "name": "USB Attached SCSI",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "08:06:62"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "One outstanding command on LUN 0. Requires compatible endpoint and stream support.",
+    "source": "drivers/usb/uas.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.hid",
+    "name": "USB Human Interface Devices",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "03"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Boot and report keyboards, mice and selected descriptor-based pointers.",
+    "source": "drivers/usb/hid.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.hub",
+    "name": "USB hub",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "09"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Power, port reset and downstream enumeration.",
+    "source": "drivers/usb/hub.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.acm",
+    "name": "CDC ACM serial",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "02:02:00",
+      "02:02:01",
+      "02:02:02",
+      "02:02:03",
+      "02:02:04",
+      "02:02:05",
+      "02:02:06"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Serial control and data interfaces with a compatible union descriptor.",
+    "source": "drivers/usb/cdc_acm.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.audio",
+    "name": "USB Audio Class",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "01"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Selected UAC1 and UAC2 PCM playback modes on xHCI.",
+    "source": "drivers/usb/audio.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.uvc",
+    "name": "USB Video Class",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "0E"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Mode discovery and on-demand xHCI capture for supported streaming interfaces.",
+    "source": "drivers/usb/xhci/camera.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.bluetooth",
+    "name": "USB Bluetooth HCI",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "E0:01:01"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "One HCI adapter with compatible endpoints. Firmware readiness and radio operation require separate verification.",
+    "source": "kernel/src/drivers/bluetooth/usb_transport.rs",
+    "evidence": []
+  },
+  {
+    "id": "power.fan",
+    "name": "ACPI fan",
+    "category": "power",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "PNP0C0B"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Passive firmware enumeration only. No fan control.",
+    "source": "drivers/platform/acpi_fan.rs",
+    "evidence": []
+  },
+  {
+    "id": "serial.16550",
+    "name": "QEMU PCI 16550A",
+    "category": "serial",
+    "bus": "pci",
+    "devices": [
+      "1B36:0002",
+      "1B36:0003",
+      "1B36:0004"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Optional single, dual and quad UARTs with a compatible I/O BAR.",
+    "source": "drivers/serial/pci16550/src/main.rs",
+    "evidence": []
+  },
+  {
+    "id": "virtio.serial",
+    "name": "VirtIO console",
+    "category": "virtualization",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1003",
+      "1AF4:1043"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Virtual console through the supported VirtIO transport and negotiated features.",
+    "source": "kernel/src/drivers/virtio/serial.rs",
+    "evidence": []
+  },
+  {
+    "id": "virtio.input",
+    "name": "VirtIO input",
+    "category": "virtualization",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1052",
+      "1AF4:1040"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Virtual input through the supported VirtIO transport and negotiated features.",
+    "source": "kernel/src/drivers/virtio/input.rs",
+    "evidence": []
+  },
+  {
+    "id": "virtio.balloon",
+    "name": "VirtIO memory balloon",
+    "category": "virtualization",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1002",
+      "1AF4:1045"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Virtual memory balloon through the supported VirtIO transport and negotiated features.",
+    "source": "kernel/src/drivers/virtio/balloon.rs",
+    "evidence": []
+  },
+  {
+    "id": "virtio.rng",
+    "name": "VirtIO entropy source",
+    "category": "virtualization",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1005",
+      "1AF4:1044"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Virtual entropy source through the supported VirtIO transport and negotiated features.",
+    "source": "kernel/src/drivers/virtio/rng.rs",
+    "evidence": []
+  },
+  {
+    "id": "input.ps2",
+    "name": "PS/2 controller",
+    "category": "input",
+    "bus": "ps2",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "i8042"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Controller and keyboard initialization.",
+    "source": "kernel/src/drivers/input/ps2.rs",
+    "evidence": []
+  },
+  {
+    "id": "input.mouse",
+    "name": "PS/2 mouse",
+    "category": "input",
+    "bus": "ps2",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "PS/2 mouse"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "PS/2 pointer input.",
+    "source": "kernel/src/drivers/input/mouse.rs",
+    "evidence": []
+  },
+  {
+    "id": "input.i2c_hid",
+    "name": "HID over I²C",
+    "category": "input",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "PNP0C50"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Selected ACPI HID descriptors and supported I²C controllers.",
+    "source": "kernel/src/drivers/input/i2c_hid.rs",
+    "evidence": []
   }
 ]
