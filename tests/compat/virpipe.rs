@@ -654,3 +654,29 @@ fn shared_unref_refunds_exactly_one_small_allocation() {
     assert!(budget.fits(FULL_CHARGE));
     assert_eq!(budget.used(), RESOURCE_BUDGET - FULL_CHARGE);
 }
+
+#[test]
+fn shared_render_target_can_exceed_a_single_transfer() {
+    const RGBA4K: u32 = 4096 * 4096 * 4;
+    assert!(shared_size_fits(2, RGBA4K));
+    assert!(!shared_size_fits(2, RGBA4K + 1));
+    assert!(!shared_size_fits(0, RGBA4K));
+    assert!(!shared_size_fits(2, u32::MAX));
+    let half = RGBA4K / 2;
+    assert!(shared_rows(RGBA4K, 0, RGBA4K, 4096, 4096, 4).is_none());
+    assert!(shared_rows(RGBA4K, half, half, 4096, 2048, 4).is_some());
+    assert!(shared_rows(RGBA4K, half + 1, half, 4096, 2048, 4).is_none());
+}
+
+#[test]
+fn tiny_shared_icons_leave_descriptor_headroom() {
+    let mut icon = [2, 104, 10, 16, 16, 1, 1, 0, 0];
+    let cost = resource_charge(true, &icon);
+    assert_eq!(cost, 5);
+    assert!(RESOURCE_BUDGET / cost < 1024 - 200);
+    icon[3] = 65;
+    assert_eq!(resource_charge(true, &icon), 6);
+    icon[3] = 16;
+    icon[7] = 1;
+    assert_eq!(resource_charge(true, &icon), 6);
+}

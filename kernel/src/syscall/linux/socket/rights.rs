@@ -304,7 +304,9 @@ pub(super) fn receive(
 #[cfg(target_arch = "x86_64")]
 pub(super) fn share_buffer(tx: u32, len: u64) -> Result<u64, i32> {
     use crate::fs::{fd_table::FdFlags, vfs};
-    if !(1..=32 * 1024 * 1024).contains(&len) {
+    // A sealed vtest mapping may hold a full 4096² RGBA8 surface.
+    // No single transfer or persistent buffer limit changes with it.
+    if !(1..=64 * 1024 * 1024).contains(&len) {
         return Err(EINVAL);
     }
     let (pid, uid, gid) = scheduler::linux_socket_credentials(None).ok_or(EPERM)?;

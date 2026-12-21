@@ -46,7 +46,7 @@ pub struct Server {
 // descriptor open. Never wait for an unrelated X11 display to disconnect.
 const MAX_CLIENTS: u8 = 8;
 // Large scenes keep many mip chains resident. Bound aggregate mappings per
-// stream separately from the 32 MiB limit on individual shared objects.
+// stream separately from the 64 MiB limit on individual shared objects.
 const SHARED_BUDGET: u64 = 512 << 20;
 
 struct Client<T> {
@@ -357,9 +357,6 @@ impl<T: Stream> Client<T> {
             }
             CREATE | CREATE2 if self.shared == (op == CREATE2) => {
                 let bytes = words.get(10).copied().unwrap_or(0);
-                if bytes as usize > MAX_TRANSFER || !self.can_share(bytes) {
-                    return Err("shared resource too large");
-                }
                 let [handle, target, format, bind, w, h, depth, array, last, samples] = words[..10]
                 else {
                     return Err("invalid resource description");
@@ -368,7 +365,11 @@ impl<T: Stream> Client<T> {
                 let layers = if target == 0 && array == 0 { 1 } else { array };
                 let desc = [target, format, bind, w, h, depth, layers, last, samples];
                 let charge = resource_charge(self.shared, &desc);
-                let reject = if handle == 0 {
+                let reject = if !shared_size_fits(target, bytes) {
+                    Some("shared resource too large")
+                } else if !self.can_share(bytes) {
+                    Some("shared resource budget exceeded")
+                } else if handle == 0 {
                     Some("zero VirGL resource handle")
                 } else if self.resources.contains_key(&handle) {
                     Some("duplicate VirGL resource handle")

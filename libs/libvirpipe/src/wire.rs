@@ -4,6 +4,14 @@
 use super::Result;
 
 pub const MAX_TRANSFER: usize = 32 * 1024 * 1024;
+
+/// Non-buffer resources may need a full 4096² RGBA8 shared backing
+/// even when the GPU renders into it without a CPU upload. The mapping
+/// size is distinct from the per-message byte limit in shared_rows.
+pub fn shared_size_fits(target: u32, bytes: u32) -> bool {
+    let limit = if target == 0 { MAX_TRANSFER } else { 64 << 20 };
+    bytes as usize <= limit
+}
 pub const CREATE: u32 = 2;
 pub const UNREF: u32 = 3;
 pub const GET: u32 = 4;
@@ -616,8 +624,8 @@ impl Blob {
 /// Count up to eight 1024² textures or 1 MiB buffers per slot. Their
 /// combined size stays below a full 16M-texel image or 32 MiB buffer.
 /// Shared v2 textures and buffers also consume one descriptor each. Give
-/// small ones a modest discount only: 4096 / 6 = 682 leaves at least a
-/// third of a 1024-entry table for other uses on a single stream. The
+/// tiny single-level icons at most 4096 / 5 = 819 slots, leaving over
+/// 200 of 1024 descriptors for other uses on a single stream. The
 /// independent byte budget still applies to every shared mapping.
 pub const FULL_CHARGE: u32 = 8;
 pub const RESOURCE_BUDGET: u32 = 512 * FULL_CHARGE;
@@ -625,6 +633,7 @@ pub fn resource_charge(shared: bool, desc: &[u32; 9]) -> u32 {
     match *desc {
         [0, _, _, 1..=1_048_576, 1, 1, 1, 0, 0] if !shared => 1,
         [2, _, _, 1..=1024, 1..=1024, 1, 1, _, 0 | 1] if !shared => 1,
+        [2, _, _, 1..=64, 1..=64, 1, 1, 0, 0] if shared => 5,
         [0, _, _, 1..=262_144, 1, 1, 1, 0, 0]
         | [2, _, _, 1..=512, 1..=512, 1, 1, _, 0 | 1] if shared => 6,
         _ => FULL_CHARGE,
