@@ -1,5 +1,5 @@
 //! GPIO interrupt source for firmware-described HID-over-I2C devices.
-//! The first supported controller family is Intel Tiger Lake-LP.
+//! Supported Intel LP layouts are selected by the GPIO controller HID.
 
 mod pins;
 use crate::arch::x86::ioapic;
@@ -64,11 +64,15 @@ pub(super) struct ClaimedLine {
 
 impl ClaimedLine {
     pub(super) fn claim(target: Target) -> Option<Self> {
-        if target.active_high || !matches!(&target.controller, b"INTC1055" | b"INT34C5\0") {
+        if target.active_high {
             return None;
         }
-        let pin = pins::locate(target.pin)?;
-        for (i, &(base, len)) in target.regions.iter().enumerate() {
+        let (pin, windows) = match &target.controller {
+            b"INTC1055" | b"INT34C5\0" => (pins::locate(target.pin)?, 4),
+            b"INT34BB\0" if target.regions[3] == (0, 0) => (pins::locate_cnl(target.pin)?, 3),
+            _ => return None,
+        };
+        for (i, &(base, len)) in target.regions[..windows].iter().enumerate() {
             let end = base.checked_add(len)?;
             if !(0xf000_0000..0x1_0000_0000).contains(&base)
                 || end > 0x1_0000_0000
@@ -89,7 +93,9 @@ impl ClaimedLine {
 
         // The touchpad owns its individual GpioInt pin, not the community
         // interrupt. On shared parents sample the existing input only.
-        if target.shared_parent {
+        // On INT34BB always sample an existing input. Do not program its
+        // pin configuration or interrupt registers even on exclusive parents.
+        if target.shared_parent || windows == 3 {
             let (base, len) = target.regions[pin.community];
             let regs = Mmio(DeviceMapping::new(base, len as usize)?);
             return Some(Self {

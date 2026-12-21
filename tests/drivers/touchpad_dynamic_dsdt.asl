@@ -4,6 +4,7 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "DYNAMICP", 1)
 {
     Scope (\_SB) {
         Name (DMOD, One)
+        Name (CMOD, Zero)
         Method (_OSC, 4, Serialized) {
             CreateDWordField (Arg3, 0, STAT)
             CreateDWordField (Arg3, 4, SUPP)
@@ -52,15 +53,28 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "DYNAMICP", 1)
                 Name (_STA, 0x0F)
             }
             Device (GPIO) {
-                Name (_HID, "INTC1055")
+                Method (_HID, 0, NotSerialized) {
+                    If (CMOD) { Return ("INT34BB") }
+                    Return ("INTC1055")
+                }
                 Name (_STA, 0x0F)
-                Name (_CRS, ResourceTemplate () {
+                Name (CRES, ResourceTemplate () {
+                    Memory32Fixed (ReadWrite, 0xFD6E0000, 0x10000)
+                    Memory32Fixed (ReadWrite, 0xFD6D0000, 0x10000)
+                    Memory32Fixed (ReadWrite, 0xFD6B0000, 0x10000)
+                    Interrupt (ResourceConsumer, Level, ActiveLow, Shared) { 0x1E }
+                })
+                Name (TRES, ResourceTemplate () {
                     Memory32Fixed (ReadWrite, 0xFD6E0000, 0x10000)
                     Memory32Fixed (ReadWrite, 0xFD6D0000, 0x10000)
                     Memory32Fixed (ReadWrite, 0xFD6B0000, 0x10000)
                     Memory32Fixed (ReadWrite, 0xFD6A0000, 0x10000)
                     Interrupt (ResourceConsumer, Level, ActiveLow, Shared) { 0x1E }
                 })
+                Method (_CRS, 0, NotSerialized) {
+                    If (LEqual (CMOD, One)) { Return (CRES) }
+                    Return (TRES)
+                }
             }
         }
     }

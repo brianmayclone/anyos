@@ -181,3 +181,28 @@ fn shared_parent_stuck_level_needs_explicit_rearm() {
         assert_eq!(line.take(), Some(false));
     }
 }
+
+#[test]
+fn cannon_lake_lp_uses_three_windows_and_samples_physical_pads_only() {
+    for (number, community, pad) in [
+        (0, 0, 0), (24, 0, 24), (32, 0, 25), (57, 0, 50), (64, 0, 51), (71, 0, 58),
+        (96, 1, 0), (120, 1, 24), (128, 1, 25), (151, 1, 48), (160, 1, 49), (183, 1, 72),
+        (256, 2, 0), (279, 2, 23), (288, 2, 24), (311, 2, 47),
+    ] {
+        let pin = pins::locate_cnl(number).unwrap();
+        assert_eq!((pin.community, pin.pad), (community, pad));
+    }
+    for hole in [25, 31, 58, 72, 95, 121, 152, 184, 192, 224, 255, 280, 312, 352, u16::MAX] {
+        assert!(pins::locate_cnl(hole).is_none());
+    }
+    let pin = pins::locate_cnl(288).unwrap();
+    assert_eq!((pin.ownership, pin.host_ownership, pin.enable), (0x2c, 0xb4, 0x124));
+    let mut regs = bank(pin);
+    let cfg = 0x700 + 24 * 16;
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(true));
+    regs.data.insert(cfg, 1 << 8 | 2);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(false));
+    regs.data.insert(pin.ownership, 1);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+    assert!(regs.writes.is_empty());
+}

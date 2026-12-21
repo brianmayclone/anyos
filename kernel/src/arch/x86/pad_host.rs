@@ -49,6 +49,11 @@ unsafe extern "C" fn anyos_pad_gpio_regions(regions: *const GpioWindows) -> bool
     }
     let ranges = regions.read_unaligned();
     for (idx, &[base, length]) in ranges.iter().enumerate() {
+        // INT34BB has three windows. Its unused fourth slot stays empty
+        // and can never contain a nonempty SystemMemory mapping.
+        if idx == 3 && base == 0 && length == 0 {
+            continue;
+        }
         let Some(end) = base.checked_add(length) else {
             return false;
         };

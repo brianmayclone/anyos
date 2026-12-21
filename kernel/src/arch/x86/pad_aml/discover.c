@@ -100,27 +100,33 @@ static uacpi_bool irq_valid(uacpi_resource_extended_irq *irq, uacpi_bool shared)
         irq->num_irqs == 1 && !irq->source.length;
 }
 
+// Require the controller's actual _HID. A compatible _CID alone cannot
+// establish either the pad layout or the number of community windows.
+static const char cnl_lp_id[] = "INT34BB";
+static const char *gpio_ids[] = {"INTC1055", "INT34C5", cnl_lp_id, UACPI_NULL};
+
 static uacpi_bool read_gpio_info(uacpi_namespace_node *node, struct pad_info *out)
 {
     uacpi_id_string *id;
     uacpi_resources *rs;
     unsigned count = 0;
     uacpi_bool irq = UACPI_FALSE, ok = UACPI_FALSE;
-    static const char *ids[] = {"INTC1055", "INT34C5", UACPI_NULL};
-    if (!uacpi_device_matches_pnp_id(node, ids) || !usable(node) ||
+    if (!uacpi_device_matches_pnp_id(node, gpio_ids) || !usable(node) ||
         uacpi_eval_hid(node, &id) != UACPI_STATUS_OK)
         return UACPI_FALSE;
-    const char *expected = id->size == 9 ? "INTC1055" : "INT34C5";
-    uacpi_bool exact = id->size == 8 || id->size == 9;
-    for (unsigned i = 0; exact && i < id->size; ++i)
-        exact = id->value[i] == expected[i];
-    if (!exact) {
-        uacpi_free_id_string(id);
-        return UACPI_FALSE;
+    unsigned windows = 0;
+    for (unsigned i = 0; gpio_ids[i]; ++i) {
+        const char *expected = gpio_ids[i];
+        unsigned n = 0;
+        while (n < id->size && expected[n] && id->value[n] == expected[n]) ++n;
+        if (n + 1 == id->size && !expected[n] && !id->value[n]) {
+            windows = expected == cnl_lp_id ? 3 : 4;
+            for (unsigned j = 0; j < n; ++j) out->controller[j] = expected[j];
+            break;
+        }
     }
-    for (unsigned i = 0; i < id->size - 1; ++i) out->controller[i] = id->value[i];
     uacpi_free_id_string(id);
-    if (uacpi_get_current_resources(node, &rs) != UACPI_STATUS_OK)
+    if (!windows || uacpi_get_current_resources(node, &rs) != UACPI_STATUS_OK)
         return UACPI_FALSE;
     for (uacpi_resource *r = rs->entries; r->type != UACPI_RESOURCE_TYPE_END_TAG; r = UACPI_NEXT_RESOURCE(r)) {
         if (r->type == UACPI_RESOURCE_TYPE_FIXED_MEMORY32) {
@@ -128,7 +134,7 @@ static uacpi_bool read_gpio_info(uacpi_namespace_node *node, struct pad_info *ou
             uacpi_u64 end = (uacpi_u64)m->address + m->length;
             if (m->address < 0xf0000000u || end > 0x100000000ull ||
                 m->length < 4096 || m->length > 65536 ||
-                (m->address & 4095) || (m->length & 4095) || count >= 4)
+                (m->address & 4095) || (m->length & 4095) || count >= windows)
                 goto done;
             for (unsigned i = 0; i < count; ++i) {
                 uacpi_u64 start = out->regions[i][0];
@@ -145,7 +151,7 @@ static uacpi_bool read_gpio_info(uacpi_namespace_node *node, struct pad_info *ou
             irq = UACPI_TRUE;
         } else goto done;
     }
-    ok = count == 4 && irq;
+    ok = count == windows && irq;
 done:
     uacpi_free_resources(rs);
     return ok;
@@ -158,7 +164,6 @@ done:
 static void prepare_gpio(struct initialization *state, uacpi_namespace_node *bridge)
 {
     if (state->gpio) return;
-    static const char *ids[] = {"INTC1055", "INT34C5", UACPI_NULL};
     uacpi_namespace_node *scopes[] = {bridge, uacpi_namespace_node_parent(bridge)};
     uacpi_namespace_node *found = UACPI_NULL;
     for (unsigned i = 0; i < 2; ++i) {
@@ -166,7 +171,7 @@ static void prepare_gpio(struct initialization *state, uacpi_namespace_node *bri
         uacpi_status st;
         if (!scopes[i]) continue;
         while ((st = uacpi_namespace_node_next_typed(scopes[i], &iter, UACPI_OBJECT_DEVICE_BIT)) == UACPI_STATUS_OK) {
-            if (!uacpi_device_matches_pnp_id(iter, ids) || !usable(iter)) continue;
+            if (!uacpi_device_matches_pnp_id(iter, gpio_ids) || !usable(iter)) continue;
             if (found) return;
             found = iter;
         }

@@ -1,4 +1,4 @@
-//! Intel Tiger Lake-LP GPIO pad register layout.
+//! Intel LP GPIO pad register layout.
 //! ACPI GPIO numbers are sparse group offsets, not IOAPIC GSIs.
 
 pub(super) trait Registers {
@@ -47,8 +47,19 @@ pub(super) struct Pin {
     lock: u32,
 }
 
+#[path = "../../../../../../drivers/input/intel_cnl_gpio.rs"]
+mod cnl;
+
 pub(super) fn locate(pin: u16) -> Option<Pin> {
-    for (community, groups) in GROUPS.iter().enumerate() {
+    locate_in(pin, &GROUPS)
+}
+
+pub(super) fn locate_cnl(pin: u16) -> Option<Pin> {
+    locate_in(pin, &cnl::GROUPS)
+}
+
+fn locate_in(pin: u16, layout: &[&[(u16, u32)]]) -> Option<Pin> {
+    for (community, groups) in layout.iter().enumerate() {
         let mut pad = 0;
         let mut ownership_words = 0;
         for (index, &(base, size)) in groups.iter().enumerate() {
@@ -100,7 +111,7 @@ impl Pin {
             return None;
         }
 
-        // Tiger Lake-LP has a four-DWORD pad register stride. Reject old
+        // These LP controllers have a four-DWORD pad register stride. Reject old
         // and newer incompatible controller revisions and out-of-range PADBAR.
         let revision = regs.read(0) >> 16;
         if !(0x92..0x110).contains(&revision) {

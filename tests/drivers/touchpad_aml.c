@@ -18,7 +18,7 @@ static struct {
     uint8_t entries[24];
 } xsdt;
 static uint8_t dsdt[4096], ssdt[4096], powered, gpio_select;
-static uacpi_bool gpio_registered;
+static uacpi_bool gpio_registered, cnl;
 /* A late SSDT that fails during module-level AML execution. The Divide
    operands are One, Zero and two NullName targets. */
 static struct {
@@ -182,7 +182,7 @@ uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[4][2])
 {
     const uacpi_u64 expected[][2] = {
         {0xFD6E0000, 0x10000}, {0xFD6D0000, 0x10000},
-        {0xFD6B0000, 0x10000}, {0xFD6A0000, 0x10000},
+        {0xFD6B0000, 0x10000}, {cnl ? 0 : 0xFD6A0000, cnl ? 0 : 0x10000},
     };
     assert(!gpio_registered);
     assert(!memcmp(regions, expected, sizeof expected));
@@ -202,8 +202,8 @@ static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value)
     assert(info.slot == 21 && info.function == 0);
     assert(info.hz == 400000 && info.address == address && info.descriptor == descriptor_value);
     assert(info.gpio && info.pin == 32 && info.gsi == 30 && info.shared_parent);
-    assert(!memcmp(info.controller, "INTC1055", 8));
-    assert(info.regions[0][0] == 0xFD6E0000 && info.regions[3][1] == 0x10000);
+    assert(!memcmp(info.controller, cnl ? "INT34BB" : "INTC1055", 8));
+    assert(info.regions[0][0] == 0xFD6E0000 && info.regions[3][1] == (cnl ? 0 : 0x10000));
     assert(powered == 0x81);
     assert(gpio_registered);
 }
@@ -303,6 +303,21 @@ int main(int argc, char **argv)
     assert(offer == 2 && !detected && !powered && !gpio_registered);
     verify_enabled(1, 0x2c, 0x1234);
     verify_enabled(0, 0x2d, 0x4321);
+    // Exercise both controllers through the same dynamic HID-over-I2C SSDT.
+    size_t i;
+    for (i = 36; i + 5 < dsdt_len && memcmp(dsdt + i, "\x08" "CMOD", 5); ++i) {}
+    assert(i + 5 < dsdt_len);
+    cnl = 1;
+    dsdt[i + 5] = 1;
+    verify_enabled(1, 0x2c, 0x1234);
+    dsdt[i + 5] = 0xff; // INT34BB with a Tiger Lake window layout
+    tables(1, 1);
+    detected = 1;
+    struct pad_info invalid = {0};
+    assert(anyos_firmware_discover(&invalid, &detected, NULL) == UACPI_STATUS_OK && !detected);
+    assert(!gpio_registered && !powered);
+    cnl = 0;
+    dsdt[i + 5] = 0;
     struct pad_info info = {0};
     uacpi_bool found = 1;
     tables(0xff, 1);
