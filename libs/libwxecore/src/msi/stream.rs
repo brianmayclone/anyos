@@ -192,3 +192,60 @@ pub fn stage(
             hashes: checked,
         })
 }
+
+/// Resolve default File destinations for a private staging tree. This
+/// preview cannot authorize installation or replace the action planner.
+pub fn destinations(
+    size: usize,
+    mut read: impl FnMut(usize, &mut [u8]) -> Option<()>,
+    payload: &Payload,
+) -> Option<BTreeMap<alloc::string::String, core::ops::Range<usize>>> {
+    let db = compound::decode_metadata(size, &mut read)?;
+    let pool = strings(&db)?;
+    let preview = super::sequence::preview(&db)?;
+    let selected = preview
+        .features
+        .into_iter()
+        .map(|(id, active)| Some((id, active?)))
+        .collect::<Option<BTreeMap<_, _>>>()?;
+    let (_, paths, _) = super::targets(
+        &db,
+        &pool,
+        &selected,
+        &preview.components,
+        &preview.aliases,
+        true,
+    )?;
+    let table = db.get("!File")?;
+    let rows = payload.files.len();
+    if rows == 0 || ![18 * rows, 20 * rows].contains(&table.len()) {
+        return None;
+    }
+    let mut keys = alloc::collections::BTreeSet::new();
+    let mut names = alloc::collections::BTreeSet::new();
+    let mut result = BTreeMap::new();
+    for row in 0..rows {
+        let field = |col: usize| pool.get(word(table, 2 * (col * rows + row))?).copied();
+        let id = field(0)?;
+        let range = payload.files.get(id)?;
+        let len = long(table, 6 * rows + 4 * row)? ^ 0x80000000;
+        if !keys.insert(id) || range.len() != len || range.end > payload.bytes {
+            return None;
+        }
+        let (dir, _, active, _) = paths.get(field(1)?)?;
+        if !active {
+            continue;
+        }
+        let file = super::target_name(field(2)?, false)?;
+        let path = if dir.is_empty() {
+            file.into()
+        } else {
+            alloc::format!("{dir}/{file}")
+        };
+        if path.len() > 220 || !names.insert(path.to_ascii_lowercase()) {
+            return None;
+        }
+        result.insert(path, range.clone());
+    }
+    Some(result)
+}

@@ -522,7 +522,7 @@ fn targets<'a>(
     }
     let dirs = db.get("!Directory")?;
     let rows = dirs.len() / 6;
-    if rows > 1024 || rows * 6 != dirs.len() {
+    if rows > 4096 || rows * 6 != dirs.len() {
         return None;
     }
     let mut tree = BTreeMap::new();

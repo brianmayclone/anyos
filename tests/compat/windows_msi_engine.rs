@@ -392,8 +392,10 @@ fn stage_payload_to_private_scratch() {
         let mut f = spool.borrow_mut();
         f.seek(SeekFrom::Start(at as u64)).is_ok() && f.read_exact(buf).is_ok()
     };
-    let names: Vec<_> = (0..payload.files.len()).map(|i| format!("file-{i}")).collect();
-    let files: Vec<_> = names.iter().zip(payload.files.values().map(|r| Input::Staged {
+    let plan = msi::stream::destinations(size, &mut read, &payload).expect("cost file paths");
+    println!("{} active file destinations", plan.len());
+    assert!(!plan.is_empty());
+    let files: Vec<_> = plan.iter().map(|(name, r)| (name, Input::Staged {
         at: r.start, len: r.len(), read_at: &load,
     })).collect();
     let root = std::env::temp_dir().join(format!("wxe-tx-{}", std::process::id()));

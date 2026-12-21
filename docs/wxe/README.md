@@ -102,8 +102,10 @@ For example, the [Age of Empires III trial](https://github.com/brianmayclone/any
 preview found 306 files, 25 custom actions and 88 execution steps in a
 439,024,128-byte MSI. In an anyOS VM, `/verify` checked 653,125,467 expanded
 bytes and all 294 available file hashes. The host transaction test stages
-the same cabinet in a private scratch file, writes the 306 ranges to an
-isolated directory using neutral filenames, verifies them and removes them.
+all 306 files in a private scratch file. The default feature and component
+conditions select 305 destinations. The test writes these paths under an
+isolated directory, verifies the contents and removes them. For large
+packages, `/verify` reports the default destination count when available.
 It runs no MSI actions. The [installer worker](https://github.com/brianmayclone/anyos/issues/1994)
 still needs to connect the large input, action plan and package cache to
 the staged transaction.
