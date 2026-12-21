@@ -16,7 +16,8 @@ usage on anyOS.
 
 ## Verified runs
 
-Each package counts once. ✓ means the named check passed, ✗ records a
+Of the 50 applications, **50 installed, 45 opened a window and 43 completed
+the selected task**. Each package counts once. ✓ means the named check passed, ✗ records a
 reproduced failure and ? means that check is still inconclusive. The task
 column applies only to the workflow described. A separate exit warning
 does not invalidate a verified save or extraction.
@@ -35,10 +36,10 @@ does not invalidate a verified save or extraction.
 | 10 | pluma | 2,178 | 1.26.0-1+deb12u1 | ✓ | ✓ | ✓ | Used Save As to create a writable copy with the word test. Reopened and checked the file in the shell. |
 | 11 | featherpad | 1,077 | 1.3.5-1 | ✓ | ✓ | ✓ | Typed test into a new empty document, saved and reopened the file. Verified its contents in the shell. |
 | 12 | scite | 145 | 5.3.3-1 | ✓ | ✓ | ✓ | Saved and reopened a four-byte document containing test. Verified its contents in the shell. |
-| 13 | lxterminal | 1,689 | 0.4.0-2 | ✓ | ✓ | ✗ | Window opened but the terminal stayed blank after echo 42. See #1951. |
+| 13 | lxterminal | 1,689 | 0.4.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
 | 14 | xterm | 10,405 | 379-1 | ✓ | ✓ | ✓ | Ran echo 42 and read 42 in the terminal. The Dock showed a placeholder icon. |
-| 15 | sakura | 188 | 3.8.6-1 | ✓ | ✓ | ✗ | Blank terminal after echo 42. VTE reported that the PTY was invalid. See #1951. |
-| 16 | xfce4-terminal | 12,428 | 1.0.4-1 | ✓ | ✓ | ✗ | Only the cursor appeared after echo 42. See #1951. |
+| 15 | sakura | 188 | 3.8.6-1 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
+| 16 | xfce4-terminal | 12,428 | 1.0.4-1 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
 | 17 | galculator | 1,081 | 2.1.4-1.2 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
 | 18 | mate-calc | 1,287 | 1.26.0-1 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
 | 19 | speedcrunch | 198 | 0.12.0-6 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
@@ -47,13 +48,13 @@ does not invalidate a verified save or extraction.
 | 22 | viewnior | 144 | 1.6-1+b3 | ✓ | ✓ | ✓ | Switched blue → red → blue with 57,286 marker pixels per image. |
 | 23 | gthumb | 941 | 3:3.12.2-3+b1 | ✓ | ✗ | ✗ | Startup stalled in GStreamer plugin discovery. See #1953. |
 | 24 | mupdf | 345 | 1.21.1+ds2-1+deb12u1 | ✓ | ✓ | ✓ | Page Down and Page Up showed red → blue → red with 35,523, 35,545 and 35,523 marker pixels. |
-| 25 | xpdf | 637 | 3.04+git20220601-1+b2 | ✓ | ✗ | ✗ | Retested after the SetCloseDownMode fix in 24677b7d7. Now blocked creating an X11 drawable. |
+| 25 | xpdf | 637 | 3.04+git20220601-1+b2 | ✓ | ✗ | ✗ | Retested after the SetCloseDownMode and nested drawable fixes. Xpdf now stops at X_GrabKey (opcode 33). |
 | 26 | thunar | 20,373 | 4.18.4-1 | ✓ | ✓ | ✓ | Opened /tmp/demo and used F2 to rename file.txt to one.txt. PCManFM read the new name. |
 | 27 | pcmanfm | 2,848 | 1.3.2-1 | ✓ | ✓ | ✓ | Renamed one.txt to two.txt in the rename dialog. Caja read the new name. |
 | 28 | caja | 5,637 | 1.26.1-1+deb12u1 | ✓ | ✓ | ✓ | Renamed two.txt to three.txt in place. The extension remained intact. |
-| 29 | xfe | 116 | 1.45-2 | ✓ | ✗ | ✗ | X11 rejected a drawable during startup. |
+| 29 | xfe | 116 | 1.45-2 | ✓ | ✓ | ✗ | Nested X11 windows fixed in 7925f6c19. The file tree and toolbar now draw and selection works. Rename remained disabled after selection. |
 | 30 | engrampa | 5,107 | 1.26.0-1+deb12u2 | ✓ | ✓ | ✓ | Extracted the TAR to /tmp/demo with Ctrl+E. The SHA-256 of note.txt matched the input. |
-| 31 | nedit | 123 | 1:5.7-3 | ✓ | ✗ | ✗ | Startup stopped at an unsupported X11 image format. |
+| 31 | nedit | 123 | 1:5.7-3 | ✓ | ✗ | ✗ | TrueColor XYBitmap upload fixed in 48e8b390b. Retest progressed to a missing X_PolyArc (opcode 68). |
 | 32 | sxiv | 148 | 26-1 | ✓ | ✓ | ✓ | Opened copies in /tmp. The n and p keys switched red → blue → red with 57,344 marker pixels. |
 | 33 | qiv | 143 | 2.3.3-1 | ✓ | ✓ | ✓ | Space and Backspace switched blue → red → blue with 57,286 marker pixels. |
 | 34 | geeqie | 879 | 1:2.0.1-8+b1 | ✓ | ✓ | ✓ | Opened /tmp copies and switched red → blue → red with 57,344 marker pixels. The original files in /opt showed broken-image symbols. |
@@ -62,25 +63,17 @@ does not invalidate a verified save or extraction.
 | 37 | zathura | 731 | 0.5.2-1 | ✓ | ✓ | ✓ | Shift+G and gg showed red → blue → red with 45,513, 45,560 and 45,513 marker pixels. |
 | 38 | qterminal | 2,197 | 1.2.0-2 | ✓ | ✓ | ✓ | Ran echo 42 and saw 42 followed by a new shell prompt. The Dock showed a placeholder icon. |
 | 39 | rxvt-unicode | 723 | 9.30-2+b4 | ✓ | ✓ | ✓ | The missing FONT property was fixed in cd3a11da7. On retest urxvt displayed 42 and a new prompt. X_GrabButton still reported BadMatch. |
-| 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✗ | Reported an inappropriate ioctl when opening a PTY. See #1951. |
+| 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42 and saw 42 and a fresh prompt. The shell returned 0 but MATE Terminal exited with status 255. |
 | 41 | kcalc | 6,105 | 4:22.12.3-1 | ✓ | ✓ | ✓ | Entered 7 × 6 using the main keyboard and saw 42. The keypad multiply key was ignored. |
+| 42 | meld | 1,546 | 3.22.0-2 | ✓ | ✗ | ✗ | A two-file comparison failed in multiprocessing.SemLock with EOPNOTSUPP before opening the comparison window. |
+| 43 | diffuse | 79 | 0.7.7-1 | ✓ | ✓ | ✓ | Fixed missing distutils.util by installing python3-distutils alongside Diffuse (b6e77c671). On retest a two-pane comparison highlighted sample against the empty file on line one. |
 | 44 | gucharmap | 609 | 1:15.0.2-1 | ✓ | ✓ | ✓ | Searched for euro sign and selected U+20AC. The copy field displayed €. Some other currency glyphs had placeholders. |
-
-## Candidates awaiting verification
-
-A package in this queue has no verified workflow yet. APT may already
-have downloaded it during a group install.
-
-| No. | Application package | Votes | Planned check |
-| ---: | --- | ---: | --- |
-| 42 | meld | 1,546 | Compare two files and locate the changed line |
-| 43 | diffuse | 79 | Compare two files and locate the changed line |
-| 45 | putty | 491 | Save and reopen a local connection profile |
-| 46 | filezilla | 2,092 | Save and reopen a local connection profile |
-| 47 | gnome-2048 | 747 | Make a move and verify the board changes |
-| 48 | gnome-mines | 828 | Make a move and verify the board changes |
-| 49 | gnome-sudoku | 802 | Make a move and verify the board changes |
-| 50 | ghex | 207 | Inspect a file and find a byte sequence |
+| 45 | putty | 491 | 0.78-2+deb12u2 | ✓ | ✓ | ✓ | Saved a localhost SSH profile named demo and loaded it after reopening the application. No server connection attempted. |
+| 46 | filezilla | 2,092 | 3.63.0-1+deb12u3 | ✓ | ✓ | ✓ | Saved a localhost FTP profile with password storage disabled. Reopened Site Manager and verified the host, user and login mode. No connection attempted. |
+| 47 | gnome-2048 | 747 | 3.38.2-3 | ✓ | ✓ | ✓ | Four arrow moves changed the board, combined two tiles into 4 and increased the score from 0 to 4. The Dock overlapped the bottom row. |
+| 48 | gnome-mines | 828 | 1:40.1-1 | ✓ | ✓ | ✓ | Selected an 8 × 8 board and clicked a tile. The board uncovered numbered squares and started the timer. |
+| 49 | gnome-sudoku | 802 | 1:43.1-1 | ✓ | ✓ | ✓ | Started an easy puzzle and entered 7. A duplicate in the column was highlighted in red. The Dock overlapped the lower margin. |
+| 50 | ghex | 207 | 43.1-1 | ✓ | ✗ | ✗ | GTK 4 reported missing XInput2 support at startup. The document window did not appear. |
 
 ## Editors and archives
 
@@ -135,13 +128,17 @@ now requests it automatically for that workflow.
 ## Further checks
 
 For each terminal, enter `echo 42` and check for both the output and
-a new shell prompt. For calculators, use the numeric keypad multiply key.
+a new shell prompt. For calculators, enter 7 × 6 and compare the result with 42.
 The file manager tests share a temporary directory with a single empty
 text document. Rename it in each successive application to verify that
 the change persists outside the window. All tests use disposable files.
 
 Some retests use a private build of the LXE X11 launcher on the same
 base disk. The relevant change is identified in each corrected row.
-The guest runs for [VTE](https://github.com/brianmayclone/anyos/issues/1951),
+The VTE retest also used a private kernel build with Unix98 PTY packet
+mode. The [PTY test](../../tests/compat/linux_ptmx.c) passed in the guest,
+including control packets, partial reads and shared descriptor state.
+
+The remaining problems with [VTE](https://github.com/brianmayclone/anyos/issues/1951),
 [Qalculate](https://github.com/brianmayclone/anyos/issues/1952) and
 [gThumb](https://github.com/brianmayclone/anyos/issues/1953) remain open.
