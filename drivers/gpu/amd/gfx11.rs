@@ -2,6 +2,7 @@
 //! the device manager binds a VM or loads a queue. No register or DMA access.
 use super::{interval, Binding, WORKSPACE_SIZE};
 use alloc::vec::Vec;
+pub(crate) mod mes;
 
 /// RS64 ME, PFP and MEC each use the v2.0 GFX firmware envelope. The device
 /// manager must select the correct image for each IP block and have the PSP

@@ -52,9 +52,10 @@ pub(crate) fn prepare_gfx11_glass(
     arena: &mut [u8],
     resources: compute::glass_queue::Resources,
     vmid: u8,
-) -> Result<(compute::Binding, u64), compute::glass_queue::Error> {
+    context: compute::gfx11::mes::Context,
+) -> Result<compute::gfx11::mes::Queue, compute::glass_queue::Error> {
     let (device, _) = inventory(resources.adapter).ok_or(compute::glass_queue::Error::Device)?;
-    compute::gfx11::prepare_glass(arena, device, resources, vmid)
+    compute::gfx11::mes::Queue::prepare(arena, device, resources, vmid, context)
 }
 
 /// A dedicated queue keeps graphics and GEMV lifetimes independent.

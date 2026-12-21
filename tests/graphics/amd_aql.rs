@@ -1112,3 +1112,132 @@ fn gfx11_builds_private_inactive_queue_with_device_shader() {
         assert!(arena[MQD_OFFSET + page..].iter().any(|&v| v != 0));
     }
 }
+
+#[test]
+fn gfx11_mes_matches_scheduler_abi_and_versioned_counter_address() {
+    use amd::compute::{
+        gfx11::mes::{Context, Queue},
+        glass_queue::{Resources, BYTES, MQD_OFFSET},
+    };
+    let adapter = native::Adapter {
+        pci_id: 0x15861002,
+        location: 0x80,
+    };
+    let ip = ip_table([(11, 5, 1), (14, 0, 0), (3, 3, 0)], true, |_| {});
+    let device = Inventory::parse(adapter, &ip).unwrap();
+    let pages = Pages::new(BYTES);
+    let arena = unsafe { std::slice::from_raw_parts_mut(pages.0 as *mut u8, BYTES) };
+    let r = Resources {
+        adapter,
+        cpu: pages.0,
+        dma: 0x2_6000_0000,
+        bytes: BYTES,
+        mqd_vm0: 0x3_8000_0000,
+        bell_cpu: 0x7000,
+        bell_dword: 128,
+    };
+    let context = Context {
+        adapter,
+        scheduler_version: 0x21002048,
+        pasid: 23,
+        process_vm0: 0x4_0000_0000,
+        gang_vm0: 0x4_0000_1000,
+        counters_vm0: Some(0x4_0000_2000),
+        status_vm0: 0x4_0000_3000,
+        vm_control: 0x5b,
+    };
+    arena.fill(0xcc);
+    for bad in [
+        Context {
+            scheduler_version: 0,
+            ..context
+        },
+        Context {
+            scheduler_version: 0x1000,
+            ..context
+        },
+        Context {
+            scheduler_version: 0x3000,
+            ..context
+        },
+        Context {
+            pasid: 0,
+            ..context
+        },
+        Context {
+            process_vm0: r.mqd_vm0,
+            ..context
+        },
+        Context {
+            status_vm0: context.gang_vm0,
+            ..context
+        },
+        Context {
+            counters_vm0: None,
+            ..context
+        },
+        Context {
+            counters_vm0: Some(0),
+            ..context
+        },
+        Context {
+            gang_vm0: context.gang_vm0 + 4,
+            ..context
+        },
+        Context {
+            adapter: native::Adapter {
+                location: 0x81,
+                ..adapter
+            },
+            ..context
+        },
+    ] {
+        assert!(Queue::prepare(arena, device, r, 8, bad).is_err());
+    }
+    assert!(arena.iter().all(|&b| b == 0xcc));
+    for ctx in [
+        context,
+        Context {
+            scheduler_version: 0x1000,
+            counters_vm0: None,
+            ..context
+        },
+    ] {
+        let queue = Queue::prepare(arena, device, r, 8, ctx).unwrap();
+        assert!(queue.add(0).is_none());
+        let add = queue.add(127).unwrap();
+        let remove = queue.remove(128).unwrap();
+        for (frame, seq, offset) in [(&add, 127, 37), (&remove, 128, 5)] {
+            assert!(frame.complete(1, seq));
+            assert!(!frame.complete(0, seq));
+            assert!(!frame.complete(1, seq - 1));
+            assert_eq!(&frame.words[offset..offset + 4], &[0x3000, 4, 1, 0]);
+            assert_eq!(
+                &frame.words[64..70],
+                &[0x400b1, 0, 0x3040, 4, seq as u32, 0]
+            );
+            assert!(frame.words[70..].iter().all(|&v| v == 0));
+        }
+        let w = &add.words;
+        assert_eq!(&w[..2], &[0x40021, 23]);
+        assert_eq!(
+            u64::from(w[2]) | (u64::from(w[3]) << 32),
+            (r.dma + MQD_OFFSET as u64 + 4096) | 7
+        );
+        assert_eq!(&w[8..19], &[100000, 0, 0, 4, 10000, 0, 4096, 4, 1, 1, 128]);
+        assert_eq!(&w[19..21], &[0x80000000, 3]);
+        assert_eq!(
+            &w[21..23],
+            if ctx.counters_vm0.is_some() {
+                &[8192, 4]
+            } else {
+                &[4096, 1]
+            }
+        );
+        assert_eq!(w[27], 1);
+        assert_eq!(w[29], 1024);
+        assert_eq!(&w[35..37], &[0x5b, 0xa00]);
+        assert!(w[41..64].iter().all(|&x| x == 0));
+        assert_eq!(&remove.words[..5], &[0x40031, 128, 4096, 4, 0]);
+    }
+}

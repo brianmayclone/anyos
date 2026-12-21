@@ -356,6 +356,25 @@ inaktiven Gerätekontext vor. Freigabe und Hardwarestart bleiben getrennt.
   Firmware-Authentifizierung, einen exklusiven MES-Kontext, tatsächlich
   installierte DMA-Zuordnungen und ein geprüftes Ergebnis vom Gerät.
 
+### MES-Scheduler
+
+Der [Treiber](../../drivers/gpu/amd/gfx11/mes.rs) baut für GC11 die
+Nachrichten zum Einrichten und Entfernen einer AQL-Queue. Jeder Auftrag
+enthält zwei Frames mit je 64 Wörtern. Die Rückmeldung gilt nur für die
+erwartete Sequenz und eine bestätigte erste Nachricht. Im
+[MES-Format](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/include/mes_v11_api_def.h.html)
+liegen die Rückmeldungen ab Wort 37 (Hinzufügen), 5 (Entfernen) und 2
+(Status). Diese Positionen sowie die Flags wurden separat mit einem
+C-Programm gegen den AMD-Header aus Linux 6.17 geprüft.
+
+Die [Scheduler-Version](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/amdgpu/mes_v11_0.c.html)
+bestimmt die Adresse des Schreibzeigers. API 1 erhält die virtuelle
+Queue-Adresse. Für API 2 ist eine separate, vom Treiber gehaltene
+Abbildung der Zählerseite in VM0 erforderlich. Andere Versionen bleiben
+gesperrt. Die [Zeitscheiben](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/amdkfd/kfd_device_queue_manager.c.html)
+betragen 10 ms für den Prozess und 1 ms für die Queue-Gruppe.
+Die Tests prüfen den Nachrichteninhalt ohne Ringübertragung an ein Gerät.
+
 ## Offline-Tests ohne physische GPU
 
 LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die sechs Binärdateien.
