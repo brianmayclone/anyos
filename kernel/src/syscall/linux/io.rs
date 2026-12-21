@@ -1517,6 +1517,8 @@ pub(super) fn ms_to_ticks(ms: u64) -> u32 {
 }
 
 pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(result) = kvm::ioctl(fd, request, arg) { return result; }
     if let Some(result) = loopdev::ioctl(fd, request, arg) { return result; }
     if matches!(request, 0x8910 | 0x8912..=0x8915 | 0x8919 | 0x891b | 0x8927 | 0x8933) {
         return socket::interface_ioctl(fd, request, arg);

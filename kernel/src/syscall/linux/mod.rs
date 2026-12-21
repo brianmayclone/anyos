@@ -18,6 +18,8 @@ mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
 mod ipc;
+#[cfg(target_arch = "x86_64")]
+mod kvm;
 mod mqueue;
 mod memory;
 mod mounts;
@@ -65,6 +67,8 @@ pub(crate) use socket::{native_inet, native_unix, socket_decref, socket_incref, 
 /// Synthetic file descriptions can pin either a namespace or a private
 /// loop device. Dup, fork, exec and final close must use the same dispatch.
 pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return kvm::retain(id); }
     if file == android::binder::FD { return android::binder::retain(id); }
     if file == mqueue::FD { return mqueue::retain(id); }
     if matches!(file, objects::UTS | objects::IPC) {
@@ -77,6 +81,8 @@ pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
 }
 
 pub(crate) fn release_proc_fd(file: u16, id: u32) {
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return kvm::release(id); }
     if file == android::binder::FD { return android::binder::release(id); }
     if file == mqueue::FD { return mqueue::release(id); }
     if matches!(file, objects::UTS | objects::IPC) {

@@ -76,9 +76,16 @@ lxe run --user /opt/android-studio/jbr/bin/java -jar /home/lxe-0/Android/Sdk/bui
 
 Choosing **Run** with `Medium_Phone_API_37.0` selected completed the
 incremental build in 11 seconds. The emulator's preflight check then
-reported `/dev/kvm is not found` and exited with status 8. The anyOS test
-guest does not expose a KVM interface to LXE. Neither the virtual device
-nor the app launched.
+reported `/dev/kvm is not found` and exited with status 8. On the follow-up x86-64 kernel
+with AMD-V enabled, Studio's bundled `emulator-check accel` detected KVM
+API 12 and returned status 0. The [Linux ABI test](../../tests/compat/linux_kvm.c)
+also created an AVM machine, duplicated the machine descriptor, created a
+vCPU, closed the parent descriptors and round-tripped all 18 general
+register fields. The same test passed on Linux KVM.
+
+This is an initial compatibility layer. Guest memory registration and
+`KVM_RUN` are still missing. A successful preflight does not establish
+Android boot or app execution. See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks
 

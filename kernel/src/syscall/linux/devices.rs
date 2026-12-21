@@ -687,6 +687,7 @@ pub(super) fn may_open(path: &str, flags: u64) -> bool {
         "/dev/console" => (false, 5, 1),
         "/dev/ptmx" | "/dev/pts/ptmx" => (false, 5, 2),
         "/dev/fb0" | "/dev/fb/0" => (false, 29, 0),
+        "/dev/kvm" => (false, 10, 232),
         "/dev/loop-control" => (false, 10, 237),
         _ if path.starts_with("/dev/pts/") => match path[9..].parse() {
             Ok(id) => (false, 136, id),

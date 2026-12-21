@@ -1,0 +1,301 @@
+//! Linux x86 KVM descriptors translated to native AVM objects. Only expose
+//! the hardware available to this process. A capability check is repeated for
+//! each operation because descriptors can be inherited or passed over IPC.
+use super::*;
+use crate::{
+    arch::x86::virt,
+    fs::fd_table::{FdFlags, FdKind},
+    sync::spinlock::Spinlock,
+    task::{capabilities::CAP_HYPERVISOR, scheduler},
+};
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) const FD: u16 = 0x360;
+const API_VERSION: u64 = 12;
+const MAX_HANDLES: usize = 1024;
+const MAX_CPUS: u64 = 16;
+struct Vm {
+    id: u32,
+    owner: u64,
+}
+impl Drop for Vm {
+    fn drop(&mut self) {
+        // AVM also cleans up on address-space destruction. Never use a
+        // foreign address space's numeric VM id for an inherited handle.
+        if self.owner == owner() {
+            virt::syscalls::sys_vm_destroy(self.id);
+        }
+    }
+}
+
+enum Object {
+    System,
+    Machine(Arc<Vm>),
+    Cpu(Arc<Vm>, u32, AtomicBool),
+}
+struct Handle {
+    id: u32,
+    refs: usize,
+    object: Arc<Object>,
+}
+static HANDLES: Spinlock<Vec<Handle>> = Spinlock::new(Vec::new());
+static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
+
+fn owner() -> u64 {
+    crate::memory::virtual_mem::current_cr3() & 0x000f_ffff_ffff_f000
+}
+
+pub(super) fn available() -> bool {
+    virt::is_available() && !compat32()
+}
+fn allowed() -> bool {
+    available()
+        && scheduler::current_thread_capabilities() & CAP_HYPERVISOR != 0
+        && !scheduler::current_linux_identity().sealed()
+        && devices::may_open("/dev/kvm", 2)
+}
+
+pub(super) fn access(mode: u64) -> u64 {
+    if mode == 0 || mode & 1 == 0 && allowed() {
+        0
+    } else {
+        linux_err(EACCES)
+    }
+}
+
+pub(super) fn stat(ptr: u64, statx: bool) -> u64 {
+    if statx {
+        write_linux_statx(ptr, 1, FD as u64, 2, 0, 0, 0, 0o660, 0);
+        unsafe {
+            write_u32(ptr, 128, 10);
+            write_u32(ptr, 132, 232);
+        }
+    } else {
+        write_linux_stat(ptr, 1, FD as u64, 2, 0, 0, 0, 0o660, 0);
+        unsafe {
+            write_u64(ptr, if compat32() { 32 } else { 40 }, (10 << 8) | 232);
+        }
+    }
+    0
+}
+
+pub(super) fn retain(id: u32) -> bool {
+    let mut list = HANDLES.lock();
+    let Some(h) = list.iter_mut().find(|h| h.id == id) else {
+        return false;
+    };
+    h.refs += 1;
+    true
+}
+
+pub(super) fn release(id: u32) {
+    let removed = {
+        let mut list = HANDLES.lock();
+        let Some(i) = list.iter().position(|h| h.id == id) else {
+            return;
+        };
+        list[i].refs -= 1;
+        if list[i].refs != 0 {
+            return;
+        }
+        list.swap_remove(i)
+    };
+    drop(removed);
+}
+
+fn install(object: Object, cloexec: bool) -> u64 {
+    let id = {
+        let mut list = HANDLES.lock();
+        if list.len() >= MAX_HANDLES {
+            return linux_err(EMFILE);
+        }
+        let id = loop {
+            let next = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if next != 0 && !list.iter().any(|h| h.id == next) {
+                break next;
+            }
+        };
+        list.push(Handle {
+            id,
+            refs: 1,
+            object: Arc::new(object),
+        });
+        id
+    };
+    let kind = FdKind::LinuxProc {
+        file: FD,
+        pid: id,
+        position: 0,
+        mount: 0,
+    };
+    match scheduler::current_fd_alloc_flags(
+        kind,
+        FdFlags {
+            cloexec,
+            nonblock: false,
+        },
+    ) {
+        Some(fd) => fd as u64,
+        None => {
+            release(id);
+            linux_err(EMFILE)
+        }
+    }
+}
+
+pub(super) fn open(flags: u64) -> u64 {
+    if !allowed() {
+        return linux_err(EACCES);
+    }
+    if flags & (0o200000 | opath::O_PATH) != 0 || flags & 3 == 3 {
+        return linux_err(EINVAL);
+    }
+    install(Object::System, flags & 0o2000000 != 0)
+}
+
+fn extension(cap: u64) -> u64 {
+    match cap {
+        9 | 66 => MAX_CPUS,
+        105 => 1,
+        _ => 0,
+    }
+}
+
+pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
+    let FdKind::LinuxProc {
+        file: FD, pid: id, ..
+    } = scheduler::current_fd_get(fd)?.kind
+    else {
+        return None;
+    };
+    if !allowed() {
+        return Some(linux_err(EACCES));
+    }
+    let Some(object) = HANDLES
+        .lock()
+        .iter()
+        .find(|h| h.id == id)
+        .map(|h| h.object.clone())
+    else {
+        return Some(linux_err(EBADF));
+    };
+    let cmd = request as u32;
+    let ret = match object.as_ref() {
+        Object::System => match cmd {
+            0xae00 => API_VERSION,
+            0xae01 if arg != 0 => linux_err(EINVAL),
+            0xae01 => {
+                let id = virt::syscalls::sys_vm_create();
+                if id == 0 {
+                    linux_err(ENOMEM)
+                } else {
+                    install(Object::Machine(Arc::new(Vm { id, owner: owner() })), true)
+                }
+            }
+            0xae03 => extension(arg),
+            _ => linux_err(ENOTTY),
+        },
+        Object::Machine(vm) | Object::Cpu(vm, _, _) if vm.owner != owner() => linux_err(EIO),
+        Object::Machine(vm) => match cmd {
+            0xae03 => extension(arg),
+            0xae41 if arg >= MAX_CPUS => linux_err(EINVAL),
+            0xae41 => {
+                if virt::syscalls::sys_vcpu_create(vm.id, arg as u32) != 0 {
+                    linux_err(EINVAL)
+                } else {
+                    install(
+                        Object::Cpu(vm.clone(), arg as u32, AtomicBool::new(false)),
+                        true,
+                    )
+                }
+            }
+            _ => linux_err(ENOTTY),
+        },
+        Object::Cpu(vm, cpu, busy) => {
+            if busy.swap(true, Ordering::Acquire) {
+                return Some(linux_err(EBUSY));
+            }
+            let ret = match cmd {
+                0x8090ae81 => regs(vm.id, *cpu, arg, false),
+                0x4090ae82 => regs(vm.id, *cpu, arg, true),
+                _ => linux_err(ENOTTY),
+            };
+            busy.store(false, Ordering::Release);
+            ret
+        }
+    };
+    if ret == linux_err(ENOTTY) || cmd == 0xae03 && ret == 0 {
+        crate::serial_verbose_println!(
+            "lxe kvm: unsupported ioctl={:#x} cap={}",
+            cmd,
+            if cmd == 0xae03 { arg } else { 0 }
+        );
+    }
+    Some(ret)
+}
+
+// Linux puts RSP before RBP and includes RIP/RFLAGS in KVM_GET_REGS.
+// AVM keeps RIP and RFLAGS with the segment/control register snapshot.
+fn regs(id: u32, cpu: u32, ptr: u64, write: bool) -> u64 {
+    use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+    macro_rules! native {
+        ($name:ident $(,$arg:expr)*) => {
+            match virt::virt_type() {
+                virt::VirtType::Vmx => virt::vmx::$name(id,cpu $(,$arg)*),
+                virt::VirtType::Svm => virt::svm::$name(id,cpu $(,$arg)*),
+                virt::VirtType::None => return linux_err(ENODEV),
+            }
+        };
+    }
+    let Some(mut s) = native!(get_sregs) else {
+        return linux_err(EIO);
+    };
+    const SIZE: usize = 18 * 8;
+    if write {
+        let Some(bytes) = copy_user_bytes(ptr, SIZE, SIZE) else {
+            return linux_err(EFAULT);
+        };
+        let val = |i: usize| u64::from_ne_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
+        let g = virt::GuestGprs {
+            rax: val(0),
+            rbx: val(1),
+            rcx: val(2),
+            rdx: val(3),
+            rsi: val(4),
+            rdi: val(5),
+            rsp: val(6),
+            rbp: val(7),
+            r8: val(8),
+            r9: val(9),
+            r10: val(10),
+            r11: val(11),
+            r12: val(12),
+            r13: val(13),
+            r14: val(14),
+            r15: val(15),
+        };
+        s.rsp = g.rsp;
+        s.rip = val(16);
+        s.rflags = (val(17) & 0x3f7fd7) | 2;
+        if !native!(set_sregs, &s) || !native!(set_regs, &g) {
+            return linux_err(EIO);
+        }
+    } else {
+        let Some(g) = native!(get_regs) else {
+            return linux_err(EIO);
+        };
+        let mut bytes = [0u8; SIZE];
+        let vals = [
+            g.rax, g.rbx, g.rcx, g.rdx, g.rsi, g.rdi, g.rsp, g.rbp, g.r8, g.r9, g.r10, g.r11,
+            g.r12, g.r13, g.r14, g.r15, s.rip, s.rflags,
+        ];
+        for (out, v) in bytes.chunks_exact_mut(8).zip(vals) {
+            out.copy_from_slice(&v.to_ne_bytes());
+        }
+        if !copy_to_user_bytes(ptr, &bytes, SIZE) {
+            return linux_err(EFAULT);
+        }
+    }
+    0
+}

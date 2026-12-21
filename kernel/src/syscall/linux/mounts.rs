@@ -304,6 +304,7 @@ fn blocked_device(flags: u64, source: &str) -> bool {
                 | "/dev/console"
                 | "/dev/tty"
                 | "/dev/urandom"
+                | "/dev/kvm"
                 | "/dev/fb0"
                 | "/dev/fb/0"
         ))

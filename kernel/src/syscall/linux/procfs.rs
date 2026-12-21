@@ -154,6 +154,8 @@ struct ProcDirEntry {
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
     if matches!(file, mqueue::ENTRY | mqueue::DIR) { return mqueue::open_entry(abs, file, pid, linux_flags); }
     if devices::mounted(file) { return devices::open(abs, file, pid, linux_flags); }
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return kvm::open(linux_flags); }
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
@@ -436,6 +438,8 @@ pub(super) fn linux_copy_proc_content(
     len: u32,
 ) -> u64 {
     if file == mqueue::FD && !mqueue::readable(pid) { return linux_err(EBADF); }
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return linux_err(EINVAL); }
     if loopdev::is_device(file) { return loopdev::read(file, pid, offset, buf_ptr, len); }
     if file & PROC_WRITEONLY != 0 || matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         return linux_err(EBADF);
@@ -597,6 +601,8 @@ fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
 }
 
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
+    #[cfg(target_arch = "x86_64")]
+    if path == "/dev/kvm" && kvm::available() { return Some((kvm::FD, 0)); }
     if let Some(file) = loopdev::number(path) { return Some((file, loopdev::namespace()?)); }
     let path = trim_proc_path(path);
     if path.starts_with(mqueue::PREFIX) { return mqueue::lookup(path); }
@@ -748,6 +754,8 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
         return if mode & 1 == 0 && (mode & 2 == 0 || can_route()) { 0 } else { linux_err(EACCES) };
     }
     if devices::mounted(file) { return devices::access(file, mode); }
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return kvm::access(mode); }
     if loopdev::is_device(file) { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
     if mode & 2 != 0 && !mapping && !proc_is_link(file) {
@@ -762,6 +770,8 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
     if matches!(file, mqueue::FD | mqueue::DIR) { return mqueue::path(file, pid); }
     if devices::mounted(file) { return devices::path(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid); }
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return Some(String::from("/dev/kvm")); }
     if loopdev::is_device(file) { return Some(loopdev::path(file)); }
     match file {
         LINUX_PROC_ROOT_DIR => Some(String::from("/proc")),
@@ -1012,6 +1022,8 @@ fn proc_is_link(file: u16) -> bool {
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     if matches!(file, mqueue::FD | mqueue::ENTRY | mqueue::DIR) { return mqueue::stat(file, pid, stat_ptr, false); }
     if devices::mounted(file) { return devices::stat(file, pid, stat_ptr, false); }
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return kvm::stat(stat_ptr, false); }
     if loopdev::is_device(file) { return loopdev::stat(file, stat_ptr, false); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == FIFO_TARGET {
@@ -1085,6 +1097,8 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
 pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64 {
     if matches!(file, mqueue::FD | mqueue::ENTRY | mqueue::DIR) { return mqueue::stat(file, pid, statx_ptr, true); }
     if devices::mounted(file) { return devices::stat(file, pid, statx_ptr, true); }
+    #[cfg(target_arch = "x86_64")]
+    if file == kvm::FD { return kvm::stat(statx_ptr, true); }
     if loopdev::is_device(file) { return loopdev::stat(file, statx_ptr, true); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == FIFO_TARGET {
