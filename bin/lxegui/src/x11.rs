@@ -203,6 +203,8 @@ struct Display {
     pointer_offset: (i32, i32),
     // Active grabs remain local to the application's private display.
     buttons: buttons::Buttons,
+    keys: buttons::Keys,
+    activating_key: Option<u8>,
     passive_active: bool,
     pointer_grab: Option<(u32, u16, bool)>,
     keyboard_grab: Option<(u32, bool)>,
@@ -680,9 +682,24 @@ impl Display {
                 } else {
                     1 << (kind - 2)
                 };
+                let mut key_grab = self.keyboard_grab;
                 if kind < 4 {
                     self.state.key_event(detail, kind == 2);
-                    if let Some((xid, false)) = self.keyboard_grab {
+                    if kind == 2 && key_grab.is_none() {
+                        let focus = self.focus.map_or(top, |f| f.0);
+                        key_grab = self.keys.activate(&self.tree, focus, detail, state);
+                        if key_grab.is_some() {
+                            self.keyboard_grab = key_grab;
+                            self.activating_key = Some(detail);
+                        }
+                    } else if kind == 3 && self.activating_key == Some(detail) {
+                        // Deliver the matching release through the grab before
+                        // reverting to the focus for subsequent events.
+                        self.keyboard_grab = None;
+                        self.activating_key = None;
+                    }
+                    if let Some((xid, false)) = key_grab {
+                        let (_, x, y) = self.tree.translate(top, xid, x, y)?;
                         input(fd, xid, kind, detail, root, (x, y), state);
                         continue;
                     }
@@ -761,7 +778,7 @@ impl Display {
                     // With owner_events set, fall back to the grab window if the
                     // client would not ordinarily receive this event.
                     let grab = if kind < 4 {
-                        self.keyboard_grab.map(|g| g.0)
+                        key_grab.map(|g| g.0)
                     } else {
                         grab_for_event
                             .filter(|g| g.1 as u32 & mask != 0)
@@ -1209,12 +1226,12 @@ impl Display {
         if b.len() >= 8
             && matches!(
                 b[0],
-                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 64..=67 | 69 | 70 | 72 | 74..=77 | 83
+                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 64..=72 | 74..=77 | 83
             )
         {
             let xid = id(b, 4);
             if xid != ROOT && self.tree.get(xid).is_err() {
-                let code = if matches!(b[0], 14 | 64..=67 | 69 | 70 | 72 | 74..=77) {
+                let code = if matches!(b[0], 14 | 64..=72 | 74..=77) {
                     9
                 } else {
                     3
@@ -1416,6 +1433,7 @@ impl Display {
                 let valid = |win| win == ROOT || tree.surfaces.contains_key(&win);
                 self.state.retire_properties(valid);
                 self.buttons.retire(valid);
+                self.keys.retire(valid);
                 self.selection_events.retire(valid);
                 self.randr.retire(valid);
                 self.present_events.retire(&self.tree);
@@ -1559,12 +1577,13 @@ impl Display {
                     }
                     self.pointer_grab = Some((target, word(b, 8), b[1] != 0));
                 } else {
+                    self.activating_key = None;
                     self.keyboard_grab = Some((target, b[1] != 0));
                 }
                 send(fd, &reply)?;
             }
             27 if b.len() == 8 => self.release_pointer(),
-            28 | 29 => {
+            28 | 29 | 33 | 34 => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 if b.len() >= 8 {
                     let win = id(b, 4);
@@ -1572,7 +1591,8 @@ impl Display {
                         return send(fd, &protocol::error(seq, 3, b[0], win));
                     }
                 }
-                if let Err((code, value)) = self.buttons.request(b) {
+                let result = if b[0] >= 33 { self.keys.request(b) } else { self.buttons.request(b) };
+                if let Err((code, value)) = result {
                     return send(fd, &protocol::error(seq, code, b[0], value));
                 }
             }
@@ -1804,7 +1824,7 @@ impl Display {
                     self.expose(fd, id(b, 4))?;
                 }
             }
-            64..=67 | 69 | 70 | 72
+            64..=72
                 if b.len() >= 12 && !requester.unwrap_or(self).gc.contains_key(&id(b, 8)) =>
             {
                 return send(
@@ -1812,7 +1832,7 @@ impl Display {
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), 13, b[0], id(b, 8)),
                 );
             }
-            64..=67 | 69 if b.len() >= 12 => {
+            64..=69 | 71 if b.len() >= 12 => {
                 let gc = requester
                     .map_or(&self.gc, |other| &other.gc)
                     .get(&id(b, 8))
@@ -2097,7 +2117,7 @@ impl Connection {
                             )?;
                         }
                     } else {
-                        let code = if matches!(request[0], 14 | 64..=67 | 69 | 70 | 72..=77) {
+                        let code = if matches!(request[0], 14 | 64..=77) {
                             9
                         } else {
                             3

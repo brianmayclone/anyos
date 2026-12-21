@@ -556,7 +556,7 @@ fn resize_preserves_rows_and_fills_gaps_with_window_background() {
 #[test]
 fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
     let (main, helper) = (0x20_0000, 0x40_0000);
-    for op in [3, 10, 14, 15, 18, 19, 20, 21, 25, 38, 70, 72] {
+    for op in [3, 10, 14, 15, 18, 19, 20, 21, 25, 38, 68, 70, 71, 72] {
         let mut b = req(op, 0, 24);
         put32(&mut b, 4, main | 2);
         put32(&mut b, 8, helper | 4);
@@ -2282,4 +2282,67 @@ fn nested_widgets_clip_compose_translate_and_follow_ancestor_lifetime() {
     tree.remove(5);
     assert!(tree.get(6).is_err());
     assert_eq!(tree.children(4), [7]);
+}
+
+#[test]
+fn signed_arcs_clip_and_respect_pie_and_chord_modes() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 9, 9)).unwrap();
+    let dst = tree.get_mut(4).unwrap();
+    let mut gc = GraphicsContext::default();
+    gc.color = 0xff123456;
+    let mut arc = req(68, 0, 24);
+    put16(&mut arc, 16, 8);
+    put16(&mut arc, 18, 8);
+    put16(&mut arc, 22, 360 * 64);
+    dst.pixels.fill(0);
+    dst.geometry(&arc, &gc).unwrap();
+    for i in [4, 36, 44, 76] {
+        assert_eq!(dst.pixels[i], gc.color);
+    }
+    assert_eq!(dst.pixels[40], 0);
+    arc[0] = 71;
+    put16(&mut arc, 22, (-90i16 * 64) as u16);
+    dst.pixels.fill(0);
+    dst.geometry(&arc, &gc).unwrap();
+    assert_eq!(dst.pixels[50], gc.color);
+    assert_eq!(dst.pixels[32], 0);
+    gc.change(1 << 22, &0u32.to_le_bytes()).unwrap();
+    dst.pixels.fill(0);
+    dst.geometry(&arc, &gc).unwrap();
+    assert_eq!(dst.pixels[50], 0);
+    assert_eq!(dst.pixels[60], gc.color);
+    arc.truncate(20);
+    assert!(dst.geometry(&arc, &gc).is_err());
+}
+
+#[test]
+fn passive_key_grabs_prefer_ancestors_and_allow_specific_ungrab() {
+    let mut keys = buttons::Keys::default();
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 2, 2)).unwrap();
+    tree.create(&window(5, 4, 1, 1)).unwrap();
+    let mut grab = req(33, 1, 16);
+    put32(&mut grab, 4, 5);
+    put16(&mut grab, 8, 4);
+    grab[10..13].copy_from_slice(&[42, 1, 1]);
+    keys.request(&grab).unwrap();
+    assert_eq!(keys.activate(&tree, 5, 42, 0x104), Some((5, true)));
+    assert_eq!(keys.activate(&tree, 5, 42, 0), None);
+    grab[1] = 0;
+    grab[10] = 0;
+    put32(&mut grab, 4, 4);
+    put16(&mut grab, 8, 0x8000);
+    keys.request(&grab).unwrap();
+    assert_eq!(keys.activate(&tree, 5, 42, 4), Some((4, false)));
+    let mut remove = req(34, 42, 12);
+    put32(&mut remove, 4, 4);
+    put16(&mut remove, 8, 4);
+    keys.request(&remove).unwrap();
+    assert_eq!(keys.activate(&tree, 5, 42, 4), Some((5, true)));
+    assert_eq!(keys.activate(&tree, 5, 42, 0), Some((4, false)));
+    keys.retire(|_| false);
+    assert_eq!(keys.activate(&tree, 5, 42, 0), None);
+    grab[10] = 1;
+    assert_eq!(keys.request(&grab), Err((2, 1)));
 }

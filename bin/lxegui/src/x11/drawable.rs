@@ -3,6 +3,9 @@
 //! destroy the pixels in its parent.
 use super::protocol::{coord, fonts, id, word, DEFAULT_COLORMAP};
 use alloc::{collections::BTreeMap, rc::Rc, vec, vec::Vec};
+#[path = "angle.rs"]
+mod angle;
+
 type Result<T> = core::result::Result<T, &'static str>;
 
 pub(super) fn value(mask: u32, data: &[u8], bit: u32) -> Result<Option<u32>> {
@@ -51,6 +54,7 @@ pub(super) struct GraphicsContext {
     depth_mask: u32,
     pub exposures: bool,
     winding: bool,
+    chord: bool,
     origin: (i32, i32),
     clips: Option<Vec<Rect>>,
 }
@@ -76,6 +80,7 @@ impl GraphicsContext {
             depth_mask: if depth == 1 { 1 } else { !alpha_mask(depth) },
             exposures: true,
             winding: false,
+            chord: false,
             origin: (0, 0),
             clips: None,
         }
@@ -99,6 +104,10 @@ impl GraphicsContext {
         }
         if let Some(rule) = value(mask, values, 1 << 9)? {
             self.winding = rule != 0;
+        }
+        if let Some(mode) = value(mask, values, 1 << 22)? {
+            if mode > 1 { return Err("invalid arc mode"); }
+            self.chord = mode == 0;
         }
         if let Some(exposures) = value(mask, values, 1 << 16)? {
             self.exposures = exposures != 0;
@@ -130,6 +139,9 @@ impl GraphicsContext {
         }
         if mask & (1 << 9) != 0 {
             self.winding = other.winding;
+        }
+        if mask & (1 << 22) != 0 {
+            self.chord = other.chord;
         }
         if mask & (1 << 16) != 0 {
             self.exposures = other.exposures;
@@ -385,6 +397,57 @@ impl Surface {
         }
     }
 
+    // Test pixels in unit-circle space. Flip the Y axis because X11
+    // measures positive angles counterclockwise from three o'clock.
+    fn arc(&mut self, a: &[u8], fill: bool, gc: &GraphicsContext) {
+        let (x, y) = (coord(a, 0), coord(a, 2));
+        let (w, h) = (word(a, 4), word(a, 6));
+        let mut start = coord(a, 8);
+        let mut span = coord(a, 10).clamp(-360 * 64, 360 * 64);
+        if w == 0 || h == 0 || span == 0 { return; }
+        if span < 0 {
+            start += span;
+            span = -span;
+        }
+        let bounds = Rect { x, y, right: x + i32::from(w) + 1, bottom: y + i32::from(h) + 1 };
+        let Some(area) = bounds.intersect(Rect::new(0, 0, self.w, self.h)) else { return };
+        let (sy, sx) = angle::sin_cos(start as f64 / 64.);
+        let (ey, ex) = angle::sin_cos((start + span) as f64 / 64.);
+        let (ix, iy) = (2. / w as f64, 2. / h as f64);
+        let full = span == 360 * 64;
+        gc.clipped(area, |clip| {
+            for py in clip.y..clip.bottom {
+                let v = 1. - (py - y) as f64 * iy;
+                for px in clip.x..clip.right {
+                    let u = (px - x) as f64 * ix - 1.;
+                    let d = u * u + v * v - 1.;
+                    if fill {
+                        if d > 0. || (d == 0. && (v < 0. || (v == 0. && u > 0.))) { continue; }
+                    } else {
+                        // One-pixel outline. Rasterize each pixel at most
+                        // once so XOR and other non-copy operations work.
+                        let (gx, gy) = (u * ix, v * iy);
+                        if d * d > gx * gx + gy * gy { continue; }
+                    }
+                    if !full {
+                        let after = sx * v >= sy * u;
+                        let before = u * ey >= v * ex;
+                        let inside = if fill && gc.chord {
+                            (ex - sx) * (v - sy) <= (ey - sy) * (u - sx)
+                        } else if span <= 180 * 64 {
+                            after && before
+                        } else {
+                            after || before
+                        };
+                        if !inside { continue; }
+                    }
+                    let pixel = &mut self.pixels[py as usize * self.w as usize + px as usize];
+                    *pixel = gc.pixel(gc.color, *pixel);
+                }
+            }
+        });
+    }
+
     pub fn geometry(&mut self, b: &[u8], gc: &GraphicsContext) -> Result<()> {
         if b.len() < 12 {
             return Err("short geometry request");
@@ -405,6 +468,12 @@ impl Surface {
                         self.line((right, bottom), (x + 1, bottom), gc);
                         self.line((x, bottom), (x, y + 1), gc);
                     }
+                }
+                return Ok(());
+            }
+            68 | 71 if (b.len() - 12) % 12 == 0 => {
+                for arc in b[12..].chunks_exact(12) {
+                    self.arc(arc, b[0] == 71, gc);
                 }
                 return Ok(());
             }

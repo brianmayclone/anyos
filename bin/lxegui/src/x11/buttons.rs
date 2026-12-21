@@ -73,3 +73,72 @@ impl Buttons {
         self.bindings.retain(|&(win, _, _), _| valid(win));
     }
 }
+
+/// X_GrabKey bindings for the private display. Two bitsets per key keep
+/// AnyModifier bounded while allowing an individual ungrab to punch a hole.
+#[derive(Default)]
+pub(super) struct Keys {
+    bindings: BTreeMap<(u32, u8), ([u64; 4], [u64; 4])>,
+}
+
+impl Keys {
+    pub fn request(&mut self, b: &[u8]) -> Result<(), (u8, u32)> {
+        let grab = b[0] == 33;
+        if b.len() != if grab { 16 } else { 12 } {
+            return Err((16, 0));
+        }
+        let window = id(b, 4);
+        let key = if grab { b[10] } else { b[1] };
+        let mods = word(b, 8);
+        if (1..8).contains(&key) { return Err((2, key.into())); }
+        if mods > 255 && mods != 0x8000 { return Err((2, mods.into())); }
+        if grab {
+            if b[1] > 1 || b[11] > 1 || b[12] > 1 { return Err((2, 0)); }
+            // Synchronous grabs require a frozen event queue and AllowEvents.
+            if b[11] == 0 || b[12] == 0 { return Err((8, window)); }
+        }
+        let keys = if key == 0 { 8..=255 } else { key..=key };
+        if grab {
+            let added = keys.clone().filter(|&k| !self.bindings.contains_key(&(window, k))).count();
+            if self.bindings.len() + added > 4096 { return Err((11, window)); }
+        }
+        let mut mask = [u64::MAX; 4];
+        if mods != 0x8000 {
+            mask = [0; 4];
+            mask[mods as usize / 64] = 1 << (mods % 64);
+        }
+        for k in keys {
+            let entry = if grab {
+                self.bindings.entry((window, k)).or_default()
+            } else if let Some(entry) = self.bindings.get_mut(&(window, k)) {
+                entry
+            } else {
+                continue;
+            };
+            for (i, bits) in mask.iter().enumerate() {
+                if grab { entry.0[i] |= bits; } else { entry.0[i] &= !bits; }
+                if grab && b[1] != 0 { entry.1[i] |= bits; } else { entry.1[i] &= !bits; }
+            }
+            if entry.0 == [0; 4] { self.bindings.remove(&(window, k)); }
+        }
+        Ok(())
+    }
+
+    pub fn activate(&self, tree: &super::drawable::Drawables, mut win: u32, key: u8, state: u16)
+        -> Option<(u32, bool)>
+    {
+        let (index, bit) = ((state as u8 / 64) as usize, 1u64 << (state % 64));
+        let mut found = None;
+        while win != 0 {
+            if let Some((selected, owner)) = self.bindings.get(&(win, key)) {
+                if selected[index] & bit != 0 { found = Some((win, owner[index] & bit != 0)); }
+            }
+            win = tree.get(win).map_or(0, |s| s.parent);
+        }
+        found
+    }
+
+    pub fn retire(&mut self, valid: impl Fn(u32) -> bool) {
+        self.bindings.retain(|&(win, _), _| valid(win));
+    }
+}

@@ -387,7 +387,7 @@ pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
     if request.len() < 8
         || !matches!(
             request[0],
-            3 | 10 | 14 | 15 | 18..=21 | 25 | 38 | 64..=67 | 69 | 70 | 72..=77
+            3 | 10 | 14 | 15 | 18..=21 | 25 | 38 | 64..=77
         )
     {
         return None;
