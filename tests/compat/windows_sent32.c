@@ -33,6 +33,36 @@ API int SetWindowTextW(U, const uint16_t *);
 API int SendMessageW(U, U, U, U);
 API int SendMessageA(U, U, U, U);
 
+API U GetWindowLongW(U, int);
+API U SetWindowLongW(U, int, U);
+API int CallWindowProcW(U, U, U, U, U);
+static U original, replacements;
+static int __stdcall subclass(U h, U msg, U w, U l) {
+    if (msg == 0xc2) ++replacements;
+    return CallWindowProcW(original, h, msg, w, l);
+}
+
+static void check_rich_edit(U h) {
+    original = GetWindowLongW(h, -4);
+    if (!original || SetWindowLongW(h, -4, (U)subclass) != original)
+        ExitProcess(30);
+    int range[] = {1, 3};
+    if (!SetWindowTextW(h, L"Ä\U0001f600Z")) ExitProcess(31);
+    SendMessageW(h, 0x437, 0, (U)range);
+    if (SendMessageW(h, 0xb0, 0, 0) != 0x30001) ExitProcess(32);
+    SendMessageW(h, 0xc2, 0, (U)L"ö");
+    uint16_t text[8] = {0};
+    if (replacements != 1 || SendMessageW(h, 0xd, 8, (U)text) != 3 ||
+        text[0] != 0xc4 || text[1] != 0xf6 || text[2] != 'Z' || text[3])
+        ExitProcess(33);
+    if (SetWindowLongW(h, -4, original) != (U)subclass || GetWindowLongW(h, -4) != original)
+        ExitProcess(34);
+    range[0] = range[1] = -1;
+    SendMessageW(h, 0x437, 0, (U)range);
+    SendMessageW(h, 0xc2, 0, (U)L"!");
+    if (replacements != 1 || GetWindowTextLengthW(h) != 4) ExitProcess(35);
+}
+
 static U owner, thread, worker;
 static volatile int result;
 
@@ -109,6 +139,7 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
         // Reuse the text round-trip checks in page() on a read-only control.
         if (!LoadLibraryW(L"RICHED20.DLL")) ExitProcess(28);
         U rich = CreateDialogParamW(GetModuleHandleA(0), (const uint16_t *)103, dialog, page, dialog);
+        if (rich) check_rich_edit(GetDlgItem(rich, 2001));
         if (!rich || !DestroyWindow(rich) || page_init != 3 || page_destroy != 3)
             ExitProcess(29);
         // An installer starts a worker from IDOK and returns FALSE.

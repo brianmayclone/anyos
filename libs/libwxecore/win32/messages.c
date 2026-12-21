@@ -441,7 +441,9 @@ u32 wxe_window_proc(u32 h) {
     leave();
     return proc;
 }
-static u32 window_long(u32 h, int index, int write, u32 value) {
+extern int __stdcall wxe_control_w(u32, u32, u32, u32);
+extern int __stdcall wxe_control_a(u32, u32, u32, u32);
+static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     enter();
     Owner *owner = find_window(h);
     if (!owner) {
@@ -484,7 +486,7 @@ static u32 window_long(u32 h, int index, int write, u32 value) {
         field = &info->instance;
         break;
     case GWL_WNDPROC:
-        if (info->proc)
+        if (info->proc || info->style & 0x40000000u)
             field = &info->proc;
         break;
     case DWL_MSGRESULT:
@@ -506,6 +508,12 @@ static u32 window_long(u32 h, int index, int write, u32 value) {
         return fail(field ? 50 : 1413); // unsupported mutation or invalid index
     }
     u32 old = *field;
+    if (index == GWL_WNDPROC) {
+        if (!old)
+            old = wide ? U(wxe_control_w) : U(wxe_control_a);
+        if (value == U(wxe_control_w) || value == U(wxe_control_a))
+            value = 0;
+    }
     if (write)
         *field = value;
     int query_child = index == GWL_STYLE && !info->proc && owner->tid == me();
@@ -521,13 +529,13 @@ static u32 window_long(u32 h, int index, int write, u32 value) {
     }
     return old;
 }
-u32 WIN(GetWindowLongW, 8) GetWindowLongW(u32 h, int index) { return window_long(h, index, 0, 0); }
-u32 WIN(GetWindowLongA, 8) GetWindowLongA(u32 h, int index) { return window_long(h, index, 0, 0); }
+u32 WIN(GetWindowLongW, 8) GetWindowLongW(u32 h, int index) { return window_long(h, index, 0, 0, 1); }
+u32 WIN(GetWindowLongA, 8) GetWindowLongA(u32 h, int index) { return window_long(h, index, 0, 0, 0); }
 u32 WIN(SetWindowLongW, 12) SetWindowLongW(u32 h, int index, u32 value) {
-    return window_long(h, index, 1, value);
+    return window_long(h, index, 1, value, 1);
 }
 u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
-    return window_long(h, index, 1, value);
+    return window_long(h, index, 1, value, 0);
 }
 #endif
 #include "window_props.h"

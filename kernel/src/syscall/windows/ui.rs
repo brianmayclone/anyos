@@ -985,6 +985,17 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 }
                 window_text(surface, target, true, None)
             }
+            0x437 if send(CONTROL_KIND, &[], "")? == RICHEDIT as u64 => {
+                // EM_EXSETSEL uses two signed 32-bit positions on both ABIs.
+                let start = read_user_u32(c)?;
+                let end = read_user_u32(c.checked_add(4)?)?;
+                send(SEND_W, &[0x437, start, end], "")
+            }
+            0xc2 if matches!(send(CONTROL_KIND, &[], "")? as u32, EDIT | RICHEDIT) => {
+                // EM_REPLACESEL. Marshal text only after checking the class.
+                let text = read_control_text(c, nr == SEND_W)?;
+                send(SEND_W, &[0xc2, b as u32], &text)
+            }
             0xb0 => {
                 // EM_GETSEL
                 let result = send(SEND_W, &[0xb0], "")?;

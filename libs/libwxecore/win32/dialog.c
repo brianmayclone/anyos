@@ -326,19 +326,27 @@ int __stdcall SendMessageW(u32, u32, u32, u32);
 int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
     return SendMessageW(hwnd, 0x0e, 0, 0);
 }
-int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
-    if (!wide && (msg == 0xc || msg == 0xd || msg == 0xe))
-        return wxe_call(0x12b, hwnd, msg, w, l);
-    if ((msg == 0x7f || msg == 0x80) && active && active->hwnd == hwnd)
-        return icon_message(hwnd, msg, w, l);
+// A subclass can forward to the original built-in procedure without
+// redispatching through the replacement GWL_WNDPROC.
+int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if ((msg == 0x172 || msg == 0x173) && w == 0)
+        return wxe_bitmap_message(hwnd, msg, l, 0);
     if (msg == 0x30 || msg == 0x31)
         return wxe_font_message(hwnd, msg, w);
+    return wxe_call(0x12a, hwnd, msg, w, l);
+}
+int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if (msg == 0xc || msg == 0xd || msg == 0xe || msg == 0xc2)
+        return wxe_call(0x12b, hwnd, msg, w, l);
+    return wxe_control_w(hwnd, msg, w, l);
+}
+int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
+    if ((msg == 0x7f || msg == 0x80) && active && active->hwnd == hwnd)
+        return icon_message(hwnd, msg, w, l);
     DialogProc proc = window_proc(hwnd);
     if (proc && (proc != forward || msg >= 0x400))
         return proc(hwnd, msg, w, l);
-    if ((msg == 0x172 || msg == 0x173) && w == 0)
-        return wxe_bitmap_message(hwnd, msg, l, 0);
-    return wxe_call(0x12a, hwnd, msg, w, l);
+    return (wide ? wxe_control_w : wxe_control_a)(hwnd, msg, w, l);
 }
 u32 __stdcall GetWindowLongW(u32, int);
 #include "link_notify.h"

@@ -109,6 +109,17 @@ impl Child {
     }
 }
 
+// Windows reports UTF-16 offsets. TextArea stores UTF-8 byte positions.
+// Clip out-of-range positions and never split a surrogate pair.
+fn edit_offset(text: &str, units: u32) -> u32 {
+    let mut left = units as usize;
+    for (offset, ch) in text.char_indices() {
+        let Some(n) = left.checked_sub(ch.len_utf16()) else { return offset as u32 };
+        left = n;
+    }
+    text.len() as u32
+}
+
 // Keep original captions for GetWindowText. Only labels and buttons
 // opt into access keys, so edit text and SS_NOPREFIX stay literal.
 fn caption(text: &str) -> (String, Vec<char>, u32) {
@@ -1313,6 +1324,10 @@ impl Controls {
                     0xb0 => {
                         let pos = edit.cursor();
                         let (start, end) = edit.selection().unwrap_or((pos, pos));
+                        let n = edit.get_text(&mut self.buf) as usize;
+                        let text = core::str::from_utf8(self.buf.get(..n)?).ok()?;
+                        let start = text.get(..start as usize)?.encode_utf16().count() as u32;
+                        let end = text.get(..end as usize)?.encode_utf16().count() as u32;
                         cmd.set_args(&[start, end]);
                         return Some(if start.max(end) > 65535 {
                             u32::MAX
@@ -1320,8 +1335,44 @@ impl Controls {
                             start | (end << 16)
                         });
                     }
-                    0xb1 if b == 0 && c == u32::MAX => edit.select_all(),
-                    0xb1 => edit.set_selection(b, c),
+                    0xb1 | 0x437 => {
+                        let n = edit.get_text(&mut self.buf) as usize;
+                        let text = core::str::from_utf8(self.buf.get(..n)?).ok()?;
+                        let end = edit_offset(text, c);
+                        let (start, end) = if b == u32::MAX {
+                            let pos = if a == 0x437 { n as u32 } else { edit.cursor() };
+                            (pos, pos)
+                        } else {
+                            (edit_offset(text, b), end)
+                        };
+                        edit.set_selection(start, end);
+                        if a == 0x437 {
+                            return Some(text.get(..end as usize)?.encode_utf16().count() as u32);
+                        }
+                    }
+                    0xc2 => {
+                        // Replace atomically on the UI thread, preserving the
+                        // read-only protection of failed document loads.
+                        if child.incomplete { return Some(0); }
+                        let replacement = String::from(cmd.read_text(&mut self.buf)?);
+                        let pos = edit.cursor();
+                        let (start, end) = edit.selection().unwrap_or((pos, pos));
+                        let n = edit.get_text(&mut self.buf) as usize;
+                        let text = core::str::from_utf8(self.buf.get(..n)?).ok()?;
+                        let before = text.get(..start as usize)?;
+                        let after = text.get(end as usize..)?;
+                        let size = before.len() + replacement.len() + after.len();
+                        if size >= TEXT_CAP { return Some(0); }
+                        let mut updated = String::with_capacity(size);
+                        updated.push_str(before);
+                        updated.push_str(&replacement);
+                        let caret = updated.len() as u32;
+                        updated.push_str(after);
+                        edit.set_text(&updated);
+                        edit.set_cursor(caret);
+                        child.modified.set(true);
+                        child.reflow();
+                    }
                     0xb8 => return Some(child.modified.get() as u32),
                     0xb9 => child.modified.set(b != 0),
                     0xbb | 0xc9 => {
