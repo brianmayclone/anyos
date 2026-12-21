@@ -12,6 +12,19 @@ API int GetExitCodeThread(P, U *);
 API int CloseHandle(P);
 API __declspec(noreturn) void ExitProcess(U);
 
+#ifdef _M_X64
+API U TlsAlloc(void);
+API int TlsSetValue(U, void *);
+API void *TlsGetValue(U);
+API int TlsFree(U);
+static U index;
+static void *direct_value(void) {
+    P teb;
+    __asm__ volatile ("movq %%gs:48, %0" : "=r"(teb));
+    return ((void *volatile *)(teb + 0x1480))[index];
+}
+#endif
+
 static U __stdcall inspect(void *parent) {
     Info info;
     P low, top;
@@ -34,14 +47,30 @@ static U __stdcall inspect(void *parent) {
         return 5;
     if (parent && (!VirtualQuery(parent, &info, sizeof info) || !info.allocation ||
                    info.allocation == low || info.state != 0x1000)) return 6;
+#ifdef _M_X64
+    if (parent) {
+        if (direct_value() || TlsGetValue(index) || !TlsSetValue(index, &info) ||
+            direct_value() != &info || TlsGetValue(index) != &info) return 7;
+        if (!TlsFree(index) || direct_value()) return 8;
+    }
+#endif
     return 0;
 }
 
 void mainCRTStartup(void) {
     U status = inspect(0);
     if (status) ExitProcess(status);
+#ifdef _M_X64
+    index = TlsAlloc();
+    if (index >= 64 || direct_value() || !TlsSetValue(index, &status) ||
+        direct_value() != &status || TlsGetValue(index) != &status) ExitProcess(11);
+#endif
     P thread = CreateThread(0, 0x40000, inspect, &status, 0x10000, 0);
     if (!thread || WaitForSingleObject(thread, 10000) || !GetExitCodeThread(thread, &status) ||
         !CloseHandle(thread)) ExitProcess(10);
+#ifdef _M_X64
+    if (!status && (direct_value() || TlsAlloc() != index || direct_value() ||
+                    TlsGetValue(index) || !TlsFree(index))) ExitProcess(12);
+#endif
     ExitProcess(status ? 20 + status : 0);
 }

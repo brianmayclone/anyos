@@ -1053,7 +1053,34 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
 
 pub(super) fn tls(op: u32, index: u32, value: u64) -> u64 {
     let tid = crate::task::scheduler::current_tid();
-    let result = with_handles(|h| {
+    // Native Win64 runtimes can read NT_TIB.Self->TlsSlots directly.
+    // Keep the low 64 entries coherent with the process table, including
+    // when another thread frees an index. Resolve only kernel-owned TEBs
+    // while thread registration and slot reuse are serialized.
+    #[cfg(target_arch = "x86_64")]
+    let mirror = index < 64 && matches!(op, TLS_SET | TLS_FREE)
+        && crate::task::scheduler::current_thread_abi()
+            != crate::task::abi::AbiPersonality::WindowsI386;
+    #[cfg(target_arch = "x86_64")]
+    let leader = if mirror { crate::task::scheduler::process_leader_tid() } else { 0 };
+    let result = (|| {
+        let pd = current_process_pd()?;
+        let mut processes = WXE_PROCESSES.lock();
+        let process = processes.iter_mut().find(|p| p.pd == pd)?;
+        #[cfg(target_arch = "x86_64")]
+        let set_teb = |owner: u32, data: u64| {
+            if !mirror { return true; }
+            let teb = if owner == leader {
+                process.teb_base
+            } else if let Some(teb) = process.workers.teb(owner) {
+                teb
+            } else {
+                // A worker can already be unregistered during TLS cleanup.
+                return data == 0;
+            };
+            write_user_u64(teb + 0x1480 + 8 * index as u64, data)
+        };
+        let h = &mut process.handles;
         if op == TLS_ALLOC {
             return insert(&mut h.tls, Vec::new(), 1088).map(|i| i as u64);
         }
@@ -1065,9 +1092,17 @@ pub(super) fn tls(op: u32, index: u32, value: u64) -> u64 {
                     .find(|p| p.0 == tid)
                     .map_or(0, |p| p.1),
             ),
-            TLS_FREE => slot.take().map(|_| 1),
+            TLS_FREE => {
+                #[cfg(target_arch = "x86_64")]
+                for &(owner, _) in slot.as_ref()? {
+                    if !set_teb(owner, 0) { return None; }
+                }
+                slot.take().map(|_| 1)
+            }
             TLS_SET => {
                 let values = slot.as_mut()?;
+                #[cfg(target_arch = "x86_64")]
+                if !set_teb(tid, value) { return None; }
                 values.retain(|p| p.0 != tid);
                 if value != 0 {
                     values.push((tid, value));
@@ -1076,7 +1111,7 @@ pub(super) fn tls(op: u32, index: u32, value: u64) -> u64 {
             }
             _ => None,
         }
-    });
+    })();
     if op == TLS_GET || result.is_none() {
         write_user_u32(
             last_error_address(),

@@ -73,6 +73,10 @@ pub(super) struct Workers {
 }
 
 impl Workers {
+    pub(super) fn teb(&self, tid: u32) -> Option<u64> {
+        self.running.iter().find(|worker| worker.tid == tid).map(|worker| worker.storage.start)
+    }
+
     pub(super) fn stack_bounds(&self, page: u64) -> Option<(u64, u64)> {
         self.running.iter().find_map(|worker| {
             let top = worker.storage.start + worker.storage.size;
@@ -326,6 +330,7 @@ impl Storage {
             (teb + 0x40, pid),
             (teb + 0x58, vector),
             (teb + 0x60, WXE_PEB_BASE),
+            (teb + 0x1480, 0), // Materialize the dynamic TlsSlots page before publication.
             (rsp, entry),
             (rsp + 8, arg),
             (rsp + 16, calls),

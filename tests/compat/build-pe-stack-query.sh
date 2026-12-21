@@ -9,7 +9,7 @@ for arch in x86 x64; do
         imports=(VirtualQuery@12 CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 CloseHandle@4 ExitProcess@4)
     else
         target=x86_64; machine=i386:x86-64
-        imports=(VirtualQuery CreateThread WaitForSingleObject GetExitCodeThread CloseHandle ExitProcess)
+        imports=(VirtualQuery CreateThread WaitForSingleObject GetExitCodeThread CloseHandle ExitProcess TlsAlloc TlsFree TlsSetValue TlsGetValue)
     fi
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "${imports[@]}" >"$work/kernel32.def"
     llvm-dlltool -m "$machine" -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
