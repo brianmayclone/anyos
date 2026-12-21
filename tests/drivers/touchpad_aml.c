@@ -220,6 +220,7 @@ static void verify_amd(void)
     amd_host = 1;
     tables(1, 1);
     assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(!info.arbitrated);
     assert(info.amd_base == 0xfedc3000 && info.address == 0x2c);
     assert(info.descriptor == 0x1234 && info.hz == 400000 && !info.gpio && info.gsi == 25);
     tables(0, 1); // Address changed by _PS0.
@@ -235,7 +236,13 @@ static void verify_amd(void)
     ssdt[i + 7] = '9'; // Firmware arbitrated bus.
     checksum(ssdt, ssdt_len, 9);
     tables(1, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.arbitrated && !info.gpio);
+    tables(0xff, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.arbitrated && info.gpio && info.pin == 67 && !info.gsi);
+    assert(!memcmp(info.controller, "AMDI0030", 8));
+    assert(info.regions[0][0] == 0xfed81500 && info.regions[0][1] == 0x300);
     ssdt[i + 7] = '0';
     for (i = 36; i + 4 < ssdt_len && memcmp(ssdt + i, "\x00\x30\xdc\xfe", 4); ++i) {}
     assert(i + 4 < ssdt_len);

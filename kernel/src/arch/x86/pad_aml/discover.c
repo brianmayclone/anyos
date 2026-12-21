@@ -4,7 +4,6 @@
 #include <uacpi/namespace.h>
 #include <uacpi/utilities.h>
 #include <uacpi/resources.h>
-#include "../../../../../drivers/input/amd_i2c.h"
 
 extern uacpi_u8 anyos_pad_bus_supported(uacpi_u8 slot, uacpi_u8 function);
 extern uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[4][2]);
@@ -17,6 +16,7 @@ struct pad_info {
     uacpi_u8 controller[8];
     uacpi_u8 shared_parent;
     uacpi_u32 amd_base;
+    uacpi_u8 arbitrated;
 };
 
 static uacpi_bool usable(uacpi_namespace_node *node)
@@ -24,6 +24,8 @@ static uacpi_bool usable(uacpi_namespace_node *node)
     uacpi_u32 sta;
     return uacpi_eval_sta(node, &sta) == UACPI_STATUS_OK && (sta & 11) == 11;
 }
+
+#include "../../../../../drivers/input/amd_i2c.h"
 
 static uacpi_bool optional_zero(uacpi_namespace_node *node, const char *name)
 {
@@ -224,8 +226,6 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
             out->gsi = r->extended_irq.irqs[0];
             irq = UACPI_TRUE;
         } else if (r->type == UACPI_RESOURCE_TYPE_GPIO_CONNECTION) {
-            // AMD GPIO pins require a separate interrupt controller driver.
-            if (out->amd_base) goto done;
             uacpi_resource_gpio_connection *g = &r->gpio_connection;
             uacpi_namespace_node *controller;
             if (irq || g->type != UACPI_GPIO_CONNECTION_INTERRUPT ||
@@ -233,16 +233,25 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
                 g->intr.polarity != UACPI_POLARITY_ACTIVE_LOW || g->intr.sharing != UACPI_EXCLUSIVE ||
                 g->pin_table_length != 1 || !g->source.string || g->vendor_data_length ||
                 uacpi_namespace_node_resolve_from_aml_namepath(node, g->source.string, &controller) != UACPI_STATUS_OK ||
-                !gpio_info(state, controller, out))
+                !(out->amd_base ? amd_gpio_info(controller, out) : gpio_info(state, controller, out)))
                 goto done;
             out->pin = g->pin_table[0];
+            if (out->amd_base) {
+                uacpi_u64 length = out->regions[0][1];
+                if (out->pin == 63 || out->pin >= 190 || (out->pin + 1u) * 4 > length ||
+                    !initialize_device(state, controller) || !amd_gpio_info(controller, out) ||
+                    out->regions[0][1] != length)
+                    goto done;
+            }
             out->gpio = 1;
             *gpio_out = controller;
             irq = UACPI_TRUE;
         } else goto done;
     }
+    uacpi_u8 arbitrated = 0;
     if (!bus || !irq || !usable(bus) ||
-        (out->amd_base ? (!amd_pad_bus(bus) || amd_pad_window(bus) != out->amd_base) :
+        (out->amd_base ? (!amd_pad_bus(bus, &arbitrated) || arbitrated != out->arbitrated ||
+                          amd_pad_window(bus) != out->amd_base) :
          !supported_bus(bus, &out->slot, &out->function)) ||
         bus != uacpi_namespace_node_parent(node))
         goto done;
@@ -270,7 +279,7 @@ static uacpi_iteration_decision candidate(void *user, uacpi_namespace_node *node
     static const char *ids[] = {"PNP0C50", "ACPI0C50", UACPI_NULL};
     if (!uacpi_device_matches_pnp_id(node, ids))
         return UACPI_ITERATION_DECISION_CONTINUE;
-    uacpi_bool amd = amd_pad_bus(parent);
+    uacpi_bool amd = amd_pad_bus(parent, &info.arbitrated);
     if (!amd && !supported_bus(parent, &info.slot, &info.function))
         return UACPI_ITERATION_DECISION_CONTINUE;
     /* Run _INI only on the identified PCI bridge / I2C controller / HID
@@ -433,11 +442,12 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     }
     if (out->amd_base) {
         // Dynamic _CRS methods can select a different bus or IRQ after D0.
-        struct pad_info current = {.amd_base = out->amd_base};
+        struct pad_info current = {.amd_base = out->amd_base, .arbitrated = out->arbitrated};
         uacpi_namespace_node *bus = UACPI_NULL, *gpio = UACPI_NULL;
         if (!usable(scan.pad) ||
             !resources(&scan.initialized, scan.pad, &current, &bus, &gpio) ||
-            bus != scan.bus || gpio || current.address != out->address ||
+            bus != scan.bus || gpio != scan.gpio || current.pin != out->pin ||
+            current.regions[0][1] != out->regions[0][1] || current.address != out->address ||
             current.hz != out->hz || current.gsi != out->gsi) {
             st = UACPI_STATUS_AML_INVALID_RESOURCE;
             goto done;

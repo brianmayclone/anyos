@@ -1,6 +1,10 @@
 //! Single-controller native HID-over-I2C. Firmware discovery runs in the worker.
 //! One worker exclusively owns the mapped controller and HID decoder.
 //! The interrupt only masks the active-low line and publishes work.
+#[path = "../../../../drivers/input/amd_pad.rs"]
+mod amd_pad;
+#[path = "../../../../drivers/input/amd_platform.rs"]
+mod amd_platform;
 mod designware;
 mod event;
 pub(crate) mod gpio;
@@ -127,6 +131,7 @@ fn irq(_: u8) {
 
 enum InputLine {
     Direct(u32),
+    Amd(amd_platform::Pin),
     Gpio(gpio::ClaimedLine),
 }
 
@@ -143,6 +148,9 @@ impl InputLine {
                 pci_msi::register_msi_handler(vector, irq);
                 Some(Self::Direct(*gsi))
             }
+            pad_aml::Interrupt::Gpio(target) if matches!(&target.controller, b"AMDI0030" | b"AMD0030\0") => {
+                Some(Self::Amd(amd_platform::Pin::claim(target)?))
+            }
             pad_aml::Interrupt::Gpio(target) => {
                 Some(Self::Gpio(gpio::ClaimedLine::claim(*target)?))
             }
@@ -154,18 +162,21 @@ impl InputLine {
                 LINE.arm();
                 ioapic::unmask(*gsi);
             }
+            Self::Amd(pin) => pin.armed = true,
             Self::Gpio(line) => line.arm(),
         }
     }
     fn take(&mut self) -> Option<bool> {
         match self {
             Self::Direct(_) => Some(LINE.take()),
+            Self::Amd(pin) => pin.take(),
             Self::Gpio(line) => line.take(),
         }
     }
     fn mask(&mut self) {
         match self {
             Self::Direct(gsi) => ioapic::mask(*gsi),
+            Self::Amd(pin) => pin.armed = false,
             Self::Gpio(line) => line.mask(),
         }
     }
@@ -221,8 +232,18 @@ fn run(t: pad_aml::Device) -> Option<()> {
         let bus = controller(&pci)?;
         (Some(pci), bus)
     };
+    let mut arbiter = if t.arbitrated {
+        t.amd_base?;
+        Some(amd_platform::Port::open()?)
+    } else {
+        None
+    };
     let mut transfer = |tx: &[u8], rx: &mut [u8]| {
-        designware::transfer(&mut bus, t.address, t.hz, tx, rx).then_some(())
+        let mut op = || designware::transfer(&mut bus, t.address, t.hz, tx, rx);
+        match arbiter.as_mut() {
+            Some(port) => port.transfer(op),
+            None => op(),
+        }.then_some(())
     };
     let mut hid = [0u8; 30];
     transfer(&t.descriptor.to_le_bytes(), &mut hid)?;
