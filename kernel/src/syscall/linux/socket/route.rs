@@ -33,6 +33,136 @@ const IF_LOWER_UP: u32 = 0x10000;
 const LO: u32 = 1;
 const NIC: u32 = 2;
 
+fn link_flags(link: Option<Link>) -> u32 {
+    if let Some(link) = link {
+        let mut flags = IF_BROADCAST | IF_MULTICAST;
+        if link.enabled { flags |= IF_UP; }
+        if link.carrier { flags |= IF_RUNNING | IF_LOWER_UP; }
+        flags
+    } else if crate::net::namespace::current().loopback_up() {
+        IF_LOOPBACK | IF_UP | IF_RUNNING | IF_LOWER_UP
+    } else {
+        IF_LOOPBACK
+    }
+}
+
+fn sockaddr_v4(bytes: &mut [u8], ip: [u8; 4]) {
+    bytes[..2].copy_from_slice(&2u16.to_ne_bytes());
+    bytes[4..8].copy_from_slice(&ip);
+}
+
+/// SIOCGIFCONF lists only IPv4 addresses. The query with a null buffer
+/// returns the required byte count. Never emit a partial ifreq.
+fn ifconf(arg: u64) -> u64 {
+    use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+    let (header, stride) = if compat32() { (8, 32) } else { (16, 40) };
+    let Some(req) = copy_user_bytes(arg, header, 16) else { return linux_err(EFAULT); };
+    let len = i32::from_ne_bytes(req[..4].try_into().unwrap()).max(0) as usize;
+    let buf = if header == 8 {
+        u32::from_ne_bytes(req[4..].try_into().unwrap()) as u64
+    } else {
+        u64::from_ne_bytes(req[8..].try_into().unwrap())
+    };
+    let mut records = [0u8; 80];
+    records[..2].copy_from_slice(b"lo");
+    sockaddr_v4(&mut records[16..], [127, 0, 0, 1]);
+    let mut used = stride;
+    if netns::current_id() == 0 && network::is_available() {
+        let ip = crate::net::namespace::current().config().ip;
+        if ip != Ipv4Addr::ZERO {
+            records[stride..stride + 4].copy_from_slice(b"eth0");
+            sockaddr_v4(&mut records[stride + 16..], ip.0);
+            used += stride;
+        }
+    }
+    if buf != 0 {
+        used = used.min(len / stride * stride);
+        if used > 0 && !copy_to_user_bytes(buf, &records[..used], records.len()) {
+            return linux_err(EFAULT);
+        }
+    }
+    if copy_to_user_bytes(arg, &(used as i32).to_ne_bytes(), 4) { 0 } else { linux_err(EFAULT) }
+}
+
+pub(super) fn interface_ioctl(request: u64, arg: u64) -> u64 {
+    use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+    if request == 0x8912 { return ifconf(arg); }
+    let size = match request {
+        0x8910 => 20, // SIOCGIFNAME
+        0x8914 => 18, // SIOCSIFFLAGS
+        _ => 16,
+    };
+    let Some(req) = copy_user_bytes(arg, size, 20) else { return linux_err(EFAULT); };
+    let index = if request == 0x8910 {
+        u32::from_ne_bytes(req[16..].try_into().unwrap())
+    } else if req.starts_with(b"lo\0") {
+        LO
+    } else if req.starts_with(b"eth0\0") {
+        NIC
+    } else {
+        return linux_err(ENODEV);
+    };
+    if request == 0x8914 {
+        if index != LO { return linux_err(ENODEV); }
+        let flags = u16::from_ne_bytes(req[16..].try_into().unwrap()) as u32;
+        if flags & !(IF_UP | IF_LOOPBACK | IF_RUNNING) != 0 { return linux_err(EOPNOTSUPP); }
+        return super::set_loopback(flags & IF_UP != 0).map_or_else(linux_err, |_| 0);
+    }
+    let link = match index {
+        LO => None,
+        NIC if netns::current_id() == 0 => {
+            let Some(link) = changes::sample_link() else { return linux_err(ENODEV); };
+            Some(link)
+        }
+        _ => return linux_err(ENODEV),
+    };
+    let mut data = [0u8; 16];
+    let len = match request {
+        0x8910 => {
+            if index == LO { data[..2].copy_from_slice(b"lo"); }
+            else { data[..4].copy_from_slice(b"eth0"); }
+            16
+        }
+        0x8913 => { // SIOCGIFFLAGS
+            data[..2].copy_from_slice(&(link_flags(link) as u16).to_ne_bytes());
+            2
+        }
+        0x8915 | 0x8919 | 0x891b => {
+            let (ip, mask) = if index == LO {
+                ([127, 0, 0, 1], [255, 0, 0, 0])
+            } else {
+                let cfg = crate::net::namespace::current().config();
+                if cfg.ip == Ipv4Addr::ZERO { return linux_err(99); } // EADDRNOTAVAIL
+                (cfg.ip.0, cfg.mask.0)
+            };
+            let address = match request {
+                0x8915 => ip, // SIOCGIFADDR
+                0x891b => mask, // SIOCGIFNETMASK
+                _ if index == LO => [0; 4],
+                _ => core::array::from_fn(|i| ip[i] | !mask[i]), // SIOCGIFBRDADDR
+            };
+            sockaddr_v4(&mut data, address);
+            16
+        }
+        0x8927 => { // SIOCGIFHWADDR
+            if let Some(link) = link {
+                data[..2].copy_from_slice(&1u16.to_ne_bytes());
+                data[2..8].copy_from_slice(&link.mac);
+            } else {
+                data[..2].copy_from_slice(&772u16.to_ne_bytes());
+            }
+            16
+        }
+        0x8933 => { // SIOCGIFINDEX
+            data[..4].copy_from_slice(&index.to_ne_bytes());
+            4
+        }
+        _ => return linux_err(ENOTTY),
+    };
+    let dst = if request == 0x8910 { arg } else { arg + 16 };
+    if copy_to_user_bytes(dst, &data[..len], 16) { 0 } else { linux_err(EFAULT) }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Route {
     pub port: u32,
@@ -498,9 +628,7 @@ impl Dump {
         self.link(
             LO,
             772,
-            IF_LOOPBACK | if crate::net::namespace::current().loopback_up() {
-                IF_UP | IF_RUNNING | IF_LOWER_UP
-            } else { 0 },
+            link_flags(None),
             b"lo\0",
             MacAddr::ZERO,
         );
@@ -513,14 +641,7 @@ impl Dump {
     }
 
     fn nic(&mut self, link: Link) {
-        let mut flags = IF_BROADCAST | IF_MULTICAST;
-        if link.enabled {
-            flags |= IF_UP;
-        }
-        if link.carrier {
-            flags |= IF_RUNNING | IF_LOWER_UP;
-        }
-        self.link(NIC, 1, flags, b"eth0\0", MacAddr(link.mac));
+        self.link(NIC, 1, link_flags(Some(link)), b"eth0\0", MacAddr(link.mac));
     }
 
     fn address(&mut self, index: u32, ip: &[u8], prefix: u8, scope: u8, added: bool) {

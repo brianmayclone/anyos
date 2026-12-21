@@ -2201,28 +2201,14 @@ fn set_loopback(up: bool) -> Result<(), i32> {
     Ok(())
 }
 
-pub(super) fn interface_flags(fd: u32, write: bool, arg: u64) -> u64 {
-    const UP: u16 = 1;
-    const LOOPBACK: u16 = 8;
-    const RUNNING: u16 = 64;
+pub(super) fn interface_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
     let id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF); };
     if entry.network != netns::current_id() { return linux_err(EPERM); }
-    // ifr_name and ifr_flags share the same offsets in both ABIs.
-    let Some(req) = handlers::helpers::copy_user_bytes(arg, 18, 18) else {
-        return linux_err(EFAULT);
-    };
-    if !req.starts_with(b"lo\0") { return linux_err(ENODEV); }
-    if write {
-        let flags = u16::from_ne_bytes([req[16], req[17]]);
-        if flags & !(UP | LOOPBACK | RUNNING) != 0 { return linux_err(EOPNOTSUPP); }
-        return set_loopback(flags & UP != 0).map_or_else(linux_err, |_| 0);
-    }
-    let flags = LOOPBACK | if crate::net::namespace::current().loopback_up() { UP | RUNNING } else { 0 };
-    if handlers::helpers::copy_to_user_bytes(arg + 16, &flags.to_ne_bytes(), 2) { 0 } else { linux_err(EFAULT) }
+    route::interface_ioctl(request, arg)
 }
 
 fn fd_socket_id(fd: u32) -> Result<u32, i32> {

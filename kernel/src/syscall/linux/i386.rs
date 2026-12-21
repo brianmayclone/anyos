@@ -108,11 +108,13 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         42 => LINUX_SYS_PIPE,
         45 => LINUX_SYS_BRK,
         52 => LINUX_SYS_UMOUNT2,
+        // Network ioctls handle the compat ifconf/ifreq layout explicitly.
         // Only fixed-width tty structures. The framebuffer ABI, in
         // particular, embeds unsigned long fields in fb_fix_screeninfo.
         54 if matches!(
             b,
             0x5401..=0x5404 | 0x540e..=0x5410 | 0x5413 | 0x5414 | 0x541b | 0x5421 | 0x802c542a
+                | 0x8910 | 0x8912..=0x8915 | 0x8919 | 0x891b | 0x8927 | 0x8933
                 | 0x80045430 | 0x40045431 | 0x80045439 | 0x5441 // Unix98 PTY controls
         ) =>
         {

@@ -18,10 +18,11 @@ def prepare(root, opt, glibc):
                     "-nostdlib", "-static", HERE / "linux_signal32.c", "-o", opt / "signal32"],
                    check=True)
     for bits in (32, 64):
-        subprocess.run(["cc", f"-m{bits}", "-O2", "-ffreestanding", "-fno-stack-protector",
-                        "-fno-pie", "-no-pie", "-fomit-frame-pointer", "-mstackrealign",
-                        "-nostdlib", "-static", HERE / "linux_ppoll.c", "-o", opt / f"pp{bits}"],
-                       check=True)
+        for source, prefix in (("ppoll", "pp"), ("ifconf", "if")):
+            subprocess.run(["cc", f"-m{bits}", "-O2", "-ffreestanding", "-fno-stack-protector",
+                            "-fno-pie", "-no-pie", "-fomit-frame-pointer", "-mstackrealign",
+                            "-nostdlib", "-static", HERE / f"linux_{source}.c", "-o", opt / f"{prefix}{bits}"],
+                           check=True)
     if not glibc:
         return
     lib = opt.parent / "lib"
@@ -86,6 +87,10 @@ def main():
             check(marker in guest.command("lxe run --user /opt/" + program),
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
+        for bits in (32, 64):
+            check(b"LXE_IFCONF_OK" in guest.command(f"lxe run --user /opt/if{bits}"),
+                  f"{bits}-bit network device enumeration failed")
+        print("PASS IPv4 interface ioctls, short buffers and compat layout")
         if args.glibc:
             for program in ("dup32", "dup64"):
                 check(b"LXE_DUP_OK" in guest.command("lxe run --user /opt/" + program),
