@@ -597,7 +597,7 @@ fn volume_put_validates_all_layers_before_submission() {
 fn small_texture_budget_preserves_large_allocation_limit() {
     let image = [2, 108, 8, 64, 64, 1, 1, 6, 0];
     assert_eq!(RESOURCE_BUDGET / resource_charge(false, &image), 4096);
-    assert_eq!(RESOURCE_BUDGET / resource_charge(true, &image), 512);
+    assert_eq!(RESOURCE_BUDGET / resource_charge(true, &image), 682);
     let mut buffer = [0, 64, 32, 1_048_576, 1, 1, 1, 0, 0];
     assert_eq!(resource_charge(false, &buffer), 1);
     assert_eq!(resource_charge(true, &buffer), FULL_CHARGE);
@@ -609,4 +609,48 @@ fn small_texture_budget_preserves_large_allocation_limit() {
         assert_eq!(RESOURCE_BUDGET / resource_charge(false, &other), 512);
     }
     assert_eq!(500 * FULL_CHARGE + 96 * resource_charge(false, &image), RESOURCE_BUDGET);
+}
+
+#[test]
+fn shared_scene_keeps_space_for_small_selection_textures() {
+    // Acropolis Bay had 512 mapped resources at the first selection, including
+    // 60 small buffers. Even charging all other objects at full price, the
+    // next 32 KiB texture and several more should still fit.
+    let texture = [2, 105, 8, 256, 256, 1, 1, 0, 0];
+    let fence = [0, 64, 131072, 8, 1, 1, 1, 0, 0];
+    let used = 452 * FULL_CHARGE + 60 * resource_charge(true, &fence);
+    assert!(used + 20 * resource_charge(true, &texture) <= RESOURCE_BUDGET);
+    assert!(used + 21 * resource_charge(true, &texture) > RESOURCE_BUDGET);
+    for (field, value) in [(0, 3), (3, 513), (4, 513), (5, 2), (6, 6), (8, 4)] {
+        let mut other = texture;
+        other[field] = value;
+        assert_eq!(resource_charge(true, &other), FULL_CHARGE);
+    }
+    let mut buffer = fence;
+    buffer[3] = 262_145;
+    assert_eq!(resource_charge(true, &buffer), FULL_CHARGE);
+}
+
+#[test]
+fn shared_unref_refunds_exactly_one_small_allocation() {
+    let charge = resource_charge(true, &[2, 105, 8, 256, 256, 1, 1, 0, 0]);
+    let mut budget = ResourceBudget::default();
+    for _ in 0..509 {
+        budget.record(FULL_CHARGE);
+    }
+    for _ in 0..4 {
+        assert!(budget.fits(charge));
+        budget.record(charge);
+    }
+    assert_eq!(budget.used(), RESOURCE_BUDGET);
+    for _ in 0..128 {
+        assert!(!budget.fits(charge));
+        budget.release(charge);
+        assert!(budget.fits(charge));
+        assert!(!budget.fits(FULL_CHARGE));
+        budget.record(charge);
+    }
+    budget.release(FULL_CHARGE);
+    assert!(budget.fits(FULL_CHARGE));
+    assert_eq!(budget.used(), RESOURCE_BUDGET - FULL_CHARGE);
 }

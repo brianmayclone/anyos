@@ -55,7 +55,7 @@ struct Client<T> {
     contexts: alloc::collections::BTreeSet<u32>,
     closed: bool,
     resources: BTreeMap<u32, Resource>,
-    resource_units: u32,
+    budget: ResourceBudget,
     initialized: bool,
     shared: bool,
     blob: Option<Blob>,
@@ -204,7 +204,7 @@ impl<T: Stream> Client<T> {
             closed: false,
             contexts: alloc::collections::BTreeSet::new(),
             resources: BTreeMap::new(),
-            resource_units: 0,
+            budget: ResourceBudget::default(),
             initialized: false,
             shared: false,
             blob: None,
@@ -368,18 +368,23 @@ impl<T: Stream> Client<T> {
                 let layers = if target == 0 && array == 0 { 1 } else { array };
                 let desc = [target, format, bind, w, h, depth, layers, last, samples];
                 let charge = resource_charge(self.shared, &desc);
-                if handle == 0
-                    || self.resources.contains_key(&handle)
-                    || self.resource_units + charge > RESOURCE_BUDGET
-                    || !gpu::valid_resource_shape(&desc)
-                {
-                    if TRACE {
-                        anyos_std::println!(
-                            "virpipe: rejected resource handle={} live={} desc={:?}",
-                            handle, self.resources.len(), desc
-                        );
-                    }
-                    return Err("unsupported VirGL resource");
+                let reject = if handle == 0 {
+                    Some("zero VirGL resource handle")
+                } else if self.resources.contains_key(&handle) {
+                    Some("duplicate VirGL resource handle")
+                } else if !gpu::valid_resource_shape(&desc) {
+                    Some("invalid VirGL resource shape")
+                } else if !self.budget.fits(charge) {
+                    Some("VirGL resource budget exceeded")
+                } else {
+                    None
+                };
+                if let Some(reason) = reject {
+                    anyos_std::println!(
+                        "virpipe: rejected resource handle={} live={} units={} charge={} shared={} bytes={} desc={:?}",
+                        handle, self.resources.len(), self.budget.used(), charge, self.shared, bytes, desc
+                    );
+                    return Err(reason);
                 }
                 let id = gpu::gpu_3d_resource_create_ext(&desc);
                 if id == u32::MAX {
@@ -406,13 +411,13 @@ impl<T: Stream> Client<T> {
                     resource.shared = Some((fd, bytes));
                 }
                 self.resources.insert(handle, resource);
-                self.resource_units += charge;
+                self.budget.record(charge);
             }
             UNREF => {
                 let released = self.resources
                     .remove(&words[0])
                     .ok_or("unknown VirGL release")?;
-                self.resource_units -= released.charge;
+                self.budget.release(released.charge);
             }
             SUBMIT if self.shared && caps.storage && words[0] == (11 << 16 | 48) => {
                 self.blob = Some(Blob::parse(words)?);
@@ -424,7 +429,7 @@ impl<T: Stream> Client<T> {
                     .filter(|b| b.matches(words))
                     .ok_or("invalid blob request")?;
                 let used: usize = self.resources.values().map(|r| r.persistent.len()).sum();
-                if self.resource_units + FULL_CHARGE > RESOURCE_BUDGET
+                if !self.budget.fits(FULL_CHARGE)
                     || blob.bytes as usize > MAX_TRANSFER.saturating_sub(used)
                     || !self.can_share(blob.bytes)
                 {
@@ -460,7 +465,7 @@ impl<T: Stream> Client<T> {
                         persistent: vec![0; blob.bytes as usize],
                     },
                 );
-                self.resource_units += FULL_CHARGE;
+                self.budget.record(FULL_CHARGE);
                 append(&mut self.output, &[1, CREATE_BLOB, handle]);
                 self.publish = Some(handle);
             }
@@ -662,7 +667,7 @@ impl<T: Stream> Client<T> {
             // Native surface DMA reads only level zero, layer zero. Stage
             // exactly one validated rectangle in the same isolated context.
             let desc = [2, res.format, 1 << 3, w, h, 1, 1, 0, 0];
-            if op != GET || self.resource_units + FULL_CHARGE > RESOURCE_BUDGET
+            if op != GET || !self.budget.fits(FULL_CHARGE)
                 || !gpu::valid_resource_shape(&desc)
             {
                 return Err("invalid VirGL layer transfer");

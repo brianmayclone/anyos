@@ -615,13 +615,43 @@ impl Blob {
 
 /// Count up to eight 1024² textures or 1 MiB buffers per slot. Their
 /// combined size stays below a full 16M-texel image or 32 MiB buffer.
-/// Keep other resources and all shared mappings at their original charge.
+/// Shared v2 textures and buffers also consume one descriptor each. Give
+/// small ones a modest discount only: 4096 / 6 = 682 leaves at least a
+/// third of a 1024-entry table for other uses on a single stream. The
+/// independent byte budget still applies to every shared mapping.
 pub const FULL_CHARGE: u32 = 8;
 pub const RESOURCE_BUDGET: u32 = 512 * FULL_CHARGE;
 pub fn resource_charge(shared: bool, desc: &[u32; 9]) -> u32 {
     match *desc {
         [0, _, _, 1..=1_048_576, 1, 1, 1, 0, 0] if !shared => 1,
         [2, _, _, 1..=1024, 1..=1024, 1, 1, _, 0 | 1] if !shared => 1,
+        [0, _, _, 1..=262_144, 1, 1, 1, 0, 0]
+        | [2, _, _, 1..=512, 1..=512, 1, 1, _, 0 | 1] if shared => 6,
         _ => FULL_CHARGE,
+    }
+}
+
+/// Live resource charges for one vtest stream. Scratch reads only check
+/// capacity since their temporary image is destroyed in the same request.
+#[derive(Default)]
+pub struct ResourceBudget(u32);
+
+impl ResourceBudget {
+    pub fn used(&self) -> u32 {
+        self.0
+    }
+
+    pub fn fits(&self, charge: u32) -> bool {
+        charge <= RESOURCE_BUDGET - self.0
+    }
+
+    /// Called only after a successful create and insertion into the handle map.
+    pub fn record(&mut self, charge: u32) {
+        debug_assert!(self.fits(charge));
+        self.0 += charge;
+    }
+
+    pub fn release(&mut self, charge: u32) {
+        self.0 -= charge;
     }
 }

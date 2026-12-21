@@ -79,6 +79,30 @@ operations fail the launch. The display, IPC and X11 copies still cost
 time. The GLX client does not own the physical device. Keep the default
 path on graphics backends without isolated VirGL contexts.
 
+### Testing a dense scene in 0 A.D.
+
+On a VirGL desktop, install Debian Bookworm's 0 A.D. 0.0.26 and launch
+the game with a fresh user profile.
+
+```sh
+lxe apt install -y 0ad
+lxe gui --user --virgl /usr/games/0ad -conf=windowed:true -conf=xres:944 -conf=yres:620 -nosound -quickstart
+```
+
+Choose Single Player, Matches, then Acropolis Bay. Select the civic
+centre, train a worker, press Escape, tap the left arrow and drag a box
+around the workers. Repeat after five minutes. Check that the selected
+units appear in the bottom panel and respond to new selections. Watch
+the guest log for a rejected resource or a closed VirGL stream.
+
+[Issue #1939](https://github.com/brianmayclone/anyos/issues/1939) reproduced
+when Mesa requested a 32 KiB texture with 512 live mappings. A vtest v2
+stream now charges six of its 4,096 units for a plain 2D texture up to
+512 × 512 or a buffer up to 256 KiB. Larger objects, persistent buffers
+and temporary layer copies cost eight units. Each shared mapping still
+has a 32 MiB limit, with 512 MiB total per stream. System-wide file
+descriptor availability may limit concurrent clients sooner.
+
 ### What a VirGL measurement covers
 
 The anyOS VirtIO GPU driver owns the guest context, command queue and
