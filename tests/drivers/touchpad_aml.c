@@ -208,10 +208,52 @@ static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value)
     assert(gpio_registered);
 }
 
+static uacpi_bool amd_host;
+uacpi_bool anyos_pad_amd_platform(void) { return amd_host; }
+
+static void verify_amd(void)
+{
+    struct pad_info info = {0};
+    uacpi_bool found = 0;
+    tables(1, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    amd_host = 1;
+    tables(1, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.amd_base == 0xfedc3000 && info.address == 0x2c);
+    assert(info.descriptor == 0x1234 && info.hz == 400000 && !info.gpio && info.gsi == 25);
+    tables(0, 1); // Address changed by _PS0.
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_AML_INVALID_RESOURCE && !found);
+    size_t i;
+    for (i = 36; i + 8 < ssdt_len && memcmp(ssdt + i, "AMDI0010", 8); ++i) {}
+    assert(i + 8 < ssdt_len);
+    ssdt[i + 5] = '5'; // AMDI0510
+    checksum(ssdt, ssdt_len, 9);
+    tables(1, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    ssdt[i + 5] = '0';
+    ssdt[i + 7] = '9'; // Firmware arbitrated bus.
+    checksum(ssdt, ssdt_len, 9);
+    tables(1, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    ssdt[i + 7] = '0';
+    for (i = 36; i + 4 < ssdt_len && memcmp(ssdt + i, "\x00\x30\xdc\xfe", 4); ++i) {}
+    assert(i + 4 < ssdt_len);
+    ssdt[i] = 1; // Misaligned MMIO.
+    checksum(ssdt, ssdt_len, 9);
+    tables(1, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    amd_host = 0;
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc == 3);
+    assert(argc == 3 || argc == 4);
     dsdt_len = load_table(argv[1], dsdt);
+    if (argc == 4) {
+        ssdt_len = load_table(argv[3], ssdt);
+        verify_amd();
+    }
     ssdt_len = load_table(argv[2], ssdt);
     tables(0xff, 1);
     uint8_t offer = 0xff;

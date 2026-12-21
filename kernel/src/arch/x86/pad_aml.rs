@@ -7,6 +7,7 @@ pub(crate) enum Interrupt {
 }
 
 pub(crate) struct Device {
+    pub amd_base: Option<u32>,
     pub slot: u8,
     pub function: u8,
     pub address: u8,
@@ -29,6 +30,7 @@ struct PadInfo {
     gpio: u8,
     controller: [u8; 8],
     shared_parent: u8,
+    amd_base: u32,
 }
 
 extern "C" {
@@ -101,6 +103,7 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
         Interrupt::Direct(info.gsi)
     };
     Ok(Some(Device {
+        amd_base: (info.amd_base != 0).then_some(info.amd_base),
         slot: info.slot,
         function: info.function,
         address: info.address,

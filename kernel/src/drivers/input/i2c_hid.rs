@@ -23,9 +23,14 @@ pub fn device_count() -> usize {
 }
 
 pub(crate) fn has_controller() -> bool {
-    pci::devices().iter().any(|p| {
+    anyos_pad_amd_platform() || pci::devices().iter().any(|p| {
         p.bus == 0 && designware::intel_i2c(p.vendor_id, p.device_id)
     })
+}
+
+#[no_mangle]
+extern "C" fn anyos_pad_amd_platform() -> bool {
+    crate::arch::x86::cpuid::vendor().starts_with(b"AuthenticAMD")
 }
 
 fn unclaimed_controller(slot: u8, function: u8) -> Option<pci::PciDevice> {
@@ -181,10 +186,15 @@ fn sleep(ms: u32) {
 }
 
 fn run(t: pad_aml::Device) -> Option<()> {
-    crate::serial_verbose_println!(
-        "I2C-HID: PCI 00:{:02x}.{} address={:#04x} descriptor={:#06x} hz={}",
-        t.slot, t.function, t.address, t.descriptor, t.hz
-    );
+    if let Some(base) = t.amd_base {
+        crate::serial_verbose_println!("I2C-HID: AMD FCH at {:#x} address={:#04x} descriptor={:#06x} hz={}",
+            base, t.address, t.descriptor, t.hz);
+    } else {
+        crate::serial_verbose_println!(
+            "I2C-HID: PCI 00:{:02x}.{} address={:#04x} descriptor={:#06x} hz={}",
+            t.slot, t.function, t.address, t.descriptor, t.hz
+        );
+    }
     match &t.interrupt {
         pad_aml::Interrupt::Direct(gsi) => {
             crate::serial_verbose_println!("I2C-HID: interrupt GSI {}", gsi);
@@ -201,8 +211,16 @@ fn run(t: pad_aml::Device) -> Option<()> {
         crate::serial_println!("I2C-HID: synthetic AML discovery complete");
         return None;
     }
-    let pci_device = unclaimed_controller(t.slot, t.function)?;
-    let mut bus = controller(&pci_device)?;
+    let (pci_device, mut bus) = if let Some(base) = t.amd_base {
+        if !anyos_pad_amd_platform() {
+            return None;
+        }
+        (None, Controller(DeviceMapping::new(u64::from(base), 4096)?))
+    } else {
+        let pci = unclaimed_controller(t.slot, t.function)?;
+        let bus = controller(&pci)?;
+        (Some(pci), bus)
+    };
     let mut transfer = |tx: &[u8], rx: &mut [u8]| {
         designware::transfer(&mut bus, t.address, t.hz, tx, rx).then_some(())
     };
@@ -222,10 +240,12 @@ fn run(t: pad_aml::Device) -> Option<()> {
         return None;
     }
     let mut line = InputLine::claim(&t.interrupt)?;
-    let result = run_device(&mut line, &hid, &mut transfer, &pci_device);
+    let result = run_device(&mut line, &hid, &mut transfer, pci_device.as_ref());
     line.mask();
     if ONLINE.swap(false, Ordering::AcqRel) {
-        hal::unregister_pci_binding(&pci_device);
+        if let Some(pci) = &pci_device {
+            hal::unregister_pci_binding(pci);
+        }
     }
     let [lo, hi] = command.to_le_bytes();
     // Return to HID sleep state if initialization or event handling failed.
@@ -237,7 +257,7 @@ fn run_device(
     line: &mut InputLine,
     hid: &[u8; 30],
     transfer: &mut impl FnMut(&[u8], &mut [u8]) -> Option<()>,
-    pci_device: &pci::PciDevice,
+    pci_device: Option<&pci::PciDevice>,
 ) -> Option<()> {
     let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
     let rd_len = usize::from(word(4));
@@ -280,7 +300,9 @@ fn run_device(
         None
     };
     ONLINE.store(true, Ordering::Release);
-    hal::register_pci_binding(Box::new(HidBusDriver), pci_device.clone());
+    if let Some(pci) = pci_device {
+        hal::register_pci_binding(Box::new(HidBusDriver), pci.clone());
+    }
     crate::serial_println!("[OK] I2C-HID touchpad initialized");
     let mut buttons = 0;
     let mut errors = 0;

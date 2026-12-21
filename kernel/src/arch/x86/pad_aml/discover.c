@@ -4,6 +4,7 @@
 #include <uacpi/namespace.h>
 #include <uacpi/utilities.h>
 #include <uacpi/resources.h>
+#include "../../../../../drivers/input/amd_i2c.h"
 
 extern uacpi_u8 anyos_pad_bus_supported(uacpi_u8 slot, uacpi_u8 function);
 extern uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[4][2]);
@@ -15,6 +16,7 @@ struct pad_info {
     uacpi_u8 slot, function, address, gpio;
     uacpi_u8 controller[8];
     uacpi_u8 shared_parent;
+    uacpi_u32 amd_base;
 };
 
 static uacpi_bool usable(uacpi_namespace_node *node)
@@ -222,6 +224,8 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
             out->gsi = r->extended_irq.irqs[0];
             irq = UACPI_TRUE;
         } else if (r->type == UACPI_RESOURCE_TYPE_GPIO_CONNECTION) {
+            // AMD GPIO pins require a separate interrupt controller driver.
+            if (out->amd_base) goto done;
             uacpi_resource_gpio_connection *g = &r->gpio_connection;
             uacpi_namespace_node *controller;
             if (irq || g->type != UACPI_GPIO_CONNECTION_INTERRUPT ||
@@ -238,7 +242,8 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
         } else goto done;
     }
     if (!bus || !irq || !usable(bus) ||
-        !supported_bus(bus, &out->slot, &out->function) ||
+        (out->amd_base ? (!amd_pad_bus(bus) || amd_pad_window(bus) != out->amd_base) :
+         !supported_bus(bus, &out->slot, &out->function)) ||
         bus != uacpi_namespace_node_parent(node))
         goto done;
     *bus_out = bus;
@@ -263,16 +268,24 @@ static uacpi_iteration_decision candidate(void *user, uacpi_namespace_node *node
     uacpi_namespace_node *parent = uacpi_namespace_node_parent(node);
     uacpi_namespace_node *bus, *gpio = UACPI_NULL;
     static const char *ids[] = {"PNP0C50", "ACPI0C50", UACPI_NULL};
-    if (!supported_bus(parent, &info.slot, &info.function) ||
-        !uacpi_device_matches_pnp_id(node, ids))
+    if (!uacpi_device_matches_pnp_id(node, ids))
+        return UACPI_ITERATION_DECISION_CONTINUE;
+    uacpi_bool amd = amd_pad_bus(parent);
+    if (!amd && !supported_bus(parent, &info.slot, &info.function))
         return UACPI_ITERATION_DECISION_CONTINUE;
     /* Run _INI only on the identified PCI bridge / I2C controller / HID
        device. Do not initialize unrelated ACPI namespace objects. */
     uacpi_namespace_node *bridge = uacpi_namespace_node_parent(parent);
-    if (!initialize_device(&scan->initialized, bridge) ||
-        !initialize_device(&scan->initialized, parent) || !usable(node))
-        return UACPI_ITERATION_DECISION_CONTINUE;
-    prepare_gpio(&scan->initialized, bridge);
+    if (amd) {
+        if (!usable(parent) || !(info.amd_base = amd_pad_window(parent)) ||
+            !initialize_device(&scan->initialized, parent) || !usable(node))
+            return UACPI_ITERATION_DECISION_CONTINUE;
+    } else {
+        if (!initialize_device(&scan->initialized, bridge) ||
+            !initialize_device(&scan->initialized, parent) || !usable(node))
+            return UACPI_ITERATION_DECISION_CONTINUE;
+        prepare_gpio(&scan->initialized, bridge);
+    }
     if (!initialize_device(&scan->initialized, node) ||
         !uacpi_device_matches_pnp_id(node, ids) ||
         !resources(&scan->initialized, node, &info, &bus, &gpio))
@@ -417,6 +430,18 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     if (!descriptor(scan.pad, &out->descriptor)) {
         st = UACPI_STATUS_AML_INVALID_RESOURCE;
         goto done;
+    }
+    if (out->amd_base) {
+        // Dynamic _CRS methods can select a different bus or IRQ after D0.
+        struct pad_info current = {.amd_base = out->amd_base};
+        uacpi_namespace_node *bus = UACPI_NULL, *gpio = UACPI_NULL;
+        if (!usable(scan.pad) ||
+            !resources(&scan.initialized, scan.pad, &current, &bus, &gpio) ||
+            bus != scan.bus || gpio || current.address != out->address ||
+            current.hz != out->hz || current.gsi != out->gsi) {
+            st = UACPI_STATUS_AML_INVALID_RESOURCE;
+            goto done;
+        }
     }
     *found = UACPI_TRUE;
 done:
