@@ -400,6 +400,13 @@ fn cmos_read(state: &mut PlatformIoState, index: u8) -> u32 {
 }
 
 fn is_platform_io_port(port: u16) -> bool {
+    // SeaBIOS describes PCIU / PCID and B0EJ in the PIIX4 DSDT. An
+    // unclaimed port floats high, which makes _E01 report removal of
+    // every slot, including the IDE controller hosting the boot DVD.
+    // AVM has a fixed PCI topology. No PCI or GPE event is pending.
+    if matches!(port, 0xae00..=0xae0b | 0xafe0..=0xafe3) {
+        return true;
+    }
     matches!(
         port,
         IO_PORT_POST_DELAY | 0x61 | 0x92 | 0xcf9 | 0xb2 | 0xb3 | 0xb000
@@ -614,6 +621,31 @@ mod tests {
             5 * 3_579_545 - 0x1000000
         );
     }
+    #[test]
+    fn fixed_piix_slots_do_not_raise_acpi_eject_events() {
+        let mut state = PlatformIoState::default();
+        for (port, width) in [
+            (0xae00, 4),
+            (0xae04, 4),
+            (0xae08, 4),
+            (0xafe0, 1),
+            (0xafe1, 1),
+        ] {
+            let read = VmExitInfo {
+                reason: exit_reason::IO_INSTRUCTION,
+                io_port: port,
+                access_size: width,
+                is_read: 1,
+                ..Default::default()
+            };
+            write_port(&mut state, port, 0xff);
+            assert_eq!(
+                platform_io_action(&mut state, &read).unwrap().read_value,
+                Some(0)
+            );
+        }
+    }
+
     #[test]
     fn guest_reset_and_power_are_distinct() {
         for (port, preparation, reset) in [(0xcf9, 2, 6), (0x92, 2, 3), (0x64, 0x20, 0xfe)] {
