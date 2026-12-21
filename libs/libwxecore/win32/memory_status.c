@@ -4,6 +4,20 @@
 
 DISPATCH_IMPORT void *__stdcall VirtualAlloc(void *, uintptr_t, u32, u32);
 
+// Both ABIs have fixed committed stacks and no separate overflow recovery
+// reserve. Reporting an increase would promise unavailable dispatch space.
+int WIN(SetThreadStackGuarantee, 4) SetThreadStackGuarantee(u32 *bytes) {
+    if (!bytes) {
+        SetLastError(87);
+        return 0;
+    }
+    if (*bytes) {
+        SetLastError(50);
+        return 0;
+    }
+    return 1;
+}
+
 #ifdef _WIN64
 DISPATCH_IMPORT size_t VirtualQuery(const void *, void *, size_t);
 

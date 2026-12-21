@@ -4,6 +4,8 @@ typedef uint32_t U;
 typedef uint64_t H;
 typedef struct { void *base, *allocation; U initial, pad; H size; U state, protection, kind, tail; } Info;
 #define API __declspec(dllimport)
+API U GetLastError(void);
+API int SetThreadStackGuarantee(U *);
 API H GetProcessHeap(void);
 API void *HeapAlloc(H, U, H);
 API H HeapSize(H, U, const void *);
@@ -259,5 +261,10 @@ void mainCRTStartup(void) {
         (H)info.base + info.size < (H)p + 8193) ExitProcess(44);
     if (!HeapFree(heap, 0, p) || !VirtualQuery(p, &info, sizeof info) ||
         info.state != 0x10000) ExitProcess(45);
+    U guarantee = 0;
+    if (!SetThreadStackGuarantee(&guarantee) || guarantee) ExitProcess(46);
+    guarantee = 4096;
+    if (SetThreadStackGuarantee(&guarantee) || GetLastError() != 50 || guarantee != 4096 ||
+        SetThreadStackGuarantee(0) || GetLastError() != 87) ExitProcess(47);
     ExitProcess(0);
 }
