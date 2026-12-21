@@ -44,6 +44,8 @@ pub struct Response {
 
 #[derive(Clone, Copy, Default)]
 pub struct RequestTiming {
+    /// Final network status. Zero for transport errors or local cache hits.
+    pub response_status: u16,
     pub request_id: u32,
     pub submitted_ms: u32,
     pub dequeued_ms: u32,
@@ -1200,7 +1202,7 @@ fn fetch_inner(
                 headers,
                 body: Vec::new(),
                 final_url: Some(clone_url(&current)),
-                timing,
+                timing: RequestTiming { response_status: status, ..timing },
             });
         }
 
@@ -1245,7 +1247,7 @@ fn fetch_inner(
             headers,
             body,
             final_url: Some(clone_url(&current)),
-            timing,
+            timing: RequestTiming { response_status: status, ..timing },
         });
     }
 
@@ -1369,7 +1371,7 @@ pub fn fetch_post(
                 headers,
                 body: Vec::new(),
                 final_url: Some(clone_url(&current)),
-                timing,
+                timing: RequestTiming { response_status: status, ..timing },
             });
         }
 
@@ -1399,7 +1401,7 @@ pub fn fetch_post(
             headers,
             body,
             final_url: Some(clone_url(&current)),
-            timing,
+            timing: RequestTiming { response_status: status, ..timing },
         });
     }
 

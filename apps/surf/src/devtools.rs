@@ -127,7 +127,6 @@ pub struct DevTools {
     draft: String,
     net_rows: Vec<u32>,
     net_detail: ui_lib::TextArea,
-    net_selection: Option<u32>,
 
     /// Maps a TreeView index to the libwebview DOM node id.
     pub dom_tree: ui_lib::TreeView,
@@ -139,7 +138,6 @@ pub struct DevTools {
 
     // ── Netzwerkanalyse ─────────────────────────────────────────────────────
     pub net_grid: ui_lib::DataGrid,
-    pub net_entries: Vec<NetEntry>,
     pub net_search: ui_lib::TextField,
     pub net_filter_kind: String, // "" | html | css | js | xhr | font | img | media | ws | other
     pub net_paused: bool,
@@ -147,7 +145,6 @@ pub struct DevTools {
     pub net_clear_btn: ui_lib::IconButton,
     pub net_filter_btns: Vec<(String, ui_lib::Button)>, // kind id → button
     pub net_status_label: ui_lib::Label,
-    pub nav_start_ms: u32, // for the timeline column
     pub net_next_request_id: u32,
     pub net_dirty: bool,
     pub net_refresh_timer: u32,
@@ -456,8 +453,9 @@ pub fn build() -> DevTools {
         ui_lib::ColumnDef::new("Dauer").width(83),
     ]);
     net_grid.on_selection_changed(|_| {
-        let t = &mut crate::state().devtools;
-        t.net_selection = t.net_rows.get(t.net_grid.selected_row() as usize).copied();
+        let st = crate::state();
+        let t = &st.devtools;
+        st.tabs[st.active_tab].net_selection = t.net_rows.get(t.net_grid.selected_row() as usize).copied();
         show_request();
     });
     requests.add(&net_grid);
@@ -502,7 +500,6 @@ pub fn build() -> DevTools {
         draft: String::new(),
         net_rows: Vec::new(),
         net_detail,
-        net_selection: None,
         tab_bar,
         panels,
         dom_tree,
@@ -511,7 +508,6 @@ pub fn build() -> DevTools {
         console_output,
         console_input,
         net_grid,
-        net_entries: Vec::new(),
         net_search,
         net_filter_kind: String::new(),
         net_paused: false,
@@ -519,7 +515,6 @@ pub fn build() -> DevTools {
         net_clear_btn,
         net_filter_btns,
         net_status_label,
-        nav_start_ms: 0,
         net_next_request_id: 1,
         net_dirty: false,
         net_refresh_timer: 0,
@@ -532,12 +527,11 @@ pub fn build() -> DevTools {
 /// visible. Network recording starts from zero on the new navigation.
 pub fn reset_for_navigation() {
     let st = crate::state();
-    st.devtools.net_entries.clear();
-    st.devtools.net_selection = None;
+    st.tabs[st.active_tab].net_entries.clear();
+    st.tabs[st.active_tab].net_selection = None;
     st.devtools.net_rows.clear();
     st.devtools.net_detail.set_text("");
-    st.devtools.net_next_request_id = 1;
-    st.devtools.nav_start_ms = anyos_std::sys::uptime_ms();
+    st.tabs[st.active_tab].nav_start_ms = anyos_std::sys::uptime_ms();
     st.devtools.net_dirty = false;
     if st.devtools.open {
         st.devtools.net_grid.set_row_count(0);
@@ -788,7 +782,7 @@ pub fn refresh_network() {
     let mut shown = 0u32;
     st.devtools.net_rows.clear();
 
-    for e in st.devtools.net_entries.iter() {
+    for e in st.tabs[st.active_tab].net_entries.iter() {
         if !filter_kind.is_empty() && !kind_matches(&filter_kind, &e.kind) {
             continue;
         }
@@ -826,12 +820,12 @@ pub fn refresh_network() {
         cell_colors.extend_from_slice(&[0, e.status.color(), 0, 0, 0]);
         shown += 1;
     }
-    let selected = st.devtools.net_selection;
+    let selected = st.tabs[st.active_tab].net_selection;
     st.devtools.net_grid.set_row_count(shown);
     st.devtools.net_grid.set_data_raw(&buf);
     st.devtools.net_grid.set_cell_colors(&cell_colors);
     let row = selected.and_then(|id| st.devtools.net_rows.iter().position(|&n| n == id));
-    st.devtools.net_selection = row.map(|r| st.devtools.net_rows[r]);
+    st.tabs[st.active_tab].net_selection = row.map(|r| st.devtools.net_rows[r]);
     st.devtools
         .net_grid
         .set_selected_row(row.map_or(u32::MAX, |r| r as u32));
@@ -883,21 +877,21 @@ fn kind_matches(filter: &str, kind: &str) -> bool {
 
 fn update_net_status_label() {
     let st = crate::state();
-    let total = st.devtools.net_entries.len();
+    let total = st.tabs[st.active_tab].net_entries.len();
     let mut total_bytes: u64 = 0;
-    let mut last_end_ms = st.devtools.nav_start_ms;
-    for e in &st.devtools.net_entries {
+    let mut last_end_ms = st.tabs[st.active_tab].nav_start_ms;
+    for e in &st.tabs[st.active_tab].net_entries {
         total_bytes += e.transferred;
         if matches!(e.status, NetStatus::Pending) {
             continue;
         }
-        if e.end_ms.wrapping_sub(st.devtools.nav_start_ms)
-            > last_end_ms.wrapping_sub(st.devtools.nav_start_ms)
+        if e.end_ms.wrapping_sub(st.tabs[st.active_tab].nav_start_ms)
+            > last_end_ms.wrapping_sub(st.tabs[st.active_tab].nav_start_ms)
         {
             last_end_ms = e.end_ms;
         }
     }
-    let elapsed = last_end_ms.wrapping_sub(st.devtools.nav_start_ms);
+    let elapsed = last_end_ms.wrapping_sub(st.tabs[st.active_tab].nav_start_ms);
     let txt = format!(
         "{} Anfragen   {} übertragen   Beendet: {} ms",
         total,
@@ -942,17 +936,17 @@ fn last_segment(path: &str) -> String {
 }
 
 /// Hook called from net_worker when a request is submitted.
-pub fn record_request_started(method: &str, kind: &str, url: &Url) -> u32 {
+pub fn record_request_started(tab_index: usize, method: &str, kind: &str, url: &Url) -> u32 {
     let st = crate::state();
-    if st.devtools.net_paused {
+    if tab_index >= st.tabs.len() || st.devtools.net_paused {
         return 0;
     }
     let now = anyos_std::sys::uptime_ms();
     let id = st.devtools.net_next_request_id;
     st.devtools.net_next_request_id = st.devtools.net_next_request_id.wrapping_add(1).max(1);
-    let initiator = current_initiator();
+    let initiator = current_initiator(tab_index);
     let file = last_segment(&url.path);
-    st.devtools.net_entries.push(NetEntry {
+    st.tabs[tab_index].net_entries.push(NetEntry {
         id,
         status: NetStatus::Pending,
         method: method.to_string(),
@@ -967,21 +961,21 @@ pub fn record_request_started(method: &str, kind: &str, url: &Url) -> u32 {
         end_ms: now,
         phases: NetPhases::default(),
     });
-    if st.devtools.net_entries.len() > 1000 {
-        let drop = st.devtools.net_entries.len() - 1000;
-        st.devtools.net_entries.drain(0..drop);
+    if st.tabs[tab_index].net_entries.len() > 1000 {
+        let drop = st.tabs[tab_index].net_entries.len() - 1000;
+        st.tabs[tab_index].net_entries.drain(0..drop);
     }
-    schedule_network_refresh();
+    if st.active_tab == tab_index { schedule_network_refresh(); }
     id
 }
 
 /// Compute an initiator label — the URL of the page that drove the request.
-fn current_initiator() -> String {
+fn current_initiator(tab_index: usize) -> String {
     let st = crate::state();
-    if st.active_tab >= st.tabs.len() {
+    if tab_index >= st.tabs.len() {
         return String::new();
     }
-    let tab = &st.tabs[st.active_tab];
+    let tab = &st.tabs[tab_index];
     if let Some(url) = &tab.current_url {
         return format!("{}{}", url.host, url.path);
     }
@@ -990,11 +984,12 @@ fn current_initiator() -> String {
 
 /// Hook called when a request completes — matches by host+path of the most
 /// recent entry without an end time.
-pub fn record_request_done(host: &str, path: &str, status: u32, size: u64) {
-    record_request_finished_inner(host, path, NetStatus::from_http(status), size, size, None);
+pub fn record_request_done(tab_index: usize, host: &str, path: &str, status: u32, size: u64) {
+    record_request_finished_inner(tab_index, host, path, NetStatus::from_http(status), size, size, None);
 }
 
 pub fn record_request_done_with_timing(
+    tab_index: usize,
     host: &str,
     path: &str,
     status: u32,
@@ -1002,6 +997,7 @@ pub fn record_request_done_with_timing(
     timing: RequestTiming,
 ) {
     record_request_finished_inner(
+        tab_index,
         host,
         path,
         NetStatus::from_http(status),
@@ -1011,11 +1007,12 @@ pub fn record_request_done_with_timing(
     );
 }
 
-pub fn record_request_cached_with_timing(host: &str, path: &str, size: u64, timing: RequestTiming) {
-    record_request_finished_inner(host, path, NetStatus::Cached, size, 0, Some(timing));
+pub fn record_request_cached_with_timing(tab_index: usize, host: &str, path: &str, size: u64, timing: RequestTiming) {
+    record_request_finished_inner(tab_index, host, path, NetStatus::Cached, size, 0, Some(timing));
 }
 
 fn record_request_finished_inner(
+    tab_index: usize,
     host: &str,
     path: &str,
     status: NetStatus,
@@ -1025,14 +1022,16 @@ fn record_request_finished_inner(
 ) {
     let st = crate::state();
     let now = anyos_std::sys::uptime_ms();
+    if tab_index >= st.tabs.len() { return; }
     let mut updated = false;
-    for e in st.devtools.net_entries.iter_mut().rev() {
+    for e in st.tabs[tab_index].net_entries.iter_mut().rev() {
         let id_matches = timing
             .as_ref()
             .map(|t| t.request_id != 0 && e.id == t.request_id)
             .unwrap_or(false);
-        let url_matches =
-            matches!(e.status, NetStatus::Pending) && e.host == host && e.path == path;
+        // An old response for the same URL must not finish a new navigation.
+        let url_matches = timing.as_ref().map_or(true, |t| t.request_id == 0)
+            && e.host == host && e.path == path;
         if matches!(e.status, NetStatus::Pending) && (id_matches || url_matches) {
             e.status = status;
             e.size = size;
@@ -1078,18 +1077,19 @@ fn record_request_finished_inner(
             break;
         }
     }
-    if updated {
+    if updated && st.active_tab == tab_index {
         schedule_network_refresh();
     }
 }
 
 /// Fallback completion hook for results that don't carry a URL — finds the
 /// oldest pending entry of `kind` and marks it done.
-pub fn record_request_done_by_kind(kind: &str, status: u32, size: u64) {
+pub fn record_request_done_by_kind(tab_index: usize, kind: &str, status: u32, size: u64) {
     let st = crate::state();
     let now = anyos_std::sys::uptime_ms();
+    if tab_index >= st.tabs.len() { return; }
     let mut updated = false;
-    for e in st.devtools.net_entries.iter_mut() {
+    for e in st.tabs[tab_index].net_entries.iter_mut() {
         if matches!(e.status, NetStatus::Pending) && e.kind == kind {
             e.status = NetStatus::from_http(status);
             e.size = size;
@@ -1099,7 +1099,7 @@ pub fn record_request_done_by_kind(kind: &str, status: u32, size: u64) {
             break;
         }
     }
-    if updated {
+    if updated && st.active_tab == tab_index {
         schedule_network_refresh();
     }
 }
@@ -1229,12 +1229,11 @@ pub fn toggle_pause() {
 /// Clear the recorded list (manual button).
 pub fn clear_network() {
     let st = crate::state();
-    st.devtools.net_entries.clear();
-    st.devtools.net_selection = None;
+    st.tabs[st.active_tab].net_entries.clear();
+    st.tabs[st.active_tab].net_selection = None;
     st.devtools.net_rows.clear();
     st.devtools.net_detail.set_text("");
-    st.devtools.net_next_request_id = 1;
-    st.devtools.nav_start_ms = anyos_std::sys::uptime_ms();
+    st.tabs[st.active_tab].nav_start_ms = anyos_std::sys::uptime_ms();
     st.devtools.net_dirty = false;
     if st.devtools.open {
         refresh_network();
@@ -1473,8 +1472,9 @@ pub fn debug_key(key: u32) -> bool {
 }
 
 fn show_request() {
-    let t = &crate::state().devtools;
-    let Some(e) = t.net_entries.iter().find(|e| Some(e.id) == t.net_selection) else {
+    let st = crate::state();
+    let t = &st.devtools;
+    let Some(e) = st.tabs[st.active_tab].net_entries.iter().find(|e| Some(e.id) == st.tabs[st.active_tab].net_selection) else {
         t.net_detail
             .set_text("Anfrage auswählen, um Details und Zeitablauf zu prüfen.");
         t.net_detail.set_cursor(0);

@@ -529,6 +529,9 @@ pub(crate) fn cached_vike_page_id(tab_index: usize) -> Option<String> {
 }
 
 pub(crate) struct TabState {
+    pub(crate) net_selection: Option<u32>,
+    pub(crate) net_entries: Vec<crate::devtools::NetEntry>,
+    pub(crate) nav_start_ms: u32,
     pub(crate) debugger: crate::debugger::Page,
     /// HTML rendering widget for this tab.
     pub(crate) webview: libwebview::WebView,
@@ -638,6 +641,9 @@ impl TabState {
             status_text: String::from("Ready"),
             is_loading: false,
             script_navigation: None,
+            net_selection: None,
+            net_entries: Vec::new(),
+            nav_start_ms: anyos_std::sys::uptime_ms(),
             debugger: Default::default(),
             load_state: PageLoadState::new(),
             pending_scripts: Vec::new(),

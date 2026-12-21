@@ -2068,6 +2068,7 @@ fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
 }
 
 fn record_resource_completion(
+    tab_index: usize,
     url: &http::Url,
     size: u64,
     timing: Option<http::RequestTiming>,
@@ -2075,12 +2076,12 @@ fn record_resource_completion(
 ) {
     if let Some(timing) = timing {
         if from_cache {
-            devtools::record_request_cached_with_timing(&url.host, &url.path, size, timing);
+            devtools::record_request_cached_with_timing(tab_index, &url.host, &url.path, size, timing);
         } else {
-            devtools::record_request_done_with_timing(&url.host, &url.path, 200, size, timing);
+            devtools::record_request_done_with_timing(tab_index, &url.host, &url.path, timing.response_status as u32, size, timing);
         }
     } else {
-        devtools::record_request_done(&url.host, &url.path, 200, size);
+        devtools::record_request_done(tab_index, &url.host, &url.path, 0, size);
     }
 }
 
@@ -2094,6 +2095,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             generation,
         } => {
             devtools::record_request_done_with_timing(
+                tab_index,
                 &url.host,
                 &url.path,
                 response.status as u32,
@@ -2109,7 +2111,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             error_msg,
             generation,
         } => {
-            devtools::record_request_done_by_kind("html", 0, 0);
+            devtools::record_request_done_by_kind(tab_index, "html", 0, 0);
             let start_ms = anyos_std::sys::uptime_ms();
             handle_nav_error(tab_index, error_msg, generation);
             log_main_phase_elapsed("handle_nav_error", start_ms);
@@ -2127,7 +2129,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             from_cache,
             generation,
         } => {
-            record_resource_completion(&url, body.len() as u64, timing, from_cache);
+            record_resource_completion(tab_index, &url, body.len() as u64, timing, from_cache);
             let start_ms = anyos_std::sys::uptime_ms();
             handle_css_done(tab_index, href, body, headers, parsed, generation, source_order, link_serial);
             schedule_js_runtime_timer();
@@ -2147,7 +2149,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             from_cache,
             generation,
         } => {
-            record_resource_completion(&url, encoded_len as u64, timing, from_cache);
+            record_resource_completion(tab_index, &url, encoded_len as u64, timing, from_cache);
             let start_ms = anyos_std::sys::uptime_ms();
             let needs_layout = handle_image_done(
                 tab_index,
@@ -2170,7 +2172,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
         }
         net_worker::FetchResult::VideoDone { tab_index, node_id, src, url, response, generation } => {
             let (status, size) = response.as_ref().map_or((0, 0), |r| (r.status as u32, r.body.len() as u64));
-            devtools::record_request_done(&url.host, &url.path, status, size);
+            devtools::record_request_done(tab_index, &url.host, &url.path, status, size);
             media::received(tab_index, generation, node_id, &src, response);
         }
         net_worker::FetchResult::IframeSnapshotDone {
@@ -2192,7 +2194,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             from_cache,
             generation,
         } => {
-            record_resource_completion(&url, body_len as u64, timing, from_cache);
+            record_resource_completion(tab_index, &url, body_len as u64, timing, from_cache);
             crate::surf_log!(
                 "[surf] received IframeSnapshotDone: tab={} node={} src={} bytes={} css={} scripts={} pixels={} render_ms={} gen={}",
                 tab_index,
@@ -2238,7 +2240,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             from_cache,
             generation,
         } => {
-            record_resource_completion(&url, body.len() as u64, timing, from_cache);
+            record_resource_completion(tab_index, &url, body.len() as u64, timing, from_cache);
             let start_ms = anyos_std::sys::uptime_ms();
             let needs_layout =
                 handle_font_done(tab_index, family, weight, italic, body, display, generation);
@@ -2257,7 +2259,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             from_cache,
             generation,
         } => {
-            record_resource_completion(&url, body.len() as u64, timing, from_cache);
+            record_resource_completion(tab_index, &url, body.len() as u64, timing, from_cache);
             crate::surf_log!(
                 "[surf] received ScriptDone: tab={} slot={} bytes={} gen={}",
                 tab_index,
@@ -2279,7 +2281,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             from_cache,
             generation,
         } => {
-            record_resource_completion(&url, body.len() as u64, timing, from_cache);
+            record_resource_completion(tab_index, &url, body.len() as u64, timing, from_cache);
             crate::surf_log!(
                 "[surf] received ModuleScriptDone: tab={} specifier={} bytes={} gen={}",
                 tab_index,

@@ -609,27 +609,27 @@ fn record_started(req: &FetchRequest) -> u32 {
     match req {
         // XHR arrives from a JS worker. Never call UI DevTools from here.
         FetchRequest::Xhr { .. } => 0,
-        FetchRequest::Navigate { url, .. } => {
-            crate::devtools::record_request_started("GET", "html", url)
+        FetchRequest::Navigate { url, tab_index, .. } => {
+            crate::devtools::record_request_started(*tab_index, "GET", "html", url)
         }
-        FetchRequest::NavigatePost { url, .. } => {
-            crate::devtools::record_request_started("POST", "html", url)
+        FetchRequest::NavigatePost { url, tab_index, .. } => {
+            crate::devtools::record_request_started(*tab_index, "POST", "html", url)
         }
-        FetchRequest::Css { url, .. } => crate::devtools::record_request_started("GET", "css", url),
-        FetchRequest::Image { url, .. } => {
-            crate::devtools::record_request_started("GET", "img", url)
+        FetchRequest::Css { url, tab_index, .. } => crate::devtools::record_request_started(*tab_index, "GET", "css", url),
+        FetchRequest::Image { url, tab_index, .. } => {
+            crate::devtools::record_request_started(*tab_index, "GET", "img", url)
         }
-        FetchRequest::Video { url, .. } => {
-            crate::devtools::record_request_started("GET", "video", url)
+        FetchRequest::Video { url, tab_index, .. } => {
+            crate::devtools::record_request_started(*tab_index, "GET", "video", url)
         }
-        FetchRequest::IframeSnapshot { url, .. } => {
-            crate::devtools::record_request_started("GET", "iframe", url)
+        FetchRequest::IframeSnapshot { url, tab_index, .. } => {
+            crate::devtools::record_request_started(*tab_index, "GET", "iframe", url)
         }
-        FetchRequest::Font { url, .. } => {
-            crate::devtools::record_request_started("GET", "font", url)
+        FetchRequest::Font { url, tab_index, .. } => {
+            crate::devtools::record_request_started(*tab_index, "GET", "font", url)
         }
-        FetchRequest::Script { url, .. } | FetchRequest::ModuleScript { url, .. } => {
-            crate::devtools::record_request_started("GET", "js", url)
+        FetchRequest::Script { url, tab_index, .. } | FetchRequest::ModuleScript { url, tab_index, .. } => {
+            crate::devtools::record_request_started(*tab_index, "GET", "js", url)
         }
     }
 }

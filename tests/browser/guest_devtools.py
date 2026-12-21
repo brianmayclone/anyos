@@ -18,7 +18,7 @@ from common_base import ROOT, overlay
 def serve(page):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path not in ("/dev.html", "/debug.js"):
+            if self.path not in ("/dev.html", "/debug.js", "/second.html", "/third.html"):
                 self.send_error(404)
                 return
             script = self.path == "/debug.js"
@@ -29,6 +29,8 @@ function add(v) {
     let n = v + 1;
     return n;
 }""" if script else page.read_bytes()
+            if self.path in ("/second.html", "/third.html"):
+                body = b"<title>Other</title><p>Second tab</p>"
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript" if script else "text/html")
             self.send_header("Content-Length", str(len(body)))
@@ -128,6 +130,22 @@ h1 { font-size: 32px; }
         guest.key("f12")
         shot("closed")
 
+        # Keep the first tab open through a new navigation in the second.
+        guest.key("f12")
+        time.sleep(.6)
+        click(790, 436)
+        shot("original")
+        guest.key("ctrl-t")
+        shot("empty")
+        for name in ("second", "third"):
+            click(395, 73)
+            guest.key("ctrl-a")
+            enter(guest, f"http://10.0.2.2:{port}/{name}.html")
+            time.sleep(1)
+            shot(name)
+        click(130, 108)
+        shot("restored")
+
 
 def verify(output):
     def frame(name):
@@ -161,6 +179,18 @@ def verify(output):
     ]:
         diff = ImageChops.difference(frame(before).crop(box), frame(after).crop(box))
         check(sum(diff.convert("L").histogram()[31:]) >= minimum, f"unchanged {after} panel")
+    def names(name):
+        # Threshold glyphs so the blue selection background doesn't matter.
+        return frame(name).crop((65, 483, 211, 565)).convert("L").point(lambda x: 255 if x > 155 else 0)
+
+    check(names("empty").getbbox() is None, "new tab retained old requests")
+    check(names("second").getbbox() and names("third").getbbox(), "missing requests")
+    check(ImageChops.difference(names("second"), names("third")).getbbox(), "stale document")
+    check(names("third").crop((0, 56, 146, 82)).getbbox() is None, "stale navigation rows")
+    check(not ImageChops.difference(names("original"), names("restored")).getbbox(),
+          "original request list was not restored")
+    errors = frame("third").crop((240, 512, 300, 536))
+    check(sum(n for n, (r, g, b) in errors.getcolors(1440) if r > g + 50) > 10, "missing favicon shown as success")
     print("PASS DevTools split, picker, console, history, external source, break, step, resume, HTTP details, detach and close")
 
 
