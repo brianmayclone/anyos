@@ -2447,7 +2447,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Controller and keyboard initialization with optional UEFI K reset and self-test. LOQ input pending hardware verification.",
+    "scope": "Controller and keyboard initialization with optional UEFI K translated notebook sequence and reset fallback. LOQ input pending hardware verification.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
@@ -2484,10 +2484,11 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers via trusted MCFG.",
+    "scope": "Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases.",
     "source": "kernel/src/drivers/input/i2c_hid.rs",
     "evidence": [
-      "kernel/src/drivers/pci_ecam.rs"
+      "kernel/src/drivers/pci_ecam.rs",
+      "tests/drivers/aml_pci.rs"
     ]
   },
   {

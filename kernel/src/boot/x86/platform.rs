@@ -219,7 +219,7 @@ fn register_input_irqs(has_acpi: bool) {
         let handoff = requested && uefi;
         let devices = if handoff {
             serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX off)");
-            drivers::input::ps2::probe_firmware_keyboard(&mut Ps2Io, |stage| {
+            drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |stage| {
                 drivers::rsod::stage(stage);
                 serial_println!("[BOOT] {}", *stage);
             })

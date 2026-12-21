@@ -169,18 +169,55 @@ impl<T: Io> Controller<'_, T> {
     }
 
     fn device_command(&mut self, aux: bool, byte: u8) -> Option<()> {
+        self.command_ack(aux, byte).filter(|ack| *ack).map(|_| ())
+    }
+
+    // Distinguish an explicit refusal from a lost reply: after a lost ACK
+    // to a parameterized command the keyboard may still expect its argument.
+    fn command_ack(&mut self, aux: bool, byte: u8) -> Option<bool> {
         for _ in 0..3 {
             if aux {
                 self.command(0xd4)?;
             }
             self.data(byte)?;
             match self.receive(aux, |reply| matches!(reply, 0xfa | 0xfe | 0xfc | 0xfd))? {
-                0xfa => return Some(()),
+                0xfa => return Some(true),
                 0xfe => continue,
-                _ => return None,
+                _ => return Some(false),
             }
         }
         None
+    }
+
+    // A rejected optional command can be skipped. A failed parameter or
+    // missing ACK requires recovery before another command may be sent.
+    fn optional_keyboard_setting(&mut self, command: u8, value: u8) -> Option<bool> {
+        if !self.command_ack(false, command)? {
+            return Some(false);
+        }
+        self.device_command(false, value)?;
+        Some(true)
+    }
+
+    fn prepare_firmware_keyboard(
+        &mut self,
+        stage: &mut impl FnMut(&'static &'static str),
+    ) -> Option<()> {
+        stage(&"PS/2 firmware keyboard handoff");
+        self.command(0xad)?;
+        self.command(0xa7)?;
+        self.drain()?;
+        let config = (self.read_config()? & !IRQ_MOUSE)
+            | IRQ_KEYBOARD
+            | CLOCK_KEYBOARD_DISABLED
+            | CLOCK_MOUSE_DISABLED
+            | TRANSLATE;
+        self.write_config(config)?;
+        let mask = IRQ_KEYBOARD | IRQ_MOUSE | CLOCK_KEYBOARD_DISABLED | CLOCK_MOUSE_DISABLED | TRANSLATE;
+        if self.read_config()? & mask != config & mask {
+            return None;
+        }
+        self.command(0xae)
     }
 
     fn probe_mouse(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<u8> {
@@ -299,27 +336,45 @@ pub(crate) fn probe_firmware_keyboard(
     mut stage: impl FnMut(&'static &'static str),
 ) -> Option<Devices> {
     let mut controller = Controller { io };
-    stage(&"PS/2 firmware keyboard handoff");
-    controller.command(0xad)?;
-    controller.command(0xa7)?;
-    controller.drain()?;
-
-    let config = (controller.read_config()? & !IRQ_MOUSE)
-        | IRQ_KEYBOARD
-        | CLOCK_KEYBOARD_DISABLED
-        | CLOCK_MOUSE_DISABLED
-        | TRANSLATE;
-    controller.write_config(config)?;
-    let mask = IRQ_KEYBOARD | IRQ_MOUSE | CLOCK_KEYBOARD_DISABLED | CLOCK_MOUSE_DISABLED | TRANSLATE;
-    if controller.read_config()? & mask != config & mask {
-        return None;
-    }
-
-    controller.command(0xae)?;
+    controller.prepare_firmware_keyboard(&mut stage)?;
     controller.reset_keyboard(&mut stage)?;
     stage(&"PS/2 firmware keyboard reporting");
     controller.device_command(false, 0xf4)?;
     Some(Devices { keyboard: true, mouse: None })
+}
+
+/// Translated firmware AT keyboard initialization using the Linux laptop
+/// command sequence. Both IRQ lines must remain masked during the probe.
+pub(crate) fn probe_translated_keyboard(
+    io: &mut impl Io,
+    mut stage: impl FnMut(&'static &'static str),
+) -> Option<Devices> {
+    let mut controller = Controller { io };
+    controller.prepare_firmware_keyboard(&mut stage)?;
+    stage(&"PS/2 keyboard translated initialization");
+    // F5 deactivates reporting and restores defaults. Some embedded
+    // controllers refuse it but still accept the remaining commands.
+    if controller.device_command(false, 0xf5).is_none() {
+        stage(&"PS/2 keyboard deactivate failed");
+    }
+    let settings = match controller.optional_keyboard_setting(0xed, 0) {
+        Some(true) => controller.optional_keyboard_setting(0xf3, 0),
+        other => other,
+    };
+    if let Some(configured) = settings {
+        if !configured {
+            stage(&"PS/2 keyboard optional setting rejected");
+        }
+        stage(&"PS/2 firmware keyboard reporting");
+        if controller.device_command(false, 0xf4).is_some() {
+            stage(&"PS/2 keyboard translated initialization passed");
+            return Some(Devices { keyboard: true, mouse: None });
+        }
+    }
+    // A lost command or parameter ACK may leave a parameter outstanding.
+    // Never issue F4 into that uncertain state. Recover by requiring a BAT.
+    stage(&"PS/2 keyboard translated initialization failed, resetting");
+    probe_firmware_keyboard(io, stage)
 }
 
 /// A missing FADT bit is weaker evidence than a device enumerated by

@@ -25,7 +25,7 @@ use crate::drivers::pci_msi::ecam::{AmlRegion, McfgSegment};
 enum PageUse {
     Free,
     Mapped,
-    Ecam(u16),
+    Ecam { bdf: u16, len: u16 },
 }
 static USED: Spinlock<[PageUse; PAGES]> = Spinlock::new([PageUse::Free; PAGES]);
 static ECAM: Spinlock<Option<McfgSegment>> = Spinlock::new(None);
@@ -153,17 +153,20 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
     if let Some(segment) = segment {
         match segment.aml_region(phys, end) {
             AmlRegion::Outside => {}
-            AmlRegion::Denied => return failed,
+            AmlRegion::Denied => {
+                crate::serial_verbose_println!("AML region: invalid PCI header {:#x}+{}", phys, len);
+                return failed;
+            }
             AmlRegion::Header => {
-                let page = phys & !4095;
-                if !device_range(page, page + 4096) {
-                    return failed;
-                }
-                let Some(addr) = map_range(phys, len, 0x11) else {
+                // Reserve an opaque handle, never map firmware-reserved pages.
+                // The low byte is the conventional PCI register offset.
+                let bdf = ((phys - segment.base_address) >> 12) as u16;
+                let mut used = USED.lock();
+                let Some(page) = used.iter().position(|v| matches!(v, PageUse::Free)) else {
                     return failed;
                 };
-                USED.lock()[((addr - BASE) / 4096) as usize] = PageUse::Ecam(len as u16);
-                return addr as *mut u8;
+                used[page] = PageUse::Ecam { bdf, len: len as u16 };
+                return (BASE + page as u64 * 4096 + (phys & 255)) as *mut u8;
             }
         }
     }
@@ -177,17 +180,20 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
         {
             0x13
         }
-        _ => return failed,
+        _ => {
+            crate::serial_verbose_println!("AML region: blocked {:#x}+{} MCFG={:?}", phys, len,
+                segment.map(|s| s.base_address));
+            return failed;
+        }
     };
     map_range(phys, len, flags).map_or(failed, |p| p as *mut u8)
 }
 
-// Only the default AML handlers are redirected here. Reject writes before
-// uACPI can issue a volatile store to a read-only mapping.
-fn ecam_len(ptr: *mut u8) -> Option<usize> {
+// Only default AML handlers receive these handles. Never dereference one.
+fn ecam_handle(ptr: *mut u8) -> Option<(u16, usize)> {
     let page = (ptr as u64).checked_sub(BASE)? / 4096;
     match USED.lock().get(page as usize)? {
-        PageUse::Ecam(len) => Some(*len as usize),
+        PageUse::Ecam { bdf, len } => Some((*bdf, *len as usize)),
         _ => None,
     }
 }
@@ -199,17 +205,26 @@ extern "C" {
 
 #[no_mangle]
 unsafe extern "C" fn anyos_aml_memory_read(ptr: *mut u8, off: usize, width: u8, out: *mut u64) -> u32 {
-    if let Some(len) = ecam_len(ptr) {
+    if let Some((bdf, len)) = ecam_handle(ptr) {
         if !McfgSegment::aml_read(ptr as usize, len, off, width) {
             return 7; // UACPI_STATUS_INVALID_ARGUMENT
         }
+        let reg = (ptr as usize & 255) + off;
+        let Some(value) = crate::drivers::pci::config_access(
+            (bdf >> 8) as u8, ((bdf >> 3) & 31) as u8, (bdf & 7) as u8,
+            reg as u8, width, None,
+        ) else {
+            return 8;
+        };
+        out.write_unaligned(u64::from(value));
+        return 0;
     }
     uacpi_system_memory_read(ptr, off, width, out)
 }
 
 #[no_mangle]
 unsafe extern "C" fn anyos_aml_memory_write(ptr: *mut u8, off: usize, width: u8, value: u64) -> u32 {
-    if ecam_len(ptr).is_some() {
+    if ecam_handle(ptr).is_some() {
         return 8; // UACPI_STATUS_UNIMPLEMENTED
     }
     uacpi_system_memory_write(ptr, off, width, value)
@@ -299,6 +314,10 @@ extern "C" fn uacpi_kernel_unmap(addr: usize, len: usize) {
         return;
     }
     let offset = addr as u64 - BASE;
+    if ecam_handle(addr as *mut u8).is_some() {
+        USED.lock()[(offset / 4096) as usize] = PageUse::Free;
+        return;
+    }
     let pages = ((offset as usize & 4095) + len).div_ceil(4096);
     release((offset / 4096) as usize, pages, pages);
 }
@@ -333,7 +352,11 @@ unsafe extern "C" fn uacpi_kernel_free(addr: *mut u8) {
 unsafe extern "C" fn uacpi_kernel_log(level: u32, message: *const c_char) {
     if level <= 2 && !message.is_null() {
         if let Ok(s) = CStr::from_ptr(message).to_str() {
-            crate::serial_verbose_println!("ACPI AML: {}", s.trim_end());
+            if s.contains("unable to attach") || s.contains("unable to map") {
+                crate::serial_verbose_println!("AML attach: {}", s.trim_end());
+            } else {
+                crate::serial_verbose_println!("ACPI AML: {}", s.trim_end());
+            }
         }
     }
 }

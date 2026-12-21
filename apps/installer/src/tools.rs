@@ -41,8 +41,8 @@ fn system() -> String {
     let flags = sys::sysinfo(21, &mut []);
     if flags != u32::MAX {
         let flag = |mask: u32| if flags & mask != 0 { "yes" } else { "no" };
-        let _ = writeln!(report, "PS/2   keyboard={}   IRQ1={}   poll={}   data={}",
-            flag(32), flag(16), flag(1), flag(2));
+        let _ = writeln!(report, "PS/2   keyboard={}   IRQ1={}   poll={}   data={}   port64={:02X}",
+            flag(32), flag(16), flag(1), flag(2), (flags >> 8) & 255);
         let _ = writeln!(report, "PS/2   key in Setup={}   status error={}   discarded AUX={}", flag(128), flag(4), flag(8));
     }
     // Preserve the interpreter's failure context separately from device logs.
@@ -52,6 +52,8 @@ fn system() -> String {
     for (markers, limit) in [
         (&["PS/2 firmware keyboard", "PS/2 controller ", "PS/2 keyboard ", "PS/2 FADT"][..], 4),
         (&["I2C-HID:", "I2C-HID touchpad", "I2C touchpad skipped"][..], 5),
+        (&["AML region:"][..], 1),
+        (&["AML attach:"][..], 1),
         (&["ACPI AML:"][..], 5),
     ] {
         let mut messages = anyos_std::Vec::new();

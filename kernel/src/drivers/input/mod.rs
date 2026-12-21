@@ -33,6 +33,7 @@ pub(crate) mod legacy {
     static LAST_POLL: AtomicU32 = AtomicU32::new(0);
 
     // Installer diagnostics. Never retain key values or timings.
+    static LAST_STATUS: AtomicU8 = AtomicU8::new(0xff);
     static OBSERVED: AtomicU8 = AtomicU8::new(0);
     const POLLED: u8 = 1;
     const RECEIVED: u8 = 2;
@@ -51,7 +52,8 @@ pub(crate) mod legacy {
         // The first installer query marks the start of the input test.
         // Ignore boot-menu key releases and controller replies.
         let seen = OBSERVED.fetch_or(SETUP_STARTED, Ordering::Relaxed);
-        u32::from(seen & (0x0f | SETUP_MAKE))
+        (u32::from(LAST_STATUS.load(Ordering::Relaxed)) << 8)
+            | u32::from(seen & (0x0f | SETUP_MAKE))
             | (u32::from(super::keyboard::irq_seen()) << 4)
             | (u32::from(PORTS.load(Ordering::Acquire)) << 5)
     }
@@ -73,6 +75,7 @@ pub(crate) mod legacy {
         let mut status = 0xff;
         for _ in 0..16 {
             status = unsafe { inb(0x64) };
+            LAST_STATUS.store(status, Ordering::Relaxed);
             if status == 0xff || status & 1 == 0 {
                 break;
             }

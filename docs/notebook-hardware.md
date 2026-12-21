@@ -117,17 +117,22 @@ The PIT and bootstrap CPU's local APIC timer share one rate-limited check
 for lost interrupts.
 
 If the internal keyboard works in UEFI but fails in Setup, press **K** at
-the UEFI splash on the next boot. With an AT device path, this mode resets
-the keyboard, waits for acknowledgement and a passing self-test (BAT),
-enables controller translation for the default scan set 2,
-skips the PS/2 mouse and ends with the enable-scanning command. Native
+the UEFI splash on the next boot. With an AT device path, K uses the translated
+notebook sequence from [Linux atkbd](https://github.com/torvalds/linux/blob/master/drivers/input/keyboard/atkbd.c).
+It disables scanning, sets LEDs and repeat rate, then enables scanning.
+No initial reset, keyboard ID or scan-set command is required. An uncertain
+parameter transaction or failed activation triggers a reset and self-test.
+The PS/2 mouse port stays disabled during this test. Native
 set 1 without controller translation is unverified. Without an AT path,
 K requests the bounded standard probe. Both modes leave I²C enabled.
 
 Try Enter on the internal keyboard after Setup appears. Use a USB mouse
 to open **Tools → System overview**. IRQ1, poll and data show activity
 since boot. **key in Setup** indicates a PS/2 make byte after startup.
-No key values are recorded. I2C-HID reports the failing AML phase.
+**port64** shows the most recent controller status byte. No key values
+are recorded. **AML region** and **AML attach** identify blocked regions.
+Conventional PCI headers aliased by SystemMemory in a trusted MCFG window
+use read-only PCI configuration transactions without mapping firmware pages. I2C-HID reports the failing AML phase.
 Include the last ACPI AML lines with the table name or method if present.
 Use the normal boot first. If probing causes a shutdown, use **P** and
 external USB input on the next boot. Record the installer version and the

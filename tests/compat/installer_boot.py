@@ -131,7 +131,7 @@ def boot(iso, out, firmware, raw, keys, expected):
                 assert b"PS/2 keyboard initialized" in data, serial
                 if expected == "probeps2" and b"atkbd" in flags:
                     assert b"PS/2 firmware keyboard handoff (AUX off)" in data, serial
-                    assert b"PS/2 keyboard BAT passed" in data, serial
+                    assert b"PS/2 keyboard translated initialization passed" in data, serial
                     assert b"PS/2 mouse initialized" not in data, serial
                 else:
                     assert b"PS/2 mouse initialized" in data, serial

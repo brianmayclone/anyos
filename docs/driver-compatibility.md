@@ -534,11 +534,11 @@ Companion controller for shared I2C access. Requires matching platform and ACPI 
 <a id="driver-input-i2c_hid"></a>
 ### HID over I²C
 
-Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers via trusted MCFG.
+Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases.
 
 - **Models** `PNP0C50`
 - **Source** [kernel/src/drivers/input/i2c_hid.rs](../kernel/src/drivers/input/i2c_hid.rs)
-- **Evidence** [kernel/src/drivers/pci_ecam.rs](../kernel/src/drivers/pci_ecam.rs)
+- **Evidence** [kernel/src/drivers/pci_ecam.rs](../kernel/src/drivers/pci_ecam.rs), [tests/drivers/aml_pci.rs](../tests/drivers/aml_pci.rs)
 
 <a id="driver-input-intel-gpio"></a>
 ### Intel Cannon Lake LP GPIO
@@ -562,7 +562,7 @@ Polled HID transfers require a matching ACPI description, an idle controller and
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Controller and keyboard initialization with optional UEFI K reset and self-test. LOQ input pending hardware verification.
+Controller and keyboard initialization with optional UEFI K translated notebook sequence and reset fallback. LOQ input pending hardware verification.
 
 - **Models** `i8042`
 - **Source** [kernel/src/drivers/input/ps2.rs](../kernel/src/drivers/input/ps2.rs)

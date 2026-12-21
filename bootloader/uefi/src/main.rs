@@ -256,7 +256,7 @@ const BOOT_ENTRIES: [BootEntry; 14] = [
         params: b"bootlog ax201=client",
     },
     BootEntry {
-        title: "anyOS (Verbose, PS/2 keyboard reset)",
+        title: "anyOS (Verbose, PS/2 notebook keyboard)",
         params: b"bootlog probeps2",
     },
 ];

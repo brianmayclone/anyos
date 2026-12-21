@@ -40,6 +40,10 @@ struct Controller {
     bat_reply: Option<u8>,
     bat_delay: usize,
     pending_bat: Option<(usize, u8)>,
+    next_keyboard_setting: bool,
+    reject_leds: bool,
+    reject_setting_parameter: bool,
+    fail_enable_reporting_once: bool,
 }
 
 impl Controller {
@@ -76,6 +80,10 @@ impl Controller {
             bat_reply: Some(0xaa),
             bat_delay: 0,
             pending_bat: None,
+            next_keyboard_setting: false,
+            reject_leds: false,
+            reject_setting_parameter: false,
+            fail_enable_reporting_once: false,
         }
     }
 
@@ -213,6 +221,21 @@ impl ps2::Io for Controller {
             self.output.push_back((false, 0xfc));
             return;
         }
+        if self.reject_leds && byte == 0xed {
+            self.output.push_back((false, 0xfc));
+            return;
+        }
+        if self.fail_enable_reporting_once && byte == 0xf4 {
+            self.fail_enable_reporting_once = false;
+            self.output.push_back((false, 0xfc));
+            return;
+        }
+        if self.next_keyboard_setting {
+            self.next_keyboard_setting = false;
+            assert_eq!(byte, 0, "unexpected keyboard setting parameter");
+            self.output.push_back((false, if self.reject_setting_parameter { 0xfc } else { 0xfa }));
+            return;
+        }
         if byte == 0xff {
             self.output.push_back((false, self.reset_reply));
             if self.reset_reply == 0xfa {
@@ -231,8 +254,12 @@ impl ps2::Io for Controller {
             return;
         }
         match byte {
-            0xf5 => self.scanning = false,
+            0xf5 => {
+                self.scanning = false;
+                self.scan_set = 2;
+            }
             0xf0 => self.next_scan_set = true,
+            0xed | 0xf3 => self.next_keyboard_setting = true,
             0xf4 => self.scanning = true,
             _ => panic!("unexpected keyboard command {byte:#x}"),
         }
@@ -391,6 +418,48 @@ fn firmware_keyboard_handoff_waits_for_delayed_bat() {
     assert!(devices.keyboard && io.scanning);
     assert_eq!(io.keyboard_commands, [0xff, 0xf4]);
     assert!(io.polls >= io.bat_delay);
+}
+
+#[test]
+fn translated_keyboard_uses_laptop_command_sequence() {
+    let mut io = Controller::new();
+    let mut stages = Vec::new();
+    let devices = ps2::probe_translated_keyboard(&mut io, |stage| stages.push(*stage)).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(devices.mouse, None);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0, 0xf3, 0, 0xf4]);
+    assert_eq!(io.scan_set, 2);
+    assert_eq!(io.config, 0x65);
+    assert!(io.aux_inhibited && !io.keyboard_inhibited);
+    assert!(stages.contains(&"PS/2 keyboard translated initialization passed"));
+}
+
+#[test]
+fn translated_keyboard_tolerates_rejected_optional_commands() {
+    let mut io = Controller::new();
+    io.basic_only = true;
+    io.reject_leds = true;
+    assert!(ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap().keyboard);
+    assert!(io.scanning);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0xf4]);
+}
+
+#[test]
+fn translated_keyboard_resets_after_setting_parameter_failure() {
+    let mut io = Controller::new();
+    io.reject_setting_parameter = true;
+    assert!(ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap().keyboard);
+    assert!(io.scanning);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0, 0xff, 0xf4]);
+}
+
+#[test]
+fn translated_keyboard_resets_after_enable_failure() {
+    let mut io = Controller::new();
+    io.fail_enable_reporting_once = true;
+    assert!(ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap().keyboard);
+    assert!(io.scanning);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0, 0xf3, 0, 0xf4, 0xff, 0xf4]);
 }
 
 #[test]
