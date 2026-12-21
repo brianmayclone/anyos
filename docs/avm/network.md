@@ -45,13 +45,17 @@ On both systems, look for the lease and default route, one or more resolved addr
 
 ## Current limits
 
-The first network adapter uses the second UHCI controller because Windows only enumerated two root ports on the first controller. The first controller carries the keyboard and absolute pointer. Enabling the second adapter adds another USB controller. Direct kernel boot currently disables PCI discovery and has no network adapter.
+The first network adapter uses the second UHCI controller because Windows only enumerated two root ports on the first controller. The first controller carries the keyboard and absolute pointer. The third UHCI controller carries the optional second adapter on its first port and a [game controller](gamepad.md) on its second. Direct kernel boot currently disables PCI discovery and has no network adapter.
 
 The gateway provides outbound IPv4 connectivity. It has no incoming port forwarding, bridging, access to the host subnet, IPv6 routing, or external ICMP relay. DNS uses UDP. Fragmented IP packets are unsupported. Each guest has up to 32 UDP mappings and 24 TCP streams. Idle mappings expire after 30 seconds for UDP and 120 seconds for TCP. Each TCP stream keeps up to twelve response segments in flight, bounded by the advertised guest receive window. Connection setup on the network worker can delay other outbound requests without blocking the virtual CPU.
 
 ## Validation
 
 Debian 13.8 Xfce and Windows Server 2022 Standard Evaluation with Desktop Experience booted from installed virtual disks. Both received a DHCP lease, resolved example.com, and completed HTTPS with normal certificate verification. Windows returned HTTP/1.1 200 and downloaded the page. Debian returned HTTP/2 200 and completed a separate 137 KiB Debian archive metadata transfer. Both guests repeated the HTTPS test successfully with the adapter and speakers on the second USB controller.
+
+With both NAT and LAN 1 enabled, Windows Server 2022 obtained `10.31.0.2`
+on the first adapter and `10.32.1.2` on the second. Only the NAT adapter
+had a default gateway. HTTPS still returned HTTP/1.1 200.
 
 Two concurrent Debian 13.8 Xfce installations on one anyOS system used separate virtual disks. The first obtained `10.31.0.2` on NAT and `10.32.1.2` on LAN 1. It received all three ICMP replies from the second guest at `10.32.1.3` and an HTTP/2 200 response over the NAT connection. The second guest had no default route and received all three replies in the reverse direction.
 
