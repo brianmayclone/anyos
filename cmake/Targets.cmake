@@ -7,6 +7,7 @@ add_custom_target(programs DEPENDS
   ${APP_BINS}
   ${DLL_BINS}
   ${DRIVER_BINS}
+  ${RTL8852B_FIRMWARE}
   ${SYSROOT_DIR}/.stamp
   ${SELFHOST_SYSROOT_DEPS}
   ${SYSROOT_DIR}/Libraries/system/buildsystem/.stamp
@@ -108,6 +109,7 @@ add_custom_command(
     ${APP_BINS}
     ${DLL_BINS}
     ${DRIVER_BINS}
+    ${RTL8852B_FIRMWARE}
     ${SYSROOT_DIR}/.stamp
     ${SELFHOST_SYSROOT_DEPS}
     ${C_TOOLCHAIN_DEPS}
@@ -370,6 +372,7 @@ add_custom_command(
     ${APP_BINS}
     ${DLL_BINS}
     ${DRIVER_BINS}
+    ${RTL8852B_FIRMWARE}
     ${SYSROOT_DIR}/.stamp
     ${SELFHOST_SYSROOT_DEPS}
     ${C_TOOLCHAIN_DEPS}
@@ -518,6 +521,7 @@ add_custom_command(
     ${RUST_USER_BINS}
     ${SYSTEM_BINS}
     ${DLL_BINS}
+    ${RTL8852B_FIRMWARE}
     ${SYSROOT_DIR}/.stamp
     ${ISO_LXE}
     ${ISO_SYSROOT_DEPS}

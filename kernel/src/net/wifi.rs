@@ -289,8 +289,9 @@ pub fn associated(id: u64, peer: [u8; 6]) {
     }
 }
 
-/// A successful association alone is insufficient. Driver calls this only
-/// after protected RX/TX (including replay protection) is active on the peer.
+/// A successful association alone is insufficient. For a protected BSS the
+/// driver's key installation and replay enforcement must be active. For an
+/// explicitly open BSS the station's unprotected data path must be ready.
 pub fn port_authorized(id: u64, peer: [u8; 6], security: WifiSecurity) {
     let mut m = current();
     let WifiState::Authenticating {
@@ -493,4 +494,285 @@ pub fn build_assoc_request(
 
     frame.extend_from_slice(security_ies);
     Some(frame)
+}
+
+/// Open infrastructure association and frame conversion shared by SoftMAC
+/// drivers. The radio remains responsible for channel selection, regulatory
+/// policy, MAC control tables, and submission of complete 802.11 MPDUs.
+pub(crate) mod open_station {
+    use super::{build_assoc_request, build_auth_request, BssInfo, WifiSecurity};
+    use alloc::vec::Vec;
+
+    const SNAP: [u8; 6] = [0xaa, 0xaa, 0x03, 0, 0, 0];
+
+    pub enum Event {
+        Associate(Vec<u8>),
+        Associated(u16),
+        Lost,
+        Ignore,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Phase {
+        Authenticating,
+        Associating,
+        Associated,
+        Closed,
+    }
+
+    pub struct Station {
+        mac: [u8; 6],
+        bss: BssInfo,
+        phase: Phase,
+        sequence: u16,
+        received: [Option<u16>; 17],
+    }
+
+    impl Station {
+        pub fn start(mac: [u8; 6], bss: BssInfo) -> Option<(Self, [u8; 30])> {
+            if mac == [0; 6]
+                || mac[0] & 1 != 0
+                || bss.bssid == [0; 6]
+                || bss.bssid == mac
+                || bss.bssid[0] & 1 != 0
+                || bss.security != WifiSecurity::Open
+                || !(1..=32).contains(&bss.ssid_len)
+                || !(1..=11).contains(&bss.channel)
+            {
+                return None;
+            }
+            let auth = build_auth_request(&bss.bssid, &mac, 0);
+            Some((
+                Self {
+                    mac,
+                    bss,
+                    phase: Phase::Authenticating,
+                    sequence: 1,
+                    received: [None; 17],
+                },
+                auth,
+            ))
+        }
+
+        fn next_sequence(&mut self) -> [u8; 2] {
+            let seq = self.sequence;
+            self.sequence = (seq + 1) & 0xfff;
+            (seq << 4).to_le_bytes()
+        }
+
+        pub fn receive_management(&mut self, frame: &[u8]) -> Event {
+            // Only an unfragmented, unprotected management response from the
+            // selected AP addressed to this station may advance the exchange.
+            if self.phase == Phase::Closed
+                || frame.len() < 24
+                || frame[1] & 0xc7 != 0
+                || frame[22] & 15 != 0
+                || frame[4..10] != self.mac
+                || frame[10..16] != self.bss.bssid
+                || frame[16..22] != self.bss.bssid
+            {
+                return Event::Ignore;
+            }
+            match (self.phase, frame[0]) {
+                (Phase::Authenticating, 0xb0) if frame.len() >= 30 => {
+                    // Open System transaction two only.
+                    if frame[24..28] != [0, 0, 2, 0] {
+                        return Event::Ignore;
+                    }
+                    if frame[28..30] != [0, 0] {
+                        self.phase = Phase::Closed;
+                        return Event::Lost;
+                    }
+                    let seq = self.sequence;
+                    self.next_sequence();
+                    let request = build_assoc_request(
+                        &self.bss.bssid,
+                        &self.mac,
+                        &self.bss.ssid[..self.bss.ssid_len],
+                        &[],
+                        seq,
+                    );
+                    if let Some(request) = request {
+                        self.phase = Phase::Associating;
+                        Event::Associate(request)
+                    } else {
+                        self.phase = Phase::Closed;
+                        Event::Lost
+                    }
+                }
+                (Phase::Associating, 0x10) if frame.len() >= 30 => {
+                    let caps = u16::from_le_bytes([frame[24], frame[25]]);
+                    let aid = u16::from_le_bytes([frame[28], frame[29]]) & 0x3fff;
+                    // Never authorize an unexpectedly protected association.
+                    if caps & 0x10 != 0 || frame[26..28] != [0, 0] || !(1..=2007).contains(&aid) {
+                        self.phase = Phase::Closed;
+                        return Event::Lost;
+                    }
+                    self.phase = Phase::Associated;
+                    Event::Associated(aid)
+                }
+                (_, 0xa0 | 0xc0) if frame.len() >= 26 => {
+                    self.phase = Phase::Closed;
+                    Event::Lost
+                }
+                _ => Event::Ignore,
+            }
+        }
+
+        /// Construct an infrastructure data MPDU (host supplies no FCS).
+        pub fn transmit(&mut self, ethernet: &[u8]) -> Option<Vec<u8>> {
+            if self.phase != Phase::Associated
+                || !(14..=1514).contains(&ethernet.len())
+                || ethernet[6..12] != self.mac
+                || u16::from_be_bytes([ethernet[12], ethernet[13]]) < 0x0600
+            {
+                return None;
+            }
+            let mut frame = Vec::with_capacity(24 + 8 + ethernet.len() - 14);
+            frame.extend_from_slice(&[0x08, 0x01, 0, 0]); // Data, To DS
+            frame.extend_from_slice(&self.bss.bssid);
+            frame.extend_from_slice(&self.mac);
+            frame.extend_from_slice(&ethernet[..6]); // DA
+            frame.extend_from_slice(&self.next_sequence());
+            frame.extend_from_slice(&SNAP);
+            frame.extend_from_slice(&ethernet[12..]);
+            Some(frame)
+        }
+
+        /// Convert valid direct or multicast downlink data MPDUs. The
+        /// transport must already have checked CRC and removed any FCS.
+        pub fn receive_data(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
+            if self.phase != Phase::Associated || frame.len() < 32
+                || !matches!(frame[0], 0x08 | 0x88)
+                || frame[1] & 0xc7 != 0x02 // FromDS, no fragments/protection/order
+                || frame[22] & 15 != 0
+                || frame[10..16] != self.bss.bssid
+                || (frame[4..10] != self.mac && frame[4] & 1 == 0)
+                || frame[16] & 1 != 0
+            {
+                return None;
+            }
+            let header = if frame[0] == 0x88 {
+                if frame[24] & 0x80 != 0 {
+                    return None;
+                } // A-MSDU needs deaggregation
+                26
+            } else {
+                24
+            };
+            let payload = frame.get(header..)?;
+            if !(8..=1508).contains(&payload.len())
+                || payload[..6] != SNAP
+                || u16::from_be_bytes([payload[6], payload[7]]) < 0x0600
+            {
+                return None;
+            }
+            let tid = if header == 26 {
+                usize::from(frame[24] & 15)
+            } else {
+                16
+            };
+            let sequence = u16::from_le_bytes([frame[22], frame[23]]) >> 4;
+            if frame[1] & 8 != 0 && self.received[tid] == Some(sequence) {
+                return None;
+            }
+            self.received[tid] = Some(sequence);
+            let mut ethernet = Vec::with_capacity(12 + payload.len() - 6);
+            ethernet.extend_from_slice(&frame[4..10]);
+            ethernet.extend_from_slice(&frame[16..22]);
+            ethernet.extend_from_slice(&payload[6..]);
+            Some(ethernet)
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        const STA: [u8; 6] = [2, 1, 2, 3, 4, 5];
+        const AP: [u8; 6] = [2, 6, 7, 8, 9, 10];
+
+        fn begin() -> Station {
+            let mut ssid = [0; 32];
+            ssid[..3].copy_from_slice(b"net");
+            let (station, request) = Station::start(
+                STA,
+                BssInfo {
+                    bssid: AP,
+                    ssid,
+                    ssid_len: 3,
+                    channel: 6,
+                    rssi: -30,
+                    security: WifiSecurity::Open,
+                },
+            )
+            .unwrap();
+            assert_eq!(&request[24..], &[0, 0, 1, 0, 0, 0]);
+            station
+        }
+
+        fn response(subtype: u8, body: &[u8]) -> Vec<u8> {
+            let mut frame = alloc::vec![0; 24];
+            frame[0] = subtype;
+            frame[4..10].copy_from_slice(&STA);
+            frame[10..16].copy_from_slice(&AP);
+            frame[16..22].copy_from_slice(&AP);
+            frame.extend_from_slice(body);
+            frame
+        }
+
+        #[test]
+        fn rejects_wrong_peer_and_protected_association() {
+            let mut station = begin();
+            let mut auth = response(0xb0, &[0, 0, 2, 0, 0, 0]);
+            auth[10] ^= 2;
+            assert!(matches!(station.receive_management(&auth), Event::Ignore));
+            auth[10] ^= 2;
+            assert!(matches!(
+                station.receive_management(&auth),
+                Event::Associate(_)
+            ));
+            let assoc = response(0x10, &[0x11, 0, 0, 0, 1, 0xc0]);
+            assert!(matches!(station.receive_management(&assoc), Event::Lost));
+        }
+
+        #[test]
+        fn ethernet_requires_open_association() {
+            let mut station = begin();
+            let mut ethernet = alloc::vec![0; 17];
+            ethernet[..6].copy_from_slice(&AP);
+            ethernet[6..12].copy_from_slice(&STA);
+            ethernet[12..].copy_from_slice(&[8, 0, 1, 2, 3]);
+            assert!(station.transmit(&ethernet).is_none());
+            let auth = response(0xb0, &[0, 0, 2, 0, 0, 0]);
+            assert!(matches!(
+                station.receive_management(&auth),
+                Event::Associate(_)
+            ));
+            let assoc = response(0x10, &[1, 0, 0, 0, 1, 0xc0]);
+            assert!(matches!(
+                station.receive_management(&assoc),
+                Event::Associated(1)
+            ));
+            let mut frame = station.transmit(&ethernet).unwrap();
+            assert_eq!(frame[1], 1);
+            assert_eq!(&frame[4..16], &[AP, STA].concat());
+            assert_eq!(&frame[24..], &[0xaa, 0xaa, 3, 0, 0, 0, 8, 0, 1, 2, 3]);
+            frame[1] = 2;
+            frame[4..10].copy_from_slice(&STA);
+            frame[10..16].copy_from_slice(&AP);
+            frame[16..22].copy_from_slice(&AP);
+            let received = station.receive_data(&frame).unwrap();
+            assert_eq!(&received[..12], &[STA, AP].concat());
+            assert_eq!(&received[12..], &ethernet[12..]);
+            frame[1] |= 8;
+            assert!(station.receive_data(&frame).is_none());
+            frame[1] |= 0x40;
+            assert!(station.receive_data(&frame).is_none());
+            let disconnect = response(0xc0, &[1, 0]);
+            assert!(matches!(
+                station.receive_management(&disconnect),
+                Event::Lost
+            ));
+            assert!(station.transmit(&ethernet).is_none());
+        }
+    }
 }

@@ -47,7 +47,7 @@ pub(crate) fn bind_allowed(uid: u16, port: u32) -> bool {
 
 /// `SYS_NET_CONFIG` commands that only root may use.
 pub(crate) fn net_config_needs_root(cmd: u32) -> bool {
-    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27)
+    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27 | 35 | 36)
 }
 
 /// `SYS_NET_CONFIG` commands for root or the active desktop user.
@@ -98,24 +98,39 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
         return DENIED;
     }
     match cmd {
-        0 => {
+        0 | 34 => {
             if buf_ptr == 0 {
                 return u32::MAX;
             }
-            let cfg = stack.config();
+            let (cfg, wifi, generation) = if isolated { (stack.config(), false, 0) } else { crate::net::physical_config_identity() };
             let link_up = isolated || crate::drivers::network::link_up();
-            let mut out = [0u8; 24];
+            let mut out = [0u8; 32];
             out[0..4].copy_from_slice(&cfg.ip.0);
             out[4..8].copy_from_slice(&cfg.mask.0);
             out[8..12].copy_from_slice(&cfg.gateway.0);
             out[12..16].copy_from_slice(&cfg.dns.0);
             out[16..22].copy_from_slice(&cfg.mac.0);
             out[22] = if link_up { 1 } else { 0 };
-            out[23] = 0;
-            if !copy_to_user_bytes(buf_ptr, &out, 24) {
+            out[23] = u8::from(wifi);
+            out[24..32].copy_from_slice(&generation.to_le_bytes());
+            let len = if cmd == 34 { 32 } else { 24 };
+            if !copy_to_user_bytes(buf_ptr, &out[..len], len) {
                 return u32::MAX;
             }
             0
+        }
+        // Reapply the selected static profile for the observed physical generation.
+        35 => {
+            let Some(raw) = copy_user_bytes(buf_ptr, 8, 8) else { return u32::MAX };
+            let generation = u64::from_le_bytes(raw[..8].try_into().unwrap());
+            if crate::net::reapply_static_profile(generation) { 0 } else { u32::MAX }
+        }
+        // DHCP for a specific physical generation. First eight bytes are input;
+        // the first 16 bytes of the same 24-byte buffer are overwritten on success.
+        36 => {
+            let Some(raw) = copy_user_bytes(buf_ptr, 8, 8) else { return u32::MAX };
+            let generation = u64::from_le_bytes(raw[..8].try_into().unwrap());
+            sys_net_dhcp_inner(buf_ptr, Some(generation))
         }
         1 => {
             if buf_ptr == 0 {
@@ -605,6 +620,10 @@ pub fn sys_net_ping(ip_ptr: u64, seq: u32, timeout: u32) -> u32 {
 ///   4 = REQUEST timed out (no ACK after OFFER)
 ///   u32::MAX = other / unknown error
 pub fn sys_net_dhcp(buf_ptr: u64) -> u32 {
+    sys_net_dhcp_inner(buf_ptr, None)
+}
+
+fn sys_net_dhcp_inner(buf_ptr: u64, generation: Option<u64>) -> u32 {
     if crate::net::namespace::current().id() != 0 { return u32::MAX; }
     if !crate::drivers::network::is_available() {
         return 1;
@@ -612,9 +631,9 @@ pub fn sys_net_dhcp(buf_ptr: u64) -> u32 {
     if !crate::drivers::network::is_enabled() {
         return 2;
     }
-    match crate::net::dhcp::discover() {
+    match crate::net::dhcp::discover(generation) {
         Ok(result) => {
-            crate::net::set_config(result.ip, result.mask, result.gateway, result.dns);
+            if !crate::net::apply_dhcp(&result) { return u32::MAX; }
             if buf_ptr != 0 {
                 let mut out = [0u8; 16];
                 out[0..4].copy_from_slice(&result.ip.0);
@@ -1486,12 +1505,13 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         #[cfg(not(target_arch="x86_64"))]
         10 => 0,
         7 => {
-            if crate::drivers::network::wifi_available() { return 2; }
+            if crate::drivers::network::wifi_data_available() { return 2; }
+            if crate::drivers::network::wifi_available() { return 1; }
             #[cfg(target_arch="x86_64")]
             {
                 use crate::drivers::{pci,usb,network::rtl8188eu};
                 if pci::devices().iter().any(|dev| dev.class_code == 2 && dev.subclass == 0x80 &&
-                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || (dev.vendor_id, dev.device_id) == (0x10ec, 0x8922)))
+                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || matches!((dev.vendor_id, dev.device_id), (0x10ec, 0x8922) | (0x10ec, 0xb852))))
                     || usb::devices().iter().any(rtl8188eu::detected) {
                     return 1;
                 }

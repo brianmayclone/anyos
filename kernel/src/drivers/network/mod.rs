@@ -15,13 +15,14 @@ pub mod e1000;
 pub mod igc;
 #[path = "../../../../drivers/network/iwl_wifi/mod.rs"]
 pub mod iwl_wifi;
-#[path = "../../../../drivers/network/rtl_ring.rs"]
-mod rtl_ring;
+pub mod rtl8125;
 #[path = "../../../../drivers/network/rtl8139cp/mod.rs"]
 pub mod rtl8139cp;
-pub mod rtl8125;
 pub mod rtl8168;
 pub mod rtl8188eu;
+#[path = "../../../../drivers/network/rtl_ring.rs"]
+mod rtl_ring;
+pub mod rtw89;
 pub mod virtio_net;
 
 use crate::sync::spinlock::Spinlock;
@@ -58,17 +59,33 @@ pub trait NetworkDriver: Send {
 
 /// Global network driver instance, set during PCI probe.
 static NET: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
+static PRIMARY_WIFI: Spinlock<bool> = Spinlock::new(false);
 
 /// Register a network driver (called from driver init during PCI probe).
-pub fn register(mut driver: Box<dyn NetworkDriver>) {
-    crate::serial_verbose_println!("  Network: registered '{}'", driver.name());
+pub fn register(driver: Box<dyn NetworkDriver>) {
+    let _ = register_wired(driver, true);
+}
+
+pub(crate) fn register_wired_if_absent(driver: Box<dyn NetworkDriver>) -> bool {
+    register_wired(driver, false)
+}
+
+fn register_wired(mut driver: Box<dyn NetworkDriver>, replace: bool) -> bool {
+    let selected = PRIMARY_WIFI.lock();
     let mut net = NET.lock();
+    if net.is_some() && !replace {
+        return false;
+    }
+    crate::serial_verbose_println!("  Network: registered '{}'", driver.name());
     if let Some(old) = net.as_mut() {
         old.set_enabled(false);
     }
     driver.set_enabled(true);
-    crate::net::changes::observe(driver.as_ref());
+    if !*selected {
+        crate::net::changes::observe(driver.as_ref());
+    }
     *net = Some(driver);
+    true
 }
 
 /// Access the registered network driver within a closure.
@@ -76,9 +93,14 @@ pub fn with_net<F, R>(f: F) -> Option<R>
 where
     F: FnOnce(&mut dyn NetworkDriver) -> R,
 {
-    let mut net = NET.lock();
-    let driver = net.as_mut()?;
-    Some(f(driver.as_mut()))
+    let selected = PRIMARY_WIFI.lock();
+    if *selected {
+        with_wifi(f)
+    } else {
+        let mut net = NET.lock();
+        let driver = net.as_mut()?;
+        Some(f(driver.as_mut()))
+    }
 }
 
 /// Transmit a packet via the registered network driver.
@@ -86,9 +108,25 @@ pub fn transmit(data: &[u8]) -> bool {
     with_net(|d| d.transmit(data)).unwrap_or(false)
 }
 
+pub(crate) fn transmit_generation(data: &[u8], generation: u64) -> bool {
+    with_net(|d| {
+        if generation != crate::net::physical_generation()
+            || data.get(6..12) != Some(d.get_mac().as_slice())
+        {
+            return false;
+        }
+        d.transmit(data)
+    })
+    .unwrap_or(false)
+}
+
 /// Poll the registered primary NIC for received Ethernet frames.
 pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
-    let _ = with_net(|d| d.poll_rx_into(out));
+    let _ = with_net(|d| {
+        if d.get_mac() == crate::net::config().mac.0 {
+            d.poll_rx_into(out);
+        }
+    });
 }
 
 /// Get the MAC address of the registered NIC.
@@ -98,7 +136,7 @@ pub fn get_mac() -> Option<[u8; 6]> {
 
 /// Check if network hardware is available and initialized.
 pub fn is_available() -> bool {
-    NET.lock().is_some()
+    with_net(|_| ()).is_some()
 }
 
 /// Check if the network link is up.
@@ -142,7 +180,63 @@ static WIFI: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
 /// Register a WiFi network driver (called from USB WiFi driver probe).
 pub fn register_wifi(driver: Box<dyn NetworkDriver>) {
     crate::serial_verbose_println!("  Network: registered WiFi '{}'", driver.name());
-    *WIFI.lock() = Some(driver);
+    let _ = try_register_wifi(driver);
+}
+
+pub(crate) fn try_register_wifi(driver: Box<dyn NetworkDriver>) -> bool {
+    let mut wifi = WIFI.lock();
+    if wifi.is_some() {
+        return false;
+    }
+    *wifi = Some(driver);
+    true
+}
+
+pub(crate) fn unregister_wifi(name: &str) {
+    let selected = PRIMARY_WIFI.lock();
+    if *selected {
+        return;
+    }
+    let mut wifi = WIFI.lock();
+    if wifi.as_ref().is_some_and(|d| d.name() == name) {
+        *wifi = None;
+    }
+}
+
+pub(crate) fn select_wifi_primary(wifi: bool) -> bool {
+    let mut changed = false;
+    let result = crate::net::switch_idle(|| {
+        let mut selected = PRIMARY_WIFI.lock();
+        if *selected == wifi {
+            return true;
+        }
+        let slot = if wifi { WIFI.lock() } else { NET.lock() };
+        if wifi && !slot.as_ref().is_some_and(|d| d.link_up()) {
+            return false;
+        }
+        let mac = slot.as_ref().map_or([0; 6], |d| d.get_mac());
+        crate::net::select_physical_link(mac, wifi);
+        if let Some(driver) = slot.as_ref() {
+            crate::net::changes::observe(driver.as_ref());
+        }
+        *selected = wifi;
+        changed = true;
+        true
+    });
+    if changed {
+        crate::net::ndp::send_router_solicitation();
+    }
+    result
+}
+
+/// Run only inside the ordered RX lock and before polling a new batch.
+pub(crate) fn refresh_primary_identity() {
+    let selected = PRIMARY_WIFI.lock();
+    let slot = if *selected { WIFI.lock() } else { NET.lock() };
+    let mac = slot.as_ref().map_or([0; 6], |d| d.get_mac());
+    if crate::net::config().mac.0 != mac {
+        crate::net::select_physical_link(mac, *selected);
+    }
 }
 
 /// Access the registered WiFi driver within a closure.
@@ -162,6 +256,11 @@ pub fn wifi_transmit(data: &[u8]) -> bool {
 
 /// Check if a WiFi driver is registered.
 pub fn wifi_available() -> bool {
+    crate::net::wifi::available()
+}
+
+/// A WiFi data interface is available for packet transfer.
+pub fn wifi_data_available() -> bool {
     crate::net::wifi::available() && WIFI.lock().is_some()
 }
 

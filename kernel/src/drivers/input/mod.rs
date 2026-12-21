@@ -9,4 +9,6 @@ pub mod mouse;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod pointer;
 #[cfg(target_arch = "x86_64")]
+pub(crate) mod ps2;
+#[cfg(target_arch = "x86_64")]
 pub mod vmmouse;

@@ -69,6 +69,8 @@ pub(super) fn init_storage_and_userspace(
     drivers::gpu::video::probe::init(boot_info, acpi_info.as_mut());
     #[cfg(not(test))]
     drivers::network::iwl_wifi::inspect_installed();
+    #[cfg(not(test))]
+    drivers::network::rtw89::inspect_installed(acpi_info.as_ref());
     crate::drivers::rsod::stage(&"External drivers");
     drivers::kdrv::probe_external_drivers();
     crate::drivers::rsod::stage(&"User accounts and input");

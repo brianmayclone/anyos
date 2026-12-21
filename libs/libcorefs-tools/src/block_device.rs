@@ -17,6 +17,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
+// Raw disk syscalls stage requests in kernel memory and reject transfers
+// over 16 MiB. CoreFS may submit an entire allocation bitmap in one call,
+// which exceeds that limit on volumes larger than 512 GiB. Keep each
+// transfer smaller and sector-aligned in both directions.
+const IO_CHUNK_BYTES: usize = 1024 * 1024;
+
 use corefs_core::error::{CoreFsError, CoreFsResult};
 use corefs_core::storage::block_device::{
     check_alignment, check_bounds, check_write_permission, BlockDevice, DeviceGeometry,
@@ -257,16 +263,19 @@ impl<B: DiskBackend> BlockDevice for AnyOsBlockDevice<B> {
     fn read_at(&self, offset: u64, length: u64) -> CoreFsResult<Vec<u8>> {
         check_alignment(offset, length, self.geometry.sector_size)?;
         check_bounds(offset, length, self.geometry.capacity_bytes)?;
-        let sector_size = u64::from(self.geometry.sector_size);
-        let count = (length / sector_size) as u32;
-        let lba = self.translate(offset);
+        let sector_size = self.geometry.sector_size as usize;
+        let chunk_size = (IO_CHUNK_BYTES / sector_size).max(1) * sector_size;
+        let mut lba = self.translate(offset);
         let mut buf = vec![0u8; length as usize];
-        let rc = self.backend.read(self.device_id, lba, count, &mut buf);
-        if rc == u32::MAX {
-            return Err(CoreFsError::State(format!(
-                "disk_read(device={}, lba={}, count={}) failed",
-                self.device_id, lba, count
-            )));
+        for chunk in buf.chunks_mut(chunk_size) {
+            let count = (chunk.len() / sector_size) as u32;
+            if self.backend.read(self.device_id, lba, count, chunk) != 0 {
+                return Err(CoreFsError::State(format!(
+                    "disk_read(device={}, lba={}, count={}) failed",
+                    self.device_id, lba, count
+                )));
+            }
+            lba += u64::from(count);
         }
         Ok(buf)
     }
@@ -276,15 +285,18 @@ impl<B: DiskBackend> BlockDevice for AnyOsBlockDevice<B> {
         let length = data.len() as u64;
         check_alignment(offset, length, self.geometry.sector_size)?;
         check_bounds(offset, length, self.geometry.capacity_bytes)?;
-        let sector_size = u64::from(self.geometry.sector_size);
-        let count = (length / sector_size) as u32;
-        let lba = self.translate(offset);
-        let rc = self.backend.write(self.device_id, lba, count, data);
-        if rc == u32::MAX {
-            return Err(CoreFsError::State(format!(
-                "disk_write(device={}, lba={}, count={}) failed",
-                self.device_id, lba, count
-            )));
+        let sector_size = self.geometry.sector_size as usize;
+        let chunk_size = (IO_CHUNK_BYTES / sector_size).max(1) * sector_size;
+        let mut lba = self.translate(offset);
+        for chunk in data.chunks(chunk_size) {
+            let count = (chunk.len() / sector_size) as u32;
+            if self.backend.write(self.device_id, lba, count, chunk) != 0 {
+                return Err(CoreFsError::State(format!(
+                    "disk_write(device={}, lba={}, count={}) failed",
+                    self.device_id, lba, count
+                )));
+            }
+            lba += u64::from(count);
         }
         Ok(())
     }

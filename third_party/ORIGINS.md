@@ -8,6 +8,19 @@ Below are the upstream URLs and the commit hashes they were pinned to.
 | bearssl | https://www.bearssl.org/git/BearSSL | `3d9be2f60b7764e46836514bcd6e453abdfa864a` |
 | quake | https://github.com/id-Software/Quake | `bf4ac424ce754894ac8f1dae6a3981954bc9852d` |
 
+## RTL8852B register tables
+
+`kernel/src/drivers/network/rtw89/rf_tables.rs` contains converted register
+tables from [Linux v6.8 `rtw8852b_table.c`](https://github.com/torvalds/linux/blob/v6.8/drivers/net/wireless/realtek/rtw89/rtw8852b_table.c).
+The Realtek BSD-3-Clause copyright notice and license conditions are retained
+in that source file. The tables contain no firmware binary.
+
+The image build downloads `System/Drivers/wifi/rtw8852b_fw-1.bin` from the
+unmodified [linux-firmware 20250917 release](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/rtw89/rtw8852b_fw-1.bin)
+(SHA-256 `95076d6d128695b29830e8a0e5efbd0af60a5590ad37bbd8591a0281952a61de`).
+Its redistributable binary license is included as
+`sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt`.
+
 ## FFmpeg
 
 `ffmpeg/ffmpeg-8.1.4.tar.xz` is the unmodified
@@ -28,3 +41,11 @@ both Debian security patches in their published order, then
 Corresponding source, build script, GPL-2.0 and LGPL license texts are
 included with the helper. The adapter only communicates with an anyOS
 native planner through a private stream.
+
+## uACPI
+
+The x86 kernel builds the include and source directories from
+[uACPI 7.0.0](https://github.com/uACPI/uACPI/tree/686a9a52d9ad72690406d7cada82801377d5e2fa).
+anyOS adds the opt-in `UACPI_FLAG_AML_LOAD_FATAL` in `uacpi.h` and `uacpi.c`
+so input discovery can stop on an incomplete firmware namespace.
+The [MIT license](uacpi/LICENSE) accompanies the sources.

@@ -244,27 +244,51 @@ fn touchpad(mut b: Bytes<'_>, root: &[u8], bus: &[u8], adr: u32) -> Option<Targe
     })
 }
 
-fn bus(mut b: Bytes<'_>, root: &[u8], name: &[u8]) -> Option<Target> {
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) struct Ambiguous;
+
+fn add_candidate(found: &mut Option<Target>, candidate: Target) -> Result<(), Ambiguous> {
+    if found.is_some() {
+        return Err(Ambiguous);
+    }
+    *found = Some(candidate);
+    Ok(())
+}
+
+fn bus(b: Bytes<'_>, root: &[u8], name: &[u8]) -> Option<Result<Target, Ambiguous>> {
     let mut adr = None;
-    let mut child = None;
-    while !b.is_empty() {
-        let (kind, key, mut v) = object(&mut b)?;
+    let mut properties = b;
+    while !properties.is_empty() {
+        let (kind, key, mut v) = object(&mut properties)?;
         if !allowed(kind, key, v) {
             return None;
         }
         match (kind, key) {
             (8, b"_ADR") if adr.is_none() => adr = Some(uint(&mut v)?),
-            (0x5b, _) if child.is_none() => child = Some(v),
+            (0x5b, _) => {}
             (8, _) | (0x14, _) if key != b"_ADR" => {}
             _ => return None,
         }
     }
-    touchpad(child?, root, name, adr?)
+    let adr = adr?;
+    let mut found = None;
+    let mut children = b;
+    while !children.is_empty() {
+        let (kind, _, body) = object(&mut children)?;
+        if kind == 0x5b {
+            if let Some(target) = touchpad(body, root, name, adr) {
+                if add_candidate(&mut found, target).is_err() {
+                    return Some(Err(Ambiguous));
+                }
+            }
+        }
+    }
+    found.map(Ok)
 }
 
-fn root(mut b: Bytes<'_>, name: &[u8]) -> Option<Target> {
+fn root(mut b: Bytes<'_>, name: &[u8]) -> Option<Result<Target, Ambiguous>> {
     let mut bridge = false;
-    let mut found = None;
+    let mut found = Ok(None);
     while !b.is_empty() {
         let (kind, key, mut v) = object(&mut b)?;
         if !allowed(kind, key, v) {
@@ -282,46 +306,60 @@ fn root(mut b: Bytes<'_>, name: &[u8]) -> Option<Target> {
             }
             (_, b"_BBN" | b"_SEG") if kind != 8 || uint(&mut v)? != 0 => return None,
             (0x5b, _) => {
-                if let Some(t) = bus(v, name, key) {
-                    if found.replace(t).is_some() {
-                        return None;
-                    }
+                if let Some(candidate) = bus(v, name, key) {
+                    found = found.and_then(|mut target| {
+                        add_candidate(&mut target, candidate?)?;
+                        Ok(target)
+                    });
                 }
             }
             _ => {}
         }
     }
     if bridge {
-        found
+        found.transpose()
     } else {
         None
     }
 }
 
-pub(super) fn discover(table: &[u8]) -> Option<Target> {
+fn parse_table(table: &[u8]) -> Option<Result<Option<Target>, Ambiguous>> {
     if table.len() < 36
-        || &table[..4] != b"DSDT"
+        || !matches!(&table[..4], b"DSDT" | b"SSDT")
         || u32::from_le_bytes(table[4..8].try_into().ok()?) as usize != table.len()
         || table.iter().fold(0u8, |a, &v| a.wrapping_add(v)) != 0
     {
         return None;
     }
     let mut b = &table[36..];
-    let mut found = None;
+    let mut found = Ok(None);
     while !b.is_empty() {
         let (op, name, mut body) = object(&mut b)?;
         if op == 0x10 && name == b"_SB_" {
             while !body.is_empty() {
                 let (kind, path, v) = object(&mut body)?;
                 if kind == 0x5b {
-                    if let Some(t) = root(v, path) {
-                        if found.replace(t).is_some() {
-                            return None;
-                        }
+                    if let Some(candidate) = root(v, path) {
+                        found = found.and_then(|mut target| {
+                            add_candidate(&mut target, candidate?)?;
+                            Ok(target)
+                        });
                     }
                 }
             }
         }
     }
-    found
+    Some(found)
+}
+
+/// Accept a complete static hierarchy from either a DSDT or an SSDT.
+/// Distinguish multiple supported paths from an unsupported table, so the
+/// caller can preserve ambiguity across the entire table enumeration.
+pub(super) fn discover_table(table: &[u8]) -> Result<Option<Target>, Ambiguous> {
+    parse_table(table).unwrap_or(Ok(None))
+}
+
+#[cfg(test)]
+pub(super) fn discover(table: &[u8]) -> Option<Target> {
+    discover_table(table).ok().flatten()
 }

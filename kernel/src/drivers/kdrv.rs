@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 
 mod abi;
 mod image;
+mod missing;
 pub use abi::{DriverExports, KernelDriverApi, PciDeviceC, KDRV_ABI_VERSION};
 
 /// Virtual address range for loaded external drivers: 0xFFFF_FFFF_B000_0000 — BFE0_0000
@@ -71,6 +72,7 @@ extern "C" fn api_pci_enable_bus_master(bus: u8, dev: u8, func: u8) {
         function: func,
         vendor_id: 0,
         device_id: 0,
+        subsystem: None,
         class_code: 0,
         subclass: 0,
         prog_if: 0,
@@ -410,14 +412,21 @@ impl Driver for ExternalDriver {
 // Probe & Bind External Drivers
 // ──────────────────────────────────────────────
 
-// Only publish devices with no matching driver after the boot probe.
-// A failed driver init is a different problem. Never expose BARs, IRQs,
-// serials or a kernel pointer through this advisory interface.
-static MISSING: crate::sync::spinlock::Spinlock<Vec<[u8; 8]>> =
-    crate::sync::spinlock::Spinlock::new(Vec::new());
+// The advisory report becomes available after the boot driver scan. Deferred
+// workers can subsequently acquire or release PCI functions.
+static PROBE_COMPLETE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 pub fn missing_pci_devices() -> Vec<[u8; 8]> {
-    MISSING.lock().clone()
+    if !PROBE_COMPLETE.load(core::sync::atomic::Ordering::Acquire) {
+        return Vec::new();
+    }
+    use crate::drivers::pci_drivers::{matches_pci, PCI_DRIVER_TABLE};
+    missing::records(
+        &crate::drivers::pci::devices(),
+        &hal::bound_pci_devices(),
+        |dev| PCI_DRIVER_TABLE.iter().any(|entry| matches_pci(&entry.match_rule, dev)),
+    )
 }
 
 /// Probe `/System/Drivers/` for .ddv bundles and load only those whose
@@ -444,18 +453,8 @@ pub fn probe_external_drivers() {
         })
         .collect();
 
-    use crate::drivers::pci_drivers::{matches_pci, PCI_DRIVER_TABLE};
-    let mut missing: Vec<_> = unbound
-        .iter()
-        .copied()
-        .filter(|dev| {
-            !PCI_DRIVER_TABLE
-                .iter()
-                .any(|entry| matches_pci(&entry.match_rule, dev))
-        })
-        .collect();
     if unbound.is_empty() {
-        MISSING.lock().clear();
+        PROBE_COMPLETE.store(true, core::sync::atomic::Ordering::Release);
         crate::serial_verbose_println!(
             "  KDRV: all PCI devices already bound, skipping external probe"
         );
@@ -552,8 +551,6 @@ pub fn probe_external_drivers() {
 
             hal::register_device(&path, Box::new(ext_driver), Some((*pci_dev).clone()));
             loaded += 1;
-            // A declined or corrupt bundle does not claim this function.
-            missing.retain(|d| !core::ptr::eq(*d, pci_dev));
             break;
         }
     }
@@ -562,24 +559,6 @@ pub fn probe_external_drivers() {
         crate::fs::vfs::refresh_devfs();
     }
 
-    let mut records = Vec::new();
-    for dev in missing {
-        let [v0, v1] = dev.vendor_id.to_le_bytes();
-        let [d0, d1] = dev.device_id.to_le_bytes();
-        let key = [
-            v0,
-            v1,
-            d0,
-            d1,
-            dev.class_code,
-            dev.subclass,
-            dev.prog_if,
-            dev.revision_id,
-        ];
-        if !records.contains(&key) {
-            records.push(key);
-        }
-    }
-    *MISSING.lock() = records;
+    PROBE_COMPLETE.store(true, core::sync::atomic::Ordering::Release);
     crate::serial_verbose_println!("  KDRV: loaded {} external driver(s)", loaded);
 }

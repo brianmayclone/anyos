@@ -19,6 +19,8 @@ struct NdpEntry {
 
 static NDP_TABLE: Spinlock<Vec<NdpEntry>> = Spinlock::new(Vec::new());
 
+pub(super) fn clear() { NDP_TABLE.lock().clear(); }
+
 /// Look up a MAC for the given IPv6 address. Returns None if not cached.
 pub fn lookup(ip: Ipv6Addr) -> Option<MacAddr> {
     let table = NDP_TABLE.lock();
@@ -71,11 +73,12 @@ pub fn entries_aged() -> Vec<(Ipv6Addr, MacAddr, u32)> {
 /// ICMPv6 Neighbor Solicitation (type 135):
 ///   [type:1, code:1, checksum:2, reserved:4, target:16, options...]
 ///   Option: Source Link-Layer Address (type 1, len 1 = 8 bytes)
-fn send_neighbor_solicitation(target: Ipv6Addr) {
-    let cfg = super::config();
+fn send_neighbor_solicitation(target: Ipv6Addr, generation: u64) -> bool {
+    let (cfg, _, current_generation) = super::physical_config_identity();
+    if generation != current_generation { return false; }
     let src = cfg.ipv6_link_local;
     if src.is_unspecified() {
-        return;
+        return false;
     }
 
     // Destination: solicited-node multicast of target
@@ -105,15 +108,16 @@ fn send_neighbor_solicitation(target: Ipv6Addr) {
     // Compute ICMPv6 checksum
     icmpv6::compute_icmpv6_checksum(&mut icmp, &src, &dst);
 
-    super::ipv6::send_ndp(dst, &icmp);
+    super::ipv6::send_ndp_from(src, dst, &icmp, generation)
 }
 
 /// Resolve an IPv6 address to a MAC address, with timeout.
 /// Sends Neighbor Solicitation if not cached.
-pub fn resolve(ip: Ipv6Addr, timeout_ticks: u32) -> Option<MacAddr> {
+pub fn resolve(ip: Ipv6Addr, timeout_ticks: u32, generation: u64) -> Option<MacAddr> {
+    if super::physical_generation() != generation { return None; }
     // Check cache first
     if let Some(mac) = lookup(ip) {
-        return Some(mac);
+        return (super::physical_generation() == generation).then_some(mac);
     }
 
     // Multicast addresses map directly to MAC
@@ -122,16 +126,17 @@ pub fn resolve(ip: Ipv6Addr, timeout_ticks: u32) -> Option<MacAddr> {
     }
 
     // Send Neighbor Solicitation
-    send_neighbor_solicitation(ip);
+    if !send_neighbor_solicitation(ip, generation) { return None; }
 
     let start = crate::arch::hal::timer_current_ticks();
     loop {
         // Resolution also runs from NIC ingress. Poll only hardware
         // without looking up the interrupted task's network stack.
         super::poll_rx();
+        if super::physical_generation() != generation { return None; }
 
         if let Some(mac) = lookup(ip) {
-            return Some(mac);
+            return (super::physical_generation() == generation).then_some(mac);
         }
 
         let now = crate::arch::hal::timer_current_ticks();
@@ -157,7 +162,7 @@ pub fn handle_neighbor_solicitation(pkt: &Ipv6Packet<'_>) {
     target.copy_from_slice(&data[8..24]);
     let target_addr = Ipv6Addr(target);
 
-    let cfg = super::config();
+    let (cfg, _, generation) = super::physical_config_identity();
 
     // Check if the target is one of our addresses
     let is_ours = target_addr == cfg.ipv6_link_local || target_addr == cfg.ipv6_addr;
@@ -215,7 +220,7 @@ pub fn handle_neighbor_solicitation(pkt: &Ipv6Packet<'_>) {
     reply.extend_from_slice(&cfg.mac.0);
 
     icmpv6::compute_icmpv6_checksum(&mut reply, &target_addr, &dst);
-    super::ipv6::send_ndp_from(target_addr, dst, &reply);
+    super::ipv6::send_ndp_from(target_addr, dst, &reply, generation);
 }
 
 /// Handle an incoming Neighbor Advertisement (ICMPv6 type 136).
@@ -375,7 +380,7 @@ fn handle_prefix_info(data: &[u8], _router: &Ipv6Addr) {
 /// Send a Router Solicitation to discover routers on the link.
 /// Used during IPv6 initialization to trigger Router Advertisements.
 pub fn send_router_solicitation() {
-    let cfg = super::config();
+    let (cfg, _, generation) = super::physical_config_identity();
     let src = cfg.ipv6_link_local;
     if src.is_unspecified() {
         return;
@@ -402,7 +407,7 @@ pub fn send_router_solicitation() {
 
     let dst = Ipv6Addr::ALL_ROUTERS;
     icmpv6::compute_icmpv6_checksum(&mut icmp, &src, &dst);
-    super::ipv6::send_ndp(dst, &icmp);
+    super::ipv6::send_ndp_from(src, dst, &icmp, generation);
 }
 
 /// Parse NDP options (TLV format). Calls `callback(type, value_data)` for each option.

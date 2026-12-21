@@ -65,6 +65,23 @@ impl IfaceConfig {
 /// Cached interface configurations, loaded from disk.
 static IFACE_CONFIGS: Spinlock<Vec<IfaceConfig>> = Spinlock::new(Vec::new());
 
+/// The single active physical stack uses a matching interface profile.
+pub(super) fn primary_profile(wifi: bool) -> Option<IfaceConfig> {
+    let table = IFACE_CONFIGS.lock();
+    table
+        .iter()
+        .find(|c| {
+            c.method != IfaceMethod::Loopback
+                && (if wifi {
+                    c.name == "wlan0"
+                } else {
+                    c.name != "wlan0"
+                })
+        })
+        .cloned()
+        .or_else(|| wifi.then(|| IfaceConfig::new_dhcp("wlan0")))
+}
+
 /// Load (or reload) the interfaces configuration file from disk.
 /// Called at boot after VFS init, and on demand via syscall.
 pub fn load_interfaces() {
@@ -111,6 +128,7 @@ pub fn load_interfaces() {
         let mut table = IFACE_CONFIGS.lock();
         *table = configs;
     }
+    super::apply_primary_profile();
     crate::serial_verbose_println!(
         "[OK] Loaded {} interface configs from {}",
         count,
@@ -405,36 +423,7 @@ pub fn apply_and_save(buf: &[u8], count: u32) -> u32 {
         *table = configs.clone();
     }
 
-    // Apply the first non-loopback interface config to the active network stack
-    for cfg in &configs {
-        if cfg.method == IfaceMethod::Loopback {
-            continue; // Loopback is handled in ipv4::send_ipv4, not via NetConfig
-        }
-        if cfg.method == IfaceMethod::Static {
-            super::set_config(cfg.address, cfg.netmask, cfg.gateway, cfg.dns);
-            crate::serial_verbose_println!(
-                "[NET] Applied static config for {}: {}",
-                cfg.name,
-                cfg.address
-            );
-            // Apply IPv6 static config if present
-            if !cfg.ipv6_address.is_unspecified() {
-                super::set_config_v6(
-                    cfg.ipv6_address,
-                    cfg.ipv6_prefix_len,
-                    cfg.ipv6_gateway,
-                    cfg.ipv6_dns,
-                );
-                crate::serial_verbose_println!(
-                    "[NET] Applied IPv6 static config for {}: {}",
-                    cfg.name,
-                    cfg.ipv6_address
-                );
-            }
-        }
-        // DHCP is handled by the dhcp binary at boot; no immediate action here
-        break;
-    }
+    super::apply_primary_profile();
 
     if write_ok {
         0

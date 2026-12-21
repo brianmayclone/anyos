@@ -97,6 +97,16 @@ pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
 
 pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
     // ── Vendor/Device matches (specificity 2) ──
+    // Alder/Raptor Lake-P cAVS reports multimedia audio class 04:01.
+    // Its BAR0 contains the HDA controller, even in DSP-capable mode.
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x8086,
+            device: 0x51CA,
+        },
+        factory: |pci| crate::drivers::audio::hda::probe(pci),
+        specificity: 2,
+    },
     PciDriverEntry {
         match_rule: PciMatch::VendorDevice {
             vendor: 0x1234,

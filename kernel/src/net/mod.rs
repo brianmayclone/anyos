@@ -10,16 +10,16 @@ pub mod ethernet;
 mod forward;
 pub mod icmp;
 pub mod icmpv6;
-pub mod trace6_wire;
-pub mod probe_budget;
 pub mod interfaces;
 pub mod ipv4;
 pub mod ipv6;
-pub mod ndp;
 pub mod namespace;
+pub mod ndp;
 pub mod osfp;
+pub mod probe_budget;
 pub mod tcp;
 pub mod trace;
+pub mod trace6_wire;
 pub mod types;
 pub mod udp;
 pub mod wifi;
@@ -27,9 +27,9 @@ pub mod wifi;
 use crate::sync::spinlock::Spinlock;
 #[cfg(target_arch = "x86_64")]
 mod primary_rx;
-#[cfg(target_arch = "x86_64")]
-pub(crate) use primary_rx::poll_primary_rx;
 use core::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_arch = "x86_64")]
+pub(crate) use primary_rx::{poll_primary_rx, switch_idle};
 use types::{Ipv4Addr, Ipv6Addr, MacAddr, NetConfig};
 
 /// Global network configuration protected by a spinlock.
@@ -114,6 +114,171 @@ pub fn config() -> NetConfig {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+static PHYSICAL_GENERATION: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_arch = "x86_64")]
+static PHYSICAL_WIFI: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn physical_generation() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        PHYSICAL_GENERATION.load(Ordering::Acquire)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
+}
+
+pub(crate) fn physical_wifi() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        PHYSICAL_WIFI.load(Ordering::Acquire)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn select_physical_link(mac: [u8; 6], wifi: bool) {
+    let mut cfg = NET_CONFIG.lock();
+    changes::ipv4(&cfg, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
+    changes::ipv6(&cfg, Ipv6Addr::UNSPECIFIED, 64);
+    *cfg = NetConfig::new();
+    cfg.mac = MacAddr(mac);
+    if mac != [0; 6] {
+        cfg.ipv6_link_local = Ipv6Addr::from_mac_link_local(&cfg.mac);
+    }
+    arp::init();
+    ndp::clear();
+    forward::clear();
+    PHYSICAL_WIFI.store(wifi, Ordering::Release);
+    PHYSICAL_GENERATION.fetch_add(1, Ordering::Release);
+    if let Some(profile) = interfaces::primary_profile(wifi) {
+        apply_profile(&mut cfg, &profile);
+    }
+}
+
+fn apply_profile(cfg: &mut NetConfig, profile: &interfaces::IfaceConfig) {
+    if profile.method == interfaces::IfaceMethod::Static {
+        changes::ipv4(cfg, profile.address, profile.netmask);
+        cfg.ip = profile.address;
+        cfg.mask = profile.netmask;
+        cfg.gateway = profile.gateway;
+        cfg.dns = profile.dns;
+        if !profile.ipv6_address.is_unspecified() {
+            changes::ipv6(cfg, profile.ipv6_address, profile.ipv6_prefix_len);
+            cfg.ipv6_addr = profile.ipv6_address;
+            cfg.ipv6_prefix_len = profile.ipv6_prefix_len;
+            cfg.ipv6_gateway = profile.ipv6_gateway;
+            cfg.ipv6_dns = profile.ipv6_dns;
+        }
+    }
+}
+
+pub(crate) fn apply_primary_profile() {
+    let mut cfg = NET_CONFIG.lock();
+    if let Some(profile) = interfaces::primary_profile(physical_wifi()) {
+        apply_profile(&mut cfg, &profile);
+    }
+}
+
+/// Reapply the persistent static profile if the caller still refers to the
+/// selected physical link. Keep identity validation and configuration commit
+/// under the same lock as a link switch.
+pub(crate) fn reapply_static_profile(expected_generation: u64) -> bool {
+    let mut cfg = NET_CONFIG.lock();
+    let Some(profile) = interfaces::primary_profile(physical_wifi()) else {
+        return false;
+    };
+    apply_static_profile_if_current(
+        &mut cfg,
+        &profile,
+        expected_generation,
+        physical_generation(),
+    )
+}
+
+fn apply_static_profile_if_current(
+    cfg: &mut NetConfig,
+    profile: &interfaces::IfaceConfig,
+    expected_generation: u64,
+    current_generation: u64,
+) -> bool {
+    if expected_generation != current_generation
+        || profile.method != interfaces::IfaceMethod::Static
+    {
+        return false;
+    }
+    apply_profile(cfg, profile);
+    true
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn static_reapply_restores_profile_only_on_current_link() {
+        let mut cfg = NetConfig::new();
+        cfg.ip = Ipv4Addr([10, 0, 0, 99]);
+        let profile = interfaces::IfaceConfig {
+            name: alloc::string::String::from("eth0"),
+            method: interfaces::IfaceMethod::Static,
+            address: Ipv4Addr([10, 0, 0, 4]),
+            netmask: Ipv4Addr([255, 255, 255, 0]),
+            gateway: Ipv4Addr([10, 0, 0, 1]),
+            dns: Ipv4Addr([10, 0, 0, 1]),
+            ipv6_address: Ipv6Addr([0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]),
+            ipv6_prefix_len: 64,
+            ipv6_gateway: Ipv6Addr::UNSPECIFIED,
+            ipv6_dns: Ipv6Addr::UNSPECIFIED,
+        };
+        assert!(!apply_static_profile_if_current(&mut cfg, &profile, 2, 3));
+        assert_eq!(cfg.ip.0, [10, 0, 0, 99]);
+        assert!(apply_static_profile_if_current(&mut cfg, &profile, 3, 3));
+        assert_eq!(cfg.ip.0, profile.address.0);
+        assert_eq!(cfg.ipv6_addr.0, profile.ipv6_address.0);
+    }
+}
+
+pub(crate) fn physical_snapshot() -> (MacAddr, u64) {
+    let cfg = NET_CONFIG.lock();
+    (cfg.mac, physical_generation())
+}
+
+pub(crate) fn apply_dhcp(result: &dhcp::DhcpResult) -> bool {
+    let mut cfg = NET_CONFIG.lock();
+    if result.generation != physical_generation() {
+        return false;
+    }
+    changes::ipv4(&cfg, result.ip, result.mask);
+    cfg.ip = result.ip;
+    cfg.mask = result.mask;
+    cfg.gateway = result.gateway;
+    cfg.dns = result.dns;
+    true
+}
+
+/// Take a configuration snapshot and its interface identity under one lock.
+pub(crate) fn physical_config_identity() -> (NetConfig, bool, u64) {
+    let cfg = NET_CONFIG.lock();
+    let mut copy = NetConfig::new();
+    copy.ip = cfg.ip;
+    copy.mask = cfg.mask;
+    copy.gateway = cfg.gateway;
+    copy.dns = cfg.dns;
+    copy.mac = cfg.mac;
+    copy.ipv6_link_local = cfg.ipv6_link_local;
+    copy.ipv6_addr = cfg.ipv6_addr;
+    copy.ipv6_prefix_len = cfg.ipv6_prefix_len;
+    copy.ipv6_gateway = cfg.ipv6_gateway;
+    copy.ipv6_dns = cfg.ipv6_dns;
+    (copy, physical_wifi(), physical_generation())
+}
+
 /// Update network configuration (e.g. after DHCP).
 pub fn set_config(ip: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, dns: Ipv4Addr) {
     let mut cfg = NET_CONFIG.lock();
@@ -171,16 +336,6 @@ pub fn poll_rx() {
         // Multiple emulated NICs can exist at once in QEMU; accepting RX from a
         // non-primary card mixes MAC identities and poisons ARP/TCP state.
         poll_primary_rx();
-
-        // CDC-ECM (USB Ethernet)
-        while let Some(packet) = crate::drivers::usb::cdc_ecm::recv_packet() {
-            ethernet::handle_frame(&packet);
-        }
-
-        // RTL8188EU WiFi
-        while let Some(packet) = crate::drivers::network::rtl8188eu::recv_packet() {
-            ethernet::handle_frame(&packet);
-        }
     }
 
     #[cfg(target_arch = "aarch64")]

@@ -75,7 +75,7 @@ pub fn entries_with_age() -> alloc::vec::Vec<(Ipv4Addr, MacAddr, u32)> {
 /// `start`. Only addresses inside the local subnet (excluding our own) are
 /// probed. Does not wait for replies. Returns the number of requests sent.
 pub fn sweep(start: Ipv4Addr, count: u32) -> u32 {
-    let cfg = super::config();
+    let (cfg, _, generation) = super::physical_config_identity();
     if cfg.ip == Ipv4Addr::ZERO {
         return 0;
     }
@@ -86,7 +86,9 @@ pub fn sweep(start: Ipv4Addr, count: u32) -> u32 {
         if ip == cfg.ip || !cfg.is_local(ip) {
             continue;
         }
-        request(ip);
+        if !request_generation(ip, generation) {
+            break;
+        }
         sent += 1;
     }
     sent
@@ -94,7 +96,14 @@ pub fn sweep(start: Ipv4Addr, count: u32) -> u32 {
 
 /// Send an ARP request for the given IP
 pub fn request(target_ip: Ipv4Addr) {
-    let cfg = super::config();
+    request_generation(target_ip, super::physical_generation());
+}
+
+fn request_generation(target_ip: Ipv4Addr, generation: u64) -> bool {
+    let (cfg, _, current_generation) = super::physical_config_identity();
+    if generation != current_generation {
+        return false;
+    }
     let mut packet = [0u8; 28]; // ARP packet is 28 bytes
 
     // Hardware type: Ethernet
@@ -119,14 +128,22 @@ pub fn request(target_ip: Ipv4Addr) {
     // Target IP
     packet[24..28].copy_from_slice(&target_ip.0);
 
-    ethernet::send_frame(MacAddr::BROADCAST, ethernet::ETHERTYPE_ARP, &packet);
+    ethernet::send_frame_generation(
+        MacAddr::BROADCAST,
+        ethernet::ETHERTYPE_ARP,
+        &packet,
+        generation,
+    )
 }
 
 /// Resolve an IP to MAC address, with timeout. Sends ARP request if needed.
-pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32) -> Option<MacAddr> {
+pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32, generation: u64) -> Option<MacAddr> {
+    if super::physical_generation() != generation {
+        return None;
+    }
     // Check cache first
     if let Some(mac) = lookup(ip) {
-        return Some(mac);
+        return (super::physical_generation() == generation).then_some(mac);
     }
 
     // Broadcast address resolves to broadcast MAC
@@ -135,7 +152,9 @@ pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32) -> Option<MacAddr> {
     }
 
     // Send ARP request
-    request(ip);
+    if !request_generation(ip, generation) {
+        return None;
+    }
 
     let start = crate::arch::hal::timer_current_ticks();
     loop {
@@ -143,9 +162,12 @@ pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32) -> Option<MacAddr> {
         // Resolution also runs from NIC ingress. Poll only hardware
         // without looking up the interrupted task's network stack.
         super::poll_rx();
+        if super::physical_generation() != generation {
+            return None;
+        }
 
         if let Some(mac) = lookup(ip) {
-            return Some(mac);
+            return (super::physical_generation() == generation).then_some(mac);
         }
 
         let now = crate::arch::hal::timer_current_ticks();
@@ -178,7 +200,7 @@ pub fn handle_arp(data: &[u8]) {
     // Always learn the sender
     insert(sender_ip, sender_mac);
 
-    let cfg = super::config();
+    let (cfg, _, generation) = super::physical_config_identity();
 
     match op {
         ARP_OP_REQUEST => {
@@ -198,7 +220,12 @@ pub fn handle_arp(data: &[u8]) {
                 reply[18..24].copy_from_slice(&sender_mac.0); // Target MAC
                 reply[24..28].copy_from_slice(&sender_ip.0); // Target IP
 
-                ethernet::send_frame(sender_mac, ethernet::ETHERTYPE_ARP, &reply);
+                ethernet::send_frame_generation(
+                    sender_mac,
+                    ethernet::ETHERTYPE_ARP,
+                    &reply,
+                    generation,
+                );
             }
         }
         ARP_OP_REPLY => {

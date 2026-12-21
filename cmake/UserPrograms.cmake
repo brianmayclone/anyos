@@ -1750,6 +1750,19 @@ foreach(_fw ${_FW_WIFI})
     file(COPY "${_fw}" DESTINATION "${SYSROOT_DIR}/System/Drivers/wifi")
   endif()
 endforeach()
+# Fetch the pinned Realtek binary at build time and verify its digest.
+set(RTL8852B_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/rtw8852b_fw-1.bin")
+add_custom_command(
+  OUTPUT "${RTL8852B_FIRMWARE}"
+  COMMAND ${PYTHON_EXECUTABLE}
+    "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
+    --output "${RTL8852B_FIRMWARE}"
+  DEPENDS
+    "${SYSROOT_DIR}/.stamp"
+    "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
+    "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt"
+  COMMENT "Staging verified RTL8852B firmware"
+)
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
   file(COPY "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README"
        DESTINATION "${SYSROOT_DIR}/System/Drivers")

@@ -10,9 +10,6 @@ const DISK_RECORD: usize = 64;
 const DISK_TABLE: usize = 256 * DISK_RECORD;
 const SECTOR_SIZE: u32 = 512;
 const BYTES_PER_SECTOR_SHIFT: u8 = 9;
-const SECTORS_PER_CLUSTER_SHIFT: u8 = 3;
-const SECTORS_PER_CLUSTER: u32 = 1 << SECTORS_PER_CLUSTER_SHIFT;
-const CLUSTER_SIZE: usize = (SECTOR_SIZE * SECTORS_PER_CLUSTER) as usize;
 const FAT_OFFSET: u32 = 32;
 const EXFAT_EOC: u32 = 0xFFFF_FFFF;
 const EXFAT_MEDIA: u32 = 0xFFFF_FFF8;
@@ -29,6 +26,7 @@ struct Config {
 #[derive(Clone, Copy)]
 struct Layout {
     fs_sectors: u64,
+    sectors_per_cluster_shift: u8,
     fat_length: u32,
     cluster_heap_offset: u32,
     cluster_count: u32,
@@ -36,6 +34,16 @@ struct Layout {
     bitmap_clusters: u32,
     upcase_cluster: u32,
     root_cluster: u32,
+}
+
+impl Layout {
+    fn sectors_per_cluster(&self) -> u32 {
+        1 << self.sectors_per_cluster_shift
+    }
+
+    fn cluster_size(&self) -> usize {
+        SECTOR_SIZE as usize * self.sectors_per_cluster() as usize
+    }
 }
 
 fn main() -> u32 {
@@ -259,17 +267,27 @@ fn compute_layout(fs_sectors: u64) -> Result<Layout, &'static str> {
     }
 
     let sectors = fs_sectors as u32;
-    let est_clusters = sectors.saturating_sub(FAT_OFFSET) / SECTORS_PER_CLUSTER;
+    // The kernel currently caches the full FAT. Increase cluster size on
+    // larger disks to bound this metadata, retaining the 32 KiB maximum
+    // supported by the BIOS bootloader's directory scratch buffer.
+    let sectors_per_cluster_shift = match fs_sectors {
+        0..=67_108_864 => 3,           // up to 32 GiB: 4 KiB
+        67_108_865..=134_217_728 => 4, // up to 64 GiB: 8 KiB
+        134_217_729..=268_435_456 => 5, // up to 128 GiB: 16 KiB
+        _ => 6,                       // larger disks: 32 KiB
+    };
+    let sectors_per_cluster = 1u32 << sectors_per_cluster_shift;
+    let est_clusters = sectors.saturating_sub(FAT_OFFSET) / sectors_per_cluster;
     let fat_length = div_ceil((est_clusters + 2) * 4, SECTOR_SIZE);
     let cluster_heap_offset = FAT_OFFSET + fat_length;
-    let cluster_count = sectors.saturating_sub(cluster_heap_offset) / SECTORS_PER_CLUSTER;
+    let cluster_count = sectors.saturating_sub(cluster_heap_offset) / sectors_per_cluster;
 
     if cluster_count < EXFAT_MIN_CLUSTERS {
         return Err("Volume hat zu wenige Cluster");
     }
 
     let bitmap_bytes = div_ceil(cluster_count, 8);
-    let bitmap_clusters = div_ceil(bitmap_bytes, CLUSTER_SIZE as u32).max(1);
+    let bitmap_clusters = div_ceil(bitmap_bytes, SECTOR_SIZE * sectors_per_cluster).max(1);
     let bitmap_cluster = 2;
     let upcase_cluster = bitmap_cluster + bitmap_clusters;
     let root_cluster = upcase_cluster + 1;
@@ -279,6 +297,7 @@ fn compute_layout(fs_sectors: u64) -> Result<Layout, &'static str> {
 
     Ok(Layout {
         fs_sectors,
+        sectors_per_cluster_shift,
         fat_length,
         cluster_heap_offset,
         cluster_count,
@@ -335,9 +354,9 @@ fn write_bitmap(device_id: u32, layout: &Layout) -> Result<(), &'static str> {
     }
 
     for idx in 0..layout.bitmap_clusters {
-        let start = idx as usize * CLUSTER_SIZE;
-        let end = (start + CLUSTER_SIZE).min(bitmap.len());
-        let mut cluster_data = vec![0u8; CLUSTER_SIZE];
+        let start = idx as usize * layout.cluster_size();
+        let end = (start + layout.cluster_size()).min(bitmap.len());
+        let mut cluster_data = vec![0u8; layout.cluster_size()];
         if start < end {
             cluster_data[..end - start].copy_from_slice(&bitmap[start..end]);
         }
@@ -365,7 +384,7 @@ fn mark_allocated(bitmap: &mut [u8], cluster: u32) -> Result<(), &'static str> {
 }
 
 fn write_upcase(device_id: u32, layout: &Layout) -> Result<u32, &'static str> {
-    let mut upcase = vec![0u8; CLUSTER_SIZE];
+    let mut upcase = vec![0u8; layout.cluster_size()];
     for i in 0u16..128 {
         let upper = if (0x61..=0x7A).contains(&i) {
             i - 0x20
@@ -392,7 +411,7 @@ fn write_root(
     upcase_checksum: u32,
     label: &str,
 ) -> Result<(), &'static str> {
-    let mut root = vec![0u8; CLUSTER_SIZE];
+    let mut root = vec![0u8; layout.cluster_size()];
 
     root[0] = 0x81;
     root[1] = 0;
@@ -459,7 +478,7 @@ fn build_main_boot_sector(sector: &mut [u8], layout: &Layout) {
     write_le16(sector, 104, 0x0100);
     write_le16(sector, 106, 0);
     sector[108] = BYTES_PER_SECTOR_SHIFT;
-    sector[109] = SECTORS_PER_CLUSTER_SHIFT;
+    sector[109] = layout.sectors_per_cluster_shift;
     sector[110] = 1;
     sector[111] = 0x80;
     sector[112] = 0xFF;
@@ -484,15 +503,13 @@ fn write_cluster(
     cluster: u32,
     data: &[u8],
 ) -> Result<(), &'static str> {
-    if data.len() != CLUSTER_SIZE {
+    if data.len() != layout.cluster_size() {
         return Err("cluster write size");
     }
-    let lba = layout.cluster_heap_offset as u64 + (cluster - 2) as u64 * SECTORS_PER_CLUSTER as u64;
-    for s in 0..SECTORS_PER_CLUSTER {
-        let off = s as usize * SECTOR_SIZE as usize;
-        let mut sector = [0u8; SECTOR_SIZE as usize];
-        sector.copy_from_slice(&data[off..off + SECTOR_SIZE as usize]);
-        write_sector(device_id, lba + s as u64, &sector)?;
+    let sectors = layout.sectors_per_cluster();
+    let lba = layout.cluster_heap_offset as u64 + (cluster - 2) as u64 * sectors as u64;
+    if sys::disk_write(device_id, lba, sectors, data) != sectors {
+        return Err("Could not write metadata cluster");
     }
     Ok(())
 }

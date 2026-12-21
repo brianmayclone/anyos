@@ -1,3 +1,77 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn build_aml() {
+    let upstream = Path::new("../third_party/uacpi");
+    let glue = Path::new("src/arch/x86/pad_aml");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut objects = Vec::new();
+    println!(
+        "cargo:rerun-if-changed={}",
+        upstream.join("include").display()
+    );
+    for dir in [upstream.join("source"), glue.to_owned()] {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let mut sources: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|s| s == "c"))
+            .collect();
+        sources.sort();
+        for source in sources {
+            let object = out.join(source.file_name().unwrap()).with_extension("o");
+            let mut compiler = Command::new("clang");
+            // Table mappings are private snapshots. SystemMemory fields
+            // require live NVS or device memory.
+            if source.file_name().unwrap() == "default_handlers.c" {
+                compiler.arg("-Duacpi_kernel_map=anyos_aml_region_map");
+            }
+            let status = compiler
+                .args([
+                    "--target=x86_64-unknown-none",
+                    "-std=gnu11",
+                    "-O2",
+                    "-ffreestanding",
+                    "-fno-stack-protector",
+                    "-fno-pic",
+                    "-mno-red-zone",
+                    "-mgeneral-regs-only",
+                    "-mcmodel=kernel",
+                    "-DUACPI_REDUCED_HARDWARE",
+                    "-DUACPI_USE_BUILTIN_STRING",
+                    "-DUACPI_DEFAULT_LOOP_TIMEOUT_SECONDS=2",
+                    "-DUACPI_DEFAULT_MAX_CALL_STACK_DEPTH=64",
+                    "-I",
+                ])
+                .arg(upstream.join("include"))
+                .arg("-c")
+                .arg(&source)
+                .arg("-o")
+                .arg(&object)
+                .status()
+                .expect("clang for x86 ACPI");
+            assert!(status.success(), "could not compile {}", source.display());
+            objects.push(object);
+        }
+    }
+    let archive = out.join("libanyos_acpi.a");
+    if archive.exists() {
+        fs::remove_file(&archive).unwrap();
+    }
+    assert!(Command::new("ar")
+        .arg("crs")
+        .arg(&archive)
+        .args(objects)
+        .status()
+        .expect("archiver for x86 ACPI")
+        .success());
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=anyos_acpi");
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
@@ -37,6 +111,7 @@ fn main() {
         println!("cargo:rustc-link-arg=-T{}/link_arm64.ld", manifest_dir);
         println!("cargo:rerun-if-changed=link_arm64.ld");
     } else {
+        build_aml();
         println!("cargo:rustc-link-arg=-T{}/link.ld", manifest_dir);
         println!("cargo:rerun-if-changed=link.ld");
     }

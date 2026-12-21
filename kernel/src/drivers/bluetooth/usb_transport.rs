@@ -156,6 +156,50 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     true
 }
 
+/// A Bluetooth USB function may have a second interface carrying synchronous
+/// voice packets (SCO) via isochronous endpoints. HCI event and ACL transfers
+/// use the primary interface. Leave the voice interface at its idle default
+/// alternate while SCO audio is unsupported.
+pub fn idle_sco_companion(dev: &UsbDevice, iface: &UsbInterface) -> bool {
+    if iface.alternate != 0
+        || (iface.class, iface.subclass, iface.protocol) != (0xe0, 1, 1)
+        || !(iface.endpoints.is_empty() || sco_endpoints(iface, false))
+    {
+        return false;
+    }
+    let adapter = ADAPTER.lock();
+    let Some(adapter) = adapter.as_ref() else {
+        return false;
+    };
+    if adapter.host != dev.controller
+        || adapter.port != dev.port
+        || adapter.address != dev.address
+        || adapter.interface.checked_add(1) != Some(iface.number)
+    {
+        return false;
+    }
+    // Require an actual SCO alternate with isochronous endpoints in both
+    // directions. Reject an unrelated interface with the same USB class.
+    dev.interfaces.iter().any(|alt| {
+        alt.number == iface.number
+            && alt.alternate != 0
+            && (alt.class, alt.subclass, alt.protocol) == (0xe0, 1, 1)
+            && sco_endpoints(alt, true)
+    })
+}
+
+fn sco_endpoints(iface: &UsbInterface, active: bool) -> bool {
+    iface.endpoints.len() == 2
+        && iface.endpoints.iter().all(|ep| {
+            ep.attributes & 3 == 1
+                && ep.address & 0x70 == 0
+                && ep.address & 15 != 0
+                && (ep.max_packet_size != 0) == active
+                && ep.interval != 0
+        })
+        && (iface.endpoints[0].address ^ iface.endpoints[1].address) & 0x80 != 0
+}
+
 pub fn disconnect(dev: &UsbDevice) {
     let mut slot = ADAPTER.lock();
     if let Some(adapter) = slot.as_mut() {

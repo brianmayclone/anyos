@@ -70,4 +70,5 @@ __pycache__/
 /buildsystem/mkimage/mkimage
 docs/roadmaps/anysonar.md
 docs/roadmaps/anysonar
-/build/
+/build
+/assets/fehlende_gerätetreiber/

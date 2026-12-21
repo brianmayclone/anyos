@@ -12,7 +12,7 @@ mkdir -p build/ci-tests dist
 for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update}.rs \
             tests/{run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations}.rs \
-            drivers/storage/ide/prd.rs tests/drivers/{notebook,intel_wlan}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
+            drivers/storage/ide/prd.rs tests/drivers/{notebook,intel_wlan,pci_missing}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/avm/src/profile.rs kernel/src/fs/exfat/overwrite.rs \
             libs/libgpu_abi/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
@@ -22,6 +22,13 @@ done
 iasl -p build/ci-tests/touchpad tests/drivers/touchpad.asl
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
 TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid
+rustc --edition 2021 -Awarnings --test -O tests/drivers/gpio_touchpad.rs -o build/ci-tests/gpio_touchpad
+build/ci-tests/gpio_touchpad
+iasl -p build/ci-tests/touchpad_dynamic_dsdt tests/drivers/touchpad_dynamic_dsdt.asl
+iasl -p build/ci-tests/touchpad_dynamic_ssdt tests/drivers/touchpad_dynamic_ssdt.asl
+cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
+    tests/drivers/touchpad_aml.c third_party/uacpi/source/*.c -o build/ci-tests/touchpad_aml
+build/ci-tests/touchpad_aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib
 nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
 cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt

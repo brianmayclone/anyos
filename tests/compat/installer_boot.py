@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the UEFI installer without an installation target (Linux/KVM + OVMF)."""
+"""Exercise the UEFI installer without an installation target (Linux/KVM, OVMF, Tesseract)."""
 
 import argparse
 from pathlib import Path
@@ -8,6 +8,31 @@ import shutil
 import socket
 import subprocess
 import time
+
+
+def check_text_keyboard(monitor, out):
+    """Type digits into the login field through the emulated i8042 keyboard."""
+    def read_screen(name):
+        path = out / (name + ".ppm")
+        path.unlink(missing_ok=True)
+        monitor.sendall(f"screendump {name}.ppm\n".encode())
+        time.sleep(0.5)
+        return subprocess.check_output(
+            ["tesseract", str(path), "stdout", "--psm", "11"],
+            stderr=subprocess.DEVNULL, text=True,
+        )
+
+    for _ in range(10):
+        if "login:" in read_screen("before-input").lower():
+            break
+    else:
+        raise AssertionError("Textmode login prompt did not appear")
+    for digit in "12345678":
+        monitor.sendall(f"sendkey {digit}\n".encode())
+        time.sleep(0.2)
+    visible = read_screen("after-input")
+    assert "12345678" in visible.replace(" ", ""), visible
+    print("PS/2 numeric input echoed at text console", flush=True)
 
 
 def boot(iso, out, firmware, raw, keys, expected):
@@ -68,14 +93,18 @@ def boot(iso, out, firmware, raw, keys, expected):
                 assert b"I2C touchpad skipped" in data
             assert (b"nops2" in flags) == (expected == "nops2")
             if expected in ("nops2", "absent"):
+                assert b"PS/2 keyboard initialized" not in data
                 assert b"PS/2 mouse initialized" not in data
                 if expected == "nops2":
                     assert b"PS/2 controller skipped" in data
             else:
+                assert b"PS/2 keyboard initialized" in data, serial
                 assert b"PS/2 mouse initialized" in data, serial
             assert (b"nogui" in flags) == (expected == "text")
             assert b"Thread Crash Report" not in data and b"KERNEL PANIC" not in data
             assert vm.poll() is None
+            if expected == "text":
+                check_text_keyboard(monitor, out)
             monitor.sendall(b"screendump result.ppm\n")
             time.sleep(0.5)
             assert (out / "result.ppm").stat().st_size > 0

@@ -52,7 +52,7 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
     }
     if crate::boot::NO_I2C_PAD.load(Ordering::Relaxed) {
         serial_println!("[BOOT] I2C touchpad skipped");
-    } else if drivers::input::i2c_hid::has_candidate() {
+    } else if cfg!(feature = "acpi-pad-guest-test") || drivers::input::i2c_hid::has_controller() {
         task::scheduler::spawn(drivers::input::i2c_hid::worker, 50, "i2c_hid");
     }
     task::scheduler::spawn(crate::fs::vfs::writeback_daemon, 50, "fs_writeback");

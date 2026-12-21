@@ -178,26 +178,26 @@ fn amount(n: u64) -> String {
         format!("{} sectors", n)
     }
 }
-fn edit(args: &[&str], apply: bool) -> Result<String> {
+fn edit(args: &[&str], apply: bool) -> core::result::Result<String, String> {
     let (args, expected) = match args {
         [first @ .., "--expect", id] => (first, Some(*id)),
         _ => (args, None),
     };
     let [action, name, rest @ ..] = args else {
-        return Err("Run fdisk --help for syntax.");
+        return Err("Run fdisk --help for syntax.".into());
     };
     let dev = find(name)?;
     if expected.is_some_and(|s| s != dev.identity()) {
-        return Err("Selected volume changed. Refresh first.");
+        return Err("Selected volume changed. Refresh first.".into());
     }
     if matches!(*action, "mount" | "unmount") && rest.is_empty() {
-        return mount(&dev, action, apply);
+        return mount(&dev, action, apply).map_err(String::from);
     }
     if let ("initialize", [scheme @ ("gpt" | "mbr")]) = (*action, rest) {
         let disk = setup_disk(&dev)?;
         let guid = if *scheme == "gpt" {
             let mut id = [0; 16];
-            if anyos_std::sys::random(&mut id) != 16 { return Err("Missing disk ID."); }
+            if anyos_std::sys::random(&mut id) != 16 { return Err("Missing disk ID.".into()); }
             id[7] = (id[7] & 15) | 0x40;
             id[8] = (id[8] & 63) | 128;
             Some(id)
@@ -217,11 +217,11 @@ fn edit(args: &[&str], apply: bool) -> Result<String> {
             let ty = kind(rest.get(2).unwrap_or(&"07"))?;
             let op = if table.is_gpt() {
                 if ty != 7 {
-                    return Err("GPT creation supports basic data partitions only.");
+                    return Err("GPT creation supports basic data partitions only.".into());
                 }
                 let mut guid = [0; 16];
                 if anyos_std::sys::random(&mut guid) != 16 {
-                    return Err("No partition identifier available.");
+                    return Err("No partition identifier available.".into());
                 }
                 guid[7] = (guid[7] & 0x0f) | 0x40;
                 guid[8] = (guid[8] & 0x3f) | 0x80;
@@ -265,22 +265,17 @@ fn edit(args: &[&str], apply: bool) -> Result<String> {
         ),
         ("format", [fs @ ("exfat" | "corefs")]) => {
             if table.part(partition()?)?.active {
-                return Err("Active boot volume is protected.");
+                return Err("Active boot volume is protected.".into());
             }
             let current = format_target(dev.id as u32, if *fs == "corefs" { 0xcf } else { 7 })?;
             if dev != current {
-                return Err("Selected volume changed.");
+                return Err("Selected volume changed.".into());
             }
             if dev.sectors < if *fs == "corefs" { 32768 } else { 257 } {
-                return Err("Volume too small for this format.");
+                return Err("Volume too small for this format.".into());
             }
-            let path = format!("/System/sbin/mkfs.{}", fs);
             if apply {
-                let tid =
-                    process::spawn(&path, &format!("{} --device {} --label Data", path, dev.id));
-                if tid == u32::MAX || tid == 0 || process::waitpid(tid) != 0 {
-                    return Err("Format failed. Check the disk before using it.");
-                }
+                run_formatter(fs, dev.id as u32, "Data")?;
             }
             return Ok(format!(
                 "Erase all data on {} and format as {}",
@@ -288,7 +283,7 @@ fn edit(args: &[&str], apply: bool) -> Result<String> {
                 fs
             ));
         }
-        _ => return Err("Invalid operation or arguments. See fdisk --help."),
+        _ => return Err("Invalid operation or arguments. See fdisk --help.".into()),
     };
     let plan = match op {
         Edit::Delete(index) if setup_target(&dev) => {
@@ -391,18 +386,18 @@ r resize   f format   w apply one preview   q discard and quit"
     }
 }
 
-fn run() -> Result<()> {
+fn run() -> core::result::Result<(), String> {
     let mut b = [0; 1024];
     let raw = process::args(&mut b);
     let mut args: Vec<_> = raw.split_ascii_whitespace().collect();
     match args.as_slice() {
-        [] | ["-l"] => list(None),
-        ["-l", name] => list(Some(find(name)?.disk)),
+        [] | ["-l"] => list(None).map_err(String::from),
+        ["-l", name] => list(Some(find(name)?.disk)).map_err(String::from),
         ["-h" | "--help"] => {
             help();
             Ok(())
         }
-        [name] => interactive(find(name)?),
+        [name] => interactive(find(name)?).map_err(String::from),
         _ => {
             let apply = args.last() == Some(&"--apply");
             if apply {

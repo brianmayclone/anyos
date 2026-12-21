@@ -150,12 +150,56 @@ pub fn register_device(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevic
     register_with_status(path, driver, pci, false);
 }
 
+/// Register a PCI function served exclusively by a kernel worker. There is no
+/// device node because userspace cannot perform independent I/O on the bus.
+#[cfg(target_arch = "x86_64")]
+pub fn register_pci_binding(driver: Box<dyn Driver>, pci: PciDevice) {
+    register_with_status("", driver, Some(pci), false);
+}
+
+/// Remove a worker-owned PCI binding after the worker stops serving it.
+#[cfg(target_arch = "x86_64")]
+pub fn unregister_pci_binding(pci: &PciDevice) {
+    let removed = {
+        let mut hal = HAL.lock();
+        hal.as_mut().and_then(|registry| {
+            let index = registry.devices.iter().position(|device| {
+                device.path.is_empty() && device.pci.as_ref().is_some_and(|bound| {
+                    (bound.bus, bound.device, bound.function, bound.vendor_id, bound.device_id)
+                        == (pci.bus, pci.device, pci.function, pci.vendor_id, pci.device_id)
+                })
+            })?;
+            Some(registry.devices.remove(index))
+        })
+    };
+    if let Some(device) = removed {
+        crate::serial_verbose_println!(
+            "  HAL: unregistered PCI {:02x}:{:02x}.{} ({})",
+            pci.bus, pci.device, pci.function, device.driver.name()
+        );
+        crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
+            crate::ipc::event_bus::EVT_DEVICE_DETACHED,
+            device.driver.driver_type() as u32,
+            0,
+            0,
+            0,
+        ));
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 fn register_with_status(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevice>, init_failed: bool) {
     let driver_type = driver.driver_type() as u32;
     let mut hal = HAL.lock();
     if let Some(registry) = hal.as_mut() {
-        crate::serial_verbose_println!("  HAL: registered {} ({})", path, driver.name());
+        if path.is_empty() {
+            if let Some(pci) = &pci {
+                crate::serial_verbose_println!("  HAL: registered PCI {:02x}:{:02x}.{} ({})",
+                    pci.bus, pci.device, pci.function, driver.name());
+            }
+        } else {
+            crate::serial_verbose_println!("  HAL: registered {} ({})", path, driver.name());
+        }
         registry.devices.push(HalDevice {
             path: String::from(path),
             driver,
@@ -250,7 +294,7 @@ pub fn list_devices() -> Vec<(String, String, DriverType)> {
     let hal = HAL.lock();
     let mut result = Vec::new();
     if let Some(registry) = hal.as_ref() {
-        for dev in &registry.devices {
+        for dev in registry.devices.iter().filter(|dev| !dev.path.is_empty()) {
             result.push((
                 dev.path.clone(),
                 String::from(dev.driver.name()),
@@ -278,15 +322,24 @@ pub fn count_by_type(dtype: DriverType) -> usize {
 /// One sanitized row per enumerated function. Match HAL registrations by
 /// bus address, never by product ID. Do not copy BARs, pointers or DMA data.
 #[cfg(target_arch = "x86_64")]
-pub fn pci_inventory(devices: &[PciDevice]) -> Vec<u8> {
-    let mut out = alloc::vec![0; devices.len() * 80];
-    for (dev, row) in devices.iter().zip(out.chunks_exact_mut(80)) {
+pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
+    let stride = if extended { 88 } else { 80 };
+    let mut out = alloc::vec![0; devices.len() * stride];
+    for (dev, row) in devices.iter().zip(out.chunks_exact_mut(stride)) {
         row[..3].copy_from_slice(&[dev.bus, dev.device, dev.function]);
         // Bridges are managed by PCI enumeration and skipped by the binder.
         row[3] = if dev.class_code == 6 { 0 } else { 2 };
         row[4..6].copy_from_slice(&dev.vendor_id.to_le_bytes());
         row[6..8].copy_from_slice(&dev.device_id.to_le_bytes());
         row[8..12].copy_from_slice(&[dev.class_code, dev.subclass, dev.prog_if, dev.revision_id]);
+        if extended {
+            row[80..83].copy_from_slice(&[dev.header_type, dev.interrupt_pin, dev.interrupt_line]);
+            if let Some([vendor, device]) = dev.subsystem {
+                row[83] = 1;
+                row[84..86].copy_from_slice(&vendor.to_le_bytes());
+                row[86..88].copy_from_slice(&device.to_le_bytes());
+            }
+        }
     }
     let hal = HAL.lock();
     if let Some(registry) = hal.as_ref() {
@@ -299,7 +352,7 @@ pub fn pci_inventory(devices: &[PciDevice]) -> Vec<u8> {
             if (devices[i].vendor_id, devices[i].device_id) != (pci.vendor_id, pci.device_id) {
                 continue;
             }
-            let row = &mut out[i * 80..][..80];
+            let row = &mut out[i * stride..][..80];
             row[3] = if entry.init_failed { 3 } else { 1 };
             row[12..].fill(0);
             let name = entry.driver.name().as_bytes();

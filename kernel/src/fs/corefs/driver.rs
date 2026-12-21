@@ -46,7 +46,7 @@ use corefs_core::services::journal::JournalRuntimeState;
 use corefs_core::storage::block_device::BlockDevice;
 use corefs_core::storage::block_store::{AllocatorPolicy, BlockStore, FreeExtentRecord};
 use corefs_core::storage::ondisk::journal::Journal;
-use corefs_core::storage::ondisk::journal_capture::JournalCapture;
+use super::journal::MetadataJournal;
 use corefs_core::storage::ondisk::journaled::recover_pending_transactions;
 use corefs_core::storage::ondisk::layout::BLOCK_SIZE;
 #[cfg(test)]
@@ -741,16 +741,16 @@ impl CoreFsDriver {
         if inner.dirty_inodes.is_empty() && inner.removed_inodes.is_empty() {
             let refreshed_slots = {
                 let Inner { device, state, .. } = &mut *inner;
-                // Route all save writes through JournalCapture so the
+                // Route all save writes through the journal so the
                 // whole metadata flush lands atomically (or rolls back
                 // on crash-before-commit; on crash-after-commit the next
                 // mount's recover_pending_transactions replays it).
                 {
-                    let mut capture = JournalCapture::new(device);
+                    let mut capture = MetadataJournal::new(device);
                     save_state_native_incremental(&mut capture, state)
                         .map_err(|e| corefs_to_fs_error(&e))?;
                     capture
-                        .commit_journaled()
+                        .commit()
                         .map_err(|e| corefs_to_fs_error(&e))?;
                 }
                 load_native_inode_slot_index(device).map_err(|e| corefs_to_fs_error(&e))?
@@ -762,7 +762,7 @@ impl CoreFsDriver {
             let slot_hints = inner.slot_hints_for_pending_flush();
             let report = {
                 let Inner { device, state, .. } = &mut *inner;
-                let mut capture = JournalCapture::new(device);
+                let mut capture = MetadataJournal::new(device);
                 let report = save_state_native_incremental_dirty_with_slots(
                     &mut capture,
                     state,
@@ -772,7 +772,7 @@ impl CoreFsDriver {
                 )
                 .map_err(|e| corefs_to_fs_error(&e))?;
                 capture
-                    .commit_journaled()
+                    .commit()
                     .map_err(|e| corefs_to_fs_error(&e))?;
                 report
             };

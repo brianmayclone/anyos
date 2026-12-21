@@ -127,6 +127,7 @@ struct E820Entry {
 const E820_USABLE: u32 = 1;
 const E820_RESERVED: u32 = 2;
 const E820_ACPI_RECLAIMABLE: u32 = 3;
+const E820_ACPI_NVS: u32 = 4;
 
 // -- BootInfo (matches kernel/src/boot_info.rs) -------------------------------
 
@@ -491,6 +492,8 @@ fn main() -> Status {
             E820_USABLE
         } else if desc.ty == MemoryType::ACPI_RECLAIM {
             E820_ACPI_RECLAIMABLE
+        } else if desc.ty == MemoryType::ACPI_NON_VOLATILE {
+            E820_ACPI_NVS
         } else {
             E820_RESERVED
         };

@@ -94,6 +94,7 @@ pub(super) fn send_ipv4_with_ttl(
     ttl: Option<u8>,
 ) -> bool {
     if stack.id() != 0 && dst.0[0] != 127 { return false; }
+    let generation = super::physical_generation();
     let cfg = stack.config();
 
     // Loopback shortcut: 127.x.x.x or own IP — feed directly back into the IP stack.
@@ -186,7 +187,7 @@ pub(super) fn send_ipv4_with_ttl(
     } else if dst.is_multicast() {
         MacAddr::from_multicast_ip(dst)
     } else {
-        match super::arp::resolve(next_hop, 200) {
+        match super::arp::resolve(next_hop, 200, generation) {
             // 2 second timeout at 100Hz
             Some(mac) => mac,
             None => {
@@ -196,7 +197,7 @@ pub(super) fn send_ipv4_with_ttl(
         }
     };
 
-    ethernet::send_frame(dst_mac, ethernet::ETHERTYPE_IPV4, &packet)
+    ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV4, &packet, generation)
 }
 
 /// Build and send an IPv4 packet with a specific source IP (for DHCP before config)
@@ -206,6 +207,17 @@ pub(super) fn send_ipv4_raw(
     dst_mac: MacAddr,
     protocol: u8,
     payload: &[u8],
+) -> bool {
+    send_ipv4_raw_generation(src_ip, dst_ip, dst_mac, protocol, payload, super::physical_generation())
+}
+
+pub(super) fn send_ipv4_raw_generation(
+    src_ip: Ipv4Addr,
+    dst_ip: Ipv4Addr,
+    dst_mac: MacAddr,
+    protocol: u8,
+    payload: &[u8],
+    generation: u64,
 ) -> bool {
     let total_len = IPV4_HEADER_LEN + payload.len();
     if total_len > 1500 {
@@ -234,7 +246,7 @@ pub(super) fn send_ipv4_raw(
     packet.extend_from_slice(&header);
     packet.extend_from_slice(payload);
 
-    ethernet::send_frame(dst_mac, ethernet::ETHERTYPE_IPV4, &packet)
+    ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV4, &packet, generation)
 }
 
 /// Handle an incoming IPv4 packet

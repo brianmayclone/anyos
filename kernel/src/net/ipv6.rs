@@ -66,12 +66,8 @@ pub fn parse(data: &[u8]) -> Option<Ipv6Packet<'_>> {
 }
 
 /// Only the initial stack owns a link with NDP neighbors.
-pub(super) fn send_ndp(dst: Ipv6Addr, payload: &[u8]) -> bool {
-    send_ipv6_hop(&namespace::INITIAL, dst, PROTO_ICMPV6, payload, 255)
-}
-
-pub(super) fn send_ndp_from(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8]) -> bool {
-    send_ipv6_from(&namespace::INITIAL, Some(src), dst, PROTO_ICMPV6, payload, 255)
+pub(super) fn send_ndp_from(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8], generation: u64) -> bool {
+    send_ipv6_from_generation(&namespace::INITIAL, Some(src), dst, PROTO_ICMPV6, payload, 255, generation)
 }
 
 pub(super) fn send_ipv6_in(stack: &NetworkNamespace, dst: Ipv6Addr, next_header: u8, payload: &[u8]) -> bool {
@@ -84,7 +80,12 @@ pub(super) fn send_ipv6_hop(stack: &NetworkNamespace, dst: Ipv6Addr, next_header
 
 /// Keep the wire source consistent with transport pseudo-header checksums.
 pub(super) fn send_ipv6_from(stack: &NetworkNamespace, source: Option<Ipv6Addr>, dst: Ipv6Addr, next_header: u8, payload: &[u8], hop: u8) -> bool {
+    send_ipv6_from_generation(stack, source, dst, next_header, payload, hop, super::physical_generation())
+}
+
+fn send_ipv6_from_generation(stack: &NetworkNamespace, source: Option<Ipv6Addr>, dst: Ipv6Addr, next_header: u8, payload: &[u8], hop: u8, generation: u64) -> bool {
     if stack.id() != 0 && !dst.is_loopback() { return false; }
+    if stack.id() == 0 && super::physical_generation() != generation { return false; }
     let cfg = stack.config();
 
     // Determine source address
@@ -147,7 +148,7 @@ pub(super) fn send_ipv6_from(stack: &NetworkNamespace, source: Option<Ipv6Addr>,
             dst // Assume on-link if no gateway
         };
 
-        match super::ndp::resolve(next_hop, 200) {
+        match super::ndp::resolve(next_hop, 200, generation) {
             Some(mac) => mac,
             None => {
                 crate::serial_verbose_println!("  IPv6: NDP resolve failed for {}", next_hop);
@@ -156,7 +157,7 @@ pub(super) fn send_ipv6_from(stack: &NetworkNamespace, source: Option<Ipv6Addr>,
         }
     };
 
-    ethernet::send_frame(dst_mac, ethernet::ETHERTYPE_IPV6, &packet)
+    ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV6, &packet, generation)
 }
 
 /// Build an IPv6 packet (header + payload).

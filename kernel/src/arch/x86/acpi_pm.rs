@@ -1,6 +1,6 @@
 //! ACPI Power Management support.
 //!
-//! Parses the Fixed ACPI Description Table (FADT / "FACP") from the RSDT to
+//! Parses the Fixed ACPI Description Table (FADT / "FACP") from the XSDT or RSDT to
 //! obtain PM1 event/control block addresses and SMI command port.
 //!
 //! Provides:
@@ -11,11 +11,11 @@
 //! - `shutdown()` for S5 power-off with QEMU/Bochs fallback.
 //!
 //! The ACPI tables are mapped using a private virtual window at
-//! `0xFFFF_FFFF_D030_0000` (64 pages = 256 KiB) separate from the main ACPI
-//! window used by `crate::arch::x86::acpi` to avoid interference.
+//! `0xFFFF_FFFF_D380_0000` (64 pages = 256 KiB), outside the dynamic MMIO allocator.
 
 use crate::arch::x86::port::{inl, inw, outw};
 use crate::sync::spinlock::Spinlock;
+use alloc::vec::Vec;
 
 mod battery;
 static SUPPLIES: Spinlock<battery::Sources> = Spinlock::new(battery::Sources::new());
@@ -23,70 +23,89 @@ static SUPPLIES: Spinlock<battery::Sources> = Spinlock::new(battery::Sources::ne
 // ── Private Virtual Window ────────────────────────────────────────────────────
 
 /// Virtual base address for ACPI PM table mapping (256 KiB = 64 pages).
-/// Distinct from the ACPI MADT window at 0xFFFF_FFFF_D020_0000.
-const ACPI_PM_MAP_BASE: u64 = 0xFFFF_FFFF_D030_0000;
+/// Also used by the initial MADT discovery before any workers start.
+const ACPI_PM_MAP_BASE: u64 = 0xFFFF_FFFF_D380_0000;
 const ACPI_PM_MAP_PAGES: usize = 64;
 
-/// Map a physical address into our private ACPI PM virtual window.
-/// Returns the virtual address corresponding to `phys_addr`.
-fn pm_map(phys_addr: u32, size: u32) -> u64 {
+pub(super) const SDT_HEADER_SIZE: usize = 36;
+const MAX_SDT_SIZE: usize = 4 * 1024 * 1024;
+const MAX_ROOT_TABLES: usize = 1024;
+const MAX_AML_BYTES: usize = 16 * 1024 * 1024;
+
+/// Copy firmware bytes during boot using the temporary read-only mapping.
+pub(super) fn read_physical(mut phys: u64, mut out: &mut [u8]) -> Option<()> {
     use crate::memory::address::{PhysAddr, VirtAddr};
     use crate::memory::virtual_mem;
+    use core::arch::x86_64::__cpuid;
 
-    let phys = phys_addr as u64;
-    let page_start = phys & !0xFFF;
-    let page_end = (phys + size as u64 + 0xFFF) & !0xFFF;
-    let num_pages = ((page_end - page_start) / 0x1000) as usize;
-
-    for i in 0..num_pages.min(ACPI_PM_MAP_PAGES) {
-        let virt = ACPI_PM_MAP_BASE + (i as u64) * 0x1000;
-        let p = page_start + (i as u64) * 0x1000;
-        // Safety: we are mapping physical ACPI firmware tables as read-only.
-        virtual_mem::map_page(
-            VirtAddr::new(virt),
-            PhysAddr::new(p),
-            0x01, // PAGE_PRESENT | read-only
-        );
+    // CPUID is available in long mode. Check the extended leaf first.
+    let bits = if unsafe { __cpuid(0x8000_0000) }.eax >= 0x8000_0008 {
+        (unsafe { __cpuid(0x8000_0008) }.eax & 0xff).clamp(32, 52)
+    } else {
+        36
+    };
+    if phys == 0 || phys.checked_add(out.len() as u64)? > (1u64 << bits) {
+        return None;
     }
-
-    ACPI_PM_MAP_BASE + (phys - page_start)
-}
-
-/// Unmap pages from the ACPI PM virtual window.
-fn pm_unmap(num_pages: usize) {
-    use crate::memory::address::VirtAddr;
-    use crate::memory::virtual_mem;
-
-    for i in 0..num_pages.min(ACPI_PM_MAP_PAGES) {
-        let virt = ACPI_PM_MAP_BASE + (i as u64) * 0x1000;
-        virtual_mem::unmap_page(VirtAddr::new(virt));
+    while !out.is_empty() {
+        let offset = (phys & 4095) as usize;
+        let count = out.len().min(ACPI_PM_MAP_PAGES * 4096 - offset);
+        let pages = (offset + count).div_ceil(4096);
+        let aligned = phys & !4095;
+        let mut mapped = 0;
+        while mapped < pages {
+            let delta = mapped as u64 * 4096;
+            if !virtual_mem::map_page(
+                VirtAddr::new(ACPI_PM_MAP_BASE + delta),
+                PhysAddr::new(aligned + delta),
+                0x01,
+            ) {
+                break;
+            }
+            mapped += 1;
+        }
+        if mapped == pages {
+            let source = unsafe {
+                core::slice::from_raw_parts((ACPI_PM_MAP_BASE + offset as u64) as *const u8, count)
+            };
+            out[..count].copy_from_slice(source);
+        }
+        for page in 0..mapped {
+            virtual_mem::unmap_page(VirtAddr::new(ACPI_PM_MAP_BASE + page as u64 * 4096));
+        }
+        if mapped != pages {
+            return None;
+        }
+        phys += count as u64;
+        out = &mut out[count..];
     }
+    Some(())
 }
 
-// ── ACPI Table Structures ─────────────────────────────────────────────────────
-
-/// RSDP — Root System Description Pointer.
-#[repr(C, packed)]
-struct Rsdp {
-    signature: [u8; 8],
-    checksum: u8,
-    oem_id: [u8; 6],
-    revision: u8,
-    rsdt_address: u32,
+fn checksum_valid(bytes: &[u8]) -> bool {
+    bytes.iter().fold(0u8, |sum, &byte| sum.wrapping_add(byte)) == 0
 }
 
-/// Generic ACPI SDT header (36 bytes).
-#[repr(C, packed)]
-struct AcpiSdtHeader {
-    signature: [u8; 4],
-    length: u32,
-    revision: u8,
-    checksum: u8,
-    oem_id: [u8; 6],
-    oem_table_id: [u8; 8],
-    oem_revision: u32,
-    creator_id: u32,
-    creator_revision: u32,
+pub(super) fn read_sdt_header(phys: u64) -> Option<[u8; SDT_HEADER_SIZE]> {
+    let mut header = [0; SDT_HEADER_SIZE];
+    read_physical(phys, &mut header)?;
+    let length = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+    (SDT_HEADER_SIZE..=MAX_SDT_SIZE).contains(&length).then_some(header)
+}
+
+pub(super) fn read_sdt(phys: u64, header: &[u8; SDT_HEADER_SIZE], limit: usize) -> Option<Vec<u8>> {
+    let length = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+    if length > limit {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).ok()?;
+    bytes.resize(length, 0);
+    read_physical(phys, &mut bytes)?;
+    if !bytes.starts_with(header) || !checksum_valid(&bytes) {
+        return None;
+    }
+    Some(bytes)
 }
 
 /// FADT fields extracted from the ACPI table.
@@ -155,35 +174,87 @@ pub struct Fadt {
 
 // ── Global State ─────────────────────────────────────────────────────────────
 
-/// Cached FADT, populated by `init()`.
+/// Cached FADT, populated by init().
 static FADT: Spinlock<Option<Fadt>> = Spinlock::new(None);
+static RSDP_PHYS: Spinlock<Option<u64>> = Spinlock::new(None);
+static S5_TYPES: Spinlock<Option<(u16, u16)>> = Spinlock::new(None);
 
-// ── Initialization ────────────────────────────────────────────────────────────
+/// Return the firmware RSDP for deferred AML initialization. Published only
+/// after the root table, FADT, DSDT and every SSDT/PSDT passed bounded validation.
+pub fn rsdp_phys() -> Option<u64> {
+    *RSDP_PHYS.lock()
+}
 
-/// Parse the RSDP → RSDT → FADT and cache the FADT fields.
-///
-/// `rsdp_hint`: physical address of the RSDP as provided by the bootloader
-/// (UEFI/BIOS).  If zero, we scan the BIOS ROM area.
+/// Read the ACPI root table and discover firmware resources during boot.
+/// rsdp_hint is the bootloader's physical RSDP address, or zero for BIOS scan.
 pub fn init(rsdp_hint: u32) {
-    match parse_fadt(rsdp_hint) {
-        Some(fadt) => {
-            crate::serial_verbose_println!(
-                "[OK] ACPI PM: FADT parsed — PM1a_CNT={:#010x} PM_TMR={:#010x} SCI_INT={}",
-                fadt.pm1a_cnt_blk,
-                fadt.pm_tmr_blk,
-                fadt.sci_interrupt
-            );
-            let dsdt = if fadt.x_dsdt != 0 {
-                fadt.x_dsdt
-            } else {
-                u64::from(fadt.dsdt)
-            };
-            *FADT.lock() = Some(fadt);
-            inspect_aml_table(dsdt, true);
+    *FADT.lock() = None;
+    *RSDP_PHYS.lock() = None;
+    *S5_TYPES.lock() = None;
+
+    let Some((rsdp, addresses)) = root_entries(rsdp_hint) else {
+        crate::serial_verbose_println!("  ACPI PM: valid root table not found");
+        return;
+    };
+
+    let mut fadt = None;
+    let mut complete = true;
+    let mut remaining = MAX_AML_BYTES;
+    for (index, &phys) in addresses.iter().enumerate() {
+        if addresses[..index].contains(&phys) {
+            continue;
         }
-        None => {
-            crate::serial_verbose_println!("  ACPI PM: FADT not found or parse failed");
+        let Some(header) = read_sdt_header(phys) else {
+            complete = false;
+            continue;
+        };
+        match &header[..4] {
+            b"FACP" => {
+                let candidate = read_sdt(phys, &header, 4096)
+                    .and_then(|bytes| parse_fadt_table(&bytes));
+                if candidate.is_none() || fadt.is_some() {
+                    complete = false;
+                }
+                if fadt.is_none() {
+                    fadt = candidate;
+                }
+            }
+            b"SSDT" | b"PSDT" => {
+                let Some(bytes) = read_sdt(phys, &header, remaining) else {
+                    complete = false;
+                    continue;
+                };
+                remaining -= bytes.len();
+                inspect_aml_table(&bytes);
+            }
+            _ => {}
         }
+    }
+
+    *FADT.lock() = fadt;
+    let Some(fadt) = fadt else {
+        crate::serial_verbose_println!("  ACPI PM: FADT not found or parse failed");
+        return;
+    };
+    crate::serial_verbose_println!(
+        "[OK] ACPI PM: FADT parsed — PM1a_CNT={:#010x} PM_TMR={:#010x} SCI_INT={}",
+        fadt.pm1a_cnt_blk,
+        fadt.pm_tmr_blk,
+        fadt.sci_interrupt
+    );
+    let dsdt_phys = if fadt.x_dsdt != 0 { fadt.x_dsdt } else { u64::from(fadt.dsdt) };
+    let Some(header) = read_sdt_header(dsdt_phys) else { return };
+    if &header[..4] != b"DSDT" {
+        return;
+    }
+    let Some(dsdt) = read_sdt(dsdt_phys, &header, MAX_SDT_SIZE) else { return };
+    inspect_aml_table(&dsdt);
+    *S5_TYPES.lock() = parse_s5_sleep_types(&dsdt);
+
+    if complete && dsdt.len() <= remaining {
+        *RSDP_PHYS.lock() = Some(rsdp);
+    } else {
+        crate::serial_verbose_println!("  ACPI PM: AML namespace validation failed");
     }
 }
 
@@ -192,110 +263,103 @@ pub fn get_fadt() -> Option<Fadt> {
     *FADT.lock()
 }
 
-// ── FADT Parser ───────────────────────────────────────────────────────────────
-
-fn parse_fadt(rsdp_hint: u32) -> Option<Fadt> {
-    let rsdp_virt = find_rsdp_virt(rsdp_hint)?;
-
-    let rsdt_phys =
-        unsafe { core::ptr::addr_of!((*(rsdp_virt as *const Rsdp)).rsdt_address).read_unaligned() };
-    crate::serial_verbose_println!("  ACPI PM: RSDP found, RSDT at {:#010x}", rsdt_phys);
-    pm_unmap(1);
-
-    // Map RSDT
-    let rsdt_virt = pm_map(rsdt_phys, 0x4000);
-    let rsdt = rsdt_virt as *const AcpiSdtHeader;
-    let sig = unsafe { core::ptr::addr_of!((*rsdt).signature).read_unaligned() };
-    if &sig != b"RSDT" {
-        crate::serial_verbose_println!("  ACPI PM: RSDT signature mismatch");
-        pm_unmap(16);
+/// Return validated firmware root entries in table order, including duplicate
+/// address references for callers that must reject ambiguous platform tables.
+pub(super) fn root_entries(hint: u32) -> Option<(u64, Vec<u64>)> {
+    let (rsdp, root_phys, entry_size) = find_root_table(hint)?;
+    let header = read_sdt_header(root_phys)?;
+    let signature = if entry_size == 8 { b"XSDT" } else { b"RSDT" };
+    if &header[..4] != signature {
         return None;
     }
-
-    let rsdt_len = unsafe { core::ptr::addr_of!((*rsdt).length).read_unaligned() };
-    let header_sz = core::mem::size_of::<AcpiSdtHeader>() as u32;
-    let num_entries = ((rsdt_len.saturating_sub(header_sz)) / 4) as usize;
-
-    // Pre-read all RSDT entry addresses before remapping
-    let entries_base = (rsdt_virt + header_sz as u64) as *const u32;
-    let mut table_addrs = [0u32; 256];
-    let count = num_entries.min(table_addrs.len());
-    for i in 0..count {
-        table_addrs[i] = unsafe { entries_base.add(i).read_unaligned() };
+    let root = read_sdt(root_phys, &header, SDT_HEADER_SIZE + MAX_ROOT_TABLES * entry_size)?;
+    let entries = &root[SDT_HEADER_SIZE..];
+    if entries.len() % entry_size != 0 {
+        return None;
     }
-    pm_unmap(16);
+    crate::serial_verbose_println!(
+        "  ACPI: RSDP found, {} at {:#x}",
+        if entry_size == 8 { "XSDT" } else { "RSDT" },
+        root_phys
+    );
 
-    let mut found = None;
-    for i in 0..count {
-        let table_phys = table_addrs[i];
-        if table_phys == 0 || table_phys > u32::MAX - 0x1000 {
-            continue;
-        }
-
-        let tbl_virt = pm_map(table_phys, 0x1000);
-        let tbl = tbl_virt as *const AcpiSdtHeader;
-        let tbl_sig = unsafe { core::ptr::addr_of!((*tbl).signature).read_unaligned() };
-        pm_unmap(1);
-
-        if &tbl_sig == b"SSDT" {
-            inspect_aml_table(table_phys.into(), false);
-        } else if &tbl_sig == b"FACP" && found.is_none() {
-            // Found the FADT; remap with enough pages for the full table
-            let full_virt = pm_map(table_phys, 0x400);
-            let fadt = parse_fadt_table(full_virt);
-            pm_unmap(4);
-            found = fadt;
-        }
+    let mut addresses = Vec::new();
+    addresses.try_reserve_exact(entries.len() / entry_size).ok()?;
+    for entry in entries.chunks_exact(entry_size) {
+        let phys = if entry_size == 8 {
+            u64::from_le_bytes(entry.try_into().ok()?)
+        } else {
+            u32::from_le_bytes(entry.try_into().ok()?) as u64
+        };
+        addresses.push(phys);
     }
-
-    if found.is_some() { return found; }
-    crate::serial_verbose_println!("  ACPI PM: FADT (FACP) table not found in RSDT");
-    None
+    Some((rsdp, addresses))
 }
 
-/// Locate the RSDP and return its virtual address in our PM mapping window.
-fn find_rsdp_virt(hint: u32) -> Option<u64> {
-    const RSDP_SIG: [u8; 8] = *b"RSD PTR ";
-
-    if hint != 0 {
-        let virt = pm_map(hint, core::mem::size_of::<Rsdp>() as u32);
-        let sig =
-            unsafe { core::ptr::addr_of!((*(virt as *const Rsdp)).signature).read_unaligned() };
-        if sig == RSDP_SIG && validate_rsdp(virt as *const Rsdp) {
-            return Some(virt);
+/// Prefer the extended ACPI root when the RSDP advertises one.
+fn root_at(phys: u64) -> Option<(u64, u64, usize)> {
+    let mut legacy = [0; 20];
+    read_physical(phys, &mut legacy)?;
+    if &legacy[..8] != b"RSD PTR " || !checksum_valid(&legacy) {
+        return None;
+    }
+    let rsdt = u32::from_le_bytes(legacy[16..20].try_into().ok()?) as u64;
+    if legacy[15] >= 2 {
+        let mut extended = [0; 36];
+        read_physical(phys, &mut extended)?;
+        if !extended.starts_with(&legacy) {
+            return None;
         }
-        pm_unmap(1);
+        let length = u32::from_le_bytes(extended[20..24].try_into().ok()?) as usize;
+        if !(36..=4096).contains(&length) {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(length).ok()?;
+        bytes.resize(length, 0);
+        read_physical(phys, &mut bytes)?;
+        if !bytes.starts_with(&extended) || !checksum_valid(&bytes) {
+            return None;
+        }
+        let xsdt = u64::from_le_bytes(extended[24..32].try_into().ok()?);
+        if xsdt != 0 {
+            return Some((phys, xsdt, 8));
+        }
+    }
+    (rsdt != 0).then_some((phys, rsdt, 4))
+}
+
+fn find_root_table(hint: u32) -> Option<(u64, u64, usize)> {
+    if hint != 0 {
+        if let Some(root) = root_at(u64::from(hint)) {
+            return Some(root);
+        }
         crate::serial_verbose_println!("  ACPI PM: bootloader RSDP hint invalid, scanning");
     }
 
-    // Scan BIOS ROM 0xE0000–0xFFFFF (identity-mapped in the kernel)
-    let mut addr = 0x000E_0000usize;
-    while addr < 0x0010_0000 {
-        let ptr = addr as *const [u8; 8];
-        let sig = unsafe { ptr.read() };
-        if sig == RSDP_SIG {
-            let rsdp = addr as *const Rsdp;
-            if validate_rsdp(rsdp) {
-                return Some(addr as u64);
+    // Search the first KiB of EBDA, then the legacy BIOS ROM range.
+    // Both are identity-mapped during boot.
+    let ebda = unsafe { (0x040e as *const u16).read_unaligned() } as usize * 16;
+    let ebda_start = if ebda > 0 && ebda < 0xa0000 { ebda } else { 0 };
+    let ebda_end = if ebda_start != 0 {
+        core::cmp::min(ebda_start + 1024, 0xa0000)
+    } else {
+        0
+    };
+    for range in [ebda_start..ebda_end, 0x000e_0000..0x0010_0000] {
+        for addr in range.step_by(16) {
+            if unsafe { (addr as *const [u8; 8]).read() } == *b"RSD PTR " {
+                if let Some(root) = root_at(addr as u64) {
+                    return Some(root);
+                }
             }
         }
-        addr += 16;
     }
-
     None
 }
 
-fn validate_rsdp(rsdp: *const Rsdp) -> bool {
-    let bytes = rsdp as *const u8;
-    let mut sum: u8 = 0;
-    for i in 0..20 {
-        sum = sum.wrapping_add(unsafe { bytes.add(i).read() });
-    }
-    sum == 0
-}
-
-/// Parse a mapped FADT virtual address and extract the relevant fields.
-fn parse_fadt_table(virt: u64) -> Option<Fadt> {
+/// Parse the validated FADT and extract the relevant fields.
+fn parse_fadt_table(bytes: &[u8]) -> Option<Fadt> {
     // FADT layout (ACPI spec, all offsets from start of table header):
     //   [0..36]   AcpiSdtHeader
     //   [36..40]  FIRMWARE_CTRL (physical address of FACS)
@@ -337,7 +401,10 @@ fn parse_fadt_table(virt: u64) -> Option<Fadt> {
     //   [111]     Reserved
     //   [112..116]FLAGS
 
-    let b = virt as *const u8;
+    if bytes.len() < 116 {
+        return None;
+    }
+    let b = bytes.as_ptr();
 
     // Helper: read a u32 at byte offset from table start
     macro_rules! ru32 {
@@ -488,7 +555,7 @@ pub fn request_sleep_state(state: SleepState) {
 
     enable_acpi_mode(&fadt);
 
-    let (slp_typ_a, slp_typ_b) = match sleep_types_for_state(&fadt, state) {
+    let (slp_typ_a, slp_typ_b) = match sleep_types_for_state(state) {
         Some(v) => v,
         None => return,
     };
@@ -581,24 +648,8 @@ fn parse_aml_integer(bytes: &[u8], offset: usize) -> Option<(u16, usize)> {
     }
 }
 
-fn parse_s5_sleep_types(dsdt_phys: u64) -> Option<(u16, u16)> {
-    if dsdt_phys == 0 {
-        return None;
-    }
-
-    let header_virt = pm_map(dsdt_phys as u32, 0x1000);
-    let header = header_virt as *const AcpiSdtHeader;
-    let sig = unsafe { core::ptr::addr_of!((*header).signature).read_unaligned() };
-    let length = unsafe { core::ptr::addr_of!((*header).length).read_unaligned() } as usize;
-    pm_unmap(1);
-
-    if &sig != b"DSDT" || length < core::mem::size_of::<AcpiSdtHeader>() {
-        return None;
-    }
-
-    let table_virt = pm_map(dsdt_phys as u32, length as u32);
-    let table = unsafe { core::slice::from_raw_parts(table_virt as *const u8, length) };
-    let body = &table[core::mem::size_of::<AcpiSdtHeader>()..];
+fn parse_s5_sleep_types(table: &[u8]) -> Option<(u16, u16)> {
+    let body = table.get(SDT_HEADER_SIZE..)?;
 
     let mut result = None;
     for i in 0..body.len().saturating_sub(4) {
@@ -643,24 +694,15 @@ fn parse_s5_sleep_types(dsdt_phys: u64) -> Option<(u16, u16)> {
         break;
     }
 
-    let pages = (length + 0xFFF) / 0x1000;
-    pm_unmap(pages);
     result
 }
 
-fn sleep_types_for_state(fadt: &Fadt, state: SleepState) -> Option<(u16, u16)> {
+fn sleep_types_for_state(state: SleepState) -> Option<(u16, u16)> {
     match state {
         SleepState::S0 => None,
         SleepState::S3 => Some((0b001, 0b001)),
         SleepState::S4 => Some((0b010, 0b010)),
-        SleepState::S5 => {
-            let dsdt_phys = if fadt.x_dsdt != 0 {
-                fadt.x_dsdt
-            } else {
-                fadt.dsdt as u64
-            };
-            parse_s5_sleep_types(dsdt_phys).or(Some((0b101, 0b101)))
-        }
+        SleepState::S5 => (*S5_TYPES.lock()).or(Some((0b101, 0b101))),
     }
 }
 
@@ -908,24 +950,9 @@ unsafe fn wrmsr(msr: u32, value: u64) {
     );
 }
 
-/// Borrow the boot-only mapping before SMP. The DSDT can start near a
-/// page boundary. Neither the header nor the table may exceed this window.
-fn inspect_aml_table(phys: u64, dsdt: bool) {
-    if phys == 0 || phys > u32::MAX as u64 - 36 {
-        return;
-    }
-    let off = (phys & 4095) as usize;
-    let header = pm_map(phys as u32, 36);
-    let len = unsafe { core::ptr::read_unaligned((header + 4) as *const u32) } as usize;
-    pm_unmap((off + 36).div_ceil(4096));
-    if len < 36 || off + len > ACPI_PM_MAP_PAGES * 4096 || phys + len as u64 > 1 << 32 {
-        return;
-    }
-    let va = pm_map(phys as u32, len as u32);
-    let data = unsafe { core::slice::from_raw_parts(va as *const u8, len) };
+/// Supply validated tables to the existing static power-source decoder.
+fn inspect_aml_table(data: &[u8]) {
     SUPPLIES.lock().discover(data);
-    if dsdt { crate::drivers::input::i2c_hid::discover(data); }
-    pm_unmap((off + len).div_ceil(4096));
 }
 
 /// RD_EC (ACPI 6.6 section 12.3). No EC registers are written. Only

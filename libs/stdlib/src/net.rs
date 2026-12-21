@@ -30,6 +30,28 @@ pub fn get_config(buf: &mut [u8; 24]) -> u32 {
     syscall2(SYS_NET_CONFIG, 0, buf.as_mut_ptr() as u64)
 }
 
+/// Get the selected physical link and its generation. Bytes 0..24 match
+/// get_config; bytes 24..32 contain a little-endian generation counter.
+pub fn get_physical_config(buf: &mut [u8; 32]) -> u32 {
+    syscall2(SYS_NET_CONFIG, 34, buf.as_mut_ptr() as u64)
+}
+
+/// Reapply the selected persistent static profile if the link generation
+/// still matches the observed generation. Requires root.
+pub fn reapply_static_profile(generation: u64) -> u32 {
+    let generation = generation.to_le_bytes();
+    syscall2(SYS_NET_CONFIG, 35, generation.as_ptr() as u64)
+}
+
+/// Acquire a DHCP lease for the observed physical link generation.
+pub fn dhcp_for_generation(generation: u64, result: &mut [u8; 16]) -> u32 {
+    let mut request = [0u8; 24];
+    request[..8].copy_from_slice(&generation.to_le_bytes());
+    let rc = syscall2(SYS_NET_CONFIG, 36, request.as_mut_ptr() as u64);
+    if rc == 0 { result.copy_from_slice(&request[..16]); }
+    rc
+}
+
 /// Set network config. Takes 16 bytes: [ip:4, mask:4, gw:4, dns:4]
 pub fn set_config(buf: &[u8; 16]) -> u32 {
     syscall2(SYS_NET_CONFIG, 1, buf.as_ptr() as u64)

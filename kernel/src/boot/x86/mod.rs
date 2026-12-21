@@ -24,6 +24,7 @@ pub(super) fn kernel_main(boot_info_addr: u64) -> ! {
     let acpi_info = platform::init_platform(boot_info);
     crate::drivers::rsod::stage(&"CPU virtualization");
     platform::init_virtualization();
+    crate::arch::x86::pad_host::init(boot_info);
     platform::init_early_drivers(boot_info, acpi_info.as_ref());
     platform::init_scheduler();
     platform::enable_interrupts_and_bind(acpi_info.is_some());

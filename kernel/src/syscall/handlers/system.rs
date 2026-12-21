@@ -239,19 +239,21 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         }
         10 => crate::task::scheduler::has_system_mcp_parent() as u32,
         #[cfg(target_arch = "x86_64")]
-        14..=16 => {
+        14..=17 => {
             if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
                 return u32::MAX;
             }
-            if cmd == 14 {
+            if cmd == 14 || cmd == 17 {
+                let extended = cmd == 17;
+                let stride = if extended { 88 } else { 80 };
                 let pci = crate::drivers::pci::devices();
                 if buf_size == 0 || pci.is_empty() {
                     return pci.len() as u32;
                 }
-                if (buf_size as usize) < pci.len() * 80 {
+                if (buf_size as usize) < pci.len() * stride {
                     return u32::MAX;
                 }
-                let rows = crate::drivers::hal::pci_inventory(&pci);
+                let rows = crate::drivers::hal::pci_inventory(&pci, extended);
                 return if copy_to_user_bytes(buf_ptr, &rows, rows.len()) {
                     pci.len() as u32
                 } else { u32::MAX };
@@ -282,8 +284,23 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             }
             let mut rows = [0; 64 * 32];
             let capacity = rows.len().min(buf_size as usize);
-            let n = crate::drivers::usb::interface_inventory(&mut rows[..capacity]);
+            let n = crate::drivers::usb::interface_inventory(&mut rows[..capacity], false);
             if n > 0 && !copy_to_user_bytes(buf_ptr, &rows[..n * 32], capacity) {
+                return u32::MAX;
+            }
+            n as u32
+        }
+        #[cfg(target_arch = "x86_64")]
+        18 => {
+            use crate::drivers::usb;
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
+            let stride = usb::EXTENDED_INTERFACE_ROW;
+            let capacity = (stride * 256).min(buf_size as usize);
+            let mut rows = alloc::vec![0; capacity];
+            let n = usb::interface_inventory(&mut rows, true);
+            if n > 0 && !copy_to_user_bytes(buf_ptr, &rows[..n * stride], capacity) {
                 return u32::MAX;
             }
             n as u32

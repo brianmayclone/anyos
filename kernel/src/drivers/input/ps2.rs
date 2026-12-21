@@ -1,0 +1,183 @@
+//! Bounded i8042 boot probe for the shared PS/2 controller.
+
+const POLL_LIMIT: usize = 100_000;
+const IRQ_KEYBOARD: u8 = 1;
+const IRQ_MOUSE: u8 = 2;
+const CLOCK_KEYBOARD_DISABLED: u8 = 0x10;
+const CLOCK_MOUSE_DISABLED: u8 = 0x20;
+const TRANSLATE: u8 = 0x40;
+
+pub(crate) trait Io {
+    fn status(&mut self) -> u8;
+    fn read_data(&mut self) -> u8;
+    fn write_command(&mut self, byte: u8);
+    fn write_data(&mut self, byte: u8);
+}
+
+pub(crate) struct Devices {
+    pub keyboard: bool,
+    pub mouse: Option<u8>,
+}
+
+struct Controller<'a, T> {
+    io: &'a mut T,
+}
+
+impl<T: Io> Controller<'_, T> {
+    fn wait_input(&mut self) -> Option<()> {
+        for _ in 0..POLL_LIMIT {
+            let status = self.io.status();
+            if status == 0xff {
+                return None;
+            }
+            if status & 2 == 0 {
+                return Some(());
+            }
+            core::hint::spin_loop();
+        }
+        None
+    }
+
+    fn command(&mut self, byte: u8) -> Option<()> {
+        self.wait_input()?;
+        self.io.write_command(byte);
+        self.wait_input()
+    }
+
+    fn data(&mut self, byte: u8) -> Option<()> {
+        self.wait_input()?;
+        self.io.write_data(byte);
+        self.wait_input()
+    }
+
+    fn drain(&mut self) -> Option<()> {
+        for _ in 0..64 {
+            let status = self.io.status();
+            if status == 0xff {
+                return None;
+            }
+            if status & 1 == 0 {
+                return Some(());
+            }
+            self.io.read_data();
+        }
+        None
+    }
+
+    // Discard corrupted bytes and replies from the other port, while keeping
+    // a single polling budget even if that port continually produces data.
+    fn receive(&mut self, aux: bool, accept: impl Fn(u8) -> bool) -> Option<u8> {
+        for _ in 0..POLL_LIMIT {
+            let status = self.io.status();
+            if status == 0xff {
+                return None;
+            }
+            if status & 1 != 0 {
+                let byte = self.io.read_data();
+                if status & 0xc0 == 0 && (status & 0x20 != 0) == aux && accept(byte) {
+                    return Some(byte);
+                }
+            }
+            core::hint::spin_loop();
+        }
+        None
+    }
+
+    fn read_config(&mut self) -> Option<u8> {
+        self.command(0x20)?;
+        self.receive(false, |_| true)
+    }
+
+    fn write_config(&mut self, config: u8) -> Option<()> {
+        self.command(0x60)?;
+        self.data(config)
+    }
+
+    fn device_command(&mut self, aux: bool, byte: u8) -> Option<()> {
+        for _ in 0..3 {
+            if aux {
+                self.command(0xd4)?;
+            }
+            self.data(byte)?;
+            match self.receive(aux, |reply| matches!(reply, 0xfa | 0xfe | 0xfc | 0xfd))? {
+                0xfa => return Some(()),
+                0xfe => continue,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn probe_mouse(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<u8> {
+        stage(&"PS/2 auxiliary port");
+        self.command(0xa8)?;
+        if self.read_config()? & CLOCK_MOUSE_DISABLED != 0 {
+            return None;
+        }
+        stage(&"PS/2 mouse defaults");
+        self.device_command(true, 0xf6)?;
+        stage(&"PS/2 mouse identification");
+        for rate in [200, 100, 80] {
+            self.device_command(true, 0xf3)?;
+            self.device_command(true, rate)?;
+        }
+        self.device_command(true, 0xf2)?;
+        let id = self.receive(true, |_| true)?;
+        if !matches!(id, 0 | 3 | 4) {
+            return None;
+        }
+        stage(&"PS/2 mouse reporting");
+        self.device_command(true, 0xf4)?;
+        Some(id)
+    }
+
+    fn probe_keyboard(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<()> {
+        stage(&"PS/2 keyboard port");
+        self.command(0xae)?;
+        stage(&"PS/2 keyboard scan set");
+        self.device_command(false, 0xf5)?; // Stop scanning while selecting the scan set.
+        // F5 restores the keyboard's default set 2. Some laptop controllers
+        // reject explicit scan-set selection, but still accept F4.
+        if self.device_command(false, 0xf0).is_some() {
+            let _ = self.device_command(false, 2);
+        }
+        stage(&"PS/2 keyboard reporting");
+        self.device_command(false, 0xf4)
+    }
+}
+
+/// Called once with both legacy interrupt lines masked. Keep the other port
+/// inhibited while probing each device so replies cannot masquerade as
+/// keyboard scancodes or controller configuration.
+pub(crate) fn probe(
+    io: &mut impl Io,
+    mut stage: impl FnMut(&'static &'static str),
+) -> Option<Devices> {
+    let mut controller = Controller { io };
+    controller.command(0xad)?;
+    controller.command(0xa7)?;
+    controller.drain()?;
+    let config = (controller.read_config()? & !(IRQ_KEYBOARD | IRQ_MOUSE))
+        | CLOCK_KEYBOARD_DISABLED
+        | CLOCK_MOUSE_DISABLED
+        | TRANSLATE;
+    controller.write_config(config)?;
+
+    let mouse = controller.probe_mouse(&mut stage);
+    controller.command(0xa7)?;
+    controller.drain()?;
+    let keyboard = controller.probe_keyboard(&mut stage).is_some();
+    controller.command(0xad)?;
+    controller.drain()?;
+
+    stage(&"PS/2 controller interrupt configuration");
+    let mut final_config = config;
+    if keyboard {
+        final_config = (final_config & !CLOCK_KEYBOARD_DISABLED) | IRQ_KEYBOARD;
+    }
+    if mouse.is_some() {
+        final_config = (final_config & !CLOCK_MOUSE_DISABLED) | IRQ_MOUSE;
+    }
+    controller.write_config(final_config)?;
+    Some(Devices { keyboard, mouse })
+}

@@ -54,6 +54,12 @@ pub struct UsbDevice {
     pub max_packet_size: u16,
     pub vendor_id: u16,
     pub product_id: u16,
+    /// Raw device descriptor identity (class can be zero for composites).
+    pub usb_version: u16,
+    pub device_revision: u16,
+    pub device_class: [u8; 3],
+    /// Raw bMaxPacketSize0 from the full device descriptor.
+    pub ep0_descriptor_size: u8,
     pub class: u8,
     pub subclass: u8,
     pub protocol: u8,
@@ -145,9 +151,21 @@ pub fn register_device(mut dev: UsbDevice) {
             // probed. A descriptor alone cannot establish their state.
             Class::Audio | Class::Camera | Class::Printer => continue,
             Class::Other if iface.class == 0x0a => continue,
+            // A DFU runtime interface is idle until a firmware updater
+            // requests the device to enter firmware download mode.
+            Class::Other if dfu_runtime(&dev, iface) => continue,
             Class::Other | Class::Rndis => false,
         };
         dev.interfaces[i].binding = if bound { 1 } else { 2 };
+    }
+
+    // The default SCO voice alternate has no bandwidth. Resolve it after
+    // probing all interfaces so descriptor order cannot affect recognition.
+    // Its state is detected, since we only support HCI/ACL audio currently.
+    for i in 0..dev.interfaces.len() {
+        if crate::drivers::bluetooth::usb_transport::idle_sco_companion(&dev, &dev.interfaces[i]) {
+            dev.interfaces[i].binding = 0;
+        }
     }
 
     if let Some((number, opened)) = audio::probe(&dev) {
@@ -161,6 +179,41 @@ pub fn register_device(mut dev: UsbDevice) {
     let mut devices = USB_DEVICES.lock();
     devices.push(dev);
     super::hotplug::publish(change);
+}
+
+/// Validate the USB DFU runtime interface's functional descriptor. Runtime
+/// interfaces have no endpoints of their own and use EP0 for update requests.
+/// No update request is issued during enumeration.
+fn dfu_runtime(dev: &UsbDevice, iface: &UsbInterface) -> bool {
+    if iface.alternate != 0
+        || (iface.class, iface.subclass, iface.protocol) != (0xfe, 1, 1)
+        || !iface.endpoints.is_empty()
+    {
+        return false;
+    }
+    let mut descriptors = dev.config_raw.as_slice();
+    let mut current = false;
+    while descriptors.len() >= 2 {
+        let length = descriptors[0] as usize;
+        if length < 2 || length > descriptors.len() {
+            return false;
+        }
+        let descriptor = &descriptors[..length];
+        if descriptor[1] == 4 {
+            current = length >= 9
+                && descriptor[2] == iface.number
+                && descriptor[3] == 0
+                && descriptor[4] == 0
+                && descriptor[5..8] == [0xfe, 1, 1];
+        } else if current && descriptor[1] == 0x21 && length >= 9 {
+            // Reject zero transfer size or a malformed version field.
+            let size = u16::from_le_bytes([descriptor[5], descriptor[6]]);
+            let version = u16::from_le_bytes([descriptor[7], descriptor[8]]);
+            return size != 0 && matches!(version, 0x0100 | 0x0110);
+        }
+        descriptors = &descriptors[length..];
+    }
+    false
 }
 
 /// Snapshot only sanitized stream descriptors. Hot-unplug removes the
@@ -194,15 +247,22 @@ pub fn media_devices(out: &mut [u8]) -> usize {
 /// Bounded, pointer-free inventory. Each record describes a default USB
 /// interface, including those with no suitable driver. Never touch hardware
 /// or allocate while holding the registry lock.
-pub(crate) fn interface_inventory(out: &mut [u8]) -> usize {
+pub(crate) const EXTENDED_INTERFACE_ROW: usize = 200;
+
+pub(crate) fn interface_inventory(out: &mut [u8], extended: bool) -> usize {
     let devices = USB_DEVICES.lock();
-    let mut rows = out.chunks_exact_mut(32);
+    let stride = if extended { EXTENDED_INTERFACE_ROW } else { 32 };
+    let mut rows = out.chunks_exact_mut(stride);
     let mut count = 0;
     for dev in devices.iter() {
         for iface in dev.interfaces.iter().filter(|i| i.alternate == 0) {
             let Some(row) = rows.next() else { return count };
             let kind = class::Class::identify(iface.class, iface.subclass, iface.protocol);
-            let name = kind.name().as_bytes();
+            let name = if kind == class::Class::Other && dfu_runtime(dev, iface) {
+                "USB DFU runtime"
+            } else {
+                kind.name()
+            }.as_bytes();
             row.fill(0);
             row[..2].copy_from_slice(&dev.vendor_id.to_le_bytes());
             row[2..4].copy_from_slice(&dev.product_id.to_le_bytes());
@@ -215,6 +275,43 @@ pub(crate) fn interface_inventory(out: &mut [u8]) -> usize {
                 }]);
             row[11] = iface.binding;
             row[12..12 + name.len()].copy_from_slice(name);
+            if extended {
+                row[32..34].copy_from_slice(&dev.usb_version.to_le_bytes());
+                row[34..36].copy_from_slice(&dev.device_revision.to_le_bytes());
+                row[36..39].copy_from_slice(&dev.device_class);
+                row[39] = match dev.speed {
+                    UsbSpeed::Low => 1,
+                    UsbSpeed::Full => 2,
+                    UsbSpeed::High => 3,
+                    UsbSpeed::Super => 4,
+                };
+                row[40] = dev.num_configs;
+                row[41] = dev.config_raw.get(5).copied().unwrap_or(0);
+                // SuperSpeed uses an exponent, while earlier USB versions
+                // encode packet size directly in the descriptor.
+                let ep0_size = match dev.speed {
+                    UsbSpeed::Super => 1u16.checked_shl(u32::from(dev.ep0_descriptor_size)).unwrap_or(0),
+                    _ => u16::from(dev.ep0_descriptor_size),
+                };
+                row[42..44].copy_from_slice(&ep0_size.to_le_bytes());
+                row[44] = dev.interfaces.iter()
+                    .filter(|i| i.alternate == 0).count().min(255) as u8;
+                row[45] = dev.interfaces.iter()
+                    .filter(|i| i.number == iface.number).count().min(255) as u8;
+                row[46] = iface.endpoints.len().min(255) as u8;
+                // A USB alternate setting can address at most 30 non-control
+                // endpoints (number 1..15 in each direction).
+                let exported = iface.endpoints.len().min(30);
+                row[47] = exported as u8;
+                for (dst, ep) in row[48..].chunks_exact_mut(5)
+                    .zip(iface.endpoints.iter().take(exported))
+                {
+                    dst[0] = ep.address;
+                    dst[1] = ep.attributes;
+                    dst[2..4].copy_from_slice(&ep.max_packet_size.to_le_bytes());
+                    dst[4] = ep.interval;
+                }
+            }
             count += 1;
         }
     }

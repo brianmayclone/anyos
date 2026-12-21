@@ -23,6 +23,8 @@ use alloc::boxed::Box;
 // ── HDA Controller Registers (offsets from BAR0) ────────────────────────────
 
 const REG_GCAP: u32 = 0x00; // Global Capabilities (16-bit)
+const REG_VMIN: u32 = 0x02; // Minor interface version (8-bit)
+const REG_VMAJ: u32 = 0x03; // Major interface version (8-bit)
 const REG_GCTL: u32 = 0x08; // Global Control (32-bit)
 const REG_WAKEEN: u32 = 0x0C; // Wake Enable (16-bit)
 const REG_STATESTS: u32 = 0x0E; // State Change Status (16-bit)
@@ -90,6 +92,13 @@ const VERB_SET_PIN_WIDGET: u32 = 0x70700; // + pin widget control
 const VERB_SET_POWER: u32 = 0x70500; // + power state
 const VERB_SET_EAPD: u32 = 0x70C00; // + EAPD/BTL Enable
 const VERB_GET_CONN_LIST: u32 = 0xF0200;
+const VERB_SET_CONN_SELECT: u32 = 0x70100;
+const VERB_GET_CONN_SELECT: u32 = 0xF0100;
+const VERB_GET_POWER: u32 = 0xF0500;
+const VERB_GET_STREAM: u32 = 0xF0600;
+const VERB_GET_FORMAT: u32 = 0xA0000;
+const VERB_GET_PIN_WIDGET: u32 = 0xF0700;
+const VERB_GET_EAPD: u32 = 0xF0C00;
 const VERB_GET_CONFIG_DEFAULT: u32 = 0xF1C00;
 const VERB_GET_INPUT_LEFT: u32 = 0xB2000;
 
@@ -100,6 +109,7 @@ const PARAM_FN_GROUP_TYPE: u32 = 0x05;
 const PARAM_AUDIO_WIDGET_CAP: u32 = 0x09;
 const PARAM_PIN_CAP: u32 = 0x0C;
 const PARAM_INPUT_AMP_CAP: u32 = 0x0D;
+const PARAM_OUTPUT_AMP_CAP: u32 = 0x12;
 const PARAM_CONN_LIST_LEN: u32 = 0x0E;
 
 // Widget types (from Audio Widget Capabilities parameter, bits [23:20])
@@ -132,6 +142,7 @@ pub(crate) mod input;
 
 struct HdaState {
     capture: Option<input::InputDma>,
+    _mapping: Option<crate::arch::x86::pad_host::DeviceMapping>,
     mmio: u64,                     // MMIO virtual base (BAR0 registers)
     corb_virt: u64,                // CORB virtual address (CPU access)
     rirb_virt: u64,                // RIRB virtual address (CPU access)
@@ -151,7 +162,6 @@ struct HdaState {
     input: Option<InputAmp>,
     dac_nid: u16,   // DAC widget NID
     pin_nid: u16,   // Output pin widget NID
-    irq: u8,
 }
 
 static HDA: Spinlock<Option<HdaState>> = Spinlock::new(None);
@@ -215,20 +225,26 @@ fn corb_send(state: &mut HdaState, codec: u8, nid: u16, verb: u32) -> bool {
 fn rirb_read(state: &mut HdaState) -> Option<u32> {
     // Poll for new response (wait for RIRB write pointer to advance)
     for _ in 0..100_000 {
-        let wp = unsafe { mmio_read16(state.mmio, REG_RIRBWP) };
+        let wp = unsafe { mmio_read16(state.mmio, REG_RIRBWP) } & 0xff;
         if wp != state.rirb_rp {
             state.rirb_rp = (state.rirb_rp + 1) % 256;
 
             // Each RIRB entry is 8 bytes: [response:u32, response_ex:u32]
             let entry_addr = state.rirb_virt + state.rirb_rp as u64 * 8;
             let response = unsafe { core::ptr::read_volatile(entry_addr as *const u32) };
+            let extended = unsafe { core::ptr::read_volatile((entry_addr + 4) as *const u32) };
 
             // Clear RIRB interrupt status
             unsafe {
                 mmio_write8(state.mmio, REG_RIRBSTS, 0x05);
             }
 
-            return Some(response);
+            // The low nibble identifies the responding codec, and bit 4
+            // marks unsolicited messages. Neither should satisfy a verb
+            // sent to a different codec.
+            if extended & 0x1f == u32::from(state.codec_addr) {
+                return Some(response);
+            }
         }
         core::hint::spin_loop();
     }
@@ -293,13 +309,214 @@ fn input_amp(state: &mut HdaState, adc: u16, widget: u32, group: u16) -> Option<
     Some(InputAmp { pin, adc, steps, kind })
 }
 
+// Select a firmware-described analog output that connects directly to a DAC.
+// Modern notebook codecs typically have several pins and DACs, and choosing
+// the first of each independently can select an unrelated or disconnected pair.
+fn analog_output(state: &mut HdaState, start: u16, count: u16) -> Option<(u16, u16, u32)> {
+    let mut best = None;
+    for pin in start..start + count {
+        let Some(widget) = codec_command(state, pin, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP) else {
+            continue;
+        };
+        if (widget >> 20) & 15 != WIDGET_TYPE_PIN_COMPLEX || widget & (1 << 9) != 0 {
+            continue;
+        }
+        let Some(config) = codec_command(state, pin, VERB_GET_CONFIG_DEFAULT) else {
+            continue;
+        };
+        if config >> 30 == 1 || config >> 30 == 3 ||
+            !codec_command(state, pin, VERB_GET_PARAM | PARAM_PIN_CAP).is_some_and(|caps| caps & 0x10 != 0)
+        {
+            continue;
+        }
+        let priority = match config >> 20 & 15 {
+            1 => 3, // internal speaker
+            0 => 2, // line output
+            2 => 1, // headphone
+            _ => continue,
+        };
+        if best.as_ref().is_some_and(|&(rank, _, _, _)| rank >= priority) {
+            continue;
+        }
+        let Some(length) = codec_command(state, pin, VERB_GET_PARAM | PARAM_CONN_LIST_LEN) else {
+            continue;
+        };
+        if length & 0x80 != 0 {
+            continue; // the direct route uses short connection-list entries
+        }
+        for index in 0..length & 0x7f {
+            let Some(entries) = codec_command(state, pin, VERB_GET_CONN_LIST | (index & !3)) else {
+                break;
+            };
+            let entry = (entries >> ((index & 3) * 8)) & 0xff;
+            // Range encoding changes the connection selector indices.
+            if entry & 0x80 != 0 {
+                break;
+            }
+            let dac = entry as u16;
+            if dac < start || dac >= start + count {
+                continue;
+            }
+            if codec_command(state, dac, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP)
+                .is_some_and(|caps| (caps >> 20) & 15 == WIDGET_TYPE_AUDIO_OUTPUT && caps & (1 << 9) == 0)
+            {
+                best = Some((priority, dac, pin, index));
+                break;
+            }
+        }
+    }
+    best.map(|(_, dac, pin, index)| (dac, pin, index))
+}
+
+fn power_d0(state: &mut HdaState, nid: u16) -> Option<()> {
+    codec_command(state, nid, VERB_SET_POWER)?;
+    for _ in 0..20 {
+        let power = codec_command(state, nid, VERB_GET_POWER)?;
+        if power & 0x1ff == 0 {
+            return Some(());
+        }
+        link_delay(1000);
+    }
+    None
+}
+
+fn configure_analog(state: &mut HdaState, group: u16, dac: u16, pin: u16, index: u32) -> Option<()> {
+    let dac_caps = codec_command(state, dac, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP)?;
+    let pin_caps = codec_command(state, pin, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP)?;
+    for (nid, caps) in [(dac, dac_caps), (pin, pin_caps)] {
+        if caps & (1 << 10) != 0 {
+            power_d0(state, nid)?;
+        }
+    }
+    codec_command(state, pin, VERB_SET_CONN_SELECT | index)?;
+    if codec_command(state, pin, VERB_GET_CONN_SELECT)? & 0xff != index {
+        return None;
+    }
+    codec_command(state, dac, VERB_SET_FORMAT | u32::from(FMT_48KHZ_16BIT_STEREO))?;
+    codec_command(state, dac, VERB_SET_STREAM | 0x10)?;
+    codec_command(state, pin, VERB_SET_PIN_WIDGET | 0x40)?;
+    if codec_command(state, dac, VERB_GET_FORMAT)? & 0xffff != u32::from(FMT_48KHZ_16BIT_STEREO)
+        || codec_command(state, dac, VERB_GET_STREAM)? & 0xff != 0x10
+        || codec_command(state, pin, VERB_GET_PIN_WIDGET)? & 0x40 == 0
+    {
+        return None;
+    }
+    if codec_command(state, pin, VERB_GET_PARAM | PARAM_PIN_CAP)? & (1 << 16) != 0 {
+        codec_command(state, pin, VERB_SET_EAPD | 0x02)?;
+        if codec_command(state, pin, VERB_GET_EAPD)? & 2 == 0 {
+            return None;
+        }
+    }
+    for (nid, caps) in [(dac, dac_caps), (pin, pin_caps)] {
+        if caps & 4 != 0 {
+            let source = if caps & 8 != 0 { nid } else { group };
+            let amp = codec_command(state, source, VERB_GET_PARAM | PARAM_OUTPUT_AMP_CAP)?;
+            let gain = (amp & 0x7f).min((amp >> 8) & 0x7f);
+            codec_command(state, nid, VERB_SET_AMP_GAIN | 0xB000 | gain)?;
+        }
+    }
+    Some(())
+}
+
+// Node IDs in HDA verbs are seven bits. Bound enumeration to that namespace.
+fn children(state: &mut HdaState, nid: u16) -> Option<core::ops::Range<u16>> {
+    let count = codec_command(state, nid, VERB_GET_PARAM | PARAM_NODE_COUNT)?;
+    let first = ((count >> 16) & 0xff) as u16;
+    let end = first + (count & 0xff) as u16;
+    (first > 0 && end <= 128 && first < end).then_some(first..end)
+}
+
+fn audio_group(state: &mut HdaState) -> Option<u16> {
+    children(state, 0)?.find(|&nid| {
+        codec_command(state, nid, VERB_GET_PARAM | PARAM_FN_GROUP_TYPE)
+            .is_some_and(|kind| kind & 0xff == 1)
+    })
+}
+
+// There may be analog codecs, display audio codecs and devices without any
+// usable output on the same serial link. Match the actual widget route.
+fn find_analog_codec(state: &mut HdaState, present: u16) -> Option<(u16, core::ops::Range<u16>, u16, u16)> {
+    for addr in 0..15 {
+        if present & (1 << addr) == 0 {
+            continue;
+        }
+        state.codec_addr = addr;
+        let Some(vendor) = codec_command(state, 0, VERB_GET_PARAM | PARAM_VENDOR_ID) else {
+            continue;
+        };
+        if matches!(vendor >> 16, 0 | 0xffff) {
+            continue;
+        }
+        let Some(group) = audio_group(state) else { continue };
+        if power_d0(state, group).is_none() {
+            continue;
+        }
+        let Some(widgets) = children(state, group) else { continue };
+        let Some((dac, pin, index)) = analog_output(state, widgets.start, widgets.end - widgets.start) else {
+            continue;
+        };
+        if configure_analog(state, group, dac, pin, index).is_none() {
+            // A partially configured codec must not be selected by another
+            // probe as if it were operational. Stop this initialization.
+            return None;
+        }
+        serial_verbose_println!("HDA: Analog codec {:#010x}, address {}, DAC {}, pin {}", vendor, addr, dac, pin);
+        return Some((group, widgets, dac, pin));
+    }
+    None
+}
+
 // ── Init ────────────────────────────────────────────────────────────────────
+
+// HDA reset requires time for the serial link and codecs to settle. TSC
+// calibration is available during PCI probing, including before timer IRQs.
+fn link_delay(microseconds: u64) {
+    let start = crate::arch::x86::pit::elapsed_100ns();
+    for _ in 0..1_000_000 {
+        if crate::arch::x86::pit::elapsed_100ns().wrapping_sub(start) >= microseconds * 10 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+fn wait_reset(mmio: u64, released: bool) -> bool {
+    for _ in 0..100_000 {
+        if (unsafe { mmio_read32(mmio, REG_GCTL) } & GCTL_CRST != 0) == released {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
+// If a codec or stream fails to initialize, leave no running DMA or enabled
+// controller interrupts behind.
+struct ResetOnFailure(u64);
+
+impl Drop for ResetOnFailure {
+    fn drop(&mut self) {
+        unsafe {
+            mmio_write32(self.0, REG_INTCTL, 0);
+            mmio_write8(self.0, REG_CORBCTL, 0);
+            mmio_write8(self.0, REG_RIRBCTL, 0);
+            mmio_write32(self.0, REG_GCTL, 0);
+        }
+    }
+}
 
 /// Initialize the HDA controller from a PCI device.
 pub fn init_from_pci(pci: &PciDevice) {
-    let bar0 = pci.bars[0] & 0xFFFFFFF0;
-    if bar0 == 0 {
-        serial_verbose_println!("HDA: BAR0 is zero");
+    let cavs = pci.vendor_id == 0x8086 && pci.device_id == 0x51ca;
+    let flags = pci.bars[0] & 0xF;
+    let high = match flags & 7 {
+        0 => 0,
+        4 => u64::from(pci.bars[1]) << 32,
+        _ => return,
+    };
+    let bar0 = high | u64::from(pci.bars[0] & !0xF);
+    if bar0 < 0x100000 || bar0 & 0xFFF != 0 || bar0.checked_add(16384).is_none_or(|end| end > 1 << 52) {
+        serial_verbose_println!("HDA: Invalid BAR0");
         return;
     }
 
@@ -309,19 +526,38 @@ pub fn init_from_pci(pci: &PciDevice) {
         pci.interrupt_line
     );
 
-    // Enable bus mastering
-    crate::drivers::pci::enable_bus_master(pci);
+    // Access the memory aperture only when firmware enabled decoding.
+    let command = crate::drivers::pci::pci_config_read16(pci.bus, pci.device, pci.function, 4);
+    if command & 2 == 0 {
+        serial_verbose_println!("HDA: PCI memory decoding disabled");
+        return;
+    }
 
     // Map BAR0 MMIO (4 pages = 16 KiB for HDA controller registers)
-    let mmio = match virtual_mem::map_mmio(PhysAddr::new(bar0 as u64), 4) {
-        Some(v) => v.as_u64(),
-        None => {
-            serial_verbose_println!("HDA: Failed to map BAR0 MMIO");
-            return;
+    let mapping = if cavs {
+        match crate::arch::x86::pad_host::DeviceMapping::new(bar0, 16384) {
+            Some(mapping) => Some(mapping),
+            None => return,
         }
+    } else {
+        None
+    };
+    let mmio = if let Some(mapping) = &mapping {
+        mapping.base()
+    } else if let Some(v) = virtual_mem::map_mmio(PhysAddr::new(bar0), 4) {
+        v.as_u64()
+    } else {
+        serial_verbose_println!("HDA: Failed to map BAR0 MMIO");
+        return;
     };
 
     let gcap = unsafe { mmio_read16(mmio, REG_GCAP) };
+    let major = unsafe { mmio_read8(mmio, REG_VMAJ) };
+    let minor = unsafe { mmio_read8(mmio, REG_VMIN) };
+    if major != 1 || gcap == 0xffff {
+        serial_verbose_println!("HDA: Invalid interface version {}.{} or GCAP", major, minor);
+        return;
+    }
     serial_verbose_println!("HDA: GCAP = {:#06x}", gcap);
 
     // Parse GCAP: number of input/output/bidirectional streams
@@ -338,41 +574,41 @@ pub fn init_from_pci(pci: &PciDevice) {
         return;
     }
 
+    // DMA should only be enabled after recognizing the HDA aperture.
+    crate::drivers::pci::enable_bus_master(pci);
+    let reset_on_failure = ResetOnFailure(mmio);
+
     // Output stream 0 offset: 0x80 + (num_iss * 0x20)
     let out_stream_base = 0x80 + num_iss * SD_SIZE;
 
     // ── Controller Reset ──
     unsafe {
+        mmio_write32(mmio, REG_INTCTL, 0);
         // Clear CRST to enter reset
         mmio_write32(mmio, REG_GCTL, 0);
     }
     // Wait for CRST to read 0
-    for _ in 0..100_000 {
-        if unsafe { mmio_read32(mmio, REG_GCTL) } & GCTL_CRST == 0 {
-            break;
-        }
-        core::hint::spin_loop();
+    if !wait_reset(mmio, false) {
+        serial_verbose_println!("HDA: Controller did not enter reset");
+        return;
     }
+    link_delay(100);
 
     // Set CRST to exit reset
     unsafe {
         mmio_write32(mmio, REG_GCTL, GCTL_CRST);
     }
     // Wait for CRST to read 1
-    for _ in 0..100_000 {
-        if unsafe { mmio_read32(mmio, REG_GCTL) } & GCTL_CRST != 0 {
-            break;
-        }
-        core::hint::spin_loop();
+    if !wait_reset(mmio, true) {
+        serial_verbose_println!("HDA: Controller did not leave reset");
+        return;
     }
 
     // Short delay for codecs to enumerate
-    for _ in 0..50_000 {
-        core::hint::spin_loop();
-    }
+    link_delay(1000);
 
     // Check for codecs
-    let statests = unsafe { mmio_read16(mmio, REG_STATESTS) };
+    let statests = unsafe { mmio_read16(mmio, REG_STATESTS) } & 0x7fff;
     if statests == 0 {
         serial_verbose_println!("HDA: No codecs detected (STATESTS=0)");
         return;
@@ -502,6 +738,7 @@ pub fn init_from_pci(pci: &PciDevice) {
 
     // ── Codec enumeration ──
     let mut state = HdaState {
+        _mapping: None,
         mmio,
         corb_virt,
         rirb_virt,
@@ -522,84 +759,40 @@ pub fn init_from_pci(pci: &PciDevice) {
         capture: None,
         dac_nid: 0,
         pin_nid: 0,
-        irq: pci.interrupt_line,
     };
 
-    // Get codec vendor ID
-    if let Some(vendor_id) = codec_command(&mut state, 0, VERB_GET_PARAM | PARAM_VENDOR_ID) {
-        serial_verbose_println!("HDA: Codec vendor/device = {:#010x}", vendor_id);
-    }
-
-    // Get root node count to find function groups
-    let node_count = codec_command(&mut state, 0, VERB_GET_PARAM | PARAM_NODE_COUNT).unwrap_or(0);
-    let start_nid = ((node_count >> 16) & 0xFF) as u16;
-    let num_nodes = (node_count & 0xFF) as u16;
-
-    serial_verbose_println!(
-        "HDA: Root has {} sub-node(s) starting at NID {}",
-        num_nodes,
-        start_nid
-    );
-
-    // Find Audio Function Group
-    let mut afg_nid: u16 = 0;
-    for nid in start_nid..start_nid + num_nodes {
-        if let Some(fg_type) = codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_FN_GROUP_TYPE)
-        {
-            if fg_type & 0xFF == 0x01 {
-                // Audio Function Group
-                afg_nid = nid;
-                serial_verbose_println!("HDA: Audio Function Group at NID {}", nid);
-                break;
-            }
+    let (afg_nid, widgets, mut dac_nid, mut pin_nid) = if cavs {
+        let Some(route) = find_analog_codec(&mut state, statests) else {
+            serial_verbose_println!("HDA: No configured analog output route");
+            return;
+        };
+        route
+    } else {
+        if let Some(vendor_id) = codec_command(&mut state, 0, VERB_GET_PARAM | PARAM_VENDOR_ID) {
+            serial_verbose_println!("HDA: Codec vendor/device = {:#010x}", vendor_id);
         }
-    }
+        let Some(group) = audio_group(&mut state) else {
+            serial_verbose_println!("HDA: No Audio Function Group found");
+            return;
+        };
+        codec_command(&mut state, group, VERB_SET_POWER);
+        let Some(widgets) = children(&mut state, group) else { return };
+        (group, widgets, 0, 0)
+    };
 
-    if afg_nid == 0 {
-        serial_verbose_println!("HDA: No Audio Function Group found");
-        return;
-    }
-
-    // Power up the AFG
-    codec_command(&mut state, afg_nid, VERB_SET_POWER | 0x00); // D0
-
-    // Get widget count under the AFG
-    let widget_count =
-        codec_command(&mut state, afg_nid, VERB_GET_PARAM | PARAM_NODE_COUNT).unwrap_or(0);
-    let w_start = ((widget_count >> 16) & 0xFF) as u16;
-    let w_num = (widget_count & 0xFF) as u16;
-
-    serial_verbose_println!(
-        "HDA: AFG has {} widget(s) starting at NID {}",
-        w_num,
-        w_start
-    );
-
-    // Find DAC (Audio Output) and output Pin widgets
-    let mut dac_nid: u16 = 0;
-    let mut pin_nid: u16 = 0;
-
-    for nid in w_start..w_start + w_num {
-        if let Some(wcap) = codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP)
-        {
-            let wtype = (wcap >> 20) & 0xF;
+    for nid in widgets {
+        if let Some(wcap) = codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP) {
+            let wtype = (wcap >> 20) & 0xf;
             match wtype {
-                WIDGET_TYPE_AUDIO_OUTPUT => {
-                    if dac_nid == 0 {
-                        dac_nid = nid;
-                        serial_verbose_println!("HDA: DAC (Audio Output) at NID {}", nid);
-                    }
-                }
+                WIDGET_TYPE_AUDIO_OUTPUT if !cavs && dac_nid == 0 => dac_nid = nid,
                 WIDGET_TYPE_AUDIO_INPUT if state.input.is_none() => {
                     state.input = input_amp(&mut state, nid, wcap, afg_nid);
                 }
-                WIDGET_TYPE_PIN_COMPLEX => {
-                    if pin_nid == 0
-                        && codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_PIN_CAP)
-                            .is_some_and(|caps| caps & 0x10 != 0)
+                WIDGET_TYPE_PIN_COMPLEX if !cavs && pin_nid == 0 => {
+                    if codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_PIN_CAP)
+                        .is_some_and(|caps| caps & 0x10 != 0)
                     {
                         pin_nid = nid;
-                        serial_verbose_println!("HDA: Pin Complex at NID {}", nid);
                     }
                 }
                 _ => {}
@@ -615,37 +808,18 @@ pub fn init_from_pci(pci: &PciDevice) {
     state.dac_nid = dac_nid;
     state.pin_nid = pin_nid;
 
-    // ── Configure DAC ──
-    // Set converter format: 48kHz, 16-bit, stereo
-    codec_command(
-        &mut state,
-        dac_nid,
-        VERB_SET_FORMAT | FMT_48KHZ_16BIT_STEREO as u32,
-    );
-
-    // Set stream/channel: stream 1, channel 0
-    codec_command(&mut state, dac_nid, VERB_SET_STREAM | (1 << 4) | 0);
-
-    // Power up DAC
-    codec_command(&mut state, dac_nid, VERB_SET_POWER | 0x00);
-
-    // Set amp gain (output, left+right, no mute, gain = max)
-    // Bit 15 = output, bits 13-12 = left+right, bits 6-0 = gain
-    codec_command(&mut state, dac_nid, VERB_SET_AMP_GAIN | 0xB07F);
-
-    // Configure output pin if found
-    if pin_nid != 0 {
-        // Enable output on pin (bit 6 = Out Enable)
-        codec_command(&mut state, pin_nid, VERB_SET_PIN_WIDGET | 0x40);
-
-        // Try enabling EAPD if supported
-        codec_command(&mut state, pin_nid, VERB_SET_EAPD | 0x02);
-
-        // Set pin amp gain
-        codec_command(&mut state, pin_nid, VERB_SET_AMP_GAIN | 0xB07F);
-
-        // Power up pin
-        codec_command(&mut state, pin_nid, VERB_SET_POWER | 0x00);
+    // Keep the original legacy-codec initialization for older controllers.
+    if !cavs {
+        codec_command(&mut state, dac_nid, VERB_SET_FORMAT | FMT_48KHZ_16BIT_STEREO as u32);
+        codec_command(&mut state, dac_nid, VERB_SET_STREAM | 0x10);
+        codec_command(&mut state, dac_nid, VERB_SET_POWER);
+        codec_command(&mut state, dac_nid, VERB_SET_AMP_GAIN | 0xB07F);
+        if pin_nid != 0 {
+            codec_command(&mut state, pin_nid, VERB_SET_PIN_WIDGET | 0x40);
+            codec_command(&mut state, pin_nid, VERB_SET_EAPD | 0x02);
+            codec_command(&mut state, pin_nid, VERB_SET_AMP_GAIN | 0xB07F);
+            codec_command(&mut state, pin_nid, VERB_SET_POWER);
+        }
     }
 
     if num_iss > 0 && state.input.is_some() {
@@ -706,32 +880,41 @@ pub fn init_from_pci(pci: &PciDevice) {
         return;
     }
 
-    // Enable global interrupts
-    unsafe {
-        // Enable stream interrupt + global interrupt enable (bit 31) + controller interrupt enable
-        let stream_mask = 1u32 << (num_iss); // Output stream 0 is after input streams
-        mmio_write32(mmio, REG_INTCTL, (1 << 31) | stream_mask);
-    }
-
-    // Register IRQ handler
-    let irq = pci.interrupt_line;
-    crate::arch::x86::irq::register_irq(irq, hda_irq_handler);
-    if crate::arch::x86::apic::is_initialized() {
-        crate::arch::x86::ioapic::unmask_irq(irq);
+    // Modern audio functions may advertise 0xff in the legacy IRQ field.
+    // On cAVS prefer MSI; use INTx only with a valid kernel IRQ registration.
+    let msi = if cavs && crate::arch::x86::apic::is_initialized() {
+        crate::drivers::pci_msi::enable_msi(pci)
     } else {
-        crate::arch::x86::pic::unmask(irq);
+        None
+    };
+    let irq = pci.interrupt_line;
+    if let Some(vector) = msi {
+        crate::drivers::pci_msi::register_msi_handler(vector, hda_irq_handler);
+    } else if !(3..16).contains(&irq) || !crate::arch::x86::irq::register_irq(irq, hda_irq_handler) {
+        serial_verbose_println!("HDA: No usable IRQ");
+        return;
     }
 
     serial_verbose_println!(
-        "[OK] Intel HDA initialized (48 kHz, 16-bit stereo, IRQ {})",
-        irq
+        "[OK] Intel HDA initialized (48 kHz, 16-bit stereo, IRQ/vector {})",
+        msi.unwrap_or(irq)
     );
 
     // Store state and register with generic audio subsystem
     {
         let mut guard = HDA.lock();
+        state._mapping = mapping;
         *guard = Some(state);
     }
+    core::mem::forget(reset_on_failure);
+    if msi.is_none() {
+        if crate::arch::x86::apic::is_initialized() {
+            crate::arch::x86::ioapic::unmask_irq(irq);
+        } else {
+            crate::arch::x86::pic::unmask(irq);
+        }
+    }
+    unsafe { mmio_write32(mmio, REG_INTCTL, (1 << 31) | (1u32 << num_iss)) };
 
     super::register(Box::new(HdaDriver));
 }
