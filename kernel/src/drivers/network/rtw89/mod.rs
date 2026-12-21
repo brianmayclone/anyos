@@ -507,7 +507,7 @@ fn activate_receive_only(mut transport: pci::Transport, board: efuse::Board) -> 
 fn passive_scan(t: &mut pci::Transport, generation: u64) -> Result<(), &'static str> {
     let mut packets = 0u32;
     let mut beacons = 0u32;
-    for channel in 1..=11 {
+    for channel in rf::passive::CHANNELS {
         if !current(generation) {
             break;
         }
@@ -523,6 +523,9 @@ fn passive_scan(t: &mut pci::Transport, generation: u64) -> Result<(), &'static 
             .is_none()
             || !receive_only_verified(t)
             || !phy_tx_disabled(t)
+            // The previous channel may have delivered more descriptors
+            // after the last poll. Do not assign those beacons to this dwell.
+            || !t.discard_pending_rx()
             || !enable_mac_rx(t)
         {
             return Err("scan stopped during channel setup");

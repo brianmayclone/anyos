@@ -1057,7 +1057,6 @@ impl Transport {
 
     // Consume only descriptors counted by available() in this drain.
     fn receive_queue(&mut self, idx: usize) -> Option<RxPacket> {
-        let reg = RX_REGS[idx].index;
         let q = &mut self.rx[idx];
         let slot = q.next;
         fence(Ordering::Acquire);
@@ -1067,6 +1066,15 @@ impl Transport {
                 idx == 1,
             )
         };
+        self.release_rx(idx);
+        packet
+    }
+
+    fn release_rx(&mut self, idx: usize) {
+        let reg = RX_REGS[idx].index;
+        let q = &mut self.rx[idx];
+        let slot = q.next;
+        fence(Ordering::Acquire);
         unsafe {
             q.ring.buffer_ptr(slot).cast::<u32>().write_volatile(0);
         }
@@ -1074,7 +1082,6 @@ impl Transport {
         q.next = next;
         fence(Ordering::SeqCst);
         self.write16(reg, next as u16);
-        packet
     }
     fn reclaim(&mut self) -> Option<()> {
         // RPQ contains MAC transmission reports. A descriptor's DMA read
@@ -1102,6 +1109,19 @@ impl Transport {
             }
         }
         Some(())
+    }
+
+    /// Called only with the receiver stopped. Do not allocate packet
+    /// buffers or chase a producer that keeps advancing during a retune.
+    pub(super) fn discard_pending_rx(&mut self) -> bool {
+        if !self.running {
+            return false;
+        }
+        let Some(count) = self.available(0) else { return false };
+        for _ in 0..count {
+            self.release_rx(0);
+        }
+        self.available(0) == Some(0)
     }
 
     pub(super) fn checked_rx_frame(&mut self) -> Result<Option<RxPacket>, ()> {

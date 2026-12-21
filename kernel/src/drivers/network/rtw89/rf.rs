@@ -3,6 +3,9 @@
 //! (Realtek, GPL-2.0 OR BSD-3-Clause).
 use super::{firmware::delay_us, pci::Transport};
 
+#[path = "../../../../../drivers/network/rtl8852be/passive.rs"]
+pub(super) mod passive;
+
 // AX baseband register aperture starts at 0x10000.
 const SWSI_DATA: u32 = 0x10370;
 const SWSI_MASK: u32 = 0x10374;
@@ -793,9 +796,9 @@ fn serial_channel(t: &mut Transport, channel: u8) -> Option<()> {
 /// Tune the 2.4 GHz 20 MHz receive path. The MAC scheduler must remain
 /// disabled. Failures require shutdown, since RX can be left in reset.
 pub fn set_passive_channel(t: &mut Transport, channel: u8) -> Option<()> {
+    let (barker, cck, sco) = passive::timing(channel)?;
     let rcr = t.read16(0xce00);
-    if !(1..=11).contains(&channel)
-        || t.read16(0xc348) != 0
+    if t.read16(0xc348) != 0
         || rcr == u16::MAX
         || rcr & (1 << 11) == 0
     {
@@ -813,21 +816,6 @@ pub fn set_passive_channel(t: &mut Transport, channel: u8) -> Option<()> {
         bb_write(t, reg, 1 << 30, 1 << 30);
     }
     rfc_off(t)?;
-    let i = usize::from(channel - 1);
-    let barker = [
-        0x1cfea, 0x1d0e1, 0x1d1d7, 0x1d2cd, 0x1d3c3, 0x1d4b9, 0x1d5b0, 0x1d6a6, 0x1d79c, 0x1d892,
-        0x1d988,
-    ];
-    let cck = [
-        0x27de3, 0x27f35, 0x28088, 0x281da, 0x2832d, 0x2847f, 0x285d2, 0x28724, 0x28877, 0x289c9,
-        0x28b1c,
-    ];
-    let sco = match channel {
-        1 => 109,
-        2..=6 => 108,
-        7..=10 => 107,
-        _ => 106,
-    };
     bb_write(t, 0x20fc, 0xff000000, 0x0f000000);
     bb_write(t, 0x2344, 1 << 31, 1 << 31);
     bb_write(t, 0xc3c, 1 << 9, 1 << 9);
@@ -845,8 +833,8 @@ pub fn set_passive_channel(t: &mut Transport, channel: u8) -> Option<()> {
     t.write8(0xc010, mode & !3);
     t.write32(0xc088, 0);
     t.write8(0xc628, (rates & !3) | 16);
-    bb_write(t, 0x23b0, 0x7ffff, barker[i]);
-    bb_write(t, 0x23b4, 0x7ffff, cck[i]);
+    bb_write(t, 0x23b0, 0x7ffff, barker);
+    bb_write(t, 0x23b4, 0x7ffff, cck);
     for reg in [0x4738, 0x4aa4] {
         bb_write(t, reg, 1 << 17, 1 << 17);
     }

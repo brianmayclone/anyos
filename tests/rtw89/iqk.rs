@@ -61,6 +61,7 @@ mod pci {
         }
         pub fn read32(&self, a: u32) -> u32 {
             match a {
+                0x270 => self.mmio.get(&a).copied().unwrap_or(0) & !(1 << 31),
                 0x1174c => {
                     let cmd = *self.mmio.get(&0x10378).unwrap_or(&0);
                     (1 << 26) | self.rf[((cmd >> 8) & 1) as usize][(cmd & 255) as usize]
@@ -158,4 +159,27 @@ fn refuses_live_scheduler() {
     t.mmio.insert(0xc348, 1);
     assert!(rf::calibrate_iqk(&mut t, 1).is_none());
     assert_eq!(t.command, 0);
+}
+
+#[test]
+fn passive_dwell_tunes_both_chains_and_refuses_live_scheduler() {
+    let mut t = pci::Transport::new();
+    t.write16(0xce00, 1 << 11);
+    t.rf[0][0xc5] = 0x8000;
+    for chain in &mut t.rf {
+        chain[0x93] = 32;
+    }
+    for channel in 1..=13 {
+        assert!(rf::set_passive_channel(&mut t, channel).is_some());
+        for path in 0..2 {
+            assert_eq!(t.rf[path][0x18] as u8, channel);
+            assert_eq!(t.read32(0x1e060 + path as u32 * 0x1000) as u8, channel);
+        }
+        assert_eq!(t.read16(0xc348), 0);
+        assert_eq!(t.read32(0x10734) >> 16 & 255, u32::from(channel));
+    }
+    assert!(rf::set_passive_channel(&mut t, 14).is_none());
+    t.write16(0xc348, 1);
+    assert!(rf::set_passive_channel(&mut t, 12).is_none());
+    assert_eq!(t.rf[0][0x18] as u8, 13);
 }
