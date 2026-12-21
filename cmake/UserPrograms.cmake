@@ -1740,20 +1740,19 @@ if(ANYOS_ARCH STREQUAL "arm64")
   file(REMOVE "${SYSROOT_DIR}/System/etc/httpd/sites/default")
 endif()
 # ── Hardware firmware blobs (WiFi, Bluetooth) ──────────────────────────────
-# Copy firmware files from sysroot/ source tree into the build sysroot.
-# These are vendor-provided blobs required at runtime for WiFi/BT adapters.
-file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/Drivers/wifi")
-file(GLOB _FW_WIFI "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/wifi/*")
-foreach(_fw ${_FW_WIFI})
-  get_filename_component(_fname "${_fw}" NAME)
-  if(NOT EXISTS "${SYSROOT_DIR}/System/Drivers/wifi/${_fname}")
-    file(COPY "${_fw}" DESTINATION "${SYSROOT_DIR}/System/Drivers/wifi")
-  endif()
-endforeach()
-# Fetch the pinned Realtek binary at build time and verify its digest.
 set(RTL8852B_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/rtw8852b_fw-1.bin")
+set(NETWORK_FIRMWARE "${RTL8852B_FIRMWARE}")
+set(_wifi_manifest "${CMAKE_SOURCE_DIR}/drivers/network/wifi.sha256")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_wifi_manifest}")
+file(STRINGS "${_wifi_manifest}" _wifi_entries)
+set(_wifi_sources "")
+foreach(_entry IN LISTS _wifi_entries)
+  string(REGEX REPLACE "^[a-f0-9]+ +" "" _name "${_entry}")
+  list(APPEND _wifi_sources "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/wifi/${_name}")
+  list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/${_name}")
+endforeach()
 add_custom_command(
-  OUTPUT "${RTL8852B_FIRMWARE}"
+  OUTPUT ${NETWORK_FIRMWARE}
   COMMAND ${PYTHON_EXECUTABLE}
     "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
     --output "${RTL8852B_FIRMWARE}"
@@ -1761,8 +1760,8 @@ add_custom_command(
     "${SYSROOT_DIR}/.stamp"
     "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
     "${CMAKE_SOURCE_DIR}/kernel/src/drivers/network/rtw89/firmware.sha256"
-    "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt"
-  COMMENT "Staging verified RTL8852B firmware"
+    "${_wifi_manifest}" ${_wifi_sources}
+  COMMENT "Staging verified network firmware and licenses"
 )
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
   file(COPY "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README"

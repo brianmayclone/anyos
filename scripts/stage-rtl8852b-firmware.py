@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the pinned, redistributable RTL8852B firmware for an image build."""
+"""Stage verified Intel and Realtek firmware and license texts for an image build."""
 
 import argparse
 import base64
@@ -18,20 +18,35 @@ SHA256 = (Path(__file__).resolve().parents[1] /
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
-def stage(output: Path) -> None:
+def publish(output: Path, data: bytes) -> None:
+    if output.is_file() and output.read_bytes() == data:
+        return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(output.name + ".download")
+    try:
+        temporary.write_bytes(data)
+        os.replace(temporary, output)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+def stage(output: Path, root: Path = Path(__file__).resolve().parents[1]) -> None:
+    manifest = root / "drivers/network/wifi.sha256"
+    files = {}
+    for entry in manifest.read_text().splitlines():
+        expected, name = entry.split()
+        data = (root / "sysroot/System/Drivers/wifi" / name).read_bytes()
+        if digest(data) != expected:
+            raise ValueError(f"{name} does not match the pinned release")
+        files[name] = data
+    for name, data in files.items():
+        publish(output.parent / name, data)
     if output.is_file() and digest(output.read_bytes()) == SHA256:
         return
     with urllib.request.urlopen(URL, timeout=45) as response:
         firmware = base64.b64decode(response.read(), validate=True)
     if digest(firmware) != SHA256:
         raise ValueError("RTL8852B firmware digest does not match the pinned release")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output.with_name(output.name + ".download")
-    try:
-        temporary.write_bytes(firmware)
-        os.replace(temporary, output)
-    finally:
-        temporary.unlink(missing_ok=True)
+    publish(output, firmware)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

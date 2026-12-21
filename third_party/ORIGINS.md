@@ -8,6 +8,14 @@ Below are the upstream URLs and the commit hashes they were pinned to.
 | bearssl | https://www.bearssl.org/git/BearSSL | `3d9be2f60b7764e46836514bcd6e453abdfa864a` |
 | quake | https://github.com/id-Software/Quake | `bf4ac424ce754894ac8f1dae6a3981954bc9852d` |
 
+## Intel wireless firmware
+
+The four `iwlwifi-*.ucode` files in `sysroot/System/Drivers/wifi` match
+[linux-firmware 20250917](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/intel/iwlwifi/)
+byte for byte. The image includes the [Intel binary redistribution notice](../sysroot/System/Drivers/wifi/LICENCE.iwlwifi_firmware.txt)
+alongside them. [SHA-256 checksums](../drivers/network/wifi.sha256) cover
+these files and both firmware license texts.
+
 ## RTL8852B register tables
 
 `kernel/src/drivers/network/rtw89/rf_tables.rs` contains converted register
