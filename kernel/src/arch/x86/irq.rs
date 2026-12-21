@@ -78,6 +78,23 @@ pub fn unregister_irq(irq: u8) {
     }
 }
 
+/// Release only the specified handler, preserving any other shared user.
+pub fn unregister_handler(irq: u8, handler: IrqHandler) {
+    let index = irq as usize;
+    if index >= MAX_IRQS {
+        return;
+    }
+    let handler = handler as *mut ();
+    for slot in [&IRQ_HANDLERS[index], &IRQ_CHAIN[index]] {
+        if slot
+            .compare_exchange(handler, core::ptr::null_mut(), Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return;
+        }
+    }
+}
+
 /// Dispatch an IRQ to its registered handler(s).
 /// Returns true if at least one handler was found and called.
 pub fn dispatch_irq(irq: u8) -> bool {

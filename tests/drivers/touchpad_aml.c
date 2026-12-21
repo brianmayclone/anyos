@@ -306,9 +306,23 @@ int main(int argc, char **argv)
     uacpi_bool detected = 1;
     assert(anyos_firmware_discover(NULL, &detected, &offer) == UACPI_STATUS_OK);
     assert(offer == 0 && !detected && !powered && !gpio_registered);
+    assert(anyos_keyboard_result() != 1);
     tables(1, 1);
     assert(anyos_firmware_discover(NULL, &detected, &offer) == UACPI_STATUS_OK);
     assert(offer == 2 && !detected && !powered && !gpio_registered);
+    assert(anyos_keyboard_result() == 1);
+    size_t disabled;
+    for (disabled = 36; disabled + 5 < dsdt_len &&
+         memcmp(dsdt + disabled, "\x08" "KDIS", 5); ++disabled) {}
+    assert(disabled + 5 < dsdt_len && dsdt[disabled + 5] == 0);
+    dsdt[disabled + 5] = 1;
+    tables(1, 1);
+    assert(anyos_firmware_discover(NULL, &detected, NULL) == UACPI_STATUS_OK);
+    assert(anyos_keyboard_result() != 1);
+    dsdt[disabled + 5] = 0;
+    tables(0, 1);
+    assert(anyos_firmware_discover(NULL, &detected, NULL) == UACPI_STATUS_OK);
+    assert(anyos_keyboard_result() != 1);
     verify_enabled(1, 0x2c, 0x1234, "INTC1055");
     verify_enabled(0, 0x2d, 0x4321, "INTC1055");
     // Exercise the distinct four-window Alder Lake-N GPIO controller
@@ -357,16 +371,103 @@ int main(int argc, char **argv)
     assert(!powered && !gpio_registered && namespace_failure_logged);
     tables(1, 2);
     // Index(One, Zero, NullName) requires a String, Buffer or Package.
-    // The trailing Noop preserves the synthetic table length.
+    // An unrelated SSDT evaluation error must not hide the valid touchpad.
     const uint8_t incompatible_aml[] = {0x88, 0x01, 0x00, 0x00, 0xa3};
+    memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
+    checksum(&broken_ssdt, sizeof broken_ssdt, 9);
+    found = UACPI_FALSE;
+    memset(&info, 0, sizeof info);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.address == 0x2c && info.descriptor == 0x1234 && powered == 0x81);
+    assert(gpio_registered && !namespace_failure_logged);
+
+    // The real notebook fails because an SSDT accesses a blocked MMIO
+    // operation region. LNot(BERR) forces a read of the unmapped field.
+    tables(1, 2);
+    const uint8_t blocked_read[] = {0x92, 'B', 'E', 'R', 'R'};
+    memcpy(broken_ssdt.aml, blocked_read, sizeof blocked_read);
+    checksum(&broken_ssdt, sizeof broken_ssdt, 9);
+    found = UACPI_FALSE;
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.address == 0x2c && info.descriptor == 0x1234 && powered == 0x81);
+
+    // Continue loading later valid SSDTs after the tolerated failure.
+    tables(1, 2);
+    memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
+    checksum(&broken_ssdt, sizeof broken_ssdt, 9);
+    uint8_t entry[8];
+    memcpy(entry, xsdt.entries + 8, sizeof entry);
+    memcpy(xsdt.entries + 8, xsdt.entries + 16, sizeof entry);
+    memcpy(xsdt.entries + 16, entry, sizeof entry);
+    checksum(&xsdt, xsdt.hdr.length, 9);
+    found = UACPI_FALSE;
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.address == 0x2c && info.descriptor == 0x1234 && powered == 0x81);
+
+    // A completely declared candidate can precede a tolerated failure in
+    // its own SSDT. Quarantine that device before it can be powered.
+    size_t original_ssdt_len = ssdt_len;
+    assert(ssdt_len + sizeof incompatible_aml <= sizeof ssdt);
+    memcpy(ssdt + ssdt_len, incompatible_aml, sizeof incompatible_aml);
+    ssdt_len += sizeof incompatible_aml;
+    uint32_t new_len = ssdt_len;
+    memcpy(ssdt + 4, &new_len, sizeof new_len);
+    checksum(ssdt, ssdt_len, 9);
+    tables(1, 1);
+    found = UACPI_TRUE;
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    assert(!powered);
+    ssdt_len = original_ssdt_len;
+    new_len = ssdt_len;
+    memcpy(ssdt + 4, &new_len, sizeof new_len);
+    checksum(ssdt, ssdt_len, 9);
+
+    // A D0 transition changes the candidate's I2C address when CHNG is set.
+    // Degraded discovery must reject the changed tuple before publication.
+    size_t change;
+    for (change = 36; change + 5 < ssdt_len &&
+         memcmp(ssdt + change, "\x08" "CHNG", 5); ++change) {}
+    assert(change + 5 < ssdt_len && ssdt[change + 5] == 0);
+    ssdt[change + 5] = 1;
+    checksum(ssdt, ssdt_len, 9);
+    tables(1, 2);
     memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     found = UACPI_TRUE;
     assert(anyos_firmware_discover(&info, &found, NULL) ==
+           UACPI_STATUS_AML_INVALID_RESOURCE && !found);
+    ssdt[change + 5] = 0;
+    checksum(ssdt, ssdt_len, 9);
+
+    // The same semantic error remains fatal in the DSDT.
+    size_t original_dsdt_len = dsdt_len;
+    assert(dsdt_len + sizeof incompatible_aml <= sizeof dsdt);
+    memcpy(dsdt + dsdt_len, incompatible_aml, sizeof incompatible_aml);
+    dsdt_len += sizeof incompatible_aml;
+    new_len = dsdt_len;
+    memcpy(dsdt + 4, &new_len, sizeof new_len);
+    tables(1, 1);
+    found = UACPI_TRUE;
+    assert(anyos_firmware_discover(&info, &found, NULL) ==
            UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE && !found);
     assert(!powered && !gpio_registered && namespace_failure_logged);
+    assert(anyos_keyboard_result() != 1);
+    dsdt_len = original_dsdt_len;
+    new_len = dsdt_len;
+    memcpy(dsdt + 4, &new_len, sizeof new_len);
+    checksum(dsdt, dsdt_len, 9);
+
+    // A bad secondary-table checksum remains fatal.
+    tables(1, 2);
+    memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
+    checksum(&broken_ssdt, sizeof broken_ssdt, 9);
+    broken_ssdt.hdr.checksum ^= 1;
+    found = UACPI_TRUE;
+    assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);
+    assert(!powered && !gpio_registered);
     tables(1, 2);
     memcpy(broken_ssdt.hdr.signature, "PSDT", 4);
+    memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     found = UACPI_TRUE;
     assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);

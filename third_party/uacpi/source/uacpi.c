@@ -415,6 +415,39 @@ static uacpi_bool match_ssdt_or_psdt(struct uacpi_installed_table *tbl)
            uacpi_signatures_match(tbl->hdr.signature, ACPI_PSDT_SIGNATURE);
 }
 
+/* Optional platform setup in SSDTs can fail when operation-region access
+ * is restricted. Structural errors, timeouts and internal errors stay fatal.
+ * A caller opting in must revalidate resources before binding devices.
+ */
+static uacpi_bool tolerate_ssdt_failure(
+    struct acpi_sdt_hdr *hdr, uacpi_status ret
+)
+{
+    if (!uacpi_check_flag(UACPI_FLAG_SSDT_LOAD_TOLERANT) ||
+        !uacpi_signatures_match(hdr->signature, ACPI_SSDT_SIGNATURE))
+        return UACPI_FALSE;
+
+    switch (ret) {
+    case UACPI_STATUS_MAPPING_FAILED:
+    case UACPI_STATUS_UNIMPLEMENTED:
+    case UACPI_STATUS_NO_HANDLER:
+    case UACPI_STATUS_DENIED:
+    case UACPI_STATUS_AML_UNDEFINED_REFERENCE:
+    case UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE:
+        return UACPI_TRUE;
+    default:
+        return UACPI_FALSE;
+    }
+}
+
+static uacpi_bool degraded_namespace;
+
+uacpi_bool anyos_namespace_degraded(void)
+{
+    return uacpi_get_current_init_level() >= UACPI_INIT_LEVEL_NAMESPACE_LOADED &&
+           degraded_namespace;
+}
+
 static uacpi_u64 elapsed_ms(uacpi_u64 begin_ns, uacpi_u64 end_ns)
 {
     return (end_ns - begin_ns) / (1000ull * 1000ull);
@@ -462,6 +495,7 @@ uacpi_status uacpi_namespace_load(void)
         goto out_fatal_error;
 #endif
 
+    degraded_namespace = UACPI_FALSE;
     begin_ts = uacpi_kernel_get_nanoseconds_since_boot();
 
     ret = uacpi_table_find_by_signature(ACPI_DSDT_SIGNATURE, &tbl);
@@ -491,12 +525,29 @@ uacpi_status uacpi_namespace_load(void)
             break;
         }
 
+        uacpi_bool track = uacpi_check_flag(UACPI_FLAG_SSDT_LOAD_TOLERANT) &&
+            uacpi_signatures_match(tbl.hdr->signature, ACPI_SSDT_SIGNATURE);
+        if (track)
+            anyos_ssdt_begin();
         ret = uacpi_table_load_with_cause(tbl.index, UACPI_TABLE_LOAD_CAUSE_INIT);
+        if (track) {
+            uacpi_status end = anyos_ssdt_end(ret != UACPI_STATUS_OK);
+            if (end != UACPI_STATUS_OK) {
+                uacpi_table_unref(&tbl);
+                ret = end;
+                goto out_fatal_error;
+            }
+        }
         if (uacpi_unlikely_error(ret)) {
+            uacpi_bool tolerate = tolerate_ssdt_failure(tbl.hdr, ret);
             trace_table_load_failure(tbl.hdr, UACPI_LOG_WARN, ret);
-            if (uacpi_check_flag(UACPI_FLAG_AML_LOAD_FATAL)) {
+            if (uacpi_check_flag(UACPI_FLAG_AML_LOAD_FATAL) && !tolerate) {
                 uacpi_table_unref(&tbl);
                 goto out_fatal_error;
+            }
+            if (tolerate) {
+                uacpi_warn("continuing after secondary SSDT AML error");
+                degraded_namespace = UACPI_TRUE;
             }
             st.failure_counter++;
         }
@@ -755,6 +806,10 @@ uacpi_status uacpi_eval(
         node = parent;
     }
 
+    if (!anyos_node_usable(node)) {
+        ret = UACPI_STATUS_DENIED;
+        goto out_read_unlock;
+    }
     obj = uacpi_namespace_node_get_object(node);
     if (uacpi_unlikely(obj == UACPI_NULL)) {
         ret = UACPI_STATUS_INVALID_ARGUMENT;

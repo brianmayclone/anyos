@@ -2,6 +2,9 @@
 // its resource methods live in a later SSDT.
 DefinitionBlock ("", "DSDT", 2, "ANYOS", "DYNAMICP", 1)
 {
+    // This firmware range is intentionally absent from the host map.
+    OperationRegion (BADM, SystemMemory, 0xDEAD0000, One)
+    Field (BADM, ByteAcc, NoLock, Preserve) { BERR, 8 }
     Scope (\_SB) {
         Name (DMOD, One)
         Name (CMOD, Zero)
@@ -39,6 +42,36 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "DYNAMICP", 1)
             }
             Method (_ON, 0, Serialized) { Or (PWON, 0x80, PWON) }
             Method (_OFF, 0, Serialized) { And (PWON, 0x7F, PWON) }
+        }
+        Name (KDIS, Zero)
+        Device (KPAR) {
+            Name (_HID, "TEST0002")
+            Method (_STA, 0, NotSerialized) {
+                If (\_SB.KDIS) { Return (Zero) }
+                Return (0x0F)
+            }
+            Device (KBD0) {
+                Name (_HID, "MSFT0001")
+                Name (_CID, Package () { EisaId ("PNP0303") })
+                Method (_STA, 0, NotSerialized) {
+                    If (LEqual (DMOD, Ones)) { Return (Zero) }
+                    Return (0x0F)
+                }
+                Name (KRES, ResourceTemplate () {
+                    IO (Decode16, 0x60, 0x60, 1, 1)
+                    IO (Decode16, 0x64, 0x64, 1, 1)
+                    IRQ (Edge, ActiveHigh, Exclusive) { 1 }
+                })
+                Name (BRES, ResourceTemplate () {
+                    IO (Decode16, 0x60, 0x60, 1, 1)
+                    IO (Decode16, 0x64, 0x64, 1, 1)
+                    IRQ (Edge, ActiveHigh, Exclusive) { 3 }
+                })
+                Method (_CRS, 0, NotSerialized) {
+                    If (DMOD) { Return (KRES) }
+                    Return (BRES)
+                }
+            }
         }
         Device (OTHR) {
             Name (_HID, "TEST9999")

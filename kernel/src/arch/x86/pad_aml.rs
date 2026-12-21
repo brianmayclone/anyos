@@ -38,6 +38,7 @@ struct PadInfo {
 
 extern "C" {
     fn anyos_request_power();
+    fn anyos_keyboard_result() -> u8;
     fn anyos_firmware_discover(out: *mut PadInfo, found: *mut u8, usb4: *mut u8) -> u32;
 }
 
@@ -86,6 +87,19 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
             if has_usb4() { &mut offer } else { core::ptr::null_mut() },
         )
     };
+    // AML runs after scheduler startup. A validated keyboard can recover
+    // a skipped probe, but must never reinitialize an active controller.
+    let keyboard = unsafe { anyos_keyboard_result() };
+    crate::serial_verbose_println!("PS/2 ACPI: {}", match keyboard {
+        1 => "enabled, ports 60/64 IRQ1",
+        2 => "disabled or _STA unavailable",
+        3 => "unsupported resources or enumeration failure",
+        4 => "multiple active devices",
+        _ => "no confirmed keyboard",
+    });
+    if keyboard == 1 {
+        crate::boot::retry_acpi_keyboard();
+    }
     if power {
         crate::task::scheduler::spawn(super::acpi_pm::power_worker, 20, "acpi_power");
     }

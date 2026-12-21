@@ -11,6 +11,7 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "DYNAMICS", 1)
             Method (_CID, 0, NotSerialized) { Return (Package () { "PNP0C50" }) }
             Name (BADR, Zero)
             Name (HREG, Zero)
+            Name (CHNG, Zero)
             OperationRegion (GPMM, SystemMemory, 0xFD6E0000, One)
             Field (GPMM, ByteAcc, NoLock, Preserve) { GSEL, 8 }
             Method (_INI, 0, NotSerialized) {
@@ -41,6 +42,9 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "DYNAMICS", 1)
             Name (_DEP, Package () { \_SB.PCI0.GPIO })
             Method (_PS0, 0, Serialized) {
                 Or (\_SB.PWON, One, \_SB.PWON)
+                If (CHNG) {
+                    Store (0x2D, BADR)
+                }
             }
             Method (_PS3, 0, Serialized) {
                 And (\_SB.PWON, 0xFE, \_SB.PWON)

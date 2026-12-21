@@ -183,7 +183,7 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
     drivers::hal::probe_and_bind_all();
     // USB legacy emulation can own ports 60/64 until the native PCI
     // drivers complete firmware handoff. Keep IRQ1/12 masked until then.
-    register_input_irqs(has_acpi);
+    register_input_irqs(has_acpi, false);
     crate::drivers::rsod::stage(&"Legacy devices");
     drivers::hal::register_legacy_devices();
     drivers::hal::print_devices();
@@ -196,19 +196,32 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
     net::init();
 }
 
-fn register_input_irqs(has_acpi: bool) {
+static ACPI_KEYBOARD_RETRY: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Called by the AML worker after positive keyboard resource validation.
+pub(crate) fn retry_acpi_keyboard() {
+    if ACPI_KEYBOARD_RETRY.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        register_input_irqs(true, true);
+    }
+}
+
+fn register_input_irqs(has_acpi: bool, dynamic: bool) {
     let disabled = crate::boot::NO_PS2.load(core::sync::atomic::Ordering::Relaxed);
     let fadt = arch::x86::acpi_pm::get_fadt();
     let uefi = crate::boot::UEFI_AT_KEYBOARD.load(core::sync::atomic::Ordering::Relaxed);
     let aml = arch::x86::acpi_pm::has_at_keyboard();
     let absent = fadt.and_then(|f| f.i8042_present) == Some(false);
     let requested = crate::boot::PROBE_PS2.load(core::sync::atomic::Ordering::Relaxed);
-    let probe = drivers::input::ps2::should_probe(disabled, absent, uefi, aml, requested);
-    crate::serial_verbose_println!("[BOOT] PS/2 FADT absent={} UEFI keyboard={} AML keyboard={} requested={}", absent, uefi, aml, requested);
+    let probe = drivers::input::ps2::should_probe(disabled, absent, uefi, aml || dynamic, requested);
+    crate::serial_verbose_println!("[BOOT] PS/2 FADT absent={} UEFI keyboard={} AML keyboard={} requested={}", absent, uefi, aml || dynamic, requested);
     let mut detected = (false, false);
     let mut keyboard = false;
     let mut mouse = false;
     if !probe {
+        if !disabled && absent && !dynamic {
+            ACPI_KEYBOARD_RETRY.store(true, core::sync::atomic::Ordering::Release);
+        }
         drivers::rsod::stage(&"Skipping legacy PS/2 input");
         serial_println!(
             "[BOOT] PS/2 controller skipped ({})",
@@ -216,9 +229,14 @@ fn register_input_irqs(has_acpi: bool) {
         );
     } else {
         drivers::rsod::stage(&"PS/2 controller status");
-        let handoff = requested && uefi;
+        // Install the handlers before activating either controller port.
+        // Keep legacy service disabled while polling command replies, even
+        // if a PCI device already uses a shared line.
+        let keyboard_registered = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
+        let mouse_registered = arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
+        let handoff = (requested && uefi) || dynamic;
         let devices = if handoff {
-            serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX off)");
+            serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX first)");
             drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |stage| {
                 drivers::rsod::stage(stage);
                 serial_println!("[BOOT] {}", *stage);
@@ -229,7 +247,7 @@ fn register_input_irqs(has_acpi: bool) {
         if let Some(devices) = devices {
             detected = (devices.keyboard, devices.mouse.is_some());
             if devices.keyboard {
-                keyboard = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
+                keyboard = keyboard_registered;
                 crate::serial_verbose_println!(
                     "[OK] PS/2 keyboard initialized (translated set 1, IRQ1 registered={})", keyboard
                 );
@@ -238,12 +256,19 @@ fn register_input_irqs(has_acpi: bool) {
             }
             if let Some(id) = devices.mouse {
                 drivers::input::mouse::set_device_id(id);
-                mouse = arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
-            } else if !handoff {
+                mouse = mouse_registered;
+                serial_println!("[BOOT] PS/2 mouse initialized (IRQ12 registered={})", mouse);
+            } else {
                 serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
             }
         } else {
             serial_println!("[BOOT] PS/2 controller unavailable, leaving IRQ1/12 masked");
+        }
+        if keyboard_registered && !detected.0 {
+            arch::x86::irq::unregister_handler(1, drivers::input::keyboard::irq_handler);
+        }
+        if mouse_registered && !detected.1 {
+            arch::x86::irq::unregister_handler(12, drivers::input::mouse::irq_handler);
         }
     }
 
@@ -252,6 +277,7 @@ fn register_input_irqs(has_acpi: bool) {
     } else {
         arch::x86::pic::unmask
     };
+    drivers::input::legacy::enable(detected.0, detected.1);
     if keyboard {
         drivers::rsod::stage(&"Keyboard IRQ routing");
         unmask(1);
@@ -261,8 +287,7 @@ fn register_input_irqs(has_acpi: bool) {
         unmask(12);
     }
     // A full IRQ chain can still use the timer-driven fallback.
-    drivers::input::legacy::enable(detected.0, detected.1);
-    drivers::input::legacy::request_late_enable(requested && uefi && detected.0 && !detected.1);
+    drivers::input::legacy::request_late_enable((requested && uefi || dynamic) && detected.0);
     drivers::input::legacy::service();
 }
 

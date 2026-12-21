@@ -110,7 +110,11 @@ On a normal boot, anyOS checks UEFI text input device paths and ACPI keyboard
 IDs before accepting a negative FADT controller flag. A matching keyboard
 allows the [i8042 driver](../kernel/src/drivers/input/ps2.rs) to probe both
 ports after PCI handoff. Static ACPI compatible-ID packages are checked
-alongside single IDs. The explicit **P** opt-out still takes precedence.
+alongside single IDs. After the scheduler starts, the AML worker checks
+keyboard IDs, device and parent status and current resources. A single
+enabled AT keyboard at ports 0x60 and 0x64 with edge-triggered, active-high
+IRQ1 can trigger a probe skipped due to the FADT. Active keyboards are
+left alone. The explicit **P** opt-out still takes precedence.
 The driver tolerates rejected optional commands, restores each responding
 port and sends Caps Lock LED updates without waiting in an interrupt handler.
 The PIT and bootstrap CPU's local APIC timer share one rate-limited check
@@ -125,7 +129,9 @@ parameter transaction or failed activation triggers a reset and self-test.
 On the first Setup query, K can re-enable the keyboard port and scanning
 once if no scan data or previous LED command was observed. **late=ACK**
 confirms the command response. That response alone may trigger IRQ1.
-The PS/2 mouse port stays disabled during this test. Native
+The kernel registers handlers before activating the ports. K probes AUX first,
+inhibits it during keyboard commands and restores a responding mouse.
+Command replies are polled before the kernel unmasks the input IRQs. Native
 set 1 without controller translation is unverified. Without an AT path,
 K requests the bounded standard probe. Both modes leave I²C enabled.
 
@@ -193,9 +199,12 @@ decode counters are marked unavailable.
 
 The installer and installed kernel use the same HID-over-I²C worker. It loads the validated DSDT, SSDTs and PSDTs into
 a uACPI namespace and evaluates the matching device's status, initialization,
-current resources and HID descriptor register. Discovery requires a validated
-namespace, including the tables that can provide device initialization or
-power methods.
+current resources and HID descriptor register. Invalid checksums, DSDT and PSDT failures remain fatal.
+After selected secondary SSDT evaluation failures, the worker continues
+in a restricted mode. It excludes namespace entries created by the failed
+table. Earlier writes to existing objects or hardware cannot be undone.
+It skips USB4 negotiation, Wi-Fi board discovery and
+dynamic battery polling and rechecks touchpad resources after power-up.
 Discovery requires one valid HID device on a supported Intel PCI function
 on segment and bus zero or an AMD ACPI platform controller.
 The worker can enable power resources from its D0 list in order and invoke

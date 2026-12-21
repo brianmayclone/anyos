@@ -32,6 +32,53 @@ predefined_namespaces[UACPI_PREDEFINED_NAMESPACE_MAX + 1] = {
 };
 
 static struct uacpi_rw_lock namespace_lock;
+static uacpi_bool tracking_ssdt;
+
+/* Table loading is serial, before the namespace is published to drivers. */
+void anyos_ssdt_begin(void)
+{
+    tracking_ssdt = UACPI_TRUE;
+}
+
+uacpi_status anyos_ssdt_end(uacpi_bool failed)
+{
+    tracking_ssdt = UACPI_FALSE;
+    uacpi_status st = uacpi_namespace_write_lock();
+    if (st != UACPI_STATUS_OK)
+        return st;
+    /* Iterative traversal needs no extra stack or allocations. */
+    uacpi_namespace_node *root = uacpi_namespace_root();
+    uacpi_namespace_node *node = root;
+    for (;;) {
+        if (node->flags & UACPI_NAMESPACE_NODE_FLAG_PENDING_SSDT) {
+            node->flags &= ~UACPI_NAMESPACE_NODE_FLAG_PENDING_SSDT;
+            if (failed)
+                node->flags |= UACPI_NAMESPACE_NODE_FLAG_FAILED_SSDT;
+        }
+        if (node->child) {
+            node = node->child;
+            continue;
+        }
+        while (node != root && !node->next)
+            node = node->parent;
+        if (node == root)
+            break;
+        node = node->next;
+    }
+    return uacpi_namespace_write_unlock();
+}
+
+uacpi_bool anyos_node_usable(uacpi_namespace_node *node)
+{
+    if (!node)
+        return UACPI_FALSE;
+    for (; node; node = node->parent) {
+        if (node->flags & (UACPI_NAMESPACE_NODE_FLAG_FAILED_SSDT |
+                           UACPI_NAMESPACE_NODE_FLAG_DANGLING))
+            return UACPI_FALSE;
+    }
+    return UACPI_TRUE;
+}
 
 uacpi_status uacpi_namespace_read_lock(void)
 {
@@ -329,6 +376,8 @@ uacpi_status uacpi_namespace_node_install(
     }
 
     node->parent = parent;
+    if (tracking_ssdt)
+        node->flags |= UACPI_NAMESPACE_NODE_FLAG_PENDING_SSDT;
     return UACPI_STATUS_OK;
 }
 
@@ -607,6 +656,11 @@ out:
 
     if (cur_node == UACPI_NULL) {
         ret = UACPI_STATUS_NOT_FOUND;
+        goto out_read_unlock;
+    }
+
+    if (!anyos_node_usable(cur_node)) {
+        ret = UACPI_STATUS_DENIED;
         goto out_read_unlock;
     }
 

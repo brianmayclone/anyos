@@ -23,7 +23,7 @@ struct pad_info {
 static uacpi_bool usable(uacpi_namespace_node *node)
 {
     uacpi_u32 sta;
-    return uacpi_eval_sta(node, &sta) == UACPI_STATUS_OK && (sta & 11) == 11;
+    return anyos_node_usable(node) && uacpi_eval_sta(node, &sta) == UACPI_STATUS_OK && (sta & 11) == 11;
 }
 
 #include "../../../../../drivers/input/amd_i2c.h"
@@ -288,7 +288,7 @@ static uacpi_iteration_decision candidate(void *user, uacpi_namespace_node *node
     uacpi_namespace_node *parent = uacpi_namespace_node_parent(node);
     uacpi_namespace_node *bus, *gpio = UACPI_NULL;
     static const char *ids[] = {"PNP0C50", "ACPI0C50", UACPI_NULL};
-    if (!uacpi_device_matches_pnp_id(node, ids))
+    if (!anyos_node_usable(node) || !uacpi_device_matches_pnp_id(node, ids))
         return UACPI_ITERATION_DECISION_CONTINUE;
     uacpi_bool amd = amd_pad_bus(parent, &info.arbitrated);
     if (!amd && !supported_bus(parent, &info.slot, &info.function))
@@ -403,11 +403,11 @@ static uacpi_status dependencies(uacpi_namespace_node *node,
     return st;
 }
 
+#include "keyboard.h"
 #include "../../../../../drivers/usb4/osc.h"
 #include "../../../../../drivers/network/iwl_wifi/board.h"
 
-/* Keep the failing phase alongside the interpreter's table/method trace.
-   Never continue discovery with a partially loaded namespace. */
+/* Keep the failing phase alongside the interpreter's table/method trace. */
 static uacpi_status discovery_failure(const char *phase, uacpi_status status)
 {
     uacpi_kernel_log(UACPI_LOG_ERROR, phase);
@@ -421,15 +421,24 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     const char *phase = "I2C-HID: AML device enumeration failed";
     struct scan scan = {.out = out};
     *found = UACPI_FALSE;
+    keyboard_result = KBD_NONE;
     uacpi_context_set_loop_timeout(2);
     uacpi_context_set_max_call_stack_depth(32);
     st = uacpi_initialize(UACPI_FLAG_BAD_CSUM_FATAL | UACPI_FLAG_NO_ACPI_MODE |
-                          UACPI_FLAG_AML_LOAD_FATAL);
+                          UACPI_FLAG_AML_LOAD_FATAL | UACPI_FLAG_SSDT_LOAD_TOLERANT);
     if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML initialization failed", st);
     st = uacpi_namespace_load();
     if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML namespace load failed", st);
-    if (usb4) *usb4 = usb4_osc_probe();
-    quz_collect();
+    uacpi_bool degraded = anyos_namespace_degraded();
+    anyos_keyboard_scan();
+    if (degraded) {
+        uacpi_kernel_log(UACPI_LOG_WARN,
+            "I2C-HID: AML degraded; rechecking input resources, other discovery skipped");
+        if (usb4) *usb4 = 0;
+    } else {
+        if (usb4) *usb4 = usb4_osc_probe();
+        quz_collect();
+    }
     if (!out) goto done;
     // The interpreter is ready at NAMESPACE_LOADED. Calling the full
     // namespace initializer here would touch devices already in use.
@@ -469,7 +478,7 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
         st = UACPI_STATUS_AML_INVALID_RESOURCE;
         goto done;
     }
-    if (out->amd_base) {
+    if (out->amd_base || degraded) {
         phase = "I2C-HID: AML resource recheck failed";
         // Dynamic _CRS methods can select a different bus or IRQ after D0.
         struct pad_info current = {.amd_base = out->amd_base, .arbitrated = out->arbitrated};
@@ -478,10 +487,19 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
             !resources(&scan.initialized, scan.pad, &current, &bus, &gpio) ||
             bus != scan.bus || gpio != scan.gpio || current.pin != out->pin ||
             current.active_high != out->active_high ||
-            current.regions[0][1] != out->regions[0][1] || current.address != out->address ||
+            current.gpio != out->gpio || current.slot != out->slot ||
+            current.function != out->function || current.shared_parent != out->shared_parent ||
+            current.address != out->address ||
             current.hz != out->hz || current.gsi != out->gsi) {
             st = UACPI_STATUS_AML_INVALID_RESOURCE;
             goto done;
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            if (current.regions[i][0] != out->regions[i][0] ||
+                current.regions[i][1] != out->regions[i][1]) {
+                st = UACPI_STATUS_AML_INVALID_RESOURCE;
+                goto done;
+            }
         }
         for (unsigned i = 0; i < sizeof current.controller; ++i) {
             if (current.controller[i] != out->controller[i]) {
@@ -493,7 +511,7 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     *found = UACPI_TRUE;
 done:
     /* The power worker is the sole namespace user after this handoff. */
-    if (power_bus.requested) power_bus.retained = UACPI_TRUE;
+    if (power_bus.requested && !degraded) power_bus.retained = UACPI_TRUE;
     else uacpi_state_reset();
     return st == UACPI_STATUS_OK ? st : discovery_failure(phase, st);
 }

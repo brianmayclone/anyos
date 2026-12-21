@@ -202,12 +202,14 @@ impl<T: Io> Controller<'_, T> {
     fn prepare_firmware_keyboard(
         &mut self,
         stage: &mut impl FnMut(&'static &'static str),
+        mouse: bool,
     ) -> Option<()> {
         stage(&"PS/2 firmware keyboard handoff");
         self.command(0xad)?;
         self.command(0xa7)?;
         self.drain()?;
         let config = (self.read_config()? & !IRQ_MOUSE)
+            | if mouse { IRQ_MOUSE } else { 0 }
             | IRQ_KEYBOARD
             | CLOCK_KEYBOARD_DISABLED
             | CLOCK_MOUSE_DISABLED
@@ -336,7 +338,7 @@ pub(crate) fn probe_firmware_keyboard(
     mut stage: impl FnMut(&'static &'static str),
 ) -> Option<Devices> {
     let mut controller = Controller { io };
-    controller.prepare_firmware_keyboard(&mut stage)?;
+    controller.prepare_firmware_keyboard(&mut stage, false)?;
     controller.reset_keyboard(&mut stage)?;
     stage(&"PS/2 firmware keyboard reporting");
     controller.device_command(false, 0xf4)?;
@@ -350,31 +352,64 @@ pub(crate) fn probe_translated_keyboard(
     mut stage: impl FnMut(&'static &'static str),
 ) -> Option<Devices> {
     let mut controller = Controller { io };
-    controller.prepare_firmware_keyboard(&mut stage)?;
-    stage(&"PS/2 keyboard translated initialization");
-    // F5 deactivates reporting and restores defaults. Some embedded
-    // controllers refuse it but still accept the remaining commands.
-    if controller.device_command(false, 0xf5).is_none() {
-        stage(&"PS/2 keyboard deactivate failed");
+    controller.command(0xad)?;
+    controller.command(0xa7)?;
+    controller.drain()?;
+    let config = (controller.read_config()? & !(IRQ_KEYBOARD | IRQ_MOUSE))
+        | CLOCK_KEYBOARD_DISABLED
+        | CLOCK_MOUSE_DISABLED
+        | TRANSLATE;
+    controller.write_config(config)?;
+    // Probe AUX first, as Linux does. During keyboard exchanges keep AUX
+    // inhibited. Restore any responding mouse after keyboard activation.
+    let mouse = controller.probe_mouse(&mut stage);
+    controller.prepare_firmware_keyboard(&mut stage, mouse.is_some())?;
+    let keyboard = controller.init_translated_keyboard(&mut stage, mouse.is_some()).is_some();
+    if !keyboard {
+        controller.command(0xad)?;
+        controller.drain()?;
+        controller.write_config(config | if mouse.is_some() { IRQ_MOUSE } else { 0 })?;
     }
-    let settings = match controller.optional_keyboard_setting(0xed, 0) {
-        Some(true) => controller.optional_keyboard_setting(0xf3, 0),
-        other => other,
-    };
-    if let Some(configured) = settings {
-        if !configured {
-            stage(&"PS/2 keyboard optional setting rejected");
+    if mouse.is_some() {
+        controller.command(0xa8)?;
+    }
+    Some(Devices { keyboard, mouse })
+}
+
+impl<T: Io> Controller<'_, T> {
+    fn init_translated_keyboard(
+        &mut self,
+        stage: &mut impl FnMut(&'static &'static str),
+        mouse: bool,
+    ) -> Option<()> {
+        stage(&"PS/2 keyboard translated initialization");
+        // F5 deactivates reporting and restores defaults. Some embedded
+        // controllers refuse it but still accept the remaining commands.
+        if self.device_command(false, 0xf5).is_none() {
+            stage(&"PS/2 keyboard deactivate failed");
         }
+        let settings = match self.optional_keyboard_setting(0xed, 0) {
+            Some(true) => self.optional_keyboard_setting(0xf3, 0),
+            other => other,
+        };
+        if let Some(configured) = settings {
+            if !configured {
+                stage(&"PS/2 keyboard optional setting rejected");
+            }
+            stage(&"PS/2 firmware keyboard reporting");
+            if self.device_command(false, 0xf4).is_some() {
+                stage(&"PS/2 keyboard translated initialization passed");
+                return Some(());
+            }
+        }
+        // A lost command or parameter ACK may leave a parameter outstanding.
+        // Never issue F4 into that uncertain state. Recover by requiring a BAT.
+        stage(&"PS/2 keyboard translated initialization failed, resetting");
+        self.prepare_firmware_keyboard(stage, mouse)?;
+        self.reset_keyboard(stage)?;
         stage(&"PS/2 firmware keyboard reporting");
-        if controller.device_command(false, 0xf4).is_some() {
-            stage(&"PS/2 keyboard translated initialization passed");
-            return Some(Devices { keyboard: true, mouse: None });
-        }
+        self.device_command(false, 0xf4)
     }
-    // A lost command or parameter ACK may leave a parameter outstanding.
-    // Never issue F4 into that uncertain state. Recover by requiring a BAT.
-    stage(&"PS/2 keyboard translated initialization failed, resetting");
-    probe_firmware_keyboard(io, stage)
 }
 
 /// A missing FADT bit is weaker evidence than a device enumerated by

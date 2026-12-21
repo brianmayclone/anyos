@@ -712,7 +712,14 @@ static uacpi_status verify_and_install_table(
     if (uacpi_signatures_match(hdr->signature, ACPI_FACS_SIGNATURE)) {
         flags |= UACPI_TABLE_CSUM_CHECKED;
     } else if (uacpi_check_flag(UACPI_FLAG_PROACTIVE_TBL_CSUM) || is_fadt ||
-               out_table != UACPI_NULL) {
+               out_table != UACPI_NULL ||
+               (uacpi_check_flag(UACPI_FLAG_SSDT_LOAD_TOLERANT) &&
+                (uacpi_signatures_match(hdr->signature, ACPI_DSDT_SIGNATURE) ||
+                 uacpi_signatures_match(hdr->signature, ACPI_SSDT_SIGNATURE) ||
+                 uacpi_signatures_match(hdr->signature, ACPI_PSDT_SIGNATURE)))) {
+        /* anyOS permits selected AML evaluation failures, so validate every
+         * AML table before execution. A corrupt blob must never be skipped
+         * by the normal lazy table lookup path. */
         void *mapping = virt_addr;
 
         // We may already have a valid mapping, reuse it if we do
@@ -859,6 +866,10 @@ out:
 
     if (virt != UACPI_NULL)
         uacpi_kernel_unmap(virt, hdr.length);
+    /* The restricted-loading policy must propagate physical installation
+     * failures; otherwise even a known corrupt SSDT disappears silently. */
+    if (uacpi_check_flag(UACPI_FLAG_SSDT_LOAD_TOLERANT))
+        return ret;
     return UACPI_STATUS_OK;
 }
 
@@ -1070,7 +1081,8 @@ static uacpi_iteration_decision do_search_tables(
      * Don't abort nor propagate bad checksums, just pretend this table never
      * existed and go on with the search.
      */
-    if (ret == UACPI_STATUS_BAD_CHECKSUM)
+    if (ret == UACPI_STATUS_BAD_CHECKSUM &&
+        !uacpi_check_flag(UACPI_FLAG_SSDT_LOAD_TOLERANT))
         return UACPI_ITERATION_DECISION_CONTINUE;
 
     ctx->status = ret;

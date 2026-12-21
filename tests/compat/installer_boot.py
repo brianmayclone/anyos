@@ -56,7 +56,7 @@ def boot(iso, out, firmware, raw, keys, expected):
         media.extend(["-device", "usb-kbd", "-device", "usb-mouse"])
     if expected == "absent":
         media.extend(["-machine", "pc,i8042=off"])
-    if raw and expected == "verbose":
+    if raw and expected in ("verbose", "probeps2"):
         media.extend(["-machine", "pc,vmport=off"])
     cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
            "-m", "4096", "-display", "none", "-vga", "std", "-nic", "none",
@@ -130,17 +130,15 @@ def boot(iso, out, firmware, raw, keys, expected):
             else:
                 assert b"PS/2 keyboard initialized" in data, serial
                 if expected == "probeps2" and b"atkbd" in flags:
-                    assert b"PS/2 firmware keyboard handoff (AUX off)" in data, serial
+                    assert b"PS/2 firmware keyboard handoff (AUX first)" in data, serial
                     assert b"PS/2 keyboard translated initialization passed" in data, serial
-                    assert b"PS/2 mouse initialized" not in data, serial
-                else:
-                    assert b"PS/2 mouse initialized" in data, serial
+                assert b"PS/2 mouse initialized" in data, serial
             assert (b"nogui" in flags) == (expected == "text")
             assert b"Thread Crash Report" not in data and b"KERNEL PANIC" not in data
             assert vm.poll() is None
             if expected == "text":
                 check_text_keyboard(monitor, out)
-            if raw and expected == "verbose":
+            if raw and expected in ("verbose", "probeps2"):
                 # Exercise the relative PS/2 path without USB or absolute VM input.
                 monitor.sendall(b"mouse_move 45 12\n")
                 time.sleep(0.5)

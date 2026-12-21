@@ -9,6 +9,8 @@
 mod arm64;
 #[cfg(target_arch = "x86_64")]
 mod x86;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use x86::retry_acpi_keyboard;
 
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 

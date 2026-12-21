@@ -106,8 +106,12 @@ uacpi_bool uacpi_table_subsystem_available(void);
  */
 #define UACPI_FLAG_PROACTIVE_TBL_CSUM (1ull << 5)
 
-/* anyOS: refuse to evaluate devices in a partially loaded namespace. */
+/* anyOS: abort namespace loading on any AML table failure. */
 #define UACPI_FLAG_AML_LOAD_FATAL (1ull << 6)
+
+/* Permit selected runtime evaluation failures in secondary SSDTs only. */
+#define UACPI_FLAG_SSDT_LOAD_TOLERANT (1ull << 7)
+uacpi_bool anyos_namespace_degraded(void);
 
 /**
  * Returns UACPI_TRUE via 'out_value' if the current platform is reduced ACPI

@@ -24,6 +24,13 @@
  */
 #define UACPI_NAMESPACE_NODE_FLAG_TEMPORARY (1u << 2)
 
+/* anyOS: nodes created while loading a recoverable secondary table. */
+#define UACPI_NAMESPACE_NODE_FLAG_PENDING_SSDT (1u << 3)
+#define UACPI_NAMESPACE_NODE_FLAG_FAILED_SSDT (1u << 4)
+
+void anyos_ssdt_begin(void);
+uacpi_status anyos_ssdt_end(uacpi_bool failed);
+
 typedef struct uacpi_namespace_node {
     struct uacpi_shareable shareable;
     uacpi_object_name name;

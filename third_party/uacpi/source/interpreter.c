@@ -585,6 +585,8 @@ static uacpi_status resolve_name_string(
             return ret;
 
         parent = cur_node;
+        if (!anyos_node_usable(parent))
+            return UACPI_STATUS_DENIED;
         cur_node = uacpi_namespace_node_find_sub_node(parent, name);
 
         switch (behavior) {
@@ -630,8 +632,11 @@ out:
     cursor += namesegs * 4;
     frame->code_offset = cursor - frame->method->code;
 
-    if (uacpi_likely_success(ret) && behavior == RESOLVE_FAIL_IF_DOESNT_EXIST)
+    if (uacpi_likely_success(ret) && behavior == RESOLVE_FAIL_IF_DOESNT_EXIST) {
+        if (!anyos_node_usable(cur_node))
+            return UACPI_STATUS_DENIED;
         uacpi_shareable_ref(cur_node);
+    }
 
     *out_node = cur_node;
     return ret;

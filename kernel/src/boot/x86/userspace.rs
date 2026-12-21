@@ -63,6 +63,8 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     } else if crate::arch::x86::pad_aml::has_usb4()
         || crate::arch::x86::acpi_pm::has_power_methods()
         || drivers::network::iwl_wifi::needs_board()
+        || (!crate::boot::NO_PS2.load(Ordering::Relaxed)
+            && crate::arch::x86::acpi_pm::get_fadt().and_then(|f| f.i8042_present) == Some(false))
     {
         task::scheduler::spawn(crate::arch::x86::pad_aml::firmware_worker, 50, "acpi_aml");
     }

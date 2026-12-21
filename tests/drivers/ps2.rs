@@ -426,11 +426,13 @@ fn translated_keyboard_uses_laptop_command_sequence() {
     let mut stages = Vec::new();
     let devices = ps2::probe_translated_keyboard(&mut io, |stage| stages.push(*stage)).unwrap();
     assert!(devices.keyboard && io.scanning);
-    assert_eq!(devices.mouse, None);
+    assert_eq!(devices.mouse, Some(3));
     assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0, 0xf3, 0, 0xf4]);
     assert_eq!(io.scan_set, 2);
-    assert_eq!(io.config, 0x65);
-    assert!(io.aux_inhibited && !io.keyboard_inhibited);
+    assert_eq!(io.config, 0x47);
+    assert!(!io.aux_inhibited && !io.keyboard_inhibited);
+    assert!(stages.iter().position(|s| *s == "PS/2 auxiliary port").unwrap()
+        < stages.iter().position(|s| *s == "PS/2 keyboard translated initialization").unwrap());
     assert!(stages.contains(&"PS/2 keyboard translated initialization passed"));
 }
 
@@ -531,4 +533,31 @@ fn firmware_keyboard_overrides_missing_fadt_flag_but_not_explicit_opt_out() {
             }
         }
     }
+}
+
+#[test]
+fn translated_keyboard_preserves_responding_ports() {
+    for (keyboard, mouse) in [(true, true), (true, false), (false, true)] {
+        let mut io = Controller::new();
+        io.keyboard_present = keyboard;
+        io.mouse_present = mouse;
+        io.inhibit_stops_scanning = true;
+        let devices = ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap();
+        assert_eq!((devices.keyboard, devices.mouse.is_some()), (keyboard, mouse));
+        assert_eq!((!io.keyboard_inhibited, !io.aux_inhibited), (keyboard, mouse));
+        assert_eq!(io.scanning, keyboard);
+        assert_eq!(io.config & 3, (keyboard as u8) | ((mouse as u8) << 1));
+    }
+}
+
+#[test]
+fn translated_keyboard_works_on_single_port_controller() {
+    let mut io = Controller::new();
+    io.aux_port_present = false;
+    io.inhibit_stops_scanning = true;
+    let devices = ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(devices.mouse, None);
+    assert_eq!(io.config, 0x65);
+    assert!(io.aux_inhibited);
 }

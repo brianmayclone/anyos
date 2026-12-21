@@ -5,6 +5,7 @@
 
 mod early;
 mod platform;
+pub(crate) use platform::retry_acpi_keyboard;
 mod storage;
 mod userspace;
 

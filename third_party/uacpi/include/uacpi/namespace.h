@@ -11,6 +11,9 @@ extern "C" {
 
 typedef struct uacpi_namespace_node uacpi_namespace_node;
 
+/* False for nodes declared by a failed secondary table or beneath them. */
+uacpi_bool anyos_node_usable(uacpi_namespace_node *node);
+
 uacpi_namespace_node *uacpi_namespace_root(void);
 
 typedef enum uacpi_predefined_namespace {
