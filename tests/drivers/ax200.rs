@@ -62,6 +62,8 @@ struct Mock {
     timeout: bool,
     stuck: bool,
     no_clock: bool,
+    gen3_status: Option<*mut u8>,
+    pnvm_requested: bool,
 }
 impl Bus for Mock {
     fn read(&self, reg: u32) -> u32 {
@@ -74,7 +76,21 @@ impl Bus for Mock {
             INTA => v = self.read(INTA) & !value,
             0x44c => {
                 assert!(self.master);
-                assert_eq!(self.read(0x444), 0x03005c44);
+                if let Some(ptr) = self.gen3_status {
+                    if self.read(0x444) == 0x03d05c04 {
+                        assert_eq!(v, 1 << 20);
+                        assert!(self.published);
+                        self.pnvm_requested = true;
+                        // The test context owns this page until shutdown.
+                        unsafe { ptr.write_volatile(2) };
+                        return;
+                    }
+                    assert_eq!(self.read(0x444), 0x03d05c44);
+                    assert_eq!(self.read(0x128), 13944);
+                    assert_ne!(self.read(0x120), 0);
+                } else {
+                    assert_eq!(self.read(0x444), 0x03005c44);
+                }
                 self.regs.insert(
                     INTA,
                     if self.error {
@@ -152,7 +168,7 @@ fn unconfirmed_stop_never_recycles_dma() {
     bus.regs.insert(GP, RF_ON);
     assert_eq!(
         diagnose(&mut bus, c),
-        Err("AX200 DMA stop unconfirmed, pages quarantined")
+        Err("Intel WLAN DMA stop unconfirmed, pages quarantined")
     );
     assert!(!bus.master);
     assert_eq!(live.get(), n);
@@ -166,8 +182,87 @@ fn no_dma_when_clock_never_starts() {
         ..Default::default()
     };
     bus.regs.insert(GP, RF_ON);
-    assert_eq!(diagnose(&mut bus, image(&live)), Err("AX200 clock timeout"));
+    assert_eq!(
+        diagnose(&mut bus, image(&live)),
+        Err("Intel WLAN clock timeout")
+    );
     assert!(!bus.master);
     assert_eq!(live.get(), 0);
     assert!(!bus.regs.contains_key(&0x40));
+}
+
+#[test]
+#[ignore = "requires Intel PNVM staged by the image build"]
+fn gen3_iml_and_platform_completion() {
+    let dir =
+        std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").expect("set ANYOS_WIFI_DIR"));
+    for (family, revision) in [(Family::Ax210, 0x420), (Family::Ax211, 0x370)] {
+        let path = dir.join(crate::gen3::filename(family).unwrap());
+        let pnvm = std::fs::read(path).unwrap();
+        let image = std::fs::read(dir.join(family.file().0)).unwrap();
+        let sections = verify(family, &image).unwrap().sections.unwrap();
+        let iml = crate::gen3::loader(&image).unwrap();
+        assert_eq!(iml.len(), 13944);
+        assert!(crate::gen3::loader(&image[..image.len() - 1]).is_err());
+        for case in 0..9 {
+            let live = Cell::new(0);
+            let mut board = pnvm.clone();
+            if case == 7 {
+                board[10] ^= 1;
+            }
+            let result = Context::prepare(revision, &sections, Some((iml, &board)), |n| {
+                let base = 0x100000000 + live.get() as u64 * 32768;
+                live.set(live.get() + 1);
+                Some(Run {
+                    base,
+                    live: &live,
+                    data: vec![0xaa; n * 4096],
+                })
+            });
+            if case == 7 {
+                assert!(result.is_err());
+                assert_eq!(live.get(), 0);
+                continue;
+            }
+            let mut ctx = result.unwrap();
+            assert_eq!(ctx.blocks(), live.get());
+            assert_eq!(ctx.pins[USED].data.len(), 8192);
+            assert_eq!(ctx.pins[CMD].data.len(), 32768);
+            assert_eq!(ctx.pins[CTX].data[68..72], [4, 0, 8, 0]);
+            assert_eq!(ctx.pins[CTX].data[96..100], 1660u32.to_le_bytes());
+            assert_eq!(
+                ctx.pins[FREE].data[8..16],
+                ctx.pins[DATA].base.to_le_bytes()
+            );
+            ctx.pins[STATUS].data[0] = 1;
+            ctx.pins[USED].data[4] = 1;
+            ctx.pins[USED].data[36] = 2;
+            ctx.pins[DATA].data[..12]
+                .copy_from_slice(&[132, 0, 0, 0, 1, 1, 0, 128, 0xfe, 0xca, 0, 0]);
+            ctx.pins[DATA].data[124..136].copy_from_slice(&board[8..20]);
+            ctx.pins[DATA + 1].data[..12]
+                .copy_from_slice(&[8, 0, 0, 0, 0xfe, 12, 0, 128, 0, 0, 0, 0]);
+            match case {
+                1 => ctx.pins[DATA].data[125] ^= 1,
+                2 => ctx.pins[USED].data[6] = 1,
+                3 => ctx.pins[USED].data[36] = 1,
+                4 => ctx.pins[DATA + 1].data[8] = 1,
+                5 => ctx.pins[STATUS].data[0] = 2,
+                6 => ctx.pins[DATA].data[0] = 72,
+                8 => ctx.pins[STATUS].data[1] = 0x10,
+                _ => {}
+            }
+            let status = ctx.pins[STATUS].data.as_mut_ptr();
+            let mut bus = Mock {
+                gen3_status: Some(status),
+                ..Default::default()
+            };
+            bus.regs.insert(GP, RF_ON);
+            let result = diagnose(&mut bus, ctx);
+            assert_eq!(result.is_ok(), case == 0, "{family:?} {case} {result:?}");
+            assert_eq!(bus.pnvm_requested, matches!(case, 0 | 3 | 4));
+            assert_eq!(live.get(), 0);
+            assert!(!bus.master);
+        }
+    }
 }

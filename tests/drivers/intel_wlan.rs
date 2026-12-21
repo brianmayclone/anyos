@@ -297,3 +297,6 @@ fn invalid_or_overlapping_mappings_are_rolled_back() {
 
 #[path = "../../drivers/network/iwl_wifi/ax200.rs"]
 mod ax200;
+
+#[path = "../../drivers/network/iwl_wifi/gen3.rs"]
+mod gen3;

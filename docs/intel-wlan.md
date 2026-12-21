@@ -48,13 +48,13 @@ prerequisites. Updating a packaged image requires reviewing its origin,
 distribution terms, API, target family and layout before updating the pin.
 No firmware bytes or private hardware identifiers are recorded.
 
-## AX200 diagnostic build
+## Opt-in firmware startup diagnostics
 
 The private diagnostic build accepts `ANYOS_AX200_DIAGNOSTIC=1` in the
 kernel Cargo build environment. The default release leaves this disabled.
 A full rebuild of the kernel is needed when changing the build environment.
 
-For PCI 8086:2723 only, the diagnostic checks ownership, D0, radio switch,
+For PCI 8086:2723, the AX200 diagnostic checks ownership, D0, radio switch,
 interrupt state and DMA translation. It refuses an active bus master, an
 unknown mapping or active MSI/MSI-X. It builds the
 [Gen2 context](https://github.com/torvalds/linux/blob/v6.8/drivers/net/wireless/intel/iwlwifi/iwl-context-info.h),
@@ -64,16 +64,25 @@ alone does not count as a successful boot. The diagnostic stops the device
 afterwards. If a DMA stop cannot be confirmed it retains the affected pages
 until reboot.
 
-This diagnostic has only been exercised with a register model. No real
-AX200 was available. AX210 and AX211 need a distinct Gen3 loader. The
-diagnostic sends no association requests and does not create an interface.
+The separate kernel build option `ANYOS_IWL_GEN3_DIAGNOSTIC=1` selects
+[Gen3 boot](https://github.com/torvalds/linux/blob/v6.8/drivers/net/wireless/intel/iwlwifi/iwl-context-info-gen3.h)
+on AX210 and compatible AX211 adapters. It uses the IML section of the
+verified firmware, the new transfer and completion descriptors and the
+peripheral scratch area. It accepts a platform NVM record only if the
+file digest, hardware type, radio type and all three SKU words match.
+Firmware must acknowledge that record before the diagnostic succeeds.
+
+Both paths have only been exercised with a register model. No physical
+Intel WLAN adapter was available. The diagnostics send no association
+requests and do not create an interface.
 
 ## Verification and next steps
 
 ```sh
 out=$(mktemp -d)
 rustc +stable --edition 2021 -O --test tests/drivers/intel_wlan.rs -o "$out/iwl"
-"$out/iwl" >"$out/result.log" 2>&1
+# After the firmware staging step, include the two PNVM files in the tests.
+ANYOS_WIFI_DIR=build/sysroot/System/Drivers/wifi "$out/iwl" --include-ignored >"$out/result.log" 2>&1
 ```
 
 The tests use synthetic PCI and CSR values, all four packaged images and a

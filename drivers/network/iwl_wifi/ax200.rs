@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! AX200 context information and first notification ring. AX210 and
-//! newer parts require the separate peripheral scratch and IML protocol.
+//! AX200 and Gen3 context information and first notification ring.
 //! Register formats: Intel iwl-context-info.h, iwl-fh.h and fw/api/alive.h.
 extern crate alloc;
 use super::{
@@ -29,6 +28,7 @@ const DATA: usize = 5;
 pub(super) struct Context<B> {
     pins: Vec<B>,
     image: Staged<B>,
+    gen3: Option<super::gen3::Boot<B>>,
     next: usize,
     seen: [bool; POSTED],
 }
@@ -36,11 +36,11 @@ pub(super) struct Context<B> {
 fn interval(address: u64, pages: usize) -> Result<core::ops::Range<u64>> {
     let end = address
         .checked_add((pages * PAGE) as u64)
-        .ok_or("AX200 DMA overflow")?;
+        .ok_or("Intel WLAN DMA overflow")?;
     // The device requires every individual allocation to fit within a
     // single 4 GiB window even when 64-bit addresses are in use.
     if address == 0 || address % 4096 != 0 || address >> 32 != (end - 1) >> 32 || end > 1 << 46 {
-        return Err("AX200 DMA window");
+        return Err("Intel WLAN DMA window");
     }
     Ok(address..end)
 }
@@ -49,15 +49,26 @@ impl<B: Block> Context<B> {
     pub(super) fn build(
         revision: u32,
         sections: &Sections<'_>,
+        allocate: impl FnMut(usize) -> Option<B>,
+    ) -> Result<Self> {
+        Self::prepare(revision, sections, None, allocate)
+    }
+    pub(super) fn prepare(
+        revision: u32,
+        sections: &Sections<'_>,
+        extra: Option<(&[u8], &[u8])>,
         mut allocate: impl FnMut(usize) -> Option<B>,
     ) -> Result<Self> {
-        if (revision >> 4) & 0xfff != 0x34 {
-            return Err("not an AX200");
+        if !matches!(
+            ((revision >> 4) & 0xfff, extra.is_some()),
+            (0x34, false) | (0x42 | 0x37, true)
+        ) {
+            return Err("Intel WLAN: wrong boot protocol");
         }
         let mut ranges = Vec::<core::ops::Range<u64>>::new();
         ranges
-            .try_reserve_exact(sections.count() + DATA + POSTED)
-            .map_err(|_| "AX200 map metadata")?;
+            .try_reserve_exact(sections.count() + DATA + POSTED + 7)
+            .map_err(|_| "Intel WLAN map metadata")?;
         let mut pin = |pages: usize| {
             let mut item = allocate(pages)?;
             let range = interval(item.address(), pages).ok()?;
@@ -75,28 +86,49 @@ impl<B: Block> Context<B> {
         let image = staging::stage(sections, &mut pin)?;
         let mut pins = Vec::new();
         pins.try_reserve_exact(DATA + POSTED)
-            .map_err(|_| "AX200 ring metadata")?;
+            .map_err(|_| "Intel WLAN ring metadata")?;
         for i in 0..DATA + POSTED {
-            pins.push(pin(if i == CMD { COMMAND_PAGES } else { 1 }).ok_or("AX200 ring mapping")?);
+            let pages = match (i, extra.is_some()) {
+                (CMD, true) => 8,  // 128 command slots
+                (USED, true) => 2, // 256 32-byte completions
+                (CMD, false) => COMMAND_PAGES,
+                _ => 1,
+            };
+            pins.push(pin(pages).ok_or("Intel WLAN ring mapping")?);
         }
         let addresses = [FREE, USED, STATUS, CMD].map(|i| pins[i].address());
         let ctx = pins[CTX].bytes();
-        ctx[..2].copy_from_slice(&(revision as u16).to_le_bytes());
-        ctx[4..6].copy_from_slice(&((CONTEXT_BYTES / 4) as u16).to_le_bytes());
-        let flags = 0x100u32 | ((RX_LOG as u32) << 4) | (4 << 9);
-        ctx[8..12].copy_from_slice(&flags.to_le_bytes());
-        for (i, address) in addresses.iter().enumerate() {
-            ctx[24 + 8 * i..32 + 8 * i].copy_from_slice(&address.to_le_bytes());
-        }
-        ctx[56] = (COMMAND_LOG - 3) as u8;
-        ctx[DRAM..DRAM + image.map.len()].copy_from_slice(&image.map);
-        for i in 0..POSTED {
-            let entry = pins[DATA + i].address() | (i + 1) as u64;
-            pins[FREE].bytes()[i * 8..i * 8 + 8].copy_from_slice(&entry.to_le_bytes());
-        }
+        let gen3 = if let Some((iml, pnvm)) = extra {
+            let boot =
+                super::gen3::Boot::build(revision, iml, pnvm, &image.map, addresses[0], &mut pin)?;
+            boot.context(ctx, addresses[1], addresses[2], addresses[3]);
+            for i in 0..POSTED {
+                let base = pins[DATA + i].address();
+                let entry = &mut pins[FREE].bytes()[i * 16..i * 16 + 16];
+                entry[..2].copy_from_slice(&((i + 1) as u16).to_le_bytes());
+                entry[8..].copy_from_slice(&base.to_le_bytes());
+            }
+            Some(boot)
+        } else {
+            ctx[..2].copy_from_slice(&(revision as u16).to_le_bytes());
+            ctx[4..6].copy_from_slice(&((CONTEXT_BYTES / 4) as u16).to_le_bytes());
+            let flags = 0x100u32 | ((RX_LOG as u32) << 4) | (4 << 9);
+            ctx[8..12].copy_from_slice(&flags.to_le_bytes());
+            for (i, address) in addresses.iter().enumerate() {
+                ctx[24 + 8 * i..32 + 8 * i].copy_from_slice(&address.to_le_bytes());
+            }
+            ctx[56] = (COMMAND_LOG - 3) as u8;
+            ctx[DRAM..DRAM + image.map.len()].copy_from_slice(&image.map);
+            for i in 0..POSTED {
+                let entry = pins[DATA + i].address() | (i + 1) as u64;
+                pins[FREE].bytes()[i * 8..i * 8 + 8].copy_from_slice(&entry.to_le_bytes());
+            }
+            None
+        };
         Ok(Self {
             pins,
             image,
+            gen3,
             next: 0,
             seen: [false; POSTED],
         })
@@ -105,7 +137,7 @@ impl<B: Block> Context<B> {
         self.pins[CTX].address()
     }
     pub(super) fn blocks(&self) -> usize {
-        self.pins.len() + self.image.blocks.len()
+        self.pins.len() + self.image.blocks.len() + if self.gen3.is_some() { 7 } else { 0 }
     }
 
     /// Obtain the register-facing view before handing ownership to the NIC.
@@ -114,16 +146,18 @@ impl<B: Block> Context<B> {
         let mut buffers = Vec::new();
         buffers
             .try_reserve_exact(POSTED)
-            .map_err(|_| "AX200 receive metadata")?;
+            .map_err(|_| "Intel WLAN receive metadata")?;
         for block in &mut self.pins[DATA..] {
             buffers.push(block.bytes().as_mut_ptr());
         }
         let status = self.pins[STATUS].bytes().as_mut_ptr();
         let used = self.pins[USED].bytes().as_mut_ptr();
         if !status.cast::<u16>().is_aligned() || !used.cast::<u32>().is_aligned() {
-            return Err("AX200 misaligned RX control pages");
+            return Err("Intel WLAN misaligned RX control pages");
         }
+        let pnvm = self.gen3.as_mut().map(|boot| boot.config_ptr());
         Ok(Receiver {
+            pnvm,
             status,
             used,
             buffers,
@@ -132,6 +166,7 @@ impl<B: Block> Context<B> {
 }
 
 struct Receiver {
+    pnvm: Option<*mut u8>,
     status: *mut u8,
     used: *mut u8,
     buffers: Vec<*mut u8>,
@@ -140,34 +175,73 @@ struct Receiver {
 impl Receiver {
     /// The caller must retain the original context and coherent mappings
     /// until the controller has stopped and no longer owns these pages.
-    unsafe fn alive<B: Block>(&self, context: &mut Context<B>) -> Result<bool> {
+    unsafe fn alive<B: Block>(&self, context: &mut Context<B>, bus: &mut impl Bus) -> Result<bool> {
         use core::sync::atomic::{fence, Ordering};
-        let producer = u16::from_le(self.status.cast::<u16>().read_volatile()) as usize & 0xfff;
+        let closed = u16::from_le(self.status.cast::<u16>().read_volatile()) as usize;
+        let producer = if context.gen3.is_some() {
+            closed
+        } else {
+            closed & 0xfff
+        };
         if producer > POSTED || producer < context.next {
-            return Err("AX200 invalid RX producer");
+            return Err("Intel WLAN invalid RX producer");
         }
         fence(Ordering::Acquire);
         while context.next < producer {
-            let slot = self.used.cast::<u32>().add(context.next);
-            let id = u32::from_le(slot.read_volatile()) as usize & 0xfff;
+            let id = if context.gen3.is_some() {
+                let slot = self.used.add(context.next * 32);
+                if slot.add(6).read_volatile() != 0 {
+                    return Err("Intel WLAN fragmented completion");
+                }
+                u16::from_le(slot.add(4).cast::<u16>().read_volatile()) as usize
+            } else {
+                let slot = self.used.cast::<u32>().add(context.next);
+                u32::from_le(slot.read_volatile()) as usize & 0xfff
+            };
             if id == 0 || id > POSTED || core::mem::replace(&mut context.seen[id - 1], true) {
-                return Err("AX200 invalid RX buffer");
+                return Err("Intel WLAN invalid RX buffer");
             }
             context.next += 1;
             let ptr = self.buffers[id - 1];
             let header: [u8; 12] = core::array::from_fn(|i| ptr.add(i).read_volatile());
             let size = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize & 0x3fff;
             if !(4..=PAGE - 4).contains(&size) {
-                return Err("AX200 invalid RX length");
+                return Err("Intel WLAN invalid RX length");
+            }
+            if header[4..6] == [0xfe, 0x0c] {
+                if size != 8
+                    || header[7] & 0x80 == 0
+                    || header[8..12] != [0; 4]
+                    || !context.gen3.as_ref().is_some_and(|g| g.requested)
+                {
+                    return Err("Intel WLAN unexpected PNVM completion");
+                }
+                return Ok(true);
             }
             if header[4] != 1 || header[5] > 1 {
                 continue;
             }
             if !matches!(size, 72 | 120 | 132) || header[7] & 0x80 == 0 {
-                return Err("AX200 malformed ALIVE");
+                return Err("Intel WLAN malformed ALIVE");
             }
             if header[8..10] != [0xfe, 0xca] || header[10] & 1 != 0 {
-                return Err("AX200 firmware rejected or radio blocked");
+                return Err("Intel WLAN firmware rejected or radio blocked");
+            }
+            if let Some(boot) = context.gen3.as_mut() {
+                if size != 132 {
+                    return Err("Intel WLAN missing SKU");
+                }
+                // The device cannot complete our PNVM request before we
+                // have published it. Reject queued, unsolicited replies.
+                if context.next != producer {
+                    return Err("Intel WLAN unexpected early reply");
+                }
+                let sku = core::array::from_fn(|i| ptr.add(124 + i).read_volatile());
+                boot.publish(sku, self.pnvm.ok_or("Intel PNVM mapping lost")?)?;
+                fence(Ordering::Release);
+                bus.write(0x444, 0x03d05c04);
+                bus.write(0x44c, 1 << 20);
+                return Ok(false);
             }
             return Ok(true);
         }
@@ -188,7 +262,7 @@ pub(super) trait Bus {
 fn set(bus: &mut impl Bus, reg: u32, mask: u32) -> Result<()> {
     let v = bus.read(reg);
     if v == u32::MAX {
-        return Err("AX200 inaccessible register");
+        return Err("Intel WLAN inaccessible register");
     }
     bus.write(reg, v | mask);
     Ok(())
@@ -219,11 +293,11 @@ const MASK: u32 = 12;
 pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) -> Result<()> {
     let receiver = context.receiver()?;
     if bus.read(MASK) != 0 || bus.read(GP) & (RF_ON | 4 | 8) != RF_ON || bus.read(0) & OWN != 0 {
-        return Err("AX200 already in use or RF blocked");
+        return Err("Intel WLAN already in use or RF blocked");
     }
     set(bus, 0, OWN)?;
     if !poll(bus, 0, OWN, OWN, 5) {
-        return Err("AX200 ownership unavailable");
+        return Err("Intel WLAN ownership unavailable");
     }
     let mut submitted = false;
     let result = (|| {
@@ -236,27 +310,38 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
         set(bus, 0, 1 << 19)?;
         set(bus, GP, 4 | 8)?;
         if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
-            return Err("AX200 clock timeout");
+            return Err("Intel WLAN clock timeout");
         }
         set(bus, 0xa8, 0x800fffff)?;
         let base = context.address();
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
         submitted = true;
         if !bus.master(true) {
-            return Err("AX200 bus master unavailable");
+            return Err("Intel WLAN bus master unavailable");
         }
         bus.write(MASK, 0x80000001);
-        bus.write(0x40, base as u32);
-        bus.write(0x44, (base >> 32) as u32);
-        // Pre-AX210 PRPH register aperture exposes only 20 address bits.
-        bus.write(0x444, 0x03005c44);
+        if let Some(boot) = &context.gen3 {
+            bus.write(0x118, base as u32);
+            bus.write(0x11c, (base >> 32) as u32);
+            let iml = boot.iml_address();
+            bus.write(0x120, iml as u32);
+            bus.write(0x124, (iml >> 32) as u32);
+            bus.write(0x128, boot.iml_size);
+            set(bus, 0, 2)?;
+            bus.write(0x444, 0x03d05c44);
+        } else {
+            bus.write(0x40, base as u32);
+            bus.write(0x44, (base >> 32) as u32);
+            // Pre-AX210 PRPH register aperture exposes only 20 address bits.
+            bus.write(0x444, 0x03005c44);
+        }
         bus.write(0x44c, 1);
         let mut posted = false;
         for _ in 0..10_000 {
             let irq = bus.read(INTA);
             let gp = bus.read(GP);
             if irq & 0x22000000 != 0 || gp == u32::MAX || gp & RF_ON == 0 {
-                return Err("AX200 firmware fault or blocked");
+                return Err("Intel WLAN firmware fault or blocked");
             }
             if !posted && irq & 1 != 0 {
                 bus.write(INTA, 1);
@@ -264,19 +349,23 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
                 posted = true;
             }
             // All mappings are retained until DMA shutdown below.
-            if posted && unsafe { receiver.alive(&mut context)? } {
+            if posted && unsafe { receiver.alive(&mut context, bus)? } {
                 return Ok(());
             }
             bus.delay(50);
         }
-        Err("AX200 firmware ALIVE timeout")
+        if context.gen3.as_ref().is_some_and(|g| g.requested) {
+            Err("Intel WLAN PNVM timeout")
+        } else {
+            Err("Intel WLAN firmware ALIVE timeout")
+        }
     })();
     bus.write(MASK, 0);
     let stopped = set(bus, RESET, 0x200).is_ok() && poll(bus, RESET, 0x100, 0x100, 500);
     let disabled = bus.master(false);
     if submitted && (!stopped || !disabled) {
         core::mem::forget(context);
-        return Err("AX200 DMA stop unconfirmed, pages quarantined");
+        return Err("Intel WLAN DMA stop unconfirmed, pages quarantined");
     }
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
     bus.write(RESET, 0x80);

@@ -2,6 +2,7 @@
 //! the Wi-Fi radio slot unchanged until firmware ALIVE and real TX/RX.
 mod ax200;
 mod ax200_pci;
+mod gen3;
 mod pages;
 mod preflight;
 mod staging;
@@ -133,16 +134,32 @@ fn check_image(
     let entries = plan.sections.as_ref().map_or(0, |s| s.count());
     // Exercise the page allocator and DRAM layout only in verbose boots.
     // Resource pressure must not change the result of firmware validation.
-    if family == Family::Ax200 && option_env!("ANYOS_AX200_DIAGNOSTIC") == Some("1") {
+    let ax200 = family == Family::Ax200 && option_env!("ANYOS_AX200_DIAGNOSTIC") == Some("1");
+    let newer = matches!(family, Family::Ax210 | Family::Ax211)
+        && option_env!("ANYOS_IWL_GEN3_DIAGNOSTIC") == Some("1");
+    if ax200 || newer {
         let sections = plan
             .sections
             .as_ref()
-            .ok_or("AX200 firmware sections missing")?;
-        match ax200_pci::run(radio, acpi, sections) {
-            Ok(()) => {
-                crate::serial_println!("Intel AX200: firmware ALIVE received, diagnostic stopped")
-            }
-            Err(why) => crate::serial_println!("Intel AX200: diagnostic stopped: {}", why),
+            .ok_or("Intel firmware sections missing")?;
+        let platform;
+        let extra = if newer {
+            let name = gen3::filename(family)?;
+            let path = alloc::format!("/System/Drivers/wifi/{}", name);
+            platform = File::open(&path)
+                .and_then(|f| f.contents(65536))
+                .ok_or("Intel PNVM missing or unreadable")?;
+            Some((gen3::loader(&bytes)?, platform.as_slice()))
+        } else {
+            None
+        };
+        match ax200_pci::run(radio, acpi, sections, extra) {
+            Ok(()) => crate::serial_println!(
+                "Intel {:?}: firmware ALIVE{}, diagnostic stopped",
+                family,
+                if newer { " and PNVM accepted" } else { "" }
+            ),
+            Err(why) => crate::serial_println!("Intel {:?}: diagnostic stopped: {}", family, why),
         }
     } else if crate::drivers::serial::is_verbose() {
         if let Some(sections) = &plan.sections {
