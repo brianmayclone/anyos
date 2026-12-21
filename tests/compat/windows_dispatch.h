@@ -226,7 +226,28 @@ IMPORT int ShowWindow(uintptr_t, int);
 IMPORT uintptr_t GetStdHandle(unsigned);
 IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
 #include "windows_link64.h"
+IMPORT int ToUnicodeEx(unsigned, unsigned, const unsigned char *, uint16_t *, int, unsigned, uintptr_t);
+IMPORT int ToUnicode(unsigned, unsigned, const unsigned char *, uint16_t *, int, unsigned);
+static int test_keyboard_text(void) {
+    static unsigned char keys[256];
+    uint16_t out[] = {0, 0xaaaau};
+    if (ToUnicode('A', 30, keys, out, 1, 0) != 1 || out[0] != 'a' ||
+        ToUnicode('A', 0x801e, keys, out, 1, 0) || ToUnicode(0x72, 0, keys, out, 1, 0))
+        return 0;
+    keys[0x10] = 128;
+    if (ToUnicodeEx('1', 2, keys, out, 1, 4, 0x040c040c) != 1 || out[0] != '1' ||
+        ToUnicodeEx('A', 30, keys, out, 1, 4, 0x04090409) != 1 || out[0] != 'A')
+        return 0;
+    keys[0x14] = 1;
+    if (ToUnicode('A', 30, keys, out, 1, 0) != 1 || out[0] != 'a')
+        return 0;
+    keys[0x10] = keys[0x14] = 0;
+    keys[0x11] = keys[0x12] = 128;
+    return ToUnicodeEx('Q', 16, keys, out, 1, 0, 0x04070407) == 1 &&
+           out[0] == '@' && out[1] == 0xaaaau;
+}
 int test_raw_window(void) {
+    if (!test_keyboard_text()) return 75;
     static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0, 0, 0, 0, 0, 0, (uintptr_t)L"WXE64Raw", 0};
     uint16_t atom = RegisterClassExW(wc);
     uintptr_t h = CreateWindowExW(0, atom, L"Raw input", 0x90000000, 0, 0, 360, 140, 0, 0, 0, NULL);

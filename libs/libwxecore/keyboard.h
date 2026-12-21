@@ -62,4 +62,49 @@ short KEYBOARD(VkKeyScanExW,8) VkKeyScanExW(unsigned short ch, uintptr_t layout)
 short KEYBOARD(VkKeyScanW,4) VkKeyScanW(unsigned short ch) {
   return VkKeyScanExW(ch, GetKeyboardLayout(0));
 }
+// Translate a single key with the caller's keyboard snapshot. The anyOS
+// layouts provide stateless BMP characters, with Ctrl+Alt denoting AltGr.
+int KEYBOARD(ToUnicodeEx,28) ToUnicodeEx(unsigned vk, unsigned scan, const unsigned char *state,
+                                        unsigned short *out, int capacity, unsigned flags,
+                                        uintptr_t layout) {
+  if (!state || !out || capacity <= 0 || vk > 255) {
+    SetLastError(87);
+    return 0;
+  }
+  if ((scan & 0x8000) && !(flags & 2)) return 0;
+  unsigned shift = state[0x10] >> 7;
+  unsigned ctrl = state[0x11] >> 7;
+  unsigned alt = state[0x12] >> 7;
+  unsigned ch = 0;
+  if (ctrl && !alt) {
+    if (vk >= 'A' && vk <= 'Z') ch = vk - 'A' + 1;
+    else if (vk == 13) ch = 10;
+    else if (vk == 8) ch = 127;
+    else if (vk == 27) ch = 27;
+  } else if (vk == 8 || vk == 9 || vk == 13 || vk == 27 || vk == 32) {
+    ch = vk;
+  } else if (vk >= 0x60 && vk <= 0x69) {
+    ch = '0' + vk - 0x60;
+  } else if (vk >= 0x6a && vk <= 0x6f) {
+    ch = "*+,-./"[vk - 0x6a];
+  } else {
+    if (!layout) layout = GetKeyboardLayout(0);
+    if (vk >= 'A' && vk <= 'Z') shift ^= state[0x14] & 1;
+    unsigned key = vk | (shift << 8) | (ctrl && alt ? 0x600 : 0);
+    for (unsigned i = 0; i < sizeof wxe_keys / sizeof wxe_keys[0]; i++) {
+      if (wxe_keys[i].lang == (layout & 0xffff) && wxe_keys[i].vk == key) {
+        ch = wxe_keys[i].ch;
+        break;
+      }
+    }
+  }
+  if (!ch) return 0;
+  out[0] = ch;
+  return 1;
+}
+
+int KEYBOARD(ToUnicode,24) ToUnicode(unsigned vk, unsigned scan, const unsigned char *state,
+                                    unsigned short *out, int capacity, unsigned flags) {
+  return ToUnicodeEx(vk, scan, state, out, capacity, flags, 0);
+}
 #undef KEYBOARD
