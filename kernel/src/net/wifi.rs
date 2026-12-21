@@ -175,6 +175,10 @@ pub fn report_bss(id: u64, frame: &[u8], rssi: i8, channel: u8) {
         return;
     }
     if let Some(old) = m.results.iter_mut().find(|r| r.bssid == bss.bssid) {
+        // A missing PHY report must not erase a measurement from this scan.
+        if bss.rssi == i8::MIN && old.channel == bss.channel && old.security == bss.security {
+            bss.rssi = old.rssi;
+        }
         if name.is_empty() && old.security == bss.security {
             bss.ssid = old.ssid;
             bss.ssid_len = old.ssid_len;

@@ -19,7 +19,9 @@ Run `wifi status`, then `wifi scan`, then `wifi status` again. The last
 command reports the driver stage, last channel attempted, decoded packet
 count and beacon count. A complete passive sweep covers channels 1 through
 11. Beacon counts include repeated broadcasts. They can exceed the number
-of distinct networks. The scan currently uses a placeholder RSSI of −100 dBm.
+of distinct networks. Signal strength comes from the
+stronger receive chain of a matching PHY report. A dash in the signal
+column indicates that no matching measurement was received.
 
 An invalid DMA position stops the radio. A scan that loses its radio returns
 an error. A successful empty scan alone cannot establish that the receiver

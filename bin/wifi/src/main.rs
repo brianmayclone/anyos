@@ -113,6 +113,7 @@ fn cmd_scan() -> u32 {
     for bss in &results {
         let ssid_str = core::str::from_utf8(&bss.ssid[..bss.ssid_len]).unwrap_or("(invalid)");
         let security = bss.security.label();
+        let signal = if bss.rssi == i8::MIN { format!("--") } else { format!("{}", bss.rssi) };
         let line = format!(
             "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}  {:<32} {:>3}  {:>4}  {}\n",
             bss.bssid[0],
@@ -123,7 +124,7 @@ fn cmd_scan() -> u32 {
             bss.bssid[5],
             ssid_str,
             bss.channel,
-            bss.rssi,
+            signal,
             security,
         );
         sys::con_write(&line);

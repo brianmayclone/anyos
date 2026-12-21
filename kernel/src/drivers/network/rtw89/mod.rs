@@ -9,6 +9,7 @@ mod firmware;
 mod pci;
 mod rf;
 mod rx_ring;
+mod signal;
 
 use crate::drivers::firmware::File;
 
@@ -461,6 +462,13 @@ fn activate_receive_only(mut transport: pci::Transport, board: efuse::Board) -> 
     {
         return false;
     }
+    // Request just the PHY status, without optional MAC counters or PLCP
+    // prefixes. A missing status must never suppress an otherwise valid AP.
+    let fwd = transport.read32(0x9c18);
+    if fwd != u32::MAX {
+        transport.write32(0x9c18, (fwd & !3) | 1);
+        transport.write32(0xce40, 1);
+    }
     // Only accept passive scan frames. CAM remains reset and invalid.
     transport.write32(0xce20, 0x0317_000d);
     transport.write32(0xce24, 0);
@@ -519,6 +527,7 @@ fn passive_scan(t: &mut pci::Transport, generation: u64) -> Result<(), &'static 
         {
             return Err("scan stopped during channel setup");
         }
+        let mut pending: Option<pci::RxPacket> = None;
         let start = crate::arch::x86::pit::elapsed_100ns();
         while current(generation) && !elapsed(start, 120) {
             if !bt_quiet(t) || !receive_only_verified(t) || !phy_tx_disabled(t) {
@@ -531,12 +540,20 @@ fn passive_scan(t: &mut pci::Transport, generation: u64) -> Result<(), &'static 
                     Err(()) => return Err("scan failed, invalid DMA ring state"),
                 };
                 packets = packets.saturating_add(1);
+                if let Some(beacon) = pending.take() {
+                    let rssi = signal::dbm(&beacon.descriptor, &packet.descriptor, &packet.bytes);
+                    wifi::report_bss(generation, &beacon.bytes, rssi.unwrap_or(i8::MIN), channel);
+                }
                 if passive_beacon(packet.packet_type, &packet.bytes) {
                     beacons = beacons.saturating_add(1);
-                    wifi::report_bss(generation, &packet.bytes, -100, channel);
+                    pending = Some(packet);
                 }
             }
             pause();
+        }
+        // Never carry a pending beacon across a retune.
+        if let Some(beacon) = pending {
+            wifi::report_bss(generation, &beacon.bytes, i8::MIN, channel);
         }
         *STATUS.lock() = ("passive scan only, TX disabled", channel, packets, beacons);
     }
@@ -722,8 +739,7 @@ fn scan(hw: &mut ReadyHardware, generation: u64) -> bool {
                     break;
                 };
                 if packet.packet_type == 0 {
-                    // No per-frame RSSI is available until PPDU reporting is integrated.
-                    wifi::report_bss(generation, &packet.bytes, -100, channel);
+                    wifi::report_bss(generation, &packet.bytes, i8::MIN, channel);
                 }
             }
             pause();

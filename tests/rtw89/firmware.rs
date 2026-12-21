@@ -31,6 +31,8 @@ mod arch {
 
 #[path = "../../kernel/src/drivers/network/rtw89/rx_ring.rs"]
 mod rx_ring;
+#[path = "../../kernel/src/drivers/network/rtw89/signal.rs"]
+mod signal;
 
 mod pci {
     use std::cell::Cell;
