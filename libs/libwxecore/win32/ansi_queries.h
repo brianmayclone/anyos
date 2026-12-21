@@ -72,6 +72,43 @@ u32 WIN(GetCurrentDirectoryA, 8) GetCurrentDirectoryA(u32 cap, char *out) {
 }
 
 #else
+u32 __stdcall ExpandEnvironmentStringsW(const u16 *, u16 *, u32);
+u32 WIN(ExpandEnvironmentStringsA, 12) ExpandEnvironmentStringsA(const char *src, char *out, u32 cap) {
+    int units = MultiByteToWideChar(0, 0, src, -1, NULL, 0);
+    if (units <= 0) return 0;
+    u16 *input = query_alloc(units * sizeof(u16));
+    u16 *expanded = NULL;
+    u32 result = 0;
+    if (!input) {
+        SetLastError(8);
+        return 0;
+    }
+    if (!MultiByteToWideChar(0, 0, src, -1, input, units)) goto done;
+    u32 need = ExpandEnvironmentStringsW(input, NULL, 0);
+    if (!need || need > 0x7fffffff) goto done;
+    expanded = query_alloc(need * sizeof(u16));
+    if (!expanded) {
+        SetLastError(8);
+        goto done;
+    }
+    // A concurrent environment change can invalidate the size query.
+    u32 actual = ExpandEnvironmentStringsW(input, expanded, need);
+    if (!actual || actual > need) {
+        SetLastError(actual ? 122 : 87);
+        goto done;
+    }
+    int bytes = WideCharToMultiByte(0, 0, expanded, actual, NULL, 0, NULL, NULL);
+    if (bytes > 0) {
+        result = bytes;
+        if (out && cap >= result)
+            result = WideCharToMultiByte(0, 0, expanded, actual, out, bytes, NULL, NULL);
+    }
+done:
+    if (expanded) query_free(expanded);
+    query_free(input);
+    return result;
+}
+
 int __stdcall CreateDirectoryW(const u16 *, const void *);
 #endif
 

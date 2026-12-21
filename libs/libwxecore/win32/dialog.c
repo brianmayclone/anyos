@@ -663,6 +663,36 @@ u32 WIN(CreateDialogParamW, 20)
     int result = open_dialog(instance, key, parent, proc, param, 0);
     return result == -1 ? 0 : (u32)result;
 }
+
+// Dialog templates use UTF-16 for both entry points. Preserve integer IDs.
+static int open_dialog_a(u32 instance, const char *key, u32 parent, DialogProc proc,
+                         u32 param, int blocking) {
+    u16 name[256];
+    const u16 *wide = (const u16 *)key;
+    if (U(key) > 0xffff) {
+        if (!MultiByteToWideChar(0, 0, key, -1, name, 256)) return -1;
+        wide = name;
+    }
+    return open_dialog(instance, wide, parent, proc, param, blocking);
+}
+
+int WIN(DialogBoxParamA, 20)
+DialogBoxParamA(u32 instance, const char *key, u32 parent, DialogProc proc, u32 param) {
+    return open_dialog_a(instance, key, parent, proc, param, 1);
+}
+
+u32 WIN(CreateDialogParamA, 20)
+CreateDialogParamA(u32 instance, const char *key, u32 parent, DialogProc proc, u32 param) {
+    int result = open_dialog_a(instance, key, parent, proc, param, 0);
+    return result == -1 ? 0 : (u32)result;
+}
+
+int __stdcall SendMessageA(u32, u32, u32, u32);
+int WIN(SendDlgItemMessageA, 20) SendDlgItemMessageA(u32 hwnd, int id, u32 msg, u32 w, u32 l) {
+    u32 child = GetDlgItem(hwnd, id);
+    return child ? SendMessageA(child, msg, w, l) : 0;
+}
+
 int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     Session *s = dialog_for(hwnd);
     if (s && (s == &modeless || s->parent)) {
