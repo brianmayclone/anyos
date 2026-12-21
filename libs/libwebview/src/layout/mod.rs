@@ -476,6 +476,20 @@ impl LayoutBox {
             || !matches!(self.background_image, crate::style::BackgroundImageVal::None)
     }
 
+    /// The native text editor already reserves eight pixels on either side.
+    /// Keep any additional CSS inset clear for page-supplied icons.
+    pub(crate) fn text_editor_bounds(&self, x: i32) -> (i32, i32) {
+        if !self.author_text_surface() || self.form_datalist.is_some() {
+            return (x, self.width);
+        }
+        let left = (self.padding.left + self.border_left_width - 8).max(0);
+        let right = (self.padding.right + self.border_right_width - 8).max(0);
+        if self.width - left - right < 17 {
+            return (x, self.width);
+        }
+        (x + left, self.width - left - right)
+    }
+
     pub(crate) fn styled_search_input(&self) -> bool {
         self.form_is_search && self.author_text_surface()
     }

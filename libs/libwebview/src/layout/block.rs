@@ -972,6 +972,10 @@ pub(super) fn build_block_internal(
             bx.height = 0;
             return bx;
         }
+        let control_height = |fallback: i32| match style.height {
+            Some(h) if is_border_box => h.max(vertical_non_content),
+            h => h.unwrap_or(fallback).saturating_add(vertical_non_content),
+        };
         match input_type {
             "checkbox" => {
                 let sz = if let Some(h) = style.height { h } else { 16 };
@@ -990,8 +994,7 @@ pub(super) fn build_block_internal(
                 bx.form_disabled = dom.attr(node_id, "disabled").is_some();
             }
             "submit" | "button" => {
-                let input_h = if let Some(h) = style.height { h } else { 30 };
-                bx.height = input_h + bx.padding.top + bx.padding.bottom + vertical_border;
+                bx.height = control_height(30);
                 bx.form_field = Some(if input_type == "button" {
                     FormFieldKind::ButtonEl
                 } else {
@@ -1004,8 +1007,7 @@ pub(super) fn build_block_internal(
                     .or_else(|| Some(String::from("Submit")));
             }
             "reset" => {
-                let input_h = if let Some(h) = style.height { h } else { 30 };
-                bx.height = input_h + bx.padding.top + bx.padding.bottom + vertical_border;
+                bx.height = control_height(30);
                 bx.form_field = Some(FormFieldKind::Reset);
                 bx.form_value = dom.attr(node_id, "value").map(|s| String::from(s));
                 bx.text = bx
@@ -1014,15 +1016,13 @@ pub(super) fn build_block_internal(
                     .or_else(|| Some(String::from("Reset")));
             }
             "password" => {
-                let input_h = if let Some(h) = style.height { h } else { 28 };
-                bx.height = input_h + bx.padding.top + bx.padding.bottom + vertical_border;
+                bx.height = control_height(28);
                 bx.form_field = Some(FormFieldKind::Password);
                 bx.form_placeholder = dom.attr(node_id, "placeholder").map(|s| String::from(s));
             }
             "range" => {
-                let input_h = if let Some(h) = style.height { h } else { 28 };
                 bx.width = if let Some(w) = style.width { w } else { 200 };
-                bx.height = input_h + bx.padding.top + bx.padding.bottom + vertical_border;
+                bx.height = control_height(28);
                 bx.form_field = Some(FormFieldKind::Range);
                 bx.form_disabled = dom.attr(node_id, "disabled").is_some();
                 // Compute percentage and encode as 0..1000 in form_value.
@@ -1055,8 +1055,7 @@ pub(super) fn build_block_internal(
                 bx.form_value = Some(val_str);
             }
             _ => {
-                let input_h = if let Some(h) = style.height { h } else { 28 };
-                bx.height = input_h + bx.padding.top + bx.padding.bottom + vertical_border;
+                bx.height = control_height(28);
                 let kind = match input_type {
                     "number" => FormFieldKind::Number,
                     "color" => FormFieldKind::Color,

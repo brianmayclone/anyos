@@ -1898,3 +1898,24 @@ fn padded_flex_icon_reserves_outer_width_before_label() {
         assert_eq!(rect(&view, "label").0 - rect(&view, "icon").0, expected, "{size}");
     }
 }
+
+#[test]
+fn search_input_respects_border_box_and_icon_space() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>section{display:flex}input{width:180px;block-size:32px;
+        padding:5px 11px 8px 35px;border:1px solid;appearance:none}
+        #search{box-sizing:border-box}#plain{box-sizing:content-box}</style>
+        <section><input id="search" type="search"><input id="plain"></section>"#,
+    );
+    assert_eq!(rect(&view, "search").3, 32);
+    assert_eq!(rect(&view, "plain").3, 47);
+    let mut bx = LayoutBox::new(None, crate::layout::BoxType::Block);
+    bx.width = 180;
+    bx.appearance_none = true;
+    bx.padding.left = 35;
+    bx.padding.right = 11;
+    bx.border_left_width = 1;
+    bx.border_right_width = 1;
+    assert_eq!(bx.text_editor_bounds(0), (28, 148));
+}

@@ -14,7 +14,7 @@ impl Renderer {
         let node_id = bx.node_id.unwrap_or(0);
         let bg = if bx.author_text_surface() { 0 } else { self.default_control_bg(bx) };
         let fg = self.default_control_fg(bx);
-        let w = bx.width;
+        let (x, w) = bx.text_editor_bounds(x);
         let h = bx.height;
         let font_size = form_control_font_size(bx);
 
