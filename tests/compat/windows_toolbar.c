@@ -13,6 +13,11 @@ API H SendMessageW(H,U,H,H);
 API int InitCommonControlsEx(const U *);
 API H ImageList_Create(int,int,U,int,int);
 API int ImageList_Destroy(H);
+API H CreateBitmap(int,int,U,U,const void *);
+API int DeleteObject(H);
+API int ImageList_AddMasked(H,H,U);
+API int ImageList_GetImageCount(H);
+API H CreateToolbarEx(H,U,U,int,H,H,const Button *,int,int,int,int,int,U);
 static volatile int command, tree_notice;
 static H bar;
 static H proc(H h, U msg, H w, H l) {
@@ -137,6 +142,23 @@ void mainCRTStartup(void) {
     if (!list || SendMessageW(bar,0x430,0,list) || SendMessageW(bar,0x431,0,0) != list) ExitProcess(9);
     SendMessageW(bar,15,0,0);
     if (!SendMessageW(bar,0x416,1,0) || SendMessageW(bar,0x418,0,0) != 2) ExitProcess(10);
-    if (!DestroyWindow(bar) || !ImageList_Destroy(list) || !DestroyWindow(root)) ExitProcess(11);
+    if (!DestroyWindow(bar) || !ImageList_Destroy(list)) ExitProcess(11);
+    U strip[] = {0xff123456, 0xff0000ff, 0xffff0000, 0xff123456};
+    H bmp = CreateBitmap(4,1,1,32,strip);
+    list = ImageList_Create(2,1,33,1,1);
+    if (!bmp || !list || ImageList_AddMasked(list,bmp,0x563412) ||
+        ImageList_AddMasked(list,bmp,0xff000000) != 2 || ImageList_GetImageCount(list) != 4 ||
+        ImageList_AddMasked(list,0,0) != -1 || ImageList_GetImageCount(list) != 4 ||
+        !ImageList_Destroy(list)) ExitProcess(48);
+    b[0].image = 1;
+    bar = CreateToolbarEx(root,0x50000000,71,2,0,bmp,b,1,24,24,2,1,sizeof(Button));
+    if (!bar || !DeleteObject(bmp) || SendMessageW(bar,0x418,0,0) != 1) ExitProcess(49);
+    list = SendMessageW(bar,0x431,0,0);
+    if (ImageList_GetImageCount(list) != 2) ExitProcess(50);
+    SendMessageW(bar,15,0,0);
+    command = 0;
+    click(3);
+    if (command != 42 || !DestroyWindow(bar) || ImageList_GetImageCount(list) ||
+        !DestroyWindow(root)) ExitProcess(51);
     ExitProcess(0);
 }

@@ -306,6 +306,52 @@ int WIN(ImageList_GetImageCount, 4) ImageList_GetImageCount(uintptr_t h) {
     unlock();
     return count;
 }
+#ifdef _M_X64
+// A bitmap strip contributes one image per complete cell. Build the
+// chain off-list so an allocation failure cannot leave a partial strip.
+int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitmap, u32 mask) {
+    int w, v, width, height, pitch;
+    if (!ImageList_GetIconSize(h, &w, &v)) return -1;
+    const u32 *pixels = wxe_bitmap_pixels(bitmap, &width, &height, &pitch);
+    if (!pixels || height < v || width < w || width % w || width / w > IMAGE_LIMIT) return -1;
+    u32 key = mask == 0xff000000u ? pixels[0] & 0xffffffu :
+        ((mask & 255) << 16) | (mask & 0xff00) | ((mask >> 16) & 255);
+    ListEntry *first = NULL, **tail = &first;
+    int count = width / w;
+    for (int k = 0; k < count; ++k) {
+        ListEntry *entry = malloc(sizeof *entry);
+        Icon *i = malloc(sizeof *i + 4 * w * v);
+        if (!entry || !i) {
+            free(entry);
+            free(i);
+            free_entries(first);
+            return -1;
+        }
+        *i = (Icon){w, v, 1, 0};
+        for (int y = 0; y < v; y++) {
+            for (int x = 0; x < w; x++) {
+                u32 rgb = pixels[y * pitch + k * w + x] & 0xffffffu;
+                i->pixels[y * w + x] = rgb == key ? 0 : rgb | 0xff000000u;
+            }
+        }
+        *entry = (ListEntry){i, NULL};
+        *tail = entry;
+        tail = &entry->next;
+    }
+    int start = -1;
+    lock();
+    ImageList *list = lookup_list(h);
+    if (list && list->width == w && list->height == v && list->count <= IMAGE_LIMIT - count) {
+        start = list->count;
+        *entry_at(list, start) = first;
+        list->count += count;
+    }
+    unlock();
+    if (start < 0) free_entries(first);
+    return start;
+}
+#endif
+
 int WIN(ImageList_ReplaceIcon, 12) ImageList_ReplaceIcon(uintptr_t h, int index, uintptr_t icon) {
     int w, v;
     if (index < -1 || !ImageList_GetIconSize(h, &w, &v))

@@ -9,10 +9,15 @@ typedef struct {
 _Static_assert(sizeof(ToolbarButton) == 32, "Win64 TBBUTTON");
 typedef struct {
     int count, width, height, pressed;
-    uintptr_t lists[3];
+    uintptr_t lists[3], owned_list;
     ToolbarButton buttons[512];
 } Toolbar;
 void wxe_toolbar_icon(uintptr_t, int, u32 *, int, int, int, int, int, int, int);
+
+uintptr_t ImageList_Create(int, int, u32, int, int);
+int ImageList_Destroy(uintptr_t);
+int ImageList_AddMasked(uintptr_t, uintptr_t, u32);
+uintptr_t LoadBitmapW(uintptr_t, const u16 *);
 
 static int toolbar_span(Toolbar *t, ToolbarButton *b) {
     if (b->state & 8) // TBSTATE_HIDDEN
@@ -93,6 +98,7 @@ static uintptr_t toolbar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     switch (m) {
     case 0x82:
         SetWindowLongPtrW(h, 0, 0);
+        if (t->owned_list) ImageList_Destroy(t->owned_list);
         free(t);
         return 0;
     case 15:
@@ -228,4 +234,41 @@ int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
     if ((request[1] & 4) && !register_toolbar())
         return 0;
     return legacy_register(request[1]);
+}
+
+uintptr_t WIN(CreateToolbarEx, 52)
+CreateToolbarEx(uintptr_t parent, u32 style, u32 id, int images, uintptr_t module,
+                uintptr_t source, const ToolbarButton *buttons, int count,
+                int bw, int bh, int iw, int ih, u32 size) {
+    if (!parent || size != sizeof(ToolbarButton) || count < 0 || count > 512 ||
+        (count && !buttons) || images < 0 || images > 1024 || !register_toolbar())
+        return 0;
+    if (iw <= 0) iw = 16;
+    if (ih <= 0) ih = 15;
+    if (iw > 256 || ih > 256 || bw > 1024 || bh > 1024) return 0;
+    if (bw <= 0) bw = iw + 7;
+    if (bh <= 0) bh = ih + 6;
+    int r[4];
+    if (!GetClientRect(parent, r)) return 0;
+    uintptr_t h = CreateWindowExW(0, (uintptr_t)L"ToolbarWindow32", L"", style | 0x40000000,
+                                  0, 0, r[2], bh, parent, id, 0, NULL);
+    if (!h) return 0;
+    Toolbar *t = (Toolbar *)GetWindowLongPtrW(h, 0);
+    if (!t) goto error;
+    if (images) {
+        uintptr_t bitmap = module ? LoadBitmapW(module, (const u16 *)source) : source;
+        if (!bitmap) goto error;
+        t->owned_list = ImageList_Create(iw, ih, 0x21, images, 1);
+        int start = ImageList_AddMasked(t->owned_list, bitmap, 0xff000000u);
+        if (module) DeleteObject(bitmap);
+        if (start < 0) goto error;
+        t->lists[0] = t->owned_list;
+    }
+    t->width = bw;
+    t->height = bh;
+    if (count && !SendMessageW(h, 0x444, count, (uintptr_t)buttons)) goto error;
+    return h;
+error:
+    DestroyWindow(h);
+    return 0;
 }

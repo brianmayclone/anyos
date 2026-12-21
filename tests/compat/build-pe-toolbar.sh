@@ -14,7 +14,8 @@ imports() {
 }
 imports kernel32 GetModuleHandleA ExitProcess
 imports user32 SendMessageW CreateWindowExW CreateDialogIndirectParamW DestroyWindow
-imports comctl32 InitCommonControlsEx ImageList_Create ImageList_Destroy
+imports gdi32 CreateBitmap DeleteObject
+imports comctl32 CreateToolbarEx ImageList_AddMasked ImageList_GetImageCount InitCommonControlsEx ImageList_Create ImageList_Destroy
 # Two 1x1 BGR frames. No external codec or binary fixture.
 python3 - "$work/sample.avi" <<'PYAVI'
 import struct
