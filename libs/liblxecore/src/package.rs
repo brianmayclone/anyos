@@ -444,13 +444,23 @@ pub(crate) fn resolve_install_plan(
         ]);
     }
     let gtk2 = uses("libgtk2.0-0");
-    if gtk2 || uses("libgtk-3-0") || uses("libgtk-4-1") {
+    let gtk = gtk2 || uses("libgtk-3-0") || uses("libgtk-4-1");
+    let qt = uses("libqt5gui5") || uses("libqt6gui6");
+    if gtk || qt {
+        support.push("adwaita-icon-theme");
+    }
+    // A session bus is needed for Qt applications that register their
+    // main instance before showing a window. The user launcher already
+    // starts one per display when the daemon is present.
+    if qt && (uses("libqt5dbus5") || uses("libqt6dbus6")) {
+        support.push("dbus-daemon");
+    }
+    if gtk {
         support.extend([
             "libgdk-pixbuf2.0-bin",
             "shared-mime-info",
             "librsvg2-common",
             "libglib2.0-bin",
-            "adwaita-icon-theme",
         ]);
     }
     if gtk2 {
