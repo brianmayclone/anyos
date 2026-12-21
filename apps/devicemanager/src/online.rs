@@ -115,14 +115,12 @@ fn poll(state: &State) {
             }
         }
     }
+    if exit == 0 && job.install {
+        if let Some(text) = super::drivers::activation_message(reply) {
+            return ui::MessageBox::show(ui::MessageBoxType::Info, text, None);
+        }
+    }
     let (kind, text) = match (exit, reply) {
-        (0, "DRIVER INSTALLED") if job.install => (
-            ui::MessageBoxType::Info,
-            t(
-                "Restart to activate the driver.",
-                "Zum Aktivieren des Treibers neu starten.",
-            ),
-        ),
         (0, "DRIVER NONE") => (
             ui::MessageBoxType::Info,
             t(
@@ -186,8 +184,8 @@ fn confirm(state: &State, id: String, pin: String, size: u32) {
         )
     } else {
         t(
-            "Applies to all matching devices after restart.",
-            "Gilt nach Neustart für alle passenden Geräte.",
+            "Activates on all compatible devices when possible.",
+            "Wird auf passenden Geräten möglichst sofort aktiviert.",
         )
     });
     place(&desc, 20, 54, 428, 26);

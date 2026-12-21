@@ -653,7 +653,8 @@ fn change(state: &Rc<RefCell<Manager>>, eject: bool) {
         } else {
             (
                 t("Install PCI driver", "PCI-Treiber installieren"),
-                note,
+                t("Activates on matching devices when possible.",
+                  "Wird auf passenden Geräten möglichst sofort aktiviert."),
                 t("Install", "Installieren"),
             )
         }
@@ -682,13 +683,18 @@ fn change(state: &Rc<RefCell<Manager>>, eject: bool) {
         let same = inventory::scan()
             .iter()
             .any(|d| d.key == key && d.name == name && d.eject == disk);
+        let mut activation = None;
         let result = if !same {
             Err(t(
                 "Device changed. Refresh and retry.",
                 "Gerät geändert. Bitte aktualisieren.",
             ))
         } else if let Some((b, hw, remove)) = &bundle {
-            b.apply(*hw, *remove)
+            b.apply(*hw, *remove).map(|_| {
+                if !remove {
+                    activation = drivers::activation_message(drivers::activate(*hw, None));
+                }
+            })
         } else if let Some(id) = disk {
             if anyos_std::sys::disk_eject(id as u32) == 0 {
                 Ok(())
@@ -708,10 +714,10 @@ fn change(state: &Rc<RefCell<Manager>>, eject: bool) {
         } else if !eject {
             ui::MessageBox::show(
                 ui::MessageBoxType::Info,
-                t(
-                    "Restart to apply the driver change.",
-                    "Zum Übernehmen bitte neu starten.",
-                ),
+                activation.unwrap_or_else(|| t(
+                    "Active drivers remain loaded until restart.",
+                    "Aktive Treiber bleiben bis zum Neustart geladen.",
+                )),
                 None,
             );
         }

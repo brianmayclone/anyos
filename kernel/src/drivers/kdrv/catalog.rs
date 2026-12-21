@@ -18,6 +18,7 @@ pub(super) struct DriverBundleInfo {
     pub(super) exec: String,
     pub(super) driver_type_str: String,
     required_abi: Option<u32>,
+    pub(super) live: Option<bool>,
     match_rules: Vec<DriverMatchRule>,
 }
 
@@ -28,6 +29,7 @@ pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
     let mut schema = None;
     let mut arch = None;
     let mut required_abi = None;
+    let mut live = None;
     let mut matches = Vec::new();
 
     for line in text.split('\n') {
@@ -61,6 +63,8 @@ pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
                 }
                 "exec" if exec.is_none() => exec = Some(String::from(val)),
                 "schema" | "arch" | "abi" | "exec" => return None,
+                "live" if live.is_none() && matches!(val, "0" | "1") => live = Some(val == "1"),
+                "live" => return None,
                 "type" => dtype = String::from(val),
                 "match" => {
                     // Format: "VVVV:DDDD" (vendor:device in hex)
@@ -116,6 +120,7 @@ pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
         exec: exec_name,
         driver_type_str: dtype,
         required_abi,
+        live,
         match_rules: matches,
     })
 }
@@ -123,6 +128,13 @@ pub(super) fn parse(text: &str) -> Option<DriverBundleInfo> {
 impl DriverBundleInfo {
     pub(super) fn accepts_image(&self, abi: u32) -> bool {
         self.required_abi.map_or(true, |required| required == abi)
+    }
+
+    /// Runtime activation is narrower than boot matching.
+    pub(super) fn live_target(&self, id: (u16, u16)) -> bool {
+        self.required_abi == Some(super::abi::ABI_V2)
+            && matches!(self.match_rules.as_slice(),
+                [DriverMatchRule::VendorDevice {vendor, device}] if (*vendor, *device) == id)
     }
 
     /// Specific IDs outrank interface triples, then generic class pairs.

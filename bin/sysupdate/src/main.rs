@@ -5,11 +5,9 @@
 
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, println, process};
-use libtls::crypto::{
-    bignum::BigUint,
-    rsa::{verify_pkcs1_v15, HashAlgorithm, RsaPublicKey},
-    sha256::sha256,
-};
+use libtls::crypto;
+mod release;
+use release::{verify, KEY_BYTES};
 
 anyos_std::entry!(main);
 
@@ -21,11 +19,6 @@ use manifest::version;
 
 const RELEASES: &str = "https://api.github.com/repos/brianmayclone/anyos/releases/latest";
 const CURRENT: &str = env!("ANYOS_VERSION");
-const KEY_BYTES: usize = 384;
-const TRUSTED: [&[u8; KEY_BYTES]; 2] = [
-    include_bytes!("release.modulus"),
-    include_bytes!("release-next.modulus"),
-];
 type Result<T> = core::result::Result<T, &'static str>;
 
 fn main() {
@@ -94,25 +87,6 @@ impl Source {
         verify(&data, &sig)?;
         Ok(data)
     }
-}
-
-fn verify(data: &[u8], sig: &[u8]) -> Result<()> {
-    let digest = sha256(data);
-    if sig.len() != KEY_BYTES
-        || !TRUSTED.iter().any(|&modulus| {
-            if sig >= &modulus[..] {
-                return false;
-            }
-            let key = RsaPublicKey {
-                n: BigUint::from_be_bytes(modulus),
-                e: BigUint::from_be_bytes(&[1, 0, 1]),
-            };
-            verify_pkcs1_v15(&key, sig, &digest, HashAlgorithm::Sha256)
-        })
-    {
-        return Err("signature");
-    }
-    Ok(())
 }
 
 fn run() -> Result<()> {

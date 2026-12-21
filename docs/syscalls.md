@@ -389,6 +389,23 @@ See [Kernel Configuration](kernel-config.md).
 | 21 | `devioctl` | dtype, cmd, arg | result or error | Send ioctl command to driver by type |
 | 22 | `irqwait` | irq | 0 | Wait for IRQ (stub) |
 
+### PCI driver activation on x86-64
+
+`devioctl(9, 0x0710, arg)` requires UID 0 and `CAP_DEVICE`. The argument
+points to a 24-byte little-endian record. Vendor and device are two u16
+values followed by a u32 catalog size and two u64 user pointers to the
+signed catalog and detached 384-byte signature. Local activation sets
+size and both pointers to zero and requires the system's paired hashes
+in `/System/Drivers/approved.sha256`. The caller cannot supply a path.
+The kernel caps the catalog at 1 MiB and the package at 4 MiB.
+
+The result is 0 for immediate activation of all matching devices, 1 for
+partial activation, -16 for a busy device or failed probe, -19 for missing
+hardware, -13 for rejected authorization, -95 for a boot-only driver,
+-14 for invalid input pointers or -22 for an invalid package. There is no
+live unload operation. Use `anyos_std::sys::activate_pci_driver` after
+the managed package has been committed.
+
 ### Bluetooth on x86-64
 
 `devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command

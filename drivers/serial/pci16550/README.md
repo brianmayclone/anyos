@@ -17,8 +17,8 @@ clock and register-layout verification and hardware tests.
 ## Usage
 
 In Device Manager expand Ports, select the unbound adapter and click the
-globe. Review the PCI ID before installing as administrator. Reboot and
-read the HAL path from the registered device. Node numbers can change.
+globe. Review the PCI ID before installing as administrator. Reboot if
+requested, then read the HAL path from the registered device. Node numbers can change.
 The module leaves the system console on its original UART.
 
 ABI 2 provides one character node per PCI function. Each multiport record
@@ -54,4 +54,20 @@ directions through all seven external serial endpoints.
 python3 tests/drivers/pci16550.py --version 0.4.2786 --release-image "$IMAGE" --preflight --output build/uart-preflight
 python3 tests/drivers/pci16550.py --version 0.4.2786 --release-image "$IMAGE" --signed-catalog "$SIGNED" --output build/uart-signed
 python3 tests/drivers/pci16550.py --version 0.4.2786 --release-image "$IMAGE" --published --output build/uart-online
+```
+
+
+## Runtime activation
+
+Use `--live-kernel` and `--updater` with the shared baseline to check all
+seven ports immediately and again after reboot. Use `--folder` instead
+of `--published` to test local system approvals, concurrent activation,
+rejection of modified metadata and operation as a non-administrator.
+The kernel version, updater version and catalog version must agree for
+online tests. A build for 0.4.2786 reproduces the first published packages.
+New bundles declare `live=1` explicitly.
+
+```sh
+python3 tests/drivers/pci16550.py --version "$VERSION" --live-kernel "$KERNEL" --updater "$UPDATER" --published --output build/live-online
+python3 tests/drivers/pci16550.py --version "$VERSION" --live-kernel "$KERNEL" --updater "$UPDATER" --folder --output build/live-folder
 ```

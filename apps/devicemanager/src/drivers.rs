@@ -1,5 +1,5 @@
 //! Optional PCI bundles. Reuse the kernel's manifest and image checks, but
-//! never execute a driver in the manager. Activation happens at next boot.
+//! never execute a driver in the manager. Only the kernel can activate an approved package.
 use super::{model::Hardware, t};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{fs, process};
@@ -68,6 +68,50 @@ pub fn path(hw: Hardware) -> Option<String> {
 
 pub fn installed(hw: Hardware) -> bool {
     path(hw).is_some_and(|p| fs::lstat(&p, &mut [0; 7]) == 0)
+}
+
+pub fn activate(hw: Hardware, proof: Option<(&[u8], &[u8])>) -> &'static str {
+    let Hardware::Pci { id, .. } = hw else {
+        return "DRIVER INSTALLED";
+    };
+    match anyos_std::sys::activate_pci_driver(id, proof) {
+        0 => "DRIVER ACTIVE",
+        1 => "DRIVER PARTIAL",
+        -16 => "DRIVER BUSY",
+        -13 => "DRIVER REJECTED",
+        -19 => "DRIVER ABSENT",
+        _ => "DRIVER INSTALLED",
+    }
+}
+
+pub fn activation_message(status: &str) -> Option<&'static str> {
+    Some(match status {
+        "DRIVER ACTIVE" => t(
+            "Driver active. Your device is ready.",
+            "Treiber aktiv. Das Gerät ist einsatzbereit.",
+        ),
+        "DRIVER PARTIAL" => t(
+            "Some devices need a restart.",
+            "Einige Geräte benötigen einen Neustart.",
+        ),
+        "DRIVER BUSY" => t(
+            "Installed. Device busy or initialization failed. Restart to retry.",
+            "Installiert. Gerät belegt oder Start fehlgeschlagen. Neu starten.",
+        ),
+        "DRIVER REJECTED" => t(
+            "Installed. Live activation was not authorized.",
+            "Installiert. Sofortige Aktivierung nicht freigegeben.",
+        ),
+        "DRIVER ABSENT" => t(
+            "Installed. Device no longer present.",
+            "Installiert. Gerät nicht mehr vorhanden.",
+        ),
+        "DRIVER INSTALLED" => t(
+            "Restart required for this driver.",
+            "Für diesen Treiber ist ein Neustart erforderlich.",
+        ),
+        _ => return None,
+    })
 }
 
 pub struct Bundle {

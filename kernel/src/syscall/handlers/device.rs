@@ -86,6 +86,23 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
     if dtype == 9 {
         use crate::drivers::bluetooth as bt;
         return match cmd {
+            // Managed KDRV activation. Both the local and signed paths are
+            // admin-only; never accept an arbitrary kernel module path.
+            0x0710 => {
+                if crate::task::scheduler::current_thread_uid() != 0 { return (-13i32) as u32; }
+                let Some(req) = copy_user_bytes(arg, 24, 24) else { return (-14i32) as u32; };
+                let vendor = u16::from_le_bytes(req[..2].try_into().unwrap());
+                let product = u16::from_le_bytes(req[2..4].try_into().unwrap());
+                let n = u32::from_le_bytes(req[4..8].try_into().unwrap()) as usize;
+                let data = u64::from_le_bytes(req[8..16].try_into().unwrap());
+                let sig = u64::from_le_bytes(req[16..24].try_into().unwrap());
+                if (n, data, sig) == (0, 0, 0) {
+                    return crate::drivers::kdrv::activate((vendor, product), None);
+                }
+                let Some(index) = copy_user_bytes(data, n, 1024 * 1024) else { return (-14i32) as u32; };
+                let Some(signature) = copy_user_bytes(sig, 384, 384) else { return (-14i32) as u32; };
+                crate::drivers::kdrv::activate((vendor, product), Some((&index, &signature)))
+            }
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },
             0x0702 if arg == 0 => if bt::cancel_discovery() { 0 } else { (-16i32) as u32 },

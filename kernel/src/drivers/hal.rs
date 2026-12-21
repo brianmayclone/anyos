@@ -131,6 +131,8 @@ struct HalDevice {
 
 struct HalRegistry {
     devices: Vec<HalDevice>,
+    #[cfg(target_arch = "x86_64")]
+    live_claims: Vec<(u8, u8, u8)>,
 }
 
 static HAL: Spinlock<Option<HalRegistry>> = Spinlock::new(None);
@@ -140,8 +142,59 @@ pub fn init() {
     let mut hal = HAL.lock();
     *hal = Some(HalRegistry {
         devices: Vec::new(),
+        #[cfg(target_arch = "x86_64")]
+        live_claims: Vec::new(),
     });
     crate::serial_verbose_println!("[OK] HAL initialized");
+}
+
+/// Reserve a free PCI function without holding HAL across KDRV init or I/O.
+/// Callers exclude native probe candidates, including deferred workers.
+#[cfg(target_arch = "x86_64")]
+pub(super) struct LiveClaim((u8, u8, u8));
+
+#[cfg(target_arch = "x86_64")]
+impl LiveClaim {
+    pub(super) fn acquire(pci: &PciDevice) -> Option<Self> {
+        let key = (pci.bus, pci.device, pci.function);
+        let mut hal = HAL.lock();
+        let registry = hal.as_mut()?;
+        if registry.live_claims.contains(&key) || registry.devices.iter().any(|d|
+            d.pci.as_ref().is_some_and(|p| (p.bus, p.device, p.function) == key))
+        {
+            return None;
+        }
+        registry.live_claims.push(key);
+        Some(Self(key))
+    }
+
+    pub(super) fn publish(self, driver: Box<dyn Driver>, pci: PciDevice) {
+        let dtype = driver.driver_type();
+        let mut hal = HAL.lock();
+        let registry = hal.as_mut().expect("HAL initialized before live claim");
+        let mut index = registry.devices.iter().filter(|d| d.driver.driver_type() == dtype).count();
+        let path = loop {
+            let path = make_device_path(dtype, index);
+            if registry.devices.iter().all(|d| d.path != path) { break path; }
+            index += 1;
+        };
+        registry.devices.push(HalDevice { path, driver, pci: Some(pci), init_failed: false });
+        drop(hal);
+        drop(self);
+        crate::fs::vfs::refresh_devfs();
+        crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
+            crate::ipc::event_bus::EVT_DEVICE_ATTACHED, dtype as u32, 0, 0, 0,
+        ));
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Drop for LiveClaim {
+    fn drop(&mut self) {
+        if let Some(registry) = HAL.lock().as_mut() {
+            registry.live_claims.retain(|key| *key != self.0);
+        }
+    }
 }
 
 /// Register a device with the HAL (x86 variant with PCI info).

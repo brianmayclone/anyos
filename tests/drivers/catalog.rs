@@ -101,3 +101,23 @@ fn unsupported_incomplete_and_conflicting_metadata_is_skipped() {
         );
     }
 }
+
+#[test]
+fn live_binding_requires_explicit_abi_and_one_exact_pci_match() {
+    let source = "schema=2\narch=x86_64\nabi=2.0\nexec=driver.kdrv\ntype=serial\nmatch=1b36:0002\n";
+    let legacy = catalog::parse(source).unwrap();
+    assert_eq!(legacy.live, None);
+    let live = catalog::parse(&format!("{source}live=1")).unwrap();
+    assert_eq!(live.live, Some(true));
+    assert!(live.live_target((0x1b36, 2)));
+    assert!(!live.live_target((0x1b36, 3)));
+    for suffix in ["live=1\nlive=1", "live=2", "live=yes", "live="] {
+        assert!(catalog::parse(&format!("{source}{suffix}")).is_none());
+    }
+    for suffix in ["match=1b36:0003", "match_class=07:00"] {
+        let multi = catalog::parse(&format!("{source}live=1\n{suffix}")).unwrap();
+        assert!(!multi.live_target((0x1b36, 2)));
+    }
+    let old = catalog::parse(&source.replace("abi=2.0", "abi=1")).unwrap();
+    assert!(!old.live_target((0x1b36, 2)));
+}

@@ -43,8 +43,12 @@ globe to search for signed drivers for the installed anyOS build. Hardware
 IDs are matched locally. Review the proposed package before downloading it.
 The local package button opens a folder containing `Info.conf` and the driver.
 Both installation paths require an administrator and apply to **all devices
-with the matching PCI ID** after restart. Remove a previously installed
-optional package before replacing it.
+with the matching PCI ID**. Eligible unbound character devices can become
+available immediately. Check **Driver bound** and the new device path.
+Older system builds, including the original 0.4.2786 media, require a
+restart. An active driver keeps its resources until restart even if its
+package is removed. Remove a previously installed optional package before
+replacing it.
 
 A missing catalog means no list is published for this exact build. A search
 with no match means the signed list had no compatible package. USB drivers

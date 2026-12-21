@@ -89,7 +89,8 @@ pub fn run(action: &str, mut args: core::str::SplitAsciiWhitespace<'_>) -> Resul
         }
         other => other?,
     };
-    verify(&index, &src.get("drivers.sig", KEY_BYTES)?)?;
+    let signature = src.get("drivers.sig", KEY_BYTES)?;
+    verify(&index, &signature)?;
     let Some(package) = driver_index::find(&index, CURRENT, id)? else {
         println!("DRIVER NONE");
         return Ok(());
@@ -112,6 +113,6 @@ pub fn run(action: &str, mut args: core::str::SplitAsciiWhitespace<'_>) -> Resul
     let image = bytes.split_off(package.info);
     let hw = device(id)?;
     drivers::Bundle::install_verified(bytes, image, hw).map_err(|_| "driver")?;
-    println!("DRIVER INSTALLED");
+    println!("{}", drivers::activate(hw, Some((&index, &signature))));
     Ok(())
 }

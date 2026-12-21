@@ -1176,6 +1176,25 @@ pub struct PciDeviceInfo {
     pub path: alloc::string::String,
 }
 
+/// Activate an installed managed PCI driver. Requires UID 0 and CAP_DEVICE.
+/// Supply the exact signed catalog, or None for a locally approved folder.
+/// Returns zero for immediate activation, one for partial activation or
+/// a negative errno. No path or executable is supplied to the kernel.
+pub fn activate_pci_driver(id: [u16; 2], proof: Option<(&[u8], &[u8])>) -> i32 {
+    let mut request = [0u8; 24];
+    request[..2].copy_from_slice(&id[0].to_le_bytes());
+    request[2..4].copy_from_slice(&id[1].to_le_bytes());
+    if let Some((index, signature)) = proof {
+        if index.is_empty() || index.len() > 1024 * 1024 || signature.len() != 384 {
+            return -22;
+        }
+        request[4..8].copy_from_slice(&(index.len() as u32).to_le_bytes());
+        request[8..16].copy_from_slice(&(index.as_ptr() as u64).to_le_bytes());
+        request[16..].copy_from_slice(&(signature.as_ptr() as u64).to_le_bytes());
+    }
+    syscall3(SYS_DEVIOCTL, 9, 0x0710, request.as_ptr() as u64) as i32
+}
+
 /// Query the kernel snapshot without touching PCI configuration space.
 pub fn pci_devices() -> Option<alloc::vec::Vec<PciDeviceInfo>> {
     let extended_count = sysinfo(17, &mut []);

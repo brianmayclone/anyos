@@ -20,6 +20,8 @@ use alloc::vec::Vec;
 
 mod abi;
 mod image;
+mod live;
+pub(crate) use live::activate;
 mod missing;
 pub use abi::{DriverExports, KernelDriverApi, PciDeviceC, KDRV_ABI_VERSION};
 
@@ -273,10 +275,21 @@ fn load_kdrv(
     info: &catalog::DriverBundleInfo,
     dev: &PciDevice,
 ) -> Result<(DriverExports, String), &'static str> {
-    use crate::memory::{address::VirtAddr, physical, physmap, virtual_mem};
     let exec = info.exec.as_str();
     let path = alloc::format!("{}/{}", bundle, exec);
-    let mut data = crate::fs::vfs::read_file_to_vec(&path).map_err(|_| "read failed")?;
+    let data = crate::fs::vfs::read_file_to_vec(&path).map_err(|_| "read failed")?;
+    load_bytes(bundle, info, dev, data)
+}
+
+/// Load the exact private buffer authenticated by the runtime path. Never
+/// reopen an executable after checking its signature and digest.
+fn load_bytes(
+    bundle: &str,
+    info: &catalog::DriverBundleInfo,
+    dev: &PciDevice,
+    mut data: Vec<u8>,
+) -> Result<(DriverExports, String), &'static str> {
+    use crate::memory::{address::VirtAddr, physical, physmap, virtual_mem};
     let mut next = NEXT_KDRV_VA.lock();
     let base = *next;
     let layout = image::prepare(&mut data, base, KDRV_LOAD_END)?;
@@ -337,11 +350,11 @@ fn load_kdrv(
         Some(range) => {
             String::from(core::str::from_utf8(&data[range]).map_err(|_| "invalid name")?)
         }
-        None => String::from(exec),
+        None => info.exec.clone(),
     };
     crate::serial_verbose_println!(
-        "  KDRV: mapped {} at {:#x} ({} pages)",
-        path,
+        "  KDRV: mapped {}/{} at {:#x} ({} pages)",
+        bundle, info.exec,
         base,
         layout.pages
     );

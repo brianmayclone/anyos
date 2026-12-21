@@ -18,7 +18,7 @@ build="$work/modules"
 catalog="$work/catalog"
 
 # Explicit allowlist. Never glob example or developer bundles into a release.
-bash "$root/drivers/serial/pci16550/build.sh" "$build"
+bash "$root/drivers/serial/pci16550/build.sh" "$build" "$version"
 python3 "$root/scripts/pack_drivers.py" "$version" "$catalog" \
     "$build"/PCI16550-1b36-{0002,0003,0004}.ddv
 index=anyos-x86_64.drivers

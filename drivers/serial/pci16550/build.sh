@@ -19,4 +19,8 @@ for id in 0002 0003 0004; do
     mkdir -p "$bundle"
     cp "$out/driver.kdrv" "$bundle/driver.kdrv"
     printf 'schema=2\narch=x86_64\nabi=2.0\nexec=driver.kdrv\ntype=serial\nmatch=1b36:%s\n' "$id" >"$bundle/Info.conf"
+    # Preserve the already published package bytes for the initial release.
+    if [[ ${2:-} != 0.4.2786 ]]; then
+        printf 'live=1\n' >>"$bundle/Info.conf"
+    fi
 done

@@ -12,11 +12,44 @@ Bei einem PCI-Gerät mit fehlendem oder fehlgeschlagenem Treiber öffnet das
 Downloadsymbol die Ordnerauswahl. Wähle das Paketverzeichnis mit
 `Info.conf` und der darin genannten `.kdrv`-Datei. Die Anwendung prüft
 die PCI-Regel, das Dateiformat und die ABI. Installation und Entfernung
-benötigen ein Administratorkonto mit UID 0. Die Änderung wirkt nach dem
-Neustart für alle passenden Geräte. Über den Papierkorb lässt sich ein
+benötigen ein Administratorkonto mit UID 0. Der Kernel versucht die
+Aktivierung für alle passenden, bisher freien Geräte. Über den Papierkorb lässt sich ein
 so installiertes Paket wieder deinstallieren. Integrierte Treiber bleiben
 erhalten. Das Auswurfsymbol an einem lokalen Wechsellaufwerk betrifft alle
 seine Volumes und verwendet den regulären Auswurf des Kernels.
+
+### Sofortige Aktivierung
+
+Bei einem neuen x86-64-Kernel mit passendem Gerätemanager und
+`sysupdate` können freigegebene PCI-Zeichengeräte sofort starten.
+Das ursprüngliche Installationsmedium 0.4.2786 aktiviert Treiber erst
+beim Neustart. Das [erste öffentliche Paketset](https://github.com/brianmayclone/anyos/releases/tag/drivers-v0.4.2786)
+bleibt unverändert.
+
+Der Kernel benötigt `CAP_DEVICE` und UID 0. Er öffnet ausschließlich das
+installierte Paket zur PCI-ID, prüft selbst den signierten Katalog und
+den Inhalt beider Dateien oder gleicht bei lokaler Installation beide
+Prüfsummen mit der Systemfreigabe ab. Die Prüfung und die Ausführung
+verwenden dieselben eingelesenen Bytes. Der Kernel reserviert die
+PCI-Funktion vor dem Start, aktualisiert HAL und DevFS und führt keine
+erneute Suche über alle Treiberpakete aus.
+
+Für die Sofortaktivierung kennzeichnet der Entwickler in `Info.conf`
+mit `live=1` einen geprüften, im laufenden Betrieb initialisierbaren
+Zeichengerätetreiber. Er muss KDRV 2 mit ABI 2 verwenden, genau eine
+PCI-ID angeben und darf bei abgelehnter Initialisierung keine aktiven
+Interrupts, DMA-Transfers oder Rückrufe zurücklassen. Ohne Kennzeichnung
+oder bei `live=0` bleibt die Bootprüfung zuständig. Für einen mit 0.4.2786
+versionierten Testkernel sind ausschließlich die drei bereits signierten
+PCI-16550A-Treibertypen auch ohne das neue Feld zugelassen. Neuere
+Pakete enthalten die Kennzeichnung.
+
+Der Kernel ersetzt keine vorhandene Bindung. Nach einer Deinstallation
+bleibt ein aktiver Treiber bis zum Neustart im Speicher. Integrierte
+Treiber, Geräte mit verzögerter nativer Initialisierung, Controller für
+Speicher und Netzwerke sowie Grafikkarten benötigen weiterhin ihren
+eigenen Initialisierungsablauf. Ein Live-Wechsel dieser Geräteklassen
+setzt eine koordinierte Übergabe ihrer Ressourcen voraus.
 
 ### Paketfreigabe für ein Systemabbild
 
@@ -43,7 +76,8 @@ klicke auf die Weltkugel. Der Gerätemanager startet `sysupdate` im
 Hintergrund. Die Suche lädt den Katalog und dessen Signatur. Der Abgleich
 der Hardware-IDs erfolgt lokal. Erst nach Bestätigung lädt das System das
 gewählte Paket. Der Download ist anhand seines Hashwerts einem Paket
-zuordenbar. Alle passenden Geräte verwenden es nach dem Neustart.
+zuordenbar. Der Gerätemanager zeigt die neue Bindung nach der Installation
+an oder erklärt, ob für die Aktivierung ein Neustart erforderlich ist.
 Entferne ein bereits installiertes optionales Paket über den Papierkorb,
 bevor du ein anderes für dieselbe PCI-ID installierst.
 
