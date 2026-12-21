@@ -126,13 +126,21 @@ establish which GPU can render or encode video.
 | Intel Gen8/9 | [Command packets](../drivers/gpu/intel/blt.rs) have encoding tests. | Native submission is still missing. A display or packet test cannot establish 3D support. |
 | AMD and NVIDIA | The firmware display can remain active. [Device diagnostics](gpu-initialisierung.md) distinguish firmware staging, initialization and encoding. | Confirm each operation on the specific GPU and driver combination. |
 
-[Switchable graphics](https://github.com/brianmayclone/anyos/issues/1959)
-is in development. Its acceptance test selects a render adapter, presents
-on the display adapter, then checks switching and recovery under load.
-The [planned Task Manager view](https://github.com/brianmayclone/anyos/issues/1960)
-will list each GPU and driver version separately. Dedicated and shared
-memory usage, memory activity, 3D, encode and decode load need independent
-measurements. A missing counter must appear as unavailable.
+Run `gpuinfo --adapters` to identify the display and render devices. Use
+`gpuinfo --gpu 1 --test` with the desired index to test a renderer in a new
+process. [Adapter selection](../tests/graphics/routing.md) applies before
+the first GPU allocation or submission. Active contexts stay on their GPU.
+
+In the hybrid VM, Bochs owned the display and VirGL rendered on the second
+adapter. All 49,152 reference pixels matched. The GL demo switched from a
+window to fullscreen and back. [Physical hybrid notebooks](https://github.com/brianmayclone/anyos/issues/1959)
+and recovery after device loss still need testing.
+
+Activity Monitor now shows [per-adapter statistics](https://github.com/brianmayclone/anyos/issues/1960).
+Select a GPU to see its role, driver build, buffers and available activity
+counters. Submission and transfer rates measure driver activity. They do
+not determine hardware utilization. Missing engine, memory, encode or
+decode counters are marked unavailable.
 
 ## Internal touchpad bring-up
 
@@ -178,9 +186,12 @@ AMDI0010, AMDI0510 and AMDI0019 with a single aligned 4 KiB register window
 starting at 0xFEDC2000 through 0xFEDC5000. It checks the bus, address,
 speed and interrupt again after the device enters D0.
 
-- A dedicated active-low interrupt uses the I/O APIC. For AMD0030 and
-  AMDI0030, the worker can sample an exclusive active-low input at the
-  firmware GPIO window starting at 0xFED81500. It reads the pin level
+- A dedicated active-low interrupt uses the I/O APIC. For AMD0030,
+  AMDI0030 and AMDI0031, the worker can sample an exclusive level-triggered input at the
+  firmware GPIO window starting at 0xFED81500. The active level can be high
+  or low and must remain stable across D0. Windows up to 0x300 bytes and
+  the 0x400-byte layout use only the local pins below 190, excluding
+  control register 63. Remote GPIO pins are unsupported. The worker reads the pin level
   without changing the shared interrupt controller. This is polling.
 - AMDI0019 requires the AMD Platform Security Processor to grant each
   transfer. The [platform driver](../drivers/input/amd_platform.rs) uses

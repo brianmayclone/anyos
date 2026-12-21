@@ -75,13 +75,20 @@ Bochs VGA erwartungsgemäß aus. Ein erfolgreicher Test auf echter Intel-HD-
 Hardware steht aus. Für Gen8/9 gibt es bislang die Befehlskodierung.
 Diese Tests treffen keine Aussage über 3D oder Videokodierung.
 
-Für [umschaltbare Grafik](https://github.com/brianmayclone/anyos/issues/1959)
-muss anyOS auch dann ein Bild ausgeben können, wenn eine andere GPU
-rendert als die, an der der Monitor angeschlossen ist. Erst danach folgt
-die [GPU-Ansicht im Taskmanager](https://github.com/brianmayclone/anyos/issues/1960).
-Geplant sind Treiberversion, dedizierter und gemeinsam genutzter Speicher
-sowie getrennte Messwerte für Speicherzugriffe, 3D, Kodierung und
-Dekodierung je GPU. Fehlende Werte werden als nicht verfügbar ausgewiesen.
+Mit `gpuinfo --adapters` lassen sich Anzeige und Renderer getrennt prüfen.
+`gpuinfo --gpu 1 --test` verwendet den Adapter mit Index 1 für den Testprozess.
+Die Auswahl gilt vor der ersten Nutzung. Aktive Grafikkontexte bleiben an
+ihre GPU gebunden. Im [Hybridtest](../tests/graphics/routing.md) übernahm
+Bochs die Anzeige und VirGL das Rendering. Alle 49.152 Vergleichspixel
+stimmten überein. Das Umschalten auf einem physischen Notebook und der
+Ausfall einer aktiven GPU bleiben [offen](https://github.com/brianmayclone/anyos/issues/1959).
+
+Im [Taskmanager](https://github.com/brianmayclone/anyos/issues/1960)
+lassen sich die GPUs einzeln auswählen. Die Ansicht zeigt die Rolle,
+den Treiberstand und die verfügbaren Speicher- und Aktivitätswerte.
+Übertragene Bytes und eingereichte Befehlsgruppen pro Sekunde ergeben
+keine prozentuale GPU-Auslastung. Für Grafik, Speicher, Kodierung und
+Dekodierung bleiben fehlende Hardwaremesswerte als nicht verfügbar markiert.
 
 ### AMD
 
