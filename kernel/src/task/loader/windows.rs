@@ -9,6 +9,8 @@ pub(crate) use args::split as split_command_line;
 #[cfg(target_arch = "x86_64")]
 mod ldr;
 #[cfg(target_arch = "x86_64")]
+mod managed;
+#[cfg(target_arch = "x86_64")]
 mod tls;
 #[cfg(target_arch = "x86_64")]
 mod pe32;
@@ -1069,6 +1071,13 @@ fn map_pe_module_into_pd(
         vma::free_region64(pd_phys, image_start + size, region + full - image_start - size);
         info.image_base = image_start;
     }
+    map_reserved_pe(data, pd_phys, info, image_start, size)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn map_reserved_pe(
+    data: &[u8], pd_phys: PhysAddr, info: &PeImageInfo, image_start: u64, size: u64,
+) -> Result<u32, &'static str> {
     let image_pages = size / PAGE_SIZE;
     let mapped = virtual_mem::map_pages_range_in_pd(
         pd_phys,
@@ -1145,7 +1154,10 @@ pub(crate) fn load_plugin(
         return Err("wxe: plugin permission denied");
     }
     let mut data = image::dll(path)?;
-    let mut info = inspect_pe64(&data)?;
+    let mut info = inspect_pe(&data, true)?;
+    if info.i386 {
+        return managed::load(pd, path, &data, info);
+    }
     if !info.is_dll || info.image_base % PAGE_SIZE != 0 {
         return Err("wxe: invalid plugin image");
     }

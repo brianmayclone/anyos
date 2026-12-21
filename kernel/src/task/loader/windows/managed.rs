@@ -1,0 +1,91 @@
+//! Map IL-only PE32 assemblies for a Win64 runtime. The runtime reads the
+//! original PE headers and CLI metadata at their RVAs. No native i386 code,
+//! entry point, relocation, TLS callback or import is run by this path.
+use super::*;
+
+const BAD: &str = "wxe: invalid or incompatible managed image";
+
+fn validate(data: &[u8], info: &PeImageInfo) -> Result<(), &'static str> {
+    let optional = read_u32(data, 0x3c)? as usize + 24;
+    let count = read_u32(data, optional + 92)?;
+    let (rva, bytes) = read_data_dir(data, optional + 96, count, 14)?;
+    if !info.i386 || rva == 0 || bytes < 72 || info.export_rva != 0 || info.tls_rva != 0 {
+        return Err(BAD);
+    }
+    let headers = info.size_of_headers as usize;
+    if headers < info.sections_offset + info.section_count as usize * 40 || headers > data.len() {
+        return Err(BAD);
+    }
+    // Require one unambiguous virtual layout before reading the CLR header.
+    let mut end = headers as u64;
+    for i in 0..info.section_count as usize {
+        let s = parse_section(data, info.sections_offset + i * 40)?;
+        if (s.virtual_address as u64) < end || (s.raw_size != 0 && (s.raw_ptr as usize) < headers) {
+            return Err(BAD);
+        }
+        end = s.virtual_address as u64 + s.virtual_size.max(s.raw_size) as u64;
+    }
+    let cli = rva_to_file_offset(data, info, rva, bytes as usize).ok_or(BAD)?;
+    let flags = read_u32(data, cli + 16)?;
+    // ILONLY, optionally STRONGNAMESIGNED and TRACKDEBUGDATA. Reject
+    // 32BITREQUIRED, native entry points and managed native images.
+    if !(72..=bytes).contains(&read_u32(data, cli)?)
+        || flags & !0x10008 != 1
+        || read_u64(data, cli + 64)? != 0
+    {
+        return Err(BAD);
+    }
+    let meta = read_u32(data, cli + 8)?;
+    let size = read_u32(data, cli + 12)?;
+    let root = rva_to_file_offset(data, info, meta, size as usize).ok_or(BAD)?;
+    if size < 20 || read_u32(data, root)? != u32::from_le_bytes(*b"BSJB") {
+        return Err(BAD);
+    }
+    Ok(())
+}
+
+pub(super) fn load(
+    pd: PhysAddr,
+    path: &str,
+    data: &[u8],
+    mut info: PeImageInfo,
+) -> Result<(crate::syscall::windows::WxeProcessModuleInit, u64), &'static str> {
+    use crate::memory::vma;
+    validate(data, &info)?;
+    if virtual_mem::page_nx_flag() == 0 {
+        return Err("wxe: managed metadata requires NX");
+    }
+    let size = align_up(info.size_of_image as u64, PAGE_SIZE);
+    let span = size + 65536 - PAGE_SIZE;
+    let region = vma::alloc_region64(pd, span).ok_or("wxe: no space for managed image")?;
+    let base = align_up(region, 65536);
+    if (0..size / PAGE_SIZE)
+        .any(|i| virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(base + i * PAGE_SIZE)))
+    {
+        vma::free_region64(pd, region, span);
+        return Err("wxe: managed image overlaps committed memory");
+    }
+    vma::free_region64(pd, region, base - region);
+    vma::free_region64(pd, base + size, region + span - base - size);
+    info.image_base = base;
+    let pages = map_reserved_pe(data, pd, &info, base, size)?;
+    if let Err(error) = protect_mapped_page_range(
+        pd,
+        base,
+        size / PAGE_SIZE,
+        PAGE_USER | virtual_mem::page_nx_flag(),
+    ) {
+        crate::syscall::handlers::discard_process_pages(base, base + size);
+        vma::free_region64(pd, base, size);
+        return Err(error);
+    }
+    crate::task::scheduler::adjust_current_user_pages(pages as i32);
+    Ok((
+        crate::syscall::windows::WxeProcessModuleInit {
+            name: native_to_windows_image_path(path),
+            base,
+            size: info.size_of_image,
+        },
+        0,
+    ))
+}
