@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <linux/kvm.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -84,7 +85,7 @@ static int set_msr(int sys, int cpu) {
     return 0;
 }
 
-enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO, TSC, MSR_GP };
+enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO, TSC, MSR_GP, LONG_MMIO };
 
 static int run_guest(int shared, enum probe op) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
@@ -182,7 +183,38 @@ static int run_guest(int shared, enum probe op) {
     CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
     CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
     unsigned char *low = NULL;
-    if (op == MSR_GP) {
+    if (op == LONG_MMIO) {
+        CHECK(set_cpuid(sys, cpu) == 0);
+        low = mmap(NULL, 32768, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(low != MAP_FAILED);
+        struct kvm_userspace_memory_region dest = {
+            .slot = 1, .memory_size = 32768, .userspace_addr = (unsigned long)low,
+        };
+        CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &dest) == 0);
+        *(uint64_t *)(low + 0x1000) = 0x2003;
+        *(uint64_t *)(low + 0x2000) = 0x3003;
+        *(uint64_t *)(low + 0x3000) = 0x4003;
+        uint64_t *pt = (uint64_t *)(low + 0x4000);
+        pt[5] = 0x7003;
+        pt[6] = 0x5003;
+        pt[128] = 0x80003;
+        // mov eax,[0x80000]; mov [0x80004],eax; hlt
+        // First instruction straddles two nonadjacent physical pages.
+        unsigned char query[] = {0xa1, 0, 0, 8, 0, 0, 0, 0, 0, 0xa3, 4, 0, 8, 0, 0, 0, 0, 0, 0xf4};
+        memcpy(low + 0x7ffd, query, 3);
+        memcpy(low + 0x5000, query + 3, sizeof(query) - 3);
+        struct kvm_sregs sr = {0};
+        CHECK(ioctl(cpu, KVM_GET_SREGS, &sr) == 0);
+        sr.cr3 = 0x1000;
+        sr.cr4 = 0x20;
+        sr.cr0 = 0x80000011;
+        sr.efer = 0x500;
+        sr.cs = (struct kvm_segment){.selector=8, .present=1, .type=11, .s=1,
+                                     .g=1, .l=1, .limit=0xffffffff};
+        CHECK(ioctl(cpu, KVM_SET_SREGS, &sr) == 0);
+        struct kvm_regs initial = {.rip = 0x5ffd, .rflags = 2};
+        CHECK(ioctl(cpu, KVM_SET_REGS, &initial) == 0);
+    } else if (op == MSR_GP) {
         low = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         CHECK(low != MAP_FAILED);
         struct kvm_userspace_memory_region dest = {
@@ -292,13 +324,15 @@ static int run_guest(int shared, enum probe op) {
     for (int i = 0; i < 1024; i++) {
         rc = ioctl(cpu, KVM_RUN, 0);
         if (rc == 0 && run->exit_reason == KVM_EXIT_MMIO) {
-            CHECK(op == MMIO && run->mmio.len == 2);
+            unsigned width = op == LONG_MMIO ? 4 : 2;
+            unsigned base = op == LONG_MMIO ? 0x80000 : 0x3000;
+            CHECK((op == MMIO || op == LONG_MMIO) && run->mmio.len == width);
             if (!ports) {
-                CHECK(!run->mmio.is_write && run->mmio.phys_addr == 0x3000);
+                CHECK(!run->mmio.is_write && run->mmio.phys_addr == base);
                 run->mmio.data[0] = 42;
-                run->mmio.data[1] = 0;
+                memset(run->mmio.data + 1, 0, width - 1);
             } else {
-                CHECK(ports == 1 && run->mmio.is_write && run->mmio.phys_addr == 0x3002);
+                CHECK(ports == 1 && run->mmio.is_write && run->mmio.phys_addr == base + width);
                 CHECK(run->mmio.data[0] == 42 && run->mmio.data[1] == 0);
             }
             ports++;
@@ -348,13 +382,17 @@ static int run_guest(int shared, enum probe op) {
     }
     struct kvm_regs regs = {0};
     CHECK(ioctl(cpu, KVM_GET_REGS, &regs) == 0);
-    CHECK(ports == (op == PIO || op == MMIO ? 2 : 0));
+    CHECK(ports == (op == PIO || op == MMIO || op == LONG_MMIO ? 2 : 0));
     if (op == STRING_IO) {
         CHECK(in == 300 && out == 300 && regs.rdi == 364 && regs.rsi == 364);
         CHECK(!regs.rcx && regs.rip == 0xfffb && regs.rax == 42);
         CHECK(low[63] == 0 && low[64] == 1 && low[363] == 44 && low[364] == 0);
         CHECK(munmap(low, 4096) == 0);
         puts("LXE_KVM_STRING_IO_OK");
+    } else if (op == LONG_MMIO) {
+        CHECK(regs.rax == 42 && regs.rip == 0x6010);
+        CHECK(munmap(low, 32768) == 0);
+        puts("LXE_KVM_LONG_MMIO_OK");
     } else if (op == MSR_GP) {
         CHECK(regs.rax == 42 && regs.rip == 0x204);
         CHECK(munmap(low, 4096) == 0);
@@ -389,5 +427,6 @@ int main(void) {
     CHECK(run_guest(1, MMIO) == 0);
     CHECK(run_guest(1, TSC) == 0);
     CHECK(run_guest(1, MSR_GP) == 0);
+    CHECK(run_guest(1, LONG_MMIO) == 0);
     puts("LXE_KVM_RUN_OK");
 }

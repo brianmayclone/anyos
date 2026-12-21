@@ -99,8 +99,10 @@ repeatable checks include the following.
 
 The tests access virtual devices only. On LXE, private guest pages remain
 out of swap while mapped. Slot removal on Intel remains open. The AMD-V
-string and MMIO paths currently handle unpaged firmware. The MMIO path
-shares its x86 MOV decoder with the native AVM monitor.
+string I/O path currently handles unpaged firmware. The MMIO path shares
+its x86 MOV decoder with the native AVM monitor. It supports both unpaged
+firmware and four-level x86-64 paging. A 64-bit test reads and writes a
+device with a MOV instruction split across nonadjacent physical pages.
 
 ### Android device boot
 
@@ -111,7 +113,9 @@ its bundled QEMU with `-enable-kvm`. The BIOS entered 32-bit protected mode,
 read its firmware configuration and accessed the virtual local APIC.
 A later memory registration at 0xfeb80000 failed after a helper fork.
 Resolving copy-on-write pages before pinning let the same BIOS reach
-`WBINVD` at 0xec75e. Full Android boot and app execution remain open.
+`WBINVD` at 0xec75e. The subsequent run with `-show-kernel` printed the
+Android Linux 6.12.81 kernel banner and enumerated the APIC and HPET ACPI
+tables. Full Android boot and app execution remain open.
 See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks

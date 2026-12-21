@@ -318,7 +318,11 @@ impl RunState {
         };
         // A data access to absent memory can be MMIO. Do not forward
         // protection faults, instruction fetches or nested page walks.
-        if e.qualification & (1 | 8 | 16 | (1 << 33)) != 0 || s.cr0 & (1 << 31) != 0 {
+        let paged = s.cr0 & (1 << 31) != 0;
+        let long = s.efer & (1 << 10) != 0 && s.cs_ar & (1 << 13) != 0;
+        if e.qualification & (1 | 8 | 16 | (1 << 33)) != 0
+            || (paged && (!long || s.cr4 & (1 << 12) != 0))
+        {
             crate::serial_verbose_println!(
                 "lxe kvm: NPF gpa={:#x} flags={:#x} cr0={:#x}",
                 e.guest_phys_addr,
@@ -327,15 +331,34 @@ impl RunState {
             );
             return linux_err(EOPNOTSUPP);
         }
-        let Some(ip) = s.cs_base.checked_add(s.rip) else {
-            return linux_err(EFAULT);
+        let ip = if long {
+            s.rip
+        } else {
+            s.cs_base.wrapping_add(s.rip)
         };
+        // Only fetch from registered RAM. A single instruction may straddle
+        // two virtual pages that are not physically adjacent.
         let mut bytes = [0; 15];
-        let mut n = bytes.len();
-        while n > 0 && !svm::port_bytes(id, ip, &mut bytes[..n], false) {
-            n -= 1;
+        let mut n = 0;
+        while n < bytes.len() {
+            let Some(addr) = ip.checked_add(n as u64) else {
+                break;
+            };
+            let gpa = if paged {
+                let Some(gpa) = svm::translate_gva(id, cpu, addr) else {
+                    break;
+                };
+                gpa
+            } else {
+                addr
+            };
+            let chunk = (4096 - (addr as usize & 4095)).min(bytes.len() - n);
+            if !svm::port_bytes(id, gpa, &mut bytes[n..n + chunk], false) {
+                break;
+            }
+            n += chunk;
         }
-        let Some(op) = decode_mov(&bytes[..n], &r, false, s.cs_ar & (1 << 14) == 0) else {
+        let Some(op) = decode_mov(&bytes[..n], &r, long, !long && s.cs_ar & (1 << 14) == 0) else {
             crate::serial_verbose_println!(
                 "lxe kvm: unsupported MMIO gpa={:#x} ip={:#x} op={:#x}",
                 e.guest_phys_addr,
