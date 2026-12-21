@@ -209,10 +209,11 @@ const DIRTY_LOG_TOTAL_WORDS: usize = DIRTY_LOG_SLOTS * DIRTY_LOG_WORDS_PER_SLOT;
 
 /// Per-processor CPUID overrides for VMMs which supply complete tables.
 /// None preserves the native AVM machine-wide fallback.
-#[derive(Clone, Copy)]
 pub(crate) struct IndexedCpuid {
     pub entry: CpuidEntry,
     pub indexed: bool,
+    pub stateful: bool,
+    pub next: core::sync::atomic::AtomicBool,
 }
 type CpuidTable = alloc::sync::Arc<alloc::vec::Vec<IndexedCpuid>>;
 
@@ -1136,9 +1137,22 @@ unsafe fn handle_cpuid_exit(
     if let Some(table) = &vcpu.cpuid {
         let regs = &mut vcpu.guest_gprs;
         // A missing entry in a complete table must not expose host leaves.
-        let result = table.iter().find(|item| item.entry.function == leaf
-            && (!item.indexed || item.entry.index == subleaf));
-        let (a,b,c,d) = result.map_or((0,0,0,0), |item| {
+        let matches = |item: &IndexedCpuid| item.entry.function == leaf
+            && (!item.indexed || item.entry.index == subleaf);
+        let result = table.iter().enumerate().find(|(_, item)| {
+            matches(item) && (!item.stateful || item.next.load(Ordering::Relaxed))
+        });
+        let (a,b,c,d) = result.map_or((0,0,0,0), |(i, item)| {
+            // Legacy cache descriptors (leaf 2) can span successive CPUIDs.
+            // Rotate the read cursor in this vCPU's table without allocation.
+            if item.stateful {
+                if let Some(next) = table[i+1..].iter().chain(&table[..=i])
+                    .find(|other| other.stateful && matches(other))
+                {
+                    item.next.store(false, Ordering::Relaxed);
+                    next.next.store(true, Ordering::Relaxed);
+                }
+            }
             let e = &item.entry;
             (e.eax, e.ebx, e.ecx, e.edx)
         });

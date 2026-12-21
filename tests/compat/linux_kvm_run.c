@@ -29,12 +29,21 @@ static int set_cpuid(int sys, int cpu) {
     }
     CHECK(i < table->nent);
     table->entries[i].eax = 42;
+    CHECK(table->nent < 256);
+    unsigned desc = table->nent++;
+    table->entries[desc] = (struct kvm_cpuid_entry2){
+        .function = 2,
+        .flags = KVM_CPUID_FLAG_STATEFUL_FUNC | KVM_CPUID_FLAG_STATE_READ_NEXT,
+        .eax = 1,
+    };
     CHECK(ioctl(cpu, KVM_SET_CPUID2, table) == 0);
     memset(table, 0, size);
     table->nent = 256;
     CHECK(ioctl(cpu, KVM_GET_CPUID2, table) == 0);
     CHECK(i < table->nent && table->entries[i].function == 0x80000002);
     CHECK(table->entries[i].eax == 42);
+    CHECK(desc < table->nent && table->entries[desc].flags ==
+          (KVM_CPUID_FLAG_STATEFUL_FUNC | KVM_CPUID_FLAG_STATE_READ_NEXT));
     free(table);
     return 0;
 }

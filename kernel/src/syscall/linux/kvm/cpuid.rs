@@ -46,6 +46,8 @@ fn supported() -> Vec<svm::IndexedCpuid> {
         list.push(svm::IndexedCpuid {
             entry,
             indexed: function == 7,
+            stateful: false,
+            next: AtomicBool::new(false),
         });
     }
     list
@@ -69,7 +71,9 @@ pub(super) fn get(ptr: u64, cpu: Option<(u32, u32)>) -> u64 {
         let values = [
             e.function,
             e.index,
-            item.indexed as u32,
+            item.indexed as u32
+                | ((item.stateful as u32) << 1)
+                | ((item.next.load(Ordering::Relaxed) as u32) << 2),
             e.eax,
             e.ebx,
             e.ecx,
@@ -100,7 +104,7 @@ pub(super) fn set(id: u32, cpu: u32, ptr: u64) -> u64 {
     let mut list = Vec::with_capacity(n);
     for item in bytes[HEADER..].chunks_exact(SIZE) {
         let at = |i: usize| u32::from_ne_bytes(item[4 * i..4 * i + 4].try_into().unwrap());
-        if at(2) & !1 != 0 {
+        if at(2) & !7 != 0 {
             return linux_err(EINVAL);
         }
         let mut entry = CpuidEntry {
@@ -114,7 +118,9 @@ pub(super) fn set(id: u32, cpu: u32, ptr: u64) -> u64 {
         svm::filter_cpuid(&mut entry);
         list.push(svm::IndexedCpuid {
             entry,
-            indexed: at(2) != 0,
+            indexed: at(2) & 1 != 0,
+            stateful: at(2) & 2 != 0,
+            next: AtomicBool::new(at(2) & 4 != 0),
         });
     }
     if svm::set_vcpu_cpuid(id, cpu, Arc::new(list)) {
