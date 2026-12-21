@@ -1,4 +1,4 @@
-//! Additive guest RAM slots backed by shared userspace mappings. The VM owns
+//! Additive guest RAM slots backed by pinned userspace mappings. The VM owns
 //! the pins, even if the submitting process unmaps the original address or
 //! leaves an inherited descriptor behind. Destroy nested tables before pins.
 use super::{svm, virt_type, vmx, VirtType};
@@ -42,16 +42,19 @@ impl Slots {
     }
 }
 
-pub(crate) fn register_shared_memory(vm: u32, slot: u32, gpa: u64, size: u64, user: u64) -> bool {
+pub(crate) fn register_guest_memory(vm: u32, slot: u32, gpa: u64, size: u64, user: u64) -> bool {
     if slot >= 32
         || size == 0
-        || size > 128 << 20
+        || size > 4 << 30
         || (user | gpa | size) & 4095 != 0
         || user.saturating_add(size) > 1 << 47
         || gpa.saturating_add(size) > 1 << 48
     {
         return false;
     }
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+        return false;
+    };
     let count = (size / 4096) as usize;
     let mut region = Region {
         slot,
@@ -63,7 +66,11 @@ pub(crate) fn register_shared_memory(vm: u32, slot: u32, gpa: u64, size: u64, us
         return false;
     }
     for page in 0..count {
-        let Some(frame) = virtual_mem::pin_shared_user_page(user + 4096 * page as u64) else {
+        // Avoid exhausting RAM while materializing a lazy anonymous arena.
+        if page % 256 == 0 && crate::memory::physical::free_frame_count() < 16384 {
+            return false;
+        }
+        let Some(frame) = virtual_mem::pin_guest_page(pd, user + 4096 * page as u64) else {
             return false;
         };
         region.frames.push(frame.as_u64());

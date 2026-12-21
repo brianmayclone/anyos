@@ -89,11 +89,17 @@ run page and calls `KVM_RUN`. Both Linux KVM and LXE with AMD-V returned
 `KVM_EXIT_HLT`, RAX 42 and RIP 0xfff4. Overlapping slots were rejected and
 the `immediate_exit` flag interrupted entry.
 
-This initial implementation accepts new shared RAM slots up to 128 MiB
-each. Private RAM, slot replacement and removal, device exits and full
-Android boot remain open. The Studio-created AVD requested 12 GiB free
-on its own volume. A successful preflight does not establish Android boot
-or app execution. See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
+The same probe also passes with a 2 MiB + 4 KiB private anonymous mapping
+spanning two page tables. A forked child changes a byte in its own copy
+without changing the instruction executed by the parent VM. Private guest
+pages stay out of swap for the lifetime of their mapping. Slot replacement
+and removal, device exits and full Android boot remain open.
+
+The Studio-created AVD requested 12 GiB free on its own volume. With
+`libpulse0` installed and the AVD directory on a separate 28 GiB test
+volume, the headless emulator created its Android filesystems and started
+its bundled QEMU with `-enable-kvm`. A successful preflight does not
+establish Android boot or app execution. See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks
 

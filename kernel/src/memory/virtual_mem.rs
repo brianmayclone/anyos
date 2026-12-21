@@ -1561,6 +1561,9 @@ const PTE_COW_READONLY: u64 = 1 << 11;
 /// writable across fork. Combined with BORROWED it identifies SHM whose
 /// lifetime is managed by the IPC registry, independently of page refs.
 pub const PTE_SHARED: u64 = 1 << 52;
+/// A writable private user mapping with a second-stage translation. Keep
+/// reference accounting until unmap, but never inherit a writable alias.
+pub(crate) const PTE_GUEST_RAM: u64 = 1 << 57;
 
 /// Each populated arena has a pinned byte per frame. Zero means the
 /// original owner has never shared this page. Saturation uses eager copy.
@@ -1609,20 +1612,42 @@ fn cow_refcount_release(phys: u64) -> bool {
     }
 }
 
-/// Pin allocator-owned, explicitly shared, writable RAM for a second
-/// address translation layer. A private page could change identity at fork.
-/// Never allow device, borrowed or read-only mappings to back guest RAM.
-pub(crate) fn pin_shared_user_page(addr: u64) -> Option<PhysAddr> {
+/// Keep the same writable physical frame in both translation layers.
+/// Only accept tracked anonymous or shared Linux mappings. Reject device
+/// and borrowed pages even when their user PTE happens to be writable.
+pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
     if !addr.is_multiple_of(4096) || addr >= 1 << 47 { return None; }
-    let saved = lock_page_table_mutation();
-    let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE | PTE_SHARED;
-    let (pte, leaf) = lookup_pte(VirtAddr::new(addr), PAGE_USER | PAGE_WRITABLE);
-    let frame = PhysAddr::new(pte & ADDR_MASK);
-    let pinned = leaf.is_some()
-        && pte & (required | PTE_BORROWED | PTE_COW | PTE_SHARED_READONLY | PTE_FILE_COW) == required
-        && retain_shared_frame(frame);
-    unlock_page_table_mutation(saved);
-    pinned.then_some(frame)
+    let virt = VirtAddr::new(addr);
+    if read_pte(virt) & PAGE_PRESENT == 0 && !handle_user_mmap_demand_page(addr) {
+        return None;
+    }
+    let mut result = None;
+    super::vma::edit_maps(pd, |maps| {
+        let i = maps.regions.partition_point(|m| m.end <= addr);
+        let Some(m) = maps.regions.get(i) else { return };
+        if addr < m.start || m.prot & 2 == 0 || !m.shared && m.name.is_some() {
+            return;
+        }
+        let saved = lock_page_table_mutation();
+        let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
+        let (pte, leaf) = lookup_pte(virt, PAGE_USER | PAGE_WRITABLE);
+        let frame = PhysAddr::new(pte & ADDR_MASK);
+        let forbidden = PTE_BORROWED | PTE_COW | PTE_SHARED_READONLY | PTE_FILE_COW;
+        if let Some(slot) = leaf {
+            if pte & (required | forbidden) == required && m.shared == (pte & PTE_SHARED != 0)
+                && retain_shared_frame(frame)
+            {
+                if !m.shared {
+                    // Software-only marker. Do not lose hardware A/D updates.
+                    unsafe { (*slot.cast::<core::sync::atomic::AtomicU64>())
+                        .fetch_or(PTE_GUEST_RAM, Ordering::Relaxed); }
+                }
+                result = Some(frame);
+            }
+        }
+        unlock_page_table_mutation(saved);
+    });
+    result
 }
 
 /// A shared memory object owns one reference independently of its VMAs.
@@ -1651,7 +1676,7 @@ fn detach_user_frame(pte: u64) -> Option<PhysAddr> {
     if pte & PTE_FILE_COW != 0 {
         return file_cow::release(pte).then_some(PhysAddr::new(phys));
     }
-    if pte & (PTE_COW | PTE_SHARED) != 0 && !cow_refcount_release(phys) {
+    if pte & (PTE_COW | PTE_SHARED | PTE_GUEST_RAM) != 0 && !cow_refcount_release(phys) {
         return None;
     }
     Some(PhysAddr::new(phys))
@@ -2451,6 +2476,7 @@ fn fork_page_table(
             }
             pte
         } else if cow_enabled
+            && pte & PTE_GUEST_RAM == 0
             && pte & PAGE_USER != 0
             && cow_refcount_inc_for_fork(phys)
         {
@@ -2468,7 +2494,7 @@ fn fork_page_table(
             // privately owned copy of private pages only. A copy of
             // an existing CoW mapping must not inherit its ownership bits.
             let frame = copy_private_frame(phys)?;
-            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW);
+            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW | PTE_GUEST_RAM);
             if pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW {
                 flags |= PAGE_WRITABLE;
             }

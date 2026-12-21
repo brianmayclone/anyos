@@ -72,7 +72,7 @@ fn evict(pd: PhysAddr, addr: u64) -> Result<bool, swap::SwapError> {
     if pte & vm::PTE_COW != 0 && vm::try_reclaim_exclusive_cow(va) {
         pte = vm::read_pte(va);
     }
-    if pte & (7 | vm::PTE_COW | vm::PTE_VRAM | vm::PTE_SHARED) != 7 {
+    if pte & (7 | vm::PTE_COW | vm::PTE_VRAM | vm::PTE_SHARED | vm::PTE_GUEST_RAM) != 7 {
         return Ok(false);
     }
     let Some(phys) = vm::virt_to_phys(va).map(PhysAddr::new) else {

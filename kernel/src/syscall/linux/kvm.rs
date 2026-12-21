@@ -160,7 +160,7 @@ fn extension(cap: u64) -> u64 {
     match cap {
         9 | 66 => MAX_CPUS,
         10 => 32,
-        105 | 136 => 1,
+        3 | 105 | 136 => 1,
         _ => 0,
     }
 }
@@ -320,7 +320,7 @@ fn set_memory(id: u32, ptr: u64) -> u64 {
     if val(2) == 0 {
         return linux_err(EOPNOTSUPP);
     }
-    if virt::register_shared_memory(id, val(0) as u32, val(1), val(2), val(3)) {
+    if virt::register_guest_memory(id, val(0) as u32, val(1), val(2), val(3)) {
         0
     } else {
         linux_err(EINVAL)
