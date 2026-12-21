@@ -10,13 +10,15 @@ pub const DESCENT: i32 = 3;
 pub const HEIGHT: i32 = ASCENT + DESCENT;
 pub const ASCII: &[u8] = include_bytes!("../../../../libs/stdlib/src/ui/font_8x16.bin");
 
+pub const XLFD: &[u8] = b"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso10646-1";
+
 const NAMES: &[&[u8]] = &[
     b"fixed",
     b"8x16",
     // Resolve the traditional 6x13 UXTerm alias to our fixed fallback.
     // QueryFont reports its actual 8x16 cell for consistent text layout.
     b"-misc-fixed-medium-r-semicondensed--13-120-75-75-c-60-iso10646-1",
-    b"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso10646-1",
+    XLFD,
     b"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1",
 ];
 
@@ -74,11 +76,16 @@ pub fn list(seq: u16, b: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn query(seq: u16, b: &[u8]) -> Vec<u8> {
+pub fn query(state: &mut super::State, seq: u16, b: &[u8]) -> Vec<u8> {
     if b[0] == 47 && b.len() == 8 {
         // Equal minimum/maximum bounds and no per-character table describe
         // a fixed-advance font. Xlib derives XTextWidth directly from these.
-        let mut out = reply(seq, 28);
+        let mut out = reply(seq, 36);
+        // Clients opening an alias such as "fixed" discover its encoding
+        // through the atom-valued FONT property in QueryFont.
+        put16(&mut out, 46, 1);
+        put32(&mut out, 60, 18); // XA_FONT
+        put32(&mut out, 64, state.intern(XLFD));
         for at in [8, 24] {
             put16(&mut out, at + 2, WIDTH as u16);
             put16(&mut out, at + 4, WIDTH as u16);

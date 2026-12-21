@@ -1501,7 +1501,7 @@ impl Display {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let font = id(b, 4);
                 if self.gc.contains_key(&font) || self.state.text_fonts.contains(&font) {
-                    send(fd, &protocol::fonts::query(seq, b))?;
+                    send(fd, &protocol::fonts::query(&mut self.state, seq, b))?;
                 } else {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
