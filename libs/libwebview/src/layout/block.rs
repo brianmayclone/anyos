@@ -1242,15 +1242,20 @@ pub(super) fn build_block_internal(
     let children = &dom.get(node_id).children;
 
     // Determine which pseudo-elements exist and whether they are block-level.
+    let uses_inline_run = |ps: &ComputedStyle| {
+        !children.is_empty()
+            && !matches!(style.display, Display::Flex | Display::InlineFlex)
+            && is_inline_decoration(ps)
+    };
     let before_is_block = node_id < pseudo.before.len()
         && pseudo.before[node_id]
             .as_ref()
-            .map(|ps| is_block_pseudo(ps) && !is_positioned_pseudo(ps))
+            .map(|ps| is_block_pseudo(ps) && !is_positioned_pseudo(ps) && !uses_inline_run(ps))
             .unwrap_or(false);
     let after_is_block = node_id < pseudo.after.len()
         && pseudo.after[node_id]
             .as_ref()
-            .map(|ps| is_block_pseudo(ps) && !is_positioned_pseudo(ps))
+            .map(|ps| is_block_pseudo(ps) && !is_positioned_pseudo(ps) && !uses_inline_run(ps))
             .unwrap_or(false);
 
     let content_h = if matches!(style.display, Display::Flex | Display::InlineFlex) {
@@ -1707,6 +1712,16 @@ fn apply_block_align_content(bx: &mut LayoutBox, style: &ComputedStyle, vertical
 
 pub(super) fn is_positioned_pseudo(ps: &ComputedStyle) -> bool {
     matches!(ps.position, Position::Absolute | Position::Fixed)
+}
+
+/// A sized in-flow icon is an atomic part of the surrounding line.
+pub(super) fn is_inline_decoration(ps: &ComputedStyle) -> bool {
+    ps.display == Display::InlineBlock
+        && !is_positioned_pseudo(ps)
+        && ps.content.as_deref() == Some("")
+        && ps.content_url.is_none()
+        && ps.width.is_some_and(|w| w > 0)
+        && ps.height.is_some_and(|h| h > 0)
 }
 
 /// Returns true if the pseudo-element's display property is block-level.

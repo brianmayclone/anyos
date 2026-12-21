@@ -2920,14 +2920,14 @@ pub(super) fn layout_children_ex_with_budget(
             let before_inline_ps = if is_first_run && _parent_node < pseudo.before.len() {
                 pseudo.before[_parent_node]
                     .as_deref()
-                    .filter(|ps| !block::is_block_pseudo(ps))
+                    .filter(|ps| !block::is_block_pseudo(ps) || block::is_inline_decoration(ps))
             } else {
                 None
             };
             let after_inline_ps = if is_last_run && _parent_node < pseudo.after.len() {
                 pseudo.after[_parent_node]
                     .as_deref()
-                    .filter(|ps| !block::is_block_pseudo(ps))
+                    .filter(|ps| !block::is_block_pseudo(ps) || block::is_inline_decoration(ps))
             } else {
                 None
             };

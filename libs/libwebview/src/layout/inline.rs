@@ -42,6 +42,10 @@ fn generated_text_metrics(
 }
 
 pub(super) fn generated_text_width(ps: &ComputedStyle, available: i32) -> i32 {
+    if super::block::is_inline_decoration(ps) {
+        let (_, right, _, left) = resolve_margins(ps, available);
+        return ps.width.unwrap_or_default() + left + right;
+    }
     if super::block::is_block_pseudo(ps) {
         return 0;
     }
@@ -49,12 +53,27 @@ pub(super) fn generated_text_width(ps: &ComputedStyle, available: i32) -> i32 {
         .map_or(0, |(w, _, _, left, right)| w + left + right)
 }
 
-fn push_generated_text(
+fn push_generated_fragment(
     ps: &ComputedStyle,
     available: i32,
+    images: &ImageCache,
+    viewport_w: i32,
     cache: &mut TextMeasureCache,
     out: &mut Vec<InlineFragment>,
 ) {
+    if super::block::is_inline_decoration(ps) {
+        if let Some(mut icon) = super::block::build_pseudo_element_box(ps, available, images, viewport_w) {
+            icon.box_type = BoxType::InlineBlock;
+            icon.x = icon.margin.left;
+            out.push(InlineFragment {
+                width: icon.width + icon.margin.left + icon.margin.right,
+                height: icon.height,
+                layout_box: icon,
+                breaks_after: false,
+            });
+        }
+        return;
+    }
     let Some((width, height, font, left, right)) =
         generated_text_metrics(ps, available, Some(cache)) else { return };
     let size = if ps.font_size > 0 { ps.font_size } else { 16 };
@@ -538,7 +557,7 @@ pub fn layout_inline_content_with_pseudo(
     let mut fragments = core::mem::take(&mut text_measure_cache.scratch);
 
     if let Some(ps) = before_ps {
-        push_generated_text(ps, available_width, &mut text_measure_cache, &mut fragments);
+        push_generated_fragment(ps, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
     }
 
     for &cid in child_ids {
@@ -562,7 +581,7 @@ pub fn layout_inline_content_with_pseudo(
     }
 
     if let Some(ps) = after_ps {
-        push_generated_text(ps, available_width, &mut text_measure_cache, &mut fragments);
+        push_generated_fragment(ps, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
     }
 
     // 2. Break fragments into lines.
@@ -1973,7 +1992,7 @@ fn collect_inline_fragments(
             }
 
             if let Some(ps) = pseudo.before.get(node_id).and_then(|p| p.as_deref()) {
-                push_generated_text(ps, available_width, text_measure_cache, out);
+                push_generated_fragment(ps, available_width, images, viewport_w, text_measure_cache, out);
             }
 
             let children = node.children.as_slice();
@@ -2068,7 +2087,7 @@ fn collect_inline_fragments(
             }
 
             if let Some(ps) = pseudo.after.get(node_id).and_then(|p| p.as_deref()) {
-                push_generated_text(ps, available_width, text_measure_cache, out);
+                push_generated_fragment(ps, available_width, images, viewport_w, text_measure_cache, out);
             }
 
             // Right padding + margin → insert spacer.

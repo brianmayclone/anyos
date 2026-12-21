@@ -54,14 +54,19 @@ impl WebView {
         let mut changed = false;
         for id in super::selector::tree_order(dom, 0, true) {
             if let Some(decode) = handler.data_image {
-                let background = self
-                    .resolved_styles_cache
-                    .get(id)
-                    .and_then(|style| match &style.background_image {
+                fn background(style: &crate::style::ComputedStyle) -> Option<&str> {
+                    match &style.background_image {
                         crate::style::BackgroundImageVal::Url(url) => Some(url.as_str()),
                         _ => None,
-                    });
-                for source in [background, dom.image_source(id).map(|src| src.url)]
+                    }
+                }
+                let generated = &self.resolved_pseudo_styles;
+                for source in [
+                    self.resolved_styles_cache.get(id).and_then(|style| background(style)),
+                    generated.before.get(id).and_then(|s| s.as_deref()).and_then(background),
+                    generated.after.get(id).and_then(|s| s.as_deref()).and_then(background),
+                    dom.image_source(id).map(|src| src.url),
+                ]
                     .into_iter()
                     .flatten()
                 {
@@ -177,6 +182,35 @@ mod tests {
             .filter(|y| pixels[y * 120 + 15] == 0xffaabbcc)
             .collect();
         assert_eq!(rows, (2..14).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn inline_generated_icon_shares_the_label_line_in_a_child_frame() {
+        let mut page = WebView::new_child_frame(180, 90);
+        page.set_html_no_js(r#"
+            <style>
+                body {margin:0}
+                button {display:block;appearance:none;width:150px;line-height:20px;
+                    padding:0;border:0;text-align:center;background:#ff0000}
+                button::after {content:"";display:inline-block;width:12px;height:12px;
+                    margin-left:4px;background-image:url("data:image/svg+xml,%3Csvg%2F%3E")}
+            </style>
+            <body><button>Go</button></body>
+        "#);
+        page.set_frame_image_renderers(
+            |_, _, _| None,
+            |_| None,
+            Some(|_| Some((alloc::vec![0xff00ff00; 144], 12, 12))),
+        );
+        page.refresh_frame_svgs();
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 180 * 90];
+        page.snapshot_viewport_pixels(&mut pixels, 180, 90, 0);
+        let icon: Vec<_> = pixels.iter().enumerate()
+            .filter_map(|(i, &color)| (color == 0xff00ff00).then_some((i % 180, i / 180)))
+            .collect();
+        assert_eq!(icon.len(), 144);
+        assert!(icon.iter().all(|&(x, y)| x > 72 && x < 110 && y < 20));
     }
 
     #[test]
