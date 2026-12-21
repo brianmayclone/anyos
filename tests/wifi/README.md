@@ -84,3 +84,14 @@ requires a new association. Aggregation, fragments and protected management
 frames are unsupported in this mode. This is a protocol test with a
 disconnected radio. Physical association and DHCP still need a native radio
 worker with verified TX limits and access to a test AP.
+
+The same case also exercises the station worker from open-system
+authentication through a privacy-enabled association, all four EAPOL
+messages, port authorization, protected bidirectional traffic and deauth.
+A synthetic adapter verifies the ordering of radio operations. Negative
+checks include a stale generation, a failed TX and a setup timeout.
+A production worker must call tick regularly even if there is no RX, call
+disconnect before disposal, and implement Radio with generation-bound
+operations. Channel selection, rate policy and regulatory limits remain
+the responsibility of the device driver. This path targets 2.4 GHz legacy
+rates and does not implement protected group rekeying.

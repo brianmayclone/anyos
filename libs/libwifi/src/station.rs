@@ -3,6 +3,8 @@
 //! replay windows and teardown. It must keep its data port closed until ready.
 #[path = "../../../drivers/network/wifi/ccmp.rs"]
 mod ccmp;
+#[path = "../../../drivers/network/wifi/worker.rs"]
+pub mod worker;
 use crate::{Beacon, WifiSecurity};
 use wpa_core::{
     Action, ActionId, Association, AssociationId, Cipher, Disposition, Mode, NonceSource, Pmk, Sae,

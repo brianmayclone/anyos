@@ -76,6 +76,9 @@ pub fn run(case: &str) -> Result<(), &'static str> {
             tkip: true,
         },
     };
+    if case == "ccmp" {
+        raw_exchange(target)?;
+    }
     let prepared = if sae {
         let mut rng_values = ["sta_rand", "sta_mask"].into_iter();
         let mut rng = |out: &mut [u8; 32]| {
@@ -279,4 +282,152 @@ fn station_vectors() {
     for case in CASES {
         assert_eq!(run(case), Ok(()), "{case}");
     }
+}
+
+fn raw_exchange(target: Target<'_>) -> Result<(), &'static str> {
+    use crate::station::worker::{Radio, Worker};
+    #[derive(Default)]
+    struct Adapter {
+        sent: Vec<u8>,
+        associated: bool,
+        online: bool,
+        closed: bool,
+        fail: bool,
+    }
+    impl Radio for Adapter {
+        fn transmit(&mut self, g: u64, mpdu: &[u8]) -> bool {
+            if g != 1 || self.fail || self.closed {
+                return false;
+            }
+            self.sent = mpdu.to_vec();
+            true
+        }
+        fn associated(&mut self, g: u64, aid: u16) -> bool {
+            self.associated = g == 1 && aid == 42;
+            self.associated
+        }
+        fn authorize(&mut self, g: u64) -> bool {
+            self.online = g == 1 && self.associated && !self.closed;
+            self.online
+        }
+        fn close(&mut self, g: u64) {
+            self.closed = g == 1;
+            self.online = false;
+        }
+    }
+    fn response(subtype: u8, body: &[u8]) -> Vec<u8> {
+        let mut frame = alloc::vec![0u8;24];
+        frame[0] = subtype;
+        frame[4..10].copy_from_slice(&STA);
+        frame[10..16].copy_from_slice(&AP);
+        frame[16..22].copy_from_slice(&AP);
+        if subtype == 8 {
+            frame[1] = 2;
+            frame.extend_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e]);
+        }
+        frame.extend_from_slice(body);
+        frame
+    }
+    let start = |adapter: &mut Adapter| {
+        Worker::start(
+            target,
+            hex("pmk").as_bytes(),
+            |out: &mut [u8; 32]| {
+                out.copy_from_slice(&bytes("snonce"));
+                Ok(())
+            },
+            1,
+            0,
+            adapter,
+        )
+        .map_err(|_| "raw start")
+    };
+    let mut scratch = [0; 128];
+    let mut radio = Adapter::default();
+    let mut worker = start(&mut radio)?;
+    if worker.tick(10_000, &mut radio).is_ok() || !radio.closed {
+        return Err("raw timeout");
+    }
+    let mut radio = Adapter::default();
+    let mut worker = start(&mut radio)?;
+    radio.fail = true;
+    let mut auth = response(0xb0, &[0, 0, 2, 0, 0, 0]);
+    if worker
+        .receive(1, 1, &mut auth, &mut scratch, &mut radio)
+        .is_ok()
+        || !radio.closed
+    {
+        return Err("raw failed TX");
+    }
+    let mut radio = Adapter::default();
+    let mut worker = start(&mut radio)?;
+    worker
+        .receive(0, 1, &mut auth, &mut scratch, &mut radio)
+        .map_err(|_| "raw stale")?;
+    if radio.sent.first() != Some(&0xb0) || radio.sent.get(24..) != Some(&[0, 0, 1, 0, 0, 0]) {
+        return Err("raw auth frame");
+    }
+    worker
+        .receive(1, 2, &mut auth, &mut scratch, &mut radio)
+        .map_err(|_| "raw auth")?;
+    if radio.sent.first() != Some(&0)
+        || radio.sent.get(30..34) != Some(b"IEEE")
+        || radio.sent.get(50) != Some(&48)
+    {
+        return Err("raw assoc frame");
+    }
+    worker
+        .receive(
+            1,
+            3,
+            &mut response(0x10, &[0x11, 4, 0, 0, 42, 0xc0]),
+            &mut scratch,
+            &mut radio,
+        )
+        .map_err(|_| "raw associate")?;
+    for (time, req, reply) in [(4, "ccmp_m1", "ccmp_m2"), (5, "ccmp_m3", "ccmp_m4")] {
+        if !radio.associated
+            || radio.online
+            || worker.send(1, &bytes("ccmp_eth_tx"), &mut scratch, &mut radio)
+        {
+            return Err("raw premature");
+        }
+        worker
+            .receive(
+                1,
+                time,
+                &mut response(8, &bytes(req)),
+                &mut scratch,
+                &mut radio,
+            )
+            .map_err(|_| "raw exchange")?;
+        if radio.sent.get(..2) != Some(&[8, 1])
+            || radio.sent.get(32..) != Some(bytes(reply).as_slice())
+        {
+            return Err("raw reply");
+        }
+    }
+    if !worker.ready()
+        || !radio.online
+        || worker.send(0, &bytes("ccmp_eth_tx"), &mut scratch, &mut radio)
+        || !worker.send(1, &bytes("ccmp_eth_tx"), &mut scratch, &mut radio)
+        || radio.sent[24..] != bytes("ccmp_frame_tx")[24..]
+    {
+        return Err("raw TX");
+    }
+    let n = worker
+        .receive(1, 6, &mut bytes("ccmp_frame_rx"), &mut scratch, &mut radio)
+        .map_err(|_| "raw RX")?;
+    if scratch[..n] != bytes("ccmp_eth_rx") {
+        return Err("raw ethernet");
+    }
+    if worker
+        .receive(1, 7, &mut response(0xc0, &[3, 0]), &mut scratch, &mut radio)
+        .is_ok()
+        || !radio.closed
+        || worker.ready()
+    {
+        return Err("raw deauth");
+    }
+    Ok(())
 }
