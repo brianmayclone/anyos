@@ -67,7 +67,7 @@ cover these additional workflows on x86-64.
 | `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
 | `sqlitebrowser` | Create a database in Home, import CSV using the mouse or keyboard, run SQL and read back a committed row after restart. SQLite’s integrity check passed. | Large imports and simultaneous writers |
 | `kicad` | Create a project, edit and save a two-pad PCB, then rotate and zoom the board in 3D. | The test covered a copper trace, drill holes and silkscreen. Component models and hardware acceleration remain unverified. |
-| `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | [Frame count](https://github.com/brianmayclone/anyos/issues/773) and [exit after rendering](https://github.com/brianmayclone/anyos/issues/774) need further checks. |
+| `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | Check the last frame after inserting with **V**. [Exit after rendering](https://github.com/brianmayclone/anyos/issues/774) can leave the editor running. |
 
 Kdenlive requires a [session bus](https://github.com/brianmayclone/anyos/issues/750).
 LXE starts it automatically when you open the installed desktop entry with
@@ -75,9 +75,20 @@ LXE starts it automatically when you open the installed desktop entry with
 reports missing MediaInfo and Frei0r packages. Choose **OK** to continue
 without their optional features.
 
-The 320 × 240 test clip contained 50 frames at 25 fps. The editor export
-decoded to 49 distinct frames. A direct MLT render retained all 50. Both
-files contained the original 440 Hz tone.
+In Kdenlive 22.12.3, selecting the project bin clip and pressing **V**
+[omitted the last frame](https://github.com/brianmayclone/anyos/issues/773)
+of a two-second, 320 × 240 test clip at 25 fps. The saved MLT render script
+contained all 50 frames in the bin. Both timeline tracks ended at 1.920 s
+(frame 48) and the full-project export requested frames 0 through 48.
+The MP4 decoded to those 49 frames with 1.962 s of AAC audio. A direct MLT
+render of the source retained all 50 frames. To repeat the measurement,
+use **Generate Script** and **Render to File** on the same timeline and
+check the files with [lxe_kdenlive.py](../../tests/compat/lxe_kdenlive.py).
+
+Save your work before quitting. After a successful export, closing the
+render dialog, pressing **Ctrl+Q** and choosing **Do Not Save** closed
+the window but left the terminal busy for over 50 seconds. Both render
+workers had already exited successfully.
 
 ### DaVinci Resolve Free
 
