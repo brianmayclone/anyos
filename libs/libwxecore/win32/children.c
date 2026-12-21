@@ -192,6 +192,56 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
 static u32 unit(const void *p, unsigned pos, int wide) {
     return wide ? ((const u16 *)p)[pos] : ((const uint8_t *)p)[pos];
 }
+DISPATCH_IMPORT u32 __stdcall GetFileAttributesA(const char *);
+DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
+
+// Only CreateProcess with a NULL application may need to extend argv[0].
+// Some launchers pass a full unquoted path followed by switches. Never
+// synthesize a shorter .exe name, or consume arguments after an explicit
+// executable boundary. Do not apply this fallback to service commands.
+static void absolute_image(const void *line, int wide, u16 name[512], const void **tail) {
+    unsigned start = 0;
+    while (unit(line, start, wide) == ' ' || unit(line, start, wide) == '\t')
+        ++start;
+    u32 drive = unit(line, start, wide) | 32;
+    if (drive < 'a' || drive > 'z' || unit(line, start + 1, wide) != ':' ||
+        (unit(line, start + 2, wide) != '\\' && unit(line, start + 2, wide) != '/'))
+        return;
+    unsigned width = wide ? 2 : 1;
+    const uint8_t *path = (const uint8_t *)line + start * width;
+    int space = 0;
+    for (unsigned n = 3; n < 512; ++n) {
+        u32 c = unit(path, n, wide);
+        if (c == '"' || c == ':' || (space && c == '/' && unit(path, n - 1, wide) == ' '))
+            return;
+        if (c && c != ' ' && c != '\t')
+            continue;
+        if (n >= 4 && unit(path, n - 4, wide) == '.' &&
+            (unit(path, n - 3, wide) | 32) == 'e' &&
+            (unit(path, n - 2, wide) | 32) == 'x' &&
+            (unit(path, n - 1, wide) | 32) == 'e') {
+            if (!space)
+                return;
+            for (unsigned i = 0; i < n * width; ++i)
+                ((uint8_t *)name)[i] = path[i];
+            if (wide) name[n] = 0;
+            else ((uint8_t *)name)[n] = 0;
+            while (unit(path, n, wide) == ' ' || unit(path, n, wide) == '\t')
+                ++n;
+            *tail = unit(path, n, wide) ? path + n * width : NULL;
+            return;
+        }
+        if (!c || c == '\t')
+            return;
+        if (!space) {
+            u32 attr = wide ? GetFileAttributesW(name) : GetFileAttributesA((const char *)name);
+            if (attr != UINT32_MAX && !(attr & 16))
+                return;
+            space = 1;
+        }
+    }
+}
+
 // Keep CreateProcess and the WXE service loader on the same quoted
 // executable/argument boundary. Neither command line invokes a shell.
 int wxe_split_executable(const void *line, int wide, u16 name[512], const void **tail) {
@@ -367,8 +417,11 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const void *tail = NULL;
     if (!wxe_split_executable(line, wide, name, &tail))
         return 0;
-    if (!app)
+    if (!app) {
+        if (tail)
+            absolute_image(line, wide, name, &tail);
         app = name;
+    }
     if (!app || !unit(app, 0, wide)) {
         SetLastError(87);
         return 0;
