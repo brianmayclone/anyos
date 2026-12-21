@@ -1127,6 +1127,29 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
     }
 }
 
+// WXE currently exposes one logical monitor. Some GPU drivers enumerate
+// modes and read EDID in output_info, so avoid doing so on every poll.
+fn screen_refresh_hz() -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::sync::atomic::AtomicU64;
+        static SAMPLE: AtomicU64 = AtomicU64::new(0);
+        let now = crate::syscall::handlers::sys_uptime_ms();
+        let last = SAMPLE.load(Ordering::Relaxed);
+        if last != 0 && now.wrapping_sub((last >> 32) as u32) < 1000 {
+            return last as u32;
+        }
+        let mhz = crate::drivers::gpu::with_gpu(|gpu| {
+            gpu.output_info(0)?.current_mode.map(|mode| mode.refresh_mhz)
+        }).flatten();
+        let hz = libwxeui::display::refresh_hz(mhz);
+        SAMPLE.store((u64::from(now) << 32) | u64::from(hz), Ordering::Relaxed);
+        hz
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    libwxeui::display::refresh_hz(None)
+}
+
 fn screen_size() -> Option<(u32, u32)> {
     let size = crate::drivers::framebuffer::info().map(|fb| (fb.width, fb.height));
     #[cfg(target_arch = "x86_64")]
@@ -2284,6 +2307,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), 1400);
             0
         });
+    }
+    if nr == DISPLAY_CAPS && arg as u32 == 116 {
+        return u64::from(screen_refresh_hz());
     }
     // A thread's coordinate space controls display queries and initial
     // window sizing. Operations on an existing HWND keep its own scale.

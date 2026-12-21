@@ -96,7 +96,7 @@ EXPORT int EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayM
   mode->width = screen.right - screen.left;
   mode->height = screen.bottom - screen.top;
   mode->bits = WxeGetDisplayCaps(12);
-  mode->frequency = WxeGetDisplayCaps(116);
+  mode->frequency = display_frequency();
   return 1;
 }
 

@@ -1,5 +1,12 @@
 //! Single-display Win32 coordinate model. A DPI-unaware client sees a
 //! virtual 96 DPI desktop. An aware one draws directly in device pixels.
+/// VREFRESH and DEVMODE use whole Hz. Match OutputMode's nominal 60 Hz
+/// for a framebuffer without scanout timing or a disconnected output.
+pub fn refresh_hz(millihertz: Option<u32>) -> u32 {
+    let hz = millihertz.unwrap_or_default().saturating_add(500) / 1000;
+    if hz <= 1 { 60 } else { hz }
+}
+
 #[derive(Clone, Copy)]
 pub struct DisplayMetrics {
     pub scale: u32,
@@ -122,6 +129,16 @@ pub fn manifest_awareness(mut xml: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_is_integer_hz_with_a_framebuffer_default() {
+        assert_eq!(refresh_hz(None), 60);
+        assert_eq!(refresh_hz(Some(0)), 60);
+        assert_eq!(refresh_hz(Some(1_000)), 60);
+        assert_eq!(refresh_hz(Some(59_940)), 60);
+        assert_eq!(refresh_hz(Some(75_000)), 75);
+        assert_eq!(refresh_hz(Some(143_970)), 144);
+    }
     #[test]
     fn manifest_prefers_modern_supported_modes_and_ignores_comments() {
         assert_eq!(

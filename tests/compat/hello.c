@@ -529,6 +529,7 @@ void mainCRTStartup(void) {
     ExitProcess(607);
   devmode[17] = 220;
   if (!display_mode(0, 0xffffffff, devmode) || devmode[17] != 220 || devmode[42] != 32 ||
+      devmode[46] <= 1 || !(devmode[18] & 0x400000) ||
       devmode[43] != (DWORD)metric(0) || devmode[44] != (DWORD)metric(1) ||
       !display_mode(L"\\\\.\\DISPLAY1", 0, devmode) || display_mode(0, 1, devmode) ||
       display_mode(L"unknown", 0, devmode) || devmode[55] != 123456)

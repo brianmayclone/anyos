@@ -559,11 +559,18 @@ EXPORT int ReleaseDC(Handle window, Handle id) {
   }
   return window && id && WxeGetSurface(window) == id && wxe_dc_present(id);
 }
+// Kernels predating VREFRESH return zero. Use the nominal anyOS virtual
+// desktop cadence only then. A zero rate breaks frame-time calculations.
+static int display_frequency(void) {
+  int hz = WxeGetDisplayCaps(116);
+  return hz > 1 ? hz : 60;
+}
+
 EXPORT int GetDeviceCaps(Handle id, int index) {
   // Querying monitor DPI before CreateWindow must not allocate a bitmap.
   if (!id || (!is_display_dc(id) && contexts[id % DCS].id != id))
     return 0;
-  return WxeGetDisplayCaps(index);
+  return index == 116 ? display_frequency() : WxeGetDisplayCaps(index);
 }
 
 EXPORT unsigned GetSystemPaletteUse(Handle id) {
