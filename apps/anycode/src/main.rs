@@ -519,7 +519,8 @@ fn poll_build_output() {
             used += n;
         }
         if used > 0 {
-            let text = String::from_utf8_lossy(&buf[..used]);
+            let visible = proc.output_filter.filter(&mut buf[..used]);
+            let text = String::from_utf8_lossy(&buf[..visible]);
             s.output.append(&text);
             s.build_output_buffer.push_str(&text);
         }

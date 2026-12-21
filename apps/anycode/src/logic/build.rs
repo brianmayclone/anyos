@@ -12,6 +12,7 @@ pub struct BuildProcess {
     pub pipe_id: u32,
     pub finished: bool,
     pub windows: bool,
+    pub output_filter: super::ansi::PlainOutput,
 }
 
 impl BuildProcess {
@@ -32,6 +33,7 @@ impl BuildProcess {
             pipe_id,
             finished: false,
             windows: cmd == "/System/bin/wxe",
+            output_filter: Default::default(),
         })
     }
 
