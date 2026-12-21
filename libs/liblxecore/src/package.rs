@@ -1,3 +1,4 @@
+use crate::deb_tar::sanitize_tar_path;
 use crate::vendor_archive::ar_entry;
 use crate::config::LxeConfig;
 use crate::model::PackageInfo;
@@ -10,6 +11,7 @@ use crate::rootfs::{
 use crate::index::PackageLookup;
 use alloc::string::String;
 use alloc::vec::Vec;
+use libzip::tar::TarReader;
 use anyos_std::{
     crypto,
     fs::{self, Read, Write},
@@ -34,19 +36,25 @@ fn report_progress(phase: &str, done: usize, total: usize) {
     }
 }
 
-fn extract_tar_entry_staged(reader: &libzip_client::TarReader, index: u32, dest: &str) -> bool {
+fn extract_tar_entry_staged(reader: &TarReader, index: u32, dest: &str) -> bool {
     ensure_parent_dirs(dest);
-    let expected_size = reader.entry_size(index);
+    let Some(data) = reader.entry_data(index as usize) else { return false };
     let temp = alloc::format!("{}.lxe-tmp", dest);
     let _ = fs::unlink(&temp);
 
     // The enclosing lxed writer lease performs the rootfs sync; forcing a
     // flush for every payload file makes Debian bootstrap pathological.
-    if !reader.extract_to_file(index, &temp) {
+    let written = fs::File::create(&temp).and_then(|mut output| {
+        for chunk in data.chunks(1024 * 1024) {
+            output.write_all(chunk)?;
+        }
+        Ok(())
+    });
+    if written.is_err() {
         let _ = fs::unlink(&temp);
         return false;
     }
-    if file_size(&temp) != expected_size {
+    if file_size(&temp) as usize != data.len() {
         let _ = fs::unlink(&temp);
         return false;
     }
@@ -1859,12 +1867,12 @@ pub(crate) fn install_deb(
         };
         return finish_package(config, rootfs, info, progress, files, &manifest);
     }
-    let Some(reader) = data_tar_reader(&data, path) else {
+    let Some(reader) = data_tar_reader(&data, path, rootfs.len()) else {
         progress.finish();
         println!("lxe pkg: cannot open package data archive: {}", path);
         return false;
     };
-    if reader.entry_count() == 0 {
+    if reader.entries.is_empty() {
         progress.finish();
         println!("lxe pkg: staged data archive has no entries: {}", path);
         return false;
@@ -1875,11 +1883,12 @@ pub(crate) fn install_deb(
     // Preflight before publishing even the first file. Links are handled
     // separately below, including Debian's common case-only symlink aliases.
     if let Some((first, second)) = mount_list().and_then(|mounts| {
-        crate::model::case_conflict(&mounts, rootfs, reader.entry_count(), |i| {
-            if reader.entry_is_dir(i) || !matches!(reader.entry_typeflag(i) as u8, 0 | b'0' | b'7') {
+        crate::model::case_conflict(&mounts, rootfs, reader.entry_count() as u32, |i| {
+            let entry = &reader.entries[i as usize];
+            if entry.is_dir || !matches!(entry.typeflag, 0 | b'0' | b'7') {
                 return None;
             }
-            sanitize_tar_path(&reader.entry_name(i))
+            sanitize_tar_path(&entry.name)
         })
     }) {
         progress.finish();
@@ -1890,20 +1899,20 @@ pub(crate) fn install_deb(
         return false;
     }
     let package_version = info.map(|i| i.version.as_str()).unwrap_or("");
-    progress.package_start(package_name, package_version, reader.entry_count());
+    progress.package_start(package_name, package_version, reader.entry_count() as u32);
 
     let mut files = 0u32;
     let mut complete = true;
     let mut manifest = String::new();
     let mut links = Vec::new();
-    for i in 0..reader.entry_count() {
-        let name = reader.entry_name(i);
-        let Some(rel) = sanitize_tar_path(&name) else {
+    for (index, entry) in reader.entries.iter().enumerate() {
+        let i = index as u32;
+        let Some(rel) = sanitize_tar_path(&entry.name) else {
             continue;
         };
         let dest = alloc::format!("{}/{}", rootfs, rel);
-        let typeflag = reader.entry_typeflag(i) as u8;
-        if reader.entry_is_dir(i) || typeflag == b'5' {
+        let typeflag = entry.typeflag;
+        if entry.is_dir || typeflag == b'5' {
             ensure_dir_recursive(&dest);
             apply_tar_metadata(&reader, i, &dest);
             progress.package_file(i + 1, files);
@@ -1912,7 +1921,7 @@ pub(crate) fn install_deb(
                 index: i,
                 rel,
                 dest,
-                target: reader.entry_link_name(i),
+                target: entry.link_name.clone(),
                 symlink: true,
             });
             progress.package_file(i + 1, files);
@@ -1921,7 +1930,7 @@ pub(crate) fn install_deb(
                 index: i,
                 rel,
                 dest,
-                target: reader.entry_link_name(i),
+                target: entry.link_name.clone(),
                 symlink: false,
             });
             progress.package_file(i + 1, files);
@@ -1937,7 +1946,7 @@ pub(crate) fn install_deb(
                 progress.package_file(i + 1, files);
             } else {
                 progress.finish();
-                if progress.write_blocked(&dest, reader.entry_size(i) as usize) {
+                if progress.write_blocked(&dest, entry.size as usize) {
                     return false;
                 }
                 println!("lxe pkg: failed to extract {}", rel);
@@ -1949,7 +1958,7 @@ pub(crate) fn install_deb(
         if install_package_link(rootfs, &reader, link, progress.verbose()) {
             files += 1;
             append_manifest_path(&mut manifest, &link.rel);
-            progress.package_file(reader.entry_count(), files);
+            progress.package_file(reader.entry_count() as u32, files);
         } else if link.symlink {
             progress.finish();
             println!(
@@ -2015,14 +2024,15 @@ fn finish_package(
     true
 }
 
-fn apply_tar_metadata(reader: &libzip_client::TarReader, index: u32, path: &str) {
-    let mode = reader.entry_mode(index) as u16;
+fn apply_tar_metadata(reader: &TarReader, index: u32, path: &str) {
+    let entry = &reader.entries[index as usize];
+    let mode = entry.mode as u16;
     if mode != 0 {
-        let directory = reader.entry_is_dir(index) || reader.entry_typeflag(index) as u8 == b'5';
+        let directory = entry.is_dir || entry.typeflag == b'5';
         let _ = fs::chmod(path, crate::posix::encode(mode, directory));
     }
-    let uid = reader.entry_uid(index) as u16;
-    let gid = reader.entry_gid(index) as u16;
+    let uid = entry.uid as u16;
+    let gid = entry.gid as u16;
     if uid != 0 || gid != 0 {
         let _ = fs::chown(path, uid, gid);
     }
@@ -2051,7 +2061,7 @@ fn folded_alias_exists(dest: &str, target: &str) -> bool {
 
 fn install_package_link(
     rootfs: &str,
-    reader: &libzip_client::TarReader,
+    reader: &TarReader,
     link: &PackageLink,
     verbose: bool,
 ) -> bool {
@@ -2092,7 +2102,7 @@ fn install_package_link(
 
 fn materialize_hardlink_target(
     rootfs: &str,
-    reader: &libzip_client::TarReader,
+    reader: &TarReader,
     dest: &str,
     target: &str,
 ) -> bool {
@@ -2117,7 +2127,7 @@ fn materialize_hardlink_target(
 
 fn materialize_hardlink_from_archive(
     rootfs: &str,
-    reader: &libzip_client::TarReader,
+    reader: &TarReader,
     dest: &str,
     target: &str,
     depth: u8,
@@ -2128,22 +2138,23 @@ fn materialize_hardlink_from_archive(
     let Some(index) = find_tar_entry(reader, target) else {
         return false;
     };
-    let typeflag = reader.entry_typeflag(index) as u8;
-    let name = reader.entry_name(index);
-    let Some(rel) = sanitize_tar_path(&name) else {
+    let entry = &reader.entries[index as usize];
+    let typeflag = entry.typeflag;
+    let name = &entry.name;
+    let Some(rel) = sanitize_tar_path(name) else {
         return false;
     };
-    if reader.entry_is_dir(index) || typeflag == b'5' {
+    if entry.is_dir || typeflag == b'5' {
         let _ = fs::unlink(dest);
         ensure_dir_recursive(dest);
         return true;
     }
     if typeflag == b'1' {
-        let next = reader.entry_link_name(index);
+        let next = entry.link_name.clone();
         return materialize_hardlink_from_archive(rootfs, reader, dest, &next, depth + 1);
     }
     if typeflag == b'2' {
-        let link_target = reader.entry_link_name(index);
+        let link_target = entry.link_name.clone();
         let _ = fs::unlink(dest);
         return fs::symlink(&link_target, dest) == 0 && symlink_points_to(dest, &link_target);
     }
@@ -2160,15 +2171,11 @@ fn materialize_hardlink_from_archive(
     false
 }
 
-fn find_tar_entry(reader: &libzip_client::TarReader, wanted: &str) -> Option<u32> {
+fn find_tar_entry(reader: &TarReader, wanted: &str) -> Option<u32> {
     let clean_wanted = sanitize_tar_path(wanted)?;
-    for i in 0..reader.entry_count() {
-        let name = reader.entry_name(i);
-        if sanitize_tar_path(&name).as_deref() == Some(clean_wanted.as_str()) {
-            return Some(i);
-        }
-    }
-    None
+    reader.entries.iter()
+        .position(|entry| sanitize_tar_path(&entry.name).as_deref() == Some(clean_wanted.as_str()))
+        .map(|index| index as u32)
 }
 
 fn validate_installed_package(rootfs: &str, info: &PackageInfo) -> bool {
@@ -2349,16 +2356,16 @@ fn resolve_package_link_target(
     Some(normalize_abs_path(&alloc::format!("{}/{}", rootfs, clean)))
 }
 
-fn data_tar_reader(data: &[u8], path: &str) -> Option<libzip_client::TarReader> {
+fn data_tar_reader(data: &[u8], path: &str, root_len: usize) -> Option<TarReader> {
     if let Some(tar_data) = ar_entry(data, "data.tar.gz") {
-        return libzip_client::TarReader::from_bytes(tar_data);
+        return crate::deb_tar::parse(tar_data.to_vec(), root_len);
     }
     if let Some(xz_data) = ar_entry(data, "data.tar.xz") {
         let Some(tar_data) = libzip_client::unxz(xz_data) else {
             println!("lxe pkg: cannot decompress data.tar.xz from '{}'", path);
             return None;
         };
-        return libzip_client::TarReader::from_bytes(&tar_data);
+        return crate::deb_tar::parse(tar_data, root_len);
     }
     println!("lxe pkg: '{}' has no supported data.tar.* member", path);
     None
@@ -2373,17 +2380,6 @@ fn parse_decimal(s: &str) -> Option<usize> {
         out = out.checked_mul(10)?.checked_add((b - b'0') as usize)?;
     }
     Some(out)
-}
-
-fn sanitize_tar_path(name: &str) -> Option<String> {
-    let mut rel = name.trim_start_matches("./").trim_start_matches('/');
-    while rel.starts_with("./") {
-        rel = rel.trim_start_matches("./");
-    }
-    if rel.is_empty() || rel.contains("..") {
-        return None;
-    }
-    Some(String::from(rel))
 }
 
 fn append_manifest_path(manifest: &mut String, rel: &str) {

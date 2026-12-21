@@ -3,6 +3,8 @@
 extern crate alloc;
 
 mod index;
+#[cfg(any(not(feature = "host"), test))]
+mod deb_tar;
 // Native chmod takes RMDC nibbles, not the octal bits in a Debian tar header.
 // Share the encoding used by Linux chmod, including the execute-bit markers.
 #[cfg(any(not(feature = "host"), test))]

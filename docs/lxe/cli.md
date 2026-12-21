@@ -212,6 +212,27 @@ and looks up the current command on every launch.
   configuration. A visible icon establishes that the package is installed.
   Consult the Store for the tested functionality of each app.
 
+### Debian archive names
+
+For ordinary Debian archives LXE expands GNU tar long names and link
+targets before extraction. It never publishes the GNU metadata records
+as files. On exFAT and FAT16, if two regular files in one package differ
+only in ASCII letter case, LXE reports both names before writing that
+package. For example, XPaint needs two different headers named
+`Xpaint.h` and `xpaint.h`. Retrying the same package on the same
+case-insensitive root cannot resolve that conflict. The separate streaming
+path for large data-only archives has a narrower set of supported types.
+
+To check the long icon links in Bookworm, run
+
+```sh
+lxe apt install -y breeze-icon-theme
+lxe run /bin/readlink /usr/share/icons/breeze/mimetypes/16/application-vnd.openxmlformats-officedocument.spreadsheetml.sheet.svg
+```
+
+With version `4:5.103.0-1` the target is
+`application-vnd.ms-excel.addin.macroenabled.12.svg`.
+
 ### Claude Desktop and ChatGPT
 
 Run `lxe desktop-install claude-desktop` or `lxe desktop-install chatgpt`.
