@@ -370,6 +370,8 @@ pub fn build() -> InstallerApp {
     agreement.set_size(INNER, 276);
     agreement.set_font_size(13);
     agreement.set_text(LICENSE);
+    // TextArea follows the end of new text by default. Start at the agreement title.
+    agreement.set_cursor(0);
     agreement.set_read_only(true);
     license.add(&agreement);
 
