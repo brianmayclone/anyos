@@ -1,0 +1,527 @@
+// SPDX-License-Identifier: MIT
+//! Broadwell and Gen9 Core BLT command streamer. One private logical ring,
+//! one in-flight submission. No context switches with another owner.
+//! Intel BDW/SKL PRM, vol. 6, "Execlist", "Ring Context" and "Context Status".
+use super::{
+    super::firmware::Blitter,
+    blt::{Encoding, Engine, Queue, Surface},
+    legacy::Hardware,
+};
+use crate::drivers::{framebuffer::FramebufferInfo, pci::PciDevice};
+use alloc::{boxed::Box, vec::Vec};
+use core::sync::atomic::{fence, Ordering};
+
+const PAGE: u32 = 4096;
+const PREFIX: u32 = 64 << 20;
+pub(super) const PTE_COUNT: usize = (PREFIX / PAGE) as usize;
+// Map the first five pages in the GGTT. The remaining pages are private
+// page tables in system RAM, reachable only through this context's PDP0.
+const RING: usize = 0;
+const STATUS: usize = 1;
+const SCRATCH: usize = 2;
+const LRCA: usize = 3;
+const REGS: usize = 4;
+const ROOT: usize = 5;
+const PDP: usize = 6;
+const PD: usize = 7;
+const PT: usize = 8;
+pub(super) const PAGES: usize = PT + PTE_COUNT / 512;
+
+const BCS: u32 = 0x22000;
+const HWS: u32 = BCS + 0x80;
+const MASK: u32 = BCS + 0x98;
+const MI: u32 = BCS + 0x9c;
+const ELSP: u32 = BCS + 0x230;
+const MODE: u32 = BCS + 0x29c;
+const CSB: u32 = BCS + 0x3a0;
+const RUN: u32 = 1 << 15;
+const INVALIDATE: u32 = 0x101008;
+const PRIVATE_PAT: u32 = 0x40e0;
+const WAKE: [(u32, u32); 3] = [(0xa188, 0x130044), (0xa278, 0xd84), (0xa270, 0xd88)];
+
+pub(super) trait LogicalIo: Hardware {
+    fn pte(&self, index: usize) -> u64;
+    fn map(&mut self, index: usize, value: u64);
+    fn store(&mut self, page: usize, i: usize, value: u32);
+    fn load(&self, page: usize, i: usize) -> u32;
+}
+
+struct Logical<H: LogicalIo> {
+    io: H,
+    bdw: bool,
+    start: u32,
+    pitch: u32,
+    size: u32,
+    length: u32,
+    plane: u32,
+    ring: u32,
+    wake: usize,
+    mapped: usize,
+    old_mask: u32,
+    old_csb: u32,
+    enabled: bool,
+    status_set: bool,
+    in_flight: bool,
+    head: u32,
+    tag: u32,
+}
+
+impl<H: LogicalIo> Logical<H> {
+    fn wait(&self, reg: u32, mask: u32, value: u32) -> bool {
+        let start = self.io.micros();
+        for _ in 0..100_000 {
+            let v = self.io.read(reg);
+            if v != u32::MAX && v & mask == value {
+                return true;
+            }
+            if self.io.micros().wrapping_sub(start) >= 5000 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        false
+    }
+
+    fn wake(&mut self) -> bool {
+        if !self.io.valid() {
+            return false;
+        }
+        for &(req, ack) in &WAKE[..if self.bdw { 1 } else { 3 }] {
+            if (self.io.read(req) | self.io.read(ack)) & 1 != 0 {
+                return false;
+            }
+            self.wake += 1;
+            self.io.write(req, 0x10001);
+            if !self.wait(ack, 1, 1) {
+                return false;
+            }
+        }
+        self.awake()
+    }
+
+    fn awake(&self) -> bool {
+        self.io.valid()
+            && self.wake == if self.bdw { 1 } else { 3 }
+            && WAKE[..self.wake].iter().all(|&(_, ack)| {
+                let v = self.io.read(ack);
+                v != u32::MAX && v & 1 != 0
+            })
+    }
+
+    fn panel(&self) -> bool {
+        let p = self.plane;
+        if self.io.read(p + 0x1c) != self.start || self.io.read(p + 0x24) != 0 {
+            return false;
+        }
+        let ctl = self.io.read(p);
+        if self.bdw {
+            let mask = (1 << 31) | (15 << 26) | (1 << 20) | (1 << 15) | (1 << 10);
+            ctl & mask == (1 << 31) | (6 << 26) && self.io.read(p + 8) == self.pitch
+        } else {
+            let mask = (1 << 31)
+                | (15 << 24)
+                | (1 << 20)
+                | (1 << 15)
+                | (7 << 10)
+                | (1 << 8)
+                | (3 << 4)
+                | 3;
+            ctl & mask == (1 << 31) | (4 << 24)
+                && self.pitch % 64 == 0
+                && self.io.read(p + 8) == self.pitch / 64
+                && self.io.read(p + 0x10) == self.size
+        }
+    }
+
+    fn execlist_mode(&self) -> bool {
+        let v = self.io.read(MODE);
+        v != u32::MAX && v & RUN != 0
+    }
+
+    fn idle_engine(&self) -> bool {
+        // Ring idle, not stopped. Do not start a suspended engine.
+        self.io.read(MI) & 0x300 == 0x200
+    }
+
+    fn pristine(&self) -> bool {
+        self.awake()
+            && self.idle_engine()
+            && self.io.read(MODE) & RUN == 0
+            && [0x30, 0x34, 0x38, 0x3c, 0x80]
+                .iter()
+                .all(|&r| self.io.read(BCS + r) == 0)
+            && [0x2000, 0x12000, 0x1a000]
+                .iter()
+                .all(|&r| self.io.read(r + 0x3c) & 1 == 0 && self.io.read(r + 0x29c) & RUN == 0)
+    }
+
+    fn address(&self, page: usize) -> u32 {
+        self.ring + page as u32 * PAGE
+    }
+    fn phys(&self, page: usize) -> u64 {
+        self.io.physical() + page as u64 * 4096
+    }
+    fn own(&self) -> bool {
+        self.awake()
+            && self.panel()
+            && self.mapped == ROOT
+            && (0..ROOT).all(|p| self.io.pte(self.ring as usize / 4096 + p) == (self.phys(p) | 1))
+    }
+
+    fn table(&mut self, page: usize, index: usize, phys: u64) {
+        self.io.store(page, index * 2, phys as u32 | 3);
+        self.io.store(page, index * 2 + 1, (phys >> 32) as u32);
+    }
+    fn map_pixel(&mut self, i: usize, phys: u64) {
+        self.table(PT + i / 512, i % 512, phys);
+    }
+
+    fn invalidate(&mut self) -> bool {
+        if !self.awake() {
+            return false;
+        }
+        fence(Ordering::SeqCst);
+        self.io.write(INVALIDATE, 1);
+        self.io.read(INVALIDATE) != u32::MAX
+    }
+
+    fn reserve(&mut self) -> bool {
+        // Never change global PAT on a live display. Require coherent LLC WB.
+        let pat = self.io.read(PRIVATE_PAT);
+        if pat == u32::MAX || !matches!(pat & 15, 7 | 15) {
+            return false;
+        }
+        let first = (self.start / PAGE) as usize;
+        let count = self.length.div_ceil(PAGE) as usize;
+        let mut frames = Vec::new();
+        if frames.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        let mut free = 0;
+        for i in 0..PTE_COUNT {
+            let pte = self.io.pte(i);
+            let phys = pte & !4095;
+            if pte == u64::MAX
+                || (pte & 1 != 0 && phys.wrapping_sub(self.phys(0)) < PAGES as u64 * 4096)
+            {
+                return false;
+            }
+            if (first..first + count).contains(&i) {
+                if pte & 1 == 0 || pte & 2 != 0 || phys == 0 || phys >= 1 << 39 {
+                    return false;
+                }
+                frames.push(phys);
+                self.map_pixel(i, phys);
+            }
+            if i >= 256 && pte == 0 {
+                free += 1;
+                if free == ROOT + 2 && self.ring == 0 {
+                    self.ring = (i - ROOT) as u32 * PAGE;
+                }
+            } else {
+                free = 0;
+            }
+        }
+        frames.sort_unstable();
+        if self.ring == 0
+            || frames.windows(2).any(|p| p[0] == p[1])
+            || !self.pristine()
+            || !self.panel()
+        {
+            return false;
+        }
+        self.table(ROOT, 0, self.phys(PDP));
+        self.table(PDP, 0, self.phys(PD));
+        for n in 0..PAGES - PT {
+            self.table(PD, n, self.phys(PT + n));
+        }
+        self.map_pixel(self.address(SCRATCH) as usize / 4096, self.phys(SCRATCH));
+        fence(Ordering::SeqCst);
+        for p in 0..ROOT {
+            let i = self.ring as usize / 4096 + p;
+            if self.io.pte(i) != 0 {
+                return false;
+            }
+            let entry = self.phys(p) | 1;
+            self.io.map(i, entry);
+            self.mapped += 1;
+            if self.io.pte(i) != entry {
+                return false;
+            }
+        }
+        self.invalidate()
+    }
+
+    fn enable(&mut self) -> bool {
+        if !self.own() || !self.pristine() {
+            return false;
+        }
+        self.old_mask = self.io.read(MASK);
+        self.io.write(MASK, u32::MAX);
+        self.io.write(MODE, RUN << 16 | RUN);
+        let mode = self.io.read(MODE);
+        if mode == u32::MAX {
+            // Cannot establish whether the enable reached the engine.
+            self.enabled = true;
+            return false;
+        }
+        if mode & RUN == 0 {
+            self.io.write(MASK, self.old_mask);
+            return false;
+        }
+        self.enabled = true;
+        // The execlist registers are undefined until RUN_LIST_ENABLE is set.
+        let csb = self.io.read(CSB);
+        if csb == u32::MAX {
+            return false;
+        }
+        self.old_csb = csb & 0x707;
+        if self.old_csb & 7 != self.old_csb >> 8 || !self.idle_engine() {
+            return false;
+        }
+        self.io.write(CSB, 0x0707_0505);
+        self.io.write(HWS, self.address(STATUS));
+        self.status_set = true;
+        self.idle()
+    }
+
+    fn lri(&mut self, at: usize, offsets: &[u32]) {
+        let posted = if self.bdw { 0 } else { 1 << 12 };
+        self.io.store(
+            REGS,
+            at,
+            (0x22 << 23) | posted | (2 * offsets.len() as u32 - 1),
+        );
+        for (i, &offset) in offsets.iter().enumerate() {
+            self.io.store(REGS, at + 1 + 2 * i, BCS + offset);
+        }
+    }
+
+    fn context(&mut self, bytes: u32) {
+        // Five cache lines of logical ring state follow the private HWS.
+        // We restore no previous engine payload. Firmware and userspace
+        // supply neither context words nor register addresses.
+        for i in 0..80 {
+            self.io.store(REGS, i, 0);
+        }
+        let common = [
+            0x244, 0x34, 0x30, 0x38, 0x3c, 0x168, 0x140, 0x110, 0x11c, 0x114, 0x118, 0x1c0, 0x1c4,
+            0x1c8,
+        ];
+        self.lri(1, &common[..if self.bdw { 11 } else { 14 }]);
+        self.lri(
+            33,
+            &[
+                0x3a8, 0x28c, 0x288, 0x284, 0x280, 0x27c, 0x278, 0x274, 0x270,
+            ],
+        );
+        self.lri(65, if self.bdw { &[0x200, 0x28] } else { &[0x200] });
+        self.io.store(REGS, 3, 0x000f_0009); // inhibit engine restore, preserve context save
+        self.io.store(REGS, 7, bytes);
+        self.io.store(REGS, 9, self.ring);
+        self.io.store(REGS, 11, 1);
+        self.io.store(REGS, 51, self.phys(ROOT) as u32);
+    }
+
+    fn retire(&mut self) -> bool {
+        let first = (self.head + 1) % 6;
+        let last = (self.head + 2) % 6;
+        if !self.wait(CSB, 7, last) {
+            return false;
+        }
+        // CSB entry 0 describes idle -> active. Only the completing
+        // active -> idle entry contains a defined context identifier.
+        let start = self.io.micros();
+        for _ in 0..100_000 {
+            fence(Ordering::Acquire);
+            if self.io.load(STATUS, 16 + first as usize * 2) & 1 != 0
+                && self.io.load(STATUS, 16 + last as usize * 2) & 31 == 0x18
+                && self.io.load(STATUS, 17 + last as usize * 2) == self.tag
+                && self.idle_engine()
+            {
+                if !self.own() || self.io.read(HWS) != self.address(STATUS) || !self.execlist_mode()
+                {
+                    return false;
+                }
+                self.io.write(CSB, 0x0700_0000 | (last << 8));
+                self.head = last;
+                self.in_flight = false;
+                return self.idle();
+            }
+            if self.io.micros().wrapping_sub(start) >= 5000 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        false
+    }
+
+    fn release(&mut self) -> bool {
+        if self.in_flight {
+            return false;
+        }
+        if self.enabled {
+            if !self.own() || !self.idle_engine() || !self.execlist_mode() {
+                return false;
+            }
+            if self.status_set {
+                if self.io.read(CSB) & 0x707 != self.head * 0x101
+                    || self.io.read(HWS) != self.address(STATUS)
+                {
+                    return false;
+                }
+                self.io.write(HWS, 0);
+                if self.io.read(HWS) != 0 {
+                    return false;
+                }
+                self.io.write(CSB, 0x0707_0000 | self.old_csb);
+            }
+            self.io.write(MODE, RUN << 16);
+            self.io.write(MASK, self.old_mask);
+            if self.io.read(MODE) & RUN != 0 {
+                return false;
+            }
+        }
+        if self.mapped == 0 {
+            return true;
+        }
+        if !self.awake() {
+            return false;
+        }
+        let base = self.ring as usize / 4096;
+        if !(0..self.mapped).all(|p| self.io.pte(base + p) == (self.phys(p) | 1)) {
+            return false;
+        }
+        for p in 0..self.mapped {
+            self.io.map(base + p, 0);
+            if self.io.pte(base + p) != 0 {
+                return false;
+            }
+        }
+        self.invalidate()
+    }
+}
+
+impl<H: LogicalIo> Queue for Logical<H> {
+    fn idle(&self) -> bool {
+        self.enabled
+            && self.status_set
+            && !self.in_flight
+            && self.own()
+            && self.idle_engine()
+            && self.io.read(HWS) == self.address(STATUS)
+            && self.execlist_mode()
+            && self.io.read(CSB) & 0x707 == self.head * 0x101
+    }
+    fn submit(&mut self, cmd: &[u32]) -> bool {
+        if cmd.is_empty() || cmd.len() > 14 || cmd.len() % 2 != 0 || !self.idle() {
+            return false;
+        }
+        for (i, &v) in cmd.iter().enumerate() {
+            self.io.store(RING, i, v);
+        }
+        self.context(cmd.len() as u32 * 4);
+        self.tag = (self.tag + 1) & 0x1f_ffff;
+        self.tag = self.tag.max(1);
+        // Valid privileged kernel ring, legacy 48-bit PPGTT, reload the
+        // directory and context. Broadwell additionally needs L3/LLC coherence.
+        let desc = self.address(LRCA) | 0x11f | if self.bdw { 1 << 5 } else { 0 };
+        fence(Ordering::SeqCst);
+        if !self.idle() {
+            return false;
+        }
+        self.in_flight = true;
+        // Slot 1 is empty. The low DWORD of slot 0 commits the entire list.
+        for word in [0, 0, self.tag, desc] {
+            self.io.write(ELSP, word);
+        }
+        self.retire()
+    }
+    fn completed(&self) -> u32 {
+        self.io.scratch(16)
+    }
+    fn scratch_pixel(&self, x: u32) -> u32 {
+        self.io.scratch(x as usize)
+    }
+    fn micros(&self) -> u64 {
+        self.io.micros()
+    }
+}
+
+impl<H: LogicalIo> Drop for Logical<H> {
+    fn drop(&mut self) {
+        if !self.release() {
+            self.io.retain_pages();
+        }
+        for &(request, ack) in WAKE[..self.wake].iter().rev() {
+            self.io.write(request, 1 << 16);
+            self.wait(ack, 1, 0);
+        }
+    }
+}
+
+pub(super) fn probe<H: LogicalIo + 'static>(
+    dev: &PciDevice,
+    fb: &FramebufferInfo,
+    io: H,
+) -> Option<Box<dyn Blitter>> {
+    if dev.vendor_id != 0x8086
+        || dev.class_code != 3
+        || (dev.bus, dev.device, dev.function) != (0, 2, 0)
+        || Encoding::for_id(dev.device_id) != Some(Encoding::Gen8_9)
+        || fb.gop_owner != Some((0, 2, 0))
+        || fb.bpp != 32
+        || dev.bars[2] & 15 != 12
+        || io.physical() == 0
+        || io.physical() % 4096 != 0
+        || io.physical() > (1u64 << 32) - PAGES as u64 * 4096
+    {
+        return None;
+    }
+    let aperture = (u64::from(dev.bars[3]) << 32) | u64::from(dev.bars[2] & !15);
+    let surface = Surface::linear(
+        aperture,
+        PREFIX.into(),
+        fb.addr,
+        fb.pitch,
+        fb.width,
+        fb.height,
+    )?;
+    let mut q = Logical {
+        io,
+        bdw: dev.device_id >> 8 == 0x16,
+        start: (fb.addr - aperture) as u32,
+        pitch: fb.pitch,
+        size: (fb.height - 1) << 16 | (fb.width - 1),
+        length: fb.pitch.checked_mul(fb.height)?,
+        plane: 0,
+        ring: 0,
+        wake: 0,
+        mapped: 0,
+        old_mask: 0,
+        old_csb: 0,
+        enabled: false,
+        status_set: false,
+        in_flight: false,
+        head: 5,
+        tag: 0,
+    };
+    if !q.wake() || !q.pristine() {
+        return None;
+    }
+    for pipe in 0..3 {
+        q.plane = 0x70180 + pipe * 0x1000;
+        if q.panel() {
+            if !q.reserve() || !q.enable() {
+                return None;
+            }
+            let scratch = q.address(SCRATCH);
+            return Some(Box::new(Engine::probe(q, dev.device_id, surface, scratch)?));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "../../../tests/graphics/intel_execlists.rs"]
+mod tests;

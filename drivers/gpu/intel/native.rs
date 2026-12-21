@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Native Gen6/7 PCI and DMA admission. Never probe BAR sizes on a lit panel,
+//! Native Gen6–9 PCI and DMA admission. Never probe BAR sizes on a lit panel,
 //! reconfigure a DMA remapper, or enable bus mastering behind firmware's back.
 use super::{
     blt::Encoding,
+    execlists,
     legacy::{self, Hardware},
 };
 use crate::{
@@ -28,7 +29,7 @@ fn eligible(dev: &PciDevice) -> bool {
     dev.vendor_id == 0x8086
         && dev.class_code == 3
         && (dev.bus, dev.device, dev.function) == (0, 2, 0)
-        && Encoding::for_id(dev.device_id) == Some(Encoding::Gen6_7)
+        && Encoding::for_id(dev.device_id).is_some()
         && dev.bars[0] & 15 == 4
         && dev.bars[2] & 15 == 12
         && framebuffer::info().and_then(|fb| fb.gop_owner) == Some((0, 2, 0))
@@ -44,7 +45,13 @@ impl Admission {
     fn current(&self) -> bool {
         pci::pci_config_read32(0, 2, 0, 0) == (u32::from(self.id) << 16 | 0x8086)
             && pci::pci_config_read16(0, 2, 0, 4) & 6 == 6
-            && matches!(pci::pci_config_read16(0, 2, 0, 0x50) >> 8 & 3, 1 | 2)
+            && match Encoding::for_id(self.id) {
+                Some(Encoding::Gen6_7) => {
+                    matches!(pci::pci_config_read16(0, 2, 0, 0x50) >> 8 & 3, 1 | 2)
+                }
+                Some(Encoding::Gen8_9) => pci::pci_config_read16(0, 2, 0, 0x50) & (3 << 6) != 0,
+                None => false,
+            }
             && (0..4).all(|i| pci::pci_config_read32(0, 2, 0, 0x10 + 4 * i as u8) == self.bars[i])
             && self.identity()
     }
@@ -91,6 +98,8 @@ pub(crate) fn prepare(acpi: Option<&AcpiInfo>) {
 struct Device {
     grant: Admission,
     regs: DeviceMapping,
+    ggtt64: Option<DeviceMapping>,
+    pages: usize,
     phys: u64,
     cpu: usize,
     retained: bool,
@@ -113,13 +122,15 @@ impl Device {
         }
         let mmio = (u64::from(dev.bars[1]) << 32) | u64::from(dev.bars[0] & !15);
         let gmadr = (u64::from(dev.bars[3]) << 32) | u64::from(dev.bars[2] & !15);
+        let logical = Encoding::for_id(dev.device_id) == Some(Encoding::Gen8_9);
+        let bar_size = if logical { 16 << 20 } else { 4 << 20 };
         if mmio == 0
-            || mmio & 0x3fffff != 0
+            || mmio & (bar_size - 1) != 0
             || mmio >= 1 << 47
             || gmadr == 0
             || gmadr >= 1 << 47
             || gmadr & 0x3ffffff != 0
-            || (mmio < gmadr + (64 << 20) && gmadr < mmio + 0x400000)
+            || (mmio < gmadr + (64 << 20) && gmadr < mmio + bar_size)
         {
             return None;
         }
@@ -127,25 +138,39 @@ impl Device {
         if !mapped(regs.base(), mmio, MMIO) {
             return None;
         }
-        let phys = physical::alloc_contiguous(3)?.as_u64();
+        let ggtt64 = if logical {
+            let addr = mmio + (8 << 20);
+            let len = execlists::PTE_COUNT * 8;
+            let table = DeviceMapping::new(addr, len)?;
+            if !mapped(table.base(), addr, len) {
+                return None;
+            }
+            Some(table)
+        } else {
+            None
+        };
+        let pages = if logical { execlists::PAGES } else { 3 };
+        let phys = physical::alloc_contiguous(pages)?.as_u64();
         let mut dev = Self {
             grant,
             regs,
+            ggtt64,
+            pages,
             phys,
             cpu: 0,
             retained: false,
         };
-        if phys == 0 || phys > (1u64 << 32) - 3 * 4096 {
+        if phys == 0 || phys > (1u64 << 32) - pages as u64 * 4096 {
             return None;
         }
         let ptr = physmap::phys_to_virt(PhysAddr::new(phys))?;
-        if !mapped(ptr as u64, phys, 3 * PAGE) {
+        if !mapped(ptr as u64, phys, pages * PAGE) {
             return None;
         }
         // Private contiguous pages with WB CPU mapping. The Gen6/7 PTEs
         // select coherent LLC. Clear all padding before GPU access.
         unsafe {
-            core::ptr::write_bytes(ptr, 0, 3 * PAGE);
+            core::ptr::write_bytes(ptr, 0, pages * PAGE);
         }
         fence(Ordering::SeqCst);
         dev.cpu = ptr as usize;
@@ -196,7 +221,7 @@ impl Hardware for Device {
 impl Drop for Device {
     fn drop(&mut self) {
         if !self.retained {
-            for i in 0..3 {
+            for i in 0..self.pages as u64 {
                 physical::free_frame(PhysAddr::new(self.phys + i * 4096));
             }
         }
@@ -205,4 +230,53 @@ impl Drop for Device {
 
 pub(super) fn acquire(dev: &PciDevice, fb: &FramebufferInfo) -> Option<impl super::bcs::Lease> {
     legacy::acquire(dev, fb, Device::take(dev)?)
+}
+
+impl execlists::LogicalIo for Device {
+    fn pte(&self, index: usize) -> u64 {
+        assert!(index < execlists::PTE_COUNT);
+        let table = self.ggtt64.as_ref().unwrap();
+        unsafe { (table.base() as *const u64).add(index).read_volatile() }
+    }
+    fn map(&mut self, index: usize, value: u64) {
+        assert!(index < execlists::PTE_COUNT);
+        let table = self.ggtt64.as_ref().unwrap();
+        unsafe { (table.base() as *mut u64).add(index).write_volatile(value) }
+    }
+    fn store(&mut self, page: usize, i: usize, value: u32) {
+        assert!(page < self.pages && i < PAGE / 4);
+        unsafe {
+            (self.cpu as *mut u32)
+                .add(page * 1024 + i)
+                .write_volatile(value);
+        }
+    }
+    fn load(&self, page: usize, i: usize) -> u32 {
+        assert!(page < self.pages && i < PAGE / 4);
+        unsafe {
+            (self.cpu as *const u32)
+                .add(page * 1024 + i)
+                .read_volatile()
+        }
+    }
+}
+
+pub(super) fn logical(
+    dev: &PciDevice,
+    fb: &FramebufferInfo,
+) -> Option<alloc::boxed::Box<dyn super::super::firmware::Blitter>> {
+    if Encoding::for_id(dev.device_id) != Some(Encoding::Gen8_9) {
+        return None;
+    }
+    let blitter = Device::take(dev).and_then(|io| execlists::probe(dev, fb, io));
+    crate::serial_println!(
+        "Intel {:04x} BCS execlists: {}",
+        dev.device_id,
+        if blitter.is_some() {
+            "fill, copy and CSB verified"
+        } else {
+            "unavailable, keeping CPU rendering"
+        },
+    );
+    blitter
 }

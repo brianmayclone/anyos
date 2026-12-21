@@ -9,6 +9,9 @@ mod blt;
 #[cfg(target_arch = "x86_64")]
 #[path = "legacy.rs"]
 mod legacy;
+#[cfg(target_arch = "x86_64")]
+#[path = "execlists.rs"]
+mod execlists;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "native.rs"]
 pub(crate) mod native;
@@ -29,6 +32,11 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     }
     #[cfg(all(target_arch = "x86_64", not(test)))]
     if let Some(fb) = crate::drivers::framebuffer::info().filter(|_| !super::is_available()) {
+        if blt::Encoding::for_id(pci.device_id) == Some(blt::Encoding::Gen8_9) {
+            return super::firmware::register_2d(
+                pci, "Intel firmware framebuffer", "intel", "Intel", native::logical,
+            );
+        }
         if let Some(lease) = native::acquire(pci, fb) {
             return register_with_bcs(pci, lease);
         }

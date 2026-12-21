@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: MIT
+//! Host-only transaction tests. This is a scripted CSB responder, not a GPU.
+use super::*;
+use crate::{CARD, SCREEN};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+const DEV: PciDevice = PciDevice {
+    bus: 0,
+    device: 2,
+    function: 0,
+    vendor_id: 0x8086,
+    device_id: 0x5916,
+    bars: [0, 0, 0x8000000c, 1, 0, 0],
+    ..CARD
+};
+const FB: FramebufferInfo = FramebufferInfo {
+    gop_owner: Some((0, 2, 0)),
+    addr: 0x1_8020_0000,
+    ..SCREEN
+};
+
+#[derive(Default)]
+struct State {
+    regs: BTreeMap<u32, u32>,
+    mem: Vec<u32>,
+    gtt: Vec<u64>,
+    fifo: Vec<u32>,
+    submissions: u32,
+    lost_ack: bool,
+    wrong_context: bool,
+    timeout: bool,
+    bad_readback: bool,
+    retained: bool,
+    micros: u64,
+    writes: usize,
+}
+
+#[derive(Clone)]
+struct Mock(Arc<Mutex<State>>);
+impl Mock {
+    fn new(bdw: bool) -> Self {
+        let mut gtt = vec![0; PTE_COUNT];
+        for i in 512..512 + (FB.height * FB.pitch).div_ceil(PAGE) as usize {
+            gtt[i] = 0x2_0000_0001 + i as u64 * 4096;
+        }
+        let regs = BTreeMap::from([
+            (MI, 0x200),
+            (PRIVATE_PAT, 7),
+            (MASK, 0x1234),
+            (0x70180, if bdw { 0x98000000 } else { 0x84000000 }),
+            (0x70188, if bdw { FB.pitch } else { FB.pitch / 64 }),
+            (0x70190, (FB.height - 1) << 16 | (FB.width - 1)),
+            (0x7019c, 0x200000),
+        ]);
+        Self(Arc::new(Mutex::new(State {
+            regs,
+            mem: vec![0; PAGES * 1024],
+            gtt,
+            ..State::default()
+        })))
+    }
+}
+impl Hardware for Mock {
+    fn read(&self, reg: u32) -> u32 {
+        let m = self.0.lock().unwrap();
+        if reg == CSB {
+            assert_eq!(m.regs[&MODE] & RUN, RUN);
+        }
+        *m.regs.get(&reg).unwrap_or(&0)
+    }
+    fn write(&mut self, reg: u32, v: u32) {
+        let mut m = self.0.lock().unwrap();
+        m.writes += 1;
+        if let Some(&(_, ack)) = WAKE.iter().find(|&&(r, _)| r == reg) {
+            if !m.lost_ack {
+                m.regs.insert(ack, v & 1);
+            }
+            return;
+        }
+        match reg {
+            MODE | CSB => {
+                let old = *m.regs.get(&reg).unwrap_or(&0);
+                let mask = v >> 16;
+                m.regs.insert(reg, (old & !mask) | (v & mask));
+            }
+            MASK | HWS | INVALIDATE => {
+                m.regs.insert(reg, v);
+            }
+            ELSP => {
+                assert_eq!(m.regs[&MODE] & RUN, RUN);
+                m.fifo.push(v);
+                if m.fifo.len() != 4 {
+                    return;
+                }
+                let tag = m.fifo[2];
+                assert_eq!(&m.fifo[..2], &[0, 0]);
+                assert_eq!(v & !4095, 0x104000);
+                assert_eq!(
+                    v & 4095,
+                    if m.regs[&0x70180] == 0x98000000 {
+                        0x13f
+                    } else {
+                        0x11f
+                    }
+                );
+                assert_eq!(m.regs[&HWS], 0x102000);
+                m.fifo.clear();
+                m.submissions += 1;
+                if m.timeout {
+                    return;
+                }
+                let start = (m.regs[&CSB] & 7) as usize;
+                let first = (start + 1) % 6;
+                let last = (start + 2) % 6;
+                let size = (m.mem[0] & 255) as usize + 2;
+                assert_eq!(m.mem[size], 0x13004002);
+                assert_eq!(m.mem[size + 1], 0x103044);
+                assert_eq!(m.mem[4 * 1024 + 9], 0x101000);
+                assert_eq!(m.mem[4 * 1024 + 11], 1);
+                assert_eq!(m.mem[4 * 1024 + 51], 0x40005000);
+                assert_eq!(m.mem[4 * 1024 + 7], if size == 7 { 48 } else { 56 });
+                let dest = (m.mem[2] & 0xffff) as usize;
+                if !m.bad_readback && m.mem[4] == 0x103000 {
+                    m.mem[2048 + dest] = if size == 7 {
+                        m.mem[6]
+                    } else {
+                        m.mem[2048 + (m.mem[6] & 0xffff) as usize]
+                    };
+                }
+                m.mem[2048 + 16] = m.mem[size + 3];
+                m.mem[1024 + 16 + first * 2] = 1;
+                m.mem[1024 + 16 + last * 2] = 0x18;
+                m.mem[1024 + 17 + last * 2] = tag + m.wrong_context as u32;
+                m.regs.insert(CSB, (start as u32) << 8 | last as u32);
+            }
+            _ => panic!("unexpected MMIO write to {reg:#x}"),
+        }
+    }
+    fn micros(&self) -> u64 {
+        let mut m = self.0.lock().unwrap();
+        m.micros += 100;
+        m.micros
+    }
+    fn physical(&self) -> u64 {
+        0x40000000
+    }
+    fn valid(&self) -> bool {
+        true
+    }
+    fn command(&mut self, _: usize, _: u32) {
+        panic!("legacy queue")
+    }
+    fn scratch(&self, i: usize) -> u32 {
+        self.load(2, i)
+    }
+    fn retain_pages(&mut self) {
+        self.0.lock().unwrap().retained = true;
+    }
+}
+impl LogicalIo for Mock {
+    fn pte(&self, i: usize) -> u64 {
+        self.0.lock().unwrap().gtt[i]
+    }
+    fn map(&mut self, i: usize, v: u64) {
+        self.0.lock().unwrap().gtt[i] = v;
+    }
+    fn store(&mut self, page: usize, i: usize, v: u32) {
+        self.0.lock().unwrap().mem[page * 1024 + i] = v;
+    }
+    fn load(&self, page: usize, i: usize) -> u32 {
+        self.0.lock().unwrap().mem[page * 1024 + i]
+    }
+}
+
+#[test]
+fn desktop_mobile_and_uhd_use_logical_rings_and_private_translations() {
+    for id in [0x1616, 0x1916, 0x5916, 0x3e92, 0x9bc4] {
+        let bdw = id == 0x1616;
+        let io = Mock::new(bdw);
+        let mut blit = probe(
+            &PciDevice {
+                device_id: id,
+                ..DEV
+            },
+            &FB,
+            io.clone(),
+        )
+        .unwrap();
+        assert_eq!(io.load(REGS, 1), if bdw { 0x11000015 } else { 0x1100101b });
+        assert_eq!(io.load(REGS, 33), if bdw { 0x11000011 } else { 0x11001011 });
+        assert_eq!(io.load(ROOT, 0), 0x40006003);
+        assert_eq!(io.load(PT, 257 * 2), 0);
+        assert_eq!(io.load(PT, 259 * 2), 0x40002003);
+        assert_eq!(io.load(PT + 1, 0), 0x200003);
+        assert_eq!(io.load(PT + 1, 1), 2);
+        for _ in 0..16 {
+            assert!(blit.copy(10, 10, 20, 20, 5, 5));
+        }
+        assert!(blit.fill(40, 40, 1, 1, 0xff00ff00));
+        drop(blit);
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.submissions, 20);
+        assert_eq!(m.regs[&MASK], 0x1234);
+        assert_eq!(m.regs[&HWS], 0);
+        assert_eq!(m.regs[&MODE], 0);
+        assert!(m.gtt[256..263].iter().all(|&pte| pte == 0));
+        assert!(!m.retained);
+    }
+}
+
+#[test]
+fn incomplete_csb_and_wrong_context_quarantine_pages_even_if_fence_matches() {
+    for stall in [true, false] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().timeout = stall;
+        io.0.lock().unwrap().wrong_context = !stall;
+        assert!(probe(&DEV, &FB, io.clone()).is_none());
+        let m = io.0.lock().unwrap();
+        assert!(m.retained);
+        assert_eq!(m.submissions, 1);
+        assert_eq!(m.gtt[257], 0x40000001);
+    }
+}
+
+#[test]
+fn rejects_active_engine_foreign_mappings_bad_pixels_and_bad_power_before_acceleration() {
+    for fault in 0..8 {
+        let io = Mock::new(false);
+        {
+            let mut m = io.0.lock().unwrap();
+            match fault {
+                0 => m.lost_ack = true,
+                1 => {
+                    m.regs.insert(MODE, RUN);
+                }
+                2 => {
+                    m.regs.insert(0x70180, 0x84000400);
+                }
+                3 => m.gtt[512] = 0,
+                4 => m.gtt[513] = m.gtt[512],
+                5 => m.gtt[0] = 0x40000001,
+                6 => {
+                    m.regs.insert(PRIVATE_PAT, 0);
+                }
+                _ => m.bad_readback = true,
+            }
+        }
+        assert!(probe(&DEV, &FB, io.clone()).is_none());
+        let m = io.0.lock().unwrap();
+        assert!(!m.retained);
+        assert_eq!(m.submissions, if fault == 7 { 1 } else { 0 });
+        assert!(m.gtt[256..263].iter().all(|&pte| pte == 0));
+    }
+}
+
+#[test]
+fn unrelated_devices_and_foreign_panel_do_not_touch_registers() {
+    for dev in [
+        PciDevice {
+            device_id: 0x0166,
+            ..DEV
+        },
+        PciDevice {
+            device_id: 0x9a49,
+            ..DEV
+        },
+        PciDevice {
+            vendor_id: 0x1002,
+            ..DEV
+        },
+    ] {
+        let io = Mock::new(false);
+        assert!(probe(&dev, &FB, io.clone()).is_none());
+        assert_eq!(io.0.lock().unwrap().writes, 0);
+    }
+    let io = Mock::new(false);
+    assert!(probe(&DEV, &SCREEN, io.clone()).is_none());
+    assert_eq!(io.0.lock().unwrap().writes, 0);
+}
+
+#[test]
+fn ownership_loss_never_restores_someone_elses_mappings() {
+    for fault in 0..3 {
+        let io = Mock::new(false);
+        let mut engine = probe(&DEV, &FB, io.clone()).unwrap();
+        {
+            let mut m = io.0.lock().unwrap();
+            match fault {
+                0 => m.gtt[258] = 0x12345001,
+                1 => {
+                    m.regs.insert(MODE, u32::MAX);
+                }
+                _ => {
+                    m.regs.insert(CSB, 0x500);
+                }
+            }
+        }
+        assert!(!engine.fill(1, 1, 1, 1, 1));
+        drop(engine);
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.submissions, 3);
+        assert!(m.retained);
+        if fault == 0 {
+            assert_eq!(m.gtt[258], 0x12345001);
+        }
+    }
+}
+
+#[test]
+fn unreadable_mode_and_incompatible_gpus_are_never_programmed() {
+    let io = Mock::new(false);
+    io.0.lock().unwrap().regs.insert(MODE, u32::MAX);
+    assert!(probe(&DEV, &FB, io.clone()).is_none());
+    let m = io.0.lock().unwrap();
+    assert_eq!(m.regs[&MODE], u32::MAX);
+    assert_eq!(m.regs[&MASK], 0x1234);
+    assert_eq!(m.submissions, 0);
+    assert!(!m.retained);
+}

@@ -1,10 +1,17 @@
 # Intel HD Graphics 2D bring-up
 
-The native path is limited to the Sandy Bridge and Ivy Bridge PCI IDs in
-[blt.rs](../../drivers/gpu/intel/blt.rs). The Gen8/9 command encoder has
-packet tests only. Gen8+ must use a separate execution context. Other devices
-keep firmware scanout. A 2D result says nothing about OpenGL, compute, media
-engines or 3D acceleration.
+The native boot handoff supports two distinct submission paths for the
+integrated PCI IDs listed in [blt.rs](../../drivers/gpu/intel/blt.rs).
+Both require a hardware self-test before exposing 2D copy and fill. No
+OpenGL, compute, media or 3D capability follows from those tests.
+
+| Generation | Examples | Backend | Verification |
+| --- | --- | --- | --- |
+| Gen6/7 | Sandy Bridge, Ivy Bridge | Legacy BCS ring | Host register model |
+| Gen8 Core | Broadwell HD 5500 | Logical ring through ELSP | Host register model |
+| Gen9 Core | Skylake HD 520, Kaby Lake HD 620 | Logical ring through ELSP | Host register model |
+| Gen9.5 Core | Coffee Lake and Comet Lake UHD 630 | Logical ring through ELSP | Host register model |
+| Other IDs | Atom, Xe, discrete adapters | Firmware scanout only in this path | No BCS submission |
 
 ## Admission
 
@@ -13,13 +20,29 @@ memory decoding and bus mastering to be enabled already. It checks the
 firmware DMA topology and rejects unknown or active translation. It does
 not resize any BAR or program the IOMMU.
 
-The driver requires an active linear XRGB32 plane matching the GOP surface
-and stride, global translation, a pristine disabled blitter ring and inactive
-render and video rings. It examines the first 64 MiB of the graphics aperture.
-Three dedicated, zeroed low-memory pages back the ring, hardware status page
-and scratch area. Only a run of five **zero** GGTT entries may be used, with
-one entry on each side left unmapped. A valid firmware scratch mapping is
-never considered free. Systems with fully populated tables fall back.
+The active linear XRGB32 plane must match the GOP surface and stride.
+The blitter must be idle and unclaimed. The driver examines the first
+64 MiB of the graphics aperture without resizing a live BAR. A valid
+firmware scratch mapping is never considered free. Systems with fully
+populated tables fall back.
+
+**Sandy Bridge and Ivy Bridge** use three low-memory pages for the ring,
+hardware status and scratch area. The 32-bit GGTT requires five consecutive
+zero entries including one guard on each side.
+
+**Broadwell and Gen9 Core** use 64-bit GGTT entries starting at BAR0 + 8 MiB.
+Seven consecutive empty entries reserve five pages and two unmapped guards.
+The pages contain the ring, global status, scratch, per-process status and
+register context. A private four-level page table maps only the scratch page
+and validated scanout. The page tables themselves stay out of the GGTT.
+Firmware PAT settings must already allow coherent access. Only the logical
+context contains the head and tail. The driver never submits by writing the
+legacy tail register on these chips.
+
+The single-element execution list contains a new context tag on each
+submission. The driver checks the idle-to-active and matching complete
+active-to-idle status records before it accepts the memory fence. A timed-out
+queue, a foreign status record or lost ownership cannot be recycled.
 
 Before enabling 2D operations the driver fills two offscreen pixels with
 different patterns, reads both back, then copies the first pixel onto the
@@ -45,3 +68,10 @@ successful scratch readback. A line ending in `CPU rendering` means the
 native path was withheld or initialization failed. A hardware result should
 also verify visible redraw, moving and resizing windows, and stability
 during prolonged scrolling. Keep the hardware issue open pending that test.
+
+
+## Register references
+
+The submission and status formats follow the Intel programming references
+for [Broadwell, volume 6](https://cdrdv2-public.intel.com/690866/intel-gfx-prm-osrc-bdw-vol-06-command_stream_programming.pdf)
+and [Skylake, volume 6](https://cdrdv2-public.intel.com/685887/intel-gfx-prm-osrc-skl-vol06-command-stream-programming.pdf).
