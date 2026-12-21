@@ -23,6 +23,11 @@ pub use state::{
 
 // ── MSR addresses ────────────────────────────────────────────────────────
 
+const MSR_PAT: u32 = 0x277;
+fn valid_pat(value: u64) -> bool {
+    value.to_le_bytes().iter().all(|v| matches!(*v, 0 | 1 | 4..=7))
+}
+
 const MSR_EFER: u32 = 0xC000_0080;
 const MSR_VM_HSAVE_PA: u32 = 0xC001_0117;
 const EFER_SVME: u64 = 1 << 12;
@@ -30,13 +35,14 @@ const EFER_SVME: u64 = 1 << 12;
 // These are guest VMCB fields. Never pass a user supplied index to RDMSR
 // or WRMSR on the host. EFER is also part of the special register snapshot.
 pub(crate) const GUEST_MSRS: &[u32] = &[
-    0x174, 0x175, 0x176, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
+    0x174, 0x175, 0x176, MSR_PAT, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
     0xc000_0100, 0xc000_0101, 0xc000_0102,
 ];
 
 fn guest_msr(state: &mut VmcbStateSave, index: u32) -> Option<&mut u64> {
     match index {
         MSR_EFER => Some(&mut state.efer),
+        MSR_PAT => Some(&mut state.pat),
         0xc000_0081 => Some(&mut state.star),
         0xc000_0082 => Some(&mut state.lstar),
         0xc000_0083 => Some(&mut state.cstar),
@@ -61,6 +67,7 @@ pub(crate) fn access_guest_msr(
     let vmcb = unsafe { &mut *(super::phys_to_virt(vcpu.vmcb_phys) as *mut Vmcb) };
     let slot = guest_msr(&mut vmcb.state, index)?;
     if let Some(val) = value {
+        if index == MSR_PAT && !valid_pat(val) { return None; }
         if matches!(index, 0xc000_0082 | 0xc000_0083 | 0xc000_0100..=0xc000_0102)
             && ((val << 16) as i64 >> 16) as u64 != val {
             return None;
@@ -234,6 +241,11 @@ pub(crate) fn vcpu_cpuid(vm: u32, cpu: u32) -> Option<CpuidTable> {
 }
 
 pub(crate) fn filter_cpuid(entry: &mut CpuidEntry) {
+    // LXE exposes a guest PAT, but no virtual MTRR ranges. Do not copy
+    // the outer machine's MTRR feature into either guest feature leaf.
+    if matches!(entry.function, 1 | 0x8000_0001) {
+        entry.edx &= !(1 << 12);
+    }
     (entry.eax, entry.ebx, entry.ecx, entry.edx) = cpuid::sanitize(
         entry.function, entry.index, entry.eax, entry.ebx, entry.ecx, entry.edx,
     );
@@ -819,6 +831,15 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
                     vcpu.guest_gprs.rdx = val >> 32;
                 } else {
                     let val = (vcpu.guest_gprs.rdx << 32) | (input as u32 as u64);
+                    if vcpu.guest_gprs.rcx as u32 == MSR_PAT && !valid_pat(val) {
+                        // WRMSR with a reserved memory type raises #GP(0).
+                        vmcb.control.event_inj = 13 | (3 << 8) | (1 << 11) | (1 << 31);
+                        return Some(VmExitInfo {
+                            reason: super::exit_reason::MSR_EMULATED,
+                            hw_reason: exit_code as u32,
+                            ..Default::default()
+                        });
+                    }
                     *msr = if efer {
                         avm_efer_to_svm((val & 0x901) | (*msr & 0x400))
                     } else {

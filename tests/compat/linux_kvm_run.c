@@ -71,6 +71,15 @@ static int set_msr(int sys, int cpu) {
     batch->entries[0].data = 0;
     CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
     CHECK(batch->entries[0].data == 42);
+    batch->entries[0].index = 0x277; // IA32_PAT
+    batch->entries[0].data = 0x0007040600070406ULL;
+    CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 1);
+    // Reserved memory types must not replace the previous PAT.
+    batch->entries[0].data = 0x0007040600070402ULL;
+    CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 0);
+    CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
+    CHECK(batch->entries[0].data == 0x0007040600070406ULL);
+    puts("LXE_KVM_PAT_OK");
     free(batch);
     return 0;
 }
