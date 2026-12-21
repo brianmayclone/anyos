@@ -5,9 +5,67 @@
 use super::protocol::{id, word};
 use alloc::collections::BTreeMap;
 
+pub(super) type Event = (u8, u8, i32, i32, u16);
+
+/// A passive pointer grab can suspend either device. Native focus and
+/// close events must still be processed while the X client decides.
+#[derive(Default)]
+pub(super) struct Freeze {
+    devices: u8,
+    step: u8,
+    press: Option<(u32, Event)>,
+}
+
+impl Freeze {
+    pub fn begin(&mut self, devices: u8, top: u32, event: Event) {
+        self.devices = devices;
+        self.step = 0;
+        self.press = (devices & 1 != 0).then_some((top, event));
+    }
+
+    pub fn blocked(&self, kind: u8) -> bool {
+        match kind {
+            2 | 3 => self.devices & 2 != 0,
+            4..=6 => self.devices & 1 != 0,
+            _ => false,
+        }
+    }
+
+    pub fn delivered(&mut self, top: u32, event: Event) {
+        let device = match event.0 {
+            2 | 3 => 2,
+            4 | 5 => 1,
+            _ => return,
+        };
+        if self.step & device != 0 {
+            self.devices |= self.step;
+            self.step = 0;
+            if device == 1 { self.press = Some((top, event)); }
+        }
+    }
+
+    pub fn allow(&mut self, mode: u8) -> Option<(u32, Event)> {
+        if mode == 2 && self.devices & 1 != 0 {
+            return self.press.take();
+        }
+        let clear = match mode {
+            0 | 1 => 1,
+            3 | 4 => 2,
+            6 | 7 if self.devices == 3 => 3,
+            _ => return None,
+        };
+        self.step &= !clear;
+        if matches!(mode, 1 | 4 | 7) { self.step |= self.devices & clear; }
+        self.devices &= !clear;
+        if clear & 1 != 0 { self.press = None; }
+        None
+    }
+}
+
+
 #[derive(Default)]
 pub(super) struct Buttons {
-    bindings: BTreeMap<(u32, u8, u8), (u16, bool)>,
+    bindings: BTreeMap<(u32, u8, u8), (u16, bool, u8)>,
 }
 
 impl Buttons {
@@ -21,9 +79,8 @@ impl Buttons {
             if b[1] > 1 || b[10] > 1 || b[11] > 1 {
                 return Err((2, 0));
             }
-            // The bridge delivers events asynchronously. Never silently
-            // accept a synchronous freeze or confinement it cannot enforce.
-            if b[10] == 0 || b[11] == 0 || id(b, 12) != 0 {
+            // Confinement requires a separate pointer barrier.
+            if id(b, 12) != 0 {
                 return Err((8, window));
             }
             (b[20], word(b, 22))
@@ -48,8 +105,9 @@ impl Buttons {
             if self.bindings.len() + added > 8192 {
                 return Err((11, window)); // BadAlloc, leave previous bindings intact
             }
+            let freeze = (b[10] == 0) as u8 | (((b[11] == 0) as u8) << 1);
             for key in keys {
-                self.bindings.insert(key, (word(b, 8), b[1] != 0));
+                self.bindings.insert(key, (word(b, 8), b[1] != 0, freeze));
             }
         } else {
             for key in keys {
@@ -59,13 +117,13 @@ impl Buttons {
         Ok(())
     }
 
-    pub fn activate(&self, windows: [u32; 3], button: u8, state: u16) -> Option<(u32, u16, bool)> {
+    pub fn activate(&self, windows: impl IntoIterator<Item = u32>, button: u8, state: u16) -> Option<(u32, u16, bool, u8)> {
         if state & 0x1f00 != 0 {
             return None;
         }
         windows.into_iter().filter(|&w| w != 0).find_map(|w| {
-            let &(mask, owner) = self.bindings.get(&(w, button, state as u8))?;
-            Some((w, mask, owner))
+            let &(mask, owner, freeze) = self.bindings.get(&(w, button, state as u8))?;
+            Some((w, mask, owner, freeze))
         })
     }
 

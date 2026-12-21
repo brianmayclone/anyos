@@ -206,6 +206,8 @@ struct Display {
     keys: buttons::Keys,
     activating_key: Option<u8>,
     passive_active: bool,
+    freeze: buttons::Freeze,
+    replay: Option<(u32, u32)>,
     pointer_grab: Option<(u32, u16, bool)>,
     keyboard_grab: Option<(u32, bool)>,
     selection_events: protocol::SelectionEvents,
@@ -590,7 +592,25 @@ impl Display {
             }
             let main = self.tree.get(xid)?;
             let top = xid;
-            for (kind, detail, x, y, state) in view.inputs.borrow_mut().drain(..) {
+            let mut queue = view.inputs.borrow_mut();
+            if queue.len() > 4096 && queue.iter().any(|e| self.freeze.blocked(e.0)) {
+                return Err("frozen X11 input queue full");
+            }
+            let mut deferred = 0;
+            for index in 0..queue.len() {
+                let event @ (kind, detail, x, y, state) = queue[index];
+                if self.freeze.blocked(kind) {
+                    if kind == 6 && deferred != 0 && queue[deferred - 1].0 == 6
+                        && !view.locked.get()
+                    {
+                        // Only the latest absolute location is needed.
+                        deferred -= 1;
+                    }
+                    queue[deferred] = event;
+                    deferred += 1;
+                    continue;
+                }
+                self.freeze.delivered(top, event);
                 if kind == 1 {
                     if detail == 0 {
                         Self::set_focus(&self.tree, &mut self.focus, fd, top, 1)?;
@@ -607,9 +627,12 @@ impl Display {
                         if self.focus.is_some_and(|(xid, _)| belongs(xid)) {
                             self.state.clear_keys();
                             self.pointer.2 = 0;
-                            if self.pointer_grab.is_some_and(|(xid, _, _)| belongs(xid)) {
+                            deferred = 0;
+                            self.replay = None;
+                            if self.pointer_grab.is_some_and(|(xid, _, _)| xid == ROOT || belongs(xid)) {
                                 self.pointer_grab = None;
                                 self.passive_active = false;
+                                self.freeze = Default::default();
                                 self.pointer_offset = (0, 0);
                             }
                             if self.keyboard_grab.is_some_and(|(xid, _)| belongs(xid)) {
@@ -721,9 +744,26 @@ impl Display {
                     }
                 }
                 if kind == 4 && self.pointer_grab.is_none() {
-                    let child = self.tree.translate(top, top, x, y)?.0;
-                    self.pointer_grab = self.buttons.activate([ROOT, top, child], detail, state);
-                    self.passive_active = self.pointer_grab.is_some();
+                    let mut path = alloc::vec![ROOT, top];
+                    let (mut current, mut cx, mut cy) = (top, x, y);
+                    loop {
+                        let child = self.tree.translate(current, current, cx, cy)?.0;
+                        if child == 0 { break; }
+                        path.push(child);
+                        let s = self.tree.get(child)?;
+                        (current, cx, cy) = (child, cx - s.x, cy - s.y);
+                    }
+                    // ReplayPointer must not retrigger the same passive
+                    // grab, nor grabs belonging to its ancestors.
+                    let start = self.replay.take().filter(|r| r.0 == top)
+                        .and_then(|r| path.iter().position(|w| *w == r.1)).map_or(0, |i| i + 1);
+                    if let Some((win, mask, owner, sync)) =
+                        self.buttons.activate(path.into_iter().skip(start), detail, state)
+                    {
+                        self.pointer_grab = Some((win, mask, owner));
+                        self.passive_active = true;
+                        self.freeze.begin(sync, top, event);
+                    }
                 }
                 // Route the final release through the grab, then restore
                 // ordinary dispatch even when the event is filtered out.
@@ -745,6 +785,7 @@ impl Display {
                     );
                     if kind == 5 && self.passive_active && self.pointer.2 == 0 {
                         self.passive_active = false;
+                        self.freeze = Default::default();
                         self.pointer_grab = None;
                         self.pointer_offset = (0, 0);
                     }
@@ -791,6 +832,7 @@ impl Display {
                     }
                 }
             }
+            queue.truncate(deferred);
         }
         self.tree.select_top(selected);
         Ok(())
@@ -816,6 +858,7 @@ impl Display {
     }
 
     fn release_pointer(&mut self) {
+        self.freeze = Default::default();
         self.passive_active = false;
         if let Some((xid, _, _)) = self.pointer_grab.take() {
             if let Some(view) = self.views.get(&xid) {
@@ -1602,6 +1645,22 @@ impl Display {
                 }
             }
             32 if b.len() == 8 => self.keyboard_grab = None,
+            35 if b.len() == 8 => {
+                if b[1] > 7 {
+                    return send(fd, &protocol::error(SEQUENCE.load(Ordering::Relaxed), 2, 35, b[1] as u32));
+                }
+                if let Some((top, event)) = self.freeze.allow(b[1]) {
+                    let grab = self.pointer_grab.take();
+                    self.release_pointer();
+                    if let (Some((win, _, _)), Some(view)) = (grab, self.views.get(&top)) {
+                        if event.0 == 4 {
+                            self.replay = Some((top, win));
+                            if (1..=5).contains(&event.1) { self.pointer.2 &= !(1 << (7 + event.1)); }
+                        }
+                        view.inputs.borrow_mut().insert(0, event);
+                    }
+                }
+            }
             // GrabServer/UngrabServer are exclusive by construction. No
             // other connection can mutate this client's window tree.
             36 | 37 if b.len() == 4 => {}

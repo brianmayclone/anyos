@@ -2101,20 +2101,20 @@ fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
     let path = [1, 3, 18];
     assert_eq!(buttons.activate(path, 1, state.modifiers()), None);
     state.key_event(37, true);
-    assert_eq!(buttons.activate(path, 1, state.modifiers()), Some((18, 12, true)));
+    assert_eq!(buttons.activate(path, 1, state.modifiers()), Some((18, 12, true, 0)));
     assert_eq!(buttons.activate(path, 1, 0x104), None);
     assert_eq!(buttons.activate([1, 3, 17], 1, 4), None);
     put32(&mut grab, 4, 3);
     grab[20] = 0;
     put16(&mut grab, 22, 0x8000);
     buttons.request(&grab).unwrap();
-    assert_eq!(buttons.activate(path, 1, 4), Some((3, 12, true)));
+    assert_eq!(buttons.activate(path, 1, 4), Some((3, 12, true, 0)));
     let mut ungrab = req(29, 1, 12);
     put32(&mut ungrab, 4, 3);
     put16(&mut ungrab, 8, 4);
     buttons.request(&ungrab).unwrap();
-    assert_eq!(buttons.activate(path, 1, 4), Some((18, 12, true)));
-    assert_eq!(buttons.activate(path, 2, 4), Some((3, 12, true)));
+    assert_eq!(buttons.activate(path, 1, 4), Some((18, 12, true, 0)));
+    assert_eq!(buttons.activate(path, 2, 4), Some((3, 12, true, 0)));
     buttons.retire(|win| win != 18);
     assert_eq!(buttons.activate(path, 1, 4), None);
     assert_eq!(buttons.request(&grab[..12]), Err((16, 0)));
@@ -2345,4 +2345,33 @@ fn passive_key_grabs_prefer_ancestors_and_allow_specific_ungrab() {
     assert_eq!(keys.activate(&tree, 5, 42, 0), None);
     grab[10] = 1;
     assert_eq!(keys.request(&grab), Err((2, 1)));
+}
+
+#[test]
+fn synchronous_button_grabs_hold_motion_and_replay_only_the_triggering_event() {
+    let mut buttons = buttons::Buttons::default();
+    let mut b = req(28, 1, 24);
+    put32(&mut b, 4, 7);
+    put16(&mut b, 8, 12);
+    b[11] = 1;
+    b[20] = 1;
+    buttons.request(&b).unwrap();
+    let result = buttons.activate([1, 4, 5, 6, 7], 1, 0).unwrap();
+    assert_eq!(result, (7, 12, true, 1));
+    let mut freeze = buttons::Freeze::default();
+    let event = (4, 1, 22, 33, 0);
+    freeze.begin(result.3, 4, event);
+    assert!(freeze.blocked(6) && freeze.blocked(5));
+    assert!(!freeze.blocked(2) && !freeze.blocked(0));
+    assert_eq!(freeze.allow(2), Some((4, event)));
+    assert_eq!(freeze.allow(2), None);
+    freeze.begin(3, 4, event);
+    freeze.allow(1);
+    assert!(!freeze.blocked(4) && freeze.blocked(2));
+    freeze.delivered(4, (6, 0, 25, 30, 0));
+    assert!(!freeze.blocked(6));
+    freeze.delivered(4, event);
+    assert!(freeze.blocked(6));
+    freeze.allow(6);
+    assert!(!freeze.blocked(2) && !freeze.blocked(5));
 }
