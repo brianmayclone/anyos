@@ -260,28 +260,56 @@ fn transfer_fpstate(address: u64, restore: bool, mut legacy: Option<&mut [u8]>) 
     }
 }
 
-/// A caught synchronous fault must build the signal frame now, before the
-/// faulting instruction can be retried. Never enqueue it as a pending signal.
+#[derive(Clone, Copy)]
+struct LinuxFault {
+    addr: u64,
+    code: u32,
+    trap: u64,
+    error: u64,
+}
+
 #[cfg(target_arch = "x86_64")]
 pub fn deliver_linux_page_fault(
     frame: &mut crate::arch::x86::idt::InterruptFrame,
     addr: u64,
 ) -> bool {
-    use crate::{
-        ipc::signal::SIGSEGV,
-        task::{abi::AbiPersonality, scheduler},
+    let fault = LinuxFault {
+        addr,
+        code: if frame.err_code & 1 == 0 { 1 } else { 2 }, // MAPERR / ACCERR
+        trap: 14,
+        error: frame.err_code,
     };
+    deliver_linux_fault(frame, crate::ipc::signal::SIGSEGV, fault)
+}
+
+#[cfg(target_arch = "x86_64")]
+pub fn deliver_linux_invalid_opcode(frame: &mut crate::arch::x86::idt::InterruptFrame) -> bool {
+    // #UD leaves RIP at the instruction. A runtime may replace the saved
+    // PC in ucontext before rt_sigreturn, e.g. to deoptimize compiled code.
+    let fault = LinuxFault { addr: frame.rip, code: 2, trap: 6, error: 0 }; // ILL_ILLOPN
+    deliver_linux_fault(frame, crate::ipc::signal::SIGILL, fault)
+}
+
+/// A caught synchronous fault must build the signal frame now, before the
+/// faulting instruction can be retried. Never enqueue it as a pending signal.
+#[cfg(target_arch = "x86_64")]
+fn deliver_linux_fault(
+    frame: &mut crate::arch::x86::idt::InterruptFrame,
+    sig: u32,
+    fault: LinuxFault,
+) -> bool {
+    use crate::task::{abi::AbiPersonality, scheduler};
     if frame.cs == 0x1b && scheduler::current_thread_abi() == AbiPersonality::LinuxI386 {
-        return i386::page_fault(frame, addr);
+        return i386::synchronous_fault(frame, sig, fault);
     }
     if frame.cs != 0x2b || scheduler::current_thread_abi() != AbiPersonality::LinuxX86_64 {
         return false;
     }
     let blocked = scheduler::current_signal_get_blocked();
-    if blocked & (1 << SIGSEGV) != 0 {
+    if blocked & (1 << sig) != 0 {
         return false;
     }
-    let action = scheduler::current_signal_action(SIGSEGV);
+    let action = scheduler::current_signal_action(sig);
     if action.0 <= 1 || action.2 == 0 {
         return false;
     }
@@ -310,11 +338,11 @@ pub fn deliver_linux_page_fault(
     if !install_linux_signal(
         &mut regs,
         frame.rax,
-        SIGSEGV,
+        sig,
         action,
         blocked,
         blocked,
-        Some((addr, frame.err_code)),
+        Some(fault),
     ) {
         return false;
     }
@@ -416,7 +444,7 @@ fn install_linux_signal(
     (handler, flags, restorer, mask): (u64, u64, u64, u64),
     active_mask: u32,
     old_blocked: u32,
-    fault: Option<(u64, u64)>,
+    fault: Option<LinuxFault>,
 ) -> bool {
     if !is_valid_user_ptr(handler, 1) || !is_valid_user_ptr(restorer, 1) {
         return false;
@@ -457,12 +485,14 @@ fn install_linux_signal(
         let info = frame_base + LINUX_SIGINFO_OFFSET;
         let uc = frame_base + LINUX_UCONTEXT_OFFSET;
         write_siginfo(info, sig, siginfo);
-        if let Some((addr, err)) = fault {
-            *((info + 8) as *mut i32) = if err & 1 == 0 { 1 } else { 2 }; // MAPERR / ACCERR
-            *((info + 16) as *mut u64) = addr;
-            write_ucontext_greg(uc, 19, err);
-            write_ucontext_greg(uc, 20, 14); // #PF
-            write_ucontext_greg(uc, 22, addr);
+        if let Some(fault) = fault {
+            *((info + 8) as *mut u32) = fault.code;
+            *((info + 16) as *mut u64) = fault.addr;
+            write_ucontext_greg(uc, 19, fault.error);
+            write_ucontext_greg(uc, 20, fault.trap);
+            if fault.trap == 14 {
+                write_ucontext_greg(uc, 22, fault.addr);
+            }
         }
         #[cfg(target_arch = "x86_64")]
         {

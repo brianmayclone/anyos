@@ -104,12 +104,12 @@ pub(crate) fn deliver_pending_signal_linux32(frame: &mut InterruptFrame) {
     }
 }
 
-pub(super) fn page_fault(frame: &mut InterruptFrame, addr: u64) -> bool {
+pub(super) fn synchronous_fault(frame: &mut InterruptFrame, sig: u32, fault: super::LinuxFault) -> bool {
     let blocked = scheduler::current_signal_get_blocked();
-    let action = scheduler::current_signal_action(SIGSEGV);
+    let action = scheduler::current_signal_action(sig);
     action.0 > 1
-        && blocked & (1 << SIGSEGV) == 0
-        && install(frame, SIGSEGV, action, blocked, blocked, Some(addr))
+        && blocked & (1 << sig) == 0
+        && install(frame, sig, action, blocked, blocked, Some(fault))
 }
 
 fn install(
@@ -118,7 +118,7 @@ fn install(
     (handler, flags, restorer, mask): super::LinuxAction,
     active: u32,
     blocked: u32,
-    fault: Option<u64>,
+    fault: Option<super::LinuxFault>,
 ) -> bool {
     let rt = flags & SA_SIGINFO != 0;
     let restorer = if flags & SA_RESTORER != 0 {
@@ -156,13 +156,9 @@ fn install(
         put(&mut buf, 12, base + UC as u64);
         let info = scheduler::current_signal_info(sig);
         put(&mut buf, INFO, sig as u64);
-        if let Some(addr) = fault {
-            put(
-                &mut buf,
-                INFO + 8,
-                if frame.err_code & 1 == 0 { 1 } else { 2 },
-            );
-            put(&mut buf, INFO + 12, addr);
+        if let Some(fault) = fault {
+            put(&mut buf, INFO + 8, fault.code as u64);
+            put(&mut buf, INFO + 12, fault.addr);
         } else {
             put(&mut buf, INFO + 8, info.code as u64);
             put(&mut buf, INFO + 12, info.pid as u64);
@@ -203,8 +199,8 @@ fn install(
         frame.rdx,
         frame.rcx,
         frame.rax,
-        if fault.is_some() { 14 } else { 0 },
-        if fault.is_some() { frame.err_code } else { 0 },
+        fault.map_or(0, |f| f.trap),
+        fault.map_or(0, |f| f.error),
         frame.rip,
         0x1b,
         frame.rflags,
@@ -212,7 +208,7 @@ fn install(
         0x23,
         base + FP as u64,
         old,
-        fault.unwrap_or(0),
+        fault.filter(|f| f.trap == 14).map_or(0, |f| f.addr),
     ];
     for (i, value) in context.into_iter().enumerate() {
         put(&mut buf, sc + i * 4, value);

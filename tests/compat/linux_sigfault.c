@@ -16,6 +16,16 @@ static volatile int *page;
 static void handler(int sig, siginfo_t *info, void *ctx) {
     ucontext_t *uc = ctx;
     greg_t *regs = uc->uc_mcontext.gregs;
+    if (sig == SIGILL) {
+        if (info->si_signo != SIGILL || info->si_code != ILL_ILLOPN ||
+            (uintptr_t)&uc - (uintptr_t)alt >= sizeof(alt) ||
+            regs[REG_TRAPNO] != 6 || regs[REG_ERR] != 0 ||
+            (void *)regs[REG_RIP] != info->si_addr)
+            _exit(14);
+        ++caught;
+        regs[REG_RIP] += 2; // resume after UD2
+        return;
+    }
     if (sig != SIGSEGV || info->si_signo != SIGSEGV ||
         (uintptr_t)&uc - (uintptr_t)alt >= sizeof(alt) ||
         regs[REG_TRAPNO] != 14 || (void *)regs[REG_CR2] != info->si_addr)
@@ -68,6 +78,11 @@ int main(int argc, char **argv) {
                       ::: "rax", "rdx", "memory", "cc");
     if (caught != 3)
         return 6;
+    if (sigaction(SIGILL, &action, NULL))
+        return 7;
+    __asm__ volatile ("ud2; ud2" ::: "memory");
+    if (caught != 5)
+        return 8;
     puts("LXE_SIGFAULT_OK");
     return 0;
 }

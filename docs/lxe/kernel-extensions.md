@@ -66,6 +66,14 @@ operation such as `pselect`. The [cancellation test](../../tests/compat/lxe_canc
 checks that the cleanup handler runs once, `pthread_join` reports
 `PTHREAD_CANCELED` and the Debian `libusbmuxd6` device monitor can stop.
 
+For Linux x86-64 and i386 processes, a caught invalid instruction (#UD)
+delivers synchronous `SIGILL` with `ILL_ILLOPN`, the instruction address
+and trap number 6. The kernel leaves the saved instruction pointer at
+the fault. A runtime can update it through the signal context before
+returning. The [x86-64](../../tests/compat/linux_sigfault.c) and
+[i386](../../tests/compat/linux_signal32.c) tests handle two consecutive
+`UD2` instructions on an alternate stack and also exercise page faults.
+
 LXE currently coalesces repeated pending instances of signal 32 in each
 queue. Delivery of signals 33 through 64 remains unsupported.
 

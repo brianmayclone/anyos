@@ -1450,6 +1450,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         6 => {
             let dbg_tid = crate::task::scheduler::debug_current_tid();
             if is_user_mode {
+                if crate::syscall::handlers::deliver_linux_invalid_opcode(frame) {
+                    return;
+                }
                 crate::serial_println!(
                     "EXCEPTION: Invalid opcode at RIP={:#018x} CS={:#x} (TID={})",
                     frame.rip,
