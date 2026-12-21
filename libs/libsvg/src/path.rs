@@ -514,7 +514,9 @@ fn arc_segment_count(d_theta: f32, rx: f32, ry: f32, scale: f32) -> u32 {
     let radius_px = rx.abs().max(ry.abs()) * scale.abs();
     let error_limited = if radius_px > 0.25 {
         let cos_arg = (1.0 - 0.25 / radius_px).max(-1.0).min(1.0);
-        let max_step = (2.0 * libm_acos(cos_arg)).max(0.05);
+        // Even if cos_arg rounds to 1, use the whole segment budget.
+        // A fixed minimum angle visibly facets circles at high zoom.
+        let max_step = (2.0 * libm_acos(cos_arg)).max(sweep / 256.0);
         libm_ceil(sweep / max_step) as u32
     } else {
         1
@@ -562,8 +564,11 @@ pub fn circle_to_poly(cx: f32, cy: f32, r: f32, xform: &Transform, scale: f32) -
 
 /// Convert an ellipse to a flat polygon.
 pub fn ellipse_to_poly(cx: f32, cy: f32, rx: f32, ry: f32, xform: &Transform, scale: f32) -> Vec<(f32, f32)> {
-    let n = (libm_ceil(rx.max(ry) * scale * 2.0 * core::f32::consts::PI) as usize)
-        .max(arc_segment_count(core::f32::consts::TAU, rx, ry, device_scale(xform)) as usize)
+    let stretch = device_scale(xform);
+    // Retain icon sampling density without oversampling a reduced group.
+    let radius = rx.max(ry) * scale.abs().min(stretch);
+    let n = (libm_ceil(radius * core::f32::consts::TAU) as usize)
+        .max(arc_segment_count(core::f32::consts::TAU, rx, ry, stretch) as usize)
         .min(256);
     let mut pts = Vec::with_capacity(n + 1);
     for i in 0..n {
@@ -630,6 +635,21 @@ mod tests {
             let r2 = ((x - 10.) / 50.).powi(2) + ((y - 20.) / 100.).powi(2);
             assert!((r2 - 1.).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn subdivision_uses_the_screen_radius_and_full_segment_budget() {
+        let turn = core::f32::consts::TAU;
+        assert_eq!(arc_segment_count(turn, 4000., 4000., 1.), 256);
+        assert_eq!(arc_segment_count(turn, 1e12, 1e12, 1.), 256);
+        let half = arc_segment_count(turn / 2., 4000., 4000., 1.);
+        assert!(half >= 141 && half <= 142, "half-circle segments: {half}");
+        let reduced = Transform([0.001, 0., 0., 0.001, 0., 0.]);
+        let small = circle_to_poly(0., 0., 10000., &reduced, 1.);
+        let direct = circle_to_poly(0., 0., 10., &Transform::identity(), 1.);
+        assert_eq!(small.len(), direct.len());
+        assert_eq!(small.first(), small.last());
+        assert!(small.len() < 70);
     }
 
     #[test]
