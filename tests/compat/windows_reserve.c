@@ -234,5 +234,15 @@ void mainCRTStartup(void) {
     if (VirtualAlloc(p + 4096, 4096, 0x1000, 1) || p[4096] != 77 ||
         !VirtualQuery(p + 8192, &info, sizeof info) || info.protection != 1 ||
         info.size != 0x5e000 || !VirtualFree(p, 0, 0x8000)) ExitProcess(41);
+    // A null-base commit gets a fresh allocation. Check metadata, data
+    // and protection transitions without executing the test buffer.
+    p = VirtualAlloc(0, 4097, 0x1000, 0x40);
+    if (!p || ((H)p & 65535) || !VirtualQuery(p, &info, sizeof info) ||
+        info.allocation != p || info.state != 0x1000 || info.size != 8192 ||
+        info.protection != 0x40 || p[4096]) ExitProcess(42);
+    p[4096] = 51;
+    if (!VirtualProtect(p, 8192, 0x20, &old) || old != 0x40 ||
+        !IsBadWritePtr(p + 4096, 1) || p[4096] != 51 ||
+        !VirtualFree(p, 0, 0x8000)) ExitProcess(43);
     ExitProcess(0);
 }
