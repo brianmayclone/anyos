@@ -1635,6 +1635,24 @@ pub(super) fn work_origin(
      axis(h, top, ah, top + sh.saturating_sub(top).saturating_sub(h).div_ceil(2)))
 }
 
+/// A managed client can recenter itself after MapWindow, bypassing the
+/// initial compositor placement. Keep an on-screen frame in the work area.
+/// Leave intentionally off-screen or secondary-monitor coordinates alone.
+pub(super) fn work_position(
+    (x, y): (i32, i32),
+    (w, h): (u32, u32),
+    (sw, sh): (u32, u32),
+    (left, top, aw, ah): (u32, u32, u32, u32),
+) -> (i32, i32) {
+    if x < 0 || y < 0 || x as u32 >= sw || y as u32 >= sh || aw == 0 || ah == 0 {
+        return (x, y);
+    }
+    let axis = |pos: i32, size: u32, start: u32, span: u32| {
+        (pos as u32).clamp(start, start.saturating_add(span.saturating_sub(size))) as i32
+    };
+    (axis(x, w, left, aw), axis(y, h, top, ah))
+}
+
 /// Keep the client drawable intact. Only scale the native canvas
 /// when its original dimensions exceed the available desktop.
 pub(super) fn fit_canvas(size: (u32, u32), area: (u32, u32)) -> (u32, u32) {

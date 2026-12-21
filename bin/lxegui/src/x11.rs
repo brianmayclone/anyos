@@ -1575,6 +1575,20 @@ impl Display {
                 let requested = (w, h);
                 let (w, h) = self.client_size(xid, requested);
                 let resized = (w, h) != (s.w as u32, s.h as u32);
+                let position = (x, y);
+                let (x, y) = if self.views.contains_key(&xid) && !s.override_redirect
+                    && !self.state.fullscreen(xid)
+                    && !(self.state.borderless(xid) && (w, h) == self.desktop.screen)
+                {
+                    let (cw, ch) = self.display_size(xid, w, h);
+                    let title = if self.state.borderless(xid) { 0 } else {
+                        dpi::scale_size(28, self.desktop.scale)
+                    };
+                    protocol::work_position(position, (cw, ch + title),
+                        self.desktop.screen, self.desktop.area)
+                } else {
+                    position
+                };
                 let moved = (x, y) != (s.x, s.y);
                 if resized {
                     if self.tree.resize(xid, w, h).is_err() {
@@ -1593,7 +1607,7 @@ impl Display {
                         view.move_client(x, y, self.desktop.scale);
                     }
                 }
-                if resized || moved || requested != (w, h) {
+                if resized || moved || requested != (w, h) || position != (x, y) {
                     self.configure_notify(fd, xid)?;
                 }
                 if resized {

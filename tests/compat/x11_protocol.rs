@@ -2506,3 +2506,15 @@ fn managed_borderless_placement_avoids_dock_but_preserves_small_windows() {
     assert_eq!(protocol::work_origin((940, 400), screen, (80, 25, 944, 743)), (82, -1));
     assert_eq!(protocol::work_origin((940, 400), screen, (0, 25, 944, 743)), (2, -1));
 }
+
+#[test]
+fn managed_recenter_respects_dock_and_native_title_bar() {
+    let place = |pos, area| protocol::work_position(pos, (819, 614 + 28), (1024, 768), area);
+    let work = (0, 25, 1024, 669);
+    assert_eq!(place((102, 77), work), (102, 52));
+    assert_eq!(place((102, 45), work), (102, 45));
+    assert_eq!(place((0, 0), (80, 25, 944, 743)), (80, 25));
+    assert_eq!(place((155, 32), (0, 25, 944, 743)), (125, 32));
+    assert_eq!(place((1040, 77), work), (1040, 77));
+    assert_eq!(place((-1200, 77), work), (-1200, 77));
+}
