@@ -133,9 +133,10 @@ fn check_image(
     // Exercise the page allocator and DRAM layout only in verbose boots.
     // Resource pressure must not change the result of firmware validation.
     let ax200 = family == Family::Ax200 && option_env!("ANYOS_AX200_DIAGNOSTIC") == Some("1");
+    let ax201 = family == Family::Ax201 && option_env!("ANYOS_AX201_DIAGNOSTIC") == Some("1");
     let newer = matches!(family, Family::Ax210 | Family::Ax211)
         && option_env!("ANYOS_IWL_GEN3_DIAGNOSTIC") == Some("1");
-    if ax200 || newer {
+    if ax200 || ax201 || newer {
         let sections = plan
             .sections
             .as_ref()
@@ -152,7 +153,11 @@ fn check_image(
             None
         };
         match ax200_pci::run(radio, acpi, sections, extra) {
-            Ok(()) => crate::serial_println!(
+            Ok(Some(info))=>crate::serial_println!(
+                "Intel AX201: firmware ALIVE, INIT_COMPLETE, NVM {} channels {} chains {}/{}, diagnostic stopped",
+                info.version,info.channels,info.tx,info.rx
+            ),
+            Ok(None) => crate::serial_println!(
                 "Intel {:?}: firmware ALIVE{}, diagnostic stopped",
                 family,
                 if newer { " and PNVM accepted" } else { "" }

@@ -14,7 +14,7 @@ use crate::{
 
 struct Mmio {
     regs: DeviceMapping,
-    location: (u8, u8, u8),
+    radio: Radio,
     command: u16,
 }
 impl ax200::Bus for Mmio {
@@ -36,7 +36,19 @@ impl ax200::Bus for Mmio {
         }
     }
     fn master(&mut self, on: bool) -> bool {
-        let (b, d, f) = self.location;
+        let (b, d, f) = self.radio.location;
+        if on {
+            let config = |off| pci::pci_config_read32(b, d, f, off);
+            if config(4) as u16 != self.command | 0x400
+                || preflight::loader_candidate(self.radio.device, config)
+                    != Ok(self.radio.candidate)
+                || preflight::identify(self.radio.candidate, |reg| self.read(reg))
+                    != Ok(self.radio.family)
+                || preflight::radio_blocked(|reg| self.read(reg)) != Some(false)
+            {
+                return false;
+            }
+        }
         let command = self.command | 0x400 | if on { 4 } else { 0 };
         pci::pci_config_write32(b, d, f, 4, u32::from(command));
         pci::pci_config_read16(b, d, f, 4) == command
@@ -48,66 +60,57 @@ pub(super) fn run(
     acpi: Option<&AcpiInfo>,
     sections: &Sections<'_>,
     extra: Option<(&[u8], &[u8])>,
-) -> Result<()> {
+) -> Result<Option<ax200::Info>> {
     use ax200::Bus;
     let (b, d, f) = radio.location;
     let config = |off| pci::pci_config_read32(b, d, f, off);
-    // The integrated QuZ transport has its own power sequencing. It cannot
-    // use the discrete AX200 diagnostic even though both use Gen2 sections.
-    if matches!(radio.family, preflight::Family::Ac9260 | preflight::Family::Ax201)
-        || preflight::candidate(radio.device, config)? != radio.candidate
-        || radio.candidate.base & 0x3fff != 0
+    if preflight::loader_candidate(radio.device, config)? != radio.candidate
+        || matches!(
+            radio.family,
+            preflight::Family::Ax210 | preflight::Family::Ax211
+        ) != extra.is_some()
     {
-        return Err("Intel WLAN PCI identity changed");
+        return Err("Intel WLAN PCI identity or loader changed");
     }
     let command = config(4) as u16;
     if command & 4 != 0 || !super::super::dma_domain::identity_dma_available(acpi) {
         return Err("Intel WLAN DMA busy or remapped");
     }
-    // The preflight above validates the capability list. Bound a second
-    // walk in case firmware or device state changed between reads.
-    let mut at = config(0x34) as u8;
-    for _ in 0..48 {
-        if at == 0 {
-            break;
-        }
-        if at < 64 || at & 3 != 0 {
-            return Err("Intel WLAN invalid capability");
-        }
-        let cap = config(at);
-        match cap as u8 {
-            5 if cap & (1 << 16) != 0 => return Err("Intel WLAN MSI active"),
-            0x11 if cap & (1 << 31) != 0 => return Err("Intel WLAN MSI-X active"),
-            _ => {}
-        }
-        at = (cap >> 8) as u8;
-    }
-    if at != 0 {
-        return Err("Intel WLAN capability cycle");
-    }
     let regs =
         DeviceMapping::new(radio.candidate.base, 8192).ok_or("Intel WLAN register aperture")?;
     let mut bus = Mmio {
         regs,
-        location: radio.location,
+        radio: *radio,
         command,
     };
     preflight::identify(radio.candidate, |reg| bus.read(reg))?;
     if preflight::radio_blocked(|reg| bus.read(reg)) != Some(false) {
         return Err("Intel WLAN switch blocked");
     }
+    let revision = bus.read(0x28);
+    if (revision == 0x351) != (radio.family == preflight::Family::Ax201) {
+        return Err("Intel WLAN transport changed");
+    }
     let context = match extra {
-        Some(boot) => {
-            ax200::Context::prepare(bus.read(0x28), sections, Some(boot), Pages::allocate)?
-        }
-        None => ax200::Context::build(bus.read(0x28), sections, Pages::allocate)?,
+        Some(boot) => ax200::Context::prepare(revision, sections, Some(boot), Pages::allocate)?,
+        None => ax200::Context::build(revision, sections, Pages::allocate)?,
     };
     crate::serial_verbose_println!("Intel WLAN: {} pinned DMA blocks", context.blocks());
-    if preflight::candidate(radio.device, config)? != radio.candidate || config(4) as u16 != command
+    if preflight::loader_candidate(radio.device, config)? != radio.candidate
+        || config(4) as u16 != command
     {
         return Err("Intel WLAN device changed during staging");
     }
-    let result = ax200::diagnose(&mut bus, context);
+    preflight::identify(radio.candidate, |reg| bus.read(reg))?;
+    if !super::super::dma_domain::identity_dma_available(acpi) {
+        return Err("Intel WLAN DMA remapping changed during staging");
+    }
+    // Mask INTx before the first reset, not just at bus-master enable.
+    let result = if bus.master(false) {
+        ax200::diagnose(&mut bus, context)
+    } else {
+        Err("Intel WLAN INTx masking failed")
+    };
     if config(4) as u16 == command | 0x400 {
         pci::pci_config_write32(b, d, f, 4, u32::from(command));
     }

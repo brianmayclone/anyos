@@ -353,3 +353,23 @@ fn ax201_exact_quz_hr_runtime_and_paging() {
     bytes[8] ^= 1;
     assert_eq!(verify(family, &bytes).unwrap_err(), "image digest mismatch");
 }
+
+#[test]
+fn active_quz_loader_requires_idle_0074_board_even_after_staging() {
+    let mut pci = config(0x02f0);
+    pci[11] = 0x00748086;
+    let check = |c: &[u32; 64]| preflight::loader_candidate(0x02f0, |addr| c[addr as usize / 4]);
+    assert!(check(&pci).is_ok());
+    for (index, value) in [
+        (11, 0x00708086),
+        (1, pci[1] | 4),
+        (48, 0x14005),
+        (48, 0x80004011),
+        (4, 0xc0401004),
+    ] {
+        let mut changed = pci;
+        changed[index] = value;
+        assert!(candidate(0x02f0, |addr| changed[addr as usize / 4]).is_ok());
+        assert!(check(&changed).is_err());
+    }
+}

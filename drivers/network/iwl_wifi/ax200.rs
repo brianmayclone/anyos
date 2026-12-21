@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! AX200 and Gen3 context information and first notification ring.
+//! AX200, AX201 and Gen3 context information and first notification ring.
 //! Register formats: Intel iwl-context-info.h, iwl-fh.h and fw/api/alive.h.
 extern crate alloc;
+#[path = "ax201.rs"]
+mod ax201;
 use super::{
     preflight::{Result, Sections},
     staging::{self, Block, Staged},
 };
 use alloc::vec::Vec;
+pub(super) use ax201::Info;
 
 const CONTEXT_BYTES: usize = 1792;
 const DRAM: usize = 192;
@@ -29,6 +32,7 @@ pub(super) struct Context<B> {
     pins: Vec<B>,
     image: Staged<B>,
     gen3: Option<super::gen3::Boot<B>>,
+    quz: Option<ax201::Init>,
     next: usize,
     seen: [bool; POSTED],
 }
@@ -59,10 +63,13 @@ impl<B: Block> Context<B> {
         extra: Option<(&[u8], &[u8])>,
         mut allocate: impl FnMut(usize) -> Option<B>,
     ) -> Result<Self> {
-        if !matches!(
-            ((revision >> 4) & 0xfff, extra.is_some()),
-            (0x34, false) | (0x42 | 0x37, true)
-        ) {
+        let integrated = revision == 0x351 && extra.is_none();
+        if !integrated
+            && !matches!(
+                ((revision >> 4) & 0xfff, extra.is_some()),
+                (0x34, false) | (0x42 | 0x37, true)
+            )
+        {
             return Err("Intel WLAN: wrong boot protocol");
         }
         let mut ranges = Vec::<core::ops::Range<u64>>::new();
@@ -85,7 +92,7 @@ impl<B: Block> Context<B> {
         };
         let image = staging::stage(sections, &mut pin)?;
         let mut pins = Vec::new();
-        pins.try_reserve_exact(DATA + POSTED)
+        pins.try_reserve_exact(DATA + POSTED + usize::from(integrated))
             .map_err(|_| "Intel WLAN ring metadata")?;
         for i in 0..DATA + POSTED {
             let pages = match (i, extra.is_some()) {
@@ -125,7 +132,17 @@ impl<B: Block> Context<B> {
             }
             None
         };
+        let quz = if integrated {
+            let mut payload = pin(1).ok_or("AX201 command payload allocation failed")?;
+            let base = payload.address();
+            ax201::stage(pins[CMD].bytes(), payload.bytes(), base);
+            pins.push(payload);
+            Some(ax201::Init::default())
+        } else {
+            None
+        };
         Ok(Self {
+            quz,
             pins,
             image,
             gen3,
@@ -147,7 +164,7 @@ impl<B: Block> Context<B> {
         buffers
             .try_reserve_exact(POSTED)
             .map_err(|_| "Intel WLAN receive metadata")?;
-        for block in &mut self.pins[DATA..] {
+        for block in &mut self.pins[DATA..DATA + POSTED] {
             buffers.push(block.bytes().as_mut_ptr());
         }
         let status = self.pins[STATUS].bytes().as_mut_ptr();
@@ -187,6 +204,7 @@ impl Receiver {
             return Err("Intel WLAN invalid RX producer");
         }
         fence(Ordering::Acquire);
+        let mut advance = false;
         while context.next < producer {
             let id = if context.gen3.is_some() {
                 let slot = self.used.add(context.next * 32);
@@ -207,6 +225,15 @@ impl Receiver {
             let size = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize & 0x3fff;
             if !(4..=PAGE - 4).contains(&size) {
                 return Err("Intel WLAN invalid RX length");
+            }
+            if let Some(init) = &mut context.quz {
+                advance |= init.consume(header, size, || {
+                    core::array::from_fn(|i| ptr.add(8 + i).read_volatile())
+                })?;
+                if init.info.is_some() {
+                    return Ok(true);
+                }
+                continue;
             }
             if header[4..6] == [0xfe, 0x0c] {
                 if size != 8
@@ -244,6 +271,15 @@ impl Receiver {
                 return Ok(false);
             }
             return Ok(true);
+        }
+        // Drain the producer snapshot before submission so a response
+        // already in the ring can never satisfy a newly posted command.
+        if advance {
+            context
+                .quz
+                .as_mut()
+                .ok_or("AX201 command state missing")?
+                .advance(bus)?;
         }
         Ok(false)
     }
@@ -290,7 +326,10 @@ const GP: u32 = 0x24;
 const INTA: u32 = 8;
 const MASK: u32 = 12;
 
-pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) -> Result<()> {
+pub(super) fn diagnose<B: Block>(
+    bus: &mut impl Bus,
+    mut context: Context<B>,
+) -> Result<Option<Info>> {
     let receiver = context.receiver()?;
     if bus.read(MASK) != 0 || bus.read(GP) & (RF_ON | 4 | 8) != RF_ON || bus.read(0) & OWN != 0 {
         return Err("Intel WLAN already in use or RF blocked");
@@ -299,9 +338,22 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
     if !poll(bus, 0, OWN, OWN, 5) {
         return Err("Intel WLAN ownership unavailable");
     }
+    let integrated = context.quz.is_some();
+    if integrated {
+        if let Err(why) = ax201::available(bus) {
+            let ctl = bus.read(0);
+            if ctl != u32::MAX {
+                bus.write(0, ctl & !OWN)
+            }
+            return Err(why);
+        }
+    }
     let mut submitted = false;
     let result = (|| {
         set(bus, 0x88, 1 << 5)?;
+        if integrated {
+            ax201::power(bus)?;
+        }
         bus.write(INTA, u32::MAX);
         bus.write(0x5c, 2);
         bus.write(0x5c, 4);
@@ -311,6 +363,9 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
         set(bus, GP, 4 | 8)?;
         if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
             return Err("Intel WLAN clock timeout");
+        }
+        if integrated {
+            ax201::configure(bus)?;
         }
         set(bus, 0xa8, 0x800fffff)?;
         let base = context.address();
@@ -337,7 +392,7 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
         }
         bus.write(0x44c, 1);
         let mut posted = false;
-        for _ in 0..10_000 {
+        for _ in 0..if integrated { 80_000 } else { 10_000 } {
             let irq = bus.read(INTA);
             let gp = bus.read(GP);
             if irq & 0x22000000 != 0 || gp == u32::MAX || gp & RF_ON == 0 {
@@ -350,11 +405,13 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
             }
             // All mappings are retained until DMA shutdown below.
             if posted && unsafe { receiver.alive(&mut context, bus)? } {
-                return Ok(());
+                return Ok(context.quz.as_ref().and_then(|init| init.info));
             }
             bus.delay(50);
         }
-        if context.gen3.as_ref().is_some_and(|g| g.requested) {
+        if let Some(init) = &context.quz {
+            Err(init.timeout())
+        } else if context.gen3.as_ref().is_some_and(|g| g.requested) {
             Err("Intel WLAN PNVM timeout")
         } else {
             Err("Intel WLAN firmware ALIVE timeout")
@@ -369,7 +426,7 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
     }
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
     bus.write(RESET, 0x80);
-    bus.delay(100);
+    bus.delay(if integrated { 5500 } else { 100 });
     let ctl = bus.read(0);
     if ctl != u32::MAX {
         bus.write(0, ctl & !OWN);
@@ -380,3 +437,7 @@ pub(super) fn diagnose<B: Block>(bus: &mut impl Bus, mut context: Context<B>) ->
 #[cfg(all(test, not(target_os = "none")))]
 #[path = "../../../tests/drivers/ax200.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_os = "none")))]
+#[path = "../../../tests/drivers/ax201.rs"]
+mod quz_tests;

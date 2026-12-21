@@ -72,7 +72,24 @@ pub(super) fn pci_family(device: u16) -> Option<Family> {
 
 /// A missing or malformed power-management capability is not evidence of
 /// D0. Follow only aligned conventional capabilities, terminating on loops.
-pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Result<Candidate> {
+pub(super) fn candidate(device: u16, config: impl FnMut(u8) -> u32) -> Result<Candidate> {
+    inspect(device, config, false)
+}
+
+/// Reading identity does not authorize firmware startup. The active
+/// diagnostic requires a quiescent function throughout staging and power-up.
+pub(super) fn loader_candidate(device: u16, config: impl FnMut(u8) -> u32) -> Result<Candidate> {
+    let id = inspect(device, config, true)?;
+    if id.family == Family::Ac9260
+        || (id.family == Family::Ax201 && id.subsystem != 0x00748086)
+        || id.base & 0x3fff != 0
+    {
+        return Err("unsupported Intel WLAN loader or board");
+    }
+    Ok(id)
+}
+
+fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Result<Candidate> {
     let family = pci_family(device).ok_or("unsupported PCI function")?;
     if config(0) != ((u32::from(device) << 16) | 0x8086) || config(12) & 0x007f0000 != 0 {
         return Err("PCI identity mismatch");
@@ -103,6 +120,9 @@ pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Resul
     if flags == u32::MAX || flags & (1 << 20 | 2) != (1 << 20 | 2) {
         return Err("unavailable memory decoding or capabilities");
     }
+    if active && flags & 4 != 0 {
+        return Err("Intel WLAN DMA busy");
+    }
     let mut at = config(0x34) as u8;
     let mut seen = 0u64;
     let mut d0 = false;
@@ -112,6 +132,13 @@ pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Resul
         }
         seen |= 1u64 << (at / 4);
         let cap = config(at);
+        if active
+            && (cap == u32::MAX
+                || (cap as u8 == 5 && cap & (1 << 16) != 0)
+                || (cap as u8 == 0x11 && cap & (1 << 31) != 0))
+        {
+            return Err("Intel WLAN MSI/MSI-X active or unavailable");
+        }
         if cap as u8 == 1 {
             if at > 0xf8 || d0 {
                 return Err("power capability unavailable or duplicated");
