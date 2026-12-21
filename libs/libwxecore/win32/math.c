@@ -102,6 +102,31 @@ CRT float powf(float x, float y) { return narrow_result(pow(x, y)); }
 #ifndef _M_IX86
 CRT float expf(float x) { return narrow_result(exp(x)); }
 
+// Decompose by bits so even the smallest subnormal is normalized without
+// a floating-point operation that could flush it to zero.
+CRT double frexp(double x, int *exponent) {
+    Real v = {.x = x};
+    uint64_t magnitude = v.bits & ~SIGN;
+    *exponent = 0;
+    if (!magnitude || magnitude >= INF)
+        return x;
+    int encoded = (int)(magnitude >> 52);
+    if (!encoded) {
+        encoded = 1;
+        while (magnitude < (UINT64_C(1) << 52)) {
+            magnitude <<= 1;
+            --encoded;
+        }
+    }
+    *exponent = encoded - 1022;
+    v.bits = (v.bits & SIGN) | (UINT64_C(1022) << 52) | (magnitude & ~(SIGN | INF));
+    return v.x;
+}
+
+CRT float frexpf(float x, int *exponent) {
+    return (float)frexp((double)x, exponent);
+}
+
 CRT double ldexp(double x, int n) {
     if (x == 0 || !__builtin_isfinite(x))
         return x;
