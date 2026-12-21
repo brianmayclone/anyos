@@ -162,6 +162,14 @@ changed root properties. Applications that cache the initial geometry or ignore
 Xft and XSETTINGS may require a restart or their own scale setting. There is
 no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.md#dpi).
 
+### Qt desktop integration
+
+When installing Qt GUI applications that use Qt D-Bus, LXE includes the
+session bus daemon. For graphical sessions with Adwaita icons installed,
+the launcher selects Qt’s GNOME platform theme unless the caller has set
+`QT_QPA_PLATFORMTHEME`. This lets Qt find standard toolbar icons without
+requiring a full GNOME desktop.
+
 ### Keyboard and pointer input
 
 Each LXE display exposes a keyboard and a pointer through core X11 and

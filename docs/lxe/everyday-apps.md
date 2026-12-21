@@ -32,7 +32,7 @@ does not invalidate a verified save or extraction.
 | 6 | eog | 6,382 | 43.2-1 | ✓ | ✓ | ✓ | Right and Left switched blue → red → blue with 57,344 marker pixels per frame. Clean exit on retest after 2cc67a4a4. |
 | 7 | ristretto | 3,747 | 0.12.4-1 | ✓ | ✓ | ✓ | Fixed missing thumbnails and two service prompts by installing Tumbler (4c6ef29da). Retest showed 54,776 image and 9,608 thumbnail marker pixels and successful navigation in both directions. |
 | 8 | file-roller | 20,061 | 43.0-1 | ✓ | ✓ | ✓ | Opened a read-only TAR, chose Ctrl+E and extracted four files to /tmp. All sizes matched and three unchanged files matched host SHA-256. The Dock showed a placeholder icon. |
-| 9 | gedit | 5,483 | 44.2-1 | ✓ | ✓ | ✓ | Saved and reopened übung, confirmed by cat. After d5af6ffb0 an unsuccessful search also completed without the former X11 Bell failure. The Dock overlapped the bottom status bar. |
+| 9 | gedit | 5,483 | 44.2-1 | ✓ | ✓ | ✓ | Saved and reopened übung, confirmed by cat. After d5af6ffb0 an unsuccessful search also completed without the former X11 Bell failure. After 482123770 the full status bar remains visible above the Dock. |
 | 10 | pluma | 2,178 | 1.26.0-1+deb12u1 | ✓ | ✓ | ✓ | Used Save As to create a writable copy with the word test. Reopened and checked the file in the shell. |
 | 11 | featherpad | 1,077 | 1.3.5-1 | ✓ | ✓ | ✓ | Typed test into a new empty document, saved and reopened the file. Verified its contents in the shell. |
 | 12 | scite | 145 | 5.3.3-1 | ✓ | ✓ | ✓ | Saved and reopened a four-byte document containing test. Verified its contents in the shell. |
@@ -58,7 +58,7 @@ does not invalidate a verified save or extraction.
 | 32 | sxiv | 148 | 26-1 | ✓ | ✓ | ✓ | Opened copies in /tmp. The n and p keys switched red → blue → red with 57,344 marker pixels. |
 | 33 | qiv | 143 | 2.3.3-1 | ✓ | ✓ | ✓ | Space and Backspace switched blue → red → blue with 57,286 marker pixels. |
 | 34 | geeqie | 879 | 1:2.0.1-8+b1 | ✓ | ✓ | ✓ | Opened /tmp copies and switched red → blue → red with 57,344 marker pixels. The original files in /opt showed broken-image symbols. |
-| 35 | lximage-qt | 621 | 1.2.0-2 | ✓ | ✓ | ✓ | Displayed both images with 57,344 marker pixels each. The menus worked but toolbar icons were missing. |
+| 35 | lximage-qt | 621 | 1.2.0-2 | ✓ | ✓ | ✓ | After a14da6420 a fresh installation showed the missing toolbar icons. A click on Next and a press of Left switched blue → red → blue with 57,344 marker pixels each. |
 | 36 | qpdfview | 792 | 0.5.0+ds-2 | ✓ | ✓ | ✓ | Ctrl+End and Ctrl+Home showed red → blue → red with 35,777, 35,798 and 35,777 marker pixels. |
 | 37 | zathura | 731 | 0.5.2-1 | ✓ | ✓ | ✓ | Shift+G and gg showed red → blue → red with 45,513, 45,560 and 45,513 marker pixels. |
 | 38 | qterminal | 2,197 | 1.2.0-2 | ✓ | ✓ | ✓ | Ran echo 42 and saw 42 followed by a new shell prompt. The Dock showed a placeholder icon. |
@@ -70,9 +70,9 @@ does not invalidate a verified save or extraction.
 | 44 | gucharmap | 609 | 1:15.0.2-1 | ✓ | ✓ | ✓ | Searched for euro sign and selected U+20AC. The copy field displayed €. Some other currency glyphs had placeholders. |
 | 45 | putty | 491 | 0.78-2+deb12u2 | ✓ | ✓ | ✓ | Saved a localhost SSH profile named demo and loaded it after reopening the application. No server connection attempted. |
 | 46 | filezilla | 2,092 | 3.63.0-1+deb12u3 | ✓ | ✓ | ✓ | Saved a localhost FTP profile with password storage disabled. Reopened Site Manager and verified the host, user and login mode. No connection attempted. |
-| 47 | gnome-2048 | 747 | 3.38.2-3 | ✓ | ✓ | ✓ | Four arrow moves changed the board, combined two tiles into 4 and increased the score from 0 to 4. The Dock overlapped the bottom row. |
+| 47 | gnome-2048 | 747 | 3.38.2-3 | ✓ | ✓ | ✓ | Four arrow moves changed the board, combined two tiles into 4 and increased the score from 0 to 4. On retest after 482123770 six moves raised the score to 8, with the full board visible. |
 | 48 | gnome-mines | 828 | 1:40.1-1 | ✓ | ✓ | ✓ | Selected an 8 × 8 board and clicked a tile. The board uncovered numbered squares and started the timer. |
-| 49 | gnome-sudoku | 802 | 1:43.1-1 | ✓ | ✓ | ✓ | Started an easy puzzle and entered 7. A duplicate in the column was highlighted in red. The Dock overlapped the lower margin. |
+| 49 | gnome-sudoku | 802 | 1:43.1-1 | ✓ | ✓ | ✓ | Started an easy puzzle and entered 7. A duplicate in the column was highlighted in red. After 482123770 all nine rows are clear of the Dock. Retest highlighted a duplicate 2 in a row. |
 | 50 | ghex | 207 | 43.1-1 | ✓ | ✓ | ✓ | XInput2 startup failure fixed in 28d5c90d3. Selected the first byte by mouse, changed 73 to 53 in hex, saved via the toolbar and reopened. Both cat and the editor showed Sample. |
 
 ## Editors and archives
