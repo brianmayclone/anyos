@@ -9,6 +9,7 @@ API U CoCreateInstance(const B *, void *, U, const B *, void **);
 API void CoTaskMemFree(void *);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
 API int CloseHandle(H);
+API U GetFullPathNameW(const W *, U, W *, W **);
 
 typedef struct {
     U (*query)(void *, const B *, void **);
@@ -91,6 +92,13 @@ static void check_save(H owner) {
     if ((*selected)->name(selected, 0, &name) || !same_name(name, L"WXE-Save-800.txt")) ExitProcess(19);
     CoTaskMemFree(name);
     if ((*selected)->name(selected, 0x80058000u, &name) || !name || !*name) ExitProcess(20);
+    // A native picker result must not silently become a separate C: path.
+    W full[260], *part;
+    U n = GetFullPathNameW(name, 260, full, &part);
+    if (!n || n >= 260 || !same_name(full, name) || !same_name(part, L"WXE-Save-800.txt"))
+        ExitProcess(27);
+    if (GetFullPathNameW(L"C:\\Test.txt", 260, full, &part) != 11 ||
+        !same_name(full, L"C:\\Test.txt") || part != full + 3) ExitProcess(28);
     // Choosing a destination must not create it or truncate existing data.
     H file = CreateFileW(name, 0x80000000u, 7, 0, 3, 0, 0);
     if (file != ~(H)0) { CloseHandle(file); ExitProcess(21); }

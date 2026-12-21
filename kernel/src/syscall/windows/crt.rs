@@ -550,16 +550,22 @@ pub(super) fn path_name(path: u64, size: u32, buf: u64, part: u64, existing: boo
     if existing {
         crate::fs::vfs::stat(&native).ok()?;
     }
-    let dos = native_to_dos_path(&native);
-    let len = dos.encode_utf16().count();
+    // Native pickers return guest-absolute paths. Mapping those onto C:
+    // redirects subsequent CreateFileW calls to an unrelated directory.
+    let resolved = if path.starts_with('/') {
+        native
+    } else {
+        native_to_dos_path(&native)
+    };
+    let len = resolved.encode_utf16().count();
     if size as usize <= len {
         return Some(len as u64 + 1);
     }
-    if write_user_wide(buf, &dos, size as usize) != len {
+    if write_user_wide(buf, &resolved, size as usize) != len {
         return None;
     }
     if part != 0 {
-        let suffix = dos.rsplit('\\').next()?;
+        let suffix = resolved.rsplit(['/', '\\']).next()?;
         let offset = len - suffix.encode_utf16().count();
         let start = if suffix.is_empty() { 0 } else { buf.checked_add(2 * offset as u64)? };
         if !super::write_user_u64(part, start) {

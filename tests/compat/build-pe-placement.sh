@@ -17,7 +17,7 @@ if [[ ${2:-} == --open || ${2:-} == --save ]]; then
     if [[ $2 == --save ]]; then options+=(-DTEST_SAVE); else options+=(-DTEST_OPEN); fi
     imports ole32 CoInitializeEx CoUninitialize CoCreateInstance CoTaskMemFree
 fi
-imports kernel32 GetModuleHandleA ExitProcess CreateFileW ReadFile CloseHandle
+imports kernel32 GetModuleHandleA ExitProcess GetFullPathNameW CreateFileW ReadFile CloseHandle
 imports user32 GetWindowPlacement SetWindowPlacement CreateDialogIndirectParamW DestroyWindow
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror "${options[@]}" -c "$(dirname "$0")/windows_placement.c" -o "$work/test.obj"
