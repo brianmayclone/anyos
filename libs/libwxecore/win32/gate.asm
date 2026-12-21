@@ -117,3 +117,17 @@ sse2_math pow
 sse2_math exp
 sse2_math log
 sse2_math log10
+
+; Immutable WNDPROC entries. Only replace HWND, preserving the original
+; stack, return address and remaining arguments for the stdcall dispatcher.
+align 16
+extern _wxe_atl_dispatch@16
+global _wxe_atl_entries
+_wxe_atl_entries:
+%assign atl_index 0
+%rep 1024
+    mov dword [esp+4], atl_index
+    jmp near _wxe_atl_dispatch@16
+    align 16, db 0xcc
+%assign atl_index atl_index+1
+%endrep
