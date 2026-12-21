@@ -1511,6 +1511,18 @@ impl State {
                 }
                 Ok(Some(out))
             }
+            // Bell carries a signed percentage adjustment. The virtual
+            // keyboard is silent, but clients still expect X11 validation.
+            104 => {
+                if b.len() != 4 {
+                    return Ok(Some(error(seq, 16, b[0], 0).to_vec()));
+                }
+                let percent = b[1] as i8;
+                if !(-100..=100).contains(&percent) {
+                    return Ok(Some(error(seq, 2, b[0], percent as u32).to_vec()));
+                }
+                Ok(None)
+            }
             119 if b.len() == 4 => {
                 let mut out = reply(seq, 16);
                 out[1] = 2;

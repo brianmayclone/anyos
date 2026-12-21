@@ -1484,6 +1484,22 @@ fn gtk_clip_origin_copy_and_overlapping_scroll() {
 }
 
 #[test]
+fn bell_checks_length_and_signed_percentage_without_closing_the_connection() {
+    let mut state = State::default();
+    for percent in [-100i8, -1, 0, 1, 100] {
+        assert!(state.handle(42, &req(104, percent as u8, 4)).unwrap().is_none());
+    }
+    for percent in [-128i8, -101, 101, 127] {
+        let err = state.handle(42, &req(104, percent as u8, 4)).unwrap().unwrap();
+        assert_eq!((err[0], err[1], word(&err, 2), err[10]), (0, 2, 42, 104));
+        assert_eq!(id(&err, 4), percent as u32);
+    }
+    let err = state.handle(43, &req(104, 0, 8)).unwrap().unwrap();
+    assert_eq!((err[1], word(&err, 2), err[10]), (16, 43, 104));
+    assert!(state.handle(44, &req(104, 0, 4)).unwrap().is_none());
+}
+
+#[test]
 fn ascii_roundtrips_through_the_advertised_keymap() {
     let mut s = State::default();
     let mut keys = req(101, 0, 8);

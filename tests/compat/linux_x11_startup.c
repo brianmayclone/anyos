@@ -29,6 +29,15 @@ static int connect_and_sync(void) {
             status = 7;
         free(e);
     }
+    // GTK rings the X keyboard bell on invalid input. A protocol error
+    // on a valid percentage would terminate the application.
+    const int8_t checks[] = { -100, 0, 100, 101 };
+    for (size_t i = 0; !status && i < sizeof(checks) / sizeof(*checks); i++) {
+        xcb_generic_error_t *e = xcb_request_check(c, xcb_bell_checked(c, checks[i]));
+        if (checks[i] == 101 ? (!e || e->error_code != XCB_VALUE) : e != NULL)
+            status = 23;
+        free(e);
+    }
     xcb_disconnect(c);
     return status;
 }
