@@ -9,9 +9,11 @@ use alloc::vec::Vec;
 /// Device filesystem instance holding registered device entries.
 pub struct DevFs {
     devices: Vec<DeviceEntry>,
+    next_inode: usize,
 }
 
 struct DeviceEntry {
+    inode: usize,
     name: String,
     backend: DeviceBackend,
 }
@@ -35,6 +37,7 @@ impl DevFs {
     pub fn new() -> Self {
         let mut devfs = DevFs {
             devices: Vec::new(),
+            next_inode: 0,
         };
 
         // Register standard virtual devices
@@ -46,10 +49,12 @@ impl DevFs {
         // registry. Userspace daemons (corefsd) open `/dev/fuse` and
         // read/write opaque request/reply frames through it.
         devfs.devices.push(DeviceEntry {
+            inode: devfs.next_inode,
             name: String::from("fuse"),
             backend: DeviceBackend::Fuse,
         });
 
+        devfs.next_inode += 1;
         devfs
     }
 
@@ -61,15 +66,23 @@ impl DevFs {
         write_fn: Option<fn(&[u8]) -> usize>,
     ) {
         self.devices.push(DeviceEntry {
+            inode: self.next_inode,
             name: String::from(name),
             backend: DeviceBackend::Callback { read_fn, write_fn },
         });
+        self.next_inode += 1;
     }
 
     /// Populate from HAL device registry. Each HAL device at "/dev/xyz" gets
     /// registered as "xyz" with a Hal backend. Skips names already registered.
     pub fn populate_from_hal(&mut self) {
         let hal_devices = crate::drivers::hal::list_devices();
+        // Open files retain their inode. Removing an earlier sibling must
+        // neither renumber them nor redirect an old descriptor to a new tty.
+        self.devices.retain(|d| match &d.backend {
+            DeviceBackend::Hal { path } => hal_devices.iter().any(|(p, _, _)| p == path),
+            _ => true,
+        });
         for (path, _name, _dtype) in hal_devices {
             // HAL paths are like "/dev/blk0", "/dev/ttyS0" — strip prefix
             let dev_name = if path.starts_with("/dev/") {
@@ -84,15 +97,17 @@ impl DevFs {
             }
 
             self.devices.push(DeviceEntry {
+                inode: self.next_inode,
                 name: String::from(dev_name),
                 backend: DeviceBackend::Hal { path: path.clone() },
             });
+            self.next_inode += 1;
         }
     }
 
-    /// Look up a device by name. Returns the device index if found.
+    /// Look up a device by name. Returns the stable inode if found.
     pub fn lookup(&self, name: &str) -> Option<usize> {
-        self.devices.iter().position(|d| d.name == name)
+        self.devices.iter().find(|d| d.name == name).map(|d| d.inode)
     }
 
     /// List all registered device entries.

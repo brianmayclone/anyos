@@ -19,43 +19,8 @@ const SET_CONTROL_LINE_STATE: u8 = 0x22;
 
 // ── Ring Buffer ──────────────────────────────────
 
-const RX_BUF_SIZE: usize = 4096;
-
-struct RxRingBuffer {
-    buf: [u8; RX_BUF_SIZE],
-    head: usize,
-    tail: usize,
-}
-
-impl RxRingBuffer {
-    const fn new() -> Self {
-        RxRingBuffer {
-            buf: [0; RX_BUF_SIZE],
-            head: 0,
-            tail: 0,
-        }
-    }
-
-    fn push(&mut self, byte: u8) -> bool {
-        let next = (self.head + 1) % RX_BUF_SIZE;
-        if next == self.tail {
-            return false; // full
-        }
-        self.buf[self.head] = byte;
-        self.head = next;
-        true
-    }
-
-    fn read_into(&mut self, buf: &mut [u8]) -> usize {
-        let mut count = 0;
-        while count < buf.len() && self.tail != self.head {
-            buf[count] = self.buf[self.tail];
-            self.tail = (self.tail + 1) % RX_BUF_SIZE;
-            count += 1;
-        }
-        count
-    }
-}
+mod rx;
+use rx::RxRingBuffer;
 
 // ── Device State ─────────────────────────────────
 
@@ -154,6 +119,9 @@ pub fn write_data(tty_index: u32, data: &[u8]) -> Result<usize, &'static str> {
         .find(|d| d.tty_index == tty_index)
         .ok_or("CDC-ACM device not found")?;
 
+    if data.is_empty() {
+        return Ok(0);
+    }
     let to_send = data.len().min(4096);
     unsafe {
         core::ptr::copy_nonoverlapping(data.as_ptr(), dma_ptr(dev.bounce_phys), to_send);
@@ -167,7 +135,7 @@ pub fn write_data(tty_index: u32, data: &[u8]) -> Result<usize, &'static str> {
         &mut dev.toggle_out,
         dev.bounce_phys,
         to_send,
-    )
+    ).and_then(|n| if n <= to_send { Ok(n) } else { Err("CDC-ACM: invalid write length") })
 }
 
 // ── Probe ────────────────────────────────────────
@@ -293,13 +261,11 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
     // Register as HAL character device
     let path = alloc::format!("/dev/ttyUSB{}", tty_index);
-    crate::drivers::hal::register_device(
+    CDC_ACM_DEVICES.lock().push(acm_dev);
+    crate::drivers::hal::register_hotplug_device(
         &path,
         alloc::boxed::Box::new(CdcAcmHalDriver { tty_index }),
-        None,
     );
-
-    CDC_ACM_DEVICES.lock().push(acm_dev);
     true
 }
 
@@ -309,12 +275,14 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 pub fn poll_all() {
     let mut devs = CDC_ACM_DEVICES.lock();
     for dev in devs.iter_mut() {
-        let limit = usize::from(dev.max_packet_in);
-        if !(1..=1024).contains(&limit) {
+        let Some(limit) = rx::transfer_size(
+            usize::from(dev.max_packet_in), dev.controller == ControllerType::Xhci,
+        ) else { continue };
+        if !dev.rx_ring.ready(limit) {
             continue;
         }
         let result = if dev.controller == ControllerType::Xhci {
-            let buffer = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.bounce_phys), 4096) };
+            let buffer = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.bounce_phys), limit) };
             super::xhci::poll_in(dev.usb_addr, dev.ep_bulk_in, buffer)
         } else if dev.controller == ControllerType::Ohci {
             let buffer = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.bounce_phys), limit) };
@@ -332,23 +300,23 @@ pub fn poll_all() {
                 limit,
             )
         };
-        if let Ok(n @ 1..=4096) = result {
-            let bytes = unsafe { core::slice::from_raw_parts(dma_ptr(dev.bounce_phys), n) };
-            for &byte in bytes {
-                dev.rx_ring.push(byte);
-            }
-        }
+        let packet = unsafe { core::slice::from_raw_parts(dma_ptr(dev.bounce_phys), limit) };
+        dev.rx_ring.complete(packet, result);
     }
 }
 
 /// Disconnect handler for hot-unplug.
 pub fn disconnect(port: u8, controller: ControllerType) {
-    let mut devs = CDC_ACM_DEVICES.lock();
-    while let Some(idx) = devs
-        .iter()
-        .position(|d| d.port == port && d.controller == controller)
-    {
-        let dev = devs.remove(idx);
+    loop {
+        // HAL read/write takes the registry lock before CDC. Release CDC
+        // before unregistering the tty to avoid the reverse lock order.
+        let dev = {
+            let mut devs = CDC_ACM_DEVICES.lock();
+            let Some(idx) = devs.iter().position(|d| d.port == port && d.controller == controller)
+            else { break };
+            devs.remove(idx)
+        };
+        crate::drivers::hal::unregister_char_device(&alloc::format!("/dev/ttyUSB{}", dev.tty_index));
         physical::free_frame(PhysAddr::new(dev.bounce_phys));
         crate::serial_verbose_println!("  CDC-ACM: /dev/ttyUSB{} removed", dev.tty_index);
     }

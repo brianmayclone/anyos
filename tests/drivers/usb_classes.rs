@@ -512,3 +512,64 @@ fn report_keyboard_bitmap_disconnect_releases_only_its_own_keys() {
     assert_eq!(events, [(225, false), (4, false)]);
     assert_eq!(held.0, [0; 256]);
 }
+
+#[path = "../../drivers/usb/cdc_acm/rx.rs"]
+mod serial_rx;
+
+#[test]
+fn acm_buffers_four_full_packets_and_resumes_after_partial_reads() {
+    let mut ring = serial_rx::RxRingBuffer::new();
+    for byte in 0..4 {
+        assert!(ring.ready(1024));
+        ring.complete(&[byte; 1024], Ok(1024));
+    }
+    assert!(!ring.ready(1));
+    let mut out = [0; 4096];
+    assert_eq!(ring.read_into(&mut out[..1023]), 1023);
+    assert!(!ring.ready(1024));
+    assert_eq!(ring.read_into(&mut out[..1]), 1);
+    assert!(ring.ready(1024));
+    ring.complete(&[4; 1024], Ok(1024));
+    assert_eq!(ring.read_into(&mut out), 4096);
+    for (i, chunk) in out.chunks_exact(1024).enumerate() {
+        assert!(chunk.iter().all(|&b| b == i as u8 + 1));
+    }
+}
+
+#[test]
+fn acm_short_failed_and_invalid_transfers_do_not_expose_old_bytes() {
+    let mut ring = serial_rx::RxRingBuffer::new();
+    assert!(!ring.ready(0) && !ring.ready(1025));
+    for status in [Err("stall"), Ok(0), Ok(65), Ok(usize::MAX), Ok(3)] {
+        ring.complete(&[42; 64], status);
+    }
+    let mut out = [1; 8];
+    assert_eq!(ring.read_into(&mut out), 3);
+    assert_eq!(out, [42, 42, 42, 1, 1, 1, 1, 1]);
+    assert_eq!(ring.read_into(&mut out), 0);
+}
+
+#[test]
+fn acm_xhci_keeps_packet_alignment_and_serial_throughput() {
+    for size in [8, 16, 32, 64, 512, 1024] {
+        let bytes = serial_rx::transfer_size(size, true).unwrap();
+        assert_eq!(bytes % size, 0);
+        assert!(bytes * 100 >= 115200 / 10 && bytes <= 1024);
+        assert_eq!(serial_rx::transfer_size(size, false), Some(size));
+    }
+    assert_eq!(serial_rx::transfer_size(0, true), None);
+    assert_eq!(serial_rx::transfer_size(1025, true), None);
+}
+
+#[test]
+fn acm_wraps_a_short_completion_across_the_end_of_the_ring() {
+    let mut ring = serial_rx::RxRingBuffer::new();
+    for _ in 0..4 {
+        ring.complete(&[7; 1024], Ok(1023));
+    }
+    let mut out = [0; 4096];
+    assert_eq!(ring.read_into(&mut out[..4091]), 4091);
+    ring.complete(b"abcdefghi", Ok(7));
+    assert_eq!(ring.read_into(&mut out), 8);
+    assert_eq!(&out[..8], b"\x07abcdefg");
+}

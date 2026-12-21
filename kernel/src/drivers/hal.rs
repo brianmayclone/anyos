@@ -200,14 +200,14 @@ impl Drop for LiveClaim {
 /// Register a device with the HAL (x86 variant with PCI info).
 #[cfg(target_arch = "x86_64")]
 pub fn register_device(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevice>) {
-    register_with_status(path, driver, pci, false);
+    register_with_status(path, driver, pci, false, false);
 }
 
 /// Register a PCI function served exclusively by a kernel worker. There is no
 /// device node because userspace cannot perform independent I/O on the bus.
 #[cfg(target_arch = "x86_64")]
 pub fn register_pci_binding(driver: Box<dyn Driver>, pci: PciDevice) {
-    register_with_status("", driver, Some(pci), false);
+    register_with_status("", driver, Some(pci), false, false);
 }
 
 /// Remove a worker-owned PCI binding after the worker stops serving it.
@@ -241,7 +241,7 @@ pub fn unregister_pci_binding(pci: &PciDevice) {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn register_with_status(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevice>, init_failed: bool) {
+fn register_with_status(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevice>, init_failed: bool, hotplug: bool) {
     let driver_type = driver.driver_type() as u32;
     let mut hal = HAL.lock();
     if let Some(registry) = hal.as_mut() {
@@ -261,6 +261,9 @@ fn register_with_status(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevi
         });
     }
     drop(hal);
+    if hotplug {
+        crate::fs::vfs::refresh_devfs();
+    }
 
     crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
         crate::ipc::event_bus::EVT_DEVICE_ATTACHED,
@@ -292,6 +295,36 @@ pub fn register_device(path: &str, driver: Box<dyn Driver>, _pci: Option<u64>) {
         0,
         0,
     ));
+}
+
+/// Publish a newly connected device before notifying its consumers.
+pub(crate) fn register_hotplug_device(path: &str, driver: Box<dyn Driver>) {
+    #[cfg(target_arch = "x86_64")]
+    register_with_status(path, driver, None, false, true);
+    #[cfg(target_arch = "aarch64")]
+    register_device(path, driver, None);
+}
+
+/// Retire the exact character node without holding HAL across driver
+/// destruction or event delivery. Worker-only PCI bindings have no path.
+pub(crate) fn unregister_char_device(path: &str) {
+    if path.is_empty() { return; }
+    let removed = {
+        let mut hal = HAL.lock();
+        hal.as_mut().and_then(|registry| {
+            let index = registry.devices.iter().position(|device| {
+                device.path == path && matches!(device.driver.driver_type(), DriverType::Char)
+            })?;
+            Some(registry.devices.remove(index))
+        })
+    };
+    if removed.is_some() {
+        #[cfg(target_arch = "x86_64")]
+        crate::fs::vfs::refresh_devfs();
+        crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
+            crate::ipc::event_bus::EVT_DEVICE_DETACHED, DriverType::Char as u32, 0, 0, 0,
+        ));
+    }
 }
 
 /// Read from a device by path
@@ -532,7 +565,7 @@ pub fn probe_and_bind_all() {
                     );
                 }
 
-                register_with_status(&path, driver, Some(pci_dev.clone()), init.is_err());
+                register_with_status(&path, driver, Some(pci_dev.clone()), init.is_err(), false);
                 bound += 1;
             }
         } else {

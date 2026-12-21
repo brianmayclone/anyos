@@ -2629,7 +2629,7 @@ pub fn mount_devfs() {
     crate::serial_verbose_println!("  Mounted DevFs at '/dev'");
 }
 
-/// Add newly registered HAL devices without replacing existing /dev entries.
+/// Synchronize HAL-backed /dev entries without renumbering surviving nodes.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn refresh_devfs() {
     let mut vfs = vfs_lock();
