@@ -192,8 +192,16 @@ static int run_guest(int shared, enum probe op) {
         batch->entries[0].data = 0;
         CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
         CHECK(batch->entries[0].data >> 56 == 0x40);
+        batch->entries[0].index = 0x11; // virtual wall-clock record
+        batch->entries[0].data = 0xfffff200;
+        CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 1);
+        batch->entries[0].index = 0x12; // per-vCPU time record, bit 0 enables
+        batch->entries[0].data = 0xfffff241;
+        CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 1);
+        CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
+        CHECK(batch->entries[0].data == 0xfffff241);
         free(batch);
-        // mov cx,0x10; rdmsr; mov ebx,edx; rdtsc; hlt
+        // mov ecx,0x10; rdmsr; mov ebx,edx; rdtsc; hlt
         unsigned char query[] = {0x66, 0xb9, 0x10, 0, 0, 0, 0x0f, 0x32, 0x66, 0x89, 0xd3, 0x0f, 0x31, 0xf4};
         memcpy(ram + bytes - 16, query, sizeof(query));
     } else if (op == MMIO) {
@@ -332,6 +340,12 @@ static int run_guest(int shared, enum probe op) {
     } else if (op == TSC) {
         CHECK(regs.rbx >> 24 == 0x40 && regs.rdx >> 24 == 0x40 && regs.rip == 0xfffe);
         puts("LXE_KVM_TSC_OK");
+        unsigned wall[3], info[8];
+        memcpy(wall, ram + 0x200, sizeof(wall));
+        memcpy(info, ram + 0x240, sizeof(info));
+        CHECK(wall[0] && !(wall[0] & 1) && wall[1] && wall[2] < 1000000000U);
+        CHECK(info[0] && !(info[0] & 1) && (info[3] >> 24) == 0x40 && info[6]);
+        puts("LXE_KVM_PVCLOCK_OK");
     } else if (op == MMIO) {
         CHECK(regs.rax == 42 && regs.rip == 0xfff7);
         puts("LXE_KVM_MMIO_OK");

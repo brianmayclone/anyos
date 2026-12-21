@@ -15,6 +15,7 @@ mod cpuid;
 mod cr;
 mod diagnostics;
 mod exception;
+mod pvclock;
 mod state;
 pub use state::{
     get_dirty_log, get_fpu, get_mp_state, get_regs, get_sregs, inject_exception, inject_irq,
@@ -36,7 +37,7 @@ const EFER_SVME: u64 = 1 << 12;
 // These are guest VMCB fields. Never pass a user supplied index to RDMSR
 // or WRMSR on the host. EFER is also part of the special register snapshot.
 pub(crate) const GUEST_MSRS: &[u32] = &[
-    MSR_TSC, 0x174, 0x175, 0x176, MSR_PAT, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
+    MSR_TSC, 0x11, 0x12, 0x4b56_4d00, 0x4b56_4d01, 0x174, 0x175, 0x176, MSR_PAT, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
     0xc000_0100, 0xc000_0101, 0xc000_0102,
 ];
 
@@ -63,14 +64,26 @@ pub(crate) fn access_guest_msr(
 ) -> Option<u64> {
     if !GUEST_MSRS.contains(&index) { return None; }
     let mut vms = VMS.lock();
-    let vcpu = find_vm_mut(&mut vms, vm)?.vcpus[vcpu_index(cpu)?].as_mut()?;
+    let vm = find_vm_mut(&mut vms, vm)?;
+    let vcpu = vm.vcpus[vcpu_index(cpu)?].as_mut()?;
     if vcpu.running { return None; }
     let vmcb = unsafe { &mut *(super::phys_to_virt(vcpu.vmcb_phys) as *mut Vmcb) };
+    if pvclock::is_clock(index) {
+        return pvclock::access(
+            &vm.pinned,
+            &mut vm.wall_clock,
+            &mut vcpu.system_time,
+            vmcb.control.tsc_offset,
+            index,
+            value,
+        );
+    }
     if index == MSR_TSC {
         // SVM applies this per-vCPU offset to RDTSC in hardware.
         let now = crate::arch::x86::pit::rdtsc();
         if let Some(tsc) = value {
             vmcb.control.tsc_offset = tsc.wrapping_sub(now);
+            vcpu.last_time_update = 0;
         }
         return Some(now.wrapping_add(vmcb.control.tsc_offset));
     }
@@ -283,6 +296,8 @@ pub(crate) fn port_bytes(id: u32, gpa: u64, bytes: &mut [u8], write: bool) -> bo
 }
 
 struct SvmVcpu {
+    system_time: u64,
+    last_time_update: u64,
     kvm_apic_base: Option<u64>,
     cpuid: Option<CpuidTable>,
     host_vmcb_phys: u64,
@@ -298,6 +313,7 @@ struct SvmVcpu {
 }
 
 struct SvmVm {
+    wall_clock: u64,
     owner: u64,
     id: u32,
     active: bool,
@@ -377,6 +393,7 @@ pub fn create_vm() -> u32 {
     };
 
     let vm = SvmVm {
+        wall_clock: 0,
         owner: super::current_owner(),
         id,
         active: true,
@@ -697,6 +714,8 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
 
         vm.vcpus[idx] = Some(SvmVcpu {
             cpuid: None,
+            system_time: 0,
+            last_time_update: 0,
             kvm_apic_base: None,
             vmcb_phys,
             host_vmcb_phys,
@@ -737,6 +756,14 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
 
     unsafe {
         let vmcb = &mut *(super::phys_to_virt(vmcb_phys) as *mut Vmcb);
+
+        if kvm && vcpu.system_time & 1 != 0 {
+            let now = crate::arch::x86::pit::get_ticks64();
+            if vcpu.last_time_update == 0 || now.wrapping_sub(vcpu.last_time_update) >= 1000 {
+                pvclock::write_time(&vm.pinned, vcpu.system_time, vmcb.control.tsc_offset);
+                vcpu.last_time_update = now;
+            }
+        }
 
         // Write non-RAX GPRs into registers before VMRUN, read them back after.
         // RAX is in the VMCB state-save area.
@@ -834,7 +861,35 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
         if exit_code == VMEXIT_MSR {
             let state = &mut vmcb.state;
             let input = state.rax;
-            let tsc = vcpu.guest_gprs.rcx as u32 == MSR_TSC && kvm;
+            let index = vcpu.guest_gprs.rcx as u32;
+            if kvm && pvclock::is_clock(index) {
+                let value =
+                    (exit_info1 != 0).then(|| (vcpu.guest_gprs.rdx << 32) | (input as u32 as u64));
+                if let Some(result) = pvclock::access(
+                    &vm.pinned,
+                    &mut vm.wall_clock,
+                    &mut vcpu.system_time,
+                    vmcb.control.tsc_offset,
+                    index,
+                    value,
+                ) {
+                    if exit_info1 == 0 {
+                        vcpu.guest_gprs.rax = result as u32 as u64;
+                        state.rax = vcpu.guest_gprs.rax;
+                        vcpu.guest_gprs.rdx = result >> 32;
+                    }
+                    state.rip = state.rip.wrapping_add(instr_len as u64);
+                    vmcb.control.interrupt_shadow &= !1;
+                } else {
+                    vmcb.control.event_inj = 13 | (3 << 8) | (1 << 11) | (1 << 31);
+                }
+                return Some(VmExitInfo {
+                    reason: super::exit_reason::MSR_EMULATED,
+                    hw_reason: exit_code as u32,
+                    ..Default::default()
+                });
+            }
+            let tsc = index == MSR_TSC && kvm;
             let msr = if tsc {
                 Some(&mut vmcb.control.tsc_offset)
             } else if vcpu.guest_gprs.rcx as u32 == 0x1b {

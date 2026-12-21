@@ -27,6 +27,29 @@ pub(super) struct Slots {
 }
 
 impl Slots {
+    // Publish a pvclock record from under the VM lock. The 32-bit version
+    // must change atomically even if a reader runs on another CPU.
+    pub(super) fn publish(&self, gpa: u64, bytes: &mut [u8]) -> bool {
+        if gpa & 3 != 0 || bytes.len() < 4 || bytes.len() > 32 {
+            return false;
+        }
+        let Some(end) = gpa.checked_add(bytes.len() as u64) else {
+            return false;
+        };
+        let Some(region) = self.ram.iter().find(|r| r.start <= gpa && end <= r.end) else {
+            return false;
+        };
+        let start = (gpa - region.start) as usize;
+        let addr = super::phys_to_virt(region.frames[start >> 12] + (start & 4095) as u64);
+        let seq = unsafe { &*(addr as *const core::sync::atomic::AtomicU32) };
+        use core::sync::atomic::Ordering;
+        let odd = seq.load(Ordering::Relaxed).wrapping_add(1) | 1;
+        seq.store(odd, Ordering::SeqCst);
+        let ok = self.port_bytes(gpa + 4, &mut bytes[4..], true);
+        seq.store(odd.wrapping_add(1), Ordering::Release);
+        ok
+    }
+
     // Limit a firmware port transaction to a small, single-slot range.
     // The backend holds its lock, so the frames cannot be unmapped here.
     pub(super) fn port_bytes(&self, gpa: u64, bytes: &mut [u8], write: bool) -> bool {
