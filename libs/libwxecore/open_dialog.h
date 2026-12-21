@@ -24,10 +24,25 @@ __declspec(dllimport) int GetOpenFileNameW(OpenName64 *);
 __declspec(dllimport) int GetSaveFileNameW(OpenName64 *);
 __declspec(dllimport) uint32_t CommDlgExtendedError(void);
 
+// Win64 IFileDialogEvents prefix. Pin the sink during callbacks so an
+// event handler can unadvise itself without freeing its active frame.
+typedef struct DialogEvents DialogEvents;
+typedef struct {
+    void *query;
+    uint32_t (*add)(DialogEvents *);
+    uint32_t (*release)(DialogEvents *);
+    uint32_t (*file_ok)(DialogEvents *, void *);
+} DialogEventMethods;
+struct DialogEvents {
+    const DialogEventMethods *vt;
+};
+
 typedef struct {
     const void *const *vt;
     uint32_t refs, options, index, count;
-    int save;
+    int save, showing;
+    DialogEvents *sink;
+    uint32_t cookie;
     uint16_t name[ITEM_LIMIT], extension[32], title[256];
     uint16_t *filters;
     ShellItem *result;
@@ -42,6 +57,7 @@ static uint32_t open_add(OpenDialog *d) {
 static uint32_t open_release(OpenDialog *d) {
     uint32_t refs = __atomic_sub_fetch(&d->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
+        if (d->sink) d->sink->vt->release(d->sink);
         if (d->result) desktop_release(d->result);
         free(d->filters);
         free(d);
@@ -143,7 +159,25 @@ static uint32_t open_set_options(OpenDialog *d, uint32_t flags) {
     d->options = flags;
     return 0;
 }
-static uint32_t open_show(OpenDialog *d, uintptr_t owner) {
+static uint32_t dialog_advise(OpenDialog *d, DialogEvents *sink, uint32_t *cookie) {
+    if (!cookie) return BAD_PTR;
+    *cookie = 0;
+    if (!sink) return INVALID_ARG;
+    if (d->sink) return 0x80040201u; // CONNECT_E_ADVISELIMIT
+    sink->vt->add(sink);
+    d->sink = sink;
+    if (!++d->cookie) ++d->cookie;
+    *cookie = d->cookie;
+    return 0;
+}
+static uint32_t dialog_unadvise(OpenDialog *d, uint32_t cookie) {
+    DialogEvents *sink = d->sink;
+    if (!sink || d->cookie != cookie) return 0x80040200u; // CONNECT_E_NOCONNECTION
+    d->sink = NULL;
+    sink->vt->release(sink);
+    return 0;
+}
+static uint32_t dialog_pick(OpenDialog *d, uintptr_t owner) {
     if (d->result) {
         desktop_release(d->result);
         d->result = NULL;
@@ -162,6 +196,27 @@ static uint32_t open_show(OpenDialog *d, uintptr_t owner) {
         return hr ? hr : item_take(list, &shell_item_id, (void **)&d->result);
     }
     return SHCreateItemFromParsingName(path, NULL, &shell_item_id, (void **)&d->result);
+}
+static uint32_t open_show(OpenDialog *d, uintptr_t owner) {
+    if (d->showing) return 0x8000ffffu;
+    open_add(d);
+    d->showing = 1;
+    uint32_t hr;
+    do {
+        hr = dialog_pick(d, owner);
+        if (hr || !d->sink) break;
+        DialogEvents *sink = d->sink;
+        sink->vt->add(sink);
+        hr = sink->vt->file_ok(sink, d);
+        sink->vt->release(sink);
+        if (hr) {
+            desktop_release(d->result);
+            d->result = NULL;
+        }
+    } while (hr == 1); // S_FALSE vetoes this selection. Ask again.
+    d->showing = 0;
+    open_release(d);
+    return hr;
 }
 static uint32_t open_result(OpenDialog *d, ShellItem **out) {
     if (!out) return BAD_PTR;
@@ -249,7 +304,7 @@ static uint32_t dialog_set_title(OpenDialog *d, const uint16_t *title) {
 static const void *const open_dialog_vt[29] = {
     open_query, open_add, open_release, open_show,
     open_set_types, open_set_index, open_index,
-    open_unsupported, open_unsupported, // Advise, Unadvise
+    dialog_advise, dialog_unadvise,
     open_set_options, open_options,
     open_unsupported, open_unsupported, open_folder, open_result,
     open_unsupported, open_filename,
@@ -269,7 +324,7 @@ static uint32_t save_set_extension(OpenDialog *d, const uint16_t *extension) {
 static const void *const save_dialog_vt[32] = {
     open_query, open_add, open_release, open_show,
     open_set_types, open_set_index, open_index,
-    open_unsupported, open_unsupported, // Advise, Unadvise
+    dialog_advise, dialog_unadvise,
     open_set_options, open_options,
     open_unsupported, open_unsupported, open_folder, open_result,
     save_set_filename, open_filename,

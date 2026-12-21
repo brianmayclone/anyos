@@ -16,7 +16,9 @@ typedef struct {
     U (*release)(void *);
     U (*show)(void *, H);
     U (*types)(void *, U, const W *const *);
-    void *unused[4];
+    void *index[2];
+    U (*advise)(void *, void *, U *);
+    U (*unadvise)(void *, U);
     U (*set_options)(void *, U);
     U (*options)(void *, U *);
     void *folders[4];
@@ -38,6 +40,20 @@ static int same_name(const W *s, const W *expected) {
     if (!s) return 0;
     while (*s && *s == *expected) { ++s; ++expected; }
     return *s == *expected;
+}
+typedef struct {
+    const void *const *vt;
+    U refs, cookie, calls;
+} Events;
+static U retain(Events *sink) { return ++sink->refs; }
+static U release(Events *sink) { return --sink->refs; }
+static U file_ok(Events *sink, SaveDialog **d) {
+    Item **selected;
+    if ((*d)->result(d, (void **)&selected) || !selected) ExitProcess(24);
+    (*selected)->release(selected);
+    if ((*d)->unadvise(d, sink->cookie) || sink->refs != 2) ExitProcess(25);
+    ++sink->calls;
+    return 0;
 }
 static void check_save(H owner) {
     static const B cls[] = {0xf3,0xe2,0xb4,0xc0,0x21,0xba,0x73,0x47,
@@ -64,9 +80,13 @@ static void check_save(H owner) {
         (*d)->extension(d, L"txt") || (*d)->name(d, &name) || !same_name(name, L"WXE-Save-800"))
         ExitProcess(14);
     CoTaskMemFree(name);
-    if ((*d)->show(d, owner) != 0x800704c7u) ExitProcess(15);
+    static const void *const methods[] = {0, retain, release, file_ok};
+    Events sink = {methods, 1, 0, 0};
+    if ((*d)->advise(d, &sink, &sink.cookie) || !sink.cookie || sink.refs != 2) ExitProcess(23);
+    if ((*d)->show(d, owner) != 0x800704c7u || sink.calls) ExitProcess(15);
     if (!(*d)->result(d, (void **)&selected) || selected) ExitProcess(16);
     if ((*d)->show(d, owner)) ExitProcess(17);
+    if (sink.calls != 1 || sink.refs != 1 || !(*d)->unadvise(d, sink.cookie)) ExitProcess(26);
     if ((*d)->result(d, (void **)&selected) || !selected || (*d)->release(d)) ExitProcess(18);
     if ((*selected)->name(selected, 0, &name) || !same_name(name, L"WXE-Save-800.txt")) ExitProcess(19);
     CoTaskMemFree(name);
