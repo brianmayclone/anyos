@@ -46,6 +46,7 @@ const SO_ERROR: u64 = 4;
 const SO_REUSEADDR: u64 = 2;
 const SO_SNDBUF: u64 = 7;
 const SO_RCVBUF: u64 = 8;
+const MSG_DONTWAIT: u64 = 0x40;
 const MSG_NOSIGNAL: u64 = 0x4000;
 const SO_PASSCRED: u64 = 16;
 const SO_PEERCRED: u64 = 17;
@@ -865,7 +866,8 @@ pub(super) fn linux_recvfrom(
             if buf_ptr == 0 || len > u32::MAX as u64 {
                 return linux_err(EFAULT);
             }
-            let dgram = if fd_nonblock(fd) {
+            // MSG_DONTWAIT is per receive and must not change O_NONBLOCK.
+            let dgram = if flags & MSG_DONTWAIT != 0 || fd_nonblock(fd) {
                 crate::net::poll();
                 crate::net::udp::recv(local_port)
             } else {
@@ -897,7 +899,7 @@ pub(super) fn linux_recvfrom(
             if buf_ptr == 0 || len > u32::MAX as u64 {
                 return linux_err(EFAULT);
             }
-            let dgram = if fd_nonblock(fd) {
+            let dgram = if flags & MSG_DONTWAIT != 0 || fd_nonblock(fd) {
                 crate::net::poll();
                 crate::net::udp::recv(local_port)
             } else {
