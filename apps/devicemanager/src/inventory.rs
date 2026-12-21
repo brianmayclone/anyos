@@ -1,3 +1,5 @@
+#[path = "platform_details.rs"]
+mod platform_details;
 use crate::{
     model::{self, Binding, Class},
     t,
@@ -132,14 +134,20 @@ fn hardware(devices: &mut Vec<Device>) {
     for p in &pci {
         let address = format!("{:02x}:{:02x}.{}", p.bus, p.device, p.function);
         let role = pci_name(p.class);
-        let name = if p.driver.is_empty() {
+        let name = if let Some(product) = platform_details::product(p) {
+            String::from(product)
+        } else if p.driver.is_empty() {
             format!("{role} · {:04X}:{:04X}", p.vendor, p.product)
         } else {
             p.driver.clone()
         };
         let mut d = Device::new(
             format!("pci-{address}"),
-            model::pci(p.class),
+            match (p.vendor, p.product) {
+                (0x8086, 0x02ef | 0x02e0) => Class::System,
+                (0x10ec, 0x522a) => Class::Storage,
+                _ => model::pci(p.class),
+            },
             name,
             p.binding.into(),
         );
@@ -179,6 +187,7 @@ fn hardware(devices: &mut Vec<Device>) {
                 d.add("INTx", value);
             }
         }
+        platform_details::add(&mut d, p);
         d.add(t("Driver", "Treiber"), p.driver.clone());
         d.add(t("Device path", "Gerätepfad"), p.path.clone());
         devices.push(d);
@@ -218,7 +227,9 @@ fn hardware(devices: &mut Vec<Device>) {
             4 => "OHCI",
             _ => "USB",
         };
-        let name = if u.name.is_empty() {
+        let name = if (u.vendor, u.product) == (0x06cb, 0x00bd) {
+            String::from(t("Synaptics fingerprint reader", "Synaptics-Fingerabdruckleser"))
+        } else if u.name.is_empty() {
             format!("USB {:04X}:{:04X}", u.vendor, u.product)
         } else {
             u.name
@@ -464,6 +475,7 @@ fn platform(devices: &mut Vec<Device>) {
             1 => "AMD CPU",
             2 => "LM75",
             3 => "SMBus",
+            4 => "Intel PCH",
             _ => continue,
         };
         let name = format!("{} {}", source, sensor.src_id);

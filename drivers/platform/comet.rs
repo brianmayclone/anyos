@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+//! Read-only platform telemetry. Never change cooling policy, start a flash
+//! cycle, or take ownership of an ME mailbox from the firmware.
+fn pch_temp(enable: u8, raw: u16) -> Option<i32> {
+    if enable == 0xff || enable & 1 == 0 || raw > 0x1ff {
+        return None;
+    }
+    let value = i32::from(raw) * 5 - 500;
+    (-500..=1500).contains(&value).then_some(value)
+}
+
+fn flash_status(raw: u32) -> Option<u32> {
+    // HSFSTS. Expose descriptor validity, lock and busy, no flash data.
+    (raw != u32::MAX && raw & 0x4000 != 0).then_some(raw & 0xc020)
+}
+
+fn firmware_status(raw: u32) -> Option<u32> {
+    // HFSTS1 working state, operation state, error code and mode.
+    (!matches!(raw, 0 | u32::MAX)).then_some(raw & 0x000f_ff0f)
+}
+
+#[cfg(target_os = "none")]
+pub use native::*;
+
+#[cfg(target_os = "none")]
+mod native {
+    use super::*;
+    use crate::arch::x86::pad_host::DeviceMapping;
+    use crate::drivers::{
+        hal::{Driver, DriverError, DriverType},
+        pci::{pci_config_read32, PciDevice},
+        thermal,
+    };
+    use crate::sync::spinlock::Spinlock;
+    use alloc::boxed::Box;
+
+    struct Registers {
+        pci: PciDevice,
+        map: Option<DeviceMapping>,
+    }
+
+    impl Registers {
+        fn config(&self, reg: u8) -> u32 {
+            let p = &self.pci;
+            pci_config_read32(p.bus, p.device, p.function, reg)
+        }
+
+        fn bar(&self) -> Option<u64> {
+            let low = self.config(0x10);
+            if low != self.pci.bars[0] || self.config(4) & 2 == 0 {
+                return None;
+            }
+            let high = match low & 15 {
+                0 => 0,
+                4 if self.config(0x14) == self.pci.bars[1] => self.pci.bars[1],
+                _ => return None,
+            };
+            let base = (u64::from(high) << 32) | u64::from(low & !15);
+            (base >= 0x100000 && base & 4095 == 0).then_some(base)
+        }
+
+        fn sample(&self) -> Option<u32> {
+            if self.config(0) != (u32::from(self.pci.device_id) << 16 | 0x8086) {
+                return None;
+            }
+            match self.pci.device_id {
+                0x02e0 => return firmware_status(self.config(0x40)),
+                0x1903 => return thermal::read_package_dts().map(|v| v as u32),
+                _ => {}
+            }
+            self.bar()?;
+            let base = self.map.as_ref()?.base();
+            // The mapping covers one page. Access only documented register
+            // widths in the selected function, with memory decoding enabled.
+            unsafe {
+                match self.pci.device_id {
+                    0x02f9 => pch_temp(
+                        ((base + 8) as *const u8).read_volatile(),
+                        (base as *const u16).read_volatile(),
+                    )
+                    .map(|v| v as u32),
+                    0x02a4 => flash_status(((base + 4) as *const u32).read_volatile()),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    static PCH: Spinlock<Option<Registers>> = Spinlock::new(None);
+    pub fn temperature() -> Option<i32> {
+        PCH.lock().as_ref()?.sample().map(|t| t as i32)
+    }
+
+    enum Monitor {
+        Chipset,
+        Local(Registers),
+    }
+    impl Driver for Monitor {
+        fn name(&self) -> &str {
+            match self {
+                Self::Chipset => "Intel PCH thermal sensor",
+                Self::Local(r) => match r.pci.device_id {
+                    0x1903 => "Intel package thermal sensor",
+                    0x02a4 => "Intel SPI lock monitor",
+                    _ => "Intel ME firmware status",
+                },
+            }
+        }
+        fn driver_type(&self) -> DriverType {
+            DriverType::Char
+        }
+        fn init(&mut self) -> Result<(), DriverError> {
+            Ok(())
+        }
+        // Single little-endian word. Thermal readings are signed tenths of
+        // a degree Celsius. Other devices expose the masked status above.
+        fn read(&self, offset: usize, buf: &mut [u8]) -> Result<usize, DriverError> {
+            if offset >= 4 || buf.is_empty() {
+                return Ok(0);
+            }
+            let sample = match self {
+                Self::Chipset => temperature().map(|v| v as u32),
+                Self::Local(r) => r.sample(),
+            }
+            .ok_or(DriverError::IoError)?;
+            let n = (4 - offset).min(buf.len());
+            buf[..n].copy_from_slice(&sample.to_le_bytes()[offset..offset + n]);
+            Ok(n)
+        }
+        fn write(&self, _: usize, _: &[u8]) -> Result<usize, DriverError> {
+            Err(DriverError::NotSupported)
+        }
+        fn ioctl(&mut self, _: u32, _: u32) -> Result<u32, DriverError> {
+            Err(DriverError::NotSupported)
+        }
+    }
+    pub fn matches(p: &PciDevice) -> bool {
+        p.vendor_id == 0x8086
+            && p.bus == 0
+            && p.prog_if == 0
+            && p.header_type & 0x7f == 0
+            && matches!(
+                (p.device_id, p.device, p.function, p.class_code, p.subclass),
+                (0x02f9, 0x12, 0, 0x11, 0x80)
+                    | (0x1903, 4, 0, 0x11, 0x80)
+                    | (0x02a4, 0x1f, 5, 0x0c, 0x80)
+                    | (0x02e0, 0x16, 0, 7, 0x80)
+            )
+    }
+
+    pub fn probe(p: &PciDevice) -> Option<Box<dyn Driver>> {
+        if !matches(p) {
+            return None;
+        }
+        let mut r = Registers {
+            pci: p.clone(),
+            map: None,
+        };
+        if matches!(p.device_id, 0x02f9 | 0x02a4) {
+            r.map = Some(DeviceMapping::new(r.bar()?, 4096)?);
+        }
+        r.sample()?;
+        if p.device_id == 0x02f9 {
+            *PCH.lock() = Some(r);
+            Some(Box::new(Monitor::Chipset))
+        } else {
+            Some(Box::new(Monitor::Local(r)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn half_degrees_and_invalid_sources() {
+        assert_eq!(pch_temp(0x81, 181), Some(405));
+        assert_eq!(pch_temp(1, 99), Some(-5));
+        assert_eq!(pch_temp(0x80, 181), None);
+        assert_eq!(pch_temp(0xff, 181), None);
+        assert_eq!(pch_temp(1, 0xffff), None);
+    }
+    #[test]
+    fn status_masks_hide_control_bits() {
+        assert_eq!(flash_status(0x1234c027), Some(0xc020));
+        assert_eq!(flash_status(u32::MAX), None);
+        assert_eq!(flash_status(0), None);
+        assert_eq!(firmware_status(0x12345675), Some(0x45605));
+        assert_eq!(firmware_status(u32::MAX), None);
+    }
+}

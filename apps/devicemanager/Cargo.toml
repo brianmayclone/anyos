@@ -7,3 +7,4 @@ edition = "2021"
 anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libsvg_client = { path = "../../libs/libsvg_client" }
+libgpu = { path = "../../libs/libgpu" }

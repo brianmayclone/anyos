@@ -58,6 +58,7 @@ pub fn sys_thermal_read(buf_ptr: u64, max_count: u32) -> u32 {
             use crate::drivers::thermal::ThermalSource;
             let (src_type, src_id) = match r.source {
                 ThermalSource::IntelCpu(id) => (0u8, id as u8),
+                ThermalSource::IntelPch => (4u8, 0),
                 ThermalSource::AmdCpu(id) => (1u8, id as u8),
                 ThermalSource::Lm75(addr) => (2u8, addr),
                 ThermalSource::Smbus(addr) => (3u8, addr),

@@ -722,7 +722,7 @@ pub const KEY_F10: u32 = KEY_FN_PREFIX | 0x0A;
 /// Raw entry returned by [`thermal_read_raw`].
 ///
 /// Layout matches the kernel ABI (8 bytes per entry):
-/// - `src_type`: 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus
+/// - `src_type`: 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch
 /// - `src_id`:   core index or SMBus address
 /// - `temp_x10`: temperature in 0.1 °C units (signed)
 #[derive(Debug, Clone, Copy)]

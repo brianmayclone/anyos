@@ -59,6 +59,9 @@ pub mod textcon;
 #[cfg(target_arch = "x86_64")]
 pub mod thermal;
 #[cfg(target_arch = "x86_64")]
+#[path = "../../../drivers/platform/comet.rs"]
+pub mod comet;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../drivers/storage/rts522a/mod.rs"]
 pub mod rts522a;
 #[cfg(target_arch = "x86_64")]

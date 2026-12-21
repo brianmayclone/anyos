@@ -43,6 +43,7 @@ pub enum CpuVendor {
 pub enum ThermalSource {
     /// Intel CPU core/package sensor; inner value = core index (0 = package).
     IntelCpu(u32),
+    IntelPch,
     /// AMD CPU Tctl sensor; inner value = core index (0 = package / Tctl).
     AmdCpu(u32),
     /// LM75/TMP75/LM77 sensor on SMBus; inner value = SMBus address (0x48–0x4F).
@@ -138,6 +139,9 @@ pub fn read_all() -> Vec<ThermalReading> {
             });
         }
     }
+    if let Some(temp_c_x10) = crate::drivers::comet::temperature() {
+        readings.push(ThermalReading { source: ThermalSource::IntelPch, temp_c_x10 });
+    }
     readings
 }
 
@@ -196,6 +200,7 @@ pub fn cpu_vendor() -> CpuVendor {
 /// Read a single thermal source and return the temperature in 0.1 °C units.
 fn read_source(source: &ThermalSource) -> Option<i32> {
     match source {
+        ThermalSource::IntelPch => crate::drivers::comet::temperature(),
         ThermalSource::IntelCpu(_core) => read_intel_cpu(),
         ThermalSource::AmdCpu(_core) => read_amd_cpu(),
         ThermalSource::Lm75(addr) | ThermalSource::Smbus(addr) => read_lm75(*addr),
@@ -204,6 +209,17 @@ fn read_source(source: &ThermalSource) -> Option<i32> {
 
 /// Read Intel package temperature from MSR.
 /// Returns temperature in 0.1 °C.
+pub(crate) fn read_package_dts() -> Option<i32> {
+    if cpu_vendor() != CpuVendor::Intel || cpuid(1, 0).2 & (1 << 31) != 0
+        || cpuid(0, 0).0 < 6 || cpuid(6, 0).0 & 0x41 != 0x41 {
+        return None;
+    }
+    let limit = ((read_msr(MSR_TEMPERATURE_TARGET) >> 16) & 255) as i32;
+    let status = read_msr(IA32_PACKAGE_THERM_STATUS);
+    if limit == 0 || status & (1 << 31) == 0 { return None; }
+    Some((limit - ((status >> 16) & 127) as i32) * 10)
+}
+
 fn read_intel_cpu() -> Option<i32> {
     let tjmax = get_tjmax()? as i32;
 

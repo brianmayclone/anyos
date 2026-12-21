@@ -195,7 +195,7 @@ impl LogicalIo for Mock {
 
 #[test]
 fn desktop_mobile_and_uhd_use_logical_rings_and_private_translations() {
-    for id in [0x1616, 0x1916, 0x5916, 0x3e92, 0x9bc4, 0x8a52, 0x8a56] {
+    for id in [0x1616, 0x1916, 0x5916, 0x3e92, 0x9b41, 0x9bc4, 0x8a52, 0x8a56] {
         let bdw = id == 0x1616;
         let io = Mock::new(bdw);
         let mut blit = probe(
