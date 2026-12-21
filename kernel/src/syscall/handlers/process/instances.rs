@@ -3,9 +3,23 @@
 use crate::sync::mutex::{Mutex, MutexGuard};
 use alloc::{string::String, vec::Vec};
 
+// Retain the boundary in the identity. A root path may fold to the
+// spelling of a case-sensitive submount without resolving to that mount.
+#[derive(PartialEq, Eq, Debug)]
+pub(super) struct Key(String, Option<usize>);
+
+impl Key {
+    pub(super) fn new(mut path: String, exfat_start: Option<usize>) -> Self {
+        if let Some(start) = exfat_start {
+            path[start..].make_ascii_lowercase();
+        }
+        Self(path, exfat_start)
+    }
+}
+
 struct Entry {
     uid: u16,
-    path: String,
+    path: Key,
     tid: u32,
 }
 
@@ -14,7 +28,7 @@ pub(super) struct Registry(Mutex<Vec<Entry>>);
 pub(super) struct Reservation<'a> {
     entries: MutexGuard<'a, Vec<Entry>>,
     uid: u16,
-    path: String,
+    path: Key,
 }
 
 impl Registry {
@@ -25,7 +39,7 @@ impl Registry {
     pub(super) fn reserve(
         &self,
         uid: u16,
-        path: String,
+        path: Key,
         mut live: impl FnMut(u32, u16) -> bool,
     ) -> Result<Reservation<'_>, u32> {
         let mut entries = self.0.lock();

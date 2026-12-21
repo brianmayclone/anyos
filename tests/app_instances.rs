@@ -22,6 +22,32 @@ mod task {
 #[path = "../kernel/src/syscall/handlers/process/instances.rs"]
 mod instances;
 
+fn exact(name: &str) -> instances::Key {
+    instances::Key::new(name.into(), None)
+}
+
+#[test]
+fn exfat_aliases_share_admission_only_inside_the_same_volume() {
+    let volume = |name: &str| instances::Key::new(name.into(), Some(4));
+    let registry = instances::Registry::new();
+    registry
+        .reserve(5, volume("/USB/Store.app"), |_, _| true)
+        .unwrap()
+        .publish(9);
+    assert_eq!(
+        registry
+            .reserve(5, volume("/USB/store.app"), |_, _| true)
+            .err(),
+        Some(9)
+    );
+    assert_ne!(volume("/USB/Store.app"), volume("/usb/store.app"));
+    assert_ne!(exact("/USB/Store.app"), exact("/USB/store.app"));
+    assert_ne!(
+        exact("/usb/store.app"),
+        instances::Key::new("/USB/Store.app".into(), Some(0))
+    );
+}
+
 #[test]
 fn simultaneous_launches_publish_once_per_user() {
     let registry = instances::Registry::new();
@@ -33,7 +59,7 @@ fn simultaneous_launches_publish_once_per_user() {
                 let (registry, barrier) = (&registry, &barrier);
                 scope.spawn(move || {
                     barrier.wait();
-                    match registry.reserve(uid, "Store.app".into(), |_, _| true) {
+                    match registry.reserve(uid, exact("Store.app"), |_, _| true) {
                         Ok(slot) => {
                             std::thread::yield_now();
                             slot.publish(100 + u32::from(uid));
@@ -57,20 +83,20 @@ fn simultaneous_launches_publish_once_per_user() {
 #[test]
 fn failure_exit_owner_change_and_distinct_bundles() {
     let registry = instances::Registry::new();
-    let reserve = |name: &str| registry.reserve(5, name.into(), |_, _| true).unwrap();
+    let reserve = |name: &str| registry.reserve(5, exact(name), |_, _| true).unwrap();
     drop(reserve("Store.app"));
     reserve("Store.app").publish(42);
     reserve("Monitor.app").publish(43);
     registry
-        .reserve(5, "Store.app".into(), |tid, _| tid != 42)
+        .reserve(5, exact("Store.app"), |tid, _| tid != 42)
         .unwrap()
         .publish(44);
     registry
-        .reserve(5, "Store.app".into(), |tid, uid| tid != 44 || uid == 6)
+        .reserve(5, exact("Store.app"), |tid, uid| tid != 44 || uid == 6)
         .unwrap()
         .publish(45);
     assert_eq!(
-        registry.reserve(5, "Monitor.app".into(), |_, _| true).err(),
+        registry.reserve(5, exact("Monitor.app"), |_, _| true).err(),
         Some(43)
     );
 }

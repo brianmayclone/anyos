@@ -1028,7 +1028,9 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
     let admission = if single_instance {
         use crate::task::scheduler;
         let uid = scheduler::current_thread_uid();
-        let key = resolve_path(path);
+        let resolved = resolve_path(path);
+        let start = crate::fs::vfs::exfat_name_start(&resolved);
+        let key = instances::Key::new(resolved, start);
         match APP_INSTANCES.reserve(uid, key, |tid, owner| {
             scheduler::thread_exists(tid)
                 && scheduler::thread_app_identity(tid).is_some_and(|(_, user, _)| user == owner)

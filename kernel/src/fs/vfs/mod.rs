@@ -6620,6 +6620,21 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
     Ok(path)
 }
 
+/// Byte offset where native exFAT name comparison begins. Mount names
+/// themselves and namespace redirects still use exact path matching.
+pub(crate) fn exfat_name_start(path: &str) -> Option<usize> {
+    if !matches!(tmpfs::route(path), tmpfs::Route::Native) {
+        return None;
+    }
+    let guard = vfs_lock();
+    let state = guard.as_ref()?;
+    match find_submount(path, &state.mount_points) {
+        Some((mount, _, FsType::ExFat)) => Some(mount.len()),
+        Some(_) => None,
+        None => (state.root_fs_type == Some(FsType::ExFat)).then_some(0),
+    }
+}
+
 // A completed native mount or unmount changes the interpretation of
 // both resolved names and misses, including symlinks into the volume.
 static MOUNT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
