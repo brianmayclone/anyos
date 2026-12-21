@@ -77,6 +77,32 @@ Run them sequentially in a disposable WXE drive. They additionally
 exercise static ordinals 179 and 205, patch path length queries,
 short buffers and invalid upgrade or patch registrations.
 
+## Windows Installer service
+
+WXE provisions `msiserver` as a demand-start service in the shared Windows
+service database. Setup installs the anyOS service executable in System32
+and preserves an existing service registration, including a disabled start
+mode. Installation media can prepare the service offline without launching
+a Windows process.
+
+A permitted caller can use `StartServiceW` for one operation. Without
+arguments the service checks the local product catalog. With two arguments
+it accepts `/i` and an absolute MSI path on drive C, or `/x` and a product
+GUID. The service uses the same WXE MSI APIs and transaction worker as
+Windows applications. The caller retains its anyOS identity. The service
+exits after each operation. A successful service start alone does not
+confirm a completed transaction.
+
+The regression uses a disposable guest. Compile
+[`windows_msi_payload.wxs`](../../tests/compat/windows_msi_payload.wxs)
+with two nonempty source files named `hello.txt` and `second.txt`, and put
+the resulting package at `C:\service.msi`. Run
+`tests/compat/build-pe-msi-service.sh build/service-probes` on the host,
+then run each generated EXE through WXE in the guest. Both probes must
+return 0. They query the configuration, start the service, install the
+sample, check for the installed file, remove the product and check that
+the file is gone.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with

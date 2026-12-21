@@ -455,6 +455,7 @@ fn build_graphics() {
         }
         assert!(dll.status().expect("linking WXE runtime library").success());
     }
+    build_msi_service(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
     // socket table when an application mixes both generations of Winsock.
     println!("cargo:rerun-if-changed=win32/winsock32.h");
@@ -540,4 +541,31 @@ fn build_msi_host(dir: &std::path::Path) {
     let bytes = std::fs::read(dir.join("host.exe")).unwrap();
     let data = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
     std::fs::write(dir.join("msi_host.inc"), format!("static const Byte host32[] = {{{data}}};")).unwrap();
+}
+
+fn build_msi_service(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/msi_service.c");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    for (dll, names) in [
+        ("advapi32", "StartServiceCtrlDispatcherW RegisterServiceCtrlHandlerW SetServiceStatus"),
+        ("msi", "MsiEnumProductsW MsiInstallProductW MsiConfigureProductExW"),
+    ] {
+        let def = format!("service-{dll}.def");
+        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
+        assert!(Command::new(&linker)
+            .current_dir(dir)
+            .args(["/lib", "/machine:x64", &format!("/def:{def}"), &format!("/out:service-{dll}.lib")])
+            .status().expect("linking WXE Installer service imports").success());
+    }
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding",
+               "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+               "-c", "win32/msi_service.c", "-o"])
+        .arg(dir.join("msi_service.obj"))
+        .status().expect("compiling Installer service").success());
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
+               "/timestamp:0", "/out:wxeinst.exe", "msi_service.obj",
+               "service-msi.lib", "service-advapi32.lib", "kernel32.lib"])
+        .status().expect("linking Installer service").success());
 }

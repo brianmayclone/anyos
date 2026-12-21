@@ -38,6 +38,8 @@ pub mod install;
 pub(crate) mod transaction;
 #[cfg(not(any(feature = "host", test)))]
 pub(crate) mod worker;
+#[cfg(not(feature = "host"))]
+pub(crate) mod service;
 
 pub struct Package {
     multi_root: bool,

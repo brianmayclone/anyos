@@ -3440,6 +3440,11 @@ const BASE_DLLS: &[&str] = &[
 /// Starting a second program must leave installed DLLs alone. Check the
 /// complete generated set so an interrupted first installation can resume.
 pub fn runtime_ready(config: &WxeConfig) -> bool {
+    if !crate::msi::service::present(&config.drive_c)
+        || !fs::read_to_vec(&join(&config.system32(), "wxeinst.exe"))
+        .is_ok_and(|bytes| bytes.as_slice() == MSI_SERVICE) {
+        return false;
+    }
     if !fs::read_to_vec(&join(&config.system32(), "wxemanaged.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == MANAGED_HOST) {
         return false;
@@ -3601,6 +3606,7 @@ pub fn expected_dlls() -> &'static [&'static str] {
     BASE_DLLS
 }
 
+const MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
 const MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
 const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
 const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
@@ -3635,6 +3641,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     for path in PE32_RUNTIME_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), WXE32).is_ok();
     }
+    ok &= fs::write_bytes(&join(&config.system32(), "wxeinst.exe"), MSI_SERVICE).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
     let mut seed = 1u32;
@@ -3697,7 +3704,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             ok = false;
         }
     }
-    ok
+    ok && crate::msi::service::seed(&config.drive_c)
 }
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.
