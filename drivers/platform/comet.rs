@@ -19,6 +19,21 @@ fn firmware_status(raw: u32) -> Option<u32> {
     (!matches!(raw, 0 | u32::MAX)).then_some(raw & 0x000f_ff0f)
 }
 
+// Raptor Lake processor thermal participant BAR0 contains the package's
+// absolute temperature at 0x5978 and Tjmax at 0x599c. Both fields are
+// unsigned degrees Celsius (see Linux processor_thermal_device_pci.c).
+fn processor_temp(raw: u32, target: u32) -> Option<i32> {
+    if raw == u32::MAX || target == u32::MAX {
+        return None;
+    }
+    let temp = (raw & 0xff) as i32;
+    let tjmax = (target >> 16) & 0xff;
+    if !(60..=125).contains(&tjmax) || !(1..=125).contains(&temp) {
+        return None;
+    }
+    Some(temp * 10)
+}
+
 #[cfg(target_os = "none")]
 pub use native::*;
 
@@ -34,6 +49,10 @@ mod native {
     use crate::sync::spinlock::Spinlock;
     use alloc::boxed::Box;
 
+    const PROCESSOR_PAGE: u64 = 0x5000;
+    const PROCESSOR_TEMP: u64 = 0x5978 - PROCESSOR_PAGE;
+    const PROCESSOR_TJMAX: u64 = 0x599c - PROCESSOR_PAGE;
+
     struct Registers {
         pci: PciDevice,
         map: Option<DeviceMapping>,
@@ -47,7 +66,8 @@ mod native {
 
         fn bar(&self) -> Option<u64> {
             let low = self.config(0x10);
-            if low != self.pci.bars[0] || self.config(4) & 2 == 0 {
+            let command = self.config(4) as u16;
+            if low != self.pci.bars[0] || command == u16::MAX || command & 2 == 0 {
                 return None;
             }
             let high = match low & 15 {
@@ -56,15 +76,29 @@ mod native {
                 _ => return None,
             };
             let base = (u64::from(high) << 32) | u64::from(low & !15);
-            (base >= 0x100000 && base & 4095 == 0).then_some(base)
+            // The processor participant uses a BAR aperture that includes
+            // the thermal register page. Require at least the corresponding
+            // natural alignment before accessing that page.
+            let alignment = if self.pci.device_id == 0xa71d {
+                65536
+            } else {
+                4096
+            };
+            (base >= 0x100000 && base & (alignment - 1) == 0).then_some(base)
         }
 
         fn sample(&self) -> Option<u32> {
-            if self.config(0) != (u32::from(self.pci.device_id) << 16 | 0x8086) {
+            let class = u32::from(self.pci.class_code) << 24
+                | u32::from(self.pci.subclass) << 16
+                | u32::from(self.pci.prog_if) << 8;
+            if self.config(0) != (u32::from(self.pci.device_id) << 16 | 0x8086)
+                || self.config(8) & 0xffff_ff00 != class
+                || (self.config(0x0c) >> 16) & 0x7f != 0
+            {
                 return None;
             }
             match self.pci.device_id {
-                0x02e0 => return firmware_status(self.config(0x40)),
+                0x02e0 | 0x51e0 => return firmware_status(self.config(0x40)),
                 0x1903 => return thermal::read_package_dts().map(|v| v as u32),
                 _ => {}
             }
@@ -79,7 +113,12 @@ mod native {
                         (base as *const u16).read_volatile(),
                     )
                     .map(|v| v as u32),
-                    0x02a4 => flash_status(((base + 4) as *const u32).read_volatile()),
+                    0x02a4 | 0x51a4 => flash_status(((base + 4) as *const u32).read_volatile()),
+                    0xa71d => processor_temp(
+                        ((base + PROCESSOR_TEMP) as *const u32).read_volatile(),
+                        ((base + PROCESSOR_TJMAX) as *const u32).read_volatile(),
+                    )
+                    .map(|v| v as u32),
                     _ => None,
                 }
             }
@@ -87,21 +126,28 @@ mod native {
     }
 
     static PCH: Spinlock<Option<Registers>> = Spinlock::new(None);
+    static PROCESSOR: Spinlock<Option<Registers>> = Spinlock::new(None);
     pub fn temperature() -> Option<i32> {
         PCH.lock().as_ref()?.sample().map(|t| t as i32)
     }
 
+    pub fn processor_temperature() -> Option<i32> {
+        PROCESSOR.lock().as_ref()?.sample().map(|t| t as i32)
+    }
+
     enum Monitor {
         Chipset,
+        Processor,
         Local(Registers),
     }
     impl Driver for Monitor {
         fn name(&self) -> &str {
             match self {
                 Self::Chipset => "Intel PCH thermal sensor",
+                Self::Processor => "Intel processor thermal participant",
                 Self::Local(r) => match r.pci.device_id {
                     0x1903 => "Intel package thermal sensor",
-                    0x02a4 => "Intel SPI lock monitor",
+                    0x02a4 | 0x51a4 => "Intel SPI lock monitor",
                     _ => "Intel ME firmware status",
                 },
             }
@@ -120,6 +166,7 @@ mod native {
             }
             let sample = match self {
                 Self::Chipset => temperature().map(|v| v as u32),
+                Self::Processor => processor_temperature().map(|v| v as u32),
                 Self::Local(r) => r.sample(),
             }
             .ok_or(DriverError::IoError)?;
@@ -143,8 +190,9 @@ mod native {
                 (p.device_id, p.device, p.function, p.class_code, p.subclass),
                 (0x02f9, 0x12, 0, 0x11, 0x80)
                     | (0x1903, 4, 0, 0x11, 0x80)
-                    | (0x02a4, 0x1f, 5, 0x0c, 0x80)
-                    | (0x02e0, 0x16, 0, 7, 0x80)
+                    | (0xa71d, 4, 0, 0x11, 0x80)
+                    | (0x02a4 | 0x51a4, 0x1f, 5, 0x0c, 0x80)
+                    | (0x02e0 | 0x51e0, 0x16, 0, 7, 0x80)
             )
     }
 
@@ -156,13 +204,21 @@ mod native {
             pci: p.clone(),
             map: None,
         };
-        if matches!(p.device_id, 0x02f9 | 0x02a4) {
-            r.map = Some(DeviceMapping::new(r.bar()?, 4096)?);
+        if matches!(p.device_id, 0x02f9 | 0x02a4 | 0x51a4 | 0xa71d) {
+            let offset = if p.device_id == 0xa71d {
+                PROCESSOR_PAGE
+            } else {
+                0
+            };
+            r.map = Some(DeviceMapping::new(r.bar()?.checked_add(offset)?, 4096)?);
         }
         r.sample()?;
         if p.device_id == 0x02f9 {
             *PCH.lock() = Some(r);
             Some(Box::new(Monitor::Chipset))
+        } else if p.device_id == 0xa71d {
+            *PROCESSOR.lock() = Some(r);
+            Some(Box::new(Monitor::Processor))
         } else {
             Some(Box::new(Monitor::Local(r)))
         }
@@ -187,5 +243,16 @@ mod tests {
         assert_eq!(flash_status(0), None);
         assert_eq!(firmware_status(0x12345675), Some(0x45605));
         assert_eq!(firmware_status(u32::MAX), None);
+    }
+    #[test]
+    fn processor_temperature_uses_absolute_degrees() {
+        assert_eq!(processor_temp(0x1234_5629, 100 << 16), Some(410));
+        assert_eq!(processor_temp(105, 100 << 16), Some(1050));
+        assert_eq!(processor_temp(0, 100 << 16), None);
+        assert_eq!(processor_temp(126, 100 << 16), None);
+        assert_eq!(processor_temp(40, 0), None);
+        assert_eq!(processor_temp(40, 126 << 16), None);
+        assert_eq!(processor_temp(40, u32::MAX), None);
+        assert_eq!(processor_temp(u32::MAX, 100 << 16), None);
     }
 }

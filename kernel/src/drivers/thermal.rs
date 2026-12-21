@@ -11,6 +11,8 @@
 //! 3. **LM75 / TMP75 / LM77** sensors on the SMBus (addresses 0x48–0x4F,
 //!    register 0x00 = temperature word big-endian, bits [15:5] = temp × 0.125 °C).
 //!
+//! 4. **Intel PCI monitors** via the PCH and processor thermal participant.
+//!
 //! All temperatures are reported in units of 0.1 °C (e.g. 450 = 45.0 °C).
 
 use crate::drivers::pci::PciDevice;
@@ -19,12 +21,9 @@ use alloc::vec::Vec;
 
 // ── MSR Addresses ─────────────────────────────────────────────────────────────
 
-/// Intel: per-core digital temperature sensor status.
-const IA32_THERM_STATUS: u32 = 0x19C;
-/// Intel: package-level digital temperature sensor status.
-const IA32_PACKAGE_THERM_STATUS: u32 = 0x1B1;
-/// Intel: MSR_TEMPERATURE_TARGET — Tjmax in bits [23:16].
-const MSR_TEMPERATURE_TARGET: u32 = 0x1A2;
+#[path = "../../../drivers/platform/intel_dts.rs"]
+mod intel_dts;
+
 /// AMD Family 17h+: Temperature Control register.
 const MSR_AMD_TCTL: u32 = 0xC001_0021;
 
@@ -44,6 +43,8 @@ pub enum ThermalSource {
     /// Intel CPU core/package sensor; inner value = core index (0 = package).
     IntelCpu(u32),
     IntelPch,
+    /// Processor thermal participant via PCI MMIO, independent of CPU MSRs.
+    IntelProcessor,
     /// AMD CPU Tctl sensor; inner value = core index (0 = package / Tctl).
     AmdCpu(u32),
     /// LM75/TMP75/LM77 sensor on SMBus; inner value = SMBus address (0x48–0x4F).
@@ -84,15 +85,10 @@ pub fn init(pci_devices: &[PciDevice]) {
     // ── CPU thermal sources ──────────────────────────────────────────────────
     match cpu_vendor() {
         CpuVendor::Intel => {
-            // Verify that IA32_THERM_STATUS is accessible (CPUID leaf 6, EAX bit 0).
-            let has_dts = {
-                let (eax, _, _, _) = cpuid(6, 0);
-                eax & 0x01 != 0
-            };
-            if has_dts {
-                // Register the package sensor as index 0.
+            if intel_dts_features().is_some() {
+                // Prefer the package, falling back to the current core.
                 sources.push(ThermalSource::IntelCpu(0));
-                crate::serial_verbose_println!("  Thermal: Intel CPU package sensor registered");
+                crate::serial_verbose_println!("  Thermal: Intel CPU digital sensor registered");
             } else {
                 crate::serial_verbose_println!("  Thermal: Intel CPU DTS not available");
             }
@@ -142,6 +138,9 @@ pub fn read_all() -> Vec<ThermalReading> {
     if let Some(temp_c_x10) = crate::drivers::comet::temperature() {
         readings.push(ThermalReading { source: ThermalSource::IntelPch, temp_c_x10 });
     }
+    if let Some(temp_c_x10) = crate::drivers::comet::processor_temperature() {
+        readings.push(ThermalReading { source: ThermalSource::IntelProcessor, temp_c_x10 });
+    }
     readings
 }
 
@@ -159,26 +158,20 @@ pub fn read_cpu_temp() -> Option<i32> {
 pub fn read_cpu_temp_standalone() -> Option<i32> {
     // Try Intel first
     match cpu_vendor() {
-        CpuVendor::Intel => read_source(&ThermalSource::IntelCpu(0)),
+        CpuVendor::Intel => read_intel_cpu().or_else(crate::drivers::comet::processor_temperature),
         CpuVendor::Amd => read_source(&ThermalSource::AmdCpu(0)),
         CpuVendor::Unknown => None,
     }
 }
 
-/// Get the Intel Tjmax from `MSR_TEMPERATURE_TARGET` bits [23:16].
-/// Returns `None` if not on an Intel CPU or the MSR is unavailable.
-pub fn get_tjmax() -> Option<u32> {
-    if cpu_vendor() != CpuVendor::Intel {
+/// Skip unadvertised MSRs and hypervisors that may not emulate them.
+fn intel_dts_features() -> Option<u32> {
+    if cpu_vendor() != CpuVendor::Intel || cpuid(0, 0).0 < 6 {
         return None;
     }
-    let val = read_msr(MSR_TEMPERATURE_TARGET);
-    let tjmax = ((val >> 16) & 0xFF) as u32;
-    if tjmax == 0 {
-        // Fallback: common default for Haswell/Skylake class processors
-        Some(100)
-    } else {
-        Some(tjmax)
-    }
+    let features = cpuid(6, 0).0;
+    let (signature, _, ecx, _) = cpuid(1, 0);
+    intel_dts::supported(signature, ecx, features).then_some(features)
 }
 
 /// Detect the CPU vendor by examining CPUID leaf 0 vendor string.
@@ -200,6 +193,7 @@ pub fn cpu_vendor() -> CpuVendor {
 /// Read a single thermal source and return the temperature in 0.1 °C units.
 fn read_source(source: &ThermalSource) -> Option<i32> {
     match source {
+        ThermalSource::IntelProcessor => crate::drivers::comet::processor_temperature(),
         ThermalSource::IntelPch => crate::drivers::comet::temperature(),
         ThermalSource::IntelCpu(_core) => read_intel_cpu(),
         ThermalSource::AmdCpu(_core) => read_amd_cpu(),
@@ -207,40 +201,12 @@ fn read_source(source: &ThermalSource) -> Option<i32> {
     }
 }
 
-/// Read Intel package temperature from MSR.
-/// Returns temperature in 0.1 °C.
 pub(crate) fn read_package_dts() -> Option<i32> {
-    if cpu_vendor() != CpuVendor::Intel || cpuid(1, 0).2 & (1 << 31) != 0
-        || cpuid(0, 0).0 < 6 || cpuid(6, 0).0 & 0x41 != 0x41 {
-        return None;
-    }
-    let limit = ((read_msr(MSR_TEMPERATURE_TARGET) >> 16) & 255) as i32;
-    let status = read_msr(IA32_PACKAGE_THERM_STATUS);
-    if limit == 0 || status & (1 << 31) == 0 { return None; }
-    Some((limit - ((status >> 16) & 127) as i32) * 10)
+    intel_dts::temperature(intel_dts_features()?, true, read_msr)
 }
 
 fn read_intel_cpu() -> Option<i32> {
-    let tjmax = get_tjmax()? as i32;
-
-    // Read package thermal status; fall back to core 0 (IA32_THERM_STATUS).
-    // Try the package MSR first (may not be present on older CPUs).
-    let pkg_sts = read_msr(IA32_PACKAGE_THERM_STATUS);
-    let readout = if pkg_sts & (1 << 31) != 0 {
-        // Package sensor valid
-        ((pkg_sts >> 16) & 0x7F) as i32
-    } else {
-        // Fall back to core 0 sensor
-        let core_sts = read_msr(IA32_THERM_STATUS);
-        if core_sts & (1 << 31) == 0 {
-            return None; // sensor reading not valid
-        }
-        ((core_sts >> 16) & 0x7F) as i32
-    };
-
-    // Temperature = Tjmax - digital_readout
-    let temp_c = tjmax - readout;
-    Some(temp_c * 10) // convert to 0.1 °C units
+    intel_dts::temperature(intel_dts_features()?, false, read_msr)
 }
 
 /// Read AMD Tctl from MSR_AMD_TCTL.

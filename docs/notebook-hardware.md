@@ -245,3 +245,36 @@ This test injects SSDTs and checks the worker's selected resources, USB input
 enumeration and installer startup. The test kernel skips hardware access to the
 synthetic endpoints. Installer media for physical notebooks use the default
 kernel features.
+
+## Lenovo LOQ Intel platform monitors
+
+The [platform driver](../drivers/platform/comet.rs) reads three Intel functions.
+It checks the PCI identity and requires a valid first sample before binding.
+Device Manager reads the values again when it refreshes the inventory.
+
+| PCI ID | Device Manager value | Hardware check |
+|---|---|---|
+| 8086:a71d | Intel Processor Thermal (PCI), also available as thermal source 5 | Compare the package temperature at idle, under CPU load and after cooling with an independent reading. The MSR and PCI readings can refer to the same package. |
+| 8086:51e0 | ME firmware state and error code | Compare with the state and error fields of HFSTS1 at PCI configuration offset 0x40. |
+| 8086:51a4 | SPI configuration lock | Check HSFSTS descriptor validity and lock status against firmware diagnostics. |
+
+The [processor register layout](https://github.com/torvalds/linux/blob/v6.16/drivers/thermal/intel/int340x_thermal/processor_thermal_device_pci.c)
+provides absolute degrees Celsius at BAR0 + 0x5978. The driver checks the
+temperature target at 0x599c separately. It does not change trip points, issue
+ME commands or initiate flash cycles. The CPU temperature syscall prefers
+the digital thermal sensor and falls back to the PCI reading. Invalid samples
+are omitted. PMT (a77d) and shared SRAM (51ef) have inventory names only.
+PMT requires an endpoint layout matched to its telemetry GUID.
+
+Run these register models on the host. Physical LOQ validation is pending.
+On the notebook, record the build revision, PCI IDs, bound drivers and readings
+after cold boot and a second inventory refresh. Check that an inaccessible
+device shows no sensor value.
+
+```sh
+rustc +stable --edition 2021 --test drivers/platform/intel_dts.rs -o /tmp/intel-dts
+/tmp/intel-dts
+rustc +stable --edition 2021 --test --cfg 'target_os="none"' \
+  -Aexplicit_builtin_cfgs_in_flags tests/drivers/intel_platform.rs -o /tmp/intel-platform
+/tmp/intel-platform
+```

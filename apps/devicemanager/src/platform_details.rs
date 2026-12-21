@@ -12,11 +12,12 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
         (0x8086, 0x15bf) => "Intel JHL6240 Thunderbolt 3",
         (0x8086, 0x02f0) if p.subsystem == Some([0x8086, 0x0074]) => "Intel Wi-Fi 6 AX201",
         (0x8086, 0x0d4f) => "Intel Ethernet I219-V",
-        (0x8086, 0x02ef) => "Intel PCH Shared SRAM",
-        (0x8086, 0x02e0) => "Intel Management Engine Interface",
-        (0x8086, 0x02a4) => "Intel PCH SPI Flash",
+        (0x8086, 0x02ef | 0x51ef) => "Intel PCH Shared SRAM",
+        (0x8086, 0x02e0 | 0x51e0) => "Intel Management Engine Interface",
+        (0x8086, 0x02a4 | 0x51a4) => "Intel PCH SPI Flash",
         (0x8086, 0x02f9) => "Intel PCH Thermal",
-        (0x8086, 0x1903) => "Intel Processor Thermal",
+        (0x8086, 0x1903 | 0xa71d) => "Intel Processor Thermal",
+        (0x8086, 0xa77d) => "Intel Platform Monitoring Technology",
         (0x8086, 0x1911) => "Intel GNA",
         _ => return None,
     })
@@ -104,7 +105,7 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
         }
         return;
     }
-    if !matches!(p.product, 0x02a4 | 0x02e0 | 0x02f9 | 0x1903) || !p.path.starts_with("/dev/char") {
+    if !matches!(p.product, 0x02a4 | 0x51a4 | 0x02e0 | 0x51e0 | 0x02f9 | 0x1903 | 0xa71d) || !p.path.starts_with("/dev/char") {
         return;
     }
     let fd = fs::open(&p.path, 0);
@@ -119,7 +120,7 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
     }
     let v = u32::from_le_bytes(buf);
     match p.product {
-        0x02a4 => d.add(
+        0x02a4 | 0x51a4 => d.add(
             t("SPI configuration lock", "SPI-Konfigurationssperre"),
             if v & 0x8000 != 0 {
                 t("Locked", "Gesperrt")
@@ -127,7 +128,7 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
                 t("Unlocked", "Entsperrt")
             },
         ),
-        0x02e0 => {
+        0x02e0 | 0x51e0 => {
             d.add(
                 t("ME firmware state", "ME-Firmwarezustand"),
                 format!("0x{:X}", v & 15),

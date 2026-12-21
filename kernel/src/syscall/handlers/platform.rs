@@ -23,7 +23,7 @@ use crate::drivers::i2c::I2cDevice;
 /// Write thermal readings into a user-space buffer.
 ///
 /// Each entry is 8 bytes:
-/// - byte 0: source type (0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus)
+/// - byte 0: source type (0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor)
 /// - byte 1: source id  (core index or SMBus address)
 /// - bytes 2–3: padding (zero)
 /// - bytes 4–7: temperature in 0.1 °C units (i32 LE, signed)
@@ -59,6 +59,7 @@ pub fn sys_thermal_read(buf_ptr: u64, max_count: u32) -> u32 {
             let (src_type, src_id) = match r.source {
                 ThermalSource::IntelCpu(id) => (0u8, id as u8),
                 ThermalSource::IntelPch => (4u8, 0),
+                ThermalSource::IntelProcessor => (5u8, 0),
                 ThermalSource::AmdCpu(id) => (1u8, id as u8),
                 ThermalSource::Lm75(addr) => (2u8, addr),
                 ThermalSource::Smbus(addr) => (3u8, addr),
