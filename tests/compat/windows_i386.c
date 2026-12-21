@@ -433,6 +433,7 @@ CRT int *__p___argc(void);
 CRT char ***__p___argv(void);
 CRT uint16_t ***__p___wargv(void);
 CRT int _controlfp_s(u32 *, u32, u32);
+CRT int __fpe_flt_rounds(void);
 CRT int __initialize_lconv_for_unsigned_char(void);
 static volatile u32 index = 0xffffffff;
 static const u32 value = 0x3278;
@@ -2203,7 +2204,7 @@ int mainCRTStartup(void) {
         return 15;
     u32 current, before;
     if (_controlfp_s(&before, 0, 0) || _controlfp_s(&current, 0x100, 0x300) || (current & 0x300) != 0x100 ||
-        _controlfp_s(0, before, 0x300))
+        __fpe_flt_rounds() != 3 || _controlfp_s(0, before, 0x300))
         return 16;
     u32 target[71];
     for (u32 i = 0; i < 71; i++)

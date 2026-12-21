@@ -12,6 +12,21 @@ typedef union { double x; uint64_t bits; } Real;
 #define SIGN (UINT64_C(1) << 63)
 #define INF UINT64_C(0x7ff0000000000000)
 
+// FLT_ROUNDS follows the active arithmetic unit for each Windows ABI.
+// The control registers encode nearest, down, up, truncate in that order.
+CRT int __fpe_flt_rounds(void) {
+    static const int modes[] = {1, 3, 2, 0};
+#ifdef _M_IX86
+    u16 word;
+    __asm__ volatile("fnstcw %0" : "=m"(word));
+    return modes[(word >> 10) & 3];
+#else
+    uint32_t mxcsr;
+    __asm__ volatile("stmxcsr %0" : "=m"(mxcsr));
+    return modes[(mxcsr >> 13) & 3];
+#endif
+}
+
 static double range(double value) {
     *_errno() = 34;
     return value;

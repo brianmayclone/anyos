@@ -96,6 +96,7 @@ static int test_wdupenv(void) {
 }
 #ifdef _M_X64
 __declspec(dllimport) int _controlfp_s(unsigned *, unsigned, unsigned);
+__declspec(dllimport) int __fpe_flt_rounds(void);
 static int test_sse_control(void) {
     unsigned before, current, mx, restored;
     unsigned short x87, check;
@@ -105,7 +106,10 @@ static int test_sse_control(void) {
         return 0;
     __asm__ volatile("stmxcsr %0" : "=m"(mx));
     __asm__ volatile("fnstcw %0" : "=m"(check));
-    return x87 == check && (mx & 0x7f80) == 0x3f80 &&
+    return x87 == check && (mx & 0x7f80) == 0x3f80 && __fpe_flt_rounds() == 3 &&
+           !_controlfp_s(0, 0x200, 0x300) && __fpe_flt_rounds() == 2 &&
+           !_controlfp_s(0, 0x300, 0x300) && __fpe_flt_rounds() == 0 &&
+           !_controlfp_s(0, 0, 0x300) && __fpe_flt_rounds() == 1 &&
            _controlfp_s(0, 0, 0x30000) == 22 &&
            !_controlfp_s(&restored, before, 0x31f) && before == restored;
 }

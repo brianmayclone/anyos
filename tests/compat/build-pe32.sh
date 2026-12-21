@@ -415,6 +415,7 @@ EXPORTS
  _itow_s
  _ui64tow_s
  _controlfp_s
+ __fpe_flt_rounds
  __initialize_lconv_for_unsigned_char
  towlower
  towupper
