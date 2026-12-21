@@ -61,7 +61,22 @@ impl Ports {
         LEASE
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .ok()?;
-        let port = intel_aux::Channel::active(Reserved(self))?;
+        let Some(port) = intel_aux::Channel::active(Reserved(self)) else {
+            crate::serial_println!(
+                "[DP] Intel AUX skipped: no unique powered Type-C SST route with stable HPD"
+            );
+            return None;
+        };
+        let (tc, tunnel) = port.path();
+        crate::serial_println!(
+            "[DP] Intel TC{} firmware route: {}",
+            tc,
+            if tunnel {
+                "tunneled AUX"
+            } else {
+                "DP Alt Mode"
+            }
+        );
         Some(Box::new(port))
     }
 }

@@ -241,3 +241,29 @@ Only the device line should disappear. Reattach with
 `device_add usb-tablet,bus=usb4.0,port=1,id=tablet` and refresh again.
 This exercises enumeration and removal with a synthetic SSDT and virtual
 xHCI hardware. Physical USB-C docks still need separate testing.
+
+#### USB-C display checks on hardware
+
+1. Boot once with the monitor already connected to the dock and the
+   correct input selected. Leave the notebook panel open. Record which
+   screen shows the firmware logo and which shows the anyOS desktop.
+2. Open Device Manager and look for the USB4 host interface and the USB-C
+   port. A PCI class 0C:03:40 entry means a host interface is visible.
+   A USB hub can work without one. A firmware capability describes the
+   connector even if no live link exists.
+3. In the boot log, look for `[USB4]`, `[DP]` and `Monitor detection`.
+   The graphics line identifies the PCI function used by GOP. The Intel
+   route line reports direct or tunneled AUX routing already active at
+   probe time. Successful DPCD and EDID reads identify a sink. Check the
+   picture on the monitor separately. Keep full logs and EDIDs private.
+4. Repeat with the monitor connected after login. Compare the picture,
+   keyboard input and network connectivity before and after unplugging
+   and reconnecting the dock. A picture inherited from firmware alone
+   does not verify link training or hotplug.
+
+The [USB4 path controller](../drivers/usb4/dp.rs) and
+[configuration packets](../drivers/usb4/config.rs) are tested with a
+simulated host and a single downstream router. The code requires an
+exclusive reservation including link bandwidth and credits. No hardware
+control ring or live connection manager supplies this reservation yet.
+Do not infer a working tunnel from the USB4 host entry.

@@ -78,6 +78,10 @@ impl<R: Registers> Channel<R> {
         Some(ch)
     }
 
+    pub fn path(&self) -> (u32, bool) {
+        ((self.buffer - BUFFER_A) / 0x100 - 2, self.tunneled)
+    }
+
     fn check(&self) -> Result<(), Error> {
         let live = self.regs.read(HPD) & self.hpd_mask;
         if live == 0 {

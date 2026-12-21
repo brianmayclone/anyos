@@ -102,6 +102,9 @@ fn adapter(route: u64, port: u8) -> Change {
 }
 
 impl Route {
+    pub(super) fn owns(&self, entry: Entry) -> Result<bool, Error> {
+        Ok(self.plan()?.iter().any(|c| c.entry == entry))
+    }
     fn plan(&self) -> Result<[Change; 8], Error> {
         let Self {
             source: s,

@@ -66,6 +66,7 @@ fn pci_name([class, sub, interface]: [u8; 3]) -> &'static str {
         (12, 3, 0x10) => "USB OHCI",
         (12, 3, 0x20) => "USB EHCI",
         (12, 3, 0x30) => "USB xHCI",
+        (12, 3, 0x40) => t("USB4 host interface", "USB4-Hostschnittstelle"),
         (12, 5, _) => "SMBus",
         _ => "PCI",
     }
