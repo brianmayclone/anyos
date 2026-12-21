@@ -23,15 +23,48 @@ does not invalidate a verified save or extraction.
 
 | No. | Application package | Votes | Debian version | Install | Window | Task | Evidence and limitations |
 | ---: | --- | ---: | --- | :---: | :---: | :---: | --- |
-| 1 | mousepad | 5,336 | 0.5.10-2 | ✓ | ✓ | ✓ | Created a 20-byte file and reopened the edited copy with both lines visible. On one of two exits the client returned 0 but the launcher reported a closed display and returned 1. |
+| 1 | mousepad | 5,336 | 0.5.10-2 | ✓ | ✓ | ✓ | Created a 20-byte file and reopened the edited copy with both lines visible. The false launcher failure after a successful exit was fixed in 2cc67a4a4 and retested. |
 | 2 | geany | 2,033 | 1.38-1+b1 | ✓ | ✓ | ✓ | Read the Mousepad file, appended a line, saved and exited. Toolbar icons, tab and status messages were visible. |
 | 3 | xarchiver | 4,583 | 1:0.5.4.20-2 | ✓ | ✓ | ✓ | Extracted a 32-byte TAR member using Ctrl+E. Its SHA-256 matched the input. The date column extended beyond the initial window. |
 | 4 | evince | 23,003 | 43.1-2+deb12u1 | ✓ | ✓ | ✓ | Used Page Down and Page Up. Saw red, blue and red markers with the expected page numbers. |
 | 5 | atril | 10,433 | 1.26.0-2+deb12u4 | ✓ | ✓ | ✓ | Ctrl+End and Ctrl+Home showed the correct PDF page labels and markers. |
-| 6 | eog | 6,382 | 43.2-1 | ✓ | ✓ | ✓ | Right and Left switched blue → red → blue with 57,344 marker pixels per frame. The launcher reported a closed display on exit. |
-| 7 | ristretto | 3,747 | 0.12.4-1 | ✓ | ✓ | ✓ | After dismissing two missing thumbnail service prompts, Left and Right switched red → blue → red. Main images rendered, thumbnails were missing. |
+| 6 | eog | 6,382 | 43.2-1 | ✓ | ✓ | ✓ | Right and Left switched blue → red → blue with 57,344 marker pixels per frame. Clean exit on retest after 2cc67a4a4. |
+| 7 | ristretto | 3,747 | 0.12.4-1 | ✓ | ✓ | ✓ | Fixed missing thumbnails and two service prompts by installing Tumbler (4c6ef29da). Retest showed 54,776 image and 9,608 thumbnail marker pixels and successful navigation in both directions. |
 | 8 | file-roller | 20,061 | 43.0-1 | ✓ | ✓ | ✓ | Opened a read-only TAR, chose Ctrl+E and extracted four files to /tmp. All sizes matched and three unchanged files matched host SHA-256. The Dock showed a placeholder icon. |
-| 9 | gedit | 5,483 | 44.2-1 | ✓ | ✓ | ✓ | Saved and reopened übung, confirmed by cat. Another input sequence triggered an unsupported X11 Bell request and closed the app. The Dock overlapped the bottom status bar. |
+| 9 | gedit | 5,483 | 44.2-1 | ✓ | ✓ | ✓ | Saved and reopened übung, confirmed by cat. After d5af6ffb0 an unsuccessful search also completed without the former X11 Bell failure. The Dock overlapped the bottom status bar. |
+| 10 | pluma | 2,178 | 1.26.0-1+deb12u1 | ✓ | ✓ | ✓ | Used Save As to create a writable copy with the word test. Reopened and checked the file in the shell. |
+| 11 | featherpad | 1,077 | 1.3.5-1 | ✓ | ✓ | ✓ | Typed test into a new empty document, saved and reopened the file. Verified its contents in the shell. |
+| 12 | scite | 145 | 5.3.3-1 | ✓ | ✓ | ✓ | Saved and reopened a four-byte document containing test. Verified its contents in the shell. |
+| 13 | lxterminal | 1,689 | 0.4.0-2 | ✓ | ✓ | ✗ | Window opened but the terminal stayed blank after echo 42. See #1951. |
+| 14 | xterm | 10,405 | 379-1 | ✓ | ✓ | ✓ | Ran echo 42 and read 42 in the terminal. The Dock showed a placeholder icon. |
+| 15 | sakura | 188 | 3.8.6-1 | ✓ | ✓ | ✗ | Blank terminal after echo 42. VTE reported that the PTY was invalid. See #1951. |
+| 16 | xfce4-terminal | 12,428 | 1.0.4-1 | ✓ | ✓ | ✗ | Only the cursor appeared after echo 42. See #1951. |
+| 17 | galculator | 1,081 | 2.1.4-1.2 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
+| 18 | mate-calc | 1,287 | 1.26.0-1 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
+| 19 | speedcrunch | 198 | 0.12.0-6 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
+| 20 | qalculate-gtk | 412 | 4.5.1-1 | ✓ | ✓ | ✗ | Black window followed by a segmentation fault before calculation. See #1952. |
+| 21 | gpicview | 764 | 0.2.5-3+b2 | ✓ | ✓ | ✓ | Switched red → blue → red with 57,344 marker pixels per image. |
+| 22 | viewnior | 144 | 1.6-1+b3 | ✓ | ✓ | ✓ | Switched blue → red → blue with 57,286 marker pixels per image. |
+| 23 | gthumb | 941 | 3:3.12.2-3+b1 | ✓ | ✗ | ✗ | Startup stalled in GStreamer plugin discovery. See #1953. |
+| 24 | mupdf | 345 | 1.21.1+ds2-1+deb12u1 | ✓ | ✓ | ✓ | Page Down and Page Up showed red → blue → red with 35,523, 35,545 and 35,523 marker pixels. |
+| 25 | xpdf | 637 | 3.04+git20220601-1+b2 | ✓ | ✗ | ✗ | Retested after the SetCloseDownMode fix in 24677b7d7. Now blocked creating an X11 drawable. |
+| 26 | thunar | 20,373 | 4.18.4-1 | ✓ | ✓ | ✓ | Opened /tmp/demo and used F2 to rename file.txt to one.txt. PCManFM read the new name. |
+| 27 | pcmanfm | 2,848 | 1.3.2-1 | ✓ | ✓ | ✓ | Renamed one.txt to two.txt in the rename dialog. Caja read the new name. |
+| 28 | caja | 5,637 | 1.26.1-1+deb12u1 | ✓ | ✓ | ✓ | Renamed two.txt to three.txt in place. The extension remained intact. |
+| 29 | xfe | 116 | 1.45-2 | ✓ | ✗ | ✗ | X11 rejected a drawable during startup. |
+| 30 | engrampa | 5,107 | 1.26.0-1+deb12u2 | ✓ | ✓ | ✓ | Extracted the TAR to /tmp/demo with Ctrl+E. The SHA-256 of note.txt matched the input. |
+| 31 | nedit | 123 | 1:5.7-3 | ✓ | ✗ | ✗ | Startup stopped at an unsupported X11 image format. |
+| 32 | sxiv | 148 | 26-1 | ✓ | ✓ | ✓ | Opened copies in /tmp. The n and p keys switched red → blue → red with 57,344 marker pixels. |
+| 33 | qiv | 143 | 2.3.3-1 | ✓ | ✓ | ✓ | Space and Backspace switched blue → red → blue with 57,286 marker pixels. |
+| 34 | geeqie | 879 | 1:2.0.1-8+b1 | ✓ | ✓ | ✓ | Opened /tmp copies and switched red → blue → red with 57,344 marker pixels. The original files in /opt showed broken-image symbols. |
+| 35 | lximage-qt | 621 | 1.2.0-2 | ✓ | ✓ | ✓ | Displayed both images with 57,344 marker pixels each. The menus worked but toolbar icons were missing. |
+| 36 | qpdfview | 792 | 0.5.0+ds-2 | ✓ | ✓ | ✓ | Ctrl+End and Ctrl+Home showed red → blue → red with 35,777, 35,798 and 35,777 marker pixels. |
+| 37 | zathura | 731 | 0.5.2-1 | ✓ | ✓ | ✓ | Shift+G and gg showed red → blue → red with 45,513, 45,560 and 45,513 marker pixels. |
+| 38 | qterminal | 2,197 | 1.2.0-2 | ✓ | ✓ | ✓ | Ran echo 42 and saw 42 followed by a new shell prompt. The Dock showed a placeholder icon. |
+| 39 | rxvt-unicode | 723 | 9.30-2+b4 | ✓ | ✓ | ✓ | The missing FONT property was fixed in cd3a11da7. On retest urxvt displayed 42 and a new prompt. X_GrabButton still reported BadMatch. |
+| 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✗ | Reported an inappropriate ioctl when opening a PTY. See #1951. |
+| 41 | kcalc | 6,105 | 4:22.12.3-1 | ✓ | ✓ | ✓ | Entered 7 × 6 using the main keyboard and saw 42. The keypad multiply key was ignored. |
+| 44 | gucharmap | 609 | 1:15.0.2-1 | ✓ | ✓ | ✓ | Searched for euro sign and selected U+20AC. The copy field displayed €. Some other currency glyphs had placeholders. |
 
 ## Candidates awaiting verification
 
@@ -40,41 +73,8 @@ have downloaded it during a group install.
 
 | No. | Application package | Votes | Planned check |
 | ---: | --- | ---: | --- |
-| 10 | pluma | 2,178 | Save and reopen a text document |
-| 11 | featherpad | 1,077 | Save and reopen a text document |
-| 12 | scite | 145 | Save and reopen a text document |
-| 13 | lxterminal | 1,689 | Run a command and verify its output |
-| 14 | xterm | 10,405 | Run a command and verify its output |
-| 15 | sakura | 188 | Run a command and verify its output |
-| 16 | xfce4-terminal | 12,428 | Run a command and verify its output |
-| 17 | galculator | 1,081 | Evaluate an expression and verify the result |
-| 18 | mate-calc | 1,287 | Evaluate an expression and verify the result |
-| 19 | speedcrunch | 198 | Evaluate an expression and verify the result |
-| 20 | qalculate-gtk | 412 | Evaluate an expression and verify the result |
-| 21 | gpicview | 764 | Switch between two marked images |
-| 22 | viewnior | 144 | Switch between two marked images |
-| 23 | gthumb | 941 | Switch between two marked images |
-| 24 | mupdf | 345 | Navigate a two-page PDF |
-| 25 | xpdf | 637 | Navigate a two-page PDF |
-| 26 | thunar | 20,373 | Browse and rename a test file |
-| 27 | pcmanfm | 2,848 | Browse and rename a test file |
-| 28 | caja | 5,637 | Browse and rename a test file |
-| 29 | xfe | 116 | Browse and rename a test file |
-| 30 | engrampa | 5,107 | Extract and verify a local archive |
-| 31 | nedit | 123 | Save and reopen a text document |
-| 32 | sxiv | 148 | Switch between two marked images |
-| 33 | qiv | 143 | Switch between two marked images |
-| 34 | geeqie | 879 | Switch between two marked images |
-| 35 | lximage-qt | 621 | Switch between two marked images |
-| 36 | qpdfview | 792 | Navigate a two-page PDF |
-| 37 | zathura | 731 | Navigate a two-page PDF |
-| 38 | qterminal | 2,197 | Run a command and verify its output |
-| 39 | rxvt-unicode | 723 | Run a command and verify its output |
-| 40 | mate-terminal | 3,475 | Run a command and verify its output |
-| 41 | kcalc | 6,105 | Evaluate an expression and verify the result |
 | 42 | meld | 1,546 | Compare two files and locate the changed line |
 | 43 | diffuse | 79 | Compare two files and locate the changed line |
-| 44 | gucharmap | 609 | Find and select a Unicode character |
 | 45 | putty | 491 | Save and reopen a local connection profile |
 | 46 | filezilla | 2,092 | Save and reopen a local connection profile |
 | 47 | gnome-2048 | 747 | Make a move and verify the board changes |
@@ -120,12 +120,28 @@ including the command and index download. The guest used the two-page
 three files and a seven-byte text document used for the gedit check.
 
 ```sh
-lxe apt install -y evince eog ristretto atril file-roller gedit
+lxe apt install -y evince eog ristretto tumbler atril file-roller gedit
 lxe ldconfig
 ```
 
 Evince rendered 35,518 red pixels on page one, 35,534 blue pixels on
 page two and the original red count after returning. Atril displayed
-both full page labels and updated its page count. In Ristretto the image
+both full page labels and updated its page count. In the first Ristretto run the image
 area changed between 44,748 red and 44,748 blue pixels after dismissing
 the thumbnail prompts.
+Installing Tumbler alongside Ristretto resolved both prompts. The Store
+now requests it automatically for that workflow.
+
+## Further checks
+
+For each terminal, enter `echo 42` and check for both the output and
+a new shell prompt. For calculators, use the numeric keypad multiply key.
+The file manager tests share a temporary directory with a single empty
+text document. Rename it in each successive application to verify that
+the change persists outside the window. All tests use disposable files.
+
+Some retests use a private build of the LXE X11 launcher on the same
+base disk. The relevant change is identified in each corrected row.
+The guest runs for [VTE](https://github.com/brianmayclone/anyos/issues/1951),
+[Qalculate](https://github.com/brianmayclone/anyos/issues/1952) and
+[gThumb](https://github.com/brianmayclone/anyos/issues/1953) remain open.
