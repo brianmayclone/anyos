@@ -41,6 +41,7 @@ int sd_bus_reply_method_return(sd_bus_message *, const char *, ...);
 int sd_bus_reply_method_errorf(sd_bus_message *, const char *, const char *, ...);
 const char *sd_bus_message_get_sender(sd_bus_message *);
 const char *sd_bus_message_get_path(sd_bus_message *);
+int sd_bus_message_is_signal(sd_bus_message *, const char *, const char *);
 int sd_bus_message_is_method_call(sd_bus_message *, const char *, const char *);
 int sd_bus_message_read(sd_bus_message *, const char *, ...);
 int sd_bus_message_enter_container(sd_bus_message *, char, const char *);

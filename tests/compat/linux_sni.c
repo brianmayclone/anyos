@@ -23,7 +23,9 @@ static int item(sd_bus_message *m, void *data, sd_bus_error *error) {
     if (!sd_bus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "Get")) return 0;
     const char *interface, *key;
     TRY(sd_bus_message_read(m, "ss", &interface, &key));
-    if (strcmp(interface, SNI) || strcmp(key, "IconPixmap")) return 0;
+    if (strcmp(interface, SNI)) return 0;
+    if (!strcmp(key, "Status")) return sd_bus_reply_method_return(m, "v", "s", "Active");
+    if (strcmp(key, "IconPixmap")) return 0;
     uint8_t icon[32 * 32 * 4];
     for (unsigned i = 0; i < sizeof icon; i += 4)
         memcpy(icon+i, clicked ? "\xff\xff\x40\x50" : "\xff\x10\xc9\x8b", 4);
@@ -71,6 +73,18 @@ int main(int argc, char **argv) {
     TRY(sd_bus_flush(bus));
     sleep(4);
     if (*name != '/') {
+        TRY(sd_bus_emit_signal(bus, PATH, SNI, "NewStatus", "s", "Passive"));
+        TRY(sd_bus_flush(bus));
+        sleep(2);
+        TRY(sd_bus_emit_signal(bus, PATH, SNI, "NewStatus", "s", "Active"));
+        done = 0;
+        for (int i = 0; !done && i < 40; ++i) {
+            int n = sd_bus_process(bus, NULL);
+            if (n < 0) return 1;
+            if (!n) TRY(sd_bus_wait(bus, 250000));
+        }
+        TRY(sd_bus_flush(bus));
+        sleep(3);
         TRY(sd_bus_release_name(bus, name));
         sleep(2);
     }

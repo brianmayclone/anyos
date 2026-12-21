@@ -499,7 +499,8 @@ launch path. The private bus shuts down when the application exits.
 The LXE tray helper presents up to eight KDE StatusNotifierItem pixmaps
 per private bus in the anyOS menu bar. It accepts object paths and owned
 service names, handles a left click via `Activate`, updates artwork on
-`NewIcon` and removes the icon when the owner leaves. Icon names without
+`NewIcon` and removes the icon when the owner leaves. Passive items stay
+registered but hidden until they become active again. Icon names without
 pixmaps, context menus and the separate freedesktop namespace remain
 unsupported. Native XEmbed clients continue to work independently.
 

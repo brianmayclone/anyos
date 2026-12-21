@@ -307,6 +307,9 @@ def verify_tray(guest, qmp, sni=None):
         check(locate(red) == center, "icon moved on update")
         guest.screenshot(label + "-update")
         locate(red, removed=True)
+        if sni:
+            check(locate(red) == center, "icon missing after passive/active transition")
+            locate(red, removed=True)
         guest.wait(guest.done, 10)
         print(f"PASS {label}: click, tray update and cleanup")
     finally:

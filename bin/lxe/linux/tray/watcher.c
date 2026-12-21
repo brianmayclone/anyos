@@ -31,18 +31,25 @@ struct item {
     xcb_window_t window;
     xcb_gcontext_t gc;
     xcb_colormap_t map;
-    sd_bus_slot *pending;
-    int refresh;
+    sd_bus_slot *pending, *status;
+    int refresh, passive;
 };
 static struct item items[LIMIT];
 
-static void remove_item(struct item *item) {
-    sd_bus_slot_unref(item->pending);
+static void hide(struct item *item) {
+    item->pending = sd_bus_slot_unref(item->pending);
+    item->refresh = 0;
     if (item->window) {
         xcb_destroy_window(x, item->window);
         xcb_free_gc(x, item->gc);
         xcb_free_colormap(x, item->map);
+        item->window = 0;
     }
+}
+
+static void remove_item(struct item *item) {
+    sd_bus_slot_unref(item->status);
+    hide(item);
     sd_bus_emit_signal(bus, PATH, WATCHER, "StatusNotifierItemUnregistered", "s", item->id);
     memset(item, 0, sizeof *item);
 }
@@ -119,6 +126,7 @@ static int pixmap(sd_bus_message *m, void *data, sd_bus_error *error) {
 }
 
 static void refresh(struct item *item) {
+    if (item->passive || item->status) return;
     if (item->pending) {
         item->refresh = 1;
         return;
@@ -127,13 +135,34 @@ static void refresh(struct item *item) {
                              PROPS, "Get", pixmap, item, "ss", SNI, "IconPixmap");
 }
 
-static int new_icon(sd_bus_message *m, void *data, sd_bus_error *error) {
+static void visibility(struct item *item, const char *status) {
+    item->status = sd_bus_slot_unref(item->status);
+    item->passive = status && !strcmp(status, "Passive");
+    if (item->passive) hide(item);
+    else refresh(item);
+}
+
+static int initial_status(sd_bus_message *m, void *data, sd_bus_error *error) {
+    (void)error;
+    const char *value = NULL;
+    if (sd_bus_message_enter_container(m, 'v', "s") > 0)
+        sd_bus_message_read(m, "s", &value);
+    visibility(data, value);
+    return 1;
+}
+
+static int item_signal(sd_bus_message *m, void *data, sd_bus_error *error) {
     (void)data; (void)error;
     const char *sender = sd_bus_message_get_sender(m);
     const char *path = sd_bus_message_get_path(m);
-    for (int i = 0; sender && path && i < LIMIT; ++i)
-        if (!strcmp(items[i].owner, sender) && !strcmp(items[i].path, path))
-            refresh(&items[i]);
+    const char *status = NULL;
+    if (sd_bus_message_is_signal(m, SNI, "NewStatus") > 0 &&
+        sd_bus_message_read(m, "s", &status) <= 0) return 0;
+    for (int i = 0; sender && path && i < LIMIT; ++i) {
+        if (strcmp(items[i].owner, sender) || strcmp(items[i].path, path)) continue;
+        if (status) visibility(&items[i], status);
+        else refresh(&items[i]);
+    }
     return 0;
 }
 
@@ -226,7 +255,9 @@ static int watcher(sd_bus_message *m, void *data, sd_bus_error *error) {
     snprintf(slot->id, sizeof slot->id, "%s%s", name, path);
     int rc = sd_bus_reply_method_return(m, "");
     sd_bus_emit_signal(bus, PATH, WATCHER, "StatusNotifierItemRegistered", "s", slot->id);
-    refresh(slot);
+    if (sd_bus_call_method_async(bus, &slot->status, slot->owner, slot->path,
+                                 PROPS, "Get", initial_status, slot, "ss", SNI, "Status") < 0)
+        refresh(slot);
     return rc;
 }
 
@@ -260,7 +291,8 @@ int main(void) {
         sd_bus_add_object(bus, NULL, PATH, watcher, NULL) < 0 ||
         sd_bus_add_match(bus, NULL, "type='signal',sender='org.freedesktop.DBus',"
                          "interface='org.freedesktop.DBus',member='NameOwnerChanged'", changed, NULL) < 0 ||
-        sd_bus_add_match(bus, NULL, "type='signal',interface='" SNI "',member='NewIcon'", new_icon, NULL) < 0 ||
+        sd_bus_add_match(bus, NULL, "type='signal',interface='" SNI "',member='NewIcon'", item_signal, NULL) < 0 ||
+        sd_bus_add_match(bus, NULL, "type='signal',interface='" SNI "',member='NewStatus'", item_signal, NULL) < 0 ||
         sd_bus_request_name(bus, WATCHER, 0) < 0) return 1;
     signal(SIGPIPE, SIG_IGN);
     (void)write(STDOUT_FILENO, "1", 1);
