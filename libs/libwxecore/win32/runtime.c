@@ -1499,6 +1499,39 @@ int WIN(LoadStringW, 16) LoadStringW(u32 module, u32 id, u16 *out, int cap) {
     return count;
 }
 
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+int WIN(LoadStringA, 16) LoadStringA(u32 module, u32 id, char *out, int cap) {
+    if (!out || cap <= 0) {
+        SetLastError(87);
+        return 0;
+    }
+    out[0] = 0;
+    // RT_STRING entries are length-prefixed and may contain embedded NULs.
+    const u16 *text = NULL;
+    int units = LoadStringW(module, id, (u16 *)&text, 0);
+    if (units <= 0 || !text || cap == 1) return 0;
+    int bytes = WideCharToMultiByte(0, 0, text, units, NULL, 0, NULL, NULL);
+    if (bytes <= 0) return 0;
+    char *buf = bytes < cap ? out : malloc(bytes);
+    if (!buf) {
+        SetLastError(8);
+        return 0;
+    }
+    int n = WideCharToMultiByte(0, 0, text, units, buf, bytes, NULL, NULL);
+    if (buf != out) {
+        if (n >= cap) {
+            n = cap - 1;
+            // Do not split a UTF-8 character at the WXE ACP buffer boundary.
+            while (n && (buf[n] & 0xc0) == 0x80) --n;
+        }
+        if (n > 0) __builtin_memcpy(out, buf, n);
+        free(buf);
+    }
+    if (n <= 0) return 0;
+    out[n] = 0;
+    return n;
+}
+
 size_t __stdcall HeapSize(uintptr_t, u32, const void *);
 void *WIN(HeapReAlloc, 16) HeapReAlloc(u32 heap, u32 flags, void *p, u32 n) {
     if (!p || (flags & ~25u)) {
@@ -1581,6 +1614,22 @@ int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) 
 int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) { return MoveFileExW(from, to, 2); }
 int WIN(RemoveDirectoryW, 4) RemoveDirectoryW(const u16 *name) { return wxe_call(0x2b4, U(name), 0, 0, 0); }
 int WIN(DeleteFileW, 4) DeleteFileW(const u16 *name) { return wxe_call(0x29a, U(name), 0, 0, 0); }
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+int WIN(RemoveDirectoryA, 4) RemoveDirectoryA(const char *name) {
+    u16 path[1024];
+    if (!MultiByteToWideChar(0, 0, name, -1, path, 1024)) return 0;
+    return RemoveDirectoryW(path);
+}
+int WIN(SetCurrentDirectoryA, 4) SetCurrentDirectoryA(const char *name) {
+    u16 path[1024];
+    if (!MultiByteToWideChar(0, 0, name, -1, path, 1024)) return 0;
+    return SetCurrentDirectoryW(path);
+}
+int WIN(DeleteFileA, 4) DeleteFileA(const char *name) {
+    u16 path[1024];
+    if (!MultiByteToWideChar(0, 0, name, -1, path, 1024)) return 0;
+    return DeleteFileW(path);
+}
 int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs) {
     if (attrs && attrs[0] != 12) {
         SetLastError(87);
@@ -1701,6 +1750,12 @@ int WIN(GetDiskFreeSpaceW, 20)
 int WIN(GetDiskFreeSpaceExW, 16)
     GetDiskFreeSpaceExW(const u16 *dir, uint64_t *available, uint64_t *total, uint64_t *free_bytes) {
     return wxe_call(0x2a9, U(dir), U(available), U(total), U(free_bytes));
+}
+int WIN(GetDiskFreeSpaceExA, 16)
+    GetDiskFreeSpaceExA(const char *dir, uint64_t *available, uint64_t *total, uint64_t *free_bytes) {
+    u16 path[1024];
+    if (dir && !MultiByteToWideChar(0, 0, dir, -1, path, 1024)) return 0;
+    return GetDiskFreeSpaceExW(dir ? path : NULL, available, total, free_bytes);
 }
 u32 WIN(GetFileSize, 8) GetFileSize(u32 h, u32 *hi) { return wxe_call(0x260, h, U(hi), 0, 0); }
 u32 WIN(SetFilePointer, 16) SetFilePointer(u32 h, int offset, int *hi, u32 method) {

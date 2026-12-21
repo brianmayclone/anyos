@@ -4,6 +4,7 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetLastError@0 ExitProcess@4 CreateDirectoryW@8 \
+    CreateDirectoryA@8 SetCurrentDirectoryA@4 RemoveDirectoryA@4 DeleteFileA@4 GetDiskFreeSpaceExA@16 \
     GetFileAttributesW@4 CreateFileW@28 CloseHandle@4 >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS InitializeSecurityDescriptor@8 \
     SetSecurityDescriptorDacl@16 SetSecurityDescriptorOwner@12 >"$work/advapi32.def"

@@ -71,6 +71,10 @@ u32 WIN(GetCurrentDirectoryA, 8) GetCurrentDirectoryA(u32 cap, char *out) {
     return query_string(path, out, cap);
 }
 
+#else
+int __stdcall CreateDirectoryW(const u16 *, const void *);
+#endif
+
 int WIN(CreateDirectoryA, 8) CreateDirectoryA(const char *path, const void *security) {
     u16 wide[1024];
     if (!path) {
@@ -80,7 +84,6 @@ int WIN(CreateDirectoryA, 8) CreateDirectoryA(const char *path, const void *secu
     if (!MultiByteToWideChar(0, 0, path, -1, wide, 1024)) return 0;
     return CreateDirectoryW(wide, security);
 }
-#endif
 
 u32 WIN(GetTempPathA, 8) GetTempPathA(u32 cap, char *out) {
     u16 path[261];

@@ -15,7 +15,27 @@ API int InitializeSecurityDescriptor(void *, U);
 API int SetSecurityDescriptorDacl(void *, int, void *, int);
 API int SetSecurityDescriptorOwner(void *, void *, int);
 
+API int CreateDirectoryA(const char *, const U *);
+API int SetCurrentDirectoryA(const char *);
+API int RemoveDirectoryA(const char *);
+API int DeleteFileA(const char *);
+API int GetDiskFreeSpaceExA(const char *, uint64_t *, uint64_t *, uint64_t *);
+
 void mainCRTStartup(void) {
+    uint64_t total, available, remaining;
+    if (!GetDiskFreeSpaceExA("C:\\", &available, &total, &remaining) ||
+        !total || available > remaining || remaining > total ||
+        !GetDiskFreeSpaceExA(0, 0, &total, 0) || !total)
+        ExitProcess(7);
+    if (!CreateDirectoryA("trial1989", 0) || !SetCurrentDirectoryA("trial1989"))
+        ExitProcess(8);
+    U temp = CreateFileW(L"t\u00e9st.tmp", 0x40000000, 0, 0, 1, 0, 0);
+    if (temp == UINT32_MAX || !CloseHandle(temp) || !DeleteFileA("t\xc3\xa9st.tmp") ||
+        DeleteFileA("t\xc3\xa9st.tmp") || GetFileAttributesW(L"t\u00e9st.tmp") != UINT32_MAX)
+        ExitProcess(9);
+    if (!SetCurrentDirectoryA("..") || !RemoveDirectoryA("trial1989"))
+        ExitProcess(10);
+
     // All grants inherit to files and directories.
     U acl[] = {
         0x00480002, 3,
