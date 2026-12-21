@@ -16,6 +16,30 @@ mod execlists;
 #[path = "native.rs"]
 pub(crate) mod native;
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_FALLBACK: core::cell::Cell<Option<&'static str>> = const { core::cell::Cell::new(None) };
+}
+
+/// Last diagnostic for the integrated Intel display (00:02.0). Reading
+/// this never acquires the GPU mutex or accesses PCI/MMIO.
+pub(crate) fn fallback_reason() -> Option<&'static str> {
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    { *native::FALLBACK.lock() }
+    #[cfg(all(not(target_arch = "x86_64"), not(test)))]
+    { None }
+    #[cfg(test)]
+    { TEST_FALLBACK.get() }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn lost_blitter(reason: &'static str) {
+    #[cfg(not(test))]
+    { *native::FALLBACK.lock() = Some(reason); }
+    #[cfg(test)]
+    TEST_FALLBACK.set(Some(reason));
+}
+
 /// A render-only adapter may have no connection to the panel. Require
 /// explicit GOP ownership before the HAL tries a non-VGA display.
 pub fn owns_non_vga_display(pci: &PciDevice) -> bool {

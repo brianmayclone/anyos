@@ -23,6 +23,8 @@ pub struct AdapterInfo {
 const _: () = assert!(core::mem::size_of::<AdapterInfo>() == 44);
 
 pub const STATS: u32 = 10;
+/// Static diagnostic text for the Intel boot display (00:02.0).
+pub const INTEL_FALLBACK: u32 = 11;
 pub const UNKNOWN: u64 = u64::MAX;
 
 /// Snapshot for one PCI function. Only actual hardware sampling may supply

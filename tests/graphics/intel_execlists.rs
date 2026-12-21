@@ -51,6 +51,7 @@ impl Mock {
             (0x70180, if bdw { 0x98000000 } else { 0x84000000 }),
             (0x70188, if bdw { FB.pitch } else { FB.pitch / 64 }),
             (0x70190, (FB.height - 1) << 16 | (FB.width - 1)),
+            (0x7019c, 0x200000),
             (0x701ac, 0x200000),
         ]);
         Self(Arc::new(Mutex::new(State {
@@ -195,7 +196,9 @@ impl LogicalIo for Mock {
 
 #[test]
 fn desktop_mobile_and_uhd_use_logical_rings_and_private_translations() {
-    for id in [0x1616, 0x1916, 0x5916, 0x3e92, 0x9b41, 0x9bc4, 0x8a52, 0x8a56] {
+    for id in [
+        0x1616, 0x1916, 0x5916, 0x3e92, 0x9b41, 0x9bc4, 0x8a52, 0x8a56,
+    ] {
         let bdw = id == 0x1616;
         let io = Mock::new(bdw);
         let mut blit = probe(
@@ -235,7 +238,10 @@ fn incomplete_csb_and_wrong_context_quarantine_pages_even_if_fence_matches() {
         let io = Mock::new(false);
         io.0.lock().unwrap().timeout = stall;
         io.0.lock().unwrap().wrong_context = !stall;
-        assert!(probe(&DEV, &FB, io.clone()).is_none());
+        assert_eq!(
+            probe(&DEV, &FB, io.clone()).err(),
+            Some("scratch fill did not complete")
+        );
         let m = io.0.lock().unwrap();
         assert!(m.retained);
         assert_eq!(m.submissions, 1);
@@ -266,7 +272,20 @@ fn rejects_active_engine_foreign_mappings_bad_pixels_and_bad_power_before_accele
                 _ => m.bad_readback = true,
             }
         }
-        assert!(probe(&DEV, &FB, io.clone()).is_none());
+        let reason = probe(&DEV, &FB, io.clone()).err().unwrap();
+        assert_eq!(
+            reason,
+            [
+                "GT forcewake unavailable",
+                "engine busy or already configured",
+                "no matching stable linear plane",
+                "invalid scanout GGTT entry",
+                "duplicate scanout frames",
+                "GGTT unreadable or aliases DMA pages",
+                "incompatible private PAT",
+                "scratch fill readback mismatch",
+            ][fault]
+        );
         let m = io.0.lock().unwrap();
         assert!(!m.retained);
         assert_eq!(m.submissions, if fault == 7 { 1 } else { 0 });
@@ -291,11 +310,11 @@ fn unrelated_devices_and_foreign_panel_do_not_touch_registers() {
         },
     ] {
         let io = Mock::new(false);
-        assert!(probe(&dev, &FB, io.clone()).is_none());
+        assert!(probe(&dev, &FB, io.clone()).is_err());
         assert_eq!(io.0.lock().unwrap().writes, 0);
     }
     let io = Mock::new(false);
-    assert!(probe(&DEV, &SCREEN, io.clone()).is_none());
+    assert!(probe(&DEV, &SCREEN, io.clone()).is_err());
     assert_eq!(io.0.lock().unwrap().writes, 0);
 }
 
@@ -331,7 +350,7 @@ fn ownership_loss_never_restores_someone_elses_mappings() {
 fn unreadable_mode_and_incompatible_gpus_are_never_programmed() {
     let io = Mock::new(false);
     io.0.lock().unwrap().regs.insert(MODE, u32::MAX);
-    assert!(probe(&DEV, &FB, io.clone()).is_none());
+    assert!(probe(&DEV, &FB, io.clone()).is_err());
     let m = io.0.lock().unwrap();
     assert_eq!(m.regs[&MODE], u32::MAX);
     assert_eq!(m.regs[&MASK], 0x1234);
@@ -348,7 +367,7 @@ fn live_plane_change_releases_power_before_next_submission() {
         "Intel firmware framebuffer",
         "intel",
         "Intel",
-        |pci, fb| probe(pci, fb, io.clone()),
+        |pci, fb| probe(pci, fb, io.clone()).ok(),
     ));
     crate::ACTIVE.with_borrow_mut(|g| {
         let gpu = g.as_mut().unwrap();
@@ -359,6 +378,10 @@ fn live_plane_change_releases_power_before_next_submission() {
             m.regs.insert(0x701ac, 0x400000);
         }
         assert!(!gpu.has_accel());
+        assert_eq!(
+            super::super::fallback_reason(),
+            Some("BCS queue or scanout ownership lost")
+        );
         assert!(!gpu.accel_fill_rect(1, 1, 1, 1, 1));
         let m = io.0.lock().unwrap();
         assert_eq!(m.submissions, 3);
@@ -387,7 +410,7 @@ fn ice_lake_respects_fuses_and_foreign_queue_contents() {
     ] {
         let io = Mock::new(false);
         io.0.lock().unwrap().regs.insert(reg, value);
-        assert!(probe(&dev, &FB, io.clone()).is_none());
+        assert!(probe(&dev, &FB, io.clone()).is_err());
         let m = io.0.lock().unwrap();
         assert_eq!(m.regs[&reg], value);
         assert_eq!(m.submissions, 0);
@@ -432,4 +455,67 @@ fn ice_lake_foreign_slot_after_probe_quarantines_context() {
     assert_eq!(m.regs[&ELSQ], 0xabc000);
     assert_eq!(m.submissions, 3);
     assert!(m.retained);
+}
+
+const COMET: PciDevice = PciDevice {
+    device_id: 0x9b41,
+    ..DEV
+};
+
+#[test]
+fn comet_lake_rebuilds_full_non_render_context_before_reuse() {
+    let mut io = Mock::new(false);
+    let mut engine = probe(&COMET, &FB, io.clone()).unwrap();
+    // Simulate old engine-save data in the tail beyond the first five lines.
+    for i in 80..=170 {
+        io.store(REGS, i, 0xffff_ffff);
+    }
+    assert!(engine.fill(2, 2, 3, 3, 0xff00ff00));
+    assert_eq!(io.load(REGS, 80), 0);
+    assert_eq!(io.load(REGS, 81), 0x11001057);
+    assert_eq!(io.load(REGS, 82), 0x22028);
+    assert_eq!(io.load(REGS, 84), 0x2209c);
+    assert_eq!(io.load(REGS, 85), 0x01000000);
+    assert_eq!(io.load(REGS, 102), 0x2241c);
+    for i in 0..32 {
+        assert_eq!(io.load(REGS, 104 + 2 * i), 0x22600 + 4 * i as u32);
+        assert_eq!(io.load(REGS, 105 + 2 * i), 0);
+    }
+    assert_eq!(io.load(REGS, 168), 0x22068);
+    assert_eq!(io.load(REGS, 169), 0);
+    assert_eq!(io.load(REGS, 170), 0x05000000);
+}
+
+#[test]
+fn comet_lake_reports_refusal_stage_without_submitting_work() {
+    for (reg, value, reason) in [
+        (0x7019c, 0x400000, "no matching stable linear plane"),
+        (0x7019c, 0x200004, "no matching stable linear plane"),
+        (MI, 0x300, "engine busy or already configured"),
+        (PRIVATE_PAT, 0, "incompatible private PAT"),
+    ] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.insert(reg, value);
+        assert_eq!(probe(&COMET, &FB, io.clone()).err(), Some(reason));
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.submissions, 0);
+        assert!(m.gtt[256..263].iter().all(|&pte| pte == 0));
+        assert!(!m.retained);
+    }
+}
+
+#[test]
+fn pending_flip_stops_blits_before_live_address_changes() {
+    let io = Mock::new(false);
+    let mut blit = probe(&COMET, &FB, io.clone()).unwrap();
+    io.0.lock().unwrap().regs.insert(0x7019c, 0x400000);
+    assert!(!blit.ready());
+    assert_eq!(
+        super::super::fallback_reason(),
+        Some("BCS queue or scanout ownership lost")
+    );
+    io.0.lock().unwrap().regs.insert(0x7019c, 0x200000);
+    assert!(!blit.ready());
+    assert!(!blit.copy(10, 10, 20, 20, 5, 5));
+    assert_eq!(io.0.lock().unwrap().submissions, 3);
 }

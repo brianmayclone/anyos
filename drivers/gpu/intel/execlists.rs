@@ -170,7 +170,10 @@ impl<H: LogicalIo> Logical<H> {
         let p = self.plane;
         // SURF may hold a pending flip. SURFLIVE is the current fetch
         // address. Refuse asynchronous flips and non-zero panning.
-        if self.io.read(p + 0x2c) != self.start || self.io.read(p + 0x24) != 0 {
+        if self.io.read(p + 0x1c) != self.start
+            || self.io.read(p + 0x2c) != self.start
+            || self.io.read(p + 0x24) != 0
+        {
             return false;
         }
         let ctl = self.io.read(p);
@@ -263,17 +266,17 @@ impl<H: LogicalIo> Logical<H> {
         self.io.read(INVALIDATE) != u32::MAX
     }
 
-    fn reserve(&mut self) -> bool {
+    fn reserve(&mut self) -> Result<(), &'static str> {
         // Never change global PAT on a live display. Require coherent LLC WB.
         let pat = self.io.read(PRIVATE_PAT);
         if pat == u32::MAX || !matches!(pat & 15, 7 | 15) {
-            return false;
+            return Err("incompatible private PAT");
         }
         let first = (self.start / PAGE) as usize;
         let count = self.length.div_ceil(PAGE) as usize;
         let mut frames = Vec::new();
         if frames.try_reserve_exact(count).is_err() {
-            return false;
+            return Err("no scanout frame list");
         }
         let mut free = 0;
         for i in 0..PTE_COUNT {
@@ -282,11 +285,11 @@ impl<H: LogicalIo> Logical<H> {
             if pte == u64::MAX
                 || (pte & 1 != 0 && phys.wrapping_sub(self.phys(0)) < PAGES as u64 * 4096)
             {
-                return false;
+                return Err("GGTT unreadable or aliases DMA pages");
             }
             if (first..first + count).contains(&i) {
                 if pte & 1 == 0 || pte & 2 != 0 || phys == 0 || phys >= 1 << 39 {
-                    return false;
+                    return Err("invalid scanout GGTT entry");
                 }
                 frames.push(phys);
                 self.map_pixel(i, phys);
@@ -301,12 +304,14 @@ impl<H: LogicalIo> Logical<H> {
             }
         }
         frames.sort_unstable();
-        if self.ring == 0
-            || frames.windows(2).any(|p| p[0] == p[1])
-            || !self.pristine()
-            || !self.panel()
-        {
-            return false;
+        if frames.windows(2).any(|p| p[0] == p[1]) {
+            return Err("duplicate scanout frames");
+        }
+        if !self.pristine() || !self.panel() {
+            return Err("engine or scanout changed");
+        }
+        if self.ring == 0 {
+            return Err("no contiguous GGTT space");
         }
         self.table(ROOT, 0, self.phys(PDP));
         self.table(PDP, 0, self.phys(PD));
@@ -318,16 +323,16 @@ impl<H: LogicalIo> Logical<H> {
         for p in 0..ROOT {
             let i = self.ring as usize / 4096 + p;
             if self.io.pte(i) != 0 {
-                return false;
+                return Err("GGTT reservation changed");
             }
             let entry = self.phys(p) | 1;
             self.io.map(i, entry);
             self.mapped += 1;
             if self.io.pte(i) != entry {
-                return false;
+                return Err("GGTT write did not stick");
             }
         }
-        self.invalidate()
+        self.invalidate().then_some(()).ok_or("GGTT flush failed")
     }
 
     fn enable(&mut self) -> bool {
@@ -383,10 +388,13 @@ impl<H: LogicalIo> Logical<H> {
     }
 
     fn context(&mut self, bytes: u32) {
-        // Five cache lines of logical ring state follow the private HWS.
+        // Gen9 BCS also saves engine state beyond the first five cache
+        // lines. Rebuild that area too, even on a reused logical context.
         // We restore no previous engine payload. Firmware and userspace
         // supply neither context words nor register addresses.
-        for i in 0..80 {
+        let gen9 = !self.bdw && !self.icl;
+        let words = if gen9 { 171 } else { 80 };
+        for i in 0..words {
             self.io.store(REGS, i, 0);
         }
         let common = [
@@ -401,6 +409,22 @@ impl<H: LogicalIo> Logical<H> {
             ],
         );
         self.lri(65, if self.bdw { &[0x200, 0x28] } else { &[0x200] });
+        if gen9 {
+            // Gen9 non-render logical ring, DW81-DW169. Hardware expects
+            // this block at a fixed offset, including all 32 GPR halves.
+            let mut state = [0; 44];
+            state[..11].copy_from_slice(&[
+                0x28, 0x9c, 0xc0, 0x178, 0x17c, 0x358, 0x170, 0x150, 0x154, 0x158, 0x41c,
+            ]);
+            for (i, offset) in state[11..43].iter_mut().enumerate() {
+                *offset = 0x600 + (i as u32 * 4);
+            }
+            state[43] = 0x68;
+            self.lri(81, &state);
+            // Masked clear of STOP_RING in this private context only.
+            self.io.store(REGS, 85, 1 << 24);
+            self.io.store(REGS, 170, 0x0a << 23); // MI_BATCH_BUFFER_END
+        }
         self.io.store(REGS, 3, 0x000f_0009); // inhibit engine restore, preserve context save
         self.io.store(REGS, 7, bytes);
         self.io.store(REGS, 9, self.ring);
@@ -580,7 +604,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     dev: &PciDevice,
     fb: &FramebufferInfo,
     io: H,
-) -> Option<Box<dyn Blitter>> {
+) -> Result<Box<dyn Blitter>, &'static str> {
     if dev.vendor_id != 0x8086
         || dev.class_code != 3
         || (dev.bus, dev.device, dev.function) != (0, 2, 0)
@@ -592,7 +616,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         || io.physical() % 4096 != 0
         || io.physical() > (1u64 << 32) - PAGES as u64 * 4096
     {
-        return None;
+        return Err("invalid device, GOP ownership or DMA address");
     }
     let aperture = (u64::from(dev.bars[3]) << 32) | u64::from(dev.bars[2] & !15);
     let surface = Surface::linear(
@@ -602,7 +626,8 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         fb.pitch,
         fb.width,
         fb.height,
-    )?;
+    )
+    .ok_or("GOP layout outside linear aperture")?;
     let icl = super::blt::ice_lake(dev.device_id);
     let mut q = Logical {
         icl,
@@ -612,7 +637,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         start: (fb.addr - aperture) as u32,
         pitch: fb.pitch,
         size: (fb.height - 1) << 16 | (fb.width - 1),
-        length: fb.pitch.checked_mul(fb.height)?,
+        length: fb.pitch.checked_mul(fb.height).ok_or("scanout too large")?,
         plane: 0,
         ring: 0,
         wake: 0,
@@ -625,20 +650,25 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         head: if icl { 11 } else { 5 },
         tag: 0,
     };
-    if !q.wake() || !q.pristine() {
-        return None;
+    if !q.wake() {
+        return Err("GT forcewake unavailable");
+    }
+    if !q.pristine() {
+        return Err("engine busy or already configured");
     }
     for pipe in 0..3 {
         q.plane = 0x70180 + pipe * 0x1000;
         if q.panel() {
-            if !q.reserve() || !q.enable() {
-                return None;
+            q.reserve()?;
+            if !q.enable() {
+                return Err("BCS enable or status buffer failed");
             }
             let scratch = q.address(SCRATCH);
-            return Some(Box::new(Engine::probe(q, dev.device_id, surface, scratch)?));
+            let engine = Engine::probe_checked(q, dev.device_id, surface, scratch)?;
+            return Ok(Box::new(engine));
         }
     }
-    None
+    Err("no matching stable linear plane")
 }
 
 #[cfg(test)]

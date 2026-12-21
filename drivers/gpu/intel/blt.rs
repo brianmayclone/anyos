@@ -132,20 +132,31 @@ pub(super) struct Engine<Q> {
     surface: Surface,
     fence: u32,
     sequence: u32,
-    ready: bool,
+    ready: core::cell::Cell<bool>,
 }
 
 impl<Q: Queue> Engine<Q> {
     pub(super) fn probe(queue: Q, id: u16, surface: Surface, scratch: u32) -> Option<Self> {
-        let encoding = Encoding::for_id(id)?;
+        Self::probe_checked(queue, id, surface, scratch).ok()
+    }
+
+    pub(super) fn probe_checked(
+        queue: Q,
+        id: u16,
+        surface: Surface,
+        scratch: u32,
+    ) -> Result<Self, &'static str> {
+        let encoding = Encoding::for_id(id).ok_or("unsupported BCS encoding")?;
         let end = u64::from(surface.base) + u64::from(surface.pitch) * u64::from(surface.height);
         if scratch == 0
             || scratch % 4096 != 0
             || u64::from(scratch) + 4096 > surface.aperture
             || (u64::from(scratch) < end && u64::from(scratch) + 4096 > u64::from(surface.base))
-            || !queue.idle()
         {
-            return None;
+            return Err("invalid scratch allocation");
+        }
+        if !queue.idle() {
+            return Err("BCS not idle before self-test");
         }
         // Verify both operations off-screen. Keep fence and pixels on
         // separate cache lines within the driver's reserved scratch page.
@@ -161,22 +172,27 @@ impl<Q: Queue> Engine<Q> {
             },
             fence: scratch + 64,
             sequence: 0,
-            ready: false,
+            ready: core::cell::Cell::new(false),
         };
         let pattern = !(engine.queue.scratch_pixel(0) | 1);
         let other = !pattern;
-        if !engine.execute(0, 0, 1, 1, pattern, None)
-            || engine.queue.scratch_pixel(0) != pattern
-            || !engine.execute(1, 0, 1, 1, other, None)
-            || engine.queue.scratch_pixel(1) != other
-            || !engine.execute(1, 0, 1, 1, 0, Some((0, 0)))
-            || engine.queue.scratch_pixel(1) != pattern
-        {
-            return None;
+        for (x, expected) in [(0, pattern), (1, other)] {
+            if !engine.execute(x, 0, 1, 1, expected, None) {
+                return Err("scratch fill did not complete");
+            }
+            if engine.queue.scratch_pixel(x) != expected {
+                return Err("scratch fill readback mismatch");
+            }
+        }
+        if !engine.execute(1, 0, 1, 1, 0, Some((0, 0))) {
+            return Err("scratch copy did not complete");
+        }
+        if engine.queue.scratch_pixel(1) != pattern {
+            return Err("scratch copy readback mismatch");
         }
         engine.surface = surface;
-        engine.ready = true;
-        Some(engine)
+        engine.ready.set(true);
+        Ok(engine)
     }
 
     fn execute(
@@ -246,20 +262,31 @@ impl<Q: Queue> Engine<Q> {
                 core::hint::spin_loop();
             }
         }
-        self.ready = false;
+        self.invalidate("BCS submission or completion lost")
+    }
+
+    fn invalidate(&self, reason: &'static str) -> bool {
+        // Preserve the first cause. A failed scratch test is reported by
+        // probe_checked, before the engine has ever been advertised.
+        if self.ready.replace(false) {
+            super::lost_blitter(reason);
+        }
         false
     }
 }
 
 impl<Q: Queue> Blitter for Engine<Q> {
     fn ready(&self) -> bool {
-        self.ready && self.queue.idle()
+        // FirmwareGpu can drop the queue here without calling execute.
+        // Never resume the old lease if the original plane later reappears.
+        self.ready.get()
+            && (self.queue.idle() || self.invalidate("BCS queue or scanout ownership lost"))
     }
     fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool {
-        self.ready && self.execute(x, y, w, h, color, None)
+        self.ready.get() && self.execute(x, y, w, h, color, None)
     }
     fn copy(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool {
-        self.ready && self.execute(dx, dy, w, h, 0, Some((sx, sy)))
+        self.ready.get() && self.execute(dx, dy, w, h, 0, Some((sx, sy)))
     }
 }
 

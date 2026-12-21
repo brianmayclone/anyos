@@ -23,6 +23,7 @@ use core::sync::atomic::{fence, Ordering};
 
 const MMIO: usize = 0x210000; // 2 MiB of registers followed by 16384 GGTT PTEs
 const PAGE: usize = 4096;
+pub(super) static FALLBACK: Spinlock<Option<&'static str>> = Spinlock::new(None);
 static PENDING: Spinlock<Option<Admission>> = Spinlock::new(None);
 
 fn eligible(dev: &PciDevice) -> bool {
@@ -42,18 +43,30 @@ struct Admission {
 }
 
 impl Admission {
-    fn current(&self) -> bool {
-        pci::pci_config_read32(0, 2, 0, 0) == (u32::from(self.id) << 16 | 0x8086)
-            && pci::pci_config_read16(0, 2, 0, 4) & 6 == 6
-            && match Encoding::for_id(self.id) {
-                Some(Encoding::Gen6_7) => {
-                    matches!(pci::pci_config_read16(0, 2, 0, 0x50) >> 8 & 3, 1 | 2)
-                }
-                Some(Encoding::Wide) => pci::pci_config_read16(0, 2, 0, 0x50) & (3 << 6) != 0,
-                None => false,
-            }
-            && (0..4).all(|i| pci::pci_config_read32(0, 2, 0, 0x10 + 4 * i as u8) == self.bars[i])
-            && self.identity()
+    fn check(&self) -> Result<(), &'static str> {
+        if pci::pci_config_read32(0, 2, 0, 0) != (u32::from(self.id) << 16 | 0x8086) {
+            return Err("PCI identity changed");
+        }
+        let command = pci::pci_config_read16(0, 2, 0, 4);
+        if command == u16::MAX || command & 6 != 6 {
+            return Err("PCI memory or bus mastering unavailable");
+        }
+        let ggc = pci::pci_config_read16(0, 2, 0, 0x50);
+        let ggtt = match Encoding::for_id(self.id) {
+            Some(Encoding::Gen6_7) => matches!(ggc >> 8 & 3, 1 | 2),
+            Some(Encoding::Wide) => ggc & (3 << 6) != 0,
+            None => false,
+        };
+        if ggc == u16::MAX || !ggtt {
+            return Err("no configured GGTT");
+        }
+        if !(0..4).all(|i| pci::pci_config_read32(0, 2, 0, 0x10 + 4 * i as u8) == self.bars[i]) {
+            return Err("PCI BARs changed");
+        }
+        if !self.identity() {
+            return Err("VT-d state changed");
+        }
+        Ok(())
     }
     fn identity(&self) -> bool {
         self.units.iter().all(|unit| {
@@ -66,23 +79,47 @@ impl Admission {
 
 /// Called once immediately after PCI scan while the validated ACPI table is available.
 pub(crate) fn prepare(acpi: Option<&AcpiInfo>) {
-    let Some(dev) = pci::devices().into_iter().find(eligible) else {
+    let Some(dev) = pci::devices().into_iter().find(|p| {
+        p.vendor_id == 0x8086
+            && p.class_code == 3
+            && (p.bus, p.device, p.function) == (0, 2, 0)
+            && Encoding::for_id(p.device_id).is_some()
+    }) else {
         return;
     };
-    let Some(info) = acpi else { return };
+    match admit(&dev, acpi) {
+        Ok(admission) => {
+            *FALLBACK.lock() = Some("GOP display not bound");
+            *PENDING.lock() = Some(admission);
+        }
+        Err(reason) => {
+            *FALLBACK.lock() = Some(reason);
+            crate::serial_println!("Intel {:04x} BCS admission: {}", dev.device_id, reason)
+        }
+    }
+}
+
+fn admit(dev: &PciDevice, acpi: Option<&AcpiInfo>) -> Result<Admission, &'static str> {
+    if framebuffer::info().and_then(|fb| fb.gop_owner) != Some((0, 2, 0)) {
+        return Err("GOP owner missing or not Intel");
+    }
+    if !eligible(dev) {
+        return Err("unexpected PCI BAR types");
+    }
+    let info = acpi.ok_or("no ACPI DMA inventory")?;
     if !info.dma_tables_complete || info.ivrs.is_some() {
-        return;
+        return Err("incomplete or incompatible DMA inventory");
     }
     let mut units = Vec::new();
     if let Some(result) = &info.dmar_registers {
-        let Ok(registers) = result else { return };
+        let registers = result.as_ref().map_err(|_| "invalid DMAR table")?;
         if !vtd::all_units_idle(registers, |base| {
             let unit = DeviceMapping::new(base, PAGE)?;
             let status = unsafe { ((unit.base() + 0x1c) as *const u32).read_volatile() };
             units.push(unit);
             Some(status)
         }) {
-            return;
+            return Err("VT-d active or inaccessible");
         }
     }
     let admission = Admission {
@@ -90,9 +127,8 @@ pub(crate) fn prepare(acpi: Option<&AcpiInfo>) {
         bars: dev.bars,
         units,
     };
-    if admission.current() {
-        *PENDING.lock() = Some(admission);
-    }
+    admission.check()?;
+    Ok(admission)
 }
 
 struct Device {
@@ -112,14 +148,17 @@ fn mapped(base: u64, phys: u64, len: usize) -> bool {
 }
 
 impl Device {
-    fn take(dev: &PciDevice) -> Option<Self> {
+    fn take(dev: &PciDevice) -> Result<Self, &'static str> {
         if !eligible(dev) {
-            return None;
+            return Err("not the eligible GOP adapter");
         }
-        let grant = PENDING.lock().take()?;
-        if dev.bars != grant.bars || dev.device_id != grant.id || !grant.current() {
-            return None;
+        let pending = PENDING.lock().take();
+        let grant =
+            pending.ok_or_else(|| super::fallback_reason().unwrap_or("no DMA admission"))?;
+        if dev.bars != grant.bars || dev.device_id != grant.id {
+            return Err("adapter changed");
         }
+        grant.check()?;
         let mmio = (u64::from(dev.bars[1]) << 32) | u64::from(dev.bars[0] & !15);
         let gmadr = (u64::from(dev.bars[3]) << 32) | u64::from(dev.bars[2] & !15);
         let logical = Encoding::for_id(dev.device_id) == Some(Encoding::Wide);
@@ -132,25 +171,27 @@ impl Device {
             || gmadr & 0x3ffffff != 0
             || (mmio < gmadr + (64 << 20) && gmadr < mmio + bar_size)
         {
-            return None;
+            return Err("invalid BAR geometry");
         }
-        let regs = DeviceMapping::new(mmio, MMIO)?;
+        let regs = DeviceMapping::new(mmio, MMIO).ok_or("register mapping unavailable")?;
         if !mapped(regs.base(), mmio, MMIO) {
-            return None;
+            return Err("MMIO mapping mismatch");
         }
         let ggtt64 = if logical {
             let addr = mmio + (8 << 20);
             let len = execlists::PTE_COUNT * 8;
-            let table = DeviceMapping::new(addr, len)?;
+            let table = DeviceMapping::new(addr, len).ok_or("GGTT mapping unavailable")?;
             if !mapped(table.base(), addr, len) {
-                return None;
+                return Err("GGTT mapping mismatch");
             }
             Some(table)
         } else {
             None
         };
         let pages = if logical { execlists::PAGES } else { 3 };
-        let phys = physical::alloc_contiguous(pages)?.as_u64();
+        let phys = physical::alloc_contiguous(pages)
+            .ok_or("no contiguous DMA memory")?
+            .as_u64();
         let mut dev = Self {
             grant,
             regs,
@@ -161,11 +202,11 @@ impl Device {
             retained: false,
         };
         if phys == 0 || phys > (1u64 << 32) - pages as u64 * 4096 {
-            return None;
+            return Err("DMA pages out of address range");
         }
-        let ptr = physmap::phys_to_virt(PhysAddr::new(phys))?;
+        let ptr = physmap::phys_to_virt(PhysAddr::new(phys)).ok_or("DMA pages unmapped")?;
         if !mapped(ptr as u64, phys, pages * PAGE) {
-            return None;
+            return Err("DMA mapping mismatch");
         }
         // Private contiguous pages with WB CPU mapping. The Gen6/7 PTEs
         // select coherent LLC. Clear all padding before GPU access.
@@ -174,7 +215,7 @@ impl Device {
         }
         fence(Ordering::SeqCst);
         dev.cpu = ptr as usize;
-        Some(dev)
+        Ok(dev)
     }
 }
 
@@ -229,7 +270,16 @@ impl Drop for Device {
 }
 
 pub(super) fn acquire(dev: &PciDevice, fb: &FramebufferInfo) -> Option<impl super::bcs::Lease> {
-    legacy::acquire(dev, fb, Device::take(dev)?)
+    let io = Device::take(dev)
+        .map_err(|why| {
+            if (dev.bus, dev.device, dev.function) == (0, 2, 0) {
+                *FALLBACK.lock() = Some(why);
+            }
+        })
+        .ok()?;
+    let lease = legacy::acquire(dev, fb, io);
+    *FALLBACK.lock() = lease.is_none().then_some("legacy BCS lease unavailable");
+    lease
 }
 
 impl execlists::LogicalIo for Device {
@@ -268,15 +318,25 @@ pub(super) fn logical(
     if Encoding::for_id(dev.device_id) != Some(Encoding::Wide) {
         return None;
     }
-    let blitter = Device::take(dev).and_then(|io| execlists::probe(dev, fb, io));
-    crate::serial_println!(
-        "Intel {:04x} BCS execlists: {}",
-        dev.device_id,
-        if blitter.is_some() {
-            "fill, copy and CSB verified"
-        } else {
-            "unavailable, keeping CPU rendering"
-        },
-    );
-    blitter
+    match Device::take(dev).and_then(|io| execlists::probe(dev, fb, io)) {
+        Ok(blitter) => {
+            *FALLBACK.lock() = None;
+            crate::serial_println!(
+                "Intel {:04x} BCS execlists: fill, copy and CSB verified",
+                dev.device_id
+            );
+            Some(blitter)
+        }
+        Err(reason) => {
+            if (dev.bus, dev.device, dev.function) == (0, 2, 0) {
+                *FALLBACK.lock() = Some(reason);
+            }
+            crate::serial_println!(
+                "Intel {:04x} BCS execlists: {}, keeping CPU rendering",
+                dev.device_id,
+                reason
+            );
+            None
+        }
+    }
 }

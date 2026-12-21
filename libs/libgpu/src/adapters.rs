@@ -27,6 +27,14 @@ pub fn select(bdf: Option<u16>) -> bool {
     ) == 1
 }
 
+/// Last reason for falling back to CPU rendering on the Intel boot display.
+pub fn intel_fallback(buf: &mut [u8]) -> Option<&str> {
+    let len = syscall3(SYS_GPU_3D_QUERY, INTEL_FALLBACK as u64,
+                       buf.as_mut_ptr() as u64, buf.len() as u64);
+    if len == 0 { return None; }
+    core::str::from_utf8(buf.get(..len as usize)?).ok()
+}
+
 pub fn stats(bdf: u16) -> Option<Stats> {
     let mut entry = Stats::default();
     let size = core::mem::size_of::<Stats>() as u64;

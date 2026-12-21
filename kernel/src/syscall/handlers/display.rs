@@ -1686,6 +1686,15 @@ pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     use crate::drivers::gpu::adapters;
     use libgpu_abi::adapter::{AdapterInfo, Stats, QUERY, SELECT, STATS};
+    #[cfg(not(test))]
+    if query_type == libgpu_abi::adapter::INTEL_FALLBACK {
+        let Some(reason) = crate::drivers::gpu::intel_fb::fallback_reason() else { return 0 };
+        let n = reason.len();
+        if len < n as u64 || !super::helpers::is_user_range_writable(dst, n as u64) {
+            return 0;
+        }
+        return if copy_to_user_bytes(dst, reason.as_bytes(), n) { n as u32 } else { 0 };
+    }
     if query_type == SELECT {
         return (len == 0 && adapters::select(dst)) as u32;
     }
