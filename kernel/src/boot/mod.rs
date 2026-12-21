@@ -30,6 +30,10 @@ pub static GPU_HW_CURSOR: AtomicBool = AtomicBool::new(false);
 /// Skips compositor and init; starts textmode_console instead.
 pub static NOGUI: AtomicBool = AtomicBool::new(false);
 
+/// UEFI enumerated a physical AT keyboard device path before handoff.
+#[cfg(target_arch = "x86_64")]
+pub static UEFI_AT_KEYBOARD: AtomicBool = AtomicBool::new(false);
+
 /// One-boot opt-out for legacy keyboard and auxiliary controller probing.
 #[cfg(target_arch = "x86_64")]
 pub static NO_PS2: AtomicBool = AtomicBool::new(false);

@@ -314,6 +314,7 @@ struct Battery {
     unit: Value,
 }
 pub struct Sources {
+    pub at_keyboard: bool,
     pub connectors: usb_c::Registry,
     fans: [Option<fan::Fan>; 16],
     batteries: [Option<Battery>; 8],
@@ -322,6 +323,7 @@ pub struct Sources {
 impl Sources {
     pub const fn new() -> Self {
         Self {
+            at_keyboard: false,
             connectors: usb_c::Registry::new(),
             fans: [None; 16],
             batteries: [None; 8],
@@ -350,6 +352,19 @@ impl Sources {
             }
             if op != 0x82 {
                 continue;
+            }
+            // Reuse the bounded namespace walk. A laptop keyboard may
+            // advertise a vendor HID and a standard compatible ID.
+            if [b"_HID", b"_CID"].iter().any(|id| matches!(
+                lookup(body, *id).flatten(),
+                Some(b"\x0dPNP0303\0" | b"\x0dPNP030B\0" |
+                     b"\x0c\x41\xd0\x03\x03" | b"\x0c\x41\xd0\x03\x0b")
+            )) {
+                self.at_keyboard |= match lookup(body, b"_STA") {
+                    Some(None) => true,
+                    Some(Some(v)) => matches!(number(body, ec, v), Value::Number(n) if n & 3 == 3),
+                    None => false,
+                };
             }
             let mut parent = &[][..];
             match lookup(body, b"_HID").flatten() {

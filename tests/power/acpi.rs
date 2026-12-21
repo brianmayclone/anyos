@@ -133,3 +133,16 @@ fn bad_table() {
     b.extend(pkg(&[17], &payload));
     assert_eq!(sample(&b), None);
 }
+
+#[test]
+fn at_keyboard_requires_a_device_with_an_enabled_keyboard_id() {
+    fn found(body: &[u8]) -> bool {
+        let mut sources = Sources::new();
+        sources.discover(&table(&pkg(&[91, 130], body)));
+        sources.at_keyboard
+    }
+    assert!(found(b"KBD0\x08_HID\x0c\x41\xd0\x03\x03"));
+    assert!(found(b"KBD0\x08_HID\x0dLEN0071\0\x08_CID\x0dPNP0303\0"));
+    assert!(!found(b"KBD0\x08_HID\x0dPNP0303\0\x08_STA\x00"));
+    assert!(!found(b"USB0\x08_NOTE\x0dPNP0303\0"));
+}

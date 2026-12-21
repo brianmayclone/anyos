@@ -463,6 +463,16 @@ fn main() -> Status {
         }
         BootMedia::Installed(None) => {}
     }
+    // Keep an affirmative firmware keyboard path across ExitBootServices.
+    // Never infer an i8042 from the aggregate console or a USB keyboard.
+    if has_at_keyboard() {
+        let buf = &mut boot_info.boot_params;
+        let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let hint = b" atkbd";
+        if n + hint.len() < buf.len() {
+            buf[n..n + hint.len()].copy_from_slice(hint);
+        }
+    }
     let active = active_edid(gop_handle);
     boot_info.edid_valid = u8::from(active.is_some());
     boot_info.edid_data = active.unwrap_or([0; 128]);
@@ -1107,6 +1117,47 @@ fn fill_rect(
             }
         }
     }
+}
+
+// EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL. Only its GUID is used to locate handles.
+#[repr(C)]
+#[uefi::proto::unsafe_protocol("dd9e7534-7762-4698-8c14-f58517a625aa")]
+struct TextInputEx([usize; 6]);
+
+fn has_at_keyboard() -> bool {
+    use uefi::proto::console::text::Input;
+    use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType};
+    let inputs = boot::find_handles::<Input>().unwrap_or_default();
+    let extended = boot::find_handles::<TextInputEx>().unwrap_or_default();
+    for handle in inputs.into_iter().chain(extended) {
+        let params = boot::OpenProtocolParams {
+            handle, agent: boot::image_handle(), controller: None,
+        };
+        // SAFETY: inspect only, while boot services still own the path.
+        let Ok(path) = (unsafe {
+            boot::open_protocol::<DevicePath>(params, boot::OpenProtocolAttributes::GetProtocol)
+        }) else { continue };
+        let Some(node) = path.node_iter().last() else { continue };
+        // EISA PNP0303 (AT) or PNP030B (enhanced keyboard).
+        let id = |bytes: &[u8]| matches!(bytes, [0xd0, 0x41, 0x03 | 0x0b, 0x03, ..]);
+        let data = node.data();
+        match node.full_type() {
+            (DeviceType::ACPI, DeviceSubType::ACPI) if data.len() == 8 && id(data) => return true,
+            (DeviceType::ACPI, DeviceSubType::ACPI_EXPANDED) if data.len() >= 12 => {
+                // HID, UID, CID followed by their optional NUL-terminated strings.
+                if id(data) || id(&data[8..]) {
+                    return true;
+                }
+                let mut fields = data[12..].split(|&b| b == 0);
+                let keyboard = |s: Option<&[u8]>| matches!(s, Some(b"PNP0303" | b"PNP030B"));
+                if keyboard(fields.next()) || keyboard(fields.nth(1)) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn copy_boot_params(dst: &mut [u8; 64], params: &[u8]) {

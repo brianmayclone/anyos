@@ -1,0 +1,156 @@
+//! rustc --edition 2021 --test tests/drivers/ps2_led.rs
+#![allow(dead_code)]
+extern crate alloc;
+
+#[path = "../../kernel/src/drivers/input/ps2_led.rs"]
+mod ps2_led;
+use ps2_led::State;
+
+#[test]
+fn ack_requires_a_clean_keyboard_byte_and_preserves_input() {
+    let mut led = State::new();
+    led.request(true);
+    assert_eq!(led.poll(0, 0), Some(0xed));
+    for status in [0x21, 0x41, 0x81, 0xff, 0] {
+        assert!(!led.reply(status, 0xfa, 1));
+        assert!(!led.reply(status, 0xfe, 1));
+    }
+    for scan in [0x1e, 0x9e, 0xe0, 0x3a, 0xba] {
+        assert!(!led.reply(1, scan, 2));
+    }
+    assert_eq!(led.poll(0, 3), None);
+    assert!(led.reply(1, 0xfa, 4));
+    assert_eq!(led.poll(2, 5), None);
+    assert_eq!(led.poll(1, 6), None);
+    assert_eq!(led.poll(0, 7), Some(4));
+    assert!(led.reply(1, 0xfa, 8));
+    assert_eq!(led.poll(0, 9), None);
+}
+
+#[test]
+fn retries_only_current_byte_twice_then_stops() {
+    let mut led = State::new();
+    led.request(false);
+    for (base, expected) in [(0, 0xed), (4, 0)] {
+        assert_eq!(led.poll(0, base + 1), Some(expected));
+        for n in base + 2..=base + 3 {
+            assert!(led.reply(1, 0xfe, n));
+            assert_eq!(led.poll(0, n), Some(expected));
+        }
+        let reply = if expected == 0xed { 0xfa } else { 0xfe };
+        assert!(led.reply(1, reply, base + 4));
+    }
+    assert_eq!(led.poll(0, 9), None);
+    assert_eq!(led.poll(0, 400), None);
+}
+
+#[test]
+fn watchdog_abandons_busy_controller_or_missing_reply_across_wrap() {
+    for status in [0, 1, 2, 0xff] {
+        let mut led = State::new();
+        led.request(true);
+        assert_eq!(
+            led.poll(status, u32::MAX - 49),
+            (status == 0).then_some(0xed)
+        );
+        assert_eq!(led.poll(0, 50), None);
+        assert!(led.reply(1, 0xfa, 52));
+        assert_eq!(led.poll(0, 53), None);
+        led.request(false);
+        assert_eq!(led.poll(0, 54), Some(0xed));
+        assert!(led.reply(1, 0xfa, 55));
+        assert_eq!(led.poll(0, 56), Some(0));
+        assert_eq!(led.poll(0, 156), None);
+        led.request(true);
+        assert_eq!(led.poll(0, 157), Some(0xed));
+    }
+}
+
+#[test]
+fn late_ack_or_device_error_ends_exchange_without_payload() {
+    for (tick, reply) in [(100, 0xfa), (101, 0xfe), (1, 0xfc), (1, 0xfd)] {
+        let mut led = State::new();
+        led.request(true);
+        assert_eq!(led.poll(0, 0), Some(0xed));
+        assert!(led.reply(1, reply, tick));
+        assert_eq!(led.poll(0, tick), None);
+    }
+}
+
+#[test]
+fn latest_request_wins_after_current_payload() {
+    let mut led = State::new();
+    led.request(true);
+    assert_eq!(led.poll(0, 0), Some(0xed));
+    led.request(false);
+    assert!(led.reply(1, 0xfa, 1));
+    assert_eq!(led.poll(0, 1), Some(4));
+    assert!(led.reply(1, 0xfa, 2));
+    assert_eq!(led.poll(0, 2), Some(0xed));
+    assert!(led.reply(1, 0xfa, 3));
+    assert_eq!(led.poll(0, 3), Some(0));
+    assert!(led.reply(1, 0xfa, 4));
+    assert_eq!(led.poll(0, 4), None);
+}
+
+// Run the actual key decoder with a host-side LED request sink.
+#[path = "../../kernel/src/drivers/input/keyboard.rs"]
+mod keyboard;
+#[macro_export]
+macro_rules! serial_println {
+    ($($t:tt)*) => {};
+}
+mod sync {
+    pub mod spinlock {
+        pub struct Spinlock<T>(std::sync::Mutex<T>);
+        impl<T> Spinlock<T> {
+            pub const fn new(value: T) -> Self {
+                Self(std::sync::Mutex::new(value))
+            }
+            pub fn lock(&self) -> std::sync::MutexGuard<'_, T> {
+                self.0.lock().unwrap()
+            }
+        }
+    }
+}
+mod legacy {
+    pub static REQUESTS: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
+    pub fn caps_lock(enabled: bool) {
+        REQUESTS.lock().unwrap().push(enabled);
+    }
+    pub fn watchdog() {}
+    pub fn service() {}
+}
+mod arch {
+    pub mod hal {
+        pub fn timer_current_ticks() -> u32 {
+            0
+        }
+    }
+}
+mod syscall {
+    pub mod handlers {
+        pub fn wake_compositor_if_blocked() {}
+    }
+}
+mod layout {
+    pub fn translate(_: u8, _: bool, _: bool, _: bool) -> char {
+        '\0'
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn repeated_make_does_not_toggle_or_enqueue_more_caps_events() {
+    for scan in [0x3a, 0x3a, 0x3a] {
+        keyboard::handle_scancode(scan);
+    }
+    assert!(keyboard::modifiers().caps_lock);
+    assert!(keyboard::read_event().unwrap().pressed);
+    assert!(!keyboard::has_event());
+    keyboard::handle_scancode(0xba);
+    assert!(!keyboard::read_event().unwrap().pressed);
+    keyboard::handle_scancode(0x3a);
+    assert!(!keyboard::modifiers().caps_lock);
+    assert_eq!(&*legacy::REQUESTS.lock().unwrap(), &[true, false]);
+}

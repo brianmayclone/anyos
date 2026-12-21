@@ -202,5 +202,19 @@ pub(crate) fn probe(
         final_config = (final_config & !CLOCK_MOUSE_DISABLED) | IRQ_MOUSE;
     }
     controller.write_config(final_config)?;
+    // Some ECs latch port inhibition separately from the configuration
+    // byte. The last AD/A7 commands must have matching explicit enables.
+    if keyboard {
+        let _ = controller.command(0xae);
+    }
+    if mouse.is_some() {
+        let _ = controller.command(0xa8);
+    }
     Some(Devices { keyboard, mouse })
+}
+
+/// A missing FADT bit is weaker evidence than a device enumerated by
+/// firmware. The explicit boot opt-out still prohibits any port access.
+pub(crate) fn should_probe(disabled: bool, absent: bool, uefi: bool, aml: bool) -> bool {
+    !disabled && (!absent || uefi || aml)
 }

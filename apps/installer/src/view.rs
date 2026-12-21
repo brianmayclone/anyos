@@ -358,6 +358,27 @@ pub fn build() -> InstallerApp {
         tc.text_secondary,
     );
 
+    // Expose the probe result without requiring a working input device.
+    // Once a port delivers data its indicator stays lit for this boot.
+    let input = center(&mut captions, welcome, "", 377, 12, tc.text_secondary);
+    let mut previous = u32::MAX;
+    ui::set_timer(500, move || {
+        let bits = anyos_std::sys::sysinfo(21, &mut []);
+        if previous == bits || bits == u32::MAX { return; }
+        previous = bits;
+        let port = |mask: u32| if bits & (mask << 2) != 0 { "active" }
+            else if bits & mask != 0 { "ready" } else { "no reply" };
+        let status = match bits & 15 {
+            1 => String::from("PS/2 disabled in boot menu"),
+            2 => String::from("ACPI reports no PS/2 controller"),
+            3 => String::from("PS/2 controller did not respond"),
+            4 => anyos_std::format!("PS/2 keyboard: {}   ·   PS/2 pointer: {}", port(16u32), port(32u32)),
+            _ => String::new(),
+        };
+        input.set_text(&anyos_std::format!("{}   ·   I2C pad: {}", status,
+            if bits & 256 != 0 { "ready" } else { "not detected" }));
+    });
+
     let license = &pages[Page::License as usize];
     heading(
         &mut captions,

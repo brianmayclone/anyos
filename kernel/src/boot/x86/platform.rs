@@ -154,7 +154,16 @@ pub(super) fn init_scheduler() {
 }
 
 pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
-    register_input_irqs(has_acpi);
+    drivers::rsod::stage(&"Timer IRQ routing");
+    let unmask = if has_acpi {
+        arch::x86::irq::register_irq(0, arch::x86::pit::irq_handler);
+        arch::x86::irq::register_irq(16, arch::x86::apic::timer_irq_handler);
+        arch::x86::ioapic::unmask_irq as fn(u8)
+    } else {
+        arch::x86::irq::register_irq(0, arch::x86::pit::irq_handler_with_schedule);
+        arch::x86::pic::unmask
+    };
+    unmask(0);
     crate::drivers::rsod::stage(&"Interrupts and timer");
     arch::hal::enable_interrupts();
     serial_println!("[OK] Interrupts enabled");
@@ -168,6 +177,9 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
 
     crate::drivers::rsod::stage(&"PCI drivers");
     drivers::hal::probe_and_bind_all();
+    // USB legacy emulation can own ports 60/64 until the native PCI
+    // drivers complete firmware handoff. Keep IRQ1/12 masked until then.
+    register_input_irqs(has_acpi);
     crate::drivers::rsod::stage(&"Legacy devices");
     drivers::hal::register_legacy_devices();
     drivers::hal::print_devices();
@@ -182,11 +194,17 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
 
 fn register_input_irqs(has_acpi: bool) {
     let disabled = crate::boot::NO_PS2.load(core::sync::atomic::Ordering::Relaxed);
-    let firmware_absent =
-        arch::x86::acpi_pm::get_fadt().and_then(|f| f.i8042_present) == Some(false);
+    let fadt = arch::x86::acpi_pm::get_fadt();
+    let uefi = crate::boot::UEFI_AT_KEYBOARD.load(core::sync::atomic::Ordering::Relaxed);
+    let aml = arch::x86::acpi_pm::has_at_keyboard();
+    let absent = fadt.and_then(|f| f.i8042_present) == Some(false);
+    let probe = drivers::input::ps2::should_probe(disabled, absent, uefi, aml);
+    crate::serial_verbose_println!("[BOOT] PS/2 FADT absent={} UEFI keyboard={} AML keyboard={}", absent, uefi, aml);
+    let mut detected = (false, false);
     let mut keyboard = false;
     let mut mouse = false;
-    if disabled || firmware_absent {
+    drivers::input::legacy::set_probe_state(if disabled { 1 } else if !probe { 2 } else { 3 });
+    if !probe {
         drivers::rsod::stage(&"Skipping legacy PS/2 input");
         serial_println!(
             "[BOOT] PS/2 controller skipped ({})",
@@ -196,6 +214,8 @@ fn register_input_irqs(has_acpi: bool) {
         drivers::rsod::stage(&"PS/2 controller status");
         let devices = drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage);
         if let Some(devices) = devices {
+            detected = (devices.keyboard, devices.mouse.is_some());
+            drivers::input::legacy::set_probe_state(4);
             if devices.keyboard {
                 keyboard = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
                 crate::serial_verbose_println!("[OK] PS/2 keyboard initialized (translated set 1)");
@@ -213,16 +233,11 @@ fn register_input_irqs(has_acpi: bool) {
         }
     }
 
-    drivers::rsod::stage(&"Timer IRQ routing");
     let unmask = if has_acpi {
-        arch::x86::irq::register_irq(0, arch::x86::pit::irq_handler);
-        arch::x86::irq::register_irq(16, arch::x86::apic::timer_irq_handler);
         arch::x86::ioapic::unmask_irq as fn(u8)
     } else {
-        arch::x86::irq::register_irq(0, arch::x86::pit::irq_handler_with_schedule);
         arch::x86::pic::unmask
     };
-    unmask(0);
     if keyboard {
         drivers::rsod::stage(&"Keyboard IRQ routing");
         unmask(1);
@@ -231,7 +246,8 @@ fn register_input_irqs(has_acpi: bool) {
         drivers::rsod::stage(&"Mouse IRQ routing");
         unmask(12);
     }
-    drivers::input::legacy::enable(keyboard, mouse);
+    // A full IRQ chain can still use the timer-driven fallback.
+    drivers::input::legacy::enable(detected.0, detected.1);
     drivers::input::legacy::service();
 }
 

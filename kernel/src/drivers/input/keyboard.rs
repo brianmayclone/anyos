@@ -9,6 +9,7 @@
 
 use crate::sync::spinlock::Spinlock;
 use alloc::collections::VecDeque;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Keyboard event
 #[derive(Debug, Clone, Copy)]
@@ -83,6 +84,10 @@ static MODIFIERS: Spinlock<Modifiers> = Spinlock::new(Modifiers {
     altgr: false,
     caps_lock: false,
 });
+
+// Serialized by MODIFIERS. Caps Lock is edge-triggered even when the
+// controller repeats its make code while the key is held.
+static CAPS_DOWN: AtomicBool = AtomicBool::new(false);
 
 /// E0 prefix state — persists across IRQ calls.
 /// PS/2 sends 0xE0 as a separate byte on one IRQ, then the actual scancode next.
@@ -210,7 +215,16 @@ pub fn handle_scancode(scancode: u8) {
             0x36 => mods.shift = pressed, // Right Shift
             0x1D => mods.ctrl = pressed,  // Left Ctrl
             0x38 => mods.alt = pressed,   // Left Alt (not AltGr)
-            0x3A if pressed => mods.caps_lock = !mods.caps_lock,
+            0x3A => {
+                if CAPS_DOWN.swap(pressed, Ordering::Relaxed) == pressed {
+                    return;
+                }
+                if pressed {
+                    mods.caps_lock = !mods.caps_lock;
+                    #[cfg(target_arch = "x86_64")]
+                    super::legacy::caps_lock(mods.caps_lock);
+                }
+            }
             _ => {}
         }
     }

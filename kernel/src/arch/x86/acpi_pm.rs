@@ -951,6 +951,10 @@ unsafe fn wrmsr(msr: u32, value: u64) {
 }
 
 /// Supply validated tables to the existing static power-source decoder.
+pub fn has_at_keyboard() -> bool {
+    SUPPLIES.lock().at_keyboard
+}
+
 fn inspect_aml_table(data: &[u8]) {
     SUPPLIES.lock().discover(data);
 }

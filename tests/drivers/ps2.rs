@@ -9,6 +9,9 @@ use std::collections::VecDeque;
 // keyboard no longer scanning and its scan-code set left at 1.
 struct Controller {
     config: u8,
+    // On some ECs a configuration write alone cannot release either latch.
+    keyboard_inhibited: bool,
+    aux_inhibited: bool,
     output: VecDeque<(bool, u8)>,
     next_config: bool,
     next_aux: bool,
@@ -32,6 +35,8 @@ impl Controller {
     fn new() -> Self {
         Self {
             config: 0x34,
+            keyboard_inhibited: true,
+            aux_inhibited: true,
             output: VecDeque::from([(false, 0x1e), (true, 0x08)]),
             next_config: false,
             next_aux: false,
@@ -84,10 +89,22 @@ impl ps2::Io for Controller {
     fn write_command(&mut self, byte: u8) {
         assert!(!self.stuck && !self.disconnected);
         match byte {
-            0xad => self.config |= 0x10,
-            0xae => self.config &= !0x10,
-            0xa7 => self.config |= 0x20,
-            0xa8 if self.aux_port_present => self.config &= !0x20,
+            0xad => {
+                self.keyboard_inhibited = true;
+                self.config |= 0x10;
+            }
+            0xae => {
+                self.keyboard_inhibited = false;
+                self.config &= !0x10;
+            }
+            0xa7 => {
+                self.aux_inhibited = true;
+                self.config |= 0x20;
+            }
+            0xa8 if self.aux_port_present => {
+                self.aux_inhibited = false;
+                self.config &= !0x20;
+            }
             0xa8 => (),
             0x20 => {
                 assert_ne!(self.config & 0x10, 0, "config read with active keyboard");
@@ -108,6 +125,7 @@ impl ps2::Io for Controller {
         }
         if self.next_aux {
             self.next_aux = false;
+            assert!(!self.aux_inhibited, "AUX port latched off");
             assert_eq!(self.config & 0x20, 0, "AUX clock disabled");
             if !self.mouse_present {
                 return;
@@ -130,6 +148,7 @@ impl ps2::Io for Controller {
             }
             return;
         }
+        assert!(!self.keyboard_inhibited, "keyboard port latched off");
         assert_eq!(self.config & 0x10, 0, "keyboard clock disabled");
         if self.stray_aux_ack {
             self.output.push_back((true, 0xfa));
@@ -158,6 +177,23 @@ impl ps2::Io for Controller {
             0xf4 => self.scanning = true,
             _ => panic!("unexpected keyboard command {byte:#x}"),
         }
+    }
+}
+
+#[test]
+fn releases_latched_clocks_only_for_devices_that_responded() {
+    for (keyboard, mouse) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut io = Controller::new();
+        io.keyboard_present = keyboard;
+        io.mouse_present = mouse;
+        let detected = io.probe().unwrap();
+        assert_eq!((detected.keyboard, detected.mouse.is_some()), (keyboard, mouse));
+        assert_eq!(
+            (!io.keyboard_inhibited, !io.aux_inhibited),
+            (keyboard, mouse),
+            "clock latches after probe with config {:#04x}",
+            io.config
+        );
     }
 }
 
@@ -247,4 +283,17 @@ fn basic_laptop_controller_rejecting_optional_commands_keeps_both_ports() {
     assert_eq!(devices.mouse, Some(0));
     assert_eq!(io.config, 0x47);
     assert!(io.output.is_empty());
+}
+
+#[test]
+fn firmware_keyboard_overrides_missing_fadt_flag_but_not_explicit_opt_out() {
+    for uefi in [false, true] {
+        for aml in [false, true] {
+            assert_eq!(ps2::should_probe(false, true, uefi, aml), uefi || aml);
+            assert!(ps2::should_probe(false, false, uefi, aml));
+            for absent in [false, true] {
+                assert!(!ps2::should_probe(true, absent, uefi, aml));
+            }
+        }
+    }
 }

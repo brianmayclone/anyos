@@ -272,7 +272,10 @@ pub fn is_initialized() -> bool {
     LAPIC_INITIALIZED.load(Ordering::Relaxed)
 }
 
-/// LAPIC timer IRQ handler (IRQ 16): scheduling only (no tick counting).
+/// LAPIC timer IRQ handler (IRQ 16): scheduling and BSP input recovery.
 pub fn timer_irq_handler(_irq: u8) {
+    if super::smp::is_bsp() {
+        crate::drivers::input::legacy::watchdog();
+    }
     crate::task::scheduler::schedule_tick();
 }

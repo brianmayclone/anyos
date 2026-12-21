@@ -51,6 +51,8 @@ def boot(iso, out, firmware, raw, keys, expected):
         media.extend(["-device", "usb-kbd", "-device", "usb-mouse"])
     if expected == "absent":
         media.extend(["-machine", "pc,i8042=off"])
+    if raw and expected == "verbose":
+        media.extend(["-machine", "pc,vmport=off"])
     cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
            "-m", "4096", "-display", "none", "-vga", "std", "-nic", "none",
            "-no-reboot", "-serial", "file:serial.log", "-monitor", "unix:mon,server=on,wait=off",
@@ -119,9 +121,21 @@ def boot(iso, out, firmware, raw, keys, expected):
             assert vm.poll() is None
             if expected == "text":
                 check_text_keyboard(monitor, out)
+            if raw and expected == "verbose":
+                # Exercise the relative PS/2 path without USB or absolute VM input.
+                monitor.sendall(b"mouse_move 45 12\n")
+                time.sleep(0.5)
+                monitor.sendall(b"sendkey caps_lock\n")
+                time.sleep(1)
             monitor.sendall(b"screendump result.ppm\n")
             time.sleep(0.5)
             assert (out / "result.ppm").stat().st_size > 0
+            if raw and expected == "verbose":
+                visible = subprocess.check_output(
+                    ["tesseract", str(out / "result.ppm"), "stdout", "--psm", "11"],
+                    stderr=subprocess.DEVNULL, text=True,
+                ).lower().replace(" ", "")
+                assert "keyboard:active" in visible and "pointer:active" in visible, visible
             print(out.name, match[1].decode(), "OK")
         finally:
             if vm.poll() is None:
