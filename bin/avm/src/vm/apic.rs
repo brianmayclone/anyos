@@ -15,6 +15,12 @@ const LAPIC_SVR: u32 = 0xf0;
 const LAPIC_ICR_LOW: u32 = 0x300;
 const LAPIC_ICR_HIGH: u32 = 0x310;
 const LAPIC_LVT_TIMER: u32 = 0x320;
+const LAPIC_LVT_THERMAL: u32 = 0x330;
+const LAPIC_LVT_PERFORMANCE: u32 = 0x340;
+// Temperature and PMU entries allow the mask, delivery mode and vector.
+// Delivery status is read-only. Neither source asserts an interrupt until
+// the VM exposes the corresponding thermal or performance counter device.
+const LAPIC_LVT_EVENT_MASK: u32 = 0x1_07ff;
 const LAPIC_LVT_LINT0: u32 = 0x350;
 const LAPIC_LVT_LINT1: u32 = 0x360;
 const LAPIC_LVT_ERROR: u32 = 0x370;
@@ -55,6 +61,8 @@ pub(super) struct LocalApicState {
     icr_low: u32,
     pub(super) icr_high: u32,
     lvt_timer: u32,
+    lvt_thermal: u32,
+    lvt_performance: u32,
     lvt_lint0: u32,
     lvt_lint1: u32,
     lvt_error: u32,
@@ -101,6 +109,8 @@ impl Default for LocalApicState {
             icr_low: 0,
             icr_high: 0,
             lvt_timer: LAPIC_LVT_MASKED,
+            lvt_thermal: LAPIC_LVT_MASKED,
+            lvt_performance: LAPIC_LVT_MASKED,
             lvt_lint0: LAPIC_LVT_MASKED,
             lvt_lint1: LAPIC_LVT_MASKED,
             lvt_error: LAPIC_LVT_MASKED,
@@ -249,6 +259,8 @@ fn lapic_read(state: &LocalApicState, reg: u32) -> u32 {
         LAPIC_ICR_LOW => state.icr_low,
         LAPIC_ICR_HIGH => state.icr_high,
         LAPIC_LVT_TIMER => state.lvt_timer,
+        LAPIC_LVT_THERMAL => state.lvt_thermal,
+        LAPIC_LVT_PERFORMANCE => state.lvt_performance,
         LAPIC_LVT_LINT0 => state.lvt_lint0,
         LAPIC_LVT_LINT1 => state.lvt_lint1,
         LAPIC_LVT_ERROR => state.lvt_error,
@@ -272,6 +284,8 @@ fn lapic_write(state: &mut LocalApicState, reg: u32, value: u32) {
             state.lvt_timer = value;
             state.rearm_timer(anyos_std::sys::uptime_ms());
         }
+        LAPIC_LVT_THERMAL => state.lvt_thermal = value & LAPIC_LVT_EVENT_MASK,
+        LAPIC_LVT_PERFORMANCE => state.lvt_performance = value & LAPIC_LVT_EVENT_MASK,
         LAPIC_LVT_LINT0 => state.lvt_lint0 = value,
         LAPIC_LVT_LINT1 => state.lvt_lint1 = value,
         LAPIC_LVT_ERROR => state.lvt_error = value,
@@ -539,6 +553,23 @@ mod tests {
                 ..VmExitInfo::default()
             },
         );
+    }
+
+    #[test]
+    fn advertised_local_vector_entries_start_masked_and_retain_event_settings_per_cpu() {
+        let mut state = ApicState::default();
+        let base = LAPIC_MMIO_BASE;
+        let entries = 1 + ((mmio_read(&mut state, base + 0x30) >> 16) & 0xff);
+        assert_eq!(entries, 6);
+        for offset in (0x320..=0x370).step_by(16) {
+            assert_eq!(mmio_read(&mut state, base + offset), 1 << 16);
+        }
+        mmio_write(&mut state, base + 0xf0, 0x1ff);
+        mmio_write(&mut state, base + 0x330, 0xfffe_10ee);
+        mmio_write(&mut state, base + 0x340, 0x10400);
+        assert_eq!(mmio_read(&mut state, base + 0x330), 0xee);
+        assert_eq!(mmio_read(&mut state, base + 0x340), 0x10400);
+        assert_eq!(mmio_read(&mut ApicState::default(), base + 0x340), 0x10000);
     }
 
     #[test]
