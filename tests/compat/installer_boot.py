@@ -126,6 +126,18 @@ def boot(iso, out, firmware, raw, keys, expected):
                 monitor.sendall(b"mouse_move 45 12\n")
                 time.sleep(0.5)
                 monitor.sendall(b"sendkey caps_lock\n")
+                time.sleep(0.5)
+                assert b"[mouse] first IRQ12" in serial.read_bytes()
+                monitor.sendall(b"sendkey ret\n")
+                time.sleep(1)
+                monitor.sendall(b"screendump license.ppm\n")
+                time.sleep(0.5)
+                license_text = subprocess.check_output(
+                    ["tesseract", str(out / "license.ppm"), "stdout", "--psm", "11"],
+                    stderr=subprocess.DEVNULL, text=True,
+                ).lower()
+                assert "license agreement" in license_text, license_text
+                monitor.sendall(b"sendkey esc\n")
                 time.sleep(1)
             monitor.sendall(b"screendump result.ppm\n")
             time.sleep(0.5)
@@ -135,7 +147,8 @@ def boot(iso, out, firmware, raw, keys, expected):
                     ["tesseract", str(out / "result.ppm"), "stdout", "--psm", "11"],
                     stderr=subprocess.DEVNULL, text=True,
                 ).lower().replace(" ", "")
-                assert "keyboard:active" in visible and "pointer:active" in visible, visible
+                assert "keyboardlayout" in visible and "licenseagreement" not in visible, visible
+                assert "ps/2" not in visible and "pad:notdetected" not in visible, visible
             print(out.name, match[1].decode(), "OK")
         finally:
             if vm.poll() is None:

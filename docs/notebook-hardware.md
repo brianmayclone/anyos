@@ -1,19 +1,19 @@
 # x86-64 notebook bring-up
 
 [Issue #19](https://github.com/brianmayclone/anyos/issues/19) tracks the baseline.
-The ThinkPad P15s reached the graphical installer from USB. The built-in
-keyboard worked in UEFI but stopped responding in setup. The internal
-touchpad also failed. External USB input worked. The subsequent driver
-changes below still need a physical retest.
+On a ThinkPad P15s Gen 1, the USB installer in 0.4.3186 accepted Enter and
+Escape on the built-in keyboard. Both the touchpad and the TrackPoint moved
+the pointer. These inputs had failed in 0.4.3171. The test did not identify
+the touchpad transport or verify multitouch gestures.
 
 | Area | Available path | Test evidence and limits |
 | --- | --- | --- |
 | Display | Intel, AMD and NVIDIA can retain the firmware's linear 32-bit GOP/VBE mode. On hybrid systems use the GOP owner or a single unambiguous display. | Fixture tests cover padded rows and a framebuffer above 4 GiB. Selected Intel Gen6/7 devices can attempt the [2D self-test](#graphics-on-multi-gpu-systems). Physical acceleration, mode switching and external output remain unverified. |
 | Ethernet | Existing e1000, Intel igc and Realtek RTL8168/RTL8125 families. USB CDC-ECM now follows the communications interface's Union descriptor, selects the data alternate setting and polls xHCI bulk IN asynchronously. | Synthetic composite and truncated descriptors tested. Needs physical DHCP, sustained RX/TX and reconnection tests. One primary NIC. ECM needs the first selected USB configuration, a valid MAC string and a directly connected adapter. CDC NCM has a separate NTB16 path tested with emulated DHCP and unplug on OHCI and xHCI. Remote NDIS 1.0 uses a separate transport with xHCI and OHCI guest coverage. See the [network checks](../drivers/network/README.md) for the scope of USB tests. |
-| Intel wireless | [Intel WLAN preflight](intel-wlan.md) covers AX200, AC 9260, AX210 and AX211. The driver reads the live hardware radio switch and checks the matching firmware image against its packaged digest and layout. | All four firmware packages have offline checks. Run `wifi firmware` and `wifi selftest`. Radio operation, scanning and association remain unavailable. See [#23](https://github.com/brianmayclone/anyos/issues/23). |
+| Intel wireless | [Intel WLAN preflight](intel-wlan.md) covers AX200, selected AX201 variants, AC 9260, AX210 and AX211. The driver reads the live hardware radio switch and checks the matching firmware image against its packaged digest and layout. | All five firmware packages have offline checks. Run `wifi firmware` and `wifi selftest`. Radio operation, scanning and association remain unavailable. See [#23](https://github.com/brianmayclone/anyos/issues/23). |
 | USB input | Boot keyboards and mice, six-key and selected NKRO bitmap report keyboards with optional report ID, report-protocol pointers, tablets and precision touchpads. On xHCI, compatible touchpads can switch from mouse emulation to multi-contact reporting. | Synthetic numbered keyboards with both layouts opened Terminal and detached on xHCI. A synthetic dual-mode device moved the guest cursor and detached cleanly. Host tests cover stationary clicks, drag, lift, palm filtering and two-finger scrolling. Downstream xHCI hubs, vendor protocols and physical touchpads remain unverified. |
 | Realtek wireless | RTL8852BE (10ec:b852) has a passive 2.4 GHz scan path on channels 1–13. A register model checks tuning on both receive chains. The kernel checks the [pinned image](../third_party/ORIGINS.md) before accessing the radio. | Physical reception on the LOQ is unverified. Transmission and association remain disabled. See [#1867](https://github.com/brianmayclone/anyos/issues/1867). |
-| Internal pointing device | PS/2-compatible firmware mode if provided, including four-byte IntelliMouse and Explorer wheel decoding. | Explorer side-button bits tested. A narrow ACPI and DesignWare path for internal I²C-HID devices is described below. Internal motion and clicks remain unconfirmed. See [#22](https://github.com/brianmayclone/anyos/issues/22). |
+| Internal pointing device | PS/2-compatible firmware mode if provided, including four-byte IntelliMouse and Explorer wheel decoding. | Explorer side-button bits tested. A narrow ACPI and DesignWare path for internal I²C-HID devices is described below. Pointer movement confirmed on the P15s. Clicks and the transport remain unverified. See [#22](https://github.com/brianmayclone/anyos/issues/22). |
 
 ## Checking the RTL8852BE on a notebook
 
@@ -106,13 +106,6 @@ welcome screen, press Enter to reach the license page and Escape to go back.
 Move the pointer, click a control and check the keyboard layout. Record the
 keyboard, pointing stick, touchpad and external USB results separately.
 
-The welcome screen reports internal input without requiring a click.
-For PS/2, **ready** means the device answered during setup and **active**
-means the kernel received data on that port. Test the TrackPoint and the
-touchpad separately. They may share the same auxiliary port. **I2C pad**
-reports whether the I²C-HID worker brought up a device. External USB input
-does not count as PS/2 activity.
-
 On a normal boot, anyOS checks UEFI text input device paths and ACPI keyboard
 IDs before accepting a negative FADT controller flag. A matching keyboard
 allows the [i8042 driver](../kernel/src/drivers/input/ps2.rs) to probe both
@@ -126,7 +119,7 @@ An OVMF/KVM test with a deliberately negative FADT result detected both ports.
 The installer received keyboard and pointer input and the text console echoed
 eight digits. With i8042 removed, the USB-only guest still reached setup.
 [Issue #1858](https://github.com/brianmayclone/anyos/issues/1858) tracks
-physical confirmation.
+the separate Lenovo LOQ 16IRH8 retest.
 
 ## Graphics on multi-GPU systems
 

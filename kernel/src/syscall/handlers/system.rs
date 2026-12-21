@@ -278,14 +278,6 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             count as u32
         }
         #[cfg(target_arch = "x86_64")]
-        21 => {
-            if !crate::boot::SETUP_MODE.load(core::sync::atomic::Ordering::Relaxed)
-                || crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_SYSTEM == 0 {
-                return u32::MAX;
-            }
-            crate::drivers::input::legacy::diagnostics()
-        }
-        #[cfg(target_arch = "x86_64")]
         20 => {
             // Cached USB inventory revision. Reserve MAX for denied/old kernels.
             if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {

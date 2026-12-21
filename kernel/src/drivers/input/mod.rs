@@ -30,21 +30,7 @@ pub(crate) mod legacy {
         }
     }
 
-    static PROBE: AtomicU8 = AtomicU8::new(0);
-    static SEEN: AtomicU8 = AtomicU8::new(0);
     static LAST_POLL: AtomicU32 = AtomicU32::new(0);
-
-    pub fn set_probe_state(state: u8) {
-        PROBE.store(state, Ordering::Release);
-    }
-
-    /// Installer diagnostics only. No key codes, counts or timestamps.
-    pub fn diagnostics() -> u32 {
-        u32::from(PROBE.load(Ordering::Acquire))
-            | (u32::from(PORTS.load(Ordering::Acquire)) << 4)
-            | (u32::from(SEEN.load(Ordering::Acquire)) << 6)
-            | ((super::i2c_hid::is_available() as u32) << 8)
-    }
 
     static PORTS: AtomicU8 = AtomicU8::new(0);
     static READING: AtomicBool = AtomicBool::new(false);
@@ -75,14 +61,12 @@ pub(crate) mod legacy {
             }
             if status & 0xc0 == 0 {
                 if aux && ports & 2 != 0 {
-                    SEEN.fetch_or(2, Ordering::Relaxed);
                     if super::vmmouse::is_active() && super::vmmouse::handle_irq() {
                         crate::syscall::handlers::wake_compositor_if_blocked();
                     } else {
                         super::mouse::handle_byte(data);
                     }
                 } else if !aux && ports & 1 != 0 {
-                    SEEN.fetch_or(1, Ordering::Relaxed);
                     super::keyboard::handle_scancode(data);
                 }
             }

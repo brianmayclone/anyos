@@ -203,7 +203,6 @@ fn register_input_irqs(has_acpi: bool) {
     let mut detected = (false, false);
     let mut keyboard = false;
     let mut mouse = false;
-    drivers::input::legacy::set_probe_state(if disabled { 1 } else if !probe { 2 } else { 3 });
     if !probe {
         drivers::rsod::stage(&"Skipping legacy PS/2 input");
         serial_println!(
@@ -215,7 +214,6 @@ fn register_input_irqs(has_acpi: bool) {
         let devices = drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage);
         if let Some(devices) = devices {
             detected = (devices.keyboard, devices.mouse.is_some());
-            drivers::input::legacy::set_probe_state(4);
             if devices.keyboard {
                 keyboard = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
                 crate::serial_verbose_println!("[OK] PS/2 keyboard initialized (translated set 1)");
