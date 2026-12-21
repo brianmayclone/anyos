@@ -1,16 +1,22 @@
 # Intel PCIe WLAN preflight
 
 [Issue #23](https://github.com/brianmayclone/anyos/issues/23) tracks radio bring-up.
-The kernel can identify four Intel families and check the matching files on
+The kernel can identify five Intel families and check the matching files on
 the root filesystem. **Wireless connectivity remains unavailable.** No PCI
 device was accessed in the host tests.
 
 | PCI vendor and device | MAC family | RF family | Packaged file | CPU sections | Paging data |
 | --- | --- | --- | --- | --- | --- |
 | 8086:2723 AX200 | 0x34 | 0x10a | iwlwifi-cc-a0-77.ucode | 14 + 15 | 585728 bytes |
+| 8086:02f0 AX201 candidates | 0x35 | 0x10a | iwlwifi-QuZ-a0-hr-b0-77.ucode | 14 + 15 | 618496 bytes |
 | 8086:2526 AC 9260 | 0x32 | 0x105 | iwlwifi-9260-th-b0-jf-b0-46.ucode | 4 + 4 | 241664 bytes |
 | 8086:2725 AX210 | 0x42 | 0x10d | iwlwifi-ty-a0-gf-a0-77.ucode | 15 + 16 | 720896 bytes |
 | AX211 candidates on 51f0, 51f1, 54f0, 7a70 and 7af0 | 0x37 | 0x10d | iwlwifi-so-a0-gf-a0-77.ucode | 15 + 16 | 749568 bytes |
+
+For Comet Lake-LP, PCI ID 02f0 identifies the integrated controller. The
+driver also checks the Intel subsystem, QuZ stepping and HR2 radio before
+selecting the AX201 firmware. This path checks the package offline. It
+does not start the radio or use the discrete AX200 power sequence.
 
 Run `wifi status` for the matched family, packaged firmware check and live
 hardware switch. The switch is read twice from CSR_GP_CNTRL after rechecking
@@ -39,7 +45,7 @@ Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
    use separate file families. There is no fallback to another image.
 4. Release the file and buffer. The boot diagnostic ends in
    `radio inactive`. The Ethernet driver retains its slot. The separate
-   `wifi firmware` command checks file structure offline for all four
+   `wifi firmware` command checks file structure offline for all five
    images.
 
 The digest detects divergence from the files already packaged in this
@@ -81,11 +87,11 @@ requests and do not create an interface.
 ```sh
 out=$(mktemp -d)
 rustc +stable --edition 2021 -O --test tests/drivers/intel_wlan.rs -o "$out/iwl"
-# After the firmware staging step, include the two PNVM files in the tests.
+# After the firmware staging step, include AX201 microcode and both PNVM files in the tests.
 ANYOS_WIFI_DIR=build/sysroot/System/Drivers/wifi "$out/iwl" --include-ignored >"$out/result.log" 2>&1
 ```
 
-The tests use synthetic PCI and CSR values, all four packaged images and a
+The tests use synthetic PCI and CSR values, all five packaged images and a
 modified copy in memory. The AX200 tests check context offsets, DMA
 boundaries, completion IDs, reported lengths, clock and firmware failures,
 radio blocking and DMA quarantine. Physical firmware startup, board and

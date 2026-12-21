@@ -17,7 +17,10 @@ alongside them. [SHA-256 checksums](../drivers/network/wifi.sha256) cover
 these files and both firmware license texts. The same
 [release manifest](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/WHENCE)
 lists the AX210 and AX211 platform NVM files under the Intel notice.
-The image build downloads both files unchanged and verifies the
+The build also fetches the AX201 QuZ HR microcode from the same release.
+It verifies the [microcode checksum](../drivers/network/iwl_wifi/ucode.sha256)
+and includes the unchanged binary alongside the Intel license.
+The image build downloads both NVM files unchanged and verifies the
 [platform NVM checksums](../drivers/network/iwl_wifi/pnvm.sha256).
 
 ## RTL8852B register tables

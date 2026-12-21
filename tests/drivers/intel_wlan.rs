@@ -300,3 +300,56 @@ mod ax200;
 
 #[path = "../../drivers/network/iwl_wifi/gen3.rs"]
 mod gen3;
+
+#[test]
+fn comet_lake_integrated_mac_needs_both_board_and_radio_identity() {
+    let mut pci = config(0x02f0);
+    for board in [
+        0x0070, 0x0074, 0x6074, 0x0078, 0x007c, 0x0310, 0x2074, 0x4070,
+    ] {
+        pci[11] = (board << 16) | 0x8086;
+        let id = candidate(0x02f0, |a| pci[a as usize / 4]).unwrap();
+        let radio = |rev, rf| {
+            identify(id, |a| match a {
+                0x28 => rev,
+                0x9c => rf,
+                _ => panic!("read outside identity registers"),
+            })
+        };
+        assert_eq!(radio(0x351, 0x10a100), Ok(Family::Ax201));
+        for (rev, rf) in [
+            (0x331, 0x10a100),
+            (0x332, 0x10a100),
+            (0x340, 0x10a100),
+            (0x350, 0x10a100),
+            (0x351, 0x10c100),
+            (0x351, 0x105100),
+            (0x351, 0x1010a100),
+            (0x351, 0),
+        ] {
+            assert!(radio(rev, rf).is_err());
+        }
+    }
+    for subsystem in [0x007417aa, 0x16518086, 0x16528086, 0x00848086, 0x00008086] {
+        pci[11] = subsystem;
+        assert!(candidate(0x02f0, |a| pci[a as usize / 4]).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires the matching Intel QuZ-HR API 77 file in ANYOS_WIFI_DIR"]
+fn ax201_exact_quz_hr_runtime_and_paging() {
+    let family = Family::Ax201;
+    let (filename, api) = family.file();
+    let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
+    let mut bytes = std::fs::read(dir.join(filename)).unwrap();
+    let plan = verify(family, &bytes).unwrap();
+    assert_eq!(api, 77);
+    assert_eq!(plan.image.cpu_sections, [14, 15]);
+    assert_eq!(plan.cpu_bytes, [375752, 393020]);
+    assert_eq!((plan.paging_bytes, plan.paging_css_bytes), (618496, 1656));
+    assert_eq!(plan.sections.unwrap().count(), 49);
+    assert!(verify(Family::Ax200, &bytes).is_err());
+    bytes[8] ^= 1;
+    assert_eq!(verify(family, &bytes).unwrap_err(), "image digest mismatch");
+}

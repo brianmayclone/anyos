@@ -16,8 +16,9 @@ wifi/
 -----
   Intel WiFi (iwlwifi):
     iwlwifi-cc-a0-77.ucode          - AX200
-    iwlwifi-ty-a0-gf-a0-77.ucode    - AX210/AX211
-    iwlwifi-so-a0-gf-a0-77.ucode    - AX201
+    iwlwifi-QuZ-a0-hr-b0-77.ucode   - AX201 (QuZ HR)
+    iwlwifi-ty-a0-gf-a0-77.ucode    - AX210
+    iwlwifi-so-a0-gf-a0-77.ucode    - AX211
     iwlwifi-9260-th-b0-jf-b0-46.ucode - AC 9260
 
   Qualcomm Atheros (ath10k/ath11k):

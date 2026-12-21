@@ -21,6 +21,9 @@ def check(directory):
     pnvm = ROOT / "drivers/network/iwl_wifi/pnvm.sha256"
     downloads = dict(entry.split()[::-1] for entry in pnvm.read_text().splitlines())
     assert len(downloads) == 2
+    microcode = pnvm.with_name("ucode.sha256")
+    downloads.update(entry.split()[::-1] for entry in microcode.read_text().splitlines())
+    assert "iwlwifi-QuZ-a0-hr-b0-77.ucode" in downloads
     files.update(downloads)
     for name, digest in files.items():
         assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest, name
@@ -31,6 +34,7 @@ def check(directory):
         (root / "drivers/network").mkdir(parents=True)
         shutil.copy(manifest, root / "drivers/network")
         (root / "drivers/network/iwl_wifi").mkdir()
+        shutil.copy(microcode, root / "drivers/network/iwl_wifi")
         shutil.copy(pnvm, root / "drivers/network/iwl_wifi")
         for name in files:
             if name in downloads:

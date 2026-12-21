@@ -52,7 +52,9 @@ pub(super) fn run(
     use ax200::Bus;
     let (b, d, f) = radio.location;
     let config = |off| pci::pci_config_read32(b, d, f, off);
-    if radio.family == preflight::Family::Ac9260
+    // The integrated QuZ transport has its own power sequencing. It cannot
+    // use the discrete AX200 diagnostic even though both use Gen2 sections.
+    if matches!(radio.family, preflight::Family::Ac9260 | preflight::Family::Ax201)
         || preflight::candidate(radio.device, config)? != radio.candidate
         || radio.candidate.base & 0x3fff != 0
     {

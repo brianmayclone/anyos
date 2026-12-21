@@ -11,6 +11,7 @@ const CSR_HW_RF_ID: u32 = 0x9c;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Family {
     Ax200,
+    Ax201,
     Ac9260,
     Ax210,
     Ax211,
@@ -30,6 +31,7 @@ impl Family {
     pub fn file(self) -> (&'static str, u32) {
         match self {
             Self::Ax200 => iwl_firmware::AX200,
+            Self::Ax201 => iwl_firmware::AX201,
             Self::Ax210 => iwl_firmware::AX210,
             Self::Ax211 => iwl_firmware::AX211,
             Self::Ac9260 => iwl_firmware::AC9260,
@@ -39,6 +41,7 @@ impl Family {
     pub fn bytes(self) -> usize {
         match self {
             Self::Ax200 => 1_368_096,
+            Self::Ax201 => 1_406_716,
             Self::Ax210 => 1_594_276,
             Self::Ax211 => 1_641_260,
             Self::Ac9260 => 1_490_508,
@@ -47,6 +50,7 @@ impl Family {
 
     fn digest(self) -> &'static [u8; 64] {
         match self {
+            Self::Ax201 => b"e90e20febb5d240fc1cd60f84fdae0ae5e7af27ae9566ab0e7f2431db8b0a7fe",
             Self::Ax210 => b"fd8977dbfacfe50b8a6601479aa9ffd21d01e274e4a9efd13935dd9d667fd45b",
             Self::Ax211 => b"87590ea9535a8939fddb296bc7622f3a900f28f47b45cb4e435a2a1d5f496ccd",
             Self::Ax200 => b"91287279674622f80a89dd31f49a489c74b7316c36f4f0ec57947cd504042341",
@@ -55,16 +59,21 @@ impl Family {
     }
 }
 
-/// A missing or malformed power-management capability is not evidence of
-/// D0. Follow only aligned conventional capabilities, terminating on loops.
-pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Result<Candidate> {
-    let family = match device {
+pub(super) fn pci_family(device: u16) -> Option<Family> {
+    Some(match device {
+        0x02f0 => Family::Ax201,
         0x2723 => Family::Ax200,
         0x2725 => Family::Ax210,
         0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0 => Family::Ax211,
         0x2526 => Family::Ac9260,
-        _ => return Err("unsupported PCI function"),
-    };
+        _ => return None,
+    })
+}
+
+/// A missing or malformed power-management capability is not evidence of
+/// D0. Follow only aligned conventional capabilities, terminating on loops.
+pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Result<Candidate> {
+    let family = pci_family(device).ok_or("unsupported PCI function")?;
     if config(0) != ((u32::from(device) << 16) | 0x8086) || config(12) & 0x007f0000 != 0 {
         return Err("PCI identity mismatch");
     }
@@ -77,6 +86,18 @@ pub(super) fn candidate(device: u16, mut config: impl FnMut(u8) -> u32) -> Resul
         || matches!(subsystem >> 16, 0x1551 | 0x1552 | 0x1691 | 0x1692)
     {
         return Err("ambiguous subsystem");
+    }
+    // 02f0 describes the integrated MAC, not the board. Only Intel AX201
+    // SKUs explicitly paired with QuZ/HR in Linux v6.8 iwlwifi/pcie/drv.c.
+    // In particular, do not report the Killer 1651/1652 or the JF radios.
+    if family == Family::Ax201
+        && (subsystem as u16 != 0x8086
+            || !matches!(
+                subsystem >> 16,
+                0x0070 | 0x0074 | 0x6074 | 0x0078 | 0x007c | 0x0310 | 0x2074 | 0x4070
+            ))
+    {
+        return Err("unsupported Comet Lake CNVi subsystem");
     }
     let flags = config(4);
     if flags == u32::MAX || flags & (1 << 20 | 2) != (1 << 20 | 2) {
@@ -140,6 +161,11 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
         return Err("unavailable or unstable device identity");
     }
     match (candidate.family, (rev >> 4) & 0xfff, (rf >> 12) & 0xfff) {
+        // QuZ B-step and HR2, without concurrent dual-band (CSR_HW_RFID_IS_CDB).
+        // Qu B/C, HR1, JF and unprogrammed OTP are not this combination.
+        (Family::Ax201, 0x35, 0x10a) if rev & 15 == 1 && rf & (1 << 28) == 0 => {
+            Ok(candidate.family)
+        }
         (Family::Ax210, 0x42, 0x10d)
         | (Family::Ax211, 0x37, 0x10d)
         | (Family::Ax200, 0x34, 0x10a)

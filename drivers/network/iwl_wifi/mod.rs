@@ -75,6 +75,7 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
     let model = match radio.family {
         Family::Ac9260 => 9260,
         Family::Ax200 => 200,
+        Family::Ax201 => 201,
         Family::Ax210 => 210,
         Family::Ax211 => 211,
     };
@@ -91,10 +92,7 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     if p.vendor_id != 0x8086
         || p.class_code != 2
         || p.subclass != 0x80
-        || !matches!(
-            p.device_id,
-            0x2723 | 0x2526 | 0x2725 | 0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0
-        )
+        || preflight::pci_family(p.device_id).is_none()
     {
         return None;
     }
