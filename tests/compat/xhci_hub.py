@@ -81,10 +81,15 @@ def input_check(guest, qmp, keyboard, mouse, step):
     qmp.key("alt", "r")
     guest.wait(rb"first_present tid=[^\n]*size=580x64", 10)
     qmp.key("esc")
+    # Different display drivers initialize the cursor at the origin or
+    # at the center. Measure from a fresh compositor sample on each cycle.
+    position = rb"\[cursor-hb\] virt=\((-?\d+),(-?\d+)\)"
+    before = guest.wait(position, 35)
+    x, y = map(int, re.findall(position, before)[-1])
     qmp.command("input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 12}}])
     # HID packet diagnostics are rate limited. After replug verify the
     # compositor actually received the movement, not just device registration.
-    guest.wait(rb"\[cursor-hb\] virt=\(" + str(12 * step).encode() + rb",0\)", 35)
+    guest.wait(rb"\[cursor-hb\] virt=\(" + f"{x + 12},{y}".encode() + rb"\)", 35)
     if step == 1:
         log = guest.log.read_bytes()
         for address, kind in [(keyboard, "Keyboard"), (mouse, "Mouse")]:

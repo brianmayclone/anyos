@@ -111,7 +111,7 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
 /// Create a MonitorInfo from raw EDID bytes.
 pub fn monitor_from_edid(raw: &[u8], len: usize, gpu_output: u32) -> MonitorInfo {
     let mut edid_raw = [0u8; 256];
-    let copy_len = len.min(256);
+    let copy_len = len.min(raw.len()).min(256);
     edid_raw[..copy_len].copy_from_slice(&raw[..copy_len]);
 
     // Parse the base block (first 128 bytes).
@@ -251,6 +251,21 @@ fn register_monitor_hal(monitor_id: u32) {
 // Detection orchestration
 // ──────────────────────────────────────────────
 
+/// Keep slow AUX retries outside the GPU lock. A disconnected DP port
+/// must never fall back to another output’s cached identification.
+fn output_edid(output: u32) -> Result<Option<crate::drivers::gpu::displayport::Edid>, crate::drivers::gpu::displayport::Error> {
+    use crate::drivers::gpu::{displayport, with_gpu};
+    if let Some(mut aux) = with_gpu(|g| g.displayport_aux(output)).flatten() {
+        let sink = displayport::discover(&mut *aux)?;
+        crate::serial_verbose_println!(
+            "DP output {}: DPCD {:#x}, receiver lanes {}, rate code {:#x}, tunnel {:?}",
+            output, sink.revision, sink.lanes, sink.rate_code, sink.tunnel
+        );
+        return Ok(Some(sink.edid));
+    }
+    Ok(with_gpu(|g| g.monitor_edid(output)).flatten())
+}
+
 /// Detect all connected monitors and register them in the device tree.
 ///
 /// Called from `kernel_main` after GPU probe and HAL binding.
@@ -258,16 +273,24 @@ pub fn detect_and_register() {
     init();
 
     let mut found = 0u32;
+    let mut skip_boot = false;
 
     // 1. Query GPU driver for connected displays and their EDID.
     let display_count = crate::drivers::gpu::with_gpu(|g| g.display_count()).unwrap_or(1);
 
     for output in 0..display_count {
         // Try GPU-provided EDID first.
-        let edid_raw = crate::drivers::gpu::with_gpu(|g| g.read_edid(output)).flatten();
-
-        if let Some(raw) = edid_raw {
-            let mut info = monitor_from_edid(&raw, 128, output);
+        let edid = match output_edid(output) {
+            Ok(raw) => raw,
+            Err(error) => {
+                // A failed live probe supersedes any stale firmware identity.
+                skip_boot |= output == 0;
+                crate::serial_verbose_println!("DP output {} probe failed: {:?}", output, error);
+                continue;
+            }
+        };
+        if let Some(raw) = edid {
+            let mut info = monitor_from_edid(&raw.data, raw.len, output);
 
             // QEMU's VirtIO GPU generates EDID with 640x480 as the first detailed
             // timing (VGA default), regardless of the configured xres/yres.
@@ -345,13 +368,13 @@ pub fn detect_and_register() {
                     .trim_end_matches('\0');
                 let mfr = core::str::from_utf8(&m.edid.manufacturer[..3]).unwrap_or("???");
                 crate::serial_println!(
-                    "[OK] Monitor {}: {} {} ({}x{}, EDID from GPU output {})",
+                    "[OK] Monitor {}: {} {} ({}x{}, EDID from GPU output {}, {} bytes)",
                     id,
                     mfr,
                     name,
                     m.edid.preferred_width,
                     m.edid.preferred_height,
-                    output
+                    output, m.edid_raw_len
                 );
             }
             continue;
@@ -362,7 +385,7 @@ pub fn detect_and_register() {
             let boot_edid = BOOT_EDID.lock().clone();
             if let Some(raw) = boot_edid {
                 // Validate EDID header before using.
-                if raw[0] == 0x00 && raw[1] == 0xFF && raw[7] == 0x00 {
+                if crate::drivers::gpu::displayport::Edid::from_bytes(&raw).is_some() {
                     let info = monitor_from_edid(&raw, 128, 0);
                     let id = register_monitor(info);
                     register_monitor_hal(id);
@@ -373,7 +396,7 @@ pub fn detect_and_register() {
                             .trim_end_matches('\0');
                         let mfr = core::str::from_utf8(&m.edid.manufacturer[..3]).unwrap_or("???");
                         crate::serial_println!(
-                            "[OK] Monitor {}: {} {} (EDID from bootloader VBE DDC)",
+                            "[OK] Monitor {}: {} {} (EDID from bootloader)",
                             id,
                             mfr,
                             name
@@ -402,10 +425,10 @@ pub fn detect_and_register() {
     }
 
     // 2. If no monitors found from GPU, try bootloader EDID alone.
-    if found == 0 {
+    if found == 0 && !skip_boot {
         let boot_edid = BOOT_EDID.lock().clone();
         if let Some(raw) = boot_edid {
-            if raw[0] == 0x00 && raw[1] == 0xFF && raw[7] == 0x00 {
+            if crate::drivers::gpu::displayport::Edid::from_bytes(&raw).is_some() {
                 let info = monitor_from_edid(&raw, 128, 0);
                 let id = register_monitor(info);
                 register_monitor_hal(id);
@@ -416,7 +439,7 @@ pub fn detect_and_register() {
     }
 
     // 3. Final fallback: synthesize from current GPU mode.
-    if found == 0 {
+    if found == 0 && !skip_boot {
         if let Some((w, h, _, _)) = crate::drivers::gpu::with_gpu(|g| g.get_mode()) {
             let info = monitor_fallback(w, h, 0);
             let id = register_monitor(info);

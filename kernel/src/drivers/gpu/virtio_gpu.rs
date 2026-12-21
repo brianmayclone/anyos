@@ -869,6 +869,10 @@ impl VirtioGpu {
 
     /// Read EDID for a scanout via VIRTIO_GPU_CMD_GET_EDID (QEMU 3.1+, edid=on).
     fn cmd_get_edid(&mut self, scanout: u32) -> Option<[u8; 128]> {
+        self.get_monitor_edid(scanout)?.data[..128].try_into().ok()
+    }
+
+    fn get_monitor_edid(&mut self, scanout: u32) -> Option<super::displayport::Edid> {
         if !self.edid_capable {
             return None;
         }
@@ -891,9 +895,7 @@ impl VirtioGpu {
         if resp.size < 128 {
             return None;
         }
-        let mut edid = [0u8; 128];
-        edid.copy_from_slice(&resp.edid[..128]);
-        Some(edid)
+        super::displayport::Edid::from_bytes(resp.edid.get(..resp.size as usize)?)
     }
 
     fn cmd_resource_create_2d(
@@ -2429,6 +2431,10 @@ impl GpuDriver for VirtioGpu {
         // distinguish "physically possible but disconnected" from "doesn't
         // exist at all".
         self.num_scanouts_advertised.max(1)
+    }
+
+    fn monitor_edid(&mut self, output: u32) -> Option<super::displayport::Edid> {
+        self.get_monitor_edid(output)
     }
 
     fn read_edid(&mut self, output: u32) -> Option<[u8; 128]> {

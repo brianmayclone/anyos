@@ -108,6 +108,6 @@ fn store_bootloader_edid(boot_info: &BootInfo) {
     if edid_valid == 1 {
         let edid_data = unsafe { core::ptr::addr_of!((*boot_info).edid_data).read_unaligned() };
         crate::drivers::monitor::store_bootloader_edid(edid_data);
-        serial_println!("[OK] Bootloader EDID: 128 bytes from VBE DDC");
+        serial_println!("[OK] Bootloader EDID: 128 bytes from firmware");
     }
 }

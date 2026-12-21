@@ -5,6 +5,8 @@
 //! resolution changes. Drivers are registered dynamically via PCI detection in the HAL.
 
 mod contexts;
+#[path = "../../../../drivers/gpu/displayport.rs"]
+pub mod displayport;
 pub(crate) mod fill;
 mod firmware;
 pub(crate) mod native;
@@ -540,6 +542,27 @@ pub trait GpuDriver: Send {
     /// Returns `None` if no extension block is available.
     fn read_edid_ext(&mut self, _output: u32) -> Option<[u8; 128]> {
         None
+    }
+
+    /// Return a handle to an already powered and routed SST port.
+    /// No AUX transaction may run under the global GPU lock. The handle
+    /// owns its per-port reservation until dropped.
+    fn displayport_aux(&mut self, _output: u32) -> Option<Box<dyn displayport::Aux>> {
+        None
+    }
+
+    /// Drivers with a single combined response override this to avoid
+    /// requesting the same EDID twice.
+    fn monitor_edid(&mut self, output: u32) -> Option<displayport::Edid> {
+        let base = self.read_edid(output)?;
+        let mut bytes = [0; 256];
+        bytes[..128].copy_from_slice(&base);
+        if base[126] != 0 {
+            if let Some(ext) = self.read_edid_ext(output) {
+                bytes[128..].copy_from_slice(&ext);
+            }
+        }
+        displayport::Edid::from_bytes(&bytes)
     }
 
     /// Query display info for a given output: (width, height, enabled).

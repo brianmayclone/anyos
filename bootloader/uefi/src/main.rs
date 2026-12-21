@@ -463,8 +463,9 @@ fn main() -> Status {
         }
         BootMedia::Installed(None) => {}
     }
-    boot_info.edid_data = [0u8; 128];
-    boot_info.edid_valid = 0;
+    let active = active_edid(gop_handle);
+    boot_info.edid_valid = u8::from(active.is_some());
+    boot_info.edid_data = active.unwrap_or([0; 128]);
     boot_info.gop_pci = gop_pci;
     boot_info.framebuffer_addr64 = fb_addr;
 
@@ -567,6 +568,35 @@ struct PciIo {
     get_location: unsafe extern "efiapi" fn(
         *const Self, *mut usize, *mut usize, *mut usize, *mut usize,
     ) -> Status,
+}
+
+#[repr(C)]
+#[uefi::proto::unsafe_protocol("bd8c1056-9f36-44ec-92a8-a6337f817986")]
+struct EdidActive {
+    size: u32,
+    data: *const u8,
+}
+
+/// Only accept the selected GOP's active output. A global protocol search
+/// can return a different GPU or the laptop panel instead of the dock.
+fn active_edid(handle: Handle) -> Option<[u8; 128]> {
+    let params = boot::OpenProtocolParams {
+        handle,
+        agent: boot::image_handle(),
+        controller: None,
+    };
+    // Read synchronously before ExitBootServices, without changing GOP ownership.
+    let protocol = unsafe {
+        boot::open_protocol::<EdidActive>(params, boot::OpenProtocolAttributes::GetProtocol).ok()?
+    };
+    let active = protocol.get()?;
+    if active.size < 128 || active.data.is_null() {
+        return None;
+    }
+    // The protocol guarantees SizeOfEdid readable bytes while open.
+    let base = unsafe { active.data.cast::<[u8; 128]>().read_unaligned() };
+    (base[..8] == [0, 255, 255, 255, 255, 255, 255, 0]
+        && base.iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) == 0).then_some(base)
 }
 
 fn gop_location(gop: Handle) -> Option<[u8; 3]> {

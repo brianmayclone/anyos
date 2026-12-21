@@ -182,6 +182,39 @@ The firmware declarations do not establish an active USB4 link. UCSI
 mailbox commands, negotiated power and data roles, host-router management
 and USB3 or DisplayPort tunnel setup remain unverified and unimplemented.
 
+#### DisplayPort discovery
+
+The [DisplayPort driver](../drivers/gpu/displayport.rs) reads receiver
+capabilities, the EDID base block and its first extension over a powered
+single-stream AUX channel. Its USB4 tunnel query reports the estimated
+and allocated bandwidth separately when allocation mode is active.
+It never requests bandwidth or changes a route. Discovery runs outside
+the GPU lock. A changed hotplug generation invalidates the probe.
+A failed primary AUX probe suppresses the boot monitor fallback, even
+on timeout, to avoid showing a stale monitor.
+
+GPU drivers must supply a live, exclusively reserved channel through
+`GpuDriver::displayport_aux`. The current Intel, AMD and NVIDIA firmware
+framebuffers do not supply one. On boot the UEFI loader checks for
+[active EDID](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/EdidActive.h)
+on the selected GOP handle only. It can forward the 128-byte base block
+of a monitor already active in firmware. This does not enable another
+display or change the mode. VirtIO can return both EDID blocks in one
+response and exercises the monitor registry independently of AUX.
+
+To run the scripted transport tests from the repository root, use
+
+```sh
+rustc --edition 2021 --test tests/drivers/displayport.rs -o build/test-displayport
+build/test-displayport
+```
+
+Set `ANYOS_TEST_EDID` to a local EDID path and pass `--include-ignored`
+to check an actual monitor record as well. This tests identification
+data only. Physical validation still requires an active AUX driver,
+a USB-C display or dock, an external picture, repeated unplug and
+reconnect, and simultaneous traffic through the USB hub.
+
 #### Reproduce the connector test
 
 With ACPICA iASL installed, run from the source root
