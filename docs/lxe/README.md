@@ -67,7 +67,7 @@ cover these additional workflows on x86-64.
 | `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
 | `sqlitebrowser` | Create a database in Home, import CSV using the mouse or keyboard, run SQL and read back a committed row after restart. SQLite’s integrity check passed. | Large imports and simultaneous writers |
 | `kicad` | Create a project, edit and save a two-pad PCB, then rotate and zoom the board in 3D. | The test covered a copper trace, drill holes and silkscreen. Component models and hardware acceleration remain unverified. |
-| `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | Check the last frame after inserting with **V**. [Exit after rendering](https://github.com/brianmayclone/anyos/issues/774) can leave the editor running. |
+| `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | Drag the clip to the timeline to keep every frame. [Exit after rendering](https://github.com/brianmayclone/anyos/issues/774) can leave the editor running. |
 
 Kdenlive requires a [session bus](https://github.com/brianmayclone/anyos/issues/750).
 LXE starts it automatically when you open the installed desktop entry with
@@ -81,7 +81,12 @@ of a two-second, 320 × 240 test clip at 25 fps. The saved MLT render script
 contained all 50 frames in the bin. Both timeline tracks ended at 1.920 s
 (frame 48) and the full-project export requested frames 0 through 48.
 The MP4 decoded to those 49 frames with 1.962 s of AAC audio. A direct MLT
-render of the source retained all 50 frames. To repeat the measurement,
+render of the source retained all 50 frames.
+
+**Drag the clip from the project bin to the start of the first video track**
+to include the entire clip. With this method both tracks ended at 1.960 s
+(frame 49). Kdenlive requested frames 0 through 49 and the exported MP4
+decoded to all 50 frames with 2.005 s of AAC audio. To repeat the measurement,
 use **Generate Script** and **Render to File** on the same timeline and
 check the files with [lxe_kdenlive.py](../../tests/compat/lxe_kdenlive.py).
 

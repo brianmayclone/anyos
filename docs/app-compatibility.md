@@ -34,7 +34,7 @@ A portable program can earn **? / ✓**. A working installer can earn **✓ / �
 | [GIMP 2.10](lxe/cli.md#gimp) | Linux · LXE | ✓ | ✓ | [Opened an image](../assets/screenshots/anyos-gimp-lxe.png). Editing and export remain unverified. |
 | [Google Chrome 159](../tests/compat/linux_chrome.py) | Linux · LXE | ✓ | ✓ | Local navigation and [WebGL 2 via VirGL](../assets/screenshots/anyos-chrome-webgl2.png) passed. [Linux sandbox support is incomplete](lxe/README.md). |
 | [Inkscape](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Moved a rectangle, saved SVG and verified exported PNG pixels. |
-| [Kdenlive](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Rendered H.264/AAC MP4. **V** [omitted the last frame](https://github.com/brianmayclone/anyos/issues/773) from the timeline. [Quitting after export](https://github.com/brianmayclone/anyos/issues/774) can leave the app running. |
+| [Kdenlive](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Drag clips onto the timeline for [full-length H.264/AAC export](https://github.com/brianmayclone/anyos/issues/773). [Quitting after export](https://github.com/brianmayclone/anyos/issues/774) can leave the app running. |
 | [KiCad](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Saved a two-pad PCB and rotated it in 3D. |
 | [LibreOffice Calc](https://github.com/brianmayclone/anyos/issues/931) | Linux · LXE | ✓ | ✓ | Saved and reopened [formulas in ODS and XLSX](../tests/compat/libreoffice.py). Macros remain untested. |
 | [LibreOffice Writer](../tests/compat/libreoffice.py) | Linux · LXE | ✓ | ✓ | Saved and reopened an ODT document. |
