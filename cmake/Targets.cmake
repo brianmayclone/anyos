@@ -351,6 +351,7 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/mode.rs
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/pci.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/pci.rs
+    ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/lpss.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/smbios.rs
   COMMENT "Building UEFI bootloader"
 )

@@ -75,6 +75,10 @@ impl lpss::Config for PciConfig {
     fn read(&self, offset: u8) -> u32 {
         pci::pci_config_read32(0, self.slot, self.function, offset)
     }
+    fn write32(&self, offset: u8, value: u32) -> bool {
+        matches!(offset, 0x10 | 0x14)
+            && pci::config_access(0, self.slot, self.function, offset, 4, Some(value)).is_some()
+    }
     fn write16(&self, offset: u8, value: u16) -> bool {
         pci::config_access(0, self.slot, self.function, offset, 2, Some(value.into())).is_some()
     }
@@ -92,6 +96,45 @@ impl designware::Registers for Controller {
     fn millis(&self) -> u64 {
         pit::real_ms_since_boot()
     }
+}
+
+// Only reuse an existing UEFI assignment. Reject a page now claimed by
+// another BAR or forwarded to a child bus. Never resize active devices.
+fn conflicts(address: u64) -> bool {
+    pci::devices().iter().any(|d| {
+        let read = |off| pci::pci_config_read32(d.bus, d.device, d.function, off);
+        let count = match d.header_type & 127 {
+            0 => 6,
+            1 => {
+                if d.bus == 0 && read(4) & 2 != 0 {
+                    for off in [0x20, 0x24] {
+                        let window = read(off);
+                        let wide = off == 0x24 && window & 1 != 0;
+                        let base = u64::from(window & 0xfff0) << 16
+                            | if wide { u64::from(read(0x28)) << 32 } else { 0 };
+                        let end = u64::from(window | 0xfffff)
+                            | if wide { u64::from(read(0x2c)) << 32 } else { 0 };
+                        if (base..=end).contains(&address) { return true; }
+                    }
+                }
+                2
+            }
+            _ => return false,
+        };
+        let mut i = 0;
+        while i < count {
+            let low = read(0x10 + 4 * i);
+            i += 1;
+            if low & 1 != 0 { continue; }
+            let mut base = u64::from(low & !15);
+            if low & 6 == 4 && i < count {
+                base |= u64::from(read(0x10 + 4 * i)) << 32;
+                i += 1;
+            }
+            if base & !4095 == address { return true; }
+        }
+        false
+    })
 }
 
 fn controller(p: &pci::PciDevice) -> Option<Controller> {
@@ -112,7 +155,20 @@ fn controller(p: &pci::PciDevice) -> Option<Controller> {
     crate::serial_verbose_println!("I2C-HID: LPSS {:04x} command={:04x} BAR={:08x}/{:08x}",
         p.device_id, pci::pci_config_read16(0, p.device, p.function, 4), p.bars[0], p.bars[1]);
     let id = u32::from(p.vendor_id) | (u32::from(p.device_id) << 16);
+    let restore = (p.bus, p.device, p.function, id) == (0, 0x15, 0, 0x51e8_8086)
+        && p.bars[..2] == [4, 0] && crate::boot::PROBE_PS2.load(Ordering::Relaxed);
     let address = match lpss::checked_bar(&cfg, id, &p.bars) {
+        Err(lpss::AccessError::Bar) if restore => {
+            let Some(address) = crate::boot_info::lpss_bar() else {
+                crate::serial_verbose_println!("I2C-HID: missing validated UEFI BAR");
+                return None;
+            };
+            if conflicts(address) {
+                crate::serial_verbose_println!("I2C-HID: UEFI BAR conflict {:#x}", address);
+                return None;
+            }
+            address
+        }
         Ok(address) => address,
         Err(error) => {
             crate::serial_verbose_println!("I2C-HID: LPSS PCI validation {:?} BAR0={:#x}/{:#x}",
@@ -124,7 +180,12 @@ fn controller(p: &pci::PciDevice) -> Option<Controller> {
         crate::serial_verbose_println!("I2C-HID: LPSS BAR mapping denied {:#x}", address);
         return None;
     };
-    let lease = match lpss::Lease::acquire(cfg, id, &p.bars) {
+    let result = if restore {
+        lpss::Lease::restore(cfg, address)
+    } else {
+        lpss::Lease::acquire(cfg, id, &p.bars)
+    };
+    let lease = match result {
         Ok(lease) => lease,
         Err(error) => {
             crate::serial_verbose_println!("I2C-HID: LPSS PCI access failed {:?}", error);

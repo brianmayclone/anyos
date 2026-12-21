@@ -152,7 +152,7 @@ fn capacity_handoff_preserves_the_legacy_prefix_and_rejects_bad_tags() {
     assert_eq!(size_of::<BootInfo>(), 248);
     assert_eq!(offset_of!(BootInfo, _padding), 31);
     assert_eq!(offset_of!(BootInfo, framebuffer_addr64), 240);
-    let mut block = [0u8; 256];
+    let mut block = [0u8; 256 + core::mem::size_of::<lpss::Snapshot>()];
     block[..4].copy_from_slice(&BOOT_INFO_MAGIC.to_le_bytes());
     block[30] = 1;
     for (tag, value, expected) in [
@@ -162,8 +162,28 @@ fn capacity_handoff_preserves_the_legacy_prefix_and_rejects_bad_tags() {
         (MEMORY_TAG, u64::MAX, None),
     ] {
         block[31] = tag;
-        block[248..].copy_from_slice(&value.to_le_bytes());
+        block[248..256].copy_from_slice(&value.to_le_bytes());
         unsafe { capture_installed_memory(block.as_ptr() as u64) };
         assert_eq!(installed_memory_kib(), expected);
+        assert_eq!(lpss_bar(), None);
     }
+    let snapshot = lpss::Snapshot::sample(|offset| match offset {
+        0 => Some(0x51e8_8086),
+        4 => Some(2),
+        0x10 => Some(0xfe04_0004),
+        0x14 => Some(1),
+        _ => None,
+    }).unwrap();
+    block[31] = lpss::TAG;
+    block[248..256].copy_from_slice(&8192u64.to_le_bytes());
+    unsafe {
+        (block.as_mut_ptr().add(lpss::OFFSET) as *mut lpss::Snapshot)
+            .write_unaligned(snapshot);
+        capture_installed_memory(block.as_ptr() as u64);
+    }
+    assert_eq!(installed_memory_kib(), Some(8192));
+    assert_eq!(lpss_bar(), Some(0x1_fe04_0000));
+    block[31] = MEMORY_TAG;
+    unsafe { capture_installed_memory(block.as_ptr() as u64) };
+    assert_eq!(lpss_bar(), None);
 }

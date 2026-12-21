@@ -2177,11 +2177,13 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "host",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "scope": "USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks.",
     "source": "drivers/usb/xhci.rs",
-    "evidence": []
+    "evidence": [
+      "tests/drivers/xhci_legacy.rs"
+    ]
   },
   {
     "id": "usb.storage",
@@ -2673,7 +2675,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K compares UEFI and early PCI BAR state on LOQ 51e8. Unassigned BARs remain unsupported.",
+    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. No general BAR allocator. Physical input unverified.",
     "source": "kernel/src/drivers/input/i2c_hid/designware.rs",
     "evidence": [
       "tests/drivers/i2c_hid.rs",

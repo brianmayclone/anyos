@@ -31,7 +31,7 @@ pub(super) fn capture(owner: [u8; 3]) -> Option<inventory::Inventory> {
 }
 
 /// Observe the LOQ controller without enabling it or changing BARs.
-pub(super) fn lpss_hint() -> Option<&'static [u8]> {
+pub(super) fn lpss_snapshot() -> Option<(Option<super::lpss::Snapshot>, Option<&'static [u8]>)> {
     for handle in boot::find_handles::<PciIo>().ok()? {
         let params = boot::OpenProtocolParams {
             handle,
@@ -45,9 +45,9 @@ pub(super) fn lpss_hint() -> Option<&'static [u8]> {
         if super::pci_location(io) != Some([0xb7, 0, 0x15 << 3]) {
             continue;
         }
-        let read = |offset| {
+        let read = |offset: u8| {
             let mut word = 0u32;
-            let status = unsafe { (io.read)(io, 2, offset, 1, &mut word) };
+            let status = unsafe { (io.read)(io, 2, u32::from(offset), 1, &mut word) };
             (status == Status::SUCCESS).then_some(word)
         };
         if read(0)? != 0x51e8_8086 {
@@ -55,10 +55,45 @@ pub(super) fn lpss_hint() -> Option<&'static [u8]> {
         }
         let low = read(0x10)?;
         let high = read(0x14)?;
-        if low & 15 != 4 || high == u32::MAX {
-            return None;
-        }
-        return Some(if low == 4 && high == 0 { b" lp=0" } else { b" lp=1" });
+        let hint: Option<&'static [u8]> = if low == 4 && high == 0 {
+            Some(b" lp=0")
+        } else if low & 15 == 4 && high != u32::MAX {
+            Some(b" lp=1")
+        } else {
+            None
+        };
+        let snapshot = super::lpss::Snapshot::sample(read).filter(|snapshot| {
+            resource_matches(io, snapshot.address().unwrap_or(0))
+                && super::lpss::Snapshot::sample(read).as_ref() == Some(snapshot)
+        });
+        return Some((snapshot, hint));
     }
     None
+}
+
+
+/// Verify the firmware-assigned BAR's resource descriptor without changing
+/// the device configuration. PCI I/O returns a pool-allocated descriptor.
+fn resource_matches(io: &PciIo, address: u64) -> bool {
+    let mut resources = core::ptr::null_mut();
+    let status = unsafe {
+        (io.get_bar_attributes)(io, 0, core::ptr::null_mut(), &mut resources)
+    };
+    if status != Status::SUCCESS {
+        return false;
+    }
+    let Some(resources) = core::ptr::NonNull::new(resources) else {
+        return false;
+    };
+    // The protocol provides a complete descriptor list. Check the first
+    // descriptor type and length before reading the full QWORD descriptor.
+    let result = unsafe {
+        resources.as_ptr().read() == 0x8a
+            && core::slice::from_raw_parts(resources.as_ptr(), 3) == [0x8a, 0x2b, 0]
+            && super::lpss::resource_matches(
+                core::slice::from_raw_parts(resources.as_ptr(), 48), address
+            )
+    };
+    let freed = unsafe { boot::free_pool(resources) }.is_ok();
+    result && freed
 }

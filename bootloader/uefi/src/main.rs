@@ -23,6 +23,8 @@ extern crate alloc;
 mod smbios;
 #[path = "../../../kernel/src/boot_info/pci.rs"]
 mod inventory;
+#[path = "../../../kernel/src/boot_info/lpss.rs"]
+mod lpss;
 mod pci;
 
 use core::{arch::asm, fmt::Write, time::Duration};
@@ -490,21 +492,25 @@ fn main() -> Status {
             buf[n..n + hint.len()].copy_from_slice(hint);
         }
     }
-    if BOOT_ENTRIES[selected_entry].params == b"bootlog probeps2" {
-        if let Some(hint) = pci::lpss_hint() {
-            let buf = &mut boot_info.boot_params;
-            let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            if n + hint.len() < buf.len() {
-                buf[n..n + hint.len()].copy_from_slice(hint);
-            }
-        }
-    }
     let active = active_edid(gop_handle);
     boot_info.edid_valid = u8::from(active.is_some());
     boot_info.edid_data = active.unwrap_or([0; 128]);
     boot_info.gop_pci = gop_pci;
     boot_info.framebuffer_addr64 = fb_addr;
 
+    let (lpss_snapshot, lpss_hint) = if BOOT_ENTRIES[selected_entry].params == b"bootlog probeps2" {
+        pci::lpss_snapshot().unwrap_or((None, None))
+    } else {
+        (None, None)
+    };
+    // The diagnostic hint remains independent of resource admission.
+    if let Some(hint) = lpss_hint {
+        let buf = &mut boot_info.boot_params;
+        let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        if n + hint.len() < buf.len() {
+            buf[n..n + hint.len()].copy_from_slice(hint);
+        }
+    }
     // -- Step 4: ExitBootServices ---------------------------------------------
     serial_print("[UEFI] Calling ExitBootServices...\n");
     let memory_map = unsafe { boot::exit_boot_services(Some(MemoryType::LOADER_DATA)) };
@@ -571,6 +577,10 @@ fn main() -> Status {
             let addr = BOOT_INFO_ADDR as usize + inventory::OFFSET;
             (addr as *mut inventory::Inventory).write(list);
             bi._padding = inventory::TAG;
+        } else if let Some(snapshot) = lpss_snapshot {
+            let addr = BOOT_INFO_ADDR as usize + lpss::OFFSET;
+            (addr as *mut lpss::Snapshot).write(snapshot);
+            bi._padding = lpss::TAG;
         }
     }
 
@@ -591,7 +601,7 @@ fn main() -> Status {
 
 // -- GOP setup ----------------------------------------------------------------
 
-/// EFI_PCI_IO_PROTOCOL through GetLocation (UEFI 2.10, section 14.4).
+/// EFI_PCI_IO_PROTOCOL through GetBarAttributes (UEFI 2.10, section 14.4).
 /// PollMem/PollIo, three pairs of Read/Write, CopyMem, Map, Unmap,
 /// AllocateBuffer, FreeBuffer and Flush precede GetLocation.
 #[repr(C)]
@@ -603,6 +613,10 @@ struct PciIo {
     flush: unsafe extern "efiapi" fn(*const Self) -> Status,
     get_location: unsafe extern "efiapi" fn(
         *const Self, *mut usize, *mut usize, *mut usize, *mut usize,
+    ) -> Status,
+    attributes: usize,
+    get_bar_attributes: unsafe extern "efiapi" fn(
+        *const Self, u8, *mut u64, *mut *mut u8,
     ) -> Status,
 }
 

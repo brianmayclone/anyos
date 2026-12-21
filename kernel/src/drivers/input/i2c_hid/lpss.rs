@@ -12,6 +12,7 @@ pub(super) enum AccessError {
 
 pub(super) trait Config {
     fn read(&self, offset: u8) -> u32;
+    fn write32(&self, offset: u8, value: u32) -> bool;
     fn write16(&self, offset: u8, value: u16) -> bool;
     fn wait_ms(&self, ms: u32);
 }
@@ -71,6 +72,7 @@ pub(super) struct Lease<C: Config> {
     cfg: C,
     command: u16,
     changed_command: bool,
+    restored_bar: bool,
     power: Option<(u8, u16)>,
 }
 
@@ -79,8 +81,35 @@ impl<C: Config> Lease<C> {
     /// exclusive ownership of the PCI function.
     pub(super) fn acquire(cfg: C, id: u32, bars: &[u32; 6]) -> Result<Self, AccessError> {
         let address = checked_bar(&cfg, id, bars)?;
+        Self::enable(cfg, id, bars, address, false)
+    }
+
+    /// Caller validates the firmware assignment, memory map, BDF and ownership.
+    pub(super) fn restore(cfg: C, address: u64) -> Result<Self, AccessError> {
+        let id = 0x51e8_8086;
+        if cfg.read(0) != id {
+            return Err(AccessError::Identity);
+        }
+        if !(0x100000..1 << 52).contains(&address)
+            || address & 4095 != 0
+            || cfg.read(0x10) != 4
+            || cfg.read(0x14) != 0
+        {
+            return Err(AccessError::Bar);
+        }
+        let bars = [address as u32 | 4, (address >> 32) as u32, 0, 0, 0, 0];
+        Self::enable(cfg, id, &bars, address, true)
+    }
+
+    fn enable(
+        cfg: C,
+        id: u32,
+        bars: &[u32; 6],
+        address: u64,
+        restore: bool,
+    ) -> Result<Self, AccessError> {
         let command = cfg.read(4) as u16;
-        if command == u16::MAX {
+        if command == u16::MAX || (restore && command != 0) {
             return Err(AccessError::Command);
         }
         let pm = power_register(&cfg)?;
@@ -88,6 +117,7 @@ impl<C: Config> Lease<C> {
             cfg,
             command,
             changed_command: false,
+            restored_bar: false,
             power: None,
         };
         if let Some(offset) = pm {
@@ -115,6 +145,20 @@ impl<C: Config> Lease<C> {
                 }
             }
         }
+        if restore {
+            // Recheck after wake. Write both halves with decode off.
+            if lease.cfg.read(0) != id
+                || lease.cfg.read(4) as u16 != 0
+                || lease.cfg.read(0x10) != 4
+                || lease.cfg.read(0x14) != 0
+            {
+                return Err(AccessError::Bar);
+            }
+            lease.restored_bar = true;
+            if !lease.cfg.write32(0x14, bars[1]) || !lease.cfg.write32(0x10, bars[0]) {
+                return Err(AccessError::Bar);
+            }
+        }
         // Revalidate before enabling decode, even after a non-resetting transition.
         if checked_bar(&lease.cfg, id, bars) != Ok(address) {
             return Err(AccessError::Bar);
@@ -137,8 +181,19 @@ impl<C: Config> Lease<C> {
 
 impl<C: Config> Drop for Lease<C> {
     fn drop(&mut self) {
+        if self.restored_bar && self.cfg.read(0) != 0x51e8_8086 {
+            return;
+        }
         if self.changed_command {
             self.cfg.write16(4, self.command);
+        }
+        if self.restored_bar {
+            // Never relocate live MMIO, including after a failed disable.
+            if self.cfg.read(4) as u16 != 0 {
+                return;
+            }
+            self.cfg.write32(0x10, 4);
+            self.cfg.write32(0x14, 0);
         }
         if let Some((offset, original)) = self.power {
             self.cfg.write16(offset, original & !0x8000);

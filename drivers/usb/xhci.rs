@@ -11,6 +11,7 @@ pub(crate) mod camera;
 pub(super) mod iso;
 pub(crate) mod microphone;
 mod poll;
+mod legacy;
 mod topology;
 use topology::{Path, RootPort};
 use poll::Receive;
@@ -1324,20 +1325,45 @@ pub fn init_controller(pci: &PciDevice) -> bool {
                 break;
             }
             if cap_id == 1 {
-                // USBLEGSUP: bit 16 = BIOS owned, bit 24 = OS owned
-                if cap & (1 << 16) != 0 {
+                // Keep the optional notebook experiment scoped to K.
+                let mut suppress_smi = crate::boot::PROBE_PS2.load(Ordering::Relaxed);
+                if suppress_smi && cap_ptr + 8 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
+                    crate::serial_println!("  xHCI: legacy control outside MMIO window");
+                    suppress_smi = false;
+                }
+                if cap & legacy::BIOS_OWNED != 0 {
                     crate::serial_verbose_println!("  xHCI: requesting BIOS hand-off");
-                    wr32(cap_ptr, 0, cap | (1 << 24));
+                    wr32(cap_ptr, 0, cap | legacy::OS_OWNED);
                     for _ in 0..200 {
                         let v = rd32(cap_ptr, 0);
-                        if v & (1 << 16) == 0 {
+                        if v & legacy::BIOS_OWNED == 0 {
                             break;
                         }
                         delay_ms(10);
                     }
-                    if rd32(cap_ptr, 0) & (1 << 16) != 0 {
+                    if rd32(cap_ptr, 0) & legacy::BIOS_OWNED != 0 {
                         crate::serial_println!("  xHCI: BIOS hand-off timeout");
                         return false;
+                    }
+                }
+                if suppress_smi {
+                    let mut support = rd32(cap_ptr, 0);
+                    if support & (legacy::BIOS_OWNED | legacy::OS_OWNED) == 0 {
+                        // BIOS already ceded ownership. Claim the OS semaphore
+                        // before touching the legacy SMI enable register.
+                        wr32(cap_ptr, 0, support | legacy::OS_OWNED);
+                        support = rd32(cap_ptr, 0);
+                    }
+                    let before = rd32(cap_ptr, 4);
+                    if let Some(value) = legacy::disable_smi(support, before) {
+                        wr32(cap_ptr, 4, value);
+                        let after = rd32(cap_ptr, 4);
+                        crate::serial_verbose_println!(
+                            "  xHCI: legacy SMI before={:08x} after={:08x} disabled={}",
+                            before, after, legacy::smi_disabled(after)
+                        );
+                    } else {
+                        crate::serial_println!("  xHCI: legacy SMI suppression skipped (ownership or register)");
                     }
                 }
                 break;

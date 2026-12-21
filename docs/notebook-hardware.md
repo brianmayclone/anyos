@@ -121,7 +121,10 @@ The PIT and bootstrap CPU's local APIC timer share one rate-limited check
 for lost interrupts.
 
 If the internal keyboard works in UEFI but fails in Setup, press **K** at
-the UEFI splash on the next boot. With an AT device path, K uses the translated
+the UEFI splash on the next boot. Where xHCI reports USB legacy support, K disables legacy SMIs after
+the OS obtains ownership and the BIOS releases its semaphore. The interrupt
+mask follows [Linux xHCI handoff](https://codebrowser.dev/linux/linux/drivers/usb/host/pci-quirks.c.html#1215).
+With an AT device path, K uses the translated
 notebook sequence from [Linux atkbd](https://github.com/torvalds/linux/blob/master/drivers/input/keyboard/atkbd.c).
 It explicitly clears the keyboard clock inhibit bit and enables the port.
 After the keyboard acknowledges scanning suspension, the driver verifies
@@ -219,8 +222,11 @@ Raptor Lake [Intel LPSS PCI I²C functions](https://github.com/torvalds/linux/bl
 with a valid firmware-assigned BAR. In K mode the LOQ diagnostic compares
 the UEFI PCI I/O observation of 8086:51e8 at 00:15.0 with the early PCI scan.
 Unknown means no usable observation reached the kernel. A low DWORD of 4
-with a zero high DWORD describes an unassigned 64-bit BAR. The driver
-leaves this function disabled. It verifies the live device identity
+with a zero high DWORD describes an unassigned 64-bit BAR. K may temporarily restore the original BAR if the typed UEFI handoff
+identifies the same device and firmware resource, the live command is zero
+and the page passes memory map and PCI checks. The diagnostic boot string
+alone cannot authorize a write. The driver reads back both halves before
+enabling decode and disables decode before undoing the assignment. It verifies the live device identity
 and BAR before mapping registers. With bus mastering disabled, an unclaimed
 function can temporarily enable memory decoding and leave D3hot if the
 device advertises No_Soft_Reset. The driver rechecks the BAR after wake

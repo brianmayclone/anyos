@@ -7,7 +7,7 @@ Open [the search page](driver-search.html) locally and select the [JSON catalog]
 
 Present means code exists for the described scope. Host tests use models or fixtures. VM tests exercise a guest. Hardware tests require a physical device. Evidence applies to the stated scope and may cover only part of a family. Unknown means no conclusion has been recorded.
 
-Hardware 0 · VM 14 · Host 66 · Unknown 43
+Hardware 0 · VM 14 · Host 67 · Unknown 42
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -552,7 +552,7 @@ GPIO group mapping for ACPI touchpad interrupts.
 <a id="driver-input-intel-lpss"></a>
 ### Intel Serial IO I2C touchpads
 
-Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K compares UEFI and early PCI BAR state on LOQ 51e8. Unassigned BARs remain unsupported.
+Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. No general BAR allocator. Physical input unverified.
 
 - **Models** `LPSS`, `DesignWare`, `I2C HID`, `Comet Lake LP`, `PNP0C50`
 - **Device IDs** `8086:02C5`, `8086:02C6`, `8086:02E8`, `8086:02E9`, `8086:02EA`, `8086:02EB`, `8086:9D60`, `8086:9D61`, `8086:9D62`, `8086:9D63`, `8086:9D64`, `8086:9D65`, `8086:A0C5`, `8086:A0C6`, `8086:A0D8`, `8086:A0D9`, `8086:A0E8`, `8086:A0E9`, `8086:A0EA`, `8086:A0EB`, `8086:43AD`, `8086:43AE`, `8086:43D8`, `8086:43E8`, `8086:43E9`, `8086:43EA`, `8086:43EB`, `8086:51C5`, `8086:51C6`, `8086:51D8`, `8086:51D9`, `8086:51E8`, `8086:51E9`, `8086:51EA`, `8086:51EB`, `8086:7A4C`, `8086:7A4D`, `8086:7A4E`, `8086:7A4F`, `8086:7A7C`, `8086:7A7D`, `8086:7ACC`, `8086:7ACD`, `8086:7ACE`, `8086:7ACF`, `8086:7AFC`, `8086:7AFD`
@@ -1098,7 +1098,7 @@ Serialized block access to a configured target without CHAP.
 | [USB-C connector inventory](#driver-usb-type-c) | ACPI | Yes | host | Unknown |
 | [USB4 DisplayPort tunnel programming](#driver-usb-usb4-displayport) | USB4 | Yes | host | Unknown |
 | [USB4 control transport](#driver-usb-usb4-nhi) | USB4 | Yes | host | Unknown |
-| [XHCI host controller](#driver-usb-xhci) | PCI | Yes | unknown | Unknown |
+| [XHCI host controller](#driver-usb-xhci) | PCI | Yes | host | Unknown |
 
 <a id="driver-usb-acm"></a>
 ### CDC ACM serial
@@ -1278,10 +1278,11 @@ Control-ring model requiring an exclusively owned ring pair. No automatic hardwa
 <a id="driver-usb-xhci"></a>
 ### XHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers.
+USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks.
 
 - **Class codes** `0C:03:30`
 - **Source** [drivers/usb/xhci.rs](../drivers/usb/xhci.rs)
+- **Evidence** [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs)
 
 ## Virtualization
 

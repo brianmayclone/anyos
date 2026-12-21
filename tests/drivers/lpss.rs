@@ -12,6 +12,9 @@ struct Fake(Rc<RefCell<State>>);
 struct State {
     regs: [u32; 64],
     writes: Vec<(u8, u16)>,
+    bar_writes: Vec<(u8, u32)>,
+    reject_bar: Option<u8>,
+    reject_disable: bool,
     reject_decode: bool,
     relocate: bool,
 }
@@ -27,6 +30,9 @@ impl Fake {
         Self(Rc::new(RefCell::new(State {
             regs,
             writes: Vec::new(),
+            bar_writes: Vec::new(),
+            reject_bar: None,
+            reject_disable: false,
             reject_decode: false,
             relocate: false,
         })))
@@ -42,11 +48,20 @@ impl Config for Fake {
     fn write16(&self, offset: u8, value: u16) -> bool {
         let mut s = self.0.borrow_mut();
         s.writes.push((offset, value));
-        if offset == 4 && s.reject_decode && value & 2 != 0 {
+        if offset == 4 && ((s.reject_decode && value & 2 != 0) || (s.reject_disable && value & 2 == 0)) {
             return true;
         }
         let r = &mut s.regs[offset as usize / 4];
         *r = *r & 0xffff0000 | u32::from(value);
+        true
+    }
+    fn write32(&self, offset: u8, value: u32) -> bool {
+        let mut s = self.0.borrow_mut();
+        assert_eq!(s.regs[1] & 7, 0, "BAR writes require decoding disabled");
+        s.bar_writes.push((offset, value));
+        if s.reject_bar != Some(offset) {
+            s.regs[offset as usize / 4] = value;
+        }
         true
     }
     fn wait_ms(&self, _: u32) {
@@ -143,4 +158,124 @@ fn d3_reset_required_leaves_device_untouched() {
         Err(AccessError::ResetRequired)
     ));
     assert!(cfg.0.borrow().writes.is_empty());
+}
+
+const LOQ_ID: u32 = 0x51e88086;
+const LOQ_ADDRESS: u64 = 0x1_9000_0000;
+
+fn unassigned_loq() -> Fake {
+    let cfg = Fake::new();
+    cfg.set(0, LOQ_ID);
+    cfg.set(0x10, 4);
+    cfg.set(0x14, 0);
+    cfg
+}
+
+fn assert_unassigned(cfg: &Fake) {
+    assert_eq!(cfg.read(4) & 0xffff, 0);
+    assert_eq!(cfg.read(0x10), 4);
+    assert_eq!(cfg.read(0x14), 0);
+}
+
+#[test]
+fn restore_firmware_bar_enables_decode_and_rolls_back() {
+    let cfg = unassigned_loq();
+    let lease = Lease::restore(cfg.clone(), LOQ_ADDRESS).unwrap();
+    assert_eq!(cfg.read(4) & 0xffff, 2);
+    assert_eq!(cfg.read(0x10), 0x9000_0004);
+    assert_eq!(cfg.read(0x14), 1);
+    drop(lease);
+    assert_unassigned(&cfg);
+    assert_eq!(cfg.0.borrow().writes, [(4, 2), (4, 0)]);
+}
+
+#[test]
+fn restore_low_address_preserves_bar_type() {
+    let cfg = unassigned_loq();
+    let lease = Lease::restore(cfg.clone(), 0xfed0_0000).unwrap();
+    assert_eq!(cfg.read(0x10), 0xfed0_0004);
+    assert_eq!(cfg.read(0x14), 0);
+    drop(lease);
+    assert_unassigned(&cfg);
+}
+
+#[test]
+fn restore_rejects_wrong_identity_or_existing_assignment_or_command() {
+    for (offset, value) in [
+        (0, ID),
+        (0x10, 0x9000_0004),
+        (0x10, 0),
+        (0x14, 1),
+        (4, 0x0010_0001),
+        (4, 0x0010_0002),
+        (4, 0x0010_0004),
+    ] {
+        let cfg = unassigned_loq();
+        cfg.set(offset, value);
+        assert!(Lease::restore(cfg.clone(), LOQ_ADDRESS).is_err());
+        assert!(cfg.0.borrow().writes.is_empty());
+        assert!(cfg.0.borrow().bar_writes.is_empty());
+    }
+}
+
+#[test]
+fn restore_rejects_invalid_firmware_addresses() {
+    for address in [0, 0xff000, 0x100001, 1 << 52, u64::MAX] {
+        let cfg = unassigned_loq();
+        assert!(Lease::restore(cfg.clone(), address).is_err());
+        assert!(cfg.0.borrow().writes.is_empty());
+        assert!(cfg.0.borrow().bar_writes.is_empty());
+    }
+}
+
+#[test]
+fn restore_rolls_back_if_either_bar_dword_fails_readback() {
+    for offset in [0x10, 0x14] {
+        let cfg = unassigned_loq();
+        cfg.0.borrow_mut().reject_bar = Some(offset);
+        assert!(Lease::restore(cfg.clone(), LOQ_ADDRESS).is_err());
+        assert_unassigned(&cfg);
+        assert!(cfg.0.borrow().writes.iter().all(|&(offset, value)| offset != 4 || value & 2 == 0));
+    }
+}
+
+#[test]
+fn restore_rolls_back_after_decode_failure() {
+    let cfg = unassigned_loq();
+    cfg.0.borrow_mut().reject_decode = true;
+    assert!(Lease::restore(cfg.clone(), LOQ_ADDRESS).is_err());
+    assert_unassigned(&cfg);
+}
+
+#[test]
+fn restore_d3_wake_rollback_preserves_power_and_bar() {
+    let cfg = unassigned_loq();
+    cfg.set(0x44, 0x10b);
+    let lease = Lease::restore(cfg.clone(), LOQ_ADDRESS).unwrap();
+    assert_eq!(cfg.read(0x44) & 3, 0);
+    drop(lease);
+    assert_unassigned(&cfg);
+    assert_eq!(cfg.read(0x44), 0x10b);
+    assert_eq!(cfg.0.borrow().writes, [(0x44, 0x108), (4, 2), (4, 0), (0x44, 0x10b)]);
+}
+
+#[test]
+fn restore_d3_requiring_reset_does_not_write_bar() {
+    let cfg = unassigned_loq();
+    cfg.set(0x44, 3);
+    assert!(matches!(Lease::restore(cfg.clone(), LOQ_ADDRESS), Err(AccessError::ResetRequired)));
+    assert!(cfg.0.borrow().writes.is_empty());
+    assert!(cfg.0.borrow().bar_writes.is_empty());
+}
+
+#[test]
+fn restore_drop_preserves_live_bar_when_decode_cannot_be_disabled() {
+    let cfg = unassigned_loq();
+    let lease = Lease::restore(cfg.clone(), LOQ_ADDRESS).unwrap();
+    cfg.0.borrow_mut().reject_disable = true;
+    drop(lease);
+    assert_eq!(cfg.read(4) & 0xffff, 2);
+    assert_eq!(cfg.read(0x10), 0x9000_0004);
+    assert_eq!(cfg.read(0x14), 1);
+    assert_eq!(cfg.0.borrow().bar_writes.len(), 2);
 }
