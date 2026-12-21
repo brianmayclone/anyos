@@ -194,6 +194,22 @@ void mainCRTStartup(void) {
     H shared = create_attribs(aux, rc, attributes);
     if (!shared || !current(aux, shared) || !current(dc, rc) || !release(shared))
         ExitProcess(41);
+    U (*create_shader)(U) = lookup("glCreateShader");
+    void (*source)(U,int,const char **,const int *) = lookup("glShaderSource");
+    void (*compile)(U) = lookup("glCompileShader");
+    void (*get_state)(U,U,int *) = lookup("glGetShaderiv");
+    void (*delete_shader)(U) = lookup("glDeleteShader");
+    if (!create_shader || !source || !compile || !get_state || !delete_shader) ExitProcess(44);
+    const char *shader_source = "#version 430 core\nvoid main() { gl_Position = vec4(0.0,0.0,0.0,1.0); }";
+    U shader = create_shader(0x8b31);
+    if (!shader) ExitProcess(45);
+    source(shader, 1, &shader_source, NULL);
+    compile(shader);
+    int status = 0;
+    get_state(shader, 0x8b81, &status);
+    if (!status) ExitProcess(46);
+    delete_shader(shader);
+    OutputDebugStringA("WXE_SHADER_OK");
     if (!ReleaseDC(hidden, aux) || !DestroyWindow(hidden)) ExitProcess(42);
 #endif
     color(0.0f, 0.5f, 1.0f, 1.0f);
