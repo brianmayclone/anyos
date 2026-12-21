@@ -233,7 +233,7 @@ fn parse_driver_type(s: &str) -> DriverType {
 // KDRV Loader
 // ──────────────────────────────────────────────
 
-/// During the single-threaded boot scan, release all frames on an allocation
+/// During boot and live activation, release all frames on an allocation
 /// or init failure. A successful driver stays resident until power-off.
 struct PendingImage {
     base: u64,
@@ -248,8 +248,16 @@ impl Drop for PendingImage {
             return;
         }
         use crate::memory::{address::VirtAddr, physical, virtual_mem};
-        for (page, frame) in self.frames.drain(..).enumerate() {
+        for page in 0..self.frames.len() {
             virtual_mem::unmap_page(VirtAddr::new(self.base + page as u64 * PAGE_SIZE));
+        }
+        // A live probe may migrate between CPUs. Retire the entire range
+        // before returning any frame or reusing the virtual address.
+        #[cfg(target_arch = "x86_64")]
+        if !self.frames.is_empty() {
+            crate::arch::x86::smp::flush_shared_kernel_mappings();
+        }
+        for frame in self.frames.drain(..) {
             physical::free_frame(frame);
         }
         let mut next = NEXT_KDRV_VA.lock();

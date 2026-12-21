@@ -563,6 +563,30 @@ pub(crate) fn poll_tlb_shootdown() {
     }
 }
 
+/// Called with interrupts disabled. CR3 only invalidates the current PCID.
+/// A shared kernel mapping can have translations under every process tag.
+unsafe fn flush_local_contexts() {
+    if crate::memory::virtual_mem::pcid_enabled() {
+        let cr4: u64;
+        core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nostack));
+        core::arch::asm!("mov cr4, {}", in(reg) cr4 ^ (1u64 << 7), options(nostack));
+        core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nostack));
+    } else {
+        let cr3: u64;
+        core::arch::asm!("mov {}, cr3", out(reg) cr3, options(nostack));
+        core::arch::asm!("mov cr3, {}", in(reg) cr3, options(nostack));
+    }
+}
+
+/// Retire non-global kernel mappings before reusing their physical frames.
+/// Keep the sender on the same CPU until all other CPUs have acknowledged.
+pub(crate) fn flush_shared_kernel_mappings() {
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    unsafe { flush_local_contexts() };
+    tlb_shootdown_full();
+    crate::arch::hal::restore_interrupt_state(saved);
+}
+
 /// IRQ 20 handler: invalidate the TLB entry for `TLB_FLUSH_VA` and acknowledge.
 fn tlb_shootdown_ipi_handler(_irq: u8) {
     // A retry or a contender that serviced its own request can leave an
@@ -591,24 +615,8 @@ fn tlb_shootdown_ipi_handler(_irq: u8) {
                 // A concurrent mark after this point must survive for the
                 // next context switch.
                 invpcid_single_context(pcid);
-            } else if crate::memory::virtual_mem::pcid_enabled() {
-                // With PCID + no-flush context switches, translations of
-                // processes NOT currently running on this CPU stay cached
-                // under their PCID tags. A plain CR3 reload only drops the
-                // current PCID, so a CoW fork's write-protect would not reach
-                // them — the parent could later be rescheduled here with a
-                // stale writable entry and corrupt the child. Toggle CR4.PGE:
-                // architecturally guaranteed to flush ALL TLB entries for
-                // every PCID, including globals.
-                let cr4: u64;
-                core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nostack, nomem));
-                core::arch::asm!("mov cr4, {}", in(reg) cr4 & !(1u64 << 7), options(nostack, nomem));
-                core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nostack, nomem));
             } else {
-                // Full TLB flush via CR3 reload (flushes all non-global entries)
-                let cr3: u64;
-                core::arch::asm!("mov {}, cr3", out(reg) cr3, options(nostack, nomem));
-                core::arch::asm!("mov cr3, {}", in(reg) cr3, options(nostack, nomem));
+                flush_local_contexts();
             }
         } else {
             core::arch::asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags));
