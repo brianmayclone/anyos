@@ -291,6 +291,12 @@ def query(guest, state):
     result = guest.command("devlist --bluetooth", timeout=12)
     if b"Bluetooth HCI: " + state not in result:
         raise AssertionError(f"expected Bluetooth status {state!r}")
+    label = b"USB 1234:5678 interface 0 HCI class: "
+    if state == b"no supported adapter attached":
+        if label in result:
+            raise AssertionError("detached HCI still reported")
+    elif label + (b"failed" if state == b"controller failed" else b"bound") not in result:
+        raise AssertionError("USB binding does not match HCI handshake")
     print("verified", state.decode(), flush=True)
 
 

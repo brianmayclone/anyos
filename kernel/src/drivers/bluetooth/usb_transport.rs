@@ -13,6 +13,8 @@ use crate::sync::spinlock::Spinlock;
 
 #[path = "../../../../drivers/usb/bluetooth/output.rs"]
 mod output;
+#[path = "../../../../drivers/usb/bluetooth/endpoints.rs"]
+mod endpoints;
 
 struct Adapter {
     acl_in: u8,
@@ -106,33 +108,23 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     if !(1..=127).contains(&dev.address) || !matches!(dev.max_packet_size, 8 | 16 | 32 | 64) {
         return false;
     }
-    let endpoint = |kind, direction| {
-        iface.endpoints.iter().find(|e| {
-            e.attributes & 3 == kind
-                && e.address & 0x80 == direction
-                && e.address & 0x70 == 0
-                && e.address & 15 != 0
-                && (1..=if kind == 2 && dev.speed == UsbSpeed::High {
-                    512
-                } else {
-                    64
-                })
-                    .contains(&e.max_packet_size)
-        })
-    };
-    let Some(&events) = endpoint(3, 0x80) else {
+    let Some((events, acl_in, acl_out)) = endpoints::hci(iface, dev.speed) else {
+        // SCO-only companion interfaces are handled after HCI probing.
+        if iface.endpoints.iter().any(|e| matches!(e.attributes & 3, 2 | 3)) {
+            crate::serial_println!(
+                "[BT] {:04x}:{:04x} interface {} unsupported HCI endpoints",
+                dev.vendor_id, dev.product_id, iface.number
+            );
+        }
         return false;
     };
-    if events.interval == 0 || endpoint(2, 0x80).is_none() || endpoint(2, 0).is_none() {
-        return false;
-    }
     let mut slot = ADAPTER.lock();
     if slot.is_some() {
         return false;
     }
     *slot = Some(Adapter {
-        acl_in: endpoint(2, 0x80).unwrap().address,
-        acl_out: endpoint(2, 0).unwrap().address,
+        acl_in,
+        acl_out,
         keys: Default::default(),
         buttons: 0,
         input_active: false,
@@ -149,9 +141,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         hci: Controller::new(get_ticks()),
     });
     crate::serial_println!(
-        "[BT] USB HCI attached, addr={} ep={:#04x}",
-        dev.address,
-        events.address
+        "[BT] USB HCI attached, addr={} ep={:#04x} {:04x}:{:04x} if={} mps={}",
+        dev.address, events.address, dev.vendor_id, dev.product_id, iface.number, events.max_packet_size
     );
     true
 }
@@ -324,17 +315,18 @@ fn poll_controller() {
         if let Some(pipes) = adapter.pipes.take() {
             pipes.stop();
         }
+        let stage = adapter.hci.state;
         adapter.hci.state = State::Failed;
         adapter.hci.addr = None;
         super::clear_discovered();
-        crate::serial_println!("[BT] USB HCI stopped: {}", reason);
+        crate::serial_println!("[BT] USB HCI stopped: {} (stage {:?})", reason, stage);
     }
 }
 
 // The USB poll thread serializes port removal with these transfers.
 // Release ADAPTER before acquiring the xHCI controller or waiting on EP0.
 fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
-    let mut event = [0; 64];
+    let mut event = [0; 1024];
     let n = xhci::poll_in(addr, ep.address, &mut event[..ep.max_packet_size as usize])?;
     let mut command = [0; 25];
     let setup = {

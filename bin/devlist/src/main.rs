@@ -41,6 +41,60 @@ fn main() {
             None => "status unavailable",
         };
         anyos_std::println!("Bluetooth HCI: {}", state);
+        if let Some(rows) = anyos_std::sys::usb_interfaces_with_details() {
+            let hci = rows.iter().any(|row| row.class == [0xe0, 1, 1]);
+            if !hci {
+                anyos_std::println!("No standard USB Bluetooth interface found.");
+            }
+            for row in rows {
+                let label = match row.class {
+                    [0xe0, 1, 1] => "HCI class",
+                    [0xff, _, _] if !hci && row.binding != 1 => "Vendor specific (unidentified)",
+                    _ => continue,
+                };
+                let binding = match row.binding {
+                    1 => "bound",
+                    2 => "unbound",
+                    3 => "failed",
+                    _ => "idle or pending",
+                };
+                anyos_std::println!(
+                    "USB {:04x}:{:04x} interface {} {}: {}",
+                    row.vendor,
+                    row.product,
+                    row.interface,
+                    label,
+                    binding
+                );
+                if let Some(info) = row.details {
+                    let host = match row.controller {
+                        1 => "UHCI",
+                        2 => "EHCI",
+                        3 => "xHCI",
+                        4 => "OHCI",
+                        _ => "USB",
+                    };
+                    anyos_std::println!(
+                        "  {} port {}, revision {:04x}, class {:02x}/{:02x}/{:02x}",
+                        host,
+                        row.port,
+                        info.device_revision,
+                        row.class[0],
+                        row.class[1],
+                        row.class[2]
+                    );
+                    for ep in info.endpoint_descriptors {
+                        anyos_std::println!(
+                            "  EP {:02x} attr {:02x} max {} interval {}",
+                            ep.address,
+                            ep.attributes,
+                            ep.max_packet_size,
+                            ep.interval
+                        );
+                    }
+                }
+            }
+        }
         return;
     }
 

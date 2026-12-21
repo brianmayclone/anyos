@@ -252,6 +252,10 @@ pub fn media_devices(out: &mut [u8]) -> usize {
 pub(crate) const EXTENDED_INTERFACE_ROW: usize = 200;
 
 pub(crate) fn interface_inventory(out: &mut [u8], extended: bool) -> usize {
+    // The HCI transport is asynchronous. Descriptor acceptance alone does
+    // not establish a working controller. Avoid nesting registry locks.
+    use crate::drivers::bluetooth::{hci::State, usb_transport};
+    let (hci, local) = usb_transport::status();
     let devices = USB_DEVICES.lock();
     let stride = if extended { EXTENDED_INTERFACE_ROW } else { 32 };
     let mut rows = out.chunks_exact_mut(stride);
@@ -275,7 +279,15 @@ pub(crate) fn interface_inventory(out: &mut [u8], extended: bool) -> usize {
                     ControllerType::Xhci => 3,
                     ControllerType::Ohci => 4,
                 }]);
-            row[11] = iface.binding;
+            row[11] = if kind == class::Class::Bluetooth && iface.binding == 1 {
+                match (hci, local) {
+                    (State::Failed, _) => 3,
+                    (_, Some(_)) => 1,
+                    _ => 0,
+                }
+            } else {
+                iface.binding
+            };
             row[12..12 + name.len()].copy_from_slice(name);
             if extended {
                 row[32..34].copy_from_slice(&dev.usb_version.to_le_bytes());
