@@ -16,6 +16,12 @@ use crate::arch::x86::pad_host::DeviceMapping;
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+// Diagnostic only. The boot hint never authorizes mapping or PCI writes.
+static FIRMWARE_BAR: AtomicU32 = AtomicU32::new(0);
+pub(crate) fn note_firmware_bar(nonzero: bool) {
+    FIRMWARE_BAR.store(if nonzero { 2 } else { 1 }, Ordering::Relaxed);
+}
+
 static GSI: AtomicU32 = AtomicU32::new(u32::MAX);
 static LINE: event::Line = event::Line::new();
 static ONLINE: AtomicBool = AtomicBool::new(false);
@@ -91,6 +97,16 @@ impl designware::Registers for Controller {
 fn controller(p: &pci::PciDevice) -> Option<Controller> {
     if !designware::intel_i2c(p.vendor_id, p.device_id) {
         return None;
+    }
+    if (p.device_id, p.device, p.function) == (0x51e8, 0x15, 0)
+        && crate::boot::PROBE_PS2.load(Ordering::Relaxed)
+    {
+        let before = match FIRMWARE_BAR.load(Ordering::Relaxed) {
+            1 => "unassigned",
+            2 => "nonzero",
+            _ => "unknown",
+        };
+        crate::serial_verbose_println!("LPSS BAR0 before UEFI exit={}", before);
     }
     let cfg = PciConfig { slot: p.device, function: p.function };
     crate::serial_verbose_println!("I2C-HID: LPSS {:04x} command={:04x} BAR={:08x}/{:08x}",

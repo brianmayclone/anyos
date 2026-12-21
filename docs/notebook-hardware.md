@@ -125,9 +125,10 @@ the UEFI splash on the next boot. With an AT device path, K uses the translated
 notebook sequence from [Linux atkbd](https://github.com/torvalds/linux/blob/master/drivers/input/keyboard/atkbd.c).
 It explicitly clears the keyboard clock inhibit bit and enables the port.
 After the keyboard acknowledges scanning suspension, the driver verifies
-clock, translation and IRQ settings before setting LEDs and repeat rate
-and resuming scanning.
-No initial reset, keyboard ID or scan-set command is required. An uncertain
+clock, translation and IRQ settings using consecutive matching reads.
+It requests scan set 2 before setting LEDs and repeat rate and resuming
+scanning. The controller translates to set 1. Setup records the firmware
+translation bit and the response to the scan-set request. An uncertain
 parameter transaction or failed activation triggers a reset and self-test.
 On the first Setup query, K can re-enable the keyboard port and scanning
 once if no scan data or previous LED command was observed. **late=ACK**
@@ -215,7 +216,11 @@ the device's D0 power method. It leaves enabled resources powered for the boot.
 
 The native transport recognizes selected Sunrise Point-LP, Comet Lake-LP, Tiger Lake, Alder Lake and
 Raptor Lake [Intel LPSS PCI I²C functions](https://github.com/torvalds/linux/blob/master/drivers/mfd/intel-lpss-pci.c)
-with a valid firmware-assigned BAR. It verifies the live device identity
+with a valid firmware-assigned BAR. In K mode the LOQ diagnostic compares
+the UEFI PCI I/O observation of 8086:51e8 at 00:15.0 with the early PCI scan.
+Unknown means no usable observation reached the kernel. A low DWORD of 4
+with a zero high DWORD describes an unassigned 64-bit BAR. The driver
+leaves this function disabled. It verifies the live device identity
 and BAR before mapping registers. With bus mastering disabled, an unclaimed
 function can temporarily enable memory decoding and leave D3hot if the
 device advertises No_Soft_Reset. The driver rechecks the BAR after wake

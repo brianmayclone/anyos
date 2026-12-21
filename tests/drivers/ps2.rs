@@ -22,6 +22,7 @@ struct Controller {
     aux_port_present: bool,
     scanning: bool,
     scan_set: u8,
+    preserve_set_on_f5: bool,
     next_scan_set: bool,
     next_sample_rate: bool,
     keyboard_resend: bool,
@@ -68,6 +69,7 @@ impl Controller {
             aux_port_present: true,
             scanning: false,
             scan_set: 1,
+            preserve_set_on_f5: false,
             next_scan_set: false,
             next_sample_rate: false,
             keyboard_resend: false,
@@ -283,7 +285,7 @@ impl ps2::Io for Controller {
         match byte {
             0xf5 => {
                 self.scanning = false;
-                self.scan_set = 2;
+                if !self.preserve_set_on_f5 { self.scan_set = 2; }
             }
             0xf0 => self.next_scan_set = true,
             0xed | 0xf3 => self.next_keyboard_setting = true,
@@ -450,6 +452,7 @@ fn firmware_keyboard_handoff_waits_for_delayed_bat() {
 #[test]
 fn translated_keyboard_uses_laptop_command_sequence() {
     let mut io = Controller::new();
+    io.preserve_set_on_f5 = true;
     let mut stages = Vec::new();
     let devices = ps2::probe_translated_keyboard(&mut io, |stage| stages.push(*stage)).unwrap();
     assert!(devices.keyboard && io.scanning);

@@ -552,7 +552,7 @@ GPIO group mapping for ACPI touchpad interrupts.
 <a id="driver-input-intel-lpss"></a>
 ### Intel Serial IO I2C touchpads
 
-Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. Controller IDs do not identify individual touchpads.
+Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K compares UEFI and early PCI BAR state on LOQ 51e8. Unassigned BARs remain unsupported.
 
 - **Models** `LPSS`, `DesignWare`, `I2C HID`, `Comet Lake LP`, `PNP0C50`
 - **Device IDs** `8086:02C5`, `8086:02C6`, `8086:02E8`, `8086:02E9`, `8086:02EA`, `8086:02EB`, `8086:9D60`, `8086:9D61`, `8086:9D62`, `8086:9D63`, `8086:9D64`, `8086:9D65`, `8086:A0C5`, `8086:A0C6`, `8086:A0D8`, `8086:A0D9`, `8086:A0E8`, `8086:A0E9`, `8086:A0EA`, `8086:A0EB`, `8086:43AD`, `8086:43AE`, `8086:43D8`, `8086:43E8`, `8086:43E9`, `8086:43EA`, `8086:43EB`, `8086:51C5`, `8086:51C6`, `8086:51D8`, `8086:51D9`, `8086:51E8`, `8086:51E9`, `8086:51EA`, `8086:51EB`, `8086:7A4C`, `8086:7A4D`, `8086:7A4E`, `8086:7A4F`, `8086:7A7C`, `8086:7A7D`, `8086:7ACC`, `8086:7ACD`, `8086:7ACE`, `8086:7ACF`, `8086:7AFC`, `8086:7AFD`
@@ -562,7 +562,7 @@ Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS device
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Handlers registered before port activation, AUX-first notebook probe, explicit clock release and command-byte verification, and deferred ACPI keyboard status and resource checks. LOQ input pending hardware verification.
+Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. LOQ input pending hardware verification.
 
 - **Models** `i8042`
 - **Source** [kernel/src/drivers/input/ps2.rs](../kernel/src/drivers/input/ps2.rs)

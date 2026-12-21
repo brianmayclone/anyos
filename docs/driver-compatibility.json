@@ -2447,7 +2447,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Handlers registered before port activation, AUX-first notebook probe, explicit clock release and command-byte verification, and deferred ACPI keyboard status and resource checks. LOQ input pending hardware verification.",
+    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. LOQ input pending hardware verification.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
@@ -2673,7 +2673,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. Controller IDs do not identify individual touchpads.",
+    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K compares UEFI and early PCI BAR state on LOQ 51e8. Unassigned BARs remain unsupported.",
     "source": "kernel/src/drivers/input/i2c_hid/designware.rs",
     "evidence": [
       "tests/drivers/i2c_hid.rs",
