@@ -106,6 +106,12 @@ pub fn is_eof_drained(pipe_id: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// Inspect a terminal input queue without consuming its contents.
+pub(crate) fn bytes_available(pipe_id: u32) -> u32 {
+    PIPES.lock().iter().find(|p| p.id == pipe_id)
+        .map_or(0, |p| p.buffer.len().min(u32::MAX as usize) as u32)
+}
+
 /// Open an existing pipe by name. Returns pipe_id or 0 if not found.
 pub fn open(name: &str) -> u32 {
     let pipes = PIPES.lock();

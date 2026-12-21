@@ -222,24 +222,83 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
     1
 }
 
-/// GetConsoleScreenBufferInfo: report an 80x25 console so callers that size
-/// their output to the window have plausible numbers.
-pub(super) fn wxe_get_console_screen_info(_handle: u64, info_ptr: u64) -> u64 {
-    if info_ptr == 0 || !crate::syscall::handlers::helpers::is_user_range_accessible(info_ptr, 22) {
-        return 0;
+fn console_error(code: u32) -> u64 {
+    write_user_u32(super::last_error_address(), code);
+    0
+}
+
+// Standard streams can be redirected. Only the terminal variants participate
+// in the console API. A null handle must not alias native descriptor zero.
+fn console_stream(handle: u64) -> Option<(usize, Option<u32>)> {
+    use crate::fs::fd_table::FdKind;
+    let slot = match handle {
+        STD_INPUT_HANDLE => 0,
+        STD_OUTPUT_HANDLE => 1,
+        STD_ERROR_HANDLE => 2,
+        _ => return None,
+    };
+    let pty = match crate::task::scheduler::current_fd_get(slot)?.kind {
+        FdKind::Tty => None,
+        FdKind::PtySlave { pty_id } => Some(pty_id),
+        _ => return None,
+    };
+    Some((usize::from(slot != 0), pty))
+}
+
+fn console_result(ptr: u64, value: u32) -> u64 {
+    if ptr != 0 && write_user_u32(ptr, value) { 1 } else { console_error(87) }
+}
+
+pub(super) fn console_get_mode(handle: u64, ptr: u64) -> u64 {
+    let Some((index, _)) = console_stream(handle) else { return console_error(6) };
+    let Some(pd) = current_process_pd() else { return console_error(6) };
+    let mode = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)
+        .map(|p| p.console_modes[index]);
+    match mode {
+        Some(value) => console_result(ptr, value),
+        None => console_error(6),
     }
-    unsafe {
-        write_u16_raw(info_ptr, 0, 80); // dwSize.X
-        write_u16_raw(info_ptr, 2, 25); // dwSize.Y
-        write_u16_raw(info_ptr, 4, 0); // dwCursorPosition.X
-        write_u16_raw(info_ptr, 6, 0); // dwCursorPosition.Y
-        write_u16_raw(info_ptr, 8, 0x07); // wAttributes
-        write_u16_raw(info_ptr, 10, 0); // srWindow.Left
-        write_u16_raw(info_ptr, 12, 0); // srWindow.Top
-        write_u16_raw(info_ptr, 14, 79); // srWindow.Right
-        write_u16_raw(info_ptr, 16, 24); // srWindow.Bottom
-        write_u16_raw(info_ptr, 18, 80); // dwMaximumWindowSize.X
-        write_u16_raw(info_ptr, 20, 25); // dwMaximumWindowSize.Y
+}
+
+pub(super) fn console_set_mode(handle: u64, mode: u64) -> u64 {
+    let Some((index, _)) = console_stream(handle) else { return console_error(6) };
+    let mode = mode as u32;
+    let mask = if index == 0 { 0x3ff } else { 0x1f };
+    // Echo requires line input. stdout and stderr share one screen buffer.
+    if mode & !mask != 0 || (index == 0 && mode & 6 == 4) {
+        return console_error(87);
+    }
+    let Some(pd) = current_process_pd() else { return console_error(6) };
+    let mut processes = WXE_PROCESSES.lock();
+    if let Some(process) = processes.iter_mut().find(|p| p.pd == pd) {
+        process.console_modes[index] = mode;
+        return 1;
+    }
+    drop(processes);
+    console_error(6)
+}
+
+pub(super) fn console_input_events(handle: u64, ptr: u64) -> u64 {
+    let Some((0, pty)) = console_stream(handle) else { return console_error(6) };
+    // The WXE terminal currently exposes a byte queue, not INPUT_RECORDs.
+    let available = match pty {
+        Some(id) => crate::ipc::pty::bytes_available(id),
+        None => crate::ipc::pipe::bytes_available(crate::task::scheduler::current_thread_stdin_pipe()),
+    };
+    console_result(ptr, available)
+}
+
+pub(super) fn wxe_get_console_screen_info(handle: u64, info_ptr: u64) -> u64 {
+    let Some((1, pty)) = console_stream(handle) else { return console_error(6) };
+    let (rows, cols) = pty.and_then(crate::ipc::pty::get_winsize)
+        .filter(|&(r, c)| r > 0 && c > 0).unwrap_or((25, 80));
+    let fields = [cols, rows, 0, 0, 7, 0, 0, cols - 1, rows - 1, cols, rows];
+    let mut bytes = [0u8; 22];
+    for (dst, field) in bytes.chunks_exact_mut(2).zip(fields) {
+        dst.copy_from_slice(&field.to_le_bytes());
+    }
+    if info_ptr == 0 || !crate::syscall::handlers::helpers::copy_to_user_bytes(info_ptr, &bytes, bytes.len()) {
+        return console_error(87);
     }
     1
 }

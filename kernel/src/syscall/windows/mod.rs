@@ -97,6 +97,9 @@ const WXE_PRIV_CONSOLE_WRITE_W: u32 = 0x0210;
 const WXE_PRIV_CONSOLE_READ_W: u32 = 0x0211;
 const WXE_PRIV_CONSOLE_WRITE_A: u32 = 0x0212;
 const WXE_PRIV_GET_CONSOLE_SCREEN_INFO: u32 = 0x0213;
+const WXE_PRIV_CONSOLE_GET_MODE: u32 = 0x0214;
+const WXE_PRIV_CONSOLE_SET_MODE: u32 = 0x0215;
+const WXE_PRIV_CONSOLE_INPUT_EVENTS: u32 = 0x0216;
 const WXE_PRIV_GET_STARTUP_INFO_W: u32 = 0x0220;
 const WXE_PRIV_GET_ENV_VAR_W: u32 = 0x0221;
 const WXE_PRIV_SET_ENV_VAR_W: u32 = 0x0222;
@@ -214,6 +217,7 @@ struct WxeProcessState {
     above_normal: bool,
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
+    console_modes: [u32; 2],
     created_filetime: u64,
     pd: u64,
     peb_base: u64,
@@ -276,6 +280,7 @@ pub fn register_process(init: WxeProcessInit) {
         above_normal: false,
         pe32_imports: init.pe32_imports,
         identity: None,
+        console_modes: [0x1f7, 3],
         created_filetime,
         pd: init.pd,
         peb_base: init.peb_base,
@@ -930,6 +935,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_READ_W => return crt::wxe_console_read_w(a1, a2, a3, a4),
         WXE_PRIV_CONSOLE_WRITE_A => return crt::wxe_console_write_a(a1, a2, a3, a4),
         WXE_PRIV_GET_CONSOLE_SCREEN_INFO => return crt::wxe_get_console_screen_info(a1, a2),
+        WXE_PRIV_CONSOLE_GET_MODE => return crt::console_get_mode(a1, a2),
+        WXE_PRIV_CONSOLE_SET_MODE => return crt::console_set_mode(a1, a2),
+        WXE_PRIV_CONSOLE_INPUT_EVENTS => return crt::console_input_events(a1, a2),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
         WXE_PRIV_GET_ENV_VAR_W => return crt::wxe_get_env_var_w(a1, a2, a3),
         WXE_PRIV_SET_ENV_VAR_W => return crt::wxe_set_env_var_w(a1, a2),

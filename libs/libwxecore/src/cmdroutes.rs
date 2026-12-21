@@ -47,6 +47,7 @@ const IMPL: &[(&str, &str)] = &[
     ("WriteConsoleW", "win32:console:write-con-w"),
     ("ReadConsoleW", "win32:console:read-con-w"),
     ("WriteConsoleA", "win32:console:write-con-a"),
+    ("GetNumberOfConsoleInputEvents", "win32:console:input-events"),
     ("GetConsoleMode", "win32:console:get-mode"),
     ("SetConsoleMode", "win32:console:set-mode"),
     ("GetConsoleOutputCP", "win32:console:output-cp"),
