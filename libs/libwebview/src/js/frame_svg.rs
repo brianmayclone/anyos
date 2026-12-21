@@ -151,6 +151,35 @@ mod tests {
     }
 
     #[test]
+    fn centered_svg_background_preserves_its_viewbox_inside_a_clipped_link() {
+        let mut page = WebView::new_child_frame(120, 60);
+        page.set_html_no_js(
+            r#"
+            <style>
+                body {margin:0}
+                a {display:block;width:40px;height:16px;overflow:hidden;text-indent:-9999px;
+                    background-image:url("data:image/svg+xml,%3Csvg%2F%3E");
+                    background-position:center;background-size:40px 20px}
+            </style>
+            <body><a>Placeholder</a></body>
+        "#,
+        );
+        page.set_frame_image_renderers(
+            |_, _, _| None,
+            |_| None,
+            Some(|_| Some((alloc::vec![0xffaabbcc; 40*12], 40, 12))),
+        );
+        page.refresh_frame_svgs();
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0;120*60];
+        page.snapshot_viewport_pixels(&mut pixels, 120, 60, 0);
+        let rows: Vec<_> = (0..20)
+            .filter(|y| pixels[y * 120 + 15] == 0xffaabbcc)
+            .collect();
+        assert_eq!(rows, (2..14).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn child_rechecks_image_sources_after_script_changes() {
         let mut page = WebView::new_child_frame(240, 96);
         page.set_html_no_js("<body><img src='data:image/png;base64,QQ=='></body>");

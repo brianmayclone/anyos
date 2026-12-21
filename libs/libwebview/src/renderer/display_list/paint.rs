@@ -394,11 +394,16 @@ impl DisplayList {
             }
             BackgroundImageVal::Url(ref src) => {
                 if !src.is_empty() {
+                    // A sized SVG viewport keeps the default xMidYMid meet
+                    // transform even when CSS specifies both dimensions.
+                    // Position the viewport first and center its artwork inside.
+                    let fit_svg = matches!(bx.background_size, crate::style::BackgroundSizeVal::Explicit(w, h) if w > 0 && h > 0)
+                        && src.starts_with("data:image/svg+xml");
                     let (img_w, img_h, object_fit) = match bx.background_size {
                         crate::style::BackgroundSizeVal::Explicit(w, h) => (
                             if w > 0 { w } else { bg_w },
                             if h > 0 { h } else { bg_h },
-                            crate::style::ObjectFit::Fill,
+                            if fit_svg { crate::style::ObjectFit::Contain } else { crate::style::ObjectFit::Fill },
                         ),
                         crate::style::BackgroundSizeVal::Cover => {
                             (bg_w, bg_h, crate::style::ObjectFit::Cover)
@@ -430,9 +435,9 @@ impl DisplayList {
                             src: src.clone(),
                             radii: self.background_clip_radii(bx, bg_w, bg_h),
                             object_fit,
-                            object_position_x: if bx.background_position_x_is_percent { bx.background_position_x } else { 0 },
+                            object_position_x: if fit_svg { 5000 } else if bx.background_position_x_is_percent { bx.background_position_x } else { 0 },
                             object_position_x_is_percent: true,
-                            object_position_y: if bx.background_position_y_is_percent { bx.background_position_y } else { 0 },
+                            object_position_y: if fit_svg { 5000 } else if bx.background_position_y_is_percent { bx.background_position_y } else { 0 },
                             object_position_y_is_percent: true,
                         },
                     );
