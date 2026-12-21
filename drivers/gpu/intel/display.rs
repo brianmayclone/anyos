@@ -6,6 +6,12 @@ use alloc::boxed::Box;
 #[cfg(target_arch = "x86_64")]
 #[path = "blt.rs"]
 mod blt;
+#[cfg(target_arch = "x86_64")]
+#[path = "legacy.rs"]
+mod legacy;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+#[path = "native.rs"]
+pub(crate) mod native;
 
 /// A render-only adapter may have no connection to the panel. Require
 /// explicit GOP ownership before the HAL tries a non-VGA display.
@@ -18,9 +24,16 @@ pub fn owns_non_vga_display(pci: &PciDevice) -> bool {
 }
 
 pub fn init_and_register(pci: &PciDevice) -> bool {
-    pci.vendor_id == 0x8086
-        && (pci.subclass == 0 || owns_non_vga_display(pci))
-        && super::firmware::register(pci, "Intel firmware framebuffer", "intel", "Intel")
+    if pci.vendor_id != 0x8086 || (pci.subclass != 0 && !owns_non_vga_display(pci)) {
+        return false;
+    }
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    if let Some(fb) = crate::drivers::framebuffer::info().filter(|_| !super::is_available()) {
+        if let Some(lease) = native::acquire(pci, fb) {
+            return register_with_bcs(pci, lease);
+        }
+    }
+    super::firmware::register(pci, "Intel firmware framebuffer", "intel", "Intel")
 }
 
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
@@ -35,8 +48,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
 #[path = "bcs.rs"]
 pub(crate) mod bcs;
 
-/// A native PCI resource owner can provide a lease before registration.
-/// The ordinary GOP path never assumes the engine belongs to anyOS.
+/// Grant acceleration only after testing the dedicated scratch page.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn register_with_bcs<L: bcs::Lease + 'static>(pci: &PciDevice, lease: L) -> bool {
     pci.vendor_id == 0x8086

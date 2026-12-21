@@ -195,3 +195,142 @@ fn stalled_or_reassigned_queue_cannot_be_reused() {
         assert_eq!(state.writes, before + usize::from(!lost));
     }
 }
+
+use super::super::legacy;
+#[derive(Clone)]
+struct Device(Mock);
+impl Device {
+    fn new(id: u16) -> Self {
+        let q = Mock(Arc::default(), id, 0x101000);
+        {
+            let mut m = q.0.lock().unwrap();
+            m.registers.extend([
+                (0x120008, 64),
+                (0xa180, 32),
+                (0x70180, 0x98000000),
+                (0x70188, FB.pitch),
+                (0x7019c, 0x200000),
+            ]);
+            for i in 0..(FB.pitch * FB.height).div_ceil(4096) {
+                m.registers.insert(0x200800 + i * 4, 0x10000003 + i * 4096);
+            }
+        }
+        Self(q)
+    }
+    fn set(&self, reg: u32, value: u32) {
+        self.0 .0.lock().unwrap().registers.insert(reg, value);
+    }
+}
+impl legacy::Hardware for Device {
+    fn read(&self, reg: u32) -> u32 {
+        self.0.read(reg)
+    }
+    fn write(&mut self, reg: u32, value: u32) {
+        if !self.0 .0.lock().unwrap().sync_timeout {
+            match reg {
+                0xa188 => self.set(0x130040, value & 1),
+                0xa18c => self.set(0x130090, value & 1),
+                _ => {}
+            }
+        }
+        self.0.write(reg, value);
+    }
+    fn valid(&self) -> bool {
+        !self.0 .0.lock().unwrap().lost
+    }
+    fn micros(&self) -> u64 {
+        0
+    }
+    fn physical(&self) -> u64 {
+        0x610000
+    }
+    fn command(&mut self, i: usize, value: u32) {
+        self.0.ring_word(i, value);
+    }
+    fn scratch(&self, i: usize) -> u32 {
+        self.0.scratch_word(i)
+    }
+    fn retain_pages(&mut self) {
+        self.0.quarantine();
+    }
+}
+#[test]
+fn forcewake_through_scanout_reservation_and_teardown() {
+    for (device_id, ack) in [(0x0126, 0x130090), (0x0166, 0x130040)] {
+        let io = Device::new(device_id);
+        let dev = PciDevice { device_id, ..DEV };
+        let owner = legacy::acquire(&dev, &FB, io.clone()).unwrap();
+        assert_eq!(io.0.read(ack), 1);
+        assert_eq!(owner.layout().ring, 0x101000);
+        for i in 0..3 {
+            assert_eq!(io.0.read(0x200404 + i * 4), 0x610005 + i * 4096);
+        }
+        let mut b = probe(&dev, &FB, owner).unwrap();
+        assert!(b.ready() && b.fill(3, 5, 21, 22, 0xabcdef));
+        assert!(b.copy(3, 5, 32, 5, 21, 22));
+        drop(b);
+        assert_eq!(io.0.read(ack), 0);
+        for i in 0..3 {
+            assert_eq!(io.0.read(0x200404 + i * 4), 0);
+        }
+        assert!(!io.0 .0.lock().unwrap().held);
+    }
+}
+#[test]
+fn invalid_panel_busy_ring_and_bad_dma_keep_ggtt_untouched() {
+    for (reg, value) in [
+        (0x130040, 1),
+        (0xa180, 0),
+        (0x13805c, 3),
+        (0x2229c, 512),
+        (0x70180, 0x98000400),
+        (0x70188, 0),
+        (0x200800, 0),
+        (0x200804, 0x10000003),
+        (0x206000, 0x610005),
+        (CTL, 1),
+        (START, 0x1234000),
+    ] {
+        let io = Device::new(DEV.device_id);
+        io.set(reg, value);
+        assert!(legacy::acquire(&DEV, &FB, io.clone()).is_none());
+        assert_eq!(io.0.read(reg), value);
+        assert_eq!(io.0.read(0x200404), 0);
+        assert_eq!(io.0.read(0x101008), 0);
+    }
+    let io = Device::new(DEV.device_id);
+    io.0 .0.lock().unwrap().sync_timeout = true;
+    assert!(legacy::acquire(&DEV, &FB, io.clone()).is_none());
+    assert_eq!(io.0.read(0xa188), 1 << 16);
+}
+#[test]
+fn changed_pte_is_never_cleared_or_reused() {
+    let io = Device::new(DEV.device_id);
+    let owner = legacy::acquire(&DEV, &FB, io.clone()).unwrap();
+    io.set(0x200408, 0x44321101);
+    drop(owner);
+    assert_eq!(io.0.read(0x200408), 0x44321101);
+    assert!(io.0 .0.lock().unwrap().held);
+}
+
+#[test]
+fn firmware_releases_power_but_retains_dma_on_timeout() {
+    let io = Device::new(DEV.device_id);
+    let owner = legacy::acquire(&DEV, &FB, io.clone()).unwrap();
+    BOOT_FB.set(Some(&FB));
+    assert!(super::super::register_with_bcs(&DEV, owner));
+    ACTIVE.with_borrow_mut(|g| {
+        let gpu = g.as_mut().unwrap();
+        assert!(gpu.has_accel());
+        assert!(!gpu.accel_copy_rect(0, 0, 1, 1, 24, 24));
+        assert!(gpu.has_accel());
+        io.0 .0.lock().unwrap().stalled = true;
+        assert!(!gpu.accel_fill_rect(1, 2, 3, 4, 0));
+        assert!(!gpu.has_accel());
+        assert!(gpu.live_scanout());
+        assert_eq!(io.0.read(0x130040), 0);
+        assert!(io.0 .0.lock().unwrap().held);
+        assert_eq!(io.0.read(0x200404), 0x610005);
+        *g = None;
+    });
+}

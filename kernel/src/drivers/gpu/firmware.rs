@@ -35,6 +35,17 @@ struct FirmwareGpu {
 }
 
 impl FirmwareGpu {
+    fn blit(&mut self, submit: impl FnOnce(&mut dyn Blitter) -> bool) -> bool {
+        let Some(blitter) = self.blitter.as_deref_mut() else { return false };
+        let ok = submit(blitter);
+        // A rejected rectangle can still fall back for one operation.
+        // On permanent loss release the queue and its power lease now.
+        if !ok && !blitter.ready() {
+            self.blitter = None;
+        }
+        ok
+    }
+
     fn from_firmware(
         fb: &FramebufferInfo,
         pci: &PciDevice,
@@ -129,15 +140,11 @@ impl GpuDriver for FirmwareGpu {
     }
 
     fn accel_fill_rect(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool {
-        self.blitter
-            .as_mut()
-            .is_some_and(|b| b.fill(x, y, w, h, color))
+        self.blit(|b| b.fill(x, y, w, h, color))
     }
 
     fn accel_copy_rect(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool {
-        self.blitter
-            .as_mut()
-            .is_some_and(|b| b.copy(sx, sy, dx, dy, w, h))
+        self.blit(|b| b.copy(sx, sy, dx, dy, w, h))
     }
 
     fn compute_caps(&self) -> u32 {

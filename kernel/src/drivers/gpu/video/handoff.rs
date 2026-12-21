@@ -212,6 +212,8 @@ fn inventory(boot: &BootInfo) -> Result<firmware::Status> {
 /// Before binding native PCI drivers, establish the firmware-to-kernel
 /// inventory match. Neither a boot option nor a flush proves SMM release.
 pub(crate) fn early(boot: &BootInfo, acpi: Option<&AcpiInfo>) {
+    #[cfg(not(test))]
+    crate::drivers::gpu::intel_fb::native::prepare(acpi);
     if !matches!(
         boot_layout::mode(&boot.boot_params),
         Mode::Amd | Mode::Nvidia

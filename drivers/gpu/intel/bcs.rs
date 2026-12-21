@@ -54,6 +54,20 @@ struct Ring<L: Lease> {
     length: u32,
     active: bool,
 }
+fn status_reg(ivy: bool) -> u32 {
+    if ivy {
+        0x4280
+    } else {
+        0x24080
+    }
+}
+
+pub(super) fn unclaimed(lease: &impl Lease, ivy: bool) -> bool {
+    lease.read(MODE) & (IDLE | STOP) == IDLE
+        && [CTL, HEAD, TAIL, START, status_reg(ivy)]
+            .iter()
+            .all(|&r| lease.read(r) == 0)
+}
 
 impl<L: Lease> Ring<L> {
     fn owns(&self) -> bool {
@@ -67,11 +81,7 @@ impl<L: Lease> Ring<L> {
     fn pristine(&self) -> bool {
         // Only a pristine disabled ring is eligible. In particular do not
         // reset, drain, or resume a stream previously started by firmware.
-        self.owns()
-            && self.idle_mode()
-            && [CTL, HEAD, TAIL, START, self.hws]
-                .iter()
-                .all(|&r| self.lease.read(r) == 0)
+        self.owns() && unclaimed(&self.lease, self.hws == status_reg(true))
     }
 
     fn program(&mut self) -> bool {
@@ -208,11 +218,7 @@ pub(super) fn probe<L: Lease + 'static>(
     {
         return None;
     }
-    let hws = if l.device_id < 0x0150 {
-        0x24080
-    } else {
-        0x4280
-    };
+    let hws = status_reg(l.device_id >= 0x0150);
     let mut ring = Ring {
         lease,
         page: l.ring,
