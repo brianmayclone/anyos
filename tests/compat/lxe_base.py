@@ -18,7 +18,11 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output) as folder:
         disk = Path(folder) / "test.qcow2"
         source = Path(folder) / "square.c"
-        source.write_text("int square(int n) {return n*n;}\n")
+        source.write_text(
+            '#include <stdio.h>\n'
+            'int square(int n) {return n*n;}\n'
+            'int main(void) {printf("LXE square: %d\\n", square(7)); return 0;}\n'
+        )
         overlay(args.build, disk, [(source, "/System/var/lxe/rootfs/opt/square.c")])
         verify(args, disk, "/opt/square.c")
 
@@ -48,6 +52,9 @@ def verify(args, disk, source):
         run("/usr/bin/readelf -h /home/lxe-0/test.o")
         if source != "/dev/null":
             check(b"square" in run("/usr/bin/nm /home/lxe-0/test.o"), "compiled symbol missing")
+            # A relocatable object does not require the C startup files or libc.
+            run("/usr/bin/gcc /home/lxe-0/test.o -o /home/lxe-0/square")
+            check(b"LXE square: 49" in run("/home/lxe-0/square"), "linked C program failed")
         guest.screenshot("object")
     print("PASS offline LXE first launch and unprivileged GCC compilation")
 

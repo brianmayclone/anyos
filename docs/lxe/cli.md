@@ -576,19 +576,27 @@ The default bootstrap seed is:
 ```text
 base-files
 base-passwd
+libc-bin
 libc6
 libgcc-s1
 libstdc++6
 zlib1g
 apt
+apt-utils
 debian-archive-keyring
+ca-certificates
 dash
 bash
 coreutils
 diffutils
+dialog
+findutils
+grep
 gzip
+sed
 tar
 xz-utils
+ncurses-base
 libpam-runtime
 login
 passwd
@@ -597,8 +605,13 @@ mc
 procps
 htop
 gcc
+libc6-dev
 make
 ```
+
+GCC includes the C headers and startup objects needed to compile and link
+programs offline. On an older installation with GCC but no `stdio.h` or
+`Scrt1.o`, run `lxe apt install -y libc6-dev` once.
 
 The seed is configurable through:
 
@@ -716,7 +729,7 @@ Defaults:
 | `apt/index_required_packages_csv` | `apt,apt-utils,base-files,base-passwd,bash,ca-certificates,coreutils,dash,debian-archive-keyring,diffutils,dialog,findutils,grep,gzip,libc-bin,libc6,libgcc-s1,libpam-runtime,libstdc++6,login,ncurses-base,passwd,sed,tar,xz-utils,zlib1g` |
 | `apt/download_attempts` | `4` |
 | `apt/download_jobs` | `4` |
-| `bootstrap/packages_csv` | `base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop,gcc,make` |
+| `bootstrap/packages_csv` | `base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop,gcc,libc6-dev,make` |
 | `tools/wget` | `/System/bin/wget` |
 
 All path values are normalized by trimming trailing slashes.

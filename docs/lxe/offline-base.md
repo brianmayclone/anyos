@@ -1,7 +1,9 @@
 # Offline LXE base for x86-64
 
 A fresh anyOS image can include Bash, APT, Make and GCC from Debian
-Bookworm main. Linux applications still download their own dependencies.
+Bookworm main. GCC includes the C headers and startup objects from
+`libc6-dev` so programs can link against the standard C library offline.
+Linux applications still download their own dependencies.
 Normal images can continue to use network setup.
 
 ## Fresh x86-64 installations
@@ -45,8 +47,9 @@ python3 tests/compat/lxe_base.py --build build/common-base/lxe \
 ```
 
 The test boots an isolated snapshot, starts an unprivileged Linux process
-without setup, checks the local package database and compiles a C function.
-It checks the resulting object for the function symbol. The compiler uses
+without setup, checks the local package database and compiles a C program
+using `stdio.h`. It checks the function symbol in the object, links the
+executable and verifies its output when run as a regular user. GCC uses
 the private temporary directory provisioned by the Linux user launcher.
 An explicit nonempty TMPDIR takes precedence.
 For a visual check, open Blender in the App Store. Its detail view should
