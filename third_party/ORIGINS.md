@@ -14,7 +14,11 @@ The four `iwlwifi-*.ucode` files in `sysroot/System/Drivers/wifi` match
 [linux-firmware 20250917](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/intel/iwlwifi/)
 byte for byte. The image includes the [Intel binary redistribution notice](../sysroot/System/Drivers/wifi/LICENCE.iwlwifi_firmware.txt)
 alongside them. [SHA-256 checksums](../drivers/network/wifi.sha256) cover
-these files and both firmware license texts.
+these files and both firmware license texts. The same
+[release manifest](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/WHENCE)
+lists the AX210 and AX211 platform NVM files under the Intel notice.
+The image build downloads both files unchanged and verifies the
+[platform NVM checksums](../drivers/network/iwl_wifi/pnvm.sha256).
 
 ## RTL8852B register tables
 

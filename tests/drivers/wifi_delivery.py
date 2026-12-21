@@ -18,6 +18,10 @@ def check(directory):
     assert "LICENCE.iwlwifi_firmware.txt" in files
     assert "LICENCE.rtlwifi_firmware.txt" in files
     assert sum(name.endswith(".ucode") for name in files) == 4
+    pnvm = ROOT / "drivers/network/iwl_wifi/pnvm.sha256"
+    downloads = dict(entry.split()[::-1] for entry in pnvm.read_text().splitlines())
+    assert len(downloads) == 2
+    files.update(downloads)
     for name, digest in files.items():
         assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest, name
     with tempfile.TemporaryDirectory() as work:
@@ -26,8 +30,12 @@ def check(directory):
         source.mkdir(parents=True)
         (root / "drivers/network").mkdir(parents=True)
         shutil.copy(manifest, root / "drivers/network")
+        (root / "drivers/network/iwl_wifi").mkdir()
+        shutil.copy(pnvm, root / "drivers/network/iwl_wifi")
         for name in files:
-            if name != rtl:
+            if name in downloads:
+                shutil.copy(directory / name, root)
+            elif name != rtl:
                 shutil.copy(directory / name, source)
         shutil.copy(directory / rtl, root)
         firmware = next(source.glob("*.ucode"))

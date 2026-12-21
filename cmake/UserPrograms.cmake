@@ -1751,6 +1751,13 @@ foreach(_entry IN LISTS _wifi_entries)
   list(APPEND _wifi_sources "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/wifi/${_name}")
   list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/${_name}")
 endforeach()
+set(_pnvm_manifest "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/pnvm.sha256")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pnvm_manifest}")
+file(STRINGS "${_pnvm_manifest}" _pnvm_entries)
+foreach(_entry IN LISTS _pnvm_entries)
+  string(REGEX REPLACE "^[a-f0-9]+ +" "" _name "${_entry}")
+  list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/${_name}")
+endforeach()
 add_custom_command(
   OUTPUT ${NETWORK_FIRMWARE}
   COMMAND ${PYTHON_EXECUTABLE}
@@ -1760,7 +1767,7 @@ add_custom_command(
     "${SYSROOT_DIR}/.stamp"
     "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
     "${CMAKE_SOURCE_DIR}/kernel/src/drivers/network/rtw89/firmware.sha256"
-    "${_wifi_manifest}" ${_wifi_sources}
+    "${_wifi_manifest}" "${_pnvm_manifest}" ${_wifi_sources}
   COMMENT "Staging verified network firmware and licenses"
 )
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
