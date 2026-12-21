@@ -625,7 +625,7 @@ pub(crate) fn load_graphics(
     toc.bytes_mut()[..payload.len()].copy_from_slice(payload);
     let mut image = Pages::new(boot::gc::STAGE_BYTES / PAGE, 47).ok_or(ALLOC_FAILED)?;
     let mut cmd = Pages::new(1, 47).ok_or(ALLOC_FAILED)?;
-    let (mp, mib, mut vram, table) = discover(p)?;
+    let (mp, mib, mut vram, table) = discover(p, true)?;
     discovery::granite_compute(&table).map_err(|_| UNSUPPORTED)?;
     // GC segment 0 + CP_STAT and GC segment 1 + RLC boot status.
     let status = Some((Registers::new(p, 0x8000)?, Registers::new(p, 0x3b000)?));
@@ -707,12 +707,19 @@ fn check_compute(p: &PciDevice, table: &[u8]) {
     }
 }
 
-fn discover(p: &PciDevice) -> Result<(Registers, u32, Aperture, Vec<u8>), u32> {
+fn discover(p: &PciDevice, active: bool) -> Result<(Registers, u32, Aperture, Vec<u8>), u32> {
     let mp = Registers::new(p, 0x58000)?;
-    let msg = mp.read(0x61);
-    if msg == u32::MAX || msg >> 31 == 0 {
-        crate::serial_println!("AMD: MP0 discovery mailbox unavailable");
-        return Err(UNSUPPORTED);
+    let hz = if active { pit::tsc_hz() } else { 0 };
+    match discovery::readiness(|| mp.read(0x61), pit::rdtsc, hz) {
+        discovery::Startup::Ready => {}
+        state => {
+            crate::serial_println!("AMD: MP0 discovery mailbox {:?}", state);
+            return Err(match state {
+                discovery::Startup::Timeout => TIMEOUT,
+                discovery::Startup::Inaccessible => MMIO_UNAVAILABLE,
+                _ => UNSUPPORTED,
+            });
+        }
     }
     let mib = Registers::new(p, 0x3000)?.read(0x1e3);
     if !(1..=65536).contains(&mib) {
@@ -762,7 +769,7 @@ pub(crate) fn probe_inventory(p: &PciDevice) -> u32 {
         pci_id: u32::from(p.vendor_id) | (u32::from(p.device_id) << 16),
         location: u32::from_le_bytes([p.bus, p.device, p.function, p.revision_id]),
     };
-    let (mp, mib, mut vram, table) = match discover(p) {
+    let (mp, mib, mut vram, table) = match discover(p, true) {
         Ok(v) => v,
         Err(e) => return e,
     };
@@ -857,7 +864,7 @@ fn probe_chip(
     files: Option<&Images>,
     flags: &mut u32,
 ) -> Result<(), u32> {
-    let (mp, mib, mut vram, table) = discover(p)?;
+    let (mp, mib, mut vram, table) = discover(p, active)?;
     let chip = discovery::parse(&table).map_err(|e| {
         crate::serial_println!("AMD: VCN IP discovery rejected ({:?})", e);
         UNSUPPORTED

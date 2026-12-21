@@ -116,6 +116,12 @@ prüft die Firmwarebereitschaft und liest die Erkennungstabelle zweimal
 über die Indexregister. Er stellt die ursprünglichen Indizes wieder her.
 Die Diagnose schreibt weder in den Grafikspeicher noch in die PSP-Mailbox.
 
+Bei noch nicht abgeschlossener [Initialisierung der Gerätefirmware](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c.html)
+prüft der explizite AMD-Start das MP0-Bereitschaftsbit bis zu einer
+Sekunde lang mit mindestens einer Millisekunde Abstand. Eine unerreichbare
+Karte oder ein stehender Zeitgeber beenden die Prüfung vorzeitig. Der
+normale Start wartet nicht auf die Firmware.
+
 Für GC 10.3 prüft der Treiber die [gerätespezifische MEC-Datei](../tests/graphics/amd.md#vorbereitung-von-rdna-2).
 Bei der RX 6900 XT ist es `sienna_cichlid_mec.bin`.
 Für GC11 sucht die Diagnose im Verzeichnis `/System/Drivers/amdgpu/`

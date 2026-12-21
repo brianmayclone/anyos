@@ -734,3 +734,69 @@ fn amd_vcn_ip_discovery() {
 mod boot_tests;
 #[path = "amd_vcn/smu.rs"]
 mod smu_tests;
+
+#[test]
+fn discovery_waits_only_for_selected_hardware_and_has_two_deadlines() {
+    use ipd::{readiness, Startup::*};
+    for (word, expected) in [(0, Pending), (0x80000000, Ready), (u32::MAX, Inaccessible)] {
+        assert_eq!(readiness(|| word, || panic!(), 0), expected);
+    }
+    let mut t = u64::MAX - 1000;
+    let mut slow = || {
+        t = t.wrapping_add(1000);
+        t
+    };
+    let mut reads = 0;
+    assert_eq!(
+        readiness(
+            || {
+                reads += 1;
+                if reads > 80 {
+                    1 << 31
+                } else {
+                    0
+                }
+            },
+            &mut slow,
+            1_000_000
+        ),
+        Ready
+    );
+    assert_eq!(reads, 81);
+    let mut lost = [0, 0, u32::MAX].into_iter();
+    assert_eq!(
+        readiness(|| lost.next().unwrap(), &mut slow, 1_000_000),
+        Inaccessible
+    );
+    let mut reads = 0;
+    assert_eq!(
+        readiness(
+            || {
+                reads += 1;
+                0
+            },
+            &mut slow,
+            1_000_000
+        ),
+        Timeout
+    );
+    assert_eq!(reads, 1001);
+    let mut reads = 0;
+    assert_eq!(
+        readiness(
+            || {
+                reads += 1;
+                0
+            },
+            || 30,
+            1_000_000
+        ),
+        Timeout
+    );
+    assert_eq!(reads, 1);
+    let mut reset = [1000, 100].into_iter();
+    assert_eq!(
+        readiness(|| 0, || reset.next().unwrap(), 1_000_000),
+        Timeout
+    );
+}

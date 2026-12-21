@@ -7,6 +7,60 @@
 pub const TMR_OFFSET: usize = 64 * 1024;
 pub const TMR_BYTES: usize = 10 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Startup {
+    Ready,
+    Pending,
+    Timeout,
+    Inaccessible,
+}
+
+/// MP0 C2PMSG_33 bit 31 is set when firmware has populated the discovery
+/// table. Explicit boots may encounter a GPU just powered on. Space reads
+/// one millisecond apart, with both a wall-clock and a stalled-clock bound.
+/// Passive probes use a zero rate and perform one read without waiting.
+pub fn readiness(
+    mut read: impl FnMut() -> u32,
+    mut clock: impl FnMut() -> u64,
+    hz: u64,
+) -> Startup {
+    let first = read();
+    if first == u32::MAX {
+        return Startup::Inaccessible;
+    }
+    if first >> 31 != 0 {
+        return Startup::Ready;
+    }
+    if !(1_000_000..=100_000_000_000).contains(&hz) {
+        return Startup::Pending;
+    }
+    let start = clock();
+    let mut previous = 0;
+    for _ in 0..1000 {
+        let deadline = previous + hz.div_ceil(1000);
+        let mut elapsed = 0;
+        for _ in 0..250_000 {
+            elapsed = clock().wrapping_sub(start);
+            if elapsed >= deadline {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if elapsed < deadline || elapsed > hz {
+            return Startup::Timeout;
+        }
+        previous = elapsed;
+        let msg = read();
+        if msg == u32::MAX {
+            return Startup::Inaccessible;
+        }
+        if msg >> 31 != 0 {
+            return Startup::Ready;
+        }
+    }
+    Startup::Timeout
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Vcn {
     pub ip: (u8, u8, u8),
