@@ -289,6 +289,25 @@ Build können `--wxe` und `--kernel` zusammen übergeben werden. Die Aufnahmen
 dienen der Sichtprüfung. Bearbeiten, Speichern und erneutes Öffnen müssen
 separat geprüft werden.
 
+## Blender für Windows
+
+Der [Test für WXE](windows_blender.py) verwendet das entpackte Windows-x64-ZIP
+von Blender 4.5.18 LTS. Die Prüfsumme vor dem Entpacken mit der
+[SHA-256-Liste](https://download.blender.org/release/Blender4.5/blender-4.5.18.sha256)
+vergleichen. Die Ordner `blender.crt` und `blender.shared` samt Manifesten
+neben `blender.exe` belassen.
+
+```sh
+python3 tests/compat/windows_blender.py --app /path/to/blender-4.5.18-windows-x64 \
+  --output build/check-blender-wxe --render
+```
+
+Der erste Test verlangt eine Versionsnummer und Exitcode 0. Nur mit
+`--render` startet danach ein zweiter Prozess, der die Standardszene mit
+Cycles auf der CPU rendert und die PNG-Datei wieder einliest. Bildinhalt
+und interaktive Bedienung sind in [#10](https://github.com/brianmayclone/anyos/issues/10)
+gesondert zu prüfen. Für jeden Lauf ein neues Ausgabeverzeichnis wählen.
+
 ## Java 25 und LWJGL
 
 Der [Java-Test](../../docs/lxe/java.md) prüft mit einem entpackten Linux-JDK

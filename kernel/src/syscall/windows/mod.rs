@@ -161,6 +161,7 @@ const FILE_END: u64 = 2;
 const MAX_WXE_STRING: usize = 4096;
 pub(crate) const MAX_WXE_MODULES_PER_PROCESS: usize = 192;
 // Name lookup uses binary search. Allow the full 16-bit ordinal index range.
+pub(crate) const MAX_WXE_SYMBOL_BYTES: usize = 4096;
 pub(crate) const MAX_WXE_EXPORTS: usize = u16::MAX as usize + 1;
 const MAX_WXE_FORWARD_DEPTH: u32 = 8;
 const WXE_DRIVE_C_ROOT: &str = "/System/var/wxe/drive_c";
@@ -1895,7 +1896,7 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
     let address = if proc_name_or_ordinal <= 0xFFFF {
         resolve_user_export_by_ordinal(module_base, proc_name_or_ordinal as u16, 0)
     } else {
-        read_user_cstr_owned(proc_name_or_ordinal, 512)
+        read_user_cstr_owned(proc_name_or_ordinal, MAX_WXE_SYMBOL_BYTES)
             .and_then(|name| resolve_user_export_by_name(module_base, &name, 0))
     };
     address.unwrap_or_else(|| {
@@ -2761,7 +2762,7 @@ pub(crate) fn resolve_user_export_by_name(module_base: u64, name: &str, depth: u
         let idx = lo + (hi - lo) / 2;
         let name_rva =
             read_user_u32(module_base + export.address_of_names as u64 + idx as u64 * 4)?;
-        let export_name = read_user_cstr_owned(module_base + name_rva as u64, 512)?;
+        let export_name = read_user_cstr_owned(module_base + name_rva as u64, MAX_WXE_SYMBOL_BYTES)?;
         if export_name.as_str() < name {
             lo = idx + 1;
         } else if export_name.as_str() > name {

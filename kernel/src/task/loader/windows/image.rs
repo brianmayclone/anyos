@@ -141,3 +141,15 @@ pub(super) fn dll(path: &str) -> Result<DllImage, &'static str> {
         grow(data, len).map(|v| DllImage(Storage::Heap(v)))
     })
 }
+
+pub(super) fn manifest(path: &str, max: usize) -> Option<Vec<u8>> {
+    use crate::fs::permissions::{check_permission, PERM_READ};
+    let (uid, gid, mode) = vfs::get_permissions(path).ok()?;
+    if !check_permission(uid, gid, mode, PERM_READ) { return None; }
+    let file = File(vfs::open(path, FileFlags::READ_ONLY).ok()?);
+    let len = usize::try_from(vfs::fstat(file.0).ok()?.1).ok()?;
+    if len == 0 || len > max { return None; }
+    let mut data = grow(Vec::new(), len).ok()?;
+    read_exact(&file, 0, &mut data).ok()?;
+    Some(data)
+}

@@ -3,6 +3,8 @@ use super::*;
 mod args;
 #[cfg(target_arch = "x86_64")]
 mod image;
+#[cfg(target_arch = "x86_64")]
+mod assembly;
 mod reloc;
 pub(crate) use args::split as split_command_line;
 
@@ -42,6 +44,7 @@ const IMAGE_ORDINAL_FLAG64: u64 = 0x8000_0000_0000_0000;
 
 const MAX_PE_SECTIONS: usize = 96;
 const MAX_PE_IMAGE_SIZE: u64 = 512 * 1024 * 1024;
+const MAX_SYMBOL_BYTES: usize = crate::syscall::windows::MAX_WXE_SYMBOL_BYTES;
 const MAX_WXE_DLLS: usize = crate::syscall::windows::MAX_WXE_MODULES_PER_PROCESS - 2;
 const MAX_IMPORT_DESCRIPTORS: usize = 256;
 const MAX_IMPORTS_PER_DLL: usize = 4096;
@@ -94,6 +97,7 @@ struct PeImageInfo {
     size_of_headers: u32,
     section_count: u16,
     sections_offset: usize,
+    resources: (u32, u32),
     export_rva: u32,
     export_size: u32,
     import_rva: u32,
@@ -124,6 +128,7 @@ struct WxeLoadedModule {
 #[cfg(target_arch = "x86_64")]
 struct WxeLoadContext {
     app_dir: String,
+    private: Vec<(String, String)>,
     local_d3d11: bool,
     // Postorder, so dependencies receive PROCESS_ATTACH before their importers.
     init_order: Vec<usize>,
@@ -397,11 +402,13 @@ fn load_pe_image_into_pd(
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
+        private: Vec::new(),
         init_order: Vec::new(),
         depth: 0,
         modules: Vec::new(),
         user_pages: stub_pages,
     };
+    imports.private = assembly::imports(&imports.app_dir, data, &info);
     // Windows maps ntdll even when only GetModuleHandle / GetProcAddress
     // are used to access it. Never take the process runtime from the app.
     if crate::fs::vfs::get_permissions(&wxe_system32_path("ntdll.dll")).is_ok() {
@@ -1365,7 +1372,7 @@ fn resolve_imports_for_image(
                         .ok()
                         .and_then(|v| v.checked_add(2))
                         .ok_or("wxe: import name RVA overflow")?;
-                    let symbol = read_cstr_rva(data, info, name_rva, 512)?;
+                    let symbol = read_cstr_rva(data, info, name_rva, MAX_SYMBOL_BYTES)?;
                     let addr = match source {
                         ImportSource::Startup(loader, idx) => {
                             resolve_export_by_name(loader, pd_phys, *idx, &symbol, 0).ok()
@@ -1462,7 +1469,9 @@ fn ensure_wxe_module_loaded(
         if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
             return Err("wxe: imported DLL missing");
         }
-        let local = alloc::format!("{}/{}", ctx.app_dir, name);
+        let local = ctx.private.iter().find(|(dll, _)| dll == &name)
+            .map(|(_, path)| path.clone())
+            .unwrap_or_else(|| alloc::format!("{}/{}", ctx.app_dir, name));
         let (uid, gid, mode) =
             crate::fs::vfs::get_permissions(&local).map_err(|_| "wxe: imported DLL missing")?;
         if !crate::fs::permissions::check_permission(
@@ -1596,7 +1605,7 @@ fn resolve_export_by_name(
             )
             .ok_or("wxe: export name table OOB")?;
             let export_name_rva = read_u32(&module.data, name_ptr_off)?;
-            let export_name = read_cstr_rva(&module.data, &module.info, export_name_rva, 512)?;
+            let export_name = read_cstr_rva(&module.data, &module.info, export_name_rva, MAX_SYMBOL_BYTES)?;
             if export_name.as_str() < name {
                 lo = idx + 1;
             } else if export_name.as_str() > name {
@@ -1793,6 +1802,9 @@ fn read_cstr_rva(
     if end == cap {
         return Err("wxe: unterminated PE string");
     }
+    if rva_to_file_offset(data, info, rva, end - off + 1) != Some(off) {
+        return Err("wxe: PE string crosses section boundary");
+    }
     let text = core::str::from_utf8(&data[off..end]).map_err(|_| "wxe: PE string is not UTF-8")?;
     Ok(text.to_string())
 }
@@ -1971,6 +1983,7 @@ fn inspect_pe_headers(
         size_of_headers,
         section_count,
         sections_offset,
+        resources: read_data_dir(data, data_dirs, number_of_rva_and_sizes, 2)?,
         export_rva,
         export_size,
         import_rva,
