@@ -13,7 +13,14 @@ EXPORT Handle WindowFromDC(Handle dc) {
     if (!WxeGetSurface(window)) return 0;
     return window ? window : 1; // USER32 GetDesktopWindow
   }
-  if (!is_display_dc(dc)) return 0;
+  // A root display DC is its HWND. A WGL worker may need the identity
+  // of a DC owned by the UI thread after the owner released its context.
+  // GetClientRect validates a live process-local root without borrowing
+  // the owner's command slot. Keep private DCs and child IDs thread-local.
+  if (!is_display_dc(dc)) {
+    Rect bounds;
+    return dc > 1 && dc < 0x10000000 && GetClientRect(dc, &bounds) ? dc : 0;
+  }
   return dc == UINT32_MAX ? 1 : dc;
 }
 

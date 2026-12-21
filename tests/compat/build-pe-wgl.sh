@@ -10,7 +10,7 @@ fi
 if [[ ${WXE_WGL_DRIVER:-virgl} == zink ]]; then
     options+=(-DTEST_ZINK)
 fi
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetModuleHandleA LoadLibraryA GetProcAddress Sleep OutputDebugStringA SetEnvironmentVariableW >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess CreateThread WaitForSingleObject GetExitCodeThread CloseHandle GetModuleHandleA LoadLibraryA GetProcAddress Sleep OutputDebugStringA SetEnvironmentVariableW >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY user32.dll' EXPORTS RegisterClassExW GetClassNameW DefWindowProcW CreateWindowExW DestroyWindow ShowWindow GetClientRect GetWindowRect AdjustWindowRectEx SetWindowPos SetWindowLongW GetWindowLongW GetSystemMetrics ClientToScreen ScreenToClient GetMessageW GetDC ReleaseDC WindowFromDC >"$work/user32.def"
 printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS ChoosePixelFormat DescribePixelFormat GetPixelFormat SetPixelFormat SwapBuffers GetPixel >"$work/gdi32.def"
 for dll in kernel32 user32 gdi32; do

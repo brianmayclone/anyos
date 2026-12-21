@@ -61,6 +61,46 @@ static void check_size(H h, int *frame, int width, int height) {
     if ((U)msg[3] != ((U)width | (U)height << 16)) ExitProcess(19);
 }
 
+#ifdef TEST_CORE43
+API H CreateThread(void *, H, U (__stdcall *)(void *), void *, U, U *);
+API U WaitForSingleObject(H, U);
+API int GetExitCodeThread(H, U *);
+API int CloseHandle(H);
+
+typedef struct {
+    H hwnd, dc, context;
+    int (*current)(H, H);
+    void *(*lookup)(const char *);
+} Worker;
+
+static void compile_shader(void *(*lookup)(const char *)) {
+    U (*create_shader)(U) = lookup("glCreateShader");
+    void (*source)(U,int,const char **,const int *) = lookup("glShaderSource");
+    void (*compile)(U) = lookup("glCompileShader");
+    void (*get_state)(U,U,int *) = lookup("glGetShaderiv");
+    void (*delete_shader)(U) = lookup("glDeleteShader");
+    if (!create_shader || !source || !compile || !get_state || !delete_shader) ExitProcess(44);
+    const char *shader_source = "#version 430 core\nvoid main() { gl_Position = vec4(0.0,0.0,0.0,1.0); }";
+    U shader = create_shader(0x8b31);
+    if (!shader) ExitProcess(45);
+    source(shader, 1, &shader_source, NULL);
+    compile(shader);
+    int status = 0;
+    get_state(shader, 0x8b81, &status);
+    if (!status) ExitProcess(46);
+    delete_shader(shader);
+    OutputDebugStringA("WXE_SHADER_OK");
+}
+
+static U __stdcall shader_worker(void *arg) {
+    Worker *w = arg;
+    if (WindowFromDC(w->dc) != w->hwnd) ExitProcess(48);
+    if (!w->current(w->dc, w->context)) ExitProcess(49);
+    compile_shader(w->lookup);
+    return w->current(0, 0) ? 1 : 0;
+}
+#endif
+
 #ifdef TEST_ZINK
 API int SetEnvironmentVariableW(const W *, const W *);
 static int has_extension(const char *list, const char *name) {
@@ -192,24 +232,14 @@ void mainCRTStartup(void) {
     if (!aux || WindowFromDC(aux) != hidden || !SetPixelFormat(aux, format, pfd))
         ExitProcess(40);
     H shared = create_attribs(aux, rc, attributes);
-    if (!shared || !current(aux, shared) || !current(dc, rc) || !release(shared))
+    if (!shared || !current(aux, shared) || !current(dc, rc))
         ExitProcess(41);
-    U (*create_shader)(U) = lookup("glCreateShader");
-    void (*source)(U,int,const char **,const int *) = lookup("glShaderSource");
-    void (*compile)(U) = lookup("glCompileShader");
-    void (*get_state)(U,U,int *) = lookup("glGetShaderiv");
-    void (*delete_shader)(U) = lookup("glDeleteShader");
-    if (!create_shader || !source || !compile || !get_state || !delete_shader) ExitProcess(44);
-    const char *shader_source = "#version 430 core\nvoid main() { gl_Position = vec4(0.0,0.0,0.0,1.0); }";
-    U shader = create_shader(0x8b31);
-    if (!shader) ExitProcess(45);
-    source(shader, 1, &shader_source, NULL);
-    compile(shader);
-    int status = 0;
-    get_state(shader, 0x8b81, &status);
-    if (!status) ExitProcess(46);
-    delete_shader(shader);
-    OutputDebugStringA("WXE_SHADER_OK");
+    Worker worker = {hidden, aux, shared, current, lookup};
+    H thread = CreateThread(NULL, 0, shader_worker, &worker, 0, NULL);
+    U status = 0;
+    if (!thread || WaitForSingleObject(thread, 10000) || !GetExitCodeThread(thread, &status) ||
+        status != 1 || !CloseHandle(thread) || !release(shared)) ExitProcess(47);
+    compile_shader(lookup);
     if (!ReleaseDC(hidden, aux) || !DestroyWindow(hidden)) ExitProcess(42);
 #endif
     color(0.0f, 0.5f, 1.0f, 1.0f);
