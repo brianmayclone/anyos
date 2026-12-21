@@ -260,7 +260,7 @@ static unsigned session_search(unsigned session) {
     if (result)
         return result;
     const struct Database *db = slots[session % SLOTS].db;
-    result = props.units > 8192 ? NOT_SUPPORTED :
+    result = db->backed || props.units > 8192 ? NOT_SUPPORTED :
         worker_request(5, db->bytes, db->size, NULL, props.text, props.units, session, props.revision);
     discard(props.text);
     return result;

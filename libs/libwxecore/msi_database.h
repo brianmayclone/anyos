@@ -13,7 +13,9 @@ struct Stream {
 };
 struct Database {
     struct Stream dir, mini, minifat, pool, data, tables, columns;
-    Byte *bytes;
+    Byte *bytes, *fat;
+    uintptr_t file;
+    int backed;
     unsigned *offsets;
     unsigned size, sector, codepage, refs;
 };
@@ -36,14 +38,78 @@ static void release_db(struct Database *db) {
     discard(db->tables.p);
     discard(db->columns.p);
     discard(db->offsets);
+    if (db->backed)
+        CloseHandle(db->file);
+    discard(db->fat);
     discard(db->bytes);
     discard(db);
 }
 
-static const Byte *sector_at(struct Database *db, unsigned id) {
-    if (id >= db->size / db->sector - 1)
-        return NULL;
-    return db->bytes + (id + 1) * db->sector;
+// Retain only the header, FAT and requested streams for large read-only
+// packages. The slot lock serializes queries after the handle is published.
+IMPORT int SetFilePointerEx(uintptr_t, int64_t, int64_t *, unsigned);
+static int read_sector(struct Database *db, unsigned id, Byte *dst, unsigned len) {
+    if (id >= db->size / db->sector - 1 || len > db->sector)
+        return 0;
+    unsigned offset = (id + 1) * db->sector;
+    if (!db->backed) {
+        for (unsigned i = 0; i < len; ++i)
+            dst[i] = db->bytes[offset + i];
+        return 1;
+    }
+    if (!SetFilePointerEx(db->file, offset, NULL, 0))
+        return 0;
+    while (len) {
+        unsigned n = 0;
+        if (!ReadFile(db->file, dst, len, &n, NULL) || !n || n > len)
+            return 0;
+        dst += n;
+        len -= n;
+    }
+    return 1;
+}
+
+static int load_fat(struct Database *db) {
+    const Byte *header = db->bytes;
+    unsigned count = u32(header + 44), pages = u32(header + 72);
+    unsigned step = db->sector, sectors = db->size / step - 1, slots = step / 4 - 1;
+    if (!sectors || count > 8 * LIMIT / step || count * (step / 4) < sectors ||
+        pages != (count <= 109 ? 0 : (count - 109 + slots - 1) / slots) ||
+        count + pages > sectors)
+        return 0;
+    db->fat = allocate(count * step);
+    Byte *page = allocate(step), *seen = allocate(sectors);
+    int ok = 0;
+    if (!db->fat || !page || !seen)
+        goto done;
+    unsigned next = u32(header + 68), used = 0;
+    for (unsigned k = 0; k <= pages; ++k) {
+        const Byte *ids = header + 76;
+        if (k) {
+            if (next >= sectors || seen[next] || !read_sector(db, next, page, step))
+                goto done;
+            seen[next] = 4;
+            next = u32(page + step - 4);
+            ids = page;
+        }
+        for (unsigned j = 0; j < (k ? slots : 109) && used < count; ++j) {
+            unsigned id = u32(ids + 4 * j);
+            if (id >= sectors || seen[id] || !read_sector(db, id, db->fat + used * step, step))
+                goto done;
+            seen[id] = 3;
+            ++used;
+        }
+    }
+    if (used != count || (pages && next < 0xfffffffeu))
+        goto done;
+    for (unsigned i = 0; i < sectors; ++i)
+        if (seen[i] && u32(db->fat + 4 * i) != 0u - seen[i])
+            goto done;
+    ok = 1;
+done:
+    discard(page);
+    discard(seen);
+    return ok;
 }
 
 // For the directory of a version 3 file the length is unknown until ENDOFCHAIN.
@@ -51,7 +117,7 @@ static const Byte *sector_at(struct Database *db, unsigned id) {
 static int chain(struct Database *db, struct Stream *out, unsigned id, unsigned size, int mini,
                  int directory) {
     const unsigned step = mini ? 64 : db->sector;
-    if (size > db->size && !directory)
+    if ((size > db->size && !directory) || size > 32 * LIMIT)
         return 0;
     out->p = allocate(size ? size : 1);
     if (!out->p)
@@ -59,27 +125,21 @@ static int chain(struct Database *db, struct Stream *out, unsigned id, unsigned 
     while (id != 0xfffffffeu) {
         if (out->n >= size)
             return 0;
-        const Byte *p;
-        if (mini) {
-            if (id >= db->mini.n / 64 || id >= db->minifat.n / 4)
-                return 0;
-            p = db->mini.p + id * 64;
-            id = u32(db->minifat.p + id * 4);
-        } else {
-            p = sector_at(db, id);
-            unsigned block = id / (step / 4);
-            if (!p || block >= u32(db->bytes + 44))
-                return 0;
-            const Byte *fat = sector_at(db, u32(db->bytes + 76 + 4 * block));
-            if (!fat)
-                return 0;
-            id = u32(fat + (id % (step / 4)) * 4);
-        }
         unsigned n = size - out->n;
         if (n > step)
             n = step;
-        for (unsigned i = 0; i < n; ++i)
-            out->p[out->n++] = p[i];
+        if (mini) {
+            if (id >= db->mini.n / 64 || id >= db->minifat.n / 4)
+                return 0;
+            for (unsigned i = 0; i < n; ++i)
+                out->p[out->n + i] = db->mini.p[id * 64 + i];
+            id = u32(db->minifat.p + id * 4);
+        } else {
+            if (!read_sector(db, id, out->p + out->n, n))
+                return 0;
+            id = u32(db->fat + id * 4);
+        }
+        out->n += n;
     }
     return out->n == size || directory;
 }
@@ -120,8 +180,7 @@ static int stream(struct Database *db, const Unit *name, struct Stream *out) {
 static int decode_storage(struct Database *db, unsigned clsid) {
     const Byte *p = db->bytes;
     if (db->size < 512 || u32(p) != 0xe011cfd0 || u32(p + 4) != 0xe11ab1a1 ||
-        u16(p + 28) != 0xfffe || u16(p + 32) != 6 || u32(p + 56) != 4096 || u32(p + 72) ||
-        u32(p + 44) > 109)
+        u16(p + 28) != 0xfffe || u16(p + 32) != 6 || u32(p + 56) != 4096)
         return 0;
     if (u16(p + 26) == 3 && u16(p + 30) == 9)
         db->sector = 512;
@@ -130,7 +189,7 @@ static int decode_storage(struct Database *db, unsigned clsid) {
     else
         return 0;
     if (db->size % db->sector || u32(p + 64) > db->size / db->sector ||
-        !chain(db, &db->dir, u32(p + 48), LIMIT, 0, 1) || !db->dir.n ||
+        !load_fat(db) || !chain(db, &db->dir, u32(p + 48), LIMIT, 0, 1) || !db->dir.n ||
         (db->sector == 4096 && u32(p + 40) != db->dir.n / db->sector))
         return 0;
     const Byte *root = db->dir.p;
@@ -313,23 +372,29 @@ static unsigned load_storage(const Unit *file, struct Database **out) {
     uint64_t size;
     unsigned got = 0;
     unsigned result = OPEN_FAILED;
-    if (GetFileSizeEx(f, &size) && size >= 512 && size <= 32 * LIMIT) {
+    if (GetFileSizeEx(f, &size) && size >= 512 && size <= 1024u * LIMIT) {
         db->size = (unsigned)size;
-        db->bytes = allocate(db->size);
+        unsigned retained = size > 32 * LIMIT ? 512 : db->size;
+        db->bytes = allocate(retained);
         if (!db->bytes)
             result = NO_MEMORY;
-        while (db->bytes && got < db->size) {
+        while (db->bytes && got < retained) {
             unsigned n = 0;
-            if (!ReadFile(f, db->bytes + got, db->size - got, &n, NULL) || !n || n > db->size - got)
+            if (!ReadFile(f, db->bytes + got, retained - got, &n, NULL) || !n || n > retained - got)
                 break;
             got += n;
         }
-        if (got == db->size) {
+        if (got == retained) {
+            if (retained < db->size) {
+                db->backed = 1;
+                db->file = f;
+            }
             *out = db;
             result = 0;
         }
     }
-    CloseHandle(f);
+    if (!db->backed)
+        CloseHandle(f);
     if (result)
         release_db(db);
     return result;

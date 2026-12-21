@@ -97,6 +97,14 @@ static void product_info(void) {
 #endif
 }
 void mainCRTStartup(void) {
+#ifdef WXE_PROBE_DIFAT
+    const W *bad[] = {L"C:\\game\\loop.msi", L"C:\\game\\duplicate.msi", L"C:\\game\\marker.msi"};
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned handle = 123;
+        if (MsiOpenPackageW(bad[i], &handle) != 1620 || handle)
+            ExitProcess(40 + i);
+    }
+#endif
     product_info();
     unsigned package, db, n = 0;
     unsigned status = MsiOpenPackageW(L"C:\\Session.msi", &package);

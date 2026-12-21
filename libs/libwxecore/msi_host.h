@@ -146,6 +146,10 @@ static unsigned exchange_action(unsigned session, const Unit *host, const char *
         return status;
     // The calling action pins this session until exchange_action returns.
     const struct Database *db = slots[session % SLOTS].db;
+    if (db->backed) {
+        discard(props.text);
+        return NOT_SUPPORTED;
+    }
     unsigned n = 0;
     while (entry[n])
         ++n;

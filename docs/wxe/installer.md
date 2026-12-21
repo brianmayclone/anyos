@@ -130,8 +130,22 @@ a wildcard or a list of columns, and explicit qualified columns from
 two tables joined on equal keys. A text column can be compared with
 one bound parameter, including after a join. Executing a view again
 preserves the records fetched earlier. General SQL expressions and
-database writes remain unsupported. Database files are limited to
-32 MiB, a header-resident DIFAT and 16-bit string references.
+database writes remain unsupported. Read-only database and package sessions accept files up to 1 GiB
+with 16-bit string references. Above 32 MiB, WXE retains the open file
+and reads requested sectors on demand. The FAT budget is 8 MiB and
+individual streams are limited to 32 MiB. Installation and custom action
+workers still require in-memory packages.
+
+To exercise the extended DIFAT reader, use a small single-FAT WiX MSI.
+Copy the generated folder to `C:\game` and its `Session.msi` to
+`C:\Session.msi` on a disposable WXE drive. Run both programs. Each
+rejects a cycle, a reused FAT sector and an incorrect sector marker before
+opening the valid package.
+
+```sh
+python3 tests/compat/msi_difat.py small.msi game
+bash tests/compat/build-pe-msi-session.sh game/test32.exe game/test64.exe -DWXE_PROBE_DIFAT
+```
 
 | Entry points | Ordinals | Coverage |
 | --- | --- | --- |
