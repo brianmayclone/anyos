@@ -735,8 +735,15 @@ impl Console {
         // send a reset sequence merely because the user explored the bar.
         let key_menu = ui::View::new();
         attach(&p, &key_menu, CONSOLE_W as i32 - 200, 0, 1, 1);
-        let menu = ui::ContextMenu::new(t("Ctrl + Alt + Del"));
-        menu.on_item_click(|_| app().secure_attention());
+        let mut keys = String::new();
+        for &(name, _) in crate::shortcuts::SHORTCUTS {
+            if !keys.is_empty() {
+                keys.push('|');
+            }
+            keys.push_str(t(name));
+        }
+        let menu = ui::ContextMenu::new(&keys);
+        menu.on_item_click(|e| app().guest_shortcut(e.index));
         key_menu.set_context_menu(&menu);
         let power_menu = ui::View::new();
         attach(&p, &power_menu, CONSOLE_W as i32 - 222, 0, 1, 1);

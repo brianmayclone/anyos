@@ -433,3 +433,42 @@ fn expanded_display_tracks_monitor_and_maps_corners() {
     assert!(Viewport::fit(1024, 768, (0, 500)).is_none());
     assert!(Viewport::fit(1024, 768, (u32::MAX, 500)).is_none());
 }
+
+#[path = "../apps/avmmanager/src/shortcuts.rs"]
+mod shortcuts;
+
+#[test]
+fn desktop_shortcuts_send_guest_scans_and_release_modifiers_in_reverse() {
+    fn events(index: u32) -> Vec<(u8, bool)> {
+        let mut keys = Vec::new();
+        shortcuts::send(index, |sc, down| keys.push((sc, down)));
+        keys
+    }
+    assert_eq!(
+        events(0),
+        [
+            (0x1d, true),
+            (0x38, true),
+            (0xd3, true),
+            (0xd3, false),
+            (0x38, false),
+            (0x1d, false)
+        ]
+    );
+    assert_eq!(
+        events(1),
+        [
+            (0x1d, true),
+            (0x2a, true),
+            (1, true),
+            (1, false),
+            (0x2a, false),
+            (0x1d, false)
+        ]
+    );
+    assert_eq!(
+        events(5),
+        [(0xdb, true), (0x13, true), (0x13, false), (0xdb, false)]
+    );
+    assert!(events(u32::MAX).is_empty());
+}

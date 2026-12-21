@@ -137,7 +137,7 @@ impl App {
                         ));
                     }
                     actions.push(Action::new(SERIAL, "terminal", t("Serial console")));
-                    actions.push(Action::new(KEYS, "keyboard", t("Ctrl + Alt + Del")));
+                    actions.push(Action::new(KEYS, "keyboard", t("Keyboard Shortcuts")));
                 } else {
                     actions.push(Action::new(SCREEN, "device-desktop", t("Screen")));
                 }

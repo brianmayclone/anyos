@@ -105,14 +105,9 @@ impl App {
         }
     }
 
-    pub fn secure_attention(&mut self) {
+    pub fn guest_shortcut(&mut self, index: u32) {
         self.release_input();
-        for code in [0x1d, 0x38, 0xd3] {
-            self.key(code, true);
-        }
-        for code in [0xd3, 0x38, 0x1d] {
-            self.key(code, false);
-        }
+        crate::shortcuts::send(index, |key, down| self.key(key, down));
         self.console.screen.focus();
     }
 

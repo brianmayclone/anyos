@@ -10,6 +10,7 @@ mod download;
 mod header;
 mod import;
 mod input;
+mod shortcuts;
 mod io;
 mod model;
 #[path = "../../../bin/avm/src/transfer.rs"]
