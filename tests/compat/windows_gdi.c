@@ -84,7 +84,8 @@ int WxeWindowRegion(Handle hwnd, unsigned flags, uint64_t tl, uint64_t br) {
 Handle wxe_class_background(Handle id) {
   return id == 43 ? 6 : GetStockObject(4);
 }
-Color GetSysColor(int i) { assert(i == 5); return 0x112233; }
+static Color window_color = 0x112233;
+Color GetSysColor(int i) { assert(i == 5); return window_color; }
 static const Handle child_dc_id = 0x40000005;
 static unsigned child_frames;
 static unsigned owner = 1;
@@ -469,6 +470,14 @@ int main(void) {
   assert(GetBkMode(a) == 2 && GetBkColor(a) == 0xffffff && GetTextColor(a) == 0);
   assert(TextOutA(a, 1, 16, " ", 1) && GetPixel(a, 0, 0) == 0xffffff && !GetPixel(a, 1, 0));
   assert(SetPixel(a, 0, 0, 0) == 0 && SetPixel(a, 0, 1, 0) == 0 && SetTextAlign(a, 0) == 10);
+  Handle system = GetSysColorBrush(5);
+  assert(system && system == GetSysColorBrush(5) && GetObjectType(system) == 2);
+  assert(!GetSysColorBrush(-1) && !GetSysColorBrush(31));
+  assert(FillRect(a, &(Rect){0, 0, 1, 1}, system) && GetPixel(a, 0, 0) == window_color);
+  window_color = 0;
+  assert(FillRect(a, &(Rect){0, 0, 1, 1}, system) && GetPixel(a, 0, 0) == 0);
+  window_color = 0x112233;
+  assert(!DeleteObject(system) && GetObjectType(system) == 2);
   Handle red = CreateSolidBrush(255);
   Handle sub = CreateRectRgn(1, 0, 2, 1), out_mask = CreateRectRgn(0, 0, 0, 0);
   assert(!GetClipRgn(a, out_mask) && SelectClipRgn(a, sub) == 2 && DeleteObject(sub));

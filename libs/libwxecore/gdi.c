@@ -120,7 +120,22 @@ static void discard_states(Context *d, int through) {
   }
 }
 
+// System brushes are shared stock objects. Keep their stable handles outside
+// the pool for application objects and read the palette at paint time.
+enum { SYS_BRUSH = 0x17000000, SYS_COLORS = 31 };
 static Object objects[OBJECTS];
+#define SYSTEM_BRUSH(i) [i] = {.kind = BRUSH, .id = SYS_BRUSH + i}
+static Object system_brushes[SYS_COLORS] = {
+    SYSTEM_BRUSH(0), SYSTEM_BRUSH(1), SYSTEM_BRUSH(2), SYSTEM_BRUSH(3),
+    SYSTEM_BRUSH(4), SYSTEM_BRUSH(5), SYSTEM_BRUSH(6), SYSTEM_BRUSH(7),
+    SYSTEM_BRUSH(8), SYSTEM_BRUSH(9), SYSTEM_BRUSH(10), SYSTEM_BRUSH(11),
+    SYSTEM_BRUSH(12), SYSTEM_BRUSH(13), SYSTEM_BRUSH(14), SYSTEM_BRUSH(15),
+    SYSTEM_BRUSH(16), SYSTEM_BRUSH(17), SYSTEM_BRUSH(18), SYSTEM_BRUSH(19),
+    SYSTEM_BRUSH(20), SYSTEM_BRUSH(21), SYSTEM_BRUSH(22), SYSTEM_BRUSH(23),
+    SYSTEM_BRUSH(24), SYSTEM_BRUSH(25), SYSTEM_BRUSH(26), SYSTEM_BRUSH(27),
+    SYSTEM_BRUSH(28), SYSTEM_BRUSH(29), SYSTEM_BRUSH(30),
+};
+#undef SYSTEM_BRUSH
 static Context contexts[DCS];
 static unsigned context_used[DCS], display_thread[DCS];
 static void release_context(Context *d);
@@ -138,6 +153,8 @@ static unsigned generation, pixels;
 
 
 static Object *object(Handle id) {
+  if (id - SYS_BRUSH < SYS_COLORS)
+    return &system_brushes[id - SYS_BRUSH];
   Object *p = &objects[id % OBJECTS];
   return p->kind && p->id == id ? p : NULL;
 }
@@ -234,6 +251,12 @@ static void initialize(Context *d, Handle id, Object *bm) {
 }
 Handle wxe_class_background(Handle);
 IMPORT Color GetSysColor(int);
+EXPORT Handle GetSysColorBrush(int index) {
+  return (unsigned)index < SYS_COLORS ? SYS_BRUSH + index : 0;
+}
+static Color brush_color(Object *o) {
+  return o->id - SYS_BRUSH < SYS_COLORS ? swap_rb(GetSysColor((int)(o->id - SYS_BRUSH))) : o->color;
+}
 static Color canvas_background(Handle id, const Context *d) {
   Handle h = wxe_class_background(id);
   if (h && h <= 31)
@@ -241,7 +264,7 @@ static Color canvas_background(Handle id, const Context *d) {
   Object *b = object(h);
   if (!b || b->kind != BRUSH || b->style == 5)
     return d->background;
-  return b == &objects[18] ? d->dc_brush : b->color;
+  return b == &objects[18] ? d->dc_brush : brush_color(b);
 }
 static Surface *find_surface(Handle id) {
   if (id)
@@ -660,7 +683,7 @@ EXPORT int DeleteDC(Handle id) {
 }
 EXPORT int DeleteObject(Handle id) {
   Object *o = object(id);
-  if (!o || o->refs || o < objects + STOCK)
+  if (!o || o->refs || id - SYS_BRUSH < SYS_COLORS || o < objects + STOCK)
     return 0;
   if (o->view) {
     if (!UnmapViewOfFile(o->view))
@@ -1250,7 +1273,7 @@ EXPORT Handle CreatePen(int style, int width, Color value) {
   return o->id;
 }
 static Color dc_color(Context *d, Object *obj) {
-  return obj == &objects[18] ? d->dc_brush : obj == &objects[19] ? d->dc_pen : obj->color;
+  return obj == &objects[18] ? d->dc_brush : obj == &objects[19] ? d->dc_pen : brush_color(obj);
 }
 EXPORT Color GetDCBrushColor(Handle id) {
   Context *d = context(id);
@@ -2517,7 +2540,7 @@ static int get_object(Handle id, int size, void *out, int wide) {
     bytes = sizeof(result.brush);
     result.brush.style = o->pattern_source ? 3 : o->style == 5 ? 1 : 0;
     result.brush.hatch = o->pattern_source;
-    result.brush.color = swap_rb(o->color);
+    result.brush.color = swap_rb(brush_color(o));
     break;
   case BITMAP: {
     LogicalBitmap *b = &result.dib.bitmap;

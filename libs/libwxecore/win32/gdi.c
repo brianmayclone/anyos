@@ -122,7 +122,13 @@ u32 WIN(MonitorFromPoint, 12) MonitorFromPoint(Point pt, u32 flags) {
 
 u32 WIN(GetStockObject, 4) GetStockObject(unsigned i) { return i <= 19 && i != 9 && i != 15 ? STOCK + i : 0; }
 static int stock_font(u32 h) { return h >= STOCK + 10 && h <= STOCK + 17 && h != STOCK + 15; }
-static int stock_brush(u32 h) { return h - STOCK <= 5 || h == STOCK + 18; }
+enum { SYS_BRUSH = STOCK + 256, SYS_COLORS = 31 };
+u32 WIN(GetSysColorBrush, 4) GetSysColorBrush(int index) {
+    return (u32)index < SYS_COLORS ? SYS_BRUSH + index : 0;
+}
+static int stock_brush(u32 h) {
+    return h - STOCK <= 5 || h == STOCK + 18 || h - SYS_BRUSH < SYS_COLORS;
+}
 static int in_use(u32 h) {
     for (unsigned i = 0; i < 32; ++i) {
         Context *d = contexts + i;
@@ -272,7 +278,8 @@ static int get_brush(u32 h, int size, u8 *out) {
         return 0;
     }
     static const u32 shades[] = {0xffffff, 0xc0c0c0, 0x808080, 0x404040, 0, 0};
-    u32 color = stock_brush(h) ? (h == STOCK + 18 ? 0xffffff : shades[h - STOCK])
+    u32 color = h - SYS_BRUSH < SYS_COLORS ? GetSysColor(h - SYS_BRUSH)
+                : stock_brush(h) ? (h == STOCK + 18 ? 0xffffff : shades[h - STOCK])
                                : __atomic_load_n(brushes + (h & 127), __ATOMIC_RELAXED);
     u32 value[3] = {h == STOCK + 5, color, 0};
     if (!stock_brush(h) && !brush(h)) {
@@ -368,7 +375,7 @@ static int get_object(u32 h, int size, u8 *out, int wide) {
 int WIN(GetObjectW, 12) GetObjectW(u32 h, int size, u8 *out) { return get_object(h, size, out, 1); }
 int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) { return get_object(h, size, out, 0); }
 static int delete_object(u32 h) {
-    if (h - STOCK < 20 || in_use(h))
+    if (h - STOCK < 20 || h - SYS_BRUSH < SYS_COLORS || in_use(h))
         return 0;
     if (pen_object(h)) {
         pens[h & 127].id = 0;
