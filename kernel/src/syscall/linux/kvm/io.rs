@@ -1,10 +1,13 @@
 //! Linux KVM port exits and x87/SSE state.
 use super::*;
+use virt::GuestGprs as RegisterImage;
+include!("../../../../../libs/libavm/src/x86_mmio.rs");
 
 struct Pending {
     len: u32,
     input_bytes: u8,
     string: Option<StringIo>,
+    mmio: Option<(Register, u8)>,
 }
 
 pub(super) struct RunState {
@@ -82,6 +85,7 @@ impl RunState {
         *self.pending.lock() = Some(Pending {
             len: e.instruction_len,
             string: transfer,
+            mmio: None,
             input_bytes: if input { e.access_size } else { 0 },
         });
         0
@@ -93,7 +97,20 @@ impl RunState {
             return Ok(());
         };
         let mut s = native!(id, cpu, get_sregs).ok_or(linux_err(EIO))?;
-        if let Some(t) = p.string {
+        if let Some((dest, width)) = p.mmio {
+            let ptr = crate::memory::physmap::phys_to_virt(self.page.frames()[0])
+                .ok_or(linux_err(EIO))?;
+            let mut r = native!(id, cpu, get_regs).ok_or(linux_err(EIO))?;
+            let mut bytes = [0; 8];
+            for (i, b) in bytes[..p.input_bytes as usize].iter_mut().enumerate() {
+                *b = unsafe { ptr.add(40 + i).read_volatile() };
+            }
+            write_register(&mut r, dest, width, u64::from_le_bytes(bytes));
+            s.rsp = r.rsp;
+            if !native!(id, cpu, set_regs, &r) {
+                return Err(linux_err(EIO));
+            }
+        } else if let Some(t) = p.string {
             if !t.finish(id, cpu, self.data()?)? {
                 return Ok(());
             }
@@ -290,5 +307,73 @@ impl StringIo {
             return Err(linux_err(EIO));
         }
         Ok(!self.more)
+    }
+}
+
+impl RunState {
+    pub fn mmio(&self, id: u32, cpu: u32, ptr: *mut u8, e: &virt::VmExitInfo) -> u64 {
+        use virt::svm;
+        let (Some(s), Some(r)) = (svm::get_sregs(id, cpu), svm::get_regs(id, cpu)) else {
+            return linux_err(EIO);
+        };
+        // A data access to absent memory can be MMIO. Do not forward
+        // protection faults, instruction fetches or nested page walks.
+        if e.qualification & (1 | 8 | 16 | (1 << 33)) != 0 || s.cr0 & (1 << 31) != 0 {
+            crate::serial_verbose_println!(
+                "lxe kvm: NPF gpa={:#x} flags={:#x} cr0={:#x}",
+                e.guest_phys_addr,
+                e.qualification,
+                s.cr0
+            );
+            return linux_err(EOPNOTSUPP);
+        }
+        let Some(ip) = s.cs_base.checked_add(s.rip) else {
+            return linux_err(EFAULT);
+        };
+        let mut bytes = [0; 15];
+        let mut n = bytes.len();
+        while n > 0 && !svm::port_bytes(id, ip, &mut bytes[..n], false) {
+            n -= 1;
+        }
+        let Some(op) = decode_mov(&bytes[..n], &r, false, s.cs_ar & (1 << 14) == 0) else {
+            crate::serial_verbose_println!(
+                "lxe kvm: unsupported MMIO gpa={:#x} ip={:#x} op={:#x}",
+                e.guest_phys_addr,
+                ip,
+                bytes[0]
+            );
+            return linux_err(EOPNOTSUPP);
+        };
+        let (width, value, len, dest) = match op {
+            MmioAccess::Read {
+                dest,
+                width,
+                result_width,
+                instruction_len,
+            } if e.is_read != 0 => (width, 0, instruction_len, Some((dest, result_width))),
+            MmioAccess::Write {
+                value,
+                width,
+                instruction_len,
+            } if e.is_read == 0 => (width, value, instruction_len, None),
+            _ => return linux_err(EOPNOTSUPP),
+        };
+        if (e.guest_phys_addr & 4095) + u64::from(width) > 4096 {
+            return linux_err(EOPNOTSUPP);
+        }
+        unsafe {
+            ptr.add(32).cast::<u64>().write_volatile(e.guest_phys_addr);
+            ptr.add(40).cast::<u64>().write_volatile(value);
+            ptr.add(48).cast::<u32>().write_volatile(u32::from(width));
+            ptr.add(52).write_volatile(dest.is_none() as u8);
+            ptr.add(8).cast::<u32>().write_volatile(6);
+        }
+        *self.pending.lock() = Some(Pending {
+            len,
+            input_bytes: if dest.is_some() { width } else { 0 },
+            string: None,
+            mmio: dest,
+        });
+        0
     }
 }

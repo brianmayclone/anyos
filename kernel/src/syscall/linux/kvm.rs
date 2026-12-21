@@ -454,6 +454,9 @@ fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
     };
     let code: u32 = match exit.reason {
         reason::IO_INSTRUCTION => return page.io(id, cpu, ptr, &exit),
+        reason::EPT_VIOLATION if virt::virt_type() == virt::VirtType::Svm => {
+            return page.mmio(id, cpu, ptr, &exit)
+        }
         reason::HLT_EMULATED => 5,
         reason::SHUTDOWN | reason::TRIPLE_FAULT => 8,
         reason::PREEMPTION_TIMER

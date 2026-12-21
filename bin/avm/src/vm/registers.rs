@@ -2,16 +2,7 @@
 use crate::errors::VmError;
 use libavm::AvmRegs;
 
-// In 64-bit mode a write to EAX clears the upper half of RAX. Only AL and
-// AX preserve the remaining bits. This applies to both MMIO and port I/O.
-pub(super) fn merge_register_value(original: u64, width: u8, value: u64) -> u64 {
-    match width {
-        1 => (original & !0xff) | (value & 0xff),
-        2 => (original & !0xffff) | (value & 0xffff),
-        4 => value & 0xffff_ffff,
-        _ => value,
-    }
-}
+use super::mmio::merge_register_value;
 
 pub(super) fn complete_port_read(regs: &mut AvmRegs, width: u8, value: u32) -> Result<(), VmError> {
     if !matches!(width, 1 | 2 | 4) {
