@@ -6,8 +6,9 @@ extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
 #define WxePipe(fds, flags) wxe_call(0x2a3, (uintptr_t)(fds), flags, 0, 0)
 #define WxeMsiStart(in, out) wxe_call(0x303, in, out, 0, 0)
 #else
-IMPORT void OutputDebugStringA(const char *);
 IMPORT unsigned WxeMsiStart(unsigned, unsigned);
+#endif
+IMPORT void OutputDebugStringA(const char *);
 // AppSearch and value publication stay in the caller's registry context.
 // Use the ordinary Reg APIs so WOW64 views and user rights are enforced.
 IMPORT long RegOpenKeyExW(uintptr_t, const Unit *, unsigned, unsigned, uintptr_t *);
@@ -111,7 +112,28 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     return ok;
 }
 
+#ifdef _M_X64
 #include "msi_schedule.h"
+#else
+// The PE32 client does not yet host custom actions in a live install session.
+// Read the bounded request and report "not invoked", keeping the channel open
+// so the worker can roll back any files and registry values it published.
+static int reject_action(unsigned input, unsigned output, int deferred) {
+    unsigned header[3], *fields = header + deferred;
+    if (!read_bytes(input, header, (2 + deferred) * sizeof(unsigned)) ||
+        !fields[0] || fields[0] > 128 || fields[1] > (deferred ? 32767 : LIMIT / 2))
+        return 0;
+    Byte buf[512];
+    unsigned remain = 2 * (fields[0] + fields[1]);
+    while (remain) {
+        unsigned n = remain > sizeof buf ? sizeof buf : remain;
+        if (!read_bytes(input, buf, n))
+            return 0;
+        remain -= n;
+    }
+    const unsigned reply[2] = {1603, 0};
+    return send_bytes(output, (const Byte *)reply, sizeof reply);
+}
 #endif
 
 static unsigned worker_request(unsigned action, const Byte *data, unsigned size, Unit *local,
@@ -119,8 +141,10 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
                                unsigned revision) {
     unsigned in[2], out[2], header[2] = {action | (length << 16), size};
 #ifdef _M_IX86
-    // PE32 only sends a read-only product lookup to the transaction worker.
-    if (action != 3 || size != 38 || !local || properties || length || session || revision)
+    if (session || revision ||
+        !((action == 3 && size == 38 && local && !properties && !length) ||
+          (action == 1 && data && size >= 512 && size <= 16 * LIMIT && !local &&
+           length <= 8192 && (!length || properties))))
         return NOT_SUPPORTED;
 #endif
     if (WxePipe(in, 0x10))
@@ -139,11 +163,13 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     unsigned status = 1601;
 #ifdef _M_X64
     unsigned live = 0;
+#endif
     while (ok) {
         if (!read_bytes(out[0], &status, sizeof status)) {
             ok = 0;
             break;
         }
+#ifdef _M_X64
         if (status == 0x52564736u) {
             ok = action == 1 && deferred_request(out[0], in[1], data, size);
             continue;
@@ -152,6 +178,16 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             ok = action == 1 && action_request(out[0], in[1], data, size, &live);
             continue;
         }
+#else
+        if (status == 0x52564735u || status == 0x52564736u) {
+            ok = action == 1 && reject_action(out[0], in[1], status == 0x52564736u);
+            continue;
+        }
+        if (action != 1 && status >= REG_QUERY && status <= LOCATE) {
+            ok = 0;
+            break;
+        }
+#endif
         if (status < REG_QUERY || status > LOCATE)
             break;
         if (status != REG_QUERY && status != LOCATE && action != 1 && action != 2) {
@@ -160,9 +196,6 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
         ok = registry_request(out[0], in[1], status);
     }
-#else
-    ok = ok && read_bytes(out[0], &status, sizeof status);
-#endif
     CloseHandle(in[1]);
     if (!ok)
         status = 1601;
@@ -193,7 +226,6 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     return status;
 }
 
-#ifdef _M_X64
 static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
                          const Unit *properties) {
     unsigned length = 0;
@@ -207,6 +239,7 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
     return worker_request(action, data, size, local, properties, length, 0, 0);
 }
 
+#ifdef _M_X64
 // A read-only AppSearch request has no file transaction and is not
 // allowed to publish or remove registry values.
 static unsigned session_search(unsigned session) {
@@ -220,6 +253,8 @@ static unsigned session_search(unsigned session) {
     discard(props.text);
     return result;
 }
+
+#endif
 
 unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     if (!file || !*file)
@@ -248,6 +283,47 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     return status;
 }
 
+#ifdef _M_IX86
+// CP_ACP may be multibyte. Bound the byte scan separately from the UTF-16
+// limits and never install with a truncated path or property list.
+static unsigned install_text(const char *text, unsigned limit, unsigned too_long, Unit **out) {
+    unsigned n = 0;
+    while (n <= 4 * limit && text[n])
+        ++n;
+    if (n > 4 * limit)
+        return too_long;
+    int units = MultiByteToWideChar(0, 0, text, n + 1, NULL, 0);
+    if (units <= 0)
+        return 1113;
+    if ((unsigned)units > limit + 1)
+        return too_long;
+    Unit *wide = allocate(units * sizeof(Unit));
+    if (!wide)
+        return NO_MEMORY;
+    if (MultiByteToWideChar(0, 0, text, n + 1, wide, units) != units || wide[units - 1]) {
+        discard(wide);
+        return 1113;
+    }
+    *out = wide;
+    return 0;
+}
+
+unsigned API MsiInstallProductA(const char *file, const char *properties) {
+    if (!file || !*file)
+        return INVALID;
+    Unit *path = NULL, *args = NULL;
+    unsigned status = install_text(file, 32767, 1619, &path);
+    if (!status && properties)
+        status = install_text(properties, 8192, 1639, &args);
+    if (!status)
+        status = MsiInstallProductW(path, args);
+    discard(args);
+    discard(path);
+    return status;
+}
+#endif
+
+#ifdef _M_X64
 unsigned API MsiConfigureProductExW(const Unit *code, int level, int state,
                                     const Unit *properties) {
     if (!guid(code))
@@ -261,6 +337,8 @@ unsigned API MsiConfigureProductExW(const Unit *code, int level, int state,
         guid_bytes[i] = (Byte)code[i];
     return transact(2, guid_bytes, sizeof(guid_bytes), NULL, properties);
 }
+
+#endif
 
 // Process-global installation UI policy and parent window, protected as one
 // pair so concurrent callers always receive a consistent previous setting.
@@ -286,6 +364,7 @@ unsigned API MsiSetInternalUI(unsigned level, uintptr_t *owner) {
     return previous;
 }
 
+#ifdef _M_X64
 int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
     if (!guid(component) || (out && !size))
         return STATE_INVALID;
