@@ -11,8 +11,10 @@ Android Studio Rabbit 3, 2026.2.3 Patch 1, contains build
 `AI-262.10968.63.2623.17261753` and JetBrains Runtime
 `25.0.4.1+-16960414-b635.79`. The archive was checked against SHA-256
 `f2f7667e61226e0550d41f3382cd3da68774464b99146d5daa2e744bfda9cad9`.
-The test machine used two virtual CPUs, 6 GiB RAM and the LXE image at
-`56a54035ddea` with private kernel and X11 updates.
+The test machine used two virtual CPUs and the LXE image at
+`56a54035ddea` with private kernel and X11 updates. The setup wizard
+completed with 6 GiB of RAM. Running both Studio and Gradle exhausted
+memory in that guest, so the build tests use 16 GiB.
 
 Extract the archive into the Linux root at `/opt/android-studio`,
 preserving executable modes. The test guest installed these Debian
@@ -39,13 +41,45 @@ The December 2026 run requested a 2.59 GB download into
 Android Emulator 37.3.10, the Google Play x86-64 system image for API 37.0
 revision 8, SDK Platform 37.0 revision 2, its sources, Build-Tools 36.0.0
 and Platform-Tools 37.0.3. It reported the SDK was up to date and created
-`Medium_Phone_API_37.0`. Starting that device remains unverified.
+`Medium_Phone_API_37.0`. See [Build and run](#build-and-run) for the emulator check.
 
 After **Finish**, open **New Project** and select **Phone and large
 screens → Empty Activity**. With the defaults (Jetpack Compose, minimum
 API 24), the IDE created and opened **My Application**. The first launch
 warned that password storage would use memory because no native keychain
-was available. Gradle sync and APK output require separate verification.
+was available. Studio also warned that external changes may be slow to
+appear. LXE currently permits 128 watched paths per inotify instance.
+The project opened in `MainActivity.kt`. The IDE downloaded Gradle
+9.6.0 and synchronized the project with Android Gradle Plugin 9.5.3 and
+Kotlin 2.2.10. The first Gradle sync reported **BUILD SUCCESSFUL in
+5m 14s**. That time includes dependency downloads and varies by network.
+Wait for the IDE to finish analyzing the project before choosing
+**Build → Generate App Bundles or APKs → Generate APKs**.
+
+## Build and run
+
+The **Generate APKs** action, also available via **Ctrl+Shift+A**, built
+the default project successfully in 2 minutes and 22 seconds. The
+following sizes are observations from this test build.
+
+| Output under `app/build/outputs/apk/` | Bytes |
+|---|---:|
+| `debug/app-debug.apk` | 11,726,565 |
+| `androidTest/debug/app-debug-androidTest.apk` | 1,092,448 |
+
+The SDK's `apksigner` verified the application APK with one signer and
+APK Signature Scheme v2. To repeat the check with the default LXE home,
+project name and SDK location, run this command in anyOS Terminal.
+
+~~~sh
+lxe run --user /opt/android-studio/jbr/bin/java -jar /home/lxe-0/Android/Sdk/build-tools/36.0.0/lib/apksigner.jar verify --verbose /home/lxe-0/AndroidStudioProjects/MyApplication/app/build/outputs/apk/debug/app-debug.apk
+~~~
+
+Choosing **Run** with `Medium_Phone_API_37.0` selected completed the
+incremental build in 11 seconds. The emulator's preflight check then
+reported `/dev/kvm is not found` and exited with status 8. The anyOS test
+guest does not expose a KVM interface to LXE. Neither the virtual device
+nor the app launched.
 
 ## Runtime checks
 
@@ -65,3 +99,10 @@ was available. Gradle sync and APK output require separate verification.
   Android CLI 1.1.17205650 installed Platform-Tools 37.0.3. Running
   `adb version` printed 1.0.41 and build 37.0.3-16887417. This test did
   not connect a phone or preconfigure the SDK used by the GUI.
+* Java now enumerates IPv4 interfaces through `SIOCGIFCONF`. This lets
+  the Gradle daemon start. The [network probe](../../tests/compat/linux_ifconf.c)
+  checks record layouts, partial buffers and address lookup on both x86 ABIs.
+* When several workers read hundreds of archives, the old system-wide
+  file limit could interrupt Gradle with `Too many open files`. A
+  [two-process test](../../tests/compat/linux_open_files.c) verifies 1,200
+  concurrent opens while retaining the per-process limit of 1,024.
