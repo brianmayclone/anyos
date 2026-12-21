@@ -41,6 +41,20 @@ FILES = {
 }
 
 
+def pascal_files():
+    manifest = Path(__file__).resolve().parents[1] / "drivers/gpu/nvidia/gp108.manifest"
+    files = []
+    for line in manifest.read_text(encoding="ascii").splitlines():
+        sha, size, name = line.split()
+        if (len(Path(name).parts) != 2 or name.split("/")[0] not in ("acr", "gr", "sec2")
+                or not name.endswith(".bin") or not 0 < int(size) <= 128 * 1024):
+            raise ValueError(f"invalid GP108 firmware manifest entry {name}")
+        files.append(("nvidia/gp108/" + name, int(size), sha))
+    if len(files) != 19 or len({name for name, _, _ in files}) != 19:
+        raise ValueError("incomplete GP108 firmware manifest")
+    return files
+
+
 def verified(source, size, sha):
     if source.is_file():
         with source.open("rb") as stream:
@@ -63,11 +77,13 @@ def verified(source, size, sha):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("/lib/firmware"))
-    parser.add_argument("--vendor", choices=[*FILES, "both"], default="both",
-                        help="both stages both video drivers. AMD compute firmware is opt-in.")
+    parser.add_argument("--vendor", choices=[*FILES, "nvidia-gp108", "both"], default="both",
+                        help="both stages both video drivers. AMD compute and Pascal GP108 firmware are opt-in.")
     parser.add_argument("--sysroot", type=Path, required=True, help="private mkimage overlay")
     args = parser.parse_args()
     vendors = ["amd", "nvidia"] if args.vendor == "both" else [args.vendor]
+    if args.vendor == "nvidia-gp108":
+        FILES["nvidia-gp108"] = pascal_files()
     root = args.sysroot.resolve()
     root.mkdir(exist_ok=True, parents=True)
     drivers = root / "System/Drivers"

@@ -165,6 +165,8 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
             }
             if p.device_id == 0x2b85 {
                 flags |= nvidia_fb::probe_gsp(p, chip, active && chip);
+            } else if chip && inventory && (p.vendor_id, p.device_id) == (0x10de, 0x1d34) {
+                flags |= nvidia_fb::gp108::check(i.pci_id);
             } else if !inventory {
                 flags |= UNSUPPORTED;
             }

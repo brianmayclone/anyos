@@ -10,6 +10,10 @@ use super::native;
 #[path = "../../../../drivers/gpu/nvidia/identity.rs"]
 pub(crate) mod identity;
 
+#[cfg(all(target_arch = "x86_64", not(test)))]
+#[path = "../../../../drivers/gpu/nvidia/gp108.rs"]
+pub(crate) mod gp108;
+
 #[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/gpu/nvidia/mod.rs"]
 pub(crate) mod compute;
