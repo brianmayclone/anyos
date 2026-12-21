@@ -8,6 +8,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 mod abi;
+#[cfg(target_arch = "x86_64")]
+mod venus;
 mod event;
 pub(crate) mod devices;
 mod fb;
@@ -505,8 +507,10 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
                 }
             }
         }
-        // Private anyOS extension for the in-guest Vulkan ICD. Only expose
-        // the bounded, device-independent compute API to Linux callers.
+        // Separate opt-in Mesa Venus provider. Preserve the existing
+        // device-independent compute ICD and its ABI below.
+        #[cfg(target_arch = "x86_64")]
+        0x4159_564e => venus::dispatch([a1, a2, a3, a4, a5, a6]),
         0x4159_4750 => match a1 {
             0 => (handlers::sys_gpu_compute(0, 0, 0, 0, 0) & libgpu_abi::GPU_COMPUTE_GRID) as u64,
             op if op == libgpu_abi::GPU_COMPUTE_INFO as u64 => {
