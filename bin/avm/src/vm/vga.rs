@@ -30,6 +30,8 @@ const PREVIEW_MAX_H: usize = 30;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct GuestFramebuffer {
     index: u16,
+    crtc_index: u8,
+    crtc: [u8; 32],
     regs: [u16; BGA_REG_COUNT],
     buffer: Vec<u8>,
     dirty_writes: u32,
@@ -53,6 +55,8 @@ impl Default for GuestFramebuffer {
         regs[BGA_INDEX_VIRT_HEIGHT] = 768;
         Self {
             index: BGA_INDEX_ID as u16,
+            crtc_index: 0,
+            crtc: [0; 32],
             regs,
             buffer: alloc::vec![0; 1024 * 768 * 4],
             dirty_writes: 0,
@@ -62,8 +66,40 @@ impl Default for GuestFramebuffer {
 }
 
 impl GuestFramebuffer {
+    fn text_origin(&self) -> usize {
+        usize::from(u16::from_be_bytes([self.crtc[12], self.crtc[13]]))
+    }
+
     pub(super) fn io_action(&mut self, exit: &VmExitInfo) -> Option<VgaAction> {
-        if exit.reason != exit_reason::IO_INSTRUCTION || !is_bga_port(exit.io_port) {
+        if exit.reason != exit_reason::IO_INSTRUCTION {
+            return None;
+        }
+        // VGA text consoles scroll in hardware by changing the display
+        // origin. Linux uses both outb and a combined index/data outw.
+        if matches!(exit.io_port, 0x3d4 | 0x3d5) {
+            let index_port = exit.io_port == 0x3d4;
+            if exit.is_read != 0 {
+                let data = u32::from(self.crtc[self.crtc_index as usize]);
+                let value = if index_port {
+                    u32::from(self.crtc_index) | (data << 8)
+                } else {
+                    data
+                };
+                return Some(VgaAction {
+                    read_value: Some(mask_width(value, exit.access_size)),
+                    publish: false,
+                });
+            }
+            if index_port {
+                self.crtc_index = (exit.io_data & 31) as u8;
+            }
+            if !index_port || exit.access_size >= 2 {
+                let shift = if index_port { 8 } else { 0 };
+                self.crtc[self.crtc_index as usize] = (exit.io_data >> shift) as u8;
+            }
+            return Some(VgaAction::default());
+        }
+        if !is_bga_port(exit.io_port) {
             return None;
         }
         if exit.is_read != 0 {
@@ -423,8 +459,8 @@ impl super::VmInstance {
         let ram = self.guest_memory_addr as *const u8;
         let display = &self.display;
         if display.regs[BGA_INDEX_ENABLE] & 1 == 0 {
-            let text = unsafe { core::slice::from_raw_parts(ram.add(0xb8000), 4000) };
-            text_mode(text, pixels.get_mut(..640 * 400)?);
+            let text = unsafe { core::slice::from_raw_parts(ram.add(0xb8000), 0x8000) };
+            text_mode(text, display.text_origin(), pixels.get_mut(..640 * 400)?);
             return Some((640, 400, true));
         }
         let (w, h) = (display.width() as usize, display.height() as usize);
@@ -474,13 +510,18 @@ impl super::VmInstance {
     }
 }
 
-fn text_mode(text: &[u8], pixels: &mut [u32]) {
+fn text_mode(text: &[u8], origin: usize, pixels: &mut [u32]) {
     const FONT: &[u8] = include_bytes!("../../../../kernel/src/graphics/font_8x16.bin");
     const COLORS: [u32; 16] = [
         0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xaa5500, 0xaaaaaa, 0x555555,
         0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55, 0xffffff,
     ];
-    for (i, pair) in text.chunks_exact(2).take(2000).enumerate() {
+    // The 32 KiB color text aperture wraps on a word address.
+    for i in 0..2000 {
+        let offset = ((origin + i) & 0x3fff) * 2;
+        let Some(pair) = text.get(offset..offset + 2) else {
+            break;
+        };
         let start = (i / 80) * 16 * 640 + (i % 80) * 8;
         let fg = COLORS[(pair[1] & 15) as usize] | 0xff000000;
         let bg = COLORS[(pair[1] >> 4) as usize] | 0xff000000;
@@ -497,7 +538,30 @@ fn text_mode(text: &[u8], pixels: &mut [u32]) {
 #[test]
 fn text_glyph_uses_vga_attributes() {
     let mut image = alloc::vec![0;640*400];
-    text_mode(&[b'A', 0x1e], &mut image);
+    text_mode(&[b'A', 0x1e], 0, &mut image);
     assert!(image.contains(&0xffffff55));
     assert!(image.contains(&0xff0000aa));
+}
+
+#[test]
+fn scrolling_text_respects_crtc_origin_and_wraps_at_end_of_aperture() {
+    let mut fb = GuestFramebuffer::default();
+    for (io_port, access_size, io_data) in [(0x3d4, 2, 0xff0c), (0x3d4, 1, 13), (0x3d5, 1, 255)] {
+        fb.io_action(&VmExitInfo {
+            reason: exit_reason::IO_INSTRUCTION,
+            io_port,
+            access_size,
+            io_data,
+            ..VmExitInfo::default()
+        })
+        .unwrap();
+    }
+    assert_eq!(fb.text_origin(), 0xffff);
+    let mut screen = alloc::vec![0; 0x8000];
+    screen[0x7fff] = 0x10;
+    screen[1] = 0x20;
+    let mut pixels = alloc::vec![0; 640 * 400];
+    text_mode(&screen, fb.text_origin(), &mut pixels);
+    assert_eq!(pixels[0], 0xff0000aa);
+    assert_eq!(pixels[8], 0xff00aa00);
 }
