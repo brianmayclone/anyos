@@ -106,13 +106,27 @@ welcome screen, press Enter to reach the license page and Escape to go back.
 Move the pointer, click a control and check the keyboard layout. Record the
 keyboard, pointing stick, touchpad and external USB results separately.
 
-The [i8042 driver](../kernel/src/drivers/input/ps2.rs) tolerates rejection
-of optional scan-set and wheel commands. Keyboard and auxiliary interrupts
-drain the same controller queue. A bounded check every 16 timer ticks
-recovers pending bytes after a lost interrupt. In KVM, Enter advanced setup,
-the text console echoed eight digits and the virtual mouse opened the
-system menu. The [notebook keyboard issue](https://github.com/brianmayclone/anyos/issues/1858)
-remains open for physical confirmation.
+The welcome screen reports internal input without requiring a click.
+For PS/2, **ready** means the device answered during setup and **active**
+means the kernel received data on that port. Test the TrackPoint and the
+touchpad separately. They may share the same auxiliary port. **I2C pad**
+reports whether the I²C-HID worker brought up a device. External USB input
+does not count as PS/2 activity.
+
+On a normal boot, anyOS checks UEFI text input device paths and ACPI keyboard
+IDs before accepting a negative FADT controller flag. A matching keyboard
+allows the [i8042 driver](../kernel/src/drivers/input/ps2.rs) to probe both
+ports after PCI handoff. The explicit **P** opt-out still takes precedence.
+The driver tolerates rejected optional commands, restores each responding
+port and sends Caps Lock LED updates without waiting in an interrupt handler.
+The PIT and bootstrap CPU's local APIC timer share one rate-limited check
+for lost interrupts.
+
+An OVMF/KVM test with a deliberately negative FADT result detected both ports.
+The installer received keyboard and pointer input and the text console echoed
+eight digits. With i8042 removed, the USB-only guest still reached setup.
+[Issue #1858](https://github.com/brianmayclone/anyos/issues/1858) tracks
+physical confirmation.
 
 ## Graphics on multi-GPU systems
 
@@ -171,6 +185,10 @@ no active DMA. It sends a 16-bit register address and repeated START in one
 transfer. Timeouts and NACKs abort the operation. A separate polling
 limit bounds a stalled transfer even if the timer stops. No address sweep
 occurs. The worker yields between batches of consecutive interrupts.
+
+On Intel LP systems with an ACPI INT34BB controller, the
+[GPIO map](../drivers/input/intel_cnl_gpio.rs) covers three firmware resource
+windows. The driver samples only host-owned, preconfigured active-low inputs.
 
 Press **T** on the UEFI splash screen to skip the I²C touchpad worker for
 one boot. This leaves USB and PS/2 input enabled. Use **V** on a subsequent
