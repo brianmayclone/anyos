@@ -173,7 +173,7 @@ fn usage() {
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe inspect <windows-pe>");
-    println!("  wxe run <windows-pe> [args...]");
+    println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
     println!("  wxe run -- <path with spaces> [-- args...]");
     println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (experimental, installed x64 Geekbench 7)");
     println!("  wxe gimp [--version]    (experimental, installed x64 GIMP)");
@@ -537,6 +537,14 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
 }
 
 fn run(config: &WxeConfig, args: &[&str]) -> bool {
+    let (build, args) = match args {
+        ["--compat-build", build @ ("17763" | "19041"), rest @ ..] => (*build, rest),
+        ["--compat-build", ..] => {
+            log_error!("wxe run: expected compatibility build 17763 or 19041");
+            return false;
+        }
+        _ => ("19041", args),
+    };
     let Some(path) = args.first() else {
         log_error!("wxe run: missing PE path");
         return false;
@@ -546,7 +554,11 @@ fn run(config: &WxeConfig, args: &[&str]) -> bool {
             .unwrap_or_else(|| String::from(*path));
     // Report launcher failures to the shell. A started PE reports its own
     // exit code separately, including for nonzero application-specific results.
-    ensure_runtime(config) && launch(&native_path, &args[1..]).is_some()
+    // The launcher is short-lived. Keep this selector out of the Windows
+    // arguments, the persistent configuration and the shared DLL directory.
+    ensure_runtime(config)
+        && anyos_std::env::set("WXE_COMPAT_BUILD", build) == 0
+        && launch(&native_path, &args[1..]).is_some()
 }
 
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {

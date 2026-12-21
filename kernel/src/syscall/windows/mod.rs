@@ -178,6 +178,7 @@ pub struct WxeProcessModuleInit {
 pub(crate) type Pe32Imports = (alloc::sync::Arc<alloc::collections::BTreeMap<String, u32>>, usize);
 
 pub struct WxeProcessInit {
+    pub(crate) nt_build: u32,
     pub(crate) local_d3d11: bool,
     pub(crate) pe32_imports: Option<Pe32Imports>,
     pub pd: u64,
@@ -208,6 +209,7 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    nt_build: u32,
     local_d3d11: bool,
     above_normal: bool,
     pe32_imports: Option<Pe32Imports>,
@@ -269,6 +271,7 @@ pub fn register_process(init: WxeProcessInit) {
     let mut table = WXE_PROCESSES.lock();
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
+        nt_build: init.nt_build,
         local_d3d11: init.local_d3d11,
         above_normal: false,
         pe32_imports: init.pe32_imports,
@@ -2301,6 +2304,20 @@ fn write_thread_basic_info(ptr: u64, len: u64) -> u32 {
 
 fn current_process_pd() -> Option<u64> {
     crate::task::scheduler::current_thread_page_directory().map(|pd| pd.as_u64())
+}
+
+/// Only the native launcher selects the compatibility view. Children inherit
+/// the kernel-owned value even when CreateProcess replaces their environment.
+pub(crate) fn child_nt_build() -> u32 {
+    const DEFAULT: u32 = 19041;
+    let Some(pd) = current_process_pd() else { return DEFAULT };
+    if let Some(parent) = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd) {
+        return parent.nt_build;
+    }
+    match crate::task::env::get(pd, "WXE_COMPAT_BUILD").as_deref() {
+        Some("17763") => 17763,
+        _ => DEFAULT,
+    }
 }
 
 fn current_process_peb_base() -> u64 {

@@ -571,7 +571,8 @@ fn install_wxe_process_block(
     put_block_u64(&mut block, locale + 80, 0x7f7f_7f7f_7f7f_7f7f);
 
     write_teb(&mut block, stack_top, stack_bottom);
-    write_peb(&mut block, info.image_base);
+    let nt_build = crate::syscall::windows::child_nt_build();
+    write_peb(&mut block, info.image_base, nt_build);
     write_process_parameters(&mut block, command_line_w_len, &image_path)?;
 
     // Keep CRT arguments independent of the writable GetCommandLine
@@ -623,6 +624,7 @@ fn install_wxe_process_block(
     }
 
     crate::syscall::windows::register_process(crate::syscall::windows::WxeProcessInit {
+        nt_build,
         local_d3d11: imports.local_d3d11,
         pe32_imports: None,
         pd: pd_phys.as_u64(),
@@ -678,13 +680,13 @@ fn desktop_session_id() -> u32 {
     }
 }
 
-fn write_peb(block: &mut [u8], image_base: u64) {
+fn write_peb(block: &mut [u8], image_base: u64, nt_build: u32) {
     put_block_u8(block, WXE_PEB_BASE + 0x02, 0);
     put_block_u64(block, WXE_PEB_BASE + 0x10, image_base);
     put_block_u64(block, WXE_PEB_BASE + 0x20, WXE_PROCESS_PARAMS_BASE);
     put_block_u32(block, WXE_PEB_BASE + 0x118, 10);
     put_block_u32(block, WXE_PEB_BASE + 0x11C, 0);
-    put_block_u32(block, WXE_PEB_BASE + 0x120, 19041);
+    put_block_u32(block, WXE_PEB_BASE + 0x120, nt_build);
     put_block_u32(block, WXE_PEB_BASE + 0x2c0, desktop_session_id());
 }
 

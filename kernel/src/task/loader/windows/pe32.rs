@@ -559,6 +559,7 @@ pub(super) fn load(
     );
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
+    let nt_build = crate::syscall::windows::child_nt_build();
     let env = environment.unwrap_or_else(|| default_environment_entries(true));
     crt_vectors(&mut block, &image, args, &env)?;
     if command.len() >= WXE_MAX_STRING_BYTES
@@ -597,7 +598,7 @@ pub(super) fn load(
         (0x1010, TEB + 0x2000),
         (0x1018, TEB + 0xa000),
         (0x10a4, 10),
-        (0x10ac, 19041),
+        (0x10ac, nt_build as u64),
         (0x10b0, 2),
         (0x11d4, desktop_session_id() as u64),
         (0x2018, 0),
@@ -628,6 +629,7 @@ pub(super) fn load(
         protect_pe_image(pd, &dll.data, &dll.info)?;
     }
     register_process(WxeProcessInit {
+        nt_build,
         local_d3d11: false,
         pe32_imports: Some((alloc::sync::Arc::new(symbols), missing)),
         pd: pd.as_u64(),

@@ -1093,7 +1093,7 @@ function fputs
     ret
 endfunction
 
-; Match the win10_19041 profile advertised in the PEB.
+; Match the selected Windows build in the PEB.
 function RtlGetVersion
     test rcx,rcx
     jz .bad
@@ -1106,7 +1106,14 @@ function RtlGetVersion
 .basic:
     mov dword [rcx+4],10
     mov dword [rcx+8],0
+%ifidn __OUTPUT_FORMAT__,bin
+    mov rax,[gs:0x60]
+    movzx eax,word [rax+0x120]
+    mov [rcx+12],eax
+%else
+    ; The standalone host test has no Windows TEB.
     mov dword [rcx+12],19041
+%endif
     mov dword [rcx+16],2
     ; Clear all 128 WCHARs, ending exactly at the basic layout's limit.
     xor eax,eax
