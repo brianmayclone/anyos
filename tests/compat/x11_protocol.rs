@@ -1484,6 +1484,24 @@ fn gtk_clip_origin_copy_and_overlapping_scroll() {
 }
 
 #[test]
+fn close_down_mode_is_local_and_rejects_malformed_changes() {
+    let mut state = State::default();
+    let mut peer = State::default();
+    peer.share_atoms(&state);
+    assert_eq!(state.close_down, 0);
+    for mode in [1, 0, 2] {
+        assert!(state.handle(42, &req(112, mode, 4)).unwrap().is_none());
+        assert_eq!(state.close_down, mode);
+        assert_eq!(peer.close_down, 0);
+    }
+    for (mode, size, error) in [(3, 4, 2), (0, 8, 16)] {
+        let reply = state.handle(43, &req(112, mode, size)).unwrap().unwrap();
+        assert_eq!((reply[1], reply[10]), (error, 112));
+        assert_eq!(state.close_down, 2);
+    }
+}
+
+#[test]
 fn bell_checks_length_and_signed_percentage_without_closing_the_connection() {
     let mut state = State::default();
     for percent in [-100i8, -1, 0, 1, 100] {

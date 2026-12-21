@@ -250,6 +250,8 @@ def verify_startup(guest):
     # a failed command into a generic failure code.
     guest.command("lxegui /opt/xstart success", 15)
     guest.command("lxegui /opt/xstart restart", 15, expected_status=42)
+    log = guest.command("lxe gui --user /opt/xstart retain", 20)
+    check(b"LXE_RETAIN_OK" in log, "X11 resource lifetime failed after client close")
     log = guest.command("lxe gui --user /opt/xstart reconnect", 20)
     check(b"LXE_EARLY_CLOSE_OK" in log, "closing X11 with unread replies killed the client")
     log = guest.command("lxe gui --user /opt/xstart many", 45)

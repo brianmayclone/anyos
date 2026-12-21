@@ -772,6 +772,8 @@ struct Cursor {
 
 #[derive(Default)]
 pub(super) struct State {
+    // DestroyAll (0), RetainPermanent (1), RetainTemporary (2).
+    pub(super) close_down: u8,
     atoms: Rc<RefCell<Vec<Vec<u8>>>>,
     cursor_fonts: BTreeSet<u32>,
     pub(super) text_fonts: BTreeSet<u32>,
@@ -1521,6 +1523,16 @@ impl State {
                 if !(-100..=100).contains(&percent) {
                     return Ok(Some(error(seq, 2, b[0], percent as u32).to_vec()));
                 }
+                Ok(None)
+            }
+            112 => {
+                if b.len() != 4 {
+                    return Ok(Some(error(seq, 16, b[0], 0).to_vec()));
+                }
+                if b[1] > 2 {
+                    return Ok(Some(error(seq, 2, b[0], b[1] as u32).to_vec()));
+                }
+                self.close_down = b[1];
                 Ok(None)
             }
             119 if b.len() == 4 => {

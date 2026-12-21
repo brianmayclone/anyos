@@ -35,6 +35,11 @@ fn peer_closed_during_send(fd: u32, message: &str) -> bool {
 }
 
 fn send(fd: u32, mut data: &[u8]) -> Result<()> {
+    // A retained window can still receive requests from a live peer.
+    // Its former owner no longer has a socket to receive events.
+    if fd == u32::MAX {
+        return Ok(());
+    }
     while !data.is_empty() {
         let n = net::tcp_send(fd, data) as usize;
         if n == 0 || n > data.len() {
@@ -1501,7 +1506,7 @@ impl Display {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101 | 104 | 119 => {
+            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101 | 104 | 112 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                     if reply.first() == Some(&0) {
@@ -1916,7 +1921,7 @@ impl Display {
 /// block in its second connection while its main connection is idle.
 /// Consume at most one buffer per iteration per client to avoid starvation.
 struct Connection {
-    socket: Socket,
+    socket: Option<Socket>,
     base: u32,
     display: Display,
     ready: bool,
@@ -1941,7 +1946,7 @@ impl Drop for Connection {
 impl Connection {
     fn new(socket: Socket, base: u32) -> Self {
         Self {
-            socket,
+            socket: Some(socket),
             base,
             display: Display {
                 base,
@@ -1957,10 +1962,10 @@ impl Connection {
     }
 
     fn deliver_selection(&self, event: &protocol::SelectionEvent) {
-        if self.ready {
+        if let Some(socket) = self.socket.as_ref().filter(|_| self.ready) {
             // A disappearing listener must not disconnect the requesting client.
             // Its socket is retired by the regular server poll.
-            let _ = self.display.deliver_selection(self.socket.0, self.sequence, event);
+            let _ = self.display.deliver_selection(socket.0, self.sequence, event);
         }
     }
 
@@ -1971,7 +1976,7 @@ impl Connection {
         after: &mut [Connection],
         selections: &mut protocol::Selections,
     ) -> Result<()> {
-        let fd = self.socket.0;
+        let fd = self.socket.as_ref().ok_or("disconnected X11 client")?.0;
         let queue = &mut self.queue;
         SEQUENCE.store(self.sequence, Ordering::Relaxed);
         // Receive straight into the incomplete X11 frame. Keep the initialized
@@ -2059,6 +2064,14 @@ impl Connection {
                         fd,
                         &protocol::error(sequence, 14, request[0], id(request, 4)),
                     )?;
+                } else if request[0] == 113 && request.len() == 8 && id(request, 4) == 0 {
+                    // KillClient(AllTemporary) only removes disconnected
+                    // RetainTemporary resources in this private X display.
+                    for peer in before.iter_mut().chain(after.iter_mut()) {
+                        if peer.socket.is_none() && peer.display.state.close_down == 2 {
+                            peer.ready = false;
+                        }
+                    }
                 } else if request[0] == 55 {
                     // The GC belongs to the requester. Electron creates it
                     // against a window owned by a different display connection.
@@ -2083,15 +2096,15 @@ impl Connection {
                         .chain(after.iter_mut())
                         .find(|c| c.ready && c.base == owner)
                     {
+                        let recipient = peer.socket.as_ref().map_or(u32::MAX, |s| s.0);
                         if matches!(request[0], 10 | 25) {
-                            peer.display
-                                .window_event(fd, request, peer.socket.0, peer.sequence)?;
+                            peer.display.window_event(fd, request, recipient, peer.sequence)?;
                         } else {
                             peer.display.request(
                                 fd,
                                 request,
                                 Some(&self.display),
-                                (peer.socket.0, peer.sequence),
+                                (recipient, peer.sequence),
                                 (&mut [], &mut []),
                             )?;
                         }
@@ -2169,7 +2182,7 @@ pub(super) fn serve(
         // A console installer can run for minutes before XOpenDisplay.
         // Splash screens and toolkit probes may disconnect during updates.
         // Keep polling Mesa in both cases, even with no X11 connections.
-        if clients.is_empty() {
+        if clients.iter().all(|c| c.socket.is_none()) {
             if child.exited() {
                 return Ok(());
             }
@@ -2213,7 +2226,21 @@ pub(super) fn serve(
         while index < clients.len() {
             let (before, remaining) = clients.split_at_mut(index);
             let (client, after) = remaining.split_first_mut().unwrap();
-            let available = net::tcp_recv_available(client.socket.0);
+            let Some(socket) = client.socket.as_ref() else {
+                if client.ready {
+                    index += 1;
+                } else {
+                    for peer in before.iter_mut().chain(after.iter_mut()) {
+                        peer.display.tree.retire_colormaps(|map| {
+                            map & !protocol::RESOURCE_MASK == client.base
+                        });
+                    }
+                    clients.remove(index);
+                }
+                continue;
+            };
+            let fd = socket.0;
+            let available = net::tcp_recv_available(fd);
             let gone = available >= u32::MAX - 1;
             // Destroying the last window does not end an X11 session.
             // A launcher can still use this connection for its main UI.
@@ -2233,7 +2260,7 @@ pub(super) fn serve(
             let result = result.and_then(|()| {
                 if let Some(desktop) = desktop.filter(|_| client.ready) {
                     SEQUENCE.store(client.sequence, Ordering::Relaxed);
-                    client.display.update_desktop(client.socket.0, desktop)?;
+                    client.display.update_desktop(fd, desktop)?;
                 }
                 Ok(())
             });
@@ -2250,10 +2277,19 @@ pub(super) fn serve(
                 }
                 // Do not turn another client's valid connection into a
                 // timed-out splash display. The transport owns its lifetime.
-                if index == 0 && !timeout && !(gone && client.queued == 0)
-                    && !(client.ready && peer_closed_during_send(client.socket.0, message))
+                if before.iter().all(|c| c.socket.is_none()) && !timeout && !(gone && client.queued == 0)
+                    && !(client.ready && peer_closed_during_send(fd, message))
                 {
                     return Err(message);
+                }
+                // Keep retained resources addressable by other X connections,
+                // bounded by the same client limit and the launcher lifetime.
+                // Release the transport and receive buffer immediately.
+                if client.ready && client.display.state.close_down != 0 {
+                    client.socket = None;
+                    client.queue = Vec::new();
+                    index += 1;
+                    continue;
                 }
                 // Drop references before the resource base can be reused.
                 for peer in before.iter_mut().chain(after.iter_mut()) {
@@ -2286,12 +2322,19 @@ pub(super) fn serve(
                 return Ok(());
             }
             for client in &mut clients {
+                let Some(socket) = client.socket.as_ref() else {
+                    for view in client.display.views.values() {
+                        view.inputs.borrow_mut().clear();
+                    }
+                    continue;
+                };
+                let fd = socket.0;
                 if client.display.visible() {
                     SEQUENCE.store(client.sequence, Ordering::Relaxed);
-                    if let Err(message) = client.display.send_events(client.socket.0) {
+                    if let Err(message) = client.display.send_events(fd) {
                         // Retire the disconnected client on the next poll,
                         // including its selection owners and colormaps.
-                        if !peer_closed_during_send(client.socket.0, message) {
+                        if !peer_closed_during_send(fd, message) {
                             return Err(message);
                         }
                     }

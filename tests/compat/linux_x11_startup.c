@@ -64,6 +64,40 @@ static int reconnect_with_unread_replies(void) {
     return 0;
 }
 
+static int retained_resources(void) {
+    xcb_connection_t *reader = xcb_connect(NULL, NULL);
+    if (sync_display(reader))
+        return 24;
+    for (int mode = 0; mode <= 2; mode++) {
+        xcb_connection_t *c = xcb_connect(NULL, NULL);
+        if (sync_display(c))
+            return 25;
+        xcb_screen_t *s = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
+        xcb_pixmap_t pix = xcb_generate_id(c);
+        xcb_create_pixmap(c, s->root_depth, pix, s->root, 28, 19);
+        xcb_generic_error_t *e = xcb_request_check(c, xcb_set_close_down_mode_checked(c, mode));
+        if (e)
+            return 26;
+        xcb_disconnect(c);
+        usleep(300000);
+        xcb_get_geometry_reply_t *r = xcb_get_geometry_reply(
+            reader, xcb_get_geometry(reader, pix), NULL);
+        if (mode ? (!r || r->width != 28 || r->height != 19) : r != NULL)
+            return 27;
+        free(r);
+        e = xcb_request_check(reader, xcb_kill_client_checked(reader, 0));
+        if (e)
+            return 28;
+        r = xcb_get_geometry_reply(reader, xcb_get_geometry(reader, pix), NULL);
+        if ((mode == XCB_CLOSE_DOWN_RETAIN_PERMANENT) != (r != NULL))
+            return 29;
+        free(r);
+    }
+    xcb_disconnect(reader);
+    puts("LXE_RETAIN_OK");
+    return 0;
+}
+
 static xcb_window_t map_view(xcb_connection_t *c) {
     xcb_screen_t *s = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
     xcb_window_t win = xcb_generate_id(c);
@@ -270,6 +304,8 @@ int main(int argc, char **argv) {
         return 0;
     if (!strcmp(argv[1], "restart"))
         return 42;
+    if (!strcmp(argv[1], "retain"))
+        return retained_resources();
     if (!strcmp(argv[1], "reconnect"))
         return reconnect_with_unread_replies();
     if (!strcmp(argv[1], "many"))
