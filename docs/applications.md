@@ -66,7 +66,31 @@ The editor includes the following tools.
 - Find/replace with regex support
 - Multiple file tabs
 
-Reference implementation for complex anyui applications.
+#### Open a project
+
+Use **Open Folder** to discover a workspace or **Open Project** to select a
+specific manifest. For example, if a folder contains both `Cargo.toml` and
+`demo.csproj`, select `demo.csproj` to open the C# project. AnyCode remembers
+the selected manifest when you reopen the project.
+
+Open **Toolchains** to check which tools AnyCode found. Detection reads files
+without starting the tool or installing dependencies. Press **F7** to build
+and check **Output** for the result.
+
+| Workspace | Tool selection |
+|---|---|
+| Native anyOS folder | Native tools, including ccargo for Cargo projects |
+| LXE folder | Cargo and rustc, CMake and Make, GCC or G++, Node.js and npm |
+| WXE `.csproj`, `.sln` or `.slnx` | .NET SDK for builds. Select a `.csproj` to run a project. |
+
+For an LXE build, open a writable project under `/System/var/lxe/rootfs/`.
+Keep the path short and free of spaces. A native `/Users/Shared` folder
+is outside that filesystem. For a Windows build, open a project under
+`/System/var/wxe/drive_c/`. AnyCode looks for the SDK in
+`C:\Program Files\dotnet\sdk`. A runtime alone cannot build projects.
+
+The LXE Make workflow has been tested from the editor. Full builds using
+LXE Cargo, Node.js and the WXE .NET SDK still need verification.
 
 ---
 
