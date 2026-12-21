@@ -988,6 +988,15 @@ static int parse_args(int argc, char **argv, Args *args) {
 /* ── Main ─────────────────────────────────────────────────────────────── */
 
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--iso-kernel") == 0) {
+        size_t size;
+        uint8_t *flat = iso_kernel(argv[2], &size);
+        FILE *out = fopen(argv[3], "wb");
+        if (!out || fwrite(flat, 1, size, out) != size || fclose(out))
+            fatal("Cannot write ISO kernel %s", argv[3]);
+        free(flat);
+        return 0;
+    }
     if (argc < 2) usage();
 
     srand((unsigned)time(NULL));

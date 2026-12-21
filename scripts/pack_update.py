@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+from contextlib import nullcontext
 from pathlib import Path
 import re
 
@@ -12,7 +13,7 @@ RETIRED_BUNDLES = {"ASL Manager.app", "ASL Console.app"}
 RETIRED_PROGRAMS = {"aslctl", "asld", "aslconsoled", "aslfsd", "aslnetd", "aslobsd"}
 
 
-def package(root, kernel, dest, version):
+def package(root, kernel, dest, version, *, manifest_only=False):
     if not re.fullmatch(
         r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
     ):
@@ -58,7 +59,9 @@ def package(root, kernel, dest, version):
     dest.mkdir(exist_ok=True, parents=True)
     records = []
     names = set()
-    with (dest / "anyos-x86_64.payload").open("wb") as target:
+    payload = nullcontext(None) if manifest_only else (dest / "anyos-x86_64.payload").open("wb")
+    size = 0
+    with payload as target:
         for name, path in files:
             if name.lower() in names:
                 raise ValueError(f"Case collision for {name}")
@@ -67,12 +70,16 @@ def package(root, kernel, dest, version):
             records.append(
                 f"{hashlib.sha256(content).hexdigest()}\t{len(content)}\t{name}\n"
             )
-            target.write(content)
-        size = target.tell()
+            size += len(content)
+            if target is not None:
+                target.write(content)
     if size > 2**31 - 1 or not kernel.stat().st_size:
         raise ValueError("Invalid payload size or missing kernel")
     header = f"ANYOS-1\tx86_64\t{version}\t{size}\n"
-    (dest / "anyos-x86_64.manifest").write_bytes(
+    if len(files) > 8192:
+        raise ValueError("Too many files for the system updater")
+    manifest = "update.manifest" if manifest_only else "anyos-x86_64.manifest"
+    (dest / manifest).write_bytes(
         (header + "".join(records)).encode("ascii")
     )
     print(f"Packaged {len(files)} files ({size} bytes) for anyOS {version}")

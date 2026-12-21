@@ -495,6 +495,26 @@ static int dir_num_for(const char *iso_path,
 
 /* ── Main entry point ────────────────────────────────────────────────────── */
 
+/* Use exactly the same bytes for the ISO manifest, krnl64 and the ESP. */
+uint8_t *iso_kernel(const char *path, size_t *size)
+{
+    /* ── Read kernel ELF and convert to flat binary ─────────────────────── */
+    size_t   kernel_elf_size;
+    uint8_t *kernel_elf = read_file(path, &kernel_elf_size);
+
+    printf("Kernel ELF: %zu bytes\n", kernel_elf_size);
+
+    size_t   kernel_flat_size;
+    uint8_t *kernel_flat = elf_to_flat(kernel_elf, kernel_elf_size,
+                                        KERNEL_LMA, &kernel_flat_size);
+    if (!kernel_flat)
+        fatal("Failed to convert kernel ELF to flat binary");
+
+    free(kernel_elf);
+    *size = kernel_flat_size;
+    return kernel_flat;
+}
+
 void create_iso_image(const Args *args)
 {
     /* ── Validate arguments ──────────────────────────────────────────────── */
@@ -519,19 +539,8 @@ void create_iso_image(const Args *args)
             fatal("Stage 2 is %zu bytes, max is %zu", stage2_size, stage2_max);
     }
 
-    /* ── Read kernel ELF and convert to flat binary ─────────────────────── */
-    size_t   kernel_elf_size;
-    uint8_t *kernel_elf = read_file(args->kernel, &kernel_elf_size);
-
-    printf("Kernel ELF: %zu bytes\n", kernel_elf_size);
-
-    size_t   kernel_flat_size;
-    uint8_t *kernel_flat = elf_to_flat(kernel_elf, kernel_elf_size,
-                                        KERNEL_LMA, &kernel_flat_size);
-    if (!kernel_flat)
-        fatal("Failed to convert kernel ELF to flat binary");
-
-    free(kernel_elf);
+    size_t kernel_flat_size;
+    uint8_t *kernel_flat = iso_kernel(args->kernel, &kernel_flat_size);
 
     {
         uint32_t kernel_disk_sectors =

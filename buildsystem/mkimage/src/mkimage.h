@@ -303,6 +303,7 @@ void guid_random(uint8_t *out);      /* Random unique GUID */
 
 /* ── ISO 9660 functions (iso9660.c) ───────────────────────────────────── */
 
+uint8_t *iso_kernel(const char *path, size_t *size);
 void create_iso_image(const Args *args);
 
 /* ── BIOS/UEFI image creation (mkimage.c) ─────────────────────────────── */
