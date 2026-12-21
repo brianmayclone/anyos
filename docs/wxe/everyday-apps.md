@@ -11,7 +11,7 @@ The results below distinguish the two paths.
 | # | Application and version | Installation | Launch | Task and result | Visible limitations |
 |---:|---|---|---|---|---|
 | 1 | SumatraPDF 3.5.2 | Portable EXE | Yes | Passed 4 of 4 page checks in a two-page PDF using Page Down, Home and End. | Blank toolbar area. |
-| 2 | 7-Zip 26.06 | EXE installed to `C:\7-Zip`. The MSI was rejected. | CLI, GUI worker and File Manager opened. | Installed `7z.exe` and `7zG.exe` each packed and extracted a 15-byte file. Both outputs matched exactly. | The File Manager displays filenames and icons. Archive tasks used the GUI worker with arguments. |
+| 2 | 7-Zip 26.06 | EXE installed to `C:\7-Zip`. The MSI was rejected. | CLI, GUI worker and File Manager opened. | File Manager, CLI and GUI worker each packed and extracted a 15-byte file. All three outputs matched exactly. | File Manager needed a restart to show the new archive. A close-time exception and incomplete dialogs remain. |
 | 3 | Notepad++ 8.9.9.1 | Portable ZIP, all 221 files matched, including bundled plug-ins. | Yes | Typed two lines, saved with Ctrl+S, closed with Ctrl+W and reopened with Ctrl+O. A separate reader verified all 15 bytes including both CRLF line endings. | Tab and text visible. Menu and toolbar missing. Plug-in operations untested. |
 | 4 | PuTTY 0.85 | Portable EXE | Yes | Typed a local host label, switched from Session to Bell and back with the mouse. The label persisted. | Saved-session list and radio selection indicators incomplete. No live connection tested. |
 | 5 | VLC 3.0.24 | Portable ZIP | No | Attempted playback of a 25-second 320 × 240 MP4 with a test tone. | [Startup failure](https://github.com/brianmayclone/anyos/issues/1956) before the player window. No audio, picture or seeking verified. |
@@ -24,7 +24,11 @@ The results below distinguish the two paths.
   reaches completion. [7zFM](https://github.com/brianmayclone/anyos/issues/1954)
   first showed a blank client area. After toolbar registration and deferred
   list-view text retrieval, it showed all seven toolbar icons and all five
-  filenames. Clicking the sample text file highlighted its row.
+  filenames. Clicking a row and using **Add** then opened the archive dialog.
+  The first attempt failed at the final rename. With the new move API,
+  the 121-byte archive appeared on reopening the folder. **Extract** created
+  the correct file in a subdirectory. A separate reader verified the archive
+  with libarchive and checked all 15 extracted bytes on the guest disk.
 - **PuTTY** initially showed no configuration window. ANSI dialogs, custom
   classes and tree selection notifications now make the configuration
   panels accessible. [Edit notifications](https://github.com/brianmayclone/anyos/issues/1955)

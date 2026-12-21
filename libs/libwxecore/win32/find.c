@@ -657,6 +657,22 @@ int WIN(MoveFileExA, 12) MoveFileExA(const char *from, const char *to, u32 flags
     return ok;
 }
 
+// WXE currently exposes rename within one volume. The progress callback
+// describes data copied between volumes. A rename transfers no data and
+// must not generate a fabricated copy event or fall back on access errors.
+int WIN(MoveFileWithProgressW, 20)
+MoveFileWithProgressW(const u16 *from, const u16 *to, CopyProgress progress, void *data, u32 flags) {
+    (void)progress;
+    (void)data;
+    return MoveFileExW(from, to, flags);
+}
+int WIN(MoveFileWithProgressA, 20)
+MoveFileWithProgressA(const char *from, const char *to, CopyProgress progress, void *data, u32 flags) {
+    (void)progress;
+    (void)data;
+    return MoveFileExA(from, to, flags);
+}
+
 __declspec(dllexport) int remove(const char *path) {
     u16 name[1024];
     if (!path || !MultiByteToWideChar(0, 0, path, -1, name, 1024)) {

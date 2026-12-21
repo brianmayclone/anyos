@@ -210,6 +210,14 @@ static int test_copy_file(void) {
         GetProcAddress(module, "CreateHardLinkW");
     int (*copy)(const uint16_t *, const uint16_t *, void *, void *, int *, unsigned) =
         GetProcAddress(module, "CopyFileExW");
+    int (*rename_progress)(const uint16_t *, const uint16_t *, void *, void *, unsigned) =
+        GetProcAddress(module, "MoveFileWithProgressW");
+    if (!rename_progress || rename_progress(src, dst, NULL, NULL, 2) ||
+        GetLastError() != 183 || !copy_contents(src, sizeof payload) || !copy_contents(dst, 0) ||
+        !rename_progress(src, dst, NULL, NULL, 1) || !copy_contents(dst, sizeof payload) ||
+        !rename_progress(dst, src, NULL, NULL, 2) || !copy_contents(src, sizeof payload) ||
+        !GetTempFileNameW(dir, L"DST", 0, dst))
+        goto cleanup;
     int cancel = 1;
     if (!link || !copy || link(dst, src, NULL) || GetLastError() != 50 ||
         copy(src, dst, NULL, NULL, &cancel, 0) || GetLastError() != 1235 ||
