@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS Sleep@4 GetCurrentThreadId@0 GetModuleHandleA@4 CreateThread@24 \
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS Sleep@4 GetCurrentThreadId@0 GetModuleHandleA@4 LoadLibraryW@4 CreateThread@24 \
     WaitForSingleObject@8 CloseHandle@4 ExitProcess@4 >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY user32.dll' EXPORTS PostMessageW@16 SendMessageA@16 SendMessageW@16 GetWindow@8 GetTopWindow@4 GetDlgItem@8 GetWindowTextLengthW@4 SetWindowTextW@8 EnumChildWindows@12 GetWindowPlacement@8 GetWindowRect@8 \
     EndDialog@8 DialogBoxParamW@20 IsWindowVisible@4 MapWindowPoints@16 ClientToScreen@8 MapDialogRect@8 CreateDialogParamW@20 DestroyWindow@4 GetParent@4 >"$work/user32.def"
@@ -22,6 +22,11 @@ END
 STYLE 0x50000400
 BEGIN
     CONTROL "Page", 2001, "Static", 0x50000000, 5, 6, 50, 12
+END
+103 DIALOG 1, 2, 100, 25
+STYLE 0x50000400
+BEGIN
+    CONTROL "Page", 2001, "RichEdit20W", 0x50000804, 5, 6, 50, 12
 END
 RC
 (cd "$work" && llvm-rc /fo dialog.res dialog.rc)

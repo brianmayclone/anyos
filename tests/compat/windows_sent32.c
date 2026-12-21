@@ -7,6 +7,7 @@ typedef uint32_t U;
 API void Sleep(U);
 API U GetCurrentThreadId(void);
 API U GetModuleHandleA(const char *);
+API U LoadLibraryW(const uint16_t *);
 API U CreateThread(void *, U, U(__stdcall *)(void *), void *, U, U *);
 API U WaitForSingleObject(U, U);
 API int CloseHandle(U);
@@ -104,6 +105,12 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
         if (!next || next == child || DestroyWindow(child) || !GetDlgItem(next, 2001) ||
             !DestroyWindow(next) || page_init != 2 || page_destroy != 2)
             ExitProcess(18);
+        // The built-in PE32 RichEdit provider must load by its Windows name.
+        // Reuse the text round-trip checks in page() on a read-only control.
+        if (!LoadLibraryW(L"RICHED20.DLL")) ExitProcess(28);
+        U rich = CreateDialogParamW(GetModuleHandleA(0), (const uint16_t *)103, dialog, page, dialog);
+        if (!rich || !DestroyWindow(rich) || page_init != 3 || page_destroy != 3)
+            ExitProcess(29);
         // An installer starts a worker from IDOK and returns FALSE.
         // Its modal session must stay alive until explicit EndDialog.
         if (!PostMessageW(dialog, 0x111, 1, 0)) ExitProcess(17);
