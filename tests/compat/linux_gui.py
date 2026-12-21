@@ -35,7 +35,10 @@ def stage(args, prepare=None):
     if (build / "manifest.json").is_file() and (build / "anyos-uefi.img").is_file():
         check(not args.kernel, "a shared base pins its kernel")
         args.build = build
-        return stage_image(args.output, _build_disk, args, prepare, True)
+        from retention import record
+        disk = stage_image(args.output, _build_disk, args, prepare, True)
+        record(disk, build / "anyos-uefi.img", disposable=True)
+        return disk
     return stage_image(args.output, _build_disk, args, prepare)
 
 
@@ -184,7 +187,9 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                       "persistent boot requires a disposable qcow2 in the test output directory")
             else:
                 cmd.append("-snapshot")
-        with subprocess.Popen(cmd) as proc:
+        from retention import session
+        retain = install or scratch_partition is not None or getattr(args, "persistent_overlay", False)
+        with session(disk, retain), subprocess.Popen(cmd) as proc:
             try:
                 for _ in range(100):
                     if Path(monitor).exists() or proc.poll() is not None:

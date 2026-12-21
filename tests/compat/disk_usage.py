@@ -47,10 +47,19 @@ def inventory(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", nargs="?", type=Path, default=Path(__file__).resolve().parents[2] / "build")
-    totals, errors = inventory(parser.parse_args().root)
+    parser.add_argument("--retention", action="store_true", help="report successful snapshot runs older than 48 hours")
+    args = parser.parse_args()
+    totals, errors = inventory(args.root)
     print("Allocated GiB    Files  Directory")
     for suite, (count, size) in sorted(totals.items(), key=lambda row: -row[1][1]):
         print(f"{size / 2**30:13.2f} {count:8}  {suite}")
+    if args.retention and not errors:
+        from retention import audit
+        candidates, errors = audit(args.root, 48 * 3600, SUFFIXES)
+        if not errors:
+            print("Dry run only. Check for external dependencies before removal.")
+            for path, size in sorted(candidates.items()):
+                print(f"{size:14} bytes  {path.relative_to(args.root.resolve())}")
     if errors:
         print(f"Partial scan. {len(errors)} entries could not be inspected.", file=sys.stderr)
         sys.exit(1)

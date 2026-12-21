@@ -204,4 +204,7 @@ if __name__ == "__main__":
     if args.command == "refresh":
         refresh(root, args)
     else:
-        overlay(root / args.base, args.output, [(Path(src), dst) for src, dst in args.put])
+        from retention import record
+        base = (root / args.base).resolve(strict=True)
+        overlay(base, args.output, [(Path(src), dst) for src, dst in args.put])
+        record(args.output, base / DISK)

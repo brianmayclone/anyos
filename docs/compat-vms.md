@@ -77,3 +77,16 @@ counts sparse files by allocated blocks, counts hard links once and skips
 symlinks. An incomplete scan returns a nonzero status. The totals include
 active guests, installation media and backing disks. They do not measure
 reclaimable space. The command never deletes files.
+
+Use `python3 tests/compat/disk_usage.py --retention` for a dry run. Successful
+shared-base snapshots staged and booted by `linux_gui` become candidates after
+48 hours. A sibling `.anyos-run.json` receipt records the owner, disk identity,
+pinned parent, creation time and boot outcome. A failed or interrupted boot
+stays protected. Persistent boots, manually created common-base overlays and
+untracked disks are excluded. To keep a snapshot, create an empty file named
+`guest.img.keep` beside `guest.img`.
+
+The report checks local qcow2 backing links in the scanned tree. It cannot
+account for guests started outside the helper or descendants elsewhere.
+Check those separately. A partial scan suppresses the candidate list. No
+disks, receipts, logs or screenshots are removed by this command.
