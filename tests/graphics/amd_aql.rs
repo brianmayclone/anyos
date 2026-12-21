@@ -4,6 +4,7 @@ use super::{amd, native, GpuDriver, PciDevice, ACTIVE, BOOT_FB, CARD, SCREEN};
 #[cfg(remu)]
 use super::{buffer, Gemv};
 use amd::compute::gfx11::{Placement, Region, Rs64, Tables, Usage};
+use amd::compute::radeon::Inventory;
 use amd::compute::{Access, Allocation, AqlLease, Binding, WORKSPACE_SIZE};
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 #[cfg(remu)]
@@ -448,6 +449,87 @@ fn gfx11_page_walk_boundaries_permissions_and_isolation() {
     assert!(Tables::build(0x20_0000, 16384, &[code]).is_none());
 }
 
+// A single die, three graphics-related blocks, no VCN. The hardware
+// loader must validate directory, per-table and whole-binary checksums.
+fn ip_table(versions: [(u8, u8, u8); 3], wide: bool, change: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    let mut blob = vec![0u8; 400];
+    let put = |d: &mut [u8], i: usize, n: u16| d[i..i + 2].copy_from_slice(&n.to_le_bytes());
+    blob[..4].copy_from_slice(&0x28211407u32.to_le_bytes());
+    put(&mut blob, 4, 1);
+    put(&mut blob, 10, 400);
+    blob[64..68].copy_from_slice(&0x53445049u32.to_le_bytes());
+    put(&mut blob, 68, if wide { 4 } else { 2 });
+    put(&mut blob, 70, 192);
+    put(&mut blob, 76, 1);
+    put(&mut blob, 80, 144);
+    blob[142] = wide as u8;
+    put(&mut blob, 146, 3);
+    let mut offset = 148;
+    for ((id, bases), ip) in [
+        (11, [0x1260u32, 0xa000]),
+        (255, [0x16000, 0xdc0000]),
+        (34, [0x13200, 0x1a000]),
+    ]
+    .into_iter()
+    .zip(versions)
+    {
+        blob[offset..offset + 8].copy_from_slice(&[id, 0, 0, 2, ip.0, ip.1, ip.2, 0]);
+        offset += 8;
+        for base in bases {
+            blob[offset..offset + 4]
+                .copy_from_slice(&(base | if wide { 0xc0000000 } else { 0 }).to_le_bytes());
+            offset += if wide { 8 } else { 4 };
+        }
+    }
+    blob[264..268].copy_from_slice(&0x56524148u32.to_le_bytes());
+    put(&mut blob, 268, 1);
+    change(&mut blob);
+    let sum = |data: &[u8]| data.iter().fold(0u16, |a, &v| a.wrapping_add(v as u16));
+    for (pos, offset, len) in [(12, 64, 192), (28, 264, 136)] {
+        let crc = sum(&blob[offset..offset + len]);
+        put(&mut blob, pos, offset as u16);
+        put(&mut blob, pos + 2, crc);
+        put(&mut blob, pos + 4, len as u16);
+    }
+    let crc = sum(&blob[10..]);
+    put(&mut blob, 8, crc);
+    blob
+}
+
+#[test]
+fn gc_discovery_independent_of_video_checks_versions_bounds_and_harvest() {
+    let adapter = EmulatedQueue::new(&Arc::new(State::default())).b.adapter;
+    let ip = [(11, 0, 0), (13, 0, 0), (3, 0, 0)];
+    for wide in [true, false] {
+        let mut table = ip_table(ip, wide, |_| {});
+        let chip = Inventory::parse(adapter, &table).unwrap();
+        assert_eq!(chip.graphics().gc_base_dw, [0x1260, 0xa000]);
+        for n in 0..table.len() {
+            assert!(Inventory::parse(adapter, &table[..n]).is_none());
+        }
+        table[180] ^= 1;
+        assert!(Inventory::parse(adapter, &table).is_none());
+        for (off, value) in [
+            (76, 2),
+            (80, 250),
+            (146, 4),
+            (150, 1),
+            (151, 255),
+            (152, 12),
+            (396, 11),
+            (396, 255),
+            (396, 34),
+        ] {
+            let bad = ip_table(ip, wide, |d| d[off] = value);
+            assert!(Inventory::parse(adapter, &bad).is_none(), "{off}");
+        }
+        let no_encoder = ip_table(ip, wide, |d| d[396] = 12);
+        assert!(Inventory::parse(adapter, &no_encoder).is_some());
+        let subrevision = ip_table(ip, wide, |d| d[155] = 1);
+        assert_eq!(Inventory::parse(adapter, &subrevision).is_some(), wide);
+    }
+}
+
 #[test]
 fn gfx11_inactive_mqd_uses_the_checked_vm_and_packet_count() {
     let mut b = EmulatedQueue::new(&Arc::new(State::default())).b;
@@ -476,7 +558,41 @@ fn gfx11_inactive_mqd_uses_the_checked_vm_and_packet_count() {
         vmid: 9,
         atomics_ack: true,
     };
-    let m = p.descriptor(b, &t).unwrap();
+    for (id, gc) in [
+        (0x744c, (11, 0, 0)),
+        (0x747e, (11, 0, 3)),
+        (0x150e, (11, 5, 0)),
+        (0x1586, (11, 5, 1)),
+        (0x15bf, (11, 0, 1)),
+        (0x73bf, (10, 3, 0)),
+        (0x7550, (12, 0, 1)),
+    ] {
+        let mut model = b;
+        model.adapter.pci_id = id << 16 | 0x1002;
+        model.gfx = gc;
+        let table = ip_table([gc, (13, 0, 0), (3, 0, 0)], true, |_| {});
+        let dev = Inventory::parse(model.adapter, &table).unwrap();
+        assert!(dev.adapter() == model.adapter);
+        assert!(dev.dedicated_bytes(0).is_none());
+        assert!(dev.dedicated_bytes(u32::MAX).is_none());
+        assert_eq!(
+            dev.dedicated_bytes(16384),
+            if matches!(id, 0x150e | 0x1586 | 0x15bf) {
+                None
+            } else {
+                Some(16 << 30)
+            }
+        );
+        assert_eq!(p.descriptor(model, &t, &dev).is_some(), gc.0 == 11);
+        model.gfx.2 ^= 1;
+        assert!(p.descriptor(model, &t, &dev).is_none());
+        model.gfx = gc;
+        model.adapter.location += 1;
+        assert!(p.descriptor(model, &t, &dev).is_none());
+    }
+    let table = ip_table([b.gfx, (13, 0, 0), (3, 0, 0)], true, |_| {});
+    let dev = Inventory::parse(b.adapter, &table).unwrap();
+    let m = p.descriptor(b, &t, &dev).unwrap();
     let pair = |i: usize| m[i] as u64 | ((m[i + 1] as u64) << 32);
     assert_eq!(m[130], 0);
     assert_eq!(m[131], 9);
@@ -505,7 +621,7 @@ fn gfx11_inactive_mqd_uses_the_checked_vm_and_packet_count() {
             ..p
         },
     ] {
-        assert!(bad.descriptor(b, &t).is_none());
+        assert!(bad.descriptor(b, &t, &dev).is_none());
     }
     let readonly = Tables::build(
         0x4000_0000,
@@ -519,9 +635,9 @@ fn gfx11_inactive_mqd_uses_the_checked_vm_and_packet_count() {
         ],
     )
     .unwrap();
-    assert!(p.descriptor(b, &readonly).is_none());
+    assert!(p.descriptor(b, &readonly, &dev).is_none());
     b.gfx = (10, 3, 6);
-    assert!(p.descriptor(b, &t).is_none());
+    assert!(p.descriptor(b, &t, &dev).is_none());
 }
 
 #[test]

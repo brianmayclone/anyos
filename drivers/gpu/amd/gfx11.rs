@@ -226,9 +226,15 @@ impl Placement {
     /// Build v11_compute_mqd with CP_HQD_ACTIVE and DOORBELL_EN clear.
     /// The caller reserves the VMID, pins the pages, enables hardware fault
     /// handling, flushes the TLB, and does the actual MQD load separately.
-    pub fn descriptor(self, b: Binding, tables: &Tables) -> Option<[u32; 512]> {
+    pub(crate) fn descriptor(
+        self,
+        b: Binding,
+        tables: &Tables,
+        device: &super::radeon::Inventory,
+    ) -> Option<[u32; 512]> {
         if !b.valid()
-            || b.gfx != (11, 0, 0)
+            || b.gfx.0 != 11
+            || !device.matches(b)
             || !(8..=15).contains(&self.vmid)
             || !interval(self.mqd_vm0, 2048, 256)
             || self.doorbell_dword & 1 != 0

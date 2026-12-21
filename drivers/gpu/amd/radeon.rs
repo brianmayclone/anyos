@@ -4,6 +4,57 @@
 //! GC revisions are not LLVM processor suffixes (e.g. Navi 32 is GC 11.0.3
 //! but LLVM gfx1101). See tests/graphics/amd.md for the mapping and checks.
 
+#[cfg(not(test))]
+use crate::drivers::gpu::video::vcn::discovery;
+#[cfg(test)]
+#[path = "vcn/discovery.rs"]
+mod discovery;
+
+use super::Adapter;
+
+/// The PCI function is part of the proof. A successful discovery on another
+/// function with the same model cannot authorize a command queue here.
+#[derive(Clone, Copy)]
+pub(crate) struct Inventory {
+    adapter: Adapter,
+    ip: discovery::Graphics,
+}
+
+impl Inventory {
+    pub fn parse(adapter: Adapter, table: &[u8]) -> Option<Self> {
+        if adapter.pci_id as u16 != 0x1002 {
+            return None;
+        }
+        let expected = family((adapter.pci_id >> 16) as u16)?;
+        let ip = discovery::graphics(table).ok()?;
+        (ip.gc == expected.gc).then_some(Self { adapter, ip })
+    }
+
+    pub fn graphics(&self) -> discovery::Graphics {
+        self.ip
+    }
+
+    pub(crate) fn adapter(self) -> Adapter {
+        self.adapter
+    }
+
+    /// CONFIG_MEMSIZE on an APU describes a carve-out. It must not be
+    /// presented as dedicated VRAM or the total pool of shared system RAM.
+    pub(crate) fn dedicated_bytes(self, mib: u32) -> Option<u64> {
+        if !(1..=65536).contains(&mib) {
+            return None;
+        }
+        match (self.adapter.pci_id >> 16) as u16 {
+            0x1681 | 0x164e | 0x13c0 | 0x15bf | 0x15c8 | 0x150e | 0x1586 | 0x1114 => None,
+            _ => Some(u64::from(mib) << 20),
+        }
+    }
+
+    pub(crate) fn matches(&self, b: super::Binding) -> bool {
+        self.adapter == b.adapter && self.ip.gc == b.gfx
+    }
+}
+
 pub(crate) struct Family {
     pub name: &'static str,
     gc: (u8, u8, u8),

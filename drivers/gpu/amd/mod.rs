@@ -3,7 +3,7 @@
 //! See tests/graphics/amd.md for the queue contract and offline ISA tests.
 pub mod gfx1036;
 pub mod gfx11;
-pub(super) mod radeon;
+pub(crate) mod radeon;
 use super::native::{Adapter, Engine, Resident};
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::{

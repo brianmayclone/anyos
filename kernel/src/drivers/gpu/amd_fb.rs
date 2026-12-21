@@ -28,6 +28,12 @@ pub(crate) fn attach_compute(
         pci_id: info.pci_id,
         location: info.location,
     };
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    if adapter.pci_id != 0x13c01002
+        && !inventory(adapter).is_some_and(|(chip, _)| chip.matches(lease.binding()))
+    {
+        return false;
+    }
     compute::verified(adapter, lease).is_some_and(|engine| gpu.attach_compute(engine))
 }
 
@@ -37,7 +43,7 @@ mod boot;
 #[path = "amd_fb/compute.rs"]
 pub(crate) mod granite;
 #[cfg(all(target_arch = "x86_64", not(test)))]
-pub(crate) use boot::{boot_video, load_graphics, stage_vcn, GraphicsAuthority};
+pub(crate) use boot::{boot_video, inventory, load_graphics, probe_inventory, stage_vcn, GraphicsAuthority};
 
 /// A dedicated queue keeps graphics and GEMV lifetimes independent.
 /// Probe the exact Glassy shader before publishing its capability.
@@ -56,6 +62,12 @@ pub(crate) fn attach_glass(
         pci_id: info.pci_id,
         location: info.location,
     };
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    if adapter.pci_id != 0x13c01002
+        && !inventory(adapter).is_some_and(|(chip, _)| chip.matches(lease.binding()))
+    {
+        return false;
+    }
     compute::glass::verified(adapter, lease).is_some_and(|engine| gpu.attach_glass(engine))
 }
 

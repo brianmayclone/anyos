@@ -190,6 +190,20 @@ pub fn memory_bar(bars: &[u32; 6], index: usize) -> Option<u64> {
     None
 }
 
+/// Discovery on an independently identified Radeon is limited to the
+/// index/data port, CONFIG_MEMSIZE and the firmware readiness indicator.
+/// The geometry comes from the driver, never from the discovery data.
+pub fn radeon_inventory_page(bars: &[u32; 6], offset: usize) -> Option<u64> {
+    if !matches!(offset, 0 | 0x3000 | 0x58000) || bars[5] & 15 != 0 {
+        return None;
+    }
+    let base = memory_bar(bars, 5)?;
+    if base % (512 * 1024) != 0 {
+        return None;
+    }
+    base.checked_add(offset as u64)
+}
+
 /// The register BAR offsets are bounded by the chip's fixed aperture.
 /// Byte offsets above this window and prefetchable BARs are never accepted.
 pub fn register_page(

@@ -141,6 +141,16 @@ impl GpuDriver for FirmwareGpu {
     fn stats(&self) -> libgpu_abi::adapter::Stats {
         let mut stats = libgpu_abi::adapter::Stats::default();
         if self.has_accel() { stats.submissions = self.completed_blits; }
+        #[cfg(all(target_arch = "x86_64", not(test)))]
+        if self.driver_type == "amd" {
+            let info = self.queue.info();
+            let id = Adapter { pci_id: info.pci_id, location: info.location };
+            if let Some(size) = super::amd_fb::inventory(id)
+                .and_then(|(chip, mib)| chip.dedicated_bytes(mib))
+            {
+                stats.vram_total = size;
+            }
+        }
         stats
     }
 

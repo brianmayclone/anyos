@@ -371,3 +371,21 @@ fn granite_ridge_vfct() {
     );
     assert_eq!(area.offset, 2016 << 20);
 }
+
+#[test]
+fn radeon_inventory_has_only_three_fixed_mmio_pages() {
+    let mut bars = [0u32; 6];
+    bars[5] = 0xe000_0000;
+    for offset in (0..0x90000).step_by(4096) {
+        let addr = radeon_inventory_page(&bars, offset);
+        assert_eq!(addr.is_some(), matches!(offset, 0 | 0x3000 | 0x58000));
+    }
+    assert!(radeon_inventory_page(&bars, 3).is_none());
+    for bar in [0, 0xe0000001, 0xe0000004, 0xe0000008, 0xe0001000] {
+        bars[5] = bar;
+        assert!(radeon_inventory_page(&bars, 0).is_none());
+    }
+    bars[5] = 0xe0000000;
+    bars[4] = 4;
+    assert!(radeon_inventory_page(&bars, 0).is_none());
+}

@@ -1,5 +1,5 @@
-//! Read-only IP discovery for the single-die, single-VCN Granite Ridge
-//! target. Input is a stable copy starting with the binary signature.
+//! Read-only IP discovery for a single logical die. The legacy VCN path
+//! keeps the stricter Granite Ridge layout. Input must be a stable copy.
 //! Never derive an MMIO pointer or a PCI aperture from a discovery table.
 
 /// Default discovery location relative to the end of actual VRAM.
@@ -58,7 +58,48 @@ pub fn granite_compute(input: &[u8]) -> Result<Vcn, Error> {
     scan(input, true, true)
 }
 
-fn scan(input: &[u8], full: bool, compute: bool) -> Result<Vcn, Error> {
+fn table(
+    data: &[u8],
+    dir: usize,
+    count: usize,
+    id: usize,
+    signature: u32,
+    fixed: usize,
+) -> Result<(usize, &[u8]), Error> {
+    let min = dir + count * 8;
+    let row = dir + id * 8;
+    let off = half(data, row)?;
+    let len = half(data, row + 4)?;
+    if off < min || (fixed != 0 && len != fixed) {
+        return Err(Error::Bounds);
+    }
+    let t = data.get(off..off + len).ok_or(Error::Bounds)?;
+    if word(t, 0)? != signature {
+        return Err(Error::Signature);
+    }
+    check(t, half(data, row + 2)?)?;
+    Ok((off, t))
+}
+
+fn overlaps(a: usize, n: usize, b: usize, m: usize) -> bool {
+    a < b + m && b < a + n
+}
+
+struct Records<'a> {
+    data: &'a [u8],
+    dir: usize,
+    count: usize,
+    ips: &'a [u8],
+    disabled: &'a [u8],
+    start: usize,
+    harv: usize,
+    ver: usize,
+    stride: usize,
+    entries: usize,
+    at: usize,
+}
+
+fn records(input: &[u8]) -> Result<Records<'_>, Error> {
     if word(input, 0)? != 0x28211407 {
         return Err(Error::Signature);
     }
@@ -76,23 +117,8 @@ fn scan(input: &[u8], full: bool, compute: bool) -> Result<Vcn, Error> {
     if count < 4 || min > n {
         return Err(Error::Bounds);
     }
-    let table = |id: usize, signature: u32, fixed: usize| -> Result<(usize, &[u8]), Error> {
-        let row = dir + id * 8;
-        let off = half(data, row)?;
-        let len = half(data, row + 4)?;
-        if off < min || (fixed != 0 && len != fixed) {
-            return Err(Error::Bounds);
-        }
-        let t = data.get(off..off + len).ok_or(Error::Bounds)?;
-        if word(t, 0)? != signature {
-            return Err(Error::Signature);
-        }
-        check(t, half(data, row + 2)?)?;
-        Ok((off, t))
-    };
-    let (start, ips) = table(0, 0x53445049, 0)?;
-    let (harv, disabled) = table(2, 0x56524148, 136)?;
-    let overlaps = |a: usize, n: usize, b: usize, m: usize| a < b + m && b < a + n;
+    let (start, ips) = table(data, dir, count, 0, 0x53445049, 0)?;
+    let (harv, disabled) = table(data, dir, count, 2, 0x56524148, 136)?;
     if overlaps(start, ips.len(), harv, disabled.len())
         || ips.len() < 80
         || half(ips, 6)? != ips.len()
@@ -115,7 +141,118 @@ fn scan(input: &[u8], full: bool, compute: bool) -> Result<Vcn, Error> {
         return Err(Error::Topology);
     }
     let entries = half(ips, pos + 2)?;
-    let mut at = pos + 4;
+    let at = pos + 4;
+    Ok(Records {
+        data,
+        dir,
+        count,
+        ips,
+        disabled,
+        start,
+        harv,
+        ver,
+        stride,
+        entries,
+        at,
+    })
+}
+
+type Ip = (u8, u8, u8);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Graphics {
+    pub gc: Ip,
+    pub mp0: Ip,
+    pub mmhub: Ip,
+    pub gc_base_dw: [u32; 2],
+}
+
+/// Inventory only. These offsets are diagnostic data, never MMIO authority.
+/// A missing or fused GC, MP0 or memory hub precludes private queue setup.
+/// A missing VCN (or a fused encoder) does not preclude graphics work.
+pub fn graphics(input: &[u8]) -> Result<Graphics, Error> {
+    let Records {
+        ips,
+        disabled,
+        ver,
+        stride,
+        entries,
+        mut at,
+        ..
+    } = records(input)?;
+    if word(disabled, 4)? != 1 {
+        return Err(Error::Version);
+    }
+    let mut versions = [None; 3];
+    let mut gc_base_dw = [0; 2];
+    let index = |id| match id {
+        11 => Some(0),
+        255 => Some(1),
+        34 => Some(2),
+        _ => None,
+    };
+    for _ in 0..entries {
+        let d = ips.get(at..at + 8).ok_or(Error::Bounds)?;
+        let end = at + 8 + usize::from(d[3]) * stride;
+        let regs = ips.get(at + 8..end).ok_or(Error::Bounds)?;
+        at = end;
+        let hw = half(d, 0)?;
+        if hw == 0 || hw == 0xffff {
+            return Err(Error::Topology);
+        }
+        let Some(i) = index(hw) else {
+            continue;
+        };
+        if d[2] != 0 || versions[i].is_some() || d[3] == 0 || d[4] == 0 || d[4] == 255 {
+            return Err(Error::Topology);
+        }
+        if ver <= 2 && d[7] & 15 != 0 {
+            return Err(Error::Harvest);
+        }
+        versions[i] = Some((d[4], d[5], d[6]));
+        if i == 0 {
+            for (j, base) in gc_base_dw.iter_mut().enumerate() {
+                let raw = word(regs, j * stride)?;
+                *base = if stride == 8 { raw & 0x3fff_ffff } else { raw };
+                if *base == 0 || *base >= 1 << 30 {
+                    return Err(Error::Bounds);
+                }
+            }
+            if gc_base_dw[0] == gc_base_dw[1] {
+                return Err(Error::Topology);
+            }
+        }
+    }
+    for slot in disabled[8..].chunks_exact(4) {
+        if index(half(slot, 0)?).is_some() && slot[2] == 0 {
+            return Err(Error::Harvest);
+        }
+    }
+    let [Some(gc), Some(mp0), Some(mmhub)] = versions else {
+        return Err(Error::Topology);
+    };
+    Ok(Graphics {
+        gc,
+        mp0,
+        mmhub,
+        gc_base_dw,
+    })
+}
+
+fn scan(input: &[u8], full: bool, compute: bool) -> Result<Vcn, Error> {
+    let Records {
+        data,
+        dir,
+        count,
+        ips,
+        disabled,
+        start,
+        harv,
+        ver,
+        stride,
+        entries,
+        mut at,
+    } = records(input)?;
     let mut found = None;
     let mut blocks = 0u8;
     for _ in 0..entries {
@@ -211,7 +348,7 @@ fn scan(input: &[u8], full: bool, compute: bool) -> Result<Vcn, Error> {
     }
     // Optional VCN info v1 has an additional codec-specific fuse mask.
     if half(data, dir + 24)? != 0 || half(data, dir + 28)? != 0 {
-        let (off, info) = table(3, 0x004e4356, 96)?;
+        let (off, info) = table(data, dir, count, 3, 0x004e4356, 96)?;
         if overlaps(off, info.len(), start, ips.len())
             || overlaps(off, info.len(), harv, disabled.len())
         {

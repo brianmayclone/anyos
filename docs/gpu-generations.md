@@ -19,6 +19,9 @@ An entry alone does not give the compositor permission to submit work.
 
 ## AMD
 
+The [opt-in AMD boot check](gpu-initialisierung.md#amd) can read the GC,
+MP0 and MMHUB versions without enabling the video encoder. It requires a
+single matching adapter and a valid VRAM discovery table.
 The [Radeon driver](../drivers/gpu/amd/radeon.rs) checks both PCI ID and
 graphics IP before selecting a compute program. The [program tests](../tests/graphics/amd.md)
 cover 18 LLVM targets. The listed GC mappings apply to mobile and

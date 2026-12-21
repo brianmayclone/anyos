@@ -1,5 +1,26 @@
 # Firmware-Anzeige für AMD/ATI und NVIDIA auf x86-64
 
+## Grafikerkennung ohne Videoencoder
+
+Der [Tabellenleser](../../drivers/gpu/amd/vcn/discovery.rs) prüft
+Gesamtlänge und Prüfsummen, 32- und 64-Bit-Einträge, die Zuordnung zu
+einem Die und die Abschaltliste. Die drei erforderlichen Blöcke sind GC,
+MP0 und MMHUB. Ein deaktivierter Videoencoder verhindert den Test nicht.
+Die Tabellen liefern Diagnoseinformationen. Keine Registeradresse aus einer
+Tabelle erteilt dem Treiber Zugriff auf die Hardware. Die Position der
+[Erkennungstabelle](https://github.com/torvalds/linux/blob/v6.15/drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c#L269-L306)
+bezieht sich auf das Ende des konfigurierten Speichers. Geräte mit einer
+ausschließlich im System-RAM abgelegten Tabelle benötigen einen eigenen
+ACPI-Pfad.
+
+Die GFX11-Deskriptorprüfung bindet das Ergebnis an PCI-Adresse, Revision
+und GC-Version. Bei einem anderen Gerät, falscher IP, beschädigten Tabellen
+oder nicht passenden Speicherrechten wird kein Deskriptor erstellt.
+Die Tests lesen synthetische Tabellen. Ein zusätzlicher Vergleich mit den
+unter Linux exportierten Blöcken von Granite Ridge ergab GC 10.3.6,
+MP0 13.0.5 und MMHUB 2.4.1. Die eigentliche MMIO-Abfrage unter anyOS
+bleibt auf realer Hardware zu prüfen.
+
 ## RDNA 1 bis 4
 
 Der [Treiber](../../drivers/gpu/amd/radeon.rs) unterscheidet die PCI-Familie

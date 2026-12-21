@@ -726,6 +726,59 @@ fn discover(p: &PciDevice) -> Result<(Registers, u32, Aperture, Vec<u8>), u32> {
     Ok((mp, mib, vram, table))
 }
 
+static INVENTORY: Spinlock<Option<(super::compute::radeon::Inventory, u32)>> = Spinlock::new(None);
+
+pub(crate) fn inventory(
+    adapter: super::native::Adapter,
+) -> Option<(super::compute::radeon::Inventory, u32)> {
+    (*INVENTORY.lock()).filter(|(device, _)| device.adapter() == adapter)
+}
+
+/// Inspect the private discovery table twice before trusting its contents.
+/// This entry never touches MM_DATA for writing, issues a PSP command or
+/// makes video/compute capabilities visible to clients.
+pub(crate) fn probe_inventory(p: &PciDevice) -> u32 {
+    use super::{compute::radeon, native::Adapter};
+    let adapter = Adapter {
+        pci_id: u32::from(p.vendor_id) | (u32::from(p.device_id) << 16),
+        location: u32::from_le_bytes([p.bus, p.device, p.function, p.revision_id]),
+    };
+    let (mp, mib, mut vram, table) = match discover(p) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let Ok(mut second) = bytes(discovery::TMR_BYTES) else {
+        return ALLOC_FAILED;
+    };
+    if vram
+        .read(vram.size - discovery::TMR_OFFSET as u64, &mut second)
+        .is_err()
+        || table != second
+        || !matches!(mp.read(0x61),v if v != u32::MAX && v>>31 == 1)
+    {
+        return FAULT;
+    }
+    drop(vram);
+    let Some(inventory) = radeon::Inventory::parse(adapter, &table) else {
+        crate::serial_println!("AMD: rejected inconsistent graphics IP discovery table");
+        return UNSUPPORTED;
+    };
+    if !matches!(Registers::new(p, 0x3000), Ok(regs) if regs.read(0x1e3) == mib) {
+        return FAULT;
+    }
+    *INVENTORY.lock() = Some((inventory, mib));
+    let ip = inventory.graphics();
+    crate::serial_println!(
+        "AMD: {:04x} GC={:?} MP0={:?} MMHUB={:?} local={} MiB (inventory only)",
+        p.device_id,
+        ip.gc,
+        ip.mp0,
+        ip.mmhub,
+        mib
+    );
+    CHIP_OK
+}
+
 fn probe_chip(
     p: &PciDevice,
     active: bool,

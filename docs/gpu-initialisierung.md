@@ -14,7 +14,7 @@ beim nächsten Einschalten die Standardauswahl verwenden.
 |---|---|---|
 | 1 oder 2 | ohne `gpu=` | Firmware-Bildschirm übernehmen, unterstützte PCI-Geräte und lokale Firmware prüfen |
 | 7 | `gpu=stage` | AMD und NVIDIA nacheinander in privatem RAM vorbereiten, Speicher freigeben, keine GPU-Aufträge |
-| 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos |
+| 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos. Bei anderen gelisteten RDNA-GPU-Geräten nur IP-Erkennung |
 | 9 | `gpu=nvidia` | GB202, PCI `10de:2b85`. Chip und FSP prüfen, verfügbaren Speicher auslesen und GSP-Startdaten vorbereiten |
 
 [![UEFI-Menü mit den drei GPU-Tests](../assets/screenshots/anyos-gpu-boot.png)](../assets/screenshots/anyos-gpu-boot.png)
@@ -108,6 +108,23 @@ keine prozentuale GPU-Auslastung. Für Grafik, Speicher, Kodierung und
 Dekodierung bleiben fehlende Hardwaremesswerte als nicht verfügbar markiert.
 
 ### AMD
+
+Bei genau einer [gelisteten RDNA-GPU](gpu-generations.md) liest `gpu=amd`
+die Geräteinformationen unabhängig vom Videoencoder. Außerhalb von
+Granite Ridge sind nur drei feste Registerseiten freigegeben. Der Treiber
+prüft die Firmwarebereitschaft und liest die Erkennungstabelle zweimal
+über die Indexregister. Er stellt die ursprünglichen Indizes wieder her.
+Die Diagnose schreibt weder in den Grafikspeicher noch in die PSP-Mailbox.
+
+Die Zeile `AMD: ... GC=... MP0=... MMHUB=... (inventory only)` bestätigt
+die Erkennung. Die PCI-Funktion einschließlich Revision und die Grafik-IP
+müssen zum Warteschlangendeskriptor passen. Der Taskmanager kann die
+gemessene Speicherkapazität einer gebundenen dedizierten Radeon anzeigen.
+Bei integrierten GPUs bleibt diese Angabe leer. Der reservierte Teil des
+Arbeitsspeichers sagt nichts über den gesamten verfügbaren Speicher aus.
+Mehrere passende Geräte, ein fehlender VRAM-Bereich oder eine unbekannte
+Topologie verhindern die Freigabe. Die neuen GPUs führen dabei noch
+keine Befehle aus.
 
 Die [VFCT-Auswertung](../kernel/src/drivers/gpu/video/vfct.rs) prüft
 ACPI-Prüfsumme, Länge und die PCI-Funktion der einzelnen

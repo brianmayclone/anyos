@@ -89,11 +89,14 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
         return;
     };
     let devices = pci::devices();
+    let radeon = |p: &PciDevice| {
+        p.vendor_id == 0x1002 && amd_fb::compute::radeon::family(p.device_id).is_some()
+    };
     let matching = |p: &&PciDevice| {
         p.class_code == 3
             && p.header_type & 0x7f == 0
             && match choice {
-                Mode::Amd => (p.vendor_id, p.device_id) == (0x1002, 0x13c0),
+                Mode::Amd => radeon(p),
                 Mode::Nvidia => (p.vendor_id, p.device_id) == (0x10de, 0x2b85),
                 _ => false,
             }
@@ -115,15 +118,18 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
         .filter(|d| d.class_code == 3 && d.header_type & 0x7f == 0)
     {
         let i = identify(p);
-        if i.backend == BACKEND_NONE {
+        let requested = matching(&p);
+        // Discovery is independent of video encoding. Other Radeons get a
+        // read-only IP check only on an explicit, unambiguous AMD boot.
+        let inventory = requested && choice == Mode::Amd && i.backend == BACKEND_NONE;
+        if i.backend == BACKEND_NONE && !inventory {
             continue;
         }
-        let requested = matching(&p);
         if choice != Mode::Normal && !requested {
             continue;
         }
         let active = requested && count == 1;
-        if active {
+        if active && !inventory {
             if let Some(info) = acpi.as_deref() {
                 super::handoff::diagnose(boot, info, p);
             }
@@ -132,11 +138,13 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
             window.owner = Some((i.pci_id, i.location));
         }
         let mut flags = if requested { INIT_REQUESTED } else { 0 };
-        let reg = if i.backend == BACKEND_VCN { 5 } else { 0 };
+        let reg = if radeon(p) { 5 } else { 0 };
         if requested && !active {
             flags |= IN_USE;
         } else if page(p, reg, 0).is_none() {
             flags |= MMIO_UNAVAILABLE;
+        } else if inventory {
+            flags |= amd_fb::probe_inventory(p);
         } else if i.backend == BACKEND_VCN {
             flags |= amd_fb::boot_video(p, active);
         } else {
@@ -220,7 +228,15 @@ pub(crate) fn vfct(p: &PciDevice) -> Result<Option<Vec<u8>>, u32> {
 }
 
 pub(crate) fn page(p: &PciDevice, bar: usize, offset: usize) -> Option<*mut u32> {
-    let base = boot_layout::register_page(p.vendor_id, p.device_id, &p.bars, bar, offset)?;
+    let base = boot_layout::register_page(p.vendor_id, p.device_id, &p.bars, bar, offset).or_else(
+        || {
+            if bar != 5 || p.vendor_id != 0x1002 {
+                return None;
+            }
+            amd_fb::compute::radeon::family(p.device_id)?;
+            boot_layout::radeon_inventory_page(&p.bars, offset)
+        },
+    )?;
     {
         let guard = WINDOW.lock();
         let w = guard.as_ref()?;
