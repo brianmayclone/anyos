@@ -1541,7 +1541,7 @@ pub(crate) fn render_iframe_snapshot_pixels(
     // Headless: this runs on the network worker thread. A regular WebView
     // would create compositor controls (ScrollView/View/Canvas) from off the
     // UI thread, racing the UI thread's libanyui IPC — the iframe freeze.
-    let mut frame = libwebview::WebView::new_headless(width, height);
+    let mut frame = libwebview::WebView::new_child_frame(width, height);
     let document_url = crate::ui::format_url(url);
     frame.set_url(&document_url);
     frame.set_html_dom_only(&html);

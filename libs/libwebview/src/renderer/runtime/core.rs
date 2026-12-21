@@ -99,8 +99,13 @@ impl Renderer {
             display_list_y_range: None,
             controls_walk_pending: false,
             headless: false,
+            frame_canvas: None,
             selection: None,
         }
+    }
+
+    fn tile_background(&self, color: u32) -> u32 {
+        self.frame_canvas.unwrap_or(if color != 0 { color } else { 0xffffffff })
     }
 
     pub fn selection(&self) -> Option<TextSelection> {

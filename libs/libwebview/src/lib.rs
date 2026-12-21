@@ -688,6 +688,14 @@ impl WebView {
         webview
     }
 
+    /// Render a child document into an image with a transparent canvas.
+    /// A top-level headless snapshot still has the page's default white.
+    pub fn new_child_frame(w: u32, h: u32) -> Self {
+        let mut frame = Self::new_headless(w, h);
+        frame.renderer.frame_canvas = Some(0);
+        frame
+    }
+
     fn new_with_views(
         scroll_view: ui::ScrollView,
         content_view: ui::View,
@@ -6053,6 +6061,14 @@ impl WebView {
             self.page_width = width;
             drop(root);
             root = layout(width, pseudo);
+        }
+        // Propagate the child root background to the whole frame canvas,
+        // even if the body is shorter. Paint translucent colors only once.
+        if let Some(canvas) = &mut self.renderer.frame_canvas {
+            let color = core::mem::take(&mut root.bg_color);
+            let alpha = color >> 24;
+            let channel = |shift: u32| ((color >> shift & 255) * alpha + 127) / 255;
+            *canvas = (alpha << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0);
         }
         self.paint_width = document_paint_width(dom, styles, &root, width);
         root

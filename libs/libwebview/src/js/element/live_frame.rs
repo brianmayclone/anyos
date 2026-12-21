@@ -110,6 +110,7 @@ impl LayoutProjection {
             page.viewport_width.max(1) as u32,
             page.viewport_height,
         ));
+        view.renderer.frame_canvas = page.renderer.frame_canvas;
         view.current_url = page.current_url.clone();
         view.external_sheets = page.external_sheets.clone();
         view.web_fonts = page.web_fonts.clone();

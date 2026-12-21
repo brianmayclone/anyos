@@ -24,7 +24,7 @@ impl Renderer {
         );
 
         let w = doc_w.max(1);
-        let clear_color = if bg_color != 0 { bg_color } else { 0xFFFFFFFF };
+        let clear_color = self.tile_background(bg_color);
 
         self.doc_w = w;
         self.doc_h = doc_h;
@@ -190,7 +190,7 @@ impl Renderer {
         bg_color: u32,
     ) -> bool {
         let w = doc_w.max(1);
-        let clear_color = if bg_color != 0 { bg_color } else { 0xFFFFFFFF };
+        let clear_color = self.tile_background(bg_color);
 
         self.doc_w = w;
         self.doc_h = doc_h;
@@ -290,7 +290,7 @@ impl Renderer {
         _link_cb_ud: u64,
     ) -> bool {
         let w = doc_w.max(1);
-        let clear_color = if bg_color != 0 { bg_color } else { 0xFFFFFFFF };
+        let clear_color = self.tile_background(bg_color);
         let previous_scroll_y = self.last_scroll_y;
 
         self.doc_w = w;
@@ -493,7 +493,7 @@ impl Renderer {
         }
 
         let w = doc_w.max(1);
-        let clear_color = if bg_color != 0 { bg_color } else { 0xFFFFFFFF };
+        let clear_color = self.tile_background(bg_color);
         let vp = viewport_h.max(1) as i32;
         let doc_h_i32 = doc_h as i32;
         let max_row = (doc_h - 1) / TILE_HEIGHT;

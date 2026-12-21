@@ -82,7 +82,7 @@ impl Renderer {
         scroll_y: i32,
         bg_color: u32,
     ) {
-        let clear_color = if bg_color != 0 { bg_color } else { 0xFFFFFFFF };
+        let clear_color = self.tile_background(bg_color);
         let pixel_count = width.saturating_mul(height).min(fb.len());
         for px in fb.iter_mut().take(pixel_count) {
             *px = clear_color;
@@ -137,6 +137,19 @@ impl Renderer {
                     break;
                 }
                 fb[dst_off..dst_off + copy_w].copy_from_slice(&tile[src_off..src_off + copy_w]);
+            }
+        }
+        // The rasterizer accumulates premultiplied components over clear
+        // tiles, but the parent image sampler expects straight ARGB.
+        if self.frame_canvas.is_some() && clear_color >> 24 != 255 {
+            for pixel in &mut fb[..pixel_count] {
+                let a = *pixel >> 24;
+                if a != 0 && a != 255 && *pixel & 0x00ff_ffff != 0 {
+                    let channel = |shift: u32| {
+                        (((*pixel >> shift & 255) * 255 + a / 2) / a).min(255)
+                    };
+                    *pixel = (a << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0);
+                }
             }
         }
     }

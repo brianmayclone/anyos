@@ -538,3 +538,47 @@ fn narrow_fixed_modal_needs_a_viewport_backdrop_to_block_document_scrolling() {
         }
     }
 }
+
+#[test]
+fn frame_background_composites_once_over_the_parent_page() {
+    fn snapshot(page: &mut WebView) -> Vec<u32> {
+        page.relayout();
+        for _ in 0..8 {
+            if !page.render_viewport_at(0) { break; }
+        }
+        let mut pixels = vec![0; 120 * 80];
+        page.snapshot_viewport_pixels(&mut pixels, 120, 80, 0);
+        pixels
+    }
+
+    let mut top = WebView::new_headless(120, 80);
+    top.set_html_no_js("<body></body>");
+    assert_eq!(snapshot(&mut top)[100], 0xffffffff);
+
+    let mut child = WebView::new_child_frame(120, 80);
+    child.set_html_no_js("<body style='background:#123456'></body>");
+    assert_eq!(snapshot(&mut child)[100], 0xff123456);
+    child.set_html_no_js("<body style='margin:0;background:rgba(255,0,0,.5)'></body>");
+    let shade = snapshot(&mut child);
+    assert!((127..=128).contains(&(shade[120 * 70] >> 24)));
+    child.set_html_no_js(r#"<body style="margin:0">
+        <div style="width:60px;height:80px;background:rgba(255,0,0,.5)"></div>
+        <div style="position:fixed;left:40px;top:10px;width:40px;height:60px;background:white"></div>
+    </body>"#);
+    let frame = snapshot(&mut child);
+    assert_eq!(frame[100] >> 24, 0);
+    assert!((127..=128).contains(&(frame[10] >> 24)));
+    assert_eq!(frame[10] & 0x00ffffff, 0xff0000);
+
+    let mut parent = WebView::new_headless(120, 80);
+    parent.set_html_no_js(r#"<body style="margin:0;background:#0000ff">
+        <iframe style="display:block;border:0;width:120px;height:80px"></iframe>
+    </body>"#);
+    let dom = parent.dom().unwrap();
+    let node = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(crate::dom::Tag::Iframe)).unwrap();
+    parent.add_image(&crate::iframe_snapshot_key(node), frame, 120, 80);
+    let screen = snapshot(&mut parent);
+    assert_eq!(screen[100], 0xff0000ff);
+    assert_eq!(screen[20 * 120 + 60], 0xffffffff);
+    assert!(matches!(screen[10], 0xff80007f | 0xff7f0080));
+}
