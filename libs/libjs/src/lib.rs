@@ -656,6 +656,44 @@ mod tests {
     }
 
     #[test]
+    fn reflect_construct_forwards_arguments_through_derived_constructors() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            function Base(config, label) { this.label = config.prefix + label; }
+            function Derived() { return Reflect.construct(Base, arguments, Derived); }
+            var trace = "";
+            try {
+                var value = new Derived({prefix: "menu:"}, "open");
+                trace = value.label + ":" + (value instanceof Derived);
+            } catch (e) { trace = e.name; }
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), "menu:open:true");
+    }
+
+    #[test]
+    fn reflect_construct_reads_array_like_properties_in_order_and_forwards_errors() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var trace = "";
+            var args = {
+                get length() { trace += "L"; return 2; },
+                get 0() { trace += "0"; return 41; },
+                get 1() { trace += "1"; return 1; }
+            };
+            function Sum(a, b) { this.value = a + b; }
+            var sum = Reflect.construct(Sum, args).value;
+            function fail() { throw new Error("constructor"); }
+            try { Reflect.construct(fail, []); } catch (e) { trace += ":" + e.message; }
+            try { Reflect.construct(Sum, {get length() { throw new Error("length"); }}); }
+            catch (e) { trace += ":" + e.message; }
+            try { Reflect.construct(Sum); } catch (e) { trace += ":" + e.name; }
+            try { Reflect.construct(Sum, args, {}); } catch (e) { trace += ":" + e.name; }
+        "#);
+        assert_eq!(engine.eval("sum").to_js_string(), "42");
+        assert_eq!(engine.eval("trace").to_js_string(), "L01:constructor:length:TypeError:TypeError");
+    }
+
+    #[test]
     fn new_bound_constructor_forwards_prefix_and_prototype() {
         let mut engine = JsEngine::new();
         let result = engine.eval(r#"

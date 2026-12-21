@@ -536,24 +536,48 @@ pub fn reflect_apply(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     vm.stack.pop().unwrap_or(JsValue::Undefined)
 }
 
-pub fn reflect_construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let target = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let args_list = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    let new_target = args.get(2).cloned().unwrap_or_else(|| target.clone());
-
-    let call_args: Vec<JsValue> = if let JsValue::Array(arr) = &args_list {
-        arr.borrow().to_dense_vec()
-    } else {
-        Vec::new()
-    };
-
-    if vm.construct_with_new_target(&target, &call_args, &new_target) {
-        return vm.stack.pop().unwrap_or(JsValue::Undefined);
+// Reflect.construct receives array-like objects, including the `arguments` object
+// forwarded by transpiled subclasses. Read the length once and indices in
+// order so accessors and exceptions are observed before entering the callee.
+fn reflect_arguments(vm: &mut Vm, list: &JsValue) -> Option<Vec<JsValue>> {
+    if !matches!(list, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+        let err = vm.make_type_error("Reflect argumentsList must be an object");
+        vm.throw_native(err);
+        return None;
     }
+    let len = super::native_array::array_like_length(vm, list)?;
+    // Bound a single dynamically assembled call before reserving its storage.
+    if len > u16::MAX as usize {
+        let err = vm.make_range_error("Too many arguments");
+        vm.throw_native(err);
+        return None;
+    }
+    let mut values = Vec::with_capacity(len);
+    for i in 0..len {
+        values.push(vm.get_property_invoking_getter(list, &alloc::format!("{i}")));
+        if vm.pending_exception.is_some() {
+            return None;
+        }
+    }
+    Some(values)
+}
 
-    let err = vm.make_type_error("target is not a constructor");
-    vm.throw_native(err);
-    JsValue::Undefined
+pub fn reflect_construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let target = args.first().unwrap_or(&JsValue::Undefined);
+    let new_target = args.get(2).unwrap_or(target);
+    if !vm.is_constructable_value(target) || !vm.is_constructable_value(new_target) {
+        let err = vm.make_type_error("Reflect.construct requires constructors");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
+    let Some(call_args) = reflect_arguments(vm, args.get(1).unwrap_or(&JsValue::Undefined)) else {
+        return JsValue::Undefined;
+    };
+    let value = vm.construct_value(target, &call_args, new_target);
+    if let Some(exc) = vm.last_exception.take() {
+        vm.throw_native(exc);
+    }
+    value.unwrap_or(JsValue::Undefined)
 }
 
 pub fn reflect_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {

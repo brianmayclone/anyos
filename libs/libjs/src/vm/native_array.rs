@@ -113,7 +113,7 @@ fn coerce_array_like_this(vm: &mut Vm) -> Option<JsValue> {
     }
 }
 
-fn array_like_length(vm: &mut Vm, this_obj: &JsValue) -> Option<usize> {
+pub(super) fn array_like_length(vm: &mut Vm, this_obj: &JsValue) -> Option<usize> {
     let len_val = vm.get_property_invoking_getter(this_obj, "length");
     if let Some(exc) = vm.last_exception.take() {
         vm.pending_exception = Some(exc);

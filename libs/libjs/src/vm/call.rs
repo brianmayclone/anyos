@@ -89,7 +89,7 @@ impl Vm {
         }
     }
 
-    fn is_constructable_value(&mut self, value: &JsValue) -> bool {
+    pub(super) fn is_constructable_value(&mut self, value: &JsValue) -> bool {
         match value {
             JsValue::Function(func_rc) => {
                 let func = func_rc.borrow();
