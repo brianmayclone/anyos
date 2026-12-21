@@ -252,7 +252,7 @@ const BOOT_ENTRIES: [BootEntry; 13] = [
         params: b"bootlog ax201=scan",
     },
     BootEntry {
-        title: "anyOS (Installed AX201 open network test)",
+        title: "anyOS (Intel AX201 Wi-Fi client test)",
         params: b"bootlog ax201=client",
     },
 ];
@@ -435,6 +435,7 @@ fn main() -> Status {
     // separate from the default serial logging and installed-only lab modes.
     let diagnostic = match BOOT_ENTRIES[selected_entry].params {
         b"bootlog ax201=scan" => " bootlog ax201=scan",
+        b"bootlog ax201=client" => " bootlog ax201=client",
         b"bootlog nopad" => " bootlog nopad",
         b"bootlog nops2" => " bootlog nops2",
         b"nogui" => " nogui bootlog",

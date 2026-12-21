@@ -112,6 +112,7 @@ def boot(iso, out, firmware, raw, keys, expected):
             assert not raw or re.search(rb'\besp=\d+\b', match[1])
             assert (b"bootlog" in flags) == (expected != "default")
             assert (b"ax201=scan" in flags) == (expected == "ax201")
+            assert (b"ax201=client" in flags) == (expected == "client")
             assert (b"nopad" in flags) == (expected == "nopad")
             if expected == "nopad":
                 assert b"I2C touchpad skipped" in data
@@ -172,6 +173,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     for name, usb, sequence, mode in [
         ("usb-ax201", True, ["esc"] + ["down"] * 11 + ["ret"], "ax201"),
+        ("usb-ax201-client", True, ["esc"] + ["down"] * 12 + ["ret"], "client"),
+        ("optical-ax201-client", False, ["esc"] + ["down"] * 12 + ["ret"], "client"),
         ("usb-no-pad", True, ["t"], "nopad"),
         ("usb-no-ps2", True, ["p"], "nops2"),
         ("usb-absent", True, ["v"], "absent"),
