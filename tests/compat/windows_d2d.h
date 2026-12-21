@@ -536,6 +536,32 @@ static int test_dwm(uintptr_t hwnd) {
     return 1;
 }
 
+// A compatible target must accept brushes from its parent. The bitmap is
+// live before drawing starts and still usable after the target is released.
+static int test_compatible_target(D2Object *t, D2Object *brush) {
+    static const unsigned bitmap_rt[] = {0x2cd90695,0x11dc12e2,0x1100ed9f,0xf955a043};
+    unsigned (*make)(D2Object *, float *, D2Size *, unsigned *, unsigned, D2Object **) =
+        D2_FN(t,12,unsigned,float *,D2Size *,unsigned *,unsigned,D2Object **);
+    D2Object *child = (D2Object *)1, *bitmap = NULL, *copy = NULL;
+    D2Size zero = {0, 3}, size;
+    float logical[] = {7.5f, 4};
+    if (!make(t,NULL,&zero,NULL,0,&child) || child ||
+        make(t,logical,NULL,NULL,0,&child) || !child ||
+        D2_QUERY(child,bitmap_rt,&copy) || copy != child || D2_DROP(copy) != 1) return 0;
+    float dpi[2];
+    D2_FN(child,52,void,float *,float *)(child,dpi,dpi+1);
+    D2_FN(child,54,D2Size *,D2Size *)(child,&size);
+    if (size.width != 8 || size.height != 4 || dpi[0] < 102.39f || dpi[0] > 102.41f || dpi[1] != 96 ||
+        D2_FN(child,57,unsigned,D2Object **)(child,&bitmap) || !bitmap) return 0;
+    float box[] = {0,0,7.5f,4}, dest[] = {0,0,8,4};
+    D2_BEGIN(child);
+    D2_FN(child,17,void,float *,D2Object *)(child,box,brush);
+    if (D2_END(child,NULL,NULL) || D2_DROP(child)) return 0;
+    D2_BEGIN(t);
+    D2_FN(t,26,void,D2Object *,float *,float,unsigned,float *)(t,bitmap,dest,1.f,0,NULL);
+    return !D2_END(t,NULL,NULL) && !D2_DROP(bitmap);
+}
+
 int test_d2d(int visible) {
     int icons = test_icon_pixels();
     if (icons) return 2400 + icons;
@@ -731,6 +757,8 @@ int test_d2d(int visible) {
         return 114;
     D2_FN(b, 3, void, D2Object **)(b, &copy);
     if (copy != f || D2_DROP(copy) != 3) return 122;
+    if (!test_compatible_target(t, b) || pixel(dc,visible ? 1 : 9,visible ? 1 : 9) != 0xff)
+        return 2484;
     if (visible && !test_dwrite_layout(t, b, dc, pixel)) return 233;
     if (D2_END(t, NULL, NULL) != 0x88990001) return 123;
     D2_BEGIN(t);

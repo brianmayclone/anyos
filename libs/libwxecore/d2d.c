@@ -71,7 +71,7 @@ static const Guid multithread = {0x31e6e7bc,0xe0ff,0x4d46,{0x8c,0x64,0xa0,0xa8,0
 static const Guid dc_target = {0x1c51bc64,0xde61,0x46fd,{0x98,0x99,0x63,0xa5,0xd8,0xf0,0x39,0x50}};
 #define RESOURCE_ID(n) {n,0x12e2,0x11dc,{0x9f,0xed,0,0x11,0x43,0xa0,0x55,0xf9}}
 static const Guid resource = RESOURCE_ID(0x2cd90691), render = RESOURCE_ID(0x2cd90694),
-                  hwnd_target = RESOURCE_ID(0x2cd90698), brush = RESOURCE_ID(0x2cd906a8),
+                  bitmap_target = RESOURCE_ID(0x2cd90695), hwnd_target = RESOURCE_ID(0x2cd90698), brush = RESOURCE_ID(0x2cd906a8),
                   solid = RESOURCE_ID(0x2cd906a9);
 static const Matrix identity = {1,0,0,1,0,0};
 static int same(const Guid *a, const Guid *b) {
@@ -151,6 +151,7 @@ typedef struct {
 } Brush;
 
 static const void *const factory_methods[28], *const threading_methods[6];
+static const void *const compatible_methods[58];
 static const void *const surface_methods[57], *const wic_methods[57];
 static const void *const window_methods[60], *const dc_methods[58], *const brush_methods[10];
 
@@ -226,7 +227,7 @@ static unsigned release(Object *o) {
     dw_cleanup(o);
     Factory *f = o->owner;
     if (o->methods == window_methods || o->methods == dc_methods || o->methods == wic_methods ||
-        o->methods == surface_methods || o->methods == context_methods) {
+        o->methods == surface_methods || o->methods == compatible_methods || o->methods == context_methods) {
         Object *params = ((Target *)o)->text_params;
         if (params) ((unsigned (*)(Object *))params->methods[2])(params);
     }
@@ -256,13 +257,16 @@ static unsigned release(Object *o) {
         Target *t = (Target *)o;
         finish_wic(t);
         WIC_CALL(t->wic, 2)(t->wic);
-    } else if (o->methods == surface_methods) {
+    } else if (o->methods == surface_methods || o->methods == compatible_methods) {
         Target *t = (Target *)o;
         unmap_surface(t);
         SURFACE_FN(t->surface, 2)(t->surface);
+        if (t->bound) release(&t->bound->base);
+        else if (t->device) release(&t->device->base);
     } else if (o->methods == window_methods || o->methods == dc_methods) {
         Target *t = (Target *)o;
         LOCK(f);
+        if (t->device) release(&t->device->base);
         if (t->dc) DeleteDC(t->dc);
         if (t->bitmap) DeleteObject(t->bitmap);
     }
@@ -294,6 +298,7 @@ static Hr query(Object *o, const Guid *iid, void **out) {
             ok |= same(iid, &brush) || same(iid, &solid);
         else
             ok |= same(iid, &render) ||
+                  (o->methods == compatible_methods && same(iid, &bitmap_target)) ||
                   (o->methods == dc_methods && same(iid, &dc_target)) ||
                   (o->methods == window_methods && same(iid, &hwnd_target));
     }
@@ -979,7 +984,6 @@ THREE(no_bitmap_brush, GS_BRUSH_BITMAP)
 THREE(no_image_brush, GS_BRUSH_IMAGE)
 THREE(no_gradient, GS_GRADIENT)
 FOUR(no_stops, GS_GRADIENT)
-FOUR(no_compatible, GS_COMPATIBLE)
 ONE(no_layer, GS_LAYER)
 COUNT_MISSING(no_command_list, GS_COMMAND_LIST, absent, (void *s, void **out), s, out)
 ONE(no_color_source, GS_COLOR_CONTEXT)
@@ -1101,12 +1105,69 @@ static const void *const brush_methods[] = {
 #include "dwrite.h"
 #include "uniscribe.h"
 static Hr shared_bitmap(Target *, const Guid *, void *, const BitmapDesc *, Target **);
+// A compatible target and its bitmap share one mapped surface. The bitmap
+// keeps its device alive and may outlive either render target.
+static Hr compatible_bitmap(Target *t, Target **out) {
+    if (!out) return POINTER;
+    *out = t->bound;
+    retain(&t->bound->base);
+    return 0;
+}
+
+static Hr compatible(Target *t, const Point *logical, const Size *pixels,
+                     const Format *format, unsigned options, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (options) return UNSUPPORTED; // GDI interop requires ID2D1GdiInteropRenderTarget.
+    LOCK(t->base.owner);
+    Size size = pixels ? *pixels : t->size;
+    Point dpi = t->dpi;
+    if (logical) {
+        if (!(logical->x > 0 && logical->y > 0) ||
+            !__builtin_isfinite(logical->x) || !__builtin_isfinite(logical->y)) return BAD_ARG;
+        if (!pixels) {
+            double w = (double)logical->x * dpi.x / 96, h = (double)logical->y * dpi.y / 96;
+            if (!(w > 0 && w <= MAX_EDGE && h > 0 && h <= MAX_EDGE)) return BAD_ARG;
+            size = (Size){(unsigned)w + (w > (unsigned)w), (unsigned)h + (h > (unsigned)h)};
+        }
+        dpi = (Point){size.w * 96.f / logical->x, size.h * 96.f / logical->y};
+    }
+    if (!size.w || !size.h || size.w > MAX_EDGE || size.h > MAX_EDGE) return BAD_ARG;
+    Properties p = {.format = {t->format.dxgi, PREMULTIPLIED}, .dpi = dpi};
+    if (format && format->dxgi) p.format.dxgi = format->dxgi;
+    if (format && format->alpha) p.format.alpha = format->alpha;
+    Hr hr = check_properties(&p, 0, 0);
+    if (hr) return hr;
+    // DC and HWND targets have no explicit device. Allocate a private
+    // software domain on first use, shared only with derived resources.
+    if (!t->device) {
+        void *owner = NULL;
+        hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &owner, NULL, NULL);
+        if (hr) return hr;
+        Surface *adapter = owner;
+        hr = create_device(t->base.owner, adapter, &t->device);
+        SURFACE_FN(adapter, 2)(adapter);
+        if (hr) return hr;
+    }
+    Target *image = NULL;
+    BitmapDesc desc = {p.format, dpi};
+    hr = bitmap_from_memory(t, size, NULL, 0, &desc, &image);
+    if (hr) return hr;
+    hr = surface_target(t->base.owner, image->surface, &p, 0, out);
+    if (hr) { release(&image->base); return hr; }
+    Target *child = *out;
+    child->base.methods = compatible_methods;
+    child->device = image->device; // borrowed from bound
+    child->bound = image;
+    return 0;
+}
+
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
     bitmap_from_memory, bitmap_from_wic, shared_bitmap, MISSING(no_bitmap_brush, absent3), create_brush, \
     MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
-    MISSING(no_compatible, absent4), MISSING(no_layer, absent1), mesh_create, \
+    compatible, MISSING(no_layer, absent1), mesh_create, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     draw_geometry, fill_geometry, fill_mesh, unsupported_draw, \
@@ -1118,6 +1179,7 @@ static Hr shared_bitmap(Target *, const Guid *, void *, const BitmapDesc *, Targ
     /* Clear, BeginDraw, EndDraw, device metrics (47..56). */ \
     clear, begin, end_draw, get_format, set_dpi, get_dpi, get_size, get_pixels, maximum, supported
 
+static const void *const compatible_methods[] = {TARGET_METHODS, compatible_bitmap};
 static const void *const wic_methods[] = {TARGET_METHODS};
 static const void *const surface_methods[] = {TARGET_METHODS};
 static const void *const dc_methods[] = {TARGET_METHODS, bind_dc};
