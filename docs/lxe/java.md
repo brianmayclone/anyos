@@ -8,6 +8,8 @@ the Linux x64 archive. The repository ships neither the JDK nor any JARs.
 
 ## What the tests cover
 
+* The runtime checks that its security configuration is readable and
+  initializes the default TLS context. This probe makes no network requests.
 * The JVM starts a virtual thread and a platform thread, exercises a
   direct buffer and catches a null dereference after JIT warm-up.
 * The runtime writes a ZIP file, maps its header, reads the entry back

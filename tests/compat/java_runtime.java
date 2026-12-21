@@ -11,6 +11,7 @@ import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
@@ -78,6 +79,14 @@ class RuntimeCheck {
 
     public static void main(String[] args) throws Exception {
         System.out.println("LXE Java feature " + Runtime.version().feature());
+        // A native directory may be listable while a wrong stat/access mode
+        // still prevents the JDK from reading its own policy files.
+        var conf = Path.of(System.getProperty("java.home"), "conf", "security");
+        if (!Files.isDirectory(conf) || !Files.isReadable(conf) ||
+                !Files.isReadable(conf.resolve("java.security")))
+            throw new AssertionError("JDK configuration is not readable");
+        javax.net.ssl.SSLContext.getDefault();
+        System.out.println("LXE_JAVA_TLS_INIT_OK");
         var buffer = ByteBuffer.allocate(8192);
         while (buffer.hasRemaining()) buffer.putInt(buffer.position());
         var job = new java.util.concurrent.FutureTask<byte[]>(() -> buffer.array());

@@ -74,7 +74,7 @@ def verify(guest, args):
     check(version and int(version[1].split(b".")[0]) >= 25, "Expected OpenJDK 25 or later")
     print("OpenJDK", version[1].decode(), flush=True)
     out = run(f"lxe run --user {JAVA} /opt/java_runtime.java")
-    for probe in ("VTHREAD", "ARCHIVE", "LOOPBACK"):
+    for probe in ("TLS_INIT", "VTHREAD", "ARCHIVE", "LOOPBACK"):
         check(f"LXE_JAVA_{probe}_OK".encode() in out, f"Missing {probe} result")
         print(probe, "PASS", flush=True)
     out = run(f"lxe gui --user {JAVA} /opt/virtualmachine.java gl")
