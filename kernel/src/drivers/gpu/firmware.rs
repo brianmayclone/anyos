@@ -233,7 +233,7 @@ pub(super) fn register_2d(
     name: &'static str,
     driver_type: &'static str,
     vendor: &str,
-    probe: fn(&PciDevice, &FramebufferInfo) -> Option<Box<dyn Blitter>>,
+    probe: impl FnOnce(&PciDevice, &FramebufferInfo) -> Option<Box<dyn Blitter>>,
 ) -> bool {
     if super::is_available() {
         return false;

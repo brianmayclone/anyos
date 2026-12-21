@@ -30,3 +30,22 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
         None
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+#[path = "bcs.rs"]
+pub(crate) mod bcs;
+
+/// A native PCI resource owner can provide a lease before registration.
+/// The ordinary GOP path never assumes the engine belongs to anyOS.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn register_with_bcs<L: bcs::Lease + 'static>(pci: &PciDevice, lease: L) -> bool {
+    pci.vendor_id == 0x8086
+        && (pci.subclass == 0 || owns_non_vga_display(pci))
+        && super::firmware::register_2d(
+            pci,
+            "Intel firmware framebuffer",
+            "intel",
+            "Intel",
+            move |device, fb| bcs::probe(device, fb, lease),
+        )
+}

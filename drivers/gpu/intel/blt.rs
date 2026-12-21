@@ -220,7 +220,7 @@ impl<Q: Queue> Engine<Q> {
 
 impl<Q: Queue> Blitter for Engine<Q> {
     fn ready(&self) -> bool {
-        self.ready
+        self.ready && self.queue.idle()
     }
     fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool {
         self.ready && self.execute(x, y, w, h, color, None)
