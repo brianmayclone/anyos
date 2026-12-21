@@ -204,6 +204,19 @@ pub fn radeon_inventory_page(bars: &[u32; 6], offset: usize) -> Option<u64> {
     base.checked_add(offset as u64)
 }
 
+/// Inventory reads use a separate allowlist in the chip driver. The
+/// register BAR must pass the same alignment checks as the GSP path.
+pub fn nvidia_inventory_page(bars: &[u32; 6], offset: usize) -> Option<u64> {
+    if !matches!(offset, 0 | 0x100000 | 0x118000) || bars[0] & 8 != 0 {
+        return None;
+    }
+    let base = memory_bar(bars, 0)?;
+    if base % (16 * 1024 * 1024) != 0 {
+        return None;
+    }
+    base.checked_add(offset as u64)
+}
+
 /// The register BAR offsets are bounded by the chip's fixed aperture.
 /// Byte offsets above this window and prefetchable BARs are never accepted.
 pub fn register_page(

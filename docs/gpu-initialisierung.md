@@ -15,7 +15,7 @@ beim nächsten Einschalten die Standardauswahl verwenden.
 | 1 oder 2 | ohne `gpu=` | Firmware-Bildschirm übernehmen, unterstützte PCI-Geräte und lokale Firmware prüfen |
 | 7 | `gpu=stage` | AMD und NVIDIA nacheinander in privatem RAM vorbereiten, Speicher freigeben, keine GPU-Aufträge |
 | 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos. Bei anderen gelisteten RDNA-GPU-Geräten nur IP-Erkennung |
-| 9 | `gpu=nvidia` | GB202, PCI `10de:2b85`. Chip und FSP prüfen, verfügbaren Speicher auslesen und GSP-Startdaten vorbereiten |
+| 9 | `gpu=nvidia` | GeForce-Chip prüfen, ab Pascal die Speicherkapazität auslesen. Nur GB202 `10de:2b85` auf FSP prüfen und GSP-Startdaten vorbereiten |
 
 [![UEFI-Menü mit den drei GPU-Tests](../assets/screenshots/anyos-gpu-boot.png)](../assets/screenshots/anyos-gpu-boot.png)
 
@@ -139,6 +139,13 @@ die koordinierte Stromfreigabe, Interrupt-Zustellung, isolierte
 GPU-Adressräume und der VCPU-Start aus.
 
 ### NVIDIA
+
+Bei genau einer [gelisteten GeForce](gpu-generations.md#nvidia) gleicht
+`gpu=nvidia` die Chipkennung im BAR0 vor und nach der Messung mit der
+PCI-Gerätekennung ab. Bei abweichenden Werten entfällt die Messung. Die
+Zuordnung zur Anzeige nutzt den PCI-Bus, das Gerät, die Funktion und die
+Revision. Auf einer mobilen RTX 5090 (GB203) bleibt es bei der lesenden
+Prüfung.
 
 Der [GB202-Treiber](../tests/graphics/nvidia.md) prüft den sicheren
 FSP-Start und die Belegung von GSP und WPR2. Er fragt bei freiem

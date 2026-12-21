@@ -7,6 +7,10 @@ use alloc::boxed::Box;
 use super::native;
 
 #[cfg(target_arch = "x86_64")]
+#[path = "../../../../drivers/gpu/nvidia/identity.rs"]
+pub(crate) mod identity;
+
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/gpu/nvidia/mod.rs"]
 pub(crate) mod compute;
 

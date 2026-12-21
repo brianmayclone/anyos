@@ -90,12 +90,28 @@ same retail series cannot inherit the desktop firmware path.
 
 | Generation | PCI recognition, vendor 10de | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| Maxwell, GTX 900 / 900M | Generic | Firmware | Open | Open | — |
-| Pascal, GTX 10 | Generic | Firmware | Open | Open | — |
-| Turing, GTX 16 / RTX 20 | Generic | Firmware | Open | Open | — |
-| Ampere, RTX 30 | Generic | Firmware | Open | Open | — |
-| Ada, RTX 40 | Generic, 2684 in video probe | Firmware | Open | Open | [NVENC object model](../drivers/gpu/nvidia/encode/rm.rs) |
-| Blackwell, RTX 50 | Generic, 2b85 for GB202 | Firmware | Open | Open | [RTX 5090 Linux shader test and offline GSP model](../tests/graphics/nvidia.md) |
+| Maxwell, GTX 900 / 900M | GM107/200/204/206 | Firmware | Open | Open | BOOT0 model |
+| Pascal, GTX 10 | GP102/104/106/107 | Firmware | Open | Open | Encoded VRAM model |
+| Turing, GTX 16 / RTX 20 | TU102/104/106/116/117 | Firmware | Open | Open | Encoded VRAM model |
+| Ampere, RTX 30 | GA102/103/104/106/107 | Firmware | Open | Open | MiB register model |
+| Ada, RTX 40 | AD102/103/104/106/107 | Firmware | Open | Open | MiB register model and [NVENC object model](../drivers/gpu/nvidia/encode/rm.rs) |
+| Blackwell, RTX 50 | GB202/203/205/206/207 | Firmware | Open | Open | MiB register model, [RTX 5090 Linux shader test and offline GSP model](../tests/graphics/nvidia.md) |
+
+The [driver](../drivers/gpu/nvidia/identity.rs) lists 200 individual desktop
+and notebook IDs from the [PCI database](https://pci-ids.ucw.cz/read/PC/10de).
+With one matching function, `gpu=nvidia` checks the
+[chipset in BAR0](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c.html)
+before and after reading capacity. For example, desktop RTX 5090
+(`2b85`, GB202) and laptop RTX 5090 (`2c18`, GB203) must match different
+chips. Only `2b85` qualifies for the existing FSP checks.
+
+The [Pascal and Turing memory controller](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gp102.c.html)
+encodes a magnitude, scale and optional one-sixteenth reduction.
+[Ampere and Ada](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ga102.c.html)
+and [Blackwell](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gb202.c.html)
+use a capacity in MiB. Maxwell capacity is pending. Unknown, unstable or
+unreadable values stay unavailable. These are host register-model tests.
+They do not demonstrate anyOS running on a physical GeForce.
 
 ## Reproducing the checks
 

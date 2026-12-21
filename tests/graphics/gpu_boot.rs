@@ -389,3 +389,90 @@ fn radeon_inventory_has_only_three_fixed_mmio_pages() {
     bars[4] = 4;
     assert!(radeon_inventory_page(&bars, 0).is_none());
 }
+
+#[path = "../../drivers/gpu/nvidia/identity.rs"]
+mod geforce;
+
+#[test]
+fn geforce_pci_boot_and_register_geometry_must_agree() {
+    let count = (0..=u16::MAX).filter_map(geforce::family).count();
+    assert_eq!(count, 200);
+    for (device, chip, reg, raw, mib) in [
+        (0x139a, 0x117, 0, 0, None),
+        (0x13c0, 0x124, 0, 0, None),
+        (0x1b06, 0x132, 0x100ce0, 11 << 4 | 10, Some(11264)),
+        (0x1c20, 0x136, 0x100ce0, 6 << 4 | 10, Some(6144)),
+        (0x1f92, 0x167, 0x100ce0, 4 << 4 | 10, Some(4096)),
+        (0x1e04, 0x162, 0x100ce0, 1 << 30 | 8 << 4 | 10, Some(7680)),
+        (0x249c, 0x174, 0x1183a4, 8192, Some(8192)),
+        (0x2717, 0x193, 0x1183a4, 16384, Some(16384)),
+        (0x2b85, 0x1b2, 0x1183a4, 32768, Some(32768)),
+        (0x2c18, 0x1b3, 0x1183a4, 24576, Some(24576)),
+        (0x2d98, 0x1b7, 0x1183a4, 8192, Some(8192)),
+    ] {
+        let boot = chip << 20 | 0xa1;
+        let mut size_reads = 0;
+        let (part, bytes) = geforce::inspect(device, |addr| {
+            assert!(geforce::family(device).unwrap().allows_page(addr & !4095));
+            if addr == 0 {
+                return Some(boot);
+            }
+            assert_eq!(addr, reg);
+            size_reads += 1;
+            Some(raw)
+        })
+        .unwrap();
+        assert_eq!(size_reads, if reg == 0 { 0 } else { 2 });
+        assert_eq!(bytes, mib.map(|m: u64| m << 20));
+        assert!(!part.allows_page(0x1000));
+        assert!(geforce::inspect(device, |addr| {
+            assert_eq!(addr, 0);
+            Some(boot ^ (1 << 20))
+        })
+        .is_none());
+    }
+    assert!(geforce::inspect(0x2b86, |_| panic!()).is_none());
+    assert!(geforce::inspect(0x1404, |_| panic!()).is_none());
+    let bars = [0xe0000000, 0, 0, 0, 0, 0];
+    assert_eq!(nvidia_inventory_page(&bars, 0x118000), Some(0xe0118000));
+    for offset in [1, 0x1000, 0x100ce0, 0xfff000, usize::MAX] {
+        assert_eq!(nvidia_inventory_page(&bars, offset), None);
+    }
+    for invalid in [0, 0xe0000001, 0xe0000008, 0xe0001000] {
+        assert_eq!(nvidia_inventory_page(&[invalid; 6], 0), None);
+    }
+}
+
+#[test]
+fn geforce_ignores_stale_boot_and_unreliable_memory_samples() {
+    let boot = 0x1b2000a1;
+    for samples in [[boot, 0], [boot, boot ^ 1], [0, 0], [u32::MAX; 2]] {
+        let mut sample = samples.into_iter();
+        assert!(geforce::inspect(0x2b85, |_| sample.next()).is_none());
+    }
+    let mut stale = [boot, boot, 32768, 32768, boot + 1, boot + 1].into_iter();
+    assert!(geforce::inspect(0x2b85, |_| stale.next()).is_none());
+    for memory in [[0, 0], [1, 1], [65537; 2], [u32::MAX; 2], [8192, 16384]] {
+        let mut sample = memory.into_iter();
+        assert_eq!(
+            geforce::inspect(0x2b85, |reg| if reg == 0 {
+                Some(boot)
+            } else {
+                sample.next()
+            })
+            .unwrap()
+            .1,
+            None
+        );
+    }
+    assert_eq!(
+        geforce::inspect(0x2b85, |reg| (reg == 0).then_some(boot))
+            .unwrap()
+            .1,
+        None
+    );
+    let bad_pfb = geforce::inspect(0x1b06, |reg| {
+        Some(if reg == 0 { 0x132000a1 } else { 0xbadf008a })
+    });
+    assert_eq!(bad_pfb.unwrap().1, None);
+}

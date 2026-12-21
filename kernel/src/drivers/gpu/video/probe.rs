@@ -97,7 +97,9 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
             && p.header_type & 0x7f == 0
             && match choice {
                 Mode::Amd => radeon(p),
-                Mode::Nvidia => (p.vendor_id, p.device_id) == (0x10de, 0x2b85),
+                Mode::Nvidia => {
+                    p.vendor_id == 0x10de && nvidia_fb::identity::family(p.device_id).is_some()
+                }
                 _ => false,
             }
     };
@@ -119,9 +121,10 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
     {
         let i = identify(p);
         let requested = matching(&p);
-        // Discovery is independent of video encoding. Other Radeons get a
-        // read-only IP check only on an explicit, unambiguous AMD boot.
-        let inventory = requested && choice == Mode::Amd && i.backend == BACKEND_NONE;
+        // Inventory is independent of encoding. Never run the firmware
+        // handoff on a card that only has a read-only discovery path.
+        let inventory = requested
+            && (i.backend == BACKEND_NONE || (choice == Mode::Nvidia && p.device_id != 0x2b85));
         if i.backend == BACKEND_NONE && !inventory {
             continue;
         }
@@ -143,12 +146,12 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
             flags |= IN_USE;
         } else if page(p, reg, 0).is_none() {
             flags |= MMIO_UNAVAILABLE;
-        } else if inventory {
+        } else if inventory && radeon(p) {
             flags |= amd_fb::probe_inventory(p);
         } else if i.backend == BACKEND_VCN {
             flags |= amd_fb::boot_video(p, active);
         } else {
-            let chip = nvidia(p);
+            let chip = nvidia(p, requested);
             if chip {
                 flags |= CHIP_OK;
             } else {
@@ -156,7 +159,7 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
             }
             if p.device_id == 0x2b85 {
                 flags |= nvidia_fb::probe_gsp(p, chip, active && chip);
-            } else {
+            } else if !inventory {
                 flags |= UNSUPPORTED;
             }
         }
@@ -230,6 +233,12 @@ pub(crate) fn vfct(p: &PciDevice) -> Result<Option<Vec<u8>>, u32> {
 pub(crate) fn page(p: &PciDevice, bar: usize, offset: usize) -> Option<*mut u32> {
     let base = boot_layout::register_page(p.vendor_id, p.device_id, &p.bars, bar, offset).or_else(
         || {
+            if bar == 0 && p.vendor_id == 0x10de {
+                let chip = nvidia_fb::identity::family(p.device_id)?;
+                if chip.allows_page(offset) {
+                    return boot_layout::nvidia_inventory_page(&p.bars, offset);
+                }
+            }
             if bar != 5 || p.vendor_id != 0x1002 {
                 return None;
             }
@@ -292,12 +301,35 @@ pub(crate) fn outside_scanout(p: &PciDevice, offset: u64, bytes: u64) -> bool {
         })
 }
 
-fn nvidia(p: &PciDevice) -> bool {
-    let Some(regs) = page(p, 0, 0) else {
+static NV_MEMORY: Spinlock<Option<(u32, u32, u64)>> = Spinlock::new(None);
+
+pub(crate) fn nvidia_memory(id: u32, location: u32) -> Option<u64> {
+    (*NV_MEMORY.lock())
+        .filter(|v| (v.0, v.1) == (id, location))
+        .map(|v| v.2)
+}
+
+fn nvidia(p: &PciDevice, measure: bool) -> bool {
+    let Some((chip, bytes)) = nvidia_fb::identity::inspect(p.device_id, |reg| {
+        if reg != 0 && !measure {
+            return None;
+        }
+        let base = page(p, 0, reg & !4095)?;
+        Some(unsafe { base.add((reg & 4095) / 4).read_volatile() })
+    }) else {
         return false;
     };
-    let boot = unsafe { regs.read_volatile() };
-    let chipset = (boot >> 20) & 0x1ff;
-    crate::serial_println!("NVIDIA: PMC_BOOT_0={:08x}, chip={:03x}", boot, chipset);
-    matches!((p.device_id, chipset), (0x2684, 0x192) | (0x2b85, 0x1b2))
+    if !current(p, 0) {
+        return false;
+    }
+    if let Some(size) = bytes {
+        let i = identify(p);
+        *NV_MEMORY.lock() = Some((i.pci_id, i.location, size));
+    }
+    crate::serial_println!(
+        "NVIDIA: {} confirmed, framebuffer MiB={:?}",
+        chip.name,
+        bytes.map(|b| b >> 20)
+    );
+    true
 }

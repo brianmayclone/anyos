@@ -151,6 +151,13 @@ impl GpuDriver for FirmwareGpu {
                 stats.vram_total = size;
             }
         }
+        #[cfg(all(target_arch = "x86_64", not(test)))]
+        if self.driver_type == "nvidia" {
+            let info = self.queue.info();
+            if let Some(size) = super::video::probe::nvidia_memory(info.pci_id, info.location) {
+                stats.vram_total = size;
+            }
+        }
         stats
     }
 
