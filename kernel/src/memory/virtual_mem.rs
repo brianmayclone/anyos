@@ -1578,7 +1578,7 @@ fn detach_user_frame(pte: u64) -> Option<PhysAddr> {
     }
     let phys = pte & ADDR_MASK;
     if pte & PTE_FILE_COW != 0 {
-        return file_cow::release(phys).then_some(PhysAddr::new(phys));
+        return file_cow::release(pte).then_some(PhysAddr::new(phys));
     }
     if pte & (PTE_COW | PTE_SHARED) != 0 && !cow_refcount_release(phys) {
         return None;

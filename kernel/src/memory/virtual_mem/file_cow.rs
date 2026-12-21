@@ -61,15 +61,37 @@ pub(super) fn forget(phys: u64) {
     forget_in(&mut INDEX.lock(), (phys >> 12) as u32);
 }
 
-/// Serialize last-reference retirement against lookups, including when
-/// called after a TLB shootdown outside the page table lock.
-pub(super) fn release(phys: u64) -> bool {
-    let mut index = INDEX.lock();
-    if cow_refcount_release(phys) {
-        forget_in(&mut index, (phys >> 12) as u32);
-        return true;
+/// File-backed pages start with one explicit reference at publication.
+/// Unlike ordinary private mappings, zero can never transfer ownership.
+/// Keep the decrement and hint retirement under the same index lock.
+fn retire(index: &mut [Slot], phys: u64) -> Option<bool> {
+    let old = cow_slot(phys)?
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+        .ok()?;
+    if old == 1 {
+        forget_in(index, (phys >> 12) as u32);
     }
-    false
+    Some(old == 1)
+}
+
+pub(super) fn release(pte: u64) -> bool {
+    let phys = pte & ADDR_MASK;
+    let (result, empty) = {
+        let mut index = INDEX.lock();
+        (retire(&mut index, phys), index.is_empty())
+    };
+    // Report the first inconsistent retirement outside the index lock.
+    // Flags distinguish a real file CoW mapping from a stray software bit.
+    if result.is_none() || empty {
+        static REPORTED: AtomicBool = AtomicBool::new(false);
+        if !REPORTED.swap(true, Ordering::Relaxed) {
+            crate::serial_println!(
+                "[memory] file CoW retirement flags={:#x} indexed={} tracked={}",
+                pte & !ADDR_MASK, !empty, result.is_some()
+            );
+        }
+    }
+    result == Some(true)
 }
 
 fn bucket(tag: u32, count: usize) -> usize {
@@ -86,6 +108,9 @@ fn publish(phys: u64, tag: u32) -> bool {
         return false;
     }
     let mut index = INDEX.lock();
+    if index.is_empty() || refs.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return false;
+    }
     let first = bucket(tag, index.len());
     let slot = (first..first + WAYS)
         .find(|&i| index[i].frame == 0 || index[i].tag == tag)
@@ -95,7 +120,6 @@ fn publish(phys: u64, tag: u32) -> bool {
     if index[old].frame as usize % index.len() == reverse {
         index[old].frame = 0;
     }
-    refs.store(1, Ordering::Release);
     index[slot].tag = tag;
     index[slot].frame = frame;
     index[reverse].reverse = slot as u32;
@@ -107,21 +131,32 @@ fn lookup(data: &[u8], tag: u32) -> Option<PhysAddr> {
     // with an exclusive fault's count == 1 check and write enable.
     let saved = lock_page_table_mutation();
     let index = INDEX.lock();
+    let found = lookup_in(&index, data, tag);
+    drop(index);
+    unlock_page_table_mutation(saved);
+    found
+}
+
+fn lookup_in(index: &[Slot], data: &[u8], tag: u32) -> Option<PhysAddr> {
+    if index.is_empty() {
+        return None;
+    }
     let first = bucket(tag, index.len());
-    let found = index[first..first + WAYS].iter().find_map(|s| {
+    index[first..first + WAYS].iter().find_map(|s| {
         if s.tag != tag || s.frame == 0 {
             return None;
         }
         let phys = PhysAddr::new((s.frame as u64) << 12);
+        let refs = cow_slot(phys.as_u64())?;
+        if refs.load(Ordering::Acquire) == 0 {
+            return None;
+        }
         let ptr = physmap::phys_to_virt(phys)?;
         // SAFETY: the live index entry guarantees an immutable allocated
         // frame until we either acquire our own reference or leave.
         let bytes = unsafe { core::slice::from_raw_parts(ptr, FRAME_SIZE) };
         (bytes == data && cow_refcount_inc_for_fork(phys.as_u64())).then_some(phys)
-    });
-    drop(index);
-    unlock_page_table_mutation(saved);
-    found
+    })
 }
 
 /// Map one freshly read page. Never replace a PTE populated concurrently
@@ -185,6 +220,7 @@ pub(crate) fn test_index(ctx: &mut crate::kunit::TestContext) {
     // Exercise the never-initialized state even if other tests already
     // populated the global index.
     forget_in(&mut [], 1);
+    ctx.expect_true(lookup_in(&[], &[], 1).is_none(), "empty index misses");
     let mut slot = [Slot { tag: 7, frame: 1, reverse: 0 }];
     forget_in(&mut slot, 1);
     ctx.expect_true(slot[0].frame == 0, "last owner retires an indexed frame");
@@ -205,6 +241,12 @@ pub(crate) fn test_index(ctx: &mut crate::kunit::TestContext) {
     let mut bytes = alloc::vec![0u8; FRAME_SIZE];
     const TAG: u32 = 17;
     ctx.expect_true(zero_frame(a) && zero_frame(b), "test pages initialized");
+    let refs = cow_slot(a.as_u64()).unwrap();
+    ctx.expect_true(retire(&mut [], a.as_u64()).is_none(), "untracked frame never freed");
+    refs.store(2, Ordering::Release);
+    ctx.expect_true(retire(&mut [], a.as_u64()) == Some(false), "empty index keeps second owner");
+    ctx.expect_true(retire(&mut [], a.as_u64()) == Some(true), "empty index releases last owner");
+    ctx.expect_true(retire(&mut [], a.as_u64()).is_none(), "repeat retirement refused");
     ctx.expect_true(publish(a.as_u64(), TAG), "first page registered");
     bytes[FRAME_SIZE - 1] = 1;
     ctx.expect_true(
@@ -216,6 +258,7 @@ pub(crate) fn test_index(ctx: &mut crate::kunit::TestContext) {
         lookup(&bytes, TAG) == Some(a),
         "equal bytes acquire a reference",
     );
+    ctx.expect_true(!publish(a.as_u64(), TAG), "duplicate publication preserves live refs");
     ctx.expect_true(!release(a.as_u64()), "remaining mapping owns the frame");
     ctx.expect_true(publish(b.as_u64(), TAG), "replace the same hint");
     ctx.expect_true(release(a.as_u64()), "replaced entry holds no pin");
