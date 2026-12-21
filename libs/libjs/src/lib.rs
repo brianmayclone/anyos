@@ -1466,6 +1466,47 @@ mod tests {
     }
 
     #[test]
+    fn with_scope_observes_proxy_bindings_in_expressions_and_closures() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var Ctor = Object.getPrototypeOf(async function () {}).constructor;
+            var state = {isOpen: true};
+            var scope = new Proxy({}, {
+                has(_, key) { return key in state; },
+                get(_, key) { return state[key]; },
+                set(_, key, value) { state[key] = value; return true; }
+            });
+            var run = new Ctor("scope", "with (scope) { isOpen = !isOpen; return () => isOpen; }");
+            var trace = "";
+            run(scope).then(read => {
+                trace += read();
+                state.isOpen = true;
+                trace += read();
+            }).catch(error => trace += error.name);
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), "falsetrue");
+        assert_eq!(engine.eval("typeof isOpen").to_js_string(), "undefined");
+    }
+
+    #[test]
+    fn with_scope_respects_exclusions_and_abrupt_traps() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var title = "outside", trace = "";
+            var scope = {title: "inside"};
+            scope[Symbol.unscopables] = {title: true};
+            with (scope) { trace += title; }
+            var fail = new Proxy({}, {has() { throw new Error("trap"); }});
+            try { with (fail) { title = "changed"; } }
+            catch (e) { trace += ":" + e.message; }
+            var denied = new Proxy({title: 1}, { set() { return false; } });
+            with (denied) { title = "wrong"; }
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), "outside:trap");
+        assert_eq!(engine.eval("title").to_js_string(), "outside");
+    }
+
+    #[test]
     fn implicit_async_return_settles_without_an_extra_await() {
         let mut engine = JsEngine::new();
         engine.eval(r#"

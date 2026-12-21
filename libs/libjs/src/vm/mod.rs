@@ -1117,64 +1117,62 @@ impl Vm {
         }
     }
 
-    fn active_with_scope_get(&self, frame_idx: usize, name: &str) -> Option<JsValue> {
-        let frame = self.frames.get(frame_idx)?;
-        for scope in frame.with_scopes[frame.captured_with_scope_len..]
-            .iter()
-            .rev()
-        {
-            let obj = scope.borrow();
-            if obj.has(name) {
-                return Some(obj.get(name));
+    // A with-environment performs HasProperty, including proxy traps, before
+    // reading a name. Keep no frame or object borrow across callbacks. A
+    // throwing trap must not let resolution fall through to an outer scope.
+    fn with_binding(
+        &mut self, frame_idx: usize, name: &str, captured: bool,
+    ) -> Result<Option<JsValue>, ()> {
+        let Some(frame) = self.frames.get(frame_idx) else { return Ok(None) };
+        let boundary = frame.captured_with_scope_len;
+        let range = if captured { 0..boundary } else { boundary..frame.with_scopes.len() };
+        for idx in range.rev() {
+            let scope = JsValue::Object(self.frames[frame_idx].with_scopes[idx].clone());
+            if !self.has_property(&scope, name).ok_or(())? {
+                continue;
             }
+            let hidden = self.get_property_invoking_getter(
+                &scope, native_symbol::WELL_KNOWN_UNSCOPABLES,
+            );
+            if self.pending_exception.is_some() {
+                return Err(());
+            }
+            if matches!(hidden, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+                let excluded = self.get_property_invoking_getter(&hidden, name).to_boolean();
+                if self.pending_exception.is_some() {
+                    return Err(());
+                }
+                if excluded {
+                    continue;
+                }
+            }
+            return Ok(Some(scope));
         }
-        None
+        Ok(None)
     }
 
-    fn captured_with_scope_get(&self, frame_idx: usize, name: &str) -> Option<JsValue> {
-        let frame = self.frames.get(frame_idx)?;
-        for scope in frame.with_scopes[..frame.captured_with_scope_len]
-            .iter()
-            .rev()
-        {
-            let obj = scope.borrow();
-            if obj.has(name) {
-                return Some(obj.get(name));
-            }
+    fn with_scope_get(&mut self, frame_idx: usize, name: &str, captured: bool) -> Option<JsValue> {
+        match self.with_binding(frame_idx, name, captured) {
+            Ok(Some(scope)) => Some(self.get_property_invoking_getter(&scope, name)),
+            Ok(None) => None,
+            Err(()) => Some(JsValue::Undefined),
         }
-        None
     }
 
-    fn active_with_scope_set(&self, frame_idx: usize, name: &str, val: &JsValue) -> bool {
-        let Some(frame) = self.frames.get(frame_idx) else {
-            return false;
+    fn with_scope_set(&mut self, frame_idx: usize, name: &str, val: &JsValue, captured: bool) -> bool {
+        let scope = match self.with_binding(frame_idx, name, captured) {
+            Ok(Some(scope)) => scope,
+            Ok(None) => return false,
+            Err(()) => return true,
         };
-        for scope in frame.with_scopes[frame.captured_with_scope_len..]
-            .iter()
-            .rev()
-        {
-            if scope.borrow().has(name) {
-                scope.borrow_mut().set(String::from(name), val.clone());
-                return true;
-            }
+        // A with statement is always non-strict. A false set trap does not
+        // throw or create a global binding.
+        if matches!(&scope, JsValue::Object(o) if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG)) {
+            native_proxy::proxy_set(self, &scope, name, val);
+        } else {
+            scope.set_property(String::from(name), val.clone());
         }
-        false
-    }
-
-    fn captured_with_scope_set(&self, frame_idx: usize, name: &str, val: &JsValue) -> bool {
-        let Some(frame) = self.frames.get(frame_idx) else {
-            return false;
-        };
-        for scope in frame.with_scopes[..frame.captured_with_scope_len]
-            .iter()
-            .rev()
-        {
-            if scope.borrow().has(name) {
-                scope.borrow_mut().set(String::from(name), val.clone());
-                return true;
-            }
-        }
-        false
+        true
     }
 
     fn resolve_local_name(&self, frame_idx: usize, name: &str) -> Option<u16> {
@@ -1570,7 +1568,7 @@ impl Vm {
                 }
                 Op::LoadName(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
-                    if let Some(val) = self.active_with_scope_get(frame_idx, &name) {
+                    if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
                         self.stack.push(val);
                     } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
                         let val = self.frames[frame_idx]
@@ -1618,7 +1616,7 @@ impl Vm {
                             continue;
                         }
                         self.stack.push(val);
-                    } else if let Some(val) = self.captured_with_scope_get(frame_idx, &name) {
+                    } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
                         self.stack.push(val);
                     } else if name == "globalThis" {
                         self.stack.push(self.global_this_value());
@@ -1642,9 +1640,9 @@ impl Vm {
                         // object when the host has installed one (`window` in browsers),
                         // otherwise fall back to the VM global object.
                         self.stack.push(self.global_this_value());
-                    } else if let Some(val) = self.active_with_scope_get(frame_idx, &name) {
+                    } else if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
                         self.stack.push(val);
-                    } else if let Some(val) = self.captured_with_scope_get(frame_idx, &name) {
+                    } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
                         self.stack.push(val);
                     } else if let Some(val) = self.browser_window_global_get(&name) {
                         self.stack.push(val);
@@ -1679,7 +1677,7 @@ impl Vm {
                 }
                 Op::LoadNameSafe(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
-                    if let Some(val) = self.active_with_scope_get(frame_idx, &name) {
+                    if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
                         self.stack.push(val);
                     } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
                         let val = self.frames[frame_idx]
@@ -1727,7 +1725,7 @@ impl Vm {
                             continue;
                         }
                         self.stack.push(val);
-                    } else if let Some(val) = self.captured_with_scope_get(frame_idx, &name) {
+                    } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
                         self.stack.push(val);
                     } else if name == "globalThis" {
                         self.stack.push(self.global_this_value());
@@ -1742,9 +1740,9 @@ impl Vm {
                     let name = self.get_const_string(frame_idx, name_idx);
                     if name == "globalThis" {
                         self.stack.push(self.global_this_value());
-                    } else if let Some(val) = self.active_with_scope_get(frame_idx, &name) {
+                    } else if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
                         self.stack.push(val);
-                    } else if let Some(val) = self.captured_with_scope_get(frame_idx, &name) {
+                    } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
                         self.stack.push(val);
                     } else if let Some(val) = self.browser_window_global_get(&name) {
                         self.stack.push(val);
@@ -1760,8 +1758,8 @@ impl Vm {
                     let name = self.get_const_string(frame_idx, name_idx);
                     let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
                     // Check with-scope first: if the name exists on a with-object, set it there.
-                    if self.active_with_scope_set(frame_idx, &name, &val)
-                        || self.captured_with_scope_set(frame_idx, &name, &val)
+                    if self.with_scope_set(frame_idx, &name, &val, false)
+                        || self.with_scope_set(frame_idx, &name, &val, true)
                     {
                         // stored in with-scope
                     } else if self.frames[frame_idx].chunk.strict
@@ -1830,7 +1828,7 @@ impl Vm {
                 Op::StoreName(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
                     let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
-                    if self.active_with_scope_set(frame_idx, &name, &val) {
+                    if self.with_scope_set(frame_idx, &name, &val, false) {
                         // stored in active with-scope
                     } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
                         let mutable = self.frames[frame_idx]
@@ -1912,7 +1910,7 @@ impl Vm {
                         if let Some(cell) = self.frames[frame_idx].upvalue_cells.get(idx as usize) {
                             *cell.borrow_mut() = val;
                         }
-                    } else if self.captured_with_scope_set(frame_idx, &name, &val) {
+                    } else if self.with_scope_set(frame_idx, &name, &val, true) {
                         // stored in captured with-scope
                     } else if self.frames[frame_idx].chunk.strict
                         && !self.globals.borrow().properties.contains_key(&name)
