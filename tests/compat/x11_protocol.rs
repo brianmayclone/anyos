@@ -2495,3 +2495,14 @@ fn xi_raw_motion_requires_selection_and_preserves_signed_deltas() {
     assert!(xi.raw(1, 2, 6, 0, (0, 0)).is_none());
     assert!(xi.raw(1, 2, 2, 24, (0, 0)).is_none());
 }
+
+#[test]
+fn managed_borderless_placement_avoids_dock_but_preserves_small_windows() {
+    let screen = (1024, 768);
+    let work = (0, 25, 1024, 661);
+    assert_eq!(protocol::work_origin((608, 656), screen, work), (-1, 27));
+    assert_eq!(protocol::work_origin((800, 600), screen, work), (-1, 55));
+    assert_eq!(protocol::work_origin((600, 400), screen, work), (-1, -1));
+    assert_eq!(protocol::work_origin((940, 400), screen, (80, 25, 944, 743)), (82, -1));
+    assert_eq!(protocol::work_origin((940, 400), screen, (0, 25, 944, 743)), (2, -1));
+}

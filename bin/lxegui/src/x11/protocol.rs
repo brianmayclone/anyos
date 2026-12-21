@@ -1614,6 +1614,27 @@ fn keysyms(code: usize) -> (u32, u32) {
     (sym, 0)
 }
 
+/// Borderless, managed X11 windows bypass the compositor's decorated
+/// work-area clamp. Keep the existing auto-centering on each axis unless
+/// it would place content under a desktop bar. A popup never uses this.
+pub(super) fn work_origin(
+    (w, h): (u32, u32),
+    (sw, sh): (u32, u32),
+    (left, top, aw, ah): (u32, u32, u32, u32),
+) -> (i32, i32) {
+    let axis = |size: u32, start: u32, available: u32, centered: u32| {
+        if available == 0 { return -1; }
+        let last = start.saturating_add(available.saturating_sub(size));
+        if (start..=last).contains(&centered) {
+            -1 // leave this axis to the compositor
+        } else {
+            (start + available.saturating_sub(size) / 2) as i32
+        }
+    };
+    (axis(w, left, aw, sw.saturating_sub(w) / 2),
+     axis(h, top, ah, top + sh.saturating_sub(top).saturating_sub(h).div_ceil(2)))
+}
+
 /// Keep the client drawable intact. Only scale the native canvas
 /// when its original dimensions exceed the available desktop.
 pub(super) fn fit_canvas(size: (u32, u32), area: (u32, u32)) -> (u32, u32) {

@@ -297,11 +297,10 @@ impl Display {
             return protocol::fit_canvas((w, h), (aw, ah.saturating_sub(title)));
         }
         // Keep intentional borderless fullscreen windows pixel-exact.
-        let (sw, sh) = self.desktop.screen;
-        if (w > sw || h > sh) && (surface.depth == 32 || self.state.is_splash(xid)) {
-            return protocol::fit_canvas((w, h), (aw, ah));
+        if (w, h) == self.desktop.screen || self.state.fullscreen(xid) {
+            return (w, h);
         }
-        (w, h)
+        protocol::fit_canvas((w, h), (aw, ah))
     }
 
     fn resize_window(&mut self, xid: u32, w: u32, h: u32) -> Result<()> {
@@ -349,8 +348,18 @@ impl Display {
         } else {
             if self.state.borderless(xid) {
                 flags |= ui::WIN_FLAG_BORDERLESS;
+                if (w, h) == self.desktop.screen || self.state.fullscreen(xid) {
+                    (0, 0)
+                } else {
+                    let (x, y) = protocol::work_origin(
+                        (cw, ch), self.desktop.screen, self.desktop.area,
+                    );
+                    let logical = |v| if v == -1 { -1 } else { dpi::logical_edge(v, self.desktop.scale) };
+                    (logical(x), logical(y))
+                }
+            } else {
+                (-1, -1)
             }
-            (-1, -1)
         };
         let win = ui::Window::new_with_flags(&title, x, y, lw, lh, flags);
         if surface.depth == 32 && flags & ui::WIN_FLAG_BORDERLESS != 0 {
