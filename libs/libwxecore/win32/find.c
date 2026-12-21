@@ -637,6 +637,48 @@ long WIN(PathCchCombineEx, 20) PathCchCombineEx(u16 *out, size_t cap, const u16 
 #ifndef _M_IX86
 DISPATCH_IMPORT int *_errno(void);
 
+// Win64 MSVCRT's unsuffixed wide search has 64-bit time fields but a
+// 32-bit file size. The filename therefore starts four bytes earlier
+// than in _wfinddata64_t. Both APIs share the CRT search cursor.
+typedef struct {
+    u32 attrs;
+    int64_t times[3];
+    uint64_t size;
+    u16 name[260];
+} Find64;
+typedef struct {
+    u32 attrs;
+    int64_t times[3];
+    u32 size;
+    u16 name[260];
+} LegacyFind;
+_Static_assert(offsetof(Find64, name) == 40 && offsetof(LegacyFind, name) == 36,
+               "Win64 CRT search records");
+DISPATCH_IMPORT intptr_t _wfindfirst64(const u16 *, Find64 *);
+DISPATCH_IMPORT int _wfindnext64(intptr_t, Find64 *);
+
+static void pack_legacy(LegacyFind *out, const Find64 *record) {
+    out->attrs = record->attrs;
+    __builtin_memcpy(out->times, record->times, sizeof out->times);
+    out->size = (u32)record->size;
+    __builtin_memcpy(out->name, record->name, sizeof out->name);
+}
+__declspec(dllexport) intptr_t _wfindfirst(const u16 *pattern, LegacyFind *out) {
+    if (!pattern || !out) { *_errno() = 22; return -1; }
+    Find64 record;
+    intptr_t h = _wfindfirst64(pattern, &record);
+    if (h == -1) *_errno() = 2;
+    else pack_legacy(out, &record);
+    return h;
+}
+__declspec(dllexport) int _wfindnext(intptr_t h, LegacyFind *out) {
+    if (!out || h == -1) { *_errno() = 22; return -1; }
+    Find64 record;
+    if (_wfindnext64(h, &record)) { *_errno() = 2; return -1; }
+    pack_legacy(out, &record);
+    return 0;
+}
+
 int WIN(MoveFileExA, 12) MoveFileExA(const char *from, const char *to, u32 flags) {
     if (!from) {
         SetLastError(87);

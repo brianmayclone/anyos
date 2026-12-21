@@ -42,8 +42,9 @@ The results below distinguish the two paths.
 - **VLC** first jumped to a null address while initializing its threading
   library. After correcting the Win64 address-wait exports, it passed that
   stage. Exporting the legacy MSVCRT error table as data fixed a second
-  crash while reporting a missing plug-in cache. VLC now scans the plug-in
-  directory but stalls on unresolved wide-character file enumeration.
+  crash while reporting a missing plug-in cache. The legacy wide-character
+  search now completes. VLC reported 226 modules and selected WaveOut.
+  Another 199 plug-in DLLs failed to load, including the Qt GUI and MP4 demuxer.
 - **jq** initially repeated an unresolved `fgets` call while reading JSON.
   The same input now produces the expected three array elements.
 

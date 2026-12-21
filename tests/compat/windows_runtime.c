@@ -286,6 +286,18 @@ static void test_shell_paths(void) {
         FindFirstFileExW(kernel, 2, record, 0, NULL, 0) != UINTPTR_MAX || GetLastError() != 87 ||
         FindFirstFileExW(kernel, 0, record, 2, NULL, 0) != UINTPTR_MAX || GetLastError() != 50)
         ExitProcess(209);
+    uintptr_t msv = LoadLibraryA("msvcrt.dll");
+    intptr_t (*first_file)(const Unit *, void *) = GetProcAddress(msv, "_wfindfirst");
+    int (*next_file)(intptr_t, void *) = GetProcAddress(msv, "_wfindnext");
+    int (*close_files)(intptr_t) = GetProcAddress(msv, "_findclose");
+    if (!first_file || !next_file || !close_files) ExitProcess(2700);
+    intptr_t cur = first_file(kernel, record);
+    Unit *filename = (Unit *)record + 18;
+    if (cur == -1 || record[8] == 0 || filename[0] != 'k' || filename[11] != 'l' ||
+        filename[12] || next_file(cur, record) != -1 || close_files(cur)) ExitProcess(2701);
+    cur = first_file(L"C:\\Windows\\System32\\*.dll", record);
+    if (cur == -1 || !filename[0] || next_file(cur, record) || !filename[0] ||
+        close_files(cur) || next_file(cur, record) != -1) ExitProcess(2702);
     char path[260];
     wide[0] = 123;
     if (GetSystemDirectoryW(NULL, 0) != 20 || GetSystemDirectoryW(wide, 19) != 20 ||
