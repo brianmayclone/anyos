@@ -85,7 +85,7 @@ pub struct VmInstance {
     serial: SerialPortState,
     platform_io: PlatformIoState,
     pci: PciBus,
-    usb: [uhci::Controller; 2],
+    usb: Vec<uhci::Controller>,
     ide: IdeController,
     display: vga::GuestFramebuffer,
     apic: ApicState,
@@ -113,6 +113,7 @@ pub struct MachineOptions<'a> {
     pub initrd: &'a str,
     pub cmdline: &'a str,
     pub disk: &'a str,
+    pub nics: [u8; 2],
     pub disk2: &'a str,
     pub iso: &'a str,
     pub boot_iso: bool,
@@ -310,6 +311,15 @@ fn start_with_plan(
     };
     boot_result?;
 
+    let mut pci = PciBus::default();
+    let mut usb = alloc::vec![uhci::Controller::default()];
+    if options.kernel.is_empty() {
+        usb.push(uhci::Controller::peripherals(options.nics[0], true)?);
+        if options.nics[1] != 0 {
+            pci.add_adapter();
+            usb.push(uhci::Controller::peripherals(options.nics[1], false)?);
+        }
+    }
     let ide = if !disk.is_empty() || !iso.is_empty() {
         let open = if options.read_only {
             IdeController::open_read_only(disk)
@@ -351,8 +361,8 @@ fn start_with_plan(
         halted: false,
         serial: SerialPortState::default(),
         platform_io,
-        pci: PciBus::default(),
-        usb: [uhci::Controller::default(), uhci::Controller::peripherals()],
+        pci,
+        usb,
         ide,
         display: vga::GuestFramebuffer::default(),
         apic: ApicState::default(),
@@ -756,7 +766,7 @@ fn handle_pci_io_exit(
         for (i, controller) in instance.usb.iter_mut().enumerate() {
             if let Some((base, _, _)) = instance
                 .pci
-                .usb(i == 1)
+                .usb(i)
                 .filter(|(base, _, _)| exit.io_port.wrapping_sub(*base) < 32)
             {
                 let v = controller.io(
@@ -833,9 +843,9 @@ fn inject_pending_device_irqs(
     // priority. Linux may assign the two IDE channels to different CPUs.
     let now = anyos_std::sys::uptime_ms();
     let [timer, ps2, rtc] = instance.platform_io.pending_irqs(now);
-    let mut usb = [None; 2];
+    let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {
-        if let Some((_, true, line)) = instance.pci.usb(i == 1) {
+        if let Some((_, true, line)) = instance.pci.usb(i) {
             if instance.guest_memory_addr != 0 {
                 // The serial vCPU loop owns the stopped guest at this point.
                 let ram = unsafe {
@@ -857,7 +867,7 @@ fn inject_pending_device_irqs(
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, serial, ata, cd, usb[0], usb[1]]
+    for line in [timer, ps2, rtc, serial, ata, cd, usb[0], usb[1], usb[2]]
         .into_iter()
         .flatten()
     {

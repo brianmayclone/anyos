@@ -57,7 +57,7 @@ fn udp(mac: &[u8], from: Ip, to: Ip, src: u16, dst: u16, data: &[u8]) -> Vec<u8>
     b.extend_from_slice(data);
     ip_packet(mac, from, to, 17, &b)
 }
-fn dhcp(data: &[u8]) -> Option<Vec<u8>> {
+fn dhcp(data: &[u8], server: Ip, client: Ip, routed: bool) -> Option<Vec<u8>> {
     if data.get(..3)? != [1, 1, 6] || data.get(236..240)? != [99, 130, 83, 99] {
         return None;
     }
@@ -76,7 +76,7 @@ fn dhcp(data: &[u8]) -> Option<Vec<u8>> {
         opts = &opts[1 + n..];
         match code {
             53 if n == 1 => kind = v[0],
-            54 if v != GATEWAY => return None,
+            54 if v != server => return None,
             _ => {}
         }
     }
@@ -88,21 +88,24 @@ fn dhcp(data: &[u8]) -> Option<Vec<u8>> {
     let mut r = data[..240].to_vec();
     r[0] = 2;
     r[12..236].fill(0);
-    r[16..20].copy_from_slice(&CLIENT);
-    r[20..24].copy_from_slice(&GATEWAY);
+    r[16..20].copy_from_slice(&client);
+    r[20..24].copy_from_slice(&server);
     r[28..34].copy_from_slice(&data[28..34]);
     r.extend_from_slice(&[53, 1, op, 54, 4]);
-    r.extend_from_slice(&GATEWAY);
-    r.extend_from_slice(&[51, 4, 0, 0, 0x0e, 0x10, 1, 4, 255, 255, 255, 0, 3, 4]);
-    r.extend_from_slice(&GATEWAY);
-    r.extend_from_slice(&[6, 4]);
-    r.extend_from_slice(&GATEWAY);
+    r.extend_from_slice(&server);
+    r.extend_from_slice(&[51, 4, 0, 0, 0x0e, 0x10, 1, 4, 255, 255, 255, 0]);
+    if routed {
+        r.extend_from_slice(&[3, 4]);
+        r.extend_from_slice(&server);
+        r.extend_from_slice(&[6, 4]);
+        r.extend_from_slice(&server);
+    }
     r.push(255);
     r.resize(300, 0);
-    Some(udp(&[255; 6], GATEWAY, BROADCAST, 67, 68, &r))
+    Some(udp(&[255; 6], server, BROADCAST, 67, 68, &r))
 }
-fn arp(b: &[u8]) -> Option<Vec<u8>> {
-    if b.get(14..22)? != [0, 1, 8, 0, 6, 4, 0, 1] || b.get(38..42)? != GATEWAY {
+fn arp(b: &[u8], server: Ip) -> Option<Vec<u8>> {
+    if b.get(14..22)? != [0, 1, 8, 0, 6, 4, 0, 1] || b.get(38..42)? != server {
         return None;
     }
     let mut r = vec![0; 60];
@@ -111,13 +114,22 @@ fn arp(b: &[u8]) -> Option<Vec<u8>> {
     r[12..21].copy_from_slice(&b[12..21]);
     r[21] = 2;
     r[22..28].copy_from_slice(&MAC);
-    r[28..32].copy_from_slice(&GATEWAY);
+    r[28..32].copy_from_slice(&server);
     r[32..42].copy_from_slice(&b[22..32]);
     Some(r)
 }
 pub(super) fn local(frame: &[u8]) -> Option<Vec<u8>> {
+    respond(frame, None)
+}
+pub(super) fn private(frame: &[u8], mac: [u8; 6]) -> Option<Vec<u8>> {
+    if frame.get(6..12)? != mac {
+        return None;
+    }
+    respond(frame, Some(mac))
+}
+fn respond(frame: &[u8], private: Option<[u8; 6]>) -> Option<Vec<u8>> {
     match frame.get(12..14)? {
-        [8, 6] => return arp(frame),
+        [8, 6] => return arp(frame, private.map_or(GATEWAY, |mac| [10, 32, mac[4], 1])),
         [8, 0] => {}
         _ => return None,
     }
@@ -130,9 +142,21 @@ pub(super) fn local(frame: &[u8]) -> Option<Vec<u8>> {
     }
     let p = &ip[20..];
     if ip[9] == 17 && p.len() >= 8 && short(p) == 68 && short(&p[2..]) == 67 {
-        return dhcp(p.get(8..short(&p[4..]) as usize)?);
+        let request = p.get(8..short(&p[4..]) as usize)?;
+        if let Some(mac) = private {
+            if request.get(28..34)? != mac {
+                return None;
+            }
+            return dhcp(
+                request,
+                [10, 32, mac[4], 1],
+                [10, 32, mac[4], mac[5]],
+                false,
+            );
+        }
+        return dhcp(request, GATEWAY, CLIENT, true);
     }
-    if ip[12..16] != CLIENT {
+    if private.is_some() || ip[12..16] != CLIENT {
         return None;
     }
     if ip[9] == 1
@@ -256,7 +280,24 @@ mod tests {
             )
         }
         req[241] = 9;
-        assert!(dhcp(&req).is_none())
+        assert!(dhcp(&req, GATEWAY, CLIENT, true).is_none())
+    }
+    #[test]
+    fn private_lan_does_not_replace_the_nat_route_or_dns() {
+        let mac = [2, 0x41, 0x56, 0x4d, 2, 17];
+        let mut req = vec![0; 240];
+        req[..3].copy_from_slice(&[1, 1, 6]);
+        req[28..34].copy_from_slice(&mac);
+        req[236..].copy_from_slice(&[99, 130, 83, 99]);
+        req.extend_from_slice(&[53, 1, 1, 255]);
+        let mut packet = udp(&[255; 6], [0; 4], BROADCAST, 68, 67, &req);
+        packet[6..12].copy_from_slice(&mac);
+        let reply = private(&packet, mac).unwrap();
+        assert_eq!(&reply[58..62], &[10, 32, 2, 17]);
+        assert_eq!(&reply[26..30], &[10, 32, 2, 1]);
+        assert_eq!(reply[42 + 240 + 3 + 6 + 6 + 6], 255);
+        packet[11] = 9;
+        assert!(private(&packet, mac).is_none());
     }
     #[test]
     fn router_answers_only_its_own_address() {

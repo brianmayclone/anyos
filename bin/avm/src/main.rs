@@ -193,6 +193,7 @@ fn boot(input: &str) -> Result<()> {
         cmdline: profile.append,
         disk: profile.disk,
         disk2: profile.disk2,
+        nics: profile.nics,
         iso: profile.iso,
         boot_iso: profile.boot_iso,
         read_only: false,
@@ -234,7 +235,7 @@ fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
             println!("{}", e.message());
             "cannot initialize VM"
         })?;
-        let network = if machine.kernel.is_empty() {
+        let network = if machine.kernel.is_empty() && machine.nics.contains(&1) {
             avm::vm::NetworkWorker::start()
         } else {
             None

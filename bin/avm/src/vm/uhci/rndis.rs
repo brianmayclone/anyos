@@ -24,6 +24,8 @@ fn value(b: &[u8], i: usize) -> Option<u32> {
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub(in crate::vm) struct Adapter {
     pub addr: u8,
+    #[cfg(not(target_os = "linux"))]
+    port: Option<alloc::rc::Rc<libavm::lan::Port>>,
     configured: bool,
     pending: Option<(u8, u8)>,
     reply: Vec<u8>,
@@ -43,12 +45,59 @@ pub(in crate::vm) struct Adapter {
 }
 impl Adapter {
     #[cfg(not(target_os = "linux"))]
+    pub(super) fn open(mode: u8) -> Result<Self, crate::errors::VmError> {
+        let mut adapter = Self::default();
+        if mode != 1 {
+            let lan = mode
+                .checked_sub(1)
+                .ok_or(crate::errors::VmError::InvalidArgument("invalid LAN"))?;
+            adapter.port = Some(alloc::rc::Rc::new(libavm::lan::Port::open(lan).ok_or(
+                crate::errors::VmError::BackendUnavailable("cannot connect to virtual LAN"),
+            )?));
+        }
+        Ok(adapter)
+    }
+    pub(super) fn reset(&mut self) {
+        *self = Self {
+            #[cfg(not(target_os = "linux"))]
+            port: self.port.take(),
+            ..Default::default()
+        }
+    }
+    fn mac(&self) -> [u8; 6] {
+        #[cfg(not(target_os = "linux"))]
+        if let Some(port) = &self.port {
+            return port.mac();
+        }
+        MAC
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn exchange(&mut self, now: u32) {
         if now == self.last || !self.configured {
             return;
         }
         self.last = now;
         let mut frames = core::mem::take(&mut self.outgoing);
+        if let Some(port) = self.port.clone() {
+            while let Some(frame) = frames.pop_front() {
+                if let Some(reply) = crate::vm::net::private(&frame, port.mac()) {
+                    self.receive(&reply);
+                } else {
+                    port.send(&frame);
+                }
+            }
+            self.outgoing = frames;
+            let mut buf = [0u8; 1518];
+            for _ in 0..(32 - self.rx.len()).min(8) {
+                let n = port.receive(&mut buf);
+                if n == 0 {
+                    break;
+                }
+                self.receive(&buf[..n]);
+            }
+            return;
+        }
         frames.retain(|f| {
             if let Some(reply) = crate::vm::net::local(f) {
                 self.receive(&reply);
@@ -88,7 +137,7 @@ impl Adapter {
             0x20101 => self.sent,
             0x20102 => self.received,
             0x20105 => self.dropped,
-            0x1010101 | 0x1010102 => return Some(MAC.to_vec()),
+            0x1010101 | 0x1010102 => return Some(self.mac().to_vec()),
             0x1010103 => return Some(self.multicast.clone()),
             0x1010104 => 32,
             _ => return None,

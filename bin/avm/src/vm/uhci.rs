@@ -20,6 +20,8 @@ pub(super) struct Controller {
     base: u32,
     sof: u8,
     port: [u16; 2],
+    peripheral: bool,
+    audio: bool,
     pub network: Option<rndis::Adapter>,
     speaker: audio::Speaker,
     devices: [Device; 2],
@@ -39,6 +41,8 @@ impl Default for Controller {
             base: 0,
             sof: 64,
             port: [0x1a3; 2],
+            peripheral: false,
+            audio: false,
             network: None,
             speaker: audio::Speaker::default(),
             devices: [Device::new(true), Device::new(false)],
@@ -63,10 +67,24 @@ fn write(ram: &mut [u8], addr: usize, data: u32) -> Option<()> {
 impl Controller {
     // The Windows UHCI driver scans only the two standard root ports.
     // Present a second host controller for full-speed peripherals.
-    pub fn peripherals() -> Self {
+    #[cfg(not(target_os = "linux"))]
+    pub fn peripherals(mode: u8, audio: bool) -> Result<Self, crate::errors::VmError> {
+        let network = if mode == 0 {
+            None
+        } else {
+            Some(rndis::Adapter::open(mode)?)
+        };
+        Ok(Self::with_ports(network, audio))
+    }
+    fn with_ports(network: Option<rndis::Adapter>, audio: bool) -> Self {
         Self {
-            port: [0x83; 2],
-            network: Some(Default::default()),
+            port: [
+                if network.is_some() { 0x83 } else { 0x80 },
+                if audio { 0x83 } else { 0x80 },
+            ],
+            peripheral: true,
+            audio,
+            network,
             ..Self::default()
         }
     }
@@ -120,8 +138,11 @@ impl Controller {
             0 => {
                 if let Some(v) = value {
                     if v & 6 != 0 {
-                        *self = if self.network.is_some() {
-                            Self::peripherals()
+                        *self = if self.peripheral {
+                            if let Some(adapter) = self.network.as_mut() {
+                                adapter.reset();
+                            }
+                            Self::with_ports(self.network.take(), self.audio)
                         } else {
                             Self::default()
                         };
@@ -177,9 +198,11 @@ impl Controller {
                     let mut flags = v & 0x1244;
                     if flags & 0x200 != 0 {
                         flags &= !4;
-                        if self.network.is_some() {
+                        if self.peripheral {
                             if p == 0 {
-                                self.network = Some(Default::default());
+                                if let Some(adapter) = self.network.as_mut() {
+                                    adapter.reset();
+                                }
                             } else {
                                 self.speaker = audio::Speaker::default();
                             }
@@ -213,7 +236,7 @@ impl Controller {
             self.frame = (self.frame + 1) & 2047;
         }
         #[cfg(not(target_os = "linux"))]
-        if elapsed != 0 && self.network.is_some() {
+        if elapsed != 0 && self.audio {
             self.speaker.flush(elapsed.min(8), |bytes| {
                 anyos_std::audio::audio_write(bytes) as usize
             });
@@ -257,10 +280,17 @@ impl Controller {
                 let data = ram.get_mut(start..start + len)?;
                 let address = ((token >> 8) & 127) as u8;
                 let mut result = Err(true);
-                if let Some(adapter) = self.network.as_mut() {
-                    if self.port[0] & 0x1204 == 4 && adapter.addr == address {
+                if self.peripheral {
+                    if let Some(adapter) = self
+                        .network
+                        .as_mut()
+                        .filter(|a| self.port[0] & 0x1204 == 4 && a.addr == address)
+                    {
                         result = adapter.transact(token as u8, ((token >> 15) & 15) as u8, data);
-                    } else if self.port[1] & 0x1204 == 4 && self.speaker.addr == address {
+                    } else if self.audio
+                        && self.port[1] & 0x1204 == 4
+                        && self.speaker.addr == address
+                    {
                         result =
                             self.speaker
                                 .transact(token as u8, ((token >> 15) & 15) as u8, data);

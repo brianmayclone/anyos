@@ -47,8 +47,8 @@ impl Default for PciBus {
         bus.devices.push(PciDevice::host_bridge());
         bus.devices.push(PciDevice::isa_bridge());
         bus.devices.push(PciDevice::piix_ide());
-        bus.devices.push(PciDevice::piix_usb(false));
-        bus.devices.push(PciDevice::piix_usb(true));
+        bus.devices.push(PciDevice::piix_usb(0));
+        bus.devices.push(PciDevice::piix_usb(1));
         bus.devices.push(PciDevice::power_management());
         bus.devices.push(PciDevice::bochs_vga());
         bus
@@ -65,14 +65,18 @@ impl PciBus {
             .then_some((base, dev.config[4] & 4 != 0))
     }
 
-    pub(super) fn usb(&self, second: bool) -> Option<(u16, bool, Option<u8>)> {
-        let dev = if second {
-            self.find_device(0, 3, 0)?
+    pub(super) fn add_adapter(&mut self) {
+        self.devices.push(PciDevice::piix_usb(2));
+    }
+
+    pub(super) fn usb(&self, index: usize) -> Option<(u16, bool, Option<u8>)> {
+        let dev = if index > 0 {
+            self.find_device(0, 2 + index as u8, 0)?
         } else {
             self.find_device(0, 1, 2)?
         };
         let base = u16::try_from(dev.bars[4].value).ok()? & !31;
-        let irq = self.find_device(0, 1, 0)?.config[if second { 0x62 } else { 0x63 }];
+        let irq = self.find_device(0, 1, 0)?.config[*[0x63, 0x62, 0x63].get(index)?];
         let line =
             (matches!(irq, 3..=7 | 9..=12 | 14..=15) && dev.config[5] & 4 == 0).then_some(irq);
         (dev.config[4] & 1 != 0 && base != 0 && !dev.bars[4].probe).then_some((
@@ -200,9 +204,9 @@ impl PciDevice {
         dev
     }
 
-    fn piix_usb(second: bool) -> Self {
-        let mut dev = if second {
-            Self::new(0, 3, 0)
+    fn piix_usb(index: u8) -> Self {
+        let mut dev = if index > 0 {
+            Self::new(0, 2 + index, 0)
         } else {
             Self::new(0, 1, 2)
         };
@@ -219,7 +223,7 @@ impl PciDevice {
             size_mask: 0xffff_ffe1,
             probe: false,
         };
-        dev.write_rw16(0x3c, if second { 0x010b } else { 0x040b }, 255);
+        dev.write_rw16(0x3c, if index > 0 { 0x010b } else { 0x040b }, 255);
         dev.write_ro8(0x60, 0x10);
         dev.write_rw16(0xc0, 0, 0x2000);
         dev

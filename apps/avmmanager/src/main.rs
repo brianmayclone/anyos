@@ -10,9 +10,9 @@ mod download;
 mod header;
 mod import;
 mod input;
-mod shortcuts;
 mod io;
 mod model;
+mod shortcuts;
 #[path = "../../../bin/avm/src/transfer.rs"]
 mod transfer;
 mod viewport;
@@ -313,6 +313,11 @@ impl App {
         h.cpus.set_text(&format!("{}", vm.cpus));
         h.disks[0].set_text(&vm.disk);
         h.disks[1].set_text(&vm.disk2);
+        for i in 0..2 {
+            h.nics[i].set_state(vm.nics[i] as u32);
+            h.nics[i].set_visible(!direct);
+            h.nic_labels[i].set_visible(!direct);
+        }
         h.order.set_visible(!direct);
         h.order_label.set_visible(!direct);
         h.order.set_state(if vm.iso_first { 0 } else { 1 });
@@ -405,6 +410,7 @@ impl App {
             append: value(self.media.append),
             disk: value(self.hw.disks[0]),
             disk2: value(self.hw.disks[1]),
+            nics: core::array::from_fn(|i| self.hw.nics[i].get_state() as u8),
             cpus: value(self.hw.cpus).parse().unwrap_or(0),
             ram: model::RAM
                 .get(self.hw.ram.get_state() as usize)

@@ -16,6 +16,7 @@ pub struct Profile<'a> {
     pub disk2: &'a str,
     pub iso: &'a str,
     pub boot_iso: bool,
+    pub nics: [u8; 2],
 }
 
 impl<'a> Profile<'a> {
@@ -31,6 +32,7 @@ impl<'a> Profile<'a> {
             disk2: "",
             iso: "",
             boot_iso: false,
+            nics: [1, 0],
         };
         let mut seen = 0u32;
         for line in raw
@@ -84,6 +86,16 @@ impl<'a> Profile<'a> {
                         _ => return Err("boot must be disk or iso"),
                     };
                     256
+                }
+                "nics" => {
+                    let [a @ b'0'..=b'3', b',', b @ b'0'..=b'3'] = value.as_bytes() else {
+                        return Err("invalid network adapters");
+                    };
+                    if *a != b'0' && a == b {
+                        return Err("duplicate network");
+                    }
+                    profile.nics = [a - b'0', b - b'0'];
+                    1024
                 }
                 "display_shm" => {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;

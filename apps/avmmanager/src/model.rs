@@ -53,6 +53,7 @@ pub struct Machine {
     pub initrd: String,
     pub disk: String,
     pub disk2: String,
+    pub nics: [u8; 2],
     pub append: String,
     pub ram: u32,
     pub cpus: u32,
@@ -71,7 +72,10 @@ impl Machine {
         vm.source = source;
         vm.name = String::from(base);
         let mut n = 2;
-        while existing.iter().any(|m| m.name.eq_ignore_ascii_case(&vm.name)) {
+        while existing
+            .iter()
+            .any(|m| m.name.eq_ignore_ascii_case(&vm.name))
+        {
             vm.name = format!("{} {}", base, n);
             n += 1;
         }
@@ -93,6 +97,7 @@ impl Machine {
             initrd: String::new(),
             disk: String::new(),
             disk2: String::new(),
+            nics: [1, 0],
             append: String::new(),
             ram: 256,
             cpus: 1,
@@ -127,6 +132,9 @@ impl Machine {
         }
         if self.append.len() > 192 || !clean(&self.append) {
             return Err("Check the kernel arguments.");
+        }
+        if self.nics.iter().any(|&v| v > 3) || self.nics[0] != 0 && self.nics[0] == self.nics[1] {
+            return Err("Choose a different network for each adapter.");
         }
         let paths = self.paths();
         for (i, p) in paths.iter().enumerate() {
@@ -190,6 +198,9 @@ impl Machine {
     pub fn boot_config(&self) -> Result<String, &'static str> {
         self.validate()?;
         let mut out = format!("memory={}\ncpus={}\n", self.ram, self.cpus);
+        if self.source != Source::Kernel && self.nics != [1, 0] {
+            let _ = writeln!(out, "nics={},{}", self.nics[0], self.nics[1]);
+        }
         for (key, value) in [("disk", &self.disk), ("disk2", &self.disk2)] {
             if !value.is_empty() {
                 let _ = writeln!(out, "{}={}", key, value);
@@ -235,6 +246,9 @@ pub fn encode(vms: &[Machine]) -> String {
                 let _ = write!(s, "{:02x}", byte);
             }
         }
+        if vm.nics != [1, 0] {
+            let _ = write!(s, ":n{}{}", vm.nics[0], vm.nics[1]);
+        }
     }
     s
 }
@@ -276,6 +290,11 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             disk: unhex(f.next()?)?,
             disk2: unhex(f.next()?)?,
             append: unhex(f.next()?)?,
+            nics: match f.next().map(str::as_bytes) {
+                None => [1, 0],
+                Some([b'n', x @ b'0'..=b'3', y @ b'0'..=b'3']) => [x - b'0', y - b'0'],
+                _ => return None,
+            },
         };
         if f.next().is_some() || vm.validate().is_err() {
             return None;

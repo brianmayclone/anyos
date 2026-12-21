@@ -477,3 +477,32 @@ fn desktop_shortcuts_send_guest_scans_and_release_modifiers_in_reverse() {
     );
     assert!(events(u32::MAX).is_empty());
 }
+
+#[path = "../bin/avm/src/profile.rs"]
+mod profile;
+
+#[test]
+fn profiles_preserve_two_distinct_network_adapters() {
+    for first in 0..4 {
+        for second in 0..4 {
+            let vm = Machine {
+                nics: [first, second],
+                ..installer()
+            };
+            let encoded = encode(&[vm.clone()]);
+            if first == second && first != 0 {
+                assert!(vm.boot_config().is_err());
+                assert!(decode(&encoded).is_none());
+                continue;
+            }
+            assert_eq!(decode(&encoded), Some(vec![vm.clone()]));
+            assert_eq!(
+                profile::Profile::parse(&vm.boot_config().unwrap()).unwrap().nics,
+                vm.nics
+            );
+        }
+    }
+    for value in ["1,1", "3,3", "2,4", "", "2,0,1", "NAT"] {
+        assert!(profile::Profile::parse(&format!("disk=/d\nnics={value}")).is_err());
+    }
+}

@@ -580,6 +580,8 @@ pub struct Hardware {
     pub cpus: ui::TextField,
     pub disks: [ui::TextField; 2],
     pub order: ui::SegmentedControl,
+    pub nics: [ui::SegmentedControl; 2],
+    pub nic_labels: [ui::Label; 2],
     pub order_label: ui::Label,
     pub direct: ui::Label,
     pub save: ui::Button,
@@ -614,6 +616,26 @@ impl Hardware {
             plain(&p, 508, y + 27, 68, t("New…"), move || app().disk(i));
             f
         });
+        let nic_labels = core::array::from_fn(|i| {
+            label(
+                &p,
+                L + i as i32 * 243,
+                287,
+                232,
+                t(if i == 0 {
+                    "Network adapter 1"
+                } else {
+                    "Network adapter 2"
+                }),
+                13,
+                colors().text,
+            )
+        });
+        let nics = core::array::from_fn(|i| {
+            let modes = ui::SegmentedControl::new(t("Off|NAT|LAN 1|LAN 2"));
+            attach(&p, &modes, L + i as i32 * 243, 312, 232, 30);
+            modes
+        });
         let order_label = label(&p, L, 226, 475, t("Start first from"), 13, colors().text);
         let order = ui::SegmentedControl::new(t("ISO image|System disk"));
         attach(&p, &order, L, 253, 340, 30);
@@ -639,6 +661,8 @@ impl Hardware {
             disks,
             order,
             order_label,
+            nics,
+            nic_labels,
             direct,
             save,
         }
