@@ -556,6 +556,11 @@ impl Controls {
                 .map(|ch| ch.hwnd);
         }
         if op == CREATE_CONTROL && self.children.len() < CONTROL_LIMIT as usize {
+            // CW_USEDEFAULT applies to overlapped windows only. For child
+            // windows it resets both values in the position or size pair.
+            const DEFAULT: u32 = i32::MIN as u32;
+            let (c, d) = if c == DEFAULT { (0, 0) } else { (c, d) };
+            let (e, f) = if e == DEFAULT { (0, 0) } else { (e, f) };
             let kind = a & 0xff;
             let parent_view = if kind == TOOLTIP {
                 if target != self.parent && !self.children.iter().any(|ch| ch.hwnd == target) {

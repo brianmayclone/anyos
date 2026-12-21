@@ -497,8 +497,15 @@ void mainCRTStartup(void) {
 #ifdef TEST_MOUSE
     check_tracking(root);
 #endif
-    host = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, root, 98, module, 0);
+    // CW_USEDEFAULT resets child position and size pairs, including nonzero
+    // values in the ignored y/height slots. The child remains resizable.
+    host = CreateWindowExW(0, atom, NULL, 0x50000000, (int)0x80000000u, 42,
+                           (int)0x80000000u, 73, root, 98, module, 0);
     if (!host) ExitProcess(9);
+    int top_left[2] = {0, 0}, initial[4];
+    if (!ClientToScreen(root, top_left) || !GetWindowRect(host, initial) ||
+        initial[0] != top_left[0] || initial[1] != top_left[1] ||
+        initial[2] != initial[0] || initial[3] != initial[1]) ExitProcess(99);
     U child_ex = 0;
 #ifdef TEST_LAYER
     child_ex = 0x00280000;
