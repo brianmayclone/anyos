@@ -634,6 +634,11 @@ EXPORT int _strnicmp(const char *a, const char *b, size_t count) {
     }
     return 0;
 }
+// WXE currently exposes only the C locale.
+EXPORT int _strnicmp_l(const char *a, const char *b, size_t count, const void *locale) {
+    (void)locale;
+    return _strnicmp(a, b, count);
+}
 EXPORT int _stricmp(const char *a, const char *b) {
     return _strnicmp(a, b, SIZE_MAX);
 }

@@ -30,6 +30,9 @@ IMPORT double round(double);
 IMPORT double log(double);
 IMPORT double log10(double);
 IMPORT double exp(double);
+IMPORT int _strnicmp_l(const char *, const char *, size_t, const void *);
+IMPORT double _strtod_l(const char *, char **, const void *);
+IMPORT double atof(const char *);
 IMPORT double strtod(const char *, char **);
 IMPORT double wcstod(const Unit *, Unit **);
 IMPORT int rand_s(unsigned *);
@@ -43,6 +46,13 @@ static int test_crt_numbers(void) {
     double (*parse_double)(const char *) = GetProcAddress(LoadLibraryA("msvcrt.dll"), "atof");
     if (!parse_double || parse_double("  -1.25e2px") != -125.0 || parse_double(".5") != 0.5 ||
         parse_double("invalid") != 0.0) return 2815;
+    // A non-matching metadata key must not be interpreted as an ICC profile.
+    char *suffix = NULL;
+    if (_strnicmp_l("ICCProfile", "iccprofile", 10, NULL) ||
+        _strnicmp_l("ICCProfile", "iccprefix", 10, NULL) <= 0 ||
+        _strnicmp_l("Map", "map2", 3, NULL) ||
+        _strtod_l("1.25e2px", &suffix, NULL) != 125.0 || !suffix || *suffix != 'p' ||
+        atof("  -3.25") != -3.25) return 2824;
     // Exercise the heap API-set imports used by aligned C++ operator new.
     unsigned char *aligned = _aligned_malloc(129, 64);
     if (!aligned || ((uintptr_t)aligned & 63)) return 2293;
