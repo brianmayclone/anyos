@@ -607,6 +607,7 @@ fn install_wxe_process_block(
         pd: pd_phys.as_u64(),
         peb_base: WXE_PEB_BASE,
         teb_base: WXE_TEB_BASE,
+        main_stack: (stack_bottom, stack_top),
         main_image_base: info.image_base,
         command_line_a: WXE_CMDLINE_A_ADDR,
         command_line_w: WXE_CMDLINE_W_ADDR,

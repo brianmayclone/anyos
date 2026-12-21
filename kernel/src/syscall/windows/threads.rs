@@ -73,6 +73,14 @@ pub(super) struct Workers {
 }
 
 impl Workers {
+    pub(super) fn stack_bounds(&self, page: u64) -> Option<(u64, u64)> {
+        self.running.iter().find_map(|worker| {
+            let top = worker.storage.start + worker.storage.size;
+            let bottom = top - worker.stack_size;
+            (bottom..top).contains(&page).then_some((bottom, top))
+        })
+    }
+
     pub(super) fn worker_ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.running.iter().map(|worker| worker.tid)
     }
@@ -100,6 +108,7 @@ pub(super) struct Worker {
     suspended: AtomicBool,
     status: AtomicU32,
     storage: Storage,
+    stack_size: u64,
     late_tls: Spinlock<Vec<Storage>>,
 }
 
@@ -411,6 +420,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
         suspended: AtomicBool::new(suspended),
         status: AtomicU32::new(STILL_ACTIVE),
         storage,
+        stack_size: stack,
         late_tls: Spinlock::new(Vec::new()),
     });
     let handle = handles::open(handles::Object::Thread {

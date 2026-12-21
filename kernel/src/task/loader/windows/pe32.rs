@@ -633,6 +633,7 @@ pub(super) fn load(
         pd: pd.as_u64(),
         peb_base: TEB + 0x1000,
         teb_base: TEB,
+        main_stack: (bottom, stack),
         main_image_base: info.image_base,
         command_line_a: TEB + 0x3000,
         command_line_w: TEB + 0x3800,

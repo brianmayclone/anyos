@@ -182,6 +182,7 @@ pub struct WxeProcessInit {
     pub pd: u64,
     pub peb_base: u64,
     pub teb_base: u64,
+    pub main_stack: (u64, u64),
     pub main_image_base: u64,
     pub command_line_a: u64,
     pub command_line_w: u64,
@@ -214,6 +215,7 @@ struct WxeProcessState {
     pd: u64,
     peb_base: u64,
     teb_base: u64,
+    main_stack: (u64, u64),
     main_image_base: u64,
     command_line_a: u64,
     command_line_w: u64,
@@ -274,6 +276,7 @@ pub fn register_process(init: WxeProcessInit) {
         pd: init.pd,
         peb_base: init.peb_base,
         teb_base: init.teb_base,
+        main_stack: init.main_stack,
         main_image_base: init.main_image_base,
         command_line_a: init.command_line_a,
         command_line_w: init.command_line_w,
@@ -1438,6 +1441,22 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         .and_then(|pd| crate::memory::vma::reservation::query(pd, page));
     #[cfg(target_arch = "x86_64")]
     let region = region.or_else(|| sections::query_fixed(page));
+    // The PE loader maps the user stack eagerly, outside the private
+    // reservation allocator. Use kernel-owned limits, never the writable
+    // TEB fields. Exclude the guard and each worker's TLS/TEB storage.
+    #[cfg(target_arch = "x86_64")]
+    let region = region.or_else(|| {
+        let pd = current_process_pd()?;
+        let processes = WXE_PROCESSES.lock();
+        let process = processes.iter().find(|p| p.pd == pd)?;
+        let (low, high) = process.main_stack;
+        let (start, end) = if (low..high).contains(&page) {
+            (low, high)
+        } else {
+            process.workers.stack_bounds(page)?
+        };
+        Some((start, end, 4, 4, false)) // PAGE_READWRITE, MEM_PRIVATE
+    });
     if let Some((allocation, end, initial, protection, mapped)) = region {
         if len < 48 { return 0; }
         let mut info = [0; 48];
