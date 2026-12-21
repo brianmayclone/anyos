@@ -12,6 +12,7 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 mod cpuid;
+mod io;
 mod msr;
 
 pub(super) const FD: u16 = 0x360;
@@ -37,7 +38,7 @@ impl Drop for Vm {
 enum Object {
     System,
     Machine(Arc<Vm>),
-    Cpu(Arc<Vm>, u32, AtomicBool, shm::Object),
+    Cpu(Arc<Vm>, u32, AtomicBool, io::RunState),
 }
 struct Handle {
     id: u32,
@@ -227,7 +228,12 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
                     linux_err(EINVAL)
                 } else {
                     install(
-                        Object::Cpu(vm.clone(), arg as u32, AtomicBool::new(false), page),
+                        Object::Cpu(
+                            vm.clone(),
+                            arg as u32,
+                            AtomicBool::new(false),
+                            io::RunState::new(page),
+                        ),
                         true,
                     )
                 }
@@ -244,6 +250,7 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
                 0xc008ae88 | 0x4008ae89 if virt::virt_type() == virt::VirtType::Svm => {
                     msr::access(vm.id, *cpu, arg, cmd == 0x4008ae89)
                 }
+                0x81a0ae8c | 0x41a0ae8d => io::fpu(vm.id, *cpu, arg, cmd == 0x41a0ae8d),
                 0x8004ae98 => mp_state(vm.id, *cpu, arg, false),
                 0x4004ae99 => mp_state(vm.id, *cpu, arg, true),
                 0xae80 if arg == 0 => run(vm.id, *cpu, page),
@@ -412,16 +419,19 @@ pub(super) fn mmap(
     if vm.owner != owner() || !shared || prot & !3 != 0 {
         return linux_err(EINVAL);
     }
-    memory::map_shm_object(page, addr, len, fixed, prot, offset, true, None)
+    memory::map_shm_object(&page.page, addr, len, fixed, prot, offset, true, None)
 }
 
 /// The run page is shared with userspace. Access individual ABI fields
 /// through the owned frame, never through an mmap address that can go stale.
-fn run(id: u32, cpu: u32, page: &shm::Object) -> u64 {
+fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
     use virt::exit_reason as reason;
-    let Some(ptr) = crate::memory::physmap::phys_to_virt(page.frames()[0]) else {
+    let Some(ptr) = crate::memory::physmap::phys_to_virt(page.page.frames()[0]) else {
         return linux_err(EIO);
     };
+    if let Err(e) = page.complete(id, cpu) {
+        return e;
+    }
     if unsafe { ptr.add(1).read_volatile() } != 0 {
         return linux_err(EINTR);
     }
@@ -439,6 +449,7 @@ fn run(id: u32, cpu: u32, page: &shm::Object) -> u64 {
         return linux_err(EIO);
     };
     let code: u32 = match exit.reason {
+        reason::IO_INSTRUCTION => return page.io(ptr, &exit),
         reason::HLT_EMULATED => 5,
         reason::SHUTDOWN | reason::TRIPLE_FAULT => 8,
         reason::PREEMPTION_TIMER

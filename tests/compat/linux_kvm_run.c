@@ -75,7 +75,7 @@ static int set_msr(int sys, int cpu) {
     return 0;
 }
 
-enum probe { MOV, CPUID, RDMSR };
+enum probe { MOV, CPUID, RDMSR, PIO };
 
 static int run_guest(int shared, enum probe op) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
@@ -147,7 +147,22 @@ static int run_guest(int shared, enum probe op) {
     CHECK(ioctl(cpu, KVM_GET_MP_STATE, &mp) == 0);
     CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
     CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
-    if (op == RDMSR) {
+    if (op == PIO) {
+        struct kvm_fpu fpu = {0};
+        CHECK(ioctl(cpu, KVM_GET_FPU, &fpu) == 0);
+        // Some Linux hosts leave the legacy MXCSR field zero with XSAVE.
+        int has_mxcsr = fpu.mxcsr != 0;
+        fpu.xmm[12][5] = 77;
+        fpu.mxcsr = 0x1f80;
+        CHECK(ioctl(cpu, KVM_SET_FPU, &fpu) == 0);
+        memset(&fpu, 0, sizeof(fpu));
+        CHECK(ioctl(cpu, KVM_GET_FPU, &fpu) == 0);
+        CHECK(fpu.xmm[12][5] == 77);
+        if (has_mxcsr) CHECK(fpu.mxcsr == 0x1f80);
+        // mov ax,0x8f; out 0x70,al; in al,0x71; hlt
+        unsigned char query[] = {0xb8, 0x8f, 0, 0xe6, 0x70, 0xe4, 0x71, 0xf4};
+        memcpy(ram + bytes - 16, query, sizeof(query));
+    } else if (op == RDMSR) {
         CHECK(set_msr(sys, cpu) == 0);
         // mov ecx,0x174; rdmsr; hlt
         unsigned char query[] = {0x66, 0xb9, 0x74, 1, 0, 0, 0x0f, 0x32, 0xf4};
@@ -163,9 +178,24 @@ static int run_guest(int shared, enum probe op) {
     run->immediate_exit = 1;
     CHECK(ioctl(cpu, KVM_RUN, 0) == -1 && errno == EINTR);
     run->immediate_exit = 0;
-    int rc;
+    int rc, ports = 0;
     for (int i = 0; i < 128; i++) {
         rc = ioctl(cpu, KVM_RUN, 0);
+        if (rc == 0 && run->exit_reason == KVM_EXIT_IO) {
+            CHECK(op == PIO && run->io.size == 1 && run->io.count == 1);
+            CHECK(run->io.data_offset < (size_t)size);
+            unsigned char *data = (unsigned char *)run + run->io.data_offset;
+            if (ports == 0) {
+                CHECK(run->io.direction == KVM_EXIT_IO_OUT && run->io.port == 0x70);
+                CHECK(*data == 0x8f);
+            } else {
+                CHECK(ports == 1);
+                CHECK(run->io.direction == KVM_EXIT_IO_IN && run->io.port == 0x71);
+                *data = 42;
+            }
+            ports++;
+            continue;
+        }
         if (rc != -1 || errno != EINTR) break;
     }
     CHECK(rc == 0);
@@ -182,7 +212,8 @@ static int run_guest(int shared, enum probe op) {
     }
     struct kvm_regs regs = {0};
     CHECK(ioctl(cpu, KVM_GET_REGS, &regs) == 0);
-    CHECK(regs.rax == 42 && regs.rip == (op == MOV ? 0xfff4 : 0xfff9));
+    CHECK(ports == (op == PIO ? 2 : 0));
+    CHECK(regs.rax == 42 && regs.rip == (op == MOV ? 0xfff4 : op == PIO ? 0xfff8 : 0xfff9));
     CHECK(munmap(run, size) == 0 && munmap(ram, bytes) == 0);
     CHECK(close(cpu) == 0 && close(vm) == 0 && close(sys) == 0);
     return 0;
@@ -193,5 +224,6 @@ int main(void) {
     CHECK(run_guest(0, MOV) == 0);
     CHECK(run_guest(1, CPUID) == 0);
     CHECK(run_guest(1, RDMSR) == 0);
+    CHECK(run_guest(1, PIO) == 0);
     puts("LXE_KVM_RUN_OK");
 }
