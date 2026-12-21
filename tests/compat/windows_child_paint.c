@@ -62,10 +62,10 @@ API int TranslateMessage(const void *);
 API short GetKeyState(int);
 API int GetKeyboardState(unsigned char *);
 API int PostMessageW(H, U, H, H);
-static int key_is_down(int down) {
+static int key_is_down(U vk, int down) {
     unsigned char keys[256];
-    return GetKeyboardState(keys) && keys['A'] == (down ? 0x80 : 0) &&
-           (GetKeyState('A') < 0) == down;
+    return GetKeyboardState(keys) && keys[vk] == (down ? 0x80 : 0) &&
+           (GetKeyState(vk) < 0) == down;
 }
 #ifdef TEST_CAPS_LOCK
 // Toggle Caps Lock twice before sending the two normal A keystrokes.
@@ -106,13 +106,18 @@ static void unicode_probe(H expected) {
     if (!dc || !TextOutW(dc, 2, 4, received, 5) || !ReleaseDC(expected, dc)) ExitProcess(43);
 }
 #endif
-// Send a single A key after the green child appears. The native key
-// and translated character must stay with the moved window. Send A again
+// For --comma send one comma to the initial window. For other probes,
+// send A after the green child appears and send A again
 // after it is destroyed to verify routing returns to the root.
 static void key_probe(H expected) {
+#ifdef TEST_COMMA
+    const U vk = 0xbc, ch = ','; // VK_OEM_COMMA
+#else
+    const U vk = 'A', ch = 'a';
+#endif
     H posted[6];
-    if (!PostMessageW(expected, 0x100, 'A', 1) ||
-        !PeekMessageW(posted, expected, 0x100, 0x100, 1) || !key_is_down(0)) ExitProcess(32);
+    if (!PostMessageW(expected, 0x100, vk, 1) ||
+        !PeekMessageW(posted, expected, 0x100, 0x100, 1) || !key_is_down(vk, 0)) ExitProcess(32);
     U seen = 0;
     for (U attempts = 0; attempts < 800 && seen != 7; ++attempts) {
         H message[6];
@@ -120,19 +125,19 @@ static void key_probe(H expected) {
             Sleep(10);
             continue;
         }
-        if (!key_is_down((seen & 3) == 1) ||
+        if (!key_is_down(vk, (seen & 3) == 1) ||
             !PeekMessageW(message, 0, 0x100, 0x102, 1)) ExitProcess(33);
         if (message[0] != expected) ExitProcess(29);
-        if (message[1] == 0x100 && message[2] == 'A') {
-            if (!key_is_down(1)) ExitProcess(34);
+        if (message[1] == 0x100 && message[2] == vk) {
+            if (!key_is_down(vk, 1)) ExitProcess(34);
             seen |= 1;
             if (!TranslateMessage(message)) ExitProcess(30);
         }
-        if (message[1] == 0x101 && message[2] == 'A') {
-            if (!key_is_down(0)) ExitProcess(35);
+        if (message[1] == 0x101 && message[2] == vk) {
+            if (!key_is_down(vk, 0)) ExitProcess(35);
             seen |= 2;
         }
-        if (message[1] == 0x102 && message[2] == 'a') seen |= 4;
+        if (message[1] == 0x102 && message[2] == ch) seen |= 4;
     }
     if (seen != 7) ExitProcess(31);
 }
@@ -451,6 +456,11 @@ void mainCRTStartup(void) {
     H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 160, 160, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
+#ifdef TEST_COMMA
+    key_probe(root);
+    DestroyWindow(root);
+    ExitProcess(0);
+#endif
 #ifdef TEST_ALIGNED
     API H SendMessageW(H,U,H,H);
     static const W body[] = L"Select text across a wrapped line. Grüße, Straße, € und Öl.";

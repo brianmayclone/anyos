@@ -29,6 +29,7 @@ if [[ ${2:-} == --layer ]]; then extra+=(-DTEST_LAYER); fi
 if [[ ${2:-} == --print ]]; then extra+=(-DTEST_PRINT); fi
 if [[ ${2:-} == --aligned ]]; then extra+=(-DTEST_ALIGNED); fi
 if [[ ${2:-} == --mouse ]]; then extra+=(-DTEST_MOUSE); fi
+if [[ ${2:-} == --comma ]]; then extra+=(-DTEST_KEYBOARD -DTEST_COMMA); fi
 if [[ ${2:-} == --keyboard ]]; then extra+=(-DTEST_KEYBOARD); fi
 if [[ ${2:-} == --unicode ]]; then extra+=(-DTEST_KEYBOARD -DTEST_UNICODE); fi
 if [[ ${2:-} == --caps-lock ]]; then extra+=(-DTEST_KEYBOARD -DTEST_CAPS_LOCK); fi

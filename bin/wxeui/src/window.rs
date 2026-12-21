@@ -195,6 +195,7 @@ pub fn run(args: &str) {
             0x1d if k.char_code == 0 => 0x11,
             0x38 if k.char_code == 0 => 0x12,
             _ if k.char_code == b'+' as u32 => 0xbb, // VK_OEM_PLUS
+            _ if k.char_code == b',' as u32 => 0xbc, // VK_OEM_COMMA
             _ if k.char_code == b'-' as u32 => 0xbd,
             _ if k.char_code == b'.' as u32 => 0xbe,
             _ if k.char_code == 0 && (1..=127).contains(&k.keycode) => (k.keycode as u8).to_ascii_uppercase() as u32,
