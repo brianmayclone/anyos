@@ -330,10 +330,36 @@ dialog.onkeydown = e => {
   }
   e.preventDefault();
 };
+// Leave HTTP connections free for polling and focus even if every image stalls.
+// Queue each card only once, always resolving its latest frame when dispatched.
+const waiting = new Set();
+let inflight = 0;
+function releaseFrame(item) {
+  const image = item.pending;
+  if (!image) return;
+  item.pending = null;
+  image.onload = image.onerror = null;
+  clearTimeout(item.timer);
+  inflight--;
+}
+function cancelFrame(item) {
+  waiting.delete(item);
+  const image = item.pending;
+  if (!image) return;
+  releaseFrame(item);
+  image.removeAttribute('src');
+}
+function pumpFrames() {
+  while (inflight < 4 && waiting.size && !document.hidden) {
+    const item = waiting.values().next().value;
+    waiting.delete(item);
+    if (machines.get(item.vm.id) === item) updateFrame(item,performance.now());
+  }
+}
 function updateFrame(item, now) {
   const {vm,screen} = item;
   if (!vm.frame || !Number.isFinite(vm.age)) {
-    item.pending = null;
+    cancelFrame(item);
     item.failed = false;
     if (item.shown) return;
     item.placeholder.querySelector('span').textContent = vm.running ? 'Waiting for first frame' : 'No snapshot available';
@@ -342,16 +368,27 @@ function updateFrame(item, now) {
   }
   const captured = now - vm.age*1000;
   if (vm.frame === item.shown) { item.captured = captured; return; }
-  if (item.pending && now - item.started < 5000) return;
+  if (item.pending) return;
+  if (inflight >= 4) {
+    waiting.add(item);
+    return;
+  }
   const url = new URL(vm.frame, document.baseURI);
   if (url.origin !== location.origin) return;
   const image = new Image();
   item.pending = image;
-  item.started = now;
+  inflight++;
+  item.timer = setTimeout(() => {
+    if (item.pending !== image) return;
+    cancelFrame(item);
+    item.failed = true;
+    pumpFrames();
+  },5000);
   image.alt = '';
   image.onload = image.onerror = event => {
     if (item.pending !== image || machines.get(vm.id) !== item) return;
-    item.pending = null;
+    releaseFrame(item);
+    pumpFrames();
     item.failed = event.type === 'error';
     if (!item.failed) {
       item.shown = vm.frame;
@@ -377,6 +414,7 @@ function render(vms, requested) {
   for (const [id,item] of machines) {
     if (ids.has(id)) continue;
     if (id === selected) dialog.close();
+    cancelFrame(item);
     item.card.remove();
     machines.delete(id);
   }
@@ -390,6 +428,7 @@ function render(vms, requested) {
     }
     acceptFrame(machines.get(vm.id),vm,requested);
   }
+  pumpFrames();
   $('#next').disabled = $('#prev').disabled = machines.size < 2;
   grid.style.setProperty('--width',machines.size <= 2 ? '510px' : machines.size <= 6 ? '390px' : '300px');
   $('#empty').hidden = machines.size > 0;
