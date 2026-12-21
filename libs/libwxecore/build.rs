@@ -518,8 +518,8 @@ fn build_msi_host(dir: &std::path::Path) {
     println!("cargo:rerun-if-changed=msi_host.h");
     println!("cargo:rerun-if-changed=msi_io.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    println!("cargo:rerun-if-changed=win32/msi_host_action.s");
     for (dll, name) in [
-        ("Action", ""),
         ("kernel32", "ExitProcess"),
         ("msi", "WxeMsiActionHost"),
     ] {
@@ -534,11 +534,15 @@ fn build_msi_host(dir: &std::path::Path) {
         .args(["-f", "win32", "win32/msi_host.asm", "-o"])
         .arg(dir.join("host.obj"))
         .status().expect("assembling the PE32 MSI host").success());
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=i686-pc-windows-msvc", "-c", "win32/msi_host_action.s", "-o"])
+        .arg(dir.join("host-action.obj"))
+        .status().expect("assembling the PE32 MSI host Action.dll import").success());
     assert!(Command::new(&linker)
         .current_dir(dir)
         .args(["/machine:x86", "/nodefaultlib", "/entry:entry", "/safeseh:no",
-               "/timestamp:0", "/subsystem:console", "/include:__IMPORT_DESCRIPTOR_Action",
-               "/out:host.exe", "host.obj", "host-Action.lib", "host-msi.lib", "host-kernel32.lib"])
+               "/timestamp:0", "/subsystem:console",
+               "/out:host.exe", "host.obj", "host-action.obj", "host-msi.lib", "host-kernel32.lib"])
         .status().expect("linking the PE32 MSI host").success());
     let bytes = std::fs::read(dir.join("host.exe")).unwrap();
     let data = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
