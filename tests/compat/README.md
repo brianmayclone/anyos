@@ -329,7 +329,9 @@ Der erste Test verlangt eine Versionsnummer und Exitcode 0. Nur mit
 `--render` startet danach ein zweiter Prozess, der die Standardszene mit
 Cycles auf der CPU rendert und die PNG-Datei wieder einliest. Der Test
 prüft die Bildgröße von 192 × 108 Pixeln, Helligkeitsunterschiede im
-Rotkanal und den Exitcode 0. Die interaktive Bedienung des 3D-Fensters
+Rotkanal und den Exitcode 0. Er verschiebt außerdem den Würfel, speichert
+das Projekt, setzt die Position zurück und liest die gespeicherte Position
+aus der neu geöffneten Datei. Die interaktive Bedienung des 3D-Fensters
 ist in [#10](https://github.com/brianmayclone/anyos/issues/10) gesondert
 zu prüfen. Für jeden Lauf ein neues Ausgabeverzeichnis wählen.
 
