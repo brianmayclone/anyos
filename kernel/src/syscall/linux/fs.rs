@@ -1967,7 +1967,12 @@ fn directory_entries<'a>(
     entries: &'a [crate::fs::file::DirEntry],
     pipes: &'a [(String, u32)],
 ) -> impl Iterator<Item = (&'a str, u8, Option<u64>)> {
-    entries.iter().map(|e| (e.name.as_str(), linux_dir_type(e), None))
+    // Some native filesystems omit dot entries, while others store them.
+    // Normalize before applying the shared getdents/getdents64 offset.
+    [(".", 4, None), ("..", 4, None)].into_iter() // DT_DIR
+        .chain(entries.iter()
+            .filter(|e| !matches!(e.name.as_str(), "." | ".."))
+            .map(|e| (e.name.as_str(), linux_dir_type(e), None)))
         .chain(pipes.iter().map(|(name, ino)| (name.as_str(), 1, Some(*ino as u64)))) // DT_FIFO
 }
 
@@ -1976,6 +1981,10 @@ fn linux_dirent_inode(parent: &str, name: &str) -> u64 {
         return linux_stat_identity(parent).1.max(1);
     }
     if name == ".." {
+        // The parent of the guest root has the same inode as the root.
+        if parent == current_linux_rootfs() {
+            return linux_stat_identity(parent).1.max(1);
+        }
         let parent_path = match parent.rfind('/') {
             Some(0) | None => "/",
             Some(pos) => &parent[..pos],
