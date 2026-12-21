@@ -1301,3 +1301,71 @@ fn gfx11_queue_firmware_matches_each_gc_and_pipe() {
     }
     assert_eq!(verified, 24);
 }
+
+#[test]
+#[ignore = "reads local uncompressed GC10.3 MEC files"]
+fn gfx103_queue_uses_pinned_mec_and_v10_mqd() {
+    use amd::compute::{
+        gfx1036::{queue::prepare_glass, release},
+        glass_queue::{Resources, BYTES, MQD_OFFSET},
+    };
+    let base = std::env::var_os("ANYOS_AMD_FIRMWARE").unwrap();
+    let pages = Pages::new(BYTES);
+    let arena = unsafe { std::slice::from_raw_parts_mut(pages.0 as *mut u8, BYTES) };
+    let mut previous = Vec::new();
+    for (pci, rev, name) in [
+        (0x73bf, 0, "sienna_cichlid"),
+        (0x73df, 2, "navy_flounder"),
+        (0x73ff, 4, "dimgrey_cavefish"),
+        (0x743f, 5, "beige_goby"),
+        (0x1681, 3, "yellow_carp"),
+        (0x164e, 6, "gc_10_3_6"),
+    ] {
+        let adapter = native::Adapter {
+            pci_id: pci << 16 | 0x1002,
+            location: 0x80,
+        };
+        let version = (10, 3, rev);
+        let chip = Inventory::parse(
+            adapter,
+            &ip_table([version, (11, 0, 7), (2, 1, 0)], false, |_| {}),
+        )
+        .unwrap();
+        let file = release(chip).unwrap();
+        let stem = format!("{name}_mec.bin");
+        assert!(file.path.ends_with(&stem));
+        let blob = std::fs::read(std::path::Path::new(&base).join(stem)).unwrap();
+        let firmware = file.parse(&blob, digest::sha256_hex).unwrap();
+        assert_eq!(firmware.jump_table.len(), 224 * 4);
+        assert!(file.parse(&previous, digest::sha256_hex).is_err());
+        previous = blob;
+        let r = Resources {
+            adapter,
+            cpu: pages.0,
+            dma: 0x2_6000_0000,
+            bytes: BYTES,
+            mqd_vm0: 0x3_8000_0000,
+            bell_cpu: 0x7000,
+            bell_dword: 128,
+        };
+        let (binding, root) = prepare_glass(arena, chip, r).unwrap();
+        assert_eq!(binding.gfx, version);
+        assert_eq!(root, (r.dma + MQD_OFFSET as u64 + 4096) | 7);
+        let word = |n: usize| {
+            u32::from_le_bytes(
+                arena[MQD_OFFSET + n * 4..MQD_OFFSET + n * 4 + 4]
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(word(44), 0);
+        assert_eq!(word(130), 0);
+        assert_eq!(word(131), 8);
+        assert_eq!(word(132), 0x5301);
+        assert_eq!(word(143) >> 30, 0);
+        let start = 4 * 4096 + WORKSPACE_SIZE;
+        let code = include_bytes!("../../drivers/gpu/amd/glass.gfx1036");
+        assert_eq!(&arena[start..start + code.len()], code);
+        assert!(r.binding().is_err()); // never admitted to Granite Ridge MMIO
+    }
+}

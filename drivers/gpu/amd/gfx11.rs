@@ -49,7 +49,7 @@ impl<'a> Rs64<'a> {
         {
             return None;
         }
-        if !valid_crc(image, word(7)) {
+        if !super::valid_crc(image, word(7)) {
             return None;
         }
         Some(Self {
@@ -298,7 +298,7 @@ pub(crate) fn prepare_glass(
     resources: super::glass_queue::Resources,
     vmid: u8,
 ) -> Result<(Binding, u64), super::glass_queue::Error> {
-    use super::glass_queue::{stage_program, Error, BYTES, COUNTERS, EOP, MQD, ROOT, VA};
+    use super::glass_queue::{Error, BYTES, COUNTERS, EOP, VA};
     if arena.len() != BYTES || resources.cpu != arena.as_mut_ptr() as usize {
         return Err(Error::Mapping);
     }
@@ -321,25 +321,6 @@ pub(crate) fn prepare_glass(
     }
     .descriptor(binding, &tables, &device)
     .ok_or(Error::Mapping)?;
-    // No partial contents on failure. Clear every counter, reserved word,
-    // guard and previous command before installing this chip's program.
-    stage_program(arena, code)?;
-    for (dst, word) in arena[MQD..ROOT].chunks_exact_mut(4).zip(mqd) {
-        dst.copy_from_slice(&word.to_le_bytes());
-    }
-    for (dst, word) in arena[ROOT..].chunks_exact_mut(8).zip(tables.image()) {
-        dst.copy_from_slice(&word.to_le_bytes());
-    }
+    super::glass_queue::populate(arena, code, &mqd, &tables)?;
     Ok((binding, tables.root()))
-}
-
-fn valid_crc(image: &[u8], expected: u32) -> bool {
-    let mut crc = u32::MAX;
-    for &byte in &image[32..] {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
-        }
-    }
-    !crc == expected
 }

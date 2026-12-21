@@ -59,6 +59,29 @@ impl Resources {
     }
 }
 
+/// CPU-only v10 MQD assembly for GC 10.3. Never use Granite Ridge's
+/// register programming on another device. The owner must acquire VMID 8
+/// before publishing this image.
+pub(crate) fn prepare_glass(
+    arena: &mut [u8],
+    device: super::super::radeon::Inventory,
+    resources: Resources,
+) -> Result<(Binding, u64), Error> {
+    if device.adapter() != resources.adapter || super::release(device).is_none() {
+        return Err(Error::Device);
+    }
+    if arena.as_mut_ptr() as usize != resources.cpu || arena.len() != BYTES {
+        return Err(Error::Mapping);
+    }
+    let binding = resources.layout(device.graphics().gc)?;
+    let tables = resources.tables()?;
+    let code = super::super::radeon::programs(binding)
+        .ok_or(Error::Device)?
+        .glass;
+    super::super::glass_queue::populate(arena, code, &resources.descriptor(), &tables)?;
+    Ok((binding, tables.root()))
+}
+
 /// # Safety
 /// The owner has checked GC 10.3.6 via discovery and started authenticated
 /// MEC firmware, SH memory and VM0. It holds a stable power reference and

@@ -739,7 +739,7 @@ pub(super) fn queue_device(
 ) -> Option<super::compute::radeon::Inventory> {
     let record = (*INVENTORY.lock())?;
     if record.chip.adapter() != adapter
-        || (record.chip.graphics().gc.0 == 11 && !record.queue_files)
+        || (!record.queue_files && matches!(record.chip.graphics().gc, (10, 3, _) | (11, _, _)))
     {
         return None;
     }
@@ -807,6 +807,24 @@ pub(crate) fn probe_inventory(p: &PciDevice) -> u32 {
                 crate::serial_println!(
                     "AMD: MEC and both MES files verified, {} payload bytes, DMA unpublished",
                     bytes
+                );
+            }
+            Err(error) => flags |= error,
+        }
+    }
+    if let Some(release) = super::compute::gfx1036::release(inventory) {
+        match read(release.path, release.size).and_then(|bytes| {
+            let firmware = release
+                .parse(&bytes, crate::crypto::sha256::sha256_hex)
+                .map_err(|_| FAULT)?;
+            Ok((firmware.version, firmware.feature))
+        }) {
+            Ok((version, feature)) => {
+                record.queue_files = true;
+                crate::serial_println!(
+                    "AMD: GC 10.3 MEC verified v{} feature={}, DMA unpublished",
+                    version,
+                    feature
                 );
             }
             Err(error) => flags |= error,

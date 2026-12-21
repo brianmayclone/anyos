@@ -141,3 +141,22 @@ pub(super) fn stage_program(arena: &mut [u8], code: &[u8]) -> Result<(), Error> 
     arena[PROGRAM..PROGRAM + code.len()].copy_from_slice(code);
     Ok(())
 }
+
+/// Initialize private data and privileged tables in one CPU-only operation.
+pub(super) fn populate(
+    arena: &mut [u8],
+    code: &[u8],
+    mqd: &[u32; 512],
+    tables: &Tables,
+) -> Result<(), Error> {
+    // No partial contents on failure. Clear every counter, reserved word,
+    // guard and previous command before installing this chip's program.
+    stage_program(arena, code)?;
+    for (dst, word) in arena[MQD..ROOT].chunks_exact_mut(4).zip(mqd) {
+        dst.copy_from_slice(&word.to_le_bytes());
+    }
+    for (dst, word) in arena[ROOT..].chunks_exact_mut(8).zip(tables.image()) {
+        dst.copy_from_slice(&word.to_le_bytes());
+    }
+    Ok(())
+}

@@ -411,3 +411,14 @@ fn upload_program(lease: Box<dyn AqlLease>, code: &[u8], offset: usize) -> Optio
 }
 
 pub(crate) mod glass;
+
+fn valid_crc(image: &[u8], expected: u32) -> bool {
+    let mut crc = u32::MAX;
+    for &byte in &image[32..] {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc == expected
+}

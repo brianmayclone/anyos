@@ -267,7 +267,7 @@ fn split_v1(image: &[u8], scheduler: bool, adjustment: u32) -> Option<Parts<'_>>
         || code & 3 != 0
         || extra == 0
         || code.checked_add(extra)? as usize != image.len() - 256
-        || !super::valid_crc(image, word(7))
+        || !super::super::valid_crc(image, word(7))
     {
         return None;
     }

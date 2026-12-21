@@ -319,6 +319,27 @@ Seitentabellen und DMA-Rechte, belegte und neu zugewiesene Slots,
 veraltete Bestätigungen, fehlende Registerrückmeldungen, das vollständige
 Leeren der Queue und die Quarantäne nach einem Fehler.
 
+## Vorbereitung von RDNA 2
+
+Der [Treiber](../../drivers/gpu/amd/gfx1036.rs) prüft für den ersten
+MEC die zum GC-Block passende [Firmwaredatei](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c.html).
+Ein gleich großes Fremdimage derselben Generation wird verworfen.
+
+| Gerät | GC-Version | Datei unter `/System/Drivers/amdgpu/` |
+| --- | --- | --- |
+| Navi 21, etwa RX 6900 XT | 10.3.0 | `sienna_cichlid_mec.bin` |
+| Navi 22 | 10.3.2 | `navy_flounder_mec.bin` |
+| Rembrandt | 10.3.3 | `yellow_carp_mec.bin` |
+| Navi 23 | 10.3.4 | `dimgrey_cavefish_mec.bin` |
+| Navi 24 | 10.3.5 | `beige_goby_mec.bin` |
+| Raphael und Granite Ridge | 10.3.6 | `gc_10_3_6_mec.bin` |
+
+Auf den sechs getesteten GC-Versionen bereitet der [Queue-Code](../../drivers/gpu/amd/gfx1036/queue.rs)
+im Arbeitsspeicher den [v10-MQD](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/amdkfd/kfd_mqd_manager_v10.c.html)
+mit vier Shader-Masken und 0x53 vorzuladenden Wörtern vor. Für die
+Geräteprüfung bleiben Doorbell und Queue ausgeschaltet. Der
+Registerzugriff für Granite Ridge bleibt auf PCI `1002:13c0` begrenzt.
+
 ## Vorbereitung von GFX11-Geräten
 
 [gfx11.rs](../../drivers/gpu/amd/gfx11.rs) bereitet Daten für einen
@@ -421,6 +442,10 @@ Binärdateien. Es wird keine Firmware in das anyOS-Abbild kopiert.
 export ANYOS_AMD_FIRMWARE="$d"
 export ANYOS_AMD_MEC="$d/gc_10_3_6_mec.bin"
 zstd -qd -c /lib/firmware/amdgpu/gc_10_3_6_mec.bin.zst >"$ANYOS_AMD_MEC"
+for family in sienna_cichlid navy_flounder yellow_carp dimgrey_cavefish beige_goby; do
+    name="${family}_mec.bin"
+    zstd -qd -c "$(realpath "/lib/firmware/amdgpu/$name.zst")" >"$d/$name"
+done
 for gc in 0_0 0_1 0_2 0_3 0_4 5_0 5_1 5_2; do
     for fw in mec mes_2 mes1; do
         name="gc_11_${gc}_${fw}.bin"
@@ -434,7 +459,7 @@ done
 "$d/amd-isa" --include-ignored --nocapture --test-threads=1
 ```
 
-Alle 57 Tests einschließlich der drei Firmwareprüfungen bestanden. Das [Testgerät](amd_aql.rs)
+Alle 58 Tests einschließlich der vier Firmwareprüfungen bestanden. Das [Testgerät](amd_aql.rs)
 bildet nur Speicher, Ringkonsument, Doorbell und Signale in Prozessspeicher
 nach. [Remu](https://github.com/Qazalin/remu) führt die echten GFX1100-
 Instruktionen aus dem vom AQL-Paket adressierten Kernel aus. 80 Aufträge

@@ -52,6 +52,11 @@ need their own firmware startup, isolated address space and queue provisioning.
 | Earlier Radeon HD and Radeon X families | Generic | Firmware | Open | Open | — |
 | RV100, Radeon VE / 7000 | 5159 | Firmware | Probe | Open | [Emulated RV100](../tests/graphics/amd.md), 786,432 pixels compared |
 
+The [RDNA 2 tests](../tests/graphics/amd.md#vorbereitung-von-rdna-2)
+cover six distinct compute firmware files and inactive v10 queue images.
+For RDNA 3 and 3.5 the [firmware checks](../tests/graphics/amd.md#prüfung-der-gc11-firmware)
+cover eight GC versions and 24 files. They run on the CPU.
+
 The legacy Radeon HD 8000 series and the modern 800M integrated GPUs
 require different drivers. [AMD's specifications](https://rocm.docs.amd.com/en/docs-7.2.2/reference/gpu-arch-specs.html)
 identify integrated models and their compiler targets.

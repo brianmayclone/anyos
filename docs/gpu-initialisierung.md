@@ -14,7 +14,7 @@ beim nächsten Einschalten die Standardauswahl verwenden.
 |---|---|---|
 | 1 oder 2 | ohne `gpu=` | Firmware-Bildschirm übernehmen, unterstützte PCI-Geräte und lokale Firmware prüfen |
 | 7 | `gpu=stage` | AMD und NVIDIA nacheinander in privatem RAM vorbereiten, Speicher freigeben, keine GPU-Aufträge |
-| 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos. Bei weiteren RDNA-Geräten IP-Erkennung und für GC11 zusätzliche Dateiprüfung |
+| 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos. Bei weiteren RDNA-Geräten IP-Erkennung und für GC 10.3 und GC11 zusätzliche Dateiprüfung |
 | 9 | `gpu=nvidia` | GeForce-Chip prüfen und Speicherkapazität auslesen. Nur GB202 `10de:2b85` auf FSP prüfen und GSP-Startdaten vorbereiten |
 
 [![UEFI-Menü mit den drei GPU-Tests](../assets/screenshots/anyos-gpu-boot.png)](../assets/screenshots/anyos-gpu-boot.png)
@@ -116,6 +116,8 @@ prüft die Firmwarebereitschaft und liest die Erkennungstabelle zweimal
 über die Indexregister. Er stellt die ursprünglichen Indizes wieder her.
 Die Diagnose schreibt weder in den Grafikspeicher noch in die PSP-Mailbox.
 
+Für GC 10.3 prüft der Treiber die [gerätespezifische MEC-Datei](../tests/graphics/amd.md#vorbereitung-von-rdna-2).
+Bei der RX 6900 XT ist es `sienna_cichlid_mec.bin`.
 Für GC11 sucht die Diagnose im Verzeichnis `/System/Drivers/amdgpu/`
 nach `gc_11_<Minor>_<Revision>_mec.bin`, `..._mes_2.bin` und `..._mes1.bin`.
 Die Dateien sind optional und werden nicht mitgeliefert. Die

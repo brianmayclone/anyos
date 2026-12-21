@@ -45,6 +45,16 @@ pub(crate) mod granite;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 pub(crate) use boot::{boot_video, inventory, load_graphics, probe_inventory, stage_vcn, GraphicsAuthority};
 
+/// Build only the v10 image for a GC 10.3 card with matching MEC.
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) fn prepare_gfx103_glass(
+    arena: &mut [u8],
+    resources: compute::glass_queue::Resources,
+) -> Result<(compute::Binding, u64), compute::glass_queue::Error> {
+    let device=boot::queue_device(resources.adapter).ok_or(compute::glass_queue::Error::Device)?;
+    compute::gfx1036::queue::prepare_glass(arena, device, resources)
+}
+
 /// Prepare a single unpublished graphics queue for an assigned PCI
 /// function. No firmware or BAR operation is authorized by this step.
 #[cfg(all(target_arch = "x86_64", not(test)))]
