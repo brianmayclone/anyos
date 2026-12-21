@@ -213,19 +213,27 @@ fn register_input_irqs(has_acpi: bool) {
         );
     } else {
         drivers::rsod::stage(&"PS/2 controller status");
-        let devices = drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage);
+        let handoff = requested && uefi;
+        let devices = if handoff {
+            serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX off)");
+            drivers::input::ps2::probe_firmware_keyboard(&mut Ps2Io, drivers::rsod::stage)
+        } else {
+            drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage)
+        };
         if let Some(devices) = devices {
             detected = (devices.keyboard, devices.mouse.is_some());
             if devices.keyboard {
                 keyboard = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
-                crate::serial_verbose_println!("[OK] PS/2 keyboard initialized (translated set 1)");
+                crate::serial_verbose_println!(
+                    "[OK] PS/2 keyboard initialized (translated set 1, IRQ1 registered={})", keyboard
+                );
             } else {
                 serial_println!("[BOOT] PS/2 keyboard unavailable, leaving IRQ1 masked");
             }
             if let Some(id) = devices.mouse {
                 drivers::input::mouse::set_device_id(id);
                 mouse = arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
-            } else {
+            } else if !handoff {
                 serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
             }
         } else {

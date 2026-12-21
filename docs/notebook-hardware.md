@@ -116,11 +116,18 @@ port and sends Caps Lock LED updates without waiting in an interrupt handler.
 The PIT and bootstrap CPU's local APIC timer share one rate-limited check
 for lost interrupts.
 
-If the internal keyboard works in UEFI but fails in Setup, use a USB mouse
-to open **Tools → System overview**. Check the PS/2 and I2C-HID lines. If
-firmware reports the controller absent and the kernel skips PS/2, press
-**K** at the UEFI splash on the next boot to request one bounded probe.
-This leaves I²C enabled. It cannot recover a device that fails the probe.
+If the internal keyboard works in UEFI but fails in Setup, press **K** at
+the UEFI splash on the next boot. With an AT device path, this mode keeps
+the keyboard scan set, enables controller translation for the usual set 2,
+skips the PS/2 mouse and ends with the enable-scanning command. Native
+set 1 without controller translation is unverified. Without an AT path,
+K requests the bounded standard probe. Both modes leave I²C enabled.
+
+Try Enter on the internal keyboard after Setup appears. Use a USB mouse
+to open **Tools → System overview**. IRQ1, poll and data show activity
+since boot. **key in Setup** indicates a PS/2 make byte after startup.
+No key values are recorded. I2C-HID reports the failing AML phase.
+Include the last ACPI AML lines with the table name or method if present.
 Use the normal boot first. If probing causes a shutdown, use **P** and
 external USB input on the next boot. Record the installer version and the
 last input message from each boot before changing any disk.

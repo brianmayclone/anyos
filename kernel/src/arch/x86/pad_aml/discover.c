@@ -1,5 +1,6 @@
 /* Evaluate the firmware namespace using uACPI's public API. */
 #include <uacpi/uacpi.h>
+#include <uacpi/kernel_api.h>
 #include <uacpi/context.h>
 #include <uacpi/namespace.h>
 #include <uacpi/utilities.h>
@@ -405,19 +406,28 @@ static uacpi_status dependencies(uacpi_namespace_node *node,
 #include "../../../../../drivers/usb4/osc.h"
 #include "../../../../../drivers/network/iwl_wifi/board.h"
 
+/* Keep the failing phase alongside the interpreter's table/method trace.
+   Never continue discovery with a partially loaded namespace. */
+static uacpi_status discovery_failure(const char *phase, uacpi_status status)
+{
+    uacpi_kernel_log(UACPI_LOG_ERROR, phase);
+    return status;
+}
+
 uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
                                      uacpi_u8 *usb4)
 {
     uacpi_status st;
+    const char *phase = "I2C-HID: AML device enumeration failed";
     struct scan scan = {.out = out};
     *found = UACPI_FALSE;
     uacpi_context_set_loop_timeout(2);
     uacpi_context_set_max_call_stack_depth(32);
     st = uacpi_initialize(UACPI_FLAG_BAD_CSUM_FATAL | UACPI_FLAG_NO_ACPI_MODE |
                           UACPI_FLAG_AML_LOAD_FATAL);
-    if (st != UACPI_STATUS_OK) return st;
+    if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML initialization failed", st);
     st = uacpi_namespace_load();
-    if (st != UACPI_STATUS_OK) return st; /* loader already reset its state */
+    if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML namespace load failed", st);
     if (usb4) *usb4 = usb4_osc_probe();
     quz_collect();
     if (!out) goto done;
@@ -432,27 +442,35 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     }
     if (!scan.pad) goto done;
     if (scan.gpio) {
+        phase = "I2C-HID: AML GPIO _DEP failed";
         st = dependencies(scan.gpio, UACPI_NULL, UACPI_NULL);
         if (st != UACPI_STATUS_OK) goto done;
     }
+    phase = "I2C-HID: AML I2C _DEP failed";
     st = dependencies(scan.bus, scan.gpio, UACPI_NULL);
     if (st != UACPI_STATUS_OK) goto done;
+    phase = "I2C-HID: AML touchpad _DEP failed";
     st = dependencies(scan.pad, scan.gpio, scan.bus);
     if (st != UACPI_STATUS_OK) goto done;
     if (scan.gpio) {
+        phase = "I2C-HID: AML GPIO power failed";
         st = power(scan.gpio);
         if (st != UACPI_STATUS_OK) goto done;
     }
+    phase = "I2C-HID: AML I2C power failed";
     st = power(scan.bus);
     if (st != UACPI_STATUS_OK) goto done;
+    phase = "I2C-HID: AML touchpad power failed";
     st = power(scan.pad);
     if (st != UACPI_STATUS_OK) goto done;
     /* Some devices can only report their HID descriptor register in D0. */
+    phase = "I2C-HID: AML descriptor _DSM failed";
     if (!descriptor(scan.pad, &out->descriptor)) {
         st = UACPI_STATUS_AML_INVALID_RESOURCE;
         goto done;
     }
     if (out->amd_base) {
+        phase = "I2C-HID: AML resource recheck failed";
         // Dynamic _CRS methods can select a different bus or IRQ after D0.
         struct pad_info current = {.amd_base = out->amd_base, .arbitrated = out->arbitrated};
         uacpi_namespace_node *bus = UACPI_NULL, *gpio = UACPI_NULL;
@@ -477,5 +495,5 @@ done:
     /* The power worker is the sole namespace user after this handoff. */
     if (power_bus.requested) power_bus.retained = UACPI_TRUE;
     else uacpi_state_reset();
-    return st;
+    return st == UACPI_STATUS_OK ? st : discovery_failure(phase, st);
 }

@@ -256,7 +256,7 @@ const BOOT_ENTRIES: [BootEntry; 14] = [
         params: b"bootlog ax201=client",
     },
     BootEntry {
-        title: "anyOS (Verbose, probe PS/2 despite firmware flags)",
+        title: "anyOS (Verbose, PS/2 keyboard recovery)",
         params: b"bootlog probeps2",
     },
 ];
@@ -1005,7 +1005,7 @@ fn draw_splash_text(
         fb_format,
         base_y + FONT_HEIGHT * 2,
         (0x68, 0x72, 0x80),
-        "Esc Menu  V Verbose  N Textmode  K Probe PS/2  P No PS/2  T No I2C pad  Enter Boot",
+        "Esc Menu  V Verbose  N Textmode  K Keyboard  P No PS/2  T No I2C pad  Enter Boot",
     );
 
     let countdown_y = base_y + FONT_HEIGHT * 3;

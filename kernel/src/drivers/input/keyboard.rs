@@ -338,6 +338,14 @@ pub fn tick() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+static IRQ1_SEEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_arch = "x86_64")]
+pub(super) fn irq_seen() -> bool {
+    IRQ1_SEEN.load(Ordering::Relaxed)
+}
+
 /// PS/2 keyboard IRQ handler (IRQ 1). Reads scancode from port 0x60.
 pub fn irq_handler(_irq: u8) {
     #[cfg(not(target_arch = "x86_64"))]
@@ -347,9 +355,8 @@ pub fn irq_handler(_irq: u8) {
     }
 
     // Debug: log first IRQ1
-    static IRQ1_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    let cnt = IRQ1_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if cnt == 0 {
+    #[cfg(target_arch = "x86_64")]
+    if !IRQ1_SEEN.swap(true, Ordering::Relaxed) {
         crate::serial_println!("[kbd] first IRQ1");
     }
 

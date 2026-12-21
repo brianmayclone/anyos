@@ -626,6 +626,8 @@ fn main() {
         }
     });
     a.show(Page::Welcome);
+    // Start the PS/2 observation window after firmware and startup input.
+    let _ = anyos_std::sys::sysinfo(21, &mut []);
     anyos_std::println!("installer: ui ready");
     ui::run();
 }

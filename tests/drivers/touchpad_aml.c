@@ -26,6 +26,7 @@ static struct {
     uint8_t aml[5];
 } __attribute__((packed)) broken_ssdt;
 static size_t dsdt_len, ssdt_len;
+static uacpi_bool namespace_failure_logged;
 
 static void checksum(void *table, size_t size, size_t offset)
 {
@@ -85,6 +86,7 @@ static void tables(int mode, int ssdt_count)
     fadt.flags = ACPI_HW_REDUCED_ACPI;
     checksum(&fadt, sizeof fadt, 9);
     powered = 0;
+    namespace_failure_logged = UACPI_FALSE;
     gpio_select = mode != 0;
     gpio_registered = UACPI_FALSE;
 }
@@ -108,7 +110,12 @@ void *uacpi_kernel_map(uacpi_phys_addr address, uacpi_size length)
     return UACPI_MAP_FAILED;
 }
 void uacpi_kernel_unmap(void *p, uacpi_size length) { (void)p; (void)length; }
-void uacpi_kernel_log(uacpi_log_level level, const char *message) { (void)level; fputs(message, stderr); }
+void uacpi_kernel_log(uacpi_log_level level, const char *message)
+{
+    if (level == UACPI_LOG_ERROR && strstr(message, "I2C-HID: AML namespace load failed"))
+        namespace_failure_logged = UACPI_TRUE;
+    fputs(message, stderr);
+}
 void *uacpi_kernel_alloc(uacpi_size size) { return malloc(size); }
 void uacpi_kernel_free(void *p) { free(p); }
 uacpi_u64 uacpi_kernel_get_nanoseconds_since_boot(void)
@@ -347,13 +354,23 @@ int main(int argc, char **argv)
     tables(1, 2);
     found = UACPI_TRUE;
     assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);
-    assert(!powered && !gpio_registered);
+    assert(!powered && !gpio_registered && namespace_failure_logged);
+    tables(1, 2);
+    // Index(One, Zero, NullName) requires a String, Buffer or Package.
+    // The trailing Noop preserves the synthetic table length.
+    const uint8_t incompatible_aml[] = {0x88, 0x01, 0x00, 0x00, 0xa3};
+    memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
+    checksum(&broken_ssdt, sizeof broken_ssdt, 9);
+    found = UACPI_TRUE;
+    assert(anyos_firmware_discover(&info, &found, NULL) ==
+           UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE && !found);
+    assert(!powered && !gpio_registered && namespace_failure_logged);
     tables(1, 2);
     memcpy(broken_ssdt.hdr.signature, "PSDT", 4);
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     found = UACPI_TRUE;
     assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);
-    assert(!powered && !gpio_registered);
+    assert(!powered && !gpio_registered && namespace_failure_logged);
     tables(1, 1);
     xsdt.hdr.checksum ^= 1;
     found = UACPI_TRUE;

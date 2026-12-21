@@ -205,12 +205,43 @@ pub(crate) fn probe(
     // Some ECs latch port inhibition separately from the configuration
     // byte. The last AD/A7 commands must have matching explicit enables.
     if keyboard {
-        let _ = controller.command(0xae);
+        controller.command(0xae)?;
     }
     if mouse.is_some() {
-        let _ = controller.command(0xa8);
+        controller.command(0xa8)?;
     }
     Some(Devices { keyboard, mouse })
+}
+
+/// Take over a firmware-enumerated AT keyboard without changing its scan set.
+/// The caller must mask both legacy IRQs before invoking this probe. Keep AUX
+/// inhibited throughout, and finish with F4 so an EC that loses its scanning
+/// state when inhibited cannot be left with reporting disabled.
+pub(crate) fn probe_firmware_keyboard(
+    io: &mut impl Io,
+    mut stage: impl FnMut(&'static &'static str),
+) -> Option<Devices> {
+    let mut controller = Controller { io };
+    stage(&"PS/2 firmware keyboard handoff");
+    controller.command(0xad)?;
+    controller.command(0xa7)?;
+    controller.drain()?;
+
+    let config = (controller.read_config()? & !IRQ_MOUSE)
+        | IRQ_KEYBOARD
+        | CLOCK_KEYBOARD_DISABLED
+        | CLOCK_MOUSE_DISABLED
+        | TRANSLATE;
+    controller.write_config(config)?;
+    let mask = IRQ_KEYBOARD | IRQ_MOUSE | CLOCK_KEYBOARD_DISABLED | CLOCK_MOUSE_DISABLED | TRANSLATE;
+    if controller.read_config()? & mask != config & mask {
+        return None;
+    }
+
+    stage(&"PS/2 firmware keyboard reporting");
+    controller.command(0xae)?;
+    controller.device_command(false, 0xf4)?;
+    Some(Devices { keyboard: true, mouse: None })
 }
 
 /// A missing FADT bit is weaker evidence than a device enumerated by

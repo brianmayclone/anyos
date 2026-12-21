@@ -32,6 +32,30 @@ pub(crate) mod legacy {
 
     static LAST_POLL: AtomicU32 = AtomicU32::new(0);
 
+    // Installer diagnostics. Never retain key values or timings.
+    static OBSERVED: AtomicU8 = AtomicU8::new(0);
+    const POLLED: u8 = 1;
+    const RECEIVED: u8 = 2;
+    const BAD_STATUS: u8 = 4;
+    const AUX_DISCARDED: u8 = 8;
+    const SETUP_STARTED: u8 = 16;
+    const SETUP_MAKE: u8 = 128;
+
+    fn observe(flag: u8) {
+        if OBSERVED.load(Ordering::Relaxed) & flag == 0 {
+            OBSERVED.fetch_or(flag, Ordering::Relaxed);
+        }
+    }
+
+    pub fn diagnostics() -> u32 {
+        // The first installer query marks the start of the input test.
+        // Ignore boot-menu key releases and controller replies.
+        let seen = OBSERVED.fetch_or(SETUP_STARTED, Ordering::Relaxed);
+        u32::from(seen & (0x0f | SETUP_MAKE))
+            | (u32::from(super::keyboard::irq_seen()) << 4)
+            | (u32::from(PORTS.load(Ordering::Acquire)) << 5)
+    }
+
     static PORTS: AtomicU8 = AtomicU8::new(0);
     static READING: AtomicBool = AtomicBool::new(false);
 
@@ -59,7 +83,11 @@ pub(crate) mod legacy {
             {
                 continue;
             }
-            if status & 0xc0 == 0 {
+            if status & 0xc0 != 0 {
+                observe(BAD_STATUS);
+            } else if aux && ports & 2 == 0 {
+                observe(AUX_DISCARDED);
+            } else {
                 if aux && ports & 2 != 0 {
                     if super::vmmouse::is_active() && super::vmmouse::handle_irq() {
                         crate::syscall::handlers::wake_compositor_if_blocked();
@@ -67,6 +95,12 @@ pub(crate) mod legacy {
                         super::mouse::handle_byte(data);
                     }
                 } else if !aux && ports & 1 != 0 {
+                    if !matches!(data, 0 | 0xfa | 0xfe | 0xfc | 0xfd | 0xff) {
+                        observe(RECEIVED);
+                        if data < 0x80 && OBSERVED.load(Ordering::Relaxed) & SETUP_STARTED != 0 {
+                            observe(SETUP_MAKE);
+                        }
+                    }
                     super::keyboard::handle_scancode(data);
                 }
             }
@@ -89,6 +123,7 @@ pub(crate) mod legacy {
         if now.wrapping_sub(last) >= 8 && LAST_POLL.compare_exchange(
             last, now, Ordering::Relaxed, Ordering::Relaxed,
         ).is_ok() {
+            observe(POLLED);
             service();
         }
     }

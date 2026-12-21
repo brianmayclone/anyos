@@ -398,7 +398,11 @@ pub extern "C" fn worker() {
         }
         Ok(target) => target,
         Err(status) => {
-            crate::serial_verbose_println!("I2C-HID: AML discovery failed ({})", status);
+            if status == 0x0eff_0004 {
+                crate::serial_verbose_println!("I2C-HID: AML discovery failed (0x0EFF0004, incompatible object type)");
+            } else {
+                crate::serial_verbose_println!("I2C-HID: AML discovery failed ({:#010x})", status);
+            }
             None
         }
     };

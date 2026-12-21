@@ -38,22 +38,35 @@ fn system() -> String {
     if let Some(percent) = sys::power_sources().and_then(|p| p.percent) {
         let _ = writeln!(report, "{}   {}%", t("Battery"), percent);
     }
-    // The pad worker can finish after the startup snapshot was captured.
+    let flags = sys::sysinfo(21, &mut []);
+    if flags != u32::MAX {
+        let flag = |mask: u32| if flags & mask != 0 { "yes" } else { "no" };
+        let _ = writeln!(report, "PS/2   keyboard={}   IRQ1={}   poll={}   data={}",
+            flag(32), flag(16), flag(1), flag(2));
+        let _ = writeln!(report, "PS/2   key in Setup={}   status error={}   discarded AUX={}", flag(128), flag(4), flag(8));
+    }
+    // Preserve the interpreter's failure context separately from device logs.
+    // HAL inventory entries only name the generic input endpoints.
     let live = startup();
-    let mut messages = anyos_std::Vec::new();
-    for line in app().startup_log.lines().chain(live.lines()) {
-        for marker in ["PS/2 ", "I2C-HID:", "I2C-HID touchpad", "I2C touchpad skipped"] {
-            if let Some(i) = line.find(marker) {
+    let saved = &app().startup_log;
+    for (markers, limit) in [
+        (&["PS/2 firmware keyboard", "PS/2 controller ", "PS/2 keyboard ", "PS/2 FADT"][..], 4),
+        (&["I2C-HID:", "I2C-HID touchpad", "I2C touchpad skipped"][..], 5),
+        (&["ACPI AML:"][..], 5),
+    ] {
+        let mut messages = anyos_std::Vec::new();
+        for line in saved.lines().chain(live.lines()) {
+            if line.contains("ACPI AML: I2C-HID:") && markers == ["ACPI AML:"] { continue; }
+            if let Some(i) = markers.iter().find_map(|marker| line.find(*marker)) {
                 let message = &line[i..];
                 if !messages.contains(&message) {
                     messages.push(message);
                 }
-                break;
             }
         }
-    }
-    for message in messages.iter().skip(messages.len().saturating_sub(18)) {
-        let _ = writeln!(report, "{}", message);
+        for message in messages.iter().skip(messages.len().saturating_sub(limit)) {
+            let _ = writeln!(report, "{}", message);
+        }
     }
     let mut reason = [0; 192];
     for gpu in (0..32).map_while(libgpu::adapters::get) {

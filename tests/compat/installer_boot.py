@@ -129,7 +129,11 @@ def boot(iso, out, firmware, raw, keys, expected):
                     assert b"PS/2 controller skipped" in data
             else:
                 assert b"PS/2 keyboard initialized" in data, serial
-                assert b"PS/2 mouse initialized" in data, serial
+                if expected == "probeps2" and b"atkbd" in flags:
+                    assert b"PS/2 firmware keyboard handoff (AUX off)" in data, serial
+                    assert b"PS/2 mouse initialized" not in data, serial
+                else:
+                    assert b"PS/2 mouse initialized" in data, serial
             assert (b"nogui" in flags) == (expected == "text")
             assert b"Thread Crash Report" not in data and b"KERNEL PANIC" not in data
             assert vm.poll() is None

@@ -29,6 +29,13 @@ struct Controller {
     stuck: bool,
     disconnected: bool,
     polls: usize,
+    inhibit_stops_scanning: bool,
+    fail_keyboard_enable: Option<usize>,
+    fail_aux_enable: Option<usize>,
+    keyboard_enables: usize,
+    aux_enables: usize,
+    keyboard_commands: Vec<u8>,
+    ignore_config_write: bool,
 }
 
 impl Controller {
@@ -54,6 +61,13 @@ impl Controller {
             stuck: false,
             disconnected: false,
             polls: 0,
+            inhibit_stops_scanning: false,
+            fail_keyboard_enable: None,
+            fail_aux_enable: None,
+            keyboard_enables: 0,
+            aux_enables: 0,
+            keyboard_commands: Vec::new(),
+            ignore_config_write: false,
         }
     }
 
@@ -92,8 +106,16 @@ impl ps2::Io for Controller {
             0xad => {
                 self.keyboard_inhibited = true;
                 self.config |= 0x10;
+                if self.inhibit_stops_scanning {
+                    self.scanning = false;
+                }
             }
             0xae => {
+                self.keyboard_enables += 1;
+                if self.fail_keyboard_enable == Some(self.keyboard_enables) {
+                    self.stuck = true;
+                    return;
+                }
                 self.keyboard_inhibited = false;
                 self.config &= !0x10;
             }
@@ -102,6 +124,11 @@ impl ps2::Io for Controller {
                 self.config |= 0x20;
             }
             0xa8 if self.aux_port_present => {
+                self.aux_enables += 1;
+                if self.fail_aux_enable == Some(self.aux_enables) {
+                    self.stuck = true;
+                    return;
+                }
                 self.aux_inhibited = false;
                 self.config &= !0x20;
             }
@@ -120,7 +147,9 @@ impl ps2::Io for Controller {
         assert!(!self.stuck && !self.disconnected);
         if self.next_config {
             self.next_config = false;
-            self.config = byte;
+            if !self.ignore_config_write {
+                self.config = byte;
+            }
             return;
         }
         if self.next_aux {
@@ -150,6 +179,7 @@ impl ps2::Io for Controller {
         }
         assert!(!self.keyboard_inhibited, "keyboard port latched off");
         assert_eq!(self.config & 0x10, 0, "keyboard clock disabled");
+        self.keyboard_commands.push(byte);
         if self.stray_aux_ack {
             self.output.push_back((true, 0xfa));
         }
@@ -283,6 +313,63 @@ fn basic_laptop_controller_rejecting_optional_commands_keeps_both_ports() {
     assert_eq!(devices.mouse, Some(0));
     assert_eq!(io.config, 0x47);
     assert!(io.output.is_empty());
+}
+
+#[test]
+fn firmware_keyboard_handoff_preserves_scan_set_and_finishes_with_reporting() {
+    let mut io = Controller::new();
+    io.scan_set = 2;
+    io.scanning = true;
+    io.inhibit_stops_scanning = true;
+    // A normal probe can observe F4's ACK but lose scanning when the port is
+    // subsequently inhibited by AD. The firmware handoff does F4 last.
+    assert!(io.probe().unwrap().keyboard);
+    assert!(!io.scanning);
+
+    io.keyboard_commands.clear();
+    io.aux_enables = 0;
+    let devices = ps2::probe_firmware_keyboard(&mut io, |_| {}).unwrap();
+    assert!(devices.keyboard);
+    assert_eq!(devices.mouse, None);
+    assert_eq!(io.keyboard_commands, [0xf4]);
+    assert_eq!(io.scan_set, 2);
+    assert!(io.scanning && !io.keyboard_inhibited && io.aux_inhibited);
+    assert_eq!(io.aux_enables, 0);
+    assert_eq!(io.config, 0x65);
+    assert!(io.output.is_empty());
+}
+
+#[test]
+fn firmware_keyboard_handoff_requires_successful_enable_and_ack() {
+    let mut io = Controller::new();
+    io.fail_keyboard_enable = Some(1);
+    assert!(ps2::probe_firmware_keyboard(&mut io, |_| {}).is_none());
+    assert!(io.keyboard_commands.is_empty());
+    assert!(io.keyboard_inhibited && io.aux_inhibited);
+
+    let mut io = Controller::new();
+    io.keyboard_present = false;
+    assert!(ps2::probe_firmware_keyboard(&mut io, |_| {}).is_none());
+    assert_eq!(io.keyboard_commands, [0xf4]);
+}
+
+#[test]
+fn firmware_keyboard_handoff_rejects_ignored_configuration_write() {
+    let mut io = Controller::new();
+    io.ignore_config_write = true;
+    assert!(ps2::probe_firmware_keyboard(&mut io, |_| {}).is_none());
+    assert!(io.keyboard_commands.is_empty());
+}
+
+#[test]
+fn normal_probe_rejects_failed_final_port_enable() {
+    let mut io = Controller::new();
+    io.fail_keyboard_enable = Some(2);
+    assert!(io.probe().is_none());
+
+    let mut io = Controller::new();
+    io.fail_aux_enable = Some(2);
+    assert!(io.probe().is_none());
 }
 
 #[test]
