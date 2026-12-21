@@ -85,7 +85,9 @@ pub fn init_for_cpu(cpu_id: usize) {
         if cpu_id == 0 {
             let rsp: u64;
             asm!("mov {}, rsp", out(reg) rsp);
-            TSS_ARRAY[cpu_id].rsp0 = rsp;
+            // The compiler may capture RSP between calls with an 8-byte skew.
+            // Round down within the boot stack until scheduler handoff.
+            TSS_ARRAY[cpu_id].rsp0 = rsp & !0xf;
         }
 
         // Configure IST1 for Double Fault (#DF) — always gets a valid stack
