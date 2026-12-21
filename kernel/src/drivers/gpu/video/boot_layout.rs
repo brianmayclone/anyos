@@ -11,6 +11,12 @@ pub enum Mode {
     Off,
 }
 
+/// Only inspect a secondary P520 on the Intel-driven hybrid display path.
+/// live_bar and the boot memory map must also approve each register page.
+pub fn hybrid_inventory(mode: Mode, owner: Option<(u8, u8, u8)>, id: (u16, u16), bus: u8) -> bool {
+    mode == Mode::Normal && owner == Some((0, 2, 0)) && id == (0x10de, 0x1d34) && bus != 0
+}
+
 pub fn mode(raw: &[u8]) -> Mode {
     let line = raw.split(|&v| v == 0).next().unwrap_or(&[]);
     let mut args = line
@@ -286,5 +292,6 @@ pub fn live_bar(
             off = (cap >> 8) as u8 & !3;
         }
     }
-    true
+    // Reading the mobile P520 requires positive PMCSR D0 evidence.
+    (vendor, device) != (0x10de, 0x1d34)
 }

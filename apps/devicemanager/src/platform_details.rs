@@ -23,6 +23,14 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
 }
 
 pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
+    if (p.vendor, p.product, p.class[0]) == (0x10de, 0x1d34, 3) {
+        let bdf = u16::from_be_bytes([p.bus, p.device << 3 | p.function]);
+        if let Some(stats) = adapters::stats(bdf).filter(|s| s.vram_total != adapters::UNKNOWN) {
+            d.add(t("Dedicated graphics memory", "Dedizierter Grafikspeicher"),
+                  format!("{} MiB", stats.vram_total >> 20));
+        }
+        return;
+    }
     if p.binding != 1 || p.vendor != 0x8086 {
         return;
     }

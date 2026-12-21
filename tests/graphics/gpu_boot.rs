@@ -551,3 +551,32 @@ fn maxwell_counts_only_active_memory_controllers() {
     .1
     .is_none());
 }
+
+#[test]
+fn secondary_p520_is_only_sampled_in_normal_intel_boot() {
+    let owner = Some((0, 2, 0));
+    let id = (0x10de, 0x1d34);
+    assert!(hybrid_inventory(Mode::Normal, owner, id, 1));
+    for mode in [Mode::Stage, Mode::Off, Mode::Amd, Mode::Nvidia] {
+        assert!(!hybrid_inventory(mode, owner, id, 1));
+    }
+    assert!(!hybrid_inventory(Mode::Normal, None, id, 1));
+    assert!(!hybrid_inventory(Mode::Normal, owner, id, 0));
+    assert!(!hybrid_inventory(Mode::Normal, owner, (0x10de, 0x1d33), 1));
+}
+
+#[test]
+fn p520_requires_confirmed_d0_for_register_reads() {
+    let bars = [0xe0000000, 0, 0, 0, 0, 0];
+    let probe = |cmd, head, cap, state| live_bar(0x10de, 0x1d34, &bars, 0, |at| match at {
+        0 => 0x1d3410de, 4 => cmd, 0x10 => bars[0], 0x34 => head,
+        0x40 => cap, 0x44 => state, _ => u32::MAX,
+    });
+    assert!(probe(0x100002, 0x40, 1, 0));
+    assert!(!probe(2, 0x40, 1, 0));
+    assert!(!probe(0x100002, 0, 1, 0));
+    assert!(!probe(0x100002, 0x40, 5, 0));
+    for state in [1, 2, 3, u32::MAX] {
+        assert!(!probe(0x100002, 0x40, 1, state));
+    }
+}

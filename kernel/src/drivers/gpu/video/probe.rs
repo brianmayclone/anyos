@@ -123,7 +123,13 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
         let requested = matching(&p);
         // Inventory is independent of encoding. Never run the firmware
         // handoff on a card that only has a read-only discovery path.
-        let inventory = requested
+        let hybrid = boot_layout::hybrid_inventory(
+            choice, boot.gop_owner(), (p.vendor_id, p.device_id), p.bus,
+        ) && devices.iter().any(|d| {
+            (d.bus, d.device, d.function) == (0, 2, 0)
+                && (d.vendor_id, d.device_id, d.class_code) == (0x8086, 0x9b41, 3)
+        });
+        let inventory = hybrid || requested
             && (i.backend == BACKEND_NONE || (choice == Mode::Nvidia && p.device_id != 0x2b85));
         if i.backend == BACKEND_NONE && !inventory {
             continue;
@@ -151,7 +157,7 @@ pub(crate) fn init(boot: &BootInfo, mut acpi: Option<&mut crate::arch::x86::acpi
         } else if i.backend == BACKEND_VCN {
             flags |= amd_fb::boot_video(p, active);
         } else {
-            let chip = nvidia(p, requested);
+            let chip = nvidia(p, requested || hybrid);
             if chip {
                 flags |= CHIP_OK;
             } else {

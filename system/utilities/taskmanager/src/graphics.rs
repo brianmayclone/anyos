@@ -88,7 +88,7 @@ impl Graphics {
                 });
             }
             let device = &mut self.devices[count];
-            let now = if id.driver[0] != 0 {
+            let now = if id.driver[0] != 0 || (id.vendor, id.device) == (0x10de, 0x1d34) {
                 stats(id.bdf).unwrap_or_default()
             } else {
                 Stats::default()

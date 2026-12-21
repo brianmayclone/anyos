@@ -180,6 +180,19 @@ pub fn stats(bdf: u16) -> Option<Stats> {
     } else if devices.display_id == Some(bdf) {
         devices.display.as_ref()?
     } else {
+        // A measured capacity is useful even without a render driver.
+        // Leave the driver version and all utilization counters unknown.
+        #[cfg(all(target_arch = "x86_64", not(test)))]
+        {
+            drop(devices);
+            let p = crate::drivers::pci::devices().into_iter().find(|p| {
+                id(p) == bdf && (p.vendor_id, p.device_id, p.class_code) == (0x10de, 0x1d34, 3)
+            })?;
+            let loc = u32::from_le_bytes([p.bus, p.device, p.function, p.revision_id]);
+            let size = super::video::probe::nvidia_memory(0x1d34_10de, loc)?;
+            return Some(Stats { vram_total: size, ..Stats::default() });
+        }
+        #[cfg(any(not(target_arch = "x86_64"), test))]
         return None;
     };
     if !super::validate_gpu_vtable(driver.as_ref()) {
