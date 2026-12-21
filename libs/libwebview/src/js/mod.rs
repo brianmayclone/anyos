@@ -4024,12 +4024,22 @@ impl JsRuntime {
             }
         }
         let max_callbacks = max_callbacks.saturating_add(fired.saturating_sub(2));
-        while fired < max_callbacks {
+        // A stream of completed images can fill every worker turn. Leave
+        // one slot for an already-due timer, while still allowing media
+        // callbacks to advance. Untimed idle work does not reserve a slot.
+        let reserve_timer = max_callbacks.saturating_sub(fired) > 1
+            && (!self.image_events.is_empty() || !self.video_events.is_empty())
+            && self.timers.iter().any(|timer| {
+                let elapsed = timer.elapsed_ms.saturating_add(delta_ms);
+                elapsed >= timer.delay_ms && timer.kind.idle_timeout(elapsed) != Some(false)
+            });
+        let event_budget = max_callbacks - usize::from(reserve_timer);
+        while fired < event_budget {
             let Some(event) = self.video_events.pop_front() else { break };
             self.dispatch_video_update(dom, event);
             fired += 1;
         }
-        while fired < max_callbacks {
+        while fired < event_budget {
             let Some(id) = self.image_events.pop_front() else { break };
             let Some((url, event)) = self.image_outcomes.get(&id) else { continue };
             if id < dom.nodes.len() && dom.image_source(id).is_some_and(|s| s.url == url) {
@@ -4038,13 +4048,13 @@ impl JsRuntime {
                 fired += 1;
             }
         }
-        if fired < max_callbacks && self.intersections.borrow().dirty {
+        if fired < event_budget && self.intersections.borrow().dirty {
             let viewport = [self.viewport_width, self.viewport_height];
             let time = self.total_elapsed_ms;
             self.run_with_dom(dom, |engine| intersection::sample(engine.vm(), viewport, time));
             fired += 1;
         }
-        if self.window_load_pending && fired < max_callbacks {
+        if self.window_load_pending && fired < event_budget {
             self.fire_window_load(dom);
             fired += 1;
         }
@@ -6259,6 +6269,28 @@ mod tests {
             live_iframe_count, 0,
             "moved iframe should not remain attached after current-parent removeChild"
         );
+    }
+
+    #[test]
+    fn due_timers_progress_during_an_image_completion_burst() {
+        let dom = html::parse(&format!("<body>{}</body>", "<img src='item.png'>".repeat(12)));
+        let mut rt = JsRuntime::new();
+        rt.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            window.trace = "";
+            const items = document.querySelectorAll("img");
+            for (let i=0; i<items.length; ++i) {
+                items[i].addEventListener("load", () => window.trace += "i");
+            }
+            setTimeout(() => window.trace += "t", 10);
+        "#)]);
+        rt.notify_images(&dom, |_| Some(true));
+        assert_eq!(rt.image_events.len(), 12);
+        assert_eq!(rt.tick_with_budget(&dom, 5, 4), 4);
+        assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiii");
+        assert_eq!(rt.tick_with_budget(&dom, 5, 4), 4);
+        assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiiiiiit");
+        rt.tick(&dom, 16);
+        assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiiiiiitiiiii");
     }
 
     #[test]
