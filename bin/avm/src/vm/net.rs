@@ -228,6 +228,7 @@ fn tcp(f: Flow, seq: u32, ack: u32, flags: u8, data: &[u8]) -> Vec<u8> {
 }
 #[cfg(not(target_os = "linux"))]
 pub(crate) mod host;
+mod window;
 
 #[cfg(test)]
 mod tests {

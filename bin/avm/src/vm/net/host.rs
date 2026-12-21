@@ -142,6 +142,7 @@ fn run() {
     let mut streams: Vec<Stream> = Vec::new();
     let mut tx = Frames::new();
     let mut rx = Frames::new();
+    let mut buffer = vec![0u8; 8 * 1460];
     while ON.load(Ordering::Acquire) {
         BOX.visit(|send, recv| {
             if tx.is_empty() {
@@ -193,7 +194,7 @@ fn run() {
             if rx.len() >= 32 {
                 break;
             }
-            s.poll(&mut rx, now)
+            s.poll(&mut rx, now, &mut buffer)
         }
         process::sleep(if streams.is_empty() && ports.is_empty() {
             12
@@ -205,14 +206,13 @@ fn run() {
 struct Stream {
     flow: Flow,
     socket: u32,
-    seq: u32,
+    tx: window::Window,
     ack: u32,
     last: u32,
-    deadline: u32,
-    pending: Option<Vec<u8>>,
+    closing: bool,
     fin: bool,
     dead: bool,
-    window: u16,
+
     mss: usize,
 }
 impl Drop for Stream {
@@ -236,14 +236,13 @@ impl Stream {
         let mut s = Self {
             flow,
             socket,
-            seq: now.rotate_left(13) ^ ack,
+            tx: window::Window::new(now.rotate_left(13) ^ ack),
             ack,
             last: now,
-            deadline: now,
-            pending: None,
+            closing: false,
             fin: false,
             dead: false,
-            window: short(&p[14..]),
+
             mss: 536,
         };
         let mut opts = &p[20..(p[12] >> 4) as usize * 4];
@@ -270,12 +269,8 @@ impl Stream {
         Some(s)
     }
     fn send(&mut self, flags: u8, data: &[u8], now: u32, rx: &mut Frames) {
-        let pkt = tcp(self.flow, self.seq, self.ack, flags, data);
-        self.seq = self
-            .seq
-            .wrapping_add(data.len() as u32 + u32::from(flags & 3 != 0));
-        self.pending = Some(pkt.clone());
-        self.deadline = now;
+        let pkt = tcp(self.flow, self.tx.next, self.ack, flags, data);
+        self.tx.push(flags, data, now);
         rx.push_back(pkt)
     }
     fn packet(&mut self, p: &[u8], now: u32, rx: &mut Frames) {
@@ -287,19 +282,19 @@ impl Stream {
         if flags & 16 == 0 {
             return;
         }
+        let peer_ack = u32::from_be_bytes(p[8..12].try_into().unwrap());
+        if !self.tx.acknowledge(peer_ack, short(&p[14..]), now) {
+            return;
+        }
         self.last = now;
-        self.window = short(&p[14..]);
-        if p[8..12] == self.seq.to_be_bytes() {
-            self.pending = None;
-            if self.fin {
-                self.dead = true;
-            }
+        if self.fin && self.tx.empty() {
+            self.dead = true;
         }
         let payload = &p[(p[12] >> 4) as usize * 4..];
         if payload.is_empty() && flags & 1 == 0 {
             return;
         }
-        if p[4..8] == self.ack.to_be_bytes() {
+        if !self.closing && p[4..8] == self.ack.to_be_bytes() {
             let written = if payload.is_empty() {
                 0
             } else {
@@ -307,48 +302,65 @@ impl Stream {
             };
             if written > payload.len() {
                 self.dead = true;
-                rx.push_back(tcp(self.flow, self.seq, self.ack, 0x14, &[]));
+                rx.push_back(tcp(self.flow, self.tx.next, self.ack, 0x14, &[]));
                 return;
             }
             self.ack = self.ack.wrapping_add(written as u32);
             if written == payload.len() && flags & 1 != 0 {
                 self.ack = self.ack.wrapping_add(1);
-                self.fin = true;
-                if self.pending.is_none() {
-                    self.send(0x11, &[], now, rx);
-                    return;
-                }
+                self.closing = true;
             }
         }
-        rx.push_back(tcp(self.flow, self.seq, self.ack, 0x10, &[]))
+        rx.push_back(tcp(self.flow, self.tx.next, self.ack, 0x10, &[]))
     }
-    fn poll(&mut self, rx: &mut Frames, now: u32) {
+    fn poll(&mut self, rx: &mut Frames, now: u32, buffer: &mut [u8]) {
         if self.dead {
             return;
         }
-        if let Some(pkt) = &self.pending {
-            if now.wrapping_sub(self.deadline) >= 500 {
-                rx.push_back(pkt.clone());
-                self.deadline = now
+        if let Some(pkt) = self.tx.retry(self.flow, self.ack, now) {
+            rx.push_back(pkt);
+            return;
+        }
+        if self.fin {
+            return;
+        }
+        if self.closing {
+            if self.tx.empty() {
+                self.fin = true;
+                self.send(0x11, &[], now, rx);
             }
             return;
         }
+        // Keep one stream from consuming the entire mailbox. Bound the
+        // socket read before it removes data from the host receive queue.
+        let budget = self
+            .tx
+            .budget(self.mss)
+            .min((32 - rx.len()).min(8) * self.mss)
+            .min(buffer.len());
+        if budget == 0 {
+            return;
+        }
         let n = net::tcp_recv_available(self.socket);
-        if n >= u32::MAX - 1 {
-            self.fin = true;
-            self.send(0x11, &[], now, rx);
+        if n == u32::MAX {
+            self.dead = true;
+            rx.push_back(tcp(self.flow, self.tx.next, self.ack, 0x14, &[]));
             return;
         }
-        if n == 0 || self.window == 0 {
+        if n == u32::MAX - 1 {
+            self.closing = true;
             return;
         }
-        let mut data = [0u8; 1460];
-        let n = net::tcp_recv(
-            self.socket,
-            &mut data[..(n as usize).min(self.mss).min(self.window as usize)],
-        ) as usize;
-        if (1..=1460).contains(&n) {
-            self.send(0x18, &data[..n], now, rx)
+        let cap = budget.min(n as usize);
+        if cap == 0 {
+            return;
+        }
+        let n = net::tcp_recv(self.socket, &mut buffer[..cap]) as usize;
+        if n > cap {
+            return;
+        }
+        for chunk in buffer[..n].chunks(self.mss) {
+            self.send(0x18, chunk, now, rx);
         }
     }
 }

@@ -308,6 +308,11 @@ impl Controller {
             if let Some(q) = queue {
                 if advance {
                     write(ram, q, follow)?;
+                    // UHCI bandwidth reclamation loops back to an earlier
+                    // queue for another bulk transaction in the same frame.
+                    // Retry only after real progress. The hard step bound
+                    // still applies to cyclic or hostile descriptor lists.
+                    recent.fill(usize::MAX);
                 }
                 if !advance || follow & 5 != 4 {
                     queue = None;
@@ -365,12 +370,19 @@ mod tests {
 
     #[test]
     fn dma_frame_completes_queue_and_invalid_dma_halts() {
+        for next in [0x1124, 0x1120] {
+            // Depth-first or breadth-first via the horizontal reclamation loop.
+            dma_queue(next);
+        }
+    }
+
+    fn dma_queue(next: u32) {
         let mut u = Controller::default();
         let mut ram = alloc::vec![0;8192];
         write(&mut ram, 0, 0x1002).unwrap();
         write(&mut ram, 0x1000, 0x1002).unwrap();
         write(&mut ram, 0x1004, 0x1100).unwrap();
-        write(&mut ram, 0x1100, 0x1124).unwrap();
+        write(&mut ram, 0x1100, next).unwrap();
         write(&mut ram, 0x1104, ACTIVE).unwrap();
         write(&mut ram, 0x1108, 0x2d | (7 << 21)).unwrap();
         write(&mut ram, 0x110c, 0x1200).unwrap();

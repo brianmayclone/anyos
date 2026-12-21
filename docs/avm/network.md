@@ -30,7 +30,7 @@ On both systems, look for the lease and default route, one or more resolved addr
 
 The adapter uses the second UHCI controller because Windows only enumerated two root ports on the first controller. The first controller carries the keyboard and absolute pointer. Direct kernel boot currently disables PCI discovery and has no network adapter.
 
-The gateway provides outbound IPv4 connectivity. It has no incoming port forwarding, bridging, access to the host subnet, IPv6 routing, or external ICMP relay. DNS uses UDP. Fragmented IP packets are unsupported. Each guest has up to 32 UDP mappings and 24 TCP streams. Idle mappings expire after 30 seconds for UDP and 120 seconds for TCP. This first version acknowledges one outstanding response segment per TCP stream, limiting throughput. Connection setup on the network worker can delay other outbound requests without blocking the virtual CPU.
+The gateway provides outbound IPv4 connectivity. It has no incoming port forwarding, bridging, access to the host subnet, IPv6 routing, or external ICMP relay. DNS uses UDP. Fragmented IP packets are unsupported. Each guest has up to 32 UDP mappings and 24 TCP streams. Idle mappings expire after 30 seconds for UDP and 120 seconds for TCP. Each TCP stream keeps up to twelve response segments in flight, bounded by the advertised guest receive window. Connection setup on the network worker can delay other outbound requests without blocking the virtual CPU.
 
 ## Validation
 
@@ -43,3 +43,13 @@ cargo test --locked -p avm --lib --target x86_64-unknown-linux-gnu
 ```
 
 The tests include configuration, negotiation and bidirectional Ethernet transfer against the anyOS USB host driver. The guest tests above exercise the native network worker.
+
+### Transfer check
+
+Run the following command three times inside the Debian guest and compare the average download speed reported by curl for each transfer.
+
+```sh
+curl --max-time 25 -o /dev/null https://deb.debian.org/debian/dists/stable/InRelease
+```
+
+With a 137 KiB response, Debian 13.8 Xfce on a 3 GiB, two-vCPU AVM guest measured 39 KiB/s before the changes and 51 KiB/s with a TCP sliding window alone (medians of three transfers each). After the UHCI controller also allowed reclamation loops to service the next transaction in the same frame, the three measurements were 454, 267 and 536 KiB/s. This small transfer includes connection setup, DNS and TLS. It is a regression check on one test host, not a sustained bandwidth guarantee.
