@@ -13,6 +13,8 @@ use libjs::vm::native_fn;
 use libjs::JsValue;
 use libjs::Vm;
 
+mod dialog;
+pub(super) use dialog::cancel_dialog;
 use super::classlist;
 use super::selector;
 use super::{
@@ -772,6 +774,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     obj.set(String::from("disabled"), JsValue::Bool(disabled));
     // The muted attribute supplies the initial state. Script may subsequently
     // unmute playback without removing that attribute.
+    if tag_name == "DIALOG" { dialog::install(&mut obj); }
     if matches!(tag_name.as_str(), "VIDEO" | "AUDIO") {
         obj.set("muted".into(), JsValue::Bool(!read_attribute(vm, node_id, "muted").is_null()));
     }
@@ -3185,12 +3188,12 @@ pub(super) fn dispatch_synthetic_event(
 fn synthetic_event_bubbles(event_name: &str) -> bool {
     !matches!(
         event_name,
-        "focus" | "blur" | "scroll" | "load" | "unload" | "error" | "mouseenter" | "mouseleave"
+        "close" | "cancel" | "focus" | "blur" | "scroll" | "load" | "unload" | "error" | "mouseenter" | "mouseleave"
     )
 }
 
 fn synthetic_event_cancelable(event_name: &str) -> bool {
-    !matches!(event_name, "focus" | "focusin" | "blur" | "focusout" | "scroll" | "load" | "unload")
+    !matches!(event_name, "close" | "focus" | "focusin" | "blur" | "focusout" | "scroll" | "load" | "unload")
 }
 
 pub(super) struct EventPathEntry {

@@ -1745,6 +1745,10 @@ pub fn layout_with_budget(
         viewport_height,
     );
 
+    if !dom.modal_dialogs.is_empty() {
+        promote_dialogs(&mut root, dom, styles, viewport_width, viewport_height);
+    }
+
     // The document owns fixed layers outside any nested stacking context.
     root.creates_stacking_context = true;
     // Post-pass: compute subtree_bottom for tile rasterizer culling.
@@ -1758,6 +1762,43 @@ pub fn layout_with_budget(
         crate::debug_heap_pos()
     );
     root
+}
+
+/// Promote each visible modal and its own backdrop in opening order. Removing
+/// the box from its old parent also escapes ancestor clips and stacking contexts.
+fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], w: i32, h: i32) {
+    fn take_box(parent: &mut LayoutBox, id: NodeId) -> Option<LayoutBox> {
+        if let Some(i) = parent.children.iter().position(|b| b.node_id == Some(id)) {
+            return Some(parent.children.remove(i));
+        }
+        parent.children.iter_mut().find_map(|child| take_box(child, id))
+    }
+    for &id in &dom.modal_dialogs {
+        let Some(mut dialog) = take_box(root, id) else { continue };
+        let style = &styles[id];
+        if style.left_offset.is_none() && style.right_offset.is_none()
+            && style.left_calc.is_none() && style.right_calc.is_none() {
+            dialog.x = ((w - dialog.width) / 2).max(0);
+        }
+        if style.top.is_none() && style.bottom_offset.is_none()
+            && style.top_calc.is_none() && style.bottom_calc.is_none() {
+            dialog.y = ((h - dialog.height) / 2).max(0);
+        }
+        let mut backdrop = LayoutBox::new(Some(id), BoxType::Block);
+        backdrop.width = w;
+        backdrop.height = h;
+        backdrop.bg_color = 0x1A000000;
+        for mut layer in [backdrop, dialog] {
+            layer.is_positioned = true;
+            layer.is_fixed = true;
+            layer.is_out_of_flow = true;
+            layer.creates_stacking_context = true;
+            layer.z_index_auto = false;
+            layer.z_index = i32::MAX;
+            layer.sibling_order = u32::MAX;
+            root.children.push(layer);
+        }
+    }
 }
 
 fn self_alignment_offset(align: AlignItems, available: i32, size: i32) -> i32 {

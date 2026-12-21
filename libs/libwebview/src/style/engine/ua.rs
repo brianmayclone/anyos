@@ -236,6 +236,9 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         }
         // Dialog
         Tag::Dialog => {
+            s.background_color = 0xFFFFFFFF;
+            s.color = 0xFF000000;
+            flags |= SET_COLOR;
             s.display = Display::Block;
             s.position = Position::Absolute;
         }

@@ -881,6 +881,7 @@ struct MotionFinalStyle {
 pub enum DomMutation {
     /// A CSSOM edit invalidates the cascade without touching style text nodes.
     StyleSheetChanged,
+    PromoteDialog { node_id: i64 },
     SetAttribute {
         node_id: i64,
         name: String,
@@ -3294,6 +3295,14 @@ impl JsRuntime {
         for m in &mutations {
             match m {
                 DomMutation::CreateElement { .. } | DomMutation::CreateTextNode { .. } | DomMutation::CreateComment { .. } => {}
+                DomMutation::PromoteDialog { node_id } => {
+                    if let Some(id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
+                        if dom.tag(id) == Some(crate::dom::Tag::Dialog) && dom.attr(id, "open").is_some() {
+                            dom.modal_dialogs.retain(|&other| other != id);
+                            dom.modal_dialogs.push(id);
+                        }
+                    }
+                }
                 DomMutation::SetAttribute {
                     node_id,
                     name,
@@ -3571,6 +3580,9 @@ impl JsRuntime {
         let active = doc.get_property("__activeElement");
         let id = element::extract_node_id_pub(&active);
         let resolved = usize::try_from(id).ok().or_else(|| self.real_node_ids.get(&id).copied());
+        if let Some(dialog) = dom.active_modal() {
+            return Some(resolved.filter(|&target| dom.within(target, dialog)).unwrap_or(dialog));
+        }
         if let Some(target) = resolved {
             let mut cursor = Some(target);
             while let Some(index) = cursor {
@@ -3625,7 +3637,10 @@ impl JsRuntime {
         let listeners: Vec<_> = self.event_listeners.iter()
             .filter(|listener| listener.on_path(&path, event_name))
             .collect();
-        if listeners.is_empty() {
+        let dismiss = if event_name == "keydown" && matches!(data, EventData::Keyboard { key_code: 27, .. }) {
+            dom.active_modal()
+        } else { None };
+        if listeners.is_empty() && dismiss.is_none() {
             return true;
         }
 
@@ -3716,6 +3731,10 @@ impl JsRuntime {
         }
         element::clear_event_path(&evt, &entries);
         let allowed = !evt.get_property("defaultPrevented").to_boolean();
+
+        if let Some(id) = dismiss.filter(|_| allowed) {
+            element::cancel_dialog(self.engine.vm(), id);
+        }
 
         // Preserve the child bridge through the microtask checkpoint.
         self.engine.vm().drain_microtasks();

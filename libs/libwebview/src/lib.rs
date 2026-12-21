@@ -2306,11 +2306,18 @@ impl WebView {
             .map(|(_, url)| url.as_str())
     }
 
+    // Passive controls have separate rectangular hit regions. They must
+    // respect the same modal boundary as the DOM hit path.
+    fn interactive_target(&self, id: usize) -> bool {
+        let Some(dom) = self.dom_val.as_ref() else { return true };
+        dom.active_modal().is_none_or(|modal| dom.within(id, modal))
+    }
+
     /// Check if a canvas click hit a submit button.  Returns the DOM node_id
     /// of the submit element, or None.
     pub fn canvas_submit_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_submit_at(mx, doc_y);
+            return self.renderer.hit_test_submit_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
@@ -2319,7 +2326,7 @@ impl WebView {
     /// of the reset element, or None.
     pub fn canvas_reset_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_reset_at(mx, doc_y);
+            return self.renderer.hit_test_reset_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
@@ -2332,7 +2339,7 @@ impl WebView {
     /// Check if a canvas click hit a file input. Returns the DOM node_id.
     pub fn canvas_file_input_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_file_input_at(mx, doc_y);
+            return self.renderer.hit_test_file_input_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
@@ -2340,35 +2347,35 @@ impl WebView {
     /// Check if a canvas click hit a color input. Returns the DOM node_id.
     pub fn canvas_color_input_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_color_input_at(mx, doc_y);
+            return self.renderer.hit_test_color_input_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
 
     pub fn canvas_checkbox_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_checkbox_at(mx, doc_y);
+            return self.renderer.hit_test_checkbox_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
 
     pub fn canvas_select_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_select_at(mx, doc_y);
+            return self.renderer.hit_test_select_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
 
     pub fn canvas_radio_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_radio_at(mx, doc_y);
+            return self.renderer.hit_test_radio_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
 
     pub fn canvas_range_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_range_at(mx, doc_y);
+            return self.renderer.hit_test_range_at(mx, doc_y).filter(|&id| self.interactive_target(id));
         }
         None
     }
@@ -3080,7 +3087,7 @@ impl WebView {
 
     /// Find the submit-button DOM node_id at viewport position (vx, vy).
     pub fn hit_test_submit_viewport(&self, vx: i32, vy: i32, scroll_y: i32) -> Option<usize> {
-        self.renderer.hit_test_submit_at(vx, scroll_y + vy)
+        self.renderer.hit_test_submit_at(vx, scroll_y + vy).filter(|&id| self.interactive_target(id))
     }
 
     /// Find the form control (TextInput / Textarea) at viewport position (vx, vy).
@@ -3144,10 +3151,16 @@ impl WebView {
         if self.dispatch_frame_click(id, x, y.saturating_add(scroll)) {
             return false;
         }
+        let modal = self.dom_val.as_ref().and_then(dom::Dom::active_modal);
+        if modal.is_some() && !self.interactive_target(id) {
+            return false;
+        }
         self.set_video_click_activation(true);
         let allowed = self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false));
         self.set_video_click_activation(false);
-        allowed
+        // The click may have closed a modal. Default actions would then
+        // re-hit the newly exposed page and activate an unrelated control.
+        allowed && modal == self.dom_val.as_ref().and_then(dom::Dom::active_modal)
     }
 
     /// Find the topmost DOM node hit on a tile canvas control.
@@ -6810,7 +6823,8 @@ fn document_paint_width(
     root: &LayoutBox,
     available: i32,
 ) -> i32 {
-    if viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_x, style::OverflowVal::Hidden)) {
+    if dom.active_modal().is_some()
+        || viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_x, style::OverflowVal::Hidden)) {
         return available.max(1);
     }
     fn visit(b: &LayoutBox, parent_x: i32, available: i32, right: &mut i32) {

@@ -23,6 +23,17 @@ samples from GPU calibration. It accepts a subsequent choice of CPU rendering
 if that path measured faster. The separate library checks below exercise
 individual components without starting a browser.
 
+## Native modal dialogs
+
+This offline check opens a cookie-choice dialog over a Settings button.
+A click behind the dialog must have no effect. After dismissal the same
+button must respond and reopen the dialog. Escape must dismiss it again.
+The test writes a private overlay and screenshots to the output directory.
+
+```bash
+python3 tests/browser/guest_modal.py --output build/surf-modal
+```
+
 ## Scrolling locked dialogs
 
 This offline check requires a matching Surf build and libanyui. The wheel

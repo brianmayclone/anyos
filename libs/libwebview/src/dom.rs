@@ -22,6 +22,9 @@ pub struct Dom {
     pub nodes: Vec<DomNode>,
     /// The HTML doctype precedes the root and has no layout box.
     pub has_doctype: bool,
+    /// Dialogs promoted by showModal(), in opening order. Plain [open]
+    /// dialogs remain part of the ordinary page.
+    pub(crate) modal_dialogs: Vec<NodeId>,
 }
 
 pub struct DomNode {
@@ -585,7 +588,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: Vec::new(), has_doctype: false }
+        Dom { nodes: Vec::new(), has_doctype: false, modal_dialogs: Vec::new() }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.
@@ -836,6 +839,9 @@ impl Dom {
         }
         if let NodeType::Element { attrs, .. } = &mut self.nodes[id].node_type {
             attrs.retain(|a| a.name != name);
+            if name.eq_ignore_ascii_case("open") {
+                self.modal_dialogs.retain(|&node| node != id);
+            }
         }
     }
 
@@ -889,6 +895,18 @@ impl Dom {
         }
         self.nodes[child].parent = Some(parent);
         self.nodes[parent].children.push(child);
+    }
+
+    pub(crate) fn within(&self, mut id: NodeId, ancestor: NodeId) -> bool {
+        while id != ancestor {
+            let Some(parent) = self.nodes.get(id).and_then(|n| n.parent) else { return false };
+            id = parent;
+        }
+        true
+    }
+
+    pub(crate) fn active_modal(&self) -> Option<NodeId> {
+        self.modal_dialogs.iter().rev().copied().find(|&id| self.within(id, 0))
     }
 
     /// Remove a child from a parent.
