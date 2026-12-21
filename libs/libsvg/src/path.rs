@@ -425,8 +425,8 @@ fn flatten_arc(
     out: &mut Vec<(f32, f32)>,
     xform: &Transform, scale: f32,
 ) {
-    if (x1 - x2).abs() < 1e-6 && (y1 - y2).abs() < 1e-6 { return; }
-    if rx.abs() < 1e-6 || ry.abs() < 1e-6 {
+    if x1 == x2 && y1 == y2 { return; }
+    if rx == 0.0 || ry == 0.0 {
         out.push(apply_and_scale(xform, x2, y2, scale));
         return;
     }
@@ -442,29 +442,27 @@ fn flatten_arc(
 
     let mut rx = rx.abs();
     let mut ry = ry.abs();
-    let x1p2 = x1p * x1p;
-    let y1p2 = y1p * y1p;
-    let rx2 = rx * rx;
-    let ry2 = ry * ry;
-
-    // Scale radii if too small
-    let lambda = x1p2 / rx2 + y1p2 / ry2;
-    if lambda > 1.0 {
-        let s = libm_sqrt(lambda);
-        rx *= s; ry *= s;
-        let rx2 = rx * rx;
-        let ry2 = ry * ry;
-        let _ = (rx2, ry2);
+    // Work in unit-circle coordinates. An absolute cutoff on the
+    // fourth-power denominator changes the arc when a group is scaled.
+    let nx = x1p / rx;
+    let ny = y1p / ry;
+    let lambda = nx * nx + ny * ny;
+    if lambda == 0.0 || !lambda.is_finite() {
+        out.push(apply_and_scale(xform, x2, y2, scale));
+        return;
     }
-    let rx2 = rx * rx;
-    let ry2 = ry * ry;
-
-    let sign = if large_arc == sweep { -1.0_f32 } else { 1.0_f32 };
-    let num = rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2;
-    let den = rx2 * y1p2 + ry2 * x1p2;
-    let sq = if den < 1e-10 { 0.0 } else { libm_sqrt((num / den).max(0.0)) };
-    let cxp =  sign * sq * rx * y1p / ry;
-    let cyp = -sign * sq * ry * x1p / rx;
+    let factor = if lambda > 1.0 {
+        // The corrected radii put both endpoints on a diameter.
+        let s = libm_sqrt(lambda);
+        rx *= s;
+        ry *= s;
+        0.0
+    } else {
+        let sign = if large_arc == sweep { -1.0 } else { 1.0 };
+        sign * libm_sqrt((1.0 - lambda) / lambda)
+    };
+    let cxp = factor * rx * ny;
+    let cyp = -factor * ry * nx;
 
     let cx = cos_phi * cxp - sin_phi * cyp + (x1 + x2) * 0.5;
     let cy = sin_phi * cxp + cos_phi * cyp + (y1 + y2) * 0.5;
@@ -486,7 +484,7 @@ fn flatten_arc(
     // Approximate arcs densely enough for small UI icons.  A single chord per
     // quarter circle turns magnifiers, clocks, and circular logos into angular
     // shapes; browsers keep the chord error well below a device pixel.
-    let n_segs = arc_segment_count(d_theta, rx, ry, scale);
+    let n_segs = arc_segment_count(d_theta, rx, ry, device_scale(xform));
     let dt = d_theta / n_segs as f32;
     let mut theta = theta1;
     for _ in 1..n_segs {
@@ -499,6 +497,13 @@ fn flatten_arc(
     out.push(apply_and_scale(xform, x2, y2, scale));
 }
 
+// Bound the largest stretch by the maximum row sum of MᵀM. The
+// matrix already includes viewBox and all enclosing transforms.
+fn device_scale(xform: &Transform) -> f32 {
+    let [a, b, c, d, _, _] = xform.0;
+    libm_sqrt((a*a + b*b).max(c*c + d*d) + (a*c + b*d).abs())
+}
+
 fn arc_segment_count(d_theta: f32, rx: f32, ry: f32, scale: f32) -> u32 {
     let sweep = d_theta.abs();
     if sweep < 1e-6 {
@@ -506,7 +511,7 @@ fn arc_segment_count(d_theta: f32, rx: f32, ry: f32, scale: f32) -> u32 {
     }
 
     let per_quarter = libm_ceil(sweep / (core::f32::consts::PI * 0.125)) as u32;
-    let radius_px = rx.abs().max(ry.abs()) * scale.abs().max(1.0);
+    let radius_px = rx.abs().max(ry.abs()) * scale.abs();
     let error_limited = if radius_px > 0.25 {
         let cos_arg = (1.0 - 0.25 / radius_px).max(-1.0).min(1.0);
         let max_step = (2.0 * libm_acos(cos_arg)).max(0.05);
@@ -558,15 +563,16 @@ pub fn circle_to_poly(cx: f32, cy: f32, r: f32, xform: &Transform, scale: f32) -
 /// Convert an ellipse to a flat polygon.
 pub fn ellipse_to_poly(cx: f32, cy: f32, rx: f32, ry: f32, xform: &Transform, scale: f32) -> Vec<(f32, f32)> {
     let n = (libm_ceil(rx.max(ry) * scale * 2.0 * core::f32::consts::PI) as usize)
-        .max(8)
+        .max(arc_segment_count(core::f32::consts::TAU, rx, ry, device_scale(xform)) as usize)
         .min(256);
     let mut pts = Vec::with_capacity(n + 1);
-    for i in 0..=n {
+    for i in 0..n {
         let angle = 2.0 * core::f32::consts::PI * i as f32 / n as f32;
         let x = cx + rx * libm_cos(angle);
         let y = cy + ry * libm_sin(angle);
         pts.push(apply_and_scale(xform, x, y, scale));
     }
+    pts.push(pts[0]);
     pts
 }
 
@@ -605,6 +611,25 @@ mod tests {
             &mut points, &Transform::identity(), 1.);
         assert_eq!(points.last(), Some(&(20., 0.)));
         assert!(points.iter().all(|&(x,y)| (x*x + y*y - 400.).abs() < 1.));
+    }
+
+    #[test]
+    fn arc_stretch_tracks_the_transform_across_scales() {
+        for value in [f32::from_bits(1), f32::MIN_POSITIVE, 1e-18, 1e-6, 1., 1e10, f32::MAX] {
+            assert!((libm_sqrt(value) / value.sqrt() - 1.).abs() < 2e-7);
+        }
+        let transform = Transform([0., -100., 50., 0., 10., 20.]);
+        let pts = ellipse_to_poly(0., 0., 1., 1., &transform, 1.);
+        assert_eq!(pts.first(), pts.last());
+        assert!(pts.len() > 40);
+        let mut arc = Vec::new();
+        flatten_arc(-1., 0., 0.00001, 0.00001, 0., false, true, 1., 0.,
+            &mut arc, &transform, 1.);
+        assert_eq!(arc.last(), Some(&(10., -80.)));
+        for (x, y) in arc {
+            let r2 = ((x - 10.) / 50.).powi(2) + ((y - 20.) / 100.).powi(2);
+            assert!((r2 - 1.).abs() < 0.001);
+        }
     }
 
     #[test]

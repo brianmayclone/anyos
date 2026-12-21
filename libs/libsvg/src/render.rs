@@ -559,6 +559,33 @@ mod tests {
     }
 
     #[test]
+    fn magnified_quarters_diameters_and_ellipses_match_the_same_outline() {
+        let doc = parser::parse(br#"
+            <svg viewBox="0 0 600 200">
+                <path transform="scale(100000)" d="M.0018 .001
+                    A.0008 .0006 0 0 1 .001 .0016 A.0008 .0006 0 0 1 .0002 .001
+                    A.0008 .0006 0 0 1 .001 .0004 A.0008 .0006 0 0 1 .0018 .001Z"/>
+                <g transform="scale(100)">
+                    <ellipse cx="3" cy="1" rx=".8" ry=".6"/>
+                    <path d="M5.8 1A.8 .6 0 0 1 4.2 1A.8 .6 0 0 1 5.8 1Z"/>
+                </g>
+            </svg>
+        "#).unwrap();
+        let mut pixels = vec![0u32; 600 * 200];
+        render(&doc, &mut pixels, 600, 200, 0);
+        for (i, pixel) in pixels.iter().enumerate() {
+            let x = (i % 200) as f32 + 0.5 - 100.;
+            let y = (i / 600) as f32 + 0.5 - 100.;
+            // Ignore the one-pixel antialiasing band around the ideal curve.
+            let r = ((x / 80.).powi(2) + (y / 60.).powi(2)).sqrt();
+            if (r - 1.).abs() > 1. / 60. {
+                assert_eq!(*pixel >> 24, if r < 1. { 255 } else { 0 },
+                    "unexpected coverage at {},{}", i % 600, i / 600);
+            }
+        }
+    }
+
+    #[test]
     fn child_transforms_precede_group_and_viewbox_mapping() {
         let doc = parser::parse(br#"
             <svg viewBox="-10 -10 20 20" fill="none">
