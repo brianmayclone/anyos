@@ -60,6 +60,35 @@ pub(crate) fn mount_for<'a>(list: &'a str, path: &str) -> Option<&'a str> {
         .max_by_key(|m| m.len())
 }
 
+/// Only refuse distinct regular files when the target volume folds their
+/// names. Keep the original archive index so each path is stored just once.
+pub(crate) fn case_conflict(
+    mounts: &str,
+    root: &str,
+    entries: u32,
+    regular_path: impl Fn(u32) -> Option<String>,
+) -> Option<(String, String)> {
+    let mut names = alloc::collections::BTreeMap::new();
+    for index in 0..entries {
+        let Some(name) = regular_path(index) else { continue };
+        let Some(first) = names.insert(name.to_ascii_lowercase(), index) else { continue };
+        let Some(previous) = regular_path(first) else { continue };
+        if name == previous {
+            continue;
+        }
+        let Some(mount) = mount_for(mounts, &alloc::format!("{root}/{name}")) else { continue };
+        if mount_for(mounts, &alloc::format!("{root}/{previous}")) == Some(mount)
+            && mounts.lines().any(|line| {
+                let mut fields = line.split('\t');
+                fields.next() == Some(mount) && matches!(fields.next(), Some("exfat" | "fat16"))
+            })
+        {
+            return Some((previous, name));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +110,19 @@ mod tests {
         huge.add(Some(1));
         assert!(huge.incomplete);
         assert_eq!(huge.known, usize::MAX);
+    }
+    #[test]
+    fn collisions_follow_the_target_mount() {
+        let mounts = "/\texfat\t0\n/root/usr\tcorefs\t1\n/root/usr/lib\tfat16\t2\n";
+        let check = |root, files: &[&str]| {
+            case_conflict(mounts, root, files.len() as u32, |i| Some(files[i as usize].into()))
+        };
+        let files = ["Xpaint.h", "other", "xpaint.h"];
+        assert_eq!(check("/root", &files), Some(("Xpaint.h".into(), "xpaint.h".into())));
+        assert!(check("/root/usr", &files).is_none());
+        assert!(check("/root", &["usr/lib/a", "usr/lib/A"]).is_some());
+        assert!(check("/root", &["file", "file", "dir/File"]).is_none());
+        assert!(check("/root", &["USR/lib/a", "usr/lib/A"]).is_none());
     }
     #[test]
     fn cache_and_rootfs_use_their_own_mounts() {

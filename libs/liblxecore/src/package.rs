@@ -1872,6 +1872,23 @@ pub(crate) fn install_deb(
     let package_name = info
         .map(|i| i.package.as_str())
         .unwrap_or(deb_basename(path));
+    // Preflight before publishing even the first file. Links are handled
+    // separately below, including Debian's common case-only symlink aliases.
+    if let Some((first, second)) = mount_list().and_then(|mounts| {
+        crate::model::case_conflict(&mounts, rootfs, reader.entry_count(), |i| {
+            if reader.entry_is_dir(i) || !matches!(reader.entry_typeflag(i) as u8, 0 | b'0' | b'7') {
+                return None;
+            }
+            sanitize_tar_path(&reader.entry_name(i))
+        })
+    }) {
+        progress.finish();
+        anyos_std::println!(
+            "[ERROR]\tlxe pkg: case conflict in {}: '{}' and '{}' need a case-sensitive filesystem",
+            package_name, first, second
+        );
+        return false;
+    }
     let package_version = info.map(|i| i.version.as_str()).unwrap_or("");
     progress.package_start(package_name, package_version, reader.entry_count());
 
