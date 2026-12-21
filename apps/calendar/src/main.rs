@@ -714,16 +714,18 @@ fn main() {
             match e.keycode {
                 ui::KEY_LEFT => a.go(-1),
                 ui::KEY_RIGHT => a.go(1),
-                k => match (k as u8).to_ascii_lowercase() {
+                _ if e.char_code > 0x7f => {},
+                _ => match (e.char_code as u8).to_ascii_lowercase() {
                     b't' => a.go_today(),
                     b'n' => {
                         let day = a.view.anchor;
                         a.new_event(day * MIN_PER_DAY + 9 * 60, day * MIN_PER_DAY + 10 * 60, false);
                     }
-                    b'1' => { a.seg.set_state(0); a.set_mode(Mode::Day) }
-                    b'2' => { a.seg.set_state(2); a.set_mode(Mode::Week) }
-                    b'3' => { a.seg.set_state(2); a.set_mode(Mode::Month) }
-                    b'4' => { a.seg.set_state(3); a.set_mode(Mode::Agenda) }
+                    digit @ b'1'..=b'4' => {
+                        let mode = Mode::from_index((digit - b'1') as u32);
+                        a.seg.set_state(mode.index());
+                        a.set_mode(mode);
+                    }
                     _ => {}
                 },
             }
