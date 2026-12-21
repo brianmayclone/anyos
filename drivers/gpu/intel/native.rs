@@ -135,6 +135,7 @@ struct Device {
     grant: Admission,
     regs: DeviceMapping,
     ggtt64: Option<DeviceMapping>,
+    ggtt_upper: Option<DeviceMapping>,
     pages: usize,
     phys: u64,
     cpu: usize,
@@ -196,6 +197,7 @@ impl Device {
             grant,
             regs,
             ggtt64,
+            ggtt_upper: None,
             pages,
             phys,
             cpu: 0,
@@ -282,16 +284,41 @@ pub(super) fn acquire(dev: &PciDevice, fb: &FramebufferInfo) -> Option<impl supe
     lease
 }
 
+impl Device {
+    fn pte_ptr(&self, index: usize) -> *mut u64 {
+        let bank = index / execlists::PTE_COUNT;
+        let region = match bank {
+            0 => self.ggtt64.as_ref(),
+            1 => self.ggtt_upper.as_ref(),
+            _ => None,
+        }
+        .expect("unmapped Intel GGTT bank");
+        unsafe { (region.base() as *mut u64).add(index % execlists::PTE_COUNT) }
+    }
+}
+
 impl execlists::LogicalIo for Device {
+    fn extend_ggtt(&mut self) -> bool {
+        if self.grant.id >> 8 != 0x9b || self.grant.check().is_err() || self.ggtt_upper.is_some() {
+            return false;
+        }
+        let len = execlists::PTE_COUNT * 8;
+        let mmio = (u64::from(self.grant.bars[1]) << 32) | u64::from(self.grant.bars[0] & !15);
+        let addr = mmio + (8 << 20) + len as u64;
+        let Some(table) = DeviceMapping::new(addr, len) else {
+            return false;
+        };
+        if !mapped(table.base(), addr, len) {
+            return false;
+        }
+        self.ggtt_upper = Some(table);
+        true
+    }
     fn pte(&self, index: usize) -> u64 {
-        assert!(index < execlists::PTE_COUNT);
-        let table = self.ggtt64.as_ref().unwrap();
-        unsafe { (table.base() as *const u64).add(index).read_volatile() }
+        unsafe { self.pte_ptr(index).read_volatile() }
     }
     fn map(&mut self, index: usize, value: u64) {
-        assert!(index < execlists::PTE_COUNT);
-        let table = self.ggtt64.as_ref().unwrap();
-        unsafe { (table.base() as *mut u64).add(index).write_volatile(value) }
+        unsafe { self.pte_ptr(index).write_volatile(value) }
     }
     fn store(&mut self, page: usize, i: usize, value: u32) {
         assert!(page < self.pages && i < PAGE / 4);

@@ -34,6 +34,7 @@ struct State {
     retained: bool,
     micros: u64,
     writes: usize,
+    expected_ring: u32,
 }
 
 #[derive(Clone)]
@@ -56,6 +57,7 @@ impl Mock {
         ]);
         Self(Arc::new(Mutex::new(State {
             regs,
+            expected_ring: 0x101000,
             mem: vec![0; PAGES * 1024],
             gtt,
             ..State::default()
@@ -112,7 +114,8 @@ impl Hardware for Mock {
                     assert_eq!(&m.fifo[..2], &[0, 0]);
                     (m.fifo[2], v)
                 };
-                assert_eq!(v & !4095, 0x104000);
+                let ring = m.expected_ring;
+                assert_eq!(v & !4095, ring + 0x3000);
                 assert_eq!(
                     v & 4095,
                     if m.regs[&0x70180] == 0x98000000 {
@@ -121,7 +124,7 @@ impl Hardware for Mock {
                         0x11f
                     }
                 );
-                assert_eq!(m.regs[&HWS], 0x102000);
+                assert_eq!(m.regs[&HWS], ring + 0x1000);
                 m.fifo.clear();
                 m.submissions += 1;
                 if m.timeout {
@@ -136,13 +139,13 @@ impl Hardware for Mock {
                 let last = (start + 2) % entries;
                 let size = (m.mem[0] & 255) as usize + 2;
                 assert_eq!(m.mem[size], 0x13004002);
-                assert_eq!(m.mem[size + 1], 0x103044);
-                assert_eq!(m.mem[4 * 1024 + 9], 0x101000);
+                assert_eq!(m.mem[size + 1], ring + 0x2044);
+                assert_eq!(m.mem[4 * 1024 + 9], ring);
                 assert_eq!(m.mem[4 * 1024 + 11], 1);
                 assert_eq!(m.mem[4 * 1024 + 51], 0x40005000);
                 assert_eq!(m.mem[4 * 1024 + 7], if size == 7 { 48 } else { 56 });
                 let dest = (m.mem[2] & 0xffff) as usize;
-                if !m.bad_readback && m.mem[4] == 0x103000 {
+                if !m.bad_readback && m.mem[4] == ring + 0x2000 {
                     m.mem[2048 + dest] = if size == 7 {
                         m.mem[6]
                     } else {
@@ -180,6 +183,10 @@ impl Hardware for Mock {
     }
 }
 impl LogicalIo for Mock {
+    fn extend_ggtt(&mut self) -> bool {
+        self.0.lock().unwrap().gtt.len() == 2 * PTE_COUNT
+    }
+
     fn pte(&self, i: usize) -> u64 {
         self.0.lock().unwrap().gtt[i]
     }
@@ -518,4 +525,73 @@ fn pending_flip_stops_blits_before_live_address_changes() {
     assert!(!blit.ready());
     assert!(!blit.copy(10, 10, 20, 20, 5, 5));
     assert_eq!(io.0.lock().unwrap().submissions, 3);
+}
+
+fn occupied_prefix() -> Mock {
+    let io = Mock::new(false);
+    {
+        let mut m = io.0.lock().unwrap();
+        m.gtt.resize(2 * PTE_COUNT, 0);
+        // Model fully reserved low memory plus 8 MiB beyond the prefix.
+        // Leave the test's live plane PTEs and their own backing intact.
+        for (i, pte) in m.gtt[..PTE_COUNT + 2048].iter_mut().enumerate() {
+            if *pte == 0 {
+                *pte = 0x3_0000_0001 + i as u64 * 4096;
+            }
+        }
+        m.expected_ring = 0x04801000;
+    }
+    io
+}
+
+#[test]
+fn comet_lake_maps_only_scratch_above_a_fully_reserved_prefix() {
+    let io = occupied_prefix();
+    let before = io.0.lock().unwrap().gtt.clone();
+    let mut blit = probe(&COMET, &FB, io.clone()).unwrap();
+    // Only the sparse 72 MiB page table is present above the prefix.
+    assert_eq!(io.load(PD, 32 * 2), 0);
+    assert_eq!(io.load(PD, 36 * 2), 0x40028003);
+    assert_eq!(io.load(SCRATCH_PT, 2 * 2), 0);
+    assert_eq!(io.load(SCRATCH_PT, 3 * 2), 0x40002003);
+    assert_eq!(io.load(SCRATCH_PT, 4 * 2), 0);
+    assert!(blit.copy(10, 10, 20, 20, 5, 5));
+    drop(blit);
+    let m = io.0.lock().unwrap();
+    assert_eq!(m.gtt, before);
+    assert!(!m.retained);
+}
+
+#[test]
+fn high_ggtt_extension_is_bounded_and_never_relaxes_scanout_checks() {
+    for case in 0..5 {
+        let io = occupied_prefix();
+        let mut dev = COMET;
+        let mut fb = FB;
+        {
+            let mut m = io.0.lock().unwrap();
+            match case {
+                0 => m.gtt.truncate(PTE_COUNT),
+                1 => m.gtt[PTE_COUNT..].fill(0x3_0000_0001),
+                2 => m.gtt[2 * PTE_COUNT - 1] = 0x40000001,
+                3 => dev = DEV,
+                _ => fb.addr += u64::from(PREFIX),
+            }
+        }
+        let before = io.0.lock().unwrap().gtt.clone();
+        let reason = probe(&dev, &fb, io.clone()).err().unwrap();
+        assert_eq!(
+            reason,
+            [
+                "GGTT extension unavailable",
+                "no contiguous GGTT space",
+                "GGTT unreadable or aliases DMA pages",
+                "no contiguous GGTT space",
+                "GOP layout outside linear aperture"
+            ][case]
+        );
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.submissions, 0);
+        assert_eq!(m.gtt, before);
+    }
 }

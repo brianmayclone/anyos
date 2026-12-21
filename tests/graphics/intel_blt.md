@@ -2,7 +2,7 @@
 
 The native boot handoff supports three distinct submission paths for the
 integrated PCI IDs listed in [blt.rs](../../drivers/gpu/intel/blt.rs).
-Both require a hardware self-test before exposing 2D copy and fill. No
+All require a hardware self-test before exposing 2D copy and fill. No
 OpenGL, compute, media or 3D capability follows from those tests.
 
 | Generation | Examples | Backend | Verification |
@@ -25,8 +25,8 @@ not resize any BAR or program the IOMMU.
 The active linear XRGB32 plane must match the GOP surface and stride.
 The blitter must be idle and unclaimed. The driver examines the first
 64 MiB of the graphics aperture without resizing a live BAR. A valid
-firmware scratch mapping is never considered free. Systems with fully
-populated tables fall back.
+firmware scratch mapping is never considered free. The CPU framebuffer
+must stay entirely within that range.
 
 **Sandy Bridge, Ivy Bridge and Haswell** use three low-memory pages for the ring,
 hardware status and scratch area. The 32-bit GGTT requires five consecutive
@@ -48,6 +48,18 @@ and validated scanout. The page tables themselves stay out of the GGTT.
 Firmware PAT settings must already allow coherent access. Only the logical
 context contains the head and tail. The driver never submits by writing the
 legacy tail register on these chips.
+
+**Gen9 Core** rebuilds the non-render context through the final register
+block and batch terminator before each submission. A pending surface flip
+or a changed live address invalidates the lease. Verify that a subsequent
+return to the old plane cannot reactivate it.
+
+**Comet Lake** can look for private queue space in a second 64 MiB window
+of GPU addresses when the first window has no room. This maps an additional
+128 KiB of page-table entries through BAR0. It leaves the CPU-visible BAR2
+and scanout limits unchanged. The register tests cover an occupied first
+window, a free run at 72 MiB, failed extension, table exhaustion and aliases
+to the driver's DMA allocation. The driver falls back if no safe run exists.
 
 **Ice Lake** uses an enhanced submission queue. Its GT and render wake
 requests precede fuse inspection. The driver requires VDBOX0 and VEBOX0
@@ -94,6 +106,9 @@ The submission and status formats follow the Intel programming references
 for [Broadwell, volume 6](https://cdrdv2-public.intel.com/690866/intel-gfx-prm-osrc-bdw-vol-06-command_stream_programming.pdf)
 and [Skylake, volume 6](https://cdrdv2-public.intel.com/685887/intel-gfx-prm-osrc-skl-vol06-command-stream-programming.pdf).
 
+
+The Gen9 tests use the published [i915 logical context layout](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L141-L223)
+and [GGMS sizing and GGTT geometry](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L1107-L1241).
 
 The Ice Lake path uses the Gen11 register and context field definitions
 for [engine mode and queue control](https://github.com/torvalds/linux/blob/v6.15/drivers/gpu/drm/i915/gt/intel_engine_regs.h),

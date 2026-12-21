@@ -25,7 +25,10 @@ const ROOT: usize = 5;
 const PDP: usize = 6;
 const PD: usize = 7;
 const PT: usize = 8;
-pub(super) const PAGES: usize = PT + PTE_COUNT / 512;
+// Only the self-test pixel page can lie outside the scanout prefix.
+// A single sparse extra PT covers its 2 MiB directory slot.
+const SCRATCH_PT: usize = PT + PTE_COUNT / 512;
+pub(super) const PAGES: usize = SCRATCH_PT + 1;
 
 const BCS: u32 = 0x22000;
 const HWS: u32 = BCS + 0x80;
@@ -54,6 +57,8 @@ const ICL_WAKE: [(u32, u32); 5] = [
 ];
 
 pub(super) trait LogicalIo: Hardware {
+    /// Map only a second bank of GGTT entries, never extend the CPU aperture.
+    fn extend_ggtt(&mut self) -> bool;
     fn pte(&self, index: usize) -> u64;
     fn map(&mut self, index: usize, value: u64);
     fn store(&mut self, page: usize, i: usize, value: u32);
@@ -266,7 +271,7 @@ impl<H: LogicalIo> Logical<H> {
         self.io.read(INVALIDATE) != u32::MAX
     }
 
-    fn reserve(&mut self) -> Result<(), &'static str> {
+    fn reserve(&mut self, comet: bool) -> Result<u64, &'static str> {
         // Never change global PAT on a live display. Require coherent LLC WB.
         let pat = self.io.read(PRIVATE_PAT);
         if pat == u32::MAX || !matches!(pat & 15, 7 | 15) {
@@ -279,7 +284,21 @@ impl<H: LogicalIo> Logical<H> {
             return Err("no scanout frame list");
         }
         let mut free = 0;
-        for i in 0..PTE_COUNT {
+        let mut limit = PREFIX;
+        for i in 0..2 * PTE_COUNT {
+            if i == PTE_COUNT {
+                if self.ring != 0 || !comet {
+                    break;
+                }
+                // GGC.GGMS was checked at admission. Nonzero Comet Lake
+                // encodings provide at least 2 MiB of GGTT PTEs (1 GiB).
+                // We need only the first 256 KiB for 128 MiB of GPU VA.
+                if !self.io.extend_ggtt() {
+                    return Err("GGTT extension unavailable");
+                }
+                limit = 2 * PREFIX;
+                free = 0;
+            }
             let pte = self.io.pte(i);
             let phys = pte & !4095;
             if pte == u64::MAX
@@ -315,10 +334,16 @@ impl<H: LogicalIo> Logical<H> {
         }
         self.table(ROOT, 0, self.phys(PDP));
         self.table(PDP, 0, self.phys(PD));
-        for n in 0..PAGES - PT {
+        for n in 0..SCRATCH_PT - PT {
             self.table(PD, n, self.phys(PT + n));
         }
-        self.map_pixel(self.address(SCRATCH) as usize / 4096, self.phys(SCRATCH));
+        let scratch = (self.address(SCRATCH) / PAGE) as usize;
+        if scratch < PTE_COUNT {
+            self.map_pixel(scratch, self.phys(SCRATCH));
+        } else {
+            self.table(PD, scratch / 512, self.phys(SCRATCH_PT));
+            self.table(SCRATCH_PT, scratch % 512, self.phys(SCRATCH));
+        }
         fence(Ordering::SeqCst);
         for p in 0..ROOT {
             let i = self.ring as usize / 4096 + p;
@@ -332,7 +357,9 @@ impl<H: LogicalIo> Logical<H> {
                 return Err("GGTT write did not stick");
             }
         }
-        self.invalidate().then_some(()).ok_or("GGTT flush failed")
+        self.invalidate()
+            .then_some(u64::from(limit))
+            .ok_or("GGTT flush failed")
     }
 
     fn enable(&mut self) -> bool {
@@ -659,12 +686,12 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     for pipe in 0..3 {
         q.plane = 0x70180 + pipe * 0x1000;
         if q.panel() {
-            q.reserve()?;
+            let scratch_limit = q.reserve(dev.device_id >> 8 == 0x9b)?;
             if !q.enable() {
                 return Err("BCS enable or status buffer failed");
             }
             let scratch = q.address(SCRATCH);
-            let engine = Engine::probe_checked(q, dev.device_id, surface, scratch)?;
+            let engine = Engine::probe_checked(q, dev.device_id, surface, scratch, scratch_limit)?;
             return Ok(Box::new(engine));
         }
     }

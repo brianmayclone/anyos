@@ -137,7 +137,7 @@ pub(super) struct Engine<Q> {
 
 impl<Q: Queue> Engine<Q> {
     pub(super) fn probe(queue: Q, id: u16, surface: Surface, scratch: u32) -> Option<Self> {
-        Self::probe_checked(queue, id, surface, scratch).ok()
+        Self::probe_checked(queue, id, surface, scratch, surface.aperture).ok()
     }
 
     pub(super) fn probe_checked(
@@ -145,12 +145,13 @@ impl<Q: Queue> Engine<Q> {
         id: u16,
         surface: Surface,
         scratch: u32,
+        scratch_limit: u64,
     ) -> Result<Self, &'static str> {
         let encoding = Encoding::for_id(id).ok_or("unsupported BCS encoding")?;
         let end = u64::from(surface.base) + u64::from(surface.pitch) * u64::from(surface.height);
         if scratch == 0
             || scratch % 4096 != 0
-            || u64::from(scratch) + 4096 > surface.aperture
+            || u64::from(scratch) + 4096 > scratch_limit
             || (u64::from(scratch) < end && u64::from(scratch) + 4096 > u64::from(surface.base))
         {
             return Err("invalid scratch allocation");
@@ -164,7 +165,7 @@ impl<Q: Queue> Engine<Q> {
             queue,
             encoding,
             surface: Surface {
-                aperture: surface.aperture,
+                aperture: scratch_limit,
                 base: scratch,
                 pitch: 64,
                 width: 16,
