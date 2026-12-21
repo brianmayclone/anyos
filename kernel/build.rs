@@ -5,6 +5,7 @@ use std::{
 };
 
 fn build_aml() {
+    println!("cargo:rerun-if-changed=../drivers/usb4/osc.h");
     let upstream = Path::new("../third_party/uacpi");
     let glue = Path::new("src/arch/x86/pad_aml");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

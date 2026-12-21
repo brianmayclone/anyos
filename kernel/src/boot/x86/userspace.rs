@@ -51,10 +51,14 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     if drivers::storage::ahci::hotplug::enabled() {
         task::scheduler::spawn(drivers::storage::ahci::hotplug::worker, 50, "ahci_hotplug");
     }
-    if crate::boot::NO_I2C_PAD.load(Ordering::Relaxed) {
+    let skip_pad = crate::boot::NO_I2C_PAD.load(Ordering::Relaxed);
+    if skip_pad {
         serial_println!("[BOOT] I2C touchpad skipped");
-    } else if cfg!(feature = "acpi-pad-guest-test") || drivers::input::i2c_hid::has_controller() {
+    }
+    if !skip_pad && (cfg!(feature = "acpi-pad-guest-test") || drivers::input::i2c_hid::has_controller()) {
         task::scheduler::spawn(drivers::input::i2c_hid::worker, 50, "i2c_hid");
+    } else if crate::arch::x86::pad_aml::has_usb4() {
+        task::scheduler::spawn(crate::arch::x86::pad_aml::usb4_worker, 50, "usb4_osc");
     }
     task::scheduler::spawn(crate::fs::vfs::writeback_daemon, 50, "fs_writeback");
     // Opt-in (boot param `schedstress`): concurrent SMP scheduler stress test,

@@ -370,7 +370,10 @@ static uacpi_status dependencies(uacpi_namespace_node *node,
     return st;
 }
 
-uacpi_status anyos_pad_discover(struct pad_info *out, uacpi_bool *found)
+#include "../../../../../drivers/usb4/osc.h"
+
+uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
+                                     uacpi_u8 *usb4)
 {
     uacpi_status st;
     struct scan scan = {.out = out};
@@ -382,6 +385,8 @@ uacpi_status anyos_pad_discover(struct pad_info *out, uacpi_bool *found)
     if (st != UACPI_STATUS_OK) return st;
     st = uacpi_namespace_load();
     if (st != UACPI_STATUS_OK) return st; /* loader already reset its state */
+    if (usb4) *usb4 = usb4_osc_probe();
+    if (!out) goto done;
     // The interpreter is ready at NAMESPACE_LOADED. Calling the full
     // namespace initializer here would touch devices already in use.
     st = uacpi_namespace_for_each_child(uacpi_namespace_root(), candidate, UACPI_NULL,

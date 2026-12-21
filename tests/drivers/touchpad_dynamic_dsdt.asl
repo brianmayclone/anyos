@@ -4,6 +4,32 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "DYNAMICP", 1)
 {
     Scope (\_SB) {
         Name (DMOD, One)
+        Method (_OSC, 4, Serialized) {
+            CreateDWordField (Arg3, 0, STAT)
+            CreateDWordField (Arg3, 4, SUPP)
+            If (LOr (LNotEqual (STAT, One), LNotEqual (Arg1, One))) {
+                Store (2, STAT)
+                Return (Arg3)
+            }
+            If (LEqual (Arg0, ToUUID ("0811B06E-4A27-44F9-8D60-3CBBC22E7B48"))) {
+                If (LOr (LNotEqual (Arg2, 2), LNotEqual (SUPP, 0x40000))) {
+                    Store (2, STAT)
+                }
+                If (LEqual (DMOD, Ones)) { Store (Zero, SUPP) }
+                Return (Arg3)
+            }
+            If (LEqual (Arg0, ToUUID ("23A0D13A-26AB-486C-9C5F-0FFA525A575A"))) {
+                CreateDWordField (Arg3, 8, CTRL)
+                If (LOr (LNotEqual (Arg2, 3), LNotEqual (SUPP, Zero))) {
+                    Store (2, STAT)
+                }
+                If (LNotEqual (CTRL, 2)) { Store (2, STAT) }
+                If (LEqual (DMOD, Zero)) { Store (Zero, CTRL) }
+                Return (Arg3)
+            }
+            Store (4, STAT)
+            Return (Arg3)
+        }
         OperationRegion (PWMM, SystemMemory, 0x90000000, One)
         Field (PWMM, ByteAcc, NoLock, Preserve) { PWON, 8 }
         PowerResource (TPWR, 0, 0) {

@@ -178,9 +178,12 @@ Zero means no live association. Device Manager matches the PCI function
 before translating local port numbers. Devices behind a hub have their
 own keys and cannot be mistaken for directly connected devices.
 
-The firmware declarations do not establish an active USB4 link. UCSI
-mailbox commands, negotiated power and data roles, host-router management
-and USB3 or DisplayPort tunnel setup remain unverified and unimplemented.
+On x86-64 systems with a USB4 PCI host, the AML worker queries the
+system bus and USB capabilities through [ACPI _OSC](../drivers/usb4/osc.h).
+The boot message `DP tunneling offered` means that firmware returned the
+DisplayPort control bit during a query. Firmware retains ownership. UCSI
+role negotiation, live USB3 and DP tunnel creation and hotplug recovery
+remain open.
 
 #### DisplayPort discovery
 
@@ -188,7 +191,12 @@ The [DisplayPort driver](../drivers/gpu/displayport.rs) reads receiver
 capabilities, the EDID base block and its first extension over a powered
 single-stream AUX channel. Its USB4 tunnel query reports the estimated
 and allocated bandwidth separately when allocation mode is active.
-It never requests bandwidth or changes a route. Discovery runs outside
+For an active 8b/10b link the SST probe checks clock recovery and
+equalization on every configured lane, interlane alignment and receiver
+synchronization. It reads the link configuration before and after the
+status registers to detect retraining. A failed status read leaves a
+valid EDID usable if the connection generation is unchanged.
+Discovery never requests bandwidth or changes a route. Discovery runs outside
 the GPU lock. A changed hotplug generation invalidates the probe.
 A failed primary AUX probe suppresses the boot monitor fallback, even
 on timeout, to avoid showing a stale monitor.
@@ -264,6 +272,10 @@ xHCI hardware. Physical USB-C docks still need separate testing.
 The [USB4 path controller](../drivers/usb4/dp.rs) and
 [configuration packets](../drivers/usb4/config.rs) are tested with a
 simulated host and a single downstream router. The code requires an
-exclusive reservation including link bandwidth and credits. No hardware
-control ring or live connection manager supplies this reservation yet.
+exclusive reservation including link bandwidth and credits. The
+[NHI ring transport](../drivers/usb4/nhi.rs) has simulated tests for
+descriptor wraparound, stale generations, timeouts and plug events.
+It requires exclusive control and a pinned DMA page. The kernel does
+not attach it to a live controller yet. Ownership transfer, allocation
+of router resources and physical monitor validation are outstanding.
 Do not infer a working tunnel from the USB4 host entry.
