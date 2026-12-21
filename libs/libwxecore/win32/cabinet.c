@@ -70,6 +70,88 @@ int FDIDestroy(Context *ctx) {
 }
 static u16 le16(const u8 *p) { return p[0] | (p[1] << 8); }
 static u32 le32(const u8 *p) { return le16(p) | ((u32)le16(p + 2) << 16); }
+
+typedef struct {
+    int size;
+    u16 folders, files, set, index;
+    int reserve, previous, next;
+} CabinetInfo;
+_Static_assert(sizeof(CabinetInfo) == 24, "FDICABINETINFO");
+
+static int read_exact(Context *ctx, intptr_t fd, u8 *buf, u32 count) {
+    while (count) {
+        u32 got = ctx->read(fd, buf, count);
+        if (!got || got > count)
+            return 0;
+        count -= got;
+        buf += got;
+    }
+    return 1;
+}
+
+// Probe CFHEADER at the caller's current position. This is metadata only:
+// a spanning or large cabinet can be identified even if we cannot extract it.
+static int probe_header(Context *ctx, intptr_t fd, CabinetInfo *out) {
+    u8 h[36];
+    if (!read_exact(ctx, fd, h, sizeof h) || le32(h) != 0x4643534d)
+        return 2; // FDIERROR_NOT_A_CABINET
+    if (h[25] != 1 || h[24] > 3)
+        return 3; // FDIERROR_UNKNOWN_CABINET_VERSION
+    u32 size = le32(h + 8), files_at = le32(h + 16), flags = le16(h + 30);
+    u16 folders = le16(h + 26), files = le16(h + 28);
+    if ((flags & ~7u) || size > INT32_MAX || files_at < sizeof h || files_at > size ||
+        (!folders && files) || (u32)files * 17 > size - files_at)
+        return 4; // FDIERROR_CORRUPT_CABINET
+    u32 room = files_at - sizeof h, stride = 8;
+    if (flags & 4) {
+        u8 extra[4];
+        if (room < sizeof extra || !read_exact(ctx, fd, extra, sizeof extra))
+            return 4;
+        u32 skip = le16(extra);
+        if (skip > room - sizeof extra || (skip && ctx->seek(fd, skip, 1) < 0))
+            return 4;
+        room -= sizeof extra + skip;
+        stride += extra[2];
+    }
+    if (stride * folders > room)
+        return 4;
+    room -= stride * folders;
+    // Each linked volume has two NUL-terminated fields, cabinet and disk.
+    // Consume neither folder records nor any bytes past the name limit.
+    for (unsigned n = 2 * ((flags & 1) + ((flags >> 1) & 1)); n; --n) {
+        u8 ch;
+        unsigned left = 256;
+        do {
+            if (!left || !room || !read_exact(ctx, fd, &ch, 1))
+                return 4;
+            --room;
+            --left;
+        } while (ch);
+    }
+    *out = (CabinetInfo){(int)size, folders, files, le16(h + 32), le16(h + 34),
+                         !!(flags & 4), !!(flags & 1), !!(flags & 2)};
+    return 0;
+}
+
+int FDIIsCabinet(Context *ctx, intptr_t fd, CabinetInfo *out) {
+    if (!ctx || ctx->busy)
+        return 0;
+    if (!out) {
+        SetLastError(160); // ERROR_BAD_ARGUMENTS
+        return 0;
+    }
+    if (fd == -1) {
+        SetLastError(6);
+        return 0;
+    }
+    // A caller-defined handle of zero is valid. The caller retains ownership.
+    ctx->busy = 1;
+    int error = probe_header(ctx, fd, out);
+    ctx->busy = 0;
+    // A format probe leaves the extraction error record alone. Installers
+    // routinely probe ordinary MSI files before deciding how to open them.
+    return error == 0;
+}
 static void *zalloc_cb(void *state, unsigned count, unsigned size) {
     if (!size || count > UINT32_MAX / size)
         return NULL;

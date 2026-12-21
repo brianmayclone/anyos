@@ -275,6 +275,7 @@ pub fn build() {
                 "/export:MsiEnumRelatedProductsW=_MsiEnumRelatedProductsW@16,@205",
                 "cabinet32.obj",
                 "/export:FDICreate,@20",
+                "/export:FDIIsCabinet,@21",
                 "/export:FDICopy,@22",
                 "/export:FDIDestroy,@23",
                 "find32.obj",
