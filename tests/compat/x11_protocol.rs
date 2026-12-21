@@ -641,9 +641,9 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4));
-    assert_eq!(names[1], 5);
+    assert_eq!(names[1], 7);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
-    assert_eq!(&names[70..], &[0, 0]);
+    assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
 
     let count = 256 * 256;
     let size = 28 + count * 4;
@@ -2085,6 +2085,8 @@ fn uxterm_fixed_alias_and_recolor_cursor_lifetime() {
 
 #[path = "../../bin/lxegui/src/x11/buttons.rs"]
 mod buttons;
+#[path = "../../bin/lxegui/src/x11/xi.rs"]
+mod xi;
 
 #[test]
 fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
@@ -2399,4 +2401,97 @@ fn confined_passive_grabs_follow_mapped_ancestors_and_retire_with_target() {
     assert_eq!(buttons.activate([1, 4], 1, 0).unwrap().4, 5);
     buttons.retire(|win| win != 5);
     assert_eq!(buttons.activate([1, 4], 1, 0), None);
+}
+
+#[test]
+fn xi_master_pair_has_real_button_and_keyboard_sources() {
+    let mut xi = xi::Input::default();
+    let tree = Drawables::default();
+    let mut b = req(xi::OPCODE, 48, 8);
+    let mut ask = |id| {
+        put16(&mut b, 4, id);
+        xi.request(9, &b, &tree, (0, 0, 0x100), 0, 1).unwrap()
+    };
+    let all = ask(0);
+    assert_eq!(word(&all, 8), 4);
+    assert_eq!(word(&ask(1), 8), 2);
+    assert_eq!(word(&ask(4), 8), 1);
+    assert_eq!(ask(6)[1], xi::ERR);
+    assert_eq!(all.len(), 32 + 4 * id(&all, 4) as usize);
+    let mut pos = 32;
+    for dev in 2..6 {
+        assert_eq!(word(&all, pos), dev);
+        assert_eq!(word(&all, pos + 2), dev - 1);
+        assert_eq!(word(&all, pos + 4), if dev < 4 { dev ^ 1 } else { dev - 2 });
+        let classes = word(&all, pos + 6);
+        pos += 12 + 4 * (word(&all, pos + 8) as usize).div_ceil(4);
+        assert_eq!(classes, if dev % 2 == 0 { 3 } else { 1 });
+        if dev % 2 == 0 {
+            assert_eq!(word(&all, pos + 6), 5);
+            assert_eq!(id(&all, pos + 8), 2);
+        } else {
+            assert_eq!(word(&all, pos + 6), 248);
+            assert_eq!(id(&all, pos + 8), 8);
+        }
+        for _ in 0..classes {
+            assert_eq!(word(&all, pos + 4), 4 + (dev % 2));
+            pos += word(&all, pos + 2) as usize * 4;
+        }
+    }
+    assert_eq!(pos, all.len());
+}
+
+#[test]
+fn xi_event_selection_is_atomic_and_uses_window_coordinates() {
+    let mut tree = Drawables::default();
+    let mut top = window(4, 1, 120, 100);
+    put16(&mut top, 12, 20);
+    put16(&mut top, 14, 30);
+    tree.create(&top).unwrap();
+    tree.get_mut(4).unwrap().mapped = true;
+    let mut xi = xi::Input::default();
+    let mut select = req(xi::OPCODE, 46, 20);
+    put32(&mut select, 4, 4);
+    put16(&mut select, 8, 1);
+    put16(&mut select, 12, 1);
+    put16(&mut select, 14, 1);
+    put32(&mut select, 16, (1 << 2) | (1 << 4) | (1 << 9));
+    assert!(xi.request(7, &select, &tree, (0, 0, 0), 0, 4).is_none());
+    put32(&mut select, 16, 0);
+    put16(&mut select, 8, 2);
+    assert_eq!(
+        xi.request(9, &select, &tree, (0, 0, 0), 0, 4).unwrap()[1],
+        16
+    );
+    let event = |xi: &xi::Input, kind| xi.event(&tree, 10, 911, 4, kind, 11, (25, 22), 0x104);
+    let e = event(&xi, 2).unwrap();
+    assert_eq!(&e[0..2], &[35, xi::OPCODE]);
+    assert_eq!((word(&e, 8), word(&e, 10), word(&e, 52)), (2, 3, 5));
+    assert_eq!((id(&e, 40), id(&e, 44) as i32), (5 << 16, -8 << 16));
+    assert_eq!((id(&e, 72), id(&e, 80)), (4, 2));
+    assert_eq!(word(&event(&xi, 4).unwrap(), 52), 4);
+    assert_eq!(event(&xi, 9).unwrap().len(), 76);
+    assert!(event(&xi, 5).is_none());
+    xi.retire(|win| win != 4);
+    assert!(event(&xi, 2).is_none());
+}
+
+#[test]
+fn xi_raw_motion_requires_selection_and_preserves_signed_deltas() {
+    let mut xi = xi::Input::default();
+    let tree = Drawables::default();
+    assert!(xi.raw(1, 2, 6, 0, (-9, 11)).is_none());
+    let mut select = req(xi::OPCODE, 46, 20);
+    put32(&mut select, 4, 1);
+    put16(&mut select, 8, 1);
+    put16(&mut select, 12, 1);
+    put16(&mut select, 14, 1);
+    put32(&mut select, 16, 1 << 17);
+    assert!(xi.request(7, &select, &tree, (0, 0, 0), 0, 1).is_none());
+    let e = xi.raw(1, 2, 6, 0, (-9, 11)).unwrap();
+    assert_eq!((word(&e, 8), word(&e, 22), id(&e, 32)), (17, 1, 3));
+    assert_eq!((id(&e, 36) as i32, id(&e, 44)), (-9, 11));
+    assert_eq!(e[36..52], e[52..68]);
+    assert!(xi.raw(1, 2, 6, 0, (0, 0)).is_none());
+    assert!(xi.raw(1, 2, 2, 24, (0, 0)).is_none());
 }

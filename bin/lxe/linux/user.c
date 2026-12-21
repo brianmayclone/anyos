@@ -116,14 +116,15 @@ __attribute__((noreturn)) void launch(long *stack) {
     for (const char *s = "/tmp"; *s; ++s) *end++ = *s;
     int custom_tmp = 0;
     unsigned size = 0, used = 0;
-    int graphical = 0, session = 0;
+    int graphical = 0, session = 0, core_events = 0;
     while (env[size]) ++size;
-    char *child_env[size + 6];
+    char *child_env[size + 7];
     for (char **p = env; *p; ++p) {
         if (starts_with(*p, "TMPDIR=")) {
             if (!(*p)[sizeof("TMPDIR=") - 1]) continue;
             custom_tmp = 1;
         }
+        if (starts_with(*p, "GDK_CORE_DEVICE_EVENTS=")) core_events = 1;
         if (starts_with(*p, "DISPLAY=") && (*p)[sizeof("DISPLAY=") - 1]) graphical = 1;
         if (starts_with(*p, "DBUS_SESSION_BUS_ADDRESS=") && (*p)[sizeof("DBUS_SESSION_BUS_ADDRESS=") - 1]) session = 1;
         if (starts_with(*p, "HOME=") || starts_with(*p, "USER=") ||
@@ -135,6 +136,9 @@ __attribute__((noreturn)) void launch(long *stack) {
             die("lxe --user: private temporary directory unavailable\n");
         child_env[used++] = temporary;
     }
+    // lxegui cannot always fit this default in the 255-byte invocation.
+    // Keep older GDK clients on core keyboard events without XKB.
+    if (graphical && !core_events) child_env[used++] = "GDK_CORE_DEVICE_EVENTS=1";
     child_env[used++] = home;
     child_env[used++] = user;
     child_env[used++] = login;

@@ -113,6 +113,14 @@ fn launch(args: &str) -> Result<(), &'static str> {
     if program.starts_with("/usr/games/") && cmd.len() + GAME_PATH.len() + args.len() <= 255 {
         cmd.push_str(GAME_PATH);
     }
+    // Older GDK versions dereference a missing modifier map on the
+    // first XI2 key event without XKB. Keep their core input backend
+    // until XKB is available. GTK 4 continues to use XI2. Long command
+    // lines must keep their original argument budget.
+    const CORE_EVENTS: &str = "GDK_CORE_DEVICE_EVENTS=1 ";
+    if cmd.len() + CORE_EVENTS.len() + args.len() <= 255 {
+        cmd.push_str(CORE_EVENTS);
+    }
     cmd.push_str(args);
     if cmd.len() > 255 {
         return Err("argument list too long");

@@ -162,6 +162,30 @@ changed root properties. Applications that cache the initial geometry or ignore
 Xft and XSETTINGS may require a restart or their own scale setting. There is
 no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.md#dpi).
 
+### Keyboard and pointer input
+
+Each LXE display exposes a keyboard and a pointer through core X11 and
+a subset of XInput 2.0. GTK 4 clients can query the device pair and select
+key, button, motion and focus events. The bridge keeps input private to
+the application display. It does not expose host-wide input, touch devices
+or a complete XKB keymap. Visible pointers use the native cursor artwork.
+
+Older GDK builds can read an uninitialized modifier table on their first
+XI2 key press without XKB. LXE therefore sets `GDK_CORE_DEVICE_EVENTS=1`
+for graphical launches. GTK 3 then uses core events. GTK 4 still uses XI2.
+Use the normal `lxe gui <program>` launch path so the user launcher also
+provides this default for long command lines.
+
+The [libXi probe](../../tests/compat/linux_x11_xi2.c) checks discovery,
+selection and pointer coordinates. Build it on Linux with the X11 and
+libXi development packages, then run it through `lxe gui --user` in a
+guest with those runtime libraries.
+
+```sh
+cc -O2 -Wall -Wextra tests/compat/linux_x11_xi2.c -lX11 -lXi -o xi2-test
+xvfb-run -a ./xi2-test
+```
+
 ## Documents
 
 - [Kernel Extensions](kernel-extensions.md)

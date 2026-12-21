@@ -14,6 +14,7 @@ static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
 mod buttons;
+mod xi;
 mod drawable;
 mod glx;
 mod indirect;
@@ -203,6 +204,9 @@ struct Display {
     pointer_offset: (i32, i32),
     // Active grabs remain local to the application's private display.
     buttons: buttons::Buttons,
+    xi: xi::Input,
+    // Preserve the effective visibility even after XFreeCursor drops the ID.
+    cursor_visible: BTreeMap<u32, bool>,
     keys: buttons::Keys,
     activating_key: Option<u8>,
     passive_active: bool,
@@ -492,6 +496,8 @@ impl Display {
     fn set_focus(
         tree: &Drawables,
         focus: &mut Option<(u32, u8)>,
+        xi: &xi::Input,
+        pointer: (i32,i32,u16),
         fd: u32,
         target: u32,
         revert: u8,
@@ -500,6 +506,10 @@ impl Display {
         *focus = Some((target, revert));
         if previous != target {
             for (xid, kind) in [(previous, 10), (target, 9)] {
+                if let Some(e) = xi.event(tree, SEQUENCE.load(Ordering::Relaxed), sys::uptime_ms(),
+                    xid, kind, 0, (pointer.0, pointer.1), pointer.2) {
+                    send(fd, &e)?;
+                }
                 if tree.get(xid).is_ok_and(|s| s.events & (1 << 21) != 0) {
                     let mut event = packet(kind);
                     event[1] = 3;
@@ -614,7 +624,7 @@ impl Display {
                 self.freeze.delivered(top, event);
                 if kind == 1 {
                     if detail == 0 {
-                        Self::set_focus(&self.tree, &mut self.focus, fd, top, 1)?;
+                        Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, top, 1)?;
                     } else {
                         view.drag_anchor.set(None);
                         view.set_pointer_lock(false);
@@ -640,7 +650,7 @@ impl Display {
                             if self.keyboard_grab.is_some_and(|(xid, _)| belongs(xid)) {
                                 self.keyboard_grab = None;
                             }
-                            Self::set_focus(&self.tree, &mut self.focus, fd, ROOT, 0)?;
+                            Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, ROOT, 0)?;
                         }
                     }
                     continue;
@@ -708,6 +718,33 @@ impl Display {
                 } else {
                     1 << (kind - 2)
                 };
+                if matches!(kind, 2..=6) {
+                    let target = if kind < 4 { self.focus.map_or(top, |f| f.0) } else { top };
+                    let seq = SEQUENCE.load(Ordering::Relaxed);
+                    let now = sys::uptime_ms();
+                    let delta = if view.locked.get() {
+                        (event.2, event.3)
+                    } else {
+                        (root.0 - self.pointer.0, root.1 - self.pointer.1)
+                    };
+                    if let Some(e) = self.xi.raw(seq, now, kind, detail, delta) {
+                        send(fd, &e)?;
+                    }
+                    if kind >= 4 {
+                        if let Some(previous) = self.xi.hover(top) {
+                            for (win, crossing) in [(previous, 8), (top, 7)] {
+                                if win != 0 {
+                                    if let Some(e) = self.xi.event(&self.tree, seq, now, win, crossing, 0, root, state) {
+                                        send(fd, &e)?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(e) = self.xi.event(&self.tree, seq, now, target, kind, detail, root, state) {
+                        send(fd, &e)?;
+                    }
+                }
                 let mut key_grab = self.keyboard_grab;
                 if kind < 4 {
                     self.state.key_event(detail, kind == 2);
@@ -973,7 +1010,7 @@ impl Display {
         if xid == self.tree.top && !self.tray.contains_key(&xid) {
             self.open()?;
             if activate {
-                Self::set_focus(&self.tree, &mut self.focus, fd, xid, 1)?;
+                Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, xid, 1)?;
             }
         }
         for child in self.tree.descendants(xid) {
@@ -1498,6 +1535,8 @@ impl Display {
                 let valid = |win| win == ROOT || tree.surfaces.contains_key(&win);
                 self.state.retire_properties(valid);
                 self.buttons.retire(valid);
+                self.xi.retire(valid);
+                self.cursor_visible.retain(|win, _| valid(*win));
                 self.keys.retire(valid);
                 self.selection_events.retire(valid);
                 self.randr.retire(valid);
@@ -1769,7 +1808,7 @@ impl Display {
                         &protocol::error(SEQUENCE.load(Ordering::Relaxed), error, 42, target),
                     );
                 }
-                Self::set_focus(&self.tree, &mut self.focus, fd, target, b[1])?;
+                Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, target, b[1])?;
             }
             43 => {
                 let mut reply = packet(1);
@@ -1779,6 +1818,53 @@ impl Display {
                 send(fd, &reply)?;
             }
             98 | 99 => send(fd, &protocol::query_extension(SEQUENCE.load(Ordering::Relaxed), b))?,
+            xi::GE if b.len() == 8 && b[1] == 0 => {
+                let mut out = packet(1);
+                put16(&mut out, 8, 1);
+                send(fd, &out)?;
+            }
+            xi::OPCODE if b[1] == 42 && b.len() == 16 => {
+                let (win, cursor, device) = (id(b, 4), id(b, 8), word(b, 12));
+                let invalid = if win != ROOT && !self.tree.get(win).is_ok_and(|s| s.parent != 0) {
+                    Some((3, win))
+                } else if device != 2 && device != 4 {
+                    Some((xi::ERR, device as u32))
+                } else if cursor != 0 && self.state.cursor_visibility(cursor).is_none() {
+                    Some((6, cursor))
+                } else {
+                    None
+                };
+                if let Some((code, value)) = invalid {
+                    let mut e = protocol::error(SEQUENCE.load(Ordering::Relaxed), code, xi::OPCODE, value);
+                    put16(&mut e, 8, 42);
+                    return send(fd, &e);
+                }
+                if let Some(visible) = self.state.cursor_visibility(cursor) {
+                    self.cursor_visible.insert(win, visible);
+                } else {
+                    self.cursor_visible.remove(&win);
+                }
+                // Visible cursors use the native pointer. Invisible cursors
+                // hide it without switching to relative input.
+                for (&top, view) in &self.views {
+                    if !view.locked.get() && (win == ROOT || top == win) {
+                        let visible = self.cursor_visible.get(&top)
+                            .or_else(|| self.cursor_visible.get(&ROOT)).copied().unwrap_or(true);
+                        if visible {
+                            view.window.set_cursor_visible(true);
+                        } else {
+                            view.window.use_software_cursor();
+                        }
+                    }
+                }
+            }
+            xi::OPCODE => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                let result = self.xi.request(seq, b, &self.tree, self.pointer, self.state.modifiers(), self.focus.map_or(ROOT, |f| f.0));
+                if let Some(out) = result {
+                    send(fd, &out)?;
+                }
+            }
             protocol::randr::OPCODE => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());

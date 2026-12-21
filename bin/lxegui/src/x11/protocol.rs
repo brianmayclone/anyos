@@ -76,11 +76,11 @@ const SELECTION_NOTIFY: u8 = 92;
 const BAD_REGION: u8 = 180;
 
 pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
-    use super::glx;
+    use super::{glx, xi};
     if b[0] == 99 && b.len() == 4 {
-        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR";
+        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension";
         let mut out = reply(seq, names.len());
-        out[1] = 5;
+        out[1] = 7;
         out[32..32 + names.len()].copy_from_slice(names);
         return out;
     }
@@ -93,6 +93,8 @@ pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
         b"Present" => out[8..12].copy_from_slice(&[1, PRESENT, 0, 0]),
         b"XFIXES" => out[8..12].copy_from_slice(&[1, XFIXES, SELECTION_NOTIFY, BAD_REGION]),
         b"BIG-REQUESTS" => out[8..12].copy_from_slice(&[1, BIG_REQUESTS, 0, 0]),
+        b"XInputExtension" => out[8..12].copy_from_slice(&[1, xi::OPCODE, 100, xi::ERR]),
+        b"Generic Event Extension" => out[8..12].copy_from_slice(&[1, xi::GE, 0, 0]),
         b"RANDR" => out[8..12].copy_from_slice(&[1, randr::OPCODE, randr::EVENT, randr::ERROR]),
         _ => {}
     }
@@ -823,6 +825,10 @@ impl State {
         });
         self.cursors.insert(xid, Cursor { hidden, name: 0 });
         Ok(())
+    }
+
+    pub(super) fn cursor_visibility(&self, xid: u32) -> Option<bool> {
+        self.cursors.get(&xid).map(|c| !c.hidden)
     }
 
     pub(super) fn cursor_hidden(&self, xid: u32) -> bool {
