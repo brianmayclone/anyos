@@ -13,6 +13,11 @@ duration from the MP4 container or the length of the background track.
 
 Use --log on the serial log of a single run to check teardown. Capture
 through Ctrl+Q, Do Not Save, and the return to the shell (or timeout).
+
+For the control, launch a fresh project, dismiss the optional packages
+prompt and press Ctrl+Q without importing or exporting anything.
+
+  python3 tests/compat/lxe_kdenlive.py --empty-log serial.log
 """
 
 import argparse
@@ -76,10 +81,12 @@ def inspect_mlt(path, clip):
     return entries[0], span(consumer)
 
 
-def check_exit(path):
+def check_exit(path, *, empty=False):
     # The render helper double-forks, so follow the successful exec's TID
     # rather than treating the immediate child's wait status as its result.
-    names = ("dbus-run-session", "dbus-daemon", "kdenlive", "kdenlive_render", "melt-7")
+    session = ("dbus-run-session", "dbus-daemon", "kdenlive")
+    workers = ("kdenlive_render", "melt-7")
+    names = session if empty else session + workers
     launched = {}
     finished = {}
     with path.open("rb") as stream:
@@ -87,6 +94,8 @@ def check_exit(path):
             start = re.search(rb"lxe linux execve: tid=(\d+) linux='/usr/bin/([^']+)'", line)
             if start:
                 name = start[2].decode(errors="replace")
+                if empty:
+                    check(name not in workers, f"unexpected render worker in empty project: {name}")
                 if name in names:
                     check(name not in launched, f"expected one launch of {name}")
                     launched[name] = int(start[1])
@@ -106,12 +115,20 @@ def check_exit(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path)
-    parser.add_argument("mlt", type=Path)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--log", type=Path)
-    parser.add_argument("--timeline-frames", type=int, choices=(49, 50), default=50)
+    for name in ("source", "mlt", "output"):
+        parser.add_argument(name, type=Path, nargs="?")
+    logs = parser.add_mutually_exclusive_group()
+    logs.add_argument("--log", type=Path)
+    logs.add_argument("--empty-log", type=Path)
+    parser.add_argument("--timeline-frames", type=int, choices=(49, 50))
     args = parser.parse_args()
+    if args.empty_log:
+        if args.source or args.timeline_frames:
+            parser.error("--empty-log only checks a run without a render")
+        check_exit(args.empty_log, empty=True)
+        return
+    if not args.output:
+        parser.error("provide source, mlt and output for a render test")
     source, _ = probe(args.source)
     tracks, requested = inspect_mlt(args.mlt, args.source)
     actual, audio = probe(args.output)
@@ -123,7 +140,7 @@ def main():
     check(abs(audio - Fraction(actual, 25)) < Fraction(1, 25), "audio differs by at least one frame")
     if args.log:
         check_exit(args.log)
-    check(tracks == args.timeline_frames, "unexpected insertion length")
+    check(tracks == (args.timeline_frames or 50), "unexpected insertion length")
 
 
 if __name__ == "__main__":
