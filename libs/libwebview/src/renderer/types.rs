@@ -78,6 +78,7 @@ pub(super) struct DrawCmd {
     /// Approximate composited opacity inherited from CSS opacity ancestors.
     pub(super) opacity: u8,
     pub(super) grayscale: u16,
+    pub(super) invert: u16,
     /// Composed rotation inherited from ancestors and this element.
     pub(super) rotation: Option<DrawRotation>,
 }
@@ -198,6 +199,7 @@ pub(crate) struct DisplayList {
     /// Current effective opacity during flatten.
     pub(super) opacity_stack: Vec<u8>,
     pub(super) grayscale: u16,
+    pub(super) invert: u16,
     /// Active rotation transforms during flatten.
     pub(super) rotation_stack: Vec<DrawRotation>,
     /// Maximum command height seen — used as search margin for binary search.

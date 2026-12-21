@@ -70,7 +70,7 @@ fn parse_filter_value(s: &str, parent_fs: i32, root_fs: i32) -> FilterVal {
                 f.opacity = parse_filter_pct(arg);
             }
             "invert" => {
-                f.invert = parse_filter_pct(arg);
+                f.invert = FilterVal::compose_invert(f.invert, parse_filter_pct(arg));
             }
             "hue-rotate" => {
                 let deg_str = arg.trim_end_matches("deg").trim();
@@ -90,13 +90,13 @@ fn parse_filter_pct(s: &str) -> i32 {
     if s.ends_with('%') {
         let num = &s[..s.len() - 1];
         if let Ok(v) = num.parse::<i32>() {
-            return v * 100;
+            return v.saturating_mul(100);
         }
     }
     // Try as decimal (0.5 = 5000, 1.0 = 10000)
     if let Some(dim) = crate::css::try_parse_dimension_pub(s) {
         if let CssValue::Number(v) = dim {
-            return v * 100; // v is already *100
+            return v.saturating_mul(100); // v is already *100
         }
     }
     10000

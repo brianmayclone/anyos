@@ -180,6 +180,23 @@ mod tests {
     }
 
     #[test]
+    fn invert_filters_compose_and_do_not_leak_to_siblings() {
+        let mut page = WebView::new_child_frame(120, 60);
+        page.set_html_no_js(r#"
+            <style>body{margin:0}a{display:block;width:40px;height:12px;background:red}</style>
+            <body><a style="filter:invert()"></a>
+            <div style="filter:invert(25%)"><a></a></div>
+            <div style="filter:invert(1)"><a style="filter:invert(1)"></a></div>
+            <a style="filter:invert(1) invert(1)"></a><a></a></body>
+        "#);
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 120 * 60];
+        page.snapshot_viewport_pixels(&mut pixels, 120, 60, 0);
+        let samples = [6, 18, 30, 42, 54].map(|y| pixels[y * 120 + 5]);
+        assert_eq!(samples, [0xff00ffff, 0xffbf4040, 0xffff0000, 0xffff0000, 0xffff0000]);
+    }
+
+    #[test]
     fn grayscale_filters_child_icons_without_altering_shared_pixels() {
         let mut page = WebView::new_child_frame(120, 60);
         page.set_html_no_js(

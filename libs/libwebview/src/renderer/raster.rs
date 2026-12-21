@@ -569,7 +569,7 @@ pub(super) fn rasterize_masked_cmd(
     // A solid primitive under uniform opacity needs neither a scratch
     // surface nor a second traversal. Spatial masks and transformed shapes
     // still require the generic compositing path.
-    if cmd.grayscale == 0 && cmd.rotation.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+    if cmd.grayscale == 0 && cmd.invert == 0 && cmd.rotation.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
         && spans::paint_solid(
             buf, stride, buf_h, (cmd.x, draw_y, cmd.w, cmd.h), clip, &cmd.kind, Some(cmd.opacity),
         )
@@ -617,6 +617,16 @@ pub(super) fn rasterize_masked_cmd(
             let gray = (2126 * r + 7152 * g + 722 * b + 5000) / 10000;
             let mix = |v| (v * (10000 - amount) + gray * amount + 5000) / 10000;
             *px = (*px & 0xff000000) | (mix(r) << 16) | (mix(g) << 8) | mix(b);
+        }
+    }
+    if cmd.invert != 0 {
+        let amount = u32::from(cmd.invert);
+        for px in &mut scratch {
+            // Premultiplied channels invert around alpha, preserving coverage.
+            let alpha = *px >> 24;
+            let mix = |v| (v * (10000 - amount) + alpha.saturating_sub(v) * amount + 5000) / 10000;
+            *px = (alpha << 24) | (mix((*px >> 16) & 255) << 16)
+                | (mix((*px >> 8) & 255) << 8) | mix(*px & 255);
         }
     }
     composite_masked_scratch(
@@ -1879,6 +1889,7 @@ mod tests {
             rounded_clips: Vec::new(),
             opacity: 128,
             grayscale: 0,
+            invert: 0,
             rotation: None,
         };
 

@@ -673,6 +673,7 @@ impl DisplayList {
             }).collect(),
             opacity,
             grayscale: self.grayscale,
+            invert: self.invert,
             rotation,
         });
     }

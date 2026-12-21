@@ -49,6 +49,14 @@ pub struct FilterVal {
 }
 
 impl FilterVal {
+    /// Compose two partial inversions. Each channel maps to (1-2p)*x+p,
+    /// so two complete inversions cancel, even across nested elements.
+    pub(crate) fn compose_invert(a: i32, b: i32) -> i32 {
+        let a = a.clamp(0, 10000);
+        let b = b.clamp(0, 10000);
+        a + b - (2 * a * b + 5000) / 10000
+    }
+
     pub fn none() -> Self {
         FilterVal {
             blur_px: 0,

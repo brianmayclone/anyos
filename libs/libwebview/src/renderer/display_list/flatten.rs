@@ -12,6 +12,7 @@ impl DisplayList {
             rounded_clip_stack: Vec::new(),
             opacity_stack: Vec::new(),
             grayscale: 0,
+            invert: 0,
             rotation_stack: Vec::new(),
             cull_y_range: None,
             selection: None,
@@ -39,6 +40,7 @@ impl DisplayList {
         self.rounded_clip_stack.clear();
         self.opacity_stack.clear();
         self.grayscale = 0;
+        self.invert = 0;
         self.rotation_stack.clear();
         for row in &mut self.tile_cmds {
             row.clear();
@@ -236,7 +238,7 @@ impl DisplayList {
             // parent is opaque and has square corners.
             let clipped_text = matches!(cmd.kind, DrawKind::Text { .. })
                 && (cx, cy, cw, ch) != (cmd.x, draw_y, cmd.w, cmd.h);
-            if cmd.opacity == 255 && cmd.grayscale == 0 && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+            if cmd.opacity == 255 && cmd.grayscale == 0 && cmd.invert == 0 && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
                 && !clipped_text
             {
                 rasterize_draw_cmd(
@@ -388,8 +390,14 @@ impl DisplayList {
             return;
         }
 
-        // Grayscale is a linear color transform. Apply it to each
-        // premultiplied primitive, never to the page behind the subtree.
+        // Grayscale and inversion are linear on premultiplied RGBA. Filter each
+        // primitive while keeping the page behind the subtree unchanged.
+        let parent_invert = self.invert;
+        if bx.filter.invert != 0 {
+            self.invert = crate::style::FilterVal::compose_invert(
+                i32::from(parent_invert), bx.filter.invert,
+            ) as u16;
+        }
         let parent_grayscale = self.grayscale;
         if bx.filter.grayscale > 0 {
             let amount = bx.filter.grayscale.min(10000) as u32;
@@ -1160,6 +1168,7 @@ impl DisplayList {
             self.mask_stack.pop();
         }
         self.grayscale = parent_grayscale;
+        self.invert = parent_invert;
         if pushed_opacity {
             self.opacity_stack.pop();
         }
