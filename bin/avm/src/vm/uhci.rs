@@ -1,6 +1,8 @@
 //! PIIX3 UHCI. Only USB guest physical addresses in regular RAM are
 //! accepted. A cyclic guest schedule never keeps the host in this loop.
+mod audio;
 mod hid;
+mod rndis;
 use hid::Device;
 const ACTIVE: u32 = 1 << 23;
 const IOC: u32 = 1 << 24;
@@ -18,6 +20,8 @@ pub(super) struct Controller {
     base: u32,
     sof: u8,
     port: [u16; 2],
+    pub network: Option<rndis::Adapter>,
+    speaker: audio::Speaker,
     devices: [Device; 2],
     last: u32,
     extended: bool,
@@ -35,6 +39,8 @@ impl Default for Controller {
             base: 0,
             sof: 64,
             port: [0x1a3; 2],
+            network: None,
+            speaker: audio::Speaker::default(),
             devices: [Device::new(true), Device::new(false)],
             last: 0,
             extended: false,
@@ -55,6 +61,15 @@ fn write(ram: &mut [u8], addr: usize, data: u32) -> Option<()> {
 }
 
 impl Controller {
+    // The Windows UHCI driver scans only the two standard root ports.
+    // Present a second host controller for full-speed peripherals.
+    pub fn peripherals() -> Self {
+        Self {
+            port: [0x83; 2],
+            network: Some(Default::default()),
+            ..Self::default()
+        }
+    }
     fn online(&self, index: usize) -> bool {
         self.cmd & 1 != 0 && self.port[index] & 0x1204 == 4 && self.devices[index].configured
     }
@@ -105,7 +120,11 @@ impl Controller {
             0 => {
                 if let Some(v) = value {
                     if v & 6 != 0 {
-                        *self = Self::default();
+                        *self = if self.network.is_some() {
+                            Self::peripherals()
+                        } else {
+                            Self::default()
+                        };
                         self.cmd = v & 4;
                     } else {
                         self.cmd = v & 0xf9;
@@ -158,7 +177,15 @@ impl Controller {
                     let mut flags = v & 0x1244;
                     if flags & 0x200 != 0 {
                         flags &= !4;
-                        self.devices[p] = Device::new(p == 0);
+                        if self.network.is_some() {
+                            if p == 0 {
+                                self.network = Some(Default::default());
+                            } else {
+                                self.speaker = audio::Speaker::default();
+                            }
+                        } else {
+                            self.devices[p] = Device::new(p == 0);
+                        }
                     }
                     self.port[p] = (self.port[p] & !(0x1244 | (v & 10))) | flags;
                 }
@@ -174,7 +201,9 @@ impl Controller {
         if self.cmd & 1 == 0 {
             return;
         }
-        // Retain a complete 8ms HID polling interval after a host scheduling delay.
+        // Bound each pass but retain a short backlog. Otherwise a 10 ms
+        // host scheduling delay permanently loses 2 ms of audio timing.
+        self.last = now.wrapping_sub(elapsed.saturating_sub(8).min(24));
         for _ in 0..elapsed.min(8) {
             if self.schedule(ram).is_none() {
                 self.status |= 8;
@@ -182,6 +211,12 @@ impl Controller {
                 break;
             }
             self.frame = (self.frame + 1) & 2047;
+        }
+        #[cfg(not(target_os = "linux"))]
+        if elapsed != 0 && self.network.is_some() {
+            self.speaker.flush(elapsed.min(8), |bytes| {
+                anyos_std::audio::audio_write(bytes) as usize
+            });
         }
     }
     fn schedule(&mut self, ram: &mut [u8]) -> Option<()> {
@@ -222,14 +257,24 @@ impl Controller {
                 let data = ram.get_mut(start..start + len)?;
                 let address = ((token >> 8) & 127) as u8;
                 let mut result = Err(true);
-                for port in 0..2 {
-                    if self.port[port] & 0x1204 == 4 && self.devices[port].addr == address {
-                        result = self.devices[port].transact(
-                            token as u8,
-                            ((token >> 15) & 15) as u8,
-                            data,
-                        );
-                        break;
+                if let Some(adapter) = self.network.as_mut() {
+                    if self.port[0] & 0x1204 == 4 && adapter.addr == address {
+                        result = adapter.transact(token as u8, ((token >> 15) & 15) as u8, data);
+                    } else if self.port[1] & 0x1204 == 4 && self.speaker.addr == address {
+                        result =
+                            self.speaker
+                                .transact(token as u8, ((token >> 15) & 15) as u8, data);
+                    }
+                } else {
+                    for port in 0..2 {
+                        if self.port[port] & 0x1204 == 4 && self.devices[port].addr == address {
+                            result = self.devices[port].transact(
+                                token as u8,
+                                ((token >> 15) & 15) as u8,
+                                data,
+                            );
+                            break;
+                        }
                     }
                 }
                 let mut done = flags & !(0x7ff | NAK | ACTIVE);

@@ -234,7 +234,15 @@ fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
             println!("{}", e.message());
             "cannot initialize VM"
         })?;
+        let network = if machine.kernel.is_empty() {
+            avm::vm::NetworkWorker::start()
+        } else {
+            None
+        };
         let result = drive(&mut inst, &mut screen);
+        if let Some(network) = network {
+            network.stop()
+        }
         let reboot = inst.reset_requested();
         avm::vm::stop_vm(&inst).map_err(|_| "could not stop VM")?;
         result?;

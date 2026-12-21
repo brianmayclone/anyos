@@ -12,6 +12,9 @@ mod ide;
 mod memory;
 mod mmio;
 mod msr;
+mod net;
+#[cfg(not(target_os = "linux"))]
+pub use net::host::Worker as NetworkWorker;
 mod pci;
 mod platform;
 mod ps2;
@@ -82,7 +85,7 @@ pub struct VmInstance {
     serial: SerialPortState,
     platform_io: PlatformIoState,
     pci: PciBus,
-    usb: uhci::Controller,
+    usb: [uhci::Controller; 2],
     ide: IdeController,
     display: vga::GuestFramebuffer,
     apic: ApicState,
@@ -143,7 +146,7 @@ impl VmInstance {
     }
 
     pub fn key_input(&mut self, code: u8) {
-        if !self.usb.key(code) {
+        if !self.usb[0].key(code) {
             self.platform_io.ps2.key(code);
         }
     }
@@ -152,13 +155,13 @@ impl VmInstance {
     }
 
     pub fn mouse_input(&mut self, buttons: u8, x: i8, y: i8) {
-        if !self.usb.mouse(buttons) {
+        if !self.usb[0].mouse(buttons) {
             self.platform_io.ps2.mouse(buttons, x, y);
         }
     }
 
     pub fn pointer_position(&mut self, x: u16, y: u16) {
-        self.usb.position(x, y);
+        self.usb[0].position(x, y);
     }
 
     pub fn console_input(&mut self, data: &[u8]) {
@@ -349,7 +352,7 @@ fn start_with_plan(
         serial: SerialPortState::default(),
         platform_io,
         pci: PciBus::default(),
-        usb: uhci::Controller::default(),
+        usb: [uhci::Controller::default(), uhci::Controller::peripherals()],
         ide,
         display: vga::GuestFramebuffer::default(),
         apic: ApicState::default(),
@@ -750,21 +753,23 @@ fn handle_pci_io_exit(
     exit: &VmExitInfo,
 ) -> Result<bool, VmError> {
     if exit.reason == exit_reason::IO_INSTRUCTION {
-        if let Some((base, _, _)) = instance
-            .pci
-            .usb()
-            .filter(|(base, _, _)| exit.io_port.wrapping_sub(*base) < 32)
-        {
-            let v = instance.usb.io(
-                exit.io_port - base,
-                exit.access_size,
-                (exit.is_read == 0).then_some(exit.io_data as u32),
-            );
-            if exit.is_read != 0 {
-                write_io_read_value(vcpu, exit.access_size, v)?;
+        for (i, controller) in instance.usb.iter_mut().enumerate() {
+            if let Some((base, _, _)) = instance
+                .pci
+                .usb(i == 1)
+                .filter(|(base, _, _)| exit.io_port.wrapping_sub(*base) < 32)
+            {
+                let v = controller.io(
+                    exit.io_port - base,
+                    exit.access_size,
+                    (exit.is_read == 0).then_some(exit.io_data as u32),
+                );
+                if exit.is_read != 0 {
+                    write_io_read_value(vcpu, exit.access_size, v)?;
+                }
+                advance_guest_rip(vcpu, exit.instruction_len)?;
+                return Ok(true);
             }
-            advance_guest_rip(vcpu, exit.instruction_len)?;
-            return Ok(true);
         }
     }
     let Some(action) = instance.pci.io_action(exit) else {
@@ -828,26 +833,31 @@ fn inject_pending_device_irqs(
     // priority. Linux may assign the two IDE channels to different CPUs.
     let now = anyos_std::sys::uptime_ms();
     let [timer, ps2, rtc] = instance.platform_io.pending_irqs(now);
-    let mut usb = None;
-    if let Some((_, true, line)) = instance.pci.usb() {
-        if instance.guest_memory_addr != 0 {
-            // The serial vCPU loop owns the stopped guest at this point.
-            let ram = unsafe {
-                core::slice::from_raw_parts_mut(
-                    instance.guest_memory_addr as *mut u8,
-                    instance.guest_memory_size,
-                )
-            };
-            instance.usb.tick(now, ram);
-            if instance.usb.irq() {
-                usb = line;
+    let mut usb = [None; 2];
+    for (i, controller) in instance.usb.iter_mut().enumerate() {
+        if let Some((_, true, line)) = instance.pci.usb(i == 1) {
+            if instance.guest_memory_addr != 0 {
+                // The serial vCPU loop owns the stopped guest at this point.
+                let ram = unsafe {
+                    core::slice::from_raw_parts_mut(
+                        instance.guest_memory_addr as *mut u8,
+                        instance.guest_memory_size,
+                    )
+                };
+                controller.tick(now, ram);
+                if let Some(network) = controller.network.as_mut() {
+                    network.exchange(now)
+                }
+                if controller.irq() {
+                    usb[i] = line;
+                }
             }
         }
     }
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, serial, ata, cd, usb]
+    for line in [timer, ps2, rtc, serial, ata, cd, usb[0], usb[1]]
         .into_iter()
         .flatten()
     {
