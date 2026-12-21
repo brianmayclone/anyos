@@ -4,6 +4,9 @@
 //! with support for 2D acceleration, hardware cursor, double-buffering, and runtime
 //! resolution changes. Drivers are registered dynamically via PCI detection in the HAL.
 
+pub(crate) mod adapters;
+#[path = "../../../../drivers/gpu/routing.rs"]
+mod routing;
 mod contexts;
 #[path = "../../../../drivers/gpu/displayport.rs"]
 pub mod displayport;
@@ -41,36 +44,27 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 // A short membership check keeps ordinary process teardown independent
 // of GPU latency. Never wait for the GPU while holding the owners lock.
-static GPU_OWNERS: crate::sync::spinlock::Spinlock<alloc::vec::Vec<u64>> =
-    crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new());
+static GPU_OWNERS: crate::sync::spinlock::Spinlock<routing::Routes> =
+    crate::sync::spinlock::Spinlock::new(routing::Routes::new());
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) static READBACKS: crate::sync::spinlock::Spinlock<surface::Readbacks> =
     crate::sync::spinlock::Spinlock::new(surface::Readbacks::new());
 
 fn register_3d_owner(owner: u64) {
-    let mut owners = GPU_OWNERS.lock();
-    if !owners.contains(&owner) {
-        owners.push(owner);
-    }
+    GPU_OWNERS.lock().track(owner);
 }
 
 /// Called only after the last thread left this address space, before CR3 reuse.
 pub fn release_process(owner: u64) {
-    {
-        let mut owners = GPU_OWNERS.lock();
-        let Some(index) = owners.iter().position(|&pd| pd == owner) else {
-            return;
-        };
-        owners.swap_remove(index);
-    }
+    let Some(secondary) = GPU_OWNERS.lock().retire(owner) else { return; };
     #[cfg(target_arch = "x86_64")]
     {
         video::release(owner);
         let retired = READBACKS.lock().take(owner);
         drop(retired);
     }
-    with_gpu(|g| g.release_3d_context(owner));
+    access(Some(secondary), false, |g| g.release_3d_context(owner));
 }
 
 /// Poisoned flag: set after force_unlock_gpu() to prevent use of potentially
@@ -861,7 +855,7 @@ pub trait GpuDriver: Send {
 /// Rule: never acquire this lock from an interrupt handler. IRQ-context code
 /// that needs GPU state must use [`try_lock_gpu`] (non-blocking) and handle
 /// the `None` case gracefully.
-static GPU: Mutex<Option<Box<dyn GpuDriver>>> = Mutex::new(None);
+static GPU: Mutex<adapters::Devices> = Mutex::new(adapters::Devices::new());
 
 /// Per-output rotation table, in 90° steps (0..=3). 0 = native landscape
 /// (the boot default). Updated by `apply_layout` whenever a layout is
@@ -947,11 +941,15 @@ pub fn set_output_rotation(output_id: u32, rotation: u8) {
 
 /// Register a GPU driver (called from HAL driver factory during PCI probe).
 /// Clears the poison flag if set from a previous crash.
-pub fn register(driver: Box<dyn GpuDriver>) {
+pub fn register(driver: Box<dyn GpuDriver>, display_id: Option<u16>) {
     crate::serial_verbose_println!("  GPU: registered '{}'", driver.name());
-    GPU_POISONED.store(false, Ordering::Release);
     let mut gpu = GPU.lock();
-    *gpu = Some(driver);
+    gpu.display_id = display_id;
+    gpu.display = Some(driver);
+    // Replacing scanout alone cannot recover a poisoned render queue.
+    if gpu.offload.is_none() {
+        GPU_POISONED.store(false, Ordering::Release);
+    }
 }
 
 /// Access the registered GPU driver within a closure.
@@ -964,13 +962,33 @@ pub fn with_gpu<F, R>(f: F) -> Option<R>
 where
     F: FnOnce(&mut dyn GpuDriver) -> R,
 {
+    access(Some(false), false, f)
+}
+
+/// Render resources belong to one address space and one device for life.
+pub fn with_renderer<R>(f: impl FnOnce(&mut dyn GpuDriver) -> R) -> Option<R> {
+    access(None, true, f)
+}
+
+/// Probing capability sets must not prevent a later explicit selection.
+pub fn probe_renderer<R>(f: impl FnOnce(&mut dyn GpuDriver) -> R) -> Option<R> {
+    access(None, false, f)
+}
+
+fn access<R>(fixed: Option<bool>, bind: bool, f: impl FnOnce(&mut dyn GpuDriver) -> R) -> Option<R> {
     // Fast-path reject: if the GPU was force-unlocked after a crash, the driver
     // state is potentially corrupt. All further calls are blocked until re-init.
     if GPU_POISONED.load(Ordering::Relaxed) {
         return None;
     }
     let mut gpu = GPU.lock();
-    let boxed = gpu.as_mut()?;
+    if GPU_POISONED.load(Ordering::Acquire) { return None; }
+    let secondary = match fixed {
+        Some(secondary) => secondary,
+        None if bind => GPU_OWNERS.lock().pin(adapters::owner(), gpu.auto())?,
+        None => GPU_OWNERS.lock().get(adapters::owner(), gpu.auto()).0,
+    };
+    let boxed = gpu.target(secondary)?;
     let driver: &mut dyn GpuDriver = boxed.as_mut();
     let fat: [usize; 2] = unsafe { core::mem::transmute_copy(&(driver as *const dyn GpuDriver)) };
     LAST_GPU_DRIVER_DATA.store(fat[0] as u32, Ordering::Relaxed);
@@ -1025,7 +1043,7 @@ pub unsafe fn force_unlock_gpu() {
 ///
 /// Returns `Some(guard)` only if the mutex is currently free and not poisoned.
 /// Callers **must** handle `None` gracefully — the GPU may be in use by another thread.
-pub fn try_lock_gpu() -> Option<crate::sync::mutex::MutexGuard<'static, Option<Box<dyn GpuDriver>>>>
+pub fn try_lock_gpu() -> Option<crate::sync::mutex::MutexGuard<'static, adapters::Devices>>
 {
     if GPU_POISONED.load(Ordering::Relaxed) {
         return None;
@@ -1125,6 +1143,7 @@ use crate::drivers::pci::PciDevice;
 
 struct GpuHalDriver {
     name: &'static str,
+    render_only: bool,
 }
 
 impl Driver for GpuHalDriver {
@@ -1132,7 +1151,7 @@ impl Driver for GpuHalDriver {
         self.name
     }
     fn driver_type(&self) -> DriverType {
-        DriverType::Display
+        if self.render_only { DriverType::Char } else { DriverType::Display }
     }
     fn init(&mut self) -> Result<(), DriverError> {
         Ok(())
@@ -1144,7 +1163,7 @@ impl Driver for GpuHalDriver {
         Err(DriverError::NotSupported)
     }
     fn ioctl(&mut self, cmd: u32, arg: u32) -> Result<u32, DriverError> {
-        if !is_available() {
+        if self.render_only || !is_available() {
             return Err(DriverError::NotSupported);
         }
         match cmd {
@@ -1182,11 +1201,12 @@ impl Driver for GpuHalDriver {
 
 /// Create a HAL Driver wrapper for the GPU subsystem (called from driver probe).
 pub(crate) fn create_hal_driver(name: &'static str) -> Option<Box<dyn Driver>> {
-    Some(Box::new(GpuHalDriver { name }))
+    Some(Box::new(GpuHalDriver { name, render_only: false }))
 }
 
 /// Auto-detect and initialize VirtualBox GPU (VBoxSVGA vs VBoxVGA based on BAR0).
 pub fn vbox_probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
+    if adapters::render_only(pci) { return None; }
     if pci.bars[0] & 1 != 0 {
         crate::serial_verbose_println!("  GPU: VBoxSVGA detected (SVGA II mode)");
         vmware_svga::init_and_register(pci);

@@ -870,5 +870,5 @@ pub fn init_and_register(pci_dev: &PciDevice) {
     }
 
     // Register with GPU subsystem
-    super::register(Box::new(gpu));
+    super::register(Box::new(gpu), Some(super::adapters::id(pci_dev)));
 }

@@ -2874,6 +2874,11 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         pci_dev.function
     );
 
+    let render_only = super::adapters::render_only(pci_dev);
+    if render_only && super::GPU.lock().offload.is_some() {
+        return false;
+    }
+
     // 1. Find PCI capabilities
     let caps = match virtio::find_capabilities(pci_dev) {
         Some(c) => c,
@@ -2896,6 +2901,10 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         }
     };
     let virgl_capable = (negotiated & VIRTIO_GPU_F_VIRGL) != 0;
+    if render_only && !virgl_capable {
+        device.write_device_status(0);
+        return false;
+    }
     let edid_capable = (negotiated & VIRTIO_GPU_F_EDID) != 0;
     if virgl_capable {
         crate::serial_verbose_println!("  VirtIO GPU: VIRGL 3D acceleration available");
@@ -3097,6 +3106,18 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         crate::serial_println!("  VirtIO GPU: compute grid verified={}", gpu.grid_capable);
     }
 
+    // A render-only adapter may serve guest-backed surfaces, but must never
+    // change the active framebuffer, console, EDID, or scanout resources.
+    if render_only {
+        let mut caps = [0; 308];
+        if !gpu.virgl_caps_v1(&mut caps) || caps.iter().all(|&b| b == 0) {
+            crate::serial_println!("GPU: secondary GPU has no usable VirGL capset");
+            gpu.device.write_device_status(0);
+            return false;
+        }
+        return super::adapters::attach(pci_dev, Box::new(gpu));
+    }
+
     // 9. Query native display resolution and build supported modes list.
     //
     // With hardware acceleration (KVM/HVF/WHPX), the guest boots so fast that
@@ -3222,12 +3243,13 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     }
 
     // Register as the active GPU driver
-    super::register(Box::new(gpu));
+    super::register(Box::new(gpu), Some(super::adapters::id(pci_dev)));
     true
 }
 
 /// Probe: initialize VirtIO GPU and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
-    init_and_register(pci);
-    super::create_hal_driver("VirtIO GPU")
+    if !init_and_register(pci) { return None; }
+    let render_only = super::GPU.lock().offload_id == Some(super::adapters::id(pci));
+    Some(Box::new(super::GpuHalDriver { name: "VirtIO GPU", render_only }))
 }

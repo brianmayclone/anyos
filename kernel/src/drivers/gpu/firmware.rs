@@ -284,6 +284,6 @@ pub(super) fn register_2d(
             "CPU rendering"
         }
     );
-    super::register(Box::new(gpu));
+    super::register(Box::new(gpu), Some(super::adapters::id(pci)));
     true
 }

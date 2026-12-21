@@ -1372,13 +1372,13 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         gpu.fb_phys
     );
 
-    super::register(Box::new(gpu));
+    super::register(Box::new(gpu), Some(super::adapters::id(pci_dev)));
     true
 }
 
 /// Probe: initialize VMware SVGA II and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
-    init_and_register(pci);
+    if super::adapters::render_only(pci) || !init_and_register(pci) { return None; }
     super::create_hal_driver("VMware SVGA II")
 }
 

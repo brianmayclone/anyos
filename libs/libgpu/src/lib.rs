@@ -11,6 +11,7 @@
 #![no_std]
 
 mod abi;
+pub mod adapters;
 pub use abi::*;
 use core::mem::transmute_copy;
 

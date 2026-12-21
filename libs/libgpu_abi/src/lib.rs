@@ -1,6 +1,7 @@
 //! Shared no_std compute ABI. No pointers or floating-point instructions
 //! are needed to validate a request in the kernel.
 #![no_std]
+pub mod adapter;
 pub mod grid;
 pub mod glass;
 /// 520(GLASS, header, scene, blurred_inout, pixel_count).

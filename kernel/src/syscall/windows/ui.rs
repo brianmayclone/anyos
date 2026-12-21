@@ -1881,7 +1881,7 @@ fn window_owner(pd: u64, handle: u64) -> u32 {
 /// WxeGpuFill(pixels, pitch_bytes, height, RECT*, bgra). A failed call
 /// requests software fallback. Never submit the PE's pointer to a driver.
 fn gpu_fill(regs: &SyscallRegs) -> Option<bool> {
-    use crate::drivers::gpu::{fill::Fill, with_gpu};
+    use crate::drivers::gpu::{fill::Fill, probe_renderer, with_renderer};
     use libgpu_abi::{grid, GPU_COMPUTE_GRID};
     let (pixels, pitch, height) = (regs.r10, regs.rdx as u32, regs.r8 as u32);
     let bytes = helpers::copy_user_bytes(regs.r9, 16, 16)?;
@@ -1890,14 +1890,14 @@ fn gpu_fill(regs: &SyscallRegs) -> Option<bool> {
     });
     let fill = Fill::new(pitch, height, rect)?;
     let color = stack_arg(regs, 5)? as u32;
-    if with_gpu(|g| g.compute_caps())? & GPU_COMPUTE_GRID == 0
+    if probe_renderer(|g| g.compute_caps())? & GPU_COMPUTE_GRID == 0
         || !helpers::is_user_range_writable(pixels, pitch as u64 * height as u64)
     {
         return None;
     }
     Some(fill.render(
         color,
-        |job, data| with_gpu(|g| g.compute_grid(job, data)) == Some(true),
+        |job, data| with_renderer(|g| g.compute_grid(job, data)) == Some(true),
         |offset, row| helpers::copy_to_user_bytes(pixels + offset as u64, row, grid::MAX_BYTES),
     ))
 }
@@ -1915,7 +1915,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let slot = regs.r9 as u32;
         let op = match (stack_arg(regs, 5).map(|v| v as u32), slot) {
             (Some(0), 0) | (Some(1), 1..) => {
-                return crate::drivers::gpu::with_gpu(|g| g.venus_instance(slot)).unwrap_or(0) as u64;
+                return crate::drivers::gpu::with_renderer(|g| g.venus_instance(slot)).unwrap_or(0) as u64;
             }
             (_, 0) => return 0,
             (Some(2), _) => VENUS_MAP,
@@ -1938,7 +1938,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return 0;
         }
         let Some((address, resource)) =
-            crate::drivers::gpu::with_gpu(|g| g.venus_map(instance, bytes as u32, memory, Some(regs.r8 != 0))).flatten()
+            crate::drivers::gpu::with_renderer(|g| g.venus_map(instance, bytes as u32, memory, Some(regs.r8 != 0))).flatten()
         else {
             return 0;
         };
@@ -1951,7 +1951,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return 0;
         };
         if bytes != regs.rdx || !helpers::is_user_range_writable(regs.r8, 8)
-            || (instance != 0 && crate::drivers::gpu::with_gpu(|g| g.venus_attach(instance, resource)) != Some(true))
+            || (instance != 0 && crate::drivers::gpu::with_renderer(|g| g.venus_attach(instance, resource)) != Some(true))
             || !helpers::copy_to_user_bytes(regs.r8, &address.to_le_bytes(), 8) {
             return 0;
         }
@@ -1969,7 +1969,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         if !helpers::is_user_range_writable(regs.rdx, 4) {
             return 0;
         }
-        if let Some((addr, id)) = crate::drivers::gpu::with_gpu(|g| g.venus_map(instance, bytes, memory, None)).flatten() {
+        if let Some((addr, id)) = crate::drivers::gpu::with_renderer(|g| g.venus_map(instance, bytes, memory, None)).flatten() {
             if helpers::copy_to_user_bytes(regs.rdx, &id.to_le_bytes(), 4) {
                 return addr;
             }
@@ -1988,7 +1988,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         for (slot, word) in words.iter_mut().zip(data.chunks_exact(4)) {
             *slot = u32::from_le_bytes(word.try_into().unwrap());
         }
-        return (crate::drivers::gpu::with_gpu(|g| g.venus_control(instance, &words[..len / 4]))
+        return (crate::drivers::gpu::with_renderer(|g| g.venus_control(instance, &words[..len / 4]))
             == Some(true)) as u64;
     }
     if nr == VENUS_TEST_QUEUE {

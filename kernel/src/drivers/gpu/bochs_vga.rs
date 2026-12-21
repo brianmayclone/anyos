@@ -201,7 +201,7 @@ impl GpuDriver for BochsVgaGpu {
 /// Called from HAL factory or main.rs during Phase 9.
 pub fn init_and_register(fb_phys: u64, width: u32, height: u32, pitch: u32) -> bool {
     let gpu = BochsVgaGpu::new(fb_phys, width, height, pitch);
-    super::register(Box::new(gpu));
+    super::register(Box::new(gpu), super::adapters::display_owner());
     true
 }
 

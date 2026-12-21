@@ -4,4 +4,5 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libgpu_abi = { path = "../libgpu_abi" }
 libsyscall = { path = "../libsyscall" }

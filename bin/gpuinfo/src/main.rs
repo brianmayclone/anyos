@@ -147,9 +147,40 @@ fn venus() -> bool {
     passed
 }
 
+fn adapters() {
+    use libgpu::adapters::*;
+    for index in 0..=u16::MAX {
+        let Some(gpu) = get(index) else { break; };
+        let name = core::str::from_utf8(&gpu.driver).unwrap_or("").trim_end_matches('\0');
+        println!(
+            "GPU {} {:02x}:{:02x}.{} {:04x}:{:04x} {}{}{}{}",
+            index, gpu.bdf >> 8, (gpu.bdf >> 3) & 31, gpu.bdf & 7,
+            gpu.vendor, gpu.device, if name.is_empty() { "unbound" } else { name },
+            if gpu.flags & DISPLAY != 0 { " display" } else { "" },
+            if gpu.flags & RENDER != 0 { " selected" } else { "" },
+            if gpu.flags & HAS_3D != 0 { " 3D" } else { "" },
+        );
+    }
+}
+
 fn main() {
     let mut args = [0; 512];
     let raw = anyos_std::process::args(&mut args);
+    if raw == "--adapters" {
+        adapters();
+        return;
+    }
+    let raw = if let Some(request) = raw.strip_prefix("--gpu ") {
+        let (index, options) = request.split_once(' ').unwrap_or((request, ""));
+        let ok = index.parse::<u16>().ok().and_then(libgpu::adapters::get)
+            .is_some_and(|gpu| libgpu::adapters::select(Some(gpu.bdf)));
+        if !ok {
+            println!("gpuinfo: unavailable adapter");
+            anyos_std::process::exit(1);
+        }
+        adapters();
+        options.trim()
+    } else { raw };
     if let Some(path) = raw.strip_prefix("--encode ") {
         if let Err(message) = encode::run(path.trim()) {
             println!("gpuinfo: {}", message);
@@ -176,7 +207,7 @@ fn main() {
     }
     if raw.contains("--help") || raw == "--paths" {
         println!(
-            "gpuinfo [--test]  List available interfaces and optionally verify rendered pixels\ngpuinfo --venus  Verify Vulkan adapters and queue timestamps through Venus\ngpuinfo --video  List native H.264 video engines and verified limits\ngpuinfo --encode NEW.h264  Encode 66 synthetic frames with native hardware\ngpuinfo --grid  Verify integer compute and readback\ngpuinfo --paths FILE.bmp  Render a 64-sample path-traced image"
+            "gpuinfo --adapters  List display and render devices\ngpuinfo [--gpu INDEX] [--test]  List available interfaces and optionally verify rendered pixels\ngpuinfo --venus  Verify Vulkan adapters and queue timestamps through Venus\ngpuinfo --video  List native H.264 video engines and verified limits\ngpuinfo --encode NEW.h264  Encode 66 synthetic frames with native hardware\ngpuinfo --grid  Verify integer compute and readback\ngpuinfo --paths FILE.bmp  Render a 64-sample path-traced image"
         );
         return;
     }

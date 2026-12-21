@@ -1651,9 +1651,11 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
 
 /// SYS_GPU_VENUS (523): no caller-controlled device IDs or command data.
 pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
-    crate::drivers::gpu::with_gpu(|g| match operation {
+    if operation == 1 {
+        return crate::drivers::gpu::probe_renderer(|g| g.venus_version()).unwrap_or(0);
+    }
+    crate::drivers::gpu::with_renderer(|g| match operation {
         0 => g.open_venus() as u32,
-        1 => g.venus_version(),
         2 if index < 16 => g.test_venus_queue(index as usize) as u32,
         _ => 0,
     }).unwrap_or(0)
@@ -1665,14 +1667,29 @@ pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
 /// 5 = maximum VirGL submit payload in u32 words (zero if unavailable),
 /// 6 = Venus protocol capset, 7 = physical device records (both accept
 /// a 256 byte buffer and return bytes written or zero).
+/// 8 | (index << 16) = PCI adapter inventory, 9 = select a renderer for
+/// this process before creating any contexts (dst = BDF or AUTO, len = 0).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
+    use crate::drivers::gpu::adapters;
+    use libgpu_abi::adapter::{AdapterInfo, QUERY, SELECT};
+    if query_type == SELECT {
+        return (len == 0 && adapters::select(dst)) as u32;
+    }
+    if query_type & 0xffff == QUERY {
+        let size = core::mem::size_of::<AdapterInfo>();
+        if len != size as u64 || !super::helpers::is_user_range_writable(dst, len) { return 0; }
+        let Some(info) = adapters::info((query_type >> 16) as u16) else { return 0; };
+        // AdapterInfo is repr(C), without padding or pointer fields.
+        let bytes = unsafe { core::slice::from_raw_parts((&info as *const AdapterInfo).cast(), size) };
+        return if copy_to_user_bytes(dst, bytes, size) { size as u32 } else { 0 };
+    }
     if matches!(query_type, 6 | 7) {
         let mut caps = [0u8; 256];
         if len != caps.len() as u64 || !is_user_range_accessible(dst, len) {
             return 0;
         }
-        let n = crate::drivers::gpu::with_gpu(|g| {
+        let n = crate::drivers::gpu::probe_renderer(|g| {
             let src = if query_type == 6 { g.venus_caps() } else { g.venus_device_data() };
             if src.len() > caps.len() {
                 return 0;
@@ -1687,7 +1704,7 @@ pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
         if len != caps.len() as u64 || !is_user_range_accessible(dst, len) {
             return 0;
         }
-        let bytes = crate::drivers::gpu::with_gpu(|g| g.virgl_caps_v2(&mut caps)).unwrap_or(0);
+        let bytes = crate::drivers::gpu::probe_renderer(|g| g.virgl_caps_v2(&mut caps)).unwrap_or(0);
         return if bytes > 0 && bytes <= caps.len() && copy_to_user_bytes(dst, &caps[..bytes], bytes) {
             bytes as u32
         } else { 0 };
@@ -1699,14 +1716,14 @@ pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
         if len != caps.len() as u64 || !is_user_range_accessible(dst, len) {
             return 0;
         }
-        if crate::drivers::gpu::with_gpu(|g| g.virgl_caps_v1(&mut caps)) == Some(true)
+        if crate::drivers::gpu::probe_renderer(|g| g.virgl_caps_v1(&mut caps)) == Some(true)
             && copy_to_user_bytes(dst, &caps, caps.len())
         {
             return caps.len() as u32;
         }
         return 0;
     }
-    crate::drivers::gpu::with_gpu(|g| match query_type {
+    crate::drivers::gpu::probe_renderer(|g| match query_type {
         0 => g.has_3d() as u32,
         1 => g.hw_version_3d(),
         2 => g.isolated_3d() as u32,
@@ -1737,17 +1754,17 @@ pub fn sys_gpu_3d_submit(buf_ptr: u64, word_count: u32) -> u32 {
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_compute(op: u32, handle: u64, x: u64, out: u64, shape: u64) -> u32 {
     use libgpu_abi::*;
-    use crate::drivers::gpu::with_gpu;
+    use crate::drivers::gpu::{probe_renderer, with_renderer};
     if op == GPU_COMPUTE_INFO {
         if handle == 0 || x < COMPUTE_INFO_SIZE as u64 || out != COMPUTE_INFO_VERSION as u64 || shape != 0 {
             return u32::MAX;
         }
-        let Some(info) = with_gpu(|g| g.compute_info()) else { return u32::MAX; };
+        let Some(info) = probe_renderer(|g| g.compute_info()) else { return u32::MAX; };
         return if copy_to_user_bytes(handle, &info.encode(), COMPUTE_INFO_SIZE) {
             COMPUTE_INFO_SIZE as u32
         } else { u32::MAX };
     }
-    let caps = with_gpu(|g| g.compute_caps()).unwrap_or(0);
+    let caps = probe_renderer(|g| g.compute_caps()).unwrap_or(0);
     if op == GPU_COMPUTE_QUERY { return caps; }
     if op & caps == 0 { return u32::MAX; }
     if op == GPU_COMPUTE_GLASS {
@@ -1776,7 +1793,7 @@ pub fn sys_gpu_compute(op: u32, handle: u64, x: u64, out: u64, shape: u64) -> u3
             planes.set_len(2 * pixels);
         }
         let (scene, frost) = planes.split_at_mut(pixels);
-        if with_gpu(|g| g.render_glass(&job, scene, frost)) != Some(true) {
+        if with_renderer(|g| g.render_glass(&job, scene, frost)) != Some(true) {
             return u32::MAX;
         }
         let result = unsafe { core::slice::from_raw_parts(frost.as_ptr().cast::<u8>(), bytes) };
@@ -1800,7 +1817,7 @@ pub fn sys_gpu_compute(op: u32, handle: u64, x: u64, out: u64, shape: u64) -> u3
             core::ptr::copy_nonoverlapping(out as *const u8, data.as_mut_ptr(), job.bytes());
             data.set_len(job.bytes());
         }
-        return if with_gpu(|g| g.compute_grid(job, &mut data)) == Some(true)
+        return if with_renderer(|g| g.compute_grid(job, &mut data)) == Some(true)
             && copy_to_user_bytes(out, &data, grid::MAX_BYTES) { 0 } else { u32::MAX };
     }
     if op == GPU_COMPUTE_FRAGMENT {
@@ -1815,7 +1832,7 @@ pub fn sys_gpu_compute(op: u32, handle: u64, x: u64, out: u64, shape: u64) -> u3
     let mut result = alloc::vec::Vec::new();
     if result.try_reserve_exact(len).is_err() { return u32::MAX; }
     result.resize(len, 0u8);
-    if with_gpu(|g| g.compute_gemv(job, &input, &mut result)) == Some(true)
+    if with_renderer(|g| g.compute_gemv(job, &input, &mut result)) == Some(true)
         && copy_to_user_bytes(out, &result, len) { 0 } else { u32::MAX }
 }
 
@@ -1834,7 +1851,7 @@ fn submit_stream(buf_ptr: u64, word_count: u32, compute: bool) -> u32 {
     // Only VirGL may exceed the original 64 KiB ABI limit. Keep the
     // compute path and other backends bounded before allocating a snapshot.
     if word_count > 16_384 {
-        if compute || word_count > crate::drivers::gpu::with_gpu(|g| g.virgl_submit_words()).unwrap_or(0) {
+        if compute || word_count > crate::drivers::gpu::with_renderer(|g| g.virgl_submit_words()).unwrap_or(0) {
             return u32::MAX;
         }
     }
@@ -1863,7 +1880,7 @@ fn submit_stream(buf_ptr: u64, word_count: u32, compute: bool) -> u32 {
         core::ptr::copy_nonoverlapping(buf_ptr as *const u8, dst.as_mut_ptr().cast::<u8>(), bytes);
         core::slice::from_raw_parts(dst.as_ptr().cast::<u32>(), count)
     };
-    match crate::drivers::gpu::with_gpu(|g| {
+    match crate::drivers::gpu::with_renderer(|g| {
         if compute { g.compute_fragment(words) } else { g.submit_3d_commands(words) }
     }) {
         Some(true) => 0,
@@ -1879,7 +1896,7 @@ pub fn sys_gpu_3d_submit(_buf_ptr: u64, _word_count: u32) -> u32 {
 /// SYS_GPU_3D_SYNC (514): Wait for all pending 3D commands to complete.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_sync() -> u32 {
-    crate::drivers::gpu::with_gpu(|g| {
+    crate::drivers::gpu::with_renderer(|g| {
         g.sync();
         0u32
     })
@@ -1916,7 +1933,7 @@ pub fn sys_gpu_3d_surface_dma(
         Some(v) => v,
         None => return u32::MAX,
     };
-    crate::drivers::gpu::with_gpu(|g| {
+    crate::drivers::gpu::with_renderer(|g| {
         if g.dma_surface_upload(sid, &data, width, height) {
             0u32
         } else {
@@ -1948,7 +1965,7 @@ pub fn sys_gpu_3d_surface_dma_read(
     if buf_ptr == 0 || buf_len == 0 || width == 0 || height == 0 {
         return u32::MAX;
     }
-    let Some(texel) = crate::drivers::gpu::with_gpu(|g| g.dma_texel_bytes(sid)).flatten()
+    let Some(texel) = crate::drivers::gpu::with_renderer(|g| g.dma_texel_bytes(sid)).flatten()
     else { return u32::MAX; };
     let Some(len) = crate::drivers::gpu::surface::image_bytes(width, height, texel, buf_len as usize)
     else {
@@ -1964,7 +1981,7 @@ pub fn sys_gpu_3d_surface_dma_read(
     if tmp.len() < len {
         tmp.resize(len, 0u8);
     }
-    let Some((true, isolated)) = crate::drivers::gpu::with_gpu(|g| {
+    let Some((true, isolated)) = crate::drivers::gpu::with_renderer(|g| {
         (g.dma_surface_download(sid, &mut tmp[..len], width, height), g.isolated_3d())
     }) else {
         return u32::MAX;
@@ -1995,7 +2012,7 @@ pub fn sys_gpu_3d_surface_dma_read(
 /// Returns the string length (excluding null terminator).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_query_type(buf_ptr: u64, buf_len: u32) -> u32 {
-    let type_name = crate::drivers::gpu::with_gpu(|g| {
+    let type_name = crate::drivers::gpu::probe_renderer(|g| {
         let mut s = alloc::string::String::new();
         s.push_str(g.driver_type_name());
         s
@@ -2044,7 +2061,7 @@ pub fn sys_gpu_3d_resource_create_ext(ptr: u64, size: u64) -> u32 {
     let desc = core::array::from_fn(|i| u32::from_le_bytes(bytes[i*4..i*4+4].try_into().unwrap()));
     if !libgpu_abi::valid_resource_shape(&desc) { return u32::MAX; }
     let [target, format, bind, w, h, depth, layers, last, samples] = desc;
-    crate::drivers::gpu::with_gpu(|g| {
+    crate::drivers::gpu::with_renderer(|g| {
         g.create_3d_resource(target, format, bind, w, h, depth, layers, last, samples, 0)
     }).flatten().unwrap_or(u32::MAX)
 }
@@ -2067,7 +2084,7 @@ pub fn sys_gpu_3d_resource_create(
     if width == 0 || height == 0 {
         return u32::MAX;
     }
-    crate::drivers::gpu::with_gpu(|g| {
+    crate::drivers::gpu::with_renderer(|g| {
         g.create_3d_resource(target, format, bind, width, height, 1, 1, 0, 0, 0)
             .unwrap_or(u32::MAX)
     })
@@ -2092,7 +2109,7 @@ pub fn sys_gpu_3d_resource_destroy(resource_id: u32) -> u32 {
     if resource_id == 0 {
         return u32::MAX;
     }
-    crate::drivers::gpu::with_gpu(|g| {
+    crate::drivers::gpu::with_renderer(|g| {
         if g.destroy_3d_resource(resource_id) {
             0u32
         } else {
