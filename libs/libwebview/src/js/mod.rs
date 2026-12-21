@@ -4011,9 +4011,9 @@ impl JsRuntime {
         // callback. Ignore an obsolete completion after a source change.
         let mut fired = 0usize;
         // A burst of completed HTTP requests must leave time for timers and images.
+        let extra = if max_callbacks > 2 { extra_http.min(6) } else { 0 };
+        let start = if extra > 0 { anyos_std::sys::uptime_ms() } else { 0 };
         if let Some(queue) = self.xhr_queue().filter(|queue| queue.pending()).cloned() {
-            let extra = if max_callbacks > 2 { extra_http.min(6) } else { 0 };
-            let start = anyos_std::sys::uptime_ms();
             while fired < max_callbacks.min(2) + extra {
                 if fired >= 2 && anyos_std::sys::uptime_ms().wrapping_sub(start) >= 8 {
                     break;
@@ -4023,7 +4023,8 @@ impl JsRuntime {
                 fired += 1;
             }
         }
-        let max_callbacks = max_callbacks.saturating_add(fired.saturating_sub(2));
+        let http_extra = fired.saturating_sub(2);
+        let max_callbacks = max_callbacks.saturating_add(http_extra);
         // A stream of completed images can fill every worker turn. Leave
         // one slot for an already-due timer, while still allowing media
         // callbacks to advance. Untimed idle work does not reserve a slot.
@@ -4039,7 +4040,13 @@ impl JsRuntime {
             self.dispatch_video_update(dom, event);
             fired += 1;
         }
-        while fired < event_budget {
+        // Share the detached worker's short burst with image completions.
+        // Coalescing their DOM writes saves full style and layout passes.
+        let image_limit = event_budget.saturating_add(extra - http_extra);
+        while fired < image_limit && !self.image_events.is_empty() {
+            if fired >= event_budget && anyos_std::sys::uptime_ms().wrapping_sub(start) >= 8 {
+                break;
+            }
             let Some(id) = self.image_events.pop_front() else { break };
             let Some((url, event)) = self.image_outcomes.get(&id) else { continue };
             if id < dom.nodes.len() && dom.image_source(id).is_some_and(|s| s.url == url) {
@@ -4048,6 +4055,7 @@ impl JsRuntime {
                 fired += 1;
             }
         }
+        let max_callbacks = max_callbacks.saturating_add(fired.saturating_sub(event_budget));
         if fired < event_budget && self.intersections.borrow().dirty {
             let viewport = [self.viewport_width, self.viewport_height];
             let time = self.total_elapsed_ms;
@@ -6271,8 +6279,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn due_timers_progress_during_an_image_completion_burst() {
+    fn image_burst_with_timers(count: usize) -> (crate::dom::Dom, JsRuntime) {
         let dom = html::parse(&format!("<body>{}</body>", "<img src='item.png'>".repeat(12)));
         let mut rt = JsRuntime::new();
         rt.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
@@ -6281,9 +6288,45 @@ mod tests {
             for (let i=0; i<items.length; ++i) {
                 items[i].addEventListener("load", () => window.trace += "i");
             }
-            setTimeout(() => window.trace += "t", 10);
-        "#)]);
+        "#), format!("for (let i=0; i<{count}; ++i) setTimeout(() => window.trace += 't', 10);")]);
         rt.notify_images(&dom, |_| Some(true));
+        (dom, rt)
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn worker_shares_a_single_burst_budget_between_fetch_and_images() {
+        let (dom, mut rt) = image_burst_with_timers(1);
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |_| Some(super::ScriptResponse {
+            status: 204,
+            ..Default::default()
+        }));
+        rt.set_xhr_worker(super::XhrJob::run);
+        rt.execute_script_sources(&dom, url, &[String::from(
+            "for (let i=0; i<5; ++i) fetch('/ok').then(() => window.trace += 'f');",
+        )]);
+        assert_eq!(rt.tick_with_http_burst(&dom, 10, 4, 6), 10);
+        let trace = rt.eval_with_dom("trace", &dom).to_js_string();
+        assert_eq!(trace.matches('f').count(), 5);
+        assert_eq!(trace.matches('i').count(), 4);
+        assert!(trace.ends_with('t'));
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn worker_batches_short_image_handlers_without_spending_timer_slots() {
+        let (dom, mut rt) = image_burst_with_timers(4);
+        assert_eq!(rt.tick_with_http_burst(&dom, 10, 4, 6), 10);
+        assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiiiiiiiit");
+        assert_eq!(rt.tick_with_http_burst(&dom, 10, 4, 6), 4);
+        assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiiiiiiiitiiit");
+        assert_eq!(rt.tick_with_http_burst(&dom, 10, 4, 6), 2);
+    }
+
+    #[test]
+    fn due_timers_progress_during_an_image_completion_burst() {
+        let (dom, mut rt) = image_burst_with_timers(1);
         assert_eq!(rt.image_events.len(), 12);
         assert_eq!(rt.tick_with_budget(&dom, 5, 4), 4);
         assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiii");
