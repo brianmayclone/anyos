@@ -3421,6 +3421,13 @@ impl WebView {
         let Some(form_id) = self.find_form_for_node(node_id) else {
             return true;
         };
+        let submitter = self.node_is_submit_button(node_id);
+        if self.submission_method(form_id, node_id).eq_ignore_ascii_case("dialog") {
+            self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::DialogSubmit {
+                submitter: submitter.then_some(node_id as i64),
+            });
+            return false;
+        }
         self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::None)
     }
 
@@ -3747,13 +3754,27 @@ impl WebView {
             .map(|fc| fc.node_id)
     }
 
+    fn submission_method(&self, form_id: usize, node_id: usize) -> &str {
+        let Some(dom) = self.dom_val.as_ref() else { return "GET" };
+        if self.node_is_submit_button(node_id) {
+            if let Some(method) = dom.attr(node_id, "formmethod") {
+                return method;
+            }
+        }
+        dom.attr(form_id, "method").unwrap_or("GET")
+    }
+
     /// Find the form action URL, method, and enctype for a submit button identified by DOM node_id.
     /// Returns (action, method, enctype).
     pub fn form_action_for_node(&self, node_id: usize) -> Option<(String, String, String)> {
         let dom = self.dom_val.as_ref()?;
         let id = self.find_form_for_node(node_id)?;
         let action = dom.attr(id, "action").unwrap_or("");
-        let method = dom.attr(id, "method").unwrap_or("GET");
+        let method = self.submission_method(id, node_id);
+        // No network action exists, even for a dialog form with no ancestor dialog.
+        if method.eq_ignore_ascii_case("dialog") {
+            return None;
+        }
         let enctype = dom
             .attr(id, "enctype")
             .unwrap_or("application/x-www-form-urlencoded");

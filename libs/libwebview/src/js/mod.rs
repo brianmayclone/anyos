@@ -1137,6 +1137,8 @@ fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_t
 /// - [`EventData::Pointer`] → [PointerEvent](https://www.w3.org/TR/pointerevents3/)
 #[derive(Clone)]
 pub enum EventData {
+    /// Local dialog form submission. An implicit submission has no button.
+    DialogSubmit { submitter: Option<i64> },
     /// Plain Event — no extra properties.
     None,
     /// MouseEvent (click, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave).
@@ -3640,7 +3642,7 @@ impl JsRuntime {
         let dismiss = if event_name == "keydown" && matches!(data, EventData::Keyboard { key_code: 27, .. }) {
             dom.active_modal()
         } else { None };
-        if listeners.is_empty() && dismiss.is_none() {
+        if listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. }) {
             return true;
         }
 
@@ -3732,6 +3734,11 @@ impl JsRuntime {
         element::clear_event_path(&evt, &entries);
         let allowed = !evt.get_property("defaultPrevented").to_boolean();
 
+        if let EventData::DialogSubmit { submitter } = data {
+            if allowed {
+                element::finish_dialog_form(self.engine.vm(), node_id as i64, *submitter);
+            }
+        }
         if let Some(id) = dismiss.filter(|_| allowed) {
             element::cancel_dialog(self.engine.vm(), id);
         }
@@ -4991,6 +4998,7 @@ pub(super) fn build_event_object(
         EventData::Focus { .. } => "FocusEvent",
         EventData::Wheel { .. } => "WheelEvent",
         EventData::Pointer { .. } => "PointerEvent",
+        EventData::DialogSubmit { .. } => "Event",
         EventData::None => match event_name {
             "click" => "MouseEvent",
             "message" => "MessageEvent",
@@ -5045,6 +5053,10 @@ pub(super) fn build_event_object(
     // ── Type-specific properties ─────────────────────────────────────────
     match data {
         EventData::None => {}
+        EventData::DialogSubmit { submitter } => {
+            let button = submitter.map(|id| element::make_element(vm, id)).unwrap_or(JsValue::Null);
+            evt.set_property("submitter".into(), button);
+        }
 
         EventData::Mouse {
             client_x,

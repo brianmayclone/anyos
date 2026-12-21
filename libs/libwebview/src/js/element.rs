@@ -14,7 +14,7 @@ use libjs::JsValue;
 use libjs::Vm;
 
 mod dialog;
-pub(super) use dialog::cancel_dialog;
+pub(super) use dialog::{cancel_dialog, finish_dialog_form};
 use super::classlist;
 use super::selector;
 use super::{
@@ -930,6 +930,9 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
             native_fn("submit", |vm, _args| {
                 let this = vm.current_this.clone();
                 let nid = extract_node_id(&this);
+                if dialog::script_submit(vm, nid, None, false) {
+                    return JsValue::Undefined;
+                }
                 if nid >= 0 {
                     if let Some(bridge) = get_bridge(vm) {
                         bridge.mutations.push(crate::js::DomMutation::FormSubmit {
@@ -942,9 +945,13 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         );
         obj.set(
             String::from("requestSubmit"),
-            native_fn("requestSubmit", |vm, _args| {
+            native_fn("requestSubmit", |vm, args| {
                 let this = vm.current_this.clone();
                 let nid = extract_node_id(&this);
+                let submitter = args.first().map(extract_node_id).filter(|&id| id != -9999);
+                if dialog::script_submit(vm, nid, submitter, true) {
+                    return JsValue::Undefined;
+                }
                 if nid >= 0 {
                     if let Some(bridge) = get_bridge(vm) {
                         bridge.mutations.push(crate::js::DomMutation::FormSubmit {
@@ -3373,6 +3380,9 @@ fn queue_click_default_action(vm: &mut Vm, node_id: usize) {
     let Some(form_id) = find_form_for_click_default(vm, node_id) else {
         return;
     };
+    if is_submit && dialog::script_submit(vm, form_id as i64, Some(node_id as i64), true) {
+        return;
+    }
     if let Some(bridge) = get_bridge(vm) {
         if is_reset {
             bridge.mutations.push(crate::js::DomMutation::FormReset {
