@@ -266,5 +266,28 @@ void mainCRTStartup(void) {
     guarantee = 4096;
     if (SetThreadStackGuarantee(&guarantee) || GetLastError() != 50 || guarantee != 4096 ||
         SetThreadStackGuarantee(0) || GetLastError() != 87) ExitProcess(47);
+    // A fresh four-page size class commits its first chunk only. Growing
+    // beyond it must preserve the allocation and its earlier contents.
+    unsigned char *blocks[65];
+    blocks[0] = HeapAlloc(heap, 0, 16384);
+    if (!blocks[0] || !VirtualQuery(blocks[0], &info, sizeof info) ||
+        info.state != 0x1000 || info.protection != 4 || info.size > (1u << 20))
+        ExitProcess(48);
+    blocks[0][16383] = 77;
+    void *allocation = info.allocation;
+    void *next_chunk = (void *)((H)info.base + info.size);
+    if (!VirtualQuery(next_chunk, &info, sizeof info) ||
+        info.allocation != allocation || info.state != 0x2000)
+        ExitProcess(49);
+    for (U i = 1; i < 65; ++i) {
+        blocks[i] = HeapAlloc(heap, 0, 16384);
+        if (!blocks[i]) ExitProcess(50);
+    }
+    if (!VirtualQuery(next_chunk, &info, sizeof info) ||
+        info.allocation != allocation || info.state != 0x1000 ||
+        info.protection != 4 || blocks[0][16383] != 77)
+        ExitProcess(51);
+    for (U i = 0; i < 65; ++i)
+        if (!HeapFree(heap, 0, blocks[i])) ExitProcess(52);
     ExitProcess(0);
 }

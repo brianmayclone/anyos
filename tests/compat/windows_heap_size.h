@@ -108,18 +108,30 @@ static int test_process_heap(uintptr_t heap) {
         size_t n = sizes[i];
         p = HeapAlloc(heap, 8, n);
         if (!p || ((uintptr_t)p & 15) || _msize(p) != n)
-            return 2954;
+            return 3954;
         for (size_t j = 0; j < n; ++j) p[j] = 123;
         free(p);
         p = HeapAlloc(heap, 8, n);
         if (!p || HeapSize(heap, 0, p) != n)
-            return 2955;
+            return 3955;
         for (size_t j = 0; j < n; ++j)
-            if (p[j]) return 2956;
+            if (p[j]) return 3956;
         p[n - 1] = 77;
         p = realloc(p, n + 1);
         if (!p || p[n - 1] != 77 || HeapSize(heap, 0, p) != n + 1 || !HeapFree(heap, 0, p))
-            return 2957;
+            return 3957;
+    }
+    // Keep enough four-page blocks live to cross commitment boundaries
+    // and several pages of slot records. Verify the original data after growth.
+    for (unsigned i = 0; i <= 1024; ++i) {
+        blocks[i] = malloc(16384);
+        if (!blocks[i] || blocks[i][16383] || _msize(blocks[i]) != 16384)
+            return 3958;
+        blocks[i][16383] = (unsigned char)(i + 1);
+    }
+    for (unsigned i = 0; i <= 1024; ++i) {
+        if (blocks[i][16383] != (unsigned char)(i + 1) || !HeapFree(heap, 0, blocks[i]))
+            return 3959;
     }
     return test_heap_contention();
 }

@@ -5,6 +5,7 @@
 #pragma once
 
 DISPATCH_IMPORT void *VirtualAlloc(void *, size_t, u32, u32);
+DISPATCH_IMPORT int VirtualFree(void *, size_t, u32);
 DISPATCH_IMPORT void *WxeRawAlloc(size_t);
 DISPATCH_IMPORT size_t WxeRawFree(void *);
 DISPATCH_IMPORT size_t WxeRawSize(const void *);
@@ -14,7 +15,7 @@ DISPATCH_IMPORT void *memcpy(void *, const void *, size_t);
 // Each size class has the same virtual extent. VirtualAlloc supplies
 // zero-filled pages on demand. Physical storage grows with the high-water
 // mark of each class, including the out-of-line slot records.
-enum { BIN_BYTES = 16 << 20, MIN_BLOCK = 32, BIN_COUNT = 10,
+enum { BIN_BYTES = 64 << 20, CHUNK = 1 << 20, MIN_BLOCK = 32, BIN_COUNT = 10,
        MAX_BLOCK = MIN_BLOCK << (BIN_COUNT - 1) };
 #define FREE_SLOT 0x80000000u
 typedef struct {
@@ -102,9 +103,16 @@ CRT void *PoolAlloc(size_t size) {
         // Do not block concurrent or reentrant calls during initialization.
         if (__atomic_exchange_n(&creating_heap, 1, __ATOMIC_ACQUIRE))
             return WxeRawAlloc(size);
-        heap = VirtualAlloc(NULL, sizeof *heap, 0x3000, 4);
-        if (!heap)
+        // Preserve the address layout and commit only the metadata now.
+        // Slot data follows its high-water mark by one chunk at most.
+        heap = VirtualAlloc(NULL, sizeof *heap, 0x2000, 4);
+        if (!heap || !VirtualAlloc(heap->bins, sizeof *heap - sizeof heap->bytes, 0x1000, 4)) {
+            if (heap)
+                VirtualFree(heap, 0, 0x8000);
+            // Allow a later call to retry after transient memory pressure.
+            __atomic_store_n(&creating_heap, 0, __ATOMIC_RELEASE);
             return WxeRawAlloc(size);
+        }
         __atomic_store_n(&small_heap, heap, __ATOMIC_RELEASE);
     }
     u32 cls = 0;
@@ -123,7 +131,13 @@ CRT void *PoolAlloc(size_t size) {
             unlock_bin(bin);
             return WxeRawAlloc(size);
         }
-        slot = bin->next++;
+        slot = bin->next;
+        if (slot * stride % CHUNK == 0 &&
+            !VirtualAlloc(&heap->bytes[cls][slot * stride], CHUNK, 0x1000, 4)) {
+            unlock_bin(bin);
+            return WxeRawAlloc(size);
+        }
+        ++bin->next;
     }
     records[slot] = (u32)size;
     unlock_bin(bin);
