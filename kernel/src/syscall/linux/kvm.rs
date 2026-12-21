@@ -160,6 +160,8 @@ fn extension(cap: u64) -> u64 {
     match cap {
         9 | 66 => MAX_CPUS,
         10 => 32,
+        // Intel still needs EPT invalidation on all CPUs that ran the VM.
+        21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
         3 | 105 | 136 => 1,
         _ => 0,
     }
@@ -318,7 +320,11 @@ fn set_memory(id: u32, ptr: u64) -> u64 {
         return linux_err(EINVAL);
     }
     if val(2) == 0 {
-        return linux_err(EOPNOTSUPP);
+        return match virt::virt_type() {
+            virt::VirtType::Svm if virt::svm::remove_guest_memory(id, val(0) as u32) => 0,
+            virt::VirtType::Svm => linux_err(EINVAL),
+            _ => linux_err(EOPNOTSUPP),
+        };
     }
     if virt::register_guest_memory(id, val(0) as u32, val(1), val(2), val(3)) {
         0

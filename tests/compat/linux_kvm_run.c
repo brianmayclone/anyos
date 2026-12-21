@@ -37,6 +37,27 @@ static int run_guest(int shared) {
     struct kvm_userspace_memory_region overlap = slot;
     overlap.slot = 1;
     CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &overlap) == -1);
+    if (ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_DESTROY_MEMORY_REGION_WORKS) > 0) {
+        struct kvm_userspace_memory_region drop = {.slot = 0};
+        CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &drop) == 0);
+        // Add adjacent slots, retire both and join them back into slot 0.
+        if (ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_JOIN_MEMORY_REGIONS_WORKS) > 0 &&
+            bytes > 4096) {
+            struct kvm_userspace_memory_region first = slot, rest = slot;
+            first.memory_size = 4096;
+            rest.slot = 1;
+            rest.guest_phys_addr += 4096;
+            rest.userspace_addr += 4096;
+            rest.memory_size -= 4096;
+            CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &first) == 0);
+            CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &rest) == 0);
+            CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &drop) == 0);
+            drop.slot = 1;
+            CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &drop) == 0);
+        }
+        CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &slot) == 0);
+        puts("LXE_KVM_SLOT_REUSE_OK");
+    }
     // Write after registering the slot to rule out a snapshot of RAM.
     unsigned char code[] = {0xb8, 0x2a, 0x00, 0xf4}; // mov ax,42; hlt
     memcpy(ram + bytes - 16, code, sizeof(code));

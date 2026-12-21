@@ -1,4 +1,4 @@
-//! Additive guest RAM slots backed by pinned userspace mappings. The VM owns
+//! Guest RAM slots backed by pinned userspace mappings. The VM owns
 //! the pins, even if the submitting process unmaps the original address or
 //! leaves an inherited descriptor behind. Destroy nested tables before pins.
 use super::{svm, virt_type, vmx, VirtType};
@@ -24,6 +24,15 @@ impl Drop for Region {
 pub(super) struct Slots(Vec<Region>);
 
 impl Slots {
+    pub(super) fn remove(&mut self, root: u64, slot: u32) -> Option<Region> {
+        let i = self.0.iter().position(|r| r.slot == slot)?;
+        let region = &self.0[i];
+        if !super::ept::remove_guest_pages(root, region.start, &region.frames) {
+            return None;
+        }
+        Some(self.0.swap_remove(i))
+    }
+
     /// Caller holds the backend VM lock and has checked that no vCPU runs.
     pub(super) fn map(&mut self, root: u64, region: Region) -> bool {
         if self

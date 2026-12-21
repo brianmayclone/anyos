@@ -438,6 +438,39 @@ fn map_run(root: u64, gpa: u64, frames: &[u64], backend: super::VirtType, probe:
     true
 }
 
+/// Remove a complete, verified set of 4 KiB leaves. Empty intermediate
+/// tables can be reused by an adjacent or replacement RAM slot. The caller
+/// excludes vCPU execution and page table writers for both passes.
+pub(super) fn remove_guest_pages(root: u64, gpa: u64, frames: &[u64]) -> bool {
+    for clear in [false, true] {
+        let mut i = 0;
+        while i < frames.len() {
+            let addr = gpa + i as u64 * 4096;
+            let index = ((addr >> 12) & 511) as usize;
+            let count = (512 - index).min(frames.len() - i);
+            unsafe {
+                let mut table = phys_to_virt(root) as *mut u64;
+                for shift in [39, 30, 21] {
+                    let entry = *table.add(((addr >> shift) & 511) as usize);
+                    if entry == 0 || entry & (1 << 7) != 0 { return false; }
+                    table = phys_to_virt(entry & ADDR_MASK) as *mut u64;
+                }
+                let start = table.add(index);
+                if clear {
+                    core::ptr::write_bytes(start, 0, count);
+                } else {
+                    for j in 0..count {
+                        let entry = *start.add(j);
+                        if entry == 0 || entry & ADDR_MASK != frames[i+j] { return false; }
+                    }
+                }
+            }
+            i += count;
+        }
+    }
+    true
+}
+
 // ── Teardown helpers ─────────────────────────────────────────────────────
 
 /// Recursively free an EPT hierarchy.

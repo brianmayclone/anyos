@@ -92,8 +92,10 @@ the `immediate_exit` flag interrupted entry.
 The same probe also passes with a 2 MiB + 4 KiB private anonymous mapping
 spanning two page tables. A forked child changes a byte in its own copy
 without changing the instruction executed by the parent VM. Private guest
-pages stay out of swap for the lifetime of their mapping. Slot replacement
-and removal, device exits and full Android boot remain open.
+pages stay out of swap for the lifetime of their mapping. On AMD-V the
+probe removes a memory slot, splits it into adjacent slots and joins them
+again before entering the guest. Slot removal on Intel, emulated device
+exits and full Android boot remain open.
 
 The Studio-created AVD requested 12 GiB free on its own volume. With
 `libpulse0` installed and the AVD directory on a separate 28 GiB test
