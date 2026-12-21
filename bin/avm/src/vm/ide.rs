@@ -1197,6 +1197,35 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn writable_data_slots_exclude_other_machines_and_release_on_open_failure() {
+        use std::{env, fs::File, process};
+
+        let paths = [0, 1, 2, 3].map(|i| {
+            let path = env::temp_dir().join(format!("avm-writer-{i}-{}.img", process::id()));
+            File::create_new(&path).unwrap().set_len(4096).unwrap();
+            path.to_str().unwrap().to_string()
+        });
+        let [system, first, second, other] = &paths;
+        let running = IdeController::open_drives(system, first, second, "").unwrap();
+        for held in [first, second] {
+            assert!(IdeController::open_drives(other, held, "", "").is_err());
+            assert!(IdeController::open_drives(other, "", held, "").is_err());
+            // The rejected startup must not keep the other system disk locked.
+            IdeController::open_drives(other, "", "", "")
+                .unwrap()
+                .close();
+        }
+        running.close();
+        IdeController::open_drives(other, second, first, "")
+            .unwrap()
+            .close();
+        for path in paths {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn sparse_disk_reopens_after_real_io_above_four_gib() {
         use std::fs::File;
         use std::io::Write;

@@ -31,10 +31,16 @@ effect on the next launch. Hot-plugging writable disks is unsupported.
 
 With both data slots populated, Windows Server 2022 reported a 64 GiB
 system disk and two online data disks of 4 and 8 GiB via `Get-Disk`.
+The guest initialized the blank images as GPT disks, created NTFS volumes
+and wrote distinct marker files. After a Windows restart AVM had recreated
+the VM, reopened the images and booted the system disk. Both markers were
+readable with their original contents.
+
 Debian 13 reported a 32 GiB system disk, both data disks and the optical
 drive via `lsblk`. Independent test writes to the two empty data images
 returned distinct contents after guest shutdown, closing AVM Control Center,
 reopening the saved profile and booting from disk. The host tests also cover
-secondary-channel
-DMA, IRQ 15, switching between DVD and ATA, and reading stored sectors after
-closing and reopening the images.
+secondary-channel DMA, IRQ 15, switching between DVD and ATA, and reading
+stored sectors after reopening images. A second emulated IDE controller
+cannot claim either data disk while the first holds it. Failure to attach
+a data disk releases the new startup's locks on the other images.
