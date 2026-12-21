@@ -77,6 +77,7 @@ static const void *factory = factory_table;
 typedef struct { const void *const *vt; } Moniker;
 IMPORT MkParseDisplayNameEx(void *, const uint16_t *, U *, Moniker **);
 IMPORT MkParseDisplayName(void *, const uint16_t *, U *, Moniker **);
+IMPORT CreateItemMoniker(const uint16_t *, const uint16_t *, Moniker **);
 IMPORT CreateFileMoniker(const uint16_t *, Moniker **);
 IMPORT GetRunningObjectTable(U, Moniker **);
 IMPORT CreateClassMoniker(const B *, Moniker **);
@@ -144,6 +145,24 @@ static U test_running(void) {
         MK(rot,4,U)(rot,cookie) || refs != before || MK(rot,5,Moniker *)(rot,a) != 1 ||
         MK(rot,6,Moniker *,void **)(rot,b,&obj) != 0x800401e3 || obj ||
         MK(a,2)(a) || MK(b,2)(b)) return 73;
+    U kind, ha, hb;
+    uint16_t *display;
+    B classid[16];
+    if (CreateItemMoniker(L"!", NULL, &a) != 0x80070057 || a ||
+        CreateItemMoniker(L"!", L"Example", &a) ||
+        CreateItemMoniker(NULL, L"EXAMPLE", &b) ||
+        MK(a,22,U *)(a,&kind) || kind != 4 ||
+        MK(a,3,B *)(a,classid) || classid[0] != 4 || classid[1] != 3 ||
+        MK(a,14,U *)(a,&ha) || MK(b,14,U *)(b,&hb) || ha != hb ||
+        MK(a,20,void *,void *,uint16_t **)(a,NULL,NULL,&display)) return 74;
+    for (U i = 0; i < 9; ++i)
+        if (display[i] != L"!Example"[i]) return 75;
+    CoTaskMemFree(display);
+    if (MK(rot,3,U,void *,Moniker *,U *)(rot,1,&persist,a,&cookie) ||
+        MK(rot,6,Moniker *,void **)(rot,b,&obj) || obj != &persist) return 76;
+    release(obj);
+    if (MK(rot,4,U)(rot,cookie) || refs != before ||
+        MK(a,2)(a) || MK(b,2)(b)) return 77;
     MK(rot,2)(rot);
     return 0;
 }

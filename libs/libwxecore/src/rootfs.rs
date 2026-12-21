@@ -316,6 +316,7 @@ ole32.dll!CoGetClassObject=forward:wxegdi.dll!CoGetClassObject
 ole32.dll!MkParseDisplayName=forward:wxegdi.dll!MkParseDisplayName
 ole32.dll!GetRunningObjectTable=forward:wxegdi.dll!GetRunningObjectTable
 ole32.dll!CreateBindCtx=forward:wxegdi.dll!CreateBindCtx
+ole32.dll!CreateItemMoniker=forward:wxegdi.dll!CreateItemMoniker
 ole32.dll!CreateFileMoniker=forward:wxegdi.dll!CreateFileMoniker
 ole32.dll!CreateClassMoniker=forward:wxegdi.dll!CreateClassMoniker
 ole32.dll!ReadClassStm=forward:wxegdi.dll!ReadClassStm

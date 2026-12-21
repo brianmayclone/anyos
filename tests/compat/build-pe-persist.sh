@@ -24,7 +24,7 @@ build_persist() {
     make_imports ole32 CoIncrementMTAUsage@4 CoDecrementMTAUsage@4 CoGetApartmentType@8 \
         CoInitializeEx@8 CoUninitialize@0 CoCreateInstance@20 CoRegisterClassObject@20 CoRevokeClassObject@4 \
         OleLoadFromStream@12 OleSaveToStream@8 ReadClassStm@8 WriteClassStm@8 \
-        MkParseDisplayName@16 CreateBindCtx@8 GetRunningObjectTable@8 CreateFileMoniker@8 CreateClassMoniker@8 CoTaskMemFree@4
+        MkParseDisplayName@16 CreateBindCtx@8 GetRunningObjectTable@8 CreateItemMoniker@12 CreateFileMoniker@8 CreateClassMoniker@8 CoTaskMemFree@4
     clang --target="$target-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_persist.c" -o "$work/persist.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \

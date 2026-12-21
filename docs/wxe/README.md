@@ -110,8 +110,11 @@ boot. The worker plans duplicate files, conditional directory assignments,
 registry entries and demand-start service registration in the WXE prefix.
 It does not start the service. When equal-version Itanium and AMD64 PE
 images share the same target, the x86-64 build selects AMD64 after
-validating both payloads. The original game setup then reports
-[InstallDriver activation error 1608](https://github.com/brianmayclone/anyos/issues/1997).
+validating both payloads. The original setup launches `IDriver.exe` but
+cannot retrieve its running object. After 40 seconds it reports
+[InstallDriver activation error 1608](https://github.com/brianmayclone/anyos/issues/1997)
+(`0x800401E3`, `MK_E_UNAVAILABLE`). Item monikers currently support lookup
+within the same apartment only.
 The game itself remains uninstalled.
 
 The preview evaluates component conditions using the

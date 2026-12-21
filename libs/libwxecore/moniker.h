@@ -10,11 +10,11 @@ __declspec(dllimport) uint32_t GetFileAttributesW(const uint16_t *);
 
 typedef struct {
     const void *const *vt;
-    uint32_t refs, kind, len;
+    uint32_t refs, kind, len, prefix;
     Guid target;
     uint16_t name[];
 } LocalMoniker;
-enum { MK_FILE = 2, MK_URL = 6, MK_CLASS = 7, MK_SYNTAX = 0x800401e4u };
+enum { MK_FILE = 2, MK_ITEM = 4, MK_URL = 6, MK_CLASS = 7, MK_SYNTAX = 0x800401e4u };
 static const void *const mk_methods[23];
 
 static uint32_t API mk_add(LocalMoniker *o) {
@@ -41,10 +41,11 @@ static uint32_t API mk_query(LocalMoniker *o, const Guid *iid, void **out) {
 }
 static uint32_t API mk_class(LocalMoniker *o, Guid *id) {
     static const Guid file = {{3,3,0,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46}};
+    static const Guid item = {{4,3,0,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46}};
     static const Guid cls = {{0x1a,3,0,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46}};
     if (!id) return BAD_PTR;
     static const Guid url = {{0xe0,0xc9,0xea,0x79,0xf9,0xba,0xce,0x11,0x8c,0x82,0,0xaa,0,0x4b,0xa9,0x0b}};
-    *id = o->kind == MK_FILE ? file : o->kind == MK_URL ? url : cls;
+    *id = o->kind == MK_FILE ? file : o->kind == MK_ITEM ? item : o->kind == MK_URL ? url : cls;
     return 0;
 }
 static uint32_t API mk_dirty(LocalMoniker *o) { (void)o; return 1; }
@@ -61,15 +62,15 @@ static uint16_t mk_unit(LocalMoniker *o, unsigned i) {
 }
 static uint32_t API mk_equal(LocalMoniker *o, LocalMoniker *other) {
     if (!other || other->vt != mk_methods) return 1;
-    if (o->kind != other->kind || o->len != other->len) return 1;
-    for (unsigned i = 0; i < o->len; ++i)
-        if (mk_unit(o,i) != mk_unit(other,i)) return 1;
+    if (o->kind != other->kind || o->len - o->prefix != other->len - other->prefix) return 1;
+    for (unsigned i = 0; i < o->len - o->prefix; ++i)
+        if (mk_unit(o,o->prefix + i) != mk_unit(other,other->prefix + i)) return 1;
     return 0;
 }
 static uint32_t API mk_hash(LocalMoniker *o, uint32_t *hash) {
     if (!hash) return BAD_PTR;
     uint32_t v = 0;
-    for (unsigned i = 0; i < o->len; ++i) v = 37 * v + mk_unit(o,i);
+    for (unsigned i = o->prefix; i < o->len; ++i) v = 37 * v + mk_unit(o,i);
     *hash = v;
     return 0;
 }
@@ -102,24 +103,37 @@ static const void *const mk_methods[23] = {
     mk_bind, mk5, mk5, mk4, mk3, mk_equal, mk_hash, mk4, mk4, mk2,
     mk3, mk3, mk_display, mk6, mk_kind
 };
-static uint32_t mk_new(const uint16_t *name, const Guid *id, void **out) {
+static uint32_t mk_parts(const uint16_t *prefix, const uint16_t *name, const Guid *id, void **out) {
     if (!out) return BAD_PTR;
     *out = NULL;
-    if (!name || !*name) return INVALID_ARG;
-    unsigned n = 0;
-    while (n < 32768 && name[n]) ++n;
+    if (!name || (!prefix && !*name)) return INVALID_ARG;
+    unsigned split = 0;
+    while (prefix && split < 32768 && prefix[split]) ++split;
+    unsigned n = split;
+    while (n < 32768 && name[n - split]) ++n;
     if (n == 32768) return MK_SYNTAX;
     LocalMoniker *o = malloc(sizeof(*o) + (n + 1) * sizeof(*name));
     if (!o) return 0x8007000eu;
     o->vt = mk_methods;
     o->refs = 1;
-    o->kind = id ? MK_CLASS : MK_FILE;
+    o->kind = id ? MK_CLASS : prefix ? MK_ITEM : MK_FILE;
+    o->prefix = split;
     o->len = n;
     if (id) o->target = *id;
     else null_class(&o->target);
-    for (unsigned i = 0; i <= n; ++i) o->name[i] = name[i];
+    for (unsigned i = 0; i < split; ++i) o->name[i] = prefix[i];
+    for (unsigned i = split; i <= n; ++i) o->name[i] = name[i - split];
     *out = o;
     return 0;
+}
+static uint32_t mk_new(const uint16_t *name, const Guid *id, void **out) {
+    return mk_parts(NULL, name, id, out);
+}
+// The delimiter participates in display, but only the item identifies
+// an entry in the local running object table.
+uint32_t WIN(CreateItemMoniker, 12)
+CreateItemMoniker(const uint16_t *delimiter, const uint16_t *item, void **out) {
+    return mk_parts(delimiter ? delimiter : L"", item, NULL, out);
 }
 uint32_t WIN(CreateFileMoniker, 8) CreateFileMoniker(const uint16_t *name, void **out) {
     return mk_new(name, NULL, out);
