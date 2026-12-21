@@ -851,7 +851,7 @@ enum DialogType {
     CreateFolder,
 }
 
-fn run_file_dialog(dialog_type: DialogType, default_name: &[u8]) -> usize {
+fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &[u8]) -> usize {
     use crate::{anyui_set_color, anyui_set_margin, anyui_set_padding};
     // A timer can request another picker while a nested UI loop is active.
     // Keep the first picker's result and controls intact.
@@ -870,6 +870,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8]) -> usize {
         DialogType::SaveFile => (b"Save File", b"Save", 2),
         DialogType::CreateFolder => (b"New Folder", b"Create", 3),
     };
+    let title = if custom_title.is_empty() { title } else { custom_title };
     let area = work_area();
     let (max_w, max_h) = layout::available(area);
     let w = max_w.min(if create { 440 } else { 784 });
@@ -1061,7 +1062,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8]) -> usize {
 // ── Public API ───────────────────────────────────────────────────────
 
 pub fn open_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
-    let len = run_file_dialog(DialogType::OpenFolder, &[]);
+    let len = run_file_dialog(DialogType::OpenFolder, &[], &[]);
     if len == 0 {
         return 0;
     }
@@ -1075,21 +1076,23 @@ pub fn open_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
 }
 
 pub fn open_file(result_buf: *mut u8, buf_len: u32) -> u32 {
-    let len = run_file_dialog(DialogType::OpenFile, &[]);
-    if len == 0 {
-        return 0;
-    }
-    let copy_len = len.min(buf_len as usize);
-    if !result_buf.is_null() && copy_len > 0 {
-        unsafe {
-            core::ptr::copy_nonoverlapping(dialog_result_ptr(), result_buf, copy_len);
-        }
-    }
-    copy_len as u32
+    file_with_title(result_buf, buf_len, None, &[])
 }
 
 pub fn save_file(result_buf: *mut u8, buf_len: u32, default_name: &[u8]) -> u32 {
-    let len = run_file_dialog(DialogType::SaveFile, default_name);
+    file_with_title(result_buf, buf_len, Some(default_name), &[])
+}
+
+pub fn file_with_title(
+    result_buf: *mut u8,
+    buf_len: u32,
+    default_name: Option<&[u8]>,
+    title: &[u8],
+) -> u32 {
+    let len = match default_name {
+        Some(name) => run_file_dialog(DialogType::SaveFile, name, title),
+        None => run_file_dialog(DialogType::OpenFile, &[], title),
+    };
     if len == 0 {
         return 0;
     }
@@ -1103,7 +1106,7 @@ pub fn save_file(result_buf: *mut u8, buf_len: u32, default_name: &[u8]) -> u32 
 }
 
 pub fn create_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
-    let len = run_file_dialog(DialogType::CreateFolder, &[]);
+    let len = run_file_dialog(DialogType::CreateFolder, &[], &[]);
     if len == 0 {
         return 0;
     }

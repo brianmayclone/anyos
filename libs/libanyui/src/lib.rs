@@ -3877,6 +3877,27 @@ pub extern "C" fn anyui_save_file(
     dialogs::save_file(result_buf, buf_len, name)
 }
 
+/// Null default_name requests Open. A non-null default, even empty, requests Save.
+#[no_mangle]
+pub extern "C" fn anyui_file_with_title(
+    result_buf: *mut u8,
+    buf_len: u32,
+    default_name: *const u8,
+    name_len: u32,
+    title: *const u8,
+    title_len: u32,
+) -> u32 {
+    let name = (!default_name.is_null()).then(|| unsafe {
+        core::slice::from_raw_parts(default_name, name_len as usize)
+    });
+    let title = if title.is_null() || title_len > 1024 {
+        &[][..]
+    } else {
+        unsafe { core::slice::from_raw_parts(title, title_len as usize) }
+    };
+    dialogs::file_with_title(result_buf, buf_len, name, title)
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_create_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
     dialogs::create_folder(result_buf, buf_len)

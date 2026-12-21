@@ -261,6 +261,33 @@ impl Command {
         }
     }
 
+    // Keep the normal filename at the front. Legacy hosts only read len
+    // bytes and ignore the optional title at the other end of the buffer.
+    pub fn set_dialog_title(&self, title: &str, name_len: usize) -> [u32; 2] {
+        let n = title.len();
+        if n == 0 || n > 1024 || name_len > TEXT_CAP - n {
+            return [0; 2];
+        }
+        for (byte, value) in self.text[TEXT_CAP - n..].iter().zip(title.bytes()) {
+            byte.store(value, Ordering::Relaxed);
+        }
+        [0x5449544c, n as u32]
+    }
+
+    pub fn dialog_title<'a>(&self, buf: &'a mut [u8; 1024]) -> Option<&'a str> {
+        let [tag, len, ..] = self.args();
+        let n = len as usize;
+        if tag != 0x5449544c || n > buf.len()
+            || self.len.load(Ordering::Relaxed) as usize > TEXT_CAP - n
+        {
+            return None;
+        }
+        for (byte, value) in buf.iter_mut().zip(&self.text[TEXT_CAP - n..]) {
+            *byte = value.load(Ordering::Relaxed);
+        }
+        core::str::from_utf8(&buf[..n]).ok()
+    }
+
     pub fn set_text(&self, text: &str) -> bool {
         self.set_bytes(text.as_bytes())
     }

@@ -1269,6 +1269,12 @@ impl FileDialog {
     pub fn open_file() -> Option<alloc::string::String> {
         None
     }
+    pub fn file_with_title(_title: &str, default: Option<&str>) -> Option<alloc::string::String> {
+        match default {
+            Some(name) => Self::save_file(name),
+            None => Self::open_file(),
+        }
+    }
     pub fn save_file(_default: &str) -> Option<alloc::string::String> {
         None
     }

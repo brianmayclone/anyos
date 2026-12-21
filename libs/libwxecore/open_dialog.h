@@ -28,7 +28,7 @@ typedef struct {
     const void *const *vt;
     uint32_t refs, options, index, count;
     int save;
-    uint16_t name[ITEM_LIMIT], extension[32];
+    uint16_t name[ITEM_LIMIT], extension[32], title[256];
     uint16_t *filters;
     ShellItem *result;
     const void *const *custom;
@@ -102,7 +102,7 @@ static uint32_t open_lock(OpenDialog *d, int lock) {
     return 0;
 }
 static uint32_t open_set_types(OpenDialog *d, uint32_t count, const uint16_t *const *types) {
-    if (!types || !count || count > 31) return INVALID_ARG;
+    if (!types || !count || count > 256) return INVALID_ARG;
     if (d->filters) return 0x8000ffffu;
     // The existing picker selects a matching filter by extension.
     uint16_t *filters = malloc((1 + 1024 * count) * sizeof *filters);
@@ -152,7 +152,7 @@ static uint32_t open_show(OpenDialog *d, uintptr_t owner) {
     if (d->save) __builtin_memcpy(path, d->name, sizeof path);
     OpenName64 name = {.size = sizeof name, .owner = owner, .filters = d->filters,
                        .index = d->index, .file = path, .capacity = ITEM_LIMIT,
-                       .flags = d->options & 2, .default_extension = (uintptr_t)d->extension};
+                       .title = (uintptr_t)d->title, .flags = d->options & 2, .default_extension = (uintptr_t)d->extension};
     if (!(d->save ? GetSaveFileNameW(&name) : GetOpenFileNameW(&name)))
         return CommDlgExtendedError() ? 0x80004005u : 0x800704c7u;
     d->index = name.index;
@@ -235,21 +235,7 @@ static const void *const open_array_vt[10] = {
 static const void *const open_factory_vt[5] = {
     open_query, open_add, open_release, open_create, open_lock
 };
-static const void *const open_dialog_vt[29] = {
-    open_query, open_add, open_release, open_show,
-    open_set_types, open_set_index, open_index,
-    open_unsupported, open_unsupported, // Advise, Unadvise
-    open_set_options, open_options,
-    open_unsupported, open_unsupported, open_folder, open_result,
-    open_unsupported, open_filename,
-    open_unsupported, open_unsupported, open_unsupported, // custom labels
-    open_result,
-    open_unsupported, open_unsupported, open_unsupported, // places, extension, Close
-    open_unsupported, open_unsupported, open_unsupported, // persisted state, filter
-    open_results, open_no_array
-};
-
-static uint32_t save_copy(uint16_t *dest, unsigned capacity, const uint16_t *src) {
+static uint32_t dialog_copy(uint16_t *dest, unsigned capacity, const uint16_t *src) {
     if (!src) return INVALID_ARG;
     unsigned n = 0;
     while (n < capacity && src[n]) ++n;
@@ -257,11 +243,28 @@ static uint32_t save_copy(uint16_t *dest, unsigned capacity, const uint16_t *src
     __builtin_memcpy(dest, src, (n + 1) * sizeof(uint16_t));
     return 0;
 }
+static uint32_t dialog_set_title(OpenDialog *d, const uint16_t *title) {
+    return dialog_copy(d->title, 256, title);
+}
+static const void *const open_dialog_vt[29] = {
+    open_query, open_add, open_release, open_show,
+    open_set_types, open_set_index, open_index,
+    open_unsupported, open_unsupported, // Advise, Unadvise
+    open_set_options, open_options,
+    open_unsupported, open_unsupported, open_folder, open_result,
+    open_unsupported, open_filename,
+    dialog_set_title, open_unsupported, open_unsupported, // custom labels
+    open_result,
+    open_unsupported, open_unsupported, open_unsupported, // places, extension, Close
+    open_unsupported, open_unsupported, open_unsupported, // persisted state, filter
+    open_results, open_no_array
+};
+
 static uint32_t save_set_filename(OpenDialog *d, const uint16_t *name) {
-    return save_copy(d->name, ITEM_LIMIT, name);
+    return dialog_copy(d->name, ITEM_LIMIT, name);
 }
 static uint32_t save_set_extension(OpenDialog *d, const uint16_t *extension) {
-    return save_copy(d->extension, 32, extension);
+    return dialog_copy(d->extension, 32, extension);
 }
 static const void *const save_dialog_vt[32] = {
     open_query, open_add, open_release, open_show,
@@ -270,7 +273,7 @@ static const void *const save_dialog_vt[32] = {
     open_set_options, open_options,
     open_unsupported, open_unsupported, open_folder, open_result,
     save_set_filename, open_filename,
-    open_unsupported, open_unsupported, open_unsupported,
+    dialog_set_title, open_unsupported, open_unsupported,
     open_result,
     open_unsupported, save_set_extension, open_unsupported,
     open_unsupported, open_unsupported, open_unsupported,

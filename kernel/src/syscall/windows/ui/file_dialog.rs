@@ -14,7 +14,7 @@ fn patterns(mut addr: u64) -> Option<Vec<String>> {
         return Some(list);
     }
     // Each entry is a display string and a wildcard pattern, both terminated.
-    for _ in 0..32 {
+    for _ in 0..=256 {
         let label = files::terminated(addr, 1024, true)?;
         if label.len() == 2 {
             return Some(list);
@@ -62,7 +62,16 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     surface
         .dialog_result
         .store(DIALOG_PENDING, Ordering::Relaxed);
-    if request(surface, s.shm, op, &[], name).unwrap_or(0) == 0 {
+    let title = if addr(88) != 0 {
+        read_user_utf16_z(addr(88), 256).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if surface.command.op.load(Ordering::Acquire) != 0 {
+        return Err(INIT);
+    }
+    let args = surface.command.set_dialog_title(&title, name.len());
+    if request(surface, s.shm, op, &args, name).unwrap_or(0) == 0 {
         return Err(INIT);
     }
     match wait_dialog(s, surface) {

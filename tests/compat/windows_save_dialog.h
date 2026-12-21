@@ -22,7 +22,8 @@ typedef struct {
     void *folders[4];
     U (*set_name)(void *, const W *);
     U (*name)(void *, W **);
-    void *labels[3];
+    U (*title)(void *, const W *);
+    void *labels[2];
     U (*result)(void *, void **);
     void *place;
     U (*extension)(void *, const W *);
@@ -49,11 +50,17 @@ static void check_save(H owner) {
     Item **selected = (Item **)1;
     U flags;
     W *name;
-    static const W *const types[] = {L"Text", L"*.txt"};
+    // Editors register dozens of language filters before opening the picker.
+    const W *types[160];
+    for (U i = 0; i < 80; ++i) {
+        types[2*i] = L"Text";
+        types[2*i+1] = L"*.txt";
+    }
     if (CoInitializeEx(0, 2) > 1 || CoCreateInstance(cls, 0, 1, save, (void **)&d)) ExitProcess(11);
     if ((*d)->query(d, open, (void **)&selected) != 0x80004002u || selected) ExitProcess(12);
     if ((*d)->options(d, &flags) || !(flags & 2) || (*d)->set_options(d, flags | 64)) ExitProcess(13);
-    if ((*d)->types(d, 1, types) || (*d)->set_name(d, L"WXE-Save-800") ||
+    if ((*d)->title(d, L"Text speichern – WXE") ||
+        (*d)->types(d, 257, types) != 0x80070057u || (*d)->types(d, 80, types) || (*d)->set_name(d, L"WXE-Save-800") ||
         (*d)->extension(d, L"txt") || (*d)->name(d, &name) || !same_name(name, L"WXE-Save-800"))
         ExitProcess(14);
     CoTaskMemFree(name);

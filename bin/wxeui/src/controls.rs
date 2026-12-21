@@ -327,15 +327,16 @@ impl Controls {
                 cmd.op.store(0, Ordering::Release);
                 return;
             }
+            let mut title_buf = [0; 1024];
+            let title = cmd.dialog_title(&mut title_buf).unwrap_or("");
             // Acknowledge before the nested event loop. The guest waits on
             // dialog_result without a command timeout while the user chooses.
             cmd.result.store(1, Ordering::Relaxed);
             cmd.op.store(0, Ordering::Release);
-            let path = if op == SAVE_FILE_W {
-                ui::FileDialog::save_file(default.as_deref().unwrap_or(""))
-            } else {
-                ui::FileDialog::open_file()
-            };
+            let path = ui::FileDialog::file_with_title(
+                title,
+                if op == SAVE_FILE_W { default.as_deref() } else { None },
+            );
             let ok = path.is_some_and(|p| !p.is_empty() && cmd.set_text(&p));
             cmd.set_args(&[self.children.iter().any(|ch| ch.kind == RICHEDIT) as u32]);
             surface.dialog_result.store(ok as u32, Ordering::Release);
