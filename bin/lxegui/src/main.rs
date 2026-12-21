@@ -104,7 +104,16 @@ fn launch(args: &str) -> Result<(), &'static str> {
         _ if mesa.is_some() => "GALLIUM_DRIVER=virpipe ",
         _ => "",
     };
-    let cmd = alloc::format!("DISPLAY=127.0.0.1:{} {}{}", display, render, args);
+    let program = args.strip_prefix("/usr/local/bin/lxe-user ").unwrap_or(args)
+        .split_ascii_whitespace().next().unwrap_or("");
+    // Debian puts games and their helper programs outside the default
+    // shell PATH. Keep existing precedence and allow long argv as before.
+    let mut cmd = alloc::format!("DISPLAY=127.0.0.1:{} {}", display, render);
+    const GAME_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games ";
+    if program.starts_with("/usr/games/") && cmd.len() + GAME_PATH.len() + args.len() <= 255 {
+        cmd.push_str(GAME_PATH);
+    }
+    cmd.push_str(args);
     if cmd.len() > 255 {
         return Err("argument list too long");
     }
@@ -123,8 +132,6 @@ fn launch(args: &str) -> Result<(), &'static str> {
     }
     let _ = daemon::track_process(tid);
     let mut client = Client { tid, exit: None };
-    let program = args.strip_prefix("/usr/local/bin/lxe-user ").unwrap_or(args)
-        .split_ascii_whitespace().next().unwrap_or("");
     let name = liblxecore::application_name(&config, program);
     let application = name.as_deref().unwrap_or_else(|| {
         program.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("LXE")

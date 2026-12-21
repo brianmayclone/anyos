@@ -51,6 +51,14 @@ for [Audacity](cli.md#audacity), [Blender](cli.md#blender),
 [Java 25 and LWJGL](java.md), [Minecraft Launcher](minecraft.md) and
 [ChatGPT and Claude](vendor-desktops.md).
 
+For [XBoard](https://github.com/brianmayclone/anyos/issues/483), the Store
+also installs the Fairy-Max chess engine. The equivalent Terminal command
+is `lxe apt install -y xboard fairymax`. If XBoard was installed earlier
+and reports a missing engine, install `fairymax` and reopen XBoard.
+The Store's [companion list](../../apps/store/debian-companions.tsv)
+pairs each desktop package with a recommended Debian package needed by
+its default configuration. Each row contains two tab-separated package IDs.
+
 The [Debian desktop tests](https://github.com/brianmayclone/anyos/issues/735)
 cover these additional workflows on x86-64.
 

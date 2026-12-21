@@ -4,7 +4,7 @@
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
-The calc variant requires a preloaded LXE base with Pillow on the host.
+The calc and xboard variants require a preloaded LXE base with Pillow on the host.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
 """
@@ -65,10 +65,44 @@ def check_bootstrap(guest, click):
     print("PASS visible LXE bootstrap and responsive Dock during installation")
 
 
+def wait_for_reply(guest):
+    """Check e2-e4 and a black piece moving out of the first two ranks."""
+    from PIL import Image
+
+    def pieces(image, col, row, white=False):
+        x, y = 336 + 50 * col, 282 + 50 * row
+        pixels = image.crop((x - 19, y - 19, x + 19, y + 19))
+        data = pixels.get_flattened_data() if hasattr(pixels, "get_flattened_data") else pixels.getdata()
+        if white:
+            return sum(r > 240 and g > 240 and b > 175 for r, g, b in data)
+        return sum(max(rgb) < 60 for rgb in data)
+
+    frame = guest.log.with_suffix(".ppm")
+    try:
+        # Fairy-Max chooses a move based on its clock, not a fixed depth.
+        for _ in range(60):
+            time.sleep(1)
+            guest.send(f'screendump "{frame}"')
+            with Image.open(frame) as image:
+                if pieces(image, 4, 6, True) > 100 or pieces(image, 4, 4, True) < 300:
+                    continue
+                vacated = any(pieces(image, col, row) < 100
+                              for col in range(8) for row in (0, 1))
+                moved = any(pieces(image, col, row) > 350
+                            for col in range(8) for row in (2, 3))
+                if vacated and moved:
+                    guest.screenshot("reply")
+                    print("PASS Store XBoard e2-e4 and Fairy-Max reply")
+                    return
+        raise TimeoutError("XBoard did not display e2-e4 and a Fairy-Max reply")
+    finally:
+        frame.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "calc", "claude-progress"), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "calc", "xboard", "claude-progress"), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -103,6 +137,32 @@ def main():
                 guest.key("ret")
                 guest.wait(rb"first_present tid=.*size=964x644")
                 time.sleep(1)
+                if args.package == "xboard":
+                    action = (552, 189)
+                    click(85, 87)
+                    for key in "xboard":
+                        guest.key(key)
+                    time.sleep(1)
+                    guest.screenshot("find")
+                    install()
+                    guest.screenshot("package-approval")
+                    click(620, 505)
+                    guest.wait(rb"Setting up fairymax ", 600)
+                    guest.wait(rb"lxe: installed /Applications/Xboard.app", 120)
+                    time.sleep(3)
+                    guest.screenshot("installed")
+                    click(*action)
+                    guest.wait(rb"PERM_NEEDED for '/Applications/[Xx][Bb]oard.app'")
+                    time.sleep(.8)
+                    guest.key("ret")
+                    guest.wait(rb"execve: .*linux='/usr/games/xboard'")
+                    guest.wait(rb"execve: .*linux='/usr/games/fairymax'")
+                    time.sleep(5)
+                    guest.screenshot("opening")
+                    mouse((535, 583), "left-down", (535, 483), "left-up")
+                    mouse((750, 430))
+                    wait_for_reply(guest)
+                    return
                 if args.package == "calc":
                     action = (552, 189)
                     click(85, 87)

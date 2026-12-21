@@ -2,6 +2,9 @@
 //! command, URL, path, or flags to an installer.
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 
+// Some desktop programs require an engine listed only in Debian Recommends.
+// Keep these reviewed package pairs independent of the remote AppStream feed.
+const COMPANIONS: &str = include_str!("../debian-companions.tsv");
 const HEADER: &str = "anyos-store-v1\tbookworm\tamd64";
 pub const MAX_BYTES: usize = 128 * 1024;
 
@@ -169,7 +172,19 @@ impl Entry {
             "chatgpt" | "claude-desktop" | "code" | "slack-desktop" | "teams-web" => Some(format!("lxe desktop-install {}", self.id)),
             "vulkan-tools" => Some(String::from("lxe vulkan --setup")),
             "google-chrome-stable" | "minecraft-launcher" | "geekbench" | "mosaic" => None,
-            id if valid_package(id) => Some(format!("lxe apt install -y {id}")),
+            id if valid_package(id) => {
+                let mut command = format!("lxe apt install -y {id}");
+                for (app, package) in COMPANIONS.lines().filter_map(|line| line.split_once('\t')) {
+                    if app == id {
+                        if !valid_package(package) || command.len() + 1 + package.len() > 255 {
+                            return None;
+                        }
+                        command.push(' ');
+                        command.push_str(package);
+                    }
+                }
+                Some(command)
+            }
             _ => None,
         }
     }

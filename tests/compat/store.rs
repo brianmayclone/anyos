@@ -72,3 +72,19 @@ fn versioned_sources_are_data_only() {
 mod android;
 #[path = "../../apps/store/src/progress.rs"]
 mod progress;
+
+#[test]
+fn desktop_companions_are_local_package_names() {
+    let mut pairs = std::collections::BTreeSet::new();
+    for line in include_str!("../../apps/store/debian-companions.tsv").lines() {
+        let (app, companion) = line.split_once('\t').unwrap();
+        assert!(catalog::valid_package(app) && catalog::valid_package(companion));
+        assert!(app != companion && pairs.insert((app, companion)));
+        let entries = catalog::search_debian(DEBIAN, &[], app);
+        let command = entries[0].command().unwrap();
+        assert!(command.split_ascii_whitespace().any(|id| id == companion));
+    }
+    // A feed's display name must not authorize installing a companion.
+    let other = catalog::search_debian("example\tXBoard\tgames\n", &[], "example");
+    assert_eq!(other[0].command().as_deref(), Some("lxe apt install -y example"));
+}
