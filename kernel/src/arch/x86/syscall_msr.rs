@@ -103,6 +103,17 @@ pub unsafe fn ensure_gs_is_kernel_for_ring3() {
 const EFER_SCE: u64 = 1 << 0; // Syscall Enable
 const EFER_NXE: u64 = 1 << 11; // No-Execute Enable (must be set for PAGE_NX in PTEs to work)
 
+/// Bootloaders need only enable long mode. Enable NX before the first
+/// page table can use bit 63, independently of ACPI and syscall setup.
+pub(crate) fn enable_nx() {
+    if crate::arch::x86::cpuid::features().nx {
+        unsafe {
+            let efer = rdmsr(MSR_EFER);
+            wrmsr(MSR_EFER, efer | EFER_NXE);
+        }
+    }
+}
+
 // SFMASK: bits cleared in RFLAGS on SYSCALL entry
 // Clear TF (bit 8), IF (bit 9), DF (bit 10)
 const SFMASK_VALUE: u64 = (1 << 8) | (1 << 9) | (1 << 10);
@@ -214,16 +225,9 @@ fn setup_msrs(cpu_id: usize) {
         // Populate the LAPIC→PERCPU lookup table for the repair path
         LAPIC_TO_PERCPU[lapic_id as usize] = &PERCPU[cpu_id] as *const SyscallPerCpu as u64;
 
-        // Enable SYSCALL/SYSRET and NX (No-Execute) in IA32_EFER.
-        // EFER.NXE (bit 11) must be set before any PTE with bit 63 set is loaded;
-        // without it the CPU treats bit 63 as reserved and raises #GP.
-        let efer = rdmsr(MSR_EFER);
-        let nx_bit = if crate::arch::x86::cpuid::features().nx {
-            EFER_NXE
-        } else {
-            0
-        };
-        wrmsr(MSR_EFER, efer | EFER_SCE | nx_bit);
+        // Application processors need their own NXE before using user tables.
+        enable_nx();
+        wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_SCE);
 
         // STAR: kernel/user segment selectors
         wrmsr(MSR_STAR, crate::arch::x86::gdt::STAR_MSR_VALUE);
