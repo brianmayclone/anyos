@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**62 app and platform combinations** · 35 Linux · 21 Windows · 6 Android
+**63 app and platform combinations** · 36 Linux · 21 Windows · 6 Android
 
 Reviewed 21 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -47,6 +47,7 @@ A portable program can earn **? / ✓**. A working installer can earn **✓ / �
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) | Linux · LXE | ? | ✗ | Reached the animated loading screen. The helper timed out before sign-in. |
 | [Thunderbird](../assets/screenshots/anyos-thunderbird-lxe.png) | Linux · LXE | ✓ | ? | Account setup opened. Sending and receiving remain untested. |
 | [Visual Studio Code 1.151.0](https://github.com/brianmayclone/anyos/issues/700) | Linux · LXE | ✓ | ✓ | Installed from Discover as a standard user, edited and reopened a Python file. [Extensions remain unverified](lxe/vendor-desktops.md). |
+| [Xarchiver 0.5.4.20-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a TAR file and extracted text via Ctrl+E. The extracted file matched the original and the host reference byte for byte. |
 | [xloadimage](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Displayed an image through X11. |
 
 ### Developer and container tools
