@@ -211,3 +211,26 @@ on a 1024 × 1024 BC7 texture upload. A private LXEGUI build with BC6H
 and BC7 block transfers passed the same test and exited with status 0.
 The [transfer regression test](../../tests/compat/virpipe.rs) also checks
 small mip levels and non-multiple-of-four dimensions.
+
+### Blender 3.4.1
+
+`lxe blender --setup` installed Debian `3.4.1+dfsg-2+b1` on a fresh
+overlay of the same image. The [scene script](../../tests/compat/blender_scene.py)
+saved a project and rendered a 480 × 320 PNG with six Cycles samples
+on the guest CPU. Pixel checks on the saved PNG confirmed three
+differently shaded faces of the cube.
+
+The original graphical launch crashed during input discovery. LXEGUI
+rejected the XInput 1 device-presence subscription. With the new
+subscription handling in a private LXEGUI build, the editor reported
+VirGL on AMD graphics with OpenGL 4.3 Core and Mesa 22.3.6.
+
+To try the same edit, open a project with `lxe blender --virgl` followed
+by its absolute Linux path. Select the cube, move the pointer into the
+viewport, press S, 2 and Enter, then save with Ctrl+S. Scrolling zoomed
+the viewport and dragging with the middle button rotated it. After
+Ctrl+Q, reopening the saved project in a new Blender process verified
+a scale of two on each axis. The llvmpipe editor also reopened this
+project and exited normally. One separate llvmpipe launch with
+`--factory-startup` and the test script printed `Blender quit` but
+returned status 1. Cycles GPU rendering remains untested.

@@ -310,9 +310,11 @@ processes arguments in order. Place the project before the frame number.
 installation can run offline.
 
 The [desktop test](../../tests/compat/blender.py) ran Blender 3.4.1 on
-standard VGA with Mesa 22.3.6, OpenGL 4.5 core and llvmpipe. Cycles
-rendered the startup scene on the guest CPU. The optional
-[`--virgl` path](glx.md) is experimental and unverified with Blender.
+standard VGA with Mesa 22.3.6, OpenGL 4.5 core and llvmpipe. The
+[VirGL retest](everyday-apps.md#blender-341) also verified editing,
+zooming and rotating the viewport with OpenGL 4.3. Pass `--virgl`
+immediately after `lxe blender` to request [accelerated OpenGL](glx.md).
+Cycles rendered the startup scene on the guest CPU in both tests.
 GPU rendering in Cycles and audio playback remain untested.
 
 To reproduce the [keyboard render](../../assets/screenshots/anyos-blender-cycles.png),

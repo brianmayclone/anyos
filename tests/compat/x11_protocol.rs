@@ -2404,6 +2404,34 @@ fn confined_passive_grabs_follow_mapped_ancestors_and_retire_with_target() {
 }
 
 #[test]
+fn xi_device_presence_subscription_is_per_window_and_survives_invalid_requests() {
+    let mut xi = xi::Input::default();
+    let tree = Drawables::default();
+    let send = |xi: &mut xi::Input, b: &[u8]| xi.request(7, b, &tree, (0, 0, 0), 0, 1);
+    let mut query = req(xi::OPCODE, 7, 8);
+    put32(&mut query, 4, 1);
+    let mut select = req(xi::OPCODE, 6, 16);
+    put32(&mut select, 4, 1);
+    put16(&mut select, 8, 1);
+    put32(&mut select, 12, 0x10000);
+    assert!(send(&mut xi, &select).is_none());
+    assert!(send(&mut xi, &select).is_none());
+    let selected = send(&mut xi, &query).unwrap();
+    assert_eq!(&selected[..12], &[1, 7, 7, 0, 2, 0, 0, 0, 1, 0, 1, 0]);
+    assert_eq!(&selected[32..], &[0; 8]);
+    put16(&mut select, 8, 2);
+    assert_eq!(send(&mut xi, &select).unwrap()[1], 16);
+    put16(&mut select, 8, 1);
+    put32(&mut select, 12, 0);
+    assert_eq!(send(&mut xi, &select).unwrap()[1], xi::ERR + 4);
+    assert_eq!(send(&mut xi, &query).unwrap(), selected);
+    xi.retire(|_| false);
+    assert_eq!(send(&mut xi, &query).unwrap().len(), 32);
+    put32(&mut query, 4, 12345);
+    assert_eq!(send(&mut xi, &query).unwrap()[1], 3);
+}
+
+#[test]
 fn xi_master_pair_has_real_button_and_keyboard_sources() {
     let mut xi = xi::Input::default();
     let tree = Drawables::default();

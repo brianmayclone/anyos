@@ -3,7 +3,10 @@
 //! keyboard, mouse and wheel, with a matching slave device for each source.
 use super::drawable::Drawables;
 use super::protocol::{error, id, map_state, put16, put32, reply, word};
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 
 pub(super) const OPCODE: u8 = 155;
 pub(super) const ERR: u8 = 188;
@@ -14,6 +17,7 @@ const KEYBOARD: u16 = 3;
 
 #[derive(Default)]
 pub(super) struct Input {
+    presence: BTreeSet<u32>,
     masks: BTreeMap<u32, [u32; 6]>,
     grabs: [Option<(u32, bool, u32)>; 2],
     hover: u32,
@@ -126,6 +130,7 @@ fn mods(out: &mut [u8], off: usize, state: u16) {
 
 impl Input {
     pub fn retire(&mut self, valid: impl Fn(u32) -> bool) {
+        self.presence.retain(|win| valid(*win));
         self.masks.retain(|win, _| valid(*win));
         for g in &mut self.grabs {
             if g.is_some_and(|s| !valid(s.0)) {
@@ -161,6 +166,43 @@ impl Input {
                 out[12] = 1;
             }
             2 if b.len() == 4 => return Some(legacy_devices(seq)),
+            6 if b.len() >= 12 => {
+                let win = id(b, 4);
+                let count = word(b, 8) as usize;
+                if b.len() != 12 + count * 4 {
+                    return fail(16, 0);
+                }
+                if !valid(win) {
+                    return fail(3, win);
+                }
+                // XI1 DevicePresence is display-wide (no device ID).
+                // This display has a fixed virtual device list, so no
+                // device additions/removals occur during its lifetime.
+                for i in 0..count {
+                    let class = id(b, 12 + i * 4);
+                    if class != 0x10000 {
+                        return fail(ERR + 4, class);
+                    }
+                }
+                if count != 0 {
+                    self.presence.insert(win);
+                }
+                return None;
+            }
+            7 if b.len() == 8 => {
+                let win = id(b, 4);
+                if !valid(win) {
+                    return fail(3, win);
+                }
+                if self.presence.contains(&win) {
+                    // Xorg returns class zero for DevicePresence in both
+                    // lists. The 0x10000 selection marker is input-only.
+                    put16(&mut out, 8, 1);
+                    put16(&mut out, 10, 1);
+                    put32(&mut out, 4, 2);
+                    out.resize(40, 0);
+                }
+            }
             47 if b.len() == 8 => {
                 if word(b, 4) < 2 {
                     return fail(2, word(b, 4) as u32);
@@ -315,7 +357,7 @@ impl Input {
                     return fail(ERR, word(b, 4) as u32);
                 }
             }
-            1 | 40 | 45..=48 | 50..=52 | 56 | 59 | 60 => return fail(16, 0),
+            1 | 2 | 6 | 7 | 40 | 45..=48 | 50..=52 | 56 | 59 | 60 => return fail(16, 0),
             _ => return fail(1, minor as u32),
         }
         Some(out)
