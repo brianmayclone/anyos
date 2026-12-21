@@ -964,7 +964,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::DISABLE_THREAD_CALLS => return threads::disable_thread_calls(a1),
         #[cfg(target_arch = "x86_64")]
-        threads::CREATE => return threads::create(regs).unwrap_or(0),
+        threads::CREATE => return threads::create(regs),
         #[cfg(target_arch = "x86_64")]
         threads::OPEN => return threads::open(a1 as u32, a2 as u32 != 0, a3 as u32),
         #[cfg(target_arch = "x86_64")]

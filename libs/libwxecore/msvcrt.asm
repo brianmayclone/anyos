@@ -142,6 +142,7 @@ function CreateThread
     syscall
     ret
 .unsupported:
+    mov dword [gs:0x68],50
     xor eax,eax
     ret
 .worker:

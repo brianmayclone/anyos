@@ -346,16 +346,24 @@ impl Storage {
     }
 }
 
-pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
+pub(super) fn create(regs: &SyscallRegs) -> u64 {
+    // All remaining failures after argument validation are allocation or
+    // worker initialization failures. Write LastError after dropping locks.
+    try_create(regs).unwrap_or_else(|| fail(8, 0))
+}
+
+fn try_create(regs: &SyscallRegs) -> Option<u64> {
     let pd = current_process_pd()?;
     let flags = stack_arg(regs, 5)? as u32;
     let id_out = stack_arg(regs, 6)?;
     if flags & !(CREATE_SUSPENDED | STACK_SIZE_PARAM_IS_A_RESERVATION) != 0
-        || regs.rdx > 32 * 1024 * 1024
         || !helpers::is_user_range_accessible(regs.r10, 1)
         || !helpers::is_user_range_accessible(regs.r8, 1)
         || (id_out != 0 && !helpers::is_user_range_writable(id_out, 4))
     {
+        return Some(fail(87, 0));
+    }
+    if regs.rdx > 32 * 1024 * 1024 {
         return None;
     }
     let loader = loader(pd)?;

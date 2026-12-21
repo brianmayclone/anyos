@@ -459,10 +459,7 @@ u32 WIN(CreateThread, 24)
         SetLastError(50);
         return 0;
     }
-    u32 handle = wxe_call8(0x27a, U(worker_entry), stack, U(proc), U(arg), flags & 4, U(tid), 0, 0);
-    if (!handle)
-        SetLastError(8);
-    return handle;
+    return wxe_call8(0x27a, U(worker_entry), stack, U(proc), U(arg), flags, U(tid), 0, 0);
 }
 u32 WIN(OpenThread, 12) OpenThread(u32 access, int inherit, u32 tid) {
     return wxe_call(0x2c5, access, inherit, tid, 0);
