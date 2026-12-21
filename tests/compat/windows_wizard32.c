@@ -43,11 +43,13 @@ static int __stdcall page(U hwnd, U message, U w, U l) {
 }
 void mainCRTStartup(void) {
     U inst = GetModuleHandleW(0);
-    U desc[10] = {40, 0xc0, inst, 101, 0, 0, (U)page, 123, 0, (U)callback};
     U count = 0;
-    desc[8] = (U)&count;
+    U desc[10] = {40, 0xc0, inst, 101, 0, 0, (U)page, 123, (U)callback, (U)&count};
     U handle = CreatePropertySheetPageW(desc);
     if (!handle || count != 1 || !DestroyPropertySheetPage(handle) || count) ExitProcess(14);
+    // A callback-only descriptor must work even when pcRefParent is null.
+    desc[1] = 0x80;
+    desc[9] = 0;
     for (cancel = 0; cancel < 2; ++cancel) {
         activations = 0;
         U handles[2];

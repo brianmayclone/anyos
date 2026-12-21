@@ -3,6 +3,8 @@
 // The page descriptor can include application data beyond PROPSHEETPAGEW.
 typedef u32 (__stdcall *PageCallback)(u32, u32, u32 *);
 typedef int (__stdcall *SheetCallback)(u32, u32, u32);
+// PROPSHEETPAGEW V1, in particular pfnCallback precedes pcRefParent.
+enum { PAGE_CALLBACK = 8, PAGE_PARENT_REFS = 9 };
 typedef struct {
     u32 busy, hwnd;
     u32 *descriptor;
@@ -12,10 +14,10 @@ static SheetPage page_handles[32];
 static void page_release(SheetPage *page) {
     u32 *desc = page->descriptor;
     page->descriptor = NULL;
-    if ((desc[1] & 0x80) && desc[9])
-        ((PageCallback)desc[9])(0, 1, desc); // PSPCB_RELEASE
-    if ((desc[1] & 0x40) && desc[8])
-        __atomic_sub_fetch((u32 *)desc[8], 1, __ATOMIC_RELAXED);
+    if ((desc[1] & 0x80) && desc[PAGE_CALLBACK])
+        ((PageCallback)desc[PAGE_CALLBACK])(0, 1, desc); // PSPCB_RELEASE
+    if ((desc[1] & 0x40) && desc[PAGE_PARENT_REFS])
+        __atomic_sub_fetch((u32 *)desc[PAGE_PARENT_REFS], 1, __ATOMIC_RELAXED);
     free(desc);
     page->hwnd = 0;
     __atomic_store_n(&page->busy, 0, __ATOMIC_RELEASE);
@@ -43,10 +45,10 @@ u32 WIN(CreatePropertySheetPageW, 4) CreatePropertySheetPageW(const u32 *src) {
         }
         __builtin_memcpy(desc, src, src[0]);
         page->descriptor = desc;
-        if ((desc[1] & 0x40) && desc[8])
-            __atomic_add_fetch((u32 *)desc[8], 1, __ATOMIC_RELAXED);
-        if ((desc[1] & 0x80) && desc[9])
-            ((PageCallback)desc[9])(0, 0, desc); // PSPCB_ADDREF
+        if ((desc[1] & 0x40) && desc[PAGE_PARENT_REFS])
+            __atomic_add_fetch((u32 *)desc[PAGE_PARENT_REFS], 1, __ATOMIC_RELAXED);
+        if ((desc[1] & 0x80) && desc[PAGE_CALLBACK])
+            ((PageCallback)desc[PAGE_CALLBACK])(0, 0, desc); // PSPCB_ADDREF
         __atomic_store_n(&page->busy, 1, __ATOMIC_RELEASE);
         return U(page);
     }
@@ -88,7 +90,7 @@ static int page_template(SheetPage *page, Template *t) {
 static int page_create(Wizard *sheet, SheetPage *page) {
     if (page->hwnd) return 1;
     u32 *desc = page->descriptor;
-    if ((desc[1] & 0x80) && desc[9] && !((PageCallback)desc[9])(0, 2, desc))
+    if ((desc[1] & 0x80) && desc[PAGE_CALLBACK] && !((PageCallback)desc[PAGE_CALLBACK])(0, 2, desc))
         return 0;
     Template *t = malloc(sizeof *t);
     if (!t) return 0;
