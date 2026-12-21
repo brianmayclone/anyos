@@ -43,6 +43,29 @@ Node-Timer und Dateizugriff, lokale CLI-Hilfe von gh sowie ein offline mit
 Cargo gebautes und gestartetes Rust-Projekt. Die Tests benötigen kein
 GitHub-Konto. Sie prüfen keine angemeldeten GitHub-Operationen.
 
+## USB-Hubs unter xHCI
+
+`xhci_hub.py` startet die gemeinsame UEFI-Basis mit KVM und einem privaten
+Overlay. Der Test steckt Geräte über QMP an, trennt sie einzeln und verbindet
+sie erneut. Danach entfernt er den gesamten Hub samt Geräten und wiederholt
+den Eingabetest. Die Tastatur öffnet den Programmstarter. Der Compositor
+bestätigt die Mausbewegung. Die serielle Ausgabe muss zeigen, dass der Gast
+beim Abziehen zuerst die nachgelagerten Geräte entfernt.
+
+```bash
+python3 tests/compat/xhci_hub.py --output build/usb-control --direct
+python3 tests/compat/xhci_hub.py --output build/usb-hotplug --ethernet
+python3 tests/compat/xhci_hub.py --output build/usb-nested --ethernet --nested --at-boot \
+  --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf
+```
+
+Für jeden Lauf einen neuen Ausgabeordner verwenden. Mit `--kernel` ersetzt der
+Test den Kernel nur im Overlay. `--direct` prüft die Geräte ohne Hub.
+`--at-boot` verbindet sie schon vor dem Start. `--nested` verwendet zwei Hubs.
+`--ethernet` prüft die Anmeldung und Entfernung des USB-Netzwerkadapters
+ohne Netzwerkverkehr. QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,
+USB-C-Stromversorgung und Display-Ausgabe benötigen separate Hardwaretests.
+
 ## DPI
 
 Für einen Gast mit 2560×1440 bei 150 % (144 DPI) baut der folgende Aufruf

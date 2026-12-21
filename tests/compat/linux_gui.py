@@ -154,6 +154,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                     "-device", "AC97,audiodev=pcm"]
         if not install and getattr(args, "usb_hotplug", False):
             cmd += ["-device", "qemu-xhci,id=usbx"]
+            for name, driver, port in getattr(args, "usb_boot_devices", ()):
+                cmd += ["-device", f"{driver},id={name},bus=usbx.0,port={port}"]
         if rdp_port is not None:
             check(not install and not online and 1024 <= rdp_port <= 65535,
                   "RDP test requires an isolated snapshot and an unprivileged port")

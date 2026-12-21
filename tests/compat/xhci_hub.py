@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Exercise xHCI USB 2 hub hotplug, child removal and HID input in an offline guest."""
+import argparse
+import json
+from pathlib import Path
+import re
+import socket
+import subprocess
+import tempfile
+import time
+
+from common_base import DISK, ROOT, overlay
+from linux_gui import boot
+from overlay_files import inject_esp_kernel
+from run import check
+
+
+class Qmp:
+    def __init__(self, sock, stream):
+        self.sock, self.stream = sock, stream
+        check("QMP" in json.loads(stream.readline()), "no QMP greeting")
+        self.command("qmp_capabilities")
+
+    def command(self, name, **args):
+        self.sock.sendall(json.dumps({"execute": name, "arguments": args}).encode() + b"\n")
+        while True:
+            msg = json.loads(self.stream.readline())
+            check("error" not in msg, str(msg))
+            if "return" in msg:
+                return msg["return"]
+
+    def key(self, *keys):
+        self.command("send-key", keys=[{"type": "qcode", "data": k} for k in keys])
+        time.sleep(.2)
+
+
+def attach(guest, qmp, name, driver, port, cold=False):
+    print(f"{'Boot' if cold else 'Attach'} {driver} on {port}", flush=True)
+    if not cold:
+        guest.offset = guest.log.stat().st_size
+        qmp.command("device_add", driver=driver, id=name, bus="usbx.0", port=port)
+    marker = {
+        "usb-hub": rb"Hub: probing hub at address (\d+)",
+        "usb-kbd": rb"\[USB-HID\] registered Keyboard \(addr=(\d+), [^\n]*Xhci\)",
+        "usb-mouse": rb"\[USB-HID\] registered Mouse \(addr=(\d+), [^\n]*Xhci\)",
+        "usb-net": rb"registered USB Ethernet \(addr=(\d+)\)",
+    }[driver]
+    failure = rb"Hub: [^\n]*(?:failed|timeout|invalid)"
+    data = guest.wait(marker + b"|" + failure, 12)
+    match = re.search(marker, data)
+    check(match is not None, f"{driver} on {port}: {data[-180:]!r}")
+    if driver == "usb-hub":
+        guest.wait(rb"Hub: \d+ ports, power-on delay", 5)
+    return int(match[1])
+
+
+def detach(guest, qmp, name, addresses, parents=1):
+    print(f"Detach {name}, expect removal of {addresses}", flush=True)
+    guest.offset = guest.log.stat().st_size
+    qmp.command("device_del", id=name)
+    # Removal from QEMU alone does not mean the guest cleaned up its slots.
+    removed = []
+    pattern = rb"USB: removed device (\d+) \(port "
+    for _ in addresses:
+        data = guest.wait(pattern, 10)
+        removed.append(int(re.search(pattern, data)[1]))
+    check(sorted(removed) == sorted(addresses), f"unexpected removals {removed}")
+    check(removed[-parents:] == addresses[-parents:], f"hub removed before children {removed}")
+
+
+def input_check(guest, qmp, keyboard, mouse, step):
+    mice = qmp.command("query-mice")
+    target = next((m for m in mice if m["name"] == "QEMU HID Mouse"), None)
+    check(target is not None, f"USB mouse missing in QEMU: {mice}")
+    if not target["current"]:
+        # OVMF boots with USB attached may leave the VMMouse selected.
+        guest.send(f'mouse_set {target["index"]}')
+        check(any(m["current"] and m["index"] == target["index"] for m in qmp.command("query-mice")),
+              "failed to select the USB mouse")
+    guest.offset = guest.log.stat().st_size
+    qmp.key("alt", "r")
+    guest.wait(rb"first_present tid=[^\n]*size=580x64", 10)
+    qmp.key("esc")
+    qmp.command("input-send-event", events=[{"type": "rel", "data": {"axis": "x", "value": 12}}])
+    # HID packet diagnostics are rate limited. After replug verify the
+    # compositor actually received the movement, not just device registration.
+    guest.wait(rb"\[cursor-hb\] virt=\(" + str(12 * step).encode() + rb",0\)", 35)
+    if step == 1:
+        log = guest.log.read_bytes()
+        for address, kind in [(keyboard, "Keyboard"), (mouse, "Mouse")]:
+            check(f"[USB-HID] dev {address} ({kind}) data: n=".encode() in log,
+                  f"missing {kind} input report from {address}")
+    print(f"PASS HID cycle {step}: launcher opened and pointer moved", flush=True)
+
+
+def topology(args):
+    hubs = [] if args.direct else [("dock", "usb-hub", "1")]
+    if args.nested:
+        hubs.append(("second", "usb-hub", "1.1"))
+    path = "1." * len(hubs)
+    devices = [("keyboard", "usb-kbd", path + "1"), ("pointer", "usb-mouse", path + "2")]
+    if args.ethernet:
+        devices.append(("lan", "usb-net", path + "3"))
+    return hubs, devices
+
+
+def exercise(args, guest, qmp):
+    hubs, devices = topology(args)
+
+    def attach_all(entries, cold=False):
+        ids = [attach(guest, qmp, *entry, cold=cold) for entry in entries]
+        check(len(set(ids)) == len(ids), f"duplicate device addresses {ids}")
+        return ids
+
+    def unplug(ids):
+        for entry, addr in zip(devices, ids):
+            detach(guest, qmp, entry[0], [addr])
+
+    def remove_tree(ids, parents):
+        detach(guest, qmp, "dock", ids + parents[::-1], len(parents))
+
+    if args.at_boot:
+        guest.offset = 0
+    parents = attach_all(hubs, args.at_boot)
+    ids = attach_all(devices, args.at_boot)
+    input_check(guest, qmp, *ids[:2], 1)
+    unplug(ids)
+    ids = attach_all(devices)
+    input_check(guest, qmp, *ids[:2], 2)
+    if args.direct:
+        unplug(ids)
+    else:
+        remove_tree(ids, parents)
+        parents = attach_all(hubs)
+        ids = attach_all(devices)
+        input_check(guest, qmp, *ids[:2], 3)
+        remove_tree(ids, parents)
+    if args.ethernet:
+        check(guest.log.read_bytes().count(b"USB Ethernet removed (addr=") == (2 if args.direct else 3),
+              "USB Ethernet removal count")
+    guest.open_terminal()
+    check(not re.search(rb"KERNEL PANIC|Thread Crash Report|panicked at kernel/src/", guest.log.read_bytes()),
+          "guest failure during hotplug")
+    print("PASS xHCI hotplug and post-removal desktop response")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", type=Path, default=ROOT / "current")
+    parser.add_argument("--kernel", type=Path, help="override kernel ELF in the overlay ESP only")
+    parser.add_argument("--output", type=Path, required=True)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--nested", action="store_true", help="use two cascaded hubs")
+    parser.add_argument("--at-boot", action="store_true", help="attach initial tree before boot")
+    group.add_argument("--direct", action="store_true", help="control run without a hub")
+    parser.add_argument("--ethernet", action="store_true", help="also check usb-net binding and removal")
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
+    args = parser.parse_args()
+    args.usb_hotplug = True
+    if args.at_boot:
+        hubs, devices = topology(args)
+        args.usb_boot_devices = hubs + devices
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    base = args.base.resolve(strict=True)
+    disk = args.output / "guest.qcow2"
+    overlay(base, disk, [])
+    if args.kernel:
+        flat = args.output / "kernel.bin"
+        subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
+        inject_esp_kernel(base / DISK, disk, flat)
+    with tempfile.TemporaryDirectory() as work:
+        path = str(Path(work) / "qmp")
+        with boot(args, disk, fresh=True, standard_user=True, qmp=path, cpus=2) as guest, \
+                socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(10)
+            sock.connect(path)
+            with sock.makefile("rb") as stream:
+                exercise(args, guest, Qmp(sock, stream))
+
+
+if __name__ == "__main__":
+    main()
