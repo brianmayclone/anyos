@@ -267,6 +267,43 @@ CRT short _fdclass(float x) {
 #ifndef _M_IX86
 CRT int _dsign(double x) { return ((Real){.x = x}.bits >> 48) & 0x8000; }
 CRT double trunc(double x) { return integral(x, 0xc00); }
+CRT float truncf(float x) {
+    Single value = {.x = x};
+    int exp = (int)((value.bits >> 23) & 255) - 127;
+    if (exp < 0)
+        value.bits &= 0x80000000u;
+    else if (exp < 23)
+        value.bits &= ~((1u << (23 - exp)) - 1);
+    return value.x;
+}
+
+// MSVCRT distinguishes the sign of zero, subnormals and infinity as
+// well as quiet/signalling NaNs. Never compare the operand as a float.
+CRT int _fpclass(double x) {
+    uint64_t bits = (Real){.x = x}.bits;
+    uint64_t mag = bits & ~SIGN;
+    if (mag > INF) return mag & (UINT64_C(1) << 51) ? 2 : 1;
+    if (mag == INF) return bits & SIGN ? 4 : 512;
+    if (mag >= (UINT64_C(1) << 52)) return bits & SIGN ? 8 : 256;
+    if (mag) return bits & SIGN ? 16 : 128;
+    return bits & SIGN ? 32 : 64;
+}
+
+// Reduce to [0.5, 4) so the cubic terms in Halley's iteration never
+// overflow or underflow, even at the ends of the binary64 range.
+CRT double cbrt(double x) {
+    uint64_t bits = (Real){.x = x}.bits;
+    if (!(bits & ~SIGN) || (bits & ~SIGN) >= INF) return x;
+    int e;
+    double m = frexp((Real){.bits = bits & ~SIGN}.x, &e);
+    while (e % 3) { m *= 2; --e; }
+    double y = 1;
+    for (int i = 0; i < 5; ++i) {
+        double cube = y * y * y;
+        y += y * (m - cube) / (cube + cube + m);
+    }
+    return ldexp(bits & SIGN ? -y : y, e / 3);
+}
 #endif
 CRT short _fdtest(const float *x) { return _fdclass(*x); }
 CRT double round(double x) {

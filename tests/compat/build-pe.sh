@@ -263,7 +263,7 @@ printf 'LIBRARY api-ms-win-crt-runtime-l1-1-0.dll\nEXPORTS\n _initialize_onexit_
 printf 'LIBRARY api-ms-win-crt-utility-l1-1-0.dll\nEXPORTS\n qsort\n rand_s\n' > "$tmp/util_utility.def"
 printf 'LIBRARY api-ms-win-crt-time-l1-1-0.dll\nEXPORTS\n _time64\n _gmtime64_s\n _localtime64_s\n' > "$tmp/util_time.def"
 printf 'LIBRARY api-ms-win-crt-locale-l1-1-0.dll\nEXPORTS\n __initialize_lconv_for_unsigned_char\n _setmbcp\n _getmbcp\n _configthreadlocale\n _create_locale\n _wcreate_locale\n _get_current_locale\n _free_locale\n _lock_locales\n _unlock_locales\n setlocale\n' > "$tmp/locale.def"
-printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n floorf\n sqrt\n _isnan\n _finite\n _dtest\n _dclass\n powf\n _fdclass\n _fdsign\n round\n log\n log2\n log2f\n exp2\n exp2f\n log10\n exp\n pow\n sin\n cos\n tan\n asin\n acos\n atan\n atan2\n fmod\n sinf\n atan2f\n' > "$tmp/util_math.def"
+printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n floorf\n truncf\n _fpclass\n cbrt\n sqrt\n _isnan\n _finite\n _dtest\n _dclass\n powf\n _fdclass\n _fdsign\n round\n log\n log2\n log2f\n exp2\n exp2f\n log10\n exp\n pow\n sin\n cos\n tan\n asin\n acos\n atan\n atan2\n fmod\n sinf\n atan2f\n' > "$tmp/util_math.def"
 printf 'LIBRARY api-ms-win-crt-heap-l1-1-0.dll\nEXPORTS\n _aligned_malloc\n _aligned_free\n _msize\n malloc\n realloc\n free\n' > "$tmp/util_heap.def"
 cat > "$tmp/rpc.def" <<'DEF'
 LIBRARY rpcrt4.dll

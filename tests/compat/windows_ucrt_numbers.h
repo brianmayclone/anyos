@@ -18,6 +18,9 @@ IMPORT double pow(double, double);
 IMPORT double floor(double);
 IMPORT double ceil(double);
 IMPORT float floorf(float);
+IMPORT float truncf(float);
+IMPORT int _fpclass(double);
+IMPORT double cbrt(double);
 IMPORT double sqrt(double);
 IMPORT int _isnan(double);
 IMPORT int _finite(double);
@@ -117,10 +120,18 @@ static int test_crt_numbers(void) {
     *_errno() = 0;
     if (_dclass(value.x) != 2 || _dclass(-0.0) != 0 || _dclass(2.0) != -1 ||
         powf(-3.0f, 3.0f) != -27.0f || powf(9.0f, 0.5f) != 3.0f) return 2286;
+    if (_fpclass(-0.0) != 32 || _fpclass(0.0) != 64 || _fpclass(1.0) != 256 ||
+        _fpclass(-1.0) != 8 || _fpclass(value.x) != 2 || !_fdsign(truncf(-0.5f)) ||
+        truncf(-3.75f) != -3 || truncf(0x1p25f) != 0x1p25f || cbrt(-27.0) != -3 ||
+        cbrt(0x1p1023) != 0x1p341) return 2293;
+    value.bits = UINT64_C(0x7ff0000000000001);
+    if (_fpclass(value.x) != 1) return 2294;
     value.bits = 1;
+    if (_fpclass(value.x) != 128 || _fpclass(-value.x) != 16 ||
+        cbrt(value.x) != 0x1p-358) return 2295;
     if (_dclass(value.x) != -2 || _dtest(&value.x) != -2 || !_finite(value.x)) return 2287;
     value.bits = UINT64_C(0x7ff0000000000000);
-    if (_dclass(value.x) != 1) return 2288;
+    if (_dclass(value.x) != 1 || _fpclass(value.x) != 512 || _fpclass(-value.x) != 4) return 2288;
     if (!_finite(-0.0) || !_finite(0.5) || _finite(value.x) || _finite(single.x))
         return 2285;
     if (sqrt(2.25) != 1.5 || _isnan(0) || _isnan(1.0) ||
