@@ -2589,3 +2589,20 @@ fn xi_touch_selection_requires_a_complete_sequence_and_roundtrips() {
     assert_eq!(word(&reply, 8), 1);
     assert_eq!(id(&reply, 36), 0x1c0000);
 }
+
+#[test]
+fn xi_warp_preserves_fractional_source_bounds_and_signed_destinations() {
+    let tree = Drawables::default();
+    let mut b = req(xi::OPCODE, 41, 36);
+    put32(&mut b, 4, 1);
+    put32(&mut b, 12, 0x98000); // [9.5, 11.5)
+    put16(&mut b, 20, 2);
+    put32(&mut b, 24, (-3i32 << 16) as u32);
+    put32(&mut b, 28, 0x28000);
+    put16(&mut b, 32, 2);
+    let pos = |x| tree.warp_pointer(&b, (x, 40), (1024, 768));
+    assert_eq!(pos(9), Ok(None));
+    assert_eq!(pos(10), Ok(Some((7, 42))));
+    assert_eq!(pos(11), Ok(Some((8, 42))));
+    assert_eq!(pos(12), Ok(None));
+}

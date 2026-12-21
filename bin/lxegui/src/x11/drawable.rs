@@ -931,6 +931,15 @@ impl Drawables {
         pointer: (i32, i32),
         screen: (u32, u32),
     ) -> core::result::Result<Option<(i32, i32)>, u32> {
+        // XIWarpPointer carries FP1616 coordinates. Preserve fractional
+        // source bounds, then quantize the destination to a display pixel.
+        let (sx0, sy0, width, height, dx, dy) = if b.len() == 36 {
+            (id(b, 12) as i32, id(b, 16) as i32, word(b, 20), word(b, 22),
+                id(b, 24) as i32 >> 16, id(b, 28) as i32 >> 16)
+        } else {
+            (coord(b, 12) << 16, coord(b, 14) << 16, word(b, 16), word(b, 18),
+                coord(b, 20), coord(b, 22))
+        };
         let (src, dst) = (id(b, 4), id(b, 8));
         let (x, y) = if dst == 0 {
             pointer
@@ -949,17 +958,18 @@ impl Drawables {
                 (s.w as i32, s.h as i32)
             };
             let inside = |v, limit, start, size: u16| {
-                (0..limit).contains(&v) && v >= start && (size == 0 || v < start + i32::from(size))
+                let delta = (i64::from(v) << 16) - i64::from(start);
+                (0..limit).contains(&v) && delta >= 0 && (size == 0 || delta < i64::from(size) << 16)
             };
-            if !inside(pointer.0 - sx, w, coord(b, 12), word(b, 16))
-                || !inside(pointer.1 - sy, h, coord(b, 14), word(b, 18))
+            if !inside(pointer.0 - sx, w, sx0, width)
+                || !inside(pointer.1 - sy, h, sy0, height)
             {
                 return Ok(None);
             }
         }
         Ok(Some((
-            (x + coord(b, 20)).clamp(0, screen.0.saturating_sub(1) as i32),
-            (y + coord(b, 22)).clamp(0, screen.1.saturating_sub(1) as i32),
+            (x + dx).clamp(0, screen.0.saturating_sub(1) as i32),
+            (y + dy).clamp(0, screen.1.saturating_sub(1) as i32),
         )))
     }
 

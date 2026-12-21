@@ -1771,18 +1771,28 @@ impl Display {
                 put16(&mut out, 24, mask);
                 send(fd, &out)?;
             }
-            41 if b.len() == 24 => {
+            41 | xi::OPCODE if b[0] == 41 || b[1] == 41 => {
+                let xi_warp = b[0] == xi::OPCODE;
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                let fail = |code, value| {
+                    let mut e = protocol::error(seq, code, b[0], value);
+                    if xi_warp {
+                        put16(&mut e, 8, 41);
+                    }
+                    send(fd, &e)
+                };
+                if b.len() != if xi_warp { 36 } else { 24 } {
+                    return fail(16, 0);
+                }
+                if xi_warp && !matches!(word(b, 32), 2 | 4) {
+                    return fail(xi::ERR, word(b, 32) as u32);
+                }
                 let (old_x, old_y, buttons) = self.pointer;
                 let (x, y) = match self
                     .tree
                     .warp_pointer(b, (old_x, old_y), self.desktop.screen)
                 {
-                    Err(win) => {
-                        return send(
-                            fd,
-                            &protocol::error(SEQUENCE.load(Ordering::Relaxed), 3, 41, win),
-                        )
-                    }
+                    Err(win) => return fail(3, win),
                     Ok(None) => return Ok(()),
                     Ok(Some(pos)) if pos == (old_x, old_y) => return Ok(()),
                     Ok(Some(pos)) => self.confined(pos),
@@ -1795,6 +1805,13 @@ impl Display {
                 }
                 self.pointer = (x, y, buttons);
                 let (top, _, _) = self.tree.translate(ROOT, ROOT, x, y)?;
+                // A synthetic warp produces cooked motion, not raw physical motion.
+                if let Some(event) = self.xi.event(
+                    &self.tree, seq, sys::uptime_ms(), if top == 0 { ROOT } else { top },
+                    6, 0, (x, y), buttons | self.state.modifiers(),
+                ) {
+                    send(fd, &event)?;
+                }
                 let motion = (1 << 6)
                     | if buttons != 0 {
                         buttons as u32 | (1 << 13)
