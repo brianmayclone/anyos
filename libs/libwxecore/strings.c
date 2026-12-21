@@ -706,24 +706,73 @@ EXPORT uint32_t _statusfp(void) { return fp_status(0); }
 
 // C-locale error text. Lookup returns a stable, read-only message. The
 // secure variant copies at most capacity-1 bytes, including on truncation.
+static const char *const crt_errors[] = {
+    [0] = "No error", [1] = "Operation not permitted", [2] = "No such file or directory",
+    [3] = "No such process", [4] = "Interrupted function call", [5] = "Input/output error",
+    [6] = "No such device or address", [7] = "Arg list too long", [8] = "Exec format error",
+    [9] = "Bad file descriptor", [10] = "No child processes", [11] = "Resource temporarily unavailable",
+    [12] = "Not enough space", [13] = "Permission denied", [14] = "Bad address",
+    [16] = "Device or resource busy", [17] = "File exists", [18] = "Improper link",
+    [19] = "No such device", [20] = "Not a directory", [21] = "Is a directory",
+    [22] = "Invalid argument", [23] = "Too many open files in system", [24] = "Too many open files",
+    [25] = "Inappropriate I/O control operation", [27] = "File too large", [28] = "No space left on device",
+    [29] = "Invalid seek", [30] = "Read-only file system", [31] = "Too many links",
+    [32] = "Broken pipe", [33] = "Domain error", [34] = "Result too large",
+    [36] = "Resource deadlock avoided", [38] = "Filename too long", [39] = "No locks available",
+    [40] = "Function not implemented", [41] = "Directory not empty", [42] = "Illegal byte sequence",
+    [80] = "Result too large",
+    [15] = "Unknown error",
+    [26] = "Unknown error",
+    [35] = "Unknown error",
+    [37] = "Unknown error",
+    [43] = "Unknown error",
+    [44] = "Unknown error",
+    [45] = "Unknown error",
+    [46] = "Unknown error",
+    [47] = "Unknown error",
+    [48] = "Unknown error",
+    [49] = "Unknown error",
+    [50] = "Unknown error",
+    [51] = "Unknown error",
+    [52] = "Unknown error",
+    [53] = "Unknown error",
+    [54] = "Unknown error",
+    [55] = "Unknown error",
+    [56] = "Unknown error",
+    [57] = "Unknown error",
+    [58] = "Unknown error",
+    [59] = "Unknown error",
+    [60] = "Unknown error",
+    [61] = "Unknown error",
+    [62] = "Unknown error",
+    [63] = "Unknown error",
+    [64] = "Unknown error",
+    [65] = "Unknown error",
+    [66] = "Unknown error",
+    [67] = "Unknown error",
+    [68] = "Unknown error",
+    [69] = "Unknown error",
+    [70] = "Unknown error",
+    [71] = "Unknown error",
+    [72] = "Unknown error",
+    [73] = "Unknown error",
+    [74] = "Unknown error",
+    [75] = "Unknown error",
+    [76] = "Unknown error",
+    [77] = "Unknown error",
+    [78] = "Unknown error",
+    [79] = "Unknown error",
+};
+enum { ERROR_COUNT = sizeof crt_errors / sizeof *crt_errors };
+#ifndef _M_IX86
+EXPORT const int *__sys_nerr(void) {
+    static const int count = ERROR_COUNT;
+    return &count;
+}
+EXPORT const char *const *__sys_errlist(void) { return crt_errors; }
+#endif
 static const char *error_message(int err) {
-    static const char *const errors[] = {
-        [0] = "No error", [1] = "Operation not permitted", [2] = "No such file or directory",
-        [3] = "No such process", [4] = "Interrupted function call", [5] = "Input/output error",
-        [6] = "No such device or address", [7] = "Arg list too long", [8] = "Exec format error",
-        [9] = "Bad file descriptor", [10] = "No child processes", [11] = "Resource temporarily unavailable",
-        [12] = "Not enough space", [13] = "Permission denied", [14] = "Bad address",
-        [16] = "Device or resource busy", [17] = "File exists", [18] = "Improper link",
-        [19] = "No such device", [20] = "Not a directory", [21] = "Is a directory",
-        [22] = "Invalid argument", [23] = "Too many open files in system", [24] = "Too many open files",
-        [25] = "Inappropriate I/O control operation", [27] = "File too large", [28] = "No space left on device",
-        [29] = "Invalid seek", [30] = "Read-only file system", [31] = "Too many links",
-        [32] = "Broken pipe", [33] = "Domain error", [34] = "Result too large",
-        [36] = "Resource deadlock avoided", [38] = "Filename too long", [39] = "No locks available",
-        [40] = "Function not implemented", [41] = "Directory not empty", [42] = "Illegal byte sequence",
-        [80] = "Result too large",
-    };
-    return (unsigned)err < sizeof errors / sizeof *errors && errors[err] ? errors[err] : "Unknown error";
+    return (unsigned)err < ERROR_COUNT ? crt_errors[err] : "Unknown error";
 }
 typedef char *ErrorText;
 EXPORT ErrorText strerror(int err) { return (char *)error_message(err); }

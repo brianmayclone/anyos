@@ -529,6 +529,17 @@ static __declspec(noinline) void test_obsolete_heap(void) {
         unlock(handle) || GetLastError() || drop(handle)) ExitProcess(3422);
 }
 
+static __declspec(noinline) void test_error_table(void) {
+    uintptr_t crt = LoadLibraryA("api-ms-win-crt-runtime-l1-1-0.dll");
+    const int *(*nerr)(void) = GetProcAddress(crt, "__sys_nerr");
+    const char *const *(*errlist)(void) = GetProcAddress(crt, "__sys_errlist");
+    if (!nerr || !errlist || !nerr() || *nerr() != 81 || !errlist() ||
+        nerr() != nerr() || errlist() != errlist()) ExitProcess(588);
+    for (int i = 0; i < *nerr(); ++i)
+        if (!errlist()[i] || !errlist()[i][0]) ExitProcess(589);
+    if (errlist()[2][0] != 'N' || errlist()[80][0] != 'R') ExitProcess(590);
+}
+
 static __declspec(noinline) void test_path_root(uintptr_t paths) {
     long (*skip_root)(const Unit *, const Unit **) = GetProcAddress(paths, "PathCchSkipRoot");
     const Unit *root_end, *drive = L"C:\\folder", *unc = L"\\\\host\\share\\leaf";
@@ -774,6 +785,7 @@ void test_runtime(void) {
     uintptr_t paths = LoadLibraryA("api-ms-win-core-path-l1-1-0.dll");
     long (*canonical)(Unit *, size_t, const Unit *) = GetProcAddress(paths, "PathCchCanonicalize");
     test_path_root(paths);
+    test_error_table();
     Unit canonical_path[260];
     if (!canonical || canonical(canonical_path, 260, L"C:\\a\\..\\.\\b...") ||
         canonical_path[0] != 'C' || canonical_path[1] != ':' || canonical_path[2] != '\\' ||
