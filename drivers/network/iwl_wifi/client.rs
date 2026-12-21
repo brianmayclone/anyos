@@ -22,6 +22,7 @@ pub(in super::super) struct Target {
     tsf: u64,
     gp2: u32,
     rates: u16,
+    pub(super) tx_rate: u32,
     caps: u16,
 }
 
@@ -55,6 +56,7 @@ impl Target {
         let mut name = [0; 32];
         name[..ssid.len()].copy_from_slice(ssid);
         let mut tim = None;
+        let mut supported = false;
         let mut rates = 0u16;
         const LEGACY: [u8; 12] = [2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108];
         while !ies.is_empty() {
@@ -67,6 +69,12 @@ impl Target {
                     tim = Some((item[0], item[1]));
                 }
                 1 | 50 => {
+                    if ies[0] == 1 {
+                        if supported || !(1..=8).contains(&item.len()) {
+                            return None;
+                        }
+                        supported = true;
+                    }
                     for &r in item {
                         if r & 128 != 0 {
                             rates |= 1 << LEGACY.iter().position(|&rate| rate == r & 127)?;
@@ -80,9 +88,20 @@ impl Target {
             ies = &ies[item.len() + 2..];
         }
         let (count, period) = tim?;
-        if rates & 1 == 0 {
+        if !supported || rates == 0 {
             return None;
         }
+        // TX_CMD v9 encodes CCK and OFDM separately (fw/api/rs.h).
+        // Select the lowest basic bitrate, not the lowest bitmap index:
+        // 6 and 9 Mbps OFDM precede 11 Mbps CCK on the air.
+        let index = (0..LEGACY.len())
+            .filter(|&i| rates & (1 << i) != 0)
+            .min_by_key(|&i| LEGACY[i])? as u32;
+        let tx_rate = if index < 4 {
+            index
+        } else {
+            (1 << 8) | (index - 4)
+        };
         Some(Self {
             peer: frame[16..22].try_into().ok()?,
             channel,
@@ -95,6 +114,7 @@ impl Target {
             tsf: u64::from_le_bytes(frame[24..32].try_into().ok()?),
             gp2,
             rates,
+            tx_rate,
             caps,
         })
     }

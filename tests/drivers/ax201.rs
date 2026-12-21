@@ -567,8 +567,20 @@ fn station_candidate_requires_both_active_profiles_and_expires_on_chub() {
 
 #[test]
 fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
+    run_station(&[130], &[], 0, 0..19);
+}
+
+#[test]
+fn station_uses_bss_basic_rate_in_tx_v9() {
+    run_station(&[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1);
+    run_station(&[12, 18, 0x98, 36], &[], 0x102, 0..1);
+    run_station(&[2, 4, 11, 0x96], &[0x8c], 0x100, 0..1);
+    run_station(&[2, 0x84, 11, 22], &[], 1, 0..1);
+}
+
+fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::Range<usize>) {
     use libwifi::WifiSecurity;
-    for case in 0..19 {
+    for case in cases {
         let live = Cell::new(0);
         let parts = Sections {
             lmac: vec![&[1; 4]],
@@ -615,7 +627,20 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
         mpdu[64..70].copy_from_slice(&peer);
         mpdu[80] = 100;
         mpdu[82] = if case == 1 { 17 } else { 1 };
-        mpdu.extend_from_slice(&[0, 2, b'a', b'p', 1, 1, 130, 3, 1, 6, 5, 4, 1, 2, 0, 0]);
+        mpdu.extend_from_slice(&[0, 2, b'a', b'p', 1, rates.len() as u8]);
+        mpdu.extend_from_slice(rates);
+        mpdu.extend_from_slice(&[3, 1, 6, 5, 4, 1, 2, 0, 0]);
+        if !extended.is_empty() {
+            mpdu.extend_from_slice(&[50, extended.len() as u8]);
+            mpdu.extend_from_slice(extended);
+        }
+        if rates == [130] {
+            for invalid in [2, 0xff] {
+                let mut bad = mpdu[48..].to_vec();
+                bad[42] = invalid;
+                assert!(client::Target::parse(&bad, 6, 0).is_none());
+            }
+        }
         mpdu[0] = (mpdu.len() - 48) as u8;
         bus.reply(&rx, 0xc1, 0, 0x8000, &mpdu);
         let mut end = [0u8; 16];
@@ -871,6 +896,7 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
             drop(rx);
             let pins = &ctx.pins[DATA + POSTED + 1..];
             assert_eq!(&pins[3].data[..2], &[16, 0]);
+            assert_eq!(&pins[4].data[64..68], &(expected | (1 << 14)).to_le_bytes());
             assert_eq!(&pins[4].data[128..168], &data[24..]);
             assert_eq!(&pins[1].data[..4], &[3, 0, 20, 0]);
         }

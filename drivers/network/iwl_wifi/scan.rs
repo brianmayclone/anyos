@@ -693,8 +693,8 @@ impl Transport<'_> {
     }
     pub(crate) fn transmit(&mut self, bus: &mut impl Bus, mpdu: &[u8]) -> Result<()> {
         let channel = self.bound.ok_or("AX201 unbound")?;
-        let profile = self.candidate.as_ref().ok_or("AX201 missing AP")?.security;
-        if !permitted(profile, mpdu)
+        let target = self.candidate.as_ref().ok_or("AX201 missing AP")?;
+        if !permitted(target.security, mpdu)
             || !self.active_candidate(channel)
             || mpdu.len() < 24
             || !self.station.is_some_and(|mac| mpdu[10..16] == mac)
@@ -712,6 +712,7 @@ impl Transport<'_> {
                 .as_ref()
                 .ok_or("AX201 TX buffers missing")?,
             self.chain,
+            target,
             mpdu,
         )
     }

@@ -112,6 +112,7 @@ impl Queues {
         bus: &mut impl Bus,
         mem: &Buffers,
         chain: u32,
+        target: &super::client::Target,
         frame: &[u8],
     ) -> Result<()> {
         if self.busy() || !(25..=1548).contains(&frame.len()) || !matches!(chain, 1 | 2) {
@@ -135,8 +136,8 @@ impl Queues {
         command[..4].copy_from_slice(&[0x1c, 0, slot, (queue & 31) as u8]);
         command[4..6].copy_from_slice(&(frame.len() as u16).to_le_bytes());
         command[7] = 12; // MAC header, 16-bit words
-        command[8] = if i == 0 { 7 } else { 3 }; // explicit mandatory CCK rate, no device key
-        command[20..24].copy_from_slice(&(chain << 14).to_le_bytes());
+        command[8] = if i == 0 { 7 } else { 3 }; // explicit BSS basic rate, no device key
+        command[20..24].copy_from_slice(&((chain << 14) | target.tx_rate).to_le_bytes());
         command[24..48].copy_from_slice(&frame[..24]);
 
         let mut tfd = [0; 256];
