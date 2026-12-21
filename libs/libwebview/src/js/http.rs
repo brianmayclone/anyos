@@ -686,6 +686,34 @@ mod tests {
     }
 
     #[test]
+    fn fetched_blob_urls_are_document_local_and_revocable() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/";
+        runtime.set_same_origin_get(base, |_| Some((200, vec![0, 0xff, 0x80, 65])));
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            fetch("/asset.webp").then(r => r.blob()).then(b => {
+                window.kept = URL.createObjectURL(b);
+                window.revoked = URL.createObjectURL(b);
+                URL.revokeObjectURL(window.revoked);
+                document.body.style.backgroundImage = "url(" + window.kept + ")";
+            });
+            window.vector = URL.createObjectURL(new Blob(["<svg/>"], {type:"image/svg+xml;charset=utf-8"}));
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        let kept = win.get_property("kept").to_js_string();
+        let revoked = win.get_property("revoked").to_js_string();
+        assert_ne!(kept, revoked);
+        assert_eq!(runtime.image_blob(&kept), Some((vec![0, 0xff, 0x80, 65], false)));
+        assert_eq!(runtime.image_blob(&win.get_property("vector").to_js_string()),
+                   Some((b"<svg/>".to_vec(), true)));
+        assert_eq!(runtime.image_blob(&revoked), None);
+        assert_eq!(JsRuntime::new().image_blob(&kept), None);
+        runtime.reset();
+        assert_eq!(runtime.image_blob(&kept), None);
+    }
+
+    #[test]
     fn xhr_blob_preserves_filtered_mime_and_bytes_in_load_handler() {
         let dom = html::parse("<body></body>");
         let mut runtime = JsRuntime::new();

@@ -892,6 +892,17 @@ fn decode_data_uri_bytes(src: &str, allow_mime: fn(&str) -> bool) -> Option<(Vec
 }
 
 /// Parse an image `data:` URI into raw bytes and whether it is SVG.
+pub(crate) fn inline_image(src: &str) -> bool {
+    starts_with_ignore_case(src, "data:") || starts_with_ignore_case(src, "blob:")
+}
+
+pub(crate) fn inline_bytes(tab: usize, src: &str) -> Option<(Vec<u8>, bool)> {
+    if starts_with_ignore_case(src, "blob:") {
+        return crate::state().tabs.get_mut(tab)?.webview.js_runtime().image_blob(src);
+    }
+    decode_data_uri(src)
+}
+
 pub(crate) fn decode_data_uri(src: &str) -> Option<(Vec<u8>, bool)> {
     let (bytes, mime) = decode_data_uri_bytes(src, |mime| {
         mime.starts_with("image/") || mime.eq_ignore_ascii_case("image/svg+xml")
@@ -942,9 +953,9 @@ pub(crate) fn requeue_evicted_images(tab_index: usize) {
         if src.starts_with("__iframe_") {
             continue;
         }
-        if src.starts_with("data:") {
+        if inline_image(&src) {
             // Inline data URIs need no network round-trip — decode directly.
-            if let Some((bytes, is_svg)) = decode_data_uri(&src) {
+            if let Some((bytes, is_svg)) = inline_bytes(tab_index, &src) {
                 if is_svg {
                     decode_svg_no_relayout(&bytes, &src, tab_index);
                 } else {
@@ -1012,12 +1023,12 @@ pub(crate) fn queue_images(
                     continue;
                 }
 
-                if src.starts_with("data:") {
+                if inline_image(&src) {
                     // Decode inline — no network fetch needed.
                     if !mark_image_requested(tab_index, &src, &src) {
                         continue;
                     }
-                    if let Some((bytes, is_svg)) = decode_data_uri(&src) {
+                    if let Some((bytes, is_svg)) = inline_bytes(tab_index, &src) {
                         if is_svg {
                             decode_svg_no_relayout(&bytes, &src, tab_index);
                         } else {
@@ -1083,23 +1094,23 @@ pub(crate) fn queue_images(
         }
     }
 
-    let mut bg_data_uri_decodes: Vec<String> = Vec::new();
+    let mut bg_inline_decodes: Vec<String> = Vec::new();
     {
         let st = crate::state();
         if tab_index < st.tabs.len() {
             let webview = &st.tabs[tab_index].webview;
             for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
-                if bg_src.starts_with("data:") {
+                if inline_image(bg_src) {
                     if webview.has_decoded_image(bg_src)
                         || st.tabs[tab_index]
                             .requested_image_urls
                             .iter()
                             .any(|existing| existing == bg_src)
-                        || bg_data_uri_decodes.iter().any(|k| k == bg_src)
+                        || bg_inline_decodes.iter().any(|k| k == bg_src)
                     {
                         continue;
                     }
-                    bg_data_uri_decodes.push(String::from(bg_src));
+                    bg_inline_decodes.push(String::from(bg_src));
                     continue;
                 }
                 if deferred.iter().any(|(_, req)| req.src == bg_src) {
@@ -1133,8 +1144,8 @@ pub(crate) fn queue_images(
         }
     }
 
-    for key in bg_data_uri_decodes {
-        if let Some((bytes, is_svg)) = decode_data_uri(&key) {
+    for key in bg_inline_decodes {
+        if let Some((bytes, is_svg)) = inline_bytes(tab_index, &key) {
             if !mark_image_requested(tab_index, &key, &key) {
                 continue;
             }
@@ -1143,6 +1154,7 @@ pub(crate) fn queue_images(
             } else {
                 decode_raster_no_relayout(&bytes, &key, tab_index);
             }
+            crate::request_image_refresh(tab_index);
         }
     }
 
@@ -1198,7 +1210,7 @@ pub(crate) fn queue_background_images(
 ) -> usize {
     let generation = crate::net_worker::current_generation();
     let mut candidates: Vec<crate::tab::DeferredImageRequest> = Vec::new();
-    let mut data_uri_decodes: Vec<String> = Vec::new();
+    let mut inline_decodes: Vec<String> = Vec::new();
 
     {
         let st = crate::state();
@@ -1210,17 +1222,17 @@ pub(crate) fn queue_background_images(
         };
         let webview = &st.tabs[tab_index].webview;
         for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
-            if bg_src.starts_with("data:") {
+            if inline_image(bg_src) {
                 if webview.has_decoded_image(bg_src)
                     || st.tabs[tab_index]
                         .requested_image_urls
                         .iter()
                         .any(|existing| existing == bg_src)
-                    || data_uri_decodes.iter().any(|k| k == bg_src)
+                    || inline_decodes.iter().any(|k| k == bg_src)
                 {
                     continue;
                 }
-                data_uri_decodes.push(String::from(bg_src));
+                inline_decodes.push(String::from(bg_src));
                 continue;
             }
             if webview.has_decoded_image(bg_src)
@@ -1245,8 +1257,8 @@ pub(crate) fn queue_background_images(
         }
     }
 
-    for key in data_uri_decodes {
-        if let Some((bytes, is_svg)) = decode_data_uri(&key) {
+    for key in inline_decodes {
+        if let Some((bytes, is_svg)) = inline_bytes(tab_index, &key) {
             if !mark_image_requested(tab_index, &key, &key) {
                 continue;
             }
@@ -1255,6 +1267,7 @@ pub(crate) fn queue_background_images(
             } else {
                 decode_raster_no_relayout(&bytes, &key, tab_index);
             }
+            crate::request_image_refresh(tab_index);
         }
     }
 

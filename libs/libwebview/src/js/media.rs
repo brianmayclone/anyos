@@ -33,6 +33,8 @@ pub(super) fn install_states(window: &libjs::value::JsObject) {
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
+    // These are document resources even when video playback is disabled.
+    blobs: BTreeMap<String, (alloc::rc::Rc<core::cell::RefCell<Vec<u8>>>, bool)>,
     fullscreen: fullscreen::State,
     store: alloc::rc::Rc<core::cell::RefCell<source::Store>>,
     requests: Vec<(i64, bool)>,
@@ -44,6 +46,7 @@ pub(super) struct Queue {
 impl Queue {
     pub(super) fn reset(&mut self) {
         self.store = Default::default();
+        self.blobs.clear();
         self.fullscreen = Default::default();
         self.requests.clear();
         self.resets.clear();
@@ -275,6 +278,39 @@ fn support(mime: &str) -> &'static str {
         "maybe"
     } else {
         ""
+    }
+}
+
+pub(super) fn register_blob(vm: &mut Vm, blob: &JsValue, url: &str) -> bool {
+    let Some(bytes) = super::window::blob_data(blob) else { return false };
+    let mime = blob.get_property("type").to_js_string();
+    let svg = matches!(mime.split(';').next().unwrap_or("").trim(), "image/svg+xml" | "image/svg");
+    let Some(bridge) = get_bridge(vm) else { return false };
+    let mut queue = bridge.media.borrow_mut();
+    let used: usize = queue.blobs.values().map(|(data, _)| data.borrow().len()).sum();
+    if queue.blobs.len() >= 1024 || used.saturating_add(bytes.borrow().len()) > 64 << 20 {
+        drop(queue);
+        let error = vm.make_type_error("Document object URL limit exceeded");
+        vm.throw_native(error);
+    } else {
+        queue.blobs.insert(url.into(), (bytes, svg));
+    }
+    true
+}
+
+pub(super) fn revoke_blob(vm: &mut Vm, url: &str) {
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.media.borrow_mut().blobs.remove(url);
+    }
+}
+
+impl JsRuntime {
+    /// Resolve within the creating document only. No fallback to a network URL.
+    pub fn image_blob(&self, url: &str) -> Option<(Vec<u8>, bool)> {
+        let queue = self.media.borrow();
+        let (bytes, svg) = queue.blobs.get(url.split('#').next()?)?;
+        let copy = bytes.borrow().clone();
+        Some((copy, *svg))
     }
 }
 

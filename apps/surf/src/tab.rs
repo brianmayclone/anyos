@@ -186,8 +186,8 @@ fn load_local_images(tab_index: usize, document_path: &str) -> bool {
     }
     let mut changed = false;
     for key in keys {
-        let (bytes, svg) = if key.starts_with("data:") {
-            let Some(data) = crate::resources::decode_data_uri(&key) else { continue };
+        let (bytes, svg) = if crate::resources::inline_image(&key) {
+            let Some(data) = crate::resources::inline_bytes(tab_index, &key) else { continue };
             data
         } else {
             let Some(path) = local_resource_path(document_path, &key) else { continue };

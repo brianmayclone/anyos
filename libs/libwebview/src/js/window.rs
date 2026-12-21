@@ -3041,12 +3041,16 @@ fn win_url_create_object_url(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let blob = args.first().cloned().unwrap_or(JsValue::Undefined);
     let size = blob.get_property("size").to_number().max(0.0) as usize;
     let url = alloc::format!("blob:anyos/{}-{}", id, size);
-    super::media::source::register(_vm, &blob, &url);
+    if !super::media::register_blob(_vm, &blob, &url) {
+        super::media::source::register(_vm, &blob, &url);
+    }
     JsValue::String(url)
 }
 
 fn win_url_revoke_object_url(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    super::media::source::revoke(vm, &arg_string(args, 0));
+    let url = arg_string(args, 0);
+    super::media::revoke_blob(vm, &url);
+    super::media::source::revoke(vm, &url);
     JsValue::Undefined
 }
 
