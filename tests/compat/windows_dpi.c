@@ -56,6 +56,22 @@ static UINT check_sibling(void *context) {
   return 0;
 }
 
+// DXVK's Win32 presenter draws on a thread without a window or message loop.
+static UINT present_from_worker(void *context) {
+  Handle window = (Handle)context;
+  Handle dc = GetDC(window);
+  if (!dc || GetDC(0x3fffffff)) return 1;
+  static UINT pixels[480 * 240];
+  static const UINT info[10] = {40, 480, 240, 0x200001};
+  if (SetDIBitsToDevice(dc, 0, 0, 479, 240, 0, 0, 0, 240, pixels, info, 0) ||
+      SetDIBitsToDevice(dc, 0, 0, 480, 240, 0, 0, 0, 240, 0, info, 0))
+    return 2;
+  if (SetDIBitsToDevice(dc, 0, 0, 480, 240, 0, 0, 0, 240, pixels, info, 0) != 240 ||
+      !ReleaseDC(window, dc))
+    return 3;
+  return 0;
+}
+
 void mainCRTStartup(void) {
   Handle dc;
   int level = 99;
@@ -157,6 +173,10 @@ void mainCRTStartup(void) {
       GetThreadDpiAwarenessContext() != old || GetDpiForSystem() != DPI ||
       GetWindowDpiAwarenessContext(helper) != (Handle)-1)
     ExitProcess(30);
+  worker = CreateThread(0, 0, present_from_worker, (void *)window, 0, 0);
+  if (!worker || WaitForSingleObject(worker, 5000) ||
+      !GetExitCodeThread(worker, &code) || code || !CloseHandle(worker))
+    ExitProcess(34);
   dc = GetDC(window);
   if (!dc || GetDeviceCaps(dc, 90) != DPI || GetDeviceCaps(dc, 8) != SCREEN_W)
     ExitProcess(17);

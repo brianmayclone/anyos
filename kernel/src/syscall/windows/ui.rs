@@ -1770,10 +1770,24 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
 fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs) -> Option<u64> {
     let (w, h) = (u32::try_from(regs.rdx).ok()?, u32::try_from(regs.r8).ok()?);
     let bytes = child_frame_bytes(w, h, root.capacity)?;
+    publish_worker_frame(pd, root, Some(hwnd), w, h, regs.r9, bytes, false)
+}
+
+// A rendering thread can hold a window DC while the UI thread resizes
+// or destroys the window. Snapshot caller pixels outside the desktop lock,
+// then validate the live target under that lock before each publication.
+fn publish_worker_frame(
+    pd: u64,
+    root: WindowState,
+    child: Option<u32>,
+    w: u32,
+    h: u32,
+    bits: u64,
+    bytes: usize,
+    bottom_up: bool,
+) -> Option<u64> {
     let len = PIXELS + bytes;
-    // Snapshot user pixels before taking the desktop lock. The source may
-    // change while waiting for the renderer to release the previous frame.
-    let pixels = helpers::copy_user_bytes(regs.r9, bytes, root.capacity - PIXELS)?;
+    let pixels = helpers::copy_user_bytes(bits, bytes, root.capacity - PIXELS)?;
     for _ in 0..200 {
         if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
@@ -1781,30 +1795,42 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
         // Recheck the live mapping and the child after each sleep. The owner
         // removes the root under this lock before unmapping its shared buffer.
         let result = desktop(pd, |d| {
-            if !d.windows.iter().any(|w| w.shm == root.shm && w.address == root.address &&
-                !w.close_sent && w.quit.is_none()) ||
-                !d.children.iter().any(|c| c.hwnd == hwnd && c.owner == root.owner)
+            if !d.windows.iter().any(|live| live.shm == root.shm && live.owner == root.owner &&
+                live.address == root.address && live.capacity >= len &&
+                (child.is_some() || (live.width == w && live.height == h)) &&
+                !live.close_sent && live.quit.is_none()) ||
+                child.is_some_and(|hwnd| !d.children.iter().any(|c| c.hwnd == hwnd && c.owner == root.owner))
             {
                 return None;
             }
             let surface = unsafe { &*(root.address as *const Surface) };
-            if surface.frame_protocol.load(Ordering::Acquire) != 1 ||
-                surface.closed.load(Ordering::Acquire) != 0
-            {
+            if surface.closed.load(Ordering::Acquire) != 0 {
                 return None;
+            }
+            // CreateWindow may return while wxeui is still negotiating
+            // the caption. Let the host initialize before its first frame.
+            if surface.frame_protocol.load(Ordering::Acquire) != 1 {
+                return if child.is_none() { Some(0) } else { None };
             }
             if surface.frame_ready.compare_exchange(0, FRAME_WRITING,
                 Ordering::Acquire, Ordering::Relaxed).is_err()
             {
                 return Some(0);
             }
+            let dest = (root.address as usize + PIXELS) as *mut u8;
             unsafe {
-                core::ptr::copy_nonoverlapping(pixels.as_ptr(),
-                    (root.address as usize + PIXELS) as *mut u8, pixels.len());
+                if bottom_up {
+                    let stride = w as usize * 4;
+                    for (i, row) in pixels.chunks_exact(stride).rev().enumerate() {
+                        core::ptr::copy_nonoverlapping(row.as_ptr(), dest.add(i * stride), stride);
+                    }
+                } else {
+                    core::ptr::copy_nonoverlapping(pixels.as_ptr(), dest, pixels.len());
+                }
             }
-            surface.frame_child.store(hwnd, Ordering::Relaxed);
+            surface.frame_child.store(child.unwrap_or(0), Ordering::Relaxed);
             surface.frame_size.store(w | (h << 16), Ordering::Relaxed);
-            surface.frame_ready.store(FRAME_CHILD, Ordering::Release);
+            surface.frame_ready.store(if child.is_some() { FRAME_CHILD } else { FRAME_ROOT }, Ordering::Release);
             Some(1)
         })??;
         if result == 1 { return Some(result); }
@@ -1815,7 +1841,7 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
 
 /// SetDIBitsToDevice for an entire BI_RGB 32-bit DIB. The sign of biHeight
 /// distinguishes a top-down DIB from Windows' default bottom-up format.
-fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
+fn dib_source(s: WindowState, regs: &SyscallRegs) -> Option<(u64, bool)> {
     if s.width == 0 || s.height == 0 || surface_size(s.width, s.height)? > s.capacity {
         return None;
     }
@@ -1849,6 +1875,14 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
     {
         return None;
     }
+    Some((bits, h > 0))
+}
+
+fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
+    let (bits, bottom_up) = dib_source(s, regs)?;
+    let stride = s.width as usize * 4;
+    let bytes = stride * s.height as usize;
+    let dest = s.address + PIXELS as u64;
     for _ in 0..200 {
         if surface.closed.load(Ordering::Acquire) != 0 {
             return None;
@@ -1861,7 +1895,7 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
         };
         if ready {
             unsafe {
-                if h < 0 {
+                if !bottom_up {
                     core::ptr::copy_nonoverlapping(bits as *const u8, dest as *mut u8, bytes);
                 } else {
                     for row in (0..bytes).step_by(stride) {
@@ -2175,6 +2209,19 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some((mut s, tray, watched, pointers, clipboard)) = snapshot(pd, target) else { return 0 };
     if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS) {
         if let Some(result) = renderer_child(pd, nr, regs) { return result; }
+    }
+    // GetDC(hwnd) and a complete DIB transfer are usable by a renderer
+    // without its own message loop. Never borrow the owner's command slot.
+    if matches!(nr, GET_DC | BLIT) && (2..0x4000_0000).contains(&target) && target != s.shm as u64 {
+        let root = desktop(pd, |d| d.windows.iter().copied().find(|win| {
+            win.shm as u64 == target && win.host != 0 && !win.close_sent && win.quit.is_none()
+        })).flatten();
+        let Some(root) = root else { return 0 };
+        if nr == GET_DC { return target; }
+        let Some((bits, bottom_up)) = dib_source(root, regs) else { return 0 };
+        let bytes = root.width as usize * root.height as usize * 4;
+        return publish_worker_frame(pd, root, None, root.width, root.height, bits, bytes, bottom_up)
+            .map_or(0, |_| u64::from(root.height));
     }
     if nr == TRY_MESSAGE && clipboard != 0 {
         if let Some(status) = formats::poll(pd, clipboard, regs.r10) {
