@@ -7,8 +7,8 @@ use anyos_std::ipc;
 // ── GPU Command Types ───────────────────────────────────────────────────────
 
 pub(crate) const GPU_UPDATE: u32 = 1;
-#[allow(dead_code)]
-pub(crate) const GPU_RECT_FILL: u32 = 2;
+const GPU_RECT_FILL: u32 = 2;
+const GPU_RECT_COPY: u32 = 3;
 pub(crate) const GPU_CURSOR_MOVE: u32 = 4;
 pub(crate) const GPU_CURSOR_SHOW: u32 = 5;
 pub(crate) const GPU_DEFINE_CURSOR: u32 = 6;
@@ -170,6 +170,72 @@ impl Compositor {
         // damage region when many clients present in the same frame.
         for batch in cmds.chunks(256) {
             ipc::gpu_command(batch);
+        }
+    }
+
+    /// Keep CPU composition authoritative. Only offload a verified solid
+    /// area or a pair of identical, disjoint rows of pixels. Reading the
+    /// WC aperture to discover duplicates would be much slower than copying.
+    pub(super) fn try_live_blit(&mut self, r: Rect) -> bool {
+        let (w, h) = (r.width, r.height);
+        if w < 64
+            || h < 2
+            || u64::from(w) * u64::from(h) < 32768
+            || self.fb_pitch / 4 < self.fb_width
+            || self.fb_ptr.is_null()
+        {
+            return false;
+        }
+        let (x, y) = (r.x as u32, r.y as u32);
+        let stride = self.fb_width as usize;
+        let row = |i: u32| {
+            let p = (y + i) as usize * stride + x as usize;
+            &self.back_buffer[p..p + w as usize]
+        };
+        let first = row(0)[0];
+        let probes = [0, h / 2, h - 1];
+        let solid = probes.iter().all(|&i| {
+            let pixels = row(i);
+            [0, w / 2, w - 1]
+                .iter()
+                .all(|&j| pixels[j as usize] == first)
+        }) && (0..h).all(|i| row(i).iter().all(|&p| p == first));
+        let cmd = if solid {
+            [GPU_RECT_FILL, x, y, w, h, first, 0, 0, 1]
+        } else if h % 2 == 0
+            && row(0) == row(h / 2)
+            && row(h / 2 - 1) == row(h - 1)
+            && (1..h / 2 - 1).all(|i| row(i) == row(i + h / 2))
+        {
+            // Upload the first half once. The second half's source is
+            // now known even if a cursor or overlay changed last frame.
+            unsafe {
+                super::scanout::copy_rotated_to_fb(
+                    &self.back_buffer,
+                    self.fb_width,
+                    self.fb_height,
+                    self.fb_ptr,
+                    self.fb_pitch / 4,
+                    0,
+                    Rect::new(r.x, r.y, w, h / 2),
+                );
+            }
+            self.vram_dirty = true;
+            [GPU_RECT_COPY, x, y, x, y + h / 2, w, h / 2, 0, 1]
+        } else {
+            return false;
+        };
+        // Flush earlier CPU writes, including the freshly uploaded source.
+        // On contention or a rejected/failed operation flush_region writes
+        // the complete rectangle itself before publishing the frame.
+        self.prepare_flush();
+        match ipc::gpu_command(&[cmd]) {
+            1 => true,
+            u32::MAX => {
+                self.live_blits = false;
+                false
+            }
+            _ => false,
         }
     }
 

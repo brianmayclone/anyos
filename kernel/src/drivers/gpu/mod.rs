@@ -1044,6 +1044,34 @@ pub unsafe fn force_unlock_gpu() {
     GPU.force_unlock();
 }
 
+/// Fast path for a single compositor blit. The caller still owns the
+/// software frame and can copy it immediately if another GPU job is active.
+pub(crate) fn try_scanout_blit(cmd: [u32; 9]) -> u32 {
+    let Some(mut devices) = try_lock_gpu() else {
+        return if is_gpu_poisoned() { u32::MAX } else { 0 };
+    };
+    let Some(driver) = devices.display.as_deref_mut() else {
+        return u32::MAX;
+    };
+    if is_gpu_poisoned()
+        || !validate_gpu_vtable(driver)
+        || !driver.live_scanout()
+        || !driver.has_accel()
+    {
+        return u32::MAX;
+    }
+    let done = match cmd[0] {
+        2 => driver.accel_fill_rect(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5]),
+        3 => driver.accel_copy_rect(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6]),
+        _ => false,
+    };
+    if !done && !driver.has_accel() {
+        u32::MAX
+    } else {
+        done as u32
+    }
+}
+
 /// Non-blocking GPU access (for use during panic/RSOD where yielding is not safe).
 ///
 /// Returns `Some(guard)` only if the mutex is currently free and not poisoned.

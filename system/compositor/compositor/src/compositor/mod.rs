@@ -197,6 +197,7 @@ pub struct Compositor {
     pub(crate) vram_dirty: bool,
     /// Firmware display scans out our WC stores without a GPU notification.
     pub(crate) live_scanout: bool,
+    pub(crate) live_blits: bool,
 
     /// GPU DMA mode: back_buffer is registered as a GMR, no memcpy to VRAM needed.
     pub(crate) gmr_active: bool,
@@ -219,6 +220,7 @@ impl Compositor {
         };
         let mut primary = Output::primary_view(fb_ptr, logical_w, logical_h, pitch);
         primary.rotation = rotation;
+        let live_scanout = pitch.checked_mul(height).is_some_and(anyos_std::ipc::gpu_live_scanout);
         Compositor {
             #[cfg(not(test))]
             glass: glass::Glass::new(),
@@ -247,7 +249,8 @@ impl Compositor {
             blur_generation: 1,
             compositing_damage: Vec::with_capacity(32),
             vram_dirty: false,
-            live_scanout: pitch.checked_mul(height).is_some_and(anyos_std::ipc::gpu_live_scanout),
+            live_scanout,
+            live_blits: live_scanout && anyos_std::ui::window::gpu_has_accel(),
             gmr_active: false,
         }
     }
@@ -1267,6 +1270,12 @@ impl Compositor {
         }
         let rotation = self.outputs.first().map_or(0, |o| o.rotation);
         let stride = self.fb_pitch / 4;
+        if self.live_blits && rotation == 0 && !self.hw_double_buffer && y_offset == 0 {
+            let clipped = rect.clip_to_screen(self.fb_width, self.fb_height);
+            if self.try_live_blit(clipped) {
+                return clipped;
+            }
+        }
         let output = unsafe {
             copy_rotated_to_fb(
                 &self.back_buffer,
@@ -1309,6 +1318,7 @@ impl Compositor {
         self.fb_pitch = new_pitch;
         let native_height = if rotation & 1 == 0 { new_height } else { new_width };
         self.live_scanout = new_pitch.checked_mul(native_height).is_some_and(anyos_std::ipc::gpu_live_scanout);
+        self.live_blits = self.live_scanout && anyos_std::ui::window::gpu_has_accel();
         self.back_buffer = unsafe {
             BackBuffer::new(self.fb_ptr, new_width, new_height, new_pitch, rotation)
         };

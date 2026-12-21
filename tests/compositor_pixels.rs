@@ -14,7 +14,15 @@ pub mod desktop {
         }
     }
 }
+pub mod ui {
+    pub mod window {
+        pub fn gpu_has_accel() -> bool {
+            crate::ipc::BLITTER.get().is_some()
+        }
+    }
+}
 pub mod ipc {
+    thread_local!(pub static BLITTER: std::cell::Cell<Option<fn([u32;9])->u32>> = const {std::cell::Cell::new(None)});
     thread_local!(pub static LIVE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)});
     pub fn gpu_live_scanout(_: u32) -> bool {
         LIVE.get()
@@ -26,8 +34,9 @@ pub mod ipc {
     pub fn gpu_register_backbuffer(_: u64, _: u32) -> u32 {
         1
     }
-    pub fn gpu_command(_: &[[u32; 9]]) {
-        unreachable!()
+    pub fn gpu_command(commands: &[[u32; 9]]) -> u32 {
+        assert_eq!(commands.len(), 1);
+        BLITTER.get().unwrap()(commands[0])
     }
     pub fn gpu_vram_size() -> u32 {
         0
@@ -615,4 +624,85 @@ fn direct_window_edges_match_full_repaint_over_repeated_frames() {
         assert!(c.compose());
         assert!(actual[..] == c.back_buffer[..], "frame {frame}");
     }
+}
+
+#[test]
+fn live_scanout_blits_preserve_clipping_padding_and_fallback() {
+    use std::cell::Cell;
+    const STRIDE: usize = 336;
+    const W: usize = 320;
+    const H: usize = 240;
+    thread_local! {
+        static FB: Cell<*mut u32> = const {Cell::new(std::ptr::null_mut())};
+        static LAST: Cell<u32> = const {Cell::new(0)};
+        static STATUS: Cell<u32> = const {Cell::new(1)};
+    }
+    fn emulate(cmd: [u32; 9]) -> u32 {
+        let [kind, x, y, a, b, c, d, _, flags] = cmd.map(|v| v as usize);
+        assert_eq!(flags, 1);
+        LAST.set(kind as u32);
+        if STATUS.get() != 1 {
+            return STATUS.get();
+        }
+        // The compositor owns a raw pointer to this allocation. No test
+        // reference overlaps this synchronous mock driver call.
+        let fb = unsafe { std::slice::from_raw_parts_mut(FB.get(), STRIDE * H) };
+        match kind {
+            2 => {
+                for i in y..y + b {
+                    fb[i * STRIDE + x..i * STRIDE + x + a].fill(c as u32);
+                }
+            }
+            3 => {
+                for i in 0..d {
+                    let src = (y + i) * STRIDE + x;
+                    fb.copy_within(src..src + c, (b + i) * STRIDE + a);
+                }
+            }
+            _ => panic!(),
+        }
+        1
+    }
+    ipc::LIVE.set(true);
+    ipc::BLITTER.set(Some(emulate));
+    let mut fb = vec![SENTINEL; STRIDE * H];
+    FB.set(fb.as_mut_ptr());
+    let mut comp = Compositor::new(fb.as_mut_ptr(), W as u32, H as u32, STRIDE as u32 * 4);
+    let rect = Rect::new(-8, 8, 300, 224);
+    for (status, operation, variant) in [
+        (1, 2, 0),
+        (1, 3, 1),
+        (1, 0, 2),
+        (0, 3, 1),
+        (1, 2, 0),
+        (u32::MAX, 2, 0),
+        (1, 0, 0),
+    ] {
+        fb.fill(SENTINEL);
+        STATUS.set(status);
+        LAST.set(0);
+        comp.back_buffer.fill(0xff754723);
+        if variant == 1 {
+            for y in 0..H {
+                comp.back_buffer[y * W + 70] = y as u32 % 112;
+            }
+        } else if variant == 2 {
+            comp.back_buffer[35 * W + 70] = 123;
+        }
+        comp.flush_region(&rect, 0);
+        assert_eq!(LAST.get(), operation);
+        for y in 0..H {
+            for x in 0..STRIDE {
+                let expected = if (8..232).contains(&y) && x < 292 {
+                    comp.back_buffer[y * W + x]
+                } else {
+                    SENTINEL
+                };
+                assert_eq!(fb[y * STRIDE + x], expected, "x={x} y={y}");
+            }
+        }
+    }
+    ipc::BLITTER.set(None);
+    ipc::LIVE.set(false);
+    FB.set(std::ptr::null_mut());
 }

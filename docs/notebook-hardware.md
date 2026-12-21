@@ -123,8 +123,13 @@ establish which GPU can render or encode video.
 | Path | Current evidence | Remaining check |
 | --- | --- | --- |
 | Intel HD, selected Sandy Bridge and Ivy Bridge IDs | The [native driver](../drivers/gpu/intel/native.rs) checks PCI ownership, the active display, DMA translation and graphics memory. It requests Forcewake and reserves GGTT pages for the blitter. The [submission tests](../tests/graphics/intel_bcs.rs) use a register model. | Verify completion and pixel readback for fills and copies on physical adapters. The Bochs VGA boot confirmed CPU fallback only. |
-| Intel Gen8/9 | [Command packets](../drivers/gpu/intel/blt.rs) have encoding tests. | Native submission is still missing. A display or packet test cannot establish 3D support. |
+| Intel Gen8/9, selected Broadwell through Comet Lake devices | [Execlists](../drivers/gpu/intel/execlists.rs) submit commands with a private context and page tables. [Model tests](../tests/graphics/intel_blt.md) check completion and recovery. | Verify ownership, submission and pixel readback on physical hardware. Native 3D remains open. |
 | AMD and NVIDIA | The firmware display can remain active. [Device diagnostics](gpu-initialisierung.md) distinguish firmware staging, initialization and encoding. | Confirm each operation on the specific GPU and driver combination. |
+
+After a successful blitter probe, the compositor can fill solid regions
+and copy identical halves on unrotated live displays. [RAM framebuffer
+tests](../tests/compositor_pixels.rs) check clipping, pitch padding, busy
+devices and CPU recovery when acceleration becomes unavailable.
 
 Run `gpuinfo --adapters` to identify the display and render devices. Use
 `gpuinfo --gpu 1 --test` with the desired index to test a renderer in a new

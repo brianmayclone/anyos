@@ -316,11 +316,14 @@ pub fn sys_gpu_info(buf_ptr: u64, buf_len: u32) -> u32 {
 
 /// SYS_GPU_HAS_ACCEL: Query if GPU acceleration is available.
 pub fn sys_gpu_has_accel() -> u32 {
-    use core::sync::atomic::Ordering;
-    if crate::GPU_ACCEL.load(Ordering::Relaxed) {
-        1
-    } else {
-        0
+    #[cfg(target_arch = "x86_64")]
+    {
+        // A failed hardware self-check or lost lease revokes acceleration.
+        crate::drivers::gpu::with_gpu(|g| g.has_accel() as u32).unwrap_or(0)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        crate::GPU_ACCEL.load(core::sync::atomic::Ordering::Relaxed) as u32
     }
 }
 
@@ -649,6 +652,16 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
         Some(v) => v,
         None => return 0,
     };
+    // A single FILL/COPY with flags (word 8) = 1 is synchronous on a
+    // live framebuffer. Never wait for the GPU mutex with the compositor
+    // lock held. Zero asks for an immediate CPU retry, MAX retires the path.
+    if count == 1 && raw[32..36] == 1u32.to_le_bytes() {
+        let cmd: [u32; 9] =
+            core::array::from_fn(|i| u32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap()));
+        if matches!(cmd[0], 2 | 3) {
+            return crate::drivers::gpu::try_scanout_blit(cmd);
+        }
+    }
     let mut last_cmd_type = 0u32;
 
     // Decode the immutable kernel copy in place. Keep disjoint updates
