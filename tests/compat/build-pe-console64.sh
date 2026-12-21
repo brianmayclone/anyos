@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetModuleHandleW SleepEx GetTickCount ExitProcess GetLastError SetConsoleCtrlHandler >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetModuleHandleW SleepEx GetTickCount ExitProcess GetLastError SetConsoleCtrlHandler GetStdHandle WriteConsoleW >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY shlwapi.dll' EXPORTS PathCanonicalizeA PathFindExtensionW PathRemoveExtensionW PathAppendW PathRemoveFileSpecW PathCombineW UrlUnescapeA PathCommonPrefixW PathFindFileNameW >"$work/shlwapi.def"
 for dll in kernel32 shlwapi; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
