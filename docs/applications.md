@@ -73,9 +73,11 @@ specific manifest. For example, if a folder contains both `Cargo.toml` and
 `demo.csproj`, select `demo.csproj` to open the C# project. AnyCode remembers
 the selected manifest when you reopen the project.
 
-Open **Toolchains** to check which tools AnyCode found. Detection reads files
+The [start page](../assets/screenshots/anyos-studio-home.png) lists installed tools by environment.
+Choose **Show missing** to see additional tools for that environment. Detection reads files
 without starting the tool or installing dependencies. Press **F7** to build
-and check **Output** for the result.
+or **F5** to run the selected target. Check **Output** for the result.
+**Shift+F5** stops the running task.
 
 | Workspace | Tool selection |
 |---|---|
@@ -89,8 +91,18 @@ is outside that filesystem. For a Windows build, open a project under
 `/System/var/wxe/drive_c/`. AnyCode looks for the SDK in
 `C:\Program Files\dotnet\sdk`. A runtime alone cannot build projects.
 
-The LXE Make workflow has been tested from the editor. Full builds using
-LXE Cargo, Node.js and the WXE .NET SDK still need verification.
+These workflows ran from the editor in an x86-64 anyOS guest with the
+corresponding LXE packages installed.
+
+| Open | Required tools for the example | Verified action |
+|---|---|---|
+| `Cargo.toml` | `cargo`, `rustc`, GCC and `libc6-dev` | Build and run a Rust binary without external crates |
+| `Makefile` | Make, `g++` and `libc6-dev` | Compile and link a C++ program, then run its `run` target |
+| `package.json` | `nodejs` | Launch `index.js` with Node.js |
+
+For C#, a selected `.csproj` remained active after reopening a folder that
+also contained `Cargo.toml`. A full build with the Windows .NET SDK in WXE
+has yet to be verified.
 
 ---
 
