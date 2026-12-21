@@ -69,6 +69,30 @@ CRT int fgetc(Stream *s) {
     return fread(&byte, 1, 1, s) ? byte : -1;
 }
 
+CRT char *fgets(char *buf, int capacity, Stream *s) {
+    if (!buf || !s || capacity < 1) {
+        crt_errno = 22;
+        return NULL;
+    }
+    _lock_file(s);
+    int used = 0;
+    while (used < capacity - 1) {
+        int ch = fgetc(s);
+        if (ch < 0) {
+            if (s->error || used == 0) {
+                _unlock_file(s);
+                return NULL;
+            }
+            break;
+        }
+        buf[used++] = (char)ch;
+        if (ch == '\n') break;
+    }
+    buf[used] = 0;
+    _unlock_file(s);
+    return buf;
+}
+
 CRT int ungetc(int c, Stream *s) {
     if (!s || c == -1)
         return -1;

@@ -23,6 +23,8 @@ IMPORT int _read(int, void *, unsigned);
 IMPORT int _write(int, const void *, unsigned);
 IMPORT int _close(int);
 IMPORT int64_t _lseeki64(int, int64_t, int);
+IMPORT int getc(void *);
+IMPORT char *fgets(char *, int, void *);
 IMPORT int fgetc(void *);
 IMPORT int ungetc(int, void *);
 IMPORT int ftell(void *);
@@ -47,6 +49,12 @@ static int test_ucrt_format(void) {
         __stdio_common_vfprintf(0, stream, "%d\n", NULL, number) != 3 ||
         fflush(stream) || fclose(stream))
         return 250;
+    if (_wfopen_s(&stream, file, L"rt") || !stream ||
+        fgets(bytes, 2, stream) != bytes || bytes[0] != 'x' || bytes[1] ||
+        getc(stream) != 'y' || fgets(bytes, sizeof bytes, stream) != bytes ||
+        bytes[0] != '4' || bytes[1] != '2' || bytes[2] != '\n' || bytes[3] ||
+        fgets(bytes, sizeof bytes, stream) || !feof(stream) || fclose(stream))
+        return 251;
     if (_wfopen_s(&stream, file, L"rb") || !stream ||
         fgetc(stream) != 'x' || ungetc('Q', stream) != 'Q' || ftell(stream) != 0 ||
         fgetc(stream) != 'Q' || fseek(stream, 0, 0) ||
