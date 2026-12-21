@@ -1235,6 +1235,38 @@ pub fn tpm2_start_method() -> Option<u32> {
     (sysinfo(15, &mut data) == 4).then(|| u32::from_le_bytes(data))
 }
 
+/// Static ACPI connector description. Capabilities are firmware declarations,
+/// not an active USB4 route, DisplayPort session or power contract.
+pub struct UsbCConnector {
+    pub controller: [u8; 3],
+    /// One-based root port numbers. Zero means no companion.
+    pub ports: [u8; 3],
+    pub kind: u8,
+    pub retimers: u8,
+    pub displayport: bool,
+    pub usb4: bool,
+    pub panel: u8,
+    pub group: u8,
+    pub position: u8,
+}
+
+pub fn usb_c_connectors() -> Option<alloc::vec::Vec<UsbCConnector>> {
+    let mut rows = [0; 32 * 12];
+    let count = sysinfo(19, &mut rows) as usize;
+    if count > 32 { return None; }
+    Some(rows.chunks_exact(12).take(count).map(|row| UsbCConnector {
+        controller: [row[0], row[1], row[2]],
+        ports: [row[3], row[4], row[5]],
+        kind: row[6],
+        retimers: row[7] & 3,
+        displayport: row[7] & 8 != 0,
+        usb4: row[7] & 16 != 0,
+        panel: row[8],
+        group: row[9],
+        position: row[10],
+    }).collect())
+}
+
 /// Present ACPI fans. An unreadable speed is distinct from a stopped fan.
 pub fn acpi_fans() -> Option<alloc::vec::Vec<Option<u32>>> {
     let mut data = [0; 16 * 4];

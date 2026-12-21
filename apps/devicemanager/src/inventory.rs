@@ -75,6 +75,57 @@ fn text(field: &[u8]) -> String {
     String::from_utf8_lossy(field.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
 }
 
+fn connectors(devices: &mut Vec<Device>, pci: &[sys::PciDeviceInfo], usb: &[sys::UsbInterfaceInfo]) {
+    let hosts: Vec<_> = pci.iter().filter(|p| p.class == [12, 3, 0x30]).collect();
+    for c in sys::usb_c_connectors().unwrap_or_default() {
+        let [bus, device, function] = c.controller;
+        if !hosts.iter().any(|p| [p.bus, p.device, p.function] == c.controller) {
+            continue;
+        }
+        let panel = match c.panel {
+            0 => t("Top", "Oben"),
+            1 => t("Bottom", "Unten"),
+            2 => t("Left", "Links"),
+            3 => t("Right", "Rechts"),
+            4 => t("Front", "Vorne"),
+            5 => t("Back", "Hinten"),
+            _ => t("Port", "Anschluss"),
+        };
+        let bdf = format!("{bus:02x}:{device:02x}.{function}");
+        let mut d = Device::new(
+            format!("usb-c-{bdf}-{}", c.ports[0]),
+            Class::Usb,
+            format!("USB-C · {panel} · {}", c.ports[0]),
+            Binding::Detected,
+        );
+        d.add(t("Source", "Quelle"), "ACPI _UPC / _PLD");
+        let mut modes = String::from("USB 2.0");
+        if c.kind != 8 { modes.push_str(" · SuperSpeed"); }
+        if c.usb4 { modes.push_str(" · USB4"); }
+        if c.displayport { modes.push_str(" · DP Alt Mode"); }
+        d.add(t("Firmware capabilities", "Firmware-Angaben"), modes);
+        d.add("xHCI", bdf);
+        d.add("Retimer", format!("{}", c.retimers));
+        let mut ports = String::new();
+        for port in c.ports.into_iter().filter(|&p| p != 0) {
+            if !ports.is_empty() { ports.push_str(", "); }
+            ports.push_str(&format!("{port}"));
+        }
+        d.add(t("Root ports", "Root-Ports"), ports);
+        // The current USB inventory has no controller BDF. Only show a live
+        // match on a single xHCI host and never treat a hub child as a root.
+        if hosts.len() == 1 {
+            for port in c.ports.into_iter().filter(|p| (1..=32).contains(p)) {
+                if let Some(u) = usb.iter().find(|u| u.controller == 3 && u.port == port) {
+                    d.add(t("USB device", "USB-Gerät"),
+                          format!("{:04X}:{:04X} · Port {port}", u.vendor, u.product));
+                }
+            }
+        }
+        devices.push(d);
+    }
+}
+
 fn hardware(devices: &mut Vec<Device>) {
     let pci = sys::pci_devices().unwrap_or_default();
     for p in &pci {
@@ -156,7 +207,9 @@ fn hardware(devices: &mut Vec<Device>) {
         }
     }
 
-    for u in sys::usb_interfaces_with_details().unwrap_or_default() {
+    let usb = sys::usb_interfaces_with_details().unwrap_or_default();
+    connectors(devices, &pci, &usb);
+    for u in usb {
         let ctrl = match u.controller {
             1 => "UHCI",
             2 => "EHCI",

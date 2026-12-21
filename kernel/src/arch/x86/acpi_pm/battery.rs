@@ -4,6 +4,8 @@
 //! Unsupported methods stay unknown. No firmware bytecode is executed.
 #[path = "../../../../../drivers/platform/acpi_fan.rs"]
 mod fan;
+#[path = "../../../../../drivers/platform/usb_c.rs"]
+mod usb_c;
 
 const UNKNOWN: u32 = u32::MAX;
 type Bytes<'a> = &'a [u8];
@@ -312,6 +314,7 @@ struct Battery {
     unit: Value,
 }
 pub struct Sources {
+    pub connectors: usb_c::Registry,
     fans: [Option<fan::Fan>; 16],
     batteries: [Option<Battery>; 8],
     adapter: Option<Value>,
@@ -319,6 +322,7 @@ pub struct Sources {
 impl Sources {
     pub const fn new() -> Self {
         Self {
+            connectors: usb_c::Registry::new(),
             fans: [None; 16],
             batteries: [None; 8],
             adapter: None,
@@ -332,6 +336,7 @@ impl Sources {
         {
             return;
         }
+        self.connectors.discover(&table[36..], 0);
         self.walk(&table[36..], &[], 0);
     }
     fn walk(&mut self, mut b: &[u8], ec: &[u8], depth: u8) {

@@ -976,6 +976,11 @@ fn read_ec(offset: u8) -> Option<u8> {
     Some(unsafe { inb(0x62) })
 }
 
+/// Static Type-C port records. No firmware access while sampling.
+pub fn usb_c_ports(out: &mut [u8]) -> usize {
+    SUPPLIES.lock().connectors.inventory(out)
+}
+
 /// Keep fan enumeration passive. Only constant status and speed values
 /// can be reported without triggering controller traffic from sysinfo.
 pub fn fans(out: &mut [u32; 16]) -> usize {

@@ -291,6 +291,19 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             n as u32
         }
         #[cfg(target_arch = "x86_64")]
+        19 => {
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
+            let mut rows = [0; 32 * 12];
+            let capacity = rows.len().min(buf_size as usize);
+            let count = crate::arch::x86::acpi_pm::usb_c_ports(&mut rows[..capacity]);
+            if count > 0 && !copy_to_user_bytes(buf_ptr, &rows[..count * 12], capacity) {
+                return u32::MAX;
+            }
+            count as u32
+        }
+        #[cfg(target_arch = "x86_64")]
         18 => {
             use crate::drivers::usb;
             if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {

@@ -136,3 +136,54 @@ original record as their prefix. The inspector uses the original commands
 on older kernels. The inventory excludes serial numbers, PCI BARs, DMA
 addresses and TPM control area addresses. See the
 [typed accessors](../libs/stdlib/src/sys.rs).
+
+### USB-C connectors on x86-64
+
+Search for `USB-C` in Device Manager. A connector reports its panel, host
+PCI address, root ports, retimer count and the capabilities declared by
+firmware. On systems with exactly one xHCI controller, **Refresh** also
+shows the vendor and product ID of an enumerated device on a matching root
+port. A missing device ID says nothing about charging or video activity.
+
+The [native decoder](../drivers/platform/usb_c.rs) reads static `_UPC` and
+`_PLD` values from checksummed DSDT and SSDT tables, following
+[ACPI 6.6 §9.12](https://uefi.org/sites/default/files/resources/ACPI_Spec_6.6.pdf#page=692).
+It follows a direct PCI controller under a segment-zero root bridge, a root
+hub with address zero and visible downstream ports. Identical location and
+capability descriptors on the same controller group USB 2 and SuperSpeed
+ports into one connector. The current reader accepts literals, local names
+and simple constant-return methods. Dynamic AML, cross-table references,
+PCI bridges and missing location data may leave connectors unlisted.
+
+`sysinfo(19)` requires the existing device capability. It returns up to
+32 records of 12 bytes. Each contains the controller bus, device, function,
+three one-based root-port slots (zero for unused), connector type, capability
+bits (retimer count in 0–1, DP Alt Mode in 3 and USB4 in 4), panel, group
+token, position and a reserved zero byte. Device Manager requires a matching
+xHCI PCI function and limits live associations to root ports 1–32.
+
+The firmware declarations do not establish an active USB4 link. UCSI
+mailbox commands, negotiated power and data roles, host-router management
+and USB3 or DisplayPort tunnel setup remain unverified and unimplemented.
+
+#### Reproduce the connector test
+
+With ACPICA iASL installed, run from the source root
+
+```sh
+mkdir -p build/usb-c-test
+iasl -p build/usb-c-test/ports tests/drivers/usb_c.asl
+USB_C_AML="$PWD/build/usb-c-test/ports.aml" rustc --edition 2021 --test tests/drivers/usb_c.rs -o build/usb-c-test/test
+build/usb-c-test/test
+```
+
+On an isolated test guest with PCI slot 7 available, add
+`-acpitable file=build/usb-c-test/ports.aml`,
+`-device qemu-xhci,addr=07.0,id=usb4,p2=4,p3=4` and
+`-device usb-tablet,bus=usb4.0,port=1,id=tablet`. The synthetic topology
+reports one left connector with ports 1 and 5. Check the tablet ID on
+port 5. Remove it with `device_del tablet` in the monitor and refresh.
+Only the device line should disappear. Reattach with
+`device_add usb-tablet,bus=usb4.0,port=1,id=tablet` and refresh again.
+This exercises enumeration and removal with a synthetic SSDT and virtual
+xHCI hardware. Physical USB-C docks still need separate testing.
