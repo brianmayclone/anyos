@@ -667,3 +667,102 @@ fn translated_keyboard_requires_bat_after_lost_scan_set_parameter_ack() {
     assert_eq!(io.keyboard_commands, [0xf5, 0xf0, 2, 0xff, 0xf4]);
     assert!(stages.contains(&"PS/2 scan set selection failed"));
 }
+
+// A diagnostic reads only pending controller bytes. Any controller command
+// or data write is a test failure, including on timeout and error paths.
+struct SpaceProbeIo {
+    input: VecDeque<(u8, u8)>,
+    polls: u64,
+    clock_running: bool,
+    idle_status: u8,
+}
+
+impl SpaceProbeIo {
+    fn new(input: &[(u8, u8)]) -> Self {
+        Self {
+            input: input.iter().copied().collect(),
+            polls: 0,
+            clock_running: true,
+            idle_status: 0,
+        }
+    }
+}
+
+impl ps2::Io for SpaceProbeIo {
+    fn status(&mut self) -> u8 {
+        self.polls += 1;
+        assert!(self.polls <= 50_000, "space probe exceeded polling budget");
+        self.input.front().map_or(self.idle_status, |entry| entry.0)
+    }
+
+    fn read_data(&mut self) -> u8 {
+        let (status, data) = self.input.pop_front().expect("read with no pending data");
+        assert_ne!(status & 1, 0, "read with empty output buffer");
+        data
+    }
+
+    fn write_command(&mut self, _: u8) {
+        panic!("space probe wrote a controller command");
+    }
+
+    fn write_data(&mut self, _: u8) {
+        panic!("space probe wrote controller data");
+    }
+
+    fn millis(&self) -> u64 {
+        if self.clock_running { self.polls * 100 } else { 0 }
+    }
+}
+
+#[test]
+fn space_probe_recognizes_translated_space_press_and_release() {
+    let mut io = SpaceProbeIo::new(&[(1, 0x39), (1, 0xb9)]);
+    assert!(ps2::space_probe(&mut io));
+    assert!(io.input.is_empty());
+}
+
+#[test]
+fn space_probe_rejects_incomplete_or_reversed_pair() {
+    for trace in [&[(1, 0x39)][..], &[(1, 0xb9)][..], &[(1, 0xb9), (1, 0x39)][..]] {
+        let mut io = SpaceProbeIo::new(trace);
+        assert!(!ps2::space_probe(&mut io));
+    }
+}
+
+#[test]
+fn space_probe_ignores_auxiliary_and_corrupted_bytes() {
+    for bad_status in [0x21, 0x41, 0x81] {
+        for trace in [
+            [(bad_status, 0x39), (1, 0xb9)],
+            [(1, 0x39), (bad_status, 0xb9)],
+            [(bad_status, 0x39), (bad_status, 0xb9)],
+        ] {
+            let mut io = SpaceProbeIo::new(&trace);
+            assert!(!ps2::space_probe(&mut io), "status {bad_status:#x}");
+        }
+    }
+}
+
+#[test]
+fn space_probe_rejects_acknowledgement_and_other_scancodes() {
+    let mut io = SpaceProbeIo::new(&[(1, 0xfa), (1, 0xaa), (1, 0x1c), (1, 0x9c)]);
+    assert!(!ps2::space_probe(&mut io));
+}
+
+#[test]
+fn space_probe_idle_timeout_and_frozen_clock_are_bounded() {
+    let mut io = SpaceProbeIo::new(&[]);
+    assert!(!ps2::space_probe(&mut io));
+    assert!(io.polls <= 21, "probe did not respect advancing clock");
+
+    let mut io = SpaceProbeIo::new(&[]);
+    io.clock_running = false;
+    assert!(!ps2::space_probe(&mut io));
+}
+
+#[test]
+fn space_probe_handles_absent_controller_without_reading_data() {
+    let mut io = SpaceProbeIo::new(&[]);
+    io.idle_status = 0xff;
+    assert!(!ps2::space_probe(&mut io));
+}

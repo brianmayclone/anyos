@@ -85,7 +85,17 @@ impl lpss::Config for PciConfig {
     fn wait_ms(&self, ms: u32) { sleep(ms); }
 }
 
-struct Controller(DeviceMapping, #[allow(dead_code)] Option<lpss::Lease<PciConfig>>);
+struct Controller(DeviceMapping, #[allow(dead_code)] Option<lpss::Lease<PciConfig>>,
+    Option<designware::LpssState>);
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        // Release our core before unmapping or disabling PCI decoding.
+        if let Some(state) = self.2.take() {
+            state.restore(self);
+        }
+    }
+}
 impl designware::Registers for Controller {
     fn read(&mut self, reg: u32) -> u32 {
         unsafe { core::ptr::read_volatile((self.0.base() + u64::from(reg)) as *const u32) }
@@ -137,7 +147,7 @@ fn conflicts(address: u64) -> bool {
     })
 }
 
-fn controller(p: &pci::PciDevice) -> Option<Controller> {
+fn controller(p: &pci::PciDevice, hz: u32) -> Option<Controller> {
     if !designware::intel_i2c(p.vendor_id, p.device_id) {
         return None;
     }
@@ -193,7 +203,19 @@ fn controller(p: &pci::PciDevice) -> Option<Controller> {
         }
     };
     crate::serial_verbose_println!("I2C-HID: LPSS PCI access enabled {:#x}", address);
-    let mut controller = Controller(mapping, Some(lease));
+    let mut controller = Controller(mapping, Some(lease), None);
+    if restore && hz == 400_000 && controller.read(0x204) == 0 {
+        let caps = controller.read(0x2fc);
+        let state = match designware::start_lpss(&mut controller) {
+            Ok(state) => state,
+            Err(reason) => {
+                crate::serial_verbose_println!("I2C-HID: {} caps={:08x}", reason, caps);
+                return None;
+            }
+        };
+        controller.2 = Some(state);
+        crate::serial_verbose_println!("I2C-HID: LPSS reset released caps={:08x}", caps);
+    }
     let dw = &mut controller;
     use designware::Registers;
     let (ty, en, status, dma, high, low, reset) = (dw.read(0xfc), dw.read(0x6c),
@@ -343,13 +365,13 @@ fn run(t: pad_aml::Device) -> Option<()> {
         if !anyos_pad_amd_platform() {
             return None;
         }
-        (None, Controller(DeviceMapping::new(u64::from(base), 4096)?, None))
+        (None, Controller(DeviceMapping::new(u64::from(base), 4096)?, None, None))
     } else {
         let Some(pci) = unclaimed_controller(t.slot, t.function) else {
             crate::serial_verbose_println!("I2C-HID: LPSS controller no longer unclaimed");
             return None;
         };
-        let bus = controller(&pci)?;
+        let bus = controller(&pci, t.hz)?;
         (Some(pci), bus)
     };
     let mut arbiter = if t.arbitrated {

@@ -475,3 +475,29 @@ impl<T: Io> Controller<'_, T> {
 pub(crate) fn should_probe(disabled: bool, absent: bool, uefi: bool, aml: bool, requested: bool) -> bool {
     !disabled && (!absent || uefi || aml || requested)
 }
+
+/// Observe both edges of translated Space before touching the controller.
+/// Ignore command replies, stale releases, AUX data and corrupted bytes.
+pub(crate) fn space_probe(io: &mut impl Io) -> bool {
+    let start = io.millis();
+    let mut pressed = false;
+    for _ in 0..50_000 {
+        let status = io.status();
+        if status == 0xff || io.millis().wrapping_sub(start) >= 2000 {
+            break;
+        }
+        if status & 1 != 0 {
+            let byte = io.read_data();
+            if status & 0xe0 == 0 {
+                if pressed && byte == 0xb9 {
+                    return true;
+                }
+                pressed = byte == 0x39;
+            } else {
+                pressed = false;
+            }
+        }
+        io.config_read_delay();
+    }
+    false
+}

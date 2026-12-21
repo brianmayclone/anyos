@@ -2449,7 +2449,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. LOQ input pending hardware verification.",
+    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
@@ -2675,7 +2675,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. No general BAR allocator. Physical input unverified.",
+    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. For a restored 51e8 in reset, K releases the I2C core and configures fast-mode timing. No general BAR allocator. Physical input unverified.",
     "source": "kernel/src/drivers/input/i2c_hid/designware.rs",
     "evidence": [
       "tests/drivers/i2c_hid.rs",

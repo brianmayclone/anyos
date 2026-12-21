@@ -206,6 +206,23 @@ pub(crate) fn retry_acpi_keyboard() {
     }
 }
 
+// Only sample the firmware AT endpoint on the explicit K path.
+static EARLY_SPACE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+pub(super) fn early_space_probe() {
+    use core::sync::atomic::Ordering::Relaxed;
+    if crate::boot::PROBE_PS2.load(Relaxed)
+        && arch::x86::pit::tsc_hz() != 0
+        && crate::boot::UEFI_AT_KEYBOARD.load(Relaxed)
+        && !crate::boot::NO_PS2.load(Relaxed)
+        && drivers::pci::pci_config_read32(0, 0x15, 0, 0) == 0x51e8_8086
+    {
+        drivers::rsod::stage(&"1/2 Tap SPACE repeatedly on built-in keyboard");
+        let found = drivers::input::ps2::space_probe(&mut Ps2Io);
+        EARLY_SPACE.store(1 + u8::from(found), Relaxed);
+    }
+}
+
 fn register_input_irqs(has_acpi: bool, dynamic: bool) {
     let disabled = crate::boot::NO_PS2.load(core::sync::atomic::Ordering::Relaxed);
     let fadt = arch::x86::acpi_pm::get_fadt();
@@ -216,6 +233,7 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
     let probe = drivers::input::ps2::should_probe(disabled, absent, uefi, aml || dynamic, requested);
     crate::serial_verbose_println!("[BOOT] PS/2 FADT absent={} UEFI keyboard={} AML keyboard={} requested={}", absent, uefi, aml || dynamic, requested);
     let mut detected = (false, false);
+    let mut preserve = false;
     let mut keyboard = false;
     let mut mouse = false;
     if !probe {
@@ -235,7 +253,18 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
         let keyboard_registered = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
         let mouse_registered = arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
         let handoff = (requested && uefi) || dynamic;
-        let devices = if handoff {
+        let early = EARLY_SPACE.swap(0, core::sync::atomic::Ordering::Relaxed);
+        if handoff && early != 0 {
+            drivers::rsod::stage(&"2/2 Tap SPACE repeatedly on built-in keyboard");
+            preserve = drivers::input::ps2::space_probe(&mut Ps2Io);
+            crate::serial_verbose_println!(
+                "PS/2 SPACE before ACPI={} after PCI={}", early == 2, preserve);
+        }
+        let devices = if preserve {
+            // The firmware setup already delivers translated keys.
+            // Leave both clocks and scanning untouched.
+            Some(drivers::input::ps2::Devices { keyboard: true, mouse: None })
+        } else if handoff {
             serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX first)");
             drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |stage| {
                 drivers::rsod::stage(stage);
@@ -287,7 +316,7 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
         unmask(12);
     }
     // A full IRQ chain can still use the timer-driven fallback.
-    drivers::input::legacy::request_late_enable((requested && uefi || dynamic) && detected.0);
+    drivers::input::legacy::request_late_enable(!preserve && (requested && uefi || dynamic) && detected.0);
     drivers::input::legacy::service();
 }
 
@@ -299,6 +328,8 @@ impl drivers::input::ps2::Io for Ps2Io {
     }
 
     fn config_read_delay(&mut self) {
+        // A stalled PIT before IRQ setup cannot time a per-sample wait.
+        if arch::x86::pit::tsc_hz() == 0 { return; }
         // Like Linux i8042, allow 50 us between command-byte reads.
         // Bound the delay even when the boot time source stops.
         let start = arch::x86::pit::elapsed_100ns();
