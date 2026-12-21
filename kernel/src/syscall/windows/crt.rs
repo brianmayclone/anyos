@@ -87,16 +87,11 @@ pub(super) fn wxe_heap_free(ptr: u64) -> u64 {
     if ptr == 0 {
         return 1;
     }
-    if let Some(empty) = small_heap::release(ptr) {
-        if empty {
-            unmap(ptr & !(PAGE_SIZE - 1), PAGE_SIZE);
-        }
-        return 1;
+    match small_heap::release(ptr) {
+        Some(Some((base, bytes))) => unmap(base, bytes),
+        Some(None) => {}
+        None => return 0,
     }
-    let Some(size) = small_heap::release_large(ptr) else {
-        return 0;
-    };
-    unmap(ptr, align_up(size, PAGE_SIZE));
     1
 }
 
