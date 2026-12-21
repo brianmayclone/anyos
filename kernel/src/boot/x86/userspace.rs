@@ -9,7 +9,7 @@ use crate::task;
 use alloc::string::String;
 use core::sync::atomic::Ordering;
 
-pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
+pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     let Some(framebuffer) = drivers::framebuffer::info() else {
         serial_println!("FATAL: No framebuffer available, cannot start userspace.");
         loop {
@@ -28,6 +28,7 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
     }
 
     log_gpu_driver();
+    log_display_routes(boot_info);
     apply_requested_resolution();
     auto_apply_native_resolution();
 
@@ -74,6 +75,24 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
 
     crate::drivers::rsod::finish_boot();
     task::scheduler::run();
+}
+
+fn log_display_routes(boot_info: &BootInfo) {
+    // GPU initialization can replace the firmware framebuffer. Its live
+    // ownership no longer identifies the original GOP PCI function.
+    let owner = boot_info.gop_owner();
+    let pci = drivers::pci::devices();
+    let hosts = pci.iter()
+        .filter(|d| (d.class_code, d.subclass, d.prog_if) == (12, 3, 0x40))
+        .count();
+    serial_println!("[USB4] PCI host interfaces: {}, native connection manager inactive", hosts);
+    for d in pci.iter().filter(|d| d.class_code == 3) {
+        serial_println!(
+            "[DP] graphics {:02x}:{:02x}.{} {:04x}:{:04x} GOP owner={}",
+            d.bus, d.device, d.function, d.vendor_id, d.device_id,
+            owner == Some((d.bus, d.device, d.function))
+        );
+    }
 }
 
 fn log_gpu_driver() {

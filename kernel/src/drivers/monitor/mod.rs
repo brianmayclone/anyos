@@ -274,18 +274,6 @@ pub fn detect_and_register() {
 
     let mut found = 0u32;
     let mut skip_boot = false;
-    #[cfg(target_arch = "x86_64")]
-    {
-        let pci = crate::drivers::pci::devices();
-        let hosts = pci.iter().filter(|d| (d.class_code, d.subclass, d.prog_if) == (12, 3, 0x40)).count();
-        crate::serial_println!("[USB4] PCI host interfaces: {}, native connection manager inactive", hosts);
-        for d in pci.iter().filter(|d| d.class_code == 3) {
-            crate::serial_println!("[DP] graphics {:02x}:{:02x}.{} {:04x}:{:04x} GOP owner={}",
-                d.bus, d.device, d.function, d.vendor_id, d.device_id,
-                crate::drivers::framebuffer::info().and_then(|f| f.gop_owner) == Some((d.bus,d.device,d.function)));
-        }
-    }
-
     // 1. Query GPU driver for connected displays and their EDID.
     let display_count = crate::drivers::gpu::with_gpu(|g| g.display_count()).unwrap_or(1);
 
