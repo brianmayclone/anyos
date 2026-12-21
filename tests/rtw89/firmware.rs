@@ -1,6 +1,22 @@
 //! Host test for the packaged RTL8852BE firmware and its download protocol.
 extern crate alloc;
 
+#[path = "../../kernel/src/crypto/sha256.rs"]
+pub mod sha256;
+mod crypto {
+    pub use crate::sha256;
+}
+
+#[test]
+fn verify_installed_bytes_before_device_access() {
+    let mut file = image();
+    assert!(firmware::verified(&file));
+    let offset = file.len() / 2;
+    file[offset] ^= 1;
+    assert!(!firmware::verified(&file));
+    assert!(!firmware::verified(&file[..offset]));
+}
+
 mod arch {
     pub mod x86 {
         pub mod pit {
@@ -12,6 +28,9 @@ mod arch {
         }
     }
 }
+
+#[path = "../../kernel/src/drivers/network/rtw89/rx_ring.rs"]
+mod rx_ring;
 
 mod pci {
     use std::cell::Cell;

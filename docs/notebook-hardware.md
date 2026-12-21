@@ -8,9 +8,24 @@ alone is insufficient to predict whether a given installation will work.
 | --- | --- | --- |
 | Display | Intel, AMD and NVIDIA can retain the firmware's linear 32-bit GOP/VBE mode. On hybrid systems use the GOP owner or a single unambiguous display. | Fixture tests cover padded rows and a framebuffer above 4 GiB. Intel uses CPU rendering at the original resolution. No panel power, mode switching, external monitor or acceleration claims. |
 | Ethernet | Existing e1000, Intel igc and Realtek RTL8168/RTL8125 families. USB CDC-ECM now follows the communications interface's Union descriptor, selects the data alternate setting and polls xHCI bulk IN asynchronously. | Synthetic composite and truncated descriptors tested. Needs physical DHCP, sustained RX/TX and reconnection tests. One primary NIC. ECM needs the first selected USB configuration, a valid MAC string and a directly connected adapter. CDC NCM has a separate NTB16 path tested with emulated DHCP and unplug on OHCI and xHCI. RNDIS and proprietary USB protocols remain separate. |
-| Wireless | [Intel WLAN preflight](intel-wlan.md) covers AX200, AC 9260, AX210 and AX211. The driver reads the live hardware radio switch and checks the matching firmware image against its packaged digest and layout. | All four firmware packages have offline checks. Run `wifi firmware` and `wifi selftest`. Radio operation, scanning and association remain unavailable. See [#23](https://github.com/brianmayclone/anyos/issues/23). |
+| Intel wireless | [Intel WLAN preflight](intel-wlan.md) covers AX200, AC 9260, AX210 and AX211. The driver reads the live hardware radio switch and checks the matching firmware image against its packaged digest and layout. | All four firmware packages have offline checks. Run `wifi firmware` and `wifi selftest`. Radio operation, scanning and association remain unavailable. See [#23](https://github.com/brianmayclone/anyos/issues/23). |
 | USB input | Boot keyboards and mice, six-key and selected NKRO bitmap report keyboards with optional report ID, report-protocol pointers, tablets and precision touchpads. On xHCI, compatible touchpads can switch from mouse emulation to multi-contact reporting. | Synthetic numbered keyboards with both layouts opened Terminal and detached on xHCI. A synthetic dual-mode device moved the guest cursor and detached cleanly. Host tests cover stationary clicks, drag, lift, palm filtering and two-finger scrolling. Downstream xHCI hubs, vendor protocols and physical touchpads remain unverified. |
+| Realtek wireless | RTL8852BE (10ec:b852) has a passive 2.4 GHz scan path. The kernel checks the [pinned image](../third_party/ORIGINS.md) before accessing the radio. | Physical reception on the LOQ is unverified. Transmission and association remain disabled. See [#1867](https://github.com/brianmayclone/anyos/issues/1867). |
 | Internal pointing device | PS/2-compatible firmware mode if provided, including four-byte IntelliMouse and Explorer wheel decoding. | Explorer side-button bits tested. A narrow ACPI and DesignWare path for internal I²C-HID devices is described below. No internal touchpad has been physically tested. See [#22](https://github.com/brianmayclone/anyos/issues/22). |
+
+## Checking the RTL8852BE on a notebook
+
+Run `wifi status`, then `wifi scan`, then `wifi status` again. The last
+command reports the driver stage, last channel attempted, decoded packet
+count and beacon count. A complete passive sweep covers channels 1 through
+11. Beacon counts include repeated broadcasts. They can exceed the number
+of distinct networks. The scan currently uses a placeholder RSSI of −100 dBm.
+
+An invalid DMA position stops the radio. A scan that loses its radio returns
+an error. A successful empty scan alone cannot establish that the receiver
+works. Test near a known 2.4 GHz access point on a supported channel. When
+reporting a failure, share the Realtek status line and omit network names
+and hardware addresses.
 
 ## Reproduce
 

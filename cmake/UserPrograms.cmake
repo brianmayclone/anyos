@@ -1760,6 +1760,7 @@ add_custom_command(
   DEPENDS
     "${SYSROOT_DIR}/.stamp"
     "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
+    "${CMAKE_SOURCE_DIR}/kernel/src/drivers/network/rtw89/firmware.sha256"
     "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt"
   COMMENT "Staging verified RTL8852B firmware"
 )

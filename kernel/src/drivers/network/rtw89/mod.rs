@@ -8,11 +8,28 @@ mod efuse;
 mod firmware;
 mod pci;
 mod rf;
+mod rx_ring;
 
 use crate::drivers::firmware::File;
 
 const FIRMWARE: &str = "/System/Drivers/wifi/rtw8852b_fw-1.bin";
 const FIRMWARE_LIMIT: usize = 4 * 1024 * 1024;
+
+// Only static stage names and aggregate scan counters leave the driver.
+static STATUS: Spinlock<(&str, u8, u32, u32)> = Spinlock::new(("", 0, 0, 0));
+
+pub(crate) fn diagnostic() -> Option<alloc::string::String> {
+    let (stage, channel, packets, beacons) = *STATUS.lock();
+    if stage.is_empty() {
+        return None;
+    }
+    let mut message = alloc::format!("RTL8852BE: {}", stage);
+    if channel != 0 {
+        use core::fmt::Write;
+        let _ = write!(message, " (last channel {}, RX packets {}, beacons {})", channel, packets, beacons);
+    }
+    Some(message)
+}
 
 /// Bring up the firmware and digital MAC. RF transmission requires the
 /// board-specific calibration and channel configuration to succeed first.
@@ -30,15 +47,23 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>)
         return;
     };
     let Some(image) = File::open(FIRMWARE).and_then(|f| f.contents(FIRMWARE_LIMIT)) else {
+        STATUS.lock().0 = "firmware missing or unreadable, radio inactive";
         crate::serial_println!("RTL8852BE: firmware missing or unreadable, radio inactive");
         return;
     };
+    if !firmware::verified(&image) {
+        STATUS.lock().0 = "firmware digest mismatch, radio inactive";
+        crate::serial_println!("RTL8852BE: firmware digest mismatch, radio inactive");
+        return;
+    }
     // Reject legacy files without a revision directory before touching BAR2.
     if image.first() != Some(&0xff) || !(0..16).any(|cut| firmware::parse(&image, cut).is_ok()) {
+        STATUS.lock().0 = "invalid or unversioned firmware image, radio inactive";
         crate::serial_println!("RTL8852BE: invalid or unversioned firmware image, radio inactive");
         return;
     }
     let Some(mut transport) = pci::Transport::probe(&dev, acpi) else {
+        STATUS.lock().0 = "PCI/DMA probe rejected";
         crate::serial_println!("RTL8852BE: PCI/DMA probe rejected");
         return;
     };
@@ -46,10 +71,14 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>)
         Ok(board) => {
             crate::serial_println!("RTL8852BE: digital MAC diagnostic passed (RFE {}, channel plan {}); RF TX disabled", board.rfe_type, board.channel_plan);
             if !activate_receive_only(transport, board) {
+                STATUS.lock().0 = "receive-only activation failed";
                 crate::serial_println!("RTL8852BE: receive-only activation failed");
             }
         }
-        Err(stage) => crate::serial_println!("RTL8852BE: initialization failed at {}", stage),
+        Err(stage) => {
+            STATUS.lock().0 = stage;
+            crate::serial_println!("RTL8852BE: initialization failed at {}", stage);
+        }
     }
     // Successful RX-only activation transfers the transport into its worker.
     // Failed initialization releases it through the DMA/power shutdown path.
@@ -451,6 +480,7 @@ fn activate_receive_only(mut transport: pci::Transport, board: efuse::Board) -> 
         q.mac = board.mac;
         q.channels = 0;
     }
+    STATUS.lock().0 = "firmware verified, passive scan only, TX disabled";
     *PASSIVE_HARDWARE.lock() = Some(transport);
     if crate::task::scheduler::spawn_worker(passive_worker, 50, "rtl8852be-rx") == 0 {
         QUEUES.lock().ready = false;
@@ -466,11 +496,14 @@ fn activate_receive_only(mut transport: pci::Transport, board: efuse::Board) -> 
     true
 }
 
-fn passive_scan(t: &mut pci::Transport, generation: u64) -> bool {
+fn passive_scan(t: &mut pci::Transport, generation: u64) -> Result<(), &'static str> {
+    let mut packets = 0u32;
+    let mut beacons = 0u32;
     for channel in 1..=11 {
         if !current(generation) {
             break;
         }
+        *STATUS.lock() = ("passive scan, TX disabled", channel, packets, beacons);
         if !bt_quiet(t)
             || !stop_mac_tx_rx(t)
             || !receive_only_verified(t)
@@ -484,29 +517,34 @@ fn passive_scan(t: &mut pci::Transport, generation: u64) -> bool {
             || !phy_tx_disabled(t)
             || !enable_mac_rx(t)
         {
-            return false;
+            return Err("scan stopped during channel setup");
         }
         let start = crate::arch::x86::pit::elapsed_100ns();
         while current(generation) && !elapsed(start, 120) {
             if !bt_quiet(t) || !receive_only_verified(t) || !phy_tx_disabled(t) {
-                return false;
+                return Err("scan stopped by radio safety check");
             }
             for _ in 0..32 {
-                let Some(packet) = t.rx_frame() else {
-                    break;
+                let packet = match t.checked_rx_frame() {
+                    Ok(Some(packet)) => packet,
+                    Ok(None) => break,
+                    Err(()) => return Err("scan failed, invalid DMA ring state"),
                 };
+                packets = packets.saturating_add(1);
                 if passive_beacon(packet.packet_type, &packet.bytes) {
+                    beacons = beacons.saturating_add(1);
                     wifi::report_bss(generation, &packet.bytes, -100, channel);
                 }
             }
             pause();
         }
+        *STATUS.lock() = ("passive scan only, TX disabled", channel, packets, beacons);
     }
     if !stop_mac_tx_rx(t) || !receive_only_verified(t) || !phy_tx_disabled(t) {
-        return false;
+        return Err("scan stopped during receiver shutdown");
     }
     wifi::complete_scan(generation);
-    true
+    Ok(())
 }
 
 #[cfg(test)]
@@ -541,6 +579,7 @@ extern "C" fn passive_worker() {
         crate::task::scheduler::exit_current(1);
         return;
     };
+    let mut reason = "receive-only radio stopped";
     while QUEUES.lock().ready && bt_quiet(&t) && receive_only_verified(&t) && phy_tx_disabled(&t) {
         let (request, generation) = {
             let mut q = QUEUES.lock();
@@ -548,7 +587,8 @@ extern "C" fn passive_worker() {
         };
         match request {
             Some(Request::Scan) => {
-                if !passive_scan(&mut t, generation) {
+                if let Err(stage) = passive_scan(&mut t, generation) {
+                    reason = stage;
                     break;
                 }
             }
@@ -571,6 +611,7 @@ extern "C" fn passive_worker() {
         q.ready = false;
         q.request = None;
     }
+    STATUS.lock().0 = reason;
     wifi::detach(&PASSIVE_ADAPTER);
     crate::serial_println!("RTL8852BE: receive-only radio stopped");
     crate::task::scheduler::exit_current(0);

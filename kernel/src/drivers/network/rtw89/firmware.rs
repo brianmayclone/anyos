@@ -4,6 +4,12 @@
 use super::pci::Transport;
 use alloc::vec::Vec;
 
+/// Check the exact bytes that will be handed to the adapter, even when
+/// the firmware on the installed volume has changed since image creation.
+pub(super) fn verified(image: &[u8]) -> bool {
+    crate::crypto::sha256::sha256_hex(image) == include_str!("firmware.sha256").trim().as_bytes()
+}
+
 const PART_SIZE: usize = 2020;
 const FW_CONTROL: u32 = 0x01e0;
 const PLATFORM_ENABLE: u32 = 0x0088;

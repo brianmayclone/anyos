@@ -1335,7 +1335,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     if crate::net::namespace::current().id() != 0 {
         // Read-only capability and scan-count queries report no radio.
         return match cmd {
-            0 | 1 | 3 | 7 | 9 | 10 => 0,
+            0 | 1 | 3 | 7 | 9 | 10 | 11 => 0,
             _ => u32::MAX,
         };
     }
@@ -1504,6 +1504,18 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         10 => crate::drivers::network::iwl_wifi::diagnostic(buf_ptr as usize),
         #[cfg(not(target_arch="x86_64"))]
         10 => 0,
+        // 11 — RTL8852BE stage and scan counters, UTF-8 bytes without NUL.
+        #[cfg(target_arch="x86_64")]
+        11 => {
+            let Some(status) = crate::drivers::network::rtw89::diagnostic() else { return 0 };
+            if buf_ptr == 0 || status.len() > buf_len as usize ||
+                !copy_to_user_bytes(buf_ptr, status.as_bytes(), status.len()) {
+                return u32::MAX;
+            }
+            status.len() as u32
+        }
+        #[cfg(not(target_arch="x86_64"))]
+        11 => 0,
         7 => {
             if crate::drivers::network::wifi_data_available() { return 2; }
             if crate::drivers::network::wifi_available() { return 1; }

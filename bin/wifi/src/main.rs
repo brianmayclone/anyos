@@ -31,6 +31,7 @@ fn main() -> u32 {
         return 0;
     }
     if args.positional[0] == "status" {
+        print_realtek_status();
         for index in 0..8 {
             let Some((model, checked, blocked)) = net::wifi_intel_diagnostic(index) else { break; };
             anyos_std::println!("Intel {}{}  firmware: {}  hardware switch: {}",
@@ -72,6 +73,13 @@ fn print_usage() {
     sys::con_write("  disconnect        Disconnect from current network\n");
 }
 
+fn print_realtek_status() {
+    let mut buffer = [0; 192];
+    if let Some(message) = net::wifi_realtek_diagnostic(&mut buffer) {
+        anyos_std::println!("{}", message);
+    }
+}
+
 fn cmd_scan() -> u32 {
     sys::con_write("Scanning for networks...\n");
     if !net::wifi_scan() {
@@ -89,6 +97,11 @@ fn cmd_scan() -> u32 {
         return 1;
     }
 
+    if !net::wifi_available() {
+        print_realtek_status();
+        sys::con_write("wifi: radio stopped during scan\n");
+        return 1;
+    }
     let results = net::wifi_scan_results(64);
     if results.is_empty() {
         sys::con_write("No networks found.\n");

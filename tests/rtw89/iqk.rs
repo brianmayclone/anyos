@@ -1,5 +1,10 @@
 //! Simulated IQK register sequencing and failure containment.
 extern crate alloc;
+#[path = "../../kernel/src/crypto/sha256.rs"]
+pub mod sha256;
+mod crypto {
+    pub use crate::sha256;
+}
 mod arch {
     pub mod x86 {
         pub mod pit {

@@ -12,7 +12,8 @@ URL = (
     "https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/"
     "linux-firmware/+/refs/tags/20250917/rtw89/rtw8852b_fw-1.bin?format=TEXT"
 )
-SHA256 = "95076d6d128695b29830e8a0e5efbd0af60a5590ad37bbd8591a0281952a61de"
+SHA256 = (Path(__file__).resolve().parents[1] /
+          "kernel/src/drivers/network/rtw89/firmware.sha256").read_text().strip()
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()

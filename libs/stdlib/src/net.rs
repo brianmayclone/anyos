@@ -859,6 +859,13 @@ pub fn wifi_intel_diagnostic(index: u32) -> Option<(u16, bool, Option<bool>)> {
     }))
 }
 
+/// Realtek initialization stage and passive scan counters, when detected.
+pub fn wifi_realtek_diagnostic(buf: &mut [u8]) -> Option<&str> {
+    let n = syscall3(SYS_WIFI, 11, buf.as_mut_ptr() as u64, buf.len() as u64);
+    if n == 0 || n == u32::MAX { return None; }
+    core::str::from_utf8(buf.get(..n as usize)?).ok()
+}
+
 /// Information about a single scanned access point.
 #[derive(Debug, Clone)]
 pub struct BssInfo {

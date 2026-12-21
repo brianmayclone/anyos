@@ -1012,7 +1012,7 @@ impl Transport {
         let Some(idx) = TX_CHANNELS.iter().position(|c| *c == channel && *c != 12) else {
             return false;
         };
-        self.reclaim();
+        if self.reclaim().is_none() { return false; }
         let reg = TX_REGS[idx].index;
         let Some(hw) = self.hardware_index(reg) else {
             return false;
@@ -1050,13 +1050,15 @@ impl Transport {
         true
     }
 
+    fn available(&self, idx: usize) -> Option<usize> {
+        let producer = self.hardware_index(RX_REGS[idx].index)?;
+        super::rx_ring::ready(self.rx.get(idx)?.next, producer, SLOTS)
+    }
+
+    // Consume only descriptors counted by available() in this drain.
     fn receive_queue(&mut self, idx: usize) -> Option<RxPacket> {
         let reg = RX_REGS[idx].index;
-        let hw = self.hardware_index(reg)?;
         let q = &mut self.rx[idx];
-        if q.next == hw {
-            return None;
-        }
         let slot = q.next;
         fence(Ordering::Acquire);
         let packet = unsafe {
@@ -1074,13 +1076,10 @@ impl Transport {
         self.write16(reg, next as u16);
         packet
     }
-    fn reclaim(&mut self) {
+    fn reclaim(&mut self) -> Option<()> {
         // RPQ contains MAC transmission reports. A descriptor's DMA read
         // pointer alone does not establish that the payload is done.
-        for _ in 0..SLOTS {
-            if self.hardware_index(RX_REGS[1].index) == Some(self.rx[1].next) {
-                break;
-            }
+        for _ in 0..self.available(1)? {
             let Some(report) = self.receive_queue(1) else {
                 continue;
             };
@@ -1102,21 +1101,24 @@ impl Transport {
                 }
             }
         }
+        Some(())
     }
-    pub fn rx_frame(&mut self) -> Option<RxPacket> {
+
+    pub(super) fn checked_rx_frame(&mut self) -> Result<Option<RxPacket>, ()> {
         if !self.running {
-            return None;
+            return Err(());
         }
-        self.reclaim();
-        for _ in 0..SLOTS {
-            if self.hardware_index(RX_REGS[0].index) == Some(self.rx[0].next) {
-                break;
-            }
+        self.reclaim().ok_or(())?;
+        for _ in 0..self.available(0).ok_or(())? {
             if let Some(packet) = self.receive_queue(0) {
-                return Some(packet);
+                return Ok(Some(packet));
             }
         }
-        None
+        Ok(None)
+    }
+
+    pub fn rx_frame(&mut self) -> Option<RxPacket> {
+        self.checked_rx_frame().ok().flatten()
     }
 }
 
