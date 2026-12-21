@@ -229,7 +229,7 @@ def exercise(args):
                 check(server.requests.count("/result") == 2, "Forward did not reopen the destination")
                 print("PASS history skips the replaced page")
                 mouse((152, 73), "left-down", "left-up")
-                guest.wait(rb"rejecting incomplete response", 8)
+                guest.wait(rb"rejecting incomplete GET response", 8)
                 check(server.requests.count("/result") == 4, "expected exactly one retry")
                 print("PASS malformed gzip and short chunked retry rejected")
                 mouse((395, 73), "left-down", "left-up")
