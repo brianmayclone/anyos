@@ -832,7 +832,17 @@ pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
 /// Space available, broken pipe, read generation.
 pub(crate) fn write_status(pipe_id: u32) -> (bool, bool, u32) {
     find_pipe(&mut PIPES.lock(), pipe_id).map_or((false, true, 0), |pipe| {
-        let room = pipe.buffer.len() < pipe.capacity
+        // Linux reports POLLOUT for ordinary pipes once a complete page is
+        // available. A smaller gap can still accept short writes, but cannot
+        // guarantee an atomic PIPE_BUF write without blocking a poll loop.
+        let min_room = if pipe.packets.is_none()
+            && matches!(pipe.endpoint.as_deref(), Some(Endpoint::Anonymous(_) | Endpoint::Fifo(_)))
+        {
+            PIPE_BUF_SIZE
+        } else {
+            1
+        };
+        let room = pipe.capacity.saturating_sub(pipe.buffer.len()) >= min_room
             && (!pipe.passcred || pipe.stream_rights.len() < MAX_PACKETS)
             && pipe.packets.as_ref().is_none_or(|q| q.len() < MAX_PACKETS);
         (room || pipe.shutdown, pipe.read_refs == 0, pipe.reads)
