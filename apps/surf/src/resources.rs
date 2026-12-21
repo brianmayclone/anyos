@@ -1741,6 +1741,8 @@ pub(crate) fn queue_inline_svgs(
     let mut skipped_cached = 0u32;
     let mut sprite_urls = Vec::new();
 
+    let mut batch = libwebview::inline_svg::RasterBatch::default();
+    let mut reused = 0u32;
     let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
     for (node_id, node) in dom.nodes.iter().enumerate() {
         if let libwebview::dom::NodeType::Element {
@@ -1797,8 +1799,15 @@ pub(crate) fn queue_inline_svgs(
                 }
             }
             let svg = apply_svg_inherited_color(svg, color);
-            decode_svg_at_size(svg.as_bytes(), &key, tab_index, target);
-            count += 1;
+            let mut decoded = false;
+            if let Some((pixels, w, h)) = batch.render(svg, target, |data, target| {
+                decoded = true;
+                decode_svg_at_size(data, &key, tab_index, target)
+            }) {
+                crate::state().tabs[tab_index].webview.add_image(&key, pixels, w, h);
+                reused += u32::from(!decoded);
+                count += 1;
+            }
         }
     }
 
@@ -1807,9 +1816,10 @@ pub(crate) fn queue_inline_svgs(
 
     if count > 0 || sprite_count > 0 || option_env!("SURF_TRACE_WORKERS").is_some() {
         crate::surf_log!(
-            "[surf] inline SVG scan: total={} rasterised={} skipped_cached={} skipped_no_markup={} sprites_queued={} tab={}",
+            "[surf] inline SVG scan: total={} rasterised={} reused={} skipped_cached={} skipped_no_markup={} sprites_queued={} tab={}",
             total,
-            count,
+            count - reused,
+            reused,
             skipped_cached,
             skipped_no_markup,
             sprite_count,
@@ -2309,10 +2319,14 @@ pub(crate) fn decode_svg(data: &[u8], src: &str, tab_idx: usize) {
 ///
 /// Used by the batch result processor which does a single relayout at the end.
 pub(crate) fn decode_svg_no_relayout(data: &[u8], src: &str, tab_idx: usize) {
-    decode_svg_at_size(data, src, tab_idx, None);
+    if let Some((pixels, w, h)) = decode_svg_at_size(data, src, tab_idx, None) {
+        if let Some(tab) = crate::state().tabs.get_mut(tab_idx) {
+            tab.webview.add_image(src, pixels, w, h);
+        }
+    }
 }
 
-fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u32, u32)>) {
+fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u32, u32)>) -> Option<(Vec<u32>, u32, u32)> {
     let intrinsic = target.or_else(|| svg_intrinsic_raster_size(data));
     let probed = if intrinsic.is_none() {
         libsvg_client::probe(data)
@@ -2337,7 +2351,7 @@ fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u3
             rh,
             tab_idx
         );
-        return;
+        return None;
     };
     let background = parse_svg_root_background(data).unwrap_or(0x00000000);
     let supersample = svg_supersample_factor(rw, rh);
@@ -2353,7 +2367,7 @@ fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u3
                 supersample,
                 tab_idx
             );
-            return;
+            return None;
         };
         let mut hi_pixels = vec![0u32; hi_count];
         let ok = libsvg_client::render_to_size(data, &mut hi_pixels, hi_w, hi_h, background);
@@ -2389,12 +2403,7 @@ fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u3
         ok,
         tab_idx
     );
-    if ok {
-        let st = crate::state();
-        if tab_idx < st.tabs.len() {
-            st.tabs[tab_idx].webview.add_image(src, pixels, rw, rh);
-        }
-    }
+    ok.then_some((pixels, rw, rh))
 }
 
 fn svg_supersample_factor(w: u32, h: u32) -> u32 {

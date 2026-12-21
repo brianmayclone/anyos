@@ -2,6 +2,38 @@
 use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
+type Raster = (Vec<u32>, u32, u32);
+
+/// Reuse repeated icons within one document scan. Key the fully painted
+/// markup, including resolved sprites, and the requested raster dimensions.
+/// Do not keep another copy of large images or retain data across scans.
+#[derive(Default)]
+pub struct RasterBatch {
+    icons: alloc::collections::BTreeMap<(String, Option<(u32, u32)>), Raster>,
+    bytes: usize,
+}
+
+impl RasterBatch {
+    pub fn render(
+        &mut self,
+        markup: String,
+        target: Option<(u32, u32)>,
+        decode: impl FnOnce(&[u8], Option<(u32, u32)>) -> Option<Raster>,
+    ) -> Option<Raster> {
+        let key = (markup, target);
+        if let Some(icon) = self.icons.get(&key) {
+            return Some(icon.clone());
+        }
+        let icon = decode(key.0.as_bytes(), target)?;
+        let bytes = key.0.capacity() + icon.0.len() * 4;
+        if bytes <= 32 * 1024 && self.bytes + bytes <= 512 * 1024 && self.icons.len() < 256 {
+            self.bytes += bytes;
+            self.icons.insert(key, icon.clone());
+        }
+        Some(icon)
+    }
+}
+
 /// Inputs to the isolated SVG selector tree. A new prepared stylesheet
 /// snapshot invalidates previous matches, even if its rules have the same
 /// length. A weak reference prevents address reuse without retaining rules.
@@ -448,6 +480,30 @@ impl<'a> LocalSvgRoots<'a> {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn raster_batch_reuses_exact_icons_only() {
+        let mut batch = RasterBatch::default();
+        let size = Some((16, 16));
+        let red = "<svg fill='red'/>";
+        let blue = "<svg fill='blue'/>";
+        assert!(batch.render(red.into(), size, |_, _| None).is_none());
+        let mut calls = 0;
+        let mut draw = |data: &[u8], target: Option<(u32, u32)>| {
+            calls += 1;
+            let (w,h) = target.unwrap_or((24, 24));
+            Some((alloc::vec![if data == red.as_bytes() { 1 } else { 2 }; (w*h) as usize], w, h))
+        };
+        let mut first = batch.render(red.into(), size, &mut draw).unwrap();
+        first.0[0] = 0;
+        assert_eq!(batch.render(red.into(), size, &mut draw).unwrap().0[0], 1);
+        assert_eq!(batch.render(blue.into(), size, &mut draw).unwrap().0[0], 2);
+        assert_eq!(batch.render(red.into(), None, &mut draw).unwrap().1, 24);
+        for _ in 0..2 {
+            batch.render(red.into(), Some((128, 128)), &mut draw).unwrap();
+        }
+        assert_eq!(calls, 5);
+    }
+
     #[test]
     fn inline_svg_paint_key_tracks_the_isolated_selector_tree() {
         let mut view = WebView::new_headless(400, 200);
