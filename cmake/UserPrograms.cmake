@@ -70,6 +70,7 @@ set(ANYOS_SELFHOST_ROOT "${SYSROOT_DIR}/Libraries/system/src/anyos")
 file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/anyrc/*"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/*"
+  "${CMAKE_SOURCE_DIR}/drivers/network/wifi/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
   "${CMAKE_SOURCE_DIR}/libs/libinfer/*"
   "${CMAKE_SOURCE_DIR}/libs/libai/*"
@@ -108,6 +109,10 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libwifi
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/libwifi
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/drivers/network/wifi
+    -DDST=${ANYOS_SELFHOST_ROOT}/drivers/network/wifi
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libgpu_abi
@@ -195,6 +200,7 @@ file(GLOB_RECURSE ANYOS_SOURCE_MIRROR_DEPS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/src/*"
   "${CMAKE_SOURCE_DIR}/libs/anyrc/*"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/*"
+  "${CMAKE_SOURCE_DIR}/drivers/network/wifi/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
   "${CMAKE_SOURCE_DIR}/libs/libinfer/*"
   "${CMAKE_SOURCE_DIR}/libs/libai/*"
@@ -238,6 +244,10 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libwifi
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libwifi
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/drivers/network/wifi
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/drivers/network/wifi
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libgpu_abi
@@ -404,6 +414,7 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libvolume/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libcorefs-tools/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/src/*"
+  "${CMAKE_SOURCE_DIR}/drivers/network/wifi/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/build.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libwxeui/src/*.rs"

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Asynchronous client for a single selected AP. The radio owns encryption,
 //! replay windows and teardown. It must keep its data port closed until ready.
+#[path = "../../../drivers/network/wifi/ccmp.rs"]
+mod ccmp;
 use crate::{Beacon, WifiSecurity};
 use wpa_core::{
     Action, ActionId, Association, AssociationId, Cipher, Disposition, Mode, NonceSource, Pmk, Sae,
@@ -38,6 +40,7 @@ pub struct Target<'a> {
 /// The association must be sent to this peer with these exact IEs. Only the
 /// success event for that peer can advance this attempt to the key exchange.
 pub struct Prepared {
+    software: Option<ccmp::Port>,
     peer: [u8; 6],
     association: Association,
 }
@@ -110,9 +113,26 @@ impl Target<'_> {
             Association::new(mode, self.station, self.peer, pmk, ie, self.beacon.rsnxe)
                 .map_err(|_| Error::Unsupported)?;
         Ok(Prepared {
+            software: None,
             peer: self.peer,
             association,
         })
+    }
+
+    /// Software data protection for ordered, raw three-address MPDUs.
+    /// No management frame protection or legacy fallback.
+    pub fn software_wpa2(
+        mut self,
+        credential: &[u8],
+        keep_going: impl FnMut() -> bool,
+    ) -> Result<Prepared, Error> {
+        self.radio = Capabilities {
+            ccmp: true,
+            ..Default::default()
+        };
+        let mut prepared = self.psk(Mode::Wpa2(Cipher::Ccmp128), credential, keep_going)?;
+        prepared.software = Some(ccmp::Port::new(self.station, self.peer));
+        Ok(prepared)
     }
 
     pub fn sae(
@@ -159,6 +179,7 @@ impl SaeExchange {
     pub fn finish(mut self) -> Result<Prepared, Error> {
         let association = self.sae.take_association().ok_or(Error::Authentication)?;
         Ok(Prepared {
+            software: None,
             peer: self.peer,
             association,
         })
@@ -167,6 +188,7 @@ impl SaeExchange {
 
 /// Keep this object across attempts, so delayed completions have stale IDs.
 pub struct Station<R> {
+    software: Option<ccmp::Port>,
     core: Supplicant<R>,
     active: Option<(AssociationId, [u8; 6])>,
 }
@@ -176,6 +198,7 @@ impl<R: NonceSource> Station<R> {
         Ok(Self {
             core: Supplicant::new(source).map_err(|_| Error::Authentication)?,
             active: None,
+            software: None,
         })
     }
 
@@ -192,6 +215,7 @@ impl<R: NonceSource> Station<R> {
             .core
             .start(attempt.association, now_ms)
             .map_err(|_| Error::Authentication)?;
+        self.software = attempt.software;
         self.active = Some((id, peer));
         Ok(id)
     }
@@ -219,6 +243,13 @@ impl<R: NonceSource> Station<R> {
         if self.core.pending().map(|(key, _)| key) != Some(id) {
             return Err(Error::Radio);
         }
+        if let (Some(port), Submission::Submitted, Some((_, Action::Install(key)))) =
+            (&mut self.software, &result, self.core.pending())
+        {
+            if !port.install(key) {
+                return Err(self.abort());
+            }
+        }
         self.core
             .confirm(id, result, now_ms)
             .map_err(|_| self.abort())
@@ -228,12 +259,42 @@ impl<R: NonceSource> Station<R> {
         self.core.tick(now_ms).map_err(|_| self.abort())
     }
 
+    /// Transfer one Ethernet II packet with a caller-provided 12-bit MAC
+    /// sequence. Retries reuse the returned MPDU, never the packet number.
+    pub fn protect(
+        &mut self,
+        id: AssociationId,
+        ethernet: &[u8],
+        sequence: u16,
+        mpdu: &mut [u8],
+    ) -> Option<usize> {
+        if !self.ready() || self.active?.0 != id {
+            return None;
+        }
+        self.software.as_mut()?.transmit(ethernet, sequence, mpdu)
+    }
+
+    /// Consume an ordered, complete MPDU without FCS. Only authenticated
+    /// frames produce Ethernet output. EAPOL remains outside the data port.
+    pub fn unprotect(
+        &mut self,
+        id: AssociationId,
+        mpdu: &mut [u8],
+        ethernet: &mut [u8],
+    ) -> Option<usize> {
+        if !self.ready() || self.active?.0 != id {
+            return None;
+        }
+        self.software.as_mut()?.receive(mpdu, ethernet)
+    }
+
     pub fn ready(&self) -> bool {
         self.active.is_some() && self.core.ready()
     }
 
     /// The radio owner must close the port and remove all keys on any abort.
     pub fn disconnect(&mut self) {
+        self.software = None;
         if let Some((id, _)) = self.active.take() {
             let _ = self.core.cancel(id);
         }

@@ -2,6 +2,8 @@
 //! Offline interoperability tests. No radio, system RNG, packets or keys from
 //! the running system. Fixtures are a subset of wpa_core 33.0.0 tests/vectors.txt
 //! (BSD-2-Clause, see LICENSE.wpa_core). Fixed nonces are confined to this file.
+//! Additional Ethernet and MPDU vectors use Python cryptography AESCCM over
+//! these published test keys with a four-byte synthetic payload.
 use crate::{
     station::{Capabilities, Station, Target},
     Beacon,
@@ -106,6 +108,10 @@ pub fn run(case: &str) -> Result<(), &'static str> {
             },
         );
         exchange.finish().map_err(|_| "SAE peer confirmation")?
+    } else if case == "ccmp" {
+        target
+            .software_wpa2(hex("pmk").as_bytes(), || true)
+            .map_err(|_| "software CCMP")?
     } else {
         let mode = match case {
             "wpa_tkip" => Mode::Wpa1(Cipher::Tkip),
@@ -134,6 +140,16 @@ pub fn run(case: &str) -> Result<(), &'static str> {
         station.receive(id, STA, &v("m1"), 0) == Ok(Disposition::Discarded),
         "peer"
     );
+    let mut out = [0; 96];
+    if case == "ccmp" {
+        check!(
+            station.protect(id, &v("eth_tx"), 1, &mut out).is_none()
+                && station
+                    .unprotect(id, &mut v("frame_rx"), &mut out)
+                    .is_none(),
+            "premature CCMP"
+        );
+    }
     let mut installed = 0u8;
     for (time, input, output) in [
         (1, "m1", "m2"),
@@ -203,7 +219,57 @@ pub fn run(case: &str) -> Result<(), &'static str> {
         station.ready() && installed == if pmf { 7 } else { 3 },
         "port"
     );
+    if case == "ccmp" {
+        let eth = v("eth_tx");
+        check!(
+            station.protect(id, &eth, 1, &mut out[..8]).is_none(),
+            "short TX"
+        );
+        let n = station.protect(id, &eth, 1, &mut out).ok_or("CCMP TX")?;
+        check!(out[..n] == v("frame_tx"), "CCMP output");
+        check!(
+            station.protect(id, &eth, 2, &mut out) == Some(n) && out[24] == 2,
+            "CCMP PN"
+        );
+        out.fill(0);
+        check!(
+            station
+                .unprotect(id, &mut v("frame_stale"), &mut out)
+                .is_none(),
+            "GTK RSC"
+        );
+        for (frame, plain) in [
+            ("frame_rx", "eth_rx"),
+            ("frame_qos", "eth_rx"),
+            ("frame_group", "eth_group"),
+        ] {
+            let mut invalid = v(frame);
+            *invalid.last_mut().unwrap() ^= 1;
+            out.fill(0);
+            check!(
+                station.unprotect(id, &mut invalid, &mut out).is_none() && out == [0; 96],
+                "CCMP MIC"
+            );
+            let n = station
+                .unprotect(id, &mut v(frame), &mut out)
+                .ok_or("CCMP RX")?;
+            check!(out[..n] == v(plain), "CCMP Ethernet");
+            check!(
+                station.unprotect(id, &mut v(frame), &mut out).is_none(),
+                "CCMP replay"
+            );
+        }
+    }
     station.disconnect();
+    if case == "ccmp" {
+        check!(
+            station.protect(id, &v("eth_tx"), 1, &mut out).is_none()
+                && station
+                    .unprotect(id, &mut v("frame_rx"), &mut out)
+                    .is_none(),
+            "closed CCMP"
+        );
+    }
     check!(!station.ready(), "disconnect");
     Ok(())
 }

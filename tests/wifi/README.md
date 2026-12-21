@@ -67,3 +67,20 @@ and a simulated link loss, then requires a second confirmed association.
 After a manual disconnect it requests a scan and checks that no third join
 was issued. The terminal test compares the actual tab pixels across a
 border click, resize, restore and partial repaint.
+
+## Software WPA2 data path
+
+The `ccmp` case in `wifi selftest` uses `Target::software_wpa2`. It confirms
+the four-way exchange, then checks the station against MPDUs independently
+encoded with Python cryptography AESCCM and the public test keys. It tests
+unicast TX, non-QoS and QoS RX, group RX, the initial group sequence counter,
+duplicate rejection, integrity failures and closed ports before and after
+association. Only the optional station feature links RustCrypto CCM.
+
+The worker must deliver complete, ordered three-address data MPDUs without
+FCS or padding. It must keep the association ID with queued packets, handle
+EAPOL separately and disconnect on failure. Reusing an occupied key slot
+requires a new association. Aggregation, fragments and protected management
+frames are unsupported in this mode. This is a protocol test with a
+disconnected radio. Physical association and DHCP still need a native radio
+worker with verified TX limits and access to a test AP.
