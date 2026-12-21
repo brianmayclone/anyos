@@ -9,6 +9,8 @@ use std::collections::VecDeque;
 // keyboard no longer scanning and its scan-code set left at 1.
 struct Controller {
     config: u8,
+    config_samples: VecDeque<u8>,
+    config_read_delays: usize,
     // On some ECs a configuration write alone cannot release either latch.
     keyboard_inhibited: bool,
     aux_inhibited: bool,
@@ -26,6 +28,7 @@ struct Controller {
     stray_aux_ack: bool,
     basic_only: bool,
     reject_scan_set: bool,
+    lose_scan_set_parameter_ack: bool,
     stuck: bool,
     disconnected: bool,
     polls: usize,
@@ -46,12 +49,15 @@ struct Controller {
     reject_leds: bool,
     reject_setting_parameter: bool,
     fail_enable_reporting_once: bool,
+    lose_deactivate_ack: bool,
 }
 
 impl Controller {
     fn new() -> Self {
         Self {
             config: 0x34,
+            config_samples: VecDeque::new(),
+            config_read_delays: 0,
             keyboard_inhibited: true,
             aux_inhibited: true,
             output: VecDeque::from([(false, 0x1e), (true, 0x08)]),
@@ -68,6 +74,7 @@ impl Controller {
             stray_aux_ack: false,
             basic_only: false,
             reject_scan_set: false,
+            lose_scan_set_parameter_ack: false,
             stuck: false,
             disconnected: false,
             polls: 0,
@@ -88,6 +95,7 @@ impl Controller {
             reject_leds: false,
             reject_setting_parameter: false,
             fail_enable_reporting_once: false,
+            lose_deactivate_ack: false,
         }
     }
 
@@ -99,6 +107,10 @@ impl Controller {
 impl ps2::Io for Controller {
     fn millis(&self) -> u64 {
         (self.polls / 100) as u64
+    }
+
+    fn config_read_delay(&mut self) {
+        self.config_read_delays += 1;
     }
 
     fn status(&mut self) -> u8 {
@@ -168,7 +180,8 @@ impl ps2::Io for Controller {
                 if self.lose_clock_after_disable && self.keyboard_commands.last() == Some(&0xf5) {
                     self.config |= 0x10;
                 }
-                self.output.push_back((false, self.config));
+                let sample = self.config_samples.pop_front().unwrap_or(self.config);
+                self.output.push_back((false, sample));
             }
             0x60 => self.next_config = true,
             0xd4 => self.next_aux = true,
@@ -228,6 +241,9 @@ impl ps2::Io for Controller {
             self.output.push_back((false, 0xfc));
             return;
         }
+        if self.lose_deactivate_ack && byte == 0xf5 {
+            return;
+        }
         if self.reject_leds && byte == 0xed {
             self.output.push_back((false, 0xfc));
             return;
@@ -252,6 +268,10 @@ impl ps2::Io for Controller {
                     self.pending_bat = Some((self.polls + self.bat_delay, reply));
                 }
             }
+            return;
+        }
+        if self.next_scan_set && self.lose_scan_set_parameter_ack {
+            self.next_scan_set = false;
             return;
         }
         self.output.push_back((false, 0xfa));
@@ -434,7 +454,7 @@ fn translated_keyboard_uses_laptop_command_sequence() {
     let devices = ps2::probe_translated_keyboard(&mut io, |stage| stages.push(*stage)).unwrap();
     assert!(devices.keyboard && io.scanning);
     assert_eq!(devices.mouse, Some(3));
-    assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0, 0xf3, 0, 0xf4]);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xf0, 2, 0xed, 0, 0xf3, 0, 0xf4]);
     assert_eq!(io.scan_set, 2);
     assert_eq!(io.config, 0x47);
     assert!(!io.aux_inhibited && !io.keyboard_inhibited);
@@ -459,7 +479,7 @@ fn translated_keyboard_resets_after_setting_parameter_failure() {
     io.reject_setting_parameter = true;
     assert!(ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap().keyboard);
     assert!(io.scanning);
-    assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0, 0xff, 0xf4]);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xf0, 2, 0xed, 0, 0xff, 0xf4]);
 }
 
 #[test]
@@ -468,7 +488,7 @@ fn translated_keyboard_resets_after_enable_failure() {
     io.fail_enable_reporting_once = true;
     assert!(ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap().keyboard);
     assert!(io.scanning);
-    assert_eq!(io.keyboard_commands, [0xf5, 0xed, 0, 0xf3, 0, 0xf4, 0xff, 0xf4]);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xf0, 2, 0xed, 0, 0xf3, 0, 0xf4, 0xff, 0xf4]);
 }
 
 #[test]
@@ -588,4 +608,59 @@ fn translated_keyboard_rejects_inhibited_readback() {
     assert!(!devices.keyboard && devices.mouse.is_some());
     assert_eq!(io.config & 3, 2);
     assert_eq!(io.keyboard_commands, [0xf5]);
+}
+
+
+#[test]
+fn translated_keyboard_waits_for_stable_firmware_config() {
+    let mut io = Controller::new();
+    io.config_samples = VecDeque::from([0x74, 0x34, 0x34]);
+    let mut stages = Vec::new();
+    let devices = ps2::probe_translated_keyboard(&mut io, |s| stages.push(*s)).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert!(stages.contains(&"PS/2 controller firmware translation off"));
+    assert!(io.config_read_delays >= 2);
+}
+
+#[test]
+fn translated_keyboard_rejects_unstable_firmware_config() {
+    let mut io = Controller::new();
+    io.config_samples = VecDeque::from([0x34, 0x74, 0x34, 0x74, 0x34, 0x74, 0x34, 0x74, 0x34, 0x74, 0x34, 0x34]);
+    let mut stages = Vec::new();
+    assert!(ps2::probe_translated_keyboard(&mut io, |s| stages.push(*s)).is_none());
+    assert_eq!(io.config_read_delays, 9);
+    assert!(io.keyboard_commands.is_empty());
+    assert!(stages.contains(&"PS/2 controller unstable firmware config"));
+}
+
+
+#[test]
+fn translated_keyboard_recovers_before_settings_after_lost_deactivate_ack() {
+    let mut io = Controller::new();
+    io.lose_deactivate_ack = true;
+    let devices = ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xff, 0xf4]);
+}
+
+#[test]
+fn translated_keyboard_tolerates_rejected_scan_set_command() {
+    let mut io = Controller::new();
+    io.reject_scan_set = true;
+    let mut stages = Vec::new();
+    let devices = ps2::probe_translated_keyboard(&mut io, |s| stages.push(*s)).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xf0, 0xed, 0, 0xf3, 0, 0xf4]);
+    assert!(stages.contains(&"PS/2 scan set command rejected"));
+}
+
+#[test]
+fn translated_keyboard_requires_bat_after_lost_scan_set_parameter_ack() {
+    let mut io = Controller::new();
+    io.lose_scan_set_parameter_ack = true;
+    let mut stages = Vec::new();
+    let devices = ps2::probe_translated_keyboard(&mut io, |s| stages.push(*s)).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(io.keyboard_commands, [0xf5, 0xf0, 2, 0xff, 0xf4]);
+    assert!(stages.contains(&"PS/2 scan set selection failed"));
 }

@@ -116,6 +116,21 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     crate::drivers::rsod::stage(&"PCI enumeration");
     drivers::pci::scan_all();
     drivers::pci::print_devices();
+    if crate::boot::PROBE_PS2.load(core::sync::atomic::Ordering::Relaxed)
+        && drivers::pci::pci_config_read32(0, 0x15, 0, 0) == 0x51e8_8086
+    {
+        let params = boot_info.boot_params;
+        let before = params.split(|b| *b == 0 || b.is_ascii_whitespace())
+            .find_map(|arg| match arg {
+                b"lp=0" => Some("unassigned"),
+                b"lp=1" => Some("nonzero"),
+                _ => None,
+            }).unwrap_or("unknown");
+        crate::serial_verbose_println!(
+            "LPSS BAR0 before UEFI exit={} early PCI={:08x}/{:08x}", before,
+            drivers::pci::pci_config_read32(0, 0x15, 0, 0x10),
+            drivers::pci::pci_config_read32(0, 0x15, 0, 0x14));
+    }
     #[cfg(not(test))]
     crate::drivers::rsod::stage(&"Firmware graphics handoff");
     drivers::gpu::video::handoff::early(boot_info, acpi);
@@ -296,6 +311,18 @@ struct Ps2Io;
 impl drivers::input::ps2::Io for Ps2Io {
     fn millis(&self) -> u64 {
         arch::x86::pit::elapsed_100ns() / 10_000
+    }
+
+    fn config_read_delay(&mut self) {
+        // Like Linux i8042, allow 50 us between command-byte reads.
+        // Bound the delay even when the boot time source stops.
+        let start = arch::x86::pit::elapsed_100ns();
+        for _ in 0..100_000 {
+            if arch::x86::pit::elapsed_100ns().wrapping_sub(start) >= 500 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
     }
 
     fn status(&mut self) -> u8 {

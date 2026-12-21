@@ -18,6 +18,7 @@ pub(crate) trait Io {
     fn millis(&self) -> u64 {
         0
     }
+    fn config_read_delay(&mut self) {}
 }
 
 pub(crate) struct Devices {
@@ -92,6 +93,21 @@ impl<T: Io> Controller<'_, T> {
     fn read_config(&mut self) -> Option<u8> {
         self.command(0x20)?;
         self.receive(false, |_| true)
+    }
+
+    /// Require consecutive equal command-byte replies. The caller must
+    /// inhibit both ports, or stop keyboard scanning with AUX inhibited.
+    fn read_stable_config(&mut self) -> Option<u8> {
+        let mut previous = self.read_config()?;
+        for _ in 1..10 {
+            self.io.config_read_delay();
+            let current = self.read_config()?;
+            if current == previous {
+                return Some(current);
+            }
+            previous = current;
+        }
+        None
     }
 
     /// Reset completion can take much longer than a normal command reply.
@@ -208,7 +224,7 @@ impl<T: Io> Controller<'_, T> {
         self.command(0xad)?;
         self.command(0xa7)?;
         self.drain()?;
-        let config = (self.read_config()? & !IRQ_MOUSE)
+        let config = (self.read_stable_config()? & !IRQ_MOUSE)
             | if mouse { IRQ_MOUSE } else { 0 }
             | IRQ_KEYBOARD
             | CLOCK_KEYBOARD_DISABLED
@@ -216,7 +232,7 @@ impl<T: Io> Controller<'_, T> {
             | TRANSLATE;
         self.write_config(config)?;
         let mask = IRQ_KEYBOARD | IRQ_MOUSE | CLOCK_KEYBOARD_DISABLED | CLOCK_MOUSE_DISABLED | TRANSLATE;
-        if self.read_config()? & mask != config & mask {
+        if self.read_stable_config()? & mask != config & mask {
             return None;
         }
         // Release both the configuration latch and the physical port.
@@ -358,7 +374,19 @@ pub(crate) fn probe_translated_keyboard(
     controller.command(0xad)?;
     controller.command(0xa7)?;
     controller.drain()?;
-    let config = (controller.read_config()? & !(IRQ_KEYBOARD | IRQ_MOUSE))
+    let firmware_config = match controller.read_stable_config() {
+        Some(config) => config,
+        None => {
+            stage(&"PS/2 controller unstable firmware config");
+            return None;
+        }
+    };
+    stage(if firmware_config & TRANSLATE != 0 {
+        &"PS/2 controller firmware translation on"
+    } else {
+        &"PS/2 controller firmware translation off"
+    });
+    let config = (firmware_config & !(IRQ_KEYBOARD | IRQ_MOUSE))
         | CLOCK_KEYBOARD_DISABLED
         | CLOCK_MOUSE_DISABLED
         | TRANSLATE;
@@ -386,32 +414,50 @@ impl<T: Io> Controller<'_, T> {
         mouse: bool,
     ) -> Option<()> {
         stage(&"PS/2 keyboard translated initialization");
-        // F5 deactivates reporting and restores defaults. Some embedded
-        // controllers refuse it but still accept the remaining commands.
-        if self.device_command(false, 0xf5).is_none() {
-            stage(&"PS/2 keyboard deactivate failed");
-        } else {
+        // F5 deactivates reporting and restores defaults. An explicit
+        // rejection allows a compatibility attempt, but a missing ACK can
+        // still arrive and be mistaken for the reply to a later command.
+        let deactivated = self.command_ack(false, 0xf5);
+        if deactivated == Some(true) {
             // With scanning stopped and AUX inhibited a command-byte reply
             // cannot be mistaken for a new scan code.
             let mask = IRQ_KEYBOARD | CLOCK_KEYBOARD_DISABLED | TRANSLATE;
-            if self.read_config()? & mask != IRQ_KEYBOARD | TRANSLATE {
+            if self.read_stable_config()? & mask != IRQ_KEYBOARD | TRANSLATE {
                 stage(&"PS/2 keyboard active config rejected");
                 return None;
             }
             stage(&"PS/2 keyboard active config verified");
+        } else {
+            stage(&"PS/2 keyboard deactivate failed");
         }
-        let settings = match self.optional_keyboard_setting(0xed, 0) {
-            Some(true) => self.optional_keyboard_setting(0xf3, 0),
-            other => other,
+        // Some notebook ECs ACK F5 without restoring the default set.
+        // Explicitly select set 2 while scanning is stopped, which is the
+        // input set expected by the controller's set 1 translation.
+        let scan_set = if deactivated == Some(true) {
+            let result = self.optional_keyboard_setting(0xf0, 2);
+            stage(match result {
+                Some(true) => &"PS/2 scan set 2 acknowledged",
+                Some(false) => &"PS/2 scan set command rejected",
+                None => &"PS/2 scan set selection failed",
+            });
+            result
+        } else {
+            deactivated
         };
-        if let Some(configured) = settings {
-            if !configured {
-                stage(&"PS/2 keyboard optional setting rejected");
-            }
-            stage(&"PS/2 firmware keyboard reporting");
-            if self.device_command(false, 0xf4).is_some() {
-                stage(&"PS/2 keyboard translated initialization passed");
-                return Some(());
+        if scan_set.is_some() {
+            let settings = match self.optional_keyboard_setting(0xed, 0) {
+                Some(true) => self.optional_keyboard_setting(0xf3, 0),
+                other => other,
+            };
+            if let Some(configured) = settings {
+                if !configured {
+                    stage(&"PS/2 keyboard optional setting rejected");
+                }
+                stage(&"PS/2 firmware keyboard reporting");
+                if self.device_command(false, 0xf4).is_some() {
+                    stage(&"PS/2 keyboard translated initialization passed");
+                    return Some(());
+                }
             }
         }
         // A lost command or parameter ACK may leave a parameter outstanding.

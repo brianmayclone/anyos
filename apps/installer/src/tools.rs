@@ -53,8 +53,10 @@ fn system() -> String {
     let live = startup();
     let saved = &app().startup_log;
     for (markers, limit) in [
-        (&["PS/2 firmware keyboard", "PS/2 controller ", "PS/2 keyboard ", "PS/2 FADT"][..], 4),
+        (&["PS/2 firmware keyboard", "PS/2 keyboard ", "PS/2 FADT"][..], 4),
+        (&["PS/2 controller ", "PS/2 scan set"][..], 3),
         (&["PS/2 keyboard active config"][..], 1),
+        (&["LPSS BAR0 before UEFI"][..], 1),
         (&["PS/2 ACPI:"][..], 1),
         (&["I2C-HID:", "I2C-HID touchpad", "I2C touchpad skipped"][..], 8),
         (&["AML region:"][..], 1),

@@ -490,6 +490,15 @@ fn main() -> Status {
             buf[n..n + hint.len()].copy_from_slice(hint);
         }
     }
+    if BOOT_ENTRIES[selected_entry].params == b"bootlog probeps2" {
+        if let Some(hint) = pci::lpss_hint() {
+            let buf = &mut boot_info.boot_params;
+            let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            if n + hint.len() < buf.len() {
+                buf[n..n + hint.len()].copy_from_slice(hint);
+            }
+        }
+    }
     let active = active_edid(gop_handle);
     boot_info.edid_valid = u8::from(active.is_some());
     boot_info.edid_data = active.unwrap_or([0; 128]);
