@@ -5,6 +5,8 @@
 //! touches scanout, enables DMA or authenticates firmware on the CPU.
 use crate::crypto::sha256::sha256_hex;
 use alloc::vec::Vec;
+#[path = "gp108/copy.rs"]
+pub(crate) mod copy;
 
 const MANIFEST: &str = include_str!("gp108.manifest");
 #[derive(Debug, PartialEq, Eq)]

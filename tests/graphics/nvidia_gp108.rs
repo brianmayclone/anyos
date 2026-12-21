@@ -82,3 +82,201 @@ fn complete_pascal_plan() {
         ));
     }
 }
+
+mod ce {
+    use super::{gp108::copy::*, P520};
+    use std::{
+        cell::{Cell, UnsafeCell},
+        ptr::{read_volatile, write_volatile},
+        rc::Rc,
+    };
+
+    #[repr(align(4096))]
+    struct Pages(UnsafeCell<[u32; 6144]>);
+    #[derive(Copy, Clone, PartialEq, Debug)]
+    enum Case {
+        Good,
+        Stall,
+        Stale,
+        Partial,
+        Fault,
+        GetStuck,
+    }
+    struct Model {
+        pages: Box<Pages>,
+        mode: Case,
+        count: Rc<Cell<usize>>,
+        lost: Rc<Cell<bool>>,
+        clock: Cell<u64>,
+    }
+    const VA: u64 = 0x1_ffff_c000;
+    fn new(mode: Case) -> (Model, Rc<Cell<usize>>, Rc<Cell<bool>>) {
+        let count = Rc::new(Cell::new(0));
+        let lost = Rc::new(Cell::new(false));
+        (
+            Model {
+                pages: Box::new(Pages(UnsafeCell::new([0; 6144]))),
+                mode,
+                count: count.clone(),
+                lost: lost.clone(),
+                clock: Cell::new(0),
+            },
+            count,
+            lost,
+        )
+    }
+
+    // SAFETY: the model exclusively owns six aligned, private pages. It
+    // decodes each submitted packet with no device or MMIO access.
+    unsafe impl Owner for Model {
+        fn mapping(&self) -> Mapping {
+            let cpu = self.pages.0.get() as usize;
+            Mapping {
+                pci: P520,
+                location: 1,
+                fifo: 0xc06f,
+                class: 0xc1b5,
+                userd: cpu + 20480,
+                cpu,
+                va: VA,
+                bytes: 20480,
+                pitch: 64,
+                rows: 64,
+            }
+        }
+        fn micros(&self) -> u64 {
+            self.clock.set(self.clock.get() + 5000);
+            self.clock.get()
+        }
+        fn quarantine(&mut self) {
+            assert!(!self.lost.replace(true))
+        }
+        fn faulted(&self) -> bool {
+            assert!(!self.lost.get());
+            let m = self.mapping();
+            let read = |offset: usize| {
+                assert!(offset + 4 <= 24576);
+                unsafe { read_volatile((m.cpu + offset) as *const u32) }
+            };
+            let write = |offset: usize, v| {
+                assert!(offset + 4 <= 24576);
+                unsafe { write_volatile((m.cpu + offset) as *mut u32, v) }
+            };
+            let get = read(20480 + 136);
+            let put = read(20480 + 140);
+            if get == put || self.mode == Case::Stall {
+                return false;
+            }
+            if self.mode == Case::GetStuck && self.count.get() != 0 {
+                return false;
+            }
+            self.count.set(self.count.get() + 1);
+            let offset = get as usize * 8;
+            let fifo = u64::from(read(offset)) | u64::from(read(offset + 4)) << 32;
+            assert_eq!(fifo & (1 << 40) - 1, VA + 4096);
+            assert_eq!(fifo >> 40, 21 << 2);
+            let d = |i: usize| read(4096 + 4 * i);
+            assert_eq!(d(0), 0x20010000);
+            assert_eq!(d(1), 0xc1b5);
+            assert_eq!(d(2), 0x20030090);
+            assert_eq!(d(6), 0x20080100);
+            assert_eq!(d(15), 0x200301c0);
+            assert_eq!(d(19), 0x200100c0);
+            let address = |i| ((u64::from(d(i)) << 32 | u64::from(d(i + 1))) - VA) as usize;
+            assert_eq!(address(3), 8192);
+            assert_eq!(d(5), self.count.get() as u32);
+            assert_eq!(read(8192), !d(5));
+            if self.mode == Case::Fault {
+                return true;
+            }
+            assert!(matches!(d(20), 0x38e | 0x78e));
+            let fill = d(20) & 1024 != 0;
+            if fill {
+                assert_eq!(d(18), 0x30004)
+            }
+            let width = if fill { d(13) } else { d(13) / 4 };
+            let height = d(14);
+            for y in 0..height {
+                for x in 0..width {
+                    if self.mode == Case::Partial && x == width - 1 {
+                        continue;
+                    }
+                    let input = address(7) + (y * d(11) + x * 4) as usize;
+                    let output = address(9) + (y * d(12) + x * 4) as usize;
+                    assert!((12288..16384).contains(&input));
+                    assert!((16384..20480).contains(&output));
+                    write(output, if fill { d(16) } else { read(input) });
+                }
+            }
+            if self.mode != Case::GetStuck {
+                write(20480 + 136, put)
+            }
+            write(8192, d(5) - u32::from(self.mode == Case::Stale));
+            false
+        }
+    }
+
+    #[test]
+    fn verify_private_planes_and_wrap_ring() {
+        let (owner, count, lost) = new(Case::Good);
+        let mut engine = Engine::verify(owner, 1).unwrap();
+        assert_eq!(count.get(), 2);
+        let edge = Rect {
+            x: 15,
+            y: 63,
+            width: 1,
+            height: 1,
+        };
+        for r in [
+            Rect { x: 16, ..edge },
+            Rect {
+                height: u32::MAX,
+                ..edge
+            },
+            Rect { width: 0, ..edge },
+        ] {
+            assert!(!engine.transfer(r, None));
+        }
+        assert_eq!(count.get(), 2);
+        for i in 0..513 {
+            assert!(engine.transfer(edge, Some(i)))
+        }
+        assert_eq!(count.get(), 515);
+        assert!(!lost.get());
+    }
+    #[test]
+    fn incomplete_or_wrong_output_never_yields_an_engine() {
+        for case in [
+            Case::Stale,
+            Case::Stall,
+            Case::Partial,
+            Case::Fault,
+            Case::GetStuck,
+        ] {
+            let (owner, _, lost) = new(case);
+            assert!(Engine::verify(owner, 1).is_none());
+            assert!(lost.get(), "{case:?}");
+        }
+    }
+    #[test]
+    fn reject_other_gpu_alias_and_bad_pitch() {
+        let (owner, count, lost) = new(Case::Good);
+        let m = owner.mapping();
+        for bad in [
+            Mapping {
+                pci: 0x2b8510de,
+                ..m
+            },
+            Mapping { fifo: 0xc96f, ..m },
+            Mapping { class: 0xcec0, ..m },
+            Mapping { va: 1 << 40, ..m },
+            Mapping { pitch: 63, ..m },
+            Mapping { userd: m.cpu, ..m },
+        ] {
+            assert_eq!(bad.plane(), None);
+        }
+        assert!(Engine::verify(owner, 2).is_none());
+        assert_eq!(count.get(), 0);
+        assert!(!lost.get());
+    }
+}

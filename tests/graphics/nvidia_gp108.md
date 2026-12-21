@@ -46,3 +46,21 @@ Die Formate folgen den Linux-Referenzen für
 [ACR](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/acr/gp108.c.html),
 [SEC2](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/engine/sec2/gp108.c.html)
 und [Falcon-Programme](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/acr/lsfw.c.html).
+
+## 2D-Prüfung außerhalb des sichtbaren Bildes
+
+Der P520-Kopierpfad verwendet die von NVIDIA dokumentierten Klassen
+[C06F](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/host/clc06f.h)
+und [C1B5](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/dma-copy/clc1b5.h).
+Die Zuordnung folgt den Linux-Treibern für
+[Pascal FIFO](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gp100.c.html)
+und [die Kopiereinheit](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/engine/ce/gp102.c.html).
+
+Der Test dekodiert die Befehle in privatem Arbeitsspeicher. Er prüft den
+Kopiervorgang, das Füllen eines Rechtecks, unberührte Randpixel und den
+Umlauf des 512 Einträge großen Rings. Bei veralteten Abschlusswerten,
+unvollständiger Ausgabe oder ausbleibendem Fortschritt sperrt der Treiber
+den Kanal. Der Test greift auf keine PCI-Register zu.
+
+Der Startpfad stellt noch keinen eigenen Pascal-Kanal bereit. Die Tests
+schalten keine Beschleunigung für den Desktop frei.
