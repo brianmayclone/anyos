@@ -19,11 +19,11 @@ DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
 
 
 class Cable(Peer):
-    def __init__(self, sock, benchmark, transport):
+    def __init__(self, sock, benchmark, transport, variable_count):
         self.transport = transport
         self.name = {ax88179_peer: b"AX88179", smsc95xx_peer: b"LAN95xx", None: b"AX88772"}[transport]
         self.benchmark = benchmark
-        super().__init__(sock)
+        super().__init__(sock, variable_count)
         self.unplug = Event()
         self.stopped = Event()
         self.restarted = Event()
@@ -45,11 +45,13 @@ class Cable(Peer):
             start = time.monotonic()
             for group in range(256):
                 for i in range(16):
-                    self.send(ip_packet(1, echo(8, 256 + group * 16 + i)))
+                    seq = self.variable_count + group * 16 + i
+                    self.send(ip_packet(1, echo(8, seq, self.variable_count)))
                 self.serve(lambda: len(self.replies) >= (group + 1) * 16, 5)
             elapsed = time.monotonic() - start
             key_time = typing.result()
-        check(self.replies == set(range(256, 4352)), 'incorrect burst responses')
+        expected = range(self.variable_count, self.variable_count + 4096)
+        check(self.replies == set(expected), 'incorrect burst responses')
         print(f'PASS 4096 short echoes in {elapsed:.3f}s ({4096/elapsed:.1f} frames/s) USB keyboard command {key_time:.3f}s')
 
     def cycle(self):
@@ -201,6 +203,8 @@ if __name__ == '__main__':
     family = parser.add_mutually_exclusive_group()
     family.add_argument('--ax88179', action='store_const', dest='transport', const=ax88179_peer)
     family.add_argument('--smsc95xx', action='store_const', dest='transport', const=smsc95xx_peer)
+    parser.add_argument('--variable-count', type=int, choices=(256, 4096), default=256,
+                        help='variable-size echoes in batches of eight after reconnect (default 256)')
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
@@ -213,7 +217,7 @@ if __name__ == '__main__':
         listener.listen()
         left,right=socket.socketpair()
         with left,right,ThreadPoolExecutor(max_workers=1) as pool:
-            peer = Cable(left, args.benchmark, args.transport)
+            peer = Cable(left, args.benchmark, args.transport, args.variable_count)
             fixture=pool.submit(emulate,listener,args.controller,right,peer)
             try:
                 run(args,Path(tmp)/'monitor',peer)

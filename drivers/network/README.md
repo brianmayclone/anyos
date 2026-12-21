@@ -162,3 +162,17 @@ python3 tests/drivers/asix.py --smsc95xx --benchmark --disk "$DISK" \
 python3 tests/drivers/asix.py --smsc95xx --controller pci-ohci --disk "$DISK" \
     --log build/lan95xx-ohci.serial >build/lan95xx-ohci.test 2>&1
 ```
+
+## Variable-size Ethernet stress test
+
+For the intermittent AX88772 OHCI timeout tracked in #1919, use the same
+host and guest settings on both revisions. The default exercise sends 256
+echo requests. The extended exercise sends 4096 in groups of eight with
+the same four-second deadline per group, checks each reply byte for byte
+and reports the missing sequence numbers on timeout. The optional
+`--benchmark` adds a separate short-frame test after this exercise.
+
+```sh
+python3 tests/drivers/asix.py --controller pci-ohci --variable-count 4096 \
+    --disk "$DISK" --log build/ax-ohci-long.serial >build/ax-ohci-long.test 2>&1
+```
