@@ -13,6 +13,7 @@ use alloc::{
 
 mod atoms;
 mod codepage;
+mod trace;
 mod crt;
 mod files;
 mod event;
@@ -216,6 +217,8 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    // Import indices belong to one process and reset on process creation.
+    stub_counts: Vec<core::sync::atomic::AtomicU32>,
     nt_build: u32,
     local_d3d11: bool,
     above_normal: bool,
@@ -276,9 +279,15 @@ pub fn register_process(init: WxeProcessInit) {
 
     let created_filetime = filetime_now();
     let ui = ui::Desktop::new();
+    let stub_counts = if crate::drivers::serial::is_verbose() {
+        (0..=trace::SLOTS).map(|_| core::sync::atomic::AtomicU32::new(0)).collect()
+    } else {
+        Vec::new()
+    };
     let mut table = WXE_PROCESSES.lock();
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
+        stub_counts,
         nt_build: init.nt_build,
         local_d3d11: init.local_d3d11,
         above_normal: false,
@@ -331,8 +340,15 @@ pub fn cleanup_process(pd: u64) {
 
 // Keep the first requests and periodic samples for each hot service.
 // Synchronous serial output for every file probe can dominate deployment.
-fn trace_service(nr: u32, op: u64) -> bool {
-    use core::sync::atomic::{AtomicU32, Ordering};
+fn trace_service(nr: u32, op: u64, size: u64) -> bool {
+    use core::sync::atomic::AtomicU32;
+    if let Some(index) = trace::poll_index(nr, op, size) {
+        let Some(count) = trace::poll(index) else { return false };
+        if count > 4 {
+            crate::serial_verbose_println!("wxe poll {:#06x} index={} total={}", nr, index, count);
+        }
+        return true;
+    }
     // Keep service counters independent. One message pump can poll TlsGetValue
     // millions of times while another thread creates its first window.
     static COUNTS: [AtomicU32; 0x310] = [const { AtomicU32::new(0) }; 0x310];
@@ -363,18 +379,15 @@ fn trace_service(nr: u32, op: u64) -> bool {
         | handles::TLS_GET | handles::TLS_SET | handles::FLS_SET
         | 0x0290..=0x0293 | 0x0295 | 0x0297 | 0x0299 | 0x029a | 0x029d
         | 0x02a2..=0x02a5 | 0x02a8 | 0x02aa | 0x02b4 | 0x02c3 | 0x02d2 | 0x02d3 => {}
-        // Sample frequent recvfrom and readiness polls. Keep other socket
-        // operations visible, including setup and connection failures.
-        0x0306 if matches!(op, 17 | 18) => {}
-        0x030d if matches!(op, 2 | 9) => {} // Pending named-pipe connections and reads.
         _ => return true,
     }
     let Some(counter) = COUNTS.get(nr as usize) else { return true };
-    let count = counter.fetch_add(1, Ordering::Relaxed);
-    // Busy SwitchToThread loops can exceed a million calls per second,
-    // comparable to TLS lookups. Keep the initial four calls for both.
-    let mask = if matches!(nr, handles::TLS_GET | 0x0309) { 0x3ffff } else { 4095 };
-    count < 4 || count & mask == 0
+    let interval = if matches!(nr, handles::TLS_GET | 0x0309) { 262144 } else { 4096 };
+    let Some(count) = trace::sample(counter, interval) else { return false };
+    if count > 4 {
+        crate::serial_verbose_println!("wxe service {:#06x} total={}", nr, count);
+    }
+    true
 }
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
@@ -402,7 +415,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
             | libwxeui::TRY_MESSAGE | libwxeui::TRANSLATE | libwxeui::PROCEDURE
-    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1) {
+    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1, a2) {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
             nr,
@@ -1011,10 +1024,22 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_MEMSET => return crt::wxe_memset(a1, a2, a3),
         WXE_PRIV_MEMCMP => return crt::wxe_memcmp(a1, a2, a3),
         WXE_PRIV_UNRESOLVED_STUB => {
-            crate::serial_verbose_println!(
-                "wxe unresolved-stub CALLED, caller_rip={:#x} slot={} tid={}",
-                a1, a2, crate::task::scheduler::current_tid()
-            );
+            if !crate::drivers::serial::is_verbose() { return 0; }
+            let Some(pd) = current_process_pd() else { return 0 };
+            // Release the process table before doing any serial I/O.
+            let count = {
+                let table = WXE_PROCESSES.lock();
+                let index = a2.min(trace::SLOTS as u64) as usize;
+                table.iter().find(|p| p.pd == pd)
+                    .and_then(|p| p.stub_counts.get(index))
+                    .and_then(|counter| trace::sample(counter, 4096))
+            };
+            if let Some(count) = count {
+                crate::serial_verbose_println!(
+                    "wxe unresolved-stub CALLED, caller_rip={:#x} slot={} tid={} total={}",
+                    a1, a2, crate::task::scheduler::current_tid(), count
+                );
+            }
             return 0;
         }
         _ => {}
