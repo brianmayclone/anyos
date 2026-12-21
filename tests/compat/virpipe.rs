@@ -564,6 +564,20 @@ fn inline_upload_obeys_device_limit_and_clears_reused_tail() {
 }
 
 #[test]
+fn shared_volume_separates_row_and_layer_strides() {
+    let size = 32 * 32 * 32 * 4;
+    assert_eq!(shared_volume(size, 0, size, [32; 3], [32; 2], 4), Some((128, 4096, size)));
+    let crop = |offset, bytes| shared_volume(128, offset, bytes, [2, 2, 2], [4, 4], 4);
+    assert_eq!(crop(40, 128), Some((16, 64, 88)));
+    assert_eq!(crop(41, 128), None);
+    assert_eq!(crop(96, 32), Some((8, 16, 32)));
+    assert_eq!(crop(0, 64), None);
+    assert_eq!(crop(0, 31), None);
+    assert_eq!(crop(u32::MAX, 32), None);
+    assert_eq!(shared_volume(128, 0, 128, [1, 1, 0], [1; 2], 4), None);
+}
+
+#[test]
 fn volume_put_preserves_depth_and_skips_layer_padding() {
     let mut upload = InlineUpload::new(12288 + 12);
     for layer in [4096, 4128] {
@@ -679,4 +693,30 @@ fn tiny_shared_icons_leave_descriptor_headroom() {
     icon[3] = 16;
     icon[7] = 1;
     assert_eq!(resource_charge(true, &icon), 6);
+}
+
+#[test]
+fn mapped_small_resources_do_not_exhaust_the_descriptor_budget() {
+    let icon = [2, 104, 10, 16, 16, 1, 1, 0, 0];
+    let geometry = [0, 64, 32, 4608, 1, 1, 1, 0, 0];
+    assert!(small_mapping(&icon, 1024));
+    assert!(small_mapping(&geometry, 4608));
+    assert!(small_mapping(&[2, 105, 8, 256, 256, 1, 1, 8, 0], 43704));
+    let mut budget = ResourceBudget::default();
+    for _ in 0..850 {
+        for desc in [&icon, &geometry] {
+            let charge = resource_charge(false, desc);
+            assert!(budget.fits(charge));
+            budget.record(charge);
+        }
+    }
+    assert_eq!(budget.used(), 1700);
+    for bytes in [0, 1_048_577, u32::MAX] {
+        assert!(!small_mapping(&icon, bytes));
+    }
+    for (field, value) in [(0, 3), (3, 1025), (4, 1025), (5, 2), (6, 2), (8, 4)] {
+        let mut other = icon;
+        other[field] = value;
+        assert!(!small_mapping(&other, 1024));
+    }
 }

@@ -2514,7 +2514,15 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         (3, LinuxSocketState::UnixPair { tx, packet: false, .. }) => pair_write(tx, false, ptr, len, true),
         #[cfg(target_arch = "x86_64")]
         (4, LinuxSocketState::UnixPair { tx, packet: false, .. }) if ptr == 0 => {
-            if len == 0 { 0 } else { rights::share_buffer(tx, len).unwrap_or_else(linux_err) }
+            if len == 0 { 0 } else { rights::share_buffer(tx, len, None).unwrap_or_else(linux_err) }
+        }
+        // Return a private virtual address instead of retaining a sender FD.
+        // Zero arguments probe support without sending a descriptor.
+        #[cfg(target_arch = "x86_64")]
+        (5, LinuxSocketState::UnixPair { tx, packet: false, .. }) => {
+            if len == 0 && ptr == 0 { 0 }
+            else if ptr == 0 || len > 1024 * 1024 { linux_err(EINVAL) }
+            else { rights::share_buffer(tx, len, Some(ptr)).unwrap_or_else(linux_err) }
         }
         _ => linux_err(EINVAL),
     };

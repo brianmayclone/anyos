@@ -384,6 +384,38 @@ pub fn shared_rows(
     (offset.checked_add(span)? <= capacity).then_some((pitch, row, span))
 }
 
+/// Vtest 2 sends the total byte count without explicit volume strides.
+/// Mesa uses a packed box or the full mip's layer stride for sub-boxes.
+/// Return row pitch, layer stride and span through the last requested texel.
+pub fn shared_volume(
+    capacity: u32,
+    offset: u32,
+    size: u32,
+    [width, height, depth]: [u32; 3],
+    [full_width, full_height]: [u32; 2],
+    texel: u32,
+) -> Option<(u32, u32, u32)> {
+    if depth < 2 || width == 0 || height == 0 || texel == 0
+        || width > full_width || height > full_height
+        || size as usize > MAX_TRANSFER || size % depth != 0
+    {
+        return None;
+    }
+    let layer = size / depth;
+    let row = width.checked_mul(texel)?;
+    let pitch = if row.checked_mul(height)? == layer {
+        row
+    } else {
+        let pitch = full_width.checked_mul(texel)?;
+        if pitch.checked_mul(full_height)? != layer {
+            return None;
+        }
+        pitch
+    };
+    let span = size - layer + pitch * (height - 1) + row;
+    (offset.checked_add(span)? <= capacity).then_some((pitch, layer, span))
+}
+
 /// Resolve a transfer at the requested mip level. Each dimension clamps
 /// independently to one texel. Array and cube layers do not shrink.
 pub fn transfer_fits(
@@ -638,6 +670,13 @@ pub fn resource_charge(shared: bool, desc: &[u32; 9]) -> u32 {
         | [2, _, _, 1..=512, 1..=512, 1, 1, _, 0 | 1] if shared => 6,
         _ => FULL_CHARGE,
     }
+}
+
+/// Small mip chains and linear objects qualify for direct shared
+/// mappings. Their residency remains bounded by the aggregate byte limit,
+/// and they no longer need descriptors in the native endpoint.
+pub fn small_mapping(desc: &[u32; 9], bytes: u32) -> bool {
+    (1..=1_048_576).contains(&bytes) && resource_charge(false, desc) == 1
 }
 
 /// Live resource charges for one vtest stream. Scratch reads only check

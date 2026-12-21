@@ -299,10 +299,11 @@ pub(super) fn receive(
 
 
 /// Create a fixed-size anonymous object shared with an LXE peer. There is
-/// no caller-supplied descriptor or pathname. The sender and the queued
-/// SCM_RIGHTS each own one reference. Both are released on send failure.
+/// no caller-supplied descriptor or pathname. The queued SCM_RIGHTS owns
+/// the original reference. The sender gets either its own FD or a mapping
+/// that pins the same sealed pages independently of both FD tables.
 #[cfg(target_arch = "x86_64")]
-pub(super) fn share_buffer(tx: u32, len: u64) -> Result<u64, i32> {
+pub(super) fn share_buffer(tx: u32, len: u64, output: Option<u64>) -> Result<u64, i32> {
     use crate::fs::{fd_table::FdFlags, vfs};
     // A sealed vtest mapping may hold a full 4096² RGBA8 surface.
     // No single transfer or persistent buffer limit changes with it.
@@ -321,19 +322,43 @@ pub(super) fn share_buffer(tx: u32, len: u64) -> Result<u64, i32> {
     // F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW. Writable MAP_SHARED
     // remains available, but a peer cannot change the extent or add seals.
     object.seals(Some(7)).map_err(|_| EINVAL)?;
-    if !vfs::try_incref(global_id) {
-        return Err(EBADF);
-    }
-    let Some(fd) = scheduler::current_fd_alloc_flags(entry.kind, entry.flags) else {
-        vfs::decref(global_id);
-        return Err(24);
+    let mut mapped = None;
+    let fd = if let Some(ptr) = output {
+        let base = map_shm_object(
+            &object.data.lock().object, 0, len, false,
+            LINUX_PROT_READ | LINUX_PROT_WRITE, 0, true, None,
+        );
+        if linux_is_err(base) {
+            return Ok(base);
+        }
+        // Publish the address only to this caller. A failed copy must
+        // never leave a byte or a descriptor queued for the other end.
+        if !handlers::helpers::copy_to_user_bytes(ptr, &base.to_ne_bytes(), 8) {
+            handlers::sys_munmap64(base, len);
+            return Err(EFAULT);
+        }
+        mapped = Some(base);
+        0
+    } else {
+        if !vfs::try_incref(global_id) {
+            return Err(EBADF);
+        }
+        let Some(fd) = scheduler::current_fd_alloc_flags(entry.kind, entry.flags) else {
+            vfs::decref(global_id);
+            return Err(24);
+        };
+        fd
     };
     let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights) };
     let sent = anon_pipe::write_with_info(tx, &[0], true, true, info, false);
     if sent == 1 {
         return Ok(fd as u64);
     }
-    handlers::sys_close(fd);
+    if let Some(base) = mapped {
+        handlers::sys_munmap64(base, len);
+    } else {
+        handlers::sys_close(fd);
+    }
     Err(match sent {
         anon_pipe::RIGHTS_LIMIT => 109,
         anon_pipe::INTERRUPTED => EINTR,

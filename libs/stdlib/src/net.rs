@@ -1040,10 +1040,65 @@ pub fn wifi_status() -> WifiStatus {
 /// listener are close-on-exec. Errors are negated Linux errno values.
 pub struct LxeStream(u32);
 
+/// Short-lived, fixed-size LXE transfer mapping. The peer may keep its
+/// own mapping after the native endpoint releases this one. Do not expose
+/// Rust references to bytes the other process can concurrently change.
+pub struct LxeMapping {
+    base: *mut u8,
+    len: usize,
+}
+
+impl LxeMapping {
+    pub fn len(&self) -> usize { self.len }
+
+    pub fn read_at(&self, offset: usize, dest: &mut [u8]) -> bool {
+        use core::sync::atomic::{AtomicU8, Ordering};
+        if offset.saturating_add(dest.len()) > self.len { return false; }
+        for (i, dst) in dest.iter_mut().enumerate() {
+            // SAFETY: the live mapping pins all pages, with its size sealed.
+            *dst = unsafe { AtomicU8::from_ptr(self.base.add(offset + i)) }.load(Ordering::Relaxed);
+        }
+        true
+    }
+
+    pub fn write_at(&self, offset: usize, data: &[u8]) -> bool {
+        use core::sync::atomic::{AtomicU8, Ordering};
+        if offset.saturating_add(data.len()) > self.len { return false; }
+        for (i, &v) in data.iter().enumerate() {
+            // SAFETY: same ownership and range check as read_at.
+            unsafe { AtomicU8::from_ptr(self.base.add(offset + i)) }.store(v, Ordering::Relaxed);
+        }
+        true
+    }
+}
+
+impl Drop for LxeMapping {
+    fn drop(&mut self) {
+        #[cfg(target_pointer_width = "64")]
+        crate::process::munmap_large(self.base, self.len);
+    }
+}
+
 impl LxeStream {
     /// Probe the anonymous buffer transport before negotiating it with a peer.
     pub fn supports_buffers(&self) -> bool {
         syscall4(SYS_LXE_UNIX, 4, self.0 as u64, 0, 0) == 0
+    }
+
+    /// Query support for small mappings with no persistent local descriptor.
+    pub fn supports_mappings(&self) -> bool {
+        syscall4(SYS_LXE_UNIX, 5, self.0 as u64, 0, 0) == 0
+    }
+
+    /// The peer receives the same SCM_RIGHTS packet as share_buffer. The
+    /// sender owns a mapping directly instead of holding a file descriptor.
+    pub fn share_mapping(&self, len: usize) -> Result<LxeMapping, i32> {
+        if !(1..=1_048_576).contains(&len) { return Err(-22); }
+        let mut addr = 0u64;
+        let rc = syscall4(SYS_LXE_UNIX, 5, self.0 as u64, &mut addr as *mut u64 as u64, len as u64) as i32;
+        if rc != 0 { return Err(rc); }
+        if addr == 0 || addr % 4096 != 0 { return Err(-14); }
+        Ok(LxeMapping { base: addr as *mut u8, len })
     }
 
     /// Queue a zero byte with one SCM_RIGHTS descriptor. The caller owns the

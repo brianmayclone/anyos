@@ -5,7 +5,7 @@
 #![no_std]
 extern crate alloc;
 use alloc::{collections::BTreeMap, vec, vec::Vec};
-use anyos_std::{fs, net::LxeStream};
+use anyos_std::{fs, net::{LxeMapping, LxeStream}};
 use libsyscall as gpu;
 mod wire;
 use wire::*;
@@ -24,6 +24,7 @@ struct Resource {
     slices: u32,
     last: u32,
     shared: Option<(u32, u32)>,
+    mapped: Option<LxeMapping>,
     persistent: Vec<u8>,
 }
 
@@ -58,6 +59,7 @@ struct Client<T> {
     budget: ResourceBudget,
     initialized: bool,
     shared: bool,
+    small_mappings: bool,
     blob: Option<Blob>,
     publish: Option<u32>,
     input: Vec<u8>,
@@ -104,6 +106,8 @@ pub trait Stream {
     fn supports_buffers(&self) -> bool {
         false
     }
+    fn supports_mappings(&self) -> bool { false }
+    fn share_mapping(&self, _bytes: usize) -> core::result::Result<LxeMapping, i32> { Err(-22) }
     fn share_buffer(&self, _bytes: usize) -> core::result::Result<u32, i32> {
         Err(-22)
     }
@@ -118,6 +122,12 @@ impl Stream for LxeStream {
     }
     fn supports_buffers(&self) -> bool {
         self.supports_buffers()
+    }
+    fn supports_mappings(&self) -> bool {
+        self.supports_mappings()
+    }
+    fn share_mapping(&self, bytes: usize) -> core::result::Result<LxeMapping, i32> {
+        self.share_mapping(bytes)
     }
     fn share_buffer(&self, bytes: usize) -> core::result::Result<u32, i32> {
         self.share_buffer(bytes)
@@ -207,6 +217,7 @@ impl<T: Stream> Client<T> {
             budget: ResourceBudget::default(),
             initialized: false,
             shared: false,
+            small_mappings: false,
             blob: None,
             publish: None,
             input: Vec::new(),
@@ -335,6 +346,7 @@ impl<T: Stream> Client<T> {
             }
             VERSION if self.resources.is_empty() => {
                 self.shared = words[0] >= 2 && self.client.supports_buffers();
+                self.small_mappings = self.shared && self.client.supports_mappings();
                 append(
                     &mut self.output,
                     &[1, VERSION, if self.shared { 2 } else { 0 }],
@@ -364,7 +376,8 @@ impl<T: Stream> Client<T> {
                 // Mesa's synthetic fence is an eight-byte buffer without a layer count.
                 let layers = if target == 0 && array == 0 { 1 } else { array };
                 let desc = [target, format, bind, w, h, depth, layers, last, samples];
-                let charge = resource_charge(self.shared, &desc);
+                let mapped = self.small_mappings && small_mapping(&desc, bytes);
+                let charge = resource_charge(self.shared && bytes != 0 && !mapped, &desc);
                 let reject = if !shared_size_fits(target, bytes) {
                     Some("shared resource too large")
                 } else if !self.can_share(bytes) {
@@ -402,9 +415,13 @@ impl<T: Stream> Client<T> {
                     slices: if target == 3 { depth } else { layers },
                     last,
                     shared: None,
+                    mapped: None,
                     persistent: Vec::new(),
                 };
-                if bytes != 0 {
+                if mapped {
+                    resource.mapped = Some(self.client.share_mapping(bytes as usize)
+                        .map_err(|_| "VirGL shared mapping failed")?);
+                } else if bytes != 0 {
                     let fd = self
                         .client
                         .share_buffer(bytes as usize)
@@ -463,6 +480,7 @@ impl<T: Stream> Client<T> {
                         slices: 1,
                         last: 0,
                         shared: None,
+                        mapped: None,
                         persistent: vec![0; blob.bytes as usize],
                     },
                 );
@@ -502,7 +520,7 @@ impl<T: Stream> Client<T> {
         let used: u64 = self
             .resources
             .values()
-            .filter_map(|r| r.shared.map(|(_, n)| u64::from(n)))
+            .filter_map(|r| r.capacity().map(u64::from))
             .sum();
         used + u64::from(bytes) <= SHARED_BUDGET
     }
@@ -512,14 +530,19 @@ impl<T: Stream> Client<T> {
             return Err("short shared transfer");
         };
         let res = self.resources.get(&id).ok_or("unknown shared resource")?;
-        let (fd, capacity) = res.shared.ok_or("missing shared buffer")?;
+        let capacity = res.capacity().ok_or("missing shared buffer")?;
         let (cols, rows, texel) = match bc_bytes(res.target, res.format) {
             Some(bytes) if op == PUT2 => (w.div_ceil(4), h.div_ceil(4), bytes),
             _ => (
                 w,
                 h,
-                gpu::virgl_texel_bytes(res.target, res.format)
-                    .ok_or("unsupported VirGL transfer format")?,
+                gpu::virgl_texel_bytes(res.target, res.format).ok_or_else(|| {
+                    anyos_std::println!(
+                        "virpipe: unsupported transfer format={} target={} {}x{} bytes={} live={}",
+                        res.format, res.target, w, h, size, self.resources.len()
+                    );
+                    "unsupported VirGL transfer format"
+                })?,
             ),
         };
         let size = if op == GET2
@@ -533,16 +556,25 @@ impl<T: Stream> Client<T> {
         } else {
             size
         };
-        let (pitch, row_bytes, span) =
-            shared_rows(capacity, offset, size, cols, rows, texel).ok_or("invalid shared range")?;
-        let args = [id, level, pitch, 0, x, y, z, w, h, d, size];
-        if fs::lseek(fd, offset as i32, 0) != offset {
-            return Err("shared buffer seek failed");
-        }
+        let (pitch, layer, row_bytes, span) = if d == 1 {
+            let (pitch, row, span) =
+                shared_rows(capacity, offset, size, cols, rows, texel).ok_or("invalid shared range")?;
+            (pitch, 0, row, span)
+        } else {
+            if op != PUT2 || res.target != 3 || level >= 32 || bc_bytes(res.target, res.format).is_some() {
+                return Err("unsupported shared volume");
+            }
+            let mip = [(res.w >> level).max(1), (res.h >> level).max(1)];
+            let (pitch, layer, span) =
+                shared_volume(capacity, offset, size, [w, h, d], mip, texel)
+                    .ok_or("invalid shared volume")?;
+            (pitch, layer, w * texel, span)
+        };
+        let args = [id, level, pitch, layer, x, y, z, w, h, d, size];
         if op == PUT2 {
             let mut data = core::mem::take(&mut self.upload);
             data.resize(size as usize, 0);
-            if fs::read(fd, &mut data[..span as usize]) != span {
+            if !res.read_at(offset, &mut data[..span as usize]) {
                 return Err("shared upload failed");
             }
             self.transfer(PUT, &args, &data)?;
@@ -552,21 +584,20 @@ impl<T: Stream> Client<T> {
             }
         } else {
             self.transfer(GET, &args, &[])?;
+            let res = self.resources.get(&id).ok_or("missing shared resource")?;
             let bytes = &mut self.output;
             if bytes.len() != size as usize {
                 return Err("unexpected shared download size");
             }
             if pitch == row_bytes {
-                if fs::write(fd, bytes) != size {
+                if !res.write_at(offset, bytes) {
                     return Err("shared download failed");
                 }
             } else {
                 // A cropped read must not overwrite neighbouring texels.
                 for (y, row) in bytes.chunks_exact(pitch as usize).enumerate() {
                     let pos = offset + y as u32 * pitch;
-                    if fs::lseek(fd, pos as i32, 0) != pos
-                        || fs::write(fd, &row[..row_bytes as usize]) != row_bytes
-                    {
+                    if !res.write_at(pos, &row[..row_bytes as usize]) {
                         return Err("shared row download failed");
                     }
                 }
@@ -744,6 +775,26 @@ impl<T: Stream> Client<T> {
 }
 
 impl Resource {
+    fn capacity(&self) -> Option<u32> {
+        self.mapped.as_ref().map(|m| m.len() as u32).or_else(|| self.shared.map(|(_, bytes)| bytes))
+    }
+
+    fn read_at(&self, pos: u32, dest: &mut [u8]) -> bool {
+        if let Some(mapping) = &self.mapped {
+            return mapping.read_at(pos as usize, dest);
+        }
+        let Some((fd, _)) = self.shared else { return false; };
+        fs::lseek(fd, pos as i32, 0) == pos && fs::read(fd, dest) as usize == dest.len()
+    }
+
+    fn write_at(&self, pos: u32, src: &[u8]) -> bool {
+        if let Some(mapping) = &self.mapped {
+            return mapping.write_at(pos as usize, src);
+        }
+        let Some((fd, _)) = self.shared else { return false; };
+        fs::lseek(fd, pos as i32, 0) == pos && fs::write(fd, src) as usize == src.len()
+    }
+
     // At each submission boundary, snapshot the CPU-visible mapping before
     // running GPU commands. A readback completes before any client fence.
     fn upload_mapping(&mut self) -> Result<()> {
