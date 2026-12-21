@@ -1,0 +1,275 @@
+//! rustc --edition 2021 --test tests/drivers/i219.rs
+//! Exercise the production PCH controller with in-memory BAR and DMA pages.
+extern crate alloc;
+use std::cell::{Cell, UnsafeCell};
+#[path = "../../drivers/network/i219/controller.rs"]
+mod controller;
+#[path = "../../drivers/network/i219/pch.rs"]
+mod pch;
+use controller::*;
+use pch::*;
+
+struct Ring<D, const COUNT: usize> {
+    base: u64,
+    descriptors: Vec<UnsafeCell<D>>,
+    packets: Vec<Vec<u8>>,
+}
+impl<D: Default, const COUNT: usize> Ring<D, COUNT> {
+    fn new(base: u64) -> Self {
+        Self {
+            base,
+            descriptors: (0..COUNT).map(|_| UnsafeCell::new(D::default())).collect(),
+            packets: vec![vec![0; 2048]; COUNT],
+        }
+    }
+    fn dma_base(&self) -> u64 {
+        self.base
+    }
+    fn buffer_address(&self, i: usize) -> u64 {
+        self.base + 4096 * (1 + i as u64)
+    }
+    fn descriptor(&self, i: usize) -> *mut D {
+        self.descriptors[i].get()
+    }
+    unsafe fn transmit(&mut self, i: usize, data: &[u8]) {
+        self.packets[i][..data.len()].copy_from_slice(data)
+    }
+    unsafe fn receive(&self, i: usize, len: usize, out: &mut Vec<Vec<u8>>) {
+        out.push(self.packets[i][..len].to_vec())
+    }
+}
+struct Model {
+    words: Vec<u32>,
+    phy: [u16; 32],
+    wait: Cell<u64>,
+    fault: Option<u32>,
+    ignore: Option<u32>,
+    commands: Vec<u32>,
+}
+impl Model {
+    fn new() -> Self {
+        let mut m = Self {
+            words: vec![0; 0x6000 / 4],
+            phy: [0; 32],
+            wait: Cell::new(0),
+            fault: None,
+            ignore: None,
+            commands: Vec::new(),
+        };
+        m.write(0x5400, 0x44332202);
+        m.write(0x5404, 0x80006655);
+        m.phy[0] = 0x800;
+        m.phy[2] = 0x154;
+        m.phy[3] = 0xa6;
+        m
+    }
+}
+impl Bus for Model {
+    fn read(&self, reg: u32) -> u32 {
+        self.words[(reg / 4) as usize]
+    }
+    fn write(&mut self, reg: u32, value: u32) {
+        if self.ignore == Some(reg) {
+            return;
+        }
+        let slot = &mut self.words[(reg / 4) as usize];
+        *slot = value;
+        if reg != MDIC {
+            return;
+        }
+        self.commands.push(value);
+        if let Some(f) = self.fault {
+            *slot = f;
+            return;
+        }
+        assert_ne!(self.words[(EXTCNF / 4) as usize] & 32, 0);
+        let addr = (value >> 21) & 31;
+        let r = ((value >> 16) & 31) as usize;
+        assert_eq!(addr, if r == 31 { 1 } else { 2 });
+        if value & (1 << 26) != 0 {
+            self.phy[r] = value as u16
+        }
+        self.words[(reg / 4) as usize] = value | 1 << 28 | u32::from(self.phy[r]);
+    }
+    fn wait_us(&self, us: u64) {
+        self.wait.set(self.wait.get() + us)
+    }
+}
+
+fn setup(m: Model) -> Result<Controller<Model>> {
+    Controller::new(m, Queue::new(0x120000), Queue::new(0x220000))
+}
+fn running() -> Controller<Model> {
+    let mut nic = setup(Model::new()).unwrap();
+    nic.start().unwrap();
+    nic.bus.write(STATUS, 2);
+    nic
+}
+
+#[test]
+fn pci_preflight_is_specific_and_bounded() {
+    let mut config = [0u32; 64];
+    config[0] = 0x0d4f8086;
+    config[1] = 0x100000;
+    config[2] = 0x02000003;
+    config[4] = 0xf0000000;
+    config[13] = 0xc8;
+    config[50] = 1;
+    assert_eq!(pci_base(|o| config[o as usize / 4]), Some(0xf0000000));
+    for (i, v) in [
+        (0, 0x100e8086),
+        (2, 0x02800000),
+        (4, 0xf0000001),
+        (4, 0xf0001000),
+        (50, 0xc801),
+        (51, 3),
+        (50, 0x10005),
+        (50, 0x80000011),
+    ] {
+        let mut bad = config;
+        bad[i] = v;
+        assert_eq!(pci_base(|o| bad[o as usize / 4]), None)
+    }
+}
+#[test]
+fn skip_active_firmware_and_invalid_receive_addresses() {
+    for (reg, val) in [
+        (RCTL, 2),
+        (TCTL, 2),
+        (TX + TAIL, 1),
+        (TX + 0x108, 1024),
+        (RX + 0x108, 1024),
+        (EXT, DRV_LOAD),
+        (EXT, 0x800),
+        (0x5400, 1),
+        (0x5404, 0),
+        (STATUS, u32::MAX),
+    ] {
+        let mut m = Model::new();
+        m.write(reg, val);
+        assert!(prepare(&mut m).is_err());
+        assert!(m.commands.is_empty())
+    }
+}
+#[test]
+fn do_not_steal_phy_ownership() {
+    let mut m = Model::new();
+    m.write(EXTCNF, 0xa0);
+    assert!(prepare(&mut m).is_err());
+    assert_eq!(m.wait.get(), 100000);
+    assert_eq!(m.read(EXTCNF), 0xa0);
+    assert!(m.commands.is_empty())
+}
+#[test]
+fn mdic_error_wrong_register_timeout_and_bad_id_release_swflag() {
+    for fault in [Some(0x50020000), Some(0x10030000), Some(0), None] {
+        let mut m = Model::new();
+        m.write(EXTCNF, 0x80);
+        m.phy[3] = 0xb0;
+        m.fault = fault;
+        assert!(prepare(&mut m).is_err());
+        assert_eq!(m.read(EXTCNF), 0x80);
+        assert!(m.wait.get() <= 96000);
+        assert!(m.commands.iter().all(|v| v & (1 << 26) == 0));
+    }
+}
+#[test]
+fn negotiate_copper_and_observe_real_carrier() {
+    let mut nic = setup(Model::new()).unwrap();
+    assert_eq!(nic.mac, [2, 0x22, 0x33, 0x44, 0x55, 0x66]);
+    assert_eq!(nic.bus.phy[0], 0x1200);
+    assert_eq!(nic.bus.phy[4], 0x1e1);
+    assert_eq!(nic.bus.phy[9], 0x200);
+    assert_eq!(nic.bus.phy[18], 0x400);
+    assert_eq!(nic.bus.phy[22], 0x8c00);
+    assert_eq!(nic.bus.read(TCTL) & ENABLE, 0);
+    nic.start().unwrap();
+    assert!(!nic.link());
+    assert!(!nic.send(&[1; 64]));
+    nic.bus.write(STATUS, 2);
+    assert!(nic.link());
+    nic.enable(false);
+    assert!(!nic.link());
+    assert_eq!(nic.bus.read(RCTL) & ENABLE, 0);
+    nic.enable(true);
+    assert!(nic.link());
+    nic.bus.write(STATUS, u32::MAX);
+    assert!(!nic.link());
+}
+#[test]
+fn retain_working_phy_and_verify_dma_layout() {
+    let mut m = Model::new();
+    m.phy[0] = 0x1000;
+    m.write(STATUS, 2);
+    let mut nic = setup(m).unwrap();
+    assert_eq!(nic.bus.commands.len(), 3);
+    assert_eq!(nic.bus.read(RX), 0x120000);
+    assert_eq!(nic.bus.read(TX), 0x220000);
+    assert_eq!(nic.bus.read(RX + 8), 1024);
+    assert_eq!(nic.bus.read(RX + TAIL), 0);
+    nic.start().unwrap();
+    assert_eq!(nic.bus.read(RX + TAIL), 63);
+    assert_eq!(unsafe { nic.rx.descriptor(0).read().addr }, 0x121000);
+}
+#[test]
+fn refuse_unlatched_registers() {
+    let mut m = Model::new();
+    m.ignore = Some(TX);
+    assert!(setup(m).is_err());
+    for r in [CTRL, EXT, RCTL, TCTL] {
+        let mut m = Model::new();
+        m.ignore = Some(r);
+        assert!(setup(m).is_err());
+    }
+    for r in [TCTL, RCTL, RX + TAIL] {
+        let mut nic = setup(Model::new()).unwrap();
+        nic.bus.ignore = Some(r);
+        assert!(nic.start().is_err())
+    }
+}
+#[test]
+fn tx_never_overwrites_pending_frames_and_counts_completions() {
+    let mut nic = running();
+    assert!(!nic.send(&[0; 13]));
+    assert!(!nic.send(&[0; 1519]));
+    for i in 0..N - 1 {
+        assert!(nic.send(&[i as u8; 64]))
+    }
+    assert!(!nic.send(&[0; 64]));
+    assert_eq!(nic.stats.1, 0);
+    assert_eq!(unsafe { nic.tx.descriptor(0).read().lower }, 0x0b000040);
+    assert_eq!(nic.tx.packets[1][..64], [1; 64]);
+    unsafe {
+        (*nic.tx.descriptor(0)).upper = 1;
+        (*nic.tx.descriptor(1)).upper = 3;
+    }
+    assert!(nic.send(&[0; 64]));
+    assert_eq!(nic.bus.read(TX + TAIL), 0);
+    assert_eq!(nic.stats, (0, 1, 0, 64, 0, 1));
+}
+#[test]
+fn rx_wraps_and_drops_bad_or_split_frames() {
+    let mut nic = running();
+    let mut out = Vec::new();
+    for i in 0..N + 3 {
+        let j = i % N;
+        let (len, status) = match i {
+            0 => (64, 0x103),
+            1 => (2080, 3),
+            2 => (4, 3),
+            63 => (80, 1),
+            _ => (64, 3),
+        };
+        nic.rx.packets[j][0] = i as u8;
+        unsafe {
+            (*nic.rx.descriptor(j)).lower = len;
+            (*nic.rx.descriptor(j)).upper = status
+        }
+        nic.poll(&mut out);
+        assert_eq!(nic.bus.read(RX + TAIL), j as u32);
+        assert_eq!(unsafe { nic.rx.descriptor(j).read().upper }, 0);
+    }
+    assert_eq!(out.len(), 62);
+    assert_eq!(out.last().unwrap()[0], 66);
+    assert_eq!(nic.stats, (62, 0, 62 * 64, 0, 4, 0));
+}

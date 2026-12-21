@@ -13,6 +13,9 @@ mod dma;
 mod dma_domain;
 #[path = "../../../../drivers/network/e1000/mod.rs"]
 pub mod e1000;
+#[cfg(target_arch = "x86_64")]
+#[path = "../../../../drivers/network/i219/mod.rs"]
+pub mod i219;
 #[path = "../../../../drivers/network/igc.rs"]
 pub mod igc;
 #[path = "../../../../drivers/network/iwl_wifi/mod.rs"]

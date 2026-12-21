@@ -1,0 +1,194 @@
+use super::{pch::*, Ring};
+use alloc::vec::Vec;
+use core::{
+    mem::ManuallyDrop,
+    sync::atomic::{fence, Ordering},
+};
+
+pub const N: usize = 64;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Descriptor {
+    pub addr: u64,
+    pub lower: u32,
+    pub upper: u32,
+}
+const _: () = assert!(core::mem::size_of::<Descriptor>() == 16);
+pub type Queue = Ring<Descriptor, N>;
+pub type Stats = (u64, u64, u64, u64, u64, u64);
+
+pub struct Controller<B: Bus> {
+    pub bus: B,
+    pub mac: [u8; 6],
+    pub stats: Stats,
+    pub enabled: bool,
+    pub rx: ManuallyDrop<Queue>,
+    pub tx: ManuallyDrop<Queue>,
+    received: usize,
+    sent: usize,
+    completed: usize,
+    fragment: bool,
+}
+
+impl<B: Bus> Controller<B> {
+    pub fn new(mut bus: B, rx: Queue, tx: Queue) -> Result<Self> {
+        let mac = prepare(&mut bus)?;
+        for index in 0..N {
+            unsafe {
+                rx.descriptor(index).write_volatile(Descriptor {
+                    addr: rx.buffer_address(index),
+                    ..Default::default()
+                });
+                tx.descriptor(index).write_volatile(Descriptor::default());
+            }
+        }
+        if let Err(error) = configure(&mut bus, rx.dma_base(), tx.dma_base(), (N * 16) as u32) {
+            // Neither engine was started. Clear the lengths before returning
+            // unused pages to the allocator.
+            bus.write(RX + 8, 0);
+            bus.write(TX + 8, 0);
+            let _ = bus.read(STATUS);
+            return Err(error);
+        }
+        // Once the engines have run, a plain disable is not sufficient to
+        // reclaim DMA pages on I219. Pin these fixed rings for the boot.
+        Ok(Self {
+            bus,
+            mac,
+            stats: Default::default(),
+            enabled: false,
+            rx: ManuallyDrop::new(rx),
+            tx: ManuallyDrop::new(tx),
+            received: 0,
+            sent: 0,
+            completed: 0,
+            fragment: false,
+        })
+    }
+
+    pub fn start(&mut self) -> Result<()> {
+        self.enable(true);
+        if !self.enabled {
+            return Err("PCH engines not enabled");
+        }
+        fence(Ordering::Release);
+        self.bus.write(RX + TAIL, (N - 1) as u32);
+        if self.bus.read(RX + TAIL) != (N - 1) as u32 {
+            return Err("PCH RX doorbell readback failed");
+        }
+        Ok(())
+    }
+    pub fn enable(&mut self, on: bool) {
+        if on == self.enabled {
+            return;
+        }
+        let bit = if on { ENABLE } else { 0 };
+        self.bus.update(TCTL, ENABLE, bit);
+        self.bus.update(RCTL, ENABLE, bit);
+        let r = self.bus.read(RCTL);
+        let t = self.bus.read(TCTL);
+        self.enabled = on && r != u32::MAX && t != u32::MAX && r & t & ENABLE != 0;
+    }
+    pub fn link(&self) -> bool {
+        let s = self.bus.read(STATUS);
+        self.enabled && s != u32::MAX && s & 2 != 0
+    }
+
+    fn reap(&mut self) {
+        while self.completed != self.sent {
+            let slot = self.tx.descriptor(self.completed);
+            let status = unsafe { core::ptr::addr_of!((*slot).upper).read_volatile() };
+            if status & 1 == 0 {
+                break;
+            }
+            fence(Ordering::Acquire);
+            if status & 0xe != 0 {
+                self.stats.5 += 1
+            } else {
+                self.stats.1 += 1;
+                self.stats.3 += u64::from(
+                    unsafe { core::ptr::addr_of!((*slot).lower).read_volatile() } & 0xffff,
+                );
+            }
+            self.completed = (self.completed + 1) % N;
+        }
+    }
+
+    pub fn send(&mut self, data: &[u8]) -> bool {
+        if !self.link() || !(14..=1518).contains(&data.len()) {
+            return false;
+        }
+        self.reap();
+        let next = (self.sent + 1) % N;
+        if next == self.completed {
+            return false;
+        }
+        let desc = Descriptor {
+            addr: self.tx.buffer_address(self.sent),
+            lower: 0x0b000000 | data.len() as u32,
+            upper: 0,
+        }; // EOP, IFCS, RS
+        unsafe {
+            self.tx.transmit(self.sent, data);
+            self.tx.descriptor(self.sent).write_volatile(desc);
+        }
+        self.sent = next;
+        fence(Ordering::Release);
+        self.bus.write(TX + TAIL, next as u32);
+        true
+    }
+
+    pub fn poll(&mut self, out: &mut Vec<Vec<u8>>) {
+        if !self.enabled {
+            return;
+        }
+        self.reap();
+        let mut tail = None;
+        for _ in 0..N {
+            let i = self.received;
+            let slot = self.rx.descriptor(i);
+            let status = unsafe { core::ptr::addr_of!((*slot).upper).read_volatile() };
+            if status & 1 == 0 {
+                break;
+            }
+            fence(Ordering::Acquire);
+            let length =
+                unsafe { core::ptr::addr_of!((*slot).lower).read_volatile() } as u16 as usize;
+            let end = status & 2 != 0;
+            if end {
+                let before = out.len();
+                if !self.fragment && status & 0x9700 == 0 && (14..=1518).contains(&length) {
+                    unsafe { self.rx.receive(i, length, out) }
+                }
+                if out.len() > before {
+                    self.stats.0 += 1;
+                    self.stats.2 += length as u64;
+                } else {
+                    self.stats.4 += 1
+                }
+            }
+            self.fragment = !end;
+            unsafe {
+                slot.write_volatile(Descriptor {
+                    addr: self.rx.buffer_address(i),
+                    ..Default::default()
+                })
+            }
+            tail = Some(i);
+            self.received = (i + 1) % N;
+        }
+        if let Some(i) = tail {
+            fence(Ordering::Release);
+            self.bus.write(RX + TAIL, i as u32);
+        }
+    }
+}
+
+impl<B: Bus> Drop for Controller<B> {
+    fn drop(&mut self) {
+        self.bus.update(RCTL, ENABLE, 0);
+        self.bus.update(TCTL, ENABLE, 0);
+        self.bus.update(EXT, DRV_LOAD, 0);
+        let _ = self.bus.read(STATUS);
+    }
+}

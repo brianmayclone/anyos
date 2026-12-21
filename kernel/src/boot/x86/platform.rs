@@ -143,6 +143,7 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     crate::drivers::rsod::stage(&"Network controller");
     let request = arch::x86::vtd::e1000_request(boot_info, acpi);
     let _ = drivers::network::e1000::init(request);
+    let _ = drivers::network::i219::init(acpi);
     drivers::boot_console::tick_spinner();
 }
 

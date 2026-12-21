@@ -170,6 +170,12 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::virtio::input::probe(pci),
         specificity: 2,
     },
+    #[cfg(target_arch = "x86_64")]
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice { vendor: 0x8086, device: 0x0D4F },
+        factory: crate::drivers::network::i219::probe,
+        specificity: 2,
+    },
     PciDriverEntry {
         match_rule: PciMatch::VendorDevice {
             vendor: 0x8086,
