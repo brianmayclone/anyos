@@ -20,7 +20,7 @@ use super::{
 };
 
 // CSS percentage padding on all four sides uses the containing inline size.
-fn resolve_box_padding(style: &ComputedStyle, padding_pct_basis: i32) -> super::Edges {
+pub(super) fn resolve_box_padding(style: &ComputedStyle, padding_pct_basis: i32) -> super::Edges {
     let resolve_padding = |px: i32, pct: Option<i32>| -> i32 {
         pct.map(|v| (padding_pct_basis as i64 * v as i64 / 10000) as i32)
             .unwrap_or(px)

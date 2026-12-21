@@ -1879,3 +1879,22 @@ fn explicit_grid_start_keeps_auto_tracks_at_content_width() {
         assert_eq!(rect(&view, "c").0 - rect(&view, "a").0, 171);
     }
 }
+
+#[test]
+fn padded_flex_icon_reserves_outer_width_before_label() {
+    for (size, expected) in [
+        ("width:18px", 51),
+        ("flex-basis:18px", 51),
+        ("width:9%", 51),
+        ("width:44px;box-sizing:border-box", 51),
+        ("width:40px;max-width:18px", 51),
+    ] {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js(&format!(
+            r#"<section style="display:flex;width:200px"><svg id="icon" width="18" height="18"
+            style="padding:0 12px 0 14px;margin-right:7px;{size}"></svg>
+            <span id="label">Todo List</span></section>"#
+        ));
+        assert_eq!(rect(&view, "label").0 - rect(&view, "icon").0, expected, "{size}");
+    }
+}
