@@ -1,0 +1,78 @@
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -73,2 +73 @@
+-  'vn_renderer_virtgpu.c',
+-  'vn_renderer_vtest.c',
++  'vn_renderer_lxe.c',
+--- a/src/virtio/vulkan/vn_common.c
++++ b/src/virtio/vulkan/vn_common.c
+@@ -67,0 +68,4 @@
++   /* LXE uses renderer status queries and maps only completed allocations. */
++   vn_env.perf |= VN_PERF_NO_EVENT_FEEDBACK | VN_PERF_NO_FENCE_FEEDBACK |
++                  VN_PERF_NO_SEMAPHORE_FEEDBACK | VN_PERF_NO_QUERY_FEEDBACK |
++                  VN_PERF_NO_ASYNC_MEM_ALLOC;
+--- a/src/virtio/vulkan/vn_device.c
++++ b/src/virtio/vulkan/vn_device.c
+@@ -273 +273 @@
+-      if (!app_exts->EXT_image_drm_format_modifier) {
++      if (!app_exts->KHR_swapchain && !app_exts->EXT_image_drm_format_modifier) {
+@@ -284 +284 @@
+-      if (!app_exts->EXT_queue_family_foreign) {
++      if (!app_exts->KHR_swapchain && !app_exts->EXT_queue_family_foreign) {
+--- a/src/virtio/vulkan/vn_instance.c
++++ b/src/virtio/vulkan/vn_instance.c
+@@ -315 +315 @@
+-                               8u << 20);
++                               1u << 20);
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -930 +930 @@
+-   if (can_external_mem) {
++   if (can_external_mem && physical_dev->instance->renderer->info.has_dma_buf_import) {
+@@ -954 +954 @@
+-   if (can_external_mem &&
++   if (
+--- a/src/virtio/vulkan/vn_renderer.h
++++ b/src/virtio/vulkan/vn_renderer.h
+@@ -236,5 +235,0 @@
+-   if (VN_DEBUG(VTEST)) {
+-      VkResult result = vn_renderer_create_vtest(instance, alloc, renderer);
+-      if (result == VK_SUCCESS)
+-         return VK_SUCCESS;
+-   }
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -8 +7,0 @@
+-#include <sys/resource.h>
+@@ -328,5 +326,0 @@
+-   if (instance->renderer->info.vk_mesa_venus_protocol_spec_version >= 2) {
+-      errno = 0;
+-      prio = getpriority(PRIO_PROCESS, 0);
+-      ring_priority = is_tls_ring && !(prio == -1 && errno);
+-   }
+@@ -457,3 +451,3 @@
+-   /* Notify renderer to wake up idle ring if at least VN_RING_IDLE_TIMEOUT_NS
+-    * has passed since the last sent notification to avoid excessive wake up
+-    * calls (non-trivial since submitted via virtio-gpu kernel).
++   /* The renderer's idle deadline runs on a different clock. A guest
++    * preemption can outlast that deadline within a single guest tick.
++    * Do not suppress a wakeup when the host already reports idle.
+@@ -461,9 +455 @@
+-   if (status & VK_RING_STATUS_IDLE_BIT_MESA) {
+-      const int64_t now = os_time_get_nano();
+-      if (os_time_timeout(ring->last_notify, ring->next_notify, now)) {
+-         ring->last_notify = now;
+-         ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
+-         return true;
+-      }
+-   }
+-   return false;
++   return status & VK_RING_STATUS_IDLE_BIT_MESA;
+--- a/src/virtio/vulkan/vn_wsi.c
++++ b/src/virtio/vulkan/vn_wsi.c
+@@ -84 +84 @@
+-         .sw_device = false,
++         .sw_device = true,
+@@ -90 +90 @@
+-   physical_dev->wsi_device.supports_modifiers = true;
++   physical_dev->wsi_device.supports_modifiers = false;

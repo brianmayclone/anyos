@@ -52,6 +52,133 @@ unavailable. The copy counter measures completed copies. LXEGUI also
 supports creating, updating, querying and releasing the XFixes regions
 Mesa uses to track swapchain damage.
 
+## Hardware Vulkan in an LXE test VM
+
+The [LXE Venus provider](../../scripts/lxe-mesa/README.md) connects
+Mesa to the anyOS graphics driver. The standard Debian packages by
+themselves only exposed llvmpipe in the test VM. Build and install the
+provider in a private guest as described in its guide. Use a host with
+a working Vulkan driver and a Venus-capable QEMU and virglrenderer.
+
+The test used the [compatibility VM](../compat-vms.md) with KVM, four
+virtual CPUs and 6 GiB of shared RAM. Select the host render node for
+the desired adapter. The render server must belong to the compatible
+virglrenderer installation. If it is outside the default search path,
+set `RENDER_SERVER_EXEC_PATH` to the absolute path of
+`virgl_render_server` in the environment that starts QEMU.
+
+For a manual launch, the following arguments replace the normal CPU,
+memory and graphics arguments. Keep the existing firmware, private
+disk and input configuration. Set `RENDER_NODE` to the selected DRM
+render node and `RAM_PATH` to a new file in a private temporary directory
+on a filesystem with room for the guest RAM.
+
+```sh
+-enable-kvm -cpu host -smp 4 -m 6144 \
+-display "egl-headless,rendernode=${RENDER_NODE}" -vga none \
+-device virtio-vga-gl,xres=1024,yres=768,blob=on,hostmem=2G,venus=on \
+-object "memory-backend-file,id=ram,size=6144M,mem-path=${RAM_PATH},share=on" \
+-machine memory-backend=ram
+```
+
+The headless display requires a separate viewing channel, as used by
+the VM preview. Check the kernel log for the Venus protocol capset and
+instance version. Then run `vulkaninfo --summary` with the provider
+selected and check the application's device log independently. In the
+hardware run with Mesa 25.0.7, UE selected an NVIDIA GeForce RTX 5090
+as device 0. Device indices can change between configurations.
+
+## AirSim Blocks on LXE
+
+The Linux build of Microsoft AirSim Blocks 1.8.1 runs a packaged Unreal
+Engine 4.27.2 application. This test covers the FlyingExampleMap scene
+and camera controls. It does not cover the editor, drone flight or
+the AirSim API.
+
+1. Run `lxe vulkan`. Check the device name, type and driver. A Venus
+   capability in the kernel boot log alone does not establish that the
+   application can see or use a hardware Vulkan device.
+2. Extract the Linux package into a directory owned by the Linux user,
+   keeping the `Blocks` and `Engine` directories together. The example
+   assumes that `/home/lxe-0/ue` contains both. Use your actual LXE home
+   directory. AirSim writes settings under `Documents/AirSim` and UE
+   writes its configuration under `Blocks/Saved`. A read-only installation
+   in `/opt` caused a directory creation failure at level startup.
+3. Keep the executable bit on `Blocks/Binaries/Linux/Blocks` and launch
+   the executable from the anyOS terminal.
+
+```sh
+lxe gui --user /home/lxe-0/ue/Blocks/Binaries/Linux/Blocks Blocks -windowed -ResX=800 -ResY=600 -stdout -NoSplash
+```
+
+For the hardware test, use the [provider installation](../../scripts/lxe-mesa/README.md)
+and select its manifest only for this process. Disable audio to isolate
+the rendering path.
+
+```sh
+lxe gui --user /usr/bin/env VK_DRIVER_FILES=/opt/venus/lxe.json VK_ICD_FILENAMES=/opt/venus/lxe.json /home/lxe-0/ue/Blocks/Binaries/Linux/Blocks Blocks -windowed -ResX=800 -ResY=600 -stdout -NoSplash -nosound
+```
+
+In the output, check `LogVulkanRHI` for the device number, driver name
+and the selected device. Look for an 800×600 render target. Wait until
+the drone and its shadow appear. Press F1 twice to show and hide help.
+F selects the onboard camera, B returns to the external camera and M
+activates manual camera controls. Try Page Up and D to raise and turn
+the camera. These movements do not move the drone.
+
+### Measuring the same scene
+
+Use the same profile, viewport, starting view, guest memory and virtual
+CPU count for each comparison. Allow the initial shader work to settle
+before timing. Toggle help on and off, leave the external camera still
+for five seconds on the GPU or 30 seconds on llvmpipe, then toggle help again. In this build each F1 press logs
+`Set new viewmode: Wireframe` even though debug views are disabled.
+Subtract the frame numbers and timestamps of the second and third
+markers. The counter wraps at 1,000. Keep each interval shorter than
+1,000 frames and add 1,000 to a negative difference. Repeat with shorter
+intervals if a marker is lost or the wrap count is uncertain. Divide
+total frames by total elapsed seconds to estimate engine throughput.
+This does not measure the monitor's refresh rate.
+
+The reference VM used 6 GiB of RAM and the Debian Mesa 22.3.6 drivers.
+The kernel detected a VirtIO GPU Venus capability with a 2 GiB aperture,
+but both `vulkaninfo` and UE selected llvmpipe (LLVM 15.0.6). With the
+default quality settings, four virtual CPUs produced 71 frames in 30.595
+seconds (2.32 FPS), including a five-second thread synchronization delay.
+Eight produced 62 frames in 30.872 seconds (2.01 FPS). With four virtual
+CPUs and lighter settings, llvmpipe produced 188 frames in 30.894 seconds
+(6.09 FPS). To reproduce the lighter profile, close the application, turn
+off VSync and set the following values in
+`Blocks/Saved/Config/LinuxNoEditor/GameUserSettings.ini`.
+
+```ini
+[ScalabilityGroups]
+sg.ResolutionQuality=100.000000
+sg.ViewDistanceQuality=2
+sg.AntiAliasingQuality=1
+sg.ShadowQuality=1
+sg.PostProcessQuality=0
+sg.TextureQuality=2
+sg.EffectsQuality=0
+sg.FoliageQuality=1
+sg.ShadingQuality=0
+
+[/Script/Engine.GameUserSettings]
+bUseVSync=False
+```
+
+In a separate 800×600 run at default quality, UE selected the RTX 5090
+through Mesa 25.0.7 Venus. With four virtual CPUs and `-nosound`, six warm intervals of
+roughly five seconds each with help closed yielded 1,463 frames in
+30.370 seconds. That is **48.17 FPS** overall, with interval averages
+from 44.35 to 50.62 FPS. These measurements cover a stationary camera
+in the initial scene. Audio and sampling intervals differed between the
+hardware and software tests.
+
+If closing the window stalls during audio shutdown, retry with
+`-nosound` to isolate the audio path. One run logged two audio mixer
+timeouts. Subsequent runs with sound also exited normally.
+
 ## Experimental anyOS compute driver
 
 On x86-64 Linux, CMake automatically builds the [ICD](../../bin/lxe/linux/vulkan/icd.c)
