@@ -13,6 +13,23 @@ The results below distinguish the two paths.
 | 1 | SumatraPDF 3.5.2 | Portable EXE | Yes | Passed 4 of 4 page checks in a two-page PDF using Page Down, Home and End. | Blank toolbar area. |
 | 2 | 7-Zip 26.06 | EXE installed to `C:\7-Zip`. The MSI was rejected. | CLI, GUI worker and File Manager opened. | Installed `7z.exe` and `7zG.exe` each packed and extracted a 15-byte file. Both outputs matched exactly. | The File Manager client area stayed dark. The GUI worker was launched with arguments. |
 | 3 | Notepad++ 8.9.9.1 | Portable ZIP, all 221 files matched, including bundled plug-ins. | Yes | Typed two lines, saved with Ctrl+S, closed with Ctrl+W and reopened with Ctrl+O. A separate reader verified all 15 bytes including both CRLF line endings. | Tab and text visible. Menu and toolbar missing. Plug-in operations untested. |
+| 4 | PuTTY 0.85 | Portable EXE | Yes | Typed a local host label, switched from Session to Bell and back with the mouse. The label persisted. | Saved-session list and radio selection indicators incomplete. No live connection tested. |
+| 5 | VLC 3.0.24 | Portable ZIP | No | Attempted playback of a 25-second 320 × 240 MP4 with a test tone. | [Startup failure](https://github.com/brianmayclone/anyos/issues/1956) before the player window. No audio, picture or seeking verified. |
+| 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
+| 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
+
+## Retests
+
+- **7-Zip** initially failed before the setup window. The installer now
+  reaches completion. [7zFM](https://github.com/brianmayclone/anyos/issues/1954)
+  still needs a working file view.
+- **PuTTY** initially showed no configuration window. ANSI dialogs, custom
+  classes and tree selection notifications now make the configuration
+  panels accessible. [Edit notifications](https://github.com/brianmayclone/anyos/issues/1955)
+  fixed a subsequent loss of text when changing panels. The protocol
+  dropdown now displays a selection.
+- **jq** initially repeated an unresolved `fgets` call while reading JSON.
+  The same input now produces the expected three array elements.
 
 ## Candidates awaiting this round
 
@@ -22,8 +39,6 @@ recorded above once the application has been exercised.
 
 | # | Application | Planned task |
 |---:|---|---|
-| 4 | PuTTY | Open and adjust a local terminal profile. |
-| 5 | VLC | Play a local video with audio and seek. |
 | 6 | WinSCP | Browse a local directory in the file manager. |
 | 7 | FileZilla | Open a local folder and filter its contents. |
 | 8 | KeePass | Create and reopen a disposable database with fictitious entries. |
@@ -32,7 +47,6 @@ recorded above once the application has been exercised.
 | 11 | WinMerge | Compare two files and transfer a change. |
 | 12 | PeaZip | Create and extract an archive. |
 | 13 | Bandizip | Inspect and test a sample ZIP. |
-| 14 | jq | Transform a JSON document and check the result. |
 | 15 | Everything | Search an explicitly indexed test directory. |
 | 16 | Double Commander | Copy a file between two panes. |
 | 17 | FreeCommander | Rename a local text document. |
@@ -65,7 +79,6 @@ recorded above once the application has been exercised.
 | 44 | HandBrake | Transcode a short video. |
 | 45 | Graphviz | Render a local graph to SVG. |
 | 46 | DB Browser for SQLite | Create a table and reopen the database. |
-| 47 | SQLite CLI | Insert and query rows in a local database. |
 | 48 | HxD | Edit one byte in a scratch file. |
 | 49 | ExifTool | Read the dimensions and metadata of a local image. |
 | 50 | WinDirStat | Scan a test folder and inspect its treemap. |
@@ -77,6 +90,8 @@ Use a private overlay of the shared x86-64 UEFI image. This round used
 The source disk remains read-only. The applications are supplied separately.
 The Notepad++ and 7-Zip setup tests additionally used the kernel from
 `72a539dfd`. The 7-Zip setup test used WXE from `8a0c78ea4`.
+The PuTTY retest included WXE, the UI bridge and the kernel through
+`5af19341e`. The jq retest included `240bab44a`.
 
 - [PDF navigation](../../tests/compat/windows_pdf.py) checks the initial
   page and each subsequent keyboard action against red and blue page markers.
