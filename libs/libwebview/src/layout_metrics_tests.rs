@@ -1803,3 +1803,29 @@ fn svg_percentage_dimensions_preserve_viewbox_ratio() {
     let (_, _, w, h) = rect(&view, "fixed");
     assert_eq!((w, h), (36, 22));
 }
+
+#[test]
+fn grid_divider_uses_logical_size_and_final_track_height() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:grid;grid-template-columns:40px 20px;
+        align-items:center}#label{height:32px}#divider{border:none;border-width:1px;
+        inline-size:1px;block-size:75%}</style>
+        <body><section><div id="label"></div><div id="divider"></div></section></body>"#,
+    );
+    assert_eq!(rect(&view, "divider"), (40, 4, 1, 24));
+}
+
+#[test]
+fn logical_sizes_follow_vertical_axes_and_physical_overrides() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{inline-size:60px;block-size:40px;writing-mode:vertical-rl}
+        #item{block-size:20px;inline-size:10px;height:12px}</style>
+        <body><section id="box"><div id="item"></div></section></body>"#,
+    );
+    let (_, _, w, h) = rect(&view, "box");
+    assert_eq!((w, h), (40, 60));
+    let (_, _, w, h) = rect(&view, "item");
+    assert_eq!((w, h), (20, 12));
+}

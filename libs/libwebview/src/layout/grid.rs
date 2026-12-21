@@ -448,15 +448,17 @@ pub fn layout_grid(
                     GridTrackSize::Px(_)
                 )
             });
-            if fixed_rows
+            let stretch = fixed_rows
                 && effective_align == AlignItems::Stretch
                 && item_style.height.is_none()
                 && item_style.height_pct.is_none()
                 && item_style.height_calc.is_none()
                 && item_style.aspect_ratio <= 0
                 && !item_style.margin_top_auto
-                && !item_style.margin_bottom_auto
-            {
+                && !item_style.margin_bottom_auto;
+            // Percentages resolve against the final grid area, after intrinsic
+            // sizing. A centered divider can have no intrinsic height at all.
+            if stretch || item_style.height_pct.is_some() {
                 let edges = bx.padding.top
                     + bx.padding.bottom
                     + bx.border_top_width
@@ -466,7 +468,11 @@ pub fn layout_grid(
                     false,
                     cell_h,
                     edges,
-                    cell_h - bx.margin.top - bx.margin.bottom,
+                    if stretch {
+                        cell_h - bx.margin.top - bx.margin.bottom
+                    } else {
+                        bx.height
+                    },
                 );
             }
             let item_h = bx.height;

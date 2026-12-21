@@ -157,6 +157,8 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "text-indent" => Some(Property::TextIndent),
         "line-height" => Some(Property::LineHeight),
         "vertical-align" => Some(Property::VerticalAlign),
+        "inline-size" => Some(Property::InlineSize),
+        "block-size" => Some(Property::BlockSize),
         "width" => Some(Property::Width),
         "height" => Some(Property::Height),
         "max-width" => Some(Property::MaxWidth),
