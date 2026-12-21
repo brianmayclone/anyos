@@ -14,7 +14,7 @@ Windows and Android apps. You can edit code in Visual Studio Code for Linux
 and open a PDF in SumatraPDF for Windows from the same Dock.
 
 <p align="center">
-  <a href="https://get-anyos.com/"><img src="assets/screenshots/anyos-lxe-applications.png" width="720" alt="Finder showing native and Linux applications together on the anyOS desktop"></a>
+  <a href="https://get-anyos.com/"><img src="assets/screenshots/anyos-finder-desktop.png" width="880" alt="The anyOS desktop with Finder open to Applications in icon view and the Dock below"></a>
 </p>
 
 ## Try anyOS
