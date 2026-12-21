@@ -17,6 +17,7 @@ void *__stdcall CoTaskMemAlloc(uint32_t);
 #define API(name, n) WIN(name, n)
 #else
 #define API(name, n) EXPORT
+IMPORT void *CoTaskMemAlloc(size_t);
 IMPORT void SetLastError(unsigned);
 IMPORT Unit *GetCommandLineW(void);
 IMPORT unsigned char *GetCommandLineA(void);
@@ -310,6 +311,27 @@ API(StringFromGUID2, 12) int StringFromGUID2(const uint8_t *guid, Unit *out, int
     *out++ = '}';
     *out = 0;
     return 39;
+}
+
+// The caller owns the UTF-16 copy and releases it with CoTaskMemFree.
+API(SHStrDupW, 8) uint32_t SHStrDupW(const Unit *src, Unit **out) {
+    if (!out)
+        return 0x80070057;
+    *out = NULL;
+    if (!src)
+        return 0x80070057;
+    size_t units = 1;
+    while (src[units - 1]) {
+        if (units == SIZE_MAX / sizeof(Unit))
+            return 0x8007000e;
+        ++units;
+    }
+    Unit *copy = CoTaskMemAlloc(units * sizeof(Unit));
+    if (!copy)
+        return 0x8007000e;
+    __builtin_memcpy(copy, src, units * sizeof(Unit));
+    *out = copy;
+    return 0;
 }
 
 API(StringFromCLSID, 8) uint32_t StringFromCLSID(const uint8_t *guid, Unit **out) {

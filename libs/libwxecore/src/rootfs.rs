@@ -2813,6 +2813,7 @@ comdlg32.dll!CommDlgExtendedError=anyui:dialog:error
 shlwapi.dll!IsOS=forward:wxegdi.dll!IsOS
 shlwapi.dll!ColorRGBToHLS=forward:wxegdi.dll!ColorRGBToHLS
 shlwapi.dll!ColorHLSToRGB=forward:wxegdi.dll!ColorHLSToRGB
+shlwapi.dll!SHStrDupW=forward:wxegdi.dll!SHStrDupW
 shlwapi.dll!SHCreateMemStream=forward:wxegdi.dll!SHCreateMemStream
 shlwapi.dll!QISearch=forward:wxegdi.dll!QISearch
 shlwapi.dll!StrCmpIW=forward:wxegdi.dll!lstrcmpiW

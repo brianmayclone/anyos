@@ -234,9 +234,12 @@ fn register(pd: u64, arg: u64, wide: bool) -> Option<u64> {
     Some(0xc000 + classes.len() as u64 - 1)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ClassUse { Create, Query, Unregister }
+
 // Keep atoms stable when a different class is removed. Resolve the name
 // before locking the process table, then check live owners while locked.
-fn class_info(pd: u64, key: u64, wide: bool, instance: u64, unregister: bool) -> Result<(u64, u64), u32> {
+fn class_info(pd: u64, key: u64, wide: bool, instance: u64, usage: ClassUse) -> Result<(u64, u64), u32> {
     let name = if key > 0xffff {
         Some(read_wxe_string(key, wide).ok_or(87u32)?)
     } else {
@@ -247,7 +250,16 @@ fn class_info(pd: u64, key: u64, wide: bool, instance: u64, unregister: bool) ->
     let index = match name {
         Some(name) => {
             let named = |c: &Class| c.procedure != 0 && c.name.eq_ignore_ascii_case(&name);
-            process.classes.iter().position(|c| named(c) && !c.global && c.instance == instance)
+            let local = |owner| process.classes.iter().position(|c| named(c) && !c.global && c.instance == owner);
+            // CreateWindowEx can omit the executable instance. Keep an
+            // explicitly NULL registration usable, then try the executable
+            // before a global fallback. Never borrow another DLL's class.
+            local(instance)
+                .or_else(|| if instance == 0 && usage == ClassUse::Create {
+                    local(process.main_image_base)
+                } else {
+                    None
+                })
                 .or_else(|| process.classes.iter().position(|c| named(c) && c.global))
                 .ok_or(1411u32)?
         }
@@ -259,7 +271,7 @@ fn class_info(pd: u64, key: u64, wide: bool, instance: u64, unregister: bool) ->
     }
     let atom = 0xc000 + index as u64;
     let procedure = class.procedure;
-    if unregister {
+    if usage == ClassUse::Unregister {
         if class.instance != instance {
             return Err(1411); // ERROR_CLASS_DOES_NOT_EXIST for this module
         }
@@ -474,7 +486,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
     if class != CUSTOM_CHILD {
         return Some(request(surface, parent, CREATE_CONTROL, &args, &text)? as u64);
     }
-    let (atom, procedure) = class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, false).ok()?;
+    let (atom, procedure) = class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, ClassUse::Create).ok()?;
     let creation = creation_data(regs, args[4], args[5])?;
     let hwnd = request(surface, parent, CREATE_CONTROL, &args, &text)?;
     if hwnd.wrapping_sub(s.control_base) >= CONTROL_LIMIT {
@@ -1380,7 +1392,7 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
 }
 
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
-    let (class_atom, procedure) = match class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, false) {
+    let (class_atom, procedure) = match class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, ClassUse::Create) {
         Ok(info) => info,
         // A system STATIC can also own a top-level DC, e.g. for an
         // offscreen WGL context. It has no application window procedure.
@@ -2484,10 +2496,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             .unwrap_or(0);
     }
     if nr == LOOKUP_CLASS_W {
-        return class_info(pd, arg, true, regs.rdx, false).map_or(0, |(atom, _)| atom);
+        return class_info(pd, arg, true, regs.rdx, ClassUse::Query).map_or(0, |(atom, _)| atom);
     }
     if matches!(nr, UNREGISTER_A | UNREGISTER_W) {
-        return match class_info(pd, arg, nr == UNREGISTER_W, regs.rdx, true) {
+        return match class_info(pd, arg, nr == UNREGISTER_W, regs.rdx, ClassUse::Unregister) {
             Ok(_) => 1,
             Err(error) => {
                 write_user_u32(last_error_address(), error);
