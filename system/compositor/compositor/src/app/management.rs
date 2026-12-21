@@ -124,6 +124,9 @@ pub(crate) fn management_loop(
     let mut mgmt_ipc: u32 = 0;
     let mut mgmt_sys: u32 = 0;
     let mut mgmt_idle: u32 = 0;
+    let mut resume_system = false;
+    let mut last_input_poll = None;
+    let mut last_gap_report = None;
     let mut mgmt_last_report: u32 = sys::uptime_ms();
     let mut last_reap_ms: u32 = 0;
     const REAP_INTERVAL_MS: u32 = 250;
@@ -277,7 +280,9 @@ pub(crate) fn management_loop(
             }
         }
 
-        let timeout = if *init_pending || *login_pending {
+        let timeout = if resume_system {
+            0
+        } else if *init_pending || *login_pending {
             BOOT_EVENT_WAIT_MS
         } else {
             acquire_lock();
@@ -295,7 +300,8 @@ pub(crate) fn management_loop(
         };
         let wait_start_ms = sys::uptime_ms();
         ipc::evt_chan_wait(compositor_channel, compositor_sub, timeout);
-        let wait_elapsed_ms = sys::uptime_ms().wrapping_sub(wait_start_ms);
+        let wait_end_ms = sys::uptime_ms();
+        let wait_elapsed_ms = wait_end_ms.wrapping_sub(wait_start_ms);
 
         // Check whether init has exited.  The management thread performs the
         // reap itself so the subsequent login spawn happens from the same
@@ -454,7 +460,20 @@ pub(crate) fn management_loop(
         release_lock();
         if changed { signal_render(); }
         let event_count = ipc::input_poll(&mut events_buf) as usize;
+        let poll_ms = sys::uptime_ms();
+        let previous = last_input_poll.replace(poll_ms);
         if event_count > 0 {
+            if let Some(prev) = previous {
+                let gap = poll_ms.wrapping_sub(prev);
+                if gap > 100 && last_gap_report.is_none_or(|t| poll_ms.wrapping_sub(t) >= 5000) {
+                    last_gap_report = Some(poll_ms);
+                    println!(
+                        "[compositor/input] poll={}ms gap={}ms tail={}ms pre_wait={}ms wait={}ms post_wait={}ms",
+                        poll_ms, gap, now_ms.wrapping_sub(prev), wait_start_ms.wrapping_sub(now_ms),
+                        wait_elapsed_ms, poll_ms.wrapping_sub(wait_end_ms)
+                    );
+                }
+            }
             mgmt_input += 1;
             if wait_elapsed_ms >= INPUT_WAIT_STALL_LOG_MS {
                 println!(
@@ -492,7 +511,8 @@ pub(crate) fn management_loop(
         }
 
         let had_ipc = handle_ipc_commands(compositor_channel, compositor_sub, &mut ipc_buf);
-        let had_sys = handle_system_events(compositor_channel, sys_sub);
+        let (had_sys, resume) = handle_system_events(compositor_channel, sys_sub);
+        resume_system = resume;
         let should_reap = now_ms.wrapping_sub(last_reap_ms) >= REAP_INTERVAL_MS;
         let reaped_tids = if should_reap {
             last_reap_ms = now_ms;

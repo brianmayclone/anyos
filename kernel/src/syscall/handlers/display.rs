@@ -989,9 +989,17 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
         }
     }
 
-    // Drain mouse events
+    // Sample the oldest queued event before the first dequeue. Even a batch
+    // filled entirely by keyboard events counts as a compositor poll.
+    let (delay, first) = {
+        let mut mouse = crate::drivers::input::mouse::MOUSE_BUFFER.lock();
+        let delay = mouse.poll();
+        (delay, if count < max { mouse.pop_front() } else { None })
+    };
+    let mouse_start = count;
     while count < max {
-        match crate::drivers::input::mouse::read_event() {
+        let next = if count == mouse_start { first } else { crate::drivers::input::mouse::read_event() };
+        match next {
             Some(mouse_evt) => {
                 use crate::drivers::input::mouse::MouseEventType;
                 // Multi-monitor: stash the producing output_id in arg3
@@ -1028,6 +1036,14 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
             }
             None => break,
         }
+    }
+
+    // No serial output in IRQ context or while holding the input lock.
+    if let Some(wait) = delay {
+        crate::serial_println!(
+            "[input] mouse wait={}ms poll_gap_ms={:?} pending={} drained={}",
+            wait.oldest_ms, wait.poll_gap_ms, wait.pending, count - mouse_start
+        );
     }
 
     if count > 0 {

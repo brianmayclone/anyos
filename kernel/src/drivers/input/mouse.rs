@@ -4,7 +4,8 @@
 //! Supports 3-byte standard packets and 4-byte IntelliMouse packets (scroll wheel).
 
 use crate::sync::spinlock::Spinlock;
-use alloc::collections::VecDeque;
+#[path = "mouse_queue.rs"]
+mod queue;
 
 /// Mouse event
 #[derive(Debug, Clone, Copy)]
@@ -46,8 +47,8 @@ pub struct MouseButtons {
     pub middle: bool,
 }
 
-/// Ring buffer of pending mouse events, capacity 64.
-pub(crate) static MOUSE_BUFFER: Spinlock<VecDeque<MouseEvent>> = Spinlock::new(VecDeque::new());
+/// Shared by PS/2, injected pointers, VMMouse and virtio-input.
+pub(crate) static MOUSE_BUFFER: Spinlock<queue::Queue<MouseEvent>> = Spinlock::new(queue::Queue::new());
 static MOUSE_STATE: Spinlock<MouseState> = Spinlock::new(MouseState {
     cycle: 0,
     bytes: [0; 4],
