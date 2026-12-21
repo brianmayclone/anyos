@@ -1,5 +1,5 @@
-//! Kernel-only staging rehearsal. Physical addresses are for local
-//! validation only. A real submission must obtain device DMA mappings.
+//! Contiguous pages for staging. Physical addresses may be submitted
+//! only after verifying an untranslated DMA domain for this function.
 use super::staging::Block;
 use crate::memory::{address::PhysAddr, physical, physmap, FRAME_SIZE};
 

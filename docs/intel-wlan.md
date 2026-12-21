@@ -18,7 +18,7 @@ the PCI function, BAR and D0 state. A transition or unavailable register
 reports unknown. An unblocked switch does not imply a functioning radio.
 Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
 
-## Boot sequence
+## Default boot sequence
 
 1. Check the PCI network function, subsystem, revision, conventional
    capabilities, D0 power state and assigned non-prefetchable memory BAR.
@@ -48,6 +48,26 @@ prerequisites. Updating a packaged image requires reviewing its origin,
 distribution terms, API, target family and layout before updating the pin.
 No firmware bytes or private hardware identifiers are recorded.
 
+## AX200 diagnostic build
+
+The private diagnostic build accepts `ANYOS_AX200_DIAGNOSTIC=1` in the
+kernel Cargo build environment. The default release leaves this disabled.
+A full rebuild of the kernel is needed when changing the build environment.
+
+For PCI 8086:2723 only, the diagnostic checks ownership, D0, radio switch,
+interrupt state and DMA translation. It refuses an active bus master, an
+unknown mapping or active MSI/MSI-X. It builds the
+[Gen2 context](https://github.com/torvalds/linux/blob/v6.8/drivers/net/wireless/intel/iwlwifi/iwl-context-info.h),
+supplies the pinned firmware, starts the device processor and waits for
+a valid ALIVE notification in a bounded polling loop. The interrupt bit
+alone does not count as a successful boot. The diagnostic stops the device
+afterwards. If a DMA stop cannot be confirmed it retains the affected pages
+until reboot.
+
+This diagnostic has only been exercised with a register model. No real
+AX200 was available. AX210 and AX211 need a distinct Gen3 loader. The
+diagnostic sends no association requests and does not create an interface.
+
 ## Verification and next steps
 
 ```sh
@@ -57,7 +77,8 @@ rustc +stable --edition 2021 -O --test tests/drivers/intel_wlan.rs -o "$out/iwl"
 ```
 
 The tests use synthetic PCI and CSR values, all four packaged images and a
-modified copy in memory. Confirm read-only identification on physical
-adapters before adding hardware writes. Further work includes board and
-stepping checks, radio disable handling, DMA confinement, firmware transfer,
-ALIVE handling, regulatory state, association, IP traffic and recovery.
+modified copy in memory. The AX200 tests check context offsets, DMA
+boundaries, completion IDs, reported lengths, clock and firmware failures,
+radio blocking and DMA quarantine. Physical firmware startup, board and
+stepping compatibility, regulatory state, association, IP traffic and
+recovery remain unverified.

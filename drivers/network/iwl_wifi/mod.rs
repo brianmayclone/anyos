@@ -1,5 +1,7 @@
 //! Intel PCIe WLAN identification. Keep the primary Ethernet path and
 //! the Wi-Fi radio slot unchanged until firmware ALIVE and real TX/RX.
+mod ax200;
+mod ax200_pci;
 mod pages;
 mod preflight;
 mod staging;
@@ -115,7 +117,11 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     None
 }
 
-fn check_image(family: Family) -> preflight::Result<()> {
+fn check_image(
+    radio: &Radio,
+    acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
+) -> preflight::Result<()> {
+    let family = radio.family;
     let name = family.file().0;
     let path = alloc::format!("/System/Drivers/wifi/{}", name);
     let f = File::open(&path).ok_or("firmware missing")?;
@@ -127,12 +133,25 @@ fn check_image(family: Family) -> preflight::Result<()> {
     let entries = plan.sections.as_ref().map_or(0, |s| s.count());
     // Exercise the page allocator and DRAM layout only in verbose boots.
     // Resource pressure must not change the result of firmware validation.
-    if crate::drivers::serial::is_verbose() {
+    if family == Family::Ax200 && option_env!("ANYOS_AX200_DIAGNOSTIC") == Some("1") {
+        let sections = plan
+            .sections
+            .as_ref()
+            .ok_or("AX200 firmware sections missing")?;
+        match ax200_pci::run(radio, acpi, sections) {
+            Ok(()) => {
+                crate::serial_println!("Intel AX200: firmware ALIVE received, diagnostic stopped")
+            }
+            Err(why) => crate::serial_println!("Intel AX200: diagnostic stopped: {}", why),
+        }
+    } else if crate::drivers::serial::is_verbose() {
         if let Some(sections) = &plan.sections {
             match staging::stage(sections, pages::Pages::allocate) {
                 Ok(image) => crate::serial_println!(
                     "Intel WLAN {:?}: staged {} blocks, {} map bytes, no submission",
-                    family, image.blocks.len(), image.map.len()
+                    family,
+                    image.blocks.len(),
+                    image.map.len()
                 ),
                 Err(why) => crate::serial_println!("Intel WLAN {:?}: {}", family, why),
             }
@@ -148,13 +167,13 @@ fn check_image(family: Family) -> preflight::Result<()> {
 }
 
 /// Run once, after mounting the root filesystem. No lock is held for file
-/// I/O or hashing. Never keep a firmware allocation alive after inspection.
-pub(crate) fn inspect_installed() {
+/// I/O or hashing. Quarantine pages if device DMA cannot be stopped.
+pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let snapshot = RADIOS.lock().clone();
     for (i, radio) in snapshot.iter().enumerate() {
         let family = radio.family;
         let filename = family.file().0;
-        match check_image(family) {
+        match check_image(radio, acpi) {
             Ok(()) => RADIOS.lock()[i].checked = true,
             Err(why) => {
                 crate::serial_println!(

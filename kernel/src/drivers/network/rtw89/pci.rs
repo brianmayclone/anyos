@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! 8852BE PCI host interface. Register and descriptor layouts follow
 //! Linux rtw89 pci.c/pci.h and rtw8852be.c (GPL-2.0 OR BSD-3-Clause).
-use super::super::dma::Ring;
+use super::super::{dma::Ring, dma_domain::identity_dma_available};
 use crate::arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping, pit};
 use crate::drivers::pci::PciDevice;
 use crate::drivers::{pci, pci_msi};
@@ -223,39 +223,6 @@ fn irq(vector: u8) {
             }
         }
     }
-}
-
-// During boot the platform may have left DMA remapping enabled. LowIdentity
-// describes physical allocation, not the requester translation policy.
-// Inspect every remapping unit advertised by the validated DMAR table.
-// Reject unfamiliar topology or live translation rather than submitting raw
-// physical addresses to an unknown domain. No remapper registers are written.
-fn identity_dma_available(acpi: Option<&AcpiInfo>) -> bool {
-    let Some(acpi) = acpi else { return false };
-    if !acpi.dma_tables_complete {
-        return false;
-    }
-    if let Some(result) = &acpi.dmar_registers {
-        let Ok(registers) = result else { return false };
-        if !crate::arch::x86::vtd::all_units_idle(registers, |base| {
-            let mapping = DeviceMapping::new(base, 4096)?;
-            Some(unsafe { ((mapping.base() + 0x1c) as *const u32).read_volatile() })
-        }) {
-            return false;
-        }
-    }
-    if let Some(result) = &acpi.ivrs {
-        let Ok(scope) = result else { return false };
-        let Some(mapping) = DeviceMapping::new(scope.unit.registers, 4096) else {
-            return false;
-        };
-        // AMD-Vi control: IommuEn.
-        let control = unsafe { ((mapping.base() + 0x18) as *const u64).read_volatile() };
-        if control == u64::MAX || control & 1 != 0 {
-            return false;
-        }
-    }
-    true
 }
 
 pub struct Transport {

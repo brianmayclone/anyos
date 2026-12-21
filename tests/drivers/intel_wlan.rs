@@ -294,3 +294,6 @@ fn invalid_or_overlapping_mappings_are_rolled_back() {
         assert_eq!(live.get(), 0);
     }
 }
+
+#[path = "../../drivers/network/iwl_wifi/ax200.rs"]
+mod ax200;
