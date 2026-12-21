@@ -83,9 +83,17 @@ also created an AVM machine, duplicated the machine descriptor, created a
 vCPU, closed the parent descriptors and round-tripped all 18 general
 register fields. The same test passed on Linux KVM.
 
-This is an initial compatibility layer. Guest memory registration and
-`KVM_RUN` are still missing. A successful preflight does not establish
-Android boot or app execution. See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
+The [execution test](../../tests/compat/linux_kvm_run.c) registers a writable
+shared memfd, writes x86 instructions at the reset vector, maps the vCPU
+run page and calls `KVM_RUN`. Both Linux KVM and LXE with AMD-V returned
+`KVM_EXIT_HLT`, RAX 42 and RIP 0xfff4. Overlapping slots were rejected and
+the `immediate_exit` flag interrupted entry.
+
+This initial implementation accepts new shared RAM slots up to 128 MiB
+each. Private RAM, slot replacement and removal, device exits and full
+Android boot remain open. The Studio-created AVD requested 12 GiB free
+on its own volume. A successful preflight does not establish Android boot
+or app execution. See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks
 

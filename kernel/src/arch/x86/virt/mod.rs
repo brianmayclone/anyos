@@ -6,6 +6,9 @@
 pub mod avm;
 pub mod ept;
 pub mod svm;
+mod pinned;
+pub(crate) use pinned::register_shared_memory;
+
 pub mod syscalls;
 pub mod vmx;
 

@@ -367,6 +367,34 @@ pub(super) fn map_user_pages(
     frames: &[u64],
     backend: super::VirtType,
 ) -> bool {
+    map_run(root, gpa, frames, backend, false)
+}
+
+/// Pre-allocate all leaf tables and reject overlap before publishing the first
+/// translation. The caller serializes the whole operation with VM destruction
+/// and entry. Empty intermediate tables are reclaimed on VM teardown.
+pub(super) fn map_shared_pages(
+    root: u64,
+    gpa: u64,
+    frames: &[u64],
+    backend: super::VirtType,
+) -> bool {
+    for probe in [true, false] {
+        let mut addr = gpa;
+        let mut rest = frames;
+        while !rest.is_empty() {
+            let count = rest.len().min(512 - ((addr >> 12) & 511) as usize);
+            if !map_run(root, addr, &rest[..count], backend, probe) {
+                return false;
+            }
+            addr += count as u64 * 4096;
+            rest = &rest[count..];
+        }
+    }
+    true
+}
+
+fn map_run(root: u64, gpa: u64, frames: &[u64], backend: super::VirtType, probe: bool) -> bool {
     let (parent, leaf) = match backend {
         super::VirtType::Vmx => (
             EPT_READ | EPT_WRITE | EPT_EXECUTE,
@@ -399,6 +427,9 @@ pub(super) fn map_user_pages(
                 return false;
             }
             table = phys_to_virt(*entry & ADDR_MASK) as *mut u64;
+        }
+        if probe {
+            return (0..frames.len()).all(|i| *table.add(start + i) == 0);
         }
         for (i, &frame) in frames.iter().enumerate() {
             table.add(start + i).write(frame | leaf);

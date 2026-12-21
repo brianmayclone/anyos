@@ -12,6 +12,8 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) const FD: u16 = 0x360;
+const RUN_SIZE: u64 = 8192;
+use crate::fs::vfs::shm;
 const API_VERSION: u64 = 12;
 const MAX_HANDLES: usize = 1024;
 const MAX_CPUS: u64 = 16;
@@ -32,7 +34,7 @@ impl Drop for Vm {
 enum Object {
     System,
     Machine(Arc<Vm>),
-    Cpu(Arc<Vm>, u32, AtomicBool),
+    Cpu(Arc<Vm>, u32, AtomicBool, shm::Object),
 }
 struct Handle {
     id: u32,
@@ -157,7 +159,8 @@ pub(super) fn open(flags: u64) -> u64 {
 fn extension(cap: u64) -> u64 {
     match cap {
         9 | 66 => MAX_CPUS,
-        105 => 1,
+        10 => 32,
+        105 | 136 => 1,
         _ => 0,
     }
 }
@@ -184,6 +187,7 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
     let ret = match object.as_ref() {
         Object::System => match cmd {
             0xae00 => API_VERSION,
+            0xae04 => RUN_SIZE,
             0xae01 if arg != 0 => linux_err(EINVAL),
             0xae01 => {
                 let id = virt::syscalls::sys_vm_create();
@@ -196,27 +200,32 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
             0xae03 => extension(arg),
             _ => linux_err(ENOTTY),
         },
-        Object::Machine(vm) | Object::Cpu(vm, _, _) if vm.owner != owner() => linux_err(EIO),
+        Object::Machine(vm) | Object::Cpu(vm, _, _, _) if vm.owner != owner() => linux_err(EIO),
         Object::Machine(vm) => match cmd {
             0xae03 => extension(arg),
+            0x4020ae46 => set_memory(vm.id, arg),
             0xae41 if arg >= MAX_CPUS => linux_err(EINVAL),
             0xae41 => {
+                let Ok(page) = shm::Object::zeroed(RUN_SIZE) else {
+                    return Some(linux_err(ENOMEM));
+                };
                 if virt::syscalls::sys_vcpu_create(vm.id, arg as u32) != 0 {
                     linux_err(EINVAL)
                 } else {
                     install(
-                        Object::Cpu(vm.clone(), arg as u32, AtomicBool::new(false)),
+                        Object::Cpu(vm.clone(), arg as u32, AtomicBool::new(false), page),
                         true,
                     )
                 }
             }
             _ => linux_err(ENOTTY),
         },
-        Object::Cpu(vm, cpu, busy) => {
+        Object::Cpu(vm, cpu, busy, page) => {
             if busy.swap(true, Ordering::Acquire) {
                 return Some(linux_err(EBUSY));
             }
             let ret = match cmd {
+                0xae80 if arg == 0 => run(vm.id, *cpu, page),
                 0x8090ae81 => regs(vm.id, *cpu, arg, false),
                 0x4090ae82 => regs(vm.id, *cpu, arg, true),
                 _ => linux_err(ENOTTY),
@@ -296,6 +305,94 @@ fn regs(id: u32, cpu: u32, ptr: u64, write: bool) -> u64 {
         if !copy_to_user_bytes(ptr, &bytes, SIZE) {
             return linux_err(EFAULT);
         }
+    }
+    0
+}
+
+fn set_memory(id: u32, ptr: u64) -> u64 {
+    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, 32, 32) else {
+        return linux_err(EFAULT);
+    };
+    let val = |i: usize| u64::from_ne_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
+    if val(0) >> 32 != 0 {
+        return linux_err(EINVAL);
+    }
+    if val(2) == 0 {
+        return linux_err(EOPNOTSUPP);
+    }
+    if virt::register_shared_memory(id, val(0) as u32, val(1), val(2), val(3)) {
+        0
+    } else {
+        linux_err(EINVAL)
+    }
+}
+
+pub(super) fn mmap(
+    id: u32,
+    addr: u64,
+    len: u64,
+    fixed: bool,
+    prot: u64,
+    offset: u64,
+    shared: bool,
+) -> u64 {
+    if !allowed() {
+        return linux_err(EACCES);
+    }
+    let Some(obj) = HANDLES
+        .lock()
+        .iter()
+        .find(|h| h.id == id)
+        .map(|h| h.object.clone())
+    else {
+        return linux_err(EBADF);
+    };
+    let Object::Cpu(vm, _, _, page) = obj.as_ref() else {
+        return linux_err(ENODEV);
+    };
+    if vm.owner != owner() || !shared || prot & !3 != 0 {
+        return linux_err(EINVAL);
+    }
+    memory::map_shm_object(page, addr, len, fixed, prot, offset, true, None)
+}
+
+/// The run page is shared with userspace. Access individual ABI fields
+/// through the owned frame, never through an mmap address that can go stale.
+fn run(id: u32, cpu: u32, page: &shm::Object) -> u64 {
+    use virt::exit_reason as reason;
+    let Some(ptr) = crate::memory::physmap::phys_to_virt(page.frames()[0]) else {
+        return linux_err(EIO);
+    };
+    if unsafe { ptr.add(1).read_volatile() } != 0 {
+        return linux_err(EINTR);
+    }
+    let result = match virt::virt_type() {
+        virt::VirtType::Vmx => virt::vmx::vcpu_run(id, cpu),
+        virt::VirtType::Svm => virt::svm::vcpu_run(id, cpu),
+        virt::VirtType::None => return linux_err(ENODEV),
+    };
+    let Some(exit) = result else {
+        return linux_err(EIO);
+    };
+    let code: u32 = match exit.reason {
+        reason::HLT_EMULATED => 5,
+        reason::SHUTDOWN | reason::TRIPLE_FAULT => 8,
+        reason::PREEMPTION_TIMER
+        | reason::EXTERNAL_INTERRUPT
+        | reason::CPUID_EMULATED
+        | reason::CR_ACCESS_EMULATED
+        | reason::MSR_EMULATED => return linux_err(EINTR),
+        _ => {
+            crate::serial_verbose_println!(
+                "lxe kvm: unhandled exit={} gpa={:#x}",
+                exit.reason,
+                exit.guest_phys_addr
+            );
+            return linux_err(EOPNOTSUPP);
+        }
+    };
+    unsafe {
+        ptr.add(8).cast::<u32>().write_volatile(code);
     }
     0
 }

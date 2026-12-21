@@ -183,6 +183,7 @@ struct SvmVm {
     active: bool,
     vcpus: [Option<SvmVcpu>; MAX_VCPUS_PER_VM],
     npt_root: u64,
+    pinned: super::pinned::Slots,
     memory_regions: [Option<MemoryRegion>; 32],
     cpuid_table: [Option<CpuidEntry>; 64],
     cpuid_count: usize,
@@ -261,6 +262,7 @@ pub fn create_vm() -> u32 {
         active: true,
         vcpus: [const { None }; MAX_VCPUS_PER_VM],
         npt_root,
+        pinned: super::pinned::Slots::default(),
         memory_regions: [const { None }; 32],
         cpuid_table: [const { None }; 64],
         cpuid_count: 0,
@@ -365,6 +367,13 @@ pub fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u64) -> bool 
     super::ept::npt_map_range(vm.npt_root, gpa, hpa, size, true, true);
 
     true
+}
+
+pub(super) fn map_shared_region(vm_id: u32, region: super::pinned::Region) -> bool {
+    let mut vms = VMS.lock();
+    let Some(vm) = find_vm_mut(&mut vms, vm_id) else { return false };
+    if vm.vcpus.iter().flatten().any(|cpu| cpu.running) { return false; }
+    vm.pinned.map(vm.npt_root, region)
 }
 
 /// Map one bounded slice of the current PT while holding the VM lock.

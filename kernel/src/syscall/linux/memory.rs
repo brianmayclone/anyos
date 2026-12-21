@@ -103,6 +103,10 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     }
     if !anonymous {
         if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
+            #[cfg(target_arch = "x86_64")]
+            if let crate::fs::fd_table::FdKind::LinuxProc {file:kvm::FD, pid:id, ..} = entry.kind {
+                return kvm::mmap(id, addr, len, fixed, prot, offset, shared);
+            }
             if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
                 if let Some(file) = crate::fs::vfs::tmpfs::get(global_id) {
                     // Fail closed on explicit noexec mounts. mprotect can

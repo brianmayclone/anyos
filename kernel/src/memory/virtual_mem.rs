@@ -1609,6 +1609,22 @@ fn cow_refcount_release(phys: u64) -> bool {
     }
 }
 
+/// Pin allocator-owned, explicitly shared, writable RAM for a second
+/// address translation layer. A private page could change identity at fork.
+/// Never allow device, borrowed or read-only mappings to back guest RAM.
+pub(crate) fn pin_shared_user_page(addr: u64) -> Option<PhysAddr> {
+    if !addr.is_multiple_of(4096) || addr >= 1 << 47 { return None; }
+    let saved = lock_page_table_mutation();
+    let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE | PTE_SHARED;
+    let (pte, leaf) = lookup_pte(VirtAddr::new(addr), PAGE_USER | PAGE_WRITABLE);
+    let frame = PhysAddr::new(pte & ADDR_MASK);
+    let pinned = leaf.is_some()
+        && pte & (required | PTE_BORROWED | PTE_COW | PTE_SHARED_READONLY | PTE_FILE_COW) == required
+        && retain_shared_frame(frame);
+    unlock_page_table_mutation(saved);
+    pinned.then_some(frame)
+}
+
 /// A shared memory object owns one reference independently of its VMAs.
 pub(crate) fn retain_shared_frame(frame: PhysAddr) -> bool {
     cow_refcount_inc_for_fork(frame.as_u64())
