@@ -298,6 +298,11 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             let mut rows = [0; 32 * 12];
             let capacity = rows.len().min(buf_size as usize);
             let count = crate::arch::x86::acpi_pm::usb_c_ports(&mut rows[..capacity]);
+            for row in rows.chunks_exact_mut(12).take(count) {
+                row[11] = crate::drivers::usb::xhci::connector_base(
+                    [row[0], row[1], row[2]], &row[3..6],
+                );
+            }
             if count > 0 && !copy_to_user_bytes(buf_ptr, &rows[..count * 12], capacity) {
                 return u32::MAX;
             }

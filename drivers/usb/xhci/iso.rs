@@ -78,7 +78,7 @@ pub(super) fn activate(
         return Err("wrong transfer direction");
     }
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI unavailable")?;
+    let ctrl = guard.owner_mut(addr).ok_or("xHCI unavailable")?;
     let idx = ctrl.slot(addr)?;
     if expected.is_some_and(|generation| generation != ctrl.slots[idx].attachment) {
         return Err("USB audio device changed");
@@ -188,7 +188,7 @@ pub(super) fn activate(
 impl Stream {
     fn with_ring(&self, action: impl FnOnce(&mut Ring) -> usize) -> usize {
         let mut guard = XHCI_CTRL.lock();
-        let Some(ctrl) = guard.as_mut().filter(|c| !c.halted) else {
+        let Some(ctrl) = guard.stream_owner(self.attachment) else {
             return 0;
         };
         for _ in 0..RING_SIZE {
@@ -264,7 +264,7 @@ impl Stream {
         // live DMA memory would race the hardware. A failed command keeps
         // the pages owned by xHCI until a confirmed slot disable.
         let mut guard = XHCI_CTRL.lock();
-        let Some(ctrl) = guard.as_mut().filter(|c| !c.halted) else {
+        let Some(ctrl) = guard.stream_owner(self.attachment) else {
             return;
         };
         let Some(idx) = ctrl

@@ -112,11 +112,11 @@ fn connectors(devices: &mut Vec<Device>, pci: &[sys::PciDeviceInfo], usb: &[sys:
             ports.push_str(&format!("{port}"));
         }
         d.add(t("Root ports", "Root-Ports"), ports);
-        // The current USB inventory has no controller BDF. Only show a live
-        // match on a single xHCI host and never treat a hub child as a root.
-        if hosts.len() == 1 {
+        // A port number is local to the controller named by the firmware.
+        if c.first_root != 0 {
             for port in c.ports.into_iter().filter(|p| (1..=32).contains(p)) {
-                if let Some(u) = usb.iter().find(|u| u.controller == 3 && u.port == port) {
+                let Some(key) = c.first_root.checked_add(port - 1) else { continue };
+                if let Some(u) = usb.iter().find(|u| u.controller == 3 && u.port == key) {
                     d.add(t("USB device", "USB-Gerät"),
                           format!("{:04X}:{:04X} · Port {port}", u.vendor, u.product));
                 }

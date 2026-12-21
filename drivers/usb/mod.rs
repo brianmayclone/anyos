@@ -763,7 +763,7 @@ pub fn init(pci: &PciDevice) -> bool {
         0x10 => return ohci::init_controller(pci),
         0x30 => {
             crate::serial_verbose_println!("  USB: xHCI controller detected (prog_if=0x30)");
-            xhci::init_controller(pci);
+            return xhci::init_controller(pci);
         }
         _ => return false,
     }

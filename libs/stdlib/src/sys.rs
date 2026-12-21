@@ -1238,6 +1238,8 @@ pub fn tpm2_start_method() -> Option<u32> {
 /// Static ACPI connector description. Capabilities are firmware declarations,
 /// not an active USB4 route, DisplayPort session or power contract.
 pub struct UsbCConnector {
+    /// Registry key for this xHCI controller's first root port, or zero if unknown.
+    pub first_root: u8,
     pub controller: [u8; 3],
     /// One-based root port numbers. Zero means no companion.
     pub ports: [u8; 3],
@@ -1255,6 +1257,7 @@ pub fn usb_c_connectors() -> Option<alloc::vec::Vec<UsbCConnector>> {
     let count = sysinfo(19, &mut rows) as usize;
     if count > 32 { return None; }
     Some(rows.chunks_exact(12).take(count).map(|row| UsbCConnector {
+        first_root: row[11],
         controller: [row[0], row[1], row[2]],
         ports: [row[3], row[4], row[5]],
         kind: row[6],

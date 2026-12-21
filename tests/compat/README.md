@@ -625,3 +625,15 @@ geerbten Deskriptor 2.048 nummerierte Blöcke von jeweils 4 KiB. Ein gemeinsam
 genutzter Zähler pro Block deckt doppelte oder fehlende Lesezugriffe auf.
 Zusätzliche `pread`-Aufrufe dürfen die gemeinsame Dateiposition nicht
 verändern. Erwartet werden `CURSOR_OK` und Exitcode 0.
+
+Für zwei unabhängige xHCI-Controller mit identischen lokalen Portnummern:
+
+```sh
+python3 tests/compat/xhci_hub.py --dual-xhci --output build/dual-xhci
+```
+
+Der Test steckt zwei Hubs an Port 1 und eine Tastatur und Maus jeweils
+an Port 1.1. Nach dem Entfernen und Wiederanschließen des Tastatur-Hubs
+müssen beide Eingabegeräte weiter funktionieren. Der getrennte Netzwerktest
+`tests/drivers/usb_hotplug.py --hub` prüft DHCP sowie Wiederanschließen eines
+USB-Ethernet-Adapters. Der emulierte Hub arbeitet mit USB Full Speed.

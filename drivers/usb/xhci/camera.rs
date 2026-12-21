@@ -30,7 +30,7 @@ pub(crate) fn select() -> Option<Device> {
             continue;
         };
         let guard = XHCI_CTRL.lock();
-        let ctrl = guard.as_ref()?;
+        let ctrl = guard.owner(dev.address)?;
         let Ok(slot) = ctrl.slot(dev.address) else {
             continue;
         };
@@ -64,7 +64,7 @@ impl Camera {
         } = device;
         let dma = Page::new()?;
         let mut guard = XHCI_CTRL.lock();
-        let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+        let ctrl = guard.owner_mut(addr).ok_or("xHCI not initialized")?;
         let idx = ctrl.slot(addr)?;
         if ctrl.slots[idx].attachment != attachment {
             return Err("UVC: device changed");

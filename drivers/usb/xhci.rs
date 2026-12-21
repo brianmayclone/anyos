@@ -1,6 +1,6 @@
 //! Polled xHCI root-port driver for control, bulk, interrupt IN and isochronous OUT.
 //!
-//! The single controller serializes commands and synchronous transfers.
+//! The registry serializes commands and synchronous transfers across controllers.
 //! Each slot and endpoint keeps its own DMA context and producer cycle across
 //! requests. Slot IDs are assigned by hardware, USB addresses by the USB core.
 //! Class probes and removals run outside the controller lock. UAS uses one
@@ -11,7 +11,7 @@ pub(super) mod iso;
 pub(crate) mod microphone;
 mod poll;
 mod topology;
-use topology::Path;
+use topology::{Path, RootPort};
 use poll::Receive;
 
 use super::*;
@@ -136,8 +136,38 @@ struct Trb {
     ctrl: u32,
 }
 
-static XHCI_CTRL: crate::sync::spinlock::Spinlock<Option<XhciController>> =
-    crate::sync::spinlock::Spinlock::new(None);
+// Hardware slot IDs and route strings are local to a controller. Class
+// drivers use a single address namespace across all xHCI buses.
+struct Controllers {
+    hosts: Vec<XhciController>,
+    // A transfer timeout can disable a slot before class teardown.
+    // Keep its address reserved until the matching port is detached.
+    ports: [u8; 128],
+}
+static XHCI_CTRL: crate::sync::spinlock::Spinlock<Controllers> =
+    crate::sync::spinlock::Spinlock::new(Controllers { hosts: Vec::new(), ports: [0; 128] });
+
+impl Controllers {
+    fn owner(&self, addr: u8) -> Option<&XhciController> {
+        self.hosts.iter().find(|c| c.slot(addr).is_ok())
+    }
+
+    fn owner_mut(&mut self, addr: u8) -> Option<&mut XhciController> {
+        self.hosts.iter_mut().find(|c| c.slot(addr).is_ok())
+    }
+
+    fn new_address(&self) -> ResultHC<u8> {
+        let preferred = alloc_address();
+        (preferred..=127).chain(1..preferred)
+            .find(|&a| self.ports[a as usize] == 0)
+            .ok_or("xHCI: USB address exhausted")
+    }
+
+    fn stream_owner(&mut self, attachment: u64) -> Option<&mut XhciController> {
+        self.hosts.iter_mut().find(|c| !c.halted && c.slots.iter()
+            .any(|s| s.addr != 0 && s.attachment == attachment))
+    }
+}
 
 // ── MMIO helpers ─────────────────────────────────────────────────────────────
 
@@ -287,6 +317,9 @@ struct Slot {
 }
 
 struct XhciController {
+    port_base: u8,
+    bar: u64,
+    bdf: [u8; 3],
     op_base: u64,
     rt_base: u64,
     db_base: u64,
@@ -302,7 +335,7 @@ struct XhciController {
     input: Page,
     data: Page,
     slots: Vec<Slot>,
-    connected: [bool; 32],
+    ports: [RootPort; 32],
     halted: bool,
     streams: bool,
 }
@@ -340,6 +373,9 @@ impl XhciController {
             op_base,
             rt_base,
             db_base,
+            port_base: 0,
+            bar: 0,
+            bdf: [0; 3],
             n_ports: n_ports.min(32),
             ctx_size,
             cmd: Ring::new()?,
@@ -352,7 +388,7 @@ impl XhciController {
             input: Page::new()?,
             data: Page::new()?,
             slots: Vec::new(),
-            connected: [false; 32],
+            ports: [RootPort::Empty; 32],
             halted: false,
             streams,
         })
@@ -747,7 +783,7 @@ impl XhciController {
         Ok(())
     }
 
-    fn enumerate(&mut self, path: Path, psi: u32) -> ResultHC<UsbDevice> {
+    fn enumerate(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<UsbDevice> {
         let (speed, initial) = match psi {
             PSI_LOW => (UsbSpeed::Low, 8),
             PSI_FULL => (UsbSpeed::Full, 8),
@@ -755,13 +791,10 @@ impl XhciController {
             PSI_SUPER..=15 => (UsbSpeed::Super, 512),
             _ => return Err("xHCI: unknown port speed"),
         };
-        // The address is a software key. Recycle only unoccupied keys
-        // after the global monotonic allocator reaches its limit.
-        let preferred = alloc_address();
-        let addr = (preferred..=127).chain(1..preferred)
-            .find(|&a| self.slot(a).is_err()).ok_or("xHCI: USB address exhausted")?;
-        // Reserve 1..=32 for root ports. The legacy registry takes a u8.
-        let port = if path.depth == 0 { path.root + 1 } else { 32 + addr };
+        // USB class drivers identify attachments by an 8-bit port.
+        // Root ports occupy 1..=128. Each external device gets a separate
+        // key in 129..=255, independent of the route used in the slot.
+        let port = if path.depth == 0 { self.port_base + path.root + 1 } else { 128 + addr };
         let context = Page::new()?;
         let mut endpoints = core::array::from_fn(|_| None);
         endpoints[1] = Some(Ring::new()?);
@@ -908,7 +941,7 @@ impl XhciController {
 /// Update the configured hub before addressing any of its children.
 pub(super) fn configure_hub(addr: u8, ports: u8, think: u8) -> ResultHC<u8> {
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let ctrl = guard.owner_mut(addr).ok_or("xHCI not initialized")?;
     let idx = ctrl.slot(addr)?;
     let slot = &mut ctrl.slots[idx];
     let depth = slot.path.depth;
@@ -927,7 +960,8 @@ pub(super) fn configure_hub(addr: u8, ports: u8, think: u8) -> ResultHC<u8> {
 
 pub(super) fn downstream(parent: u8, port: u8, speed: UsbSpeed) -> ResultHC<UsbDevice> {
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let addr = guard.new_address()?;
+    let ctrl = guard.owner_mut(parent).ok_or("xHCI not initialized")?;
     let hub = &ctrl.slots[ctrl.slot(parent)?];
     if port > hub.hub_ports || (hub.psi >= PSI_SUPER) != (speed == UsbSpeed::Super) {
         return Err("xHCI: invalid downstream port or speed");
@@ -941,15 +975,17 @@ pub(super) fn downstream(parent: u8, port: u8, speed: UsbSpeed) -> ResultHC<UsbD
         UsbSpeed::High => PSI_HIGH,
         UsbSpeed::Super => PSI_SUPER,
     };
-    ctrl.attach(path, psi)
+    let dev = ctrl.attach(path, psi, addr)?;
+    guard.ports[addr as usize] = dev.port;
+    Ok(dev)
 }
 
 impl XhciController {
-    fn attach(&mut self, path: Path, psi: u32) -> ResultHC<UsbDevice> {
+    fn attach(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<UsbDevice> {
         if self.halted || self.slots.iter().any(|s| s.path == path) {
             return Err("xHCI: unavailable route");
         }
-        let result = self.enumerate(path, psi);
+        let result = self.enumerate(path, psi, addr);
         if result.is_err() {
             if let Some(idx) = self.slots.iter().position(|s| s.path == path && s.addr != 0) {
                 self.disable(idx);
@@ -961,9 +997,13 @@ impl XhciController {
 
 pub(super) fn detach(port: u8) {
     let mut guard = XHCI_CTRL.lock();
-    if let Some(ctrl) = guard.as_mut() {
+    if let Some(key) = guard.ports.iter_mut().find(|p| **p == port) {
+        *key = 0;
+    }
+    for ctrl in &mut guard.hosts {
         if let Some(idx) = ctrl.slots.iter().position(|s| s.port == port && s.addr != 0) {
             ctrl.disable(idx);
+            break;
         }
     }
 }
@@ -984,7 +1024,7 @@ pub(crate) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> 
         return Err("xHCI: invalid input request");
     }
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let ctrl = guard.owner_mut(dev).ok_or("xHCI not initialized")?;
     if ctrl.halted {
         return Err("xHCI: halted");
     }
@@ -1036,7 +1076,7 @@ pub(crate) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> 
 /// stream contexts for every status and data endpoint.
 pub(super) fn uas_streams_ready(addr: u8, pipes: super::uas::Pipes) -> bool {
     let guard = XHCI_CTRL.lock();
-    let Some(ctrl) = guard.as_ref() else {
+    let Some(ctrl) = guard.owner(addr) else {
         return false;
     };
     let Ok(idx) = ctrl.slot(addr) else {
@@ -1084,7 +1124,7 @@ fn bulk_for_slot(
         return Err("xHCI: invalid bulk transfer size");
     }
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let ctrl = guard.owner_mut(dev_addr).ok_or("xHCI not initialized")?;
     let idx = ctrl.slot(dev_addr)?;
     if expected.is_some_and(|s| s != ctrl.slots[idx].attachment) {
         return Err("xHCI: attachment changed");
@@ -1117,7 +1157,7 @@ pub(crate) fn class_bulk_out(addr: u8, ep: u8, bytes: &[u8]) -> ResultHC<()> {
     }
     let dci = endpoint_dci(ep)?;
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI unavailable")?;
+    let ctrl = guard.owner_mut(addr).ok_or("xHCI unavailable")?;
     if ctrl.halted {
         return Err("xHCI halted");
     }
@@ -1147,7 +1187,7 @@ pub(crate) fn class_bulk_out(addr: u8, ep: u8, bytes: &[u8]) -> ResultHC<()> {
 
 pub(crate) fn class_control_out(addr: u8, setup: &SetupPacket, data: &[u8]) -> ResultHC<()> {
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let ctrl = guard.owner_mut(addr).ok_or("xHCI not initialized")?;
     let idx = ctrl.slot(addr)?;
     if ctrl.control_out(idx, setup, data)? != data.len() {
         return Err("xHCI: short class write");
@@ -1167,15 +1207,24 @@ pub fn hid_control_transfer(
         return Err("xHCI: control length mismatch");
     }
     let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let ctrl = guard.owner_mut(dev_addr).ok_or("xHCI not initialized")?;
     let idx = ctrl.slot(dev_addr)?;
     Ok(ctrl.control(idx, setup)?.to_vec())
 }
-pub fn init_controller(pci: &PciDevice) {
-    if XHCI_CTRL.lock().is_some() {
-        crate::serial_println!("  xHCI: only one controller supported");
-        return;
+/// Translate ACPI's controller-local port numbers into the USB device
+/// registry. Suppress ambiguous or out-of-range firmware associations.
+pub(crate) fn connector_base(bdf: [u8; 3], ports: &[u8]) -> u8 {
+    let registry = XHCI_CTRL.lock();
+    let Some(ctrl) = registry.hosts.iter().find(|c| c.bdf == bdf && !c.halted) else {
+        return 0;
+    };
+    if ports.iter().any(|&port| port > ctrl.n_ports) {
+        return 0;
     }
+    ctrl.port_base + 1
+}
+
+pub fn init_controller(pci: &PciDevice) -> bool {
     // BAR0 = MMIO base (64-bit BAR possible)
     let bar0 = pci.bars[0] as u64;
     let bar1 = pci.bars[1] as u64;
@@ -1188,7 +1237,7 @@ pub fn init_controller(pci: &PciDevice) {
 
     if phys_base == 0 {
         crate::serial_verbose_println!("  xHCI: BAR0 is zero, cannot initialize");
-        return;
+        return false;
     }
 
     crate::serial_verbose_println!(
@@ -1197,6 +1246,11 @@ pub fn init_controller(pci: &PciDevice) {
         pci.interrupt_line,
     );
 
+    // PCI probes are serialized during boot. A repeated HAL probe must
+    // never reset an active controller with live DMA contexts.
+    if XHCI_CTRL.lock().hosts.iter().any(|c| c.bar == phys_base) {
+        return true;
+    }
     // Enable bus mastering + memory space
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
     pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
@@ -1205,7 +1259,7 @@ pub fn init_controller(pci: &PciDevice) {
     // starting the first AP failed as soon as an xHCI device was present.
     let Some(mmio) = virtual_mem::map_mmio(PhysAddr::new(phys_base), XHCI_MMIO_PAGES) else {
         crate::serial_println!("  xHCI: MMIO allocation failed");
-        return;
+        return false;
     };
     let mmio_base = mmio.as_u64();
     let cap_header = rd32(mmio_base, CAP_CAPLENGTH);
@@ -1247,7 +1301,7 @@ pub fn init_controller(pci: &PciDevice) {
         || rtsoff as usize + 0x40 > XHCI_MMIO_PAGES * 4096
     {
         crate::serial_println!("  xHCI: invalid controller capabilities");
-        return;
+        return false;
     }
     let op_base = mmio_base + caplength as u64;
     let rt_base = mmio_base + rtsoff as u64;
@@ -1261,7 +1315,7 @@ pub fn init_controller(pci: &PciDevice) {
         for _ in 0..32 {
             if cap_ptr + 4 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
                 crate::serial_println!("  xHCI: capability outside MMIO window");
-                return;
+                return false;
             }
             let cap = rd32(cap_ptr, 0);
             let cap_id = cap & 0xFF;
@@ -1282,7 +1336,7 @@ pub fn init_controller(pci: &PciDevice) {
                     }
                     if rd32(cap_ptr, 0) & (1 << 16) != 0 {
                         crate::serial_println!("  xHCI: BIOS hand-off timeout");
-                        return;
+                        return false;
                     }
                 }
                 break;
@@ -1293,6 +1347,14 @@ pub fn init_controller(pci: &PciDevice) {
             }
             cap_ptr += (next * 4) as u64;
         }
+    }
+
+    // Reserve controller-local root numbers without changing the root
+    // index written to the hardware slot context.
+    let port_base = XHCI_CTRL.lock().hosts.iter().map(|c| c.n_ports as usize).sum::<usize>();
+    if port_base + n_ports.min(32) as usize > 128 {
+        crate::serial_println!("  xHCI: root port registry full");
+        return false;
     }
 
     // ── Stop controller ───────────────────────────────────────────
@@ -1307,7 +1369,7 @@ pub fn init_controller(pci: &PciDevice) {
 
     if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
         crate::serial_println!("  xHCI: halt timeout");
-        return;
+        return false;
     }
     // ── HC reset ──────────────────────────────────────────────────
     wr32(op_base, OP_USBCMD, CMD_HCRST);
@@ -1324,9 +1386,9 @@ pub fn init_controller(pci: &PciDevice) {
         || rd32(op_base, OP_PAGESIZE) & 1 == 0
     {
         crate::serial_println!("  xHCI: reset timeout or no 4K page support");
-        return;
+        return false;
     }
-    let ctrl = match XhciController::new(
+    let mut ctrl = match XhciController::new(
         op_base,
         rt_base,
         db_base,
@@ -1338,7 +1400,7 @@ pub fn init_controller(pci: &PciDevice) {
         Ok(c) => c,
         Err(e) => {
             crate::serial_println!("  xHCI: {}", e);
-            return;
+            return false;
         }
     };
     fence(Ordering::Release);
@@ -1360,19 +1422,34 @@ pub fn init_controller(pci: &PciDevice) {
     if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
         wr32(op_base, OP_USBCMD, 0);
         crate::serial_println!("  xHCI: controller failed to start");
-        return;
+        return false;
     }
     crate::serial_verbose_println!("  xHCI: controller running");
-    *XHCI_CTRL.lock() = Some(ctrl);
-    poll_ports();
+    ctrl.bar = phys_base;
+    ctrl.bdf = [pci.bus, pci.device, pci.function];
+    ctrl.port_base = port_base as u8;
+    let index = {
+        let mut registry = XHCI_CTRL.lock();
+        registry.hosts.push(ctrl);
+        registry.hosts.len() - 1
+    };
+    poll_controller(index, true);
+    true
 }
 
 /// Called initially during boot and afterwards by the single USB poll
 /// thread. Debounce and reset waits deliberately do not hold the spinlock.
 pub fn poll_ports() {
-    let (op, ports) = {
+    let count = XHCI_CTRL.lock().hosts.len();
+    for index in 0..count {
+        poll_controller(index, false);
+    }
+}
+
+fn poll_controller(index: usize, boot: bool) {
+    let (op, ports, base) = {
         let mut guard = XHCI_CTRL.lock();
-        let Some(ctrl) = guard.as_mut() else {
+        let Some(ctrl) = guard.hosts.get_mut(index) else {
             return;
         };
         if ctrl.halted {
@@ -1383,7 +1460,7 @@ pub fn poll_ports() {
                 break;
             }
         }
-        (ctrl.op_base, ctrl.n_ports)
+        (ctrl.op_base, ctrl.n_ports, ctrl.port_base)
     };
     for port in 0..ports {
         let off = portsc_off(port);
@@ -1395,17 +1472,13 @@ pub fn poll_ports() {
         if changes != 0 {
             wr32(op, off, PORTSC_PP | changes);
         }
-        let unplug = {
+        let (unplug, enumerate) = {
             let mut guard = XHCI_CTRL.lock();
-            let ctrl = guard.as_mut().unwrap();
-            let was = ctrl.connected[port as usize];
-            if was == connected && changes & PORTSC_CSC == 0 {
-                continue;
-            }
-            ctrl.connected[port as usize] = connected;
-            was
+            guard.hosts[index].ports[port as usize].scan(
+                boot, connected, changes & PORTSC_CSC != 0, state & PORTSC_PED != 0,
+            )
         };
-        let number = port + 1;
+        let number = base + port + 1;
         if unplug {
             crate::serial_verbose_println!("  xHCI: disconnect port {}", number);
             super::hub::disconnect(number, ControllerType::Xhci);
@@ -1415,10 +1488,12 @@ pub fn poll_ports() {
             super::storage::disconnect(number, ControllerType::Xhci);
             super::remove_device(number, ControllerType::Xhci);
         }
-        if !connected {
+        if !enumerate {
             continue;
         }
-        delay_ms(100);
+        if boot {
+            delay_ms(100);
+        }
         let mut status = rd32(op, off);
         if status & PORTSC_CCS == 0 {
             continue;
@@ -1444,8 +1519,13 @@ pub fn poll_ports() {
         let psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
         let result = {
             let mut guard = XHCI_CTRL.lock();
-            let ctrl = guard.as_mut().unwrap();
-            ctrl.attach(Path { root: port, ..Path::default() }, psi)
+            guard.new_address().and_then(|addr| {
+                let path = Path { root: port, ..Path::default() };
+                let dev = guard.hosts[index].attach(path, psi, addr)?;
+                guard.hosts[index].ports[port as usize] = RootPort::Bound;
+                guard.ports[addr as usize] = dev.port;
+                Ok(dev)
+            })
         };
         // Probes immediately submit control and bulk requests. They must
         // observe the installed slot and acquire XHCI_CTRL themselves.

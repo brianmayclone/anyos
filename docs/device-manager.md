@@ -141,7 +141,7 @@ addresses and TPM control area addresses. See the
 
 Search for `USB-C` in Device Manager. A connector reports its panel, host
 PCI address, root ports, retimer count and the capabilities declared by
-firmware. On systems with exactly one xHCI controller, **Refresh** also
+firmware. With a matching active xHCI controller, **Refresh** also
 shows the vendor and product ID of an enumerated device on a matching root
 port. A missing device ID says nothing about charging or video activity.
 
@@ -159,8 +159,10 @@ PCI bridges and missing location data may leave connectors unlisted.
 32 records of 12 bytes. Each contains the controller bus, device, function,
 three one-based root-port slots (zero for unused), connector type, capability
 bits (retimer count in 0–1, DP Alt Mode in 3 and USB4 in 4), panel, group
-token, position and a reserved zero byte. Device Manager requires a matching
-xHCI PCI function and limits live associations to root ports 1–32.
+token, position and the registry key of the controller’s first root port.
+Zero means no live association. Device Manager matches the PCI function
+before translating local port numbers. Devices behind a hub have their
+own keys and cannot be mistaken for directly connected devices.
 
 The firmware declarations do not establish an active USB4 link. UCSI
 mailbox commands, negotiated power and data roles, host-router management

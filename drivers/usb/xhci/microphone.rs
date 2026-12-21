@@ -38,7 +38,7 @@ pub(crate) fn select() -> Option<Device> {
             continue;
         };
         let guard = XHCI_CTRL.lock();
-        let ctrl = guard.as_ref().filter(|c| !c.halted)?;
+        let ctrl = guard.owner(dev.address).filter(|c| !c.halted)?;
         let Ok(idx) = ctrl.slot(dev.address) else {
             continue;
         };
@@ -189,7 +189,7 @@ impl Stream {
 
     pub(crate) fn read(&mut self, out: &mut [u8], now: u32) -> Option<usize> {
         let mut guard = XHCI_CTRL.lock();
-        let ctrl = guard.as_mut().filter(|c| !c.halted)?;
+        let ctrl = guard.stream_owner(self.device.attachment)?;
         for _ in 0..RING_SIZE {
             if ctrl.next_event().is_none() {
                 break;
@@ -236,7 +236,7 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         let mut guard = XHCI_CTRL.lock();
-        let Some(ctrl) = guard.as_mut().filter(|c| !c.halted) else {
+        let Some(ctrl) = guard.stream_owner(self.device.attachment) else {
             return;
         };
         let Some(idx) = ctrl

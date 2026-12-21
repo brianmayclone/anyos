@@ -58,3 +58,64 @@ mod tests {
         assert!(path.child(1, None).is_none());
     }
 }
+
+/// Only the boot scan may wait synchronously for debounce. During normal
+/// operation the next 500 ms scan supplies the quiet interval.
+#[derive(Clone, Copy, Default)]
+pub(super) enum RootPort {
+    #[default]
+    Empty,
+    Pending(u8),
+    Bound,
+}
+
+impl RootPort {
+    /// Returns (detach previous device, attempt enumeration now).
+    pub fn scan(
+        &mut self,
+        boot: bool,
+        connected: bool,
+        changed: bool,
+        enabled: bool,
+    ) -> (bool, bool) {
+        let bound = matches!(self, Self::Bound);
+        if !connected {
+            *self = Self::Empty;
+            return (bound, false);
+        }
+        if bound && !changed && enabled {
+            return (false, false);
+        }
+        if changed || !matches!(self, Self::Pending(_)) {
+            *self = Self::Pending(0);
+            if !boot {
+                return (bound, false);
+            }
+        }
+        if let Self::Pending(attempts) = self {
+            if *attempts < 3 {
+                *attempts += 1;
+                return (bound, true);
+            }
+        }
+        (bound, false)
+    }
+}
+
+#[test]
+fn debounce_retry_and_replacement() {
+    let mut p = RootPort::Empty;
+    assert_eq!(p.scan(false, true, true, false), (false, false));
+    for _ in 0..3 {
+        assert_eq!(p.scan(false, true, false, false), (false, true));
+    }
+    assert_eq!(p.scan(false, true, false, false), (false, false));
+    assert_eq!(p.scan(false, false, true, false), (false, false));
+    assert_eq!(p.scan(true, true, false, true), (false, true));
+    p = RootPort::Bound;
+    assert_eq!(p.scan(false, true, false, true), (false, false));
+    assert_eq!(p.scan(false, true, true, true), (true, false));
+    assert_eq!(p.scan(false, true, false, true), (false, true));
+    p = RootPort::Bound;
+    assert_eq!(p.scan(false, true, false, false), (true, false));
+}

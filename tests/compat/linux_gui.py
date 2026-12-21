@@ -154,6 +154,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                     "-device", "AC97,audiodev=pcm"]
         if not install and getattr(args, "usb_hotplug", False):
             cmd += ["-device", "qemu-xhci,id=usbx"]
+            if getattr(args, "dual_xhci", False):
+                cmd += ["-device", "qemu-xhci,id=usby"]
             for name, driver, port in getattr(args, "usb_boot_devices", ()):
                 cmd += ["-device", f"{driver},id={name},bus=usbx.0,port={port}"]
         if rdp_port is not None:

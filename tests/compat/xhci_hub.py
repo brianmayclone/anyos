@@ -34,11 +34,11 @@ class Qmp:
         time.sleep(.2)
 
 
-def attach(guest, qmp, name, driver, port, cold=False):
+def attach(guest, qmp, name, driver, port, cold=False, bus="usbx.0"):
     print(f"{'Boot' if cold else 'Attach'} {driver} on {port}", flush=True)
     if not cold:
         guest.offset = guest.log.stat().st_size
-        qmp.command("device_add", driver=driver, id=name, bus="usbx.0", port=port)
+        qmp.command("device_add", driver=driver, id=name, bus=bus, port=port)
     marker = {
         "usb-hub": rb"Hub: probing hub at address (\d+)",
         "usb-kbd": rb"\[USB-HID\] registered Keyboard \(addr=(\d+), [^\n]*Xhci\)",
@@ -105,6 +105,23 @@ def topology(args):
 
 
 def exercise(args, guest, qmp):
+    if args.dual_xhci:
+        # Same route and hardware slot numbers on independent controllers.
+        first = attach(guest, qmp, "left", "usb-hub", "1")
+        second = attach(guest, qmp, "right", "usb-hub", "1", bus="usby.0")
+        keyboard = attach(guest, qmp, "kbd", "usb-kbd", "1.1")
+        mouse = attach(guest, qmp, "mouse", "usb-mouse", "1.1", bus="usby.0")
+        check(len({first, second, keyboard, mouse}) == 4, "overlapping bus keys")
+        input_check(guest, qmp, keyboard, mouse, 1)
+        detach(guest, qmp, "left", [keyboard, first])
+        first = attach(guest, qmp, "left", "usb-hub", "1")
+        keyboard = attach(guest, qmp, "kbd", "usb-kbd", "1.1")
+        input_check(guest, qmp, keyboard, mouse, 2)
+        detach(guest, qmp, "right", [mouse, second])
+        detach(guest, qmp, "left", [keyboard, first])
+        guest.open_terminal()
+        print("PASS independent xHCI controllers and same-port dock reconnect")
+        return
     hubs, devices = topology(args)
 
     def attach_all(entries, cold=False):
@@ -150,6 +167,7 @@ def main():
     parser.add_argument("--kernel", type=Path, help="override kernel ELF in the overlay ESP only")
     parser.add_argument("--output", type=Path, required=True)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--dual-xhci", action="store_true", help="attach hubs on two xHCI controllers")
     group.add_argument("--nested", action="store_true", help="use two cascaded hubs")
     parser.add_argument("--at-boot", action="store_true", help="attach initial tree before boot")
     group.add_argument("--direct", action="store_true", help="control run without a hub")
@@ -157,6 +175,8 @@ def main():
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
     args = parser.parse_args()
+    if args.dual_xhci and (args.at_boot or args.ethernet):
+        parser.error("--dual-xhci uses a fixed hotplug fixture")
     args.usb_hotplug = True
     if args.at_boot:
         hubs, devices = topology(args)

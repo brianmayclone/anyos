@@ -34,6 +34,8 @@ const C_PORT_RESET: u16 = 20;
 
 // Port status bits (wPortStatus)
 const PORT_STATUS_CONNECTION: u16 = 1 << 0;
+const PORT_STATUS_ENABLE: u16 = 1 << 1;
+const PORT_STATUS_OVERCURRENT: u16 = 1 << 3;
 const PORT_STATUS_RESET: u16 = 1 << 4;
 
 // Port change bits (wPortChange)
@@ -508,13 +510,24 @@ fn update_port(hub: &mut HubDevice, port: u8, initial: bool) {
         return;
     };
     let idx = (port - 1) as usize;
-    let connected = status & PORT_STATUS_CONNECTION != 0;
-    let changed = change & PORT_CHANGE_CONNECTION != 0;
-    if changed && clear_port_feature(hub, port, C_PORT_CONNECTION).is_err() {
+    let connected =
+        status & (PORT_STATUS_CONNECTION | PORT_STATUS_OVERCURRENT) == PORT_STATUS_CONNECTION;
+    let changed = change & PORT_CHANGE_CONNECTION != 0
+        || (hub.children[idx] != 0 && status & PORT_STATUS_ENABLE == 0);
+    if change & PORT_CHANGE_CONNECTION != 0
+        && clear_port_feature(hub, port, C_PORT_CONNECTION).is_err()
+    {
         return;
     }
     if change & 2 != 0 && hub.speed != UsbSpeed::Super {
         let _ = clear_port_feature(hub, port, C_PORT_ENABLE);
+    }
+    // Acknowledge latched change bits to let the interrupt endpoint idle.
+    // USB 3 defines distinct warm reset, link state and config error bits.
+    for (bit, selector) in [(3, 19), (4, C_PORT_RESET), (5, 29), (6, 25), (7, 26)] {
+        if change & (1 << bit) != 0 && (bit < 5 || hub.speed == UsbSpeed::Super) {
+            let _ = clear_port_feature(hub, port, selector);
+        }
     }
     if changed || !connected {
         hub.failures[idx] = 0;
