@@ -10,6 +10,7 @@ import tempfile
 import time
 from threading import Event
 
+import ax88179_peer
 from ncm import run, check
 from ethernet_peer import CLIENT, SERVER, Peer, echo, ip_packet
 
@@ -17,7 +18,9 @@ DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
 
 
 class Cable(Peer):
-    def __init__(self, sock, benchmark):
+    def __init__(self, sock, benchmark, gigabit):
+        self.gigabit = gigabit
+        self.name = b"AX88179" if gigabit else b"AX88772"
         self.benchmark = benchmark
         super().__init__(sock)
         self.unplug = Event()
@@ -59,6 +62,8 @@ class Cable(Peer):
 
 
 def emulate(listener, controller, lan, cable):
+    device = ax88179_peer.DEVICE if cable.gigabit else DEVICE
+    registers = ax88179_peer.Registers(cable)
     full = controller == 'pci-ohci'
     mps = 64 if full else 512
     config = bytes([
@@ -89,7 +94,9 @@ def emulate(listener, controller, lan, cable):
 
         def control(req, bm, value, index, payload):
             if req == 6 and bm == 128:
-                return {0x100: DEVICE, 0x200: config}.get(value)
+                return {0x100: device, 0x200: config}.get(value)
+            if cable.gigabit:
+                return registers.request(req, bm, value, index, payload)
             if bm == 192:
                 if req == 0x19:
                     return bytes([255, 16])
@@ -113,7 +120,7 @@ def emulate(listener, controller, lan, cable):
         states, incoming, replies = [], [], []
         outgoing = bytearray()
         header_size = 12
-        burst = bytearray()
+        burst = []
         while True:
             ready = select.select([sock, lan], [], [], 45)[0]
             check(ready, 'timeout')
@@ -121,12 +128,15 @@ def emulate(listener, controller, lan, cable):
                 length, = unpack('!I', lan.recv(4, socket.MSG_WAITALL))
                 frame = lan.recv(length, socket.MSG_WAITALL)
                 if length == 60 and frame[23] == 1 and frame[34] == 8:
-                    burst.extend(packet(frame))
-                    if len(burst) == 16 * 64:
-                        replies.append(bytes(burst) + bytes.fromhex('0000ffff'))
+                    burst.append(frame)
+                    if len(burst) == 16:
+                        replies.append(ax88179_peer.block(burst) if cable.gigabit else
+                                       b''.join(map(packet, burst)) + bytes.fromhex('0000ffff'))
                         burst.clear()
                 else:
-                    replies.append(packet(CLIENT + SERVER + b'\x88\xb5' + bytes(45)) + packet(frame))
+                    filler = CLIENT + SERVER + b'\x88\xb5' + bytes(45)
+                    replies.append(ax88179_peer.block([filler, frame]) if cable.gigabit else
+                                   packet(filler) + packet(frame))
             if sock in ready:
                 header = sock.recv(header_size, socket.MSG_WAITALL)
                 if not header:
@@ -137,7 +147,7 @@ def emulate(listener, controller, lan, cable):
                 data = sock.recv(length, socket.MSG_WAITALL)
                 if kind == 0:
                     endpoints()
-                    send(1, bytes([1 if full else 2]) + DEVICE[4:7] + DEVICE[8:14])
+                    send(1, bytes([1 if full else 2]) + device[4:7] + device[8:14])
                 elif kind == 6:
                     endpoints()
                     send(8, bytes([0]) + data, ident)
@@ -158,7 +168,13 @@ def emulate(listener, controller, lan, cable):
                     else:
                         check(ep == 2, 'wrong output endpoint')
                         outgoing.extend(data[10:])
-                        if n % mps:
+                        if cable.gigabit:
+                            assert registers.active
+                            frame = ax88179_peer.unpack_packet(outgoing, mps)
+                            if frame:
+                                lan.sendall(pack('!I', len(frame)) + frame)
+                                outgoing.clear()
+                        elif n % mps:
                             size, inverse = unpack('<HH', outgoing[:4])
                             check(size ^ inverse == 65535 and 14 <= size <= 1514, 'TX length')
                             check(outgoing[4+size:] == (bytes.fromhex('0000ffff') if (size+4)%mps == 0 else b''), 'padding')
@@ -172,11 +188,15 @@ def emulate(listener, controller, lan, cable):
                 if not replies[0]:
                     replies.pop(0)
                 send(101, pack('<BBHIH', 129, 0, len(data), 0, 0) + data, token)
+        if cable.gigabit:
+            assert registers.active and cable.restarted.is_set()
+            return
         check(states[:7] == [(32,0),(32,72),(32,8),(32,40),(16,0),(16,138),(27,774)], str(states))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ax88179', action='store_true')
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
@@ -189,7 +209,7 @@ if __name__ == '__main__':
         listener.listen()
         left,right=socket.socketpair()
         with left,right,ThreadPoolExecutor(max_workers=1) as pool:
-            peer = Cable(left, args.benchmark)
+            peer = Cable(left, args.benchmark, args.ax88179)
             fixture=pool.submit(emulate,listener,args.controller,right,peer)
             try:
                 run(args,Path(tmp)/'monitor',peer)

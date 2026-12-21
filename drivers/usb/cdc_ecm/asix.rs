@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: MIT
-//! ASIX AX88772 with embedded PHY, standard four-byte packet headers.
+//! Shared ASIX USB transport and AX88772 embedded PHY initialization.
 //! AX88772A/B and external PHY boards require different startup sequences.
 use super::{ControllerType, SetupPacket, UsbDevice, UsbSpeed};
 use alloc::{collections::VecDeque, vec::Vec};
 
+#[path = "ax88179.rs"]
+mod ax88179;
+#[path = "ax88179_frame.rs"]
+mod gigabit;
 const PHY: u16 = 0x10;
 
 #[derive(Clone, Copy)]
 pub(super) struct Bus {
+    pub gigabit: bool,
     address: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -46,24 +51,26 @@ impl Bus {
         Some(u16::from_le_bytes(data))
     }
     fn write_mii(&self, reg: u16, value: u16) -> Option<()> {
+        self.write(8, PHY, reg, &value.to_le_bytes())
+    }
+    fn write(&self, request: u8, value: u16, index: u16, bytes: &[u8]) -> Option<()> {
         let setup = SetupPacket {
             bm_request_type: 0x40,
-            b_request: 8,
-            w_value: PHY,
-            w_index: reg,
-            w_length: 2,
+            b_request: request,
+            w_value: value,
+            w_index: index,
+            w_length: bytes.len() as u16,
         };
-        let bytes = value.to_le_bytes();
         match self.controller {
             ControllerType::Xhci => {
-                super::super::xhci::class_control_out(self.address, &setup, &bytes)
+                super::super::xhci::class_control_out(self.address, &setup, bytes)
             }
             ControllerType::Ohci => super::super::ohci::class_control_out(
                 self.address,
                 self.speed,
                 self.ep0,
                 &setup,
-                &bytes,
+                bytes,
             ),
             _ => return None,
         }
@@ -78,40 +85,17 @@ impl Bus {
 
     pub(super) fn initialize(dev: &UsbDevice) -> Option<([u8; 6], Link)> {
         let bus = Self {
+            gigabit: dev.product_id == 0x1790,
             address: dev.address,
             controller: dev.controller,
             speed: dev.speed,
             ep0: dev.max_packet_size,
         };
-        let mut phy = [0; 2];
-        bus.control(0x19, 0, 0, &mut phy)?;
-        if phy[1] & 31 != PHY as u8 {
-            return None;
-        }
-        // Reload EEPROM, select embedded PHY, cycle power and release reset.
-        for (request, value, delay) in [
-            (0x1f, 0xb0, 65),
-            (0x22, 1, 20),
-            (0x20, 0, 65),
-            (0x20, 0x48, 250),
-            (0x20, 8, 1),
-            (0x20, 0x28, 250),
-        ] {
-            bus.set(request, value)?;
-            crate::arch::hal::delay_ms(delay);
-        }
-        bus.set(0x10, 0)?;
-        let mut mac = [0; 6];
-        bus.control(0x13, 0, 0, &mut mac)?;
-        if mac == [0; 6] || mac[0] & 1 != 0 {
-            return None;
-        }
-        bus.with_mii(|| {
-            bus.write_mii(4, 0x01e1)?; // 10/100, half/full, no pause
-            bus.write_mii(0, 0x1200) // autonegotiation enable and restart
-        })?;
-        bus.control(0x12, 0x0c15, 0x12, &mut [])?;
-        bus.set(0x10, 0x8a)?; // 2 KiB aggregate, broadcast and multicast
+        let mac = if bus.gigabit {
+            bus.start_gigabit()?
+        } else {
+            bus.start_fast()?
+        };
         let media = bus.refresh(0)?;
         Some((
             mac,
@@ -125,7 +109,44 @@ impl Bus {
         ))
     }
 
+    fn start_fast(&self) -> Option<[u8; 6]> {
+        let mut phy = [0; 2];
+        self.control(0x19, 0, 0, &mut phy)?;
+        if phy[1] & 31 != PHY as u8 {
+            return None;
+        }
+        // Reload EEPROM, select embedded PHY, cycle power and release reset.
+        for (request, value, delay) in [
+            (0x1f, 0xb0, 65),
+            (0x22, 1, 20),
+            (0x20, 0, 65),
+            (0x20, 0x48, 250),
+            (0x20, 8, 1),
+            (0x20, 0x28, 250),
+        ] {
+            self.set(request, value)?;
+            crate::arch::hal::delay_ms(delay);
+        }
+        self.set(0x10, 0)?;
+        let mut mac = [0; 6];
+        self.control(0x13, 0, 0, &mut mac)?;
+        if mac == [0; 6] || mac[0] & 1 != 0 {
+            return None;
+        }
+        self.with_mii(|| {
+            self.write_mii(4, 0x01e1)?; // 10/100, half/full, no pause
+            self.write_mii(0, 0x1200) // autonegotiation enable and restart
+        })?;
+        self.control(0x12, 0x0c15, 0x12, &mut [])?;
+        self.set(0x10, 0x8a)?; // 2 KiB aggregate, broadcast and multicast
+        Some(mac)
+    }
+
     pub(super) fn refresh(&self, old: u16) -> Option<u16> {
+        if self.gigabit {
+            return self.gigabit_link(old);
+        }
+
         let media = self.with_mii(|| {
             self.mii(1)?; // BMSR link bit latches low
             let status = self.mii(1)?;
@@ -162,3 +183,27 @@ pub(super) struct Link {
 
 #[path = "asix_frame.rs"]
 pub(super) mod frame;
+
+impl Link {
+    pub(super) fn name(&self) -> &'static str {
+        if self.bus.gigabit {
+            "AX88179"
+        } else {
+            "AX88772"
+        }
+    }
+    pub(super) fn encode(&self, frame: &[u8], packet: usize, out: &mut [u8]) -> Option<usize> {
+        if self.bus.gigabit {
+            gigabit::encode(frame, packet, out)
+        } else {
+            frame::encode(frame, packet, out)
+        }
+    }
+    pub(super) fn decode(&self, data: &[u8], deliver: impl FnMut(&[u8])) -> Option<()> {
+        if self.bus.gigabit {
+            gigabit::decode(data, deliver)
+        } else {
+            frame::decode(data, deliver)
+        }
+    }
+}

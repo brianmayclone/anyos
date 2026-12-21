@@ -34,6 +34,7 @@ const MAX_RX_QUEUE: usize = 64;
 const DRIVER: &str = "USB CDC-ECM Ethernet";
 
 const RNDIS_DRIVER: &str = "USB RNDIS Ethernet";
+const AX_GE_DRIVER: &str = "USB AX88179 Ethernet";
 const AX_DRIVER: &str = "USB AX88772 Ethernet";
 const NCM_DRIVER: &str = "USB CDC-NCM Ethernet";
 
@@ -41,7 +42,7 @@ fn primary() -> bool {
     crate::drivers::network::with_net(|driver| {
         matches!(
             driver.driver_name(),
-            DRIVER | NCM_DRIVER | RNDIS_DRIVER | AX_DRIVER
+            DRIVER | NCM_DRIVER | RNDIS_DRIVER | AX_DRIVER | AX_GE_DRIVER
         )
     })
     .unwrap_or(false)
@@ -203,7 +204,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     let is_asix = iface.class == 255
         && iface.number == 0
         && dev.vendor_id == 0x0b95
-        && dev.product_id == 0x7720
+        && (dev.product_id == 0x7720
+            || (dev.product_id == 0x1790 && iface.subclass == 255 && iface.protocol == 0))
         && matches!(dev.controller, ControllerType::Ohci | ControllerType::Xhci);
     if iface.class == 255 && !is_asix {
         return false;
@@ -422,8 +424,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         rx_queue: VecDeque::new(),
     };
 
-    let name = if ecm_dev.asix.is_some() {
-        "AX88772"
+    let name = if let Some(link) = &ecm_dev.asix {
+        link.name()
     } else if ecm_dev.rndis.is_some() {
         "RNDIS"
     } else if ecm_dev.ncm.is_some() {
@@ -464,7 +466,7 @@ fn ecm_transmit(data: &[u8]) -> bool {
             return false;
         }
         let mut frame = alloc::vec![0;data.len()+8];
-        let Some(n) = asix::frame::encode(data, dev.max_packet_out as usize, &mut frame) else {
+        let Some(n) = link.encode(data, dev.max_packet_out as usize, &mut frame) else {
             return false;
         };
         frame.truncate(n);
@@ -618,7 +620,10 @@ pub fn poll_all() -> bool {
     send_asix_queue();
     let mut devs = CDC_ECM_DEVICES.lock();
     if let Some(dev) = devs.first_mut() {
-        let pending = dev.asix.as_ref().is_some_and(|link| !link.pending.is_empty());
+        let pending = dev
+            .asix
+            .as_ref()
+            .is_some_and(|link| !link.pending.is_empty());
         // Try to receive up to one frame per poll cycle
         let limit = dev.ncm.as_ref().map_or(4096, |ncm| ncm.input);
         let rx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.rx_bounce_phys), limit) };
@@ -647,14 +652,16 @@ pub fn poll_all() -> bool {
             )
         };
         if let Ok(n @ 14..) = transfer {
-            let Some(data) = rx.get(..n) else { return pending };
+            let Some(data) = rx.get(..n) else {
+                return pending;
+            };
             let mut queue = |frame: &[u8]| {
                 if dev.rx_queue.len() < MAX_RX_QUEUE {
                     dev.rx_queue.push_back(frame.to_vec());
                 }
             };
-            if dev.asix.is_some() {
-                return asix::frame::decode(data, queue).is_some() || pending;
+            if let Some(link) = &dev.asix {
+                return link.decode(data, queue).is_some() || pending;
             } else if dev.rndis.is_some() {
                 let _ = rndis::Transport::decode(data, queue);
             } else if let Some(ncm) = &dev.ncm {
@@ -680,8 +687,8 @@ pub fn disconnect(port: u8, controller: ControllerType) {
         if dev.tx_bounce_phys != 0 {
             physical::free_frame(PhysAddr::new(dev.tx_bounce_phys));
         }
-        let name = if dev.asix.is_some() {
-            "AX88772"
+        let name = if let Some(link) = &dev.asix {
+            link.name()
         } else if dev.rndis.is_some() {
             "RNDIS"
         } else if dev.ncm.is_some() {
@@ -703,6 +710,7 @@ impl NetworkDriver for CdcEcmNetworkDriver {
     fn name(&self) -> &str {
         let devs = CDC_ECM_DEVICES.lock();
         match devs.first() {
+            Some(dev) if dev.asix.as_ref().is_some_and(|link| link.bus.gigabit) => AX_GE_DRIVER,
             Some(dev) if dev.asix.is_some() => AX_DRIVER,
             Some(dev) if dev.rndis.is_some() => RNDIS_DRIVER,
             Some(dev) if dev.ncm.is_some() => NCM_DRIVER,

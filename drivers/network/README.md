@@ -109,3 +109,26 @@ delays and is a functional check, not a physical input latency estimate.
 The USB worker sleeps at least one timer tick after every batch, briefly
 polls active ASIX queues at 1 ms and returns to a 10 ms idle cadence.
 Other class drivers and hotplug keep independent deadlines.
+
+## ASIX AX88179
+
+The AX88179 (0b95:1790) uses separate PHY control, MAC register access,
+clock startup and frame formats. It shares the USB queue and carrier
+polling with AX88772. RX aggregates are capped at one 4 KiB page and
+validated before delivery. TX offload and jumbo frames are disabled.
+A busy TX FIFO defers link-up to the next scheduled poll.
+
+The USB redirection model checks PHY restart, link state and a busy FIFO,
+then exercises DHCP before and after cable reconnect, DNS, echoes and
+detach. xHCI uses High Speed and OHCI uses Full Speed. SuperSpeed and
+physical device performance remain unverified. These are isolated driver
+tests and do not establish Gigabit line rate.
+
+```sh
+rustc --edition 2021 --test drivers/usb/cdc_ecm/ax88179_frame.rs -o build/axge-frames
+build/axge-frames >build/axge-frames.log 2>&1
+python3 tests/drivers/asix.py --ax88179 --benchmark --disk "$DISK" \
+    --log build/axge.serial >build/axge.test 2>&1
+python3 tests/drivers/asix.py --ax88179 --controller pci-ohci --disk "$DISK" \
+    --log build/axge-ohci.serial >build/axge-ohci.test 2>&1
+```

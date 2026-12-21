@@ -209,7 +209,7 @@ def run(args, monitor, asix=None):
             guest.wait(rb'\[UEFI\] Framebuffer:', 30)
             time.sleep(1)
             guest.key('v')
-            name = b'AX88772' if asix else b'RNDIS' if args.rndis else b'CDC-NCM'
+            name = asix.name if asix else b'RNDIS' if args.rndis else b'CDC-NCM'
             guest.wait(b"Network: registered 'USB " + name + b" Ethernet'", 20)
             if asix:
                 asix.lease()
