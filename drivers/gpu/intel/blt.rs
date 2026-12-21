@@ -8,7 +8,7 @@ use super::super::firmware::Blitter;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Encoding {
     Gen6_7,
-    Gen8_9,
+    Wide,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,10 +45,18 @@ impl Encoding {
             | 0x5926 | 0x5927 | 0x3e90 | 0x3e91 | 0x3e92 | 0x3e93 | 0x3e94 | 0x3e96 | 0x3e98
             | 0x3e99 | 0x3e9b | 0x3ea0 | 0x3ea1 | 0x3ea2 | 0x3ea3 | 0x3ea4 | 0x3ea5 | 0x3ea6
             | 0x3ea7 | 0x3ea8 | 0x3ea9 | 0x9b21 | 0x9b41 | 0x9ba2 | 0x9ba4 | 0x9ba5 | 0x9ba8
-            | 0x9bc2 | 0x9bc4 | 0x9bc5 | 0x9bc6 | 0x9bc8 | 0x9be6 | 0x9bf6 => Some(Self::Gen8_9),
+            | 0x9bc2 | 0x9bc4 | 0x9bc5 | 0x9bc6 | 0x9bc8 | 0x9be6 | 0x9bf6 => Some(Self::Wide),
+            id if ice_lake(id) => Some(Self::Wide),
             _ => None,
         }
     }
+}
+
+pub(super) fn ice_lake(id: u16) -> bool {
+    matches!(
+        id,
+        0x8a51 | 0x8a52 | 0x8a53 | 0x8a56 | 0x8a58 | 0x8a5a | 0x8a5c
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -190,7 +198,7 @@ impl<Q: Queue> Engine<Q> {
                 return false;
             }
         }
-        let wide = self.encoding == Encoding::Gen8_9;
+        let wide = self.encoding == Encoding::Wide;
         let mut cmd = [0u32; 14];
         let count = if src.is_some() {
             8 + 2 * wide as usize

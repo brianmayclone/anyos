@@ -65,14 +65,14 @@ impl Hardware for Mock {
     fn read(&self, reg: u32) -> u32 {
         let m = self.0.lock().unwrap();
         if reg == CSB {
-            assert_eq!(m.regs[&MODE] & RUN, RUN);
+            assert!(matches!(m.regs[&MODE], RUN | DISABLE_LEGACY));
         }
         *m.regs.get(&reg).unwrap_or(&0)
     }
     fn write(&mut self, reg: u32, v: u32) {
         let mut m = self.0.lock().unwrap();
         m.writes += 1;
-        if let Some(&(_, ack)) = WAKE.iter().find(|&&(r, _)| r == reg) {
+        if let Some(&(_, ack)) = WAKE.iter().chain(ICL_WAKE.iter()).find(|&&(r, _)| r == reg) {
             if !m.lost_ack {
                 m.regs.insert(ack, v & 1);
             }
@@ -87,14 +87,30 @@ impl Hardware for Mock {
             MASK | HWS | INVALIDATE => {
                 m.regs.insert(reg, v);
             }
-            ELSP => {
-                assert_eq!(m.regs[&MODE] & RUN, RUN);
-                m.fifo.push(v);
-                if m.fifo.len() != 4 {
-                    return;
-                }
-                let tag = m.fifo[2];
-                assert_eq!(&m.fifo[..2], &[0, 0]);
+            r if (ELSQ..ELSQ + 16).contains(&r) => {
+                assert_eq!(m.regs[&MODE], DISABLE_LEGACY);
+                m.regs.insert(r, v);
+            }
+            ELSP | LOAD => {
+                let ice = reg == LOAD;
+                let (tag, v) = if ice {
+                    assert_eq!(v, 1);
+                    assert_eq!(m.regs[&MODE], DISABLE_LEGACY);
+                    assert_eq!(m.regs[&(ELSQ + 8)] | m.regs[&(ELSQ + 12)], 0);
+                    let tag = m.regs[&(ELSQ + 4)];
+                    assert_eq!(tag >> 29, 3);
+                    assert_eq!(tag & 31, 0);
+                    assert_ne!(tag & 0xffe0, 0);
+                    (tag, m.regs[&ELSQ])
+                } else {
+                    assert_eq!(m.regs[&MODE] & RUN, RUN);
+                    m.fifo.push(v);
+                    if m.fifo.len() != 4 {
+                        return;
+                    }
+                    assert_eq!(&m.fifo[..2], &[0, 0]);
+                    (m.fifo[2], v)
+                };
                 assert_eq!(v & !4095, 0x104000);
                 assert_eq!(
                     v & 4095,
@@ -110,9 +126,13 @@ impl Hardware for Mock {
                 if m.timeout {
                     return;
                 }
-                let start = (m.regs[&CSB] & 7) as usize;
-                let first = (start + 1) % 6;
-                let last = (start + 2) % 6;
+                let entries = if ice { 12 } else { 6 };
+                let start = (m.regs[&CSB] & 15) as usize;
+                if m.submissions == 1 {
+                    assert_eq!(start, entries - 1);
+                }
+                let first = (start + 1) % entries;
+                let last = (start + 2) % entries;
                 let size = (m.mem[0] & 255) as usize + 2;
                 assert_eq!(m.mem[size], 0x13004002);
                 assert_eq!(m.mem[size + 1], 0x103044);
@@ -175,7 +195,7 @@ impl LogicalIo for Mock {
 
 #[test]
 fn desktop_mobile_and_uhd_use_logical_rings_and_private_translations() {
-    for id in [0x1616, 0x1916, 0x5916, 0x3e92, 0x9bc4] {
+    for id in [0x1616, 0x1916, 0x5916, 0x3e92, 0x9bc4, 0x8a52, 0x8a56] {
         let bdw = id == 0x1616;
         let io = Mock::new(bdw);
         let mut blit = probe(
@@ -347,4 +367,69 @@ fn live_plane_change_releases_power_before_next_submission() {
             assert_eq!(m.regs[&ack], 0);
         }
     });
+}
+
+#[test]
+fn ice_lake_respects_fuses_and_foreign_queue_contents() {
+    let dev = PciDevice {
+        device_id: 0x8a5a,
+        ..DEV
+    };
+    for (reg, value) in [
+        (MEDIA_FUSES, 1),
+        (MEDIA_FUSES, 1 << 16),
+        (0x1d003c, 1),
+        (0x1c829c, DISABLE_LEGACY),
+        (0x70180, 0x84800000),
+        (ELSQ + 4, 0x60000020),
+        (ELSQ + 8, 0x101000),
+        (MODE, DISABLE_LEGACY),
+    ] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.insert(reg, value);
+        assert!(probe(&dev, &FB, io.clone()).is_none());
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.regs[&reg], value);
+        assert_eq!(m.submissions, 0);
+        assert!(!m.retained);
+        assert!(m.gtt[256..263].iter().all(|&pte| pte == 0));
+    }
+    let io = Mock::new(false);
+    {
+        let mut m = io.0.lock().unwrap();
+        m.regs.insert(MEDIA_FUSES, 4);
+        m.regs.insert(0x1d003c, u32::MAX);
+    }
+    let mut blit = probe(&dev, &FB, io.clone()).unwrap();
+    // Exercise every pointer, including the 11-bit tag wrap.
+    for _ in 0..2049 {
+        assert!(blit.fill(4, 4, 1, 1, 1));
+    }
+    drop(blit);
+    let m = io.0.lock().unwrap();
+    assert_eq!(m.submissions, 2052);
+    assert!(!m.regs.contains_key(&0xa548));
+    assert!(!m.regs.contains_key(&0xa270));
+    assert!(!m.retained);
+    assert_eq!(
+        m.regs[&CSB] | m.regs[&MODE] | m.regs[&ELSQ] | m.regs[&(ELSQ + 4)],
+        0
+    );
+}
+
+#[test]
+fn ice_lake_foreign_slot_after_probe_quarantines_context() {
+    let dev = PciDevice {
+        device_id: 0x8a52,
+        ..DEV
+    };
+    let io = Mock::new(false);
+    let mut blit = probe(&dev, &FB, io.clone()).unwrap();
+    io.0.lock().unwrap().regs.insert(ELSQ, 0xabc000);
+    assert!(!blit.fill(0, 0, 1, 1, 0));
+    drop(blit);
+    let m = io.0.lock().unwrap();
+    assert_eq!(m.regs[&ELSQ], 0xabc000);
+    assert_eq!(m.submissions, 3);
+    assert!(m.retained);
 }

@@ -1,6 +1,6 @@
 # Intel HD Graphics 2D bring-up
 
-The native boot handoff supports two distinct submission paths for the
+The native boot handoff supports three distinct submission paths for the
 integrated PCI IDs listed in [blt.rs](../../drivers/gpu/intel/blt.rs).
 Both require a hardware self-test before exposing 2D copy and fill. No
 OpenGL, compute, media or 3D capability follows from those tests.
@@ -12,6 +12,7 @@ OpenGL, compute, media or 3D capability follows from those tests.
 | Gen8 Core | Broadwell HD 5500 | Logical ring through ELSP | Host register model |
 | Gen9 Core | Skylake HD 520, Kaby Lake HD 620 | Logical ring through ELSP | Host register model |
 | Gen9.5 Core | Coffee Lake and Comet Lake UHD 630 | Logical ring through ELSP | Host register model |
+| Gen11 Core | Ice Lake Iris Plus and UHD | Enhanced logical queue through ELSQ | Host register model |
 | Other IDs | Atom, Xe, discrete adapters | Firmware scanout only in this path | No BCS submission |
 
 ## Admission
@@ -39,7 +40,7 @@ possible command streamer flip. It rejects panning, asynchronous updates
 and active VECS. Cache policy bit 11 is excluded when checking Haswell
 PTEs for aliases. GT3, eDRAM and prototype devices stay on the CPU path.
 
-**Broadwell and Gen9 Core** use 64-bit GGTT entries starting at BAR0 + 8 MiB.
+**Broadwell, Gen9 Core and Ice Lake** use 64-bit GGTT entries starting at BAR0 + 8 MiB.
 Seven consecutive empty entries reserve five pages and two unmapped guards.
 The pages contain the ring, global status, scratch, per-process status and
 register context. A private four-level page table maps only the scratch page
@@ -47,6 +48,14 @@ and validated scanout. The page tables themselves stay out of the GGTT.
 Firmware PAT settings must already allow coherent access. Only the logical
 context contains the head and tail. The driver never submits by writing the
 legacy tail register on these chips.
+
+**Ice Lake** uses an enhanced submission queue. Its GT and render wake
+requests precede fuse inspection. The driver requires VDBOX0 and VEBOX0
+and skips VDBOX2 when disabled. It checks active peers at the Gen11 media
+offsets. The copy engine must have both submission slots empty before the
+driver writes its private descriptor and requests a load. An unexpected
+descriptor on completion prevents reuse. The register tests cover all
+twelve status positions and wrap the eleven-bit software context ID.
 
 The single-element execution list contains a new context tag on each
 submission. The driver checks the idle-to-active and matching complete
@@ -84,3 +93,11 @@ during prolonged scrolling. Keep the hardware issue open pending that test.
 The submission and status formats follow the Intel programming references
 for [Broadwell, volume 6](https://cdrdv2-public.intel.com/690866/intel-gfx-prm-osrc-bdw-vol-06-command_stream_programming.pdf)
 and [Skylake, volume 6](https://cdrdv2-public.intel.com/685887/intel-gfx-prm-osrc-skl-vol06-command-stream-programming.pdf).
+
+
+The Ice Lake path uses the Gen11 register and context field definitions
+for [engine mode and queue control](https://github.com/torvalds/linux/blob/v6.15/drivers/gpu/drm/i915/gt/intel_engine_regs.h),
+[context IDs](https://github.com/torvalds/linux/blob/v6.15/drivers/gpu/drm/i915/gt/intel_lrc.h)
+and [status pointers](https://github.com/torvalds/linux/blob/v6.15/drivers/gpu/drm/i915/gt/intel_lrc_reg.h).
+The register responder cannot verify the electrical state of a fused
+engine or the firmware's actual configuration.

@@ -54,7 +54,8 @@ identify integrated models and their compiler targets.
 The [submission models](../tests/graphics/intel_blt.md) exercise
 ownership and completion. Physical readback is still pending.
 [Gen11](https://www.intel.com/content/dam/develop/external/us/en/documents/the-architecture-of-intel-processor-graphics-gen11-r1new.pdf)
-and Xe need independent command and power-management checks.
+uses an enhanced submission queue. Xe devices still need a separate
+command and power-management path.
 
 | Generation | PCI recognition, vendor 8086 | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -66,7 +67,7 @@ and Xe need independent command and power-management checks.
 | Gen9 Core Skylake | Selected IDs | Firmware | Execlists probe | Open | Register model |
 | Gen9.5 Core Kaby, Coffee and Comet Lake | Selected IDs | Firmware | Execlists probe | Open | Register model |
 | Atom variants and Gen10 | Generic | Firmware | Open | Open | — |
-| Gen11 Ice Lake | Generic | Firmware | Open | Open | — |
+| Gen11 Ice Lake | Selected Iris Plus and UHD IDs | Firmware | ELSQ probe | Open | Register model |
 | Xe LP Tiger Lake | Generic | Firmware | Open | Open | — |
 | Xe LP Alder and Raptor Lake | Selected [AUX IDs](../drivers/gpu/intel/aux.rs) | Firmware, active SST route only for AUX | Open | Open | Physical USB-C dock test pending |
 | Arc, newer integrated Xe and Xe2 | Generic | Firmware | Open | Open | — |

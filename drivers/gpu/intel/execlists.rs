@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Broadwell and Gen9 Core BLT command streamer. One private logical ring,
+//! Broadwell, Gen9 Core and Ice Lake BLT command streamer. One private logical ring,
 //! one in-flight submission. No context switches with another owner.
 //! Intel BDW/SKL PRM, vol. 6, "Execlist", "Ring Context" and "Context Status".
 use super::{
@@ -32,12 +32,26 @@ const HWS: u32 = BCS + 0x80;
 const MASK: u32 = BCS + 0x98;
 const MI: u32 = BCS + 0x9c;
 const ELSP: u32 = BCS + 0x230;
+const ELSQ: u32 = BCS + 0x510;
+const LOAD: u32 = BCS + 0x550;
+const DISABLE_LEGACY: u32 = 1 << 3;
+const MEDIA_FUSES: u32 = 0x9140;
 const MODE: u32 = BCS + 0x29c;
 const CSB: u32 = BCS + 0x3a0;
 const RUN: u32 = 1 << 15;
 const INVALIDATE: u32 = 0x101008;
 const PRIVATE_PAT: u32 = 0x40e0;
 const WAKE: [(u32, u32); 3] = [(0xa188, 0x130044), (0xa278, 0xd84), (0xa270, 0xd88)];
+
+// Ice Lake splits Forcewake by media instance. Never address a fused-off
+// engine. Require VDBOX0 and VEBOX0, with optional VDBOX2.
+const ICL_WAKE: [(u32, u32); 5] = [
+    WAKE[0],
+    WAKE[1],
+    (0xa540, 0xd50),
+    (0xa560, 0xd70),
+    (0xa548, 0xd58),
+];
 
 pub(super) trait LogicalIo: Hardware {
     fn pte(&self, index: usize) -> u64;
@@ -49,6 +63,8 @@ pub(super) trait LogicalIo: Hardware {
 struct Logical<H: LogicalIo> {
     io: H,
     bdw: bool,
+    icl: bool,
+    vdbox2: bool,
     start: u32,
     pitch: u32,
     size: u32,
@@ -82,11 +98,53 @@ impl<H: LogicalIo> Logical<H> {
         false
     }
 
+    fn domains(&self) -> &'static [(u32, u32)] {
+        if self.icl {
+            &ICL_WAKE[..4 + usize::from(self.vdbox2)]
+        } else {
+            &WAKE[..if self.bdw { 1 } else { 3 }]
+        }
+    }
+
+    fn mode(&self) -> u32 {
+        if self.icl {
+            DISABLE_LEGACY
+        } else {
+            RUN
+        }
+    }
+
+    fn entries(&self) -> u32 {
+        if self.icl {
+            12
+        } else {
+            6
+        }
+    }
+
+    fn ptr_mask(&self) -> u32 {
+        if self.icl {
+            15
+        } else {
+            7
+        }
+    }
+
     fn wake(&mut self) -> bool {
         if !self.io.valid() {
             return false;
         }
-        for &(req, ack) in &WAKE[..if self.bdw { 1 } else { 3 }] {
+        for i in 0..5 {
+            if self.icl && i == 2 {
+                let fuse = self.io.read(MEDIA_FUSES);
+                if fuse & 0x10001 != 0 {
+                    return false;
+                }
+                self.vdbox2 = fuse & 4 == 0;
+            }
+            let Some(&(req, ack)) = self.domains().get(i) else {
+                break;
+            };
             if (self.io.read(req) | self.io.read(ack)) & 1 != 0 {
                 return false;
             }
@@ -101,8 +159,8 @@ impl<H: LogicalIo> Logical<H> {
 
     fn awake(&self) -> bool {
         self.io.valid()
-            && self.wake == if self.bdw { 1 } else { 3 }
-            && WAKE[..self.wake].iter().all(|&(_, ack)| {
+            && self.wake == self.domains().len()
+            && self.domains()[..self.wake].iter().all(|&(_, ack)| {
                 let v = self.io.read(ack);
                 v != u32::MAX && v & 1 != 0
             })
@@ -125,6 +183,7 @@ impl<H: LogicalIo> Logical<H> {
         } else {
             let mask = (1 << 31)
                 | (15 << 24)
+                | if self.icl { 1 << 23 } else { 0 }
                 | (1 << 20)
                 | (1 << 15)
                 | (7 << 10)
@@ -138,9 +197,16 @@ impl<H: LogicalIo> Logical<H> {
         }
     }
 
+    fn queue_matches(&self, descriptor: [u32; 4]) -> bool {
+        descriptor
+            .into_iter()
+            .enumerate()
+            .all(|(i, v)| self.io.read(ELSQ + i as u32 * 4) == v)
+    }
+
     fn execlist_mode(&self) -> bool {
         let v = self.io.read(MODE);
-        v != u32::MAX && v & RUN != 0
+        v != u32::MAX && v & self.mode() != 0
     }
 
     fn idle_engine(&self) -> bool {
@@ -149,15 +215,22 @@ impl<H: LogicalIo> Logical<H> {
     }
 
     fn pristine(&self) -> bool {
+        let peers: &[u32] = if !self.icl {
+            &[0x2000, 0x12000, 0x1a000]
+        } else if self.vdbox2 {
+            &[0x2000, 0x1c0000, 0x1c8000, 0x1d0000]
+        } else {
+            &[0x2000, 0x1c0000, 0x1c8000]
+        };
         self.awake()
             && self.idle_engine()
-            && self.io.read(MODE) & RUN == 0
+            && self.io.read(MODE) & self.mode() == 0
             && [0x30, 0x34, 0x38, 0x3c, 0x80]
                 .iter()
                 .all(|&r| self.io.read(BCS + r) == 0)
-            && [0x2000, 0x12000, 0x1a000]
-                .iter()
-                .all(|&r| self.io.read(r + 0x3c) & 1 == 0 && self.io.read(r + 0x29c) & RUN == 0)
+            && peers.iter().all(|&r| {
+                self.io.read(r + 0x3c) & 1 == 0 && self.io.read(r + 0x29c) & self.mode() == 0
+            })
     }
 
     fn address(&self, page: usize) -> u32 {
@@ -263,14 +336,14 @@ impl<H: LogicalIo> Logical<H> {
         }
         self.old_mask = self.io.read(MASK);
         self.io.write(MASK, u32::MAX);
-        self.io.write(MODE, RUN << 16 | RUN);
+        self.io.write(MODE, self.mode() << 16 | self.mode());
         let mode = self.io.read(MODE);
         if mode == u32::MAX {
             // Cannot establish whether the enable reached the engine.
             self.enabled = true;
             return false;
         }
-        if mode & RUN == 0 {
+        if mode & self.mode() == 0 {
             self.io.write(MASK, self.old_mask);
             return false;
         }
@@ -280,11 +353,18 @@ impl<H: LogicalIo> Logical<H> {
         if csb == u32::MAX {
             return false;
         }
-        self.old_csb = csb & 0x707;
-        if self.old_csb & 7 != self.old_csb >> 8 || !self.idle_engine() {
+        self.old_csb = csb & (self.ptr_mask() * 0x101);
+        if self.old_csb & self.ptr_mask() != self.old_csb >> 8
+            || !self.idle_engine()
+            || (self.icl && !self.queue_matches([0; 4]))
+        {
             return false;
         }
-        self.io.write(CSB, 0x0707_0505);
+        self.io
+            .write(CSB, (self.ptr_mask() << 16 | self.head) * 0x101);
+        self.io
+            .store(STATUS, if self.icl { 47 } else { 31 }, self.head);
+        fence(Ordering::SeqCst);
         self.io.write(HWS, self.address(STATUS));
         self.status_set = true;
         self.idle()
@@ -329,9 +409,9 @@ impl<H: LogicalIo> Logical<H> {
     }
 
     fn retire(&mut self) -> bool {
-        let first = (self.head + 1) % 6;
-        let last = (self.head + 2) % 6;
-        if !self.wait(CSB, 7, last) {
+        let first = (self.head + 1) % self.entries();
+        let last = (self.head + 2) % self.entries();
+        if !self.wait(CSB, self.ptr_mask(), last) {
             return false;
         }
         // CSB entry 0 describes idle -> active. Only the completing
@@ -348,7 +428,19 @@ impl<H: LogicalIo> Logical<H> {
                 {
                     return false;
                 }
-                self.io.write(CSB, 0x0700_0000 | (last << 8));
+                if self.icl {
+                    // ELSQ retains the last submission. Retire only our own
+                    // descriptor, before any page can be unmapped or reused.
+                    if !self.queue_matches([self.address(LRCA) | 0x11f, self.tag, 0, 0]) {
+                        return false;
+                    }
+                    self.io.write(ELSQ, 0);
+                    self.io.write(ELSQ + 4, 0);
+                    if !self.queue_matches([0; 4]) {
+                        return false;
+                    }
+                }
+                self.io.write(CSB, (self.ptr_mask() << 24) | (last << 8));
                 self.head = last;
                 self.in_flight = false;
                 return self.idle();
@@ -370,7 +462,8 @@ impl<H: LogicalIo> Logical<H> {
                 return false;
             }
             if self.status_set {
-                if self.io.read(CSB) & 0x707 != self.head * 0x101
+                if self.io.read(CSB) & (self.ptr_mask() * 0x101) != self.head * 0x101
+                    || (self.icl && !self.queue_matches([0; 4]))
                     || self.io.read(HWS) != self.address(STATUS)
                 {
                     return false;
@@ -379,11 +472,12 @@ impl<H: LogicalIo> Logical<H> {
                 if self.io.read(HWS) != 0 {
                     return false;
                 }
-                self.io.write(CSB, 0x0707_0000 | self.old_csb);
+                self.io
+                    .write(CSB, (self.ptr_mask() * 0x101 << 16) | self.old_csb);
             }
-            self.io.write(MODE, RUN << 16);
+            self.io.write(MODE, self.mode() << 16);
             self.io.write(MASK, self.old_mask);
-            if self.io.read(MODE) & RUN != 0 {
+            if self.io.read(MODE) & self.mode() != 0 {
                 return false;
             }
         }
@@ -416,7 +510,8 @@ impl<H: LogicalIo> Queue for Logical<H> {
             && self.idle_engine()
             && self.io.read(HWS) == self.address(STATUS)
             && self.execlist_mode()
-            && self.io.read(CSB) & 0x707 == self.head * 0x101
+            && (!self.icl || self.queue_matches([0; 4]))
+            && self.io.read(CSB) & (self.ptr_mask() * 0x101) == self.head * 0x101
     }
     fn submit(&mut self, cmd: &[u32]) -> bool {
         if cmd.is_empty() || cmd.len() > 14 || cmd.len() % 2 != 0 || !self.idle() {
@@ -426,8 +521,12 @@ impl<H: LogicalIo> Queue for Logical<H> {
             self.io.store(RING, i, v);
         }
         self.context(cmd.len() as u32 * 4);
-        self.tag = (self.tag + 1) & 0x1f_ffff;
-        self.tag = self.tag.max(1);
+        self.tag = if self.icl {
+            // BCS0, engine class 3, nonzero 11-bit software context ID.
+            (3 << 29) | ((self.tag + 32) & 0xffe0).max(32)
+        } else {
+            ((self.tag + 1) & 0x1f_ffff).max(1)
+        };
         // Valid privileged kernel ring, legacy 48-bit PPGTT, reload the
         // directory and context. Broadwell additionally needs L3/LLC coherence.
         let desc = self.address(LRCA) | 0x11f | if self.bdw { 1 << 5 } else { 0 };
@@ -436,9 +535,21 @@ impl<H: LogicalIo> Queue for Logical<H> {
             return false;
         }
         self.in_flight = true;
-        // Slot 1 is empty. The low DWORD of slot 0 commits the entire list.
-        for word in [0, 0, self.tag, desc] {
-            self.io.write(ELSP, word);
+        if self.icl {
+            // The enhanced queue retains previous slots. Write the empty
+            // second descriptor as well before committing with EL_CTRL.
+            for (i, word) in [desc, self.tag, 0, 0].into_iter().enumerate() {
+                self.io.write(ELSQ + i as u32 * 4, word);
+            }
+            if !self.queue_matches([desc, self.tag, 0, 0]) {
+                return false;
+            }
+            self.io.write(LOAD, 1);
+        } else {
+            // Slot 1 is empty. The low DWORD of slot 0 commits the list.
+            for word in [0, 0, self.tag, desc] {
+                self.io.write(ELSP, word);
+            }
         }
         self.retire()
     }
@@ -458,7 +569,7 @@ impl<H: LogicalIo> Drop for Logical<H> {
         if !self.release() {
             self.io.retain_pages();
         }
-        for &(request, ack) in WAKE[..self.wake].iter().rev() {
+        for &(request, ack) in self.domains()[..self.wake].iter().rev() {
             self.io.write(request, 1 << 16);
             self.wait(ack, 1, 0);
         }
@@ -473,7 +584,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     if dev.vendor_id != 0x8086
         || dev.class_code != 3
         || (dev.bus, dev.device, dev.function) != (0, 2, 0)
-        || Encoding::for_id(dev.device_id) != Some(Encoding::Gen8_9)
+        || Encoding::for_id(dev.device_id) != Some(Encoding::Wide)
         || fb.gop_owner != Some((0, 2, 0))
         || fb.bpp != 32
         || dev.bars[2] & 15 != 12
@@ -492,7 +603,10 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         fb.width,
         fb.height,
     )?;
+    let icl = super::blt::ice_lake(dev.device_id);
     let mut q = Logical {
+        icl,
+        vdbox2: false,
         io,
         bdw: dev.device_id >> 8 == 0x16,
         start: (fb.addr - aperture) as u32,
@@ -508,7 +622,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         enabled: false,
         status_set: false,
         in_flight: false,
-        head: 5,
+        head: if icl { 11 } else { 5 },
         tag: 0,
     };
     if !q.wake() || !q.pristine() {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Native Gen6–9 PCI and DMA admission. Never probe BAR sizes on a lit panel,
+//! Native Gen6–9 and Gen11 PCI and DMA admission. Never probe BAR sizes on a lit panel,
 //! reconfigure a DMA remapper, or enable bus mastering behind firmware's back.
 use super::{
     blt::Encoding,
@@ -49,7 +49,7 @@ impl Admission {
                 Some(Encoding::Gen6_7) => {
                     matches!(pci::pci_config_read16(0, 2, 0, 0x50) >> 8 & 3, 1 | 2)
                 }
-                Some(Encoding::Gen8_9) => pci::pci_config_read16(0, 2, 0, 0x50) & (3 << 6) != 0,
+                Some(Encoding::Wide) => pci::pci_config_read16(0, 2, 0, 0x50) & (3 << 6) != 0,
                 None => false,
             }
             && (0..4).all(|i| pci::pci_config_read32(0, 2, 0, 0x10 + 4 * i as u8) == self.bars[i])
@@ -122,7 +122,7 @@ impl Device {
         }
         let mmio = (u64::from(dev.bars[1]) << 32) | u64::from(dev.bars[0] & !15);
         let gmadr = (u64::from(dev.bars[3]) << 32) | u64::from(dev.bars[2] & !15);
-        let logical = Encoding::for_id(dev.device_id) == Some(Encoding::Gen8_9);
+        let logical = Encoding::for_id(dev.device_id) == Some(Encoding::Wide);
         let bar_size = if logical { 16 << 20 } else { 4 << 20 };
         if mmio == 0
             || mmio & (bar_size - 1) != 0
@@ -265,7 +265,7 @@ pub(super) fn logical(
     dev: &PciDevice,
     fb: &FramebufferInfo,
 ) -> Option<alloc::boxed::Box<dyn super::super::firmware::Blitter>> {
-    if Encoding::for_id(dev.device_id) != Some(Encoding::Gen8_9) {
+    if Encoding::for_id(dev.device_id) != Some(Encoding::Wide) {
         return None;
     }
     let blitter = Device::take(dev).and_then(|io| execlists::probe(dev, fb, io));
