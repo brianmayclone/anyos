@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 use crate::arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping};
+use alloc::borrow::Cow;
 
 // During boot the platform may have left DMA remapping enabled. LowIdentity
 // describes physical allocation, not the requester translation policy.
@@ -7,29 +8,56 @@ use crate::arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping};
 // Reject unfamiliar topology or live translation rather than submitting raw
 // physical addresses to an unknown domain. No remapper registers are written.
 pub(super) fn identity_dma_available(acpi: Option<&AcpiInfo>) -> bool {
-    let Some(acpi) = acpi else { return false };
-    if !acpi.dma_tables_complete {
-        return false;
-    }
-    if let Some(result) = &acpi.dmar_registers {
-        let Ok(registers) = result else { return false };
-        if !crate::arch::x86::vtd::all_units_idle(registers, |base| {
-            let mapping = DeviceMapping::new(base, 4096)?;
-            Some(unsafe { ((mapping.base() + 0x1c) as *const u32).read_volatile() })
-        }) {
-            return false;
+    Remappers::new(acpi).is_some_and(|units| units.idle())
+}
+
+// Save validated register locations only. A worker that outlives boot must
+// sample the live translation state again, never cache a successful result.
+pub(super) struct Remappers<'a> {
+    intel: Option<Cow<'a, [u64]>>,
+    amd: Option<u64>,
+}
+impl<'a> Remappers<'a> {
+    pub(super) fn new(acpi: Option<&'a AcpiInfo>) -> Option<Self> {
+        let acpi = acpi?;
+        if !acpi.dma_tables_complete {
+            return None;
         }
-    }
-    if let Some(result) = &acpi.ivrs {
-        let Ok(scope) = result else { return false };
-        let Some(mapping) = DeviceMapping::new(scope.unit.registers, 4096) else {
-            return false;
+        let intel = match &acpi.dmar_registers {
+            Some(result) => Some(Cow::Borrowed(result.as_ref().ok()?.as_slice())),
+            None => None,
         };
-        // AMD-Vi control: IommuEn.
-        let control = unsafe { ((mapping.base() + 0x18) as *const u64).read_volatile() };
-        if control == u64::MAX || control & 1 != 0 {
-            return false;
+        let amd = match &acpi.ivrs {
+            Some(result) => Some(result.as_ref().ok()?.unit.registers),
+            None => None,
+        };
+        Some(Self { intel, amd })
+    }
+    pub(super) fn into_owned(self) -> Remappers<'static> {
+        Remappers {
+            intel: self.intel.map(|v| Cow::Owned(v.into_owned())),
+            amd: self.amd,
         }
     }
-    true
+    pub(super) fn idle(&self) -> bool {
+        if let Some(registers) = &self.intel {
+            if !crate::arch::x86::vtd::all_units_idle(registers, |base| {
+                let mapping = DeviceMapping::new(base, 4096)?;
+                Some(unsafe { ((mapping.base() + 0x1c) as *const u32).read_volatile() })
+            }) {
+                return false;
+            }
+        }
+        if let Some(base) = self.amd {
+            let Some(mapping) = DeviceMapping::new(base, 4096) else {
+                return false;
+            };
+            // AMD-Vi control: IommuEn.
+            let control = unsafe { ((mapping.base() + 0x18) as *const u64).read_volatile() };
+            if control == u64::MAX || control & 1 != 0 {
+                return false;
+            }
+        }
+        true
+    }
 }

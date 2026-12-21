@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: MIT
-//! One explicit, open-network client test per boot. Only the worker touches
+//! Explicit open or WPA2-Personal connection. Only the worker touches
 //! firmware. Network and control callbacks enqueue bounded requests.
 use super::{pause, Bus, Info, Result, Transport, RADIO};
 use crate::{
     arch::x86::pit,
     drivers::network,
-    net::wifi::{
-        self,
-        open_station::{Event, Station},
-    },
+    net::wifi::{self, open_station::Event},
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
-use libwifi::WifiSecurity;
+use libwifi::wpa_core::EntropyError;
+use zeroize::Zeroizing;
+#[path = "softmac.rs"]
+mod softmac;
+
+fn nonce(out: &mut [u8; 32]) -> core::result::Result<(), EntropyError> {
+    if crate::crypto::random::fill_from_rng(out) == out.len() {
+        Ok(())
+    } else {
+        Err(EntropyError)
+    }
+}
+fn now() -> u64 {
+    pit::elapsed_100ns() / 10_000
+}
 
 const NAME: &str = "Intel AX201";
 const MAX: usize = 64;
@@ -65,6 +76,7 @@ impl network::NetworkDriver for Card {
     fn transmit(&mut self, packet: &[u8]) -> bool {
         if !(14..=1514).contains(&packet.len())
             || packet[6..12] != self.0
+            || packet[12..14] == [0x88, 0x8e]
             || u16::from_be_bytes([packet[12], packet[13]]) < 0x0600
         {
             return false;
@@ -98,7 +110,12 @@ fn elapsed(start: u64, ms: u64) -> bool {
     pit::elapsed_100ns().wrapping_sub(start) >= ms * 10_000
 }
 
-pub(super) fn run(
+fn ended(why: &'static str) -> Result<()> {
+    super::super::failure(why);
+    Ok(())
+}
+
+fn run(
     bus: &mut impl Bus,
     rings: &mut Transport<'_>,
     id: u64,
@@ -106,14 +123,21 @@ pub(super) fn run(
     local: [u8; 6],
     info: Info,
     limits: [u8; 10],
+    credential: Zeroizing<Vec<u8>>,
 ) -> Result<()> {
-    let (mut station, auth) =
-        Station::start(local, bss.clone()).ok_or("AX201 station profile rejected")?;
     let clock = pit::elapsed_100ns();
     rings.rescan(bus, Some(bss.bssid))?;
     super::drain(bus, rings, None)?;
     if DATA.lock().active != Some(id) {
-        return Err("AX201 connection cancelled");
+        return ended("AX201 connection cancelled");
+    }
+    if !rings.selected_profile(
+        bss.bssid,
+        bss.channel,
+        &bss.ssid[..bss.ssid_len],
+        bss.security,
+    ) {
+        return ended("AX201 selected AP or security changed");
     }
     rings.prepare_station(
         bus,
@@ -125,20 +149,33 @@ pub(super) fn run(
         bss.security,
     )?;
     super::drain(bus, rings, None)?;
-    let mut next = Some(Event::Associate(auth.to_vec()));
+    let Some(mut station) = softmac::Session::start(
+        id,
+        local,
+        &bss,
+        &rings
+            .advertisement()
+            .ok_or("AX201 selected beacon unavailable")?,
+        &credential,
+        nonce,
+        now(),
+    ) else {
+        return ended("AX201 station profile rejected");
+    };
+    drop(credential);
     let mut confirm = false;
     let mut online = false;
     let mut last_beacon = pit::elapsed_100ns();
     let mut submitted = clock;
     loop {
         if DATA.lock().active != Some(id) {
-            return Err("AX201 connection ended");
+            return ended("AX201 connection ended");
         }
         if !online && elapsed(clock, 15000) {
-            return Err("AX201 association timeout");
+            return ended("AX201 association timeout");
         }
         if online && elapsed(last_beacon, 5000) {
-            return Err("AX201 beacons lost");
+            return ended("AX201 beacons lost");
         }
         let mut lost = false;
         rings.pump(bus, |frame, _, ch| {
@@ -152,27 +189,21 @@ pub(super) fn run(
                 }
                 return;
             }
-            match station.receive_management(frame) {
-                Event::Ignore => {
-                    if online {
-                        if let Some(ethernet) = station.receive_data(frame) {
-                            let mut q = DATA.lock();
-                            if q.active == Some(id) && q.rx.len() < MAX {
-                                q.rx.push_back(ethernet)
-                            }
+            if !lost {
+                match station.receive(frame, now()) {
+                    Err(()) => lost = true,
+                    Ok(Some(ethernet)) if online => {
+                        let mut q = DATA.lock();
+                        if q.active == Some(id) && q.rx.len() < MAX {
+                            q.rx.push_back(ethernet)
                         }
                     }
-                }
-                Event::Lost => lost = true,
-                event => {
-                    if next.replace(event).is_some() {
-                        lost = true
-                    }
+                    _ => {}
                 }
             }
         })?;
-        if lost {
-            return Err("AX201 AP disconnected or changed");
+        if lost || !station.tick(now()) {
+            return ended("AX201 AP disconnected or changed");
         }
         if rings.busy() {
             if elapsed(submitted, 1500) {
@@ -182,10 +213,14 @@ pub(super) fn run(
             continue;
         }
         if confirm {
+            wifi::associated(id, bss.bssid);
+            confirm = false;
+        }
+        if !online && station.ready() {
             {
                 let mut q = DATA.lock();
                 if q.active != Some(id) {
-                    return Err("AX201 cancelled before link");
+                    return ended("AX201 cancelled before link");
                 }
                 q.online = true;
             }
@@ -193,20 +228,18 @@ pub(super) fn run(
                 pause(1);
                 continue;
             }
-            wifi::associated(id, bss.bssid);
-            wifi::port_authorized(id, bss.bssid, WifiSecurity::Open);
+            wifi::port_authorized(id, bss.bssid, bss.security);
             if !wifi::is_connected() {
-                return Err("AX201 connection superseded");
+                return ended("AX201 connection superseded");
             }
-            confirm = false;
             online = true;
             last_beacon = pit::elapsed_100ns();
         }
         let mut q = DATA.lock();
         if q.active != Some(id) {
-            return Err("AX201 connection cancelled");
+            return ended("AX201 connection cancelled");
         }
-        match next.take() {
+        match station.next() {
             Some(Event::Associate(frame)) => rings.transmit(bus, &frame)?,
             Some(Event::Associated(aid)) => {
                 rings.associate(bus, aid)?;
@@ -218,9 +251,14 @@ pub(super) fn run(
                     pause(1);
                     continue;
                 };
+                drop(q);
                 let frame = station
                     .transmit(&packet)
                     .ok_or("AX201 invalid Ethernet packet")?;
+                let _guard = DATA.lock();
+                if _guard.active != Some(id) {
+                    return ended("AX201 connection cancelled");
+                }
                 rings.transmit(bus, &frame)?;
             }
         }
@@ -236,12 +274,13 @@ pub(super) fn connect(
     local: [u8; 6],
     info: Info,
     limits: [u8; 10],
+    credential: Zeroizing<Vec<u8>>,
 ) -> Result<()> {
     if !network::try_register_wifi(Box::new(Card(local))) {
         cancel(id);
         return Err("AX201 Wi-Fi data slot occupied");
     }
-    let result = run(bus, rings, id, bss, local, info, limits);
+    let result = run(bus, rings, id, bss, local, info, limits, credential);
     cancel(id);
     wifi::link_down(id);
     wifi::detach(&RADIO);
@@ -250,9 +289,13 @@ pub(super) fn connect(
     {
         pause(1)
     }
+    let pending = crate::net::physical_wifi();
     network::unregister_wifi(NAME);
     let mut q = DATA.lock();
     q.rx.clear();
     q.tx.clear();
+    if pending && result.is_ok() {
+        return Err("AX201 interface switch pending");
+    }
     result
 }

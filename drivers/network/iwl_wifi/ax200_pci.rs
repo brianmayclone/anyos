@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Explicit Intel Wi-Fi 6 firmware-start diagnostic. Only a quiescent PCI function
 //! with a known identity DMA domain may enter the loader.
+use super::super::dma_domain::Remappers;
 use super::{
     ax200,
     pages::Pages,
@@ -90,7 +91,7 @@ impl ax200::Bus for Mmio {
 
 fn prepare(
     radio: &Radio,
-    acpi: Option<&AcpiInfo>,
+    domain: &Remappers<'_>,
     sections: &Sections<'_>,
     extra: Option<(&[u8], &[u8])>,
     client: bool,
@@ -107,7 +108,7 @@ fn prepare(
         return Err("Intel WLAN PCI identity or loader changed");
     }
     let command = config(4) as u16;
-    if command & 4 != 0 || !super::super::dma_domain::identity_dma_available(acpi) {
+    if command & 4 != 0 || !domain.idle() {
         return Err("Intel WLAN DMA busy or remapped");
     }
     let regs =
@@ -140,7 +141,7 @@ fn prepare(
         return Err("Intel WLAN device changed during staging");
     }
     preflight::identify(radio.candidate, |reg| bus.read(reg))?;
-    if !super::super::dma_domain::identity_dma_available(acpi) {
+    if !domain.idle() {
         return Err("Intel WLAN DMA remapping changed during staging");
     }
     Ok(Work { bus, context })
@@ -153,7 +154,7 @@ struct Work {
     context: ax200::Context<Pages>,
 }
 unsafe impl Send for Work {}
-static WORK: crate::sync::spinlock::Spinlock<Option<Work>> =
+static WORK: crate::sync::spinlock::Spinlock<Option<(Work, Remappers<'static>)>> =
     crate::sync::spinlock::Spinlock::new(None);
 
 pub(super) fn run(
@@ -165,7 +166,8 @@ pub(super) fn run(
     if radio.family == preflight::Family::Ax201 {
         return Err("AX201 requires dedicated worker");
     }
-    execute(prepare(radio, acpi, sections, extra, false)?)
+    let domain = Remappers::new(acpi).ok_or("Intel WLAN DMA topology unavailable")?;
+    execute(prepare(radio, &domain, sections, extra, false)?)
 }
 
 pub(super) fn start_scan(
@@ -177,7 +179,10 @@ pub(super) fn start_scan(
     if !radio.candidate.quz_0074() || crate::net::wifi::available() {
         return Err("AX201 radio unavailable");
     }
-    let work = prepare(radio, acpi, sections, None, client)?;
+    let domain = Remappers::new(acpi)
+        .ok_or("AX201 DMA topology unavailable")?
+        .into_owned();
+    let work = prepare(radio, &domain, sections, None, client)?;
     let mut slot = WORK.lock();
     if slot.is_some() {
         return Err("AX201 worker queued");
@@ -187,7 +192,7 @@ pub(super) fn start_scan(
     if radio.location.0 == 0 {
         unsafe { anyos_quz_request(radio.location.1, radio.location.2) };
     }
-    *slot = Some(work);
+    *slot = Some((work, domain));
     drop(slot);
     if crate::task::scheduler::spawn_worker(worker, 50, "ax201_scan") == 0 {
         let unused = WORK.lock().take();
@@ -199,13 +204,40 @@ pub(super) fn start_scan(
 
 extern "C" fn worker() {
     let work = WORK.lock().take();
-    if let Some(work) = work {
-        if let Err(why) = execute(work) {
+    if let Some((work, domain)) = work {
+        if let Err(why) = sessions(work, &domain) {
             super::failure(why);
             crate::serial_println!("Intel AX201: worker stopped: {}", why);
         }
     }
     crate::task::scheduler::exit_current(0);
+}
+
+// Only a clean station teardown returns Ok(Some(_)). Firmware, DMA and
+// ownership failures terminate the worker. Never preserve a credential or
+// retry a join. The next association requires a fresh explicit selection.
+fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
+    let radio = work.bus.radio;
+    let client = work.bus.client;
+    loop {
+        if !domain.idle() {
+            return Err("AX201 DMA remapping enabled before startup");
+        }
+        if execute(work)?.is_none() || !client {
+            return Ok(());
+        }
+        super::phase(radio.location, 1);
+        if crate::net::wifi::available() {
+            return Err("AX201 radio slot no longer available");
+        }
+        let bytes = super::load_image(radio.family)?;
+        let plan = preflight::verify(radio.family, &bytes)?;
+        let sections = plan
+            .sections
+            .as_ref()
+            .ok_or("AX201 missing restart image")?;
+        work = prepare(&radio, domain, sections, None, true)?;
+    }
 }
 
 fn execute(work: Work) -> Result<Option<ax200::Info>> {
@@ -230,6 +262,9 @@ fn execute(work: Work) -> Result<Option<ax200::Info>> {
     };
     if config(4) as u16 == command | 0x400 {
         pci::pci_config_write32(b, d, f, 4, u32::from(command));
+    }
+    if result.is_ok() && config(4) as u16 != command {
+        return Err("Intel WLAN PCI state not restored");
     }
     result
 }

@@ -191,6 +191,52 @@ fn beacon<'a>(channels: &Channels, data: &'a [u8]) -> Option<(&'a [u8], i8, u8)>
     Some((frame, energy.map_or(i8::MIN, |e| -(e as i8)), channel))
 }
 
+// AX201 RX descriptor v1, fw/api/rx.h. We have no firmware keys. Keep
+// the entire software CCMP envelope, skipping alignment after the MAC
+// header only. Reject aggregation and hardware-processed crypto.
+pub(super) fn downlink(data: &mut [u8]) -> Option<&[u8]> {
+    if data.len() < RX_DESC + 24 || data[3] & 0x40 != 0 {
+        return None;
+    }
+    let status = word(data, 12);
+    if status & 0x80b != 3 || !matches!(status & 0x700, 0 | 0x700) {
+        return None;
+    }
+    let length = usize::from(u16::from_le_bytes([data[0], data[1]]));
+    let trailer = usize::from((data[2] & 0xf0) >> 3);
+    let aligned = data[3] & 0x20 != 0;
+    let frame = data.get_mut(RX_DESC..RX_DESC + length)?;
+    let len = frame.len().checked_sub(trailer)?;
+    if len < 24 {
+        return None;
+    }
+    if !aligned {
+        return Some(&frame[..len]);
+    }
+    // Plain QoS Data and software-encrypted QoS Data both use 26-byte
+    // headers. No four-address, HT control or fragmented data.
+    if len < 28 || frame[0] != 0x88 || frame[1] & 0x87 != 2 || frame[24] & 128 != 0 {
+        return None;
+    }
+    frame.copy_within(28..len, 26);
+    Some(&frame[..len - 2])
+}
+
+// Fail closed even if a future higher-level caller submits a plain data
+// frame while a secure profile is selected. Only EAPOL may use that path.
+pub(super) fn permitted(security: libwifi::WifiSecurity, mpdu: &[u8]) -> bool {
+    use libwifi::WifiSecurity::*;
+    match (security, mpdu.first(), mpdu.get(1)) {
+        (Open | Wpa2Personal, Some(0xb0 | 0), Some(0)) => true,
+        (Open, Some(8), Some(1)) => true,
+        (Wpa2Personal, Some(8), Some(0x41)) => (48..=1548).contains(&mpdu.len()),
+        (Wpa2Personal, Some(8), Some(1)) => {
+            mpdu.len() >= 36 && mpdu[24..32] == [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e]
+        }
+        _ => false,
+    }
+}
+
 /// Raw DMA pointers are derived before boot. This object cannot outlive
 /// the receiver, is never shared, and is dropped before stop-master.
 pub(crate) struct Transport<'a> {
@@ -205,6 +251,7 @@ pub(crate) struct Transport<'a> {
     cmd: u8,
     outstanding: Option<(u8, u8)>,
     candidate: Option<Target>,
+    advertisement: alloc::vec::Vec<u8>,
     selected: Option<[u8; 6]>,
     setup: Option<(Config, u8)>,
     bound: Option<u8>,
@@ -232,6 +279,7 @@ impl<'a> Transport<'a> {
             cmd: 3,
             outstanding: None,
             candidate: None,
+            advertisement: alloc::vec::Vec::new(),
             selected: None,
             setup: None,
             bound: None,
@@ -250,6 +298,12 @@ impl<'a> Transport<'a> {
     }
     pub(crate) fn station(&mut self, mac: Option<[u8; 6]>) {
         self.station = mac
+    }
+    // Retain the exact selected beacon for the supplicant, not just its
+    // summary classification. A new selection invalidates the old IEs.
+    pub(crate) fn advertisement(&self) -> Option<libwifi::Beacon<'_>> {
+        let bytes = self.advertisement.get(34..)?;
+        libwifi::Beacon::parse(u16::from_le_bytes([bytes[0], bytes[1]]), &bytes[2..])
     }
     pub(crate) fn active_candidate(&self, channel: u8) -> bool {
         !self.busy()
@@ -358,6 +412,7 @@ impl<'a> Transport<'a> {
         }
         self.selected = selected;
         self.candidate = None;
+        self.advertisement.clear();
         self.done = false;
         if self.channels.lar {
             // MCC_SOURCE_GET_CURRENT: never impose a country on firmware.
@@ -439,21 +494,14 @@ impl<'a> Transport<'a> {
                     }
                     (0xfe, 4) => return Err("AX201 thermal shutdown"),
                     (MPDU, 0) if self.bound.is_some() => {
-                        if data.len() >= RX_DESC + 24
-                            && word(data, 12) & 3 == 3
-                            && data[3] & 0x20 == 0
-                            && self.bound == Some(data[34])
-                        {
-                            let len = u16::from_le_bytes([data[0], data[1]]) as usize;
-                            if let Some(frame) =
-                                data.get(RX_DESC..RX_DESC + len).filter(|f| f.len() >= 24)
-                            {
+                        if let Some(ch) = self.bound.filter(|ch| data.get(34) == Some(ch)) {
+                            if let Some(frame) = downlink(data) {
                                 // Beacon transmitter and BSSID must both identify our AP.
                                 // For downlink data address 3 is the original source.
                                 if self.selected.is_some_and(|p| {
                                     frame[10..16] == p && (frame[0] != 0x80 || frame[16..22] == p)
                                 }) {
-                                    report(frame, i8::MIN, data[34])
+                                    report(frame, i8::MIN, ch)
                                 }
                             }
                         }
@@ -467,6 +515,10 @@ impl<'a> Transport<'a> {
                                     .is_some_and(|peer| peer[..] == frame[10..16])
                                 {
                                     self.candidate = Target::parse(frame, ch, word(data, 36));
+                                    self.advertisement.clear();
+                                    if self.candidate.is_some() {
+                                        self.advertisement.extend_from_slice(frame);
+                                    }
                                 }
                                 report(frame, rssi, ch)
                             }
@@ -544,6 +596,18 @@ impl<'a> Transport<'a> {
 // A directed selection always requires a fresh *passive* scan. No hidden
 // SSID probes, cross-channel BSS reuse or fallback from protected to open.
 impl Transport<'_> {
+    pub(crate) fn selected_profile(
+        &self,
+        peer: [u8; 6],
+        ch: u8,
+        name: &[u8],
+        security: libwifi::WifiSecurity,
+    ) -> bool {
+        self.active_candidate(ch)
+            && self
+                .candidate
+                .is_some_and(|b| b.matches(peer, ch, name, security))
+    }
     pub(crate) fn prepare_station(
         &mut self,
         bus: &mut impl Bus,
@@ -557,7 +621,10 @@ impl Transport<'_> {
         if self.receiver.tx.is_none()
             || !self.active_candidate(ch)
             || self.bound.is_some()
-            || security != libwifi::WifiSecurity::Open
+            || !matches!(
+                security,
+                libwifi::WifiSecurity::Open | libwifi::WifiSecurity::Wpa2Personal
+            )
         {
             return Err("AX201 unsupported profile or channel");
         }
@@ -626,7 +693,9 @@ impl Transport<'_> {
     }
     pub(crate) fn transmit(&mut self, bus: &mut impl Bus, mpdu: &[u8]) -> Result<()> {
         let channel = self.bound.ok_or("AX201 unbound")?;
-        if !self.active_candidate(channel)
+        let profile = self.candidate.as_ref().ok_or("AX201 missing AP")?.security;
+        if !permitted(profile, mpdu)
+            || !self.active_candidate(channel)
             || mpdu.len() < 24
             || !self.station.is_some_and(|mac| mpdu[10..16] == mac)
             || !self.selected.is_some_and(|peer| {

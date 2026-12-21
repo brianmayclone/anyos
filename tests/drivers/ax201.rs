@@ -629,6 +629,8 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
             rx: 3,
             channels: 51,
         };
+        assert_eq!(rings.advertisement().unwrap().ssid, Some(b"ap".as_slice()));
+        assert!(!rings.selected_profile(peer, 6, b"ap", WifiSecurity::Wpa2Personal));
         let result = rings.prepare_station(
             &mut bus,
             info,
@@ -872,5 +874,55 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
             assert_eq!(&pins[4].data[128..168], &data[24..]);
             assert_eq!(&pins[1].data[..4], &[3, 0, 20, 0]);
         }
+    }
+}
+
+#[test]
+fn station_data_requires_matching_security() {
+    use libwifi::WifiSecurity::*;
+    let mut packet = [0u8; 1549];
+    packet[0] = 8;
+    packet[1] = 1;
+    packet[24..32].copy_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0]);
+    assert!(scan::permitted(Open, &packet[..64]));
+    assert!(!scan::permitted(Wpa2Personal, &packet[..64]));
+    packet[30..32].copy_from_slice(&[0x88, 0x8e]);
+    assert!(scan::permitted(Wpa2Personal, &packet[..64]));
+    assert!(!scan::permitted(Wpa2Personal, &packet[..35]));
+    packet[1] = 0x41;
+    assert!(!scan::permitted(Open, &packet[..64]));
+    assert!(scan::permitted(Wpa2Personal, &packet[..1548]));
+    assert!(!scan::permitted(Wpa2Personal, &packet));
+    assert!(!scan::permitted(Protected, &packet[..64]));
+}
+
+#[test]
+fn padded_software_qos_keeps_ccmp_envelope() {
+    let mut bytes = [0u8; 48 + 26 + 2 + 32 + 4];
+    bytes[0] = 64;
+    bytes[2] = 0x20;
+    bytes[3] = 0x20;
+    bytes[12] = 3;
+    bytes[48] = 0x88;
+    bytes[49] = 0x42;
+    bytes[74..76].fill(0xff);
+    bytes[76..108].fill(0x12);
+    let mut copy = bytes;
+    let f = scan::downlink(&mut copy).unwrap();
+    assert_eq!(f.len(), 58);
+    assert_eq!(f[26..], [0x12; 32]);
+    for (where_, val) in [
+        (0, 31),
+        (0, 65),
+        (3, 0x60),
+        (12, 2),
+        (13, 8),
+        (13, 2),
+        (49, 0x46),
+        (72, 128),
+    ] {
+        let mut bad = bytes;
+        bad[where_] = val;
+        assert!(scan::downlink(&mut bad).is_none());
     }
 }

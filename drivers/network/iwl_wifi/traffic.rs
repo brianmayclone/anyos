@@ -114,12 +114,12 @@ impl Queues {
         chain: u32,
         frame: &[u8],
     ) -> Result<()> {
-        if self.busy() || !(25..=1532).contains(&frame.len()) || !matches!(chain, 1 | 2) {
+        if self.busy() || !(25..=1548).contains(&frame.len()) || !matches!(chain, 1 | 2) {
             return Err("AX201 invalid TX submission");
         }
         let i = match (frame[0], frame[1]) {
             (0xb0, 0) | (0, 0) => 0, // open authentication or association
-            (8, 1) => 1,             // associated non-QoS ToDS
+            (8, 1 | 0x41) => 1,      // associated non-QoS ToDS
             _ => return Err("AX201 unsupported station frame"),
         };
         let queue = self.id[i];

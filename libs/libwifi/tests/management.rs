@@ -573,3 +573,10 @@ fn unpolled_timeout_releases_scan_slot_for_the_next_request() {
     assert!(matches!(wifi::get_state(), WifiState::Scanning));
     assert!(wifi::get_scan_results().is_empty());
 }
+
+#[cfg(feature = "station")]
+mod net {
+    pub(crate) use super::wifi;
+}
+#[cfg(feature = "station")]
+mod ax201;

@@ -153,6 +153,16 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     None
 }
 
+fn load_image(family: Family) -> preflight::Result<Vec<u8>> {
+    let name = family.file().0;
+    let path = alloc::format!("/System/Drivers/wifi/{}", name);
+    let f = File::open(&path).ok_or("firmware missing")?;
+    if f.size != family.bytes() {
+        return Err("unexpected file size");
+    }
+    f.contents(family.bytes()).ok_or("firmware read failed")
+}
+
 fn check_image(
     radio: &Radio,
     ax201: bool,
@@ -161,12 +171,7 @@ fn check_image(
 ) -> preflight::Result<()> {
     let family = radio.family;
     let name = family.file().0;
-    let path = alloc::format!("/System/Drivers/wifi/{}", name);
-    let f = File::open(&path).ok_or("firmware missing")?;
-    if f.size != family.bytes() {
-        return Err("unexpected file size");
-    }
-    let bytes = f.contents(family.bytes()).ok_or("firmware read failed")?;
+    let bytes = load_image(family)?;
     let plan = preflight::verify(family, &bytes)?;
     let entries = plan.sections.as_ref().map_or(0, |s| s.count());
     // Exercise the page allocator and DRAM layout only in verbose boots.
