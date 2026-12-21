@@ -529,6 +529,19 @@ static __declspec(noinline) void test_obsolete_heap(void) {
         unlock(handle) || GetLastError() || drop(handle)) ExitProcess(3422);
 }
 
+static __declspec(noinline) void test_path_root(uintptr_t paths) {
+    long (*skip_root)(const Unit *, const Unit **) = GetProcAddress(paths, "PathCchSkipRoot");
+    const Unit *root_end, *drive = L"C:\\folder", *unc = L"\\\\host\\share\\leaf";
+    const Unit *extended = L"\\\\?\\UNC\\host\\share\\", *volume = L"\\\\?\\C:\\folder";
+    if (!skip_root || skip_root(drive, &root_end) || root_end != drive + 3 ||
+        skip_root(unc, &root_end) || root_end != unc + 13 ||
+        skip_root(extended, &root_end) || root_end != extended + 19 ||
+        skip_root(volume, &root_end) || root_end != volume + 7 ||
+        skip_root(L"relative", &root_end) >= 0 || root_end ||
+        skip_root(0, &root_end) >= 0 || skip_root(drive, 0) >= 0)
+        ExitProcess(585);
+}
+
 void test_runtime(void) {
     if (!test_profile_integers()) ExitProcess(2336);
     test_cpu_times();
@@ -747,6 +760,7 @@ void test_runtime(void) {
         ExitProcess(251);
     uintptr_t paths = LoadLibraryA("api-ms-win-core-path-l1-1-0.dll");
     long (*canonical)(Unit *, size_t, const Unit *) = GetProcAddress(paths, "PathCchCanonicalize");
+    test_path_root(paths);
     Unit canonical_path[260];
     if (!canonical || canonical(canonical_path, 260, L"C:\\a\\..\\.\\b...") ||
         canonical_path[0] != 'C' || canonical_path[1] != ':' || canonical_path[2] != '\\' ||

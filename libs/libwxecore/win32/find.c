@@ -487,6 +487,43 @@ u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 c
 }
 
 #ifndef _M_IX86
+// Return a pointer into the caller's string. Relative paths have no root.
+long WIN(PathCchSkipRoot, 8) PathCchSkipRoot(const u16 *path, const u16 **end) {
+    const long invalid = (long)0x80070057u;
+    if (!end) return invalid;
+    *end = 0;
+    if (!path || !*path) return invalid;
+    const u16 *p = path;
+    int unc = p[0] == '\\' && p[1] == '\\';
+    if (unc && p[2] == '?' && p[3] == '\\') {
+        p += 4;
+        unc = wxe_uppercase(p[0]) == 'U' && wxe_uppercase(p[1]) == 'N' &&
+              wxe_uppercase(p[2]) == 'C' && p[3] == '\\';
+        if (unc) p += 4;
+    } else if (unc) {
+        p += 2;
+    }
+    if (unc) {
+        for (int i = 0; i < 2; ++i) {
+            if (!*p || *p == '\\') return invalid;
+            while (*p && *p != '\\') {
+                if (p - path >= 32767) return invalid;
+                ++p;
+            }
+            if (*p) ++p;
+        }
+    } else if (*p == '\\' && p == path) {
+        ++p;
+    } else if (wxe_uppercase(*p) >= 'A' && wxe_uppercase(*p) <= 'Z' && p[1] == ':') {
+        p += 2;
+        if (*p == '\\') ++p;
+    } else {
+        return invalid;
+    }
+    *end = p;
+    return 0;
+}
+
 // Lexical only. Do not query the filesystem, expand relative paths against
 // the current directory or treat forward slashes as Win32 separators.
 long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity, const u16 *in) {
