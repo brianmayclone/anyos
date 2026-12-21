@@ -1021,22 +1021,6 @@ fn parse_bg_size_dim(s: &str, parent_fs: i32, root_fs: i32) -> i32 {
     -1
 }
 
-fn parse_bg_position_part(s: &str, parent_fs: i32, root_fs: i32) -> i32 {
-    match s {
-        "left" | "top" => 0,
-        "center" => 5000,            // 50% * 100
-        "right" | "bottom" => 10000, // 100% * 100
-        _ => {
-            if let Some(dim) = crate::css::try_parse_dimension_pub(s) {
-                if let Some(px) = resolve_length(&dim, parent_fs, root_fs) {
-                    return px;
-                }
-            }
-            0
-        }
-    }
-}
-
 fn parse_position_component(
     s: &str,
     parent_fs: i32,
@@ -1052,7 +1036,7 @@ fn parse_position_component(
         _ => {
             if let Some(stripped) = s.strip_suffix('%') {
                 if let Ok(v) = stripped.trim().parse::<i32>() {
-                    return (v * 100, true);
+                    return (v.saturating_mul(100), true);
                 }
             }
             if let Some(dim) = crate::css::try_parse_dimension_pub(s) {

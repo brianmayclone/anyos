@@ -410,14 +410,16 @@ impl DisplayList {
                             (bg_w, bg_h, crate::style::ObjectFit::None)
                         }
                     };
-                    let img_x = match bx.background_position_x {
-                        5000 | 10000 => bg_x,
-                        px => bg_x + px,
-                    };
-                    let img_y = match bx.background_position_y {
-                        5000 | 10000 => bg_y,
-                        px => bg_y + px,
-                    };
+                    // Explicit sizes are positioned in the remaining space,
+                    // including negative space when the image is clipped.
+                    // Contain/cover resolve percentages later, at raster time.
+                    use crate::renderer::raster_utils::resolve_object_position_offset;
+                    let img_x = bg_x + resolve_object_position_offset(
+                        bg_w - img_w, bx.background_position_x, bx.background_position_x_is_percent,
+                    );
+                    let img_y = bg_y + resolve_object_position_offset(
+                        bg_h - img_h, bx.background_position_y, bx.background_position_y_is_percent,
+                    );
                     self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
                     self.push(
                         img_x,
@@ -428,9 +430,9 @@ impl DisplayList {
                             src: src.clone(),
                             radii: self.background_clip_radii(bx, bg_w, bg_h),
                             object_fit,
-                            object_position_x: if matches!(bx.background_position_x, 5000 | 10000) { bx.background_position_x } else { 0 },
+                            object_position_x: if bx.background_position_x_is_percent { bx.background_position_x } else { 0 },
                             object_position_x_is_percent: true,
-                            object_position_y: if matches!(bx.background_position_y, 5000 | 10000) { bx.background_position_y } else { 0 },
+                            object_position_y: if bx.background_position_y_is_percent { bx.background_position_y } else { 0 },
                             object_position_y_is_percent: true,
                         },
                     );

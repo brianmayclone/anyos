@@ -1570,22 +1570,18 @@ pub fn apply_declaration(
             }
         }
         Property::BackgroundPosition => {
-            // Simplified: just parse keywords or lengths
-            if let CssValue::Keyword(ref kw) = decl.value {
-                let parts: Vec<&str> = kw.split_whitespace().collect();
-                if !parts.is_empty() {
-                    style.background_position_x =
-                        parse_bg_position_part(parts[0], parent_fs, root_fs);
+            let (x, x_pct, y, y_pct) = match &decl.value {
+                CssValue::Keyword(kw) => parse_position_pair(kw, parent_fs, root_fs, 5000, true, 5000, true),
+                CssValue::Length(v, Unit::Percent) | CssValue::Percentage(v) => (*v, true, 5000, true),
+                other => {
+                    let Some(px) = resolve_length(other, parent_fs, root_fs) else { return };
+                    (px, false, 5000, true)
                 }
-                if parts.len() >= 2 {
-                    style.background_position_y =
-                        parse_bg_position_part(parts[1], parent_fs, root_fs);
-                } else if parts.len() == 1 {
-                    // CSS Backgrounds: one-value background-position means
-                    // horizontal position plus vertical center.
-                    style.background_position_y = 5000;
-                }
-            }
+            };
+            style.background_position_x = x;
+            style.background_position_y = y;
+            style.background_position_x_is_percent = x_pct;
+            style.background_position_y_is_percent = y_pct;
         }
         // Content
         Property::Content => {

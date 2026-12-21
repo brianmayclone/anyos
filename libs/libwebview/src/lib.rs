@@ -7219,6 +7219,44 @@ mod tests {
     }
 
     #[test]
+    fn explicit_background_icon_size_is_preserved() {
+        let mut view = WebView::new_headless(300, 120);
+        view.set_html_no_js(
+            "<a id='brand' style='display:inline-block;width:40px;height:17px;background-image:url(icon.svg);background-position:50% 50%;background-size:40px 20px'></a>"
+        );
+        let id = find_node_by_id(view.dom().unwrap(), "brand");
+        let s = view.resolved_style_ref(id).unwrap();
+        assert!(matches!(s.background_size, crate::style::BackgroundSizeVal::Explicit(40, 20)));
+        assert_eq!((s.background_position_x, s.background_position_y), (5000, 5000));
+        assert!(s.background_position_x_is_percent && s.background_position_y_is_percent);
+    }
+
+    #[test]
+    fn background_position_uses_remaining_space_for_percentages_and_keywords() {
+        for (position, x, y) in [
+            ("center", 30, 15),
+            ("25% 80%", 15, 24),
+            ("right bottom", 60, 30),
+            ("6px 3px", 6, 3),
+            ("5000px 0px", 5000, 0),
+        ] {
+            let mut view = WebView::new_headless(120, 80);
+            view.set_html_no_js(&alloc::format!(
+                "<style>body{{margin:0}}</style><body><div style='width:80px;height:40px;background-image:url(icon.png);background-size:20px 10px;background-position:{position}'></div></body>"
+            ));
+            view.add_image("icon.png", alloc::vec![0xffaabbcc; 200], 20, 10);
+            view.relayout();
+            view.render_viewport_at(0);
+            let mut pixels = alloc::vec![0; 120 * 80];
+            view.snapshot_viewport_pixels(&mut pixels, 120, 80, 0);
+            for (i, px) in pixels.iter().enumerate() {
+                let inside = (x..x+20).contains(&(i%120)) && (y..y+10).contains(&(i/120));
+                assert_eq!(*px == 0xffaabbcc, inside, "{position} pixel {i}");
+            }
+        }
+    }
+
+    #[test]
     fn negative_text_indent_only_offsets_the_first_line() {
         let mut view = WebView::new_headless(640, 480);
         view.set_html_no_js(

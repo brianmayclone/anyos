@@ -179,7 +179,9 @@ pub struct LayoutBox {
     pub text_clip_origin_x: i32,
     pub text_clip_width: i32,
     pub background_position_x: i32,
+    pub background_position_x_is_percent: bool,
     pub background_position_y: i32,
+    pub background_position_y_is_percent: bool,
     pub mask_size: crate::style::BackgroundSizeVal,
     pub mask_repeat: crate::style::BackgroundRepeatVal,
     pub mask_clip: crate::style::BackgroundClipVal,
@@ -592,7 +594,9 @@ impl LayoutBox {
             text_clip_origin_x: 0,
             text_clip_width: 0,
             background_position_x: 0,
+            background_position_x_is_percent: true,
             background_position_y: 0,
+            background_position_y_is_percent: true,
             mask_size: crate::style::BackgroundSizeVal::Auto,
             mask_repeat: crate::style::BackgroundRepeatVal::Repeat,
             mask_clip: crate::style::BackgroundClipVal::BorderBox,
@@ -1602,7 +1606,9 @@ pub fn layout_with_budget(
     root.background_repeat = canvas.background_repeat;
     root.background_clip = canvas.background_clip;
     root.background_position_x = canvas.background_position_x;
+    root.background_position_x_is_percent = canvas.background_position_x_is_percent;
     root.background_position_y = canvas.background_position_y;
+    root.background_position_y_is_percent = canvas.background_position_y_is_percent;
     root.mask_image = style.mask_image.clone();
     root.mask_size = style.mask_size;
     root.mask_repeat = style.mask_repeat;

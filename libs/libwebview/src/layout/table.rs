@@ -45,7 +45,9 @@ pub fn layout_table(
     bx.bg_color = style.background_color;
     bx.background_clip = style.background_clip;
     bx.background_position_x = style.background_position_x;
+    bx.background_position_x_is_percent = style.background_position_x_is_percent;
     bx.background_position_y = style.background_position_y;
+    bx.background_position_y_is_percent = style.background_position_y_is_percent;
     bx.appearance_none = style.appearance == crate::style::AppearanceVal::None;
     bx.border_width = style.border_width;
     bx.border_color = style.border_color;
@@ -630,7 +632,9 @@ fn layout_cell(
     bx.bg_color = style.background_color;
     bx.background_clip = style.background_clip;
     bx.background_position_x = style.background_position_x;
+    bx.background_position_x_is_percent = style.background_position_x_is_percent;
     bx.background_position_y = style.background_position_y;
+    bx.background_position_y_is_percent = style.background_position_y_is_percent;
     bx.appearance_none = style.appearance == crate::style::AppearanceVal::None;
     bx.font_size = font_size_px(style);
     bx.bold = is_bold(style);

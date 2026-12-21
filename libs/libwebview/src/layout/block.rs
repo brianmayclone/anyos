@@ -346,7 +346,9 @@ pub(super) fn build_block_internal(
     bx.background_repeat = style.background_repeat;
     bx.background_clip = style.background_clip;
     bx.background_position_x = style.background_position_x;
+    bx.background_position_x_is_percent = style.background_position_x_is_percent;
     bx.background_position_y = style.background_position_y;
+    bx.background_position_y_is_percent = style.background_position_y_is_percent;
     bx.mask_size = style.mask_size;
     bx.mask_repeat = style.mask_repeat;
     bx.mask_clip = style.mask_clip;
@@ -1815,7 +1817,9 @@ pub(super) fn build_pseudo_element_box(
         pb.background_repeat = ps.background_repeat;
         pb.background_clip = ps.background_clip;
         pb.background_position_x = ps.background_position_x;
+        pb.background_position_x_is_percent = ps.background_position_x_is_percent;
         pb.background_position_y = ps.background_position_y;
+        pb.background_position_y_is_percent = ps.background_position_y_is_percent;
         pb.mask_size = ps.mask_size;
         pb.mask_repeat = ps.mask_repeat;
         pb.mask_clip = ps.mask_clip;

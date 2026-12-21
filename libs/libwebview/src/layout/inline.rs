@@ -285,7 +285,9 @@ fn apply_inline_control_style(bx: &mut LayoutBox, style: Option<&ComputedStyle>)
     bx.background_repeat = style.background_repeat;
     bx.background_clip = style.background_clip;
     bx.background_position_x = style.background_position_x;
+    bx.background_position_x_is_percent = style.background_position_x_is_percent;
     bx.background_position_y = style.background_position_y;
+    bx.background_position_y_is_percent = style.background_position_y_is_percent;
     bx.mask_size = style.mask_size;
     bx.mask_repeat = style.mask_repeat;
     bx.mask_clip = style.mask_clip;
@@ -435,7 +437,9 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     bx.background_repeat = style.background_repeat;
     bx.background_clip = style.background_clip;
     bx.background_position_x = style.background_position_x;
+    bx.background_position_x_is_percent = style.background_position_x_is_percent;
     bx.background_position_y = style.background_position_y;
+    bx.background_position_y_is_percent = style.background_position_y_is_percent;
     bx.mask_size = style.mask_size;
     bx.mask_repeat = style.mask_repeat;
     bx.mask_clip = style.mask_clip;
