@@ -2387,6 +2387,8 @@ pub(crate) fn normalize_module_name(name: &str) -> String {
     match out.as_str() {
         "api-ms-win-crt-runtime-l1-1-0.dll"
         | "api-ms-win-crt-heap-l1-1-0.dll"
+        | "api-ms-win-crt-conio-l1-1-0.dll"
+        | "api-ms-win-crt-process-l1-1-0.dll"
         | "api-ms-win-crt-math-l1-1-0.dll"
         | "api-ms-win-crt-convert-l1-1-0.dll"
         | "api-ms-win-crt-environment-l1-1-0.dll"

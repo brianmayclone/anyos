@@ -11,7 +11,7 @@ for arch in x86 x64; do
         printf '%s\n' _open _wopen _lseek _get_osfhandle >>"$work/io.def"
     else
         target=x86_64; machine=i386:x86-64
-        printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS DeleteFileW ExitProcess >"$work/kernel32.def"
+        printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS DeleteFileW ExitProcess LoadLibraryA GetProcAddress GetCurrentProcessId >"$work/kernel32.def"
     fi
     for lib in io kernel32; do
         llvm-dlltool -m "$machine" -k -d "$work/$lib.def" -l "$work/$lib.lib"

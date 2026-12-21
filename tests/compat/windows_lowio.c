@@ -15,9 +15,23 @@ CRT int _open(const char *, int, ...);
 CRT int _wopen(const uint16_t *, int, ...);
 CRT long _lseek(int, long, int);
 CRT intptr_t _get_osfhandle(int);
+#else
+API uintptr_t LoadLibraryA(const char *);
+API void *GetProcAddress(uintptr_t, const char *);
+API unsigned GetCurrentProcessId(void);
 #endif
 
 void mainCRTStartup(void) {
+#ifdef _M_X64
+    uintptr_t crt = LoadLibraryA("ucrtbase.dll");
+    uintptr_t console = LoadLibraryA("api-ms-win-crt-conio-l1-1-0.dll");
+    uintptr_t process = LoadLibraryA("api-ms-win-crt-process-l1-1-0.dll");
+    if (!crt || console != crt || process != crt ||
+        LoadLibraryA("api-ms-win-crt-conio-l9-9-9.dll") ||
+        GetProcAddress(console, "MissingCrtExport")) ExitProcess(10);
+    unsigned (*pid)(void) = GetProcAddress(process, "_getpid");
+    if (!pid || pid() != GetCurrentProcessId()) ExitProcess(11);
+#endif
     const uint16_t *file = L"C:\\wxe-lowio.bin";
     char out[9] = {0};
     int fd = 9;
