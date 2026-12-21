@@ -2,9 +2,9 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**59 app and platform combinations** · 33 Linux · 20 Windows · 6 Android
+**60 app and platform combinations** · 33 Linux · 21 Windows · 6 Android
 
-Reviewed 20 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
+Reviewed 21 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release.
 
@@ -71,9 +71,10 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 |---|---|:---:|:---:|---|
 | [0 A.D. 0.28.0](https://github.com/brianmayclone/anyos/issues/1186) | Windows · WXE | ✓ | ✓ | Trained a worker, switched fullscreen modes and played stereo audio. Requires a separate [graphics provider and runtime DLLs](wxe/ui.md). |
 | [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
+| [Blender 4.5.18 LTS](../tests/compat/windows_blender.py) | Windows · WXE | ? | ✗ | The portable build prints its version. [Background rendering](https://github.com/brianmayclone/anyos/issues/10) stops during Python startup. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ? | ? | WXE checks for the Visual C++ runtime. A complete benchmark run remains unverified. |
 | [GIMP 2.10.34](wxe/cli.md) | Windows · WXE | ? | ✗ | The console reports its version. The GUI stops at DirectWrite initialization. |
-| [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ? | Console version check passed. The desktop workflow remains unverified. |
+| [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
 | [Microsoft Excel](wxe/office.md) | Windows · WXE | ✓ | ✗ | A resource error blocks the workbook. |
 | [Microsoft Outlook](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ✗ | Stops during MAPI initialization. |
 | [Microsoft PowerPoint](wxe/office.md) | Windows · WXE | ✓ | ✗ | A resource error blocks the presentation. |
@@ -87,7 +88,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |
 | [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✗ | ✗ | The .NET Framework prerequisite reached a [PE32 allocation failure](https://github.com/brianmayclone/anyos/issues/715). |
 | [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Windows · WXE | ? | ✗ | OLE type library loading blocks a file comparison. |
-| [X-Plane 12 demo](https://github.com/brianmayclone/anyos/issues/1461) | Windows · WXE | ✗ | ✗ | The installer detects the RTX 5090 through the test [Venus driver](https://github.com/brianmayclone/anyos/issues/1514). The Vulkan profile check still blocks installation. |
+| [X-Plane 12 demo](https://github.com/brianmayclone/anyos/issues/1461) | Windows · WXE | ✓ | ✓ | Reached the SR22 cockpit and opened settings. Ten readings averaged 11 FPS at 1600 × 900 on a guest with [additional Vulkan drivers](https://github.com/brianmayclone/anyos/issues/1514) and an RTX 5090 host. Audio failed to initialize. A full flight remains unverified. |
 | [Xonotic 0.8.6](https://github.com/brianmayclone/anyos/issues/1453) | Windows · WXE | ? | ✓ | Joined an [offline match](../assets/screenshots/anyos-xonotic-wxe.png), moved and fired with stereo output. Tested the extracted game with VirGL and updated WXE libraries. |
 
 ## Android apps

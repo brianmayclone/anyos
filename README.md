@@ -258,7 +258,7 @@ for a private destination. Guest mounts are visible to all local accounts.
 |---|---|---|
 | [Microsoft Word](docs/wxe/office.md) | The document window, ribbon and [File → Open](assets/screenshots/anyos-word-open-wxe.png) appear. | Existing documents fail to open. |
 | [Microsoft Teams for Windows](https://github.com/brianmayclone/anyos/issues/1407) | The extracted client starts logging and initializes COM. | The client has yet to display its first window. |
-| [X-Plane 12](https://github.com/brianmayclone/anyos/issues/1461) | The installer detects the RTX 5090 through a test build of the [Vulkan driver](https://github.com/brianmayclone/anyos/issues/1514). | Device profile checks still block installation. |
+| [X-Plane 12](https://github.com/brianmayclone/anyos/issues/1461) | The Windows demo reaches the SR22 cockpit with [additional graphics drivers](https://github.com/brianmayclone/anyos/issues/1514). | Audio and frame rate need work. The test guest averaged 11 FPS. |
 
 ## Try anyOS
 
