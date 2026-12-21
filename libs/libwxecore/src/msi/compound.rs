@@ -90,18 +90,37 @@ fn read_fat(
     Some(fat)
 }
 
-// Destructively consume each FAT entry exactly once. This bounds cyclic or
-// aliased chains even for skipped streams. Never touch a skipped payload.
 fn chain(
     fat: &mut [u8],
     sectors: usize,
     size: usize,
-    mut id: usize,
+    id: usize,
     len: Option<usize>,
     mut read: Option<&mut ReadAt<'_>>,
 ) -> Option<Vec<u8>> {
     let cap = len.unwrap_or(DIRECTORY_LIMIT);
     let mut out = reserve(if read.is_some() { cap } else { 0 })?;
+    walk_chain(fat, sectors, size, id, len, |sector, start, end| {
+        if let Some(fetch) = read.as_mut() {
+            out.resize(end, 0);
+            fetch(sector * size, &mut out[start..end])?;
+        }
+        Some(())
+    })?;
+    Some(out)
+}
+
+// Destructively consume each FAT entry exactly once. This bounds cyclic or
+// aliased chains even for skipped streams. Never touch a skipped payload.
+fn walk_chain(
+    fat: &mut [u8],
+    sectors: usize,
+    size: usize,
+    mut id: usize,
+    len: Option<usize>,
+    mut visit: impl FnMut(usize, usize, usize) -> Option<()>,
+) -> Option<()> {
+    let cap = len.unwrap_or(DIRECTORY_LIMIT);
     let mut used = 0;
     while id != END {
         if id >= sectors || used >= cap {
@@ -113,17 +132,14 @@ fn chain(
         }
         fat[id * 4..id * 4 + 4].fill(0xff);
         let end = (used + size).min(cap);
-        if let Some(fetch) = read.as_mut() {
-            out.resize(end, 0);
-            fetch(id * size, &mut out[used..end])?;
-        }
+        visit(id, used, end)?;
         used = end;
         id = next;
     }
     if len.is_some() && used != cap {
         return None;
     }
-    Some(out)
+    Some(())
 }
 fn stream_name(entry: &[u8]) -> Option<String> {
     let len = word(entry, 64)?;
@@ -153,7 +169,7 @@ pub(super) fn decode(b: &[u8]) -> Option<Streams> {
     if b.len() > MAX_INPUT {
         return None;
     }
-    decode_storage(b.len(), false, &mut |at, out| {
+    decode_storage(b.len(), false, None, &mut |at, out| {
         out.copy_from_slice(b.get(at..at.checked_add(out.len())?)?);
         Some(())
     })
@@ -166,14 +182,97 @@ pub(super) fn decode_metadata(
     size: usize,
     mut read_at: impl FnMut(usize, &mut [u8]) -> Option<()>,
 ) -> Option<Streams> {
-    decode_storage(size, true, &mut read_at)
+    decode_storage(size, true, None, &mut read_at)
+}
+
+// Sector indices, not byte offsets. Even a completely fragmented chain
+// requires at most two words per FAT entry, independent of cabinet bytes.
+struct Extent {
+    logical: u32,
+    physical: u32,
+}
+
+pub(super) struct Stream {
+    pub(super) len: usize,
+    sector: usize,
+    extents: Vec<Extent>,
+}
+
+impl Stream {
+    fn record(&mut self, sector: usize, logical: usize) -> Option<()> {
+        if let Some(prev) = self.extents.last() {
+            if prev.physical as usize + (logical - prev.logical as usize) == sector {
+                return Some(());
+            }
+        }
+        self.extents.try_reserve(1).ok()?;
+        self.extents.push(Extent {
+            logical: u32::try_from(logical).ok()?,
+            physical: u32::try_from(sector).ok()?,
+        });
+        Some(())
+    }
+
+    /// The caller must keep the original file open and discard the result
+    /// on any read failure. Only intersecting physical extents are read.
+    pub(super) fn read_at(
+        &self,
+        read_at: &mut ReadAt<'_>,
+        mut offset: usize,
+        mut buf: &mut [u8],
+    ) -> Option<()> {
+        if offset.checked_add(buf.len())? > self.len {
+            return None;
+        }
+        if buf.is_empty() {
+            return Some(());
+        }
+        let mut i = self
+            .extents
+            .partition_point(|r| r.logical as usize <= offset / self.sector)
+            .checked_sub(1)?;
+        while !buf.is_empty() {
+            let run = self.extents.get(i)?;
+            let within = offset - run.logical as usize * self.sector;
+            // Physical sector zero follows the CFB header sector.
+            let at = (run.physical as usize + 1) * self.sector + within;
+            i += 1;
+            let end = self
+                .extents
+                .get(i)
+                .map_or(self.len, |r| r.logical as usize * self.sector);
+            let take = (end - offset).min(buf.len());
+            let (dst, rest) = buf.split_at_mut(take);
+            read_at(at, dst)?;
+            offset += take;
+            buf = rest;
+        }
+        Some(())
+    }
+}
+
+/// Validate the entire storage before exposing any regular FAT stream.
+/// MiniFAT streams are intentionally left to the ordinary database reader.
+pub(super) fn open_stream(size: usize, read_at: &mut ReadAt<'_>, name: &str) -> Option<Stream> {
+    let mut stream = Stream {
+        len: 0,
+        sector: 0,
+        extents: Vec::new(),
+    };
+    decode_storage(size, false, Some((name, &mut stream)), read_at)?;
+    (stream.len >= 4096).then_some(stream)
 }
 
 fn metadata_name(name: &str) -> bool {
     name.starts_with('!') || name == "\u{5}SummaryInformation"
 }
 
-fn decode_storage(size: usize, metadata: bool, read_at: &mut ReadAt<'_>) -> Option<Streams> {
+fn decode_storage(
+    size: usize,
+    metadata: bool,
+    mut mapping: Option<(&str, &mut Stream)>,
+    read_at: &mut ReadAt<'_>,
+) -> Option<Streams> {
     if size < 512 {
         return None;
     }
@@ -224,7 +323,11 @@ fn decode_storage(size: usize, metadata: bool, read_at: &mut ReadAt<'_>) -> Opti
         sector,
         long(&dir, 116)?,
         Some(mini_size),
-        Some(&mut read),
+        if mapping.is_none() {
+            Some(&mut read)
+        } else {
+            None
+        },
     )?;
     let mut index = chain(
         &mut fat,
@@ -252,16 +355,32 @@ fn decode_storage(size: usize, metadata: bool, read_at: &mut ReadAt<'_>) -> Opti
         logical = logical.checked_sub(len)?;
         let name = stream_name(e)?;
         let first = long(e, 116)?;
-        let keep = !metadata || metadata_name(&name);
+        let keep = mapping.is_none() && (!metadata || metadata_name(&name));
         if keep {
             budget = budget.checked_sub(len)?;
         }
-        let data = if len == 0 {
+        let data = if let Some((_, stream)) = mapping.as_mut().filter(|(wanted, _)| name == *wanted)
+        {
+            if len < 4096 {
+                return None;
+            }
+            stream.len = len;
+            stream.sector = sector;
+            walk_chain(
+                &mut fat,
+                sectors,
+                sector,
+                first,
+                Some(len),
+                |id, start, _| stream.record(id, start / sector),
+            )?;
+            Vec::new()
+        } else if len == 0 {
             Vec::new()
         } else if len < 4096 {
             chain(
                 &mut index,
-                mini.len() / 64,
+                mini_size / 64,
                 64,
                 first,
                 Some(len),
@@ -281,6 +400,9 @@ fn decode_storage(size: usize, metadata: bool, read_at: &mut ReadAt<'_>) -> Opti
             return None;
         }
     }
+    if mapping.is_some() {
+        return Some(streams);
+    }
     if metadata {
         streams.retain(|name, _| metadata_name(name));
     }
@@ -291,7 +413,9 @@ fn decode_storage(size: usize, metadata: bool, read_at: &mut ReadAt<'_>) -> Opti
 // MSI string lengths are byte counts in the database code page. Normalize
 // both streams together so table references retain the same string IDs.
 fn normalize_pool(streams: &mut Streams) -> Option<()> {
-    let Some(pool) = streams.get("!_StringPool") else { return Some(()) };
+    let Some(pool) = streams.get("!_StringPool") else {
+        return Some(());
+    };
     if long(pool, 0)? != 1252 {
         return Some(());
     }
@@ -307,9 +431,8 @@ fn normalize_pool(streams: &mut Streams) -> Option<()> {
     let mut text = String::new();
     let mut rest = raw.as_slice();
     const C1: [u16; 32] = [
-        0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021,
-        0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
-        0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+        0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039,
+        0x152, 0x8d, 0x17d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
         0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
     ];
     for entry in index[4..].chunks_exact_mut(4) {
@@ -345,7 +468,10 @@ mod tests {
     #[test]
     fn ansi_strings_keep_their_ids_and_reference_counts() {
         let mut db = Streams::new();
-        db.insert("!_StringPool".into(), vec![228, 4, 0, 0, 2, 0, 5, 0, 1, 0, 1, 0]);
+        db.insert(
+            "!_StringPool".into(),
+            vec![228, 4, 0, 0, 2, 0, 5, 0, 1, 0, 1, 0],
+        );
         db.insert("!_StringData".into(), vec![b'S', 0xed, 0x80]);
         normalize_pool(&mut db).unwrap();
         assert_eq!(db["!_StringData"], "Sí€".as_bytes());
@@ -512,5 +638,90 @@ mod tests {
             })
             .is_none());
         }
+    }
+
+    fn map_sparse(b: &[u8], name: &str) -> Option<Stream> {
+        open_stream(
+            (SECTORS + 1) * 512,
+            &mut |at, out| {
+                assert!(at + out.len() <= DIR + 512, "stream payload read at open");
+                out.copy_from_slice(&b[at..at + out.len()]);
+                Some(())
+            },
+            name,
+        )
+    }
+
+    #[test]
+    fn large_stream_coalesces_reads_and_checks_last_partial_sector() {
+        let mut b = sparse();
+        let size = (SECTORS - DATA) * 512 - 47;
+        set(&mut b, DIR + 256 + 120, size);
+        let s = map_sparse(&b, "test.cab").unwrap();
+        assert_eq!(s.len, size);
+        assert_eq!(s.extents.len(), 1);
+        let mut calls = Vec::new();
+        let mut buf = vec![0; 65536];
+        let mut reader = |at: usize, out: &mut [u8]| {
+            calls.push((at, out.len()));
+            Some(())
+        };
+        s.read_at(&mut reader, size - buf.len(), &mut buf).unwrap();
+        s.read_at(&mut reader, size, &mut []).unwrap();
+        assert!(s.read_at(&mut reader, size, &mut buf[..1]).is_none());
+        assert!(s.read_at(&mut reader, usize::MAX, &mut buf).is_none());
+        assert_eq!(calls, [((DATA + 1) * 512 + size - buf.len(), buf.len())]);
+        assert!(map_sparse(&b, "missing").is_none());
+        // A later stream must not alias sectors already claimed by this one.
+        set(&mut b, DIR + 256 + 116, DATA - 1);
+        assert!(map_sparse(&b, "!File").is_none());
+    }
+
+    #[test]
+    fn fragmented_stream_preserves_order_and_stops_on_io_error() {
+        let mut b = sparse();
+        // Reorder the first four sectors as [2,3,0,1], then the rest.
+        set(&mut b, DIR + 256 + 116, DATA + 2);
+        set(&mut b, 512 + (DATA + 3) * 4, DATA);
+        set(&mut b, 512 + (DATA + 1) * 4, DATA + 4);
+        let s = map_sparse(&b, "test.cab").unwrap();
+        let at = (DATA + 1) * 512;
+        let mut calls = Vec::new();
+        let mut buf = [0; 1538];
+        s.read_at(
+            &mut |offset, part| {
+                calls.push((offset, part.len()));
+                part.fill(calls.len() as u8);
+                Some(())
+            },
+            513,
+            &mut buf,
+        )
+        .unwrap();
+        assert_eq!(calls, [(at + 1537, 511), (at, 1024), (at + 2048, 3)]);
+        assert_eq!(buf[510], 1);
+        assert_eq!(buf[511], 2);
+        assert_eq!(buf[1535], 3);
+        s.read_at(
+            &mut |offset, part| {
+                assert_eq!((offset, part.len()), (at, 9));
+                Some(())
+            },
+            1024,
+            &mut buf[..9],
+        )
+        .unwrap();
+        let mut count = 0;
+        assert!(s
+            .read_at(
+                &mut |_, _| {
+                    count += 1;
+                    (count == 1).then_some(())
+                },
+                513,
+                &mut buf
+            )
+            .is_none());
+        assert_eq!(count, 2);
     }
 }

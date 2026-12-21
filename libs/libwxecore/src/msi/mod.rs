@@ -12,6 +12,7 @@ mod registry;
 mod resources;
 mod schedule;
 mod sequence;
+pub mod stream;
 pub use sequence::Preview;
 
 pub fn preview(input: &[u8], show: impl FnOnce(Preview<'_>)) -> Option<()> {

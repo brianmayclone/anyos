@@ -88,8 +88,11 @@ Use short ASCII names of at most 54 characters. External media,
 registry writes, shortcuts, custom actions and upgrades remain unsupported.
 
 The read-only `/verify` command checks an embedded cabinet against the
-MSI File table and available MsiFileHash entries. It accepts databases up
-to 16 MiB. It neither validates a publisher signature nor executes actions.
+MSI File table and available MsiFileHash entries. For databases over
+16 MiB it streams a single stored or MSZIP cabinet with contiguous,
+non-overlapping file ranges. LZX verification still requires a database
+of at most 16 MiB. Verification neither validates a publisher signature
+nor executes actions.
 The three Office integration packages passed this check for all 381 files.
 
 The read-only `/inspect` command reads CFB v3 and v4 tables by file offset.
@@ -97,7 +100,8 @@ It follows extended FAT directories and skips embedded cabinets. The 16 MiB
 budget for retained streams allows inspection of much larger packages.
 For example, the [Age of Empires III trial](https://github.com/brianmayclone/anyos/issues/1989)
 preview found 306 files, 25 custom actions and 88 execution steps in a
-439,024,128-byte MSI. Installation and payload verification still need
+439,024,128-byte MSI. In an anyOS VM, `/verify` checked 653,125,467 expanded
+bytes and all 294 available file hashes. Installation still needs
 [streaming support](https://github.com/brianmayclone/anyos/issues/1994).
 
 The preview evaluates component conditions using the

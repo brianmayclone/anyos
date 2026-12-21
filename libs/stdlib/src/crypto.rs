@@ -15,6 +15,69 @@ pub fn md5_hex(input: &[u8]) -> [u8; 32] {
 
 /// Compute raw MD5 digest (16 bytes).
 pub fn md5(input: &[u8]) -> [u8; 16] {
+    let mut state = Md5::new();
+    state.update(input);
+    state.finish()
+}
+
+/// Incremental checksums for legacy file formats such as MSI.
+pub struct Md5 {
+    state: [u32; 4],
+    bytes: u64,
+    partial: [u8; 64],
+}
+
+impl Md5 {
+    pub fn new() -> Self {
+        Self {
+            state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476],
+            bytes: 0,
+            partial: [0; 64],
+        }
+    }
+
+    pub fn update(&mut self, mut input: &[u8]) {
+        let used = self.bytes as usize % 64;
+        self.bytes = self.bytes.wrapping_add(input.len() as u64);
+        if used != 0 {
+            let take = input.len().min(64 - used);
+            self.partial[used..used + take].copy_from_slice(&input[..take]);
+            if used + take < 64 {
+                return;
+            }
+            compress(&mut self.state, &self.partial);
+            input = &input[take..];
+        }
+        let mut chunks = input.chunks_exact(64);
+        for chunk in chunks.by_ref() {
+            compress(&mut self.state, chunk);
+        }
+        let tail = chunks.remainder();
+        self.partial[..tail.len()].copy_from_slice(tail);
+    }
+
+    pub fn finish(mut self) -> [u8; 16] {
+        let used = self.bytes as usize % 64;
+        self.partial[used..].fill(0);
+        self.partial[used] = 0x80;
+        if used >= 56 {
+            compress(&mut self.state, &self.partial);
+            self.partial.fill(0);
+        }
+        self.partial[56..].copy_from_slice(&self.bytes.wrapping_mul(8).to_le_bytes());
+        compress(&mut self.state, &self.partial);
+        let [a0, b0, c0, d0] = self.state;
+        let mut result = [0u8; 16];
+        result[0..4].copy_from_slice(&a0.to_le_bytes());
+        result[4..8].copy_from_slice(&b0.to_le_bytes());
+        result[8..12].copy_from_slice(&c0.to_le_bytes());
+        result[12..16].copy_from_slice(&d0.to_le_bytes());
+        result
+    }
+}
+
+fn compress(state: &mut [u32; 4], chunk: &[u8]) {
+    let [mut a0, mut b0, mut c0, mut d0] = *state;
     let s: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
         9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
@@ -33,69 +96,60 @@ pub fn md5(input: &[u8]) -> [u8; 16] {
         0xeb86d391,
     ];
 
-    let orig_len_bits = (input.len() as u64) * 8;
-
-    // Build padded message
-    let pad_len = {
-        let rem = input.len() % 64;
-        if rem < 56 {
-            56 - rem
-        } else {
-            120 - rem
-        }
-    };
-    let total = input.len() + pad_len + 8;
-    let mut msg = alloc::vec![0u8; total];
-    msg[..input.len()].copy_from_slice(input);
-    msg[input.len()] = 0x80;
-    let len_bytes = orig_len_bits.to_le_bytes();
-    msg[total - 8..total].copy_from_slice(&len_bytes);
-
-    let mut a0: u32 = 0x67452301;
-    let mut b0: u32 = 0xefcdab89;
-    let mut c0: u32 = 0x98badcfe;
-    let mut d0: u32 = 0x10325476;
-
-    for chunk in msg.chunks_exact(64) {
-        let mut m = [0u32; 16];
-        for (i, word) in m.iter_mut().enumerate() {
-            let base = i * 4;
-            *word = u32::from_le_bytes([
-                chunk[base],
-                chunk[base + 1],
-                chunk[base + 2],
-                chunk[base + 3],
-            ]);
-        }
-
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
-
-        for i in 0..64 {
-            let (f, g) = match i {
-                0..=15 => ((b & c) | ((!b) & d), i),
-                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
-                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | (!d)), (7 * i) % 16),
-            };
-
-            let temp = d;
-            d = c;
-            c = b;
-            let sum = a.wrapping_add(f).wrapping_add(k[i]).wrapping_add(m[g]);
-            b = b.wrapping_add(sum.rotate_left(s[i]));
-            a = temp;
-        }
-
-        a0 = a0.wrapping_add(a);
-        b0 = b0.wrapping_add(b);
-        c0 = c0.wrapping_add(c);
-        d0 = d0.wrapping_add(d);
+    let mut m = [0u32; 16];
+    for (i, word) in m.iter_mut().enumerate() {
+        let base = i * 4;
+        *word = u32::from_le_bytes([
+            chunk[base],
+            chunk[base + 1],
+            chunk[base + 2],
+            chunk[base + 3],
+        ]);
     }
 
-    let mut result = [0u8; 16];
-    result[0..4].copy_from_slice(&a0.to_le_bytes());
-    result[4..8].copy_from_slice(&b0.to_le_bytes());
-    result[8..12].copy_from_slice(&c0.to_le_bytes());
-    result[12..16].copy_from_slice(&d0.to_le_bytes());
-    result
+    let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+
+    for i in 0..64 {
+        let (f, g) = match i {
+            0..=15 => ((b & c) | ((!b) & d), i),
+            16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+            32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+            _ => (c ^ (b | (!d)), (7 * i) % 16),
+        };
+
+        let temp = d;
+        d = c;
+        c = b;
+        let sum = a.wrapping_add(f).wrapping_add(k[i]).wrapping_add(m[g]);
+        b = b.wrapping_add(sum.rotate_left(s[i]));
+        a = temp;
+    }
+
+    a0 = a0.wrapping_add(a);
+    b0 = b0.wrapping_add(b);
+    c0 = c0.wrapping_add(c);
+    d0 = d0.wrapping_add(d);
+
+    *state = [a0, b0, c0, d0];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn checksums_match_across_chunk_boundaries() {
+        assert_eq!(&md5_hex(b""), b"d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(&md5_hex(b"abc"), b"900150983cd24fb0d6963f7d28e17f72");
+        let text = [b'a'; 1000];
+        let expected = md5(&text);
+        assert_eq!(&md5_hex(&text), b"cabe45dcc9ae5b66ba86600cca6b8ba8");
+        for width in 1..=129 {
+            let mut state = Md5::new();
+            for chunk in text.chunks(width) {
+                state.update(chunk);
+            }
+            assert_eq!(state.finish(), expected);
+        }
+        assert_eq!(&md5_hex(&text[..56]), b"3b0c8ac703f828b04c6c197006d17218");
+    }
 }

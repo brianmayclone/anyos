@@ -7,10 +7,42 @@ use libanyui_client as ui;
 use super::transaction::*;
 static ACTION: AtomicU8 = AtomicU8::new(0);
 
+// Reuse the current position for sequential blocks within an extent.
+fn reader(fd: u32) -> impl FnMut(usize, &mut [u8]) -> Option<()> {
+    let mut position = 0;
+    move |offset, mut buf| {
+        if offset != position && fs::lseek64(fd, offset as i64, 0)? != offset as u64 {
+            return None;
+        }
+        position = offset;
+        while !buf.is_empty() {
+            let n = fs::read(fd, buf) as usize;
+            if n == 0 || n > buf.len() {
+                return None;
+            }
+            buf = &mut buf[n..];
+            position += n;
+        }
+        Some(())
+    }
+}
+
 pub fn verify(path: &str) -> Result<(), &'static str> {
-    let input = read(path, super::compound::MAX_INPUT)
-        .ok_or("Cannot read MSI or package exceeds 16 MiB.")?;
-    let (files, bytes, hashes) = super::verify_payload(&input)
+    let size = check(path, 0).ok_or("Cannot stat MSI package.")?;
+    let result = if size <= super::compound::MAX_INPUT {
+        // Keep support for small LZX cabinets and exact file aliases.
+        let input = read(path, super::compound::MAX_INPUT).ok_or("Cannot read MSI package.")?;
+        super::verify_payload(&input)
+    } else {
+        let fd = fs::open(path, 0);
+        if fd == u32::MAX {
+            return Err("Cannot open MSI package.");
+        }
+        let result = super::stream::verify(size, reader(fd));
+        fs::close(fd);
+        result
+    };
+    let (files, bytes, hashes) = result
         .ok_or("Embedded cabinet is unsupported or failed payload validation.")?;
     println!(
         "MSI payload verified: {} files, {} bytes, {} file hashes. No actions run.",
@@ -28,19 +60,7 @@ pub fn inspect(path: &str) -> Result<(), &'static str> {
     if fd == u32::MAX {
         return Err("Cannot open MSI package.");
     }
-    let db = super::compound::decode_metadata(size, |offset, mut buf| {
-        if fs::lseek64(fd, offset as i64, 0)? != offset as u64 {
-            return None;
-        }
-        while !buf.is_empty() {
-            let n = fs::read(fd, buf) as usize;
-            if n == 0 || n > buf.len() {
-                return None;
-            }
-            buf = &mut buf[n..];
-        }
-        Some(())
-    });
+    let db = super::compound::decode_metadata(size, reader(fd));
     fs::close(fd);
     let db = db.ok_or("Cannot read MSI database tables.")?;
     println!("MSI metadata only. {} bytes in package. Embedded files have not been verified.", size);

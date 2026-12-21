@@ -303,3 +303,46 @@ fn shared_folders_rollback_and_uninstall() {
     assert!(!root.join("Program Files").exists() && !root.join("MSI-cache").exists());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+#[ignore = "WXE_STREAM_MSI must include a nonempty checksummed cabinet"]
+fn checked_payload_rejects_late_failure() {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(std::env::var("WXE_STREAM_MSI").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len() as usize;
+    let mut read = |at: usize, buf: &mut [u8]| {
+        assert!(buf.len() <= 256 * 1024);
+        file.seek(SeekFrom::Start(at as u64)).ok()?;
+        file.read_exact(buf).ok()
+    };
+    // Trace the final cabinet read instead of guessing its location in the
+    // file. The last sector on disk may belong to a different stream.
+    let mut last = None;
+    let stats = msi::stream::verify(size, |at, buf| {
+        read(at, buf)?;
+        if !buf.is_empty() {
+            last = Some(at + buf.len() - 1);
+        }
+        Some(())
+    })
+    .expect("intact package");
+    println!("files, bytes, hashes = {stats:?}");
+    assert!(stats.0 > 0 && stats.1 > 0);
+    let last = last.unwrap();
+    for io_error in [true, false] {
+        let mut injected = false;
+        let result = msi::stream::verify(size, |at, buf| {
+            read(at, buf)?;
+            if (at..at + buf.len()).contains(&last) {
+                injected = true;
+                if io_error {
+                    return None;
+                }
+                buf[last - at] ^= 1;
+            }
+            Some(())
+        });
+        assert!(injected, "did not reach the last data block");
+        assert_eq!(result, None, "I/O failure = {io_error}");
+    }
+}
