@@ -194,8 +194,13 @@ A failed primary AUX probe suppresses the boot monitor fallback, even
 on timeout, to avoid showing a stale monitor.
 
 GPU drivers must supply a live, exclusively reserved channel through
-`GpuDriver::displayport_aux`. The current Intel, AMD and NVIDIA firmware
-framebuffers do not supply one. On boot the UEFI loader checks for
+`GpuDriver::displayport_aux`. The [Intel backend](../drivers/gpu/intel/port.rs) supports probing a
+single firmware-enabled Type-C SST scanout on selected Alder Lake-P and
+Raptor Lake-P integrated GPUs. It checks GOP ownership, active routing,
+a stable hotplug signal and AUX power before a transfer. Multiple active
+transcoders, an unpowered port or a pending hotplug event prevent a probe.
+Register simulations cover direct and tunneled AUX. Physical operation
+is unverified. AMD and NVIDIA firmware framebuffers have no AUX transport. On boot the UEFI loader checks for
 [active EDID](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/EdidActive.h)
 on the selected GOP handle only. It can forward the 128-byte base block
 of a monitor already active in firmware. This does not enable another

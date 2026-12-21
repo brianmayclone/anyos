@@ -18,6 +18,12 @@ pub(crate) mod damage;
 pub(crate) mod surface;
 #[path = "../../../../drivers/gpu/intel/display.rs"]
 pub mod intel_fb;
+#[cfg(target_arch = "x86_64")]
+#[path = "../../../../drivers/gpu/intel/aux.rs"]
+mod intel_aux;
+#[cfg(target_arch = "x86_64")]
+#[path = "../../../../drivers/gpu/intel/port.rs"]
+mod intel_port;
 pub mod nvidia_fb;
 pub mod output;
 mod svga_fifo;

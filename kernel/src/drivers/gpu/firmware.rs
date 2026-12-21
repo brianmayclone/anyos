@@ -22,6 +22,8 @@ pub(super) trait Blitter: Send {
 }
 
 struct FirmwareGpu {
+    #[cfg(target_arch = "x86_64")]
+    ports: Option<super::intel_port::Ports>,
     queue: Queue,
     blitter: Option<Box<dyn Blitter>>,
     name: &'static str,
@@ -61,6 +63,8 @@ impl FirmwareGpu {
         Some(Self {
             name,
             driver_type,
+            #[cfg(target_arch = "x86_64")]
+            ports: super::intel_port::Ports::map(pci, fb.gop_owner),
             queue: Queue::new(adapter),
             blitter: None,
             fb_phys: fb.addr,
@@ -72,6 +76,14 @@ impl FirmwareGpu {
 }
 
 impl GpuDriver for FirmwareGpu {
+    #[cfg(target_arch = "x86_64")]
+    fn displayport_aux(&mut self, output: u32) -> Option<Box<dyn super::displayport::Aux>> {
+        if output != 0 {
+            return None;
+        }
+        self.ports?.open()
+    }
+
     fn name(&self) -> &str {
         self.name
     }
