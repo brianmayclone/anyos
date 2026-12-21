@@ -2153,3 +2153,45 @@ fn tray_advertises_argb_and_scales_straight_alpha_window_art() {
     assert_eq!(pixels.iter().filter(|&&p| p!=0).count(), 128);
     assert_eq!(application_icon(32, 16, &art[4..]), [0; 256]);
 }
+
+#[test]
+fn xfixes_cursor_atom_lifetime_and_failed_changes() {
+    let mut state = State::default();
+    let mut peer = State::default();
+    peer.share_atoms(&state);
+    state.create_cursor(42, None).unwrap();
+    let mut set = req(protocol::XFIXES, 23, 16);
+    let mut get = req(protocol::XFIXES, 24, 8);
+    put32(&mut get, 4, 42);
+    put32(&mut set, 4, 42);
+    assert_eq!(id(&state.cursor_name(1, &get), 8), 0);
+    put16(&mut set, 8, 3);
+    set[12..].copy_from_slice(b"pen!");
+    assert!(state.cursor_name(2, &set).is_empty());
+    let saved = state.cursor_name(3, &get);
+    assert_eq!(word(&saved, 2), 3);
+    assert_eq!(id(&saved, 4), 1);
+    assert_eq!(id(&saved, 8), peer.atom(b"pen").unwrap());
+    assert_eq!(word(&saved, 12), 3);
+    assert_eq!(&saved[32..], b"pen\0");
+    put16(&mut set, 8, 5);
+    assert_eq!(state.cursor_name(4, &set)[1], 16);
+    assert_eq!(state.cursor_name(5, &get[..4])[1], 16);
+    put16(&mut set, 8, 1025);
+    set.resize(12 + 1028, 0);
+    assert_eq!(state.cursor_name(6, &set)[1], 11);
+    assert_eq!(state.cursor_name(3, &get), saved);
+    let mut free = req(95, 0, 8);
+    put32(&mut free, 4, 42);
+    state.handle(7, &free).unwrap();
+    let err = state.cursor_name(8, &get);
+    assert_eq!((err[1], word(&err, 8), err[10], id(&err, 4)), (6, 24, protocol::XFIXES, 42));
+    state.create_cursor(42, None).unwrap();
+    assert_eq!(id(&state.cursor_name(9, &get), 8), 0);
+    put16(&mut set, 8, 0);
+    assert!(state.cursor_name(10, &set[..12]).is_empty());
+    let empty = state.cursor_name(11, &get);
+    assert_eq!(word(&empty, 12), 0);
+    assert_ne!(id(&empty, 8), 0);
+    assert_eq!(Some(id(&empty, 8)), peer.atom(b""));
+}

@@ -1680,6 +1680,10 @@ impl Display {
                 let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());
                 send(fd, &self.selection_events.select(seq, b, valid))?;
             }
+            protocol::XFIXES if matches!(b[1], 23 | 24) => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                send(fd, &self.state.cursor_name(seq, b))?;
+            }
             protocol::XFIXES => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &self.regions.request(seq, b, self.base))?;

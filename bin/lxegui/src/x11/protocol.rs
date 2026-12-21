@@ -765,13 +765,18 @@ pub(super) fn screen_mm(pixels: u32, dpi: u32) -> u32 {
     ((pixels * 254 + dpi * 5) / (dpi * 10)).max(1)
 }
 
+struct Cursor {
+    hidden: bool,
+    name: u32,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     atoms: Rc<RefCell<Vec<Vec<u8>>>>,
     cursor_fonts: BTreeSet<u32>,
     pub(super) text_fonts: BTreeSet<u32>,
     // CreateCursor copies its mask. Clients may free the pixmap at once.
-    cursor_hidden: BTreeMap<u32, bool>,
+    cursors: BTreeMap<u32, Cursor>,
     colormaps: BTreeMap<u32, u32>,
     installed: Option<u32>,
     keys: [u8; 32],
@@ -811,19 +816,58 @@ impl State {
         xid: u32,
         mask: Option<&super::drawable::Surface>,
     ) -> Result<()> {
-        if self.cursor_hidden.len() >= 1024 {
+        if self.cursors.len() >= 1024 {
             return Err("too many cursors");
         }
         // A missing mask means every pixel is opaque.
         let hidden = mask.is_some_and(|s| {
             s.parent == 0 && s.depth == 1 && s.pixels.iter().all(|pixel| pixel & 1 == 0)
         });
-        self.cursor_hidden.insert(xid, hidden);
+        self.cursors.insert(xid, Cursor { hidden, name: 0 });
         Ok(())
     }
 
     pub(super) fn cursor_hidden(&self, xid: u32) -> bool {
-        xid != 0 && self.cursor_hidden.get(&xid) == Some(&true)
+        xid != 0 && self.cursors.get(&xid).is_some_and(|c| c.hidden)
+    }
+
+    /// XFixes 2.0 names are display atoms. The binding lives only as long
+    /// as the cursor, regardless of the lifetime of its original pixmap.
+    pub(super) fn cursor_name(&mut self, seq: u16, b: &[u8]) -> Vec<u8> {
+        let fail = |code, value| {
+            let mut e = error(seq, code, XFIXES, value);
+            put16(&mut e, 8, b[1] as u16);
+            e.to_vec()
+        };
+        let name = match b[1] {
+            23 if b.len() >= 12 => {
+                let n = word(b, 8) as usize;
+                if b.len() != 12 + n.div_ceil(4) * 4 {
+                    return fail(16, 0);
+                }
+                Some(&b[12..12 + n])
+            }
+            24 if b.len() == 8 => None,
+            _ => return fail(16, 0),
+        };
+        let xid = id(b, 4);
+        let Some(cursor) = self.cursors.get(&xid) else {
+            return fail(6, xid);
+        };
+        if let Some(name) = name {
+            let Some(atom) = self.client_atom(name, false) else {
+                return fail(11, 0);
+            };
+            self.cursors.get_mut(&xid).unwrap().name = atom;
+            Vec::new()
+        } else {
+            let name = self.name(cursor.name).unwrap_or_default();
+            let mut out = reply(seq, name.len());
+            put32(&mut out, 8, cursor.name);
+            put16(&mut out, 12, name.len() as u16);
+            out[32..32 + name.len()].copy_from_slice(&name);
+            out
+        }
     }
 
     pub(super) fn installed_colormap(&self) -> u32 {
@@ -842,12 +886,28 @@ impl State {
         }
     }
 
+    fn client_atom(&mut self, name: &[u8], only_if_exists: bool) -> Option<u32> {
+        if let Some(atom) = self.atom(name) {
+            return Some(atom);
+        }
+        if only_if_exists {
+            return Some(0);
+        }
+        if self.atoms.borrow().len() >= 4096 || name.len() > 1024 {
+            return None;
+        }
+        Some(self.add_atom(name))
+    }
+
     fn intern(&mut self, name: &[u8]) -> u32 {
-        self.atom(name).unwrap_or_else(|| {
-            let next = (PREDEFINED.len() + self.atoms.borrow().len()) as u32;
-            self.atoms.borrow_mut().push(name.to_vec());
-            next
-        })
+        self.atom(name).unwrap_or_else(|| self.add_atom(name))
+    }
+
+    fn add_atom(&mut self, name: &[u8]) -> u32 {
+        let mut atoms = self.atoms.borrow_mut();
+        let next = (PREDEFINED.len() + atoms.len()) as u32;
+        atoms.push(name.to_vec());
+        next
     }
 
     /// Xlib/Xft use the root resource database. GTK also looks for an
@@ -1011,8 +1071,10 @@ impl State {
             .iter()
             .copied()
             .chain(self.atoms.borrow().iter().map(Vec::as_slice))
-            .position(|n| n == name)
-            .map(|i| i as u32)
+            // Atom zero means None. An explicitly empty name can have a real atom.
+            .enumerate()
+            .skip(1)
+            .find_map(|(i, n)| (n == name).then_some(i as u32))
     }
 
     fn name(&self, atom: u32) -> Option<Vec<u8>> {
@@ -1236,16 +1298,7 @@ impl State {
         match b[0] {
             16 if b.len() >= 8 => {
                 let name = b.get(8..8 + word(b, 4) as usize).ok_or("short atom name")?;
-                let atom = match self.atom(name) {
-                    Some(atom) => atom,
-                    None if b[1] != 0 => 0,
-                    None if self.atoms.borrow().len() < 4096 && name.len() <= 1024 => {
-                        let next = (PREDEFINED.len() + self.atoms.borrow().len()) as u32;
-                        self.atoms.borrow_mut().push(name.to_vec());
-                        next
-                    }
-                    None => return Err("atom storage exhausted"),
-                };
+                let atom = self.client_atom(name, b[1] != 0).ok_or("atom storage exhausted")?;
                 let mut out = reply(seq, 0);
                 put32(&mut out, 8, atom);
                 Ok(Some(out))
@@ -1334,14 +1387,14 @@ impl State {
             }
             95 if b.len() == 8 => {
                 let cursor = id(b, 4);
-                Ok(self.cursor_hidden.remove(&cursor).is_none()
+                Ok(self.cursors.remove(&cursor).is_none()
                     .then(|| error(seq, 6, 95, cursor).to_vec()))
             }
             94 | 95 => Ok(Some(error(seq, 16, b[0], 0).to_vec())),
             // RecolorCursor changes RGB only. The native pointer has no
             // color override, and recoloring cannot change the cursor mask.
             96 if b.len() != 20 => Ok(Some(error(seq, 16, 96, 0).to_vec())),
-            96 if self.cursor_hidden.contains_key(&id(b, 4)) => Ok(None),
+            96 if self.cursors.contains_key(&id(b, 4)) => Ok(None),
             96 => Ok(Some(error(seq, 6, 96, id(b, 4)).to_vec())),
             // TrueColor visuals share immutable RGB ramps, but colormaps
             // from different visual depths cannot be interchanged.
