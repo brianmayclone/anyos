@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**63 app and platform combinations** · 36 Linux · 21 Windows · 6 Android
+**66 app and platform combinations** · 38 Linux · 22 Windows · 6 Android
 
 Reviewed 21 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -23,12 +23,14 @@ A portable program can earn **? / ✓**. A working installer can earn **✓ / �
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [0 A.D. 28](https://github.com/brianmayclone/anyos/issues/1185) | Linux · LXE | ? | ✓ | Played [Acropolis Bay](../assets/screenshots/anyos-0ad-lxe.png) and moved a worker with VirGL. [Edge artifacts](https://github.com/brianmayclone/anyos/issues/1327) were reported. |
+| [Atril 1.26.0-2+deb12u4](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Displayed a two-page PDF and navigated to the second page. The page counter and color marker matched. |
 | [Audacity](../tests/compat/audacity.py) | Linux · LXE | ✓ | ✓ | Played, cut and exported PCM WAV. [Recording](lxe/cli.md#audacity) remains unverified. The plug-in helper can fault on exit. |
 | [Blender 3.4.1](../tests/compat/blender.py) | Linux · LXE | ✓ | ✓ | Edited a scene and rendered it with Cycles on the CPU. The viewport used llvmpipe. |
 | [ChatGPT Desktop](https://github.com/brianmayclone/anyos/issues/20) | Linux · LXE | ✓ | ? | Sign-in screen verified. Account access and chat untested. |
 | [Claude Desktop](lxe/vendor-desktops.md) | Linux · LXE | ✓ | ? | Welcome screen and cookie choices verified. Sign-in untested. |
 | [DaVinci Resolve Free 21.2.2](lxe/grid.md#davinci-resolve-free) | Linux · LXE | ✓ | ✗ | Created a persistent timeline in the [editor](../assets/screenshots/anyos-resolve-editor.png) with shared graphics and Grid. [First-frame rendering failed](https://github.com/brianmayclone/anyos/issues/596). Playback and export are open. |
 | [DB Browser for SQLite](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Imported CSV, ran SQL, reopened a committed row and checked database integrity. |
+| [Evince 43.1-2+deb12u1](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Navigated to page two of a PDF and back. The rendered color markers matched both pages. |
 | [feh](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Viewed images and navigated with the keyboard. |
 | [Firefox ESR](../assets/screenshots/anyos-firefox-lxe.png) | Linux · LXE | ✓ | ✓ | Loaded a local page and accepted keyboard input. Firefox reported reduced protection. |
 | [Geany 1.38-1+b1](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a file from Mousepad, added a second line and saved. Both lines were verified in Mousepad and on disk. |
@@ -73,6 +75,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [0 A.D. 0.28.0](https://github.com/brianmayclone/anyos/issues/1186) | Windows · WXE | ✓ | ✓ | Trained a worker, switched fullscreen modes and played stereo audio. Requires a separate [graphics provider and runtime DLLs](wxe/ui.md). |
+| [7-Zip File Manager 26.06](https://github.com/brianmayclone/anyos/issues/1948) | Windows · WXE | ✓ | ? | The x64 EXE installer completed. The file manager opened with a dark client area. A graphical archive round trip remains unverified. |
 | [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
 | [Blender 4.5.18 LTS](../tests/compat/windows_blender.py) | Windows · WXE | ? | ✓ | The portable build rendered with Cycles on the CPU and reopened an edited project in background mode. [OpenGL 4.3 with VirGL](wxe/ui.md#blender-4518-lts-for-windows) displayed the editor and default cube. [Keyboard interaction](https://github.com/brianmayclone/anyos/issues/10) remains under test. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ? | ? | WXE checks for the Visual C++ runtime. A complete benchmark run remains unverified. |
@@ -85,7 +88,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [Microsoft Word](https://github.com/brianmayclone/anyos/issues/1202) | Windows · WXE | ✓ | ✗ | The ribbon and [File → Open](../assets/screenshots/anyos-word-open-wxe.png) appear. Opening DOCX, RTF and TXT still fails. |
 | [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | A C++ exception during startup stops the game. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Windows · WXE | ? | ✓ | Edited and saved the same scene as the Linux sample using software rendering. |
-| [Notepad++ 8.9.9.1](https://github.com/brianmayclone/anyos/issues/736) | Windows · WXE | ? | ✗ | The intact release stops at [NppConverter](https://github.com/brianmayclone/anyos/issues/786). A separate run without optional plug-ins opened a tab. |
+| [Notepad++ 8.9.9.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved and reopened two lines with the complete portable distribution. All 15 bytes matched. Menu and toolbar were missing. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✗ | Setup completed. SteamWebHelper exits and the client window stays empty. |
 | [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Windows · WXE | ? | ✓ | Rendered two pages and navigated with the keyboard. Toolbar drawing remains incomplete. |
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |

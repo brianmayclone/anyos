@@ -6,6 +6,15 @@ This round focuses on small and medium desktop programs people use to edit
 files, read documents and manage archives. We prioritize common packages and
 gaps in our test coverage. Office suites and large games have separate tests.
 
+## Test scope
+
+Each team has a target of 50 distinct applications. Count each program once
+per team, even when comparing several versions or installation methods.
+The [AVM guest checks](avm/everyday-apps.md) cover 25 Windows and 25 Linux
+applications after booting from virtual disk. Report those separately from
+the two compatibility layers. An app tested on several platforms contributes
+one result per environment.
+
 ## How we chose the first candidates
 
 These figures are a snapshot from 21 December 2026. A place in this list
