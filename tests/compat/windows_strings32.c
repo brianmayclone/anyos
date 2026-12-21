@@ -89,6 +89,13 @@ static void legacy(void) {
     if (wvsprintfA(t, "%s:%04X", narrow) != 8 || t[7] != 'A' || t[8] ||
         wvsprintfW(s, L"%s:%04d", wide) != 7 || s[1] != 'y' || s[6] != '2' || s[7])
         ExitProcess(21);
+    unsigned lang[] = {0x409};
+    if (wsprintfA(t, "%#04x.ini", 0x409) != 10 || strcmp(t, "0x0409.ini") ||
+        wvsprintfW(s, L"%#04X", lang) != 6 || s[0] != '0' || s[1] != 'X' ||
+        s[2] != '0' || s[3] != '4' || s[4] != '0' || s[5] != '9' || s[6])
+        ExitProcess(22);
+    if (wsprintfA(t, "%#04x", 0) != 6 || strcmp(t, "0x0000"))
+        ExitProcess(23);
     if (IsWindow(0) || CallWindowProcW(procedure, 1, 2, 3, 4) != 30)
         ExitProcess(14);
     FileInfo info;

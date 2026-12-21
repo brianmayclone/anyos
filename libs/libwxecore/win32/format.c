@@ -346,7 +346,7 @@ static int decimal(Buffer *b, uint64_t raw, u32 options, int precision, int widt
     return 1;
 }
 
-static int render(Buffer *b, const void *fmt, const Arg *args, u32 options) {
+static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int user32) {
     u32 pos = 0;
     int wide = b->wide;
 #define CUR unit(fmt, wide, pos)
@@ -472,7 +472,10 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options) {
             precision = 2 * sizeof(void *);
         if (sign && (negative || plus || space))
             prefix[count++] = negative ? '-' : plus ? '+' : ' ';
-        if (alt && radix == 16 && n) {
+        // USER32 counts the hexadecimal prefix outside the requested
+        // digit width. CRT printf includes it and suppresses it for zero.
+        int user_hex = user32 && alt && (ch == 'x' || ch == 'X');
+        if (alt && radix == 16 && (n || user_hex)) {
             prefix[count++] = '0';
             prefix[count++] = ch == 'x' ? 'x' : 'X';
         }
@@ -483,7 +486,7 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options) {
         if (alt && radix == 8 && (!len || digits[len - 1] != '0') && precision <= len)
             precision = len + 1;
         int zeros = precision > len ? precision - len : 0;
-        int padding = width - count - len - zeros;
+        int padding = width - (user_hex ? 0 : count) - len - zeros;
         if (padding > 0 && zero && !left && precision < 0) {
             zeros += padding;
             padding = 0;
@@ -503,7 +506,7 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options) {
 }
 
 static int format(uint64_t options, void *dst, size_t cap, size_t limit, const void *fmt, const Arg *args, int wide,
-                  int secure) {
+                  int secure, int user32) {
     Buffer b = {dst, cap, 0, wide};
     if (!fmt || (!dst && cap) || (secure && !cap) || (wide && cap > SIZE_MAX / 2)) {
         *_errno() = 22;
@@ -511,7 +514,7 @@ static int format(uint64_t options, void *dst, size_t cap, size_t limit, const v
     }
     if (secure && limit < cap)
         b.size = limit + 1;
-    if (!render(&b, fmt, args, (u32)options)) {
+    if (!render(&b, fmt, args, (u32)options, user32)) {
         put(&b, 0, 0);
         *_errno() = 22;
         return -1;
@@ -540,10 +543,10 @@ static int format(uint64_t options, void *dst, size_t cap, size_t limit, const v
 #include <stdarg.h>
 // USER32 variadic functions use cdecl, unlike their va_list counterparts.
 int WIN(wvsprintfW, 12) wvsprintfW(u16 *dst, const u16 *fmt, const Arg *args) {
-    return format(4, dst, 1024, 0, fmt, args, 1, 0);
+    return format(4, dst, 1024, 0, fmt, args, 1, 0, 1);
 }
 int WIN(wvsprintfA, 12) wvsprintfA(char *dst, const char *fmt, const Arg *args) {
-    return format(0, dst, 1024, 0, fmt, args, 0, 0);
+    return format(0, dst, 1024, 0, fmt, args, 0, 0, 1);
 }
 CRT int wsprintfW(u16 *dst, const u16 *fmt, ...) {
     va_list ap;
@@ -565,17 +568,17 @@ CRT int wsprintfA(char *dst, const char *fmt, ...) {
     CRT int __stdio_common_v##name(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale,     \
                                    const Arg *args) {                                                       \
         (void)locale;                                                                                       \
-        return format(opts, dst, cap, 0, fmt, args, wide, 0);                                               \
+        return format(opts, dst, cap, 0, fmt, args, wide, 0, 0);                                               \
     }                                                                                                       \
     CRT int __stdio_common_v##name##_s(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale, \
                                        const Arg *args) {                                                   \
         (void)locale;                                                                                       \
-        return format(opts, dst, cap, cap, fmt, args, wide, 1);                                             \
+        return format(opts, dst, cap, cap, fmt, args, wide, 1, 0);                                             \
     }
 #ifndef _M_IX86
 // Legacy Microsoft snprintf semantics allow an exact fit without a terminator.
 CRT int _vsnprintf(char *dst, size_t cap, const char *fmt, const Arg *args) {
-    return format(1, dst, cap, 0, fmt, args, 0, 0);
+    return format(1, dst, cap, 0, fmt, args, 0, 0, 0);
 }
 CRT int _snprintf(char *dst, size_t cap, const char *fmt, ...) {
     va_list ap;
@@ -585,7 +588,7 @@ CRT int _snprintf(char *dst, size_t cap, const char *fmt, ...) {
     return n;
 }
 CRT int _vscprintf(const char *fmt, const Arg *args) {
-    return format(0, NULL, 0, 0, fmt, args, 0, 0);
+    return format(0, NULL, 0, 0, fmt, args, 0, 0, 0);
 }
 #endif
 FORMAT(sprintf, char, 0)
@@ -593,12 +596,12 @@ FORMAT(swprintf, u16, 1)
 CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, size_t cap, size_t limit, const char *fmt,
                                    void *locale, const Arg *args) {
     (void)locale;
-    return format(opts, dst, cap, limit, fmt, args, 0, 1);
+    return format(opts, dst, cap, limit, fmt, args, 0, 1, 0);
 }
 CRT int __stdio_common_vsnwprintf_s(uint64_t opts, u16 *dst, size_t cap, size_t limit, const u16 *fmt, void *locale,
                                     const Arg *args) {
     (void)locale;
-    return format(opts, dst, cap, limit, fmt, args, 1, 1);
+    return format(opts, dst, cap, limit, fmt, args, 1, 1, 0);
 }
 
 // Secure CRT integer conversions use a sign only for signed decimal.
@@ -811,7 +814,7 @@ static int message(Buffer *b, const u16 *s, u32 flags, const Arg *args, int ansi
             spec[i] = type;
             p += 2;
         }
-        if (!render(b, spec, values + slot - 1, ansi ? 0 : 4))
+        if (!render(b, spec, values + slot - 1, ansi ? 0 : 4, 0))
             return 0;
     }
     return 0;
