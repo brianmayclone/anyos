@@ -346,7 +346,7 @@ fn main() -> Status {
     // -- Step 1: Set up GOP framebuffer ---------------------------------------
     serial_print("[UEFI] Querying GOP...\n");
     let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>().expect("GOP not available");
-    let (gop_pci, intel) = gop_location(gop_handle).unwrap_or(([0; 3], false));
+    let (gop_handle, gop_pci, intel) = display_owner(gop_handle);
     let (fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format) = setup_gop(gop_handle, intel);
     serial_print("[UEFI] Framebuffer: ");
     serial_print_hex(fb_addr);
@@ -354,6 +354,10 @@ fn main() -> Status {
     serial_print_hex(fb_width as u64);
     serial_print("x");
     serial_print_hex(fb_height as u64);
+    serial_print(" pitch=");
+    serial_print_hex(fb_pitch as u64);
+    serial_print(" owner=");
+    serial_print_hex(u32::from_be_bytes([0, gop_pci[0], gop_pci[1], gop_pci[2]]) as u64);
     serial_print("\n");
 
     let selected_entry = run_boot_menu(fb_addr, fb_width, fb_height, fb_pitch, fb_format);
@@ -607,6 +611,48 @@ fn active_edid(handle: Handle) -> Option<[u8; 128]> {
         && base.iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) == 0).then_some(base)
 }
 
+// A virtual console GOP may lack a PCI device path. Only follow it to a
+// unique Intel GOP if both already display the very same linear buffer.
+fn display_owner(console: Handle) -> (Handle, [u8; 3], bool) {
+    if let Some((owner, intel)) = gop_location(console) {
+        return (console, owner, intel);
+    }
+    let unknown = (console, [0; 3], false);
+    let Some(base) = current_buffer(console) else { return unknown };
+    let mut matched = None;
+    for handle in boot::find_handles::<GraphicsOutput>().unwrap_or_default() {
+        if handle == console || current_buffer(handle) != Some(base) {
+            continue;
+        }
+        let Some((owner, true)) = gop_location(handle) else { return unknown };
+        if matched.is_some() {
+            return unknown;
+        }
+        matched = Some((handle, owner, true));
+    }
+    matched.unwrap_or(unknown)
+}
+
+fn current_buffer(handle: Handle) -> Option<(u64, usize, (usize, usize), PixelFormat)> {
+    let params = boot::OpenProtocolParams {
+        handle,
+        agent: boot::image_handle(),
+        controller: None,
+    };
+    // No intervening firmware calls while borrowing the protocol. Only
+    // inspect mode metadata, never read or write the framebuffer here.
+    let mut protocol = unsafe {
+        boot::open_protocol::<GraphicsOutput>(params, boot::OpenProtocolAttributes::GetProtocol).ok()?
+    };
+    let gop = protocol.get_mut()?;
+    let info = gop.current_mode_info();
+    if !matches!(info.pixel_format(), PixelFormat::Bgr | PixelFormat::Rgb) {
+        return None;
+    }
+    let base = gop.frame_buffer().as_mut_ptr() as u64;
+    (base != 0).then_some((base, info.stride(), info.resolution(), info.pixel_format()))
+}
+
 fn gop_location(gop: Handle) -> Option<([u8; 3], bool)> {
     use uefi::proto::device_path::DevicePath;
     let params = |handle| boot::OpenProtocolParams {
@@ -629,6 +675,18 @@ fn gop_location(gop: Handle) -> Option<([u8; 3], bool)> {
     let intel = owner == [0xb7, 0, 0x10]
         && unsafe { (io.read)(io, 2, 0, 1, &mut id) } == Status::SUCCESS
         && id as u16 == 0x8086;
+    if intel {
+        serial_print("[UEFI] Intel GOP PCI ID=");
+        serial_print_hex(id as u64);
+        for (reg, label) in [(4, " command="), (0x18, " BAR2="), (0x1c, " BAR3=")] {
+            let mut value = 0;
+            if unsafe { (io.read)(io, 2, reg, 1, &mut value) } == Status::SUCCESS {
+                serial_print(label);
+                serial_print_hex(if reg == 4 { value as u16 as u64 } else { value as u64 });
+            }
+        }
+        serial_print("\n");
+    }
     Some((owner, intel))
 }
 
