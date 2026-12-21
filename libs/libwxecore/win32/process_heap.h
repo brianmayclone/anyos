@@ -15,7 +15,7 @@ DISPATCH_IMPORT void *memcpy(void *, const void *, size_t);
 // Each size class has the same virtual extent. VirtualAlloc supplies
 // zero-filled pages on demand. Physical storage grows with the high-water
 // mark of each class, including the out-of-line slot records.
-enum { BIN_BYTES = 64 << 20, CHUNK = 1 << 20, MIN_BLOCK = 32, BIN_COUNT = 10,
+enum { ARENAS = 4, BIN_BYTES = 64 << 20, CHUNK = 1 << 20, MIN_BLOCK = 32, BIN_COUNT = 10,
        MAX_BLOCK = MIN_BLOCK << (BIN_COUNT - 1) };
 #define FREE_SLOT 0x80000000u
 typedef struct {
@@ -28,7 +28,7 @@ typedef struct {
     // Live slots store their requested byte count. A free slot stores
     // FREE_SLOT plus the one-based index of the next slot (0 ends the list).
     // Each successive class has half as many slots as its predecessor.
-    u32 records[2 * (BIN_BYTES / MIN_BLOCK)];
+    _Alignas(4096) u32 records[2 * (BIN_BYTES / MIN_BLOCK)];
 } SmallHeap;
 
 static u32 *slot_records(SmallHeap *heap, u32 cls) {
@@ -36,8 +36,8 @@ static u32 *slot_records(SmallHeap *heap, u32 cls) {
     return heap->records + (total - (total >> cls));
 }
 
-static SmallHeap *small_heap;
-static u32 creating_heap;
+static SmallHeap *arenas[ARENAS];
+static u32 creating_heap[ARENAS];
 
 static void lock_bin(HeapBin *bin) {
     unsigned spins = 0;
@@ -59,10 +59,14 @@ static void unlock_bin(HeapBin *bin) {
 }
 
 static SmallHeap *heap_for(const void *p) {
-    SmallHeap *heap = __atomic_load_n(&small_heap, __ATOMIC_ACQUIRE);
-    if (!heap || (uintptr_t)p - (uintptr_t)heap >= sizeof heap->bytes)
-        return NULL;
-    return heap;
+    for (unsigned i = 0; i < ARENAS; ++i) {
+        SmallHeap *heap = __atomic_load_n(&arenas[i], __ATOMIC_ACQUIRE);
+        if (!heap)
+            break;
+        if ((uintptr_t)p - (uintptr_t)heap < sizeof heap->bytes)
+            return heap;
+    }
+    return NULL;
 }
 
 // Inspect and optionally update a live slot under its own bin lock. A
@@ -76,7 +80,8 @@ static size_t slot_size(SmallHeap *heap, const void *p, int drop, size_t resize)
     HeapBin *bin = &heap->bins[cls];
     u32 *records = slot_records(heap, cls);
     lock_bin(bin);
-    u32 size = records[slot];
+    // The metadata of a never-issued slot may still be reserved.
+    u32 size = slot < bin->next ? records[slot] : 0;
     if (size & FREE_SLOT)
         size = 0;
     if (drop && size) {
@@ -102,27 +107,29 @@ CRT void *PoolAlloc(size_t size) {
     // own mappings to avoid reserving an unnecessary fourth page.
     if (size > MAX_BLOCK || (size > 2 * 4096 && size <= 3 * 4096))
         return WxeRawAlloc(size);
-    SmallHeap *heap = __atomic_load_n(&small_heap, __ATOMIC_ACQUIRE);
+    u32 cls = 0;
+    while (((size_t)MIN_BLOCK << cls) < size)
+        ++cls;
+    u32 stride = MIN_BLOCK << cls;
+    unsigned arena = 0;
+retry:;
+    SmallHeap *heap = __atomic_load_n(&arenas[arena], __ATOMIC_ACQUIRE);
     if (!heap) {
         // Do not block concurrent or reentrant calls during initialization.
-        if (__atomic_exchange_n(&creating_heap, 1, __ATOMIC_ACQUIRE))
+        if (__atomic_exchange_n(&creating_heap[arena], 1, __ATOMIC_ACQUIRE))
             return WxeRawAlloc(size);
-        // Preserve the address layout and commit only the metadata now.
-        // Slot data follows its high-water mark by one chunk at most.
+        // Commit just the bin headers. Large scenes can exhaust smaller bins
+        // and otherwise serialize every subsequent request on the kernel heap.
         heap = VirtualAlloc(NULL, sizeof *heap, 0x2000, 4);
-        if (!heap || !VirtualAlloc(heap->bins, sizeof *heap - sizeof heap->bytes, 0x1000, 4)) {
+        if (!heap || !VirtualAlloc(heap->bins, sizeof heap->bins, 0x1000, 4)) {
             if (heap)
                 VirtualFree(heap, 0, 0x8000);
             // Allow a later call to retry after transient memory pressure.
-            __atomic_store_n(&creating_heap, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&creating_heap[arena], 0, __ATOMIC_RELEASE);
             return WxeRawAlloc(size);
         }
-        __atomic_store_n(&small_heap, heap, __ATOMIC_RELEASE);
+        __atomic_store_n(&arenas[arena], heap, __ATOMIC_RELEASE);
     }
-    u32 cls = 0;
-    while ((MIN_BLOCK << cls) < size)
-        ++cls;
-    u32 stride = MIN_BLOCK << cls;
     HeapBin *bin = &heap->bins[cls];
     u32 *records = slot_records(heap, cls);
     lock_bin(bin);
@@ -133,9 +140,18 @@ CRT void *PoolAlloc(size_t size) {
     } else {
         if (bin->next == BIN_BYTES / stride) {
             unlock_bin(bin);
+            if (++arena < ARENAS)
+                goto retry;
             return WxeRawAlloc(size);
         }
         slot = bin->next;
+        // Each record page is exclusive to its class. Commit before publishing
+        // next so that a failed data commit leaves no visible slot behind.
+        if (slot % (4096 / sizeof *records) == 0 &&
+            !VirtualAlloc(records + slot, 4096, 0x1000, 4)) {
+            unlock_bin(bin);
+            return WxeRawAlloc(size);
+        }
         if (slot * stride % CHUNK == 0 &&
             !VirtualAlloc(&heap->bytes[cls][slot * stride], CHUNK, 0x1000, 4)) {
             unlock_bin(bin);
@@ -174,7 +190,7 @@ CRT void *PoolRealloc(void *p, size_t size) {
     // Keep shrinks and growth within a committed slot independent of
     // other bins. A later regrowth must not expose the truncated tail.
     u32 cls = ((uintptr_t)p - (uintptr_t)heap) / BIN_BYTES;
-    if (size <= (MIN_BLOCK << cls)) {
+    if (size <= ((size_t)MIN_BLOCK << cls)) {
         for (size_t j = old; j < size; ++j)
             ((uint8_t *)p)[j] = 0;
         return p;

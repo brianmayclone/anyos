@@ -252,9 +252,10 @@ It also owns user-mode helpers that many CRTs expect:
 - loader-list helpers used by `GetModuleHandleW` and `GetProcAddress`
 
 Win64 CRT, RTL and Win32 heap functions share a process-local allocator.
-It reserves a contiguous address range for ten size classes (32 bytes to
-16 KiB, up to 64 MiB per class) and commits 16 MiB of slot records at
-initialization. Each class commits data in 1 MiB increments. The heap
+Each arena reserves 64 MiB per size class (ten classes from 32 bytes to
+16 KiB). The allocator reserves another arena only when a class fills,
+up to four arenas per process. Initially it commits only the bin headers.
+Slot records grow in 4 KiB pages and data in 1 MiB increments. The heap
 retains these pages for reuse until the process exits. Each reused block
 is cleared for the requested length. Heap size queries report that length.
 Resizing a pooled allocation within its slot preserves the address. Growing
@@ -262,7 +263,7 @@ a previously shortened block clears the newly visible bytes.
 
 The kernel services requests larger than 16 KiB and requests that would
 round three pages up to four. It also handles allocations during pool
-initialization, when a class fills or when a reservation or commit fails.
+initialization, when a class fills all four arenas or when a reservation or commit fails.
 PE32 keeps its existing allocator.
 
 Current WXE NT service IDs are fixed by the `win10_19041` WXE profile:
