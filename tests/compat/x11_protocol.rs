@@ -2520,6 +2520,39 @@ fn managed_recenter_respects_dock_and_native_title_bar() {
 }
 
 #[test]
+fn pointer_controls_are_display_local_and_preserve_fractional_motion() {
+    let mut state = State::default();
+    let mut client = State::default();
+    client.share_atoms(&state);
+    let read = |s: &mut State| s.handle(9, &req(106, 0, 4)).unwrap().unwrap();
+    let default = read(&mut state);
+    assert_eq!(default.len(), 32);
+    assert_eq!(&default[8..14], &[1, 0, 1, 0, 0, 0]);
+    let mut change = req(105, 0, 12);
+    change[10..].fill(1);
+    put16(&mut change, 4, 3);
+    put16(&mut change, 6, 2);
+    put16(&mut change, 8, 3);
+    assert!(client.handle(1, &change).unwrap().is_none());
+    assert_eq!(&read(&mut state)[8..14], &change[4..10]);
+    assert_eq!(read(&mut State::default()), default);
+    assert_eq!(state.pointer_delta(1, 1), (1, 1));
+    assert_eq!(state.pointer_delta(-3, 5), (-4, 7));
+    assert_eq!(client.pointer_delta(-3, 5), (-5, 8));
+    let snapshot = read(&mut state);
+    for (field, value) in [(4, 0xfffe), (6, 0), (8, 0x8000), (10, 2)] {
+        let mut bad = change.clone();
+        put16(&mut bad, field, value);
+        assert_eq!(client.handle(2, &bad).unwrap().unwrap()[1], 2);
+        assert_eq!(read(&mut state), snapshot);
+    }
+    assert_eq!(client.handle(3, &req(106, 0, 8)).unwrap().unwrap()[1], 16);
+    change[4..10].fill(0xff);
+    assert!(client.handle(4, &change).unwrap().is_none());
+    assert_eq!(read(&mut state), default);
+}
+
+#[test]
 fn keyboard_controls_are_shared_by_clients_but_scoped_to_the_display() {
     let mut state = State::default();
     let mut client = State::default();

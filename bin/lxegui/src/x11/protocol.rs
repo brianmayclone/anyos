@@ -783,8 +783,69 @@ pub(super) struct State {
     installed: Option<u32>,
     keys: [u8; 32],
     keyboard: Rc<RefCell<keyboard::Controls>>,
+    pointer_control: Rc<RefCell<PointerControl>>,
     properties: BTreeMap<(u32, u32), Property>,
     settings_serial: u32,
+}
+
+// Controls belong to the virtual display. Native absolute positions are
+// already adjusted by the desktop and XI raw events must stay unscaled.
+#[derive(Clone, Copy)]
+struct PointerControl {
+    numerator: u16,
+    denominator: u16,
+    threshold: u16,
+    remainder: [i64; 2],
+}
+
+impl Default for PointerControl {
+    fn default() -> Self {
+        Self { numerator: 1, denominator: 1, threshold: 0, remainder: [0; 2] }
+    }
+}
+
+impl PointerControl {
+    fn request(&mut self, seq: u16, b: &[u8]) -> Option<Vec<u8>> {
+        let fail = |code, value| Some(error(seq, code, b[0], value).to_vec());
+        if b.len() != if b[0] == 106 { 4 } else { 12 } {
+            return fail(16, 0);
+        }
+        if b[0] == 106 {
+            let mut out = reply(seq, 0);
+            put16(&mut out, 8, self.numerator);
+            put16(&mut out, 10, self.denominator);
+            put16(&mut out, 12, self.threshold);
+            return Some(out);
+        }
+        let mut next = *self;
+        if b[10] > 1 || b[11] > 1 {
+            return fail(2, b[10].max(b[11]) as u32);
+        }
+        if b[10] != 0 {
+            let num = coord(b, 4);
+            let den = coord(b, 6);
+            if num < -1 {
+                return fail(2, num as u32);
+            }
+            if den < -1 || den == 0 {
+                return fail(2, den as u32);
+            }
+            next.numerator = if num == -1 { 1 } else { num as u16 };
+            next.denominator = if den == -1 { 1 } else { den as u16 };
+        }
+        if b[11] != 0 {
+            let threshold = coord(b, 8);
+            if threshold < -1 {
+                return fail(2, threshold as u32);
+            }
+            next.threshold = threshold.max(0) as u16;
+        }
+        if b[10] != 0 || b[11] != 0 {
+            next.remainder = [0; 2];
+            *self = next;
+        }
+        None
+    }
 }
 
 impl State {
@@ -793,6 +854,21 @@ impl State {
     pub(super) fn share_atoms(&mut self, display: &Self) {
         self.atoms = display.atoms.clone();
         self.keyboard = display.keyboard.clone();
+        self.pointer_control = display.pointer_control.clone();
+    }
+
+    pub(super) fn pointer_delta(&self, x: i32, y: i32) -> (i32, i32) {
+        let mut ctl = self.pointer_control.borrow_mut();
+        if x.unsigned_abs().saturating_add(y.unsigned_abs()) < ctl.threshold as u32 {
+            return (x, y);
+        }
+        let mut scale = |i: usize, delta: i32| {
+            let n = delta as i64 * ctl.numerator as i64 + ctl.remainder[i];
+            let den = ctl.denominator as i64;
+            ctl.remainder[i] = n % den;
+            (n / den).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+        };
+        (scale(0, x), scale(1, y))
     }
 
     pub(super) fn suppress_repeat(&self, code: u8) -> bool {
@@ -1525,6 +1601,7 @@ impl State {
                 Ok(Some(out))
             }
             102 | 103 => Ok(self.keyboard.borrow_mut().request(seq, b)),
+            105 | 106 => Ok(self.pointer_control.borrow_mut().request(seq, b)),
             // Bell carries a signed percentage adjustment. The virtual
             // keyboard is silent, but clients still expect X11 validation.
             104 => {

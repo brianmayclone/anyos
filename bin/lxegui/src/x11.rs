@@ -684,6 +684,7 @@ impl Display {
                 let (x, y) = if kind == 6 && view.locked.get() {
                     // Locked motion already arrives in physical pixels.
                     // Recenter warps change only the private X11 position.
+                    let (x, y) = self.state.pointer_delta(x, y);
                     (
                         (self.pointer.0 - main.x).saturating_add(x).clamp(-32768, 32767),
                         (self.pointer.1 - main.y).saturating_add(y).clamp(-32768, 32767),
@@ -1643,7 +1644,7 @@ impl Display {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=104 | 112 | 119 => {
+            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=106 | 112 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                     if reply.first() == Some(&0) {
