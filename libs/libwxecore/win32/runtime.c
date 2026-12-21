@@ -604,6 +604,31 @@ void WIN(DeleteCriticalSection, 4) DeleteCriticalSection(CS *c) {
 }
 #include "../crt_exit.h"
 
+// The legacy DLL CRT owns a pair of cursors, without a capacity field.
+// It calls and frees these entries itself at module detach.
+CRT Init __dllonexit(Init fn, Init **first, Init **last) {
+    if (!fn || !first || !last || first == last)
+        return NULL;
+    EnterCriticalSection(&exit_guard);
+    uintptr_t begin = U(*first), end = U(*last);
+    Init result = NULL;
+    if ((begin || !end) && end >= begin && !((end | begin) % sizeof(Init)) &&
+        end - begin <= SIZE_MAX - sizeof(Init)) {
+        size_t used = (end - begin) / sizeof(Init);
+        Init *table = realloc(*first, (used + 1) * sizeof(Init));
+        if (table) {
+            table[used] = fn;
+            *first = table;
+            *last = table + used + 1;
+            result = fn;
+        }
+    }
+    LeaveCriticalSection(&exit_guard);
+    return result;
+}
+CRT Init _onexit(Init fn) { return _crt_atexit(fn) == 0 ? fn : NULL; }
+CRT __declspec(noreturn) int _purecall(void) { abort(); }
+
 // x86 instruction and data caches are coherent. Serialize local instruction
 // fetch after writes, without changing page permissions or reading the range.
 int WIN(FlushInstructionCache, 12) FlushInstructionCache(u32 process, const void *address, u32 size) {
