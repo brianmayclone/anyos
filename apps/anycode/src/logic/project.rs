@@ -137,7 +137,7 @@ pub struct NpmScript {
 
 pub struct Project {
     pub entry_path: String,
-    pub dotnet_project: Option<String>,
+    pub dotnet: Option<super::workspace::DotnetTargets>,
     pub root: String,
     pub project_type: ProjectType,
     pub name: String,
@@ -184,6 +184,27 @@ impl BuildConfiguration {
 }
 
 impl Project {
+    /// Preserve a solution's editor session when reopening a nested target.
+    /// A removed reference falls back to opening the project on its own.
+    pub fn resume(entry: &str, session: &str) -> Self {
+        if !session.is_empty() && path::parent(entry) != session && super::workspace::dotnet(entry)
+        {
+            if let Some(name) = super::workspace::relative(entry, session) {
+                let mut project = Self::open(session);
+                if project
+                    .dotnet
+                    .as_ref()
+                    .is_some_and(|targets| targets.names.iter().any(|n| n == &name[1..]))
+                {
+                    project.entry_path = String::from(entry);
+                    project.refresh();
+                    return project;
+                }
+            }
+        }
+        Self::open(entry)
+    }
+
     /// Open a folder as a project — auto-detects type and parses metadata.
     pub fn open(root_path: &str) -> Self {
         let chosen = path::basename(root_path);
@@ -198,10 +219,10 @@ impl Project {
         } else {
             root.clone()
         };
-        let (project_type, dotnet_project) = classify(&root, &entry_path);
+        let (project_type, dotnet) = classify(&root, &entry_path);
         let mut proj = Self {
             entry_path,
-            dotnet_project,
+            dotnet,
             root: root.clone(),
             project_type,
             name: String::from(path::basename(&root)),
@@ -224,8 +245,8 @@ impl Project {
     }
 
     pub fn display_context(&self) -> String {
-        if let Some(name) = &self.dotnet_project {
-            return format!(".NET · {}", name);
+        if let Some(targets) = &self.dotnet {
+            return format!(".NET · {}", targets.selected().unwrap_or("Choose a target"));
         }
         if self.project_type == ProjectType::RustFolder {
             return format!(
@@ -265,7 +286,7 @@ impl Project {
 
     /// Re-scan project metadata (e.g. after file changes).
     pub fn refresh(&mut self) {
-        (self.project_type, self.dotnet_project) = classify(&self.root, &self.entry_path);
+        (self.project_type, self.dotnet) = classify(&self.root, &self.entry_path);
         self.build_type = match self.project_type {
             ProjectType::Make | ProjectType::CMake => BuildType::Make,
             _ => BuildType::SingleFile,
@@ -804,8 +825,13 @@ pub fn valid_entry(path: &str) -> bool {
         || (super::workspace::manifest(path::basename(path)) && path::exists(path))
 }
 
-fn classify(root: &str, entry: &str) -> (ProjectType, Option<String>) {
-    let selected = (root != entry).then(|| path::basename(entry));
+fn classify(root: &str, entry: &str) -> (ProjectType, Option<super::workspace::DotnetTargets>) {
+    let selected = (root != entry).then(|| {
+        entry
+            .strip_prefix(root)
+            .unwrap_or(entry)
+            .trim_start_matches('/')
+    });
     let name = super::workspace::select_entry(
         selected,
         |n| path::exists(&path::join(root, n)),
@@ -815,22 +841,79 @@ fn classify(root: &str, entry: &str) -> (ProjectType, Option<String>) {
         Some("Cargo.toml") => ProjectType::Cargo,
         Some("CMakeLists.txt") => ProjectType::CMake,
         Some("package.json") => ProjectType::NodeJS,
-        Some(n) if super::workspace::dotnet(n) => return (ProjectType::Generic, name),
+        Some(n) if super::workspace::dotnet(n) => {
+            let names = dotnet_candidates(root);
+            let targets = super::workspace::DotnetTargets::from_files(names, selected);
+            return (ProjectType::Generic, Some(targets));
+        }
         Some(_) => ProjectType::Make,
         None => detect_project_type(root),
     };
     (kind, None)
 }
 
-fn dotnet_in(root: &str) -> Option<String> {
-    let mut names: Vec<_> = anyos_std::fs::read_dir(root)
-        .ok()?
+// Read only explicitly referenced projects, without walking source trees.
+// Bound the work on opening large folders. Open Project remains available
+// for outside references or for manifests above these limits.
+fn dotnet_candidates(root: &str) -> Vec<String> {
+    use super::workspace::{sln_projects, solution_project};
+    let mut names: Vec<_> = dotnet_files(root).collect();
+    let mut budget = 512 * 1024;
+    let mut refs = Vec::new();
+    for solution in names
+        .iter()
+        .filter(|n| !n.to_ascii_lowercase().ends_with(".csproj"))
+        .take(16)
+    {
+        let file = path::join(root, solution);
+        let mut stat = [0; 7];
+        if anyos_std::fs::stat(&file, &mut stat) == u32::MAX || stat[1] > budget {
+            continue;
+        }
+        budget -= stat[1];
+        let Ok(text) = anyos_std::fs::read_to_string(&file) else {
+            continue;
+        };
+        if solution.to_ascii_lowercase().ends_with(".sln") {
+            refs.extend(sln_projects(&text).take(128));
+        } else if text.matches('<').count() <= 512 {
+            if let Ok(doc) = anyos_std::xml::Document::parse(text.trim_start_matches('\u{feff}')) {
+                let mut pending = vec![&doc.root];
+                while let Some(element) = pending.pop() {
+                    if element.name() == "Project" {
+                        if let Some(name) = element.attr("Path").and_then(solution_project) {
+                            refs.push(name);
+                        }
+                    }
+                    pending.extend(element.child_elements());
+                }
+            }
+        }
+    }
+    refs.sort();
+    refs.dedup();
+    names.extend(
+        refs.into_iter()
+            .filter(|n| n.contains('/'))
+            .take(128)
+            .filter(|n| {
+                let file = path::join(root, n);
+                path::exists(&file) && !path::is_directory(&file)
+            }),
+    );
+    names
+}
+
+fn dotnet_files(root: &str) -> impl Iterator<Item = String> {
+    anyos_std::fs::read_dir(root)
         .into_iter()
+        .flatten()
         .filter(|e| !e.is_dir() && super::workspace::dotnet(&e.name))
         .map(|e| e.name)
-        .collect();
-    names.sort_by_key(|n| (n.to_ascii_lowercase().ends_with(".csproj"), n.clone()));
-    names.into_iter().next()
+}
+
+fn dotnet_in(root: &str) -> Option<String> {
+    dotnet_files(root).next()
 }
 
 fn has_project_marker(root: &str) -> bool {

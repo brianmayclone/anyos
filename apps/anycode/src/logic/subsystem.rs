@@ -18,32 +18,41 @@ pub fn linux(tool: &str) -> bool {
         && file(&format!("{LINUX}/usr/bin/{tool}"))
 }
 
-pub fn sdk() -> bool {
+pub fn missing_sdk() -> Option<&'static str> {
     let dir = format!("{WINDOWS}/Program Files/dotnet/sdk");
-    file("/System/bin/wxe")
-        && file(&format!("{WINDOWS}{DOTNET}"))
+    let wxe = file("/System/bin/wxe");
+    let host = wxe && file(&format!("{WINDOWS}{DOTNET}"));
+    let installed = host
         && anyos_std::fs::read_dir(&dir).is_ok_and(|mut list| {
             list.any(|e| {
                 e.is_dir()
                     && !e.name.starts_with('.')
                     && file(&format!("{dir}/{}/dotnet.dll", e.name))
+                    && file(&format!("{dir}/{}/MSBuild.dll", e.name))
             })
-        })
+        });
+    sdk_hint(wxe, host, installed)
 }
 
 pub fn managed(project: &Project) -> bool {
-    project.dotnet_project.is_some() || project.root.starts_with("/System/var/lxe/rootfs/")
+    project.dotnet.is_some() || project.root.starts_with("/System/var/lxe/rootfs/")
 }
 
 pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> {
     use TaskCategory::*;
     let root = &project.root;
-    if let Some(name) = &project.dotnet_project {
-        if relative(root, WINDOWS).is_none() {
-            return Some("Open the project inside WXE drive C to build.");
+    if let Some(targets) = &project.dotnet {
+        if targets.names.is_empty() {
+            return Some("No .NET target found. Open a project or solution file.");
         }
-        if !sdk() {
-            return Some("Install the .NET SDK in WXE to build.");
+        let Some(name) = targets.selected() else {
+            return Some("Choose a .NET project or solution in the toolbar.");
+        };
+        if relative(root, WINDOWS).is_none() {
+            return Some("Open a project under /System/var/wxe/drive_c to build.");
+        }
+        if let Some(hint) = missing_sdk() {
+            return Some(hint);
         }
         for (category, label) in [(Build, "Build"), (Run, "Run")] {
             if let Some(args) = dotnet_command(root, name, category == Run) {

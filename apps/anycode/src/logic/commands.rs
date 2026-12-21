@@ -3802,6 +3802,13 @@ pub fn set_build_configuration(config: project::BuildConfiguration) {
 pub fn refresh_run_config_selector() {
     let s = app();
     let dropdown = &s.toolbar.run_config;
+    if let Some(targets) = s.current_project.as_ref().and_then(|p| p.dotnet.as_ref()) {
+        dropdown.set_tooltip("Choose a .NET solution to build or a project to build and run");
+        dropdown.set_items(&targets.items());
+        dropdown.set_selected_index(targets.selected_index());
+        return;
+    }
+    dropdown.set_tooltip("Active run configuration");
     if s.current_project.is_none() {
         dropdown.set_text("No project open");
         dropdown.set_state(0);
@@ -3817,6 +3824,31 @@ pub fn select_run_config_from_toolbar(index: usize) {
         s.status.set_analysis_status("Open a project first");
         refresh_run_config_selector();
         update_action_state();
+        return;
+    }
+    if let Some(project) = s.current_project.as_mut().filter(|p| p.dotnet.is_some()) {
+        let Some(targets) = project.dotnet.as_ref() else {
+            return;
+        };
+        let Some(name) = targets.choice(index) else {
+            return;
+        };
+        if Some(name) == targets.selected() || s.build_process.is_some() {
+            return;
+        }
+        let entry = path::join(&project.root, name);
+        if !path::exists(&entry) {
+            refresh_project_metadata();
+            update_status();
+            return;
+        }
+        // Switching build targets keeps all open editors and unsaved buffers.
+        project.entry_path = entry.clone();
+        s.config.last_project = entry.clone();
+        s.config.push_recent_project(&entry);
+        persist_session();
+        refresh_project_metadata();
+        update_status();
         return;
     }
     if let Some(task_idx) = s.task_mgr.run_task_index_for_dropdown(index) {

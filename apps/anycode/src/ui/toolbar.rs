@@ -160,7 +160,8 @@ impl AppToolbar {
         }
     }
 
-    pub fn fit(&self, width: u32, workspace: bool, project: bool, running: bool) {
+    pub fn fit(&self, width: u32, workspace: bool, dotnet: bool, project: bool, running: bool) {
+        let project = project || dotnet;
         self.btn_save.set_visible(workspace);
         self.btn_save_all.set_visible(workspace && width >= 660);
         self.separator.set_visible(workspace);
@@ -168,17 +169,17 @@ impl AppToolbar {
             .set_visible(workspace && !project && !running && width >= 580);
         self.btn_build.set_visible(project);
         self.btn_run.set_visible(project);
-        self.btn_debug.set_visible(project);
+        self.btn_debug.set_visible(project && !dotnet);
         self.run_config
-            .set_visible(project && width >= if running { 874 } else { 734 });
+            .set_visible(dotnet || (project && width >= if running { 874 } else { 734 }));
         self.debug_profile
-            .set_visible(project && width >= if running { 980 } else { 850 });
+            .set_visible(project && !dotnet && width >= if running { 980 } else { 850 });
         self.btn_run_config
-            .set_visible(project && (!running || width >= 640));
+            .set_visible(project && !dotnet && (!running || width >= 640));
         self.btn_stop.set_visible(running);
-        self.btn_debug_continue.set_visible(running);
-        self.btn_debug_pause.set_visible(running);
-        self.btn_debug_step.set_visible(running);
+        self.btn_debug_continue.set_visible(running && !dotnet);
+        self.btn_debug_pause.set_visible(running && !dotnet);
+        self.btn_debug_step.set_visible(running && !dotnet);
         self.btn_split.set_visible(workspace && width >= 680);
         self.btn_inspector.set_visible(workspace);
         self.btn_output.set_visible(workspace);

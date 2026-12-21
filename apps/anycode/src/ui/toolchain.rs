@@ -43,6 +43,7 @@ pub fn build() -> ui::ScrollView {
     line.set_size(200, 1);
     line.set_margin(16, 0, 16, 0);
     body.add(&line);
+    let sdk_hint = subsystem::missing_sdk();
     let mut groups = alloc::vec![
         (
             "anyOS",
@@ -56,8 +57,8 @@ pub fn build() -> ui::ScrollView {
             "Windows  ·  WXE",
             alloc::vec![(
                 "C#  ·  .NET SDK",
-                "Install the .NET SDK in WXE, including dotnet.dll.",
-                subsystem::sdk()
+                sdk_hint.unwrap_or("Windows .NET SDK"),
+                sdk_hint.is_none()
             )]
         ),
     ];

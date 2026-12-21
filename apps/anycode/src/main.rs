@@ -211,7 +211,11 @@ fn build_and_run(
 
     // ── Project setup ──
     let current_project = open_folder.as_deref().map(|folder| {
-        let project = project::Project::open(folder);
+        let project = if folder == config.last_project {
+            project::Project::resume(folder, &config.session_project)
+        } else {
+            project::Project::open(folder)
+        };
         sidebar.populate(&project.root);
         project
     });
