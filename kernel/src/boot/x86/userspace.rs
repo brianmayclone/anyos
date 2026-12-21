@@ -60,7 +60,10 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     }
     if !skip_pad && (cfg!(feature = "acpi-pad-guest-test") || drivers::input::i2c_hid::has_controller()) {
         task::scheduler::spawn(drivers::input::i2c_hid::worker, 50, "i2c_hid");
-    } else if crate::arch::x86::pad_aml::has_usb4() || crate::arch::x86::acpi_pm::has_power_methods() {
+    } else if crate::arch::x86::pad_aml::has_usb4()
+        || crate::arch::x86::acpi_pm::has_power_methods()
+        || drivers::network::iwl_wifi::needs_board()
+    {
         task::scheduler::spawn(crate::arch::x86::pad_aml::firmware_worker, 50, "acpi_aml");
     }
     task::scheduler::spawn(crate::fs::vfs::writeback_daemon, 50, "fs_writeback");

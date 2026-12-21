@@ -191,6 +191,7 @@ pub(super) fn start_scan(
     // calls into the AML interpreter once the namespace has been released.
     if radio.location.0 == 0 {
         unsafe { anyos_quz_request(radio.location.1, radio.location.2) };
+        super::REQUEST_BOARD.store(true, core::sync::atomic::Ordering::Release);
     }
     *slot = Some((work, domain));
     drop(slot);

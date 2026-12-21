@@ -22,6 +22,13 @@ use preflight::Family;
 // alone is not evidence that the receive path has seen a beacon.
 static BOOT_BEACONS: AtomicU32 = AtomicU32::new(0);
 
+// Even when there is no touchpad or battery, a staged QuZ device needs
+// the same single AML namespace pass to publish its WRDS limits.
+static REQUEST_BOARD: AtomicBool = AtomicBool::new(false);
+pub(crate) fn needs_board() -> bool {
+    REQUEST_BOARD.load(Ordering::Acquire)
+}
+
 static SCAN_BOOT: AtomicBool = AtomicBool::new(false);
 pub(crate) fn scan_boot() -> bool {
     SCAN_BOOT.load(Ordering::Acquire)
