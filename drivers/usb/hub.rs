@@ -8,9 +8,9 @@ use super::{
     SetupPacket, UsbDevice, UsbInterface, UsbSpeed, DESC_CONFIG, DESC_DEVICE, DIR_DEVICE_TO_HOST,
     DIR_HOST_TO_DEVICE, REQ_GET_DESCRIPTOR, REQ_SET_ADDRESS, REQ_SET_CONFIGURATION,
 };
-use crate::memory::physical;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
+mod protocol;
 
 // ── Hub Constants ────────────────────────────────
 
@@ -34,21 +34,14 @@ const C_PORT_RESET: u16 = 20;
 
 // Port status bits (wPortStatus)
 const PORT_STATUS_CONNECTION: u16 = 1 << 0;
-const PORT_STATUS_ENABLE: u16 = 1 << 1;
 const PORT_STATUS_RESET: u16 = 1 << 4;
-const PORT_STATUS_POWER: u16 = 1 << 8;
-const PORT_STATUS_LOW_SPEED: u16 = 1 << 9;
-const PORT_STATUS_HIGH_SPEED: u16 = 1 << 10;
 
 // Port change bits (wPortChange)
 const PORT_CHANGE_CONNECTION: u16 = 1 << 0;
 
 // ── Hub State ────────────────────────────────────
 
-struct HubPort {
-    connected: bool,
-}
-
+#[derive(Clone, Copy)]
 struct HubDevice {
     usb_addr: u8,
     controller: ControllerType,
@@ -56,21 +49,25 @@ struct HubDevice {
     max_packet: u16,
     port: u8,
     num_ports: u8,
-    ports: Vec<HubPort>,
-    data_phys: u64,
+    children: [u8; 15],
+    failures: [u8; 15],
+    status_ep: Option<u8>,
+    pending: u16,
+    debounce: [u32; 15],
 }
 
 static HUB_DEVICES: Spinlock<Vec<HubDevice>> = Spinlock::new(Vec::new());
 
 // ── Hub Control Requests ─────────────────────────
 
-fn get_hub_descriptor(hub: &HubDevice) -> Result<(u8, u8), &'static str> {
+fn get_hub_descriptor(hub: &HubDevice) -> Result<(u8, u8, u8), &'static str> {
+    let (kind, len) = protocol::request(hub.speed);
     let setup = SetupPacket {
         bm_request_type: RT_HUB_CLASS_IN,
         b_request: HUB_REQ_GET_DESCRIPTOR,
-        w_value: 0x2900, // Hub descriptor type
+        w_value: kind,
         w_index: 0,
-        w_length: 8,
+        w_length: len,
     };
     let data = hid_control_transfer(
         hub.usb_addr,
@@ -79,14 +76,9 @@ fn get_hub_descriptor(hub: &HubDevice) -> Result<(u8, u8), &'static str> {
         hub.max_packet,
         &setup,
         true,
-        8,
+        len,
     )?;
-    if data.len() < 3 {
-        return Err("hub descriptor too short");
-    }
-    let num_ports = data[2];
-    let pwr_on_delay = if data.len() >= 6 { data[5] } else { 50 };
-    Ok((num_ports, pwr_on_delay))
+    protocol::descriptor(hub.speed, &data).ok_or("invalid hub descriptor or unsupported port count")
 }
 
 fn get_port_status(hub: &HubDevice, port: u8) -> Result<(u16, u16), &'static str> {
@@ -166,15 +158,7 @@ fn reset_hub_port(hub: &HubDevice, port: u8) -> Result<UsbSpeed, &'static str> {
             // Clear reset change
             let _ = clear_port_feature(hub, port, C_PORT_RESET);
 
-            // Determine speed
-            let speed = if status & PORT_STATUS_HIGH_SPEED != 0 {
-                UsbSpeed::High
-            } else if status & PORT_STATUS_LOW_SPEED != 0 {
-                UsbSpeed::Low
-            } else {
-                UsbSpeed::Full
-            };
-            return Ok(speed);
+            return protocol::downstream(hub.speed, status).ok_or("hub port not ready");
         }
     }
     Err("hub port reset timeout")
@@ -182,15 +166,29 @@ fn reset_hub_port(hub: &HubDevice, port: u8) -> Result<UsbSpeed, &'static str> {
 
 // ── Downstream Device Enumeration ────────────────
 
-/// Enumerate a device behind a hub port using the public control transfer API.
-/// This mirrors the UHCI/EHCI enumerate_device() flow but is controller-agnostic.
-fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
-    enumerate_port(hub.controller, hub.usb_addr, hub_port, speed);
+fn attach(hub: &HubDevice, port: u8) -> Result<u8, &'static str> {
+    let speed = reset_hub_port(hub, port)?;
+    crate::arch::x86::pit::delay_ms(10);
+    if hub.controller == ControllerType::Xhci {
+        // Address Device is a controller command, not SET_ADDRESS on EP0.
+        let dev = super::xhci::downstream(hub.usb_addr, port, speed)?;
+        let key = dev.port;
+        crate::serial_verbose_println!("  Hub: {}.{} -> xHCI port {}", hub.usb_addr, port, key);
+        register_device(dev);
+        Ok(key)
+    } else {
+        enumerate_port(hub.controller, hub.usb_addr, port, speed);
+        Ok((hub.usb_addr << 4) | port)
+    }
 }
 
 /// An address of zero identifies a host controller's root hub.
-pub(super) fn enumerate_port(controller: ControllerType, hub_addr: u8, hub_port: u8, speed: UsbSpeed) {
-
+pub(super) fn enumerate_port(
+    controller: ControllerType,
+    hub_addr: u8,
+    hub_port: u8,
+    speed: UsbSpeed,
+) {
     // Step 1: GET_DESCRIPTOR to address 0 (first 8 bytes for max packet size)
     let setup_dev8 = SetupPacket {
         bm_request_type: DIR_DEVICE_TO_HOST,
@@ -211,7 +209,10 @@ pub(super) fn enumerate_port(controller: ControllerType, hub_addr: u8, hub_port:
     };
     let max_packet = data8[7] as u16;
     if !matches!(max_packet, 8 | 16 | 32 | 64) {
-        crate::serial_verbose_println!("  Hub: downstream port {} — invalid EP0 max packet", hub_port);
+        crate::serial_verbose_println!(
+            "  Hub: downstream port {} — invalid EP0 max packet",
+            hub_port
+        );
         return;
     }
 
@@ -288,8 +289,14 @@ pub(super) fn enumerate_port(controller: ControllerType, hub_addr: u8, hub_port:
         }
     };
     let total_len = u16::from_le_bytes([cfg_header[2], cfg_header[3]]);
-    if total_len < 9 { return; }
-    let total_len = total_len.min(if controller == ControllerType::Ohci { 4096 } else { 256 });
+    if total_len < 9 {
+        return;
+    }
+    let total_len = total_len.min(if controller == ControllerType::Ohci {
+        4096
+    } else {
+        256
+    });
 
     // Step 5: GET_DESCRIPTOR full config
     let setup_cfg_full = SetupPacket {
@@ -400,20 +407,8 @@ pub(super) fn enumerate_port(controller: ControllerType, hub_addr: u8, hub_port:
 // ── Probe ────────────────────────────────────────
 
 /// Called when a Hub interface (class 0x09) is detected.
-pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) -> bool {
+pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     crate::serial_verbose_println!("  Hub: probing hub at address {}", dev.address);
-
-    // Allocate DMA buffer
-    let data_phys = match physical::alloc_frame() {
-        Some(f) => f.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  Hub: failed to allocate DMA page");
-            return false;
-        }
-    };
-    unsafe {
-        core::ptr::write_bytes(data_phys as *mut u8, 0, 4096);
-    }
 
     let mut hub = HubDevice {
         usb_addr: dev.address,
@@ -422,12 +417,23 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) -> bool {
         max_packet: dev.max_packet_size,
         port: dev.port,
         num_ports: 0,
-        ports: Vec::new(),
-        data_phys,
+        children: [0; 15],
+        failures: [0; 15],
+        pending: 0,
+        debounce: [0; 15],
+        status_ep: iface
+            .endpoints
+            .iter()
+            .find(|ep| {
+                dev.controller == ControllerType::Xhci
+                    && ep.attributes & 3 == 3
+                    && ep.address & 0x80 != 0
+            })
+            .map(|ep| ep.address),
     };
 
     // Get hub descriptor
-    let (num_ports, pwr_delay) = match get_hub_descriptor(&hub) {
+    let (num_ports, pwr_delay, think) = match get_hub_descriptor(&hub) {
         Ok(v) => v,
         Err(e) => {
             crate::serial_verbose_println!("  Hub: GET_HUB_DESCRIPTOR failed: {}", e);
@@ -441,9 +447,36 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) -> bool {
         pwr_delay as u32 * 2
     );
 
-    // Initialize port state
-    for _ in 0..num_ports {
-        hub.ports.push(HubPort { connected: false });
+    if dev.controller == ControllerType::Xhci {
+        let depth = match super::xhci::configure_hub(dev.address, num_ports, think) {
+            Ok(depth) => depth,
+            Err(e) => {
+                crate::serial_println!("  Hub: slot configuration failed: {}", e);
+                return false;
+            }
+        };
+        if dev.speed == UsbSpeed::Super {
+            let setup = SetupPacket {
+                bm_request_type: 0x20,
+                b_request: 12, // SET_HUB_DEPTH
+                w_value: depth as u16,
+                w_index: 0,
+                w_length: 0,
+            };
+            if hid_control_transfer(
+                dev.address,
+                dev.controller,
+                dev.speed,
+                dev.max_packet_size,
+                &setup,
+                false,
+                0,
+            )
+            .is_err()
+            {
+                return false;
+            }
+        }
     }
 
     // Power all ports
@@ -452,110 +485,127 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) -> bool {
     }
     crate::arch::x86::pit::delay_ms(pwr_delay as u32 * 2 + 10);
 
-    // Check each port for connected devices
-    for p in 1..=num_ports {
-        if let Ok((status, _change)) = get_port_status(&hub, p) {
-            // Clear any pending connection change
-            let _ = clear_port_feature(&hub, p, C_PORT_CONNECTION);
-
-            if status & PORT_STATUS_CONNECTION != 0 {
-                crate::serial_verbose_println!("  Hub: port {} — device connected", p);
-                hub.ports[(p - 1) as usize].connected = true;
-
-                match reset_hub_port(&hub, p) {
-                    Ok(speed) => {
-                        crate::arch::x86::pit::delay_ms(10);
-                        enumerate_downstream(&hub, p, speed);
-                    }
-                    Err(e) => {
-                        crate::serial_verbose_println!("  Hub: port {} reset failed: {}", p, e);
-                    }
-                }
-            }
-        }
+    for port in 1..=num_ports {
+        update_port(&mut hub, port, true);
     }
-
     HUB_DEVICES.lock().push(hub);
     true
 }
 
-// ── Polling ──────────────────────────────────────
+fn detach(port: u8, controller: ControllerType) {
+    disconnect(port, controller);
+    if controller == ControllerType::Xhci {
+        super::xhci::detach(port);
+    }
+    super::storage::disconnect(port, controller);
+    super::cdc_acm::disconnect(port, controller);
+    super::cdc_ecm::disconnect(port, controller);
+    super::remove_device(port, controller);
+}
 
-/// Poll all hubs for port status changes. Called from USB poll thread.
-pub fn poll_all() {
-    let mut hubs = HUB_DEVICES.lock();
-    for hub in hubs.iter_mut() {
-        for p in 1..=hub.num_ports {
-            let (status, change) = match get_port_status(hub, p) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            if change & PORT_CHANGE_CONNECTION == 0 {
-                continue;
-            }
-
-            // Acknowledge change
-            let _ = clear_port_feature(hub, p, C_PORT_CONNECTION);
-
-            let idx = (p - 1) as usize;
-            let connected = status & PORT_STATUS_CONNECTION != 0;
-            let was_connected = hub.ports[idx].connected;
-
-            if connected && !was_connected {
-                crate::serial_verbose_println!(
-                    "  Hub: hot-plug on hub {} port {}",
-                    hub.usb_addr,
-                    p
-                );
-                hub.ports[idx].connected = true;
-
-                match reset_hub_port(hub, p) {
-                    Ok(speed) => {
-                        crate::arch::x86::pit::delay_ms(10);
-                        enumerate_downstream(hub, p, speed);
-                    }
-                    Err(e) => {
-                        crate::serial_verbose_println!("  Hub: port {} reset failed: {}", p, e);
-                    }
-                }
-            } else if !connected && was_connected {
-                crate::serial_verbose_println!(
-                    "  Hub: hot-unplug on hub {} port {}",
-                    hub.usb_addr,
-                    p
-                );
-                hub.ports[idx].connected = false;
-
-                let encoded_port = (hub.usb_addr << 4) | (p & 0x0F);
-                super::storage::disconnect(encoded_port, hub.controller);
-                super::cdc_acm::disconnect(encoded_port, hub.controller);
-                super::cdc_ecm::disconnect(encoded_port, hub.controller);
-                super::remove_device(encoded_port, hub.controller);
-            }
+fn update_port(hub: &mut HubDevice, port: u8, initial: bool) {
+    let Ok((status, change)) = get_port_status(hub, port) else {
+        return;
+    };
+    let idx = (port - 1) as usize;
+    let connected = status & PORT_STATUS_CONNECTION != 0;
+    let changed = change & PORT_CHANGE_CONNECTION != 0;
+    if changed && clear_port_feature(hub, port, C_PORT_CONNECTION).is_err() {
+        return;
+    }
+    if change & 2 != 0 && hub.speed != UsbSpeed::Super {
+        let _ = clear_port_feature(hub, port, C_PORT_ENABLE);
+    }
+    if changed || !connected {
+        hub.failures[idx] = 0;
+        hub.pending &= !(1 << port);
+    }
+    if !initial && !changed && connected == (hub.children[idx] != 0) {
+        return;
+    }
+    // A quick unplug/replug can present as connected with C_CONNECTION.
+    if hub.children[idx] != 0 {
+        detach(hub.children[idx], hub.controller);
+        hub.children[idx] = 0;
+    }
+    if !connected || hub.failures[idx] >= 3 {
+        return;
+    }
+    if changed && !initial {
+        // Debounce without sleeping the shared HID and Ethernet worker.
+        hub.pending |= 1 << port;
+        hub.debounce[idx] = crate::arch::x86::pit::get_ticks();
+        return;
+    }
+    if hub.pending & (1 << port) != 0 {
+        if crate::arch::x86::pit::get_ticks().wrapping_sub(hub.debounce[idx]) < 100 {
+            return;
+        }
+        hub.pending &= !(1 << port);
+    }
+    match attach(hub, port) {
+        Ok(key) => hub.children[idx] = key,
+        Err(e) => {
+            hub.failures[idx] += 1;
+            crate::serial_verbose_println!("  Hub: port {} enumeration failed: {}", port, e);
         }
     }
 }
 
-/// Disconnect handler — remove a hub and cascade disconnect downstream devices.
-pub fn disconnect(port: u8, controller: ControllerType) {
-    let mut hubs = HUB_DEVICES.lock();
-    if let Some(idx) = hubs
-        .iter()
-        .position(|h| h.port == port && h.controller == controller)
-    {
-        let hub = hubs.remove(idx);
-        crate::serial_verbose_println!("  Hub: hub {} removed (port {})", hub.usb_addr, port);
-
-        // Cascade: disconnect all downstream devices
-        for p in 1..=hub.num_ports {
-            if hub.ports[(p - 1) as usize].connected {
-                let encoded_port = (hub.usb_addr << 4) | (p & 0x0F);
-                super::storage::disconnect(encoded_port, hub.controller);
-                super::cdc_acm::disconnect(encoded_port, hub.controller);
-                super::cdc_ecm::disconnect(encoded_port, hub.controller);
-                super::remove_device(encoded_port, hub.controller);
+/// The USB worker serializes topology changes. Never hold the list lock
+/// during a control transfer, a reset delay or recursive class probing.
+pub fn poll_all(rescan: bool) {
+    let count = HUB_DEVICES.lock().len();
+    for index in 0..count {
+        let Some(mut hub) = HUB_DEVICES.lock().get(index).copied() else {
+            break;
+        };
+        // The interrupt bitmap avoids querying every dock port every 10 ms.
+        // Keep a periodic rescan for lost notifications and bounded retries.
+        let mut mask = if rescan { u16::MAX } else { 0 };
+        if let Some(ep) = hub.status_ep {
+            let mut bits = [0; 2];
+            let bytes = 1 + (hub.num_ports as usize / 8);
+            if let Ok(1..) = super::xhci::poll_in(hub.usb_addr, ep, &mut bits[..bytes]) {
+                mask |= u16::from_le_bytes(bits);
             }
         }
+        if mask == 0 && hub.pending == 0 {
+            continue;
+        }
+        let now = crate::arch::x86::pit::get_ticks();
+        for port in 1..=hub.num_ports {
+            let bit = 1 << port;
+            if mask & bit != 0
+                || (hub.pending & bit != 0
+                    && now.wrapping_sub(hub.debounce[port as usize - 1]) >= 100)
+            {
+                update_port(&mut hub, port, false);
+            }
+        }
+        let mut hubs = HUB_DEVICES.lock();
+        if let Some(entry) = hubs
+            .iter_mut()
+            .find(|h| h.controller == hub.controller && h.usb_addr == hub.usb_addr)
+        {
+            *entry = hub;
+        }
+    }
+}
+
+/// Retire the entire subtree before releasing the upstream slot.
+pub fn disconnect(port: u8, controller: ControllerType) {
+    let hub = {
+        let mut hubs = HUB_DEVICES.lock();
+        let Some(idx) = hubs
+            .iter()
+            .position(|h| h.port == port && h.controller == controller)
+        else {
+            return;
+        };
+        hubs.remove(idx)
+    };
+    for child in hub.children.into_iter().filter(|&key| key != 0) {
+        detach(child, controller);
     }
 }

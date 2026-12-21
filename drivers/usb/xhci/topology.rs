@@ -1,0 +1,60 @@
+//! xHCI slot context routing (section 6.2.2). Each external hub adds
+//! one nibble. A USB 2 single-TT hub uses alternate setting zero.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) struct Path {
+    pub root: u8,
+    pub route: u32,
+    pub depth: u8,
+    pub tt: u32,
+}
+
+impl Path {
+    pub fn child(self, port: u8, translator: Option<u8>) -> Option<Self> {
+        if self.depth >= 5 || port == 0 || port > 15 {
+            return None;
+        }
+        Some(Self {
+            root: self.root,
+            route: self.route | (u32::from(port) << (4 * self.depth)),
+            depth: self.depth + 1,
+            // Descendants of a full-speed hub inherit its upstream TT.
+            tt: translator.map_or(self.tt, |slot| u32::from(slot) | (u32::from(port) << 8)),
+        })
+    }
+
+    pub fn context(self, speed: u32, highest: usize, ports: u8, think: u8) -> [u32; 3] {
+        [
+            self.route | (speed << 20) | (u32::from(ports != 0) << 26) | ((highest as u32) << 27),
+            ((u32::from(self.root) + 1) << 16) | (u32::from(ports) << 24),
+            self.tt | (u32::from(think & 3) << 16),
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn downstream_route_keeps_root_and_nearest_translator() {
+        let root = Path {
+            root: 3,
+            ..Path::default()
+        };
+        let high = root.child(2, None).unwrap();
+        let full = high.child(4, Some(7)).unwrap();
+        let low = full.child(1, None).unwrap();
+        assert_eq!(low.context(2, 3, 0, 0), [0x18200142, 4 << 16, 0x407]);
+        assert_eq!(high.context(3, 2, 6, 2), [0x14300002, 0x06040000, 2 << 16]);
+    }
+    #[test]
+    fn route_never_overlaps_speed_or_another_port() {
+        let mut path = Path::default();
+        assert!(path.child(0, None).is_none());
+        assert!(path.child(16, None).is_none());
+        for _ in 0..5 {
+            path = path.child(15, None).unwrap();
+        }
+        assert_eq!(path.route, 0xfffff);
+        assert!(path.child(1, None).is_none());
+    }
+}

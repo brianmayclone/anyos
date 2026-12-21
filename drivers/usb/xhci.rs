@@ -4,12 +4,14 @@
 //! Each slot and endpoint keeps its own DMA context and producer cycle across
 //! requests. Slot IDs are assigned by hardware, USB addresses by the USB core.
 //! Class probes and removals run outside the controller lock. UAS uses one
-//! stream. No downstream hub routing or high-bandwidth isochronous transfers.
+//! stream. Supports routed USB 2 and SuperSpeed devices behind external hubs.
 
 pub(crate) mod camera;
 pub(super) mod iso;
 pub(crate) mod microphone;
 mod poll;
+mod topology;
+use topology::Path;
 use poll::Receive;
 
 use super::*;
@@ -275,7 +277,11 @@ struct Slot {
     attachment: u64,
     id: u8,
     addr: u8,
-    port_idx: u8,
+    path: Path,
+    port: u8,
+    psi: u32,
+    hub_ports: u8,
+    think: u8,
     context: Page,
     endpoints: [Option<Ring>; 32],
 }
@@ -659,12 +665,10 @@ impl XhciController {
     /// entry one and endpoint contexts are indexed by DCI + 1.
     fn slot_input(&self, idx: usize, psi: u32, highest: usize, flags: u32) {
         self.input.put32(4, flags | 1);
-        self.input
-            .put32(self.ctx_size, ((highest as u32) << 27) | (psi << 20));
-        self.input.put32(
-            self.ctx_size + 4,
-            (self.slots[idx].port_idx as u32 + 1) << 16,
-        );
+        let slot = &self.slots[idx];
+        for (i, word) in slot.path.context(psi, highest, slot.hub_ports, slot.think).iter().enumerate() {
+            self.input.put32(self.ctx_size + i * 4, *word);
+        }
     }
 
     fn endpoint_input(&self, idx: usize, dci: usize, kind: u32, mps: u16) {
@@ -743,7 +747,7 @@ impl XhciController {
         Ok(())
     }
 
-    fn enumerate(&mut self, port_idx: u8, psi: u32) -> ResultHC<UsbDevice> {
+    fn enumerate(&mut self, path: Path, psi: u32) -> ResultHC<UsbDevice> {
         let (speed, initial) = match psi {
             PSI_LOW => (UsbSpeed::Low, 8),
             PSI_FULL => (UsbSpeed::Full, 8),
@@ -751,10 +755,13 @@ impl XhciController {
             PSI_SUPER..=15 => (UsbSpeed::Super, 512),
             _ => return Err("xHCI: unknown port speed"),
         };
-        let addr = alloc_address();
-        if self.slot(addr).is_ok() {
-            return Err("xHCI: USB address exhausted");
-        }
+        // The address is a software key. Recycle only unoccupied keys
+        // after the global monotonic allocator reaches its limit.
+        let preferred = alloc_address();
+        let addr = (preferred..=127).chain(1..preferred)
+            .find(|&a| self.slot(a).is_err()).ok_or("xHCI: USB address exhausted")?;
+        // Reserve 1..=32 for root ports. The legacy registry takes a u8.
+        let port = if path.depth == 0 { path.root + 1 } else { 32 + addr };
         let context = Page::new()?;
         let mut endpoints = core::array::from_fn(|_| None);
         endpoints[1] = Some(Ring::new()?);
@@ -767,7 +774,11 @@ impl XhciController {
             attachment: NEXT_ATTACHMENT.fetch_add(1, Ordering::Relaxed),
             id,
             addr,
-            port_idx,
+            path,
+            port,
+            psi,
+            hub_ports: 0,
+            think: 0,
             context,
             endpoints,
         });
@@ -863,7 +874,7 @@ impl XhciController {
         }
         crate::serial_verbose_println!(
             "  xHCI: port {} {} slot {} device {}",
-            port_idx + 1,
+            port,
             speed_name(speed),
             id,
             addr
@@ -871,7 +882,7 @@ impl XhciController {
         Ok(UsbDevice {
             address: addr,
             speed,
-            port: port_idx + 1,
+            port,
             controller: ControllerType::Xhci,
             max_packet_size: mps,
             vendor_id: desc.id_vendor,
@@ -891,6 +902,69 @@ impl XhciController {
             interfaces,
             config_raw,
         })
+    }
+}
+
+/// Update the configured hub before addressing any of its children.
+pub(super) fn configure_hub(addr: u8, ports: u8, think: u8) -> ResultHC<u8> {
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let idx = ctrl.slot(addr)?;
+    let slot = &mut ctrl.slots[idx];
+    let depth = slot.path.depth;
+    if depth >= 5 || ports == 0 || ports > 15 {
+        return Err("xHCI: unsupported hub topology");
+    }
+    slot.hub_ports = ports;
+    slot.think = if slot.psi == PSI_HIGH { think } else { 0 };
+    let (id, psi) = (slot.id, slot.psi);
+    let highest = slot.endpoints.iter().rposition(Option::is_some).unwrap_or(1);
+    ctrl.input.clear();
+    ctrl.slot_input(idx, psi, highest, 0);
+    ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0)?;
+    Ok(depth)
+}
+
+pub(super) fn downstream(parent: u8, port: u8, speed: UsbSpeed) -> ResultHC<UsbDevice> {
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let hub = &ctrl.slots[ctrl.slot(parent)?];
+    if port > hub.hub_ports || (hub.psi >= PSI_SUPER) != (speed == UsbSpeed::Super) {
+        return Err("xHCI: invalid downstream port or speed");
+    }
+    let tt = (hub.psi == PSI_HIGH && matches!(speed, UsbSpeed::Low | UsbSpeed::Full))
+        .then_some(hub.id);
+    let path = hub.path.child(port, tt).ok_or("xHCI: invalid route")?;
+    let psi = match speed {
+        UsbSpeed::Low => PSI_LOW,
+        UsbSpeed::Full => PSI_FULL,
+        UsbSpeed::High => PSI_HIGH,
+        UsbSpeed::Super => PSI_SUPER,
+    };
+    ctrl.attach(path, psi)
+}
+
+impl XhciController {
+    fn attach(&mut self, path: Path, psi: u32) -> ResultHC<UsbDevice> {
+        if self.halted || self.slots.iter().any(|s| s.path == path) {
+            return Err("xHCI: unavailable route");
+        }
+        let result = self.enumerate(path, psi);
+        if result.is_err() {
+            if let Some(idx) = self.slots.iter().position(|s| s.path == path && s.addr != 0) {
+                self.disable(idx);
+            }
+        }
+        result
+    }
+}
+
+pub(super) fn detach(port: u8) {
+    let mut guard = XHCI_CTRL.lock();
+    if let Some(ctrl) = guard.as_mut() {
+        if let Some(idx) = ctrl.slots.iter().position(|s| s.port == port && s.addr != 0) {
+            ctrl.disable(idx);
+        }
     }
 }
 
@@ -1329,17 +1403,13 @@ pub fn poll_ports() {
                 continue;
             }
             ctrl.connected[port as usize] = connected;
-            if was {
-                if let Some(idx) = ctrl.slots.iter().position(|s| s.port_idx == port) {
-                    ctrl.disable(idx);
-                }
-            }
             was
         };
         let number = port + 1;
         if unplug {
             crate::serial_verbose_println!("  xHCI: disconnect port {}", number);
             super::hub::disconnect(number, ControllerType::Xhci);
+            detach(number);
             super::cdc_acm::disconnect(number, ControllerType::Xhci);
             super::cdc_ecm::disconnect(number, ControllerType::Xhci);
             super::storage::disconnect(number, ControllerType::Xhci);
@@ -1375,17 +1445,7 @@ pub fn poll_ports() {
         let result = {
             let mut guard = XHCI_CTRL.lock();
             let ctrl = guard.as_mut().unwrap();
-            let result = ctrl.enumerate(port, psi);
-            if result.is_err() {
-                if let Some(idx) = ctrl
-                    .slots
-                    .iter()
-                    .position(|s| s.port_idx == port && s.addr != 0)
-                {
-                    ctrl.disable(idx);
-                }
-            }
-            result
+            ctrl.attach(Path { root: port, ..Path::default() }, psi)
         };
         // Probes immediately submit control and bulk requests. They must
         // observe the installed slot and acquire XHCI_CTRL themselves.

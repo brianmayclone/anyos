@@ -367,12 +367,14 @@ pub extern "C" fn poll_thread() {
         let (classes, ports) = schedule.due(get_ticks());
         if classes {
             hid::poll_all();
-            hub::poll_all();
             cdc_acm::poll_all();
             crate::drivers::bluetooth::usb_transport::poll();
         }
         if ports {
             poll_all_controllers();
+        }
+        if classes || ports {
+            hub::poll_all(ports);
         }
         let activity = cdc_ecm::poll_all();
         let now = get_ticks();
