@@ -14,20 +14,26 @@ DISPATCH_IMPORT void *memcpy(void *, const void *, size_t);
 // Each size class has the same virtual extent. VirtualAlloc supplies
 // zero-filled pages on demand. Physical storage grows with the high-water
 // mark of each class, including the out-of-line slot records.
-enum { BIN_BYTES = 16 << 20, MIN_BLOCK = 32, BIN_COUNT = 7,
+enum { BIN_BYTES = 16 << 20, MIN_BLOCK = 32, BIN_COUNT = 10,
        MAX_BLOCK = MIN_BLOCK << (BIN_COUNT - 1) };
 #define FREE_SLOT 0x80000000u
 typedef struct {
     u32 busy, next, head;
-    // Live slots store their requested byte count. A free slot stores
-    // FREE_SLOT plus the one-based index of the next slot (0 ends the list).
-    u32 records[BIN_BYTES / MIN_BLOCK];
-} HeapBin;
+} __attribute__((aligned(64))) HeapBin;
 
 typedef struct {
     uint8_t bytes[BIN_COUNT][BIN_BYTES];
     HeapBin bins[BIN_COUNT];
+    // Live slots store their requested byte count. A free slot stores
+    // FREE_SLOT plus the one-based index of the next slot (0 ends the list).
+    // Each successive class has half as many slots as its predecessor.
+    u32 records[2 * (BIN_BYTES / MIN_BLOCK)];
 } SmallHeap;
+
+static u32 *slot_records(SmallHeap *heap, u32 cls) {
+    const u32 total = 2 * (BIN_BYTES / MIN_BLOCK);
+    return heap->records + (total - (total >> cls));
+}
 
 static SmallHeap *small_heap;
 static u32 creating_heap;
@@ -65,12 +71,13 @@ static size_t slot_size(SmallHeap *heap, const void *p, int drop) {
         return 0;
     u32 slot = (off % BIN_BYTES) / stride;
     HeapBin *bin = &heap->bins[cls];
+    u32 *records = slot_records(heap, cls);
     lock_bin(bin);
-    u32 size = bin->records[slot];
+    u32 size = records[slot];
     if (size & FREE_SLOT)
         size = 0;
     if (drop && size) {
-        bin->records[slot] = FREE_SLOT | bin->head;
+        records[slot] = FREE_SLOT | bin->head;
         bin->head = slot + 1;
     }
     unlock_bin(bin);
@@ -85,7 +92,10 @@ CRT size_t PoolSize(const void *p) {
 CRT void *PoolAlloc(size_t size) {
     if (!size)
         size = 1;
-    if (size > MAX_BLOCK)
+    // Pool a page-sized class only if the independent mapping would
+    // use just as many pages. Leave three-page allocations on their
+    // own mappings to avoid reserving an unnecessary fourth page.
+    if (size > MAX_BLOCK || (size > 2 * 4096 && size <= 3 * 4096))
         return WxeRawAlloc(size);
     SmallHeap *heap = __atomic_load_n(&small_heap, __ATOMIC_ACQUIRE);
     if (!heap) {
@@ -102,11 +112,12 @@ CRT void *PoolAlloc(size_t size) {
         ++cls;
     u32 stride = MIN_BLOCK << cls;
     HeapBin *bin = &heap->bins[cls];
+    u32 *records = slot_records(heap, cls);
     lock_bin(bin);
     u32 slot;
     if (bin->head) {
         slot = bin->head - 1;
-        bin->head = bin->records[slot] & ~FREE_SLOT;
+        bin->head = records[slot] & ~FREE_SLOT;
     } else {
         if (bin->next == BIN_BYTES / stride) {
             unlock_bin(bin);
@@ -114,7 +125,7 @@ CRT void *PoolAlloc(size_t size) {
         }
         slot = bin->next++;
     }
-    bin->records[slot] = (u32)size;
+    records[slot] = (u32)size;
     unlock_bin(bin);
 
     // Keep WXE's zeroing guarantee, including larger requests in a reused slot.

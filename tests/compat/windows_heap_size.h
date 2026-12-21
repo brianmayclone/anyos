@@ -101,6 +101,26 @@ static int test_process_heap(uintptr_t heap) {
     p = malloc(35);
     if (!p || !release(heap, 0, p) || HeapSize(heap, 0, p) != SIZE_MAX)
         return 2948;
+    // Exercise both ends of each new page class, three-page requests
+    // and the first allocation above the pool. Reuse must zero all bytes.
+    static const unsigned sizes[] = {2049, 4096, 4097, 8192, 8193, 12288, 12289, 16384, 16385};
+    for (unsigned i = 0; i < sizeof sizes / sizeof sizes[0]; ++i) {
+        size_t n = sizes[i];
+        p = HeapAlloc(heap, 8, n);
+        if (!p || ((uintptr_t)p & 15) || _msize(p) != n)
+            return 2954;
+        for (size_t j = 0; j < n; ++j) p[j] = 123;
+        free(p);
+        p = HeapAlloc(heap, 8, n);
+        if (!p || HeapSize(heap, 0, p) != n)
+            return 2955;
+        for (size_t j = 0; j < n; ++j)
+            if (p[j]) return 2956;
+        p[n - 1] = 77;
+        p = realloc(p, n + 1);
+        if (!p || p[n - 1] != 77 || HeapSize(heap, 0, p) != n + 1 || !HeapFree(heap, 0, p))
+            return 2957;
+    }
     return test_heap_contention();
 }
 #endif
