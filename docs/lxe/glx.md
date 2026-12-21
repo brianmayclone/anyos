@@ -72,7 +72,9 @@ include IPC. They do not measure displayed frames per second.
 This path supports up to eight concurrent Mesa streams and a subset of
 VirGL packets. Contiguous base-level transfers use DMA. Inline uploads
 handle partial regions, row padding, mip levels and individual slices.
-Readback is limited to level zero and the first slice. Unsupported
+Readback supports one uncompressed slice at a time. For nonzero mip
+levels or slices, the GPU copies the requested rectangle into a temporary
+2D surface in the same context before DMA. Unsupported
 operations fail the launch. The display, IPC and X11 copies still cost
 time. The GLX client does not own the physical device. Keep the default
 path on graphics backends without isolated VirGL contexts.

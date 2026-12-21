@@ -172,7 +172,10 @@ context before running the pixel and window tests.
 WXE_WGL_CORE43=1 bash tests/compat/build-pe-wgl.sh build/wxe-mesa/provider/wgl.exe
 ```
 
-This variant checks the reported version and profile. Exit 34 means the
+This variant checks the reported version and profile, clears a single
+cubemap face at mip level one and verifies the returned pixel. It creates
+a second, shared context on a hidden system window and switches back
+to the main window for the remaining checks. Exit 34 means the
 driver could not complete the switch to a core context. Exit 35 means the
 active context did not meet the version or profile requirement. Results
 depend on the adapter and the capabilities exposed through VirGL.
