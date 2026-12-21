@@ -40,10 +40,13 @@ const VIRTIO_NET_HDR_SIZE: usize = 12;
 
 /// Feature: device has given MAC address.
 const VIRTIO_NET_F_MAC: u64 = 1 << 5;
+const VIRTIO_NET_F_STATUS: u64 = 1 << 16;
+const VIRTIO_NET_S_LINK_UP: u16 = 1;
 
 // ── Driver State ─────────────────────────────────────────────────────────────
 
 struct VirtioNet {
+    has_status: bool,
     vdev: VirtioDevice,
     receiveq: VirtQueue,
     transmitq: VirtQueue,
@@ -251,9 +254,19 @@ pub fn get_mac() -> Option<[u8; 6]> {
     STATE.lock().as_ref().map(|n| n.mac)
 }
 
-/// Check if link is up (VirtIO Net is always "up" when probed).
+/// Without the optional status feature VirtIO specifies an always-up link.
+/// Otherwise read the live carrier word immediately after the MAC field.
 pub fn is_link_up() -> bool {
-    STATE.lock().is_some()
+    let state = STATE.lock();
+    let Some(net) = state.as_ref() else { return false };
+    if !net.has_status {
+        return true;
+    }
+    if net.vdev.device_cfg == 0 {
+        return false;
+    }
+    let status = virtio::mmio_read16(net.vdev.device_cfg + 6);
+    status != u16::MAX && status & VIRTIO_NET_S_LINK_UP != 0
 }
 
 /// Poll for received packets and feed them to the network stack.
@@ -385,7 +398,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     ISR_ADDR.store(vdev.isr_addr, core::sync::atomic::Ordering::Relaxed);
 
     // 4. Negotiate features.
-    let desired_features = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC;
+    let desired_features = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS;
     let negotiated = match vdev.init_device(desired_features) {
         Ok(f) => f,
         Err(e) => {
@@ -457,6 +470,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
 
     // 11. Initialize state.
     let mut net = VirtioNet {
+        has_status: negotiated & VIRTIO_NET_F_STATUS != 0,
         vdev,
         receiveq,
         transmitq,
