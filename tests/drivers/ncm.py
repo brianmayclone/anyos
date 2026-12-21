@@ -194,6 +194,8 @@ def run(args, monitor, asix=None):
         '-device', 'usb-redir,id=nic,bus=usb.0,chardev=fixture',
         '-serial', f'file:{log}', '-monitor', f'unix:{monitor},server=on,wait=off',
     ]
+    if asix and asix.benchmark:
+        cmd.extend(["-device", "usb-kbd,bus=usb.0"])
     proc = subprocess.Popen(cmd)
     try:
         with socket.socket(socket.AF_UNIX) as sock:

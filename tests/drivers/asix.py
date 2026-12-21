@@ -11,17 +11,42 @@ import time
 from threading import Event
 
 from ncm import run, check
-from ethernet_peer import CLIENT, SERVER, Peer
+from ethernet_peer import CLIENT, SERVER, Peer, echo, ip_packet
 
 DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
 
 
 class Cable(Peer):
-    def __init__(self, sock):
+    def __init__(self, sock, benchmark):
+        self.benchmark = benchmark
         super().__init__(sock)
         self.unplug = Event()
         self.stopped = Event()
         self.restarted = Event()
+
+    def exercise(self, guest):
+        super().exercise(guest)
+        if not self.benchmark:
+            return
+
+        def keyboard():
+            start = time.monotonic()
+            guest.enter('ping')
+            guest.wait(rb"spawn: '/System/bin/ping'", 5)
+            return time.monotonic() - start
+
+        self.replies.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            typing = pool.submit(keyboard)
+            start = time.monotonic()
+            for group in range(256):
+                for i in range(16):
+                    self.send(ip_packet(1, echo(8, 256 + group * 16 + i)))
+                self.serve(lambda: len(self.replies) >= (group + 1) * 16, 5)
+            elapsed = time.monotonic() - start
+            key_time = typing.result()
+        check(self.replies == set(range(256, 4352)), 'incorrect burst responses')
+        print(f'PASS 4096 short echoes in {elapsed:.3f}s ({4096/elapsed:.1f} frames/s) USB keyboard command {key_time:.3f}s')
 
     def cycle(self):
         self.unplug.set()
@@ -88,13 +113,20 @@ def emulate(listener, controller, lan, cable):
         states, incoming, replies = [], [], []
         outgoing = bytearray()
         header_size = 12
+        burst = bytearray()
         while True:
             ready = select.select([sock, lan], [], [], 45)[0]
             check(ready, 'timeout')
             if lan in ready:
                 length, = unpack('!I', lan.recv(4, socket.MSG_WAITALL))
                 frame = lan.recv(length, socket.MSG_WAITALL)
-                replies.append(packet(CLIENT + SERVER + b'\x88\xb5' + bytes(45)) + packet(frame))
+                if length == 60 and frame[23] == 1 and frame[34] == 8:
+                    burst.extend(packet(frame))
+                    if len(burst) == 16 * 64:
+                        replies.append(bytes(burst) + bytes.fromhex('0000ffff'))
+                        burst.clear()
+                else:
+                    replies.append(packet(CLIENT + SERVER + b'\x88\xb5' + bytes(45)) + packet(frame))
             if sock in ready:
                 header = sock.recv(header_size, socket.MSG_WAITALL)
                 if not header:
@@ -145,6 +177,7 @@ def emulate(listener, controller, lan, cable):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
@@ -156,7 +189,7 @@ if __name__ == '__main__':
         listener.listen()
         left,right=socket.socketpair()
         with left,right,ThreadPoolExecutor(max_workers=1) as pool:
-            peer = Cable(left)
+            peer = Cable(left, args.benchmark)
             fixture=pool.submit(emulate,listener,args.controller,right,peer)
             try:
                 run(args,Path(tmp)/'monitor',peer)

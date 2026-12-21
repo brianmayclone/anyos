@@ -28,7 +28,7 @@ def udp(source, dest, data):
 
 
 def echo(kind, seq):
-    body = pack('!BBHHH', kind, 0, 0, 5, seq) + bytes(range(251)) * (seq % 5 + 1)
+    body = pack('!BBHHH', kind, 0, 0, 5, seq) + (bytes(range(251)) * (seq % 5 + 1) if seq < 256 else bytes(18))
     return body[:2] + checksum(body) + body[4:]
 
 

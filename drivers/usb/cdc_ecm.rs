@@ -555,7 +555,11 @@ fn refresh_asix() {
 fn send_asix_queue() {
     // Borrow the TX page across a bounded USB submission. On detach the
     // submitter retains ownership until the controller releases the buffer.
-    for _ in 0..4 {
+    let start = crate::arch::hal::timer_current_ticks();
+    for index in 0..4 {
+        if index != 0 && crate::arch::hal::timer_current_ticks() != start {
+            break;
+        }
         let (addr, host, speed, ep, mps, mut toggle, page, n) = {
             let mut devs = CDC_ECM_DEVICES.lock();
             let Some(dev) = devs.first_mut() else {
@@ -605,14 +609,16 @@ fn send_asix_queue() {
     }
 }
 
-pub fn poll_all() {
+/// Request brief 1 ms polling only for an active ASIX data path.
+pub fn poll_all() -> bool {
     if !primary() {
-        return;
+        return false;
     }
     refresh_asix();
     send_asix_queue();
     let mut devs = CDC_ECM_DEVICES.lock();
     if let Some(dev) = devs.first_mut() {
+        let pending = dev.asix.as_ref().is_some_and(|link| !link.pending.is_empty());
         // Try to receive up to one frame per poll cycle
         let limit = dev.ncm.as_ref().map_or(4096, |ncm| ncm.input);
         let rx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.rx_bounce_phys), limit) };
@@ -641,14 +647,14 @@ pub fn poll_all() {
             )
         };
         if let Ok(n @ 14..) = transfer {
-            let Some(data) = rx.get(..n) else { return };
+            let Some(data) = rx.get(..n) else { return pending };
             let mut queue = |frame: &[u8]| {
                 if dev.rx_queue.len() < MAX_RX_QUEUE {
                     dev.rx_queue.push_back(frame.to_vec());
                 }
             };
             if dev.asix.is_some() {
-                let _ = asix::frame::decode(data, queue);
+                return asix::frame::decode(data, queue).is_some() || pending;
             } else if dev.rndis.is_some() {
                 let _ = rndis::Transport::decode(data, queue);
             } else if let Some(ncm) = &dev.ncm {
@@ -657,7 +663,9 @@ pub fn poll_all() {
                 queue(data);
             }
         }
+        return pending;
     }
+    false
 }
 
 /// Disconnect handler for hot-unplug.

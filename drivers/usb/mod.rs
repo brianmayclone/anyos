@@ -357,30 +357,29 @@ pub fn poll_all_controllers() {
     xhci::poll_ports();
 }
 
-/// USB polling kernel thread: HID input every 10ms, port hot-plug every 500ms.
-pub extern "C" fn poll_thread() {
-    let mut port_counter: u32 = 0;
-    loop {
-        // Poll class drivers
-        hid::poll_all();
-        hub::poll_all();
-        cdc_acm::poll_all();
-        cdc_ecm::poll_all();
-        crate::drivers::bluetooth::usb_transport::poll();
+mod poll_schedule;
 
-        // Poll USB ports for hot-plug every 500ms (every 50 iterations of 10ms)
-        port_counter += 1;
-        if port_counter >= 50 {
-            port_counter = 0;
+/// The shared USB worker always sleeps between bounded network batches.
+/// Service other devices first whenever their own deadline is due.
+pub extern "C" fn poll_thread() {
+    use crate::arch::x86::pit::{get_ticks, TICK_HZ};
+    const _: () = assert!(TICK_HZ == 1000);
+    let mut schedule = poll_schedule::Schedule::new(get_ticks());
+    loop {
+        let (classes, ports) = schedule.due(get_ticks());
+        if classes {
+            hid::poll_all();
+            hub::poll_all();
+            cdc_acm::poll_all();
+            crate::drivers::bluetooth::usb_transport::poll();
+        }
+        if ports {
             poll_all_controllers();
         }
-
-        // Blocking sleep — yields the CPU instead of busy-spinning.
-        let pit_hz = crate::arch::x86::pit::TICK_HZ;
-        let ticks = (10u64 * pit_hz as u64 / 1000) as u32;
-        let ticks = if ticks == 0 { 1 } else { ticks };
-        let now = crate::arch::x86::pit::get_ticks();
-        crate::task::scheduler::sleep_until(now.wrapping_add(ticks));
+        let activity = cdc_ecm::poll_all();
+        let now = get_ticks();
+        let wait = schedule.sleep_ms(now, activity);
+        crate::task::scheduler::sleep_until(now.wrapping_add(wait));
     }
 }
 

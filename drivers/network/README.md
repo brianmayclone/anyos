@@ -101,3 +101,11 @@ for hc in qemu-xhci pci-ohci; do
         --log "build/ax-$hc.serial" >"build/ax-$hc.test" 2>&1 || exit 1
 done
 ```
+
+Add `--benchmark` to the xHCI AX88772 test to measure 4096 short echoes
+(16 per receive aggregate). The fixture enters a command using a concurrent
+USB keyboard. Its reported elapsed time includes the test harness key
+delays and is a functional check, not a physical input latency estimate.
+The USB worker sleeps at least one timer tick after every batch, briefly
+polls active ASIX queues at 1 ms and returns to a 10 ms idle cadence.
+Other class drivers and hotplug keep independent deadlines.
