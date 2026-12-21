@@ -14,6 +14,7 @@ struct pad_info {
     uacpi_u16 descriptor, pin;
     uacpi_u8 slot, function, address, gpio;
     uacpi_u8 controller[8];
+    uacpi_u8 shared_parent;
 };
 
 static uacpi_bool usable(uacpi_namespace_node *node)
@@ -136,6 +137,7 @@ static uacpi_bool read_gpio_info(uacpi_namespace_node *node, struct pad_info *ou
         } else if (r->type == UACPI_RESOURCE_TYPE_EXTENDED_IRQ) {
             if (irq || !irq_valid(&r->extended_irq, UACPI_TRUE)) goto done;
             out->gsi = r->extended_irq.irqs[0];
+            out->shared_parent = r->extended_irq.sharing == UACPI_SHARED;
             irq = UACPI_TRUE;
         } else goto done;
     }
@@ -188,7 +190,8 @@ static uacpi_bool gpio_info(struct initialization *state, uacpi_namespace_node *
     for (unsigned i = 0; i < 8; ++i)
         if (out->controller[i] != state->gpio_resources.controller[i])
             return UACPI_FALSE;
-    return out->gsi == state->gpio_resources.gsi;
+    return out->gsi == state->gpio_resources.gsi &&
+        out->shared_parent == state->gpio_resources.shared_parent;
 }
 
 static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *node,

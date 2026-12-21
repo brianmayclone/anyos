@@ -105,10 +105,13 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "PADCHILD", 1)
 '''
 
 
-def tables(out, iasl, gpio, power_fail=False):
+def tables(out, iasl, gpio, power_fail=False, shared=True):
+    bridge = BRIDGE.replace("MODE_VALUE", "One" if gpio else "Zero")
+    if not shared:
+        bridge = bridge.replace("ActiveLow, Shared) { 30 }", "ActiveLow, Exclusive) { 30 }")
     compiled = []
     for name, content in [
-        ("bridge", BRIDGE.replace("MODE_VALUE", "One" if gpio else "Zero")),
+        ("bridge", bridge),
         ("pad", PAD.replace(r"LNot (\_SB.PD00.IB00.PWON)", "One") if power_fail else PAD),
     ]:
         source = out / (name + ".asl")
@@ -121,7 +124,7 @@ def tables(out, iasl, gpio, power_fail=False):
     return compiled
 
 
-def boot(iso, out, firmware, iasl, gpio, skip=False, power_fail=False):
+def boot(iso, out, firmware, iasl, gpio, skip=False, power_fail=False, shared=True):
     out.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(firmware / "OVMF_VARS_4M.fd", out / "vars.fd")
     serial = out / "serial.log"
@@ -136,7 +139,7 @@ def boot(iso, out, firmware, iasl, gpio, skip=False, power_fail=False):
         "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,bootindex=1",
         "-device", "usb-kbd", "-device", "usb-mouse",
     ]
-    for table in tables(out, iasl, gpio, power_fail):
+    for table in tables(out, iasl, gpio, power_fail, shared):
         cmd.extend(["-acpitable", f"file={table}"])
 
     candidate = (
@@ -144,7 +147,7 @@ def boot(iso, out, firmware, iasl, gpio, skip=False, power_fail=False):
         if gpio else b"I2C-HID: PCI 00:1d.7 address=0x2d descriptor=0x4321 hz=400000"
     )
     interrupt = (
-        b"I2C-HID: GPIO pin 32 parent GSI 30"
+        b"I2C-HID: GPIO pin 32 parent GSI 30 shared=" + (b"true" if shared else b"false")
         if gpio else b"I2C-HID: interrupt GSI 21"
     )
     complete = b"I2C-HID: synthetic AML discovery complete"
@@ -197,6 +200,8 @@ if __name__ == "__main__":
     parser.add_argument("--firmware", type=Path, default=Path("/usr/share/OVMF"))
     parser.add_argument("--iasl", default="iasl")
     args = parser.parse_args()
+    boot(args.iso.resolve(), args.output.resolve() / "gpio-exclusive",
+         args.firmware.resolve(), args.iasl, True, shared=False)
     for name, gpio, skip, power_fail in [
         ("gpio", True, False, False),
         ("direct", False, False, False),

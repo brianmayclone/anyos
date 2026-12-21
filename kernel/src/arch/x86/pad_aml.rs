@@ -28,6 +28,7 @@ struct PadInfo {
     address: u8,
     gpio: u8,
     controller: [u8; 8],
+    shared_parent: u8,
 }
 
 extern "C" {
@@ -63,6 +64,7 @@ pub(crate) fn discover() -> Result<Option<Device>, u32> {
             regions: info.regions.map(|[base, length]| (base, length)),
             gsi: info.gsi,
             pin: info.pin,
+            shared_parent: info.shared_parent != 0,
         })
     } else {
         Interrupt::Direct(info.gsi)

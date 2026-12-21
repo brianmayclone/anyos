@@ -143,7 +143,7 @@ impl InputLine {
             }
         }
     }
-    fn arm(&self) {
+    fn arm(&mut self) {
         match self {
             Self::Direct(gsi) => {
                 LINE.arm();
@@ -152,13 +152,13 @@ impl InputLine {
             Self::Gpio(line) => line.arm(),
         }
     }
-    fn take(&self) -> bool {
+    fn take(&mut self) -> Option<bool> {
         match self {
-            Self::Direct(_) => LINE.take(),
+            Self::Direct(_) => Some(LINE.take()),
             Self::Gpio(line) => line.take(),
         }
     }
-    fn mask(&self) {
+    fn mask(&mut self) {
         match self {
             Self::Direct(gsi) => ioapic::mask(*gsi),
             Self::Gpio(line) => line.mask(),
@@ -191,7 +191,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
         }
         pad_aml::Interrupt::Gpio(target) => {
             crate::serial_verbose_println!(
-                "I2C-HID: GPIO pin {} parent GSI {}", target.pin, target.gsi
+                "I2C-HID: GPIO pin {} parent GSI {} shared={}", target.pin, target.gsi, target.shared_parent
             );
         }
     }
@@ -221,8 +221,8 @@ fn run(t: pad_aml::Device) -> Option<()> {
     {
         return None;
     }
-    let line = InputLine::claim(&t.interrupt)?;
-    let result = run_device(&line, &hid, &mut transfer, &pci_device);
+    let mut line = InputLine::claim(&t.interrupt)?;
+    let result = run_device(&mut line, &hid, &mut transfer, &pci_device);
     line.mask();
     if ONLINE.swap(false, Ordering::AcqRel) {
         hal::unregister_pci_binding(&pci_device);
@@ -234,7 +234,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
 }
 
 fn run_device(
-    line: &InputLine,
+    line: &mut InputLine,
     hid: &[u8; 30],
     transfer: &mut impl FnMut(&[u8], &mut [u8]) -> Option<()>,
     pci_device: &pci::PciDevice,
@@ -251,7 +251,7 @@ fn run_device(
     let mut input = alloc::vec![0u8;input_len];
     let mut reset = false;
     for _ in 0..250 {
-        if line.take() {
+        if line.take()? {
             // An interrupt-driven input read has no register-write prefix.
             transfer(&[], &mut input)?;
             if event::input(&input)? == event::Input::Reset {
@@ -287,7 +287,8 @@ fn run_device(
     let mut burst = 0;
     line.arm();
     loop {
-        if !line.take() {
+        let Some(ready) = line.take() else { break };
+        if !ready {
             burst = 0;
             sleep(4);
             continue;

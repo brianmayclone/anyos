@@ -92,11 +92,10 @@ pub(super) struct Claim {
 }
 
 impl Pin {
-    pub(super) fn claim(&self, regs: &mut impl Registers, len: u64) -> Option<Claim> {
+    fn config(&self, regs: &mut impl Registers, len: u64) -> Option<u32> {
         if len < 0x134
             || regs.read(self.ownership) & self.ownership_mask != 0
             || regs.read(self.host_ownership) & self.bit == 0
-            || !idle_community(regs, self.community)
         {
             return None;
         }
@@ -110,6 +109,28 @@ impl Pin {
         let bar = regs.read(PADBAR);
         let cfg = bar.checked_add(self.pad.checked_mul(16)?)?;
         if bar < 0x140 || bar & 3 != 0 || u64::from(cfg) + 4 > len {
+            return None;
+        }
+        Some(cfg)
+    }
+
+    /// The firmware configured an exclusive, active-low input on a shared
+    /// parent. Require an unmodified raw level and recheck ownership every
+    /// time. Never acknowledge or change the community interrupt registers.
+    pub(super) fn sample_low(&self, regs: &mut impl Registers, len: u64) -> Option<bool> {
+        let cfg = self.config(regs, len)?;
+        let value = regs.read(cfg);
+        if regs.read(self.enable) & self.bit != 0
+            || value & (PAD_MODE | RX_DISABLE | TX_DISABLE | RX_INVERT | ROUTE) != TX_DISABLE
+        {
+            return None;
+        }
+        Some(value & RX_STATE == 0)
+    }
+
+    pub(super) fn claim(&self, regs: &mut impl Registers, len: u64) -> Option<Claim> {
+        let cfg = self.config(regs, len)?;
+        if !idle_community(regs, self.community) {
             return None;
         }
         let old = regs.read(cfg);
@@ -164,5 +185,33 @@ impl Claim {
                 ((current & !CONFIG_MASK) | (self.old_config & CONFIG_MASK)) & !RX_STATE,
             );
         }
+    }
+}
+
+/// Sample a level once per arm, just like the masked interrupt path.
+pub(super) struct SampledLine<R> {
+    regs: R,
+    pin: Pin,
+    len: u64,
+    pub(super) armed: bool,
+}
+
+impl<R: Registers> SampledLine<R> {
+    pub(super) fn new(mut regs: R, pin: Pin, len: u64) -> Option<Self> {
+        pin.sample_low(&mut regs, len)?;
+        Some(Self {
+            regs,
+            pin,
+            len,
+            armed: false,
+        })
+    }
+
+    pub(super) fn take(&mut self) -> Option<bool> {
+        if !self.armed || !self.pin.sample_low(&mut self.regs, self.len)? {
+            return Some(false);
+        }
+        self.armed = false;
+        Some(true)
     }
 }

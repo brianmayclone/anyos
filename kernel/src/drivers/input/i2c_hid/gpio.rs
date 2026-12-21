@@ -15,6 +15,7 @@ pub(crate) struct Target {
     pub regions: [(u64, u64); 4],
     /// Parent GPIO controller interrupt, distinct from the GPIO pin.
     pub gsi: u32,
+    pub shared_parent: bool,
     /// Exclusive active-low, level-triggered GPIO connection.
     pub pin: u16,
 }
@@ -55,7 +56,10 @@ fn irq(vector: u8) {
 }
 
 /// Single GPIO interrupt line owned by the touchpad worker.
-pub(super) struct ClaimedLine;
+pub(super) struct ClaimedLine {
+    // Owned solely by the worker. A shared parent never installs an ISR.
+    polled: Option<pins::SampledLine<Mmio>>,
+}
 
 impl ClaimedLine {
     pub(super) fn claim(target: Target) -> Option<Self> {
@@ -80,6 +84,16 @@ impl ClaimedLine {
 
         if STATE.lock().is_some() {
             return None;
+        }
+
+        // The touchpad owns its individual GpioInt pin, not the community
+        // interrupt. On shared parents sample the existing input only.
+        if target.shared_parent {
+            let (base, len) = target.regions[pin.community];
+            let regs = Mmio(DeviceMapping::new(base, len as usize)?);
+            return Some(Self {
+                polled: Some(pins::SampledLine::new(regs, pin, len)?),
+            });
         }
 
         // The kernel currently has only exclusive IOAPIC claims. Reject
@@ -121,10 +135,14 @@ impl ClaimedLine {
             pending: false,
         });
         pci_msi::register_msi_handler(vector, irq);
-        Some(Self)
+        Some(Self { polled: None })
     }
 
-    pub(super) fn arm(&self) {
+    pub(super) fn arm(&mut self) {
+        if let Some(line) = self.polled.as_mut() {
+            line.armed = true;
+            return;
+        }
         let mut state = STATE.lock();
         if let Some(state) = state.as_mut() {
             state.pending = false;
@@ -134,21 +152,26 @@ impl ClaimedLine {
         }
     }
 
-    pub(super) fn take(&self) -> bool {
+    pub(super) fn take(&mut self) -> Option<bool> {
+        if let Some(line) = self.polled.as_mut() {
+            return line.take();
+        }
         let mut state = STATE.lock();
-        let Some(state) = state.as_mut() else {
-            return false;
-        };
+        let state = state.as_mut()?;
         if state.armed && state.pin.pending(&mut state.regs) {
             ioapic::mask(state.parent);
             state.pin.mask(&mut state.regs);
             state.armed = false;
             state.pending = true;
         }
-        core::mem::take(&mut state.pending)
+        Some(core::mem::take(&mut state.pending))
     }
 
-    pub(super) fn mask(&self) {
+    pub(super) fn mask(&mut self) {
+        if let Some(line) = self.polled.as_mut() {
+            line.armed = false;
+            return;
+        }
         if let Some(state) = STATE.lock().as_mut() {
             ioapic::mask(state.parent);
             state.pin.mask(&mut state.regs);
@@ -160,6 +183,9 @@ impl ClaimedLine {
 
 impl Drop for ClaimedLine {
     fn drop(&mut self) {
+        if self.polled.is_some() {
+            return;
+        }
         let retired = {
             let mut guard = STATE.lock();
             let mut retired = guard.take();

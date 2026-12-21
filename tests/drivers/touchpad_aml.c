@@ -199,7 +199,7 @@ static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value)
     assert(found);
     assert(info.slot == 21 && info.function == 0);
     assert(info.hz == 400000 && info.address == address && info.descriptor == descriptor_value);
-    assert(info.gpio && info.pin == 32 && info.gsi == 30);
+    assert(info.gpio && info.pin == 32 && info.gsi == 30 && info.shared_parent);
     assert(!memcmp(info.controller, "INTC1055", 8));
     assert(info.regions[0][0] == 0xFD6E0000 && info.regions[3][1] == 0x10000);
     assert(powered == 0x81);

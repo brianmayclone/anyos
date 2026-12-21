@@ -111,9 +111,14 @@ identify a compatible touchpad.
 Input can use a dedicated active-low level interrupt or a GPIO pin on Intel
 INTC1055 and INT34C5 controllers. The GPIO driver uses firmware-described
 register windows and validates pin ownership and routing before enabling the
-pin. Both paths require a claimable interrupt on the first I/O APIC. The GPIO
-provider currently requires exclusive use of the parent interrupt and idle
-sibling pins. Other GPIO families, EmbeddedControl operation regions, LPSS
+pin. A dedicated interrupt requires a claim on the first I/O APIC. For an
+exclusive GPIO parent all sibling interrupts must also be idle. If firmware
+marks the parent as shared, the worker samples the exclusive touchpad input
+every 4 ms while idle. It leaves the parent and sibling interrupts untouched.
+This requires a host-owned, active-low input with no inversion, routing or
+enabled interrupt on that pin. The worker stops if ownership or routing changes.
+
+Other GPIO families, EmbeddedControl operation regions, LPSS
 clock/reset setup and suspend/resume require additional platform support.
 Synthetic firmware and register tests cover this path. Physical notebook
 coverage is tracked in [issue 22](https://github.com/brianmayclone/anyos/issues/22).

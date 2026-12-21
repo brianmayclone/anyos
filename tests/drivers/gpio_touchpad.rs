@@ -138,3 +138,46 @@ fn claim_pending_mask_and_release_preserve_other_pins() {
         .iter()
         .all(|&(reg, value)| reg != pin.status || value == pin.bit));
 }
+
+#[test]
+fn shared_parent_samples_only_the_selected_input_without_writes() {
+    let pin = locate(32).unwrap();
+    let mut regs = bank(pin);
+    regs.data.insert(pin.enable, 2);
+    regs.data.insert(pin.status, 2);
+    let cfg = 0x700 + pin.pad * 16;
+    regs.data.insert(cfg, (1 << 8) | 2);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(false));
+    regs.data.insert(cfg, 1 << 8);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(true));
+    regs.data.insert(pin.ownership, pin.ownership_mask);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+    assert!(regs.writes.is_empty());
+}
+
+#[test]
+fn shared_parent_refuses_active_irqs_and_reconfigured_inputs() {
+    let pin = locate(32).unwrap();
+    let mut regs = bank(pin);
+    assert_eq!(pin.sample_low(&mut regs, 0x700), None);
+    regs.data.insert(pin.enable, pin.bit);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+    regs.data.insert(pin.enable, 0);
+    for flag in [1 << 9, 1 << 10, 1 << 17, 1 << 23] {
+        regs.data.insert(0x700 + pin.pad * 16, (1 << 8) | flag);
+        assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+    }
+    assert!(regs.writes.is_empty());
+}
+
+#[test]
+fn shared_parent_stuck_level_needs_explicit_rearm() {
+    let pin = locate(32).unwrap();
+    let mut line = pins::SampledLine::new(bank(pin), pin, 0x1000).unwrap();
+    assert_eq!(line.take(), Some(false));
+    for _ in 0..8 {
+        line.armed = true;
+        assert_eq!(line.take(), Some(true));
+        assert_eq!(line.take(), Some(false));
+    }
+}
