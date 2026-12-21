@@ -33,6 +33,28 @@ static int connect_and_sync(void) {
     return status;
 }
 
+// GTK can close a display with unread replies, then open a fresh one.
+// The server must retire that connection without terminating the client.
+static int reconnect_with_unread_replies(void) {
+    for (int pass = 0; pass < 5; pass++) {
+        xcb_connection_t *c = xcb_connect(NULL, NULL);
+        int status = sync_display(c);
+        if (!status) {
+            for (int i = 0; i < 64; i++)
+                xcb_get_input_focus(c);
+            if (xcb_flush(c) <= 0)
+                status = 22;
+        }
+        if (c)
+            xcb_disconnect(c);
+        if (status)
+            return status;
+        usleep(100000);
+    }
+    puts("LXE_EARLY_CLOSE_OK");
+    return 0;
+}
+
 static xcb_window_t map_view(xcb_connection_t *c) {
     xcb_screen_t *s = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
     xcb_window_t win = xcb_generate_id(c);
@@ -239,6 +261,8 @@ int main(int argc, char **argv) {
         return 0;
     if (!strcmp(argv[1], "restart"))
         return 42;
+    if (!strcmp(argv[1], "reconnect"))
+        return reconnect_with_unread_replies();
     if (!strcmp(argv[1], "many"))
         return concurrent_displays();
     if (!strcmp(argv[1], "fullscreen"))

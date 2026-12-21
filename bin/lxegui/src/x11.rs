@@ -25,11 +25,20 @@ use core::cell::{Cell, RefCell};
 use drawable::{value, Drawables, GraphicsContext};
 use protocol::{coord, id, put16, put32, word, State};
 
+const DISPLAY_CLOSED: &str = "display connection closed";
+
+// A toolkit may close its socket after flushing requests without reading
+// the last replies. Confirm the peer has gone before treating a failed
+// write as a disconnect. A failed write to a live display is still fatal.
+fn peer_closed_during_send(fd: u32, message: &str) -> bool {
+    message == DISPLAY_CLOSED && net::tcp_recv_available(fd) >= u32::MAX - 1
+}
+
 fn send(fd: u32, mut data: &[u8]) -> Result<()> {
     while !data.is_empty() {
         let n = net::tcp_send(fd, data) as usize;
         if n == 0 || n > data.len() {
-            return Err("display connection closed");
+            return Err(DISPLAY_CLOSED);
         }
         data = &data[n..];
     }
@@ -2241,7 +2250,9 @@ pub(super) fn serve(
                 }
                 // Do not turn another client's valid connection into a
                 // timed-out splash display. The transport owns its lifetime.
-                if index == 0 && !timeout && !(gone && client.queued == 0) {
+                if index == 0 && !timeout && !(gone && client.queued == 0)
+                    && !(client.ready && peer_closed_during_send(client.socket.0, message))
+                {
                     return Err(message);
                 }
                 // Drop references before the resource base can be reused.
@@ -2277,7 +2288,13 @@ pub(super) fn serve(
             for client in &mut clients {
                 if client.display.visible() {
                     SEQUENCE.store(client.sequence, Ordering::Relaxed);
-                    client.display.send_events(client.socket.0)?;
+                    if let Err(message) = client.display.send_events(client.socket.0) {
+                        // Retire the disconnected client on the next poll,
+                        // including its selection owners and colormaps.
+                        if !peer_closed_during_send(client.socket.0, message) {
+                            return Err(message);
+                        }
+                    }
                 }
             }
             last_frame = now;
