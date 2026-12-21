@@ -442,13 +442,15 @@ pub fn transfer_fits(
     true
 }
 
-/// BC1..BC5 and their sRGB variants store one 4x4 block per 8 or 16 bytes.
+/// BC1..BC7 and their sRGB variants store one 4x4 block per 8 or 16 bytes.
 /// Buffers remain byte-addressed even with a typed resource format.
 pub fn bc_bytes(target: u32, format: u32) -> Option<u32> {
     if target == 0 { return None; }
     match format {
         105 | 106 | 109 | 110 | 113 | 114 => Some(8),
         107 | 108 | 111 | 112 | 115 | 116 => Some(16),
+        // VIRGL_FORMAT_BPTC_RGBA_UNORM, SRGBA, RGB_FLOAT and RGB_UFLOAT.
+        255..=258 => Some(16),
         _ => None,
     }
 }

@@ -502,11 +502,18 @@ fn shared_display_reads_use_the_packed_mapping_stride() {
 fn bc_upload_keeps_pixel_boxes_and_block_row_pitch() {
     assert_eq!(bc_bytes(0, 105), None);
     assert_eq!(bc_bytes(2, 104), None);
+    assert_eq!(bc_bytes(0, 255), None);
+    assert_eq!(bc_bytes(2, 254), None);
+    assert_eq!(bc_bytes(2, 259), None);
     for (format, w, h, block_bytes) in [
         (105, 2048u32, 1024u32, 8),
         (108, 16383, 9, 16),
         (109, 2, 1, 8),
         (115, 1, 1, 16),
+        (255, 1024, 1024, 16),
+        (256, 7, 5, 16),
+        (257, 2, 1, 16),
+        (258, 1, 1, 16),
     ] {
         assert_eq!(bc_bytes(2, format), Some(block_bytes));
         let stride = w.div_ceil(4) * block_bytes;
