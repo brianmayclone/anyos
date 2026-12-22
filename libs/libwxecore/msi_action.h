@@ -294,8 +294,14 @@ static unsigned launch_conditions(unsigned session, unsigned db) {
     return status;
 }
 
+#include "msi_cost.h"
+
 static unsigned validate_ui_action(unsigned session, unsigned db, struct Database *package,
-                                   const Unit *name) {
+                                   struct Session *state, const Unit *name) {
+    if (same_property(name, L"CostInitialize"))
+        return cost_initialize(session, package, state);
+    if (same_property(name, L"FileCost"))
+        return file_cost(package, state->cost);
     if (same_property(name, L"AppSearch"))
         return session_search(session);
     if (same_property(name, L"LaunchConditions"))
@@ -330,7 +336,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     slot->action_running = 1;
     struct Session *state = slot->session;
     finish(0);
-    unsigned status = kind ? NO_MORE : validate_ui_action(session, db, slot->db, name);
+    unsigned status = kind ? NO_MORE : validate_ui_action(session, db, slot->db, state, name);
     if (status != NO_MORE) {
         MsiCloseHandle(db);
         lock_slots();

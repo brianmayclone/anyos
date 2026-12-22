@@ -56,6 +56,16 @@ void mainCRTStartup(void) {
     if (MsiSetPropertyW(package, L"ProductID", L"existing") ||
         MsiDoActionW(package, L"ValidateProductID"))
         ExitProcess(19);
+    if (MsiDoActionW(package, L"FileCost") != 1603)
+        ExitProcess(20);
+    for (unsigned i = 0; i < 2; ++i) {
+        Unit ready[2];
+        unsigned capacity = 2;
+        if (MsiDoActionW(package, L"CostInitialize") ||
+            MsiGetPropertyW(package, L"CostingComplete", ready, &capacity) ||
+            capacity != 1 || ready[0] != '0' || MsiDoActionW(package, L"FileCost"))
+            ExitProcess(21);
+    }
 #endif
 #if defined(_M_IX86) && defined(VERIFY_FLAG)
     status = MsiDoActionA(package, "SetFlag");

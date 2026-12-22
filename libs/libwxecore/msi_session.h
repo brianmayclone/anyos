@@ -15,9 +15,18 @@ struct ActionModule {
 struct Session {
     struct ActionModule *modules;
     struct Stream properties;
-    struct Override *changes;
+    struct Override *changes, *directories;
+    struct CostPlan *cost;
     unsigned storage, revision, script_mode, invoked;
 };
+static void free_overrides(struct Override *head) {
+    while (head) {
+        struct Override *next = head->next;
+        discard(head);
+        head = next;
+    }
+}
+
 static void release_session(struct Session *session) {
     if (!session)
         return;
@@ -27,11 +36,9 @@ static void release_session(struct Session *session) {
         FreeLibrary(module->module);
         discard(module);
     }
-    while (session->changes) {
-        struct Override *node = session->changes;
-        session->changes = node->next;
-        discard(node);
-    }
+    free_overrides(session->changes);
+    free_overrides(session->directories);
+    discard(session->cost);
     discard(session->properties.p);
     discard(session);
 }
@@ -89,8 +96,7 @@ int API MsiGetMode(unsigned handle, int mode) {
     return finish(s && mode >= 16 && mode <= 18 && s->session->script_mode == (unsigned)mode);
 }
 
-static struct Override **find_change(struct Session *session, const Unit *name) {
-    struct Override **node = &session->changes;
+static struct Override **find_override(struct Override **node, const Unit *name) {
     while (*node) {
         unsigned n = 0;
         while (name[n] && (*node)->text[n] == name[n])
@@ -100,6 +106,10 @@ static struct Override **find_change(struct Session *session, const Unit *name) 
         node = &(*node)->next;
     }
     return node;
+}
+
+static struct Override **find_change(struct Session *session, const Unit *name) {
+    return find_override(&session->changes, name);
 }
 
 unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *value) {
@@ -223,6 +233,8 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
     if (same_property(name, L"AdminUser") || same_property(name, L"Privileged"))
         return finish(copy(session_admin() ? L"1" : L"", out, size) ? 0 : MORE_DATA);
     struct Override *change = *find_change(session, name);
+    if (!change)
+        change = *find_override(&session->directories, name);
     const Unit *value = L"";
     Unit *buffer = NULL;
     Unit directory[260];

@@ -9,6 +9,14 @@
     <CustomAction Id="SetFlag" BinaryKey="Probe" DllEntry="SetFlag"/>
     <CustomAction Id="CancelAction" BinaryKey="Probe" DllEntry="CancelAction"/>
     <CustomAction Id="SetFolder" Property="TestFolder" Value="[ProgramFilesFolder]Example"/>
-    <Directory Id="TARGETDIR" Name="SourceDir"/>
+    <Media Id="1" Cabinet="files.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="CostDir" Name="Example">
+        <Component Id="CostComponent" Guid="60F0CBFC-A174-4E3D-B5B9-93B4C04642BF">
+          <File Id="CostFile" Source="probe.dll" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="CostFeature" Level="1"><ComponentRef Id="CostComponent"/></Feature>
   </Product>
 </Wix>
