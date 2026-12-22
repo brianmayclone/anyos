@@ -130,7 +130,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             print("Shared EGL", pci, vendor, node, flush=True)
             ram = Path(work) / "ram"
             graphics = ["-display", f"egl-headless,rendernode={node}", "-vga", "none",
-                        "-device", "virtio-vga-gl,xres=1024,yres=768",
+                        "-device", "virtio-vga-gl,xres=1024,yres=768"
+                        + (",blob=on,hostmem=4G,venus=on" if getattr(args, "venus", False) else ""),
                         "-object", f"memory-backend-file,id=ram,size=6144M,mem-path={ram},share=on",
                         "-machine", "memory-backend=ram"]
         disk = Path(disk).resolve(strict=True)

@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Optional external Win64 Venus provider. Does not install into a guest.
+# Optional external Venus provider. Does not install into a guest.
+# WXE_ARCH=i686 builds the driver for PE32 applications.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-work=${1:-build/wxe-venus}
+arch=${WXE_ARCH:-x86_64}
+case $arch in
+    x86_64) bits=64 ;;
+    i686) bits=32 ;;
+    *) echo 'WXE_ARCH must be x86_64 or i686.' >&2; exit 1 ;;
+esac
+work=${1:-build/wxe-venus$([[ $bits == 64 ]] || echo 32)}
 headers=$(realpath "${DIRECTX_INCLUDE:-/usr/include}")
 test -r "$headers/directx/d3d12.h" && test -d "$headers/dxguids" || {
     echo 'Point DIRECTX_INCLUDE at the include directory of DirectX-Headers.' >&2
@@ -32,14 +39,31 @@ sha256sum --check "$source_dir/.wxe-patch" || {
     exit 1
 }
 cp "$here/vn_renderer_wxe.c" "$here/wxe_memory.h" "$here/wxe_semaphore.h" "$source_dir/src/virtio/vulkan/"
-printf '%s\n' EXPORTS vk_icdGetInstanceProcAddr vk_icdNegotiateLoaderICDInterfaceVersion >"$source_dir/src/virtio/vulkan/wxe.def"
-meson setup out "$source_dir" --buildtype=release --cross-file="$here/mingw64.ini" \
+if [[ $bits == 32 ]]; then
+    # Win32 entry points are stdcall. Upstream omits the attribute from the
+    # definitions because the 64-bit ABI has a single calling convention.
+    sed -i -E 's/^(VkResult )?(vn_[A-Z][A-Za-z0-9]*\()/\1VKAPI_CALL \2/' "$source_dir"/src/virtio/vulkan/{*.c,wxe_*.h}
+    sed -i -E 's/^(vk_icd[A-Za-z]*\()/VKAPI_CALL \1/' "$source_dir/src/virtio/vulkan/vn_icd.c"
+    sed -i "s/^static PFN_vkVoidFunction$/static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL/" "$source_dir/src/virtio/vulkan/vn_wsi.c"
+fi
+if [[ $bits == 32 ]]; then
+    exports=(vk_icdGetInstanceProcAddr=vk_icdGetInstanceProcAddr@8
+        vk_icdNegotiateLoaderICDInterfaceVersion=vk_icdNegotiateLoaderICDInterfaceVersion@4)
+else
+    exports=(vk_icdGetInstanceProcAddr vk_icdNegotiateLoaderICDInterfaceVersion)
+fi
+printf '%s\n' EXPORTS "${exports[@]}" >"$source_dir/src/virtio/vulkan/wxe.def"
+meson setup out "$source_dir" --buildtype=release --cross-file="$here/mingw$bits.ini" \
     -Dgallium-drivers= -Dplatforms=windows -Dglx=disabled \
     -Dvulkan-drivers=virtio -Dllvm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled \
     -Dzlib=disabled -Dzstd=disabled -Dshared-glapi=disabled -Dbuild-tests=false --wrap-mode=nofallback
 ninja -C out -j "${JOBS:-6}" src/virtio/vulkan/libvulkan_virtio.dll
 mkdir -p provider
-cp out/src/virtio/vulkan/libvulkan_virtio.dll "$here/venus.json" provider/
+cp out/src/virtio/vulkan/libvulkan_virtio.dll provider/
+sed "s/\"library_arch\": \"64\"/\"library_arch\": \"$bits\"/" "$here/venus.json" >provider/venus.json
+if [[ $bits == 32 ]]; then
+    exit 0
+fi
 x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
     "$here/../../tests/graphics/windows_venus_present.c" -Wl,-e,mainCRTStartup \
     -lkernel32 -luser32 -o provider/present.exe

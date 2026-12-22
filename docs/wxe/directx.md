@@ -44,6 +44,29 @@ textured triangle before swap, presentation and resource cleanup. Only
 report acceleration after checking the actual renderer string and the
 native VirGL context on the test machine.
 
+## Direct3D 9 for PE32 on VirGL
+
+The built-in PE32 device has no shaders. An optional provider runs Gallium
+Nine from Mesa on the isolated VirGL context of the process. Build it with
+the MinGW i686 toolchain, Meson and Ninja:
+
+```sh
+bash scripts/wxe-mesa/build-nine.sh build/wxe-nine32
+```
+
+Copy `build/wxe-nine32/provider/d3d9.dll` next to the program and select it
+for that launch. Without the variable WXE keeps its built-in device.
+
+```sh
+wxe run --env WXE_D3D9_PROVIDER=application C:\game\game.exe
+```
+
+The provider needs a virtio GPU with VirGL. It draws on the calling thread,
+and a second thread reads finished frames back and hands them to the window.
+Vertex shaders before version 3 that do not write a color get the Direct3D 9
+defaults, white for diffuse and zero for specular. Multiplication by zero
+follows the Direct3D 9 rule as well. No provider DLL is bundled with WXE.
+
 ## Input device identity
 
 On Win64, [HidD_GetHidGuid](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_gethidguid)

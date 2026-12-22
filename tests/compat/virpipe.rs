@@ -727,3 +727,15 @@ fn mapped_small_resources_do_not_exhaust_the_descriptor_budget() {
         assert!(!small_mapping(&other, 1024));
     }
 }
+
+#[test]
+fn clear_surface_uses_the_context_local_surface_handle() {
+    // Ten words: buffers, surface object, four colours, rectangle. The
+    // surface is an object of this context, so nothing is relocated.
+    let packet = [10 << 16 | 62, 1, 7, 0, 0, 0, 0, 0, 0, 64, 64];
+    let mut sent = packet;
+    relocate(&mut sent, LEGACY_WORDS, |_| None).unwrap();
+    assert_eq!(sent, packet);
+    let mut short = [9 << 16 | 62, 1, 7, 0, 0, 0, 0, 0, 0, 64];
+    assert!(relocate(&mut short, LEGACY_WORDS, Some).is_err());
+}

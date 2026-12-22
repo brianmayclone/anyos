@@ -180,7 +180,15 @@ impl VirtioGpu {
         if !mapped {
             return Some((0, id));
         }
-        let addr = crate::memory::vma::alloc_region64(PhysAddr::new(owner), size)?;
+        // PE32 code can only address the region below 4 GiB.
+        let pd = PhysAddr::new(owner);
+        let addr = if crate::task::scheduler::current_thread_abi()
+            == crate::task::abi::AbiPersonality::WindowsI386
+        {
+            crate::memory::vma::alloc_region(pd, u32::try_from(size).ok()?)? as u64
+        } else {
+            crate::memory::vma::alloc_region64(pd, size)?
+        };
         for off in (0..size).step_by(4096) {
             if !virtual_mem::map_private_device_page(
                 VirtAddr::new(addr + off),

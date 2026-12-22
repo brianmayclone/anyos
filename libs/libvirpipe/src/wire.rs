@@ -332,6 +332,7 @@ pub fn relocate(
             47 if count == 12 => remap(1)?, // clear texture
             51 if count >= 2 && (packet[1] as usize).div_ceil(4) == count - 1 => (),
             52 if count == 6 => (),
+            62 if count == 10 => (), // clear surface, a context-local object
             0 | 2..=5 | 7 | 10 | 12..=15 | 18..=26 | 28..=33 | 36 | 38 | 39 | 46 => (),
             _ => return Err("unsupported VirGL command"),
         }

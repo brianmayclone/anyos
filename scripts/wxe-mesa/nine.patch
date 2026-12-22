@@ -1,0 +1,515 @@
+diff --git a/include/D3D9/d3d9types.h b/include/D3D9/d3d9types.h
+index 88f22b9..4dc69e0 100644
+--- a/include/D3D9/d3d9types.h
++++ b/include/D3D9/d3d9types.h
+@@ -24,7 +24,9 @@
+ #define _D3D9TYPES_H_
+ 
+ #ifdef _WIN32
++#define COBJMACROS
+ #include <windows.h>
++#include <unknwn.h>
+ #else /* _WIN32 */
+ #include <stdint.h>
+ 
+diff --git a/src/gallium/drivers/virgl/virgl_context.c b/src/gallium/drivers/virgl/virgl_context.c
+index 95e872e..1c4ebdc 100644
+--- a/src/gallium/drivers/virgl/virgl_context.c
++++ b/src/gallium/drivers/virgl/virgl_context.c
+@@ -33,6 +33,7 @@
+ #include "pipe/p_defines.h"
+ #include "pipe/p_screen.h"
+ #include "pipe/p_state.h"
++#include "nir_builder.h"
+ #include "nir/nir_to_tgsi.h"
+ #include "util/format/u_format.h"
+ #include "indices/u_primconvert.h"
+@@ -693,6 +694,85 @@ lower_gles_arrayshadow_offset_filter(const nir_instr *instr,
+    return false;
+ }
+ 
++/* Direct3D 9 defines 0 * x as 0 even for infinity and NaN. The protocol has
++ * no such multiplication, so spell it out as
++ *    (b == 0 ? 0 : a) * (a == 0 ? 0 : b)
++ * which the host compiler folds back into one instruction where the hardware
++ * has it. */
++static bool
++never_special(const nir_alu_instr *alu, unsigned src)
++{
++   const nir_const_value *v = nir_src_as_const_value(alu->src[src].src);
++   if (!v)
++      return false;
++   for (unsigned i = 0; i < nir_ssa_alu_instr_src_components(alu, src); i++) {
++      float f = v[alu->src[src].swizzle[i]].f32;
++      if (f == 0.0f || !isfinite(f))
++         return false;
++   }
++   return true;
++}
++
++static nir_def *
++legacy_mul(nir_builder *b, nir_def *x, nir_def *y)
++{
++   nir_def *zero = nir_imm_zero(b, x->num_components, 32);
++   return nir_fmul(b, nir_bcsel(b, nir_feq(b, y, zero), zero, x),
++                      nir_bcsel(b, nir_feq(b, x, zero), zero, y));
++}
++
++static bool
++lower_legacy_math_instr(nir_builder *b, nir_alu_instr *alu, UNUSED void *data)
++{
++   if (alu->def.bit_size != 32)
++      return false;
++
++   switch (alu->op) {
++   case nir_op_fmul:
++   case nir_op_ffma:
++      if (never_special(alu, 0) || never_special(alu, 1) || nir_alu_srcs_equal(alu, alu, 0, 1))
++         return false;
++      break;
++   case nir_op_fdot2:
++   case nir_op_fdot3:
++   case nir_op_fdot4:
++   case nir_op_flrp:
++   case nir_op_fpow:
++      break;
++   default:
++      return false;
++   }
++
++   b->cursor = nir_before_instr(&alu->instr);
++   nir_def *x = nir_ssa_for_alu_src(b, alu, 0), *y = nir_ssa_for_alu_src(b, alu, 1);
++   nir_def *out;
++   switch (alu->op) {
++   case nir_op_fmul:
++      out = legacy_mul(b, x, y);
++      break;
++   case nir_op_ffma:
++      out = nir_fadd(b, legacy_mul(b, x, y), nir_ssa_for_alu_src(b, alu, 2));
++      break;
++   case nir_op_flrp: {
++      nir_def *t = nir_ssa_for_alu_src(b, alu, 2);
++      out = nir_fadd(b, legacy_mul(b, x, nir_fsub_imm(b, 1.0, t)), legacy_mul(b, y, t));
++      break;
++   }
++   case nir_op_fpow:
++      out = nir_fexp2(b, legacy_mul(b, nir_flog2(b, x), y));
++      break;
++   default: {
++      nir_def *m = nir_alu_srcs_equal(alu, alu, 0, 1) ? nir_fmul(b, x, y) : legacy_mul(b, x, y);
++      out = nir_channel(b, m, 0);
++      for (unsigned i = 1; i < m->num_components; i++)
++         out = nir_fadd(b, out, nir_channel(b, m, i));
++      break;
++   }
++   }
++   nir_def_replace(&alu->def, out);
++   return true;
++}
++
+ static void *virgl_shader_encoder(struct pipe_context *ctx,
+                                   const struct pipe_shader_state *shader,
+                                   unsigned type)
+@@ -725,6 +805,10 @@ static void *virgl_shader_encoder(struct pipe_context *ctx,
+       }
+ 
+       nir_shader *s = nir_shader_clone(NULL, shader->ir.nir);
++      if (s->info.use_legacy_math_rules) {
++         NIR_PASS_V(s, nir_shader_alu_pass, lower_legacy_math_instr, nir_metadata_control_flow, NULL);
++         s->info.use_legacy_math_rules = false; /* the host does not know the property */
++      }
+ 
+       /* The host can't handle certain IO slots as separable, because we can't assign
+        * more than 32 IO locations explicitly, and with varyings and patches we already
+diff --git a/src/gallium/drivers/virgl/virgl_screen.c b/src/gallium/drivers/virgl/virgl_screen.c
+index 20887c2..180e941 100644
+--- a/src/gallium/drivers/virgl/virgl_screen.c
++++ b/src/gallium/drivers/virgl/virgl_screen.c
+@@ -508,6 +508,7 @@ virgl_init_screen_caps(struct virgl_screen *vscreen)
+    caps->max_shader_buffer_size = 1 << 27;
+    caps->vendor_id = 0x1af4;
+    caps->device_id = 0x1010;
++   caps->legacy_math_rules = true; /* see lower_legacy_math_instr() */
+    caps->video_memory =
+       vscreen->caps.caps.v2.capability_bits_v2 & VIRGL_CAP_V2_VIDEO_MEMORY ?
+       vscreen->caps.caps.v2.max_video_memory : 0;
+diff --git a/src/gallium/frontends/nine/nine_memory_helper.c b/src/gallium/frontends/nine/nine_memory_helper.c
+index 67febdd..3a1b2dc 100644
+--- a/src/gallium/frontends/nine/nine_memory_helper.c
++++ b/src/gallium/frontends/nine/nine_memory_helper.c
+@@ -67,13 +67,10 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <limits.h>
+-#include <linux/memfd.h>
+ #include <pthread.h>
+ #include <stdio.h>
+-#include <sys/mman.h>
+ #include <sys/types.h>
+ #include <sys/stat.h>
+-#include <ulimit.h>
+ #include <unistd.h>
+ 
+ #include "util/list.h"
+diff --git a/src/gallium/frontends/nine/nine_shader.c b/src/gallium/frontends/nine/nine_shader.c
+index 4694c18..8957eae 100644
+--- a/src/gallium/frontends/nine/nine_shader.c
++++ b/src/gallium/frontends/nine/nine_shader.c
+@@ -3880,6 +3880,16 @@ static void parse_shader(struct shader_translator *tx)
+         ureg_MOV(tx->ureg, oCol0, ureg_src(tmp_oCol0));
+     }
+ 
++    /* A pixel shader may read a colour that this shader leaves out. It then
++     * sees opaque white diffuse and black specular, not an undefined varying. */
++    if (IS_VS && tx->version.major < 3) {
++        for (unsigned i = 0; i < 2; ++i) {
++            if (ureg_dst_is_undef(tx->regs.oCol[i]))
++                ureg_MOV(tx->ureg, ureg_DECL_output(tx->ureg, TGSI_SEMANTIC_COLOR, i),
++                         ureg_imm1f(tx->ureg, i ? 0.0f : 1.0f));
++        }
++    }
++
+     if (IS_VS && tx->version.major < 3 && ureg_dst_is_undef(tx->regs.oFog) && info->fog_enable) {
+         tx->regs.oFog = ureg_DECL_output(tx->ureg, TGSI_SEMANTIC_GENERIC, 16);
+         ureg_MOV(tx->ureg, ureg_writemask(tx->regs.oFog, TGSI_WRITEMASK_X), ureg_imm1f(tx->ureg, 0.0f));
+@@ -3970,6 +3980,10 @@ nine_pipe_nir_shader_state_from_tgsi(struct pipe_shader_state *state, const stru
+                                      struct pipe_screen *screen)
+ {
+     struct nir_shader *nir = tgsi_to_nir(tgsi_tokens, screen, screen->get_disk_shader_cache != NULL);
++    /* A stage is always linked with its counterpart. Separable programs over
++     * VirGL need a gl_PerVertex block that the host renderer omits, and strict
++     * GL drivers then reject the vertex shader. */
++    nir->info.separate_shader = false;
+ 
+     if (unlikely(nine_shader_get_debug_flag(NINE_SHADER_DEBUG_OPTION_DUMP_NIR))) {
+         nir_print_shader(nir, stdout);
+diff --git a/src/gallium/frontends/nine/nine_state.c b/src/gallium/frontends/nine/nine_state.c
+index 04470ec..763b1a1 100644
+--- a/src/gallium/frontends/nine/nine_state.c
++++ b/src/gallium/frontends/nine/nine_state.c
+@@ -519,15 +519,10 @@ prepare_vs_constants_userbuf(struct NineDevice9 *device)
+      * to have efficient WC. Thus for this case we really want
+      * that intermediate buffer. */
+ 
+-    u_upload_alloc(context->pipe->const_uploader,
+-                  0,
+-                  cb.buffer_size,
+-                  256, /* Be conservative about alignment */
+-                  &(cb.buffer_offset),
+-                  &(cb.buffer),
+-                  (void**)&upload_ptr);
+-
+-    assert(cb.buffer && upload_ptr);
++    /* The VirGL host reads slot 0 from the command stream only and ignores
++     * a uniform buffer bound there. */
++    upload_ptr = (uint8_t *)context->vs_const_inline;
++    assert(cb.buffer_size <= sizeof(context->vs_const_inline));
+ 
+     if (!context->cso_shader.vs_const_ranges) {
+         memcpy(upload_ptr, cb.user_buffer, cb.buffer_size);
+@@ -543,8 +538,7 @@ prepare_vs_constants_userbuf(struct NineDevice9 *device)
+         }
+     }
+ 
+-    u_upload_unmap(context->pipe->const_uploader);
+-    cb.user_buffer = NULL;
++    cb.user_buffer = upload_ptr;
+ 
+     /* Free previous resource */
+     pipe_resource_reference(&context->pipe_data.cb_vs.buffer, NULL);
+@@ -601,15 +595,10 @@ prepare_ps_constants_userbuf(struct NineDevice9 *device)
+     if (!cb.buffer_size)
+         return;
+ 
+-    u_upload_alloc(context->pipe->const_uploader,
+-                  0,
+-                  cb.buffer_size,
+-                  256, /* Be conservative about alignment */
+-                  &(cb.buffer_offset),
+-                  &(cb.buffer),
+-                  (void**)&upload_ptr);
+-
+-    assert(cb.buffer && upload_ptr);
++    /* The VirGL host reads slot 0 from the command stream only and ignores
++     * a uniform buffer bound there. */
++    upload_ptr = (uint8_t *)context->ps_const_inline;
++    assert(cb.buffer_size <= sizeof(context->ps_const_inline));
+ 
+     if (!context->cso_shader.ps_const_ranges) {
+         memcpy(upload_ptr, cb.user_buffer, cb.buffer_size);
+@@ -625,8 +614,7 @@ prepare_ps_constants_userbuf(struct NineDevice9 *device)
+         }
+     }
+ 
+-    u_upload_unmap(context->pipe->const_uploader);
+-    cb.user_buffer = NULL;
++    cb.user_buffer = upload_ptr;
+ 
+     /* Free previous resource */
+     pipe_resource_reference(&context->pipe_data.cb_ps.buffer, NULL);
+diff --git a/src/gallium/frontends/nine/nine_state.h b/src/gallium/frontends/nine/nine_state.h
+index e4f6df3..a1fe423 100644
+--- a/src/gallium/frontends/nine/nine_state.h
++++ b/src/gallium/frontends/nine/nine_state.h
+@@ -256,6 +256,8 @@ struct nine_context {
+     BOOL programmable_vs;
+     float *vs_const_f;
+     float *vs_const_f_swvp;
++    float vs_const_inline[NINE_MAX_CONST_ALL_VS * 4]; /* compacted for the bound shader */
++    float ps_const_inline[NINE_MAX_CONST_ALL_PS * 4];
+     int   *vs_const_i;
+     BOOL  *vs_const_b;
+     float *vs_lconstf_temp;
+diff --git a/src/gallium/frontends/nine/swapchain9.c b/src/gallium/frontends/nine/swapchain9.c
+index de505c1..2999354 100644
+--- a/src/gallium/frontends/nine/swapchain9.c
++++ b/src/gallium/frontends/nine/swapchain9.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "swapchain9.h"
++#include "wxe_present.h"
+ #include "surface9.h"
+ #include "device9.h"
+ 
+@@ -78,40 +79,7 @@ D3DWindowBuffer_create(struct NineSwapChain9 *This,
+                        int depth,
+                        int for_frontbuffer_reading)
+ {
+-    D3DWindowBuffer *ret;
+-    struct pipe_context *pipe = nine_context_get_pipe_acquire(This->base.device);
+-    struct winsys_handle whandle;
+-    int stride, dmaBufFd;
+-    HRESULT hr;
+-
+-    memset(&whandle, 0, sizeof(whandle));
+-    whandle.type = WINSYS_HANDLE_TYPE_FD;
+-    if (!This->screen->resource_get_handle(This->screen, pipe, resource,
+-                                           &whandle,
+-                                           for_frontbuffer_reading ?
+-                                               PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE :
+-                                               PIPE_HANDLE_USAGE_EXPLICIT_FLUSH)) {
+-        ERR("Failed to get handle for resource\n");
+-        return NULL;
+-    }
+-    nine_context_get_pipe_release(This->base.device);
+-    stride = whandle.stride;
+-    dmaBufFd = whandle.handle;
+-    hr = ID3DPresent_NewD3DWindowBufferFromDmaBuf(This->present,
+-                                                  dmaBufFd,
+-                                                  resource->width0,
+-                                                  resource->height0,
+-                                                  stride,
+-                                                  depth,
+-                                                  32,
+-                                                  &ret);
+-    assert (SUCCEEDED(hr));
+-
+-    if (FAILED(hr)) {
+-        ERR("Failed to create new D3DWindowBufferFromDmaBuf\n");
+-        return NULL;
+-    }
+-    return ret;
++    return wxe_window_buffer(resource);
+ }
+ 
+ static void
+@@ -913,7 +881,8 @@ bypass_rendering:
+     if (!This->enable_threadpool) {
+         This->tasks[0]=NULL;
+ 
+-        hr = ID3DPresent_PresentBuffer(This->present, This->present_handles[0], hDestWindowOverride, pSourceRect, pDestRect ? &dest_rect : NULL, NULL, dwFlags);
++        hr = wxe_present(This->present, This->screen, NineDevice9_GetPipe(This->base.device),
++                         This->present_handles[0], hDestWindowOverride, pDestRect ? &dest_rect : NULL);
+ 
+         if (FAILED(hr)) { UNTESTED(3);return hr; }
+     }
+diff --git a/src/gallium/meson.build b/src/gallium/meson.build
+index 26ebcd7..cd9e68d 100644
+--- a/src/gallium/meson.build
++++ b/src/gallium/meson.build
+@@ -240,6 +240,9 @@ endif
+ if with_platform_haiku
+   subdir('frontends/hgl')
+ endif
++inc_d3d9 = include_directories('../../include/D3D9')
++subdir('frontends/nine')
++subdir('targets/wxe-d3d9')
+ if with_gallium_st_nine
+   subdir('frontends/nine')
+   subdir('targets/d3dadapter9')
+diff --git a/src/gallium/targets/wxe-d3d9/d3d9.def b/src/gallium/targets/wxe-d3d9/d3d9.def
+new file mode 100644
+index 0000000..d8772ed
+--- /dev/null
++++ b/src/gallium/targets/wxe-d3d9/d3d9.def
+@@ -0,0 +1,10 @@
++EXPORTS
++Direct3DCreate9=Direct3DCreate9@4
++Direct3DCreate9Ex=Direct3DCreate9Ex@8
++D3DPERF_BeginEvent=D3DPERF_BeginEvent@8
++D3DPERF_EndEvent=D3DPERF_EndEvent@0
++D3DPERF_GetStatus=D3DPERF_GetStatus@0
++D3DPERF_QueryRepeatFrame=D3DPERF_QueryRepeatFrame@0
++D3DPERF_SetMarker=D3DPERF_SetMarker@8
++D3DPERF_SetOptions=D3DPERF_SetOptions@4
++D3DPERF_SetRegion=D3DPERF_SetRegion@8
+diff --git a/src/gallium/targets/wxe-d3d9/meson.build b/src/gallium/targets/wxe-d3d9/meson.build
+new file mode 100644
+index 0000000..31903d1
+--- /dev/null
++++ b/src/gallium/targets/wxe-d3d9/meson.build
+@@ -0,0 +1,14 @@
++# SPDX-License-Identifier: MIT
++shared_library(
++  'd3d9',
++  files('wxe_d3d9.c', '../d3dadapter9/description.c'),
++  vs_module_defs : 'd3d9.def',
++  include_directories : [
++    inc_include, inc_src, inc_mapi, inc_mesa, inc_util, inc_gallium, inc_gallium_aux,
++    inc_gallium_winsys, inc_gallium_winsys_sw, inc_gallium_drivers, inc_d3d9,
++    include_directories('../../frontends/nine'),
++  ],
++  link_with : [libgallium, libnine_st, libwsgdi, libgalliumvl_stub],
++  dependencies : [idep_nir, idep_mesautil, driver_virgl],
++  name_prefix : '',
++)
+diff --git a/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c b/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c
+index ed0e934..b72faf1 100644
+--- a/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c
++++ b/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c
+@@ -385,13 +385,11 @@ int virgl_vtest_recv_transfer_get_data(struct virgl_vtest_winsys *vws,
+    return 0;
+ }
+ 
+-int virgl_vtest_busy_wait(struct virgl_vtest_winsys *vws, int handle,
+-                          int flags)
++void virgl_vtest_send_busy_wait(struct virgl_vtest_winsys *vws, int handle,
++                                int flags)
+ {
+    uint32_t vtest_hdr[VTEST_HDR_SIZE];
+    uint32_t cmd[VCMD_BUSY_WAIT_SIZE];
+-   uint32_t result[1];
+-   ASSERTED int ret;
+    vtest_hdr[VTEST_CMD_LEN] = VCMD_BUSY_WAIT_SIZE;
+    vtest_hdr[VTEST_CMD_ID] = VCMD_RESOURCE_BUSY_WAIT;
+    cmd[VCMD_BUSY_WAIT_HANDLE] = handle;
+@@ -399,6 +397,13 @@ int virgl_vtest_busy_wait(struct virgl_vtest_winsys *vws, int handle,
+ 
+    virgl_block_write(vws->sock_fd, &vtest_hdr, sizeof(vtest_hdr));
+    virgl_block_write(vws->sock_fd, &cmd, sizeof(cmd));
++}
++
++int virgl_vtest_recv_busy_wait(struct virgl_vtest_winsys *vws)
++{
++   uint32_t vtest_hdr[VTEST_HDR_SIZE];
++   uint32_t result[1];
++   ASSERTED int ret;
+ 
+    ret = virgl_block_read(vws->sock_fd, vtest_hdr, sizeof(vtest_hdr));
+    assert(ret);
+@@ -407,6 +412,13 @@ int virgl_vtest_busy_wait(struct virgl_vtest_winsys *vws, int handle,
+    return result[0];
+ }
+ 
++int virgl_vtest_busy_wait(struct virgl_vtest_winsys *vws, int handle,
++                          int flags)
++{
++   virgl_vtest_send_busy_wait(vws, handle, flags);
++   return virgl_vtest_recv_busy_wait(vws);
++}
++
+ int
+ virgl_vtest_send_create_blob(struct virgl_vtest_winsys *vws,
+                                  uint32_t size, uint32_t blob_id,
+diff --git a/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c b/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
+index 029a638..8b91a83 100644
+--- a/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
++++ b/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
+@@ -177,6 +177,8 @@ static void virgl_hw_res_destroy(struct virgl_vtest_winsys *vtws,
+                                  struct virgl_hw_res *res)
+ {
+    virgl_vtest_send_resource_unref(vtws, res->res_handle);
++   if (res->dt)
++      wxe_output_wait();
+    if (res->dt)
+       vtws->sws->displaytarget_destroy(vtws->sws, res->dt);
+    align_free(res->ptr);
+@@ -639,6 +641,29 @@ static void virgl_fence_reference(struct virgl_winsys *vws,
+                                   virgl_hw_res(src));
+ }
+ 
++/* Protocol 0 returns the pixels behind the fence reply. Collect and show
++ * them on the output thread, see wxe_pipe.h. */
++static struct {
++   struct virgl_vtest_winsys *vtws;
++   struct virgl_hw_res *res;
++   struct pipe_box box;
++   uint32_t offset, size, stride;
++   void *drawable;
++   bool partial;
++} frame;
++
++static void show_frame(void *unused)
++{
++   struct sw_winsys *sws = frame.vtws->sws;
++   virgl_vtest_recv_busy_wait(frame.vtws);
++   void *ptr = sws->displaytarget_map(sws, frame.res->dt, 0);
++   virgl_vtest_recv_transfer_get_data(frame.vtws, ptr + frame.offset, frame.size,
++                                      frame.stride, &frame.box, frame.res->format);
++   sws->displaytarget_unmap(sws, frame.res->dt);
++   sws->displaytarget_display(sws, frame.res->dt, frame.drawable,
++                              frame.partial, frame.partial ? &frame.box : NULL);
++}
++
+ static void virgl_vtest_flush_frontbuffer(struct virgl_winsys *vws,
+                                           UNUSED struct virgl_cmd_buf *cmdbuf,
+                                           struct virgl_hw_res *res,
+@@ -666,6 +691,23 @@ static void virgl_vtest_flush_frontbuffer(struct virgl_winsys *vws,
+       box.depth = 1;
+    }
+ 
++   if (vtws->protocol_version < 2) {
++      wxe_output_wait();
++      frame.vtws = vtws;
++      frame.res = res; /* destruction waits for the output */
++      frame.box = box;
++      frame.offset = offset;
++      frame.size = vtest_get_transfer_size(res, &box, res->stride, 0, level,
++                                           &frame.stride);
++      frame.drawable = winsys_drawable_handle;
++      frame.partial = sub_box != NULL;
++      virgl_vtest_send_transfer_get(vtws, res->res_handle, level, res->stride, 0,
++                                    &box, frame.size, offset);
++      virgl_vtest_send_busy_wait(vtws, res->res_handle, VCMD_BUSY_WAIT_FLAG_WAIT);
++      wxe_output_start(show_frame, NULL);
++      return;
++   }
++
+    virgl_vtest_transfer_get_internal(vws, res, &box, res->stride, 0, offset,
+                                      level, true);
+ 
+diff --git a/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.h b/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.h
+index 8b3c37d..aae23d9 100644
+--- a/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.h
++++ b/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.h
+@@ -53,6 +53,10 @@ struct virgl_vtest_winsys {
+    unsigned protocol_version;
+ };
+ 
++// wxe_pipe.h
++void wxe_output_wait(void);
++void wxe_output_start(void (*show)(void *), void *frame);
++
+ struct virgl_hw_res {
+    struct pipe_reference reference;
+    uint32_t res_handle;
+@@ -151,6 +155,8 @@ int virgl_vtest_recv_transfer_get_data(struct virgl_vtest_winsys *vws,
+                                        const struct pipe_box *box,
+                                        uint32_t format);
+ 
++void virgl_vtest_send_busy_wait(struct virgl_vtest_winsys *vws, int handle, int flags);
++int virgl_vtest_recv_busy_wait(struct virgl_vtest_winsys *vws);
+ int virgl_vtest_busy_wait(struct virgl_vtest_winsys *vws, int handle,
+                           int flags);
+ 
