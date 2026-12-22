@@ -245,7 +245,7 @@ impl Manager {
                 self.eject.set_visible(!self.read_only && d.eject.is_some());
                 if let Some(hw @ model::Hardware::Pci { .. }) = d.hardware.filter(|_| !self.read_only) {
                     let remove = install::installed(hw);
-                    if !remove && d.binding.problem() {
+                    if !remove && install::possible(hw) {
                         show_online = true;
                         self.online.set_enabled(self.job.is_none());
                     }

@@ -100,6 +100,12 @@ loader can load a package itself.
   first, copies the chosen one to the store and starts it. A device that has a
   driver changes over at the next start. The same button removes the package.
   Installation needs an administrator.
+- The globe button fetches the driver online. `sysupdate windows-driver` looks
+  the device up in the Microsoft Update Catalog, downloads the archive from the
+  update servers of Microsoft, checks its digest, unpacks it with `libs/libcab`
+  and keeps it only if its signature is valid and its INF fits. The computer of
+  the user gets the driver from Microsoft, anyOS does not hand it on. Verified
+  with the RTL8922AE and an emulated 82574L.
 - The properties of a device show whether an anyOS driver or a Windows driver
   runs, and what became of the Windows package.
 - Matching follows Windows: exact board IDs before general ones, sections for

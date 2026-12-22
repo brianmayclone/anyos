@@ -7,6 +7,8 @@ edition = "2021"
 anyos_std = { path = "../../libs/stdlib" }
 libtls = { path = "../../libs/libtls" }
 libhttp_client = { path = "../../libs/libhttp_client" }
+libcab = { path = "../../libs/libcab" }
+libinf = { path = "../../libs/libinf" }
 dynlink = { path = "../../libs/dynlink" }
 
 [profile.dev]

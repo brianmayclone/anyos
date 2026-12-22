@@ -5,6 +5,10 @@ use anyos_std::{ipc, process};
 
 pub(super) struct Job {
     id: String,
+    /// Search for a Windows driver of this device
+    windows: Option<install::Target>,
+    /// Device to look for among Windows drivers if anyOS has none
+    then: Option<install::Target>,
     install: bool,
     tid: u32,
     pipe: u32,
@@ -13,7 +17,9 @@ pub(super) struct Job {
 
 impl Job {
     pub(super) fn status(&self) -> &'static str {
-        if self.install {
+        if self.windows.is_some() {
+            t("Searching Microsoft Update Catalog…", "Microsoft-Katalog wird durchsucht…")
+        } else if self.install {
             t("Installing driver…", "Treiber wird installiert…")
         } else {
             t("Searching for drivers…", "Treibersuche läuft…")
@@ -31,43 +37,59 @@ pub(super) fn connect(state: &State) {
     }
     let manager = state.clone();
     state.borrow().online.on_click(move |_| {
-        let id = {
+        let (target, problem) = {
             let m = manager.borrow();
-            let Some(Node::Item(idx)) = m.nodes.get(m.tree.selected() as usize) else {
-                return;
-            };
-            let Some(model::Hardware::Pci { id: [v, d], .. }) = m.devices[*idx].hardware else {
-                return;
-            };
-            format!("{v:04x}{d:04x}")
+            let Some(target) = install::selected(&m) else { return };
+            let Some(Node::Item(idx)) = m.nodes.get(m.tree.selected() as usize) else { return };
+            (target, m.devices[*idx].binding.problem())
         };
-        start(&manager, id, None);
+        let model::Hardware::Pci { id: [v, d], .. } = target.hw else { return };
+        // The signed list of anyOS is for devices without a driver.
+        if problem {
+            start(&manager, format!("{v:04x}{d:04x}"), None, Some(target));
+        } else {
+            windows(&manager, target);
+        }
     });
 }
 
-fn start(state: &State, id: String, pin: Option<&str>) {
-    if state.borrow().job.is_some() {
-        return;
-    }
+/// Fetch a driver package for this device from Microsoft.
+fn windows(state: &State, target: install::Target) {
+    let model::Hardware::Pci { location: [b, d, f], .. } = target.hw else { return };
+    let args = format!("sysupdate windows-driver {b:02x}:{d:02x}.{f}");
+    spawn(state, &args, |tid, pipe| Job {
+        id: String::new(),
+        windows: Some(target),
+        then: None,
+        install: false,
+        tid,
+        pipe,
+        reply: Vec::new(),
+    });
+}
+fn start(state: &State, id: String, pin: Option<&str>, then: Option<install::Target>) {
     let args = match pin {
         Some(pin) => format!("sysupdate driver-install {id} {pin}"),
         None => format!("sysupdate driver-check {id}"),
     };
+    let install = pin.is_some();
+    spawn(state, &args, |tid, pipe| {
+        if install {
+            process::detach(tid);
+        }
+        Job { id, windows: None, then, install, tid, pipe, reply: Vec::new() }
+    });
+}
+fn spawn(state: &State, args: &str, job: impl FnOnce(u32, u32) -> Job) {
+    if state.borrow().job.is_some() {
+        return;
+    }
     let pipe = ipc::pipe_create(&format!("drivers-{}", process::getpid()));
     if pipe != 0 && pipe != u32::MAX {
-        let tid = process::spawn_piped("/System/bin/sysupdate", &args, pipe);
+        let tid = process::spawn_piped("/System/bin/sysupdate", args, pipe);
         if tid > 0 && tid < process::STOPPED {
-            if pin.is_some() {
-                process::detach(tid);
-            }
             let mut m = state.borrow_mut();
-            m.job = Some(Job {
-                id,
-                install: pin.is_some(),
-                tid,
-                pipe,
-                reply: Vec::new(),
-            });
+            m.job = Some(job(tid, pipe));
             m.details();
             return;
         }
@@ -103,6 +125,17 @@ fn poll(state: &State) {
         (job, status)
     };
     let reply = core::str::from_utf8(&job.reply).unwrap_or("").trim();
+    let windows_search = job.windows.is_some();
+    if let (0, Some(folder)) = (exit, reply.strip_prefix("DRIVER FOLDER ")) {
+        if let Some(target) = job.windows {
+            return install::search(state, folder.into(), target);
+        }
+    }
+    if matches!(reply, "DRIVER NONE" | "UPDATE ERROR unpublished") {
+        if let Some(target) = job.then {
+            return windows(state, target);
+        }
+    }
     if exit == 0 && !job.install {
         if let Some(fields) = reply.strip_prefix("DRIVER AVAILABLE ") {
             let Some((pin, size)) = fields.split_once(' ') else {
@@ -136,10 +169,14 @@ fn poll(state: &State) {
             ),
         ),
         (_, "UPDATE ERROR network") => {
-            return message(t(
-                "Cannot reach System Update.",
-                "Systemupdate ist nicht erreichbar.",
-            ))
+            return message(if windows_search {
+                t(
+                    "Cannot reach the Microsoft Update Catalog. Check the network connection.",
+                    "Der Microsoft-Katalog ist nicht erreichbar. Bitte die Netzwerkverbindung prüfen.",
+                )
+            } else {
+                t("Cannot reach System Update.", "Systemupdate ist nicht erreichbar.")
+            })
         }
         (_, "UPDATE ERROR admin") => {
             return message(t(
@@ -201,6 +238,6 @@ fn confirm(state: &State, id: String, pin: String, size: u32) {
     let owner = state.clone();
     ok.on_click(move |_| {
         win.destroy();
-        start(&owner, id.clone(), Some(&pin));
+        start(&owner, id.clone(), Some(&pin), None);
     });
 }

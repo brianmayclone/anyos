@@ -1851,6 +1851,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48f5d2a454e16a5ea0f4ced81bd44e4cfc7bd3a507b61887c99fd3538b28e4af"
 
 [[package]]
+name = "libcab"
+version = "0.1.0"
+
+[[package]]
 name = "libcompositor_client"
 version = "0.1.0"
 
@@ -3319,7 +3323,9 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libcab",
  "libhttp_client",
+ "libinf",
  "libtls",
 ]
 

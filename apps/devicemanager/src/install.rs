@@ -26,11 +26,18 @@ pub fn possible(hw: Hardware) -> bool {
 }
 
 #[derive(Clone)]
-struct Target {
+pub struct Target {
     key: String,
     name: String,
-    hw: Hardware,
+    pub hw: Hardware,
     board: libinf::Hardware,
+}
+/// The device that is selected in the list, if a driver can be installed
+pub fn selected(m: &Manager) -> Option<Target> {
+    let Some(Node::Item(idx)) = m.nodes.get(m.tree.selected() as usize) else { return None };
+    let d = &m.devices[*idx];
+    let (hw, board) = (d.hardware?, d.board?);
+    Some(Target { key: d.key.clone(), name: d.name.clone(), hw, board })
 }
 struct Search {
     folder: String,
@@ -58,10 +65,8 @@ fn worker() {
 pub fn start(state: &State) {
     let (owner, target) = {
         let m = state.borrow();
-        let Some(Node::Item(idx)) = m.nodes.get(m.tree.selected() as usize) else { return };
-        let d = &m.devices[*idx];
-        let (Some(hw), Some(board)) = (d.hardware, d.board) else { return };
-        (m.win, Target { key: d.key.clone(), name: d.name.clone(), hw, board })
+        let Some(target) = selected(&m) else { return };
+        (m.win, target)
     };
     if installed(target.hw) {
         return remove(state, &owner, target);
@@ -70,6 +75,13 @@ pub fn start(state: &State) {
         return;
     }
     let Some(folder) = ui::FileDialog::open_folder() else { return };
+    search(state, folder, target);
+}
+/// Look for drivers of a device in a folder and offer them.
+pub fn search(state: &State, folder: String, target: Target) {
+    if STATE.load(Ordering::Acquire) != IDLE {
+        return;
+    }
     unsafe { SEARCH = Some(Search { folder, target, found: Vec::new() }) };
     STATE.store(RUNNING, Ordering::Release);
     match Thread::spawn_with_stack(worker, 256 * 1024, "driver-search") {
@@ -168,6 +180,7 @@ fn choose(state: &State, search: Search) {
 }
 fn finish(state: &State, win: &ui::Window, result: Result<&'static str, String>) {
     win.destroy();
+    windows::clear(windows::DOWNLOAD);
     state.borrow_mut().populate(true);
     match result {
         Err(text) => message(&text),

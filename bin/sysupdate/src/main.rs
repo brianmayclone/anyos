@@ -13,6 +13,22 @@ anyos_std::entry!(main);
 
 mod driver_index;
 mod driver_update;
+#[allow(dead_code)]
+#[path = "../../../apps/devicemanager/src/drivers.rs"]
+mod drivers;
+#[allow(dead_code)]
+#[path = "../../../apps/devicemanager/src/model.rs"]
+mod model;
+#[allow(dead_code)]
+#[path = "../../../apps/devicemanager/src/windows.rs"]
+mod windows;
+mod windows_catalog;
+mod windows_update;
+
+/// Messages of the shared modules. Only their success matters here.
+fn t(en: &'static str, _: &'static str) -> &'static str {
+    en
+}
 mod manifest;
 mod replacement;
 mod transaction;
@@ -95,6 +111,10 @@ fn run() -> Result<()> {
     let raw = process::args(&mut buf);
     let mut args = raw.split_ascii_whitespace();
     let action = args.next().unwrap_or("check");
+    if action == "windows-driver" {
+        let address = args.next().filter(|s| s.len() == 7).ok_or("manifest")?;
+        return windows_update::run(address);
+    }
     if action.starts_with("driver-") {
         return driver_update::run(action, args);
     }

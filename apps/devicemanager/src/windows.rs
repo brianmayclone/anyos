@@ -229,10 +229,20 @@ fn exists(path: &str) -> bool {
 pub fn installed(id: [u16; 2]) -> bool {
     exists(&folder(id))
 }
-fn clear(path: &str) -> bool {
+/// Packages that the updater fetched. Only administrators can write here, so
+/// nobody can exchange the files.
+pub const DOWNLOAD: &str = "/System/Drivers/download";
+
+/// Remove a folder with everything in it.
+pub fn clear(path: &str) -> bool {
     if let Ok(entries) = fs::read_dir(path) {
         for e in entries.filter(|e| e.name != "." && e.name != "..") {
-            fs::unlink(&format!("{path}/{}", e.name));
+            let inner = format!("{path}/{}", e.name);
+            if e.is_dir() && !e.is_symlink {
+                clear(&inner);
+            } else {
+                fs::unlink(&inner);
+            }
         }
         fs::unlink(path);
     }

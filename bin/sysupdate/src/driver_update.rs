@@ -6,16 +6,8 @@ use anyos_std::{println, process, sys};
 use core::fmt::Write;
 use libtls::crypto::sha256::sha256;
 
-#[allow(dead_code)]
-#[path = "../../../apps/devicemanager/src/drivers.rs"]
-mod drivers;
-#[allow(dead_code)]
-#[path = "../../../apps/devicemanager/src/model.rs"]
-mod model;
-
-fn t(en: &'static str, _: &'static str) -> &'static str {
-    en
-}
+use super::drivers;
+use super::model;
 
 const REPO: &str = "https://github.com/brianmayclone/anyos/releases/download";
 
