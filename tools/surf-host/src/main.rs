@@ -2138,6 +2138,7 @@ fn main() {
             let start = Instant::now();
             let mut waited = 0u64;
             let mut next_probe = 0u64;
+            let mut media_clock = live::Clock::default();
             loop {
                 let elapsed = if realtime { start.elapsed().as_millis() as u64 } else { waited };
                 if let Some(selector) = &args.wait_for {
@@ -2156,6 +2157,9 @@ fn main() {
                     std::thread::sleep(target.saturating_sub(start.elapsed()));
                     (start.elapsed().as_millis() as u64).saturating_sub(waited)
                 } else { 50 };
+                if live::enabled() {
+                    media_clock.tick(&mut wv, step);
+                }
                 if run_screenshot_timers && wv.has_pending_js_work() {
                     wv.run_timers_with_budget(step, HOST_SCREENSHOT_TIMER_CALLBACK_BUDGET);
                     if let Some(abs) = apply_host_js_mutations(&mut wv, &current_url, &mut cookies)

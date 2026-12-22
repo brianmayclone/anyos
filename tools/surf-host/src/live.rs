@@ -107,8 +107,8 @@ fn request(request: &ScriptRequest) -> Option<ScriptResponse> {
 
 pub(crate) fn install(wv: &mut libwebview::WebView, document: &str, cookies: &HostCookieJar) {
     START.get_or_init(Instant::now);
-    // Pages can exercise MediaSource. No decoder is attached, so tracks
-    // buffer and report ranges but the playback clock does not advance.
+    // Pages can exercise MediaSource. No decoder is attached. `Clock` only
+    // reports the events of a player that never misses a frame.
     wv.enable_video_playback(true);
     let runtime = wv.js_runtime();
     runtime.set_script_transport(document, request);
@@ -119,4 +119,69 @@ pub(crate) fn install(wv: &mut libwebview::WebView, document: &str, cookies: &Ho
     runtime.set_xhr_worker(|job: XhrJob| {
         std::thread::spawn(move || job.run());
     });
+}
+
+/// Stand-in for Surf's decoder on MediaSource videos: it advances with real
+/// time through the buffered range and reports events, without any picture.
+#[derive(Default)]
+pub(crate) struct Clock {
+    playing: Option<(usize, bool)>,
+    position: f64,
+    frames: u64,
+    reported: f64,
+}
+
+impl Clock {
+    pub(crate) fn tick(&mut self, wv: &mut libwebview::WebView, step_ms: u64) {
+        use libwebview::js::media::{source::MediaInput, VideoEvent, VideoFrames, VideoUpdate};
+        for id in wv.take_video_resets() {
+            if self.playing.is_some_and(|(node, _)| node == id) {
+                *self = Self::default();
+            }
+        }
+        let mut events = Vec::new();
+        for (id, play) in wv.take_video_commands() {
+            let known = self.playing.filter(|(node, _)| *node == id);
+            if play {
+                if known.is_none() {
+                    *self = Self::default();
+                }
+                self.playing = Some((id, true));
+                self.reported = -1.;
+            } else if known.is_some() {
+                self.playing = Some((id, false));
+                events.push(VideoEvent::Paused);
+            }
+        }
+        let Some((id, running)) = self.playing else { return };
+        let Some(url) = wv.video_source(id).map(String::from) else { return };
+        let MediaInput::Ready { growing, .. } = wv.media_input(id, &url) else { return };
+        let until = growing.map(|g| g.buffered_ms);
+        if running && until.is_none_or(|end| self.position + 450. < end as f64) {
+            self.position += step_ms as f64;
+            self.frames = 1 + (self.position / 33.3) as u64;
+            if self.reported < 0. {
+                events.push(VideoEvent::Playing);
+                self.reported = self.position;
+            } else if self.position >= self.reported + 250. {
+                events.push(VideoEvent::TimeUpdate);
+                self.reported = self.position;
+            }
+        }
+        for event in events {
+            wv.queue_video_update(VideoUpdate {
+                id,
+                event,
+                position_ms: self.position as u64,
+                duration_ms: 0,
+                frames: VideoFrames {
+                    width: 640,
+                    height: 360,
+                    displayed: self.frames,
+                    dropped: 0,
+                    growing_until_ms: until,
+                },
+            });
+        }
+    }
 }
