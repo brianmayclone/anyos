@@ -113,7 +113,7 @@ fn make_bound_native(
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,
-        own_props: alloc::collections::BTreeMap::new(),
+        own_props: crate::table::Table::new(),
         arity: None,
         super_class: None,
     })))
@@ -378,7 +378,7 @@ fn enqueue_promise_reaction(
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,
-        own_props: alloc::collections::BTreeMap::new(),
+        own_props: crate::table::Table::new(),
         arity: None,
         super_class: None,
     };

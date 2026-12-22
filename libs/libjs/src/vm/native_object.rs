@@ -706,16 +706,14 @@ pub(crate) fn freeze_value(value: Option<&JsValue>) {
                 let value = a.elements.get(&idx).cloned().unwrap_or(JsValue::Undefined);
                 let prop = a
                     .properties
-                    .entry(key)
-                    .or_insert_with(|| Property::data(value));
+                    .get_or_insert_with(key, || Property::data(value));
                 prop.writable = false;
                 prop.configurable = false;
             }
             let current_len = a.length;
             let len_prop = a
                 .properties
-                .entry(String::from("length"))
-                .or_insert(Property {
+                .get_or_insert_with(String::from("length"), || Property {
                     order: 0,
                     value: JsValue::Number(current_len as f64),
                     writable: true,
@@ -1596,15 +1594,13 @@ pub fn object_seal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 let value = a.elements.get(&idx).cloned().unwrap_or(JsValue::Undefined);
                 let prop = a
                     .properties
-                    .entry(key)
-                    .or_insert_with(|| Property::data(value));
+                    .get_or_insert_with(key, || Property::data(value));
                 prop.configurable = false;
             }
             let current_len = a.length;
             let len_prop = a
                 .properties
-                .entry(String::from("length"))
-                .or_insert(Property {
+                .get_or_insert_with(String::from("length"), || Property {
                     order: 0,
                     value: JsValue::Number(current_len as f64),
                     writable: true,

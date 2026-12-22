@@ -559,7 +559,7 @@ pub(crate) fn next_shape_id() -> u32 {
 /// A JavaScript object (property map).
 #[derive(Clone, Debug)]
 pub struct JsObject {
-    pub properties: BTreeMap<String, Property>,
+    pub properties: crate::table::Table<Property>,
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     pub internal_tag: Option<String>,
     /// Private entries for WeakMap and WeakSet. These are never JS properties.
@@ -675,7 +675,7 @@ impl Property {
 impl JsObject {
     pub fn new() -> Self {
         JsObject {
-            properties: BTreeMap::new(),
+            properties: crate::table::Table::new(),
             prototype: None,
             internal_tag: None,
             weak_entries: None,
@@ -706,7 +706,7 @@ impl JsObject {
 
     pub fn with_tag(tag: &str) -> Self {
         JsObject {
-            properties: BTreeMap::new(),
+            properties: crate::table::Table::new(),
             prototype: None,
             internal_tag: Some(String::from(tag)),
             weak_entries: None,
@@ -899,7 +899,7 @@ pub struct JsArray {
     pub elements: Elements,
     /// Logical array length (ES2023 §10.4.2).
     pub length: usize,
-    pub properties: BTreeMap<String, Property>,
+    pub properties: crate::table::Table<Property>,
 }
 
 /// Maximum valid ES array index (2^32 − 2).  Index 2^32 − 1 is a regular
@@ -911,7 +911,7 @@ impl JsArray {
         JsArray {
             elements: Elements::default(),
             length: 0,
-            properties: BTreeMap::new(),
+            properties: crate::table::Table::new(),
         }
     }
 
@@ -928,7 +928,7 @@ impl JsArray {
         JsArray {
             elements: map,
             length: len,
-            properties: BTreeMap::new(),
+            properties: crate::table::Table::new(),
         }
     }
 
@@ -989,15 +989,9 @@ impl JsArray {
         if new_len < self.length {
             // Truncate while honoring non-configurable numeric properties.
             let mut effective_new_len = new_len;
-            for (idx, prop) in self
-                .properties
-                .iter()
-                .rev()
-                .filter_map(|(k, p)| parse_index(k).map(|idx| (idx, p)))
-            {
-                if idx >= new_len && !prop.configurable {
-                    effective_new_len = idx + 1;
-                    break;
+            for (key, prop) in self.properties.iter().filter(|(_, prop)| !prop.configurable) {
+                if let Some(index) = parse_index(key) {
+                    effective_new_len = effective_new_len.max(index + 1);
                 }
             }
 
@@ -1245,7 +1239,7 @@ pub struct JsFunction {
     /// The function's `.prototype` object (instance methods for classes, shared across `new` calls).
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     /// Own properties stored directly on the function (e.g. static class methods).
-    pub own_props: BTreeMap<String, JsValue>,
+    pub own_props: crate::table::Table<JsValue>,
     /// Explicit arity for native functions (overrides params.len() for Function.length).
     pub arity: Option<usize>,
     /// For class constructors: the super class constructor (used by Op::SuperCall).
@@ -1581,7 +1575,7 @@ impl JsValue {
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
-                        own_props: BTreeMap::new(),
+                        own_props: crate::table::Table::new(),
                         arity: None,
                         super_class: None,
                     })));
@@ -1598,7 +1592,7 @@ impl JsValue {
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
-                        own_props: BTreeMap::new(),
+                        own_props: crate::table::Table::new(),
                         arity: None,
                         super_class: None,
                     })));
@@ -1619,7 +1613,7 @@ impl JsValue {
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
-                        own_props: BTreeMap::new(),
+                        own_props: crate::table::Table::new(),
                         arity: None,
                         super_class: None,
                     })));
@@ -1636,7 +1630,7 @@ impl JsValue {
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
-                        own_props: BTreeMap::new(),
+                        own_props: crate::table::Table::new(),
                         arity: None,
                         super_class: None,
                     })));

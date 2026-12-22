@@ -38,6 +38,7 @@ pub mod compiler;
 pub mod lexer;
 pub mod parser;
 pub mod regexp;
+pub mod table;
 pub mod token;
 pub mod units;
 pub mod value;

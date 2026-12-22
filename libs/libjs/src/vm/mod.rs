@@ -460,7 +460,7 @@ impl Vm {
             upvalues: Vec::new(),
             with_scopes: Vec::new(),
             prototype: None,
-            own_props: BTreeMap::new(),
+            own_props: crate::table::Table::new(),
             arity: None,
             super_class: None,
         })))
@@ -1222,7 +1222,7 @@ impl Vm {
             upvalues: Vec::new(),
             with_scopes: Vec::new(),
             prototype: None,
-            own_props: BTreeMap::new(),
+            own_props: crate::table::Table::new(),
             arity: None,
             super_class: None,
         };
@@ -2508,7 +2508,7 @@ impl Vm {
                         upvalues: upvalue_cells,
                         with_scopes: self.frames[frame_idx].with_scopes.clone(),
                         prototype: None,
-                        own_props: BTreeMap::new(),
+                        own_props: crate::table::Table::new(),
                         arity: Some(chunk.param_count as usize),
                         super_class: None,
                     }));
@@ -4547,7 +4547,7 @@ impl Vm {
                     upvalues: Vec::new(),
                     with_scopes: Vec::new(),
                     prototype: None,
-                    own_props: BTreeMap::new(),
+                    own_props: crate::table::Table::new(),
                     arity: Some(chunk.param_count as usize),
                     super_class: None,
                 };
@@ -6000,7 +6000,7 @@ pub fn native_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,
-        own_props: BTreeMap::new(),
+        own_props: crate::table::Table::new(),
         arity: None,
         super_class: None,
     })))
@@ -6061,7 +6061,7 @@ pub fn native_fn_with_length(
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,
-        own_props: BTreeMap::new(),
+        own_props: crate::table::Table::new(),
         arity: Some(length),
         super_class: None,
     })))

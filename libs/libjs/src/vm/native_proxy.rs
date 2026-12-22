@@ -739,7 +739,7 @@ pub fn reflect_metadata(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,
-        own_props: BTreeMap::new(),
+        own_props: crate::table::Table::new(),
         arity: Some(2),
         super_class: None,
     })))

@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MIT
+//! String-keyed storage of object properties.
+//!
+//! Property access dominates script execution, and most objects have few
+//! properties. Entries stay in one block in insertion order. Up to eight are
+//! found through one byte of their hash each, larger tables through an open
+//! addressing index. The interface follows `BTreeMap`, except for the order.
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+const SMALL: usize = 8;
+/// Larger tables fill a gap with the last entry instead of moving the rest.
+/// Objects enumerate by creation order and do not depend on this.
+const ORDERED: usize = 64;
+
+#[derive(Clone, Debug)]
+pub struct Entry<V> {
+    key: String,
+    hash: u32,
+    value: V,
+}
+
+#[derive(Clone, Debug)]
+pub struct Table<V> {
+    entries: Vec<Entry<V>>,
+    /// One hash byte per entry while there are at most `SMALL` entries.
+    tags: [u8; SMALL],
+    /// Entry number plus one, or zero. The length is a power of two and at
+    /// least twice the number of entries. Empty for small tables.
+    index: Box<[u32]>,
+}
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[inline]
+fn hash(key: &str) -> u32 {
+    const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
+    let bytes = key.as_bytes();
+    let mut state = bytes.len() as u64;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let word = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        state = (state.rotate_left(23) ^ word).wrapping_mul(FACTOR);
+    }
+    let mut tail = 0;
+    for &byte in chunks.remainder() {
+        tail = tail << 8 | byte as u64;
+    }
+    state = (state.rotate_left(23) ^ tail).wrapping_mul(FACTOR);
+    (state >> 32) as u32
+}
+
+#[inline]
+fn tag(hash: u32) -> u8 {
+    (hash >> 24) as u8
+}
+
+impl<V> Table<V> {
+    pub fn new() -> Self {
+        Self { entries: Vec::new(), tags: [0; SMALL], index: Box::new([]) }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn find(&self, key: &str) -> Option<usize> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        self.find_hashed(key, hash(key))
+    }
+
+    #[inline]
+    fn find_hashed(&self, key: &str, hash: u32) -> Option<usize> {
+        if self.index.is_empty() {
+            // Compare all tags at once: a zero byte marks an equal tag. A
+            // borrow can mark a further byte, which the key check rejects.
+            let same = u64::from_le_bytes(self.tags) ^ (tag(hash) as u64 * 0x0101_0101_0101_0101);
+            let mut hits = same.wrapping_sub(0x0101_0101_0101_0101) & !same & 0x8080_8080_8080_8080;
+            while hits != 0 {
+                let at = hits.trailing_zeros() as usize / 8;
+                match self.entries.get(at) {
+                    Some(entry) if entry.key == key => return Some(at),
+                    Some(_) => hits &= hits - 1,
+                    None => return None,
+                }
+            }
+            return None;
+        }
+        let mask = self.index.len() - 1;
+        let mut slot = hash as usize & mask;
+        loop {
+            let at = (self.index[slot] as usize).checked_sub(1)?;
+            let entry = &self.entries[at];
+            if entry.hash == hash && entry.key == key {
+                return Some(at);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    /// Rebuild the tags or the index from the entries.
+    fn rebuild(&mut self) {
+        if self.entries.len() <= SMALL {
+            self.index = Box::new([]);
+            for (slot, entry) in self.tags.iter_mut().zip(&self.entries) {
+                *slot = tag(entry.hash);
+            }
+            return;
+        }
+        let size = (self.entries.len() * 4).next_power_of_two();
+        if self.index.len() == size {
+            self.index.fill(0);
+        } else {
+            self.index = alloc::vec![0; size].into_boxed_slice();
+        }
+        for at in 0..self.entries.len() {
+            self.link(at);
+        }
+    }
+
+    fn link(&mut self, at: usize) {
+        let mask = self.index.len() - 1;
+        let mut slot = self.entries[at].hash as usize & mask;
+        while self.index[slot] != 0 {
+            slot = (slot + 1) & mask;
+        }
+        self.index[slot] = at as u32 + 1;
+    }
+
+    fn push(&mut self, key: String, hash: u32, value: V) -> usize {
+        let at = self.entries.len();
+        self.entries.push(Entry { key, hash, value });
+        if at < SMALL && self.index.is_empty() {
+            self.tags[at] = tag(hash);
+        } else if (at + 1) * 2 > self.index.len() {
+            self.rebuild();
+        } else {
+            self.link(at);
+        }
+        at
+    }
+
+    /// Take one entry out of the index and close the probe sequence.
+    fn unlink(&mut self, at: usize) {
+        let mask = self.index.len() - 1;
+        let mut gap = self.entries[at].hash as usize & mask;
+        while self.index[gap] as usize != at + 1 {
+            gap = (gap + 1) & mask;
+        }
+        let mut slot = gap;
+        loop {
+            slot = (slot + 1) & mask;
+            let Some(other) = (self.index[slot] as usize).checked_sub(1) else { break };
+            let home = self.entries[other].hash as usize & mask;
+            if slot.wrapping_sub(home) & mask >= slot.wrapping_sub(gap) & mask {
+                self.index[gap] = self.index[slot];
+                gap = slot;
+            }
+        }
+        self.index[gap] = 0;
+    }
+
+    #[inline]
+    pub fn get(&self, key: &str) -> Option<&V> {
+        self.find(key).map(|at| &self.entries[at].value)
+    }
+
+    #[inline]
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut V> {
+        self.find(key).map(|at| &mut self.entries[at].value)
+    }
+
+    pub fn get_key_value(&self, key: &str) -> Option<(&String, &V)> {
+        self.find(key).map(|at| (&self.entries[at].key, &self.entries[at].value))
+    }
+
+    #[inline]
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.find(key).is_some()
+    }
+
+    pub fn insert(&mut self, key: String, value: V) -> Option<V> {
+        let hash = hash(&key);
+        if let Some(at) = self.find_hashed(&key, hash) {
+            return Some(core::mem::replace(&mut self.entries[at].value, value));
+        }
+        self.push(key, hash, value);
+        None
+    }
+
+    pub fn get_or_insert_with(&mut self, key: String, value: impl FnOnce() -> V) -> &mut V {
+        let hash = hash(&key);
+        let at = match self.find_hashed(&key, hash) {
+            Some(at) => at,
+            None => self.push(key, hash, value()),
+        };
+        &mut self.entries[at].value
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<V> {
+        let at = self.find(key)?;
+        if self.entries.len() <= ORDERED {
+            let entry = self.entries.remove(at);
+            self.rebuild();
+            return Some(entry.value);
+        }
+        self.unlink(at);
+        let last = self.entries.len() - 1;
+        if at != last {
+            self.unlink(last);
+        }
+        let entry = self.entries.swap_remove(at);
+        if at != last {
+            self.link(at);
+        }
+        Some(entry.value)
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut V) -> bool) {
+        let before = self.entries.len();
+        self.entries.retain_mut(|entry| keep(&entry.key, &mut entry.value));
+        if self.entries.len() != before {
+            self.rebuild();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::new();
+    }
+
+    pub fn append(&mut self, other: &mut Self) {
+        for entry in core::mem::take(other).entries {
+            match self.find_hashed(&entry.key, entry.hash) {
+                Some(at) => self.entries[at].value = entry.value,
+                None => {
+                    self.push(entry.key, entry.hash, entry.value);
+                }
+            }
+        }
+    }
+
+    pub fn iter(&self) -> Iter<'_, V> {
+        Iter(self.entries.iter())
+    }
+
+    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = (&String, &mut V)> {
+        self.entries.iter_mut().map(|entry| (&entry.key, &mut entry.value))
+    }
+
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &String> + Clone {
+        self.entries.iter().map(|entry| &entry.key)
+    }
+
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> {
+        self.entries.iter().map(|entry| &entry.value)
+    }
+
+    pub fn into_values(self) -> impl Iterator<Item = V> {
+        self.entries.into_iter().map(|entry| entry.value)
+    }
+
+    pub fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut V> {
+        self.entries.iter_mut().map(|entry| &mut entry.value)
+    }
+}
+
+pub struct Iter<'a, V>(core::slice::Iter<'a, Entry<V>>);
+
+impl<'a, V> Iterator for Iter<'a, V> {
+    type Item = (&'a String, &'a V);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|entry| (&entry.key, &entry.value))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl<V> DoubleEndedIterator for Iter<'_, V> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back().map(|entry| (&entry.key, &entry.value))
+    }
+}
+
+impl<'a, V> IntoIterator for &'a Table<V> {
+    type Item = (&'a String, &'a V);
+    type IntoIter = Iter<'a, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<V> IntoIterator for Table<V> {
+    type Item = (String, V);
+    type IntoIter = core::iter::Map<alloc::vec::IntoIter<Entry<V>>, fn(Entry<V>) -> (String, V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter().map(|entry| (entry.key, entry.value))
+    }
+}
+
+impl<V> FromIterator<(String, V)> for Table<V> {
+    fn from_iter<I: IntoIterator<Item = (String, V)>>(items: I) -> Self {
+        let mut table = Self::new();
+        table.extend(items);
+        table
+    }
+}
+
+impl<V> Extend<(String, V)> for Table<V> {
+    fn extend<I: IntoIterator<Item = (String, V)>>(&mut self, items: I) {
+        for (key, value) in items {
+            self.insert(key, value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::collections::BTreeMap;
+    use alloc::format;
+
+    #[test]
+    fn behaves_like_a_sorted_map_under_random_changes() {
+        for (keys, steps) in [(6, 4_000), (40, 8_000), (3_000, 60_000)] {
+            let mut table = Table::new();
+            let mut model = BTreeMap::new();
+            let mut seed = 99u32;
+            for step in 0..steps {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let key = format!("key-{}", (seed >> 12) as usize % keys);
+                match (seed >> 8) % 5 {
+                    0 | 1 | 2 => assert_eq!(table.insert(key.clone(), step), model.insert(key, step)),
+                    3 => assert_eq!(table.remove(&key), model.remove(&key)),
+                    _ => assert_eq!(table.get(&key), model.get(&key)),
+                }
+                assert_eq!(table.len(), model.len());
+            }
+            let mut all: Vec<_> = table.iter().collect();
+            all.sort();
+            assert!(all.into_iter().eq(model.iter()));
+            assert!(model.iter().all(|(key, value)| table.get(key) == Some(value)));
+            table.retain(|_, value| *value % 2 == 0);
+            model.retain(|_, value| *value % 2 == 0);
+            assert!((0..keys).all(|n| {
+                let key = format!("key-{n}");
+                table.get(&key) == model.get(&key)
+            }));
+        }
+    }
+
+    #[test]
+    fn small_tables_keep_insertion_order() {
+        let mut table: Table<u8> = ["z", "b", "y", "a"].iter().map(|k| (String::from(*k), 0)).collect();
+        table.remove("b");
+        table.insert(String::from("b"), 1);
+        assert!(table.keys().eq(["z", "y", "a", "b"]));
+    }
+}
