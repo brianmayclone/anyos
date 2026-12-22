@@ -65,7 +65,7 @@ typedef struct {
 } Context;
 static Context contexts[32];
 static u32 dc_serial, dc_lock;
-// Only the owning thread paints or releases a DC. Lock the shared slots
+// Only the thread that called GetDC releases the DC. Lock the shared slots
 // during lookup and updates, never across a host request or a flush.
 static void enter_dc(void) {
     while (__atomic_exchange_n(&dc_lock, 1, __ATOMIC_ACQUIRE))
@@ -182,7 +182,7 @@ u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height) {
 }
 int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
     Context *d = context(handle);
-    if (!d || d->bitmap || d->display || d->owner != owner || d->painting) {
+    if (!d || d->tid != current_tid() || d->bitmap || d->display || d->owner != owner || d->painting) {
         SetLastError(6);
         return 0;
     }
@@ -1025,7 +1025,7 @@ u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
 }
 int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
     Context *d = ps ? context(ps->dc) : NULL;
-    if (!d || !d->painting || d->owner != window) {
+    if (!d || d->tid != current_tid() || !d->painting || d->owner != window) {
         SetLastError(6);
         return 0;
     }
