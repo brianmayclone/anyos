@@ -2,7 +2,7 @@
 //! An attached MSE player may wait for loadedmetadata before ever calling
 //! play(). Parse intrinsic dimensions from the initialization segment, but
 //! leave loadeddata, canplay and promise settlement to the native decoder.
-use super::{mp4, Source};
+use super::{mp4, webm, Source};
 use crate::{
     dom::Dom,
     js::{
@@ -29,8 +29,12 @@ impl Source {
         if self.tracks.iter().any(|t| !t.initialized) {
             return None;
         }
-        let video = self.tracks.iter().find(|t| !t.audio && !t.webm)?;
-        let (width, height) = mp4::dimensions(&video.bytes)?;
+        let video = self.tracks.iter().find(|t| !t.audio)?;
+        let (width, height) = if video.webm {
+            webm::dimensions(&video.bytes)?
+        } else {
+            mp4::dimensions(&video.bytes)?
+        };
         let duration = self.object.get_property("duration").to_number();
         let frames = VideoFrames {
             width,
@@ -166,4 +170,35 @@ mod tests {
         let bytes = init();
         assert!(mp4::dimensions(&bytes[..bytes.len() - 1]).is_none());
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn webm_live_metadata_waits_for_both_tracks_before_play() {
+    let mut page = crate::WebView::new_headless(300, 240);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[r#"
+        const s=new MediaSource(), v=document.querySelector('video');
+        const init=[26,69,223,163,128,24,83,128,103,1,255,255,255,255,255,255,255,22,84,174,107];
+        v.onloadedmetadata=()=>{
+            console.log("meta",v.readyState,v.videoWidth,v.videoHeight,s.activeSourceBuffers.length);
+            v.play();
+        };
+        s.onsourceopen=()=>{
+            const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            const a=s.addSourceBuffer('audio/webm; codecs="opus"');
+            b.appendBuffer(new Uint8Array(init.concat([150,174,148,131,129,1,134,133,86,95,86,80,57,224,136,176,130,1,224,186,130,1,14])));
+            window.audio=a;
+        };
+        v.src=URL.createObjectURL(s);
+    "#.into()]);
+    page.run_timers_with_budget(5, 8);
+    assert!(page.js_console().is_empty());
+    page.execute_js(&[r#"
+        window.audio.appendBuffer(new Uint8Array(init.concat([141,174,139,131,129,2,134,134,65,95,79,80,85,83])));
+    "#.into()]);
+    page.run_timers_with_budget(5, 8);
+    assert_eq!(page.js_console().join(" "), "meta 1 480 270 2");
+    assert_eq!(page.take_video_commands().len(), 1);
 }

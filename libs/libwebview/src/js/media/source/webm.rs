@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Conservative buffer watermark for finite, timestamped WebM segments.
+//! Conservative buffer watermark for timestamped WebM segments.
 //! Parse only element boundaries. A byte sequence inside a packet can never
-//! introduce a cluster. Unknown sizes and unusual layouts wait for EOS.
+//! introduce a cluster. Only the outer Segment may have unknown size.
 
 fn number(bytes: &[u8]) -> Option<u64> {
     (1..=8)
@@ -11,42 +11,75 @@ fn number(bytes: &[u8]) -> Option<u64> {
 
 // Return element ID, payload offset and declared end, including when a
 // payload is still in flight. Unknown-size VINTs are not finite boundaries.
-fn header(data: &[u8]) -> Option<(u64, usize, usize)> {
+fn element(data: &[u8]) -> Option<(u64, usize, Option<usize>)> {
     let n = data.first()?.leading_zeros() as usize + 1;
     if n > 4 {
         return None;
     }
     let id = number(data.get(..n)?)?;
     let width = data.get(n)?.leading_zeros() as usize + 1;
+    if width > 8 {
+        return None;
+    }
     let start = n + width;
     let size = number(data.get(n..start)?)?;
     let mask = (1u64 << (7 * width)) - 1;
     let size = size & mask;
-    if size == mask {
-        return None;
-    }
-    Some((id, start, start.checked_add(usize::try_from(size).ok()?)?))
+    let end = if size == mask {
+        None
+    } else {
+        Some(start.checked_add(usize::try_from(size).ok()?)?)
+    };
+    Some((id, start, end))
 }
 
+fn header(data: &[u8]) -> Option<(u64, usize, usize)> {
+    let (id, start, end) = element(data)?;
+    Some((id, start, end?))
+}
+
+// Zero total length denotes a sequential stream, as for fragmented MP4.
+// Every child must still declare a finite boundary before we consume it.
 fn segment(bytes: &[u8]) -> Option<(usize, usize)> {
     let (0x1a45dfa3, _, next) = header(bytes)? else {
         return None;
     };
-    let (0x18538067, start, end) = header(bytes.get(next..)?)? else {
+    let (0x18538067, start, end) = element(bytes.get(next..)?)? else {
         return None;
     };
-    Some((next + start, next.checked_add(end)?))
+    Some((
+        next + start,
+        match end {
+            Some(n) => next.checked_add(n)?,
+            None => 0,
+        },
+    ))
 }
 
-/// The finite reader activates a track only after its complete Tracks
-/// element is present. Media clusters may follow in later appends.
-pub(super) fn initialized(bytes: &[u8], audio: bool) -> bool {
-    let Some((start, end)) = segment(bytes) else { return false };
-    let Some(data) = bytes.get(start..end.min(bytes.len())) else { return false };
-    let Some(entry) = payload(data, 0x1654ae6b).and_then(|tracks| payload(tracks, 0xae)) else {
-        return false;
+/// Only inspect a complete Tracks element. The first cluster may arrive later.
+fn track_entry(bytes: &[u8]) -> Option<&[u8]> {
+    let (start, end) = segment(bytes)?;
+    let end = if end == 0 {
+        bytes.len()
+    } else {
+        end.min(bytes.len())
     };
-    field(entry, 0x83) == Some(if audio { 2 } else { 1 })
+    payload(payload(bytes.get(start..end)?, 0x1654ae6b)?, 0xae)
+}
+
+pub(super) fn initialized(bytes: &[u8], audio: bool) -> bool {
+    track_entry(bytes).and_then(|entry| field(entry, 0x83)) == Some(if audio { 2 } else { 1 })
+}
+
+pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let entry = track_entry(bytes)?;
+    if field(entry, 0x83)? != 1 || !matches!(payload(entry, 0x86)?, b"V_VP8" | b"V_VP9") {
+        return None;
+    }
+    let video = payload(entry, 0xe0)?;
+    let w = u32::try_from(field(video, 0xb0)?).ok()?;
+    let h = u32::try_from(field(video, 0xba)?).ok()?;
+    (w > 0 && h > 0 && w.checked_mul(h)? <= 4096 * 2304).then_some((w, h))
 }
 
 pub(super) fn complete(bytes: &[u8]) -> bool {
@@ -98,7 +131,7 @@ pub(super) fn complete_duration(bytes: &[u8]) -> Option<f64> {
 /// so no arbitrary middle cut is safe here.
 pub(super) fn first_cluster(bytes: &[u8]) -> Option<usize> {
     let (mut offset, length) = segment(bytes)?;
-    if length < bytes.len() || length > super::LIMIT {
+    if (length != 0 && length < bytes.len()) || length > super::LIMIT {
         return None;
     }
     for _ in 0..4096 {
@@ -113,7 +146,8 @@ pub(super) fn first_cluster(bytes: &[u8]) -> Option<usize> {
 
 pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
     let (start, length) = segment(bytes)?;
-    if length > super::LIMIT || length < bytes.len() {
+    if length > super::LIMIT || (length != 0 && length < bytes.len()) || bytes.len() > super::LIMIT
+    {
         return None;
     }
     if length == bytes.len() {
@@ -135,6 +169,13 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
             0x1549a966 => scale = Some(field(body, 0x2ad7b1)?),
             0x1654ae6b => tracks = true,
             0x1f43b675 if tracks => {
+                if length == 0 {
+                    // Unknown-size documents have no index or total length.
+                    // A timestamp without packet data cannot prove progress.
+                    payload(body, 0xa3)
+                        .or_else(|| payload(body, 0xa0))
+                        .filter(|b| b.len() >= 4)?;
+                }
                 let timestamp = field(body, 0xe7)?.checked_mul(scale?)? / 1_000_000;
                 if (!seen_cluster && timestamp > 100) || timestamp < until {
                     return None;
@@ -154,6 +195,22 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sequential_webm_requires_finite_packet_clusters_and_never_looks_complete() {
+        let data = b"\x1a\x45\xdf\xa3\x80\x18\x53\x80\x67\x01\xff\xff\xff\xff\xff\xff\xff\x15\x49\xa9\x66\x87\x2a\xd7\xb1\x83\x0f\x42\x40\x16\x54\xae\x6b\x80\x1f\x43\xb6\x75\x8a\xe7\x81\0\xa3\x85\x81\0\0\x80\0\x1f\x43\xb6\x75\x8b\xe7\x82\x0b\xb8\xa3\x85\x81\0\0\x80\0";
+        for cut in 0..data.len() {
+            assert!(buffered(&data[..cut]).is_none());
+        }
+        assert!(!complete(data));
+        assert_eq!(buffered(data), Some((0, 3000)));
+        assert_eq!(first_cluster(data), Some(34));
+        for (index, value) in [(9, 0), (38, 0xff), (42, 0x81), (53, 0xff)] {
+            let mut bad = *data;
+            bad[index] = value;
+            assert!(buffered(&bad).is_none());
+        }
+    }
+
     #[test]
     fn only_complete_clusters_contribute_to_the_watermark() {
         let data = b"\x1a\x45\xdf\xa3\x80\x18\x53\x80\x67\xfa\x15\x49\xa9\x66\x87\x2a\xd7\xb1\x83\x0f\x42\x40\x16\x54\xae\x6b\x80\x1f\x43\xb6\x75\x83\xe7\x81\0\x1f\x43\xb6\x75\x84\xe7\x82\x0b\xb8";
