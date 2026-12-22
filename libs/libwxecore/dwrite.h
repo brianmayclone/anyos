@@ -167,13 +167,22 @@ typedef struct {
     Object base;
     float gamma, contrast, level;
     unsigned geometry, mode;
+    float gray_contrast;
+    unsigned grid_fit;
 } DwParams;
+// IDWriteRenderingParams1 to 3 append one method each to the base interface.
 static const Guid dw_params_id = {0x2f0da53a,0x2add,0x47cd,{0x82,0xee,0xd9,0xec,0x34,0x68,0x8e,0x75}};
+static const Guid dw_params_ids[] = {
+    {0x94413cf4,0xa6fc,0x4248,{0x8b,0x50,0x66,0x74,0x34,0x8f,0xca,0xd3}},
+    {0xf9d711c3,0x9777,0x40ae,{0x87,0xe8,0x3e,0x5a,0xf9,0xbf,0x09,0x48}},
+    {0xb7924baa,0x391b,0x412a,{0x8c,0x5c,0xe4,0x4c,0xc2,0xd8,0x67,0xdc}}
+};
 static Hr params_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return BAD_ARG;
-    if (!same(iid, &unknown) && !same(iid, &dw_params_id)) return NO_INTERFACE;
+    if (!same(iid, &unknown) && !same(iid, &dw_params_id) && !same(iid, &dw_params_ids[0]) &&
+        !same(iid, &dw_params_ids[1]) && !same(iid, &dw_params_ids[2])) return NO_INTERFACE;
     retain(o);
     *out = o;
     return 0;
@@ -183,16 +192,21 @@ static float params_contrast(DwParams *p) { return p->contrast; }
 static float params_level(DwParams *p) { return p->level; }
 static unsigned params_geometry(DwParams *p) { return p->geometry; }
 static unsigned params_mode(DwParams *p) { return p->mode; }
+static float params_gray_contrast(DwParams *p) { return p->gray_contrast; }
+static unsigned params_grid_fit(DwParams *p) { return p->grid_fit; }
 static const void *const dw_params[] = {
-    params_query, retain, release, params_gamma, params_contrast, params_level, params_geometry, params_mode
+    params_query, retain, release, params_gamma, params_contrast, params_level, params_geometry, params_mode,
+    params_gray_contrast, params_grid_fit, params_mode
 };
-static Hr dw_custom_params(Object *factory, float gamma, float contrast, float level,
-                           unsigned geometry, unsigned mode, DwParams **out) {
+// Mode 7 (outline downsampled) exists from IDWriteFactory3 on.
+static Hr dw_new_params(Object *factory, float gamma, float contrast, float gray_contrast, float level,
+                        unsigned geometry, unsigned mode, unsigned grid_fit, unsigned modes, DwParams **out) {
     (void)factory;
     if (!out) return POINTER;
     *out = NULL;
     if (!(gamma > 0 && gamma <= 256) || !(contrast >= 0) || !__builtin_isfinite(contrast) ||
-        !(level >= 0 && level <= 1) || geometry > 2 || mode > 6) return BAD_ARG;
+        !(gray_contrast >= 0) || !__builtin_isfinite(gray_contrast) ||
+        !(level >= 0 && level <= 1) || geometry > 2 || mode > modes || grid_fit > 2) return BAD_ARG;
     DwParams *p = create(NULL, dw_params, sizeof *p);
     if (!p) return NO_MEMORY;
     p->gamma = gamma;
@@ -200,8 +214,26 @@ static Hr dw_custom_params(Object *factory, float gamma, float contrast, float l
     p->level = level;
     p->geometry = geometry;
     p->mode = mode;
+    p->gray_contrast = gray_contrast;
+    p->grid_fit = grid_fit;
     *out = p;
     return 0;
+}
+static Hr dw_custom_params(Object *factory, float gamma, float contrast, float level,
+                           unsigned geometry, unsigned mode, DwParams **out) {
+    return dw_new_params(factory, gamma, contrast, contrast, level, geometry, mode, 0, 6, out);
+}
+static Hr dw_custom_params1(Object *factory, float gamma, float contrast, float gray, float level,
+                            unsigned geometry, unsigned mode, DwParams **out) {
+    return dw_new_params(factory, gamma, contrast, gray, level, geometry, mode, 0, 6, out);
+}
+static Hr dw_custom_params2(Object *factory, float gamma, float contrast, float gray, float level,
+                            unsigned geometry, unsigned mode, unsigned grid_fit, DwParams **out) {
+    return dw_new_params(factory, gamma, contrast, gray, level, geometry, mode, grid_fit, 6, out);
+}
+static Hr dw_custom_params3(Object *factory, float gamma, float contrast, float gray, float level,
+                            unsigned geometry, unsigned mode, unsigned grid_fit, DwParams **out) {
+    return dw_new_params(factory, gamma, contrast, gray, level, geometry, mode, grid_fit, 7, out);
 }
 static Hr dw_default_params(Object *factory, DwParams **out) {
     // The native mask service returns grayscale coverage on all displays.
@@ -211,18 +243,28 @@ static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
     (void)monitor;
     return dw_default_params(factory, out);
 }
+#include "uniscribe.h"
+#include "dwrite_analysis.h"
 #include "dwrite_services.h"
 #include "dwrite_inline.h"
 #define DW_U dw_unsupported
+// IDWriteFactory2::TranslateColorGlyphRun: the installed face has no color layers.
+static Hr dw_no_colors(Object *factory, float x, float y, const void *run, const void *description,
+                       unsigned measuring, const Matrix *world, unsigned palette, void **layers) {
+    (void)factory; (void)x; (void)y; (void)description; (void)measuring; (void)world; (void)palette;
+    if (!layers) return POINTER;
+    *layers = NULL;
+    return run ? 0x8898500c : BAD_ARG; // DWRITE_E_NOCOLOR
+}
 static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, dw_collection, dw_add_collection, dw_remove_collection,
     DW_U, dw_reference, DW_U,
     dw_default_params, dw_monitor_params, dw_custom_params, dw_add_file, dw_remove_file,
-    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, DW_U, DW_U,
+    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, dw_create_numbers, DW_U,
     // Factory1, Factory2 and Factory3 append methods to the base ABI.
-    DW_U, DW_U,
-    dw_system_fallback, DW_U, DW_U, DW_U, DW_U,
-    DW_U, DW_U, DW_U, DW_U, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
+    dw_eudc_fonts, dw_custom_params1,
+    dw_system_fallback, dw_fallback_builder, dw_no_colors, dw_custom_params2, DW_U,
+    DW_U, dw_custom_params3, DW_U, DW_U, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {

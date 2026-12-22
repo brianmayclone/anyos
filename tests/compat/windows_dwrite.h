@@ -303,6 +303,70 @@ static int test_dw_factory3(D2Object *base) {
     return 1;
 }
 
+static unsigned dw_run_locale(D2Object *source, unsigned pos, unsigned *n, const uint16_t **name) {
+    (void)source;
+    *n = 4 - pos;
+    *name = L"ja-JP";
+    return 0;
+}
+// Factory1 and Factory2: end-user characters, rendering parameters and an
+// application-defined font fallback.
+static int test_dw_factory2(D2Object *f) {
+    static const unsigned params3[] = {0xb7924baa,0x412a391b,0x4ce45c8c,0xdc67d8c2};
+    static const unsigned fallback_id[] = {0xefa008f9,0x48bff7a1,0x24f25cb0,0xffc03c71};
+    D2Object *eudc, *p, *p3, *builder, *fallback, *system, *font;
+    unsigned index = 7;
+    int found = 7;
+    if (D2_FN(f, 24, unsigned, D2Object **, int)(f, &eudc, 0) || !eudc ||
+        D2_FN(eudc, 3, unsigned)(eudc) ||
+        D2_FN(eudc, 5, unsigned, const uint16_t *, unsigned *, int *)(eudc, L"Inter", &index, &found) ||
+        found || index != ~0u || !D2_FN(eudc, 4, unsigned, unsigned, D2Object **)(eudc, 0, &font) || font)
+        return 0;
+    D2_DROP(eudc);
+    if (D2_FN(f, 29, unsigned, float, float, float, float, unsigned, unsigned, unsigned, D2Object **)
+            (f, 1.8f, .5f, .25f, 1.f, 1, 5, 2, &p) || D2_QUERY(p, params3, &p3) || p3 != p ||
+        D2_FN(p, 3, float)(p) != 1.8f || D2_FN(p, 4, float)(p) != .5f || D2_FN(p, 8, float)(p) != .25f ||
+        D2_FN(p, 7, unsigned)(p) != 5 || D2_FN(p, 9, unsigned)(p) != 2 || D2_FN(p, 10, unsigned)(p) != 5)
+        return 0;
+    D2_DROP(p3); D2_DROP(p);
+    if (D2_FN(f, 25, unsigned, float, float, float, float, unsigned, unsigned, D2Object **)
+            (f, 1.8f, .5f, -1.f, 1.f, 1, 5, &p) != 0x80070057 || p) return 0;
+
+    static void *methods[] = {0, 0, 0, dw_run_text, 0, 0, dw_run_locale};
+    D2Object source = {methods};
+    static const unsigned latin[] = {'a', 'z', 'A', 'Z'}, reversed[] = {9, 1}, all[] = {0, 0x10ffff};
+    static const uint16_t *const names[] = {L"No such family", L"Inter"};
+#define DW_MAP(b, r, n, locale, base, scale) D2_FN(b, 3, unsigned, const void *, unsigned, const void *, \
+        unsigned, D2Object *, const uint16_t *, const uint16_t *, float)(b, r, n, names, 2, NULL, locale, base, scale)
+#define DW_RUN(pos, family) D2_FN(fallback, 3, unsigned, D2Object *, unsigned, unsigned, D2Object *, \
+        const uint16_t *, unsigned, unsigned, unsigned, unsigned *, D2Object **, float *) \
+        (fallback, &source, pos, 4 - pos, NULL, family, 400, 0, 5, &n, &font, &scale)
+    unsigned n;
+    float scale;
+    if (D2_FN(f, 27, unsigned, D2Object **)(f, &builder) ||
+        DW_MAP(builder, reversed, 1, NULL, NULL, 1.f) != 0x80070057 ||
+        DW_MAP(builder, all, 1, L"de", NULL, 3.f) || DW_MAP(builder, all, 1, NULL, L"Other", 4.f) ||
+        DW_MAP(builder, latin, 2, L"ja", NULL, 2.f) ||
+        D2_FN(builder, 5, unsigned, D2Object **)(builder, &fallback) ||
+        D2_QUERY(fallback, fallback_id, &system) || system != fallback) return 0;
+    D2_DROP(system);
+    // Only the Japanese rule applies; the base family wins over every rule.
+    if (DW_RUN(0, NULL) || !font || scale != 2.f || n != 2) return 0;
+    D2_DROP(font);
+    if (DW_RUN(0, L"Inter") || !font || scale != 1.f || n != 2) return 0;
+    D2_DROP(font);
+    if (DW_RUN(2, NULL) || font || scale != 1.f || n != 2) return 0;
+    // A fallback keeps its rules when the builder changes or goes away.
+    if (D2_FN(f, 26, unsigned, D2Object **)(f, &system) ||
+        D2_FN(builder, 4, unsigned, D2Object *)(builder, system) ||
+        D2_FN(builder, 4, unsigned, D2Object *)(builder, fallback) || D2_DROP(builder) ||
+        DW_RUN(0, NULL) || !font || scale != 2.f) return 0;
+    D2_DROP(font); D2_DROP(system);
+#undef DW_MAP
+#undef DW_RUN
+    return !D2_DROP(fallback);
+}
+
 static int test_dwrite(void) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
     static const unsigned format[] = {0x9c906818,0x4fd331d7,0x5e7c51a1,0x5ab55d22};
@@ -314,7 +378,7 @@ static int test_dwrite(void) {
         make(0, factory, &f) || !f || make(0, factory, &copy) || f != copy ||
         make(1, factory, &other) || other == f || D2_DROP(other)) return 0;
     D2_DROP(copy);
-    if (!test_dw_factory3(f) || !test_dwrite_services(f)) return 0;
+    if (!test_dw_factory3(f) || !test_dw_factory2(f) || !test_dwrite_services(f)) return 0;
     if (D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
               const void *, D2Object **)(f, L"Segoe UI", NULL, 600, 0, 5, 21.f, L"de-DE", &t) ||
         !t || D2_QUERY(t, format, &copy) || copy != t || D2_DROP(copy) != 1) return 0;

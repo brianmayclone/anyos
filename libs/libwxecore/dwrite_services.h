@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Win64 DirectWrite GDI interop and text analysis. Use the same memory DCs
-// as ordinary GDI clients. Unimplemented glyph operations return E_NOTIMPL.
+// as ordinary GDI clients. Unimplemented operations return E_NOTIMPL.
 static const Guid dw_interop_id = {0x1edd9491,0x9853,0x4299,{0x89,0x8f,0x64,0x32,0x98,0x3b,0x6f,0x3a}};
 static const Guid dw_bitmap_id = {0x5e5a32a3,0x8dff,0x4773,{0x9f,0xf6,0x06,0x96,0xea,0xb7,0x72,0x67}};
 static const Guid dw_analyzer_id = {0xb7e6163e,0x7f46,0x43b4,{0x84,0xb3,0xe4,0xe6,0x24,0x9c,0x36,0x5d}};
@@ -141,11 +141,12 @@ static Hr dw_numbers(Object *o, Object *source, unsigned pos, unsigned len, Obje
     }
     return 0;
 }
+// AnalyzeVerticalGlyphOrientation needs a face with vertical metrics.
 static const void *const dw_analyzer[] = {
-    dw_service_query, retain, release, dw_unsupported, dw_unsupported, dw_numbers,
-    dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported,
-    dw_unsupported, dw_unsupported, dw_unsupported, dw_orientation, dw_unsupported,
-    dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported
+    dw_service_query, retain, release, dw_analyze_script, dw_analyze_bidi, dw_numbers,
+    dw_analyze_breaks, dw_get_glyphs, dw_place, dw_place_gdi,
+    dw_spacing, dw_baseline, dw_unsupported, dw_orientation, dw_script_properties,
+    dw_complexity, dw_opportunities, dw_justify, dw_justified_glyphs
 };
 static Hr dw_create_analyzer(Object *factory, void **out) {
     (void)factory;

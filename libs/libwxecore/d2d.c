@@ -1103,7 +1103,6 @@ static const void *const brush_methods[] = {
     get_opacity, get_brush_matrix, set_color, get_color
 };
 #include "dwrite.h"
-#include "uniscribe.h"
 static Hr shared_bitmap(Target *, const Guid *, void *, const BitmapDesc *, Target **);
 // A compatible target and its bitmap share one mapped surface. The bitmap
 // keeps its device alive and may outlive either render target.
