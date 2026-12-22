@@ -1,6 +1,6 @@
 //! BR/EDR Secure Simple Pairing via the controller. One user-selected
 //! peer and one outstanding HCI command. Only the owner can save a verified bond.
-use super::BdAddr;
+use super::{BdAddr, InquiryMode};
 pub mod acl;
 pub mod avdtp;
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -17,6 +17,7 @@ pub enum Phase {
 }
 
 pub struct Session {
+    pub(super) inquiry_mode: InquiryMode,
     pub input_kind: u8,
     pub link: Option<acl::Link>,
     owner: u32,
@@ -42,6 +43,7 @@ pub struct Session {
 impl Session {
     pub fn new(owner: u32, peer: BdAddr, now: u32, allow_unverified: bool) -> Self {
         let mut s = Self {
+            inquiry_mode: InquiryMode::Standard,
             input_kind: 0,
             link: None,
             owner,
@@ -220,7 +222,13 @@ impl Session {
         }
         match op {
             // Default event mask plus the SSP events through keypress notifications.
-            0x0c56 => self.queue(0x0c01, &[0xff, 0xff, 0xff, 0xff, 0xff, 0x1f, 0xff, 0x3d]),
+            0x0c56 => {
+                let mut mask = [0xff, 0xff, 0xff, 0xff, 0xfd, 0x1f, 0xff, 0x3d];
+                let discovery = self.inquiry_mode.mask_command();
+                mask[4] |= discovery[7];
+                mask[5] |= discovery[8];
+                self.queue(0x0c01, &mask);
+            }
             // DM/DH packet types, R2 page scan, no cached clock offset.
             0x0c01 => self.reply(0x0405, &[0x18, 0xcc, 2, 0, 0, 0, 1]),
             0x1408 if self.phase == Phase::Encrypting => {

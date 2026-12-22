@@ -7,7 +7,7 @@ Open [the search page](driver-search.html) locally and select the [JSON catalog]
 
 Present means code exists for the described scope. Host tests use models or fixtures. VM tests exercise a guest. Hardware tests require a physical device. Evidence applies to the stated scope and may cover only part of a family. Unknown means no conclusion has been recorded.
 
-Hardware 0 · VM 14 · Host 67 · Unknown 42
+Hardware 0 · VM 15 · Host 67 · Unknown 41
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1088,7 +1088,7 @@ Serialized block access to a configured target without CHAP.
 | [USB Attached SCSI](#driver-usb-uas) | USB | Yes | unknown | Unknown |
 | [USB Audio Class](#driver-usb-audio) | USB | Yes | unknown | Unknown |
 | [USB Audio microphone](#driver-usb-microphone) | USB | Yes | host | Unknown |
-| [USB Bluetooth HCI](#driver-usb-bluetooth) | USB | Yes | unknown | Unknown |
+| [USB Bluetooth HCI](#driver-usb-bluetooth) | USB | Yes | vm | Unknown |
 | [USB Human Interface Devices](#driver-usb-hid) | USB | Yes | unknown | Unknown |
 | [USB Mass Storage](#driver-usb-storage) | USB | Yes | unknown | Unknown |
 | [USB Video Class](#driver-usb-uvc) | USB | Yes | unknown | Unknown |
@@ -1194,10 +1194,11 @@ xHCI synchronous UAC1 capture after permission. 48 kHz signed 16-bit mono or ste
 <a id="driver-usb-bluetooth"></a>
 ### USB Bluetooth HCI
 
-One HCI adapter with compatible endpoints. Firmware readiness and radio operation require separate verification.
+One Classic HCI adapter on UHCI or xHCI. Standard, RSSI and extended inquiry modes. Emulated transport only. Vendor firmware and physical radio operation remain unverified.
 
 - **Class codes** `E0:01:01`
 - **Source** [kernel/src/drivers/bluetooth/usb_transport.rs](../kernel/src/drivers/bluetooth/usb_transport.rs)
+- **Evidence** [tests/network/bluetooth.rs](../tests/network/bluetooth.rs), [tests/network/bluetooth_endpoints.rs](../tests/network/bluetooth_endpoints.rs), [tests/network/bluetooth_usb.py](../tests/network/bluetooth_usb.py)
 
 <a id="driver-usb-hid"></a>
 ### USB Human Interface Devices

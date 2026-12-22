@@ -2322,11 +2322,15 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "One HCI adapter with compatible endpoints. Firmware readiness and radio operation require separate verification.",
+    "scope": "One Classic HCI adapter on UHCI or xHCI. Standard, RSSI and extended inquiry modes. Emulated transport only. Vendor firmware and physical radio operation remain unverified.",
     "source": "kernel/src/drivers/bluetooth/usb_transport.rs",
-    "evidence": []
+    "evidence": [
+      "tests/network/bluetooth.rs",
+      "tests/network/bluetooth_endpoints.rs",
+      "tests/network/bluetooth_usb.py"
+    ]
   },
   {
     "id": "power.fan",

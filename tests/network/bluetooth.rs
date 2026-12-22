@@ -53,12 +53,147 @@ fn read_address() -> Controller {
     c
 }
 
-fn ready() -> Controller {
+const MASK_OK: &[u8] = &[14, 4, 1, 1, 12, 0];
+const MODE_OK: &[u8] = &[14, 4, 1, 0x45, 12, 0];
+
+fn features(byte3: u8, byte6: u8) -> [u8; 14] {
+    [14, 12, 1, 3, 16, 0, 0, 0, 0, byte3, 0, 0, byte6, 0]
+}
+
+fn read_features() -> Controller {
     let mut c = read_address();
     c.receive(ADDRESS, 2).unwrap();
+    assert_eq!(c.command().unwrap(), [3, 16, 0]);
+    assert!(c.command().is_none());
+    assert!(!c.inquiry(false, 2));
+    c
+}
+
+fn check_mask(cmd: &[u8], byte3: u8, byte6: u8) {
+    assert_eq!(&cmd[..3], &[1, 12, 8]);
+    let bits = u64::from_le_bytes(cmd[3..].try_into().unwrap());
+    // HCI event code n occupies bit n-1, little endian.
+    assert_eq!(bits & 3, 3); // Inquiry Complete and Inquiry Result
+    let rssi = byte3 & 0x40 != 0;
+    let extended = rssi && byte6 & 1 != 0;
+    assert_eq!(bits & (1 << (0x22 - 1)) != 0, rssi);
+    assert_eq!(bits & (1 << (0x2f - 1)) != 0, extended);
+}
+
+fn set_mask(byte3: u8, byte6: u8) -> Controller {
+    let mut c = read_features();
+    c.receive(&features(byte3, byte6), 2).unwrap();
+    check_mask(c.command().unwrap(), byte3, byte6);
+    assert!(c.command().is_none());
+    assert!(!c.inquiry(false, 2));
+    c
+}
+
+#[test]
+fn pairing_mask_preserves_the_configured_inquiry_events() {
+    for (byte3, byte6, mode) in [(0, 0, 0), (0x40, 0, 1), (0, 1, 0), (0x40, 1, 2)] {
+        let mut c = configure(byte3, byte6, mode);
+        assert!(c.pair(71, PEER, 3, false));
+        assert_eq!(c.command().unwrap(), [0x56, 12, 1, 1]);
+        c.receive(&[14, 4, 1, 0x56, 12, 0], 4).unwrap();
+        let mask = c.command().unwrap();
+        check_mask(mask, byte3, byte6);
+        assert_eq!(mask[7], if mode == 0 { 0xfd } else { 0xff });
+        assert_eq!(mask[8], if mode == 2 { 0x5f } else { 0x1f });
+        let bits = u64::from_le_bytes(mask[3..].try_into().unwrap());
+        for event in 0x31..=0x36 {
+            assert_ne!(bits & (1 << (event - 1)), 0);
+        }
+    }
+}
+
+fn configure(byte3: u8, byte6: u8, mode: u8) -> Controller {
+    let mut c = set_mask(byte3, byte6);
+    c.receive(MASK_OK, 2).unwrap();
+    if mode != 0 {
+        assert_eq!(c.command().unwrap(), [0x45, 12, 1, mode]);
+        assert!(c.command().is_none());
+        assert!(!c.inquiry(false, 2));
+        c.receive(MODE_OK, 2).unwrap();
+    }
     assert_eq!(c.state, State::Ready);
+    assert_eq!(c.addr, Some(BdAddr([1, 2, 3, 4, 5, 6])));
     assert!(c.command().is_none());
     c
+}
+
+fn ready() -> Controller {
+    configure(0, 0, 0)
+}
+
+#[test]
+fn inquiry_mode_follows_local_feature_bits_without_starting_discovery() {
+    ready();
+    configure(0x20, 2, 0); // neighbouring feature bits must not select a mode
+    configure(0x40, 0, 1);
+    configure(0, 1, 0); // EIR alone does not provide RSSI
+    configure(0x40, 1, 2);
+}
+
+#[test]
+fn rejected_or_malformed_configuration_never_reaches_ready() {
+    let feature_reply = features(0x40, 1);
+    for (stage, good) in [feature_reply.as_slice(), MASK_OK, MODE_OK]
+        .into_iter()
+        .enumerate()
+    {
+        for fault in 0..3 {
+            let mut c = match stage {
+                0 => read_features(),
+                1 => set_mask(0x40, 1),
+                _ => {
+                    let mut c = set_mask(0x40, 1);
+                    c.receive(MASK_OK, 2).unwrap();
+                    assert_eq!(c.command().unwrap(), [0x45, 12, 1, 2]);
+                    c
+                }
+            };
+            let mut bad = good.to_vec();
+            match fault {
+                0 => bad[5] = 12, // Command Disallowed
+                1 => {
+                    bad.pop();
+                }
+                _ => bad.push(0),
+            }
+            bad[1] = (bad.len() - 2) as u8;
+            assert!(c.receive(&bad, 3).is_err(), "accepted {bad:?}");
+            assert!(!c.inquiry(false, 3));
+            assert!(c.command().is_none());
+        }
+    }
+}
+
+#[test]
+fn optional_settings_can_fall_back_to_reset_defaults() {
+    for opcode in [1, 0x45] {
+        for status in [1, 0x11, 0x12] {
+            let mut c = set_mask(0x40, 1);
+            if opcode == 0x45 {
+                c.receive(MASK_OK, 3).unwrap();
+                assert_eq!(c.command().unwrap(), [0x45, 12, 1, 2]);
+            }
+            c.receive(&[14, 4, 1, opcode, 12, status], 4).unwrap();
+            assert_eq!(c.state, State::Ready);
+            assert!(c.inquiry(false, 5));
+            assert_eq!(c.command().unwrap()[..3], [1, 4, 5]);
+        }
+    }
+}
+
+#[test]
+fn le_only_controller_cannot_start_classic_inquiry() {
+    let mut c = read_features();
+    let mut reply = features(0x40, 1);
+    reply[10] = 0x60;
+    assert!(c.receive(&reply, 3).is_err());
+    assert!(!c.inquiry(false, 4));
+    assert!(c.command().is_none());
 }
 
 #[test]
@@ -68,6 +203,10 @@ fn headers_and_payloads_can_split_at_any_byte() {
         c.receive(&ADDRESS[..split], 5).unwrap();
         assert_eq!(c.addr, None);
         c.receive(&ADDRESS[split..], 6).unwrap();
+        assert_eq!(c.command().unwrap(), [3, 16, 0]);
+        c.receive(&features(0, 0), 7).unwrap();
+        assert_eq!(&c.command().unwrap()[..3], &[1, 12, 8]);
+        c.receive(MASK_OK, 8).unwrap();
         assert_eq!(c.addr, Some(BdAddr([1, 2, 3, 4, 5, 6])));
         assert!(c.command().is_none(), "must not enable scans or visibility");
     }
@@ -77,14 +216,29 @@ fn headers_and_payloads_can_split_at_any_byte() {
 fn commands_follow_credits_and_matching_replies_only() {
     let mut c = reset();
     c.receive(ADDRESS, 1).unwrap();
-    assert_eq!(c.state, State::Resetting);
+    assert!(c.command().is_none());
     c.receive(&[14, 4, 0, 3, 12, 0], 2).unwrap();
-    assert_eq!(c.state, State::ReadingAddress);
     assert!(c.command().is_none());
     // Unrelated event followed by a credit-only command complete.
     c.receive(&[0xFF, 1, 42, 14, 3, 1, 0, 0], 3).unwrap();
     assert_eq!(c.command().unwrap(), [9, 16, 0]);
     assert!(c.command().is_none());
+    c.receive(ADDRESS, 4).unwrap();
+    assert_eq!(c.command().unwrap(), [3, 16, 0]);
+    // A reply for a later initialization step cannot skip feature discovery.
+    c.receive(MASK_OK, 5).unwrap();
+    assert!(c.command().is_none());
+    assert!(!c.inquiry(false, 5));
+    let mut reply = features(0x40, 0);
+    reply[2] = 0;
+    c.receive(&reply, 6).unwrap();
+    assert!(c.command().is_none());
+    c.receive(&[14, 3, 1, 0, 0], 7).unwrap();
+    check_mask(c.command().unwrap(), 0x40, 0);
+    c.receive(MASK_OK, 8).unwrap();
+    assert_eq!(c.command().unwrap(), [0x45, 12, 1, 1]);
+    c.receive(MODE_OK, 9).unwrap();
+    assert_eq!(c.state, State::Ready);
 }
 
 #[test]
@@ -116,8 +270,35 @@ fn stalled_command_and_partial_event_expire_across_tick_wrap() {
 }
 
 #[test]
+fn inquiry_rssi_handles_legacy_page_scan_mode_and_shorter_records() {
+    let mut c = configure(0x40, 0, 1);
+    assert!(c.inquiry(false, 3));
+    assert_eq!(c.command().unwrap(), [1, 4, 5, 0x33, 0x8B, 0x9E, 8, 0]);
+    c.receive(&[15, 4, 0, 1, 1, 4], 4).unwrap();
+    // Two 15-byte records include the legacy page-scan-mode byte at offset 8.
+    let legacy = [
+        0x22, 31, 2, 1, 2, 3, 4, 5, 6, 1, 0, 2, 0x12, 0x34, 0x56, 1, 2, 0xc3, 7, 8, 9, 10, 11, 12,
+        1, 0, 0, 0xaa, 0xbb, 0xcc, 3, 4, 0xe9,
+    ];
+    c.receive(&legacy, 5).unwrap();
+    c.receive(
+        &[
+            0x22, 15, 1, 6, 5, 4, 3, 2, 1, 1, 0, 0x88, 0x44, 0x22, 5, 6, 0xcd,
+        ],
+        6,
+    )
+    .unwrap();
+    RESULTS.with_borrow(|d| {
+        assert_eq!(d.len(), 3);
+        assert_eq!((d[0].class_of_device, d[0].rssi), (0x563412, -61));
+        assert_eq!((d[1].class_of_device, d[1].rssi), (0xccbbaa, -23));
+        assert_eq!((d[2].class_of_device, d[2].rssi), (0x224488, -51));
+    });
+}
+
+#[test]
 fn discovery_is_opt_in_and_handles_full_size_extended_events() {
-    let mut c = ready();
+    let mut c = configure(0x40, 1, 2);
     assert!(c.inquiry(false, 3));
     assert!(!c.inquiry(false, 4));
     assert_eq!(c.command().unwrap(), [1, 4, 5, 0x33, 0x8B, 0x9E, 8, 0]);

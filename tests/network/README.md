@@ -82,9 +82,13 @@ The x86-64 USB stack recognizes a standard E0:01:01 HCI interface
 with one interrupt IN endpoint and a bulk endpoint in each direction.
 UHCI supports full-speed adapters. xHCI supports full and high speed,
 including single-transaction interrupt packets up to 1024 bytes at high
-speed. Only one adapter can be active. A working adapter must answer Reset
-and Read BD_ADDR. The USB inventory shows an initialization failure if the
-controller does not respond. Initialization does not start discovery.
+speed. Only one adapter can be active. After Reset and Read BD_ADDR, the
+driver reads local features and configures the event mask. Controllers
+with RSSI support receive Write Inquiry Mode for signal strength or extended
+results. If a controller rejects an optional setting as unsupported, the
+driver keeps the standard inquiry mode selected by Reset. A missing reply,
+invalid feature data or an LE-only controller prevents Classic readiness.
+Initialization does not start discovery.
 
 Run `devlist --bluetooth` to see the HCI state, USB vendor and product ID,
 host controller and endpoint descriptors. This reads cached metadata

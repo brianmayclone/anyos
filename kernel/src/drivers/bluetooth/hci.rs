@@ -10,6 +10,47 @@ pub const HCI_INQUIRY_CANCEL: u16 = 0x0402;
 pub const HCI_RESET: u16 = 0x0C03;
 pub const HCI_READ_BD_ADDR: u16 = 0x1009;
 
+const READ_FEATURES: u16 = 0x1003;
+const SET_EVENT_MASK: u16 = 0x0c01;
+const WRITE_INQUIRY_MODE: u16 = 0x0c45;
+
+// Keep the public status at ReadingAddress until configuration finishes.
+#[derive(Clone, Copy)]
+enum Setup {
+    Address,
+    Features,
+    Mask,
+    Mode,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum InquiryMode {
+    Standard,
+    Rssi,
+    Extended,
+}
+
+impl InquiryMode {
+    fn from_features(features: &[u8]) -> Self {
+        if features[3] & 0x40 == 0 {
+            Self::Standard
+        } else if features[6] & 1 != 0 {
+            Self::Extended
+        } else {
+            Self::Rssi
+        }
+    }
+
+    fn mask_command(self) -> &'static [u8] {
+        // BR/EDR base events, plus bits 33 (RSSI) and 46 (extended result).
+        match self {
+            Self::Standard => &[1, 12, 8, 0xff, 0xff, 0xfb, 0xff, 0, 0, 0, 0],
+            Self::Rssi => &[1, 12, 8, 0xff, 0xff, 0xfb, 0xff, 2, 0, 0, 0],
+            Self::Extended => &[1, 12, 8, 0xff, 0xff, 0xfb, 0xff, 2, 0x40, 0, 0],
+        }
+    }
+}
+
 const EVT_INQUIRY_COMPLETE: u8 = 0x01;
 const EVT_INQUIRY_RESULT: u8 = 0x02;
 const EVT_COMMAND_COMPLETE: u8 = 0x0E;
@@ -37,6 +78,8 @@ pub(super) struct Controller {
     pub state: State,
     pub addr: Option<BdAddr>,
     pub session: Option<ssp::Session>,
+    setup: Setup,
+    mode: InquiryMode,
     credit: bool,
     sent: bool,
     since: u32,
@@ -52,6 +95,8 @@ impl Controller {
             state: State::Resetting,
             addr: None,
             session: None,
+            setup: Setup::Address,
+            mode: InquiryMode::Standard,
             credit: true,
             sent: false,
             since: now,
@@ -67,6 +112,13 @@ impl Controller {
         self.since = now;
     }
 
+    fn ready(&mut self, now: u32) {
+        self.transition(State::Ready, now);
+        if let Some(_addr) = self.addr {
+            crate::serial_println!("[BT] HCI ready, address {}", _addr);
+        }
+    }
+
     pub fn pair(&mut self, owner: u32, peer: BdAddr, now: u32, allow_unverified: bool) -> bool {
         if self.state != State::Ready
             || self.session.is_some()
@@ -76,7 +128,9 @@ impl Controller {
         {
             return false;
         }
-        self.session = Some(ssp::Session::new(owner, peer, now, allow_unverified));
+        let mut session = ssp::Session::new(owner, peer, now, allow_unverified);
+        session.inquiry_mode = self.mode;
+        self.session = Some(session);
         true
     }
 
@@ -104,7 +158,13 @@ impl Controller {
         }
         let bytes: &[u8] = match self.state {
             State::Resetting => &[0x03, 0x0C, 0],
-            State::ReadingAddress => &[0x09, 0x10, 0],
+            State::ReadingAddress => match self.setup {
+                Setup::Address => &[0x09, 0x10, 0],
+                Setup::Features => &[0x03, 0x10, 0],
+                Setup::Mask => self.mode.mask_command(),
+                Setup::Mode if self.mode == InquiryMode::Extended => &[0x45, 0x0c, 1, 2],
+                Setup::Mode => &[0x45, 0x0c, 1, 1],
+            },
             // GIAC, 8 * 1.28 s, unlimited responses.
             State::StartingInquiry => &[0x01, 0x04, 5, 0x33, 0x8B, 0x9E, 8, 0],
             State::Cancelling => &[0x02, 0x04, 0],
@@ -178,7 +238,12 @@ impl Controller {
                 }
                 let expected = match self.state {
                     State::Resetting => HCI_RESET,
-                    State::ReadingAddress => HCI_READ_BD_ADDR,
+                    State::ReadingAddress => match self.setup {
+                        Setup::Address => HCI_READ_BD_ADDR,
+                        Setup::Features => READ_FEATURES,
+                        Setup::Mask => SET_EVENT_MASK,
+                        Setup::Mode => WRITE_INQUIRY_MODE,
+                    },
                     State::StartingInquiry => HCI_INQUIRY,
                     State::Cancelling => HCI_INQUIRY_CANCEL,
                     _ => return Ok(()),
@@ -192,6 +257,17 @@ impl Controller {
                     params[0]
                 };
                 if status != 0 {
+                    // Older controllers may reject optional discovery settings.
+                    // Reset left standard inquiry enabled. Never treat a malformed
+                    // reply, a disallowed command or a failed feature read as ready.
+                    if complete && params.len() == 4
+                        && matches!(opcode, SET_EVENT_MASK | WRITE_INQUIRY_MODE)
+                        && matches!(status, 0x01 | 0x11 | 0x12)
+                    {
+                        self.mode = InquiryMode::Standard;
+                        self.ready(now);
+                        return Ok(());
+                    }
                     if self.state == State::StartingInquiry {
                         self.transition(State::InquiryFailed, now);
                         return Ok(());
@@ -210,8 +286,32 @@ impl Controller {
                             return Err("invalid HCI address");
                         }
                         self.addr = Some(addr);
-                        self.transition(State::Ready, now);
-                        crate::serial_println!("[BT] HCI ready, address {}", addr);
+                        self.setup = Setup::Features;
+                        self.transition(State::ReadingAddress, now);
+                    }
+                    (READ_FEATURES, true) => {
+                        if params.len() != 12 {
+                            return Err("invalid HCI features response");
+                        }
+                        let features = &params[4..];
+                        if features[4] & 0x20 != 0 {
+                            return Err("controller does not support Classic Bluetooth");
+                        }
+                        self.mode = InquiryMode::from_features(features);
+                        self.setup = Setup::Mask;
+                        self.transition(State::ReadingAddress, now);
+                    }
+                    (SET_EVENT_MASK | WRITE_INQUIRY_MODE, true) => {
+                        if params.len() != 4 {
+                            return Err("invalid HCI configuration response");
+                        }
+                        // Reset already selected standard mode on legacy controllers.
+                        if opcode == SET_EVENT_MASK && self.mode != InquiryMode::Standard {
+                            self.setup = Setup::Mode;
+                            self.transition(State::ReadingAddress, now);
+                        } else {
+                            self.ready(now);
+                        }
                     }
                     (HCI_INQUIRY, false) => self.transition(State::Inquiring, now),
                     (HCI_INQUIRY_CANCEL, true) => self.transition(State::Ready, now),
@@ -253,17 +353,17 @@ fn inquiry_results(params: &[u8], rssi: bool) {
         return;
     };
     let count = count as usize;
-    if count == 0 || data.len() != 14 * count {
+    // Older RSSI events retain the extra page-scan-mode byte.
+    let stride = if rssi && data.len() == 15 * count { 15 } else { 14 };
+    if count == 0 || data.len() != stride * count {
         return;
     }
-    // Classic results include a reserved page-scan-mode byte. The RSSI
-    // variant omits that byte and appends the measured signal strength.
-    for entry in data.chunks_exact(14) {
-        let cod = if rssi { 8 } else { 9 };
+    for entry in data.chunks_exact(stride) {
+        let cod = if rssi && stride == 14 { 8 } else { 9 };
         record(
             &entry[..6],
             &entry[cod..cod + 3],
-            if rssi { entry[13] as i8 } else { 0 },
+            if rssi { entry[stride - 1] as i8 } else { 0 },
             &[],
         );
     }

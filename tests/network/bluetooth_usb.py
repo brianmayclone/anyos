@@ -29,12 +29,16 @@ CONFIG = bytes.fromhex(
 )
 RESET = bytes.fromhex("03 0c 00")
 READ_ADDR = bytes.fromhex("09 10 00")
+READ_FEATURES = bytes.fromhex("03 10 00")
+SET_MASK = bytes.fromhex("01 0c 08 ff ff fb ff 02 40 00 00")
+WRITE_MODE = bytes.fromhex("45 0c 01 02")
+STARTUP = [RESET, READ_ADDR, READ_FEATURES, SET_MASK, WRITE_MODE]
 INQUIRY = bytes.fromhex("01 04 05 33 8b 9e 08 00")
 CANCEL = bytes.fromhex("02 04 00")
 PEER = bytes([2, 2, 3, 4, 5, 6])
 PAIR = [
     (bytes.fromhex("56 0c 01 01"), bytes.fromhex("0e 04 01 56 0c 00")),
-    (bytes.fromhex("01 0c 08 ff ff ff ff ff 1f ff 3d"), bytes.fromhex("0e 04 01 01 0c 00")),
+    (bytes.fromhex("01 0c 08 ff ff ff ff ff 5f ff 3d"), bytes.fromhex("0e 04 01 01 0c 00")),
     (bytes([5, 4, 13]) + PEER + bytes.fromhex("18 cc 02 00 00 00 01"),
      bytes.fromhex("0f 04 00 01 05 04 03 0b 00 01 00") + PEER + bytes([1, 0])),
     (bytes([17, 4, 2, 1, 0]), bytes.fromhex("0f 04 00 01 11 04 17 06") + PEER),
@@ -109,14 +113,15 @@ class Adapter:
             if (request, index, value, length) != (0, 0, 0, len(data)):
                 raise AssertionError("invalid HCI OUT request")
             self.commands.append(data)
-            expected = [RESET, READ_ADDR] + ([INQUIRY, CANCEL] + [cmd for cmd, _ in PAIR] if self.expect_search else [])
+            expected = STARTUP + ([INQUIRY, CANCEL] + [cmd for cmd, _ in PAIR] if self.expect_search else [])
             pairs = dict(PAIR)
             if self.hid or self.audio:
                 expected.append(KEY_SIZE[0])
             elif self.expect_search:
                 old = PAIR[5][0]
-                expected[9] = old[:-1] + b"\x01"
-                pairs[expected[9]] = pairs.pop(old)
+                replacement = old[:-1] + b"\x01"
+                expected[expected.index(old)] = replacement
+                pairs[replacement] = pairs.pop(old)
             if self.audio:
                 expected.append(BUFFER_SIZE)
             if self.restart:
@@ -124,21 +129,27 @@ class Adapter:
                 pairs[key_reply] = bytes([14, 10, 1, 11, 4, 0]) + PEER + bytes([6, 3, 0, 1, 0])
                 disconnect = bytes([6, 4, 3, 1, 0, 19])
                 pairs[disconnect] = bytes([15, 4, 0, 1, 6, 4, 5, 4, 0, 1, 0, 19])
-                expected = [RESET, READ_ADDR]
+                expected = STARTUP.copy()
                 if self.restart != "manual":
                     expected += [cmd for cmd, _ in PAIR[:4]]
-                    expected += [key_reply, PAIR[-1][0], KEY_SIZE[0], disconnect, RESET, READ_ADDR]
+                    expected += [key_reply, PAIR[-1][0], KEY_SIZE[0], disconnect] + STARTUP
             if self.switching:
                 disconnect = bytes([6, 4, 3, 1, 0, 19])
                 pairs[disconnect] = bytes([15, 4, 0, 1, 6, 4, 5, 4, 0, 1, 0, 19])
                 target = PAIR[2][0][:3] + bytes([9]) + PAIR[2][0][4:]
-                expected += [disconnect, RESET, READ_ADDR, PAIR[0][0], PAIR[1][0], target]
+                expected += [disconnect] + STARTUP + [PAIR[0][0], PAIR[1][0], target]
                 pairs[target] = bytes([15, 4, 0, 1, 5, 4])
             if self.commands != expected[:len(self.commands)]:
                 raise AssertionError(f"unexpected HCI command {data[:3].hex()} at {len(self.commands)}")
             if not self.timeout:
                 if data == RESET:
                     self.pending.append(bytes.fromhex("0e 04 01 03 0c 00"))
+                elif data == READ_FEATURES:
+                    # RSSI, extended inquiry and simple pairing.
+                    self.pending.extend([bytes.fromhex("0e 0c 01 03 10 00 00 00"),
+                                         bytes.fromhex("00 40 00 00 09 00")])
+                elif data in (SET_MASK, WRITE_MODE):
+                    self.pending.append(bytes([14, 4, 1]) + data[:2] + bytes([0]))
                 elif data == INQUIRY:
                     self.pending.append(bytes.fromhex("0f 04 00 01 01 04"))
                     for num, (name, kind) in enumerate([(b"Desk Keyboard", 5),
@@ -377,7 +388,7 @@ def exercise_tray(guest, adapter, qmp):
     guest.screenshot("panel")
     if pixel(screenshot(guest), 839, 68) not in (bytes.fromhex("292a2e"), bytes.fromhex("f4f4f7")):
         raise AssertionError("Bluetooth status panel did not open")
-    if adapter.commands != [RESET, READ_ADDR]:
+    if adapter.commands != STARTUP:
         raise AssertionError("opening the panel must not start discovery")
     adapter.expect_search = True
     click(qmp, 956, 61)
@@ -411,7 +422,7 @@ def exercise_tray(guest, adapter, qmp):
         deadline = time.monotonic() + 6
         if count == 8 and (adapter.hid or adapter.audio):
             continue
-        while len(adapter.commands) < count + 4:
+        while len(adapter.commands) < count + len(STARTUP) + 2:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"pairing stalled before {shot}")
             adapter.pump()
@@ -420,7 +431,7 @@ def exercise_tray(guest, adapter, qmp):
         guest.screenshot(shot)
         if count == 6:
             adapter.pump()
-            if len(adapter.commands) != 10:
+            if len(adapter.commands) != len(STARTUP) + 2 + count:
                 raise AssertionError("accepted before user consent")
             click(qmp, 924, 229)
     if adapter.audio:
@@ -456,7 +467,7 @@ def exercise_tray(guest, adapter, qmp):
         adapter.switching = True
         click(qmp, 924, 229)
         deadline = time.monotonic() + 8
-        while len(adapter.commands) < count + 6:
+        while len(adapter.commands) < count + len(STARTUP) + 4:
             adapter.pump()
             if time.monotonic() > deadline:
                 raise TimeoutError("confirmed switch did not initiate pairing with the selected keyboard")
@@ -566,7 +577,7 @@ def run(args, work, fail, restart=None):
                     if restart == "auto":
                         click(qmp, 851, 135)
                         deadline = time.monotonic() + 9
-                        while len(adapter.commands) < 12:
+                        while len(adapter.commands) < 2 * len(STARTUP) + 8:
                             adapter.pump()
                             if time.monotonic() > deadline:
                                 raise TimeoutError("manual disconnect did not reset controller")
@@ -604,7 +615,7 @@ def run(args, work, fail, restart=None):
                     if output.count(marker) > previous and not sent_disconnect:
                         if args.query:
                             query(session.result(), b"controller failed" if fail else b"ready")
-                        expected = [RESET] if fail else [RESET, READ_ADDR]
+                        expected = [RESET] if fail else STARTUP
                         if adapter.commands != expected or (fail and "[BT] HCI ready" in output):
                             raise AssertionError("invalid adapter state")
                         if args.tray and previous and not fail:
