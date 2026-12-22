@@ -216,9 +216,30 @@ under the MIT license, but building them needs headers of the Windows Driver
 Kit, which are not free. The sources serve as the reference for behaviour.
 WiFiCx is closed, only its documentation is public.
 
-Order: KMDF core, NetAdapterCx, WiFiCx with the RTL8922AE on the physical card,
-then the Realtek 8168 and Intel I225 drivers. Bluetooth also needs USB targets
-and an anyOS Bluetooth stack above the driver.
+### Wireless drivers come in three models
+
+The goal is every wireless driver, not one chip. The model follows from the
+registration function and the class extensions that a driver names:
+
+| Model | Found in |
+| --- | --- |
+| WDI (`NdisMRegisterWdiMiniportDriver`) | Intel 7265, AX201, AX210, BE200 (`NETwtw*`). MediaTek MT7921, MT7922. Qualcomm QCA6174, QCA9377. Realtek 8723BE, 8812AU, 8821CE, 8822CE, 8852BE |
+| WiFiCx on NetAdapterCx | Intel AX201, AX210, BE200 (`NETwaw*`). MediaTek MT7925. Qualcomm WCN6855, WCN7850. Realtek 8922AE |
+| Older NDIS miniport without either, presumably native 802.11 | Atheros AR9485. Broadcom BCM4352, BCM4360 |
+
+This is a sample of packages from the Microsoft Update Catalog, not a complete
+list. None of these drivers runs on anyOS yet. All of them also import WDF.
+
+anyOS therefore gets one Wi-Fi interface above the drivers and one adapter per
+model below it. Scan, connect, keys and link state are the same for all.
+WiFiCx passes the same kind of WDI messages as the WDI model, so their encoder
+and decoder are shared. Nothing in these layers may depend on a chip or vendor.
+
+Order: KMDF core, WDI messages, WDI drivers and WiFiCx drivers, then the older
+NDIS model, the Realtek 8168 and the Intel I225. Only the RTL8922AE is at hand
+as a physical card. Other chips can be checked for loading, and need a computer
+that has them for everything else. Bluetooth also needs USB targets and an
+anyOS Bluetooth stack above the driver.
 
 ## Drivers that ship with anyOS
 
