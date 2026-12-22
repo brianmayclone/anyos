@@ -122,7 +122,11 @@ pub(in crate::js) fn current(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 
 impl WebView {
     pub(crate) fn set_video_click_activation(&mut self, clicked: bool) {
-        self.js_runtime.media.borrow_mut().fullscreen.activation = clicked;
+        let mut media = self.js_runtime.media.borrow_mut();
+        media.fullscreen.activation = clicked;
+        if clicked {
+            media.last_activation = Some(anyos_std::sys::uptime_ms());
+        }
     }
 
     pub fn take_video_fullscreen_request(&mut self) -> Option<(usize, bool)> {

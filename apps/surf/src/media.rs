@@ -717,8 +717,10 @@ pub struct DeferredVideo {
     response: Option<http::Response>,
 }
 
+pub(crate) const VIDEO_ACTIVATION_MS: u32 = 5000;
+
 fn recent_activation(time: Option<u32>) -> bool {
-    time.is_some_and(|time| uptime_ms().wrapping_sub(time) < 5000)
+    time.is_some_and(|time| uptime_ms().wrapping_sub(time) < VIDEO_ACTIVATION_MS)
 }
 
 pub fn drain_commands(index: usize) {
@@ -817,7 +819,7 @@ pub fn drain_commands(index: usize) {
         };
         let active = recent_activation(tab.video_activation);
         if !active && !tab.webview.video_muted(id) {
-            signal(&mut tab.webview, id, VideoEvent::Failed);
+            signal(&mut tab.webview, id, VideoEvent::PlayDenied);
             continue;
         }
         start(index, id, src, false);

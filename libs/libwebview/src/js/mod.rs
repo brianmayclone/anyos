@@ -2562,6 +2562,11 @@ impl JsRuntime {
         // Create window object natively.
         js_trace!("[js] setup native api: window make begin");
         let win = window::make_window(vm, doc, &origin, self.viewport_width, self.viewport_height);
+        // Keep the original realm prototype even if the page replaces
+        // window.DOMException before play() or before an output reply.
+        self.media.borrow_mut().exception_proto = Some(
+            vm.get_property_with_proto(&win.get_property("DOMException"), "prototype")
+        );
         win.set_property(
             String::from("ScheduleJSWork"),
             native_fn("ScheduleJSWork", native_schedule_js_work),

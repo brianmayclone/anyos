@@ -57,13 +57,27 @@ fn construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let message = text(0, "");
     let name = text(1, "Error");
+    init(vm, vm.current_this.clone(), name, message)
+}
+
+/// Native Web APIs create exceptions independently of a page replacement
+/// of the global constructor.
+pub(in crate::js) fn create(vm: &Vm, prototype: Option<&JsValue>, name: &str, message: &str) -> JsValue {
+    let receiver = JsValue::new_object();
+    if let (JsValue::Object(obj), Some(JsValue::Object(proto))) = (&receiver, prototype) {
+        obj.borrow_mut().prototype = Some(proto.clone());
+    }
+    init(vm, receiver, name.into(), message.into())
+}
+
+fn init(vm: &Vm, receiver: JsValue, name: String, message: String) -> JsValue {
     let code = LEGACY
         .iter()
         .position(|&(_, n)| !n.is_empty() && n == name)
         .map_or(0, |i| i + 1);
     // Keep the receiver's prototype for derived classes. libjs's native
     // Error.toString reads the receiver's own name and message slots.
-    if let JsValue::Object(obj) = &vm.current_this {
+    if let JsValue::Object(obj) = &receiver {
         let stack = vm.make_error(&message).get_property("stack");
         let mut obj = obj.borrow_mut();
         obj.set_hidden("stack".into(), stack);
@@ -77,7 +91,7 @@ fn construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             obj.properties.insert(key.into(), field);
         }
     }
-    vm.current_this.clone()
+    receiver
 }
 
 #[cfg(test)]

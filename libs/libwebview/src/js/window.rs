@@ -12,7 +12,7 @@ use libjs::vm::{native_ctor_fn, native_fn, native_promise, native_symbol};
 use libjs::JsValue;
 use libjs::Vm;
 
-mod exception;
+pub(super) mod exception;
 mod url;
 pub(super) mod idle;
 use super::fetch;

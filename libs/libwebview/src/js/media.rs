@@ -93,6 +93,9 @@ struct SeekTarget {
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
+    pub(super) exception_proto: Option<JsValue>,
+    activation_window_ms: Option<u32>,
+    last_activation: Option<u32>,
     av1: Option<fn() -> bool>,
     // These are document resources even when video playback is disabled.
     blobs: BTreeMap<String, (alloc::rc::Rc<core::cell::RefCell<Vec<u8>>>, bool)>,
@@ -108,6 +111,8 @@ pub(super) struct Queue {
 
 impl Queue {
     pub(super) fn reset(&mut self) {
+        self.last_activation = None;
+        self.exception_proto = None;
         self.store = Default::default();
         self.blobs.clear();
         self.fullscreen = Default::default();
@@ -144,6 +149,7 @@ pub enum VideoEvent {
     SeekFailed(u64),
     Seeked { paused: bool },
     Ended,
+    PlayDenied,
     Failed,
     Fullscreen(Option<bool>),
 }
@@ -230,6 +236,11 @@ pub(super) fn playback_quality(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     quality
 }
 
+fn play_denied(vm: &Vm, media: &Queue) -> JsValue {
+    super::window::exception::create(vm, media.exception_proto.as_ref(), "NotAllowedError",
+        "Audible playback requires a user gesture")
+}
+
 pub(super) fn play(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let id = this_node_id(vm);
     let Some(queue) = get_bridge(vm).map(|b| b.media.clone()) else {
@@ -242,6 +253,17 @@ pub(super) fn play(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         || vm.current_this.get_property("tagName").to_js_string() != "VIDEO"
     {
         return native_promise::promise_reject(vm, &[JsValue::String("NotSupportedError".into())]);
+    }
+    if let Some(window_ms) = guard.activation_window_ms {
+        let active = guard.last_activation.is_some_and(|t|
+            anyos_std::sys::uptime_ms().wrapping_sub(t) < window_ms);
+        if !active && !vm.current_this.get_property("muted").to_boolean()
+            && vm.current_this.get_property("volume").to_number() != 0.
+        {
+            let error = play_denied(vm, &guard);
+            drop(guard);
+            return native_promise::promise_reject(vm, &[error]);
+        }
     }
     drop(guard);
     if !source::request_play(vm, id) {
@@ -391,6 +413,12 @@ impl WebView {
         self.js_runtime.media.borrow_mut().av1 = Some(probe);
     }
 
+    /// Require a recent host click before JS can enqueue audible playback.
+    /// The embedding application must still enforce its policy at output.
+    pub fn require_video_activation(&mut self, window_ms: u32) {
+        self.js_runtime.media.borrow_mut().activation_window_ms = Some(window_ms);
+    }
+
     pub fn enable_video_playback(&mut self, enabled: bool) {
         self.js_runtime.media.borrow_mut().enabled = enabled;
     }
@@ -520,6 +548,7 @@ impl JsRuntime {
         for promise in promises {
             let result = match event {
                 VideoEvent::Playing => Ok(JsValue::Undefined),
+                VideoEvent::PlayDenied => Err(play_denied(self.engine.vm(), &self.media.borrow())),
                 VideoEvent::Failed => Err(JsValue::String("NotSupportedError".into())),
                 _ => Err(JsValue::String("AbortError".into())),
             };
@@ -615,6 +644,18 @@ impl JsRuntime {
             self.settle_video(pending, VideoEvent::Failed);
             return;
         }
+        if event == VideoEvent::PlayDenied {
+            // The UI can still deny output if the gesture expired or the
+            // page unmuted before this command reached the host. This is
+            // not a decoder failure. Do not clear the source or seek state.
+            if !pending.is_empty() {
+                if let Some(video) = self.element_wrappers.get(&(id as i64)) {
+                    video.set_property("paused".into(), JsValue::Bool(true));
+                }
+                self.settle_video(pending, event);
+            }
+            return;
+        }
         let preserve_seek = pending_seek;
         let ready = if preserve_seek { 1 } else { update.frames.ready_state(update.position_ms, event) };
         let mut previous = 0;
@@ -681,7 +722,7 @@ impl JsRuntime {
             }
             VideoEvent::Ended => "ended",
             VideoEvent::Failed => "error",
-            VideoEvent::Fullscreen(_) | VideoEvent::WaitingSeek(_) | VideoEvent::SeekFailed(_) | VideoEvent::SeekComplete { .. } => return,
+            VideoEvent::PlayDenied | VideoEvent::Fullscreen(_) | VideoEvent::WaitingSeek(_) | VideoEvent::SeekFailed(_) | VideoEvent::SeekComplete { .. } => return,
         };
         self.dispatch_event(dom, id, name, &EventData::None);
         if loop_ready {
@@ -709,6 +750,52 @@ mod tests {
         "#.into()]);
         let log = page.js_console().join(" ");
         assert_eq!(log, "0000,1111,2222,3333,4444,0000,1111,2222,3333 true true true false false true true");
+    }
+
+    #[test]
+    fn denied_audible_play_rejects_before_media_events_and_can_retry_on_click() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_html_no_js("<video></video>");
+        page.enable_video_playback(true);
+        page.require_video_activation(5000);
+        page.execute_js(&[r#"
+            const v=document.querySelector('video'), m=new MediaSource();
+            for(const name of ["play","waiting","loadstart","error"])v.addEventListener(name,()=>console.log(name));
+            v.src=URL.createObjectURL(m);
+            const Original=window.DOMException;
+            window.DOMException=function Fake(){};
+            v.play().catch(e=>console.log(e instanceof Original,e instanceof window.DOMException,e.name,e.code,v.paused,v.error===null));
+            console.log("sync",v.paused);
+        "#.into()]);
+        page.run_timers_with_budget(5, 8);
+        assert!(page.take_video_commands().is_empty());
+        assert_eq!(page.js_console().join(" "), "sync true true false NotAllowedError 0 true true loadstart");
+        page.set_video_click_activation(true);
+        page.set_video_click_activation(false);
+        page.execute_js(&["v.play()".into()]);
+        assert_eq!(page.take_video_commands().len(), 1);
+    }
+
+    #[test]
+    fn muted_play_can_be_denied_after_unmute_without_a_decoder_error() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_html_no_js("<video muted src='clip.mp4'></video>");
+        page.enable_video_playback(true);
+        page.require_video_activation(5000);
+        page.execute_js(&[r#"
+            const v=document.querySelector('video');
+            v.addEventListener('error',()=>console.log('unexpected'));
+            v.play().catch(e=>console.log(e.name,v.error===null,v.paused));
+            v.muted=false;
+        "#.into()]);
+        let id = page.take_video_commands()[0].0;
+        assert!(!page.video_muted(id));
+        page.queue_video_update(VideoUpdate {
+            id, event: VideoEvent::PlayDenied, position_ms: 0, duration_ms: 0,
+            frames: VideoFrames::default(),
+        });
+        page.run_timers_with_budget(5, 8);
+        assert_eq!(page.js_console().join(" "), "NotAllowedError true true");
     }
 
     #[test]
