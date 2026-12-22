@@ -12,6 +12,9 @@ pub mod desktop {
         pub fn scale_i32(v: i32) -> i32 {
             (v * SCALE.get() + 50) / 100
         }
+        pub fn is_light() -> bool {
+            false
+        }
     }
 }
 pub mod ui {
@@ -120,6 +123,7 @@ fn assert_frame(fb: &[u32], c: &mut Compositor) {
         target.id = l.id;
         target.visible = l.visible;
         target.has_shadow = l.has_shadow;
+        target.opacity = l.opacity;
         target.rounded_frame = l.rounded_frame;
         target.blur_behind = l.blur_behind;
         target.blur_radius = l.blur_radius;
@@ -705,4 +709,62 @@ fn live_scanout_blits_preserve_clipping_padding_and_fallback() {
     ipc::BLITTER.set(None);
     ipc::LIVE.set(false);
     FB.set(std::ptr::null_mut());
+}
+
+#[test]
+fn shadow_patch_is_seamless_soft_and_independent_of_the_window_size() {
+    use compositor::shadow::{Shadow, Style};
+    for (scale, light) in [(1, true), (1, false), (2, false), (3, true)] {
+        let style = Style { spread: 30 * scale, offset: 10 * scale, radius: 10 * scale, line: scale, light };
+        let big = Shadow::new(900, 700, style);
+        for (w, h) in [(900u32, 700u32), (333, 700), (64, 48), (1, 1), (900, 31)] {
+            let s = Shadow::new(w, h, style);
+            let (fw, fh) = (w as i32 + 2 * style.spread, h as i32 + 2 * style.spread);
+            for focused in [true, false] {
+                for y in 0..fh {
+                    let row = s.row(y, focused);
+                    for x in 0..fw {
+                        assert_eq!(s.at(row, x), s.at(row, fw - 1 - x));
+                    }
+                    // The outermost pixels must not end in a visible edge.
+                    assert!(s.at(row, 0) >> 24 <= 1);
+                }
+                for y in [0, fh - 1] {
+                    let row = s.row(y, focused);
+                    assert!((0..fw).all(|x| s.at(row, x) >> 24 <= 1));
+                }
+                if w > 300 && h == 700 {
+                    for y in 0..fh {
+                        for x in 0..150 {
+                            assert_eq!(s.at(s.row(y, focused), x), big.at(big.row(y, focused), x));
+                        }
+                    }
+                }
+            }
+        }
+        // Light comes from above: more shadow below than over the window.
+        let alpha = |y: i32| big.at(big.row(y, true), 400) >> 24;
+        assert!(alpha(style.spread - style.offset + 700 + 6 * scale) > alpha(style.spread - style.offset - 6 * scale));
+    }
+}
+
+#[test]
+fn fading_layers_blend_with_their_shadow_and_return_unchanged() {
+    let (fb, mut c) = scene();
+    let id = paint(&mut c, 30, 20, 64, 54, 0xff555555, true, 0);
+    c.damage_all();
+    assert_frame(&fb, &mut c);
+    let shown = c.back_buffer.to_vec();
+    c.set_layer_opacity(id, 0);
+    assert_frame(&fb, &mut c);
+    let hidden = c.back_buffer.to_vec();
+    assert_eq!(hidden, c.layers[0].pixels);
+    c.set_layer_opacity(id, 128);
+    assert_frame(&fb, &mut c);
+    let i = 40 * WIDTH as usize + 50;
+    let (a, b, m) = (shown[i] & 255, hidden[i] & 255, c.back_buffer[i] & 255);
+    assert!((a.min(b)..=a.max(b)).contains(&m) && m.abs_diff((a + b) / 2) <= 2);
+    c.set_layer_opacity(id, 255);
+    assert_frame(&fb, &mut c);
+    assert_eq!(c.back_buffer.to_vec(), shown);
 }

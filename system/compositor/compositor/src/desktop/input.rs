@@ -974,23 +974,6 @@ impl Desktop {
                                     offset_y: my - self.windows[idx].y,
                                     moved: false,
                                 });
-                                let layer_id = self.windows[idx].layer_id;
-                                let old_shadow = {
-                                    if let Some(layer) = self.compositor.get_layer_mut(layer_id) {
-                                        if layer.has_shadow {
-                                            let sb = layer.shadow_bounds();
-                                            layer.has_shadow = false;
-                                            Some(sb)
-                                        } else {
-                                            None
-                                        }
-                                    } else {
-                                        None
-                                    }
-                                };
-                                if let Some(sb) = old_shadow {
-                                    self.compositor.add_damage(sb);
-                                }
                             }
                         }
                     }
@@ -1120,25 +1103,9 @@ impl Desktop {
                 }
             }
 
-            // End drag — re-enable shadow + edge snapping
+            // End drag, with edge snapping
             if let Some(ref drag) = self.dragging {
                 let win_id = drag.window_id;
-                if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                    if !self.windows[idx].is_borderless() {
-                        let layer_id = self.windows[idx].layer_id;
-                        let new_shadow = {
-                            if let Some(layer) = self.compositor.get_layer_mut(layer_id) {
-                                layer.has_shadow = true;
-                                Some(layer.shadow_bounds())
-                            } else {
-                                None
-                            }
-                        };
-                        if let Some(sb) = new_shadow {
-                            self.compositor.add_damage(sb);
-                        }
-                    }
-                }
                 // Edge snapping: snap to half-screen when dragged to screen edge.
                 // Only activate if the mouse actually moved during the drag —
                 // otherwise a simple click on the title bar near a screen edge

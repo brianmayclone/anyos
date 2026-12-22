@@ -1,5 +1,6 @@
 //! Dock theme constants — colors, fonts, dimensions.
 
+use crate::framebuffer::Panel;
 use crate::settings::DockSettings;
 
 // ── Dynamic geometry ──
@@ -75,8 +76,8 @@ pub fn dock_bg() -> u32 {
     match (libanyui_client::theme::glassy_active(), is_light()) {
         (true, true) => 0x50F5F7FF,
         (true, false) => 0x48192139,
-        (false, true) => 0xDCF5F7FF,
-        (false, false) => 0xCC192139,
+        (false, true) => 0xD4F4F5F8,
+        (false, false) => 0xC61F2025,
     }
 }
 
@@ -85,14 +86,32 @@ pub const EDGE_GAP: i32 = 10;
 pub fn indicator_color() -> u32 {
     if is_light() { 0xFF1460BE } else { 0xFF8EDFFF }
 }
+/// Running programs: a calm dot in the text colour.
+pub fn running_color() -> u32 {
+    if is_light() { 0xB01D1D1F } else { 0xD9FFFFFF }
+}
+
+pub fn dock_panel() -> Panel {
+    let (inner, outer, shadow) = if is_light() {
+        (0x8CFFFFFF, 0x24000000, 0x38000000)
+    } else {
+        (0x30FFFFFF, 0x66000000, 0x60000000)
+    };
+    Panel { fill: dock_bg(), inner, outer, shadow, spread: 18 }
+}
+
+pub fn tooltip_panel() -> Panel {
+    let (inner, outer) = if is_light() { (0x66FFFFFF, 0x24000000) } else { (0x24FFFFFF, 0x66000000) };
+    Panel { fill: tooltip_bg(), inner, outer, shadow: 0x34000000, spread: 6 }
+}
+
 pub const COLOR_TRANSPARENT: u32 = 0x00000000;
-pub const COLOR_HIGHLIGHT: u32 = 0x55FFFFFF;
 /// Semi-transparent accent color for keyboard focus indicator on dock items.
 pub const FOCUS_HIGHLIGHT: u32 = 0x400A84FF;
 
 #[inline(always)]
 pub fn tooltip_bg() -> u32 {
-    if is_light() { 0xE6F0F0F5 } else { 0xEE131C33 }
+    if is_light() { 0xF2F4F4F7 } else { 0xF22A2A2E }
 }
 
 #[inline(always)]

@@ -8,11 +8,42 @@
 //!   - Exact opacity tests and four-pixel alpha blending
 //!   - fill() for background clear (LLVM vectorizes to rep stosd)
 
-use super::blend::{blend_row, blur_back_buffer_region, compute_shadow_cache, shadow_blend};
+use super::blend::{alpha_blend, blend_row, blur_back_buffer_region, fade};
 use super::gpu::GPU_FLIP;
-use super::layer::{shadow_offset_y, shadow_spread, BlurCache, SHADOW_OFFSET_X};
+use super::layer::{BlurCache, Layer};
 use super::rect::Rect;
 use super::Compositor;
+
+/// Shared by the primary output and all secondary ones. ox and oy are the
+/// desktop coordinates of the first pixel in the target.
+pub(super) fn draw_shadow(
+    layer: &Layer, focused: bool, area: Rect, overlap: Rect,
+    target: &mut [u32], ox: i32, oy: i32, stride: usize,
+) {
+    let Some(shadow) = layer.shadow_cache.as_ref() else { return };
+    let opacity = layer.opacity as u32;
+    let right = overlap.right();
+    for y in overlap.y..overlap.bottom() {
+        let from = shadow.row(y - area.y, focused);
+        let base = (y - oy) as usize * stride;
+        let hole = if y >= layer.y && y < layer.y + layer.height as i32 {
+            let (l, r) = layer.shadow_span((y - layer.y) as u32);
+            (layer.x + l as i32, layer.x + r as i32)
+        } else {
+            (right, right)
+        };
+        for (x0, x1) in [(overlap.x, hole.0.min(right)), (hole.1.max(overlap.x), right)] {
+            if x0 >= x1 { continue; }
+            let start = base + (x0 - ox) as usize;
+            let Some(row) = target.get_mut(start..start + (x1 - x0) as usize) else { return };
+            for (x, dst) in (x0..x1).zip(row) {
+                let mut pixel = shadow.at(from, x - area.x);
+                if opacity < 255 { pixel = fade(pixel, opacity); }
+                *dst = alpha_blend(pixel, *dst);
+            }
+        }
+    }
+}
 
 impl Compositor {
     /// Collect damage from all dirty layers.
@@ -337,6 +368,7 @@ impl Compositor {
             let layer_y = self.layers[li].y;
             let layer_opaque = self.layers[li].opaque || opaque == Some(li);
             let is_vram = self.layers[li].is_vram;
+            let opacity = self.layers[li].opacity as u32;
 
             let (pixels_ptr, lp_len, lw): (*const u32, usize, usize) = if is_vram {
                 let vram_y = self.layers[li].vram_y as usize;
@@ -367,7 +399,11 @@ impl Compositor {
                     }
                     let from = &layer_pixels[src..src + count];
                     let to = &mut bb[dst..dst + count];
-                    if layer_opaque {
+                    if opacity < 255 {
+                        for (s, d) in from.iter().zip(to) {
+                            *d = alpha_blend(fade(*s, opacity), *d);
+                        }
+                    } else if layer_opaque {
                         to.copy_from_slice(from);
                     } else {
                         blend_row(from, to);
@@ -617,154 +653,22 @@ impl Compositor {
         });
     }
 
-    /// Draw a soft gradient shadow for a layer into the back buffer (within damage rect).
-    /// Uses pre-baked alpha arrays (focused/unfocused) to skip per-pixel div255 multiply.
+    /// Draw the shadow of a layer into the back buffer (within damage rect).
+    /// The visible silhouette of the window itself is left out.
     fn draw_shadow_to_bb(&mut self, rect: &Rect, layer_idx: usize, strip: Option<&mut [u32]>) {
-        let layer_id = self.layers[layer_idx].id;
-        let layer_w = self.layers[layer_idx].width;
-        let layer_h = self.layers[layer_idx].height;
-        let lx = self.layers[layer_idx].x + SHADOW_OFFSET_X;
-        let ly = self.layers[layer_idx].y + shadow_offset_y();
-        let spread = shadow_spread();
-
-        // Ensure shadow cache exists and matches current layer dimensions
-        let needs_recompute = match &self.layers[layer_idx].shadow_cache {
-            Some(c) => c.layer_w != layer_w || c.layer_h != layer_h,
-            None => true,
+        let layer = &mut self.layers[layer_idx];
+        let area = layer.shadow_bounds();
+        let Some(overlap) = rect.intersect(&area) else { return };
+        layer.prepare_shadow();
+        let layer = &self.layers[layer_idx];
+        let focused = self.focused_layer_id == Some(layer.id);
+        let (ox, oy, stride) = if strip.is_some() {
+            (rect.x, rect.y, rect.width as usize)
+        } else {
+            (0, 0, self.fb_width as usize)
         };
-        if needs_recompute {
-            let cache = compute_shadow_cache(layer_w, layer_h);
-            self.layers[layer_idx].shadow_cache = Some(cache);
-        }
-
-        // Pick focused or unfocused pre-baked alpha array
-        let is_focused = self.focused_layer_id == Some(layer_id);
-
-        let shadow_rect = Rect::new(
-            lx - spread,
-            ly - spread,
-            (layer_w as i32 + spread * 2) as u32,
-            (layer_h as i32 + spread * 2) as u32,
-        );
-
-        if let Some(overlap) = rect.intersect(&shadow_rect) {
-            let (ox, oy, bb_stride) = if strip.is_some() {
-                (rect.x, rect.y, rect.width as usize)
-            } else {
-                (0, 0, self.fb_width as usize)
-            };
-            let shadow_ox = lx - spread;
-            let shadow_oy = ly - spread;
-
-            // Split borrow: read all layer data first, then take mutable ref to back_buffer
-            let Some(cache) = self.layers[layer_idx].shadow_cache.as_ref() else {
-                return;
-            };
-            let cache_w = cache.cache_w as usize;
-            let alphas = if is_focused {
-                &cache.focused_alphas
-            } else {
-                &cache.unfocused_alphas
-            };
-            let cache_alphas = alphas.as_ptr();
-            let cache_len = alphas.len();
-
-            // Interior skip: use the ACTUAL window rect (not the shadow's offset position).
-            // With shadow_offset_y()>0, using the shadow offset would incorrectly skip
-            // the 6px strip below the window where shadow should be visible.
-            let win_abs_x0 = self.layers[layer_idx].x;
-            let win_abs_y0 = self.layers[layer_idx].y;
-            let win_abs_y1 = self.layers[layer_idx].y + layer_h as i32;
-
-            let bb = strip.unwrap_or(&mut self.back_buffer);
-            let bb_len = bb.len();
-
-            for row in 0..overlap.height as usize {
-                let py = overlap.y + row as i32;
-                let cy = (py - shadow_oy) as usize;
-                let cache_row_off = cy * cache_w;
-                let bb_row_off = (py - oy) as usize * bb_stride;
-
-                let ol_x0 = overlap.x;
-                let ol_x1 = overlap.x + overlap.width as i32;
-                let in_window_y = py >= win_abs_y0 && py < win_abs_y1;
-
-                if in_window_y {
-                    let (left, right) = self.layers[layer_idx].shadow_span((py - win_abs_y0) as u32);
-                    let left_end = (win_abs_x0 + left as i32).min(ol_x1);
-                    if ol_x0 < left_end {
-                        Self::shadow_span(
-                            bb,
-                            bb_len,
-                            bb_row_off, ox,
-                            cache_alphas,
-                            cache_len,
-                            cache_row_off,
-                            shadow_ox,
-                            ol_x0,
-                            left_end,
-                        );
-                    }
-                    let right_start = (win_abs_x0 + right as i32).max(ol_x0);
-                    if right_start < ol_x1 {
-                        Self::shadow_span(
-                            bb,
-                            bb_len,
-                            bb_row_off, ox,
-                            cache_alphas,
-                            cache_len,
-                            cache_row_off,
-                            shadow_ox,
-                            right_start,
-                            ol_x1,
-                        );
-                    }
-                } else {
-                    Self::shadow_span(
-                        bb,
-                        bb_len,
-                        bb_row_off, ox,
-                        cache_alphas,
-                        cache_len,
-                        cache_row_off,
-                        shadow_ox,
-                        ol_x0,
-                        ol_x1,
-                    );
-                }
-            }
-        }
-    }
-
-    /// Process a horizontal span of shadow pixels with pre-baked alpha (no per-pixel div255 multiply).
-    #[inline(always)]
-    fn shadow_span(
-        bb: &mut [u32],
-        bb_len: usize,
-        bb_row_off: usize,
-        ox: i32,
-        cache_alphas: *const u8,
-        cache_len: usize,
-        cache_row_off: usize,
-        shadow_ox: i32,
-        x_start: i32,
-        x_end: i32,
-    ) {
-        for px in x_start..x_end {
-            let cx = (px - shadow_ox) as usize;
-            let cache_idx = cache_row_off + cx;
-            if cache_idx >= cache_len {
-                break;
-            }
-            let a = unsafe { *cache_alphas.add(cache_idx) } as u32;
-            if a == 0 {
-                continue;
-            }
-            let di = bb_row_off + (px - ox) as usize;
-            if di < bb_len {
-                bb[di] = shadow_blend(a, bb[di]);
-            }
-        }
+        draw_shadow(layer, focused, area, overlap,
+            strip.unwrap_or(&mut self.back_buffer), ox, oy, stride);
     }
 
     /// Draw resize outline rectangle into back buffer.

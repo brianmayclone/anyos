@@ -313,6 +313,8 @@ pub const CMD_SET_TASK_FRAME: u32 = 0x103D;
 pub const CMD_REFRESH_MOTION: u32 = 0x103E;
 /// Reload input preferences from the signed-in profile. No payload.
 pub const CMD_REFRESH_INPUT: u32 = 0x103F;
+/// Reload the language of the signed-in profile. No payload.
+pub const CMD_REFRESH_LANGUAGE: u32 = 0x1045;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

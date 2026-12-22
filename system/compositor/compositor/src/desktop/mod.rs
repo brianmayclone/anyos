@@ -148,6 +148,7 @@ pub struct Desktop {
 
     pub(crate) frame_budget: motion::FrameBudget,
     transition: Option<transitions::Transition>,
+    fades: alloc::vec::Vec<transitions::Fade>,
 
     // Button hover/press animation
     // (window, command). Replacing a bar cancels its pending press.
@@ -303,6 +304,7 @@ impl Desktop {
             btn_pressed: None,
             frame_budget: motion::FrameBudget::default(),
             transition: None,
+            fades: alloc::vec::Vec::new(),
             btn_anims: anyos_std::anim::AnimSet::new(),
             has_gpu_accel: anyos_std::ui::window::gpu_has_accel(),
             has_hw_cursor: anyos_std::ui::window::gpu_has_hw_cursor(),
@@ -696,6 +698,11 @@ impl Desktop {
     // ── Menubar ────────────────────────────────────────────────────────
 
     /// Draw the menubar layer.
+    pub fn reload_menu_texts(&mut self) {
+        self.menu_bar.reload_texts();
+        self.draw_menubar();
+    }
+
     pub fn draw_menubar(&mut self) {
         let w = self.screen_width;
         let mb_h = menubar_height();

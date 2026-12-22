@@ -64,6 +64,11 @@ impl MenuBar {
         }
     }
 
+    /// The language changed.
+    pub fn reload_texts(&mut self) {
+        self.system_items = Self::system_menu_items();
+    }
+
     // ── Menu Registration ────────────────────────────────────────────────
 
     /// Register/update menu bar for a window.
@@ -86,9 +91,11 @@ impl MenuBar {
             ("Hide", APP_MENU_HIDE),
             ("Quit", APP_MENU_QUIT),
         ] {
+            let translated = anyos_std::i18n::t(command);
             if items.iter().any(|item| {
                 item.item_id == item_id
                     || item.label == command
+                    || item.label == translated
                     || item
                         .label
                         .strip_prefix(command)
@@ -107,7 +114,7 @@ impl MenuBar {
             items.push(MenuItem {
                 item_id,
                 flags: 0,
-                label: String::from(command),
+                label: String::from(translated),
             });
         }
 

@@ -1,7 +1,7 @@
 //! Textured composition and per-layer mesh transforms. Back-buffer contents
 //! stay authoritative for capture, cursors and fallbacks. Only publish a
 //! complete draw after successful readback of *all* its pixels.
-use super::{blend::compute_shadow_cache, Compositor, Layer, Rect};
+use super::{Compositor, Layer, Rect};
 use alloc::vec::Vec;
 use anyos_std::sys::uptime_ms;
 use libgpu::{Device2d, Strip, Vertex};
@@ -90,7 +90,8 @@ impl Scene {
             if !self.transformed(layer.id) && area.intersect(&layer.damage_bounds()).is_none() {
                 continue;
             }
-            if layer.is_vram || !layer.shm_ptr.is_null() || layer.width == 0 || layer.height == 0 {
+            // Fades change every pixel of a texture. The CPU blends them.
+            if layer.opacity < 255 || layer.is_vram || !layer.shm_ptr.is_null() || layer.width == 0 || layer.height == 0 {
                 return false;
             }
             let n = layer.width as usize * layer.height as usize;
@@ -205,6 +206,7 @@ impl Scene {
             let (left, right) = layer.shadow_span(row);
             shape = shape.wrapping_mul(0x100000001b3) ^ ((left as u64) << 32 | right as u64);
         }
+        shape = shape.wrapping_mul(0x100000001b3) ^ layer.shadow_style().light as u64;
         let source = Source::Shadow(layer.id, focused, shape);
         if let Some(t) = self
             .textures
@@ -214,22 +216,14 @@ impl Scene {
             t.used = true;
             return Some(t.handle);
         }
-        if !layer
-            .shadow_cache
-            .as_ref()
-            .is_some_and(|c| c.layer_w == layer.width && c.layer_h == layer.height)
-        {
-            layer.shadow_cache = Some(compute_shadow_cache(layer.width, layer.height));
-        }
+        layer.prepare_shadow();
         let cache = layer.shadow_cache.as_ref()?;
-        let alpha = if focused {
-            &cache.focused_alphas
-        } else {
-            &cache.unfocused_alphas
-        };
         let mut image = Vec::new();
-        image.try_reserve_exact(alpha.len()).ok()?;
-        image.extend(alpha.iter().map(|&a| (a as u32) << 24));
+        image.try_reserve_exact(b.width as usize * b.height as usize).ok()?;
+        for y in 0..b.height as i32 {
+            let row = cache.row(y, focused);
+            image.extend((0..b.width as i32).map(|x| cache.at(row, x)));
+        }
         // The CPU shadow routine omits the window interior, including
         // translucent pixels. Clip at the actual window, not the offset mask.
         let stride = b.width as usize;

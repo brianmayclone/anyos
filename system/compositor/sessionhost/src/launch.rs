@@ -62,6 +62,12 @@ pub fn launch_app(shm_id: u32) -> u32 {
     // Launch arguments can contain private URLs or account identifiers.
     anyos_std::println!("[sessionhost/launch] spawn path='{}'", path);
 
+    // Programs inherit this environment. The language may have changed since
+    // the session started.
+    if let Some(lang) = libconf_schema::profile("sessionhost").read_string("language") {
+        anyos_std::env::set("LANG", &lang);
+    }
+
     // Try to spawn
     let tid = process::spawn_piped(path, args, 0);
     anyos_std::println!("[sessionhost/launch] spawn_piped returned {}", tid);

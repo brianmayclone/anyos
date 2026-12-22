@@ -12,6 +12,7 @@ pub(crate) mod gpu;
 mod layer;
 mod rect;
 mod scanout;
+pub(crate) mod shadow;
 #[cfg(not(test))]
 mod scene;
 #[cfg(not(test))]
@@ -564,17 +565,12 @@ impl Compositor {
         // Visual parity with the primary's composite_rect:
         //
         //   * windows with `has_shadow == true` get a drop shadow drawn
-        //     before the layer pixels — a soft falloff matching the
-        //     primary's shadow_spread(). The primary uses a baked alpha
-        //     cache for performance; on secondary outputs we recompute
-        //     per frame because secondary frames are far less frequent
-        //     and the simpler code is easier to keep correct.
+        //     before the layer pixels, by the same routine and from the
+        //     same cached corners as on the primary.
         //
         //   * layer pixels already contain straight-alpha edge coverage,
         //     including dock surfaces with their own radius.
         // Hardware cursors remain primary-only.
-        let shadow_spread_px = crate::desktop::theme::scale_i32(16);
-        let shadow_offset_y_px = crate::desktop::theme::scale_i32(6);
 
         // We need read access to layers (immutable borrow on self.layers)
         // and write access to outputs[idx].back_buffer / fb_ptr. Split via
@@ -655,85 +651,13 @@ impl Compositor {
                 if !layer.visible || !layer.has_shadow {
                     continue;
                 }
-                let lx = layer.x;
-                let ly = layer.y;
-                let lw = layer.width as i32;
-                let lh = layer.height as i32;
-                let is_focused = self.focused_layer_id == Some(layer.id);
-                let base_a: i32 = if is_focused { 50 } else { 25 };
-                // Shadow band: from spread pixels around the offset
-                // window position, falling off linearly to 0.
-                let sx0 = lx - shadow_spread_px;
-                let sy0 = ly + shadow_offset_y_px - shadow_spread_px;
-                let sx1 = lx + lw + shadow_spread_px;
-                let sy1 = ly + lh + shadow_offset_y_px + shadow_spread_px;
-                // Intersect with output rect.
-                let ix = sx0.max(ox);
-                let iy = sy0.max(oy);
-                let ix2 = sx1.min(ox2);
-                let iy2 = sy1.min(oy2);
-                if ix >= ix2 || iy >= iy2 {
-                    continue;
-                }
-                let bb = &mut self.outputs[oi].back_buffer;
-                let dst_stride = ow as usize;
-                let win_y0 = ly + shadow_offset_y_px;
-                let win_y1 = ly + lh + shadow_offset_y_px;
-                for vy in iy..iy2 {
-                    let dy = vy - oy;
-                    let row_off = (dy as usize) * dst_stride;
-                    // Vertical distance to the offset window rect (0
-                    // inside it).
-                    let vdist = if vy < win_y0 {
-                        win_y0 - vy
-                    } else if vy >= win_y1 {
-                        vy - win_y1 + 1
-                    } else {
-                        0
-                    };
-                    let (left, right) = layer.shadow_span((vy - ly) as u32);
-                    for vx in ix..ix2 {
-                        // Skip pixels inside the actual window position
-                        // (will be overwritten by the layer pixels in
-                        // pass 2). The window itself sits at (lx, ly)
-                        // — not the offset y; we still want shadow
-                        // visible in the strip below the window
-                        // because shadow_offset_y > 0.
-                        if vx >= lx + left as i32 && vx < lx + right as i32 && vy >= ly && vy < ly + lh {
-                            continue;
-                        }
-                        let hdist = if vx < lx {
-                            lx - vx
-                        } else if vx >= lx + lw {
-                            vx - lx - lw + 1
-                        } else {
-                            0
-                        };
-                        let dist = vdist.max(hdist);
-                        if dist > shadow_spread_px {
-                            continue;
-                        }
-                        // Linear falloff from base_a at dist=0 to 0 at
-                        // dist=spread.
-                        let t = (shadow_spread_px - dist).max(0);
-                        let a = (base_a * t / shadow_spread_px) as u32;
-                        if a == 0 {
-                            continue;
-                        }
-                        let dx = (vx - ox) as usize;
-                        let dst = bb[row_off + dx];
-                        let dr = (dst >> 16) & 0xFF;
-                        let dg = (dst >> 8) & 0xFF;
-                        let db = dst & 0xFF;
-                        // shadow colour = pure black, alpha = a (out of
-                        // 255). dst' = dst * (255-a) / 255.
-                        let inv = 255 - a;
-                        let r = dr * inv / 255;
-                        let g = dg * inv / 255;
-                        let b = db * inv / 255;
-                        bb[row_off + dx] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                    }
-                }
+                let area = layer.shadow_bounds();
+                let screen = Rect::new(ox, oy, ow, oh);
+                let Some(overlap) = area.intersect(&screen) else { continue };
+                let focused = self.focused_layer_id == Some(layer.id);
+                self.layers[li].prepare_shadow();
+                compositing::draw_shadow(&self.layers[li], focused, area, overlap,
+                    &mut self.outputs[oi].back_buffer, ox, oy, ow as usize);
             }
 
             // ── Pass 2: layer pixels with embedded coverage ────
@@ -907,6 +831,7 @@ impl Compositor {
             blur_radius: 0,
             blur_cache: None,
             shadow_cache: None,
+            opacity: 255,
             is_vram: false,
             vram_y: 0,
             dpi_aware: false,
@@ -946,6 +871,7 @@ impl Compositor {
             blur_radius: 0,
             blur_cache: None,
             shadow_cache: None,
+            opacity: 255,
             is_vram: false,
             vram_y: 0,
             dpi_aware: false,
@@ -987,6 +913,7 @@ impl Compositor {
             blur_radius: 0,
             blur_cache: None,
             shadow_cache: None,
+            opacity: 255,
             is_vram: false,
             vram_y: 0,
             dpi_aware: false,
@@ -1041,6 +968,7 @@ impl Compositor {
             blur_radius: 0,
             blur_cache: None,
             shadow_cache: None,
+            opacity: 255,
             is_vram: true,
             vram_y: alloc.vram_y,
             dpi_aware: false,
@@ -1121,6 +1049,17 @@ impl Compositor {
             if pos > bg + 1 {
                 let layer = self.layers.remove(pos);
                 self.layers.insert(bg + 1, layer);
+            }
+        }
+    }
+
+    /// Fade a layer together with its shadow. The caller moves it separately.
+    pub(crate) fn set_layer_opacity(&mut self, id: u32, opacity: u8) {
+        if let Some(idx) = self.layer_index(id) {
+            if self.layers[idx].opacity != opacity {
+                self.layers[idx].opacity = opacity;
+                self.blur_generation = self.blur_generation.wrapping_add(1);
+                self.damage.push(self.layers[idx].damage_bounds());
             }
         }
     }

@@ -76,10 +76,27 @@ impl FrameBudget {
 
 pub const ROWS: usize = 25;
 pub const DURATION_MS: u32 = 208;
+pub const OPEN_MS: u32 = 180;
+pub const CLOSE_MS: u32 = 130;
 
 fn ease(t: f32) -> f32 {
     let v = t.clamp(0.0, 1.0);
     v * v * (3.0 - 2.0 * v)
+}
+
+/// Fast start, gentle stop: the window has arrived before it stops moving.
+pub fn settle(progress: f32) -> f32 {
+    let rest = 1.0 - progress.clamp(0.0, 1.0);
+    1.0 - rest * rest * rest
+}
+
+/// Opacity and vertical distance from the resting place, `shift` pixels away
+/// at the invisible end. `entering` runs towards the visible window.
+pub fn fade(elapsed_ms: u32, duration_ms: u32, shift: i32, entering: bool) -> (u8, i32) {
+    let t = settle(elapsed_ms as f32 / duration_ms.max(1) as f32);
+    let shown = if entering { t } else { 1.0 - t };
+    let away = (shift as f32 * (1.0 - shown)) as i32;
+    ((shown * 255.0 + 0.5) as u8, away)
 }
 
 /// Texture strips taper towards a dock target. The lower edge pulls in

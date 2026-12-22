@@ -11,8 +11,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "libconf"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsyscall",
+]
+
+[[package]]
+name = "libconf_schema"
+version = "0.1.0"
+dependencies = [
+ "libconf",
+]
+
+[[package]]
+name = "libgpu_abi"
+version = "0.1.0"
+
+[[package]]
 name = "libheap"
 version = "0.1.0"
+
+[[package]]
+name = "libsyscall"
+version = "0.1.0"
+dependencies = [
+ "libgpu_abi",
+]
 
 [[package]]
 name = "libwifi"
@@ -23,4 +49,5 @@ name = "sessionhost"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libconf_schema",
 ]

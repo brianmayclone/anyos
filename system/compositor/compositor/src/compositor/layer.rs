@@ -1,43 +1,19 @@
 //! Layer and shadow data structures for the compositor.
 
 use super::rect::Rect;
+use super::shadow::{Shadow, Style};
 use alloc::vec::Vec;
-
-// ── Shadow Constants ────────────────────────────────────────────────────────
-
-pub(crate) const SHADOW_OFFSET_X: i32 = 0;
 
 /// Vertical shadow offset in physical pixels (DPI-scaled).
 #[inline(always)]
 pub(crate) fn shadow_offset_y() -> i32 {
-    crate::desktop::theme::scale_i32(6)
+    crate::desktop::theme::scale_i32(10)
 }
 
-/// Total spread (number of concentric rings) for the soft shadow (DPI-scaled).
+/// Reach of the soft shadow on every side (DPI-scaled).
 #[inline(always)]
 pub(crate) fn shadow_spread() -> i32 {
-    crate::desktop::theme::scale_i32(16)
-}
-/// Shadow alpha for the focused window (innermost ring).
-pub(crate) const SHADOW_ALPHA_FOCUSED: u32 = 50;
-/// Shadow alpha for unfocused windows (innermost ring).
-pub(crate) const SHADOW_ALPHA_UNFOCUSED: u32 = 25;
-
-// ── Shadow Cache ────────────────────────────────────────────────────────────
-
-/// Pre-computed shadow alpha values for a given layer size.
-/// Stores two pre-baked alpha arrays (focused + unfocused) so the per-pixel
-/// `div255(cache_a * base_alpha)` is eliminated at render time.
-pub(crate) struct ShadowCache {
-    /// Pre-baked alpha values for focused shadow (base_alpha=50 already applied).
-    pub(crate) focused_alphas: Vec<u8>,
-    /// Pre-baked alpha values for unfocused shadow (base_alpha=25 already applied).
-    pub(crate) unfocused_alphas: Vec<u8>,
-    pub(crate) cache_w: u32,
-    pub(crate) cache_h: u32,
-    /// Layer dimensions this was computed for (invalidated on resize).
-    pub(crate) layer_w: u32,
-    pub(crate) layer_h: u32,
+    crate::desktop::theme::scale_i32(30)
 }
 
 /// Cached blurred pixels for a static blur-behind layer.
@@ -77,8 +53,10 @@ pub struct Layer {
     pub blur_radius: u32,
     /// Cached blur-behind output. Reused while lower scene content is unchanged.
     pub(crate) blur_cache: Option<BlurCache>,
-    /// Cached shadow alpha bitmap (computed lazily, invalidated on resize).
-    pub(crate) shadow_cache: Option<ShadowCache>,
+    /// Corners of the shadow (computed lazily, invalidated on resize).
+    pub(crate) shadow_cache: Option<Shadow>,
+    /// Coverage of the whole layer including its shadow while it fades.
+    pub(crate) opacity: u8,
     /// VRAM-direct surface: app writes directly to off-screen VRAM, compositor
     /// uses GPU RECT_COPY instead of CPU pixel copy during compositing.
     pub is_vram: bool,
@@ -122,7 +100,7 @@ impl Layer {
     /// The compositor owns these pixels until compositing ends. Never infer
     /// opacity from a client mapping that can change after the check.
     pub(super) fn covers_opaque(&self, rect: &Rect) -> bool {
-        if !self.visible || !self.bounds().fully_contains(rect) {
+        if !self.visible || self.opacity < 255 || !self.bounds().fully_contains(rect) {
             return false;
         }
         if self.opaque {
@@ -233,12 +211,30 @@ impl Layer {
         (x, self.width - x)
     }
 
+    pub(crate) fn shadow_style(&self) -> Style {
+        Style {
+            spread: shadow_spread(),
+            offset: shadow_offset_y(),
+            radius: super::corners::radius() as i32,
+            // Clients that shape their own surface also draw its outline.
+            line: if self.rounded_frame { crate::desktop::theme::scale_i32(1) } else { 0 },
+            light: crate::desktop::theme::is_light(),
+        }
+    }
+
+    pub(crate) fn prepare_shadow(&mut self) {
+        let style = self.shadow_style();
+        if !self.shadow_cache.as_ref().is_some_and(|c| c.matches(self.width, self.height, style)) {
+            self.shadow_cache = Some(Shadow::new(self.width, self.height, style));
+        }
+    }
+
     /// Bounds including shadow (spread on all sides + vertical offset).
     pub fn shadow_bounds(&self) -> Rect {
         if self.has_shadow {
             let s = shadow_spread();
             Rect::new(
-                self.x + SHADOW_OFFSET_X - s,
+                self.x - s,
                 self.y + shadow_offset_y() - s,
                 (self.width as i32 + s * 2) as u32,
                 (self.height as i32 + s * 2) as u32,

@@ -189,36 +189,36 @@ pub(crate) fn color_titlebar_text() -> u32 {
 #[inline(always)]
 pub(crate) fn color_titlebar_focused_top() -> u32 {
     if is_light() {
-        0xFFEEEEEE
+        0xFFF1F1F3
     } else {
-        0xFF454545
+        0xFF3C3C40
     }
 }
 
 #[inline(always)]
 pub(crate) fn color_titlebar_focused_bottom() -> u32 {
     if is_light() {
-        0xFFE0E0E0
+        0xFFEAEAED
     } else {
-        0xFF353535
+        0xFF36363A
     }
 }
 
 #[inline(always)]
 pub(crate) fn color_titlebar_unfocused_top() -> u32 {
     if is_light() {
-        0xFFF4F4F4
+        0xFFF6F6F8
     } else {
-        0xFF303030
+        0xFF2C2C2F
     }
 }
 
 #[inline(always)]
 pub(crate) fn color_titlebar_unfocused_bottom() -> u32 {
     if is_light() {
-        0xFFEAEAEA
+        0xFFF2F2F4
     } else {
-        0xFF252525
+        0xFF29292C
     }
 }
 
@@ -236,9 +236,9 @@ pub(crate) fn color_window_bg() -> u32 {
 #[inline(always)]
 pub(crate) fn color_window_border() -> u32 {
     if is_light() {
-        0xFFD1D1D6
+        0xFFD8D8DC
     } else {
-        0xFF4A4A4E
+        0xFF454549
     }
 }
 

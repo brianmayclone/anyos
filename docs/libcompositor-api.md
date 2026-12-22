@@ -136,6 +136,18 @@ A replacement invalidates an outstanding press. AnyUI checks the generation
 again before invoking a queued callback. The compositor caches the icon
 coverage for the current scale and repaints the title strip on hover.
 
+### Language changes
+
+`CMD_REFRESH_LANGUAGE` (0x1045) has no arguments. The compositor reads the
+language of the user profile again and rebuilds its own menus. Programs
+started afterwards use the new language; running ones keep theirs.
+
+### Window appearance
+
+The compositor draws a soft ambient shadow, a tighter contact shadow and a
+one pixel edge around every framed window. Windows fade when they open, close,
+minimise and return, unless animations are turned off.
+
 ### `screen_size(out_w, out_h)`
 
 Get the current screen resolution.

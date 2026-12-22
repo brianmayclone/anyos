@@ -353,7 +353,7 @@ fn draw_speaker_mini(
 /// Format volume as "XX%" or "Mute" string.
 fn fmt_percent<'a>(buf: &'a mut [u8; 5], vol: u8, muted: bool) -> &'a str {
     if muted {
-        return "Mute";
+        return anyos_std::i18n::t("Muted");
     }
     let mut pos = 0;
     if vol >= 100 {

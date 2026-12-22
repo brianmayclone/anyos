@@ -1,6 +1,6 @@
 //! Window lifetime stays independent of visual transitions. Only the
 //! compositor's own pixels may outlive a closed client's IPC mapping.
-use super::motion::{funnel, DURATION_MS};
+use super::motion::{fade, funnel, CLOSE_MS, DURATION_MS, OPEN_MS};
 use super::Desktop;
 use crate::compositor::Rect;
 use anyos_std::sys;
@@ -22,7 +22,108 @@ pub(super) struct Transition {
     action: Action,
 }
 
+/// Opening and closing need no shader, so every machine gets them.
+#[derive(Clone, Copy)]
+pub(super) struct Fade {
+    layer: u32,
+    x: i32,
+    /// Resting place; the layer itself may be a few pixels lower.
+    y: i32,
+    drawn_y: i32,
+    shift: i32,
+    start: u32,
+    action: Action,
+}
+
+const MAX_FADES: usize = 4;
+
 impl Desktop {
+    /// Bring every layer to the place where its animation would end.
+    pub(super) fn finish_motion(&mut self) {
+        self.finish_transition();
+        while let Some(f) = self.fades.pop() {
+            self.end_fade(f, true);
+        }
+    }
+
+    fn finish_fade_of(&mut self, layer: u32) {
+        if let Some(i) = self.fades.iter().position(|f| f.layer == layer) {
+            let f = self.fades.remove(i);
+            self.end_fade(f, true);
+        }
+    }
+
+    fn end_fade(&mut self, f: Fade, in_place: bool) {
+        match f.action {
+            Action::Close => return self.compositor.remove_layer(f.layer),
+            Action::Hide => self.compositor.move_layer(f.layer, -10000, -10000),
+            Action::Open if in_place => self.compositor.move_layer(f.layer, f.x, f.y),
+            Action::Open => {}
+        }
+        self.compositor.set_layer_opacity(f.layer, 255);
+    }
+
+    fn start_fade(&mut self, idx: usize, action: Action, shift: i32) -> bool {
+        let win = &self.windows[idx];
+        let id = win.layer_id;
+        let plain = !win.is_borderless() && !win.fullscreen && win.owner_tid != 0;
+        self.finish_fade_of(id);
+        if !plain
+            || self.fullscreen_window.is_some()
+            || self.fades.len() >= MAX_FADES
+            || !self.frame_budget.controls_enabled()
+            || self.compositor.outputs.len() != 1
+        {
+            return false;
+        }
+        let Some(layer) = self.compositor.get_layer(id) else { return false };
+        // A closed client takes its mapping with it. Frosted layers would
+        // show their blurred background at once.
+        if !layer.visible || layer.is_vram || !layer.shm_ptr.is_null() || layer.pixels.is_empty()
+            || layer.blur_behind
+            || layer.bounds().clip_to_screen(self.screen_width, self.screen_height).is_empty()
+        {
+            return false;
+        }
+        let f = Fade {
+            layer: id, x: layer.x, y: layer.y, drawn_y: layer.y,
+            shift: crate::desktop::theme::scale_i32(shift),
+            start: sys::uptime_ms(), action,
+        };
+        self.fades.push(f);
+        self.step_fades();
+        true
+    }
+
+    /// Returns true while any window is still moving.
+    fn step_fades(&mut self) -> bool {
+        let now = sys::uptime_ms();
+        let enabled = self.frame_budget.controls_enabled() && self.compositor.outputs.len() == 1;
+        let mut i = 0;
+        while i < self.fades.len() {
+            let f = self.fades[i];
+            let entering = f.action == Action::Open;
+            let duration = if entering { OPEN_MS } else { CLOSE_MS };
+            let age = now.wrapping_sub(f.start);
+            // The user may grab a window before it has settled.
+            let moved = self.compositor.get_layer(f.layer)
+                .is_none_or(|l| l.x != f.x || l.y != f.drawn_y);
+            if moved || !enabled || age >= duration {
+                self.fades.remove(i);
+                self.end_fade(f, !moved);
+                continue;
+            }
+            let (opacity, away) = fade(age, duration, f.shift, entering);
+            self.fades[i].drawn_y = f.y + away;
+            if f.y + away != f.drawn_y {
+                self.compositor.move_layer(f.layer, f.x, f.y + away);
+            }
+            self.compositor.set_layer_opacity(f.layer, opacity);
+            i += 1;
+        }
+        !self.fades.is_empty()
+    }
+
     pub(crate) fn transforming(&self) -> bool {
         self.transition.is_some()
     }
@@ -96,6 +197,10 @@ impl Desktop {
     }
 
     pub(crate) fn tick_transition(&mut self) -> bool {
+        self.step_fades() | self.step_transition()
+    }
+
+    fn step_transition(&mut self) -> bool {
         let Some(t) = self.transition else {
             return false;
         };
@@ -130,11 +235,16 @@ impl Desktop {
     }
 
     pub(super) fn open_layer(&mut self, idx: usize) {
-        self.start_transition(idx, Action::Open);
+        self.start_fade(idx, Action::Open, 10);
     }
 
     pub(super) fn close_layer(&mut self, idx: usize) {
-        if !self.start_transition(idx, Action::Close) {
+        // It may still be on its way to the Dock.
+        let id = self.windows[idx].layer_id;
+        if self.transition.is_some_and(|t| t.layer == id) {
+            self.finish_transition();
+        }
+        if !self.start_fade(idx, Action::Close, 6) {
             self.compositor.remove_layer(self.windows[idx].layer_id);
         }
     }
@@ -143,7 +253,8 @@ impl Desktop {
         if self.windows[idx].minimized_at.is_some() {
             return;
         }
-        if !self.start_transition(idx, Action::Hide) {
+        self.finish_fade_of(self.windows[idx].layer_id);
+        if !self.start_transition(idx, Action::Hide) && !self.start_fade(idx, Action::Hide, 28) {
             self.compositor
                 .move_layer(self.windows[idx].layer_id, -10000, -10000);
         }
@@ -159,10 +270,13 @@ impl Desktop {
             if self.transition.is_some_and(|t| t.layer == layer) {
                 self.finish_transition();
             }
+            self.finish_fade_of(layer);
             self.windows[idx].x = x;
             self.windows[idx].y = y;
             self.compositor.move_layer(layer, x, y);
-            self.open_layer(idx);
+            if !self.start_transition(idx, Action::Open) {
+                self.start_fade(idx, Action::Open, 28);
+            }
         }
     }
 }

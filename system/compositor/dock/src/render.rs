@@ -3,7 +3,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::framebuffer::Framebuffer;
+use crate::framebuffer::{Framebuffer, Tone};
 use crate::settings::{DockSettings, POS_BOTTOM, POS_LEFT};
 use crate::theme::*;
 use crate::types::DockItem;
@@ -123,43 +123,26 @@ fn compute_magnified_sizes(
     sizes
 }
 
+/// Keyboard focus needs a visible frame. The pointer already has the zoom,
+/// the name and a darker icon while its button is down.
 fn draw_selection(fb: &mut Framebuffer, rs: &RenderState, i: usize, x: i32, y: i32, size: u32) {
-    if rs.hover_idx != Some(i) { return; }
+    if !rs.kb_focus || rs.hover_idx != Some(i) { return; }
     let radius = (size / 4).clamp(6, 24) as i32;
-    let colour = if rs.kb_focus {
-        indicator_color()
-    } else if rs.pressed {
-        0x980A84FF
-    } else if is_light() {
-        0x361A5797
-    } else {
-        0x38FFFFFF
-    };
-    fb.fill_rounded_rect(x - 4, y - 4, size + 8, size + 8, radius + 3, colour);
-    if rs.kb_focus {
-        fb.fill_rounded_rect(x - 2, y - 2, size + 4, size + 4, radius + 1, dock_bg());
-    }
+    fb.fill_rounded_rect(x - 4, y - 4, size + 8, size + 8, radius + 3, indicator_color());
+    fb.fill_rounded_rect(x - 2, y - 2, size + 4, size + 4, radius + 1, dock_bg());
 }
 
-/// Draw a soft shadow around a rounded rectangle (4 steps for performance).
-fn draw_shadow(fb: &mut Framebuffer, x: i32, y: i32, w: u32, h: u32, r: i32, offset_y: i32, spread: i32, max_alpha: u32) {
-    // 4 evenly spaced rings instead of `spread` (typically 12) — 3× faster
-    let steps: i32 = 4;
-    // Paint the outermost layer first, then build up the penumbra.
-    for s in (1..=steps).rev() {
-        let i = s * spread / steps;
-        let alpha = max_alpha * (spread - i) as u32 / spread as u32;
-        if alpha == 0 { continue; }
-        let color = alpha << 24;
-        fb.fill_rounded_rect(
-            x - i,
-            y - i + offset_y,
-            w + 2 * i as u32,
-            h + 2 * i as u32,
-            r + i,
-            color,
-        );
-    }
+fn tone(rs: &RenderState, i: usize) -> Tone {
+    if rs.pressed && !rs.kb_focus && rs.hover_idx == Some(i) { Tone::Pressed } else { Tone::Normal }
+}
+
+fn draw_running(fb: &mut Framebuffer, x: i32, y: i32) {
+    fb.fill_rounded_rect(x - 2, y - 2, 4, 4, 2, running_color());
+}
+
+fn draw_tooltip(fb: &mut Framebuffer, x: i32, y: i32, w: u32, h: u32, text_h: u32, name: &str) {
+    fb.panel(x, y, w, h, 7, &tooltip_panel());
+    fb.draw_text(x + TOOLTIP_PAD as i32, y + (h as i32 - text_h as i32) / 2, name, tooltip_text());
 }
 
 /// Choose the best icon source for rendering at a given draw size.
@@ -269,17 +252,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     let border_radius = ((icon_size * 2 / 5) as i32).clamp(10, 28);
 
     glass(rs, dock_x, dock_y, total_w, pill_h, border_radius);
-    draw_shadow(fb, dock_x, dock_y, total_w, pill_h, border_radius, 2, 10, 32);
-    if !libanyui_client::theme::glassy_active() {
-        fb.fill_rounded_rect(dock_x - 1, dock_y - 1, total_w + 2, pill_h + 2, border_radius + 1, 0x46FFFFFF);
-    }
-    fb.fill_rounded_rect(dock_x, dock_y, total_w, pill_h, border_radius, dock_bg());
-
-    // Top highlight line
-    let hl_inset = border_radius as u32;
-    if total_w > hl_inset * 2 {
-        fb.highlight(dock_x + border_radius, dock_y, total_w - hl_inset * 2, true, COLOR_HIGHLIGHT);
-    }
+    fb.panel(dock_x, dock_y, total_w, pill_h, border_radius, &dock_panel());
 
     let hz = anyos_std::sys::tick_hz().max(1);
 
@@ -322,7 +295,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             let icon_y = base_icon_y - bounce_y;
 
             if let Some(ref icon) = item.icon {
-                fb.blit_icon(icon, ix, icon_y, icon_size, false);
+                fb.blit_icon(icon, ix, icon_y, icon_size, Tone::Normal);
             } else {
                 fb.fill_rounded_rect(ix, icon_y, icon_size, icon_size, 10, 0xFF3C3C41);
             }
@@ -330,8 +303,8 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             draw_progress(fb, rs, item, ix, icon_y, icon_size);
             if item.running {
                 let dot_x = ix + icon_size as i32 / 2;
-                let dot_y = icon_baseline_y + 5;
-                fb.fill_rounded_rect(dot_x - 5, dot_y - 2, 10, 3, 1, indicator_color());
+                let dot_y = icon_baseline_y + 4;
+                draw_running(fb, dot_x, dot_y);
             }
 
             // Keyboard focus highlight
@@ -347,7 +320,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
         if let Some(ref drag) = rs.drag {
             if let Some((base_y, icon)) = dragged_icon_info {
                 let ghost_x = drag.mouse_x - icon_size as i32 / 2;
-                fb.blit_icon(icon, ghost_x, base_y, icon_size, true);
+                fb.blit_icon(icon, ghost_x, base_y, icon_size, Tone::Ghost);
                 draw_progress(fb, rs, &items[drag.source_idx], ghost_x, base_y, icon_size);
             }
         }
@@ -369,7 +342,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
 
             draw_selection(fb, rs, i, icon_x, icon_y, draw_size);
             if let Some(icon) = pick_icon(item, draw_size, icon_size) {
-                fb.blit_icon(icon, icon_x, icon_y, draw_size, false);
+                fb.blit_icon(icon, icon_x, icon_y, draw_size, tone(rs, i));
             } else {
                 fb.fill_rounded_rect(icon_x, icon_y, draw_size, draw_size, 10, 0xFF3C3C41);
             }
@@ -379,8 +352,8 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             // Running indicator dot (at fixed baseline)
             if item.running {
                 let dot_x = ix + draw_size as i32 / 2;
-                let dot_y = icon_baseline_y + 5;
-                fb.fill_rounded_rect(dot_x - 5, dot_y - 2, 10, 3, 1, indicator_color());
+                let dot_y = icon_baseline_y + 4;
+                draw_running(fb, dot_x, dot_y);
             }
 
             // Advance by THIS icon's magnified width + spacing
@@ -392,7 +365,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     if rs.drag.is_none() {
         if let Some(idx) = rs.hover_idx {
             if let Some(item) = items.get(idx) {
-                let name = &item.name;
+                let name = anyos_std::i18n::t(&item.name);
                 let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, name);
                 let pill_w = tw + TOOLTIP_PAD * 2;
                 let pill_tooltip_h = th + 8;
@@ -407,13 +380,9 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
                 // Position tooltip above the magnified icon's top edge (constant gap)
                 let icon_top_y = icon_baseline_y - sizes[idx] as i32;
                 let pill_x = (cx - pill_w as i32 / 2).clamp(0, fb.width.saturating_sub(pill_w) as i32);
-                let pill_y = icon_top_y - pill_tooltip_h as i32 - 4;
+                let pill_y = icon_top_y - pill_tooltip_h as i32 - 7;
 
-                fb.fill_rounded_rect(pill_x, pill_y, pill_w, pill_tooltip_h, 6, tooltip_bg());
-
-                let text_x = pill_x + TOOLTIP_PAD as i32;
-                let text_y = pill_y + ((pill_tooltip_h as i32 - th as i32) / 2);
-                fb.draw_text(text_x, text_y, name, tooltip_text());
+                draw_tooltip(fb, pill_x, pill_y, pill_w, pill_tooltip_h, th, name);
             }
         }
     }
@@ -464,21 +433,7 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
 
     // Shadow + pill background (constant width)
     glass(rs, dock_x, dock_y, pill_w, total_h, border_radius);
-    draw_shadow(fb, dock_x, dock_y, pill_w, total_h, border_radius, 1, 10, 32);
-    if !libanyui_client::theme::glassy_active() {
-        fb.fill_rounded_rect(dock_x - 1, dock_y - 1, pill_w + 2, total_h + 2, border_radius + 1, 0x46FFFFFF);
-    }
-    fb.fill_rounded_rect(dock_x, dock_y, pill_w, total_h, border_radius, dock_bg());
-
-    // Side highlight line
-    let hl_inset = border_radius as u32;
-    if total_h > hl_inset * 2 {
-        if is_left {
-            fb.highlight(dock_x + pill_w as i32 - 1, dock_y + border_radius, total_h - hl_inset * 2, false, COLOR_HIGHLIGHT);
-        } else {
-            fb.highlight(dock_x, dock_y + border_radius, total_h - hl_inset * 2, false, COLOR_HIGHLIGHT);
-        }
-    }
+    fb.panel(dock_x, dock_y, pill_w, total_h, border_radius, &dock_panel());
 
     let hz = anyos_std::sys::tick_hz().max(1);
 
@@ -505,7 +460,7 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
 
         draw_selection(fb, rs, i, icon_x_final, icon_y, draw_size);
         if let Some(icon) = pick_icon(item, draw_size, icon_size) {
-            fb.blit_icon(icon, icon_x_final, icon_y, draw_size, false);
+            fb.blit_icon(icon, icon_x_final, icon_y, draw_size, tone(rs, i));
         } else {
             fb.fill_rounded_rect(icon_x_final, icon_y, draw_size, draw_size, 10, 0xFF3C3C41);
         }
@@ -516,11 +471,11 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
         if item.running {
             let dot_y = iy + draw_size as i32 / 2;
             if is_left {
-                let dot_x = dock_x + pill_w as i32 - 3;
-                fb.fill_rounded_rect(dot_x - 1, dot_y - 5, 3, 10, 1, indicator_color());
+                let dot_x = dock_x + pill_w as i32 - 4;
+                draw_running(fb, dot_x, dot_y);
             } else {
-                let dot_x = dock_x + 3;
-                fb.fill_rounded_rect(dot_x - 1, dot_y - 5, 3, 10, 1, indicator_color());
+                let dot_x = dock_x + 4;
+                draw_running(fb, dot_x, dot_y);
             }
         }
 
@@ -532,7 +487,7 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
     if rs.drag.is_none() {
         if let Some(idx) = rs.hover_idx {
             if let Some(item) = items.get(idx) {
-                let name = &item.name;
+                let name = anyos_std::i18n::t(&item.name);
                 let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, name);
                 let pill_tw = tw + TOOLTIP_PAD * 2;
                 let pill_th = th + 8;
@@ -549,16 +504,13 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
                 // Position tooltip at constant gap from the magnified icon's outer edge
                 let pill_tx = if is_left {
                     let icon_right = icon_baseline_x_left + sizes[idx] as i32;
-                    icon_right + 4
+                    icon_right + 9
                 } else {
                     let icon_left = icon_baseline_x_right - sizes[idx] as i32;
-                    icon_left - pill_tw as i32 - 4
+                    icon_left - pill_tw as i32 - 9
                 };
 
-                fb.fill_rounded_rect(pill_tx, pill_ty, pill_tw, pill_th, 6, tooltip_bg());
-                let text_x = pill_tx + TOOLTIP_PAD as i32;
-                let text_y = pill_ty + ((pill_th as i32 - th as i32) / 2);
-                fb.draw_text(text_x, text_y, name, tooltip_text());
+                draw_tooltip(fb, pill_tx, pill_ty, pill_tw, pill_th, th, name);
             }
         }
     }

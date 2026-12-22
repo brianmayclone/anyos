@@ -643,6 +643,21 @@ fn persist_last_login_user(username: &str) {
     }
 }
 
+/// Use a language for the system menu and for every program started from now on.
+pub(super) fn apply_language(lang: Option<&str>) {
+    let lang = lang
+        .filter(|v| matches!(*v, "en" | "de" | "fr" | "it" | "gsw"))
+        .unwrap_or("en");
+    anyos_std::env::set("LANG", lang);
+    acquire_lock();
+    // Menus are drawn under the desktop lock, so no text is in use here.
+    if anyos_std::i18n::lang() != lang {
+        anyos_std::i18n::init();
+        unsafe { desktop_ref() }.reload_menu_texts();
+    }
+    release_lock();
+}
+
 /// Read the profile only after set_identity. Never wait for ConfD while
 /// holding the desktop lock. Legacy files are read once per missing key.
 fn load_profile(uid: u16) {
@@ -670,11 +685,7 @@ fn load_profile(uid: u16) {
         })
     };
     let lang = migrate("language", "/System/settings/language.conf");
-    let lang = lang
-        .as_deref()
-        .filter(|v| matches!(*v, "en" | "de" | "fr" | "it" | "gsw"))
-        .unwrap_or("en");
-    anyos_std::env::set("LANG", lang);
+    apply_language(lang.as_deref());
     let _ = migrate("accent", "/System/compositor/themes/current_style");
     let motion = profile.read_i64("motion_mode").unwrap_or(0).clamp(0, 2) as u32;
     let glass_mode = profile.read_i64("glassy_mode").unwrap_or(0).clamp(0, 2) as u32;

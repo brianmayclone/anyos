@@ -6,7 +6,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::layer::{shadow_spread, ShadowCache, SHADOW_ALPHA_FOCUSED, SHADOW_ALPHA_UNFOCUSED};
 
 /// Fast exact division by 255 using bit manipulation.
 /// Exact for all x in 0..=65025 (255*255), which covers every possible
@@ -79,150 +78,10 @@ pub(super) fn blend_row(src: &[u32], dst: &mut [u32]) {
     }
 }
 
-/// Blend a pure-black shadow (R=G=B=0) with alpha onto dst. Division-free.
-/// Specialized fast path: skips source RGB extraction (always 0).
-#[inline(always)]
-pub(crate) fn shadow_blend(alpha: u32, dst: u32) -> u32 {
-    if alpha == 0 {
-        return dst;
-    }
-    let inv = 255 - alpha;
-    let r = div255(((dst >> 16) & 0xFF) * inv);
-    let g = div255(((dst >> 8) & 0xFF) * inv);
-    let b = div255((dst & 0xFF) * inv);
-    let a = alpha + div255(((dst >> 24) & 0xFF) * inv);
-    (a << 24) | (r << 16) | (g << 8) | b
-}
-
-/// Integer square root (for u32).
+/// Scale the alpha of straight pixels, for layers that fade in or out.
 #[inline]
-pub(crate) fn isqrt_u32(n: u32) -> u32 {
-    if n == 0 {
-        return 0;
-    }
-    let mut x = n;
-    let mut y = (x + 1) / 2;
-    while y < x {
-        x = y;
-        y = (x + n / x) / 2;
-    }
-    x
-}
-
-/// Signed distance from point (px,py) to a rounded rectangle.
-/// Returns negative values inside, positive outside, 0 on the edge.
-/// Uses integer arithmetic (no floating point).
-#[inline]
-pub(crate) fn rounded_rect_sdf(
-    px: i32,
-    py: i32,
-    rx: i32,
-    ry: i32,
-    rw: i32,
-    rh: i32,
-    r: i32,
-) -> i32 {
-    // Clamp r to half the smallest dimension
-    let r = r.min(rw / 2).min(rh / 2).max(0);
-
-    // Distance from point to the inner rect (shrunk by radius)
-    let inner_x0 = rx + r;
-    let inner_y0 = ry + r;
-    let inner_x1 = rx + rw - r;
-    let inner_y1 = ry + rh - r;
-
-    // Compute distance to the inner rect
-    let dx = if px < inner_x0 {
-        inner_x0 - px
-    } else if px >= inner_x1 {
-        px - inner_x1 + 1
-    } else {
-        0
-    };
-    let dy = if py < inner_y0 {
-        inner_y0 - py
-    } else if py >= inner_y1 {
-        py - inner_y1 + 1
-    } else {
-        0
-    };
-
-    if dx == 0 && dy == 0 {
-        // Inside the inner rect — compute distance to edge (negative)
-        let to_left = px - rx;
-        let to_right = rx + rw - 1 - px;
-        let to_top = py - ry;
-        let to_bottom = ry + rh - 1 - py;
-        let min_edge = to_left.min(to_right).min(to_top).min(to_bottom);
-        -min_edge
-    } else if dx > 0 && dy > 0 {
-        // In a corner region — use Euclidean distance to corner
-        isqrt_u32((dx * dx + dy * dy) as u32) as i32 - r
-    } else {
-        // Along an edge — simple distance
-        let d = dx.max(dy);
-        d - r
-    }
-}
-
-/// Pre-compute shadow alpha values for a layer of given dimensions.
-/// Produces two pre-baked alpha arrays (focused + unfocused) so the per-pixel
-/// `div255(cache_a * base_alpha)` is eliminated at render time.
-pub(crate) fn compute_shadow_cache(layer_w: u32, layer_h: u32) -> ShadowCache {
-    let spread = shadow_spread();
-    let lw = layer_w as i32;
-    let lh = layer_h as i32;
-    let corner_r = super::corners::radius().min(layer_w / 2).min(layer_h / 2) as i32;
-    let s = spread as u32;
-
-    let cache_w = (lw + spread * 2) as u32;
-    let cache_h = (lh + spread * 2) as u32;
-    let pixel_count = (cache_w * cache_h) as usize;
-    let mut focused_alphas = vec![0u8; pixel_count];
-    let mut unfocused_alphas = vec![0u8; pixel_count];
-
-    // The virtual layer starts at (spread, spread) within the cache bitmap
-    let lx = spread;
-    let ly = spread;
-
-    let focus_base = SHADOW_ALPHA_FOCUSED;
-    let unfocus_base = SHADOW_ALPHA_UNFOCUSED;
-
-    for row in 0..cache_h {
-        let py = row as i32;
-        for col in 0..cache_w {
-            let px = col as i32;
-
-            let dist = rounded_rect_sdf(px, py, lx, ly, lw, lh, corner_r);
-
-            if dist >= spread {
-                continue;
-            }
-
-            let norm_a = if dist <= 0 {
-                255u32
-            } else {
-                let t = dist as u32;
-                let inv = s - t;
-                ((255 * inv * inv) / (s * s)).min(255)
-            };
-
-            if norm_a > 0 {
-                let idx = (row * cache_w + col) as usize;
-                focused_alphas[idx] = div255(norm_a * focus_base).min(255) as u8;
-                unfocused_alphas[idx] = div255(norm_a * unfocus_base).min(255) as u8;
-            }
-        }
-    }
-
-    ShadowCache {
-        focused_alphas,
-        unfocused_alphas,
-        cache_w,
-        cache_h,
-        layer_w,
-        layer_h,
-    }
+pub(crate) fn fade(pixel: u32, opacity: u32) -> u32 {
+    (pixel & 0x00ff_ffff) | div255((pixel >> 24) * opacity) << 24
 }
 
 /// Fast two-pass (H+V) box blur on a rectangular region of a pixel buffer.

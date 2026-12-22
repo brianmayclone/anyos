@@ -1,6 +1,6 @@
 #[path = "../../system/compositor/compositor/src/desktop/motion.rs"]
 mod motion;
-use motion::{funnel, FrameBudget, DURATION_MS, ROWS};
+use motion::{fade, funnel, FrameBudget, DURATION_MS, ROWS};
 
 #[test]
 fn warm_up_and_recover_with_hysteresis() {
@@ -81,4 +81,19 @@ fn controls_use_frame_cost_and_respect_the_user_override() {
     assert!(b.controls_enabled());
     for _ in 0..3 { b.sample(None, 32, false); }
     assert!(!b.controls_enabled());
+}
+
+#[test]
+fn fades_run_monotonically_between_hidden_and_resting() {
+    for entering in [true, false] {
+        let mut last = fade(0, 180, 10, entering);
+        assert_eq!(last, if entering { (0, 10) } else { (255, 0) });
+        for ms in 1..=200 {
+            let next = fade(ms, 180, 10, entering);
+            assert_eq!(next.0 >= last.0, entering || next.0 == last.0);
+            assert!((0..=10).contains(&next.1));
+            last = next;
+        }
+        assert_eq!(last, if entering { (255, 0) } else { (0, 10) });
+    }
 }

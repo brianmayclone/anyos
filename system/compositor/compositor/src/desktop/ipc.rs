@@ -1111,7 +1111,7 @@ impl Desktop {
         {
             return None;
         }
-        self.finish_transition();
+        self.finish_motion();
 
         // Save current bounds and flags
         let win = &mut self.windows[idx];

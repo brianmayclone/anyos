@@ -52,6 +52,17 @@ const MENU_UNPINNABLE_RUNNING: &str = "Show Window|Hide|-|Quit";
 const MENU_FINDER_STOPPED: &str = "Open";
 const MENU_EMPTY: &str = " ";
 
+fn translated_menu(items: &str) -> String {
+    let mut out = String::new();
+    for (i, item) in items.split('|').enumerate() {
+        if i > 0 {
+            out.push('|');
+        }
+        out.push_str(anyos_std::i18n::t(item));
+    }
+    out
+}
+
 /// IPC channel name for dock reload notifications.
 const DOCK_CHANNEL_NAME: &str = "dock";
 /// Compositor event code: current global cursor position.
@@ -101,7 +112,6 @@ struct DockApp {
     scale_factor: u32,
     fb: Framebuffer,
     sys_sub: u32,
-    has_gpu: bool,
     tid_names: BTreeMap<u32, String>,
     needs_redraw: bool,
     last_theme: bool,
@@ -403,6 +413,7 @@ fn main() {
         println!("dock: FAILED to init anyui");
         return;
     }
+    anyos_std::i18n::init();
 
     let (screen_width, screen_height) = anyui::screen_size();
     println!("dock: screen_size={}x{}", screen_width, screen_height);
@@ -474,7 +485,6 @@ fn main() {
     }
 
     let fb = Framebuffer::new(&canvas, ww, wh);
-    let has_gpu = anyos_std::ui::window::gpu_has_accel();
 
     unsafe {
         APP = Some(DockApp {
@@ -490,7 +500,6 @@ fn main() {
             scale_factor: anyui::theme::get_scale_factor(),
             fb,
             sys_sub,
-            has_gpu,
             tid_names: BTreeMap::new(),
             needs_redraw: true,
             last_theme: theme::is_light(),
@@ -908,7 +917,7 @@ fn update_context_menu() {
 
     if !core::ptr::eq(new_text, a.last_menu_text) {
         a.last_menu_text = new_text;
-        anyui::Control::from_id(a.ctx_menu_id).set_text(new_text);
+        anyui::Control::from_id(a.ctx_menu_id).set_text(&translated_menu(new_text));
     }
 }
 
@@ -1001,7 +1010,7 @@ fn activate_dock_item(idx: usize) {
     if tid != 0 && tid != u32::MAX {
         item.tid = tid;
         item.running = true;
-        if a.has_gpu {
+        if anyui::theme::animations_enabled() {
             a.bounce_items.push((idx, anyos_std::sys::uptime()));
             ensure_fast_timer();
         }
@@ -1097,7 +1106,7 @@ fn action_open(idx: usize) {
         if tid != 0 && tid != u32::MAX {
             item.tid = tid;
             item.running = true;
-            if a.has_gpu {
+            if anyui::theme::animations_enabled() {
                 a.bounce_items.push((idx, anyos_std::sys::uptime()));
                 ensure_fast_timer();
             }
@@ -1235,7 +1244,7 @@ fn track_window(app_tid: u32, animate: bool) {
         pinned: false,
     });
     apply_live_icon(a, app_tid);
-    if animate && a.has_gpu {
+    if animate && anyui::theme::animations_enabled() {
         let idx = a.items.len() - 1;
         a.bounce_items.push((idx, anyos_std::sys::uptime()));
     }

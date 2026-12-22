@@ -11,6 +11,28 @@ use crate::types::Icon;
 use crate::sampling::{sample, Span};
 use crate::raster::{alpha_blend, coverage};
 
+/// Colours of a floating surface. The shadow uses only its alpha.
+pub struct Panel {
+    pub fill: u32,
+    pub inner: u32,
+    pub outer: u32,
+    pub shadow: u32,
+    pub spread: i32,
+}
+
+/// How an icon reacts to the pointer.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone { Normal, Pressed, Ghost }
+
+/// Sum of two straight colours that cover different parts of one pixel.
+fn add(a: u32, b: u32) -> u32 {
+    let (x, y) = (a >> 24, b >> 24);
+    let total = x + y;
+    if total == 0 { return 0; }
+    let mix = |s: u32| ((((a >> s) & 255) * x + ((b >> s) & 255) * y + total / 2) / total) << s;
+    total.min(255) << 24 | mix(16) | mix(8) | mix(0)
+}
+
 pub struct Framebuffer {
     pub width: u32,
     pub height: u32,
@@ -47,20 +69,52 @@ impl Framebuffer {
         }
     }
 
-    /// One logical pixel along the inside edge. Derive the fade from this
-    /// frame's actual width, so it remains centred throughout magnification.
-    pub fn highlight(&mut self, x: i32, y: i32, length: u32, horizontal: bool, colour: u32) {
-        let (w, h) = if horizontal { (length, 1) } else { (1, length) };
+    /// Floating surface: fill, a light line inside its edge, a dark hairline
+    /// around it and a soft shadow. Resolve every pixel once, so that the
+    /// translucent parts never add up where they meet.
+    pub fn panel(&mut self, x: i32, y: i32, w: u32, h: u32, r: i32, look: &Panel) {
+        use crate::raster::{distance, inside, shade, weaken};
         let (x, w) = dpi::span(x, w, self.scale);
         let (y, h) = dpi::span(y, h, self.scale);
-        let length = if horizontal { w } else { h };
-        let fade = dpi::scale_size(72, self.scale);
-        for i in 0..length {
-            let pixel = crate::raster::highlight_at(i, length, fade, colour);
-            if horizontal {
-                self.fill_pixels(x + i as i32, y, 1, h, pixel);
-            } else {
-                self.fill_pixels(x, y + i as i32, w, 1, pixel);
+        let (w, h) = (w as i32, h as i32);
+        let r = dpi::edge(r, self.scale);
+        let line = dpi::edge(1, self.scale).max(1) * 16;
+        let spread = dpi::edge(look.spread, self.scale);
+        let drop = dpi::edge(look.spread / 4, self.scale);
+        // Beyond this inset neither the corner nor the lines are visible.
+        let core = r.max(line / 16 + 1);
+        for py in (y - spread).max(0)..(y + h + spread + drop).min(self.rows as i32) {
+            let base = py as usize * self.stride as usize;
+            let ly = py - y;
+            let mut px = (x - spread).max(0);
+            let end = (x + w + spread).min(self.stride as i32);
+            while px < end {
+                let lx = px - x;
+                if lx == core && ly >= line / 16 + 1 && ly < h - line / 16 - 1 && w > 2 * core {
+                    let stop = (x + w - core).min(end);
+                    for p in &mut self.pixels[base + px as usize..base + stop as usize] {
+                        *p = alpha_blend(look.fill, *p);
+                    }
+                    px = stop;
+                    continue;
+                }
+                let d = distance(lx, ly, w, h, r);
+                let cover = inside(d);
+                let mut out = 0;
+                if cover < 16 {
+                    let shadow = shade(distance(lx, ly - drop, w, h, r), spread, look.shadow >> 24);
+                    let ring = weaken(look.outer, inside(d - line));
+                    out = weaken(alpha_blend(ring, shadow << 24), 16 - cover);
+                }
+                if cover > 0 {
+                    let edge = weaken(look.inner, 16 - inside(d + line));
+                    let body = weaken(alpha_blend(edge, look.fill), cover);
+                    // Both parts share the pixel; their coverage adds up.
+                    out = add(out, body);
+                }
+                let dst = &mut self.pixels[base + px as usize];
+                *dst = alpha_blend(out, *dst);
+                px += 1;
             }
         }
     }
@@ -138,7 +192,7 @@ impl Framebuffer {
     }
 
     /// Render clipped and scaled icons from the cached physical-resolution source.
-    pub fn blit_icon(&mut self, icon: &Icon, x: i32, y: i32, size: u32, ghost: bool) {
+    pub fn blit_icon(&mut self, icon: &Icon, x: i32, y: i32, size: u32, tone: Tone) {
         let (x, w) = dpi::span(x, size, self.scale);
         let (y, h) = dpi::span(y, size, self.scale);
         let (iw, ih) = crate::artwork::fit(icon.width, icon.height, w.min(h));
@@ -162,7 +216,14 @@ impl Framebuffer {
                 } else {
                     sample(&icon.pixels, icon.width, Span::new(dx, icon.width, w), row)
                 };
-                if ghost { pixel = (pixel & 0xFFFFFF) | ((pixel >> 25) << 24); }
+                match tone {
+                    Tone::Normal => {}
+                    Tone::Ghost => pixel = (pixel & 0xFFFFFF) | ((pixel >> 25) << 24),
+                    Tone::Pressed => {
+                        let dim = |s: u32| (((pixel >> s) & 255) * 11 / 16) << s;
+                        pixel = pixel & 0xFF000000 | dim(16) | dim(8) | dim(0);
+                    }
+                }
                 let dest = &mut self.pixels[(to + (x + dx as i32) as u32) as usize];
                 *dest = alpha_blend(pixel, *dest);
             }

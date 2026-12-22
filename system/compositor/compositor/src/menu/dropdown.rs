@@ -127,6 +127,11 @@ impl MenuBar {
         // Create compositor layer (always on top = false, will be raised)
         let layer_id = compositor.add_layer(dd_x, dd_y, dd_width, dd_height, false);
         compositor.raise_layer(layer_id);
+        if let Some(layer) = compositor.get_layer_mut(layer_id) {
+            layer.has_shadow = true;
+            let area = layer.damage_bounds();
+            compositor.add_damage(area);
+        }
 
         self.open_dropdown = Some(OpenDropdown {
             menu_idx,
