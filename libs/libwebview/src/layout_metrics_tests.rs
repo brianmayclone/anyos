@@ -1900,6 +1900,22 @@ fn padded_flex_icon_reserves_outer_width_before_label() {
 }
 
 #[test]
+fn stretched_flex_field_centers_the_editor_in_its_final_height() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}form{width:400px;height:52px;display:inline-flex;align-items:center}
+        .field{align-self:stretch;flex:1}
+        .field:has(>input){display:flex;align-items:center}
+        input{width:100%;height:24px;box-sizing:border-box;padding:12px 10px 12px 16px}
+        </style><form><div class="field" id="field"><input id="query" type="search"></div></form>"#,
+    );
+    let (_, y, _, h) = rect(&view, "field");
+    let (_, input_y, _, input_h) = rect(&view, "query");
+    assert_eq!((h, input_h), (52, 24));
+    assert_eq!(input_y - y, 14);
+}
+
+#[test]
 fn search_input_respects_border_box_and_icon_space() {
     let mut view = WebView::new_headless(640, 480);
     view.set_html_no_js(

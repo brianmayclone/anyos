@@ -1134,6 +1134,11 @@ pub fn layout_flex(
                     && st.height_pct.is_none() && st.height_calc.is_none()
                     && matches!(resolve_align(align, st), AlignItems::Stretch)
                     && (dom.tag(items[i].node_id) == Some(Tag::Button)
+                        // A nested flex row needs the final cross size while
+                        // positioning its children, even with fixed item sizes.
+                        || (matches!(st.display, Display::Flex | Display::InlineFlex)
+                            && matches!(st.flex_direction, FlexDirection::Row | FlexDirection::RowReverse)
+                            && matches!(st.align_items, AlignItems::Center | AlignItems::FlexEnd))
                         || dom.get(items[i].node_id).children.iter().any(|&child| {
                             styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
                         }))
