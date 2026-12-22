@@ -40,7 +40,6 @@ u32 __stdcall VariantCopy(Variant *, const Variant *);
 u32 __stdcall VariantChangeType(Variant *, const Variant *, u16, u16);
 u32 __stdcall VariantChangeTypeEx(Variant *, const Variant *, u32, u16, u16);
 
-#if defined(_M_IX86) || defined(__i386__)
 enum { VT_ARRAY = 0x2000 };
 typedef struct { u32 count; int32_t lower; } SafeBound;
 typedef struct {
@@ -58,4 +57,4 @@ u32 __stdcall SafeArrayGetUBound(const SafeArray *, u32, int32_t *);
 u32 __stdcall SafeArrayGetElement(SafeArray *, const int32_t *, void *);
 u32 __stdcall SafeArrayPutElement(SafeArray *, const int32_t *, void *);
 u32 __stdcall SafeArrayCopy(SafeArray *, SafeArray **);
-#endif
+u32 __stdcall VariantCopyInd(Variant *, const Variant *);

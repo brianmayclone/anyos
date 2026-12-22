@@ -8,11 +8,69 @@ EXPORTS
     VariantInit @8
     VariantClear @9
     VariantCopy @10
-    VariantChangeType @12
+    VariantChangeType=wxegdi.WxeVariantChangeType @12
+    WxeVariantChange
     VarR8FromR4 @81
-    VariantChangeTypeEx @147
+    VariantChangeTypeEx=wxegdi.WxeVariantChangeTypeEx @147
     SysStringByteLen @149
     SysAllocStringByteLen @150
     LoadRegTypeLib @162
     GetErrorInfo=wxegdi.GetErrorInfo @200
     SetErrorInfo=wxegdi.SetErrorInfo @201
+    SysReAllocString @3
+    VariantCopyInd @11
+    SafeArrayCreate @15
+    SafeArrayDestroy @16
+    SafeArrayGetDim @17
+    SafeArrayGetElemsize @18
+    SafeArrayGetUBound @19
+    SafeArrayGetLBound @20
+    SafeArrayLock @21
+    SafeArrayUnlock @22
+    SafeArrayAccessData @23
+    SafeArrayUnaccessData @24
+    SafeArrayGetElement @25
+    SafeArrayPutElement @26
+    SafeArrayCopy @27
+    DispGetIDsOfNames=wxegdi.DispGetIDsOfNames @29
+    DispInvoke=wxegdi.DispInvoke @30
+    RegisterActiveObject=wxegdi.RegisterActiveObject @33
+    RevokeActiveObject=wxegdi.RevokeActiveObject @34
+    GetActiveObject=wxegdi.GetActiveObject @35
+    SafeArrayAllocData @37
+    SafeArrayDestroyData @39
+    SafeArrayRedim @40
+    VarR4FromR8=wxegdi.VarR4FromR8 @71
+    SafeArrayGetVartype @77
+    VarR8FromI4=wxegdi.VarR8FromI4 @80
+    VarR8FromStr=wxegdi.VarR8FromStr @84
+    VarR8FromBool=wxegdi.VarR8FromBool @86
+    VarDateFromStr=wxegdi.VarDateFromStr @94
+    VarBstrFromI4=wxegdi.VarBstrFromI4 @110
+    VarBstrFromR4=wxegdi.VarBstrFromR4 @111
+    VarBstrFromR8=wxegdi.VarBstrFromR8 @112
+    VarBstrFromDate=wxegdi.VarBstrFromDate @114
+    VarBstrFromBool=wxegdi.VarBstrFromBool @116
+    VarBoolFromStr=wxegdi.VarBoolFromStr @125
+    SafeArrayPtrOfIndex @148
+    LoadTypeLib=wxegdi.LoadTypeLib @161
+    RegisterTypeLib=wxegdi.RegisterTypeLib @163
+    QueryPathOfRegTypeLib=wxegdi.QueryPathOfRegTypeLib @164
+    VarCmp=wxegdi.VarCmp @176
+    LoadTypeLibEx=wxegdi.LoadTypeLibEx @183
+    SystemTimeToVariantTime=wxegdi.SystemTimeToVariantTime @184
+    VariantTimeToSystemTime=wxegdi.VariantTimeToSystemTime @185
+    CreateErrorInfo @202
+    BSTR_UserSize=wxegdi.BSTR_UserSize @283
+    BSTR_UserMarshal=wxegdi.BSTR_UserMarshal @284
+    BSTR_UserUnmarshal=wxegdi.BSTR_UserUnmarshal @285
+    BSTR_UserFree=wxegdi.BSTR_UserFree @286
+    VarBstrCat=wxegdi.VarBstrCat @313
+    VarBstrCmp=wxegdi.VarBstrCmp @314
+    VarDateFromUdateEx=wxegdi.VarDateFromUdateEx @319
+    VarDateFromUdate=wxegdi.VarDateFromUdate @330
+    VarUdateFromDate=wxegdi.VarUdateFromDate @331
+    GetAltMonthNames=wxegdi.GetAltMonthNames @332
+    SafeArrayCreateVector @411
+    OleCreatePictureIndirect=wxegdi.OleCreatePictureIndirect @419
+    OleCreateFontIndirect=wxegdi.OleCreateFontIndirect @420

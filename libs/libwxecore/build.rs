@@ -145,6 +145,10 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/device_notify.h");
     println!("cargo:rerun-if-changed=win32/raw_input.h");
     println!("cargo:rerun-if-changed=win32/mdi64.h");
+    println!("cargo:rerun-if-changed=win32/date_text.h");
+    println!("cargo:rerun-if-changed=win32/locale_regions.h");
+    println!("cargo:rerun-if-changed=win32/safearray.h");
+    println!("cargo:rerun-if-changed=win32/create_error.h");
     println!("cargo:rerun-if-changed=win32/focus64.h");
     println!("cargo:rerun-if-changed=win32/window_info64.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
@@ -366,6 +370,7 @@ fn build_graphics() {
         "xml_parser",
         "xmllite",
         "xml_dom",
+        "automation64",
         "automation",
         "secur32",
         "locale",
@@ -380,7 +385,7 @@ fn build_graphics() {
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"
-            | "xml_parser" | "xmllite" | "xml_dom" | "automation" | "window_class" | "accprop" => {
+            | "xml_parser" | "xmllite" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

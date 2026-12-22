@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PE32 Automation arrays. Storage starts inline. Growth may move the
+// Automation arrays. Storage starts inline. Growth may move the
 // data to a separate buffer while keeping the public descriptor stable.
 #pragma once
 
@@ -8,25 +8,30 @@ enum {
     SA_TYPED = 0x80, SA_BSTR = 0x100, SA_UNKNOWN = 0x200,
     SA_DISPATCH = 0x400, SA_VARIANT = 0x800
 };
-_Static_assert(offsetof(SafeArray, bounds) == 16 && sizeof(SafeBound) == 8,
-               "PE32 SAFEARRAY layout");
+_Static_assert(offsetof(SafeArray, bounds) == (sizeof(void *) == 8 ? 24 : 16) && sizeof(SafeBound) == 8,
+               "SAFEARRAY layout");
 
 // The DWORD immediately before a FADF_HAVEVARTYPE descriptor holds its
 // element VARTYPE. Keep the allocation extent separate from public bounds.
 typedef struct {
     void *data;
+#if __SIZEOF_POINTER__ == 8
+    u32 reserved; // keeps the type next to the aligned descriptor
+#endif
     u32 capacity, count, bytes, dims, type;
 } SafeOwner;
+_Static_assert(offsetof(SafeOwner, type) + 4 == sizeof(SafeOwner), "FADF_HAVEVARTYPE prefix");
 
 static u32 sa_width(u16 type) {
     switch (type) {
     case VT_I1: case VT_UI1: return 1;
     case VT_I2: case VT_UI2: case VT_BOOL: return 2;
     case VT_I4: case VT_UI4: case VT_INT: case VT_UINT:
-    case VT_DISPATCH: case VT_UNKNOWN: case VT_BSTR:
     case 4: case 10: return 4; // R4, ERROR
+    case VT_DISPATCH: case VT_UNKNOWN: case VT_BSTR: return sizeof(void *);
     case 5: case 6: case 7: case 20: case 21: return 8; // R8, CY, DATE, I8, UI8
-    case VT_VARIANT: case 14: return 16; // DECIMAL
+    case VT_VARIANT: return sizeof(Variant);
+    case 14: return 16; // DECIMAL
     default: return 0;
     }
 }
@@ -82,7 +87,8 @@ static SafeArray *sa_allocate(u16 type, u32 dims, const SafeBound *bounds, int r
     a->width = width;
     a->locks = 0;
     a->data = a->bounds + dims;
-    *h = (SafeOwner){a->data, count * width, count, count * width, dims, type};
+    *h = (SafeOwner){.data = a->data, .capacity = count * width, .count = count,
+                     .bytes = count * width, .dims = dims, .type = type};
     for (u32 i = 0; i < dims; ++i)
         a->bounds[i] = bounds[reverse ? dims - 1 - i : i];
     for (u32 i = 0; i < h->bytes; ++i)
@@ -163,6 +169,12 @@ static u32 sa_clear_range(SafeOwner *h, u32 first, u32 end) {
 
 u32 __stdcall SafeArrayDestroy(SafeArray *a) {
     if (!a) return 0;
+    if (!a->data && (a->flags & SA_TYPED) && !a->locks) { // after SafeArrayDestroyData
+        SafeOwner *empty = (SafeOwner *)a - 1;
+        if (empty->data != a->bounds + a->dims) free(empty->data);
+        free(empty);
+        return 0;
+    }
     u32 hr = sa_check_tree(a, 0, 1);
     if (hr) return hr;
     SafeOwner *h = (SafeOwner *)a - 1;
@@ -248,6 +260,18 @@ static u32 sa_copy_value(u16 type, void *dest, const void *src) {
     return 0;
 }
 
+static int sa_offset(const SafeArray *a, const int32_t *indices, u32 *out) {
+    u32 offset = 0;
+    for (u32 i = 0; i < a->dims; ++i) {
+        SafeBound b = a->bounds[i];
+        u32 index = (u32)indices[a->dims - i - 1] - (u32)b.lower;
+        if (index >= b.count) return 0;
+        offset = offset * b.count + index;
+    }
+    *out = offset;
+    return 1;
+}
+
 static u32 sa_element(SafeArray *a, const int32_t *indices, void *value, int put) {
     SafeOwner *h = sa_check(a);
     if (!h || !indices) return AUTO_INVALID;
@@ -255,13 +279,8 @@ static u32 sa_element(SafeArray *a, const int32_t *indices, void *value, int put
     // output pointer, and the output storage need not be initialized.
     int direct = put && (h->type == VT_BSTR || h->type == VT_UNKNOWN || h->type == VT_DISPATCH);
     if (!direct && !value) return AUTO_INVALID;
-    u32 offset = 0;
-    for (u32 i = 0; i < a->dims; ++i) {
-        SafeBound b = a->bounds[i];
-        u32 index = (u32)indices[a->dims - i - 1] - (u32)b.lower;
-        if (index >= b.count) return SA_INDEX;
-        offset = offset * b.count + index;
-    }
+    u32 offset;
+    if (!sa_offset(a, indices, &offset)) return SA_INDEX;
     // Include the receiving array in the nesting limit. A copy that is
     // valid as a root must not create a parent that can no longer be freed.
     if (put && h->type == VT_VARIANT) {
@@ -315,3 +334,77 @@ u32 __stdcall SafeArrayCopy(SafeArray *src, SafeArray **out) {
     else *out = a;
     return hr;
 }
+
+#ifdef _WIN64
+u32 __stdcall SafeArrayGetElemsize(const SafeArray *a) { return a ? a->width : 0; }
+u32 __stdcall SafeArrayGetVartype(const SafeArray *a, u16 *type) {
+    if (!a || !type) return AUTO_INVALID;
+    if (a->flags & SA_TYPED) *type = (u16)((const u32 *)a)[-1];
+    else if (a->flags & SA_BSTR) *type = VT_BSTR;
+    else if (a->flags & SA_VARIANT) *type = VT_VARIANT;
+    else if (a->flags & SA_DISPATCH) *type = VT_DISPATCH;
+    else if (a->flags & SA_UNKNOWN) *type = VT_UNKNOWN;
+    else return AUTO_INVALID;
+    return 0;
+}
+// Locking also applies to descriptors which the caller built itself.
+u32 __stdcall SafeArrayLock(SafeArray *a) {
+    if (!a) return AUTO_INVALID;
+    if (a->locks >= UINT16_MAX) return 0x8000ffffu;
+    ++a->locks;
+    return 0;
+}
+u32 __stdcall SafeArrayUnlock(SafeArray *a) {
+    if (!a) return AUTO_INVALID;
+    if (!a->locks) return 0x8000ffffu;
+    --a->locks;
+    return 0;
+}
+u32 __stdcall SafeArrayAccessData(SafeArray *a, void **out) {
+    if (!a || !out) return AUTO_INVALID;
+    u32 hr = SafeArrayLock(a);
+    *out = hr ? NULL : a->data;
+    return hr;
+}
+u32 __stdcall SafeArrayUnaccessData(SafeArray *a) { return SafeArrayUnlock(a); }
+u32 __stdcall SafeArrayPtrOfIndex(SafeArray *a, const int32_t *indices, void **out) {
+    u32 offset;
+    if (!a || !indices || !out) return AUTO_INVALID;
+    if (!sa_offset(a, indices, &offset)) return SA_INDEX;
+    *out = (uint8_t *)a->data + (size_t)offset * a->width;
+    return 0;
+}
+SafeArray *__stdcall SafeArrayCreateVector(u16 type, int32_t lower, u32 count) {
+    SafeBound bound = {count, lower};
+    return sa_allocate(type, 1, &bound, 0);
+}
+// Release the elements and keep the descriptor for SafeArrayAllocData.
+u32 __stdcall SafeArrayDestroyData(SafeArray *a) {
+    if (!a) return AUTO_INVALID;
+    u32 hr = sa_check_tree(a, 0, 1);
+    if (hr) return hr;
+    SafeOwner *h = (SafeOwner *)a - 1;
+    ++a->locks;
+    hr = sa_clear_range(h, 0, h->count);
+    --a->locks;
+    if (hr) return hr;
+    if (h->data != a->bounds + a->dims) {
+        free(h->data);
+        h->data = NULL;
+        h->capacity = 0;
+    }
+    a->data = NULL;
+    return 0;
+}
+u32 __stdcall SafeArrayAllocData(SafeArray *a) {
+    if (!a || !(a->flags & SA_TYPED) || a->data) return AUTO_INVALID;
+    SafeOwner *h = (SafeOwner *)a - 1;
+    if (!h->data) {
+        if (!(h->data = malloc(h->bytes ? h->bytes : 1))) return AUTO_OOM;
+        h->capacity = h->bytes;
+    }
+    __builtin_memset(h->data, 0, h->bytes);
+    a->data = h->data;
+    return 0;
+}
+#endif

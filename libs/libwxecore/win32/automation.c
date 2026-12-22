@@ -63,6 +63,16 @@ u16 *__stdcall SysAllocString(const u16 *s) {
     return SysAllocStringLen(s, n);
 }
 
+#ifdef _WIN64
+int __stdcall SysReAllocString(u16 **dest, const u16 *source) {
+    u16 *next = SysAllocString(source);
+    if (!dest || (source && !next)) return 0;
+    SysFreeString(*dest);
+    *dest = next;
+    return 1;
+}
+#endif
+
 void __stdcall SysFreeString(u16 *s) {
     if (s)
         free((u32 *)s - 1);
@@ -91,15 +101,11 @@ enum {
 };
 
 static int auto_valid_type(u16 tag);
-#if defined(_M_IX86) || defined(__i386__)
 #include "safearray.h"
-#endif
 
 static int auto_valid_type(u16 tag) {
     u16 type = tag & ~VT_BYREF;
-#if defined(_M_IX86) || defined(__i386__)
     if (type & VT_ARRAY) return sa_width(type & ~VT_ARRAY) != 0;
-#endif
     return (type <= 14 || (type >= 16 && type <= 23)) &&
            (type != VT_VARIANT || (tag & VT_BYREF));
 }
@@ -108,12 +114,10 @@ u32 __stdcall VariantClear(Variant *value) {
     if (!value) return AUTO_INVALID;
     if (!auto_valid_type(value->type)) return AUTO_BAD_TAG;
     u16 type = value->type & ~VT_BYREF;
-#if defined(_M_IX86) || defined(__i386__)
     if ((value->type & (VT_ARRAY | VT_BYREF)) == VT_ARRAY) {
         u32 hr = SafeArrayDestroy(value->object);
         if (hr) return hr;
     }
-#endif
     if (!(value->type & VT_BYREF)) {
         if (type == VT_BSTR)
             SysFreeString(value->string);
@@ -145,14 +149,12 @@ u32 __stdcall VariantCopy(Variant *dest, const Variant *src) {
     if (dest == src)
         return 0;
     Variant copy = *src;
-#if defined(_M_IX86) || defined(__i386__)
     if ((src->type & (VT_ARRAY | VT_BYREF)) == VT_ARRAY) {
         SafeArray *array = NULL;
         u32 hr = SafeArrayCopy(src->object, &array);
         if (hr) return hr;
         copy.object = array;
     }
-#endif
     if (src->type == VT_BSTR && src->string) {
         // Counted BSTRs may contain NULs or have an odd byte length.
         copy.string = SysAllocStringByteLen((const char *)src->string, SysStringByteLen(src->string));
@@ -185,9 +187,7 @@ static u32 dereference(Variant *value) {
         case 4: case 10: size = 4; break; // R4, ERROR
         case 5: case 6: case 7: case 20: case 21: size = 8; break; // R8, CY, DATE, I8, UI8
         default:
-#ifdef _M_IX86
             if ((tag & VT_ARRAY) && auto_valid_type(tag)) { size = sizeof(void *); break; }
-#endif
             return AUTO_TYPE;
         }
         *value = (Variant){.type = tag};
@@ -252,8 +252,11 @@ static u32 read_number(const Variant *v, u16 target, int64_t *out) {
     return 0;
 }
 
-// Locale-independent integral conversions. Floating-point, date and
-// IDispatch default-property coercions remain unsupported.
+// Locale-independent integral conversions. Win64 adds floating-point, date
+// and default-property coercions around this function, see automation64.c.
+#ifdef _WIN64
+#define VariantChangeType WxeVariantChange
+#endif
 u32 __stdcall VariantChangeType(Variant *dest, const Variant *src, u16 flags, u16 target) {
     if (!dest || !src)
         return AUTO_INVALID;
@@ -312,6 +315,7 @@ u32 __stdcall VariantChangeType(Variant *dest, const Variant *src, u16 flags, u1
     return replace_variant(dest, result);
 }
 
+#ifndef _WIN64
 // Both entry points support the same locale-independent subset. Keep the
 // LCID argument in the ABI so flags and target are read from the right slots.
 u32 __stdcall VariantChangeTypeEx(Variant *dest, const Variant *src, u32 lcid,
@@ -319,8 +323,8 @@ u32 __stdcall VariantChangeTypeEx(Variant *dest, const Variant *src, u32 lcid,
     (void)lcid;
     return VariantChangeType(dest, src, flags, target);
 }
+#endif
 
-#ifdef _M_IX86
 u32 __stdcall VariantCopyInd(Variant *dest, const Variant *src) {
     if (!dest || !src) return AUTO_INVALID;
     if (!(src->type & VT_BYREF)) return VariantCopy(dest, src);
@@ -329,6 +333,7 @@ u32 __stdcall VariantCopyInd(Variant *dest, const Variant *src) {
     return hr ? hr : VariantCopy(dest, &value);
 }
 
+#ifdef _M_IX86
 typedef struct {
     const Variant *args;
     const u32 *ids;
@@ -350,5 +355,5 @@ u32 __stdcall DispGetParam(const AutoParams *p, u32 position, u16 type, Variant 
     if (hr && error) *error = index;
     return hr;
 }
-#include "create_error.h"
 #endif
+#include "create_error.h"

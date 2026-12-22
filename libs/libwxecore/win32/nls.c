@@ -572,6 +572,8 @@ static u32 locale_calendar_field(u32 field) {
     }
 }
 
+#include "locale_regions.h"
+
 static int locale_info(u32 id, u32 type, u16 *out, int cap) {
     u16 name[6], number[12];
     if (cap < 0 || (cap && !out)) {
@@ -658,6 +660,13 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
         break;
     }
     default:
+        if ((text = region_text(id, field))) {
+            if (!numeric) break;
+            if (*text < '0' || *text > '9') goto invalid;
+            for (value = 0; *text >= '0' && *text <= '9'; ++text) value = value * 10 + *text - '0';
+            if (*text) goto invalid;
+            break;
+        }
         if (id != 0x409 && id != 9 && id != 0x7f)
             goto invalid;
         switch (field) {
@@ -756,6 +765,15 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
             case 0x15:
                 text = L"USD";
                 break;
+            case 0x1007:
+            case 0x1008:
+                text = L"US Dollar";
+                break;
+            case 0x24:
+                value = 1;
+                break;
+            case 0x26:
+            case 0x27:
             case 0x1b:
             case 0x21:
             case 0x23:
@@ -810,6 +828,9 @@ int WIN(GetLocaleInfoEx, 16) GetLocaleInfoEx(const u16 *name, u32 type, u16 *out
 int WIN(GetLocaleInfoW, 16) GetLocaleInfoW(u32 id, u32 type, u16 *out, int cap) {
     return locale_info(id, type, out, cap);
 }
+#ifdef _M_X64
+#include "date_text.h"
+#endif
 
 typedef struct {
     u16 first, flags, lower, upper;
