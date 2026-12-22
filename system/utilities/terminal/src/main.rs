@@ -49,10 +49,10 @@ const SCROLLBAR_THUMB_HOVER_COLOR: u32 = 0xFF808080;
 const SCROLLBAR_MIN_THUMB_H: u32 = 20;
 const MAX_SCRIPT_DEPTH: u32 = 8;
 
-// ─── Font (Andale Mono via compositor's libfont, font_id=4) ──────────────────
+// ─── Font (JetBrains Mono via compositor's libfont, font_id=4) ──────────────────
 
 const DEFAULT_FONT_SIZE: u16 = 13;
-const FONT_ID_MONO: u32 = 4; // SYSTEM_FONT_MONO in libfont = Andale Mono
+const FONT_ID_MONO: u32 = 4; // SYSTEM_FONT_MONO in libfont = JetBrains Mono
 const MIN_FONT_SIZE: u16 = 8;
 const MAX_FONT_SIZE: u16 = 32;
 

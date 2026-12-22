@@ -82,7 +82,7 @@ GetDpiForMonitor(uintptr_t monitor, unsigned kind, unsigned *x, unsigned *y) {
 
 static void ui_font(uint32_t *out, uint32_t dpi) {
     // Use the installed family exposed by both GDI and DirectWrite.
-    static const uint16_t family[] = u"SF Pro";
+    static const uint16_t family[] = u"Inter";
     for (unsigned i = 0; i < 23; i++)
         out[i] = 0;
     out[0] = 0u - ((dpi + 4) / 8); // nine points, nearest pixel

@@ -8,7 +8,9 @@ use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, Ordering};
 use alloc::vec::Vec;
 use crate::ttf::TtfFont;
-use crate::ttf_rasterizer;
+use crate::grid_fit::{FaceHeights, VerticalFit};
+use crate::kerning::Kerning;
+use crate::ttf_rasterizer::{self, Placement};
 use crate::png_decode;
 use crate::syscall;
 
@@ -83,13 +85,54 @@ struct LoadedFont {
     /// char→glyph cache for ASCII codepoints (avoids cmap4 binary search).
     /// 0xFFFF = not cached yet.
     ascii_glyph_cache: [u16; 128],
+    /// Cells of fixed-pitch fonts stay whole pixels wide, so that columns
+    /// of consoles and editors line up.
+    fixed_pitch: bool,
+    heights: Option<FaceHeights>,
+    kerning: Option<Kerning>,
 }
+
+/// Fixed point of pen positions and advances.
+const PEN_ONE: i32 = 256;
+/// Larger glyphs start at whole pixels. Their spacing hides the rounding.
+const MAX_PHASED_SIZE: u16 = 40;
+
+#[inline]
+fn scale_units(units: i64, scale: i64) -> i32 { ((units * scale + 0x8000) >> 16) as i32 }
+
+fn round_pen(pen: i32) -> i32 { (pen + PEN_ONE / 2) >> 8 }
 
 impl LoadedFont {
     fn new(ttf: TtfFont) -> Self {
+        let fixed_pitch = ttf.is_fixed_pitch();
         LoadedFont {
+            fixed_pitch,
+            heights: FaceHeights::measure(&ttf),
+            kerning: if fixed_pitch { None } else { Kerning::parse(&ttf.data) },
             ttf,
             ascii_glyph_cache: [0xFFFF; 128],
+        }
+    }
+
+    /// Factor from font units to 1/256 pixel with 16 fractional bits. Text
+    /// layout applies it to every glyph, so it replaces two divisions there.
+    fn pen_scale(&self, size: u16) -> i64 {
+        ((size as i64 * PEN_ONE as i64) << 16) / self.ttf.units_per_em.max(1) as i64
+    }
+
+    /// Advance in 1/256 pixel.
+    #[inline]
+    fn advance(&self, glyph: u16, scale: i64) -> i32 {
+        let advance = scale_units(self.ttf.advance_width(glyph) as i64, scale);
+        if self.fixed_pitch || !self.ttf.has_outlines { round_pen(advance) * PEN_ONE } else { advance }
+    }
+
+    /// Distance change between two neighbours in 1/256 pixel.
+    #[inline]
+    fn kern(&mut self, left: (char, u16), right: (char, u16), scale: i64) -> i32 {
+        match &mut self.kerning {
+            Some(kerning) => scale_units(kerning.pair(&self.ttf.data, left, right) as i64, scale),
+            None => 0,
         }
     }
 
@@ -114,13 +157,16 @@ struct CachedGlyph {
     glyph_id: u16,
     size: u16,
     subpixel: bool,
+    /// Horizontal start in quarter pixels.
+    phase: u8,
     /// True if `coverage` contains RGBA data (4 bytes per pixel) instead of greyscale.
     is_color: bool,
     width: u32,
     height: u32,
     x_offset: i32,
     y_offset: i32,
-    advance: u32,
+    /// In 1/256 pixel.
+    advance: i32,
     coverage: Vec<u8>,
     use_count: u32,
 }
@@ -137,9 +183,9 @@ pub struct FontManager {
 
 /// Compute hash table index from glyph cache key.
 #[inline]
-fn glyph_hash_index(font_id: u16, glyph_id: u16, size: u16, subpixel: bool) -> usize {
+fn glyph_hash_index(font_id: u16, glyph_id: u16, size: u16, subpixel: bool, phase: u8) -> usize {
     let k = (font_id as u32) << 16 | (glyph_id as u32);
-    let h = k.wrapping_mul(2654435761) ^ ((size as u32) << 1 | subpixel as u32);
+    let h = k.wrapping_mul(2654435761) ^ ((size as u32) << 3 | (phase as u32) << 1 | subpixel as u32);
     (h as usize) & (GLYPH_HASH_SIZE - 1)
 }
 
@@ -252,7 +298,40 @@ impl FontManager {
                 }
             }
         }
+        // Consoles know box drawing, the interface face knows more symbols.
+        for id in [SYSTEM_FONT_ID, SYSTEM_FONT_MONO] {
+            if id == primary { continue; }
+            if let Some(font) = self.get_font_mut(id) {
+                let gid = font.char_to_glyph_cached(ch as u32);
+                if gid != 0 { return (gid, id); }
+            }
+        }
         (0, primary)
+    }
+
+    /// Glyph and face that show a character. Measuring and drawing share it.
+    fn resolve(&mut self, primary: u16, ch: char) -> (u16, u16) {
+        match self.get_font_mut(primary).map(|f| f.char_to_glyph_cached(ch as u32)) {
+            Some(gid) if gid != 0 => (gid, primary),
+            _ => self.missing_glyph(primary, ch),
+        }
+    }
+
+    /// Kerning before a glyph. Only neighbours of one face have any.
+    fn kern(&mut self, last: Option<(char, u16, u16)>, ch: char, gid: u16, face: u16, size: u16) -> i32 {
+        match last {
+            Some((left, left_gid, left_face)) if left_face == face => self.get_font_mut(face)
+                .map_or(0, |f| f.kern((left, left_gid), (ch, gid), f.pen_scale(size))),
+            _ => 0,
+        }
+    }
+
+    /// Four spaces.
+    fn tab_advance(&mut self, face: u16, size: u16) -> i32 {
+        self.get_font_mut(face).map_or(0, |f| {
+            let gid = f.char_to_glyph_cached(' ' as u32);
+            f.advance(gid, f.pen_scale(size)) * 4
+        })
     }
 
     fn get_font_or_fallback(&mut self, font_id: u16) -> Option<&TtfFont> {
@@ -292,8 +371,8 @@ impl FontManager {
     }
 
     /// O(1) glyph cache lookup using hash table with linear-search fallback.
-    fn find_cached(&mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool) -> Option<usize> {
-        let hash = glyph_hash_index(font_id, glyph_id, size, subpixel);
+    fn find_cached(&mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool, phase: u8) -> Option<usize> {
+        let hash = glyph_hash_index(font_id, glyph_id, size, subpixel, phase);
         let slot = self.glyph_hash[hash];
 
         // Fast path: direct hash hit
@@ -301,7 +380,7 @@ impl FontManager {
             let idx = slot as usize;
             if idx < self.cache.len() {
                 let g = &self.cache[idx];
-                if g.font_id == font_id && g.glyph_id == glyph_id && g.size == size && g.subpixel == subpixel {
+                if g.font_id == font_id && g.glyph_id == glyph_id && g.size == size && g.subpixel == subpixel && g.phase == phase {
                     self.access_counter += 1;
                     self.cache[idx].use_count = self.access_counter;
                     return Some(idx);
@@ -312,7 +391,7 @@ impl FontManager {
         // Slow fallback: linear search (hash collision)
         for i in 0..self.cache.len() {
             let g = &self.cache[i];
-            if g.font_id == font_id && g.glyph_id == glyph_id && g.size == size && g.subpixel == subpixel {
+            if g.font_id == font_id && g.glyph_id == glyph_id && g.size == size && g.subpixel == subpixel && g.phase == phase {
                 self.access_counter += 1;
                 self.cache[i].use_count = self.access_counter;
                 // Update hash table for next time
@@ -326,7 +405,7 @@ impl FontManager {
     /// Invalidate the hash entry pointing to cache index `idx`.
     fn invalidate_hash_entry(&mut self, idx: usize) {
         let g = &self.cache[idx];
-        let hash = glyph_hash_index(g.font_id, g.glyph_id, g.size, g.subpixel);
+        let hash = glyph_hash_index(g.font_id, g.glyph_id, g.size, g.subpixel, g.phase);
         if self.glyph_hash[hash] == idx as u16 {
             self.glyph_hash[hash] = GLYPH_HASH_EMPTY;
         }
@@ -335,7 +414,7 @@ impl FontManager {
     /// Update the hash entry for cache index `idx` (after swap_remove moved an element).
     fn update_hash_entry(&mut self, idx: usize) {
         let g = &self.cache[idx];
-        let hash = glyph_hash_index(g.font_id, g.glyph_id, g.size, g.subpixel);
+        let hash = glyph_hash_index(g.font_id, g.glyph_id, g.size, g.subpixel, g.phase);
         // Only update if this slot was pointing to the old (now moved) index,
         // or if it's empty (safe to claim).
         let old_slot = self.glyph_hash[hash];
@@ -366,63 +445,65 @@ impl FontManager {
     }
 
     fn cache_glyph(
-        &mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool,
-        bitmap: ttf_rasterizer::GlyphBitmap,
+        &mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool, phase: u8,
+        bitmap: ttf_rasterizer::GlyphBitmap, advance: i32,
     ) -> usize {
         self.evict_if_needed();
         self.access_counter += 1;
         let idx = self.cache.len();
         self.cache.push(CachedGlyph {
-            font_id, glyph_id, size, subpixel,
+            font_id, glyph_id, size, subpixel, phase,
             is_color: false,
             width: bitmap.width, height: bitmap.height,
             x_offset: bitmap.x_offset, y_offset: bitmap.y_offset,
-            advance: bitmap.advance,
+            advance,
             coverage: bitmap.coverage,
             use_count: self.access_counter,
         });
         // Store in hash table
-        let hash = glyph_hash_index(font_id, glyph_id, size, subpixel);
+        let hash = glyph_hash_index(font_id, glyph_id, size, subpixel, phase);
         self.glyph_hash[hash] = idx as u16;
         idx
     }
 
     fn cache_color_glyph(
-        &mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool,
-        width: u32, height: u32, x_offset: i32, y_offset: i32, advance: u32,
+        &mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool, phase: u8,
+        width: u32, height: u32, x_offset: i32, y_offset: i32, advance: i32,
         rgba_data: Vec<u8>,
     ) -> usize {
         self.evict_if_needed();
         self.access_counter += 1;
         let idx = self.cache.len();
         self.cache.push(CachedGlyph {
-            font_id, glyph_id, size, subpixel,
+            font_id, glyph_id, size, subpixel, phase,
             is_color: true,
             width, height, x_offset, y_offset, advance,
             coverage: rgba_data,
             use_count: self.access_counter,
         });
-        let hash = glyph_hash_index(font_id, glyph_id, size, subpixel);
+        let hash = glyph_hash_index(font_id, glyph_id, size, subpixel, phase);
         self.glyph_hash[hash] = idx as u16;
         idx
     }
 
     fn rasterize_and_cache(
-        &mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool,
+        &mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool, phase: u8,
     ) -> Option<usize> {
-        let ttf = self.get_font(font_id)?;
+        let font = self.get_font_mut(font_id)?;
+        let advance = font.advance(glyph_id, font.pen_scale(size));
+        let ttf = &font.ttf;
         let units_per_em = ttf.units_per_em.max(1);
-        let units_per_em_u32 = units_per_em as u32;
-        let advance_fu = ttf.advance_width(glyph_id);
-        let advance_px = (advance_fu as u32 * size as u32 + units_per_em_u32 / 2) / units_per_em_u32;
 
         // Try outline rasterization first
         if ttf.has_outlines {
             if let Some(outline) = ttf.glyph_outline(glyph_id) {
+                let fit = font.heights.as_ref()
+                    .and_then(|h| VerticalFit::new(h, &outline, size as u32, units_per_em));
+                let at = Placement { shift: phase as i32 * PEN_ONE / 4, fit: fit.as_ref() };
                 let mut bitmap = if subpixel {
-                    ttf_rasterizer::rasterize_subpixel(&outline, size as u32, units_per_em)?
+                    ttf_rasterizer::rasterize_subpixel(&outline, size as u32, units_per_em, at)?
                 } else {
-                    ttf_rasterizer::rasterize(&outline, size as u32, units_per_em)?
+                    ttf_rasterizer::rasterize(&outline, size as u32, units_per_em, at)?
                 };
                 if subpixel {
                     filter_lcd(&mut bitmap.coverage, bitmap.width as usize);
@@ -439,8 +520,7 @@ impl FontManager {
                         }
                     }
                 }
-                bitmap.advance = advance_px;
-                return Some(self.cache_glyph(font_id, glyph_id, size, subpixel, bitmap));
+                return Some(self.cache_glyph(font_id, glyph_id, size, subpixel, phase, bitmap, advance));
             }
         }
 
@@ -465,8 +545,8 @@ impl FontManager {
                     let y_offset = (bmp.bearing_y as i32 * scale_num as i32) / scale_den as i32;
 
                     return Some(self.cache_color_glyph(
-                        font_id, glyph_id, size, subpixel,
-                        scaled_w, scaled_h, x_offset, y_offset, advance_px, rgba,
+                        font_id, glyph_id, size, subpixel, phase,
+                        scaled_w, scaled_h, x_offset, y_offset, advance, rgba,
                     ));
                 }
             }
@@ -481,7 +561,10 @@ fn line_height_internal(ttf: &TtfFont, size: u16) -> u32 {
     let ascent = ttf.ascent.unsigned_abs() as u32;
     let descent = ttf.descent.unsigned_abs() as u32;
     let line_gap = ttf.line_gap.max(0) as u32;
-    (ascent + descent + line_gap) * size as u32 / upm
+    // Round like the baseline in the drawing path. Truncating the sum would
+    // cut the last row of descenders.
+    let px = |units: u32| (units * size as u32 + upm / 2) / upm;
+    px(ascent) + px(descent) + px(line_gap)
 }
 
 // ─── Gamma correction ────────────────────────────────────────────────────
@@ -575,11 +658,11 @@ impl Drop for ManagerLock {
 
 /// System font filenames (indexed by font ID 0-5).
 const FONT_FILENAMES: [&[u8]; 6] = [
-    b"sfpro.ttf",           // ID 0 — primary UI font
-    b"sfpro-bold.ttf",      // ID 1
-    b"sfpro-thin.ttf",      // ID 2
-    b"sfpro-italic.ttf",    // ID 3
-    b"andale-mono.ttf",     // ID 4 — monospace
+    b"inter-regular.ttf",           // ID 0 — primary UI font
+    b"inter-bold.ttf",      // ID 1
+    b"inter-light.ttf",      // ID 2
+    b"inter-italic.ttf",    // ID 3
+    b"jetbrains-mono.ttf",     // ID 4 — monospace
     b"NotoColorEmoji.ttf",  // ID 5 — emoji
 ];
 
@@ -588,7 +671,7 @@ const FONT_FILENAMES: [&[u8]; 6] = [
 /// Fonts are loaded from fontd (shared memory, zero-copy) if available.
 /// Falls back to direct disk loading if fontd is not running.
 ///
-/// The primary UI font (sfpro, ID 0) and monospace font (andale-mono, ID 4)
+/// The primary UI font (Inter, ID 0) and monospace font (JetBrains Mono, ID 4)
 /// are loaded immediately. All others are lazy (loaded on first use).
 pub fn init() {
     ManagerLock::acquire().manager();
@@ -600,7 +683,7 @@ fn create_manager() -> Box<FontManager> {
     // Register all 6 system fonts. IDs 0 and 4 are loaded immediately,
     // the rest are lazy (loaded on first access).
     for (id, filename) in FONT_FILENAMES.iter().enumerate() {
-        let eager = id == 0 || id == 4; // sfpro + mono
+        let eager = id == 0 || id == 4; // interface + mono
         if eager {
             load_font_slot(&mut mgr, filename);
         } else {
@@ -651,7 +734,7 @@ fn load_font_slot(mgr: &mut FontManager, filename: &[u8]) {
     mgr.fonts.push(FontSlot::Failed);
 }
 
-/// Extract filename from a path like b"/System/fonts/sfpro.ttf" → b"sfpro.ttf".
+/// Extract filename from a path like b"/System/fonts/inter-regular.ttf" → b"inter-regular.ttf".
 fn extract_filename(path: &[u8]) -> &[u8] {
     match path.iter().rposition(|&b| b == b'/') {
         Some(pos) => &path[pos + 1..],
@@ -757,8 +840,8 @@ pub fn caption_center(font_id: u16, size: u16) -> i32 {
     let ascent = ((ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm) as i32;
     let gid = ttf.char_to_glyph('H' as u32);
     if gid == 0 { return fallback; }
-    let Some(i) = mgr.find_cached(id, gid, size, false)
-        .or_else(|| mgr.rasterize_and_cache(id, gid, size, false)) else { return fallback };
+    let Some(i) = mgr.find_cached(id, gid, size, false, 0)
+        .or_else(|| mgr.rasterize_and_cache(id, gid, size, false, 0)) else { return fallback };
     let g = &mgr.cache[i];
     if g.width == 0 || g.is_color { return fallback; }
     let mut rows = g.coverage.chunks_exact(g.width as usize);
@@ -786,49 +869,47 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
 
     let actual_font_id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
 
-    // Get UPM from font (immutable borrow)
-    let upm = match mgr.get_font(actual_font_id) {
-        Some(ttf) => (ttf.units_per_em as u32).max(1),
-        None => {
-            let char_w = (size as u32 * 6) / 10;
-            let w = drawable_chars(text).filter(|c| *c != '\n').count() as u32 * char_w;
-            return (w, size as u32);
-        }
+    let Some(scale) = mgr.get_font_mut(actual_font_id).map(|f| f.pen_scale(size)) else {
+        let char_w = (size as u32 * 6) / 10;
+        let w = drawable_chars(text).filter(|c| *c != '\n').count() as u32 * char_w;
+        return (w, size as u32);
     };
 
-    let mut width = 0u32;
-    let mut max_width = 0u32;
+    let mut pen = 0i32;
+    let mut max_pen = 0i32;
     let mut lines = 1u32;
-
+    let mut last = None;
     for ch in drawable_chars(text) {
         if ch == '\n' {
-            max_width = max_width.max(width);
-            width = 0;
+            max_pen = max_pen.max(pen);
+            pen = 0;
+            last = None;
             lines += 1;
             continue;
         }
         if ch == '\t' {
-            // Use ASCII cache for space glyph
-            if let Some(font) = mgr.get_font_mut(actual_font_id) {
-                let space_gid = font.char_to_glyph_cached(b' ' as u32);
-                let space_adv = font.ttf.advance_width(space_gid) as u32;
-                width += space_adv * 4 * size as u32 / upm;
-            }
+            pen += mgr.tab_advance(actual_font_id, size);
+            last = None;
             continue;
         }
-
-        let Some(font) = mgr.get_font_mut(actual_font_id) else { continue };
-        let gid = font.char_to_glyph_cached(ch as u32);
-        let (advance, units) = if gid != 0 {
-            (font.ttf.advance_width(gid), upm)
-        } else {
-            let (gid, face) = mgr.missing_glyph(actual_font_id, ch);
-            let Some(ttf) = mgr.get_font(face) else { continue };
-            (ttf.advance_width(gid), (ttf.units_per_em as u32).max(1))
-        };
-        width += (advance as u32 * size as u32 + units / 2) / units;
+        // Nearly all text stays within one face.
+        if let Some(FontSlot::Loaded(font)) = mgr.fonts.get_mut(actual_font_id as usize) {
+            let gid = font.char_to_glyph_cached(ch as u32);
+            if gid != 0 {
+                if let Some((left, left_gid, face)) = last {
+                    if face == actual_font_id { pen += font.kern((left, left_gid), (ch, gid), scale); }
+                }
+                pen += font.advance(gid, scale);
+                last = Some((ch, gid, actual_font_id));
+                continue;
+            }
+        }
+        let (gid, face) = mgr.missing_glyph(actual_font_id, ch);
+        pen += mgr.kern(last, ch, gid, face, size);
+        pen += mgr.get_font_mut(face).map_or(0, |f| f.advance(gid, f.pen_scale(size)));
+        last = Some((ch, gid, face));
     }
-    max_width = max_width.max(width);
+    let max_width = round_pen(max_pen.max(pen)).max(0) as u32;
 
     let lh = match mgr.get_font(actual_font_id) {
         Some(ttf) => line_height_internal(ttf, size),
@@ -869,7 +950,7 @@ pub fn draw_string_buf_clipped(
     let smoothing = mgr.smoothing_override.unwrap_or_else(read_font_smoothing);
     let subpixel = smoothing == 2;
     let actual_font_id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
-    let (ascent_px, lh, tab_advance) = {
+    let (ascent_px, lh) = {
         let ttf = match mgr.get_font(actual_font_id) {
             Some(t) => t,
             None => return,
@@ -878,13 +959,14 @@ pub fn draw_string_buf_clipped(
         // Avoid losing a full row of accents at fractional DPI scales.
         let ascent_px = (ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm;
         let lh = line_height_internal(ttf, size) as i32;
-        let space_gid = ttf.char_to_glyph(b' ' as u32);
-        let space_adv = ttf.advance_width(space_gid) as u32;
-        let tab_advance = (space_adv * 4 * size as u32 / upm) as i32;
-        (ascent_px, lh, tab_advance)
+        (ascent_px, lh)
     };
+    let tab_advance = mgr.tab_advance(actual_font_id, size);
 
-    let mut cx = x;
+    // Pen position relative to x in 1/256 pixel. It is never rounded, so
+    // the distances between letters follow the design of the font.
+    let mut pen = 0i32;
+    let mut last = None;
     let mut cy = y;
 
     let col_a = ((color >> 24) & 0xFF) as u32;
@@ -894,45 +976,38 @@ pub fn draw_string_buf_clipped(
 
     for ch in drawable_chars(text) {
         if ch == '\n' {
-            cx = x;
+            pen = 0;
+            last = None;
             cy += lh;
             continue;
         }
-        if cx >= clip_r { continue; }
+        if x.saturating_add(pen >> 8) >= clip_r { continue; }
         if ch == '\t' {
-            cx += tab_advance;
+            pen += tab_advance;
+            last = None;
             continue;
         }
 
-        // Step 1: Get glyph ID from primary font
-        let primary_gid = match mgr.get_font_mut(actual_font_id) {
-            Some(f) => f.char_to_glyph_cached(ch as u32),
-            None => continue,
+        let (gid, render_font_id) = mgr.resolve(actual_font_id, ch);
+        pen += mgr.kern(last, ch, gid, render_font_id, size);
+        last = Some((ch, gid, render_font_id));
+        // Nearest quarter pixel. Cells of fixed-pitch fonts are whole pixels.
+        let (cx, phase) = if size <= MAX_PHASED_SIZE {
+            let quarters = (pen + PEN_ONE / 8) >> 6;
+            (x + (quarters >> 2), (quarters & 3) as u8)
+        } else {
+            (x + round_pen(pen), 0)
         };
 
-        let (gid, render_font_id) = if primary_gid == 0 {
-            mgr.missing_glyph(actual_font_id, ch)
-        } else {
-            (primary_gid, actual_font_id)
-        };
-
-        // A cache hit already includes the scaled advance of the resolved
-        // font, including fallback emoji. Avoid a second metrics lookup.
-        let cache_idx = mgr.find_cached(render_font_id, gid, size, subpixel);
-        let idx = if let Some(i) = cache_idx {
-            i
-        } else {
-            match mgr.rasterize_and_cache(render_font_id, gid, size, subpixel) {
-                Some(i) => i,
-                None => {
-                    // Spaces and other empty outlines can still move the pen.
-                    if let Some(ttf) = mgr.get_font(render_font_id) {
-                        let upm = (ttf.units_per_em as u32).max(1);
-                        let advance = ttf.advance_width(gid) as u32 * size as u32;
-                        cx += ((advance + upm / 2) / upm) as i32;
-                    }
-                    continue;
-                }
+        // The cached glyph includes the advance of the face that drew it.
+        let idx = match mgr.find_cached(render_font_id, gid, size, subpixel, phase)
+            .or_else(|| mgr.rasterize_and_cache(render_font_id, gid, size, subpixel, phase))
+        {
+            Some(i) => i,
+            None => {
+                // Spaces and other empty outlines can still move the pen.
+                pen += mgr.get_font_mut(render_font_id).map_or(0, |f| f.advance(gid, f.pen_scale(size)));
+                continue;
             }
         };
 
@@ -958,7 +1033,7 @@ pub fn draw_string_buf_clipped(
             }
         }
 
-        cx += glyph.advance as i32;
+        pen += glyph.advance;
     }
 }
 
@@ -1136,7 +1211,7 @@ fn subpixel_blend(
 fn concurrent_font_measure_and_draw() {
     use std::{sync::Barrier, thread};
 
-    let face = load_font_data(include_bytes!("../../../sysroot/System/fonts/andale-mono.ttf").to_vec());
+    let face = load_font_data(include_bytes!("../../../sysroot/System/fonts/jetbrains-mono.ttf").to_vec());
     assert_ne!(face, u32::MAX);
     let face = face as u16;
     let start = Barrier::new(6);
@@ -1165,11 +1240,59 @@ fn concurrent_font_measure_and_draw() {
 mod rendering_tests {
     use super::*;
 
+    const INTER: &[u8] = include_bytes!("../../../sysroot/System/fonts/inter-regular.ttf");
+    const MONO: &[u8] = include_bytes!("../../../sysroot/System/fonts/jetbrains-mono.ttf");
+    /// Widths in font units, calculated with HarfBuzz.
+    const KERNED: &[(&str, u32)] = &[
+        ("AVATAR", 7664), ("Type", 4793), ("To, We", 6664), ("LTV.", 4089), ("7. 11", 3735), ("Ärger Tür", 9147), ("Ты ГУ.", 6399),
+    ];
+
+    #[test]
+    fn kerning_and_fractional_advances_match_the_font() {
+        let id = load_font_data(INTER.to_vec()) as u16;
+        // At 2048 px one pixel is one font unit.
+        for (text, width) in KERNED { assert_eq!(measure_string(text, id, 2048).0, *width, "{text}"); }
+        // Rounding every advance would make ten letters several pixels off.
+        let ten = measure_string("nnnnnnnnnn", id, 2048).0;
+        assert_eq!(measure_string("nnnnnnnnnn", id, 13).0, (ten * 13 + 1024) / 2048);
+        unload_font(id);
+    }
+
+    #[test]
+    fn fixed_pitch_columns_are_whole_pixels() {
+        let id = load_font_data(MONO.to_vec()) as u16;
+        for size in 8..=32 {
+            let cell = measure_string("W", id, size).0;
+            for text in ["iiii", "AVAV", "To. ", "├──┤"] {
+                assert_eq!(measure_string(text, id, size).0, cell * 4, "{text} {size}");
+            }
+        }
+        unload_font(id);
+    }
+
+    #[test]
+    fn small_text_has_sharp_horizontal_strokes() {
+        let id = load_font_data(INTER.to_vec()) as u16;
+        for size in 11..=20 {
+            for letter in ["H", "z", "E"] {
+                let mut px = vec![0u32; 32 * 32];
+                draw_string_buf(px.as_mut_ptr(), 32, 32, 2, 0, u32::MAX, id, size, letter);
+                let rows: Vec<u32> = px.chunks_exact(32)
+                    .map(|r| r.iter().map(|p| p >> 24).max().unwrap()).collect();
+                let first = rows.iter().position(|&v| v > 0).unwrap();
+                let last = rows.iter().rposition(|&v| v > 0).unwrap();
+                // A blurred edge would start with a faint row.
+                assert!(rows[first] > 200 && rows[last] > 200, "{letter} {size}: {rows:?}");
+            }
+        }
+        unload_font(id);
+    }
+
     #[test]
     fn missing_ballot_box_uses_hollow_square_metrics_and_ink() {
         for bytes in [
-            &include_bytes!("../../../sysroot/System/fonts/sfpro.ttf")[..],
-            &include_bytes!("../../../sysroot/System/fonts/andale-mono.ttf")[..],
+            &include_bytes!("../../../sysroot/System/fonts/inter-regular.ttf")[..],
+            &include_bytes!("../../../sysroot/System/fonts/jetbrains-mono.ttf")[..],
         ] {
             let face = load_font_data(bytes.to_vec());
             assert_ne!(face, u32::MAX);
@@ -1192,7 +1315,7 @@ mod rendering_tests {
 
     #[test]
     fn bidi_controls_have_no_ink_or_advance() {
-        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/sfpro.ttf").to_vec());
+        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/inter-regular.ttf").to_vec());
         assert_ne!(font, u32::MAX);
         let id = font as u16;
         let plain = "Ready";
@@ -1254,7 +1377,7 @@ mod rendering_tests {
 
     #[test]
     fn caption_origin_centres_rendered_ink_at_odd_and_even_heights() {
-        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/sfpro.ttf").to_vec());
+        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/inter-regular.ttf").to_vec());
         assert_ne!(font, u32::MAX);
         for size in [11, 12, 13, 14, 15, 16, 18, 20, 24, 28] {
             let center = caption_center(font as u16, size);
@@ -1273,7 +1396,7 @@ mod rendering_tests {
 
     #[test]
     fn fractional_dpi_accents_and_clipped_multiline_text() {
-        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/sfpro.ttf").to_vec());
+        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/inter-regular.ttf").to_vec());
         assert_ne!(font, u32::MAX);
         let id = font as u16;
         for size in [12, 13, 14, 15, 16, 18, 20, 21, 24, 28] {

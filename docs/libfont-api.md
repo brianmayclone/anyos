@@ -17,7 +17,7 @@ System fonts are managed by the **fontd** daemon (`system/daemons/fontd/`). font
 2. **Compositor subscribes** to the `"fontd"` event channel before spawning fontd (avoids race)
 3. **fontd creates** the `"fontd"` channel and emits `EVT_FONTD_READY` (0x6000)
 4. **Compositor receives** the ready signal, then calls `font_init()`
-5. **`font_init()`** requests sfpro.ttf and andale-mono.ttf from fontd (immediate load)
+5. **`font_init()`** requests inter-regular.ttf and jetbrains-mono.ttf from fontd (immediate load)
 6. **Bold, thin, italic, emoji** are registered as lazy — loaded on first use
 
 ### Font loading flow
@@ -25,7 +25,7 @@ System fonts are managed by the **fontd** daemon (`system/daemons/fontd/`). font
 ```
 Client process                    fontd
      |                              |
-     |--- CMD_LOAD_BY_NAME -------->|   (filename in SHM, e.g. "sfpro.ttf")
+     |--- CMD_LOAD_BY_NAME -------->|   (filename in SHM, e.g. "inter-regular.ttf")
      |                              |
      |                         [check cache]
      |                              |--- cache hit: return existing SHM ID
@@ -49,7 +49,7 @@ Load a system font by filename from `/System/fonts/`.
 |-------|-------------|
 | evt[0] | `0x6001` |
 | evt[1] | requester sub_id (for directed response) |
-| evt[2] | shm_id containing filename (null-terminated, e.g. `"sfpro.ttf\0"`) |
+| evt[2] | shm_id containing filename (null-terminated, e.g. `"inter-regular.ttf\0"`) |
 
 #### CMD_LOAD_BY_PATH (0x6003)
 Load a font by absolute path (for user-installed fonts).
@@ -132,7 +132,7 @@ font::draw_string_buf(&mut pixels, 200, 30, 0, 0, 0xFFFFFFFF, 0, 13, "Hello, Wor
 
 Initialize the font subsystem. Loads `libfont.so` via `dl_open`, resolves symbols, and calls `font_init()` which:
 1. Connects to the `"fontd"` event channel
-2. Requests sfpro.ttf (ID 0) and andale-mono.ttf (ID 4) immediately via SHM
+2. Requests inter-regular.ttf (ID 0) and jetbrains-mono.ttf (ID 4) immediately via SHM
 3. Registers bold, thin, italic, and emoji as lazy (loaded on first use)
 4. Falls back to direct disk loading if fontd is not available
 5. Initializes gamma correction LUTs and auto-detects subpixel capability
@@ -263,17 +263,37 @@ Override the auto-detected subpixel rendering setting.
 
 | ID | Font | File | Size | Loading |
 |----|------|------|------|---------|
-| 0 | SF Pro | sfpro.ttf | 5.9 MB | Immediate (via fontd SHM) |
-| 1 | SF Pro Bold | sfpro-bold.ttf | 3.4 MB | Lazy (on first use) |
-| 2 | SF Pro Thin | sfpro-thin.ttf | 3.4 MB | Lazy |
-| 3 | SF Pro Italic | sfpro-italic.ttf | 3.3 MB | Lazy |
-| 4 | Andale Mono | andale-mono.ttf | 108 KB | Immediate (via fontd SHM) |
+| 0 | Inter | inter-regular.ttf | 0.4 MB | Immediate (via fontd SHM) |
+| 1 | Inter Bold | inter-bold.ttf | 0.4 MB | Lazy (on first use) |
+| 2 | Inter Light | inter-light.ttf | 0.4 MB | Lazy |
+| 3 | Inter Italic | inter-italic.ttf | 0.4 MB | Lazy |
+| 4 | JetBrains Mono | jetbrains-mono.ttf | 0.2 MB | Immediate (via fontd SHM) |
 | 5 | Noto Color Emoji | NotoColorEmoji.ttf | 11 MB | Lazy |
 
-**Immediate fonts** (sfpro + mono) are loaded at startup so text rendering works without delay.
+**Immediate fonts** (Inter + mono) are loaded at startup so text rendering works without delay.
 **Lazy fonts** are loaded on first access — bold when bold text is first rendered, emoji when an emoji glyph is first encountered.
 
 All fonts are served from fontd via shared memory. Each font file is read from disk exactly once, regardless of how many processes use it.
+
+Inter and Noto Color Emoji are used unchanged. JetBrains Mono is the variant
+without ligatures. All three are under the SIL Open Font License 1.1. The
+licence texts lie next to the fonts, the sources are listed in
+`third_party/ORIGINS.md`. Only add fonts that may be redistributed.
+
+## Text rendering
+
+- **Positions:** The pen keeps fractions of a pixel. Glyphs start at the nearest
+  quarter pixel up to 40 px and at whole pixels above. Widths from `measure()`
+  are rounded once per line, so measure a run as a whole instead of adding up
+  single characters.
+- **Fixed-pitch fonts** advance by whole pixels, so a column is `n` times the
+  width of one character.
+- **Kerning:** Pair adjustments of the GPOS `kern` feature (`kerning.rs`).
+- **Grid fitting:** Up to 48 px the baseline, x-height, cap height and horizontal
+  strokes are moved onto pixel rows (`grid_fit.rs`). Horizontal positions keep
+  the design of the font. Faces without Latin letters are left alone.
+- **Missing characters** come from the emoji font, then from the other system
+  face, for example box drawing in the interface font.
 
 ## Architecture
 
@@ -281,9 +301,9 @@ All fonts are served from fontd via shared memory. Each font file is read from d
                   ┌──────────┐
                   │  fontd   │  (system daemon, started by compositor)
                   │          │
-                  │ SHM pool │  sfpro.ttf → SHM #2
-                  │          │  andale-mono.ttf → SHM #4
-                  │          │  sfpro-bold.ttf → SHM #27 (lazy)
+                  │ SHM pool │  inter-regular.ttf → SHM #2
+                  │          │  jetbrains-mono.ttf → SHM #4
+                  │          │  inter-bold.ttf → SHM #27 (lazy)
                   └────┬─────┘
                        │ IPC (event channel "fontd")
           ┌────────────┼────────────┐

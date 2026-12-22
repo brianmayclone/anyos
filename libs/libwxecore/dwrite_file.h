@@ -10,7 +10,7 @@ static const void *const dw_file_methods[6], *const dw_loader_methods[7], *const
 static Object dw_file = {dw_file_methods, 1, NULL};
 static Object dw_loader = {dw_loader_methods, 1, NULL};
 static Object dw_stream = {dw_stream_methods, 1, NULL};
-static const uint16_t dw_path[] = L"C:\\Windows\\Fonts\\wxe-sfpro.ttf";
+static const uint16_t dw_path[] = L"C:\\Windows\\Fonts\\wxe-inter.ttf";
 static const unsigned char dw_file_key[] = {'S','F','P',1};
 
 static Hr dw_file_query(Object *o, const Guid *iid, void **out) {

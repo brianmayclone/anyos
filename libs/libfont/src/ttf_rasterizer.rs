@@ -8,6 +8,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 use super::ttf::{GlyphOutline, GlyphPoint};
+use super::grid_fit::VerticalFit;
 
 /// Rasterized glyph as a row-major 8-bit coverage bitmap.
 pub struct GlyphBitmap {
@@ -15,7 +16,6 @@ pub struct GlyphBitmap {
     pub height: u32,
     pub x_offset: i32,
     pub y_offset: i32,
-    pub advance: u32,
     pub coverage: Vec<u8>,
 }
 
@@ -34,25 +34,39 @@ fn fp_ceil(v: i32) -> i32 { (v + FP_ONE - 1) >> FP_SHIFT }
 #[derive(Clone)]
 struct Edge { x0: i32, y0: i32, x1: i32, y1: i32, winding: i32 }
 
-pub fn rasterize(outline: &GlyphOutline, size_px: u32, units_per_em: u16) -> Option<GlyphBitmap> {
-    rasterize_impl(outline, size_px, units_per_em, 1)
+/// Where and how a glyph is placed on the pixel grid.
+#[derive(Clone, Copy, Default)]
+pub struct Placement<'a> {
+    /// Offset to the right in 1/256 pixel, below one pixel.
+    pub shift: i32,
+    pub fit: Option<&'a VerticalFit>,
 }
 
-pub fn rasterize_subpixel(outline: &GlyphOutline, size_px: u32, units_per_em: u16) -> Option<GlyphBitmap> {
-    rasterize_impl(outline, size_px, units_per_em, 3)
+pub fn rasterize(outline: &GlyphOutline, size_px: u32, units_per_em: u16, at: Placement) -> Option<GlyphBitmap> {
+    rasterize_impl(outline, size_px, units_per_em, 1, at)
 }
 
-fn rasterize_impl(outline: &GlyphOutline, size_px: u32, units_per_em: u16, h_scale: u32) -> Option<GlyphBitmap> {
+pub fn rasterize_subpixel(outline: &GlyphOutline, size_px: u32, units_per_em: u16, at: Placement) -> Option<GlyphBitmap> {
+    rasterize_impl(outline, size_px, units_per_em, 3, at)
+}
+
+fn rasterize_impl(outline: &GlyphOutline, size_px: u32, units_per_em: u16, h_scale: u32, at: Placement) -> Option<GlyphBitmap> {
     if outline.points.is_empty() || outline.contour_ends.is_empty() { return None; }
     if units_per_em == 0 || size_px == 0 { return None; }
     let scale_fp = ((size_px as i64 * FP_ONE as i64 * FP_ONE as i64) / units_per_em as i64) as i32;
     if scale_fp == 0 { return None; }
     let scale_x_fp = scale_fp * h_scale as i32;
     let scale_y_fp = scale_fp;
-    let bbox_x_min = fp_mul(outline.x_min as i32, scale_x_fp);
-    let bbox_y_min = fp_mul(outline.y_min as i32, scale_y_fp);
-    let bbox_x_max = fp_mul(outline.x_max as i32, scale_x_fp);
-    let bbox_y_max = fp_mul(outline.y_max as i32, scale_y_fp);
+    let shift = at.shift * h_scale as i32;
+    let map_x = |x: i16| fp_mul(x as i32, scale_x_fp) + shift;
+    let map_y = |y: i16| match at.fit {
+        Some(fit) => fit.map(y as i32),
+        None => fp_mul(y as i32, scale_y_fp),
+    };
+    let bbox_x_min = map_x(outline.x_min);
+    let bbox_y_min = map_y(outline.y_min);
+    let bbox_x_max = map_x(outline.x_max);
+    let bbox_y_max = map_y(outline.y_max);
     let pad: i32 = 1;
     // LCD samples must start on an R subpixel and end on B, including
     // negative left bearings. Keep one full pixel for the FIR fringe.
@@ -70,7 +84,7 @@ fn rasterize_impl(outline: &GlyphOutline, size_px: u32, units_per_em: u16, h_sca
         let end = end_idx as usize;
         if end >= outline.points.len() || contour_start > end { contour_start = end + 1; continue; }
         let contour = &outline.points[contour_start..=end];
-        if contour.len() >= 2 { flatten_contour(contour, &mut edges, scale_x_fp, scale_y_fp); }
+        if contour.len() >= 2 { flatten_contour(contour, &mut edges, &map_x, &map_y); }
         contour_start = end + 1;
     }
     if edges.is_empty() { return None; }
@@ -86,15 +100,15 @@ fn rasterize_impl(outline: &GlyphOutline, size_px: u32, units_per_em: u16, h_sca
     }
     let offset_x = px_x_min;
     let coverage = rasterize_edges(&edges, width, height, offset_x);
-    Some(GlyphBitmap { width, height, x_offset: px_x_min, y_offset: px_y_max, advance: 0, coverage })
+    Some(GlyphBitmap { width, height, x_offset: px_x_min, y_offset: px_y_max, coverage })
 }
 
-fn flatten_contour(points: &[GlyphPoint], edges: &mut Vec<Edge>, scale_x: i32, scale_y: i32) {
+fn flatten_contour(points: &[GlyphPoint], edges: &mut Vec<Edge>, map_x: &dyn Fn(i16) -> i32, map_y: &dyn Fn(i16) -> i32) {
     let n = points.len();
     if n < 2 { return; }
     let mut scaled: Vec<(i32, i32, bool)> = Vec::with_capacity(n);
     for p in points {
-        scaled.push((fp_mul(p.x as i32, scale_x), fp_mul(p.y as i32, scale_y), p.on_curve));
+        scaled.push((map_x(p.x), map_y(p.y), p.on_curve));
     }
     let mut expanded: Vec<(i32, i32, bool)> = Vec::with_capacity(scaled.len() * 2);
     for i in 0..scaled.len() {
@@ -258,7 +272,7 @@ mod tests {
                 .map(|(x, y, on_curve)| GlyphPoint { x, y, on_curve }).to_vec(),
         };
         for scale in [1, 3] {
-            let bitmap = rasterize_impl(&arch, 12, 12, scale).unwrap();
+            let bitmap = rasterize_impl(&arch, 12, 12, scale, Placement::default()).unwrap();
             let ink = bitmap.coverage.iter().map(|&v| v as u32).sum::<u32>();
             assert!(ink.abs_diff(24 * 255 * scale) < 48 * scale, "ink {ink} scale {scale}");
         }
@@ -285,12 +299,12 @@ mod tests {
             points: [(-9, 0, true), (15, 56, false), (42, 0, true), (17, 7, false)]
                 .map(|(x, y, on_curve)| GlyphPoint { x, y, on_curve }).to_vec(),
         };
-        let expected = rasterize(&outline, 17, 64).unwrap().coverage;
+        let expected = rasterize(&outline, 17, 64, Placement::default()).unwrap().coverage;
         for _ in 0..4 {
             outline.points.rotate_left(1);
-            assert_eq!(rasterize(&outline, 17, 64).unwrap().coverage, expected);
+            assert_eq!(rasterize(&outline, 17, 64, Placement::default()).unwrap().coverage, expected);
         }
-        let lcd = rasterize_subpixel(&outline, 17, 64).unwrap();
+        let lcd = rasterize_subpixel(&outline, 17, 64, Placement::default()).unwrap();
         assert_eq!(lcd.x_offset % 3, 0);
         assert_eq!(lcd.width % 3, 0);
         assert!(lcd.x_offset < 0);

@@ -54,7 +54,7 @@ fn main() {
     name_label.set_dock(ui::DOCK_TOP);
     name_label.set_size(WIN_W, 40);
     name_label.set_margin(0, 28, 0, 0);
-    name_label.set_font(1); // SF Pro Bold
+    name_label.set_font(1); // Inter Bold
     name_label.set_font_size(28);
     name_label.set_text_color(tc.accent);
     name_label.set_text_align(ui::TEXT_ALIGN_CENTER);

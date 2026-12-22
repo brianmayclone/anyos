@@ -1967,7 +1967,7 @@ pub extern "C" fn anyui_canvas_copy_to(id: ControlId, dst: *mut u32, len: u32) -
 
 /// Draw text into a Canvas pixel buffer using the system font engine (libfont).
 ///
-/// - `font_id`: 0 = system, 1 = bold, 2 = thin, 3 = italic, 4 = mono (Andale Mono)
+/// - `font_id`: 0 = system, 1 = bold, 2 = thin, 3 = italic, 4 = mono (JetBrains Mono)
 /// - `size`: font size in pixels
 #[no_mangle]
 pub extern "C" fn anyui_canvas_draw_text(

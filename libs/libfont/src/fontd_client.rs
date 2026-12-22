@@ -40,7 +40,7 @@ fn ensure_connected() -> bool {
     }
 }
 
-/// Request a system font by filename (e.g. "sfpro.ttf") from fontd.
+/// Request a system font by filename (e.g. "inter-regular.ttf") from fontd.
 /// Returns the raw font data as a &'static [u8] slice (SHM-mapped, lives forever).
 /// Returns None if fontd is not running or the font can't be loaded.
 pub fn request_font(filename: &[u8]) -> Option<&'static [u8]> {

@@ -96,7 +96,7 @@ static Hr dw_design_metrics(Object *o, const uint16_t *ids, unsigned n, DwGlyphM
         // The default face has no vmtx. Use the same ascent and descent
         // as GetMetrics for synthesized vertical bearings.
         out[i] = (DwGlyphMetrics){g->left, g->width, g->width - g->left - (g->xmax - g->xmin),
-                                 1950 - g->ymax, 2444, 494 + g->ymin, 1950};
+                                 1984 - g->ymax, 2478, 494 + g->ymin, 1984};
     }
     return 0;
 }

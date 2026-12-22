@@ -8,6 +8,18 @@ Below are the upstream URLs and the commit hashes they were pinned to.
 | bearssl | https://www.bearssl.org/git/BearSSL | `3d9be2f60b7764e46836514bcd6e453abdfa864a` |
 | quake | https://github.com/id-Software/Quake | `bf4ac424ce754894ac8f1dae6a3981954bc9852d` |
 
+## Fonts
+
+The fonts in `sysroot/System/fonts` are unmodified release files under the
+SIL Open Font License 1.1. Their licence texts lie in the same directory and
+are part of the image.
+
+| File | Upstream file |
+|------|---------------|
+| `inter-*.ttf` | `extras/ttf/Inter-*.ttf` of [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) |
+| `jetbrains-mono.ttf` | `fonts/ttf/JetBrainsMonoNL-Regular.ttf` of [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) |
+| `NotoColorEmoji.ttf` | [Noto Emoji](https://github.com/googlefonts/noto-emoji) |
+
 ## Intel wireless firmware
 
 The four `iwlwifi-*.ucode` files in `sysroot/System/Drivers/wifi` match

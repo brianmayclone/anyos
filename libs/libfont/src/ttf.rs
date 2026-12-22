@@ -396,6 +396,16 @@ impl TtfFont {
         None
     }
 
+    /// Whether the `post` table declares one width for all glyphs.
+    pub fn is_fixed_pitch(&self) -> bool {
+        let d = &self.data;
+        (0..read_u16_be(d, 4) as usize).map(|i| 12 + i * 16)
+            .find(|&r| d.get(r..r + 4) == Some(b"post"))
+            .map(|r| read_u32_be(d, r + 8) as usize)
+            .and_then(|p| d.get(p.checked_add(12)?..p.checked_add(16)?))
+            .is_some_and(|v| v != [0; 4])
+    }
+
     pub fn char_to_glyph(&self, codepoint: u32) -> u16 {
         self.lookup_glyph(codepoint, self.cmap_subtables())
     }
@@ -919,7 +929,7 @@ mod probe_tests {
     // Re-map the local face's A to a private character. The probe must
     // discover it via cmap, without needing that character in a system face.
     fn remap(code: u32) -> TtfFont {
-        let mut face = TtfFont::parse_static(include_bytes!("../../../sysroot/System/fonts/andale-mono.ttf")).unwrap();
+        let mut face = TtfFont::parse_static(include_bytes!("../../../sysroot/System/fonts/jetbrains-mono.ttf")).unwrap();
         let glyph = face.char_to_glyph('A' as u32);
         assert_ne!(glyph, 0);
         let mut bytes = face.data.to_vec();

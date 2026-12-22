@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 pub fn generate(dir: &Path) {
-    let source = "../../sysroot/System/fonts/sfpro.ttf";
+    let source = "../../sysroot/System/fonts/inter-regular.ttf";
     println!("cargo:rerun-if-changed={source}");
     let font = TtfFont::parse(std::fs::read(source).expect("reading the default WXE font"))
         .expect("parsing the default WXE font");

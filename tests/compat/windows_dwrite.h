@@ -111,7 +111,7 @@ static int dw_test_custom(D2Object *factory, D2Object *loader, const void *key, 
 }
 static int test_dw_file(D2Object *factory, D2Object *face) {
     const unsigned local_id[] = {0xb2d9f3ec,0x4a11c9fe,0x62d8eca2,0xa2c0f708};
-    static const uint16_t expected[] = L"C:\\Windows\\Fonts\\wxe-sfpro.ttf";
+    static const uint16_t expected[] = L"C:\\Windows\\Fonts\\wxe-inter.ttf";
     uint16_t path[64];
     D2Object *file, *loader, *local, *stream;
     unsigned n = 0, bytes, len, type, kind;
@@ -199,7 +199,7 @@ static int test_dwrite_services(D2Object *f) {
         D2_FN(fonts,3,unsigned)(fonts) != 1 ||
         D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"Sans",&index,&exists) ||
         index || !exists ||
-        D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"sf PRO",&index,&exists) ||
+        D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"iNTER",&index,&exists) ||
         index || !exists ||
         D2_FN(fonts,4,unsigned,unsigned,D2Object **)(fonts,index,&family) || !family ||
         D2_FN(family,6,unsigned,D2Object **)(family,&names) || !names ||
@@ -217,7 +217,7 @@ static int test_dwrite_services(D2Object *f) {
         !exists || info != names) return 0;
     D2_DROP(info);
     D2_FN(font,11,void,void *)(font,metrics);
-    if (metrics[0] != 2048 || metrics[1] != 1950 || metrics[2] != 494) return 0;
+    if (metrics[0] != 2048 || metrics[1] != 1984 || metrics[2] != 494) return 0;
     D2_DROP(font);
     D2_DROP(names);
     D2_DROP(family);
@@ -245,9 +245,9 @@ static int test_dwrite_services(D2Object *f) {
     if (D2_FN(face,11,unsigned,const unsigned *,unsigned,uint16_t *)(face,chars,2,ids) ||
         !ids[0] || ids[1] ||
         D2_FN(face,10,unsigned,const uint16_t *,unsigned,int *,int)(face,ids,1,glyph,0) ||
-        // The installed face has glyph A bounds (25, 0) to (1276, 1443).
-        glyph[1] - glyph[0] - glyph[2] != 1251 || glyph[3] != 507 ||
-        glyph[4] - glyph[3] - glyph[5] != 1443 || glyph[6] != 1950 || !test_gdi_glyphs(dc, ids[0], glyph[1]) ||
+        // The installed face has glyph A bounds (52, 0) to (1361, 1490).
+        glyph[1] - glyph[0] - glyph[2] != 1309 || glyph[3] != 494 ||
+        glyph[4] - glyph[3] - glyph[5] != 1490 || glyph[6] != 1984 || !test_gdi_glyphs(dc, ids[0], glyph[1]) ||
         D2_DROP(target)) return 0;
     const unsigned char *table;
     void *ctx;
@@ -294,7 +294,7 @@ static int test_dw_factory3(D2Object *base) {
         float scale;
         if (D2_FN(fallback, 3, unsigned, D2Object *, unsigned, unsigned, D2Object *, const uint16_t *,
                   unsigned, unsigned, unsigned, unsigned *, D2Object **, float *)
-                (fallback, &source, pos, 4 - pos, fonts, L"SF Pro", 400, 0, 5, &n, &font, &scale) ||
+                (fallback, &source, pos, 4 - pos, fonts, L"Inter", 400, 0, 5, &n, &font, &scale) ||
             n != 2 || scale != 1.f || !!font != (pos == 0)) return 0;
         if (font) D2_DROP(font);
     }

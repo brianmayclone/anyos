@@ -6,7 +6,7 @@
 //! Load a font by filename from `/System/fonts/`.
 //!   evt[0] = 0x6001
 //!   evt[1] = requester sub_id
-//!   evt[2] = shm_id containing filename (null-terminated, e.g. "sfpro.ttf\0")
+//!   evt[2] = shm_id containing filename (null-terminated, e.g. "inter-regular.ttf\0")
 //!   evt[3] = 0
 //!   evt[4] = 0
 //!

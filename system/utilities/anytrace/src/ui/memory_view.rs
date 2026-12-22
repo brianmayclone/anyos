@@ -17,7 +17,7 @@ impl MemoryView {
         let editor = ui::TextEditor::new(800, 600);
         editor.set_dock(ui::DOCK_FILL);
         editor.set_read_only(true);
-        // Use monospace font (font_id 4 = Andale Mono)
+        // Use monospace font (font_id 4 = JetBrains Mono)
         editor.set_font(4);
 
         Self {

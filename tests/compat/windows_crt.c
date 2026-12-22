@@ -56,7 +56,7 @@ WIN64 int test_EnumFontFamiliesExW(uintptr_t, const uint8_t *, EnumProc, uintptr
 static WIN64 int font(const uint8_t *info, const int *metrics, unsigned type, uintptr_t arg) {
     assert(arg == 0x1234567887654321ULL && type == 4);
     assert(metrics[0] == 14 && metrics[1] + metrics[2] == metrics[0]);
-    assert(test_wcscmp((const W *)(info + 28), u"SF Pro") == 0);
+    assert(test_wcscmp((const W *)(info + 28), u"Inter") == 0);
     return 17;
 }
 

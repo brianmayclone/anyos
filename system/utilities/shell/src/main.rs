@@ -773,7 +773,7 @@ fn main() {
     window::set_menu(win_id, data);
 
     // Load monospace font
-    let mono_font_id = window::font_load("/System/fonts/andale-mono.ttf").unwrap_or(0) as u16; // fallback to system font 0
+    let mono_font_id = window::font_load("/System/fonts/jetbrains-mono.ttf").unwrap_or(0) as u16; // fallback to system font 0
 
     let mut font_size_idx = DEFAULT_FONT_SIZE_IDX;
     let mut font = FontMetrics::measure(mono_font_id, FONT_SIZES[font_size_idx]);

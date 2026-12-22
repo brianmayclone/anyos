@@ -5,7 +5,7 @@
 void mainCRTStartup(void) {
     HDC dc = CreateCompatibleDC(NULL);
     HFONT font = CreateFontW(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
-                             0, 0, DEFAULT_QUALITY, 0, L"SF Pro");
+                             0, 0, DEFAULT_QUALITY, 0, L"Inter");
     if (!dc || !font || !SelectObject(dc, font)) ExitProcess(1);
     SCRIPT_CACHE cache = NULL;
     SCRIPT_ANALYSIS a = {0};

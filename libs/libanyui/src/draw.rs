@@ -291,7 +291,7 @@ unsafe fn cstr_eq(strtab: *const u8, offset: usize, name: &[u8]) -> bool {
 
 // ── Constants ───────────────────────────────────────────────────────
 
-/// Default system font (sfpro.ttf, ID 0).
+/// Default system font (inter-regular.ttf, ID 0).
 const DEFAULT_FONT_ID: u16 = 0;
 const DEFAULT_FONT_SIZE: u16 = 13;
 

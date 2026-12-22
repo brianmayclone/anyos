@@ -60,7 +60,7 @@ static Hr dw_find_name(Object *obj, const uint16_t *name, unsigned *index, int *
     if (!name || !index || !exists) return BAD_ARG;
     // Resolve the generic Sans family to the installed system sans face.
     // Keep its actual family name in the returned localized strings.
-    const uint16_t *expected = obj == &dw_fonts ? L"sf pro" : L"en-us";
+    const uint16_t *expected = obj == &dw_fonts ? L"inter" : L"en-us";
     if (obj == &dw_fonts && (name[0] == 's' || name[0] == 'S') &&
         (name[1] == 'a' || name[1] == 'A')) expected = L"sans";
     *index = UINT32_MAX;
@@ -99,7 +99,7 @@ static Hr dw_get_family_name(Object *obj, unsigned i, uint16_t *out, unsigned ca
     unsigned len;
     if (!out || dw_name_size(obj, i, &len)) return BAD_ARG;
     if (cap <= len) return 0x8007007a;
-    const uint16_t *s = obj == &dw_styles ? L"Regular" : L"SF Pro";
+    const uint16_t *s = obj == &dw_styles ? L"Regular" : L"Inter";
     for (unsigned j = 0; j <= len; j++) out[j] = s[j];
     return 0;
 }
@@ -134,11 +134,11 @@ static Hr dw_font_info(Object *obj, unsigned what, void **out, int *exists) {
     default: *exists = 0; return 0;
     }
 }
-// Default instance of the bundled System/fonts/sfpro.ttf. Units per em
+// Default instance of the bundled System/fonts/inter-regular.ttf. Units per em
 // come from head, vertical metrics from OS/2 and underline from post.
 static void dw_font_metrics(Object *obj, int16_t *out) {
     (void)obj;
-    static const int16_t metrics[] = {2048,1950,494,0,1443,1040,-310,120,620,120};
+    static const int16_t metrics[] = {2048,1984,494,0,1490,1118,-348,140,671,140};
     if (out) for (unsigned i = 0; i < 10; i++) out[i] = metrics[i];
 }
 static unsigned dw_normal_weight(Object *obj) { (void)obj; return 400; }

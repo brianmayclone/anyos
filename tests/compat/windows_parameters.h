@@ -196,8 +196,8 @@ static int test_parameters(void) {
             !data[6] || data[10] != 400 || data[count - 1])
             return 0;
         const unsigned char *family = (const unsigned char *)(data + 13);
-        for (unsigned j = 0; j < sizeof("SF Pro"); ++j) {
-            if (family[i ? j : 2 * j] != "SF Pro"[j] || (!i && family[2 * j + 1]))
+        for (unsigned j = 0; j < sizeof("Inter"); ++j) {
+            if (family[i ? j : 2 * j] != "Inter"[j] || (!i && family[2 * j + 1]))
                 return 0;
         }
     }

@@ -58,7 +58,7 @@ fn render() {
 
     // Font name header
     let name = if a.font_name.is_empty() {
-        "System Font (SF Pro)"
+        "System Font (Inter)"
     } else {
         &a.font_name
     };

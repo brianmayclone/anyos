@@ -1709,6 +1709,11 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E rm -rf
     "${SYSROOT_DIR}/Applications/ASL Manager.app"
     "${SYSROOT_DIR}/Applications/ASL Console.app"
+    ${SYSROOT_DIR}/System/fonts/sfpro.ttf
+    ${SYSROOT_DIR}/System/fonts/sfpro-bold.ttf
+    ${SYSROOT_DIR}/System/fonts/sfpro-thin.ttf
+    ${SYSROOT_DIR}/System/fonts/sfpro-italic.ttf
+    ${SYSROOT_DIR}/System/fonts/andale-mono.ttf
     ${SYSROOT_DIR}/System/etc/asl/toolchains
     ${SYSROOT_DIR}/System/etc/svc/asld
     ${SYSROOT_DIR}/System/bin/asld
@@ -1722,11 +1727,11 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E touch ${SYSROOT_DIR}/.stamp
   DEPENDS ${CMAKE_SOURCE_DIR}/sysroot ${PROFILE_ART}
           ${CMAKE_SOURCE_DIR}/sysroot/System/translations/de.json
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/sfpro.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/sfpro-bold.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/sfpro-thin.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/sfpro-italic.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/andale-mono.ttf
+          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-regular.ttf
+          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-bold.ttf
+          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-light.ttf
+          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-italic.ttf
+          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/jetbrains-mono.ttf
           ${CMAKE_SOURCE_DIR}/sysroot/media/wallpapers/default.png
           ${CMAKE_SOURCE_DIR}/sysroot/media/wallpapers
           ${CMAKE_SOURCE_DIR}/sysroot/System/users/wallpapers

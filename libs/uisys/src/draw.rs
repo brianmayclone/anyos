@@ -159,7 +159,7 @@ fn dll_load(path: &[u8]) -> u64 {
 
 // ── TTF rendering via libfont DLL ───────────────────────────────────
 
-/// Default system font (sfpro.ttf, ID 0) and size for proportional text.
+/// Default system font (inter-regular.ttf, ID 0) and size for proportional text.
 const DEFAULT_FONT_ID: u16 = 0;
 const DEFAULT_FONT_SIZE: u16 = 13;
 

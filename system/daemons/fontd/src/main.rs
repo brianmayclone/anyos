@@ -1,7 +1,7 @@
 //! fontd — Font server daemon for anyOS.
 //!
 //! Loads TTF/OTF font files into shared memory on demand. Clients request
-//! a font by filename (e.g. `"sfpro.ttf"`), fontd loads it from
+//! a font by filename (e.g. `"inter-regular.ttf"`), fontd loads it from
 //! `/System/fonts/` into SHM and returns the SHM ID. All subsequent
 //! requests for the same file return the cached SHM — the font data
 //! is loaded exactly once and shared across all processes.

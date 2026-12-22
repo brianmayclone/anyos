@@ -176,7 +176,7 @@ fn bench_file_open_close(state: &mut BenchState, hz: u32) {
     let iters = 100u32;
     let t0 = ticks_now();
     for _ in 0..iters {
-        let fd = fs::open("/System/fonts/sfpro.ttf", 0);
+        let fd = fs::open("/System/fonts/inter-regular.ttf", 0);
         if fd != u32::MAX {
             fs::close(fd);
         }
@@ -194,7 +194,7 @@ fn bench_file_read_small(state: &mut BenchState, hz: u32) {
     let mut buf = [0u8; 4096];
     let t0 = ticks_now();
     for _ in 0..iters {
-        let fd = fs::open("/System/fonts/sfpro.ttf", 0);
+        let fd = fs::open("/System/fonts/inter-regular.ttf", 0);
         if fd != u32::MAX {
             fs::read(fd, &mut buf);
             fs::close(fd);
@@ -208,13 +208,13 @@ fn bench_file_read_small(state: &mut BenchState, hz: u32) {
 }
 
 fn bench_file_read_large(state: &mut BenchState, hz: u32) {
-    log!("=== Test: File read large (sfpro.ttf ~166 KiB) ===");
+    log!("=== Test: File read large (inter-regular.ttf ~400 KiB) ===");
     let iters = 10u32;
     let mut buf = [0u8; 8192];
     let mut total_bytes = 0u64;
     let t0 = ticks_now();
     for _ in 0..iters {
-        let fd = fs::open("/System/fonts/sfpro.ttf", 0);
+        let fd = fs::open("/System/fonts/inter-regular.ttf", 0);
         if fd != u32::MAX {
             loop {
                 let n = fs::read(fd, &mut buf);
@@ -387,7 +387,7 @@ fn stress_iteration(_hz: u32) -> (u32, u32) {
 
     // 2. File operations: open + read + close
     for _ in 0..10 {
-        let fd = fs::open("/System/fonts/sfpro.ttf", 0);
+        let fd = fs::open("/System/fonts/inter-regular.ttf", 0);
         calls += 1;
         if fd != u32::MAX {
             let mut buf = [0u8; 512];

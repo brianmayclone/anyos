@@ -28,6 +28,8 @@ pub(crate) mod syscall;
 pub(crate) mod ttf;
 pub(crate) mod cff;
 mod ttf_rasterizer;
+mod grid_fit;
+mod kerning;
 pub(crate) mod inflate;
 pub(crate) mod png_decode;
 pub(crate) mod font_manager;
@@ -40,11 +42,11 @@ pub(crate) mod fontd_client;
 // ── System font paths (loaded at runtime via fontd or disk fallback) ────
 
 const FONT_PATHS: [&[u8]; 6] = [
-    b"/System/fonts/sfpro.ttf",
-    b"/System/fonts/sfpro-bold.ttf",
-    b"/System/fonts/sfpro-thin.ttf",
-    b"/System/fonts/sfpro-italic.ttf",
-    b"/System/fonts/andale-mono.ttf",
+    b"/System/fonts/inter-regular.ttf",
+    b"/System/fonts/inter-bold.ttf",
+    b"/System/fonts/inter-light.ttf",
+    b"/System/fonts/inter-italic.ttf",
+    b"/System/fonts/jetbrains-mono.ttf",
     b"/System/fonts/NotoColorEmoji.ttf",
 ];
 

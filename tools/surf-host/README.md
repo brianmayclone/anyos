@@ -7,7 +7,7 @@ Standalone Linux-Build der anyOS Surf Rendering-Engine. Rendert Webseiten mit de
 - **Identische Rendering-Pipeline** wie anyOS Surf (libwebview, libfont, libjs)
 - **HTTP/HTTPS** mit TLS (via ureq + rustls)
 - **Bild-Dekodierung**: PNG, JPEG, GIF, BMP, ICO (via image Crate), SVG (via resvg)
-- **Font-Rendering**: Eingebettete SF Pro Fonts mit Greyscale-Antialiasing
+- **Font-Rendering**: Eingebettete Inter Fonts mit Greyscale-Antialiasing
 - **JavaScript-Ausfuehrung**: Vollstaendige JS-Engine (libjs)
 - **CSS**: Cascade, Selectors, Flexbox, Grid, Table-Layout
 - **DOM-basierte Ressourcenerkennung**: CSS, Bilder, @font-face, @import — identisch zu anyOS Surf

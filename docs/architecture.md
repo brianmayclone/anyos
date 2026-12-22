@@ -937,7 +937,7 @@ The **fontd** daemon (`system/daemons/fontd/`) loads TTF font files from `/Syste
 
 **Caching:** fontd maintains a 64-slot path→SHM cache. Once loaded, a font's SHM persists for the lifetime of fontd. Repeated requests return the cached SHM ID instantly.
 
-**Lazy loading:** Only sfpro.ttf (5.9 MB) and andale-mono.ttf (108 KB) are loaded at boot. Bold, thin, italic, and emoji (total ~21 MB) are loaded on first use.
+**Lazy loading:** Only inter-regular.ttf (0.4 MB) and jetbrains-mono.ttf (0.2 MB) are loaded at boot. Bold, thin, italic, and emoji (total ~12 MB) are loaded on first use.
 
 ---
 
@@ -1110,7 +1110,7 @@ See [libimage API](libimage-api.md) for the complete reference.
 
 ### libfont.so
 
-TrueType font rendering with greyscale and LCD subpixel anti-aliasing. System fonts (SF Pro family + Andale Mono, ~17 MiB) are embedded in `.rodata` via `include_bytes!()`, so the font data is shared read-only across all processes — zero disk I/O at init, zero per-process memory duplication.
+TrueType font rendering with greyscale and LCD subpixel anti-aliasing. System fonts (Inter family + JetBrains Mono, ~17 MiB) are embedded in `.rodata` via `include_bytes!()`, so the font data is shared read-only across all processes — zero disk I/O at init, zero per-process memory duplication.
 
 Loaded on demand via `SYS_DLL_LOAD` when first needed. Custom fonts can still be loaded from disk via `font_load()`.
 

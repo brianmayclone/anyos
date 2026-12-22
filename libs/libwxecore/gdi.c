@@ -1719,7 +1719,7 @@ static int font_read(Handle file, void *out, unsigned count) {
 // TrueType directory offsets and lengths are big-endian. The caller
 // passes the four tag bytes in memory order (e.g. 0x64616568 for head).
 unsigned wxe_font_data(uint32_t tag, uint32_t offset, void *out, unsigned count) {
-  Handle file = CreateFileW(u"C:\\Windows\\Fonts\\wxe-sfpro.ttf", 0x80000000u, 1, NULL, 3, 0, 0);
+  Handle file = CreateFileW(u"C:\\Windows\\Fonts\\wxe-inter.ttf", 0x80000000u, 1, NULL, 3, 0, 0);
   if (file == UINTPTR_MAX || !file) return UINT32_MAX;
   unsigned result = UINT32_MAX;
   uint64_t size;
@@ -1763,7 +1763,7 @@ EXPORT unsigned GetFontData(Handle dc, uint32_t tag, uint32_t offset,
 // GetObject reports a logical font request. GetTextFace reports the
 // physical family selected by the single-font WXE text renderer.
 static int text_face(Handle id, int count, void *out, int wide) {
-  static const char family[] = "SF Pro";
+  static const char family[] = "Inter";
   if (!context(id)) {
     SetLastError(6);
     return 0;
@@ -1784,7 +1784,7 @@ EXPORT int GetTextFaceW(Handle id, int count, uint16_t *out) {
 EXPORT int GetTextFaceA(Handle id, int count, char *out) {
   return text_face(id, count, out, 0);
 }
-// The WXE text host renders with anyOS font 0. Its SF Pro OS/2 table
+// The WXE text host renders with anyOS font 0. Its Inter OS/2 table
 // supplies the Unicode ranges and code pages. FONTSIGNATURE reserves
 // bit 127 for the Unicode signature marker.
 EXPORT int GetTextCharsetInfo(Handle id, uint32_t *signature, unsigned flags) {
@@ -1794,7 +1794,7 @@ EXPORT int GetTextCharsetInfo(Handle id, uint32_t *signature, unsigned flags) {
     return 1; // DEFAULT_CHARSET
   }
   static const uint32_t ranges[6] = {
-    0xe10002ff, 0x5241ecff, 0x04008020, 0x80000000, 0x6000019f, 0
+    0xe0000aff, 0x5200a1ff, 0x00000021, 0x80000000, 0x0000019f, 0
   };
   if (signature)
     __builtin_memcpy(signature, ranges, sizeof ranges);
@@ -1846,27 +1846,27 @@ static int font_units(int units, int em) {
   return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
 }
 static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) {
-  static const char *const names[] = {"SF Pro", "SF Pro", "Regular", "SF Pro"};
+  static const char *const names[] = {"Inter", "Inter", "Regular", "Inter"};
   union { OutlineW w; OutlineA a; uint8_t data[320]; } result = {0};
   TextMetrics tm;
   if (!GetTextMetricsW(id, &tm)) return 0;
   Object *font = context(id)->selected[FONT];
-  // SF Pro Regular: head, hhea, OS/2 and post. A negative LOGFONT
+  // Inter Regular: head, hhea, OS/2 and post. A negative LOGFONT
   // height specifies an em size, a positive height the full cell.
-  int em = font->requested_height < 0 ? tm.height : (tm.height * 2048 + 1222) / 2444;
+  int em = font->requested_height < 0 ? tm.height : (tm.height * 2048 + 1239) / 2478;
   OutlineBody body = {
       .selection = 64, .rise = 1, .em = 2048,
-      .ascent = font_units(1950, em), .descent = font_units(-494, em),
-      .cap = font_units(1443, em), .xheight = font_units(1040, em),
-      .box = {font_units(-810, em), font_units(2559, em),
-              font_units(5299, em), font_units(-1146, em)},
-      .mac_ascent = font_units(1950, em), .mac_descent = font_units(-494, em), .min_ppem = 3,
-      .sub_size = {font_units(650, em), font_units(600, em)},
-      .sub_offset = {0, font_units(75, em)},
-      .super_size = {font_units(650, em), font_units(600, em)},
-      .super_offset = {0, font_units(350, em)},
-      .strike_size = font_units(120, em), .strike_pos = font_units(620, em),
-      .underline_size = font_units(120, em), .underline_pos = font_units(-310, em)};
+      .ascent = font_units(1984, em), .descent = font_units(-494, em),
+      .cap = font_units(1490, em), .xheight = font_units(1118, em),
+      .box = {font_units(-1513, em), font_units(2269, em),
+              font_units(5290, em), font_units(-660, em)},
+      .mac_ascent = font_units(1984, em), .mac_descent = font_units(-494, em), .min_ppem = 3,
+      .sub_size = {font_units(1331, em), font_units(1229, em)},
+      .sub_offset = {0, font_units(154, em)},
+      .super_size = {font_units(1331, em), font_units(1229, em)},
+      .super_offset = {0, font_units(717, em)},
+      .strike_size = font_units(140, em), .strike_pos = font_units(671, em),
+      .underline_size = font_units(140, em), .underline_pos = font_units(-348, em)};
   if (wide) {
     result.w.metrics = tm;
     result.w.body = body;
@@ -2454,8 +2454,8 @@ EXPORT int EnumFontFamiliesExW(Handle dc, const LogicalFont *query,
                               FamilyVisitor visit, intptr_t data, unsigned flags) {
   if (!query || !visit || flags || !context(dc)) return 0;
   FamilyInfo info = {
-    .font = {.height = 16, .weight = 400, .pitch = 0x22, .face = L"SF Pro"},
-    .full = L"SF Pro", .style = L"Regular"
+    .font = {.height = 16, .weight = 400, .pitch = 0x22, .face = L"Inter"},
+    .full = L"Inter", .style = L"Regular"
   };
   int named = query->face[0] != 0;
   if (named) {

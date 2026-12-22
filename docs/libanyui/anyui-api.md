@@ -712,7 +712,7 @@ fn draw_ellipse(&self, cx: i32, cy: i32, rx: i32, ry: i32, color: u32)
 fn fill_ellipse(&self, cx: i32, cy: i32, rx: i32, ry: i32, color: u32)
 fn flood_fill(&self, x: i32, y: i32, color: u32)
 fn draw_text(&self, x: i32, y: i32, color: u32, font_id: u32, size: u16, text: &str)
-             // font_id: 0=system, 1=bold, 2=thin, 3=italic, 4=mono (Andale Mono)
+             // font_id: 0=system, 1=bold, 2=thin, 3=italic, 4=mono (JetBrains Mono)
 
 // Buffer access
 fn get_buffer(&self) -> *mut u32       // Raw ARGB pixel buffer

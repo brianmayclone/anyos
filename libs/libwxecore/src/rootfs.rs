@@ -3664,8 +3664,8 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
 
     // Make the installed native font available inside the Windows file
     // namespace. Images without this optional font can still run WXE.
-    let native_font = "/System/fonts/sfpro.ttf";
-    let guest_font = join(&config.drive_c, "Windows/Fonts/wxe-sfpro.ttf");
+    let native_font = "/System/fonts/inter-regular.ttf";
+    let guest_font = join(&config.drive_c, "Windows/Fonts/wxe-inter.ttf");
     if path_exists(native_font) && !path_exists(&guest_font) {
         ok &= fs::read_to_vec(native_font)
             .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());

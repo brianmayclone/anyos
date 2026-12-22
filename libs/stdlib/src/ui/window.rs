@@ -34,7 +34,7 @@ pub const WIN_FLAG_SCALE_CONTENT: u32 = 0x80;
 pub const WIN_FLAG_NO_MOVE: u32 = 0x100;
 pub const WIN_FLAG_ALPHA_HIT_TEST: u32 = 0x800;
 
-/// System font — regular weight (SF Pro).
+/// System font — regular weight (Inter).
 pub const FONT_REGULAR: u16 = 0;
 /// System font — bold weight.
 pub const FONT_BOLD: u16 = 1;
@@ -554,7 +554,7 @@ pub fn fill_rect(window_id: u32, x: i16, y: i16, w: u16, h: u16, color: u32) -> 
     0
 }
 
-/// Draw text using the system TTF font (sfpro.ttf at 13px).
+/// Draw text using the system TTF font (inter-regular.ttf at 13px).
 pub fn draw_text(window_id: u32, x: i16, y: i16, color: u32, text: &str) -> u32 {
     let win = match find_win(window_id) {
         Some(w) => w,

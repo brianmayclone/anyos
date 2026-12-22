@@ -1152,7 +1152,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 format[8..12].copy_from_slice(&210u32.to_le_bytes());
                 for (dst, unit) in format[22..]
                     .chunks_exact_mut(2)
-                    .zip("SF Pro".encode_utf16())
+                    .zip("Inter".encode_utf16())
                 {
                     dst.copy_from_slice(&unit.to_le_bytes());
                 }
