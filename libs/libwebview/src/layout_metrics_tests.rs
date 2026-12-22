@@ -19,6 +19,21 @@ fn text_rect(b: &LayoutBox, text: &str) -> Option<(i32, i32, i32, i32)> {
 }
 
 #[test]
+fn absolute_inline_label_starts_after_icon_and_own_margin() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body{margin:0}
+      main{position:relative;padding-left:8px}
+      span{display:inline-block;height:17px}
+      #icon{width:20px}
+      #label{position:absolute;margin-left:12px}
+      #end{position:absolute;right:2px;width:10px}
+    </style><main><span id=icon></span><span id=label>Settings</span><span id=end></span></main>"#);
+    assert_eq!(rect(&view, "icon").0, 8);
+    assert_eq!(rect(&view, "label").0, 40);
+    assert_eq!(rect(&view, "end").0, 288);
+}
+
+#[test]
 fn explicit_table_width_bounds_auto_columns_with_percentage_controls() {
     let mut view = WebView::new_headless(1280, 720);
     view.set_html_no_js(r#"<style>

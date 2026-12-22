@@ -2158,7 +2158,7 @@ fn resolve_absolute_alignment_rec(
                             cb_start_abs + cb_size - end - *size - *margin_end
                         } else {
                             let available = static_size.max(0);
-                            static_start_abs
+                            static_start_abs + *margin_start
                                 + self_alignment_offset(
                                     normal_start_align,
                                     available,
@@ -2888,6 +2888,8 @@ pub(super) fn layout_children_ex_with_budget(
             let mut chunk_start = run_start;
             let oof_static_x = bw + parent.padding.left;
             let oof_static_w = flow_width.max(0);
+            let mut last_inline = None;
+            let mut inline_anchors = Vec::new();
             while i < child_ids.len() {
                 let sid = child_ids[i];
                 let ss = &styles[sid];
@@ -2902,12 +2904,25 @@ pub(super) fn layout_children_ex_with_budget(
                     continue;
                 }
                 if matches!(ss.position, Position::Absolute | Position::Fixed) {
+                    if matches!(ss.display, Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
+                        && ss.left_offset.is_none() && ss.left_calc.is_none()
+                        && ss.right_offset.is_none() && ss.right_calc.is_none()
+                    {
+                        if let Some(previous) = last_inline {
+                            inline_anchors.push((deferred_abs.len(), previous));
+                        }
+                    }
                     deferred_abs.push((sid, oof_static_x, cursor_y, oof_static_w, 0));
                     i += 1;
                     continue;
                 }
                 if is_block_level(dom, sid, ss) {
                     break;
+                }
+                if matches!(&dom.get(sid).node_type, crate::dom::NodeType::Element { .. })
+                    || matches!(&dom.get(sid).node_type, crate::dom::NodeType::Text(t) if !t.trim().is_empty())
+                {
+                    last_inline = Some(sid);
                 }
                 i += 1;
             }
@@ -3022,6 +3037,25 @@ pub(super) fn layout_children_ex_with_budget(
                 }
                 placed.y = cursor_y;
                 cursor_y += h;
+            }
+            // The static position of an out-of-flow inline follows its
+            // preceding fragment on the actual line, after line wrapping
+            // and alignment. The positioned child itself takes no space.
+            if !inline_anchors.is_empty() {
+                let mut ends = alloc::collections::BTreeMap::new();
+                for line in &line_boxes {
+                    for child in &line.children {
+                        if let Some(id) = child.node_id {
+                            ends.insert(id, (line.x + child.x + child.width + child.margin.right, line.y));
+                        }
+                    }
+                }
+                for (index, previous) in inline_anchors {
+                    if let Some(&(x, y)) = ends.get(&previous) {
+                        deferred_abs[index].1 = x;
+                        deferred_abs[index].2 = y;
+                    }
+                }
             }
             can_collapse_top &= line_boxes.is_empty();
             if parent.children.is_empty() {
