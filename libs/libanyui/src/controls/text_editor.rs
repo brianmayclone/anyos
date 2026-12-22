@@ -171,6 +171,18 @@ struct LineHighlight {
     color: u32,
 }
 
+/// Marks beside the line numbers. They can be combined.
+pub const MARK_SET: u32 = 1;
+/// A mark that has no effect at the moment.
+pub const MARK_IDLE: u32 = 2;
+/// The mark has a condition.
+pub const MARK_CONDITION: u32 = 4;
+/// The line that comes next in a stopped program.
+pub const MARK_HERE: u32 = 8;
+/// The line that called the one above it on the stack.
+pub const MARK_CALLER: u32 = 16;
+const MARK_COLUMN: u32 = 18;
+
 /// A diagnostic range rendered as a colored underline and gutter marker.
 struct DiagnosticMark {
     line: usize,
@@ -197,6 +209,8 @@ pub struct TextEditor {
     selection: Option<Selection>,
     syntax: Option<SyntaxDef>,
     pub(crate) show_line_numbers: bool,
+    marks: Option<Vec<(u32, u32)>>,
+    clicked_mark: Option<usize>,
     gutter_width: u32,
     pub(crate) line_height: u32,
     pub(crate) tab_width: u32,
@@ -254,6 +268,67 @@ impl TextEditor {
             pointer: (0, 0),
             goal: None,
             typed: None,
+            marks: None,
+            clicked_mark: None,
+        }
+    }
+
+    /// Shows marks for lines and gives them their own column. A click there
+    /// calls the click handler instead of moving the caret.
+    pub fn set_marks(&mut self, marks: Vec<(u32, u32)>) {
+        self.marks = Some(marks);
+        self.update_gutter_width();
+        self.base.mark_dirty();
+    }
+
+    pub fn take_clicked_mark(&mut self) -> Option<u32> {
+        self.clicked_mark.take().map(|row| row as u32)
+    }
+
+    fn mark_column(&self) -> u32 {
+        if self.marks.is_some() && self.show_line_numbers { MARK_COLUMN } else { 0 }
+    }
+
+    fn draw_marks(&self, surface: &crate::draw::Surface, row: usize, x: i32, y: i32, line_h: u32) {
+        let marks = self.marks.iter().flatten().filter(|m| m.0 as usize == row);
+        let kind = marks.fold(0, |all, m| all | m.1);
+        if kind == 0 {
+            return;
+        }
+        let tc = crate::theme::colors();
+        let size = crate::theme::scale(12);
+        let x = x + crate::theme::scale_i32(4);
+        let y = y + (line_h as i32 - size as i32) / 2;
+        if kind & MARK_SET != 0 {
+            let color = if kind & MARK_IDLE != 0 { tc.text_disabled } else { tc.destructive };
+            crate::draw::fill_rounded_rect(surface, x, y, size, size, size / 2, color);
+            let edge = crate::theme::scale(2);
+            if kind & MARK_IDLE != 0 {
+                let inner = size - 2 * edge;
+                let at = edge as i32;
+                crate::draw::fill_rounded_rect(
+                    surface, x + at, y + at, inner, inner, inner / 2, tc.editor_bg,
+                );
+            }
+            if kind & MARK_CONDITION != 0 {
+                let color = if kind & MARK_IDLE != 0 { color } else { tc.editor_bg };
+                let (w, at) = (size / 2, (size / 4) as i32);
+                let middle = (size / 2) as i32;
+                let bar = crate::theme::scale(1);
+                crate::draw::fill_rect(surface, x + at, y + middle - 2 * bar as i32, w, bar, color);
+                crate::draw::fill_rect(surface, x + at, y + middle + bar as i32, w, bar, color);
+            }
+        }
+        if kind & (MARK_HERE | MARK_CALLER) != 0 {
+            // An arrow head, row by row. It leaves the mark below visible.
+            let color = if kind & MARK_HERE != 0 { tc.warning } else { tc.success };
+            let half = crate::theme::scale_i32(5);
+            let left = x + crate::theme::scale_i32(3);
+            let middle = y + size as i32 / 2;
+            for i in -half..=half {
+                let w = (half - i.abs()) as u32 + crate::theme::scale(2);
+                crate::draw::fill_rect(surface, left, middle + i, w, 1, color);
+            }
         }
     }
 
@@ -574,7 +649,7 @@ impl TextEditor {
         } else {
             5
         };
-        self.gutter_width = (digits + 1) as u32 * self.char_width + 8;
+        self.gutter_width = (digits + 1) as u32 * self.char_width + 8 + self.mark_column();
     }
 
     fn ensure_cursor_visible(&mut self) {
@@ -1108,6 +1183,7 @@ impl Control for TextEditor {
 
             // Line number (gutter)
             if self.show_line_numbers {
+                self.draw_marks(&clipped, row, x, row_y, s_line_h);
                 let mut num_buf = [0u8; 8];
                 let num_len = format_line_number(row + 1, &mut num_buf);
                 let num_text = &num_buf[..num_len];
@@ -1137,7 +1213,7 @@ impl Control for TextEditor {
                     };
                     crate::draw::draw_text_ex(
                         &clipped,
-                        x + crate::theme::scale_i32(4),
+                        x + crate::theme::scale_i32(4 + self.mark_column() as i32),
                         row_y + s_text_pad,
                         tc.text_secondary,
                         marker,
@@ -1223,7 +1299,7 @@ impl Control for TextEditor {
 
                 if row == diag.line && self.show_line_numbers && s_gutter_w > 0 {
                     let marker_size = crate::theme::scale(5);
-                    let marker_x = x + crate::theme::scale_i32(4);
+                    let marker_x = x + crate::theme::scale_i32(4 + self.mark_column() as i32);
                     let marker_y = row_y + (s_line_h as i32 - marker_size as i32) / 2;
                     crate::draw::fill_rect(
                         &clipped,
@@ -1296,6 +1372,11 @@ impl Control for TextEditor {
     fn handle_mouse_down(&mut self, lx: i32, ly: i32, button: u32) -> EventResponse {
         if button & 1 != 0 {
             // Left button: start selection
+            if lx < self.gutter_width as i32 && self.marks.is_some() {
+                self.clicked_mark = Some(self.pixel_to_cursor(lx, ly).0);
+                self.selection = None;
+                return EventResponse::CONSUMED;
+            }
             let (row, col) = self.pixel_to_cursor(lx, ly);
             self.goal = None;
             self.typed = None;
@@ -1357,6 +1438,9 @@ impl Control for TextEditor {
 
     fn handle_click(&mut self, _lx: i32, _ly: i32, _button: u32) -> EventResponse {
         // Selection is already handled by mouse_down/move/up
+        if self.clicked_mark.is_some() {
+            return EventResponse::CLICK;
+        }
         EventResponse::CONSUMED
     }
 

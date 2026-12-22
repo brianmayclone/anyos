@@ -3,6 +3,17 @@ use crate::{get_key_info, lib, Control, KeyEvent, Widget, EVENT_KEY, KIND_TEXT_E
 
 leaf_control!(TextEditor, KIND_TEXT_EDITOR);
 
+/// Marks beside the line numbers. They can be combined.
+pub const MARK_SET: u32 = 1;
+/// Drawn hollow: the mark has no effect at the moment.
+pub const MARK_IDLE: u32 = 2;
+/// The mark has a condition.
+pub const MARK_CONDITION: u32 = 4;
+/// The line that comes next in a stopped program.
+pub const MARK_HERE: u32 = 8;
+/// The line of a caller on the stack.
+pub const MARK_CALLER: u32 = 16;
+
 impl TextEditor {
     /// Create a new empty TextEditor with the given display size.
     pub fn new(w: u32, h: u32) -> Self {
@@ -208,6 +219,26 @@ impl TextEditor {
             let range = [start.0, start.1, end.0, end.1];
             replace(self.ctrl.id, range.as_ptr(), text.as_ptr(), text.len() as u32);
         }
+    }
+
+    /// Shows marks (line, kind) beside the line numbers, see `MARK_SET`.
+    pub fn set_marks(&self, marks: &[(u32, u32)]) {
+        if let Some(set) = lib().texteditor_set_marks {
+            let flat: alloc::vec::Vec<u32> = marks.iter().flat_map(|m| [m.0, m.1]).collect();
+            set(self.ctrl.id, flat.as_ptr(), marks.len() as u32);
+        }
+    }
+
+    /// Called with the line of a click beside the line numbers. Needs marks,
+    /// an empty list is enough.
+    pub fn on_mark_clicked(&self, mut f: impl FnMut(u32) + 'static) {
+        let (thunk, ud) = events::register(move |id, _| {
+            let line = lib().texteditor_take_clicked_mark.map_or(u32::MAX, |take| take(id));
+            if line != u32::MAX {
+                f(line);
+            }
+        });
+        (lib().on_click_fn)(self.ctrl.id, thunk, ud);
     }
 
     /// Register a typed key-down handler.

@@ -97,7 +97,7 @@ pub use stepper::Stepper;
 pub use tag::Tag;
 pub use richtexteditor::{RichTextEditor, RichProp};
 pub use textarea::TextArea;
-pub use texteditor::TextEditor;
+pub use texteditor::{TextEditor, MARK_CALLER, MARK_CONDITION, MARK_HERE, MARK_IDLE, MARK_SET};
 pub use textfield::TextField;
 pub use toggle::Toggle;
 pub use tooltip::Tooltip;

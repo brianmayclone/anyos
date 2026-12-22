@@ -103,6 +103,24 @@ impl TreeView {
         (lib().treeview_clear)(self.ctrl.id);
     }
 
+    /// Scroll position, to restore it after filling the tree anew.
+    pub fn scroll(&self) -> i32 {
+        lib().treeview_get_scroll.map_or(0, |get| get(self.ctrl.id))
+    }
+
+    /// Context menu for one row, instead of the menu of the whole tree.
+    pub fn set_node_menu(&self, node: u32, menu: &impl Widget) {
+        if let Some(set) = lib().treeview_set_node_menu {
+            set(self.ctrl.id, node, menu.id());
+        }
+    }
+
+    pub fn set_scroll(&self, scroll: i32) {
+        if let Some(set) = lib().treeview_set_scroll {
+            set(self.ctrl.id, scroll);
+        }
+    }
+
     /// Get the total number of nodes.
     pub fn node_count(&self) -> u32 {
         (lib().treeview_get_node_count)(self.ctrl.id)

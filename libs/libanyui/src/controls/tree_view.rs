@@ -1,6 +1,6 @@
 //! TreeView — hierarchical tree control with expand/collapse, icons, and selection.
 
-use crate::control::{Control, ControlBase, ControlKind, EventResponse};
+use crate::control::{Control, ControlBase, ControlId, ControlKind, EventResponse};
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -17,6 +17,7 @@ pub(crate) struct TreeNode {
     pub icon_h: u16,
     pub style: u32,      // bit0=bold
     pub text_color: u32, // 0 = use default theme color
+    pub menu: Option<ControlId>, // instead of the menu of the whole tree
 }
 
 pub struct TreeView {
@@ -73,6 +74,7 @@ impl TreeView {
             icon_h: 0,
             style: 0,
             text_color: 0,
+            menu: None,
         });
         self.base.mark_dirty();
         idx
@@ -228,6 +230,17 @@ impl TreeView {
         self.selected_node
     }
 
+    pub fn set_node_menu(&mut self, index: usize, menu: Option<ControlId>) {
+        if let Some(node) = self.nodes.get_mut(index) {
+            node.menu = menu;
+        }
+    }
+
+    /// Context menu of the row under the pointer.
+    pub fn hovered_menu(&self) -> Option<ControlId> {
+        self.nodes.get(self.hovered_node?)?.menu
+    }
+
     /// Get the currently hovered visible node index.
     pub fn hovered(&self) -> Option<usize> {
         self.hovered_node
@@ -247,6 +260,17 @@ impl TreeView {
         self.selected_node = None;
         self.hovered_node = None;
         self.scroll_y = 0;
+        self.base.mark_dirty();
+    }
+
+    pub fn scroll(&self) -> i32 {
+        self.scroll_y
+    }
+
+    /// Goes back to a place after the nodes were made anew.
+    pub fn set_scroll(&mut self, scroll: i32) {
+        let most = self.content_height() as i32 - (self.base.h as i32 - 2);
+        self.scroll_y = scroll.min(most).max(0);
         self.base.mark_dirty();
     }
 

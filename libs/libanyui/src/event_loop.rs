@@ -964,7 +964,15 @@ pub fn run_once() -> u32 {
 
                                     // If control has a context menu, show it as a popup window
                                     if let Some(idx2) = control::find_idx(&st.controls, target_id) {
-                                        if let Some(menu_id) = st.controls[idx2].base().context_menu
+                                        let row_menu = control::cast_ref::<
+                                            crate::controls::tree_view::TreeView,
+                                        >(
+                                            &st.controls[idx2],
+                                            ControlKind::TreeView,
+                                        )
+                                        .and_then(|tree| tree.hovered_menu());
+                                        if let Some(menu_id) =
+                                            row_menu.or(st.controls[idx2].base().context_menu)
                                         {
                                             if let Some(mi) =
                                                 control::find_idx(&st.controls, menu_id)

@@ -2985,6 +2985,32 @@ pub extern "C" fn anyui_texteditor_toggle_fold_at_cursor(id: ControlId) {
     }
 }
 
+/// Shows marks such as breakpoints beside the line numbers. `marks` holds
+/// `count` pairs of line and kind.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_marks(id: ControlId, marks: *const u32, count: u32) {
+    let pairs = if marks.is_null() || count == 0 {
+        Vec::new()
+    } else {
+        let list = unsafe { core::slice::from_raw_parts(marks, count as usize * 2) };
+        list.chunks_exact(2).map(|m| (m[0], m[1])).collect()
+    };
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(te) = as_text_editor(ctrl) {
+            te.set_marks(pairs);
+        }
+    }
+}
+
+/// Line of the last click beside the line numbers, u32::MAX without one.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_take_clicked_mark(id: ControlId) -> u32 {
+    let st = state();
+    let editor = st.controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    editor.and_then(|te| te.take_clicked_mark()).unwrap_or(u32::MAX)
+}
+
 /// While a list of suggestions is open, its navigation keys (up, down, enter,
 /// tab and escape) only call the key callback.
 #[no_mangle]
@@ -3237,6 +3263,30 @@ pub extern "C" fn anyui_treeview_clear(id: ControlId) {
         if let Some(tv) = as_tree_view(ctrl) {
             tv.clear();
         }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_treeview_get_scroll(id: ControlId) -> i32 {
+    let st = state();
+    let tree = st.controls.iter().find(|c| c.id() == id).and_then(as_tree_view_ref);
+    tree.map_or(0, |tv| tv.scroll())
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_treeview_set_scroll(id: ControlId, scroll: i32) {
+    let st = state();
+    if let Some(tv) = st.controls.iter_mut().find(|c| c.id() == id).and_then(as_tree_view) {
+        tv.set_scroll(scroll);
+    }
+}
+
+/// Context menu of one row, 0 for that of the whole tree.
+#[no_mangle]
+pub extern "C" fn anyui_treeview_set_node_menu(id: ControlId, node: u32, menu: ControlId) {
+    let st = state();
+    if let Some(tv) = st.controls.iter_mut().find(|c| c.id() == id).and_then(as_tree_view) {
+        tv.set_node_menu(node as usize, (menu != 0).then_some(menu));
     }
 }
 
