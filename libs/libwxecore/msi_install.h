@@ -240,7 +240,9 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             continue;
         }
 #ifdef _M_IX86
-        if (action != 1 && action != 5 && status >= REG_QUERY && status <= LOCATE) {
+        // Reopening a cached product (3) may run AppSearch just like a
+        // session query (5). The common guard below rejects writes for both.
+        if (action != 1 && action != 3 && action != 5 && status >= REG_QUERY && status <= LOCATE) {
             ok = 0;
             break;
         }

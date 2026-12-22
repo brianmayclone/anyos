@@ -6,16 +6,31 @@
 //   -Os tests/compat/windows_msi32_probe.c -o /tmp/msi-test && /tmp/msi-test
 #include "../../libs/libwxecore/msi.c"
 
+// The linked action/session code has additional imports. This probe uses
+// only synthetic database bytes and must never reach DLL execution.
+int API FreeLibrary(uintptr_t h) { __builtin_trap(); }
+void *API GetProcAddress(uintptr_t h, const char *name) { __builtin_trap(); }
+unsigned API GetCurrentThreadId(void) { return 1; }
+unsigned API FlsAlloc(void (API *callback)(void *)) { __builtin_trap(); }
+int API FlsFree(unsigned id) { __builtin_trap(); }
+void *API FlsGetValue(unsigned id) { __builtin_trap(); }
+int API FlsSetValue(unsigned id, void *value) { __builtin_trap(); }
+int API SetFilePointerEx(uintptr_t h, int64_t delta, int64_t *pos, unsigned mode) { __builtin_trap(); }
+unsigned API GetEnvironmentVariableW(const Unit *key, Unit *out, unsigned n) { __builtin_trap(); }
+int API WideCharToMultiByte(unsigned cp, unsigned flags, const Unit *s, int n, char *out,
+                            int cap, const char *fallback, int *used) { __builtin_trap(); }
+
 static unsigned made, live, refused, fail_alloc, reads, length, offset, pipes, closed, starts;
-static Byte memory[4][20000], sent[20000];
+static Byte memory[6][20000], sent[20000];
 static const Byte *reply;
 static unsigned reply_size;
 static char too_many[8194];
 uintptr_t API GetProcessHeap(void) { return 1; }
 void *API HeapAlloc(uintptr_t heap, unsigned flags, size_t n) {
-    if (++made == fail_alloc || n > sizeof memory[0] || made > 4)
+    if (++made == fail_alloc || n > sizeof memory[0] || made > 6)
         return NULL;
     live++;
+    if (flags & 8) for (unsigned i = 0; i < n; ++i) memory[made - 1][i] = 0;
     return memory[made - 1];
 }
 int API HeapFree(uintptr_t heap, unsigned flags, void *p) { live--; return 1; }
@@ -120,12 +135,33 @@ static int test(void) {
     const unsigned deferred[] = {0x52564736, 1025, 1, 1, 0x590058, 1603};
     reset(deferred, sizeof deferred);
     CHECK(MsiInstallProductA(PACKAGE, NULL) == 1603 && length == 528);
-    CHECK(u32(sent + 520) == 1603 && !u32(sent + 524) && !live);
+    // Invalid synthetic MSI fails decoding before either action can run.
+    CHECK(u32(sent + 520) == 1620 && !u32(sent + 524) && !live);
     const unsigned early[] = {0x52564735, 1, 1, 0x590058, 1603};
     reset(early, sizeof early);
-    CHECK(MsiInstallProductA(PACKAGE, NULL) == 1603 && length == 528 && !live);
+    CHECK(MsiInstallProductA(PACKAGE, NULL) == 1601 && length == 520 && !live);
     reset(early, 8);
     CHECK(MsiInstallProductA(PACKAGE, NULL) == 1601 && !live && closed == 0x278);
+    // Reopening a cached product can query both a RegLocator and a
+    // DrLocator before the worker returns the validated package path.
+    static const Unit code[] = L"{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
+    static const unsigned search[11 + 64] = {
+        REG_QUERY, 1, 1, 1, 0x590058,
+        LOCATE, 0, 2, 0, 0x3a0043,
+        0, 0x785c3a43, 0x69736d2e // C:\x.msi
+    };
+    Unit path[256];
+    reset(search, sizeof search);
+    CHECK(!local_package(code, path) && !compare(path, L"C:\\x.msi"));
+    CHECK(length == 70 && u32(sent) == 3 && u32(sent + 4) == 38);
+    CHECK(u32(sent + 46) == 2 && u32(sent + 58) == 2 && u32(sent + 62) == 1);
+    CHECK(offset == sizeof search && !live && closed == 0x78);
+    // Deny mutation requests before consuming their headers or data.
+    for (unsigned op = REG_PUBLISH; op <= REG_REMOVE; ++op) {
+        const unsigned change[] = {op, 1, 1, 1, 0x590058, 1, 2, 0};
+        reset(change, sizeof change);
+        CHECK(local_package(code, path) == 1601 && offset == 4 && length == 46 && !live && closed == 0x78);
+    }
     return 0;
 }
 __attribute__((force_align_arg_pointer)) void _start(void) {
