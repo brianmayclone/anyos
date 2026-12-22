@@ -702,8 +702,8 @@ pub(super) fn build_block_internal(
     }
 
     // Handle <img> as block/inline-block replaced element.
-    if tag == Some(Tag::Img) || dom.has_tag_name(node_id, "a-img") {
-        let (natural_w, natural_h) = image_dimensions(dom, node_id, available_width, images);
+    if tag == Some(Tag::Img) || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
+        let (natural_w, natural_h) = image_dimensions(dom, node_id, available_width, images, style.content_url.as_deref());
         let mut content_w = natural_w.max(1);
         let mut content_h = natural_h.max(1);
         let horizontal_non_content = bx.padding.left + bx.padding.right + horizontal_border;
@@ -836,7 +836,7 @@ pub(super) fn build_block_internal(
             }
         }
 
-        bx.image_src = dom.image_url(node_id);
+        bx.image_src = style.content_url.clone().or_else(|| dom.image_url(node_id));
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
         bx.object_fit = style.object_fit;

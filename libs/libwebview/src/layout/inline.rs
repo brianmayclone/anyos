@@ -1245,8 +1245,8 @@ fn collect_inline_fragments(
             }
 
             // Handle inline <img> — use available_width instead of hardcoded 300
-            if *tag == Tag::Img || dom.has_tag_name(node_id, "a-img") {
-                let (iw, ih) = image_dimensions(dom, node_id, available_width, images);
+            if *tag == Tag::Img || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
+                let (iw, ih) = image_dimensions(dom, node_id, available_width, images, style.content_url.as_deref());
                 let mut img = build_empty_inline_visual_box(node_id, style);
                 super::apply_transform_rotation(&mut img, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
@@ -1359,7 +1359,7 @@ fn collect_inline_fragments(
                         }
                     }
                 }
-                img.image_src = dom.image_url(node_id);
+                img.image_src = style.content_url.clone().or_else(|| dom.image_url(node_id));
                 img.image_width = Some(content_w);
                 img.image_height = Some(content_h);
                 img.object_fit = style.object_fit;

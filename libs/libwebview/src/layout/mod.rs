@@ -1085,11 +1085,15 @@ pub(super) fn image_dimensions(
     node_id: NodeId,
     max_width: i32,
     images: &ImageCache,
+    replacement: Option<&str>,
 ) -> (i32, i32) {
-    let natural = dom.image_source(node_id).and_then(|src| {
-        let image = images.peek(src.url)?;
-        Some((src.css_px(image.width), src.css_px(image.height)))
-    });
+    let natural = match replacement {
+        Some(src) => images.peek(src).map(|image| (image.width as i32, image.height as i32)),
+        None => dom.image_source(node_id).and_then(|src| {
+            let image = images.peek(src.url)?;
+            Some((src.css_px(image.width), src.css_px(image.height)))
+        }),
+    };
     let attr_w = dom.attr(node_id, "width").and_then(parse_attr_int);
     let attr_h = dom.attr(node_id, "height").and_then(parse_attr_int);
     let (w, h) = match (attr_w, attr_h, natural) {
@@ -3796,7 +3800,10 @@ fn measure_abs_auto_width(
     // paths but contributes no measurable HTML text.
     let intrinsic = match dom.tag(node_id) {
         Some(Tag::Svg) => Some(svg_intrinsic_dimensions(dom, images, node_id).0.saturating_add(pad_border)),
-        Some(Tag::Img) => Some(image_dimensions(dom, node_id, max_width, images).0.saturating_add(pad_border)),
+        tag if tag == Some(Tag::Img) || style.content_url.is_some() => Some(
+            image_dimensions(dom, node_id, max_width, images, style.content_url.as_deref())
+                .0.saturating_add(pad_border),
+        ),
         Some(Tag::Canvas | Tag::Iframe | Tag::Video) => Some(
             dom.attr(node_id, "width").and_then(parse_attr_int).unwrap_or(300)
                 .saturating_add(pad_border),

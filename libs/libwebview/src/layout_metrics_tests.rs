@@ -1379,6 +1379,30 @@ fn legacy_clip_rect_applies_to_positioned_paint_and_hits() {
 }
 
 #[test]
+fn element_content_image_keeps_its_intrinsic_size_and_replaces_text() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        #tile{content:url(menu.svg)}
+        #inline{content:url(menu.svg);width:12px;height:12px;vertical-align:top}
+    </style><div id=tile>hidden text</div><span id=inline>original text</span>"#);
+    assert_eq!(view.generated_image_urls().filter(|(_, s)| *s == "menu.svg").count(), 2);
+    assert!(view.add_image_and_get_layout_effect("menu.svg", vec![0xff0080ff; 16 * 18], 16, 18));
+    view.relayout();
+    assert_eq!(rect(&view, "tile"), (0, 0, 16, 18));
+    assert_eq!(rect(&view, "inline").2, 12);
+    let mut pixels = vec![0; 300 * 180];
+    view.snapshot_viewport_pixels(&mut pixels, 300, 180, 0);
+    for id in ["tile", "inline"] {
+        let (x, y, _, _) = rect(&view, id);
+        assert_eq!(pixels[((y + 3) * 300 + x + 3) as usize], 0xff0080ff);
+    }
+    view.add_stylesheet("div#tile{content:url(new.svg)}");
+    view.relayout();
+    assert!(view.generated_image_urls().any(|(_, s)| s == "new.svg"));
+    assert!(view.image_requires_layout_refresh("new.svg"));
+}
+
+#[test]
 fn generated_sprite_keeps_intrinsic_size_before_scale_and_clip() {
     let mut view = WebView::new_headless(900, 547);
     view.set_html_no_js(r#"<!doctype html><style>

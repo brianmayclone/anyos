@@ -1174,7 +1174,7 @@ impl WebView {
         if self.image_usage_cache_valid {
             return self.image_usage_cache.get(src).is_some_and(|entry| entry.requires_layout_refresh);
         }
-        if Self::generated_image_sources(&self.resolved_pseudo_styles).any(|(_, url)| url == src) {
+        if self.generated_image_urls().any(|(_, url)| url == src) {
             return true;
         }
         let Some(dom) = self.dom_val.as_ref() else {
@@ -1221,13 +1221,17 @@ impl WebView {
     /// URLs used as generated content and their originating element IDs.
     /// Hosts should fetch these at intrinsic size before sizing backgrounds.
     pub fn generated_image_urls(&self) -> impl Iterator<Item = (usize, &str)> {
-        Self::generated_image_sources(&self.resolved_pseudo_styles)
+        Self::generated_image_sources(&self.resolved_styles_cache, &self.resolved_pseudo_styles)
     }
 
-    fn generated_image_sources(styles: &style::PseudoStyles) -> impl Iterator<Item = (usize, &str)> {
+    fn generated_image_sources<'a>(
+        nodes: &'a [style::ComputedStyle],
+        styles: &'a style::PseudoStyles,
+    ) -> impl Iterator<Item = (usize, &'a str)> {
         styles.before.iter().enumerate()
             .chain(styles.after.iter().enumerate())
             .filter_map(|(id, style)| Some((id, style.as_ref()?.content_url.as_deref()?)))
+            .chain(nodes.iter().enumerate().filter_map(|(id, style)| Some((id, style.content_url.as_deref()?))))
     }
 
     fn ensure_image_usage_cache(&mut self) {
@@ -1269,7 +1273,7 @@ impl WebView {
         }
         // A generated image initially uses a placeholder size. Decoding
         // changes its intrinsic dimensions even inside a fixed-size clip.
-        for (node_id, url) in Self::generated_image_sources(&self.resolved_pseudo_styles) {
+        for (node_id, url) in Self::generated_image_sources(&self.resolved_styles_cache, &self.resolved_pseudo_styles) {
             let entry = self.image_usage_cache.entry(String::from(url)).or_default();
             entry.requires_layout_refresh = true;
             entry.node_ids.push(node_id);
@@ -5597,13 +5601,12 @@ impl WebView {
         styles: &Arc<Vec<style::ComputedStyle>>,
         pseudo_styles: &style::PseudoStyles,
     ) {
-        self.resolved_styles_cache = Arc::clone(styles);
         if self.image_usage_cache_valid
-            && !Self::generated_image_sources(&self.resolved_pseudo_styles)
-                .eq(Self::generated_image_sources(pseudo_styles))
+            && !self.generated_image_urls().eq(Self::generated_image_sources(styles, pseudo_styles))
         {
             self.invalidate_image_usage_cache();
         }
+        self.resolved_styles_cache = Arc::clone(styles);
         self.resolved_pseudo_styles.clone_from(pseudo_styles);
         self.resolved_styles_viewport_width = self.viewport_width;
         self.resolved_styles_viewport_height = self.viewport_height;
