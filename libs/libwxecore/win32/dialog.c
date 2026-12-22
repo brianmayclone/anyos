@@ -9,7 +9,7 @@ typedef struct {
     u32 hwnd, done;
     int result;
     DialogProc proc;
-    u32 default_id, focus, parent;
+    u32 default_id, focus, parent, owner;
     int unit;
 } Session;
 
@@ -370,7 +370,11 @@ u32 WIN(FindWindowExA, 16) FindWindowExA(u32 parent, u32 after, u32 cls, u32 tit
 u32 WIN(FindWindowW, 8) FindWindowW(u32 cls, u32 title) { return wxe_call(0x167, cls, title, 0, 0); }
 u32 WIN(FindWindowA, 8) FindWindowA(u32 cls, u32 title) { return wxe_call(0x168, cls, title, 0, 0); }
 u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }
-u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
+u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
+    Session *s = dialog_for(hwnd);
+    if (s && s->owner) return s->owner;
+    return wxe_call(0x12c, hwnd, 0, 0, 0);
+}
 int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
     int ok = wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
     if (ok && !(flags & 1))
@@ -608,12 +612,13 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     }
     u32 x = s->parent ? MulDiv(f->x, unit, 8) : 0x80000000u;
     u32 y = s->parent ? MulDiv(f->y, unit, 8) : 0x80000000u;
+    u32 parent = s->parent ? s->parent : s->owner;
     u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, x, y,
-                            width, height, s->parent, 0, instance, 0);
+                            width, height, parent, 0, instance, 0);
     if (!window)
         return -1;
     s->hwnd = window;
-    WindowInfo binding = {U(forward), instance, s->parent, 0, f->style, f->extended, U(s->proc), 0, 0, 0};
+    WindowInfo binding = {U(forward), instance, parent, 0, f->style, f->extended, U(s->proc), 0, 0, 0};
     if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);
@@ -693,11 +698,12 @@ static void close_session(Session *s) {
     if (s->hwnd) {
         unbind_window(s->hwnd);
         wxe_call(0x119, s->hwnd, 0, 0, 0);
-        if (!s->parent) wxe_call(0x116, 0, 0, 0, 0);
+        if (!s->parent && !s->owner) wxe_call(0x116, 0, 0, 0, 0);
         s->hwnd = 0;
     }
 }
 
+int __stdcall IsWindow(u32);
 u32 __stdcall VirtualQuery(const void *, u32 *, u32);
 
 static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc proc,
@@ -706,7 +712,7 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         SetLastError(87);
         return -1;
     }
-    if (parent ? (blocking || !dialog_for(parent)) : active != NULL) {
+    if (parent ? (blocking || !IsWindow(parent)) : active != NULL) {
         SetLastError(50);
         return -1;
     }
@@ -745,9 +751,20 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         return -1;
     }
     Session local, *session = blocking ? &local : &modeless;
-    if (parent) {
+    // Owned popups have their own surface. Only WS_CHILD pages live on
+    // the parent dialog's surface and use coordinates relative to it.
+    u32 owner = 0;
+    if (parent && !(t->frame.style & 0x40000000)) {
+        if (active || !(t->frame.style & 0x80000000)) {
+            free(t);
+            SetLastError(50);
+            return -1;
+        }
+        owner = parent;
+        parent = 0;
+    } else if (parent) {
         session = NULL;
-        if (t->frame.style & 0x40000000)
+        if (dialog_for(parent))
             for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
                 if (!pages[i].hwnd) { session = &pages[i]; break; }
         if (!session) {
@@ -756,7 +773,7 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
             return -1;
         }
     }
-    *session = (Session){.result = -1, .proc = proc, .parent = parent};
+    *session = (Session){.result = -1, .proc = proc, .parent = parent, .owner = owner};
     int result = modal(t, session, instance, param);
     if (blocking || result == -1 || session->done)
         close_session(session);
@@ -837,6 +854,8 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     }
     if (active && active->hwnd == hwnd)
         return 0;
+    if (active == &modeless && modeless.owner == hwnd && !modeless.done)
+        close_session(&modeless);
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
     if (result > 65535) {
         DialogProc proc = window_proc(hwnd);

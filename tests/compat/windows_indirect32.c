@@ -20,6 +20,10 @@ API int DestroyWindow(U);
 API int IsWindow(U);
 API int IsIconic(U);
 API int IsZoomed(U);
+API uint16_t RegisterClassExW(const U *);
+API U DefWindowProcW(U, U, U, U);
+API U CreateWindowExW(U, const uint16_t *, const uint16_t *, U, int, int, int, int, U, U, U, U);
+API U GetParent(U);
 
 static _Alignas(4) uint16_t dialog[] = {
     0, 0x80c8, 0, 0, 1, 0, 0, 160, 80, // WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -41,7 +45,7 @@ static int __stdcall callback(U h, U msg, U w, U l) {
         if (GetWindowTextW(child, text, 8) != 2 || text[0] != 'O' || text[1] != 'K' || text[2])
             ExitProcess(base + 3);
         state = 1;
-        if (base >= 30 && !EndDialog(h, 0x12340000 + base)) ExitProcess(base + 4);
+        if ((base == 30 || base == 40) && !EndDialog(h, 0x12340000 + base)) ExitProcess(base + 4);
         return 1;
     }
     if (msg == 2 || msg == 0x82) { // WM_DESTROY, then WM_NCDESTROY
@@ -78,6 +82,26 @@ void mainCRTStartup(void) {
             if ((U)result != 0x12340000 + base) ExitProcess(base + 6);
         }
         if (state != 3 || IsWindow(window) || IsWindow(child)) ExitProcess(base + 8);
+    }
+    // A non-child popup has a real owner, independent of the dialog sessions.
+    static const uint16_t name[] = L"IndirectOwner32";
+    U wc[12] = {sizeof wc, 0, (U)DefWindowProcW, [5] = instance, [10] = (U)name};
+    if (!RegisterClassExW(wc)) ExitProcess(5);
+    U owner = CreateWindowExW(0, name, L"Owner", 0x00cf0000, 20, 20, 320, 200,
+                              0, 0, instance, 0);
+    if (!owner || !IsWindow(owner)) ExitProcess(6);
+    for (base = 50; base <= 60; base += 10) {
+        state = window = child = 0;
+        U param = 0xabc00000u + base;
+        U h = base == 50 ? CreateDialogIndirectParamA(instance, dialog, owner, callback, param)
+                         : CreateDialogIndirectParamW(instance, dialog, owner, callback, param);
+        if (!h || window != h || state != 1 || !IsWindow(h) || !IsWindow(child))
+            ExitProcess(base + 6);
+        if (GetParent(h) != owner || GetParent(child) != h) ExitProcess(base + 4);
+        // First close the popup and reuse its owner. Then close the owner first.
+        if (!DestroyWindow(base == 50 ? h : owner)) ExitProcess(base + 7);
+        if (state != 3 || IsWindow(h) || IsWindow(child)) ExitProcess(base + 8);
+        if (!!IsWindow(owner) != (base == 50)) ExitProcess(base + 9);
     }
     ExitProcess(0);
 }
