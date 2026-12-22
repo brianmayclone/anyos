@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
+<linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46c98b"/><stop offset="1" stop-color="#1d8f5f"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="well" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#171b23"/><stop offset="1" stop-color="#2b313c"/></linearGradient>
+</defs>
+<ellipse cx="32" cy="58" rx="24" ry="3" fill="url(#shadow)"/>
+<rect x="7.500" y="6.500" width="49" height="50" rx="7" fill="url(#alu)" stroke="url(#aluedge)"/>
+<path d="M13 8h38" stroke="#ffffff" stroke-width="1.200" stroke-linecap="round"/>
+<rect x="13" y="11" width="10" height="5" rx="1.500" fill="url(#green)"/><rect x="41" y="11" width="10" height="5" rx="1.500" fill="url(#amber)"/>
+<path d="M13 23q0-2 2-2h34q2 0 2 2v20q0 2-2 2h-5v3q0 2-2 2H22q-2 0-2-2v-3h-5q-2 0-2-2z" fill="url(#well)" stroke="#8893a3" stroke-width="1"/>
+<path d="M18.500 22v10M22.360 22v10M26.220 22v10M30.080 22v10M33.940 22v10M37.800 22v10M41.660 22v10M45.500 22v10" stroke="url(#gold)" stroke-width="2"/>
+<path d="M20 45h24" stroke="#ffffff" stroke-opacity="0.080" stroke-width="1"/>
+</svg>

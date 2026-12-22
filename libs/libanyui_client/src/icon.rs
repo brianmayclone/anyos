@@ -293,6 +293,32 @@ impl Icon {
         Self::from_ico_bytes(&data, preferred_size)
     }
 
+    /// Load an ICO file at exactly `size` x `size` pixels.
+    ///
+    /// Uses the matching frame when the file has one and scales the closest
+    /// frame otherwise.
+    pub fn load_scaled(path: &str, size: u32) -> Option<Self> {
+        let icon = Self::load(path, size)?;
+        if icon.width == size && icon.height == size {
+            return Some(icon);
+        }
+        let mut pixels = vec![0u32; (size as usize) * (size as usize)];
+        libimage_client::scale_image(
+            &icon.pixels,
+            icon.width,
+            icon.height,
+            &mut pixels,
+            size,
+            size,
+            libimage_client::MODE_CONTAIN,
+        )
+        .then_some(Self {
+            pixels,
+            width: size,
+            height: size,
+        })
+    }
+
     /// Decode an ICO from raw bytes at a preferred size.
     pub fn from_ico_bytes(data: &[u8], preferred_size: u32) -> Option<Self> {
         let info = libimage_client::probe_ico_size(data, preferred_size)?;

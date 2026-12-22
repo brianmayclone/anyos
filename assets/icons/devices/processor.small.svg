@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9c7a"/><stop offset="1" stop-color="#176352"/></linearGradient>
+</defs>
+<path d="M4 0h1v16H4zM6 0h1v16H6zM9 0h1v16H9zM11 0h1v16h-1zM0 4h16v1H0zM0 6h16v1H0zM0 9h16v1H0zM0 11h16v1H0z" fill="#d0a048"/>
+<rect x="2" y="2" width="12" height="12" rx="1" fill="url(#pcb)"/><rect x="4" y="4" width="8" height="8" rx="0.500" fill="url(#alu)"/><path d="M6 6h4v1H6zM6 8h3v1H6z" fill="#8a94a4"/>
+</svg>

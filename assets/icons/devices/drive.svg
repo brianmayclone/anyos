@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="21" ry="2.500" fill="url(#shadow)"/>
+<rect x="11.500" y="3.500" width="41" height="56" rx="5" fill="url(#alu)" stroke="url(#aluedge)"/>
+<path d="M17 5h30" stroke="#ffffff" stroke-width="1.200" stroke-linecap="round"/>
+<g fill="#8a94a4"><circle cx="16" cy="8" r="1.400"/><circle cx="48" cy="8" r="1.400"/><circle cx="16" cy="55" r="1.400"/><circle cx="48" cy="55" r="1.400"/></g>
+<circle cx="32" cy="26" r="17.500" fill="url(#graphite)"/>
+<circle cx="32" cy="26" r="16" fill="url(#steel)"/>
+<path d="M32 26L19.500 16A16 16 0 0 1 29 10.300zM32 26l12.500 10A16 16 0 0 1 35 41.700z" fill="#ffffff" fill-opacity="0.420"/>
+<circle cx="32" cy="26" r="11" fill="none" stroke="#ffffff" stroke-opacity="0.250" stroke-width="0.800"/>
+<circle cx="32" cy="26" r="5" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.800"/><circle cx="32" cy="26" r="1.600" fill="#77818f"/>
+<path d="M45.500 47.500L34 33.500l-1.800 1.400L41 50.500z" fill="url(#graphite)"/>
+<circle cx="43.500" cy="49.500" r="4.500" fill="url(#graphite)" stroke="url(#graphiteedge)" stroke-width="0.800"/><circle cx="43.500" cy="49.500" r="1.400" fill="#dfe4eb"/>
+<rect x="17" y="48" width="16" height="5" rx="1.500" fill="url(#blue)"/>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="carton" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3bd8c"/><stop offset="1" stop-color="#b98650"/></linearGradient>
+</defs>
+<path d="M3 1h10l3 4H0z" fill="#f0d3a8"/><path d="M0 5h16v9q0 1-1 1H1q-1 0-1-1z" fill="url(#carton)"/><path d="M6 1h4v7H6z" fill="#dfe4eb"/><path d="M0 5h6v1H0zM10 5h6v1h-6z" fill="#a37542"/><path d="M2 12h3v1H2z" fill="#8a5f30"/>
+</svg>

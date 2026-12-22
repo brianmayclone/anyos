@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="14" ry="2.500" fill="url(#shadow)"/>
+<path d="M32 3.500q9.500 6.500 22.500 7v19q0 20.500-22.500 30Q9.500 50 9.500 29.500v-19q13-.5 22.500-7z" fill="url(#alu)" stroke="url(#aluedge)"/>
+<path d="M32 9q8 5 18 5.700V29.500Q50 46 32 54.500 14 46 14 29.500V14.700Q24 14 32 9z" fill="url(#blue)"/>
+<path d="M32 9q8 5 18 5.700V29.500Q50 46 32 54.500z" fill="#0a1020" fill-opacity="0.140"/>
+<circle cx="32" cy="26" r="6" fill="url(#alu)"/><path d="M29.800 29h4.400l2 12h-8.400z" fill="#c9d0da"/>
+</svg>

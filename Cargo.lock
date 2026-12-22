@@ -1117,7 +1117,6 @@ dependencies = [
  "libanyui_client",
  "libgpu",
  "libinf",
- "libsvg_client",
  "libtls",
 ]
 

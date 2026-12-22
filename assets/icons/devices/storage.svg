@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9c7a"/><stop offset="1" stop-color="#176352"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="54" rx="27" ry="3" fill="url(#shadow)"/>
+<path d="M12 47h30v5H12z" fill="url(#gold)"/>
+<path d="M15 47v5M18 47v5M21 47v5M27 47v5M30 47v5M33 47v5M36 47v5M39 47v5" stroke="#8a6220" stroke-width="0.800"/>
+<rect x="4.500" y="12.500" width="55" height="35" rx="3.500" fill="url(#pcb)" stroke="#12493d"/>
+<path d="M8 14h48" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
+<path d="M33 22h8M33 26h8M33 34h8M33 38h8M16 18v-2M22 18v-2M16 42v3M22 42v3" stroke="#8fd9bf" stroke-opacity="0.700" stroke-width="1.200"/>
+<rect x="10.500" y="18.500" width="23" height="23" rx="2.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
+<rect x="14" y="22" width="16" height="16" rx="1.500" fill="url(#alu)"/>
+<g fill="url(#graphite)" stroke="url(#graphiteedge)" stroke-width="0.800"><rect x="41.400" y="17.400" width="15" height="6.500" rx="1.200"/><rect x="41.400" y="26.400" width="15" height="6.500" rx="1.200"/><rect x="41.400" y="35.400" width="15" height="6.500" rx="1.200"/></g>
+<path d="M44 21h9.500M44 30h9.500M44 39h9.500" stroke="url(#gold)" stroke-width="1.400"/>
+<path d="M44 20.700h9.500M44 29.700h9.500M44 38.700h9.500" stroke="#f3d283" stroke-width="1.200"/>
+</svg>

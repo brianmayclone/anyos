@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<radialGradient id="lens" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="#8fd0ff"/><stop offset="0.4" stop-color="#2f6fd0"/><stop offset="1" stop-color="#0f1f4a"/></radialGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<path d="M7 12h2v2h3v1H4v-1h3z" fill="url(#steel)"/>
+<circle cx="8" cy="6.500" r="6.500" fill="url(#alu)"/><circle cx="8" cy="6.500" r="6" fill="none" stroke="#77818f"/>
+<circle cx="8" cy="6.500" r="4" fill="#1b2029"/><circle cx="8" cy="6.500" r="2.500" fill="url(#lens)"/>
+</svg>

@@ -47,11 +47,23 @@ jpeg|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 bmp|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 gif|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 ico|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
-apk|/System/bin/axe|/System/media/icons/apps/default.ico\n\
-exe|/System/bin/wxe|/System/media/icons/dll.ico\n\
-msi|/System/bin/wxe|/System/media/icons/dll.ico\n\
+apk|/System/bin/axe|/System/media/icons/package.ico\n\
+exe|/System/bin/wxe|/System/media/icons/program.ico\n\
+msi|/System/bin/wxe|/System/media/icons/package.ico\n\
 dlib||/System/media/icons/dll.ico\n\
-ttf||/System/media/icons/font.ico\n";
+ttf||/System/media/icons/font.ico\n\
+otf||/System/media/icons/font.ico\n\
+dll||/System/media/icons/dll.ico\n\
+so||/System/media/icons/dll.ico\n\
+wav||/System/media/icons/audio.ico\n\
+mp3||/System/media/icons/audio.ico\n\
+flac||/System/media/icons/audio.ico\n\
+ogg||/System/media/icons/audio.ico\n\
+pdf||/System/media/icons/document.ico\n\
+zip||/System/media/icons/archive.ico\n\
+tar||/System/media/icons/archive.ico\n\
+gz||/System/media/icons/archive.ico\n\
+7z||/System/media/icons/archive.ico\n";
 
 /// Path for user mimetype overrides (JSON).
 const USER_MIMETYPES_PATH: &str = "/System/user_mimetypes.json";

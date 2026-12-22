@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<rect x="2" y="0" width="12" height="16" rx="1.500" fill="url(#alu)"/><rect x="2.500" y="0.500" width="11" height="15" rx="1" fill="none" stroke="#77818f"/>
+<circle cx="8" cy="6.500" r="4.500" fill="url(#steel)"/><circle cx="8" cy="6.500" r="1.500" fill="#f6f8fb"/>
+<path d="M12 13L8.500 9" stroke="#2c323d" stroke-width="1.500" stroke-linecap="round"/><path d="M4 12.500h4v1H4z" fill="#1f63d6"/>
+</svg>

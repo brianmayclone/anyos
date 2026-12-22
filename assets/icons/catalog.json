@@ -1,0 +1,130 @@
+{
+  "devices/audio": [
+    "sysroot/System/media/icons/devices/audio.ico"
+  ],
+  "devices/badge-failed": [
+    "sysroot/System/media/icons/devices/badge-failed.ico"
+  ],
+  "devices/badge-missing": [
+    "sysroot/System/media/icons/devices/badge-missing.ico"
+  ],
+  "devices/bluetooth": [
+    "sysroot/System/media/icons/devices/bluetooth.ico"
+  ],
+  "devices/camera": [
+    "sysroot/System/media/icons/devices/camera.ico"
+  ],
+  "devices/disc": [
+    "sysroot/System/media/icons/devices/cdrom.ico",
+    "sysroot/System/media/icons/devices/usb/cdrom.ico"
+  ],
+  "devices/drive": [
+    "sysroot/System/media/icons/devices/drive.ico"
+  ],
+  "devices/fans": [
+    "sysroot/System/media/icons/devices/fans.ico"
+  ],
+  "devices/graphics": [
+    "sysroot/System/media/icons/devices/graphics.ico"
+  ],
+  "devices/input": [
+    "sysroot/System/media/icons/devices/input.ico"
+  ],
+  "devices/keyboard": [
+    "sysroot/System/media/icons/devices/keyboard.ico"
+  ],
+  "devices/memory": [
+    "sysroot/System/media/icons/devices/memory.ico"
+  ],
+  "devices/monitor": [
+    "sysroot/System/media/icons/devices/monitor.ico"
+  ],
+  "devices/mouse": [
+    "sysroot/System/media/icons/devices/mouse.ico"
+  ],
+  "devices/network": [
+    "sysroot/System/media/icons/devices/network.ico"
+  ],
+  "devices/other": [
+    "sysroot/System/media/icons/devices/other.ico",
+    "sysroot/System/media/icons/devices/generic.ico"
+  ],
+  "devices/ports": [
+    "sysroot/System/media/icons/devices/ports.ico"
+  ],
+  "devices/power": [
+    "sysroot/System/media/icons/devices/power.ico"
+  ],
+  "devices/printer": [
+    "sysroot/System/media/icons/devices/printer.ico"
+  ],
+  "devices/processor": [
+    "sysroot/System/media/icons/devices/processor.ico"
+  ],
+  "devices/security": [
+    "sysroot/System/media/icons/devices/security.ico"
+  ],
+  "devices/sensors": [
+    "sysroot/System/media/icons/devices/sensors.ico"
+  ],
+  "devices/smbus": [
+    "sysroot/System/media/icons/devices/smbus.ico"
+  ],
+  "devices/stick": [
+    "sysroot/System/media/icons/devices/usb/storage.ico"
+  ],
+  "devices/storage": [
+    "sysroot/System/media/icons/devices/storage.ico"
+  ],
+  "devices/system": [
+    "sysroot/System/media/icons/devices/system.ico"
+  ],
+  "devices/usb": [
+    "sysroot/System/media/icons/devices/usb.ico"
+  ],
+  "files/default": [
+    "sysroot/System/media/icons/default.ico"
+  ],
+  "files/text": [
+    "sysroot/System/media/icons/text.ico"
+  ],
+  "files/code": [
+    "sysroot/System/media/icons/code.ico"
+  ],
+  "files/config": [
+    "sysroot/System/media/icons/config.ico"
+  ],
+  "files/library": [
+    "sysroot/System/media/icons/dll.ico"
+  ],
+  "files/image": [
+    "sysroot/System/media/icons/image.ico"
+  ],
+  "files/video": [
+    "sysroot/System/media/icons/video.ico"
+  ],
+  "files/audio": [
+    "sysroot/System/media/icons/audio.ico"
+  ],
+  "files/font": [
+    "sysroot/System/media/icons/ttf.ico",
+    "sysroot/System/media/icons/font.ico"
+  ],
+  "files/document": [
+    "sysroot/System/media/icons/document.ico"
+  ],
+  "files/archive": [
+    "sysroot/System/media/icons/archive.ico"
+  ],
+  "files/folder": [
+    "sysroot/System/media/icons/folder.ico",
+    "sysroot/System/media/icons/controls/folder.ico"
+  ],
+  "files/program": [
+    "sysroot/System/media/icons/program.ico",
+    "sysroot/System/media/icons/apps/default.ico"
+  ],
+  "files/package": [
+    "sysroot/System/media/icons/package.ico"
+  ]
+}

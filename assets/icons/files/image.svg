@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46c98b"/><stop offset="1" stop-color="#1d8f5f"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
+<linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="21" ry="2.500" fill="url(#shadow)"/>
+<path d="M14 3.500h23.500l14 14V56q0 3.500-3.500 3.500H14q-3.500 0-3.500-3.500V7q0-3.500 3.500-3.500z" fill="url(#paper)" stroke="url(#aluedge)"/>
+<path d="M37.500 3.500l14 14H41q-3.500 0-3.500-3.500z" fill="#cfd6e0" stroke="#929dad" stroke-width="0.800" stroke-linejoin="round"/>
+<rect x="16" y="24" width="30" height="26" rx="2.500" fill="url(#screen)"/><circle cx="38.500" cy="31" r="3.200" fill="#ffffff"/><path d="M16 45l9-10q1.500-1.500 3 0l6 7 3-3q1.500-1.300 3 0l6 6v2.500q0 2.500-2.500 2.500h-25q-2.500 0-2.500-2.500z" fill="url(#green)"/>
+</svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="59" rx="12" ry="2.500" fill="url(#shadow)"/>
+<path d="M20.500 18.500q11.500-10 23 0M14.500 11.500q17.500-15 35 0" fill="none" stroke="url(#blue)" stroke-width="4" stroke-linecap="round"/>
+<rect x="24" y="41" width="16" height="17" rx="1.500" fill="url(#alu)" stroke="url(#aluedge)"/>
+<path d="M27.500 48h3v4h-3zM33.500 48h3v4h-3z" fill="#3a424f"/>
+<path d="M20.500 28q0-5 5-5h13q5 0 5 5v14q0 1.500-1.500 1.500H22q-1.500 0-1.500-1.500z" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
+<path d="M26 24.500h12" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
+<circle cx="32" cy="33.500" r="3.500" fill="url(#blue)"/><circle cx="32" cy="32.700" r="1.500" fill="#cfe6ff"/>
+</svg>

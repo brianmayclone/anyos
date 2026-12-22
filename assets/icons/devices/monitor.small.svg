@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<path d="M6 12h4v2h2v1H4v-1h2z" fill="url(#steel)"/>
+<rect x="0" y="2" width="16" height="11" rx="1.500" fill="url(#graphite)"/>
+<path d="M1 3h14v8H1z" fill="url(#screen)"/>
+<path d="M1 9q4-3 7-1.500T15 6v5H1z" fill="#ffffff" fill-opacity="0.250"/>
+</svg>

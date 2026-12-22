@@ -1699,6 +1699,7 @@ list(APPEND SYSTEM_BINS ${SYSROOT_DIR}/System/compositor/dock)
 # ============================================================
 # Copy any extra sysroot files from tools/sysroot
 file(GLOB PROFILE_ART CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sysroot/System/media/avatars/*.png")
+file(GLOB_RECURSE SYSTEM_ICONS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sysroot/System/media/icons/*")
 add_custom_command(
   OUTPUT ${SYSROOT_DIR}/.stamp
   COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -1729,10 +1730,7 @@ add_custom_command(
           ${CMAKE_SOURCE_DIR}/sysroot/media/wallpapers/default.png
           ${CMAKE_SOURCE_DIR}/sysroot/media/wallpapers
           ${CMAKE_SOURCE_DIR}/sysroot/System/users/wallpapers
-          ${CMAKE_SOURCE_DIR}/sysroot/System/media/icons
-          ${CMAKE_SOURCE_DIR}/sysroot/System/media/icons/controls
-          ${CMAKE_SOURCE_DIR}/sysroot/System/media/icons/devices
-          ${CMAKE_SOURCE_DIR}/sysroot/System/media/icons/devices/usb
+          ${SYSTEM_ICONS}
   COMMENT "Populating sysroot from tools/sysroot"
 )
 

@@ -548,7 +548,7 @@ impl Manager {
 }
 
 fn main() {
-    if !ui::init() || !libsvg_client::init() {
+    if !ui::init() {
         return;
     }
     i18n::init();

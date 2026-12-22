@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
+</defs>
+<path d="M3 0h7l4 4v11q0 1-1 1H3q-1 0-1-1V1q0-1 1-1z" fill="url(#aluedge)"/><path d="M3 1h6v4h4v10H3z" fill="url(#paper)"/><path d="M10 1.400L12.600 4H10z" fill="#cfd6e0"/>
+<path d="M4 7h3v3H4z" fill="#cf3236"/><path d="M4 4h4v1H4zM8 7h4v1H8zM8 9h4v1H8zM4 12h8v1H4z" fill="#8a94a4"/>
+</svg>

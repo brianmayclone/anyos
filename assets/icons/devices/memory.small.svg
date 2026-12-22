@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
+<linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9c7a"/><stop offset="1" stop-color="#176352"/></linearGradient>
+</defs>
+<path d="M1 11h6v2H1zM8 11h7v2H8z" fill="url(#gold)"/>
+<rect x="0" y="3" width="16" height="8" rx="1" fill="url(#pcb)"/><path d="M2 5h2v4H2zM5 5h2v4H5zM9 5h2v4H9zM12 5h2v4h-2z" fill="#20252e"/>
+</svg>

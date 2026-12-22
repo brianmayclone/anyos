@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="21" ry="2.500" fill="url(#shadow)"/>
+<path d="M14 3.500h23.500l14 14V56q0 3.500-3.500 3.500H14q-3.500 0-3.500-3.500V7q0-3.500 3.500-3.500z" fill="url(#paper)" stroke="url(#aluedge)"/>
+<path d="M37.500 3.500l14 14H41q-3.500 0-3.500-3.500z" fill="#cfd6e0" stroke="#929dad" stroke-width="0.800" stroke-linejoin="round"/>
+<path fill-rule="evenodd" d="M28.64 25.26L28.98 21.64L33.02 21.64L33.36 25.26L36.10 26.25L38.68 23.70L41.78 26.30L39.72 29.29L41.17 31.81L44.79 31.52L45.49 35.49L41.99 36.46L41.49 39.33L44.44 41.43L42.43 44.93L39.12 43.42L36.89 45.29L37.81 48.80L34.01 50.18L32.45 46.90L29.55 46.90L27.99 50.18L24.19 48.80L25.11 45.29L22.88 43.42L19.57 44.93L17.56 41.43L20.51 39.33L20.01 36.46L16.51 35.49L17.21 31.52L20.83 31.81L22.28 29.29L20.22 26.30L23.32 23.70L25.90 26.25zM26 36a5 5 0 1 0 10 0a5 5 0 1 0 -10 0z" fill="url(#steel)"/>
+</svg>
