@@ -444,10 +444,19 @@ impl WebView {
 
     /// Coalesce repeated timeline writes made during one script turn.
     pub fn take_video_seek(&mut self, id: usize) -> Option<u64> {
+        self.take_video_seek_before(id, None)
+    }
+
+    /// Keep a newer target queued until all of its tracks can decode it.
+    /// A later timeline write supersedes it, including a backward seek.
+    pub fn take_video_seek_before(&mut self, id: usize, end: Option<u64>) -> Option<u64> {
         let runtime = &self.js_runtime;
         let mut media = runtime.media.borrow_mut();
         let key = media.seeks.keys().copied()
             .find(|&node| runtime.resolve_style_node(node) == Some(id))?;
+        if end.is_some_and(|limit| media.seeks[&key] >= limit) {
+            return None;
+        }
         media.seeks.remove(&key)
     }
 
@@ -785,6 +794,23 @@ mod tests {
             page.finish_js_execution_state(worker);
         }
         assert_eq!(page.js_console().join(" "), "update 15 seeked 15 update 15.5");
+        assert_eq!(page.take_video_seek(id), None);
+    }
+
+    #[test]
+    fn growing_seek_waits_for_both_tracks_and_can_be_superseded() {
+        let mut page = WebView::new_headless(256, 200);
+        page.set_html_no_js("<video src='clip.mp4'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&["var v=document.querySelector('video'); v.pause(); v.currentTime=12".into()]);
+        let id = page.take_video_commands()[0].0;
+        assert_eq!(page.take_video_seek_before(id, Some(8000)), None);
+        assert_eq!(page.take_video_seek_before(id, Some(12000)), None);
+        assert_eq!(page.take_video_seek_before(id, Some(12001)), Some(12000));
+        page.execute_js(&["v.currentTime=40".into()]);
+        assert_eq!(page.take_video_seek_before(id, Some(12001)), None);
+        page.execute_js(&["v.currentTime=0.25".into()]);
+        assert_eq!(page.take_video_seek_before(id, Some(12001)), Some(250));
         assert_eq!(page.take_video_seek(id), None);
     }
 

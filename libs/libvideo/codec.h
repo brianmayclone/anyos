@@ -10,7 +10,8 @@ typedef struct {
 } VideoInfo;
 /* The provider copies this descriptor, then calls read_at synchronously.
  * Return bytes read, zero for EOF and a negative value for a read error.
- * Length zero selects a non-seekable source with unknown final length.
+ * Length zero selects a source with unknown final length. Its immutable
+ * prefix supports indexed rewind within bytes already read.
  * For these sources -2 indicates a temporary boundary before another append. */
 typedef struct {
     void *user;

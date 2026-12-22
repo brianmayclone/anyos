@@ -238,7 +238,8 @@ impl Decoder {
     }
 
     /// The caller must bound decoding by the available packet timestamps.
-    /// Length zero selects a non-seekable stream. Call finish_prefix after
+    /// Length zero selects an unknown-length stream. Seek only within the
+    /// buffered range, with decoder headroom. Call finish_prefix after
     /// the last extension to allow the decoder to drain the remaining frames.
     pub fn from_prefix(data: Arc<Vec<u8>>, length: usize) -> Option<Self> {
         Self::prefix(data, length, false)

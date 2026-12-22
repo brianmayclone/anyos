@@ -193,7 +193,17 @@ impl Player {
         if view.video_source(node) != Some(src.as_str()) {
             return;
         }
-        let Some(ms) = view.take_video_seek(node) else { return };
+        let end = match self.growing {
+            None => None,
+            // Sequential fragmented MP4 has no end-of-file cues. Keep
+            // the same headroom as tick() on both audio and video.
+            Some(p) if p.video_size == 0 && p.audio_size == 0 => {
+                Some(p.buffered_ms.saturating_sub(450))
+            }
+            // Never make a partial indexed file seek into unavailable data.
+            Some(_) => return,
+        };
+        let Some(ms) = view.take_video_seek_before(node, end) else { return };
         // An explicit seek after playback completed stays paused. A loop
         // rewinds the same video and audio decoders while still playing.
         self.paused |= self.clock.ended;
@@ -632,9 +642,7 @@ pub fn drain_commands(index: usize) {
             player.notify(&mut tab.webview, VideoEvent::Failed);
             return;
         }
-        if player.growing.is_none() {
-            player.apply_seek(&mut tab.webview);
-        }
+        player.apply_seek(&mut tab.webview);
     }
     if commands.is_empty() {
         return;

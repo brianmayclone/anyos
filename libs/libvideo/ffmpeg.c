@@ -9,7 +9,7 @@
 #define MAX_PIXELS (4096 * 2304)
 typedef struct {
     VideoSource source;
-    int64_t size, offset, origin, frame_ms, next_ms;
+    int64_t size, offset, high_water, origin, frame_ms, next_ms;
     AVIOContext *io;
     AVFormatContext *format;
     AVCodecContext *decoder;
@@ -33,21 +33,28 @@ static int read_bytes(void *opaque, uint8_t *dst, int n) {
     if (!m->size && got == -2) return AVERROR(EAGAIN);
     if (got <= 0 || got > n) return AVERROR(EIO);
     m->offset += got;
+    if (m->offset > m->high_water) m->high_water = m->offset;
     return got;
 }
 
 static int64_t seek_bytes(void *opaque, int64_t pos, int whence) {
     Movie *m = opaque;
     whence &= ~AVSEEK_FORCE;
-    if (whence == AVSEEK_SIZE) return m->size;
+    if (whence == AVSEEK_SIZE) return m->size ? m->size : AVERROR(ENOSYS);
     int64_t base;
     switch (whence) {
     case SEEK_SET: base = 0; break;
     case SEEK_CUR: base = m->offset; break;
-    case SEEK_END: base = m->size; break;
+    case SEEK_END:
+        if (!m->size) return AVERROR(ENOSYS);
+        base = m->size;
+        break;
     default: return AVERROR(EINVAL);
     }
-    if (pos < -base || pos > m->size - base) return AVERROR(EINVAL);
+    // Unknown-length inputs may only rewind to bytes already read. The
+    // normal read callback remains the sole way to advance that boundary.
+    int64_t limit = m->size ? m->size : m->high_water;
+    if (pos < -base || pos > limit - base) return AVERROR(EINVAL);
     return m->offset = base + pos;
 }
 
@@ -237,10 +244,13 @@ static int movie_next(void *ctx, uint32_t *pixels, uint64_t capacity, uint64_t *
 
 static int movie_seek(void *ctx, uint64_t time) {
     Movie *m = ctx;
-    if (!m || !m->size || time > INT64_MAX) return 0;
+    if (!m || time > INT64_MAX) return 0;
     AVStream *s = m->format->streams[m->stream];
     int64_t ts = av_rescale_q(time, ms, s->time_base);
     if (m->origin != AV_NOPTS_VALUE) ts = av_sat_add64(ts, m->origin);
+    // Keep streaming probes non-seekable. An explicit seek may reuse the
+    // fragment index built so far, without probing for a nonexistent tail.
+    if (!m->size) m->io->seek = seek_bytes;
     if (av_seek_frame(m->format, m->stream, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
     avcodec_flush_buffers(m->decoder);
     av_frame_unref(m->frame);
