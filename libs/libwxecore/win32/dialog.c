@@ -199,6 +199,8 @@ u32 WIN(CreateWindowExA, 48) CreateWindowExA(u32 ex, u32 cls, u32 title, u32 sty
 }
 int __stdcall DestroyWindow(u32);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
+    if (msg == 0x0c) return SetWindowTextW(h, PTR(l));
+    if (msg == 0x0d) return (int)w > 0 ? (int)wxe_call(0x122, h, l, w, 0) : 0;
     if (msg == 0x0e) // WM_GETTEXTLENGTH
         return wxe_call(0x124, h, 0, 0, 0);
     if (msg == 0x7f || msg == 0x80)
@@ -211,7 +213,29 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         return 1; // WM_NCCREATE, HTCLIENT
     return 0;
 }
+// PE32's ACP and the native text service both use UTF-8. The service
+// limits its copy by bytes, so discard an incomplete final character.
+static int utf8_prefix(const char *text, int n) {
+    if (n <= 0) return 0;
+    int start = n - 1;
+    while (start && ((u8)text[start] & 0xc0) == 0x80) --start;
+    u8 c = text[start];
+    int need = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+    return n - start < need ? start : n;
+}
+static int native_text_a(u32 h, char *out, int cap) {
+    if (!out || cap <= 0) return 0;
+    int n = (int)wxe_call(0x123, h, U(out), cap, 0);
+    if (n <= 0 || n >= cap) return 0;
+    if (n == cap - 1) {
+        n = utf8_prefix(out, n);
+        out[n] = 0;
+    }
+    return n;
+}
 int WIN(DefWindowProcA, 16) DefWindowProcA(u32 h, u32 msg, u32 w, u32 l) {
+    if (msg == 0x0c) return wxe_call(0x121, h, l, 0, 0);
+    if (msg == 0x0d) return native_text_a(h, PTR(l), (int)w);
     if (msg == 0x0e)
         return wxe_call(0x125, h, 0, 0, 0);
     return DefWindowProcW(h, msg, w, l);
@@ -227,6 +251,67 @@ int WIN(GetWindowTextW, 12) GetWindowTextW(u32 hwnd, u16 *s, int cap) {
 }
 u32 WIN(GetDlgItemTextW, 16) GetDlgItemTextW(u32 hwnd, int id, u16 *s, int cap) {
     return GetWindowTextW(GetDlgItem(hwnd, id), s, cap);
+}
+int __stdcall SendMessageA(u32, u32, u32, u32);
+int __stdcall SendMessageW(u32, u32, u32, u32);
+// Registered Unicode procedures expect a WCHAR buffer even when called
+// through an ANSI API. Send both requests through the owning thread.
+static int unicode_text_a(u32 hwnd, char *s, int cap) {
+    if (s) s[0] = 0;
+    int units = SendMessageW(hwnd, 0x0e, 0, 0);
+    if (units <= 0 || cap == 1) return 0;
+    if (s && units > cap) units = cap;
+    if (units > 65536) { SetLastError(87); return 0; }
+    u16 *wide = malloc((units + 1) * sizeof(*wide));
+    if (!wide) { SetLastError(8); return 0; }
+    int n = SendMessageW(hwnd, 0x0d, units + 1, U(wide));
+    int count = 0;
+    if (n > 0 && n <= units) {
+        if (!s) count = WideCharToMultiByte(0, 0, wide, n, NULL, 0, NULL, NULL);
+        else {
+            char *bytes = malloc(3 * n);
+            if (bytes) {
+                count = WideCharToMultiByte(0, 0, wide, n, bytes, 3 * n, NULL, NULL);
+                if (count >= cap) count = utf8_prefix(bytes, cap - 1);
+                for (int i = 0; i < count; ++i) s[i] = bytes[i];
+                s[count] = 0;
+                free(bytes);
+            } else SetLastError(8);
+        }
+    }
+    free(wide);
+    return count;
+}
+int WIN(GetWindowTextA, 12) GetWindowTextA(u32 hwnd, char *s, int cap) {
+    if (!s || cap <= 0) {
+        SetLastError(87);
+        return 0;
+    }
+    if (window_proc(hwnd) && IsWindowUnicode(hwnd)) return unicode_text_a(hwnd, s, cap);
+    return SendMessageA(hwnd, 0x0d, cap, U(s));
+}
+int WIN(GetWindowTextLengthA, 4) GetWindowTextLengthA(u32 hwnd) {
+    if (window_proc(hwnd) && IsWindowUnicode(hwnd)) return unicode_text_a(hwnd, NULL, 0);
+    return SendMessageA(hwnd, 0x0e, 0, 0);
+}
+u32 WIN(GetDlgItemTextA, 16) GetDlgItemTextA(u32 hwnd, int id, char *s, int cap) {
+    u32 child = GetDlgItem(hwnd, id);
+    return child ? GetWindowTextA(child, s, cap) : 0;
+}
+int WIN(SetDlgItemTextA, 12) SetDlgItemTextA(u32 hwnd, int id, const char *s) {
+    u32 child = GetDlgItem(hwnd, id);
+    if (!child) return 0;
+    if (!window_proc(child) || !IsWindowUnicode(child))
+        return SendMessageA(child, 0x0c, 0, U(s)) != 0;
+    if (!s) return SendMessageW(child, 0x0c, 0, 0) != 0;
+    int n = MultiByteToWideChar(0, 0, s, -1, NULL, 0);
+    if (n <= 0 || n > 65537) return 0;
+    u16 *wide = malloc(n * sizeof(*wide));
+    if (!wide) { SetLastError(8); return 0; }
+    int ok = MultiByteToWideChar(0, 0, s, -1, wide, n) == n &&
+             SendMessageW(child, 0x0c, 0, U(wide));
+    free(wide);
+    return ok;
 }
 int WIN(EnableWindow, 8) EnableWindow(u32 hwnd, int value) { return wxe_call(0x147, hwnd, value, 0, 0); }
 int WIN(IsWindowEnabled, 4) IsWindowEnabled(u32 hwnd) { return wxe_call(0x148, hwnd, 0, 0, 0); }
@@ -342,7 +427,6 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placeme
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
 }
-int __stdcall SendMessageW(u32, u32, u32, u32);
 // Keep custom WM_GETTEXTLENGTH handlers on the window owner's thread.
 int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
     return SendMessageW(hwnd, 0x0e, 0, 0);
@@ -362,7 +446,8 @@ int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
     return wxe_call(0x12a, hwnd, msg, w, l);
 }
 int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
-    if (msg == 0xc || msg == 0xd || msg == 0xe || msg == 0xc2)
+    if (msg == 0xd) return native_text_a(hwnd, PTR(l), (int)w);
+    if (msg == 0xc || msg == 0xe || msg == 0xc2)
         return wxe_call(0x12b, hwnd, msg, w, l);
     return wxe_control_w(hwnd, msg, w, l);
 }

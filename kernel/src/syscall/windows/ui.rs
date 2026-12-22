@@ -1236,14 +1236,14 @@ fn set_thread_dpi(pd: u64, context: u64) -> u64 {
     result
 }
 
-// The default hosting mode gives child controls their parent's context.
-// Snapshot the root policy at creation so later thread changes do not
-// affect existing windows, including those owned by a different thread.
-fn window_context(pd: u64, hwnd: u64) -> Option<u64> {
+// Read-only metadata belongs to the process. A registered child inherits
+// the root's DPI context, but uses its own class and A/W procedure.
+fn window_metadata(pd: u64, hwnd: u64) -> Option<(u64, u64)> {
     let table = WXE_PROCESSES.lock();
     let process = table.iter().find(|p| p.pd == pd)?;
     if hwnd >= HELPER_BASE {
-        return process.helper_windows.get((hwnd - HELPER_BASE) as usize)?.map(|w| w.dpi_context);
+        return process.helper_windows.get((hwnd - HELPER_BASE) as usize)?
+            .map(|w| (w.dpi_context, w.class_atom));
     }
     let desktop = &process.ui;
     let child = desktop.children.iter().find(|c| c.hwnd as u64 == hwnd);
@@ -1251,7 +1251,7 @@ fn window_context(pd: u64, hwnd: u64) -> Option<u64> {
         !w.close_sent && w.quit.is_none()
             && (u64::from(w.shm) == hwnd || child.is_some_and(|c| c.owner == w.owner && c.hwnd.wrapping_sub(w.control_base) < CONTROL_LIMIT))
     })?;
-    Some(awareness_context(root.dpi_policy))
+    Some((awareness_context(root.dpi_policy), child.map_or(root.class_atom, |c| c.atom)))
 }
 
 // Win32 exposes the outer bounds for overlapped windows, while anyUI
@@ -2236,6 +2236,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             0
         });
     }
+    // Explicit class queries must also work from a sender thread without
+    // windows. Never borrow the receiver's surface or synchronous slot.
+    // The default drawable-surface query stays owner-restricted.
+    if nr == WINDOW_CLASS_ATOM && regs.rdx == 1 {
+        return window_metadata(pd, regs.r10).map_or(0, |(_, atom)| atom);
+    }
     let target = match nr {
         CREATE_A | CREATE_W => stack_arg(regs, 9).unwrap_or(0),
         CREATE_STATUS_W => regs.r8,
@@ -2391,7 +2397,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return set_thread_dpi(pd, arg);
     }
     if nr == WINDOW_DPI_CONTEXT {
-        return window_context(pd, arg).unwrap_or_else(|| {
+        return window_metadata(pd, arg).map(|(context, _)| context).unwrap_or_else(|| {
             write_user_u32(last_error_address(), 1400);
             0
         });
