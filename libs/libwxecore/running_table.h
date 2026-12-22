@@ -79,7 +79,7 @@ static u32 rot_remote(LocalMoniker *name, Object **out) {
         local_call(7, ticket, 0);
         return 0x8007000e;
     }
-    *p = (LocalProxy){{&vt}, ticket, 1, 0, 1, NULL};
+    *p = (LocalProxy){{&vt}, ticket, 1, 0, NULL};
     return proxy_wait(p, (void **)out);
 }
 
@@ -99,7 +99,9 @@ static RotLease leases[MAX_CLASSES];
 // Release calls are not observable; without a client the server must
 // Revoke, disconnect or leave its apartment. See IRunningObjectTable::Register.
 enum RotReason { ROT_LAST_CLIENT, ROT_DISCONNECT, ROT_SHUTDOWN };
+#ifdef _WIN64
 static void rot_unbind(AutomationServer *server);
+#endif
 static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
     AutomationServer *unbind[MAX_CLASSES];
     unsigned nu = 0;
@@ -144,7 +146,7 @@ static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
     }
 }
 
-// The ROT lease owns the queried interface until the last proxy release.
+// The lease owns the queried interface until the last proxy release.
 // Hold an extra object reference around calls that can re-enter COM.
 static void rot_unbind(AutomationServer *server) {
     if (!server) return;
@@ -152,7 +154,7 @@ static void rot_unbind(AutomationServer *server) {
     free(server);
     obj->vt->release(obj);
 }
-static u32 rot_query_interface(RotLease held, const Guid *iid, LocalResult *reply) {
+static u32 rot_query_interface(RotLease held, RotLease *current, const Guid *iid, LocalResult *reply) {
     AutomationServer *server = held.automation;
     if (server && !equal_id(iid, &server->iid)) return LOCAL_NO_IID;
     if (!server) {
@@ -171,14 +173,10 @@ static u32 rot_query_interface(RotLease held, const Guid *iid, LocalResult *repl
         }
         server->iid = *iid;
         server->obj = result;
-        int bound = 0;
+        // A reentrant disconnect may have retired or replaced this lease.
         enter();
-        for (RotLease *l = leases; l < leases + MAX_CLASSES; ++l) {
-            if (l->ticket != held.ticket || l->automation) continue;
-            l->automation = server;
-            bound = 1;
-            break;
-        }
+        int bound = current->ticket == held.ticket && !current->automation;
+        if (bound) current->automation = server;
         leave();
         if (!bound) {
             rot_unbind(server);
@@ -214,7 +212,7 @@ static u32 rot_invoke(AutomationServer *server, LocalQuery *req, LocalResult *re
 
 // Poll with a small buffer on the owner STA, outside the COM lock. A short
 // buffer leaves the request queued. Allocate only when a call is waiting.
-static u32 rot_dispatch(RotLease held) {
+static u32 dispatch_automation_request(RotLease held, RotLease *current) {
     LocalQuery small = {.size = sizeof(LocalQuery)-4};
     LocalQuery *req = &small;
     u32 hr = local_call(14, (uintptr_t)req, held.ticket);
@@ -230,7 +228,7 @@ static u32 rot_dispatch(RotLease held) {
         reply->size = 4;
         reply->status = INVALID_ARG;
         if (req->size == sizeof(LocalQuery)-4 && req->operation == LOCAL_QUERY)
-            reply->status = rot_query_interface(held, &req->iid, reply);
+            reply->status = rot_query_interface(held, current, &req->iid, reply);
         else if (req->size > sizeof(LocalQuery)-4 && req->operation == LOCAL_INVOKE)
             reply->status = rot_invoke(held.automation, req, reply);
         hr = local_call(15, (uintptr_t)reply, held.ticket);
@@ -240,25 +238,91 @@ static u32 rot_dispatch(RotLease held) {
     return hr ? 2 : 1;
 }
 
-static int rot_release_clients(u32 apt, u32 owner) {
+#ifdef _M_IX86
+static u32 class_dispatch(Registration *r) {
+    // The pinned registration cannot be detached or reused during a callback.
+    // Preserve a new binding even on reply failure so local_clear releases it.
+    AutomationServer **binding = &class_bindings[r - classes];
+    RotLease lease = {r->ticket, r->apartment, r->owner, r->instance, *binding};
+    u32 action = dispatch_automation_request(lease, &lease);
+    *binding = lease.automation;
+    return action;
+}
+
+// Each successful multiple-use activation owns a separate identity and
+// Automation binding. Revoking the factory only stops new activations.
+static RotLease class_clients[MAX_CLASSES];
+static u32 class_accept(Registration *r) {
+    u32 ticket = local_call(12, r->ticket, 0);
+    if (!ticket) return 0;
+    if (ticket >> 31) return 2;
+    Object *obj = NULL;
+    u32 hr = class_create(r, &obj);
+    RotLease *slot = NULL;
+    enter();
+    if (!hr && !r->cookie) hr = 0x80010108;
+    if (!hr) {
+        slot = class_clients;
+        while (slot != class_clients + MAX_CLASSES && slot->ticket) ++slot;
+        if (slot == class_clients + MAX_CLASSES) hr = 0x8007000e;
+        else {
+            *slot = (RotLease){ticket, r->apartment, r->owner, obj, NULL};
+            __atomic_add_fetch(&class_client_count, 1, __ATOMIC_RELAXED);
+        }
+    }
+    leave();
+    if (local_call(4, ticket, hr)) {
+        // The client may have left while CreateInstance was in progress.
+        if (!hr) {
+            enter();
+            *slot = (RotLease){0};
+            __atomic_sub_fetch(&class_client_count, 1, __ATOMIC_RELAXED);
+            leave();
+        }
+        local_call(5, ticket, 0);
+    } else if (!hr) obj = NULL;
+    if (obj) obj->vt->release(obj);
+    return 1;
+}
+
+static void class_leave(u32 apt) {
+    RotLease retired[MAX_CLASSES];
+    unsigned n = 0;
+    enter();
+    for (RotLease *l = class_clients; l < class_clients + MAX_CLASSES; ++l) {
+        if (!l->ticket || l->apt != apt) continue;
+        retired[n++] = *l;
+        *l = (RotLease){0};
+    }
+    __atomic_sub_fetch(&class_client_count, n, __ATOMIC_RELAXED);
+    leave();
+    for (unsigned i = 0; i < n; ++i) local_call(5, retired[i].ticket, 0);
+    for (unsigned i = 0; i < n; ++i) {
+        rot_unbind(retired[i].automation);
+        retired[i].obj->vt->release(retired[i].obj);
+    }
+}
+#endif
+
+static int pump_clients(RotLease *clients, u32 *count, u32 apt, u32 owner) {
     int handled = 0;
     enter();
     for (unsigned i = 0; i < MAX_CLASSES; ++i) {
-        RotLease held = leases[i];
+        RotLease held = clients[i];
         if (!held.ticket || held.apt != apt || held.owner != owner) continue;
         leave();
-        u32 action = rot_dispatch(held);
+        u32 action = dispatch_automation_request(held, &clients[i]);
         if (action) handled = 1;
         enter();
-        if (action != 2 || leases[i].ticket != held.ticket) continue;
+        if (action != 2 || clients[i].ticket != held.ticket) continue;
         // Dispatch can bind an interface before a failed reply. Release the
         // current lease, including that newly acquired reference.
-        held = leases[i];
-        leases[i] = (RotLease){0};
-        __atomic_sub_fetch(&rot_count, 1, __ATOMIC_RELAXED);
+        held = clients[i];
+        clients[i] = (RotLease){0};
+        __atomic_sub_fetch(count, 1, __ATOMIC_RELAXED);
         leave();
         local_call(5, held.ticket, 0);
-        rot_cleanup(apt, owner, held.obj, ROT_LAST_CLIENT);
+        if (clients == leases) rot_cleanup(apt, owner, held.obj, ROT_LAST_CLIENT);
         rot_unbind(held.automation);
         held.obj->vt->release(held.obj);
         handled = 1;
@@ -267,8 +331,13 @@ static int rot_release_clients(u32 apt, u32 owner) {
     leave();
     return handled;
 }
+#ifdef _M_IX86
+static int class_pump_clients(u32 apt, u32 owner) {
+    return pump_clients(class_clients, &class_client_count, apt, owner);
+}
+#endif
 static int rot_pump(u32 apt, u32 owner) {
-    int handled = rot_release_clients(apt, owner);
+    int handled = pump_clients(leases, &rot_count, apt, owner);
     enter();
     for (RunningEntry *e = running; e < running + MAX_CLASSES; ++e) {
         u32 pub = e->publication;

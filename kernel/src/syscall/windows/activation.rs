@@ -50,6 +50,7 @@ enum Phase {
 }
 enum Key {
     Class([u8; 16]),
+    Factory([u8; 16]),
     Item(Vec<u8>),
     Lookup(u32),
 }
@@ -65,7 +66,7 @@ struct Slot {
 impl Slot {
     fn no_owner_reference(&self) -> bool {
         matches!(self.key, Key::Lookup(_))
-            && (self.phase == Phase::Requested
+            && (matches!(self.phase, Phase::Claimed | Phase::Requested)
                 || matches!(self.phase, Phase::Ready(hr) if hr >> 31 != 0))
     }
 }
@@ -132,6 +133,18 @@ impl Broker {
                 return s.ticket;
             }
         }
+        // A reusable factory stays published. Each client owns a distinct
+        // claim which the server sees only after CreateInstance (op 8).
+        if let Some(factory) = self.slots.iter().find(|s| {
+            matches!(s.key, Key::Factory(id) if id == cls)
+                && p.same_user(s.server) && p.pd != s.server.pd
+        }) {
+            let k = self.insert(factory.server, Key::Lookup(factory.ticket), Some(p));
+            if k != BUSY {
+                self.slots.last_mut().unwrap().phase = Phase::Claimed;
+            }
+            return k;
+        }
         UNREGISTERED
     }
     // 9: register a canonical UTF-16 item, 10: request IUnknown, 11: IsRunning.
@@ -165,7 +178,7 @@ impl Broker {
             .iter_mut()
             .find(|s| {
                 s.ticket == ticket
-                    && matches!(s.key, Key::Lookup(_))
+                    && matches!(s.key, Key::Lookup(_) | Key::Class(_))
                     && s.phase == Phase::Ready(0)
                     && match op {
                         13 | 16 => s.client == Some(p),
@@ -235,7 +248,7 @@ impl Broker {
         let Some(i) = self.slots.iter().position(|s| s.ticket == ticket) else {
             return OFFLINE;
         };
-        if matches!(self.slots[i].key, Key::Item(_)) {
+        if matches!(self.slots[i].key, Key::Item(_) | Key::Factory(_)) {
             if self.slots[i].server != p {
                 return OFFLINE;
             }
@@ -257,7 +270,7 @@ impl Broker {
                     self.slots.retain(|s| {
                         s.ticket != ticket
                             && !(matches!(s.key, Key::Lookup(t) if t == ticket)
-                                && s.phase == Phase::Requested)
+                                && matches!(s.phase, Phase::Claimed | Phase::Requested))
                     });
                     0
                 }
@@ -370,7 +383,7 @@ pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
         };
         return BUS.lock().item(p, op, name);
     }
-    if op == 1 || op == 2 {
+    if matches!(op, 1 | 2 | 18) {
         let Some(raw) = crate::syscall::handlers::helpers::copy_user_bytes(arg, 16, 16) else {
             return 0x80004003;
         };
@@ -379,6 +392,8 @@ pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
         };
         return if op == 1 {
             BUS.lock().publish(p, cls)
+        } else if op == 18 {
+            BUS.lock().insert(p, Key::Factory(cls), None)
         } else {
             BUS.lock().request(p, cls)
         };
@@ -440,6 +455,53 @@ mod tests {
         b.cleanup(SERVER.pd);
         assert_eq!(b.command(CLIENT, 6, k, 0), OFFLINE);
         assert_ne!(b.publish(SERVER, CLASS), k);
+    }
+    #[test]
+    fn class_channel_requires_a_ready_instance_and_both_owner_threads() {
+        let mut b = Broker::new();
+        let k = b.publish(SERVER, CLASS);
+        let packet = || Arc::from([1u8, 0, 0, 0, 42]);
+        assert_eq!(b.request(CLIENT, CLASS), k);
+        assert_eq!(b.send(CLIENT, 13, k, packet()), OFFLINE);
+        assert_eq!(b.command(CLIENT, 8, k, 0), 0);
+        assert_eq!(b.command(SERVER, 3, k, 0), 1);
+        assert_eq!(b.send(CLIENT, 13, k, packet()), OFFLINE);
+        assert_eq!(b.command(SERVER, 4, k, 0), 0);
+        assert_eq!(b.send(Peer { tid: 99, ..CLIENT }, 13, k, packet()), OFFLINE);
+        assert_eq!(b.send(CLIENT, 13, k, packet()), 0);
+        assert_eq!(b.peek(Peer { tid: 99, ..SERVER }, 14, k, 1), Err(OFFLINE));
+        let req = b.peek(SERVER, 14, k, 1).unwrap();
+        assert_eq!(b.consume(SERVER, 14, k, &req), 0);
+        assert_eq!(b.send(SERVER, 15, k, packet()), 0);
+        let reply = b.peek(CLIENT, 16, k, 1).unwrap();
+        assert_eq!(b.consume(CLIENT, 16, k, &reply), 0);
+        assert_eq!(b.command(CLIENT, 7, k, 0), 0);
+        assert_eq!(b.send(CLIENT, 13, k, packet()), OFFLINE);
+    }
+    #[test]
+    fn reusable_factory_owns_separate_claims_and_revoke_keeps_live_instances() {
+        let mut b = Broker::new();
+        let k = b.insert(SERVER, Key::Factory(CLASS), None);
+        assert_eq!(b.request(SERVER, CLASS), UNREGISTERED);
+        assert_eq!(b.request(Peer { uid: 0, ..CLIENT }, CLASS), UNREGISTERED);
+        let a = b.request(CLIENT, CLASS);
+        let c = b.request(CLIENT, CLASS);
+        assert_ne!(a, c);
+        assert_eq!(b.command(SERVER, 12, k, 0), 0);
+        assert_eq!(b.command(CLIENT, 8, a, 0), 0);
+        assert_eq!(b.command(SERVER, 12, k, 0), a);
+        assert_eq!(b.command(SERVER, 4, a, 0), 0);
+        let unused = b.request(CLIENT, CLASS);
+        assert_eq!(b.command(CLIENT, 7, unused, 0), 0);
+        assert_eq!(b.slots.len(), 3);
+        assert_eq!(b.command(SERVER, 5, k, 0), 0);
+        assert_eq!(b.command(CLIENT, 8, c, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 6, a, 0), 0);
+        assert_eq!(b.request(CLIENT, CLASS), UNREGISTERED);
+        assert_eq!(b.command(CLIENT, 7, a, 0), 0);
+        assert_eq!(b.command(SERVER, 3, a, 0), 2);
+        assert_eq!(b.command(SERVER, 5, a, 0), 0);
+        assert!(b.slots.is_empty());
     }
     #[test]
     fn bounded_publication() {

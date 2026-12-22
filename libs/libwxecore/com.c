@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Apartment-local activation and limited PE32 single-use local servers.
+// Apartment-local activation and PE32 local servers.
 #include <stddef.h>
 #include <stdint.h>
 #include "win32/accprop.h"
@@ -389,7 +389,10 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
     if (!id || !object || !object->vt)
         return INVALID_ARG;
 #ifdef _M_IX86
-    if (context == LOCAL_SERVER && mode == 0) {
+    // A server can advertise both local and remote activation. Publish
+    // only the local half to the same-user broker.
+    if ((context == LOCAL_SERVER || context == (LOCAL_SERVER | 0x10)) &&
+        (mode == 0 || mode == MULTIPLEUSE)) {
         u32 apt, owner, hr = caller(&apt, &owner);
         if (hr || !apt) return hr ? hr : NOT_IMPL;
         object->vt->add_ref(object);
@@ -404,7 +407,7 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
         u32 key = ++sequence;
         r->object = object;
         leave();
-        u32 ticket = local_call(1, U(id), 0);
+        u32 ticket = local_call(mode == MULTIPLEUSE ? 18 : 1, U(id), 0);
         enter();
         if (!ticket || ticket >> 31) {
             r->object = NULL;
@@ -413,7 +416,7 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
             return ticket ? ticket : NOT_IMPL;
         }
         r->ticket = ticket;
-        r->local = 1;
+        r->local = mode == MULTIPLEUSE ? 2 : 1;
         r->apartment = apt;
         r->owner = owner;
         *cookie = r->cookie = key;
@@ -515,6 +518,9 @@ void wxe_com_leave(int mta) {
     marshal_leave(apt);
 #endif
     rot_leave(apt);
+#ifdef _M_IX86
+    class_leave(apt);
+#endif
     Object *release[MAX_CLASSES];
     unsigned n = 0;
     enter();

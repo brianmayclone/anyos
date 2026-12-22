@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// PE32 single-use STA servers. ROT items also support checked Automation calls.
+// PE32 STA class servers and ROT items share checked Automation calls.
 // No server pointer or vtable enters the client.
 static const Guid local_unknown = {{[8]=0xc0,[15]=0x46}};
 static const Guid local_factory = {{1,[8]=0xc0,[15]=0x46}};
 typedef struct {
     Object base;
-    u32 ticket, refs, factory, item;
+    u32 ticket, refs, factory;
     void *automation;
 } LocalProxy;
 
@@ -37,7 +37,7 @@ static u32 API proxy_query(Object *o, const Guid *iid, void **out) {
     if (!p->factory && local_call(6, p->ticket, 0) >> 31)
         return 0x800401fd; // CO_E_OBJNOTCONNECTED
     if (!equal_id(iid, &local_unknown) && !(p->factory && equal_id(iid, &local_factory)))
-        return p->item ? proxy_item_query(p, iid, out) : 0x80004002;
+        return p->factory ? LOCAL_NO_IID : proxy_item_query(p, iid, out);
     proxy_add(o);
     *out = o;
     return 0;
@@ -63,7 +63,7 @@ static u32 API proxy_create(Object *factory, void *outer, const Guid *iid, void 
     if (!out) return BAD_PTR;
     *out = NULL;
     if (outer) return 0x80040110;
-    if (!iid || !equal_id(iid, &local_unknown)) return NOT_IMPL;
+    if (!iid) return INVALID_ARG;
     LocalProxy *p = malloc(sizeof *p);
     if (!p) return 0x8007000e;
     u32 ticket = __atomic_exchange_n(&((LocalProxy *)factory)->ticket, 0, __ATOMIC_ACQ_REL);
@@ -71,13 +71,21 @@ static u32 API proxy_create(Object *factory, void *outer, const Guid *iid, void 
         free(p);
         return CLASS_NOT_REG;
     }
-    *p = (LocalProxy){{&vt}, ticket, 1, 0, 0, NULL};
+    *p = (LocalProxy){{&vt}, ticket, 1, 0, NULL};
     u32 hr = local_call(8, ticket, 0);
     if (hr) {
         proxy_release(&p->base);
         return hr;
     }
-    return proxy_wait(p, out);
+    if (equal_id(iid, &local_unknown)) return proxy_wait(p, out);
+    // The factory always creates IUnknown on its own STA. Query the requested
+    // IID over that same ticket, retaining only the returned proxy reference.
+    void *identity = NULL;
+    hr = proxy_wait(p, &identity);
+    if (hr >> 31) return hr; // proxy_wait released the failed activation.
+    hr = proxy_query(identity, iid, out);
+    proxy_release(identity);
+    return hr;
 }
 
 static u32 API proxy_lock(Object *obj, int lock) {
@@ -98,23 +106,44 @@ static u32 local_get(const Guid *cls, const Guid *iid, void **out) {
         free(p);
         return ticket ? ticket : CLASS_NOT_REG;
     }
-    *p = (LocalProxy){{&vt.base}, ticket, 1, 1, 0, NULL};
+    *p = (LocalProxy){{&vt.base}, ticket, 1, 1, NULL};
     *out = p;
     return 0;
 }
 
-static u32 local_count, rot_count;
+static u32 local_count, rot_count, class_client_count;
 static int rot_pump(u32 apt, u32 owner);
+static int class_pump_clients(u32 apt, u32 owner);
+static void class_leave(u32 apt);
+static u32 class_accept(Registration *r);
+// The registration reader pin protects both the instance and its binding.
+static AutomationServer *class_bindings[MAX_CLASSES];
+static u32 class_dispatch(Registration *r);
+static void rot_unbind(AutomationServer *server);
 static void local_clear(Registration *r) {
     enter();
     u32 ticket = r->ticket;
     Object *obj = r->instance;
+    AutomationServer *binding = class_bindings[r - classes];
+    class_bindings[r - classes] = NULL;
     r->ticket = 0;
     r->instance = NULL;
     __atomic_sub_fetch(&local_count, 1, __ATOMIC_RELAXED);
     leave();
     local_call(5, ticket, 0);
+    rot_unbind(binding);
     if (obj) obj->vt->release(obj);
+}
+
+static u32 class_create(Registration *r, Object **instance) {
+    Object *factory = NULL;
+    u32 hr = r->object->vt->query(r->object, &local_factory, (void **)&factory);
+    if (hr >> 31) return hr;
+    if (!factory) return LOCAL_NO_IID;
+    hr = factory->vt->create(factory, NULL, &local_unknown, (void **)instance);
+    factory->vt->release(factory);
+    if (hr >> 31) return hr;
+    return *instance ? 0 : LOCAL_NO_IID;
 }
 
 // Called on the registering STA. Pin the slot across arbitrary callbacks,
@@ -123,9 +152,12 @@ static int sta_pump(void);
 int wxe_pump_activation(void) {
     int handled = sta_pump();
     if (!__atomic_load_n(&local_count, __ATOMIC_RELAXED) &&
+        !__atomic_load_n(&class_client_count, __ATOMIC_RELAXED) &&
         !__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return handled;
     u32 apt, owner;
     if (caller(&apt, &owner) || !apt) return 0;
+    if (__atomic_load_n(&class_client_count, __ATOMIC_RELAXED))
+        handled |= class_pump_clients(apt, owner);
     for (Registration *r = classes; r != classes + MAX_CLASSES; ++r) {
         enter();
         if (!r->ticket || r->readers || r->owner != owner || r->apartment != apt) {
@@ -134,18 +166,16 @@ int wxe_pump_activation(void) {
         }
         ++r->readers;
         leave();
-        u32 action = local_call(3, r->ticket, 0);
-        if (action == 1 || action == 2) handled = 1;
-        if (action == 1) {
-            Object *factory = NULL;
-            u32 hr = r->object->vt->query(r->object, &local_factory, (void **)&factory);
-            if (!(hr >> 31) && factory) {
-                hr = factory->vt->create(factory, NULL, &local_unknown, (void **)&r->instance);
-                factory->vt->release(factory);
-            }
-            if (!(hr >> 31) && !r->instance) hr = 0x80004002;
+        u32 action;
+        if (r->local == 2) {
+            action = class_accept(r);
+        } else if ((action = local_call(3, r->ticket, 0)) == 1) {
+            u32 hr = class_create(r, &r->instance);
             if (local_call(4, r->ticket, hr)) action = 2;
+        } else if (!action && r->instance) {
+            action = class_dispatch(r);
         }
+        if (action == 1 || action == 2) handled = 1;
         enter();
         if (!r->cookie || action == 2) {
             leave();
