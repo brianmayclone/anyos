@@ -10,6 +10,8 @@ EXPORTS
 MsiCloseHandle@4 @8 NONAME
 MsiDoActionA@8 @33 NONAME
 MsiGetPropertyA@16 @73 NONAME
+MsiGetTargetPathA@16 @79 NONAME
+MsiGetTargetPathW@16 @80 NONAME
 MsiOpenPackageA@8 @93 NONAME
 MsiSetPropertyA@12 @144 NONAME
 DEF

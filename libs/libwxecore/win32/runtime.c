@@ -798,6 +798,8 @@ static const char *msi_export(u32 ordinal) {
     case 70: return "MsiGetProductInfoW";
     case 73: return "MsiGetPropertyA";
     case 74: return "MsiGetPropertyW";
+    case 79: return "MsiGetTargetPathA";
+    case 80: return "MsiGetTargetPathW";
     case 87: return "MsiInstallProductA";
     case 91: return "MsiOpenDatabaseA";
     case 93: return "MsiOpenPackageA";

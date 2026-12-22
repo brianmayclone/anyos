@@ -5,6 +5,8 @@
 MSI MsiOpenPackageA(const char *, unsigned *);
 MSI MsiDoActionA(unsigned, const char *);
 MSI MsiGetPropertyA(unsigned, const char *, char *, unsigned *);
+MSI MsiGetTargetPathA(unsigned, const char *, char *, unsigned *);
+MSI MsiGetTargetPathW(unsigned, const unsigned short *, unsigned short *, unsigned *);
 MSI MsiSetPropertyA(unsigned, const char *, const char *);
 MSI MsiCloseHandle(unsigned);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
@@ -18,6 +20,40 @@ static int matches(unsigned session, const char *name, const char *expected) {
         if (!expected[i] || value[i] != expected[i])
             return 0;
     return !value[size] && !expected[size];
+}
+
+static unsigned target(unsigned session, const char *expected) {
+    static const char name[] = "ABBASID_COMMON_MARKET";
+    static const unsigned short wide_name[] = L"ABBASID_COMMON_MARKET";
+    char a[260];
+    unsigned short w[260];
+    unsigned len = 0;
+    while (expected[len]) ++len;
+    // Both calls must report the required length excluding the terminator.
+    unsigned n = 2;
+    a[2] = '!';
+    if (MsiGetTargetPathA(session, name, a, &n) != 234 || n != len || a[2] != '!') return 1;
+    n = 2;
+    w[2] = 0x5555;
+    if (MsiGetTargetPathW(session, wide_name, w, &n) != 234 || n != len || w[2] != 0x5555)
+        return 2;
+    n = len + 1;
+    a[len] = '!';
+    if (MsiGetTargetPathA(session, name, a, &n) || n != len || a[len]) return 3;
+    n = len + 1;
+    w[len] = 0x5555;
+    if (MsiGetTargetPathW(session, wide_name, w, &n) || n != len || w[len]) return 4;
+    for (unsigned i = 0; i < len; ++i)
+        if (a[i] != expected[i] || w[i] != (unsigned char)expected[i]) return 5;
+    n = 260;
+    if (MsiGetTargetPathA(session, "NO_SUCH_DIRECTORY", a, &n) != 267) return 6;
+    n = 260;
+    if (MsiGetTargetPathW(session, L"NO_SUCH_DIRECTORY", w, &n) != 267) return 7;
+    n = 260;
+    if (MsiGetTargetPathA(0, name, a, &n) != 6) return 8;
+    n = 260;
+    if (MsiGetTargetPathW(0, wide_name, w, &n) != 6) return 9;
+    return 0;
 }
 
 static unsigned cost(unsigned session) {
@@ -35,13 +71,17 @@ static unsigned check(unsigned session) {
     unsigned result = cost(session);
     if (result) return 10 + result;
     if (!matches(session, "TARGETDIR", "C:\\")) return 15;
-    if (!matches(session, "ABBASID_COMMON_MARKET",
-                 "C:\\Age of Empires III\\art\\ui\\techs\\abbasid_common_market\\")) return 16;
+    const char *initial = "C:\\Age of Empires III\\art\\ui\\techs\\abbasid_common_market\\";
+    if (!matches(session, "ABBASID_COMMON_MARKET", initial)) return 16;
+    result = target(session, initial);
+    if (result) return 50 + result;
     if (MsiSetPropertyA(session, "INSTALLDIR", "D:\\Games")) return 20;
     result = cost(session);
     if (result) return 20 + result;
-    if (!matches(session, "ABBASID_COMMON_MARKET",
-                 "D:\\Games\\art\\ui\\techs\\abbasid_common_market\\")) return 25;
+    const char *relocated = "D:\\Games\\art\\ui\\techs\\abbasid_common_market\\";
+    if (!matches(session, "ABBASID_COMMON_MARKET", relocated)) return 25;
+    result = target(session, relocated);
+    if (result) return 60 + result;
     if (MsiSetPropertyA(session, "INSTALLDIR", "D:\\..\\Outside")) return 30;
     // A failed recost must clear both public status properties, even if
     // the UI does not repeat CostInitialize or FileCost.

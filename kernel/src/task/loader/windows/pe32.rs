@@ -272,6 +272,8 @@ fn link(
                     70 => exports.get("MsiGetProductInfoW"),
                     73 => exports.get("MsiGetPropertyA"),
                     74 => exports.get("MsiGetPropertyW"),
+                    79 => exports.get("MsiGetTargetPathA"),
+                    80 => exports.get("MsiGetTargetPathW"),
                     87 => exports.get("MsiInstallProductA"),
                     91 => exports.get("MsiOpenDatabaseA"),
                     93 => exports.get("MsiOpenPackageA"),

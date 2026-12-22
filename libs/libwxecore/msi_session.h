@@ -314,7 +314,29 @@ static unsigned copy_property_a(const Unit *value, unsigned units, char *out, un
     return WideCharToMultiByte(0, 0, value, units + 1, out, bytes, NULL, NULL) ? 0 : 1627;
 }
 
-unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsigned *size) {
+// Use only the normalized Directory snapshot produced by CostFinalize.
+// A same-named property may contain an unvalidated or relative override.
+unsigned API MsiGetTargetPathW(unsigned handle, const Unit *name, Unit *out, unsigned *size) {
+    if (!name || !*name || !size)
+        return INVALID;
+    lock_slots();
+    struct Slot *s = lookup(handle, SESSION);
+    if (!s)
+        return finish(BAD_HANDLE);
+    if (s->session->script_mode)
+        return finish(1627);
+    struct Override *dir = *find_override(&s->session->directories, name);
+    if (!dir)
+        return finish(267); // ERROR_DIRECTORY
+    const Unit *path = dir->text;
+    while (*path++)
+        ;
+    return finish(copy(path, out, size) ? 0 : MORE_DATA);
+}
+
+typedef unsigned (API *SessionRead)(unsigned, const Unit *, Unit *, unsigned *);
+static unsigned read_session_a(SessionRead read_w, unsigned handle, const char *name,
+                               char *out, unsigned *size) {
     if (!name || !*name || !size)
         return INVALID;
     unsigned n = 0;
@@ -327,18 +349,26 @@ unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsig
         return INVALID;
     key[units] = 0;
     unsigned required = 0;
-    unsigned status = MsiGetPropertyW(handle, key, NULL, &required);
+    unsigned status = read_w(handle, key, NULL, &required);
     if (status)
         return status;
     Unit *value = allocate((required + 1) * sizeof(Unit));
     if (!value)
         return NO_MEMORY;
     ++required;
-    status = MsiGetPropertyW(handle, key, value, &required);
+    status = read_w(handle, key, value, &required);
     if (!status)
         status = copy_property_a(value, required, out, size);
     discard(value);
     return status;
+}
+
+unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsigned *size) {
+    return read_session_a(MsiGetPropertyW, handle, name, out, size);
+}
+
+unsigned API MsiGetTargetPathA(unsigned handle, const char *name, char *out, unsigned *size) {
+    return read_session_a(MsiGetTargetPathW, handle, name, out, size);
 }
 
 #ifdef _M_X64
