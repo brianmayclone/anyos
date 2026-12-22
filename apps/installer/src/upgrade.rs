@@ -302,9 +302,7 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
         if *boot && !info.is_some_and(|s| s[0] == 0 && s[1] != 0) {
             return Err("The anyOS boot volume is incomplete.");
         }
-        if matches(target, file, &mut buf)? {
-            continue;
-        }
+        // A previous swap can leave the new target in place alongside its backup.
         let (temp, backup) = match target.as_str() {
             KERNEL_TARGET => (
                 format!("{ESP}/System/kernel.new"),
@@ -318,6 +316,9 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
         };
         if stat(&temp)?.is_some() || (!boot && stat(&backup)?.is_some()) {
             return Err("An unfinished update was found.");
+        }
+        if matches(target, file, &mut buf)? {
+            continue;
         }
         needed[*boot as usize] += file.size as u64 + 8192;
         changes.push(Change {
