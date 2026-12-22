@@ -1456,7 +1456,13 @@ impl Vm {
             current_proto = proto.borrow().prototype.clone();
         }
 
-        false
+        match super::native_object::foreign_prototype(self, left) {
+            Some(foreign) => {
+                matches!(&foreign, JsValue::Object(proto) if Rc::ptr_eq(proto, &target_proto))
+                    || self.instance_of(&foreign, right)
+            }
+            None => false,
+        }
     }
 }
 

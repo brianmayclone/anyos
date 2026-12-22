@@ -615,7 +615,7 @@ impl Compiler {
             }
             Stmt::Block(stmts) => {
                 self.begin_scope();
-                self.prepare_block_functions(stmts.iter());
+                self.instantiate_block(stmts.iter());
                 self.compile_stmt_list_completion(stmts);
                 self.end_scope();
             }
@@ -1213,13 +1213,7 @@ impl Compiler {
     /// BlockDeclarationInstantiation. Allocate every directly declared name
     /// before creating any closure, including lexical bindings referenced by
     /// a function declared later in the block. Each entry creates fresh cells.
-    fn prepare_block_functions<'a>(&mut self, stmts: impl Iterator<Item = &'a Stmt> + Clone) {
-        if !stmts
-            .clone()
-            .any(|s| matches!(s, Stmt::FunctionDecl { .. }))
-        {
-            return;
-        }
+    fn instantiate_block<'a>(&mut self, stmts: impl Iterator<Item = &'a Stmt> + Clone) {
         for stmt in stmts.clone() {
             let mut names = Vec::new();
             let mutable = match stmt {
@@ -1265,7 +1259,7 @@ impl Compiler {
 
     fn compile_statement_block(&mut self, stmts: &[Stmt]) {
         self.begin_scope();
-        self.prepare_block_functions(stmts.iter());
+        self.instantiate_block(stmts.iter());
         for stmt in stmts {
             self.compile_stmt(stmt);
         }
@@ -2405,7 +2399,7 @@ impl Compiler {
     fn compile_switch(&mut self, discriminant: &Expr, cases: &[SwitchCase]) {
         self.compile_expr(discriminant);
         self.begin_scope();
-        self.prepare_block_functions(cases.iter().flat_map(|case| case.consequent.iter()));
+        self.instantiate_block(cases.iter().flat_map(|case| case.consequent.iter()));
         let old_breaks = self.enter_jump_scope(false);
 
         // First pass: emit Dup+compare+JumpIfTrue for each non-default case.
@@ -2469,7 +2463,7 @@ impl Compiler {
         self.emit(Op::Pop);
         self.compile_expr(discriminant);
         self.begin_scope();
-        self.prepare_block_functions(cases.iter().flat_map(|case| case.consequent.iter()));
+        self.instantiate_block(cases.iter().flat_map(|case| case.consequent.iter()));
         let old_breaks = self.enter_jump_scope(false);
 
         let mut case_jumps: Vec<Option<usize>> = Vec::new();
@@ -2652,7 +2646,7 @@ impl Compiler {
                 self.emit(Op::Pop);
             }
         }
-        self.prepare_block_functions(body.iter());
+        self.instantiate_block(body.iter());
         if let Some(slot) = result {
             self.compile_stmt_list_completion(body);
             self.emit(Op::StoreLocal(slot));
@@ -5161,4 +5155,24 @@ impl Compiler {
         self.emit(Op::New(1));
         self.emit(Op::Throw);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn closures_in_blocks_see_later_declarations() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"(function () {
+        let d = 'outer';
+        const one = x => {
+            try { const c = () => d; let d = x || 1; return c() } finally {}
+        };
+        const two = () => { for (const q of [2]) { const c = () => d; const [d] = [q]; return c() } };
+        const three = v => { switch (v) { case 3: const c = () => d; let d = v; return c() } };
+        const four = () => { if (d) { const c = () => new d().v; class d { v = 4 } return c() } };
+        const early = () => { try { { const c = () => d; c(); let d = 1 } } catch (e) { return e.name } };
+        const cells = [];
+        for (let i = 0; i < 3; i++) { cells.push(() => d); let d = i }
+        console.log(one(), two(), three(3), four(), early(), cells.map(c => c()).join(), d);
+    })()"#);
+    assert_eq!(engine.console_output(), ["1 2 3 4 ReferenceError 0,1,2 outer"]);
 }

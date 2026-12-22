@@ -19,8 +19,6 @@
     else for (; i < items.length; i++) { var value = await items[i]; out.push(map ? await map.call(self, value, i) : value); }
     return out;
   });
-  define(BigInt, 'asUintN', function asUintN(bits, value) { var m = 1n << BigInt(bits); return ((BigInt(value) % m) + m) % m; });
-  define(BigInt, 'asIntN', function asIntN(bits, value) { if (!bits) return 0n; var m = 1n << BigInt(bits), v = ((BigInt(value) % m) + m) % m; return v >= m >> 1n ? v - m : v; });
 
   // Internationalisation without the full locale database: German and English
   // in detail, the rules of other languages where they are simple.

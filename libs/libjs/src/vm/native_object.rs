@@ -27,6 +27,25 @@ fn object_prototype_value(vm: &Vm, obj: &JsObject) -> JsValue {
     JsValue::Object(vm.object_proto.clone())
 }
 
+/// The array or function that ends the chain of ordinary objects.
+pub(super) fn foreign_prototype(vm: &Vm, value: &JsValue) -> Option<JsValue> {
+    if !vm.foreign_prototypes {
+        return None;
+    }
+    let JsValue::Object(object) = value else { return None };
+    let mut link = object.clone();
+    loop {
+        let next = {
+            let object = link.borrow();
+            if let Some(proto) = object.properties.get(HIDDEN_PROTO_OVERRIDE) {
+                return Some(proto.value.clone()).filter(|value| matches!(value, JsValue::Array(_) | JsValue::Function(_)));
+            }
+            object.prototype.clone()?
+        };
+        link = next;
+    }
+}
+
 fn string_exotic_own_property_descriptor(s: &str, key: &str) -> Option<Property> {
     if key == "length" {
         return Some(Property {
@@ -307,33 +326,26 @@ pub fn object_has_own_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// in the prototype chain of `V`.
 pub fn object_is_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // `this` is the candidate prototype; arg[0] is the object whose chain we walk.
-    let self_rc = match &vm.current_this {
-        JsValue::Object(rc) => rc.clone(),
-        JsValue::Null | JsValue::Undefined => {
-            let err = vm.make_type_error("Cannot convert undefined or null to object");
-            vm.throw_native(err);
-            return JsValue::Undefined;
+    let candidate = vm.current_this.clone();
+    if matches!(candidate, JsValue::Null | JsValue::Undefined) {
+        let err = vm.make_type_error("Cannot convert undefined or null to object");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
+    let is_object = |value: &JsValue| matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_));
+    let mut link = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if !is_object(&candidate) || !is_object(&link) {
+        return JsValue::Bool(false);
+    }
+    loop {
+        link = object_get_prototype_of(vm, &[link]);
+        if vm.pending_exception.is_some() || !is_object(&link) {
+            return JsValue::Bool(false);
         }
-        _ => return JsValue::Bool(false),
-    };
-
-    // Walk the [[Prototype]] chain of `args[0]`.
-    // Functions inherit from function_proto, so treat them specially.
-    let mut maybe_proto: Option<Rc<RefCell<JsObject>>> = match args.first() {
-        Some(JsValue::Object(obj)) => obj.borrow().prototype.clone(),
-        Some(JsValue::Array(arr)) => Some(arr.borrow().prototype.as_ref().unwrap_or(&vm.array_proto).clone()),
-        // Functions' implicit [[Prototype]] is Function.prototype.
-        Some(JsValue::Function(_)) => Some(vm.function_proto.clone()),
-        _ => return JsValue::Bool(false),
-    };
-
-    while let Some(proto_rc) = maybe_proto {
-        if Rc::ptr_eq(&proto_rc, &self_rc) {
+        if link.strict_eq(&candidate) {
             return JsValue::Bool(true);
         }
-        maybe_proto = proto_rc.borrow().prototype.clone();
     }
-    JsValue::Bool(false)
 }
 
 fn inherits(object: &JsObject, base: &Rc<RefCell<JsObject>>) -> bool {
@@ -718,6 +730,10 @@ pub fn object_create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut o = JsObject::new();
     match proto {
         JsValue::Object(obj) => o.prototype = Some(obj),
+        JsValue::Array(_) | JsValue::Function(_) => {
+            vm.foreign_prototypes = true;
+            o.properties.insert(String::from(HIDDEN_PROTO_OVERRIDE), Property::hidden(proto));
+        }
         JsValue::Null => {
             o.properties.insert(
                 String::from(HIDDEN_NULL_PROTO),
@@ -951,6 +967,8 @@ pub fn object_get_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .object_proto
             .clone()
             .unwrap_or_else(|| JsValue::Object(vm.function_proto.clone())),
+        Some(value) if super::is_symbol_value(value) => JsValue::Object(vm.symbol_proto.clone()),
+        Some(JsValue::BigInt(_)) => JsValue::Object(vm.bigint_proto.clone()),
         Some(JsValue::String(_)) => JsValue::Object(vm.string_proto.clone()),
         Some(JsValue::Number(_)) => JsValue::Object(vm.number_proto.clone()),
         Some(JsValue::Bool(_)) => JsValue::Object(vm.boolean_proto.clone()),
@@ -1094,6 +1112,7 @@ pub fn object_set_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     obj.invalidate_shape();
                 }
                 Some(proto) => {
+                    vm.foreign_prototypes = true;
                     let mut obj = o.borrow_mut();
                     obj.prototype = None;
                     obj.properties.insert(
@@ -1781,5 +1800,25 @@ fn builtins_name_their_type() {
     assert_eq!(engine.console_output(), [
         "Set,Map,WeakSet,WeakMap,Promise,Error,Error,Date,RegExp", "Array,Function,Object,Generator,Reflect,BigInt,Symbol",
         "Arguments Object Object true 0",
+    ]);
+}
+
+#[cfg(test)]
+#[test]
+fn arrays_and_functions_serve_as_prototypes() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"
+        const list = [1, 2, 3]; list.extra = { k: 1 };
+        const one = Object.create(list), two = Object.create(one);
+        console.log(two.length, two[1], two.slice(0).concat(two.extra).length, two.slice(1).join(), 1 in two, 7 in two);
+        console.log(list.isPrototypeOf(two), Object.getPrototypeOf(one) === list, one instanceof Array, Array.isArray(one));
+        one.own = 1; const keys = []; for (const key in one) keys.push(key); console.log(keys.join());
+        const literal = { __proto__: [8, 9] }; console.log(literal[1], literal.map(x => x + 1).join());
+        class Base { static make() { return new this } } const made = Object.create(Base); console.log(typeof made.make, made instanceof Function);
+        console.log('x'.anchor('"'), 'y'.bold(), ''.link.length);
+    "#);
+    assert_eq!(engine.console_output(), [
+        "3 2 4 2,3 true false", "true true true false", "own,0,1,2,extra", "9 9,10", "function true",
+        "<a name=\"&quot;\">x</a> <b>y</b> 1",
     ]);
 }

@@ -133,6 +133,9 @@ pub(super) fn array_like_length(vm: &mut Vm, this_obj: &JsValue) -> Option<usize
 }
 
 fn array_like_has_index(vm: &mut Vm, this_obj: &JsValue, idx: usize) -> Option<bool> {
+    if super::native_object::foreign_prototype(vm, this_obj).is_some() {
+        return vm.has_property(this_obj, &alloc::format!("{idx}"));
+    }
     has_concat_property(vm, this_obj, &alloc::format!("{}", idx))
 }
 
@@ -1310,7 +1313,7 @@ fn wrap_primitive_for_concat(vm: &Vm, value: &JsValue) -> JsValue {
             obj.primitive_value = Some(Box::new(JsValue::String(s.clone())));
         }
         JsValue::BigInt(bi) => {
-            obj.prototype = Some(vm.object_proto.clone());
+            obj.prototype = Some(vm.bigint_proto.clone());
             obj.primitive_value = Some(Box::new(JsValue::BigInt(bi.clone())));
         }
         _ => return value.clone(),

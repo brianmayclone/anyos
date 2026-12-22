@@ -112,6 +112,20 @@
       return this.loaded;
     }
   }
+  // Reflects an attribute. Without SMIL both values are the same.
+  var texts = new WeakMap(), cache = new WeakMap(), Text = make('SVGAnimatedString');
+  function read(v) { var t = texts.get(v); if (!t) throw new TypeError('Illegal invocation'); return t; }
+  function attribute(t) { return t.name === 'href' && !t.element.hasAttribute('href') && t.element.hasAttribute('xlink:href') ? 'xlink:href' : t.name; }
+  function current() { var t = read(this); return t.element.getAttribute(attribute(t)) || ''; }
+  Object.defineProperty(Text.prototype, 'baseVal', { get: current, set: function (v) { var t = read(this); t.element.setAttribute(attribute(t), v); }, enumerable: true, configurable: true });
+  Object.defineProperty(Text.prototype, 'animVal', { get: current, enumerable: true, configurable: true });
+  [['SVGUseElement', 'href'], ['SVGAElement', 'href'], ['SVGAElement', 'target'], ['SVGImageElement', 'href']].forEach(function (p) {
+    Object.defineProperty(w[p[0]].prototype, p[1], { get: function () {
+      var known = cache.get(this); if (!known) cache.set(this, known = {});
+      if (!known[p[1]]) { known[p[1]] = Object.create(Text.prototype); texts.set(known[p[1]], { element: this, name: p[1] }); }
+      return known[p[1]];
+    }, enumerable: true, configurable: true });
+  });
   if (typeof w.FontFace !== 'function') define('FontFace', FontFace);
   if (document.fonts) adopt('FontFaceSet', document.fonts, w.EventTarget); else make('FontFaceSet');
 })(window);

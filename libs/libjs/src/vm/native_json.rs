@@ -142,8 +142,8 @@ fn serialize_json_property(
     if vm.pending_exception.is_some() {
         return None;
     }
-    // Step 2: if Object/Array, look up `toJSON` (with accessor support).
-    if matches!(value, JsValue::Object(_) | JsValue::Array(_)) {
+    // Step 2: objects and BigInts may have `toJSON` (with accessor support).
+    if matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::BigInt(_)) {
         let to_json = vm.get_property_invoking_getter(&value, "toJSON");
         if vm.pending_exception.is_some() {
             return None;
@@ -185,7 +185,7 @@ fn serialize_json_property(
         let prim = obj.borrow().primitive_value.as_deref().cloned();
         if let Some(prim) = prim {
             match prim {
-                JsValue::Number(_) | JsValue::String(_) | JsValue::Bool(_) => {
+                JsValue::Number(_) | JsValue::String(_) | JsValue::Bool(_) | JsValue::BigInt(_) => {
                     value = prim;
                 }
                 _ => {}
@@ -228,7 +228,12 @@ fn serialize_json_property(
             state.ancestors.pop();
             result
         }
-        // Functions, Undefined, BigInt → omit (caller decides).
+        JsValue::BigInt(_) => {
+            let error = vm.make_type_error("Do not know how to serialize a BigInt");
+            vm.throw_native(error);
+            None
+        }
+        // Functions, Undefined → omit (caller decides).
         _ => Some(None),
     }
 }

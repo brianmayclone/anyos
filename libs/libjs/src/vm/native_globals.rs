@@ -291,7 +291,7 @@ pub fn ctor_object(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::String(_) => ("__string__", &vm.string_proto),
         JsValue::Number(_) => ("__number__", &vm.number_proto),
         JsValue::Bool(_) => ("__boolean__", &vm.boolean_proto),
-        JsValue::BigInt(_) => ("__bigint__", &vm.object_proto),
+        JsValue::BigInt(_) => ("__bigint__", &vm.bigint_proto),
         _ => {
             let obj = JsValue::new_object();
             if let JsValue::Object(rc) = &obj {

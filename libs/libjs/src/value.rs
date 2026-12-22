@@ -507,7 +507,7 @@ fn cmp_mag(a: &[u32], b: &[u32]) -> core::cmp::Ordering {
     core::cmp::Ordering::Equal
 }
 
-fn mul_by_u32(mag: &mut Vec<u32>, factor: u32) {
+pub(crate) fn mul_by_u32(mag: &mut Vec<u32>, factor: u32) {
     let mut carry = 0u64;
     for d in mag.iter_mut() {
         let prod = *d as u64 * factor as u64 + carry;
@@ -519,7 +519,7 @@ fn mul_by_u32(mag: &mut Vec<u32>, factor: u32) {
     }
 }
 
-fn add_u32(mag: &mut Vec<u32>, val: u32) {
+pub(crate) fn add_u32(mag: &mut Vec<u32>, val: u32) {
     if mag.is_empty() {
         if val != 0 {
             mag.push(val);

@@ -52,7 +52,16 @@ impl Vm {
                 link = JsValue::Object(proto);
             }
         }
-        self.collect_plain_keys(val)
+        let mut keys = self.collect_plain_keys(val);
+        if let Some(foreign) = super::native_object::foreign_prototype(self, val) {
+            for key in self.collect_for_in_keys(&foreign) {
+                let own = matches!(val, JsValue::Object(object) if object.borrow().has(&key.to_js_string()));
+                if !own && !keys.iter().any(|known| known.strict_eq(&key)) {
+                    keys.push(key);
+                }
+            }
+        }
+        keys
     }
 
     /// The same with a proxy in the prototype chain: its traps decide.

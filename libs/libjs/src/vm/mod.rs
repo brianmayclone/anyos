@@ -80,6 +80,7 @@ mod lookup;
 pub mod profile;
 pub mod iter;
 pub mod native_array;
+mod native_bigint;
 pub mod native_console;
 pub mod native_date;
 pub mod native_error;
@@ -266,6 +267,8 @@ pub struct Vm {
     pub object_proto: Rc<RefCell<JsObject>>,
     /// A script has created a Proxy, so prototype chains may contain one.
     pub(crate) proxies: bool,
+    /// Some object has an array or a function as its prototype.
+    pub(crate) foreign_prototypes: bool,
     pub array_proto: Rc<RefCell<JsObject>>,
     /// Indexed array access may omit prototype lookup only while both
     /// built-in prototypes still have their original property layouts.
@@ -275,6 +278,7 @@ pub struct Vm {
     pub function_proto: Rc<RefCell<JsObject>>,
     async_function_proto: Option<Rc<RefCell<JsObject>>>,
     pub number_proto: Rc<RefCell<JsObject>>,
+    pub bigint_proto: Rc<RefCell<JsObject>>,
     pub boolean_proto: Rc<RefCell<JsObject>>,
     pub error_proto: Rc<RefCell<JsObject>>,
     pub regexp_proto: Rc<RefCell<JsObject>>,
@@ -439,6 +443,7 @@ impl Vm {
             joining_arrays: Vec::new(),
             object_proto: Rc::new(RefCell::new(JsObject::new())),
             proxies: false,
+            foreign_prototypes: false,
             array_proto: Rc::new(RefCell::new(JsObject::new())),
             initial_array_shapes: (0, 0),
             string_proto: Rc::new(RefCell::new(JsObject::new())),
@@ -446,6 +451,7 @@ impl Vm {
             function_proto: Rc::new(RefCell::new(JsObject::new())),
             async_function_proto: None,
             number_proto: Rc::new(RefCell::new(JsObject::new())),
+            bigint_proto: Rc::new(RefCell::new(JsObject::new())),
             boolean_proto: Rc::new(RefCell::new(JsObject::new())),
             error_proto: Rc::new(RefCell::new(JsObject::new())),
             regexp_proto: Rc::new(RefCell::new(JsObject::new())),
@@ -2907,6 +2913,9 @@ impl Vm {
                                             continue;
                                         }
                                     }
+                                    JsValue::Array(_) | JsValue::Function(_) => {
+                                        native_object::object_set_prototype_of(self, &[obj.clone(), val.clone()]);
+                                    }
                                     _ => {}
                                 }
                             }
@@ -3415,6 +3424,9 @@ impl Vm {
                                             }
                                             continue;
                                         }
+                                    }
+                                    JsValue::Array(_) | JsValue::Function(_) => {
+                                        native_object::object_set_prototype_of(self, &[obj.clone(), val.clone()]);
                                     }
                                     _ => {}
                                 }
@@ -4775,7 +4787,7 @@ impl Vm {
             Constant::Template(object) => object.clone(),
             Constant::String(s) => JsValue::String(s.clone()),
             Constant::BigInt(s) => {
-                JsValue::BigInt(JsBigInt::from_str(s).unwrap_or_else(JsBigInt::zero).into())
+                JsValue::BigInt(native_bigint::parse(s).unwrap_or_else(JsBigInt::zero).into())
             }
             Constant::Function(chunk) => {
                 let func = JsFunction {
@@ -4942,6 +4954,10 @@ impl Vm {
         }
         if let Some(proxy) = self.inherited_proxy(obj, key) {
             return native_proxy::proxy_has(self, &proxy, key);
+        }
+        if let Some(foreign) = native_object::foreign_prototype(self, obj) {
+            let own = matches!(obj, JsValue::Object(o) if o.borrow().has(key));
+            return if own { Some(true) } else { self.has_property(&foreign, key) };
         }
         let has = match obj {
             JsValue::Object(o) => {
@@ -5461,7 +5477,11 @@ impl Vm {
                     };
                 }
                 if let Some(proto_rc) = proto_obj {
-                    return get_proto_prop_rc(&proto_rc, key);
+                    let found = get_proto_prop_rc(&proto_rc, key);
+                    return match native_object::foreign_prototype(self, val) {
+                        Some(foreign) if found.is_undefined() => self.get_property_with_proto(&foreign, key),
+                        _ => found,
+                    };
                 }
                 if has_null_proto {
                     JsValue::Undefined
@@ -5588,7 +5608,7 @@ impl Vm {
                     get_proto_prop_rc(&self.function_proto, key)
                 }
             }
-            JsValue::BigInt(_) => val.get_property(key),
+            JsValue::BigInt(_) => get_proto_prop_rc(&self.bigint_proto, key),
             _ => JsValue::Undefined,
         }
     }

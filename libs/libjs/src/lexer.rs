@@ -435,9 +435,14 @@ impl<'a> Lexer<'a> {
                     }
                     self.pos += 1;
                 }
-                let val = parse_js_float(&s);
+                let kind = if self.peek() == b'n' {
+                    self.pos += 1;
+                    TokenKind::BigInt(s)
+                } else {
+                    TokenKind::Number(parse_js_float(&s))
+                };
                 return Token {
-                    kind: TokenKind::Number(val),
+                    kind,
                     span: Span {
                         start,
                         end: self.pos as u32,
@@ -448,17 +453,25 @@ impl<'a> Lexer<'a> {
             if next == b'o' || next == b'O' {
                 self.pos += 2;
                 let mut val: f64 = 0.0;
+                let mut digits = String::from("0o");
                 while self.pos < self.src.len()
                     && (self.src[self.pos] >= b'0' && self.src[self.pos] <= b'7'
                         || self.src[self.pos] == b'_')
                 {
                     if self.src[self.pos] != b'_' {
+                        digits.push(self.src[self.pos] as char);
                         val = val * 8.0 + (self.src[self.pos] - b'0') as f64;
                     }
                     self.pos += 1;
                 }
+                let kind = if self.peek() == b'n' {
+                    self.pos += 1;
+                    TokenKind::BigInt(digits)
+                } else {
+                    TokenKind::Number(val)
+                };
                 return Token {
-                    kind: TokenKind::Number(val),
+                    kind,
                     span: Span {
                         start,
                         end: self.pos as u32,
@@ -469,18 +482,26 @@ impl<'a> Lexer<'a> {
             if next == b'b' || next == b'B' {
                 self.pos += 2;
                 let mut val: f64 = 0.0;
+                let mut digits = String::from("0b");
                 while self.pos < self.src.len()
                     && (self.src[self.pos] == b'0'
                         || self.src[self.pos] == b'1'
                         || self.src[self.pos] == b'_')
                 {
                     if self.src[self.pos] != b'_' {
+                        digits.push(self.src[self.pos] as char);
                         val = val * 2.0 + (self.src[self.pos] - b'0') as f64;
                     }
                     self.pos += 1;
                 }
+                let kind = if self.peek() == b'n' {
+                    self.pos += 1;
+                    TokenKind::BigInt(digits)
+                } else {
+                    TokenKind::Number(val)
+                };
                 return Token {
-                    kind: TokenKind::Number(val),
+                    kind,
                     span: Span {
                         start,
                         end: self.pos as u32,

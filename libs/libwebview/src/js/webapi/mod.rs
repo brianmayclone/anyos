@@ -48,10 +48,11 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         RadioNodeList FontFace FontFaceSet CanvasRenderingContext2D CanvasGradient CanvasPattern ImageData \
         PerformanceMark PerformanceMeasure PerformanceTiming PerformancePaintTiming VisualViewport Iterator \
         AbstractRange StaticRange DOMStringList DOMRectList TextMetrics MediaList Clipboard Permissions \
-        PermissionStatus NetworkInformation StorageManager IdleDeadline")]),
+        PermissionStatus NetworkInformation StorageManager IdleDeadline SVGAnimatedString"),
+        ("SVGUseElement.prototype", "href"), ("SVGAElement.prototype", "href target"),
+        ("SVGImageElement.prototype", "href")]),
     (include_str!("language.js"), &[
         ("Promise", "withResolvers try"), ("Object", "groupBy"), ("Map", "groupBy"), ("Array", "fromAsync"),
-        ("BigInt", "asIntN asUintN"),
         ("Intl", "Collator PluralRules RelativeTimeFormat ListFormat DisplayNames Locale Segmenter \
             getCanonicalLocales supportedValuesOf"),
     ]),

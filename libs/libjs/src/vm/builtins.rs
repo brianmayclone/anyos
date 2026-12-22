@@ -7,7 +7,7 @@ use core::cell::RefCell;
 
 use super::iter;
 use super::modules;
-use super::native_array;
+use super::{native_array, native_bigint};
 use super::native_console;
 use super::native_date;
 use super::native_error;
@@ -352,6 +352,10 @@ impl Vm {
                 String::from("trimStart"),
                 native_fn("trimStart", native_string::string_trim_start),
             );
+            let html = [native_string::html_method::<0>, native_string::html_method::<1>, native_string::html_method::<2>, native_string::html_method::<3>, native_string::html_method::<4>, native_string::html_method::<5>, native_string::html_method::<6>, native_string::html_method::<7>, native_string::html_method::<8>, native_string::html_method::<9>, native_string::html_method::<10>, native_string::html_method::<11>, native_string::html_method::<12>];
+            for ((name, _, attribute), method) in native_string::HTML_METHODS.into_iter().zip(html) {
+                p.set_hidden(name.into(), native_fn_with_length(name, method, !attribute.is_empty() as usize));
+            }
             p.set_hidden(
                 String::from("trimEnd"),
                 native_fn("trimEnd", native_string::string_trim_end),
@@ -1244,7 +1248,7 @@ impl Vm {
         self.set_global("__reexport__", native_fn("__reexport__", modules::reexport));
 
         // ── BigInt constructor ──
-        self.set_global("BigInt", native_fn("BigInt", bigint_constructor));
+        native_bigint::install(self);
 
         // ── Number constants ──
         self.set_global("Infinity", JsValue::Number(f64::INFINITY));
@@ -1962,41 +1966,6 @@ fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> J
 /// 2. If source text is in `module_sources` → compile and execute it,
 ///    cache the resulting `__exports__` object, and return it.
 /// 3. Otherwise → throw an error.
-/// `BigInt(value)` — converts a value to BigInt (ES2020 §21.2.1.1).
-fn bigint_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let val = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let val = vm.to_primitive_for_op(val, "number");
-    if vm.pending_exception.is_some() {
-        return JsValue::Undefined;
-    }
-    match &val {
-        JsValue::BigInt(_) => val,
-        JsValue::Number(n) => {
-            let n = *n;
-            if n.is_nan() || n.is_infinite() || n != (n as i64 as f64) {
-                let err = vm.make_range_error("The number is not safe to convert to a BigInt");
-                vm.throw_native(err);
-                return JsValue::Undefined;
-            }
-            JsValue::BigInt((JsBigInt::from_i64(n as i64)).into())
-        }
-        JsValue::String(s) => match JsBigInt::from_str(s) {
-            Some(bi) => JsValue::BigInt(bi.into()),
-            None => {
-                let err = vm.make_syntax_error("Cannot convert string to BigInt");
-                vm.throw_native(err);
-                JsValue::Undefined
-            }
-        },
-        JsValue::Bool(true) => JsValue::BigInt(JsBigInt::from_i64(1).into()),
-        JsValue::Bool(false) => JsValue::BigInt(JsBigInt::from_i64(0).into()),
-        _ => {
-            let err = vm.make_type_error("Cannot convert value to BigInt");
-            vm.throw_native(err);
-            JsValue::Undefined
-        }
-    }
-}
 
 /// Resolve a relative module specifier against a base module URL,
 /// processing `./` and `../` path segments (HTML spec module resolution).

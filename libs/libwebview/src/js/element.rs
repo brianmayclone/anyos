@@ -1109,6 +1109,7 @@ fn html_constructor_for_tag_name(tag_name: &str) -> &'static str {
         "SYMBOL" => "SVGSymbolElement",
         "TEXT" => "SVGTextElement",
         "TSPAN" => "SVGTSpanElement",
+        "IMAGE" => "SVGImageElement",
         "USE" => "SVGUseElement",
         _ if crate::inline_svg::element_name(tag_name).is_some() => "SVGElement",
         _ => super::webapi::interface_of(tag_name).unwrap_or("HTMLElement"),

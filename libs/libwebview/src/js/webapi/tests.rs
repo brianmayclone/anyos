@@ -130,3 +130,17 @@ fn token_lists_slots_and_blank_frames() {
     assert!(out.contains("C true 2 1 0 u true"), "{out}");
     assert!(out.contains("D 2 function 5 function"), "{out}");
 }
+
+#[test]
+fn svg_links_are_animated_strings() {
+    let out = run(r##"
+        const p = document.getElementById('p');
+        p.innerHTML = '<svg><use xlink:href="#a"></use></svg>';
+        const use = p.querySelector('use');
+        console.log('A', use.href instanceof SVGAnimatedString, use.href === use.href, use.href.baseVal, use.href.animVal);
+        use.href.baseVal = '#b';
+        console.log('B', use.getAttribute('xlink:href'), use.getAttribute('href'));
+        console.log('C', document.createElement('a').href instanceof SVGAnimatedString);
+    "##);
+    assert!(out.contains("A true true #a #a") && out.contains("B #b null") && out.contains("C false"), "{out}");
+}

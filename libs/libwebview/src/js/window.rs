@@ -3941,7 +3941,8 @@ mod stream_tests {
     }
 }
 
-pub(super) const SVG_SHAPES: [&str; 13] = [
+pub(super) const SVG_SHAPES: [&str; 15] = [
+    "SVGAElement", "SVGImageElement",
     "SVGCircleElement", "SVGDefsElement", "SVGEllipseElement", "SVGGElement", "SVGLineElement",
     "SVGPathElement", "SVGPolygonElement", "SVGPolylineElement", "SVGRectElement",
     "SVGSymbolElement", "SVGTSpanElement", "SVGTextElement", "SVGUseElement",

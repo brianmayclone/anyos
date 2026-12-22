@@ -43,7 +43,7 @@ pub(crate) fn dispatch_string_well_known(
     sym_key: &str,
 ) -> Option<JsValue> {
     let arg = args.first()?;
-    if matches!(arg, JsValue::Null | JsValue::Undefined) {
+    if !matches!(arg, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
         return None;
     }
     let arg_clone = arg.clone();
@@ -1253,4 +1253,26 @@ pub fn string_locale_compare(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         core::cmp::Ordering::Equal => 0.0,
         core::cmp::Ordering::Greater => 1.0,
     })
+}
+
+/// CreateHTML of ECMAScript B.2.2.2: `(method, tag, attribute)`.
+pub(super) const HTML_METHODS: [(&str, &str, &str); 13] = [
+    ("anchor", "a", "name"), ("big", "big", ""), ("blink", "blink", ""), ("bold", "b", ""),
+    ("fixed", "tt", ""), ("fontcolor", "font", "color"), ("fontsize", "font", "size"),
+    ("italics", "i", ""), ("link", "a", "href"), ("small", "small", ""), ("strike", "strike", ""),
+    ("sub", "sub", ""), ("sup", "sup", ""),
+];
+
+pub(super) fn html_method<const N: usize>(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let (_, tag, attribute) = HTML_METHODS[N];
+    let Some(text) = this_string_checked(vm) else { return JsValue::Undefined };
+    let mut html = alloc::format!("<{tag}");
+    if !attribute.is_empty() {
+        let Some(value) = arg_to_text_checked(vm, args.first().unwrap_or(&JsValue::Undefined)) else {
+            return JsValue::Undefined;
+        };
+        html.push_str(&alloc::format!(" {attribute}=\"{}\"", value.replace('"', "&quot;")));
+    }
+    html.push_str(&alloc::format!(">{}</{tag}>", &*text));
+    JsValue::String(html.into())
 }

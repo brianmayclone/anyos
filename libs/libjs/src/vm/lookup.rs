@@ -70,7 +70,11 @@ fn walk(object: &RefCell<JsObject>, name: &str, hash: u32, plain: bool, depth: u
     let plain = plain && object.internal_tag.is_none() && object.primitive_value.is_none();
     match &object.prototype {
         Some(parent) if depth > 1 => walk(parent, name, hash, plain, depth - 1),
-        None if plain => Found::Value(JsValue::Undefined),
+        // An array or a function may continue the chain.
+        None if plain => match object.properties.get("__proto__") {
+            Some(next) if !matches!(next.value, JsValue::Undefined | JsValue::Null) => Found::Unknown,
+            _ => Found::Value(JsValue::Undefined),
+        },
         _ => Found::Unknown,
     }
 }
