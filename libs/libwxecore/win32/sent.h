@@ -77,8 +77,10 @@ static int dispatch_sent(void) {
     return 1;
 }
 
-static uintptr_t queue_operation(WinMessage message, int wide, u32 serial, int notify,
-                                 enum SendOperation operation) {
+// A bounded call clears *done when the receiver has not replied after ms.
+static uintptr_t queue_bounded(WinMessage message, int wide, u32 serial, int notify,
+                               enum SendOperation operation, u32 ms, int *done) {
+    u32 start = done ? GetTickCount() : 0;
     // Invalidation may outlive its caller. Copy the rectangle before locking.
     int rect[4] = {0};
     if (operation == SEND_INVALIDATE && message.l) {
@@ -141,11 +143,23 @@ static uintptr_t queue_operation(WinMessage message, int wide, u32 serial, int n
             leave();
             return result;
         }
+        if (done && ms != UINT32_MAX && GetTickCount() - start >= ms) {
+            // A running receiver reclaims the slot itself, like a notification.
+            if (s->state == SENT_WAITING) finish_send(s, 0, SENT_FREE);
+            else s->sender = 0;
+            *done = 0;
+            leave();
+            return fail(1460); // ERROR_TIMEOUT
+        }
         leave();
         if (!dispatch_sent())
             Sleep(1);
         enter();
     }
+}
+static uintptr_t queue_operation(WinMessage message, int wide, u32 serial, int notify,
+                                 enum SendOperation operation) {
+    return queue_bounded(message, wide, serial, notify, operation, UINT32_MAX, NULL);
 }
 
 static uintptr_t queue_send(WinMessage message, int wide, u32 serial, int notify) {
@@ -155,3 +169,59 @@ static uintptr_t queue_send(WinMessage message, int wide, u32 serial, int notify
 static uintptr_t send_to_owner(WinMessage message, int wide, u32 serial) {
     return queue_send(message, wide, serial, 0);
 }
+
+#ifdef _M_X64
+static uintptr_t message_timeout(WinMessage m, int wide, u32 flags, u32 ms, uintptr_t *out) {
+    int done = 1;
+    uintptr_t result;
+    (void)flags; // Hung receivers are only recognised by the timeout.
+    enter();
+    SendBinding *b = m.h ? send_binding(m.h) : NULL;
+    u32 tid = b ? b->tid : 0, serial = b ? b->serial : 0;
+    leave();
+    if (!tid && !IsWindow(m.h)) return fail(1400);
+    if (tid && tid != me()) result = queue_bounded(m, wide, serial, 0, SEND_MESSAGE, ms, &done);
+    else result = control_message(m.h, m.msg, m.w, m.l, wide);
+    if (out) *out = done ? result : 0;
+    return done;
+}
+typedef struct { WinMessage m; int wide; u32 flags, ms; } TimedCall;
+static int timed_window(uintptr_t h, intptr_t data) {
+    TimedCall call = *(const TimedCall *)data;
+    call.m.h = h;
+    message_timeout(call.m, call.wide, call.flags, call.ms, NULL);
+    return 1;
+}
+static uintptr_t send_timeout(WinMessage m, int wide, u32 flags, u32 ms, uintptr_t *out) {
+    if (m.h != 0xffff) return message_timeout(m, wide, flags, ms, out);
+    TimedCall call = {m, wide, flags, ms}; // HWND_BROADCAST applies the limit per window
+    if (out) *out = 0;
+    return EnumWindows(timed_window, (intptr_t)&call);
+}
+uintptr_t WIN(SendMessageTimeoutW, 28) SendMessageTimeoutW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l,
+                                                           u32 flags, u32 ms, uintptr_t *out) {
+    return send_timeout((WinMessage){.h = h, .msg = msg, .w = w, .l = l}, 1, flags, ms, out);
+}
+uintptr_t WIN(SendMessageTimeoutA, 28) SendMessageTimeoutA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l,
+                                                           u32 flags, u32 ms, uintptr_t *out) {
+    return send_timeout((WinMessage){.h = h, .msg = msg, .w = w, .l = l}, 0, flags, ms, out);
+}
+
+// ISMEX_SEND, ISMEX_NOTIFY and ISMEX_REPLIED for the innermost call.
+u32 WIN(InSendMessageEx, 4) InSendMessageEx(void *reserved) {
+    (void)reserved;
+    u32 tid = me(), result = 0;
+    uint64_t ticket = 0;
+    enter();
+    for (unsigned i = 0; i < THREADS; ++i) {
+        Sent *s = sends + i;
+        if (s->target == tid && s->state == SENT_RUNNING && s->ticket >= ticket) {
+            ticket = s->ticket;
+            result = s->sender ? 1 : 2;
+        }
+    }
+    leave();
+    return result;
+}
+int WIN(InSendMessage, 0) InSendMessage(void) { return InSendMessageEx(NULL) != 0; }
+#endif

@@ -265,6 +265,7 @@ DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
 DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
 DISPATCH_IMPORT int WxeClientFrame(uintptr_t, int, uint64_t, u32);
 static int caption_hit(uintptr_t h, uintptr_t point);
+static void focus_activation(uintptr_t, uintptr_t);
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
     if (msg == 0x83 && l) { // WM_NCCALCSIZE
@@ -280,6 +281,8 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
     }
     if (msg == 0x47)
         child_placed(h, l);
+    if (msg == 6)
+        focus_activation(h, w);
     if ((msg == 0xa1 || msg == 0xa3) && w == 2) {
         WxeClientFrame(h,msg == 0xa1 ? 2 : 3,0,0);
         return 0;

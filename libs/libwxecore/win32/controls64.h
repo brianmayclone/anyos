@@ -150,6 +150,12 @@ static int class_equals(uintptr_t cls, int wide, const char *name) {
     }
 }
 
+// Document windows of an MDI client, see mdi64.h.
+static u32 mdi_atom;
+static int register_mdi(void);
+static uintptr_t mdi_create(uintptr_t, u32, uintptr_t, const void *, u32, int, int, int, int,
+                            uintptr_t, void *, int);
+
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
                                                    int, int, uintptr_t, uintptr_t, uintptr_t, void *); \
@@ -157,6 +163,9 @@ static int class_equals(uintptr_t cls, int wide, const char *name) {
             u32 style, int x, int y, int w, int height, uintptr_t parent, uintptr_t id, \
             uintptr_t module, void *parameter) { \
         if ((style & 0x40000000) && class_equals(cls, #S[0] == 'W', "toolbarwindow32")) register_toolbar(); \
+        if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
+        if (ex & 0x40) \
+            return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
                                            id, module, parameter); \
         return remember_control(h, parent, id, module, style, ex, \
@@ -359,8 +368,8 @@ static void child_placed(uintptr_t h, uintptr_t data) {
     if (!serial || !data) return;
     WindowPos64 p = *(const WindowPos64 *)data;
     if (p.hwnd != h) return;
-    if (!(p.flags & 1))
-        call_bound(h, serial, 5, 0, (u16)p.w | (u32)(u16)p.h << 16);
+    if (!(p.flags & 1)) // SIZE_MAXIMIZED for a zoomed document window
+        call_bound(h, serial, 5, IsZoomed(h) ? 2 : 0, (u16)p.w | (u32)(u16)p.h << 16);
     if (!(p.flags & 2))
         call_bound(h, serial, 3, 0, (u16)p.x | (u32)(u16)p.y << 16);
 }

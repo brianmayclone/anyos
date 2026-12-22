@@ -326,6 +326,7 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "accelerator64.h"
 #include "modeless64.h"
 #include "toolbar64.h"
+static int mdi_show(uintptr_t, int);
 #endif
 
 #ifdef _M_IX86
@@ -2070,6 +2071,7 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
 #ifdef _M_X64
 DISPATCH_IMPORT int WxeShowWindow(uintptr_t, int);
 int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
+    mdi_show(h, mode);
     // A borderless top-level popup covers its whole monitor when maximized.
     // Reuse SetWindowPos so the kernel validates the monitor and surface size.
     if (mode == 3 || mode == 9) {
@@ -2239,4 +2241,9 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
 
 #ifdef _M_X64
 #include "co_wait.h"
+#endif
+#ifdef _M_X64
+#include "focus64.h"
+#include "window_info64.h"
+#include "mdi64.h"
 #endif

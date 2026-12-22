@@ -88,7 +88,8 @@ Handle wxe_class_background(Handle id) {
   return id == 43 ? 6 : GetStockObject(4);
 }
 static Color window_color = 0x112233;
-Color GetSysColor(int i) { assert(i == 5); return window_color; }
+static int frame_colors; // DrawEdge and DrawFrameControl use the 3D palette
+Color GetSysColor(int i) { assert(i == 5 || frame_colors); return window_color; }
 static const Handle child_dc_id = 0x40000005;
 static unsigned child_frames;
 static unsigned owner = 1;
@@ -188,7 +189,63 @@ static void test_text_collisions(void) {
   assert(mask_calls == 4);
 }
 
+// Count and inspect whole shapes in an ordinary memory bitmap.
+static int painted(Handle dc, Color color) {
+  int n = 0;
+  for (int y = 0; y < 16; ++y)
+    for (int x = 0; x < 16; ++x) n += GetPixel(dc, x, y) == color;
+  return n;
+}
+static void test_shapes(void) {
+  Handle dc = CreateCompatibleDC(0), bitmap = CreateBitmap(16, 16, 1, 32, NULL);
+  assert(dc && bitmap && SelectObject(dc, bitmap));
+  const Rect all = {0, 0, 16, 16};
+  const LogicalBrush red = {0, 0x0000ff, 0}, hatch = {2, 0x00ff00, 1}, bad = {9, 0, 0};
+  Handle brush = CreateBrushIndirect(&red), lines = CreateBrushIndirect(&hatch);
+  assert(brush && lines && !CreateBrushIndirect(&bad) && !CreateHatchBrush(6, 0));
+  Handle old = SelectObject(dc, brush), pen = SelectObject(dc, GetStockObject(8)); // NULL_PEN
+#define CLEAR() assert(FillRect(dc, &all, GetStockObject(4)))
+  CLEAR();
+  // The right and bottom edges are exclusive for polygons.
+  assert(Polygon(dc, (Point[]){{2, 2}, {10, 2}, {10, 6}, {2, 6}}, 4) && painted(dc, 255) == 32);
+  assert(GetPixel(dc, 2, 2) == 255 && GetPixel(dc, 10, 2) == 0 && GetPixel(dc, 2, 6) == 0);
+  // A square inside another is a hole only in alternate mode.
+  const Point two[] = {{0, 0}, {8, 0}, {8, 8}, {0, 8}, {2, 2}, {6, 2}, {6, 6}, {2, 6}};
+  CLEAR();
+  assert(GetPolyFillMode(dc) == 1 && PolyPolygon(dc, two, (int[]){4, 4}, 2) && painted(dc, 255) == 48);
+  assert(SetPolyFillMode(dc, 2) == 1 && PolyPolygon(dc, two, (int[]){4, 4}, 2) && painted(dc, 255) == 64);
+  assert(SetPolyFillMode(dc, 1) == 2 && !SetPolyFillMode(dc, 3));
+  CLEAR();
+  assert(Ellipse(dc, 0, 0, 16, 16) && GetPixel(dc, 7, 7) == 255 && !GetPixel(dc, 0, 0) && !GetPixel(dc, 15, 15));
+  int disk = painted(dc, 255);
+  assert(disk > 150 && disk < 200);
+  CLEAR();
+  assert(RoundRect(dc, 0, 0, 16, 16, 6, 6) && painted(dc, 255) > disk && !GetPixel(dc, 0, 0) && GetPixel(dc, 0, 8) == 255);
+  // Hatch gaps show the background only in opaque mode.
+  CLEAR();
+  SetBkColor(dc, 0xff0000);
+  assert(FillRect(dc, &all, lines) && painted(dc, 0x00ff00) == 32 && painted(dc, 0xff0000) == 224);
+  CLEAR();
+  SetBkMode(dc, 1);
+  assert(FillRect(dc, &all, lines) && painted(dc, 0x00ff00) == 32 && painted(dc, 0) == 224);
+  CLEAR();
+  Rect part = {2, 2, 6, 6};
+  assert(InvertRect(dc, &part) && painted(dc, 0xffffff) == 16 && InvertRect(dc, &part) && painted(dc, 0) == 256);
+  assert(DrawFocusRect(dc, &part) && painted(dc, 0xffffff) == 6 && DrawFocusRect(dc, &part) && painted(dc, 0) == 256);
+  frame_colors = 1;
+  assert(DrawEdge(dc, &part, 5, 0x200f) && part.left == 4 && part.right == 4);
+  assert(DrawFrameControl(dc, &(Rect){0, 0, 16, 16}, 4, 0x400) && !DrawFrameControl(dc, &(Rect){0}, 9, 0));
+  frame_colors = 0;
+  Point at;
+  assert(MoveToEx(dc, 3, 4, NULL) && Polyline(dc, two, 4) && GetCurrentPositionEx(dc, &at) && at.x == 3 && at.y == 4);
+  assert(!Polyline(dc, two, 1) && !Polygon(dc, NULL, 3));
+#undef CLEAR
+  assert(SelectObject(dc, old) && SelectObject(dc, pen) && DeleteObject(brush) && DeleteObject(lines));
+  assert(DeleteDC(dc) && DeleteObject(bitmap));
+}
+
 int main(void) {
+  test_shapes();
   test_text_collisions();
   Handle outer = GetDC(0), inner = GetDC(0);
   assert(outer && inner && outer != inner && !DeleteDC(outer));

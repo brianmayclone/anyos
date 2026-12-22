@@ -98,6 +98,7 @@ typedef struct {
   Rect window_bounds, app_clip;
   int shaped, clipped;
   int bk_mode, rop, stretch, screen, window, dirty;
+  int fill_mode; // zero is ALTERNATE
   Color text, background, dc_brush, dc_pen;
   unsigned text_align;
   struct SavedDC *saved;
@@ -1343,7 +1344,10 @@ static void brush_fill(Context *d, Image *im, Object *brush, Rect clip, int l, i
     int u = start;
     for (int x = l; x < r; ++x) {
       Color c = src[u];
-      dst[x] = brush->monochrome ? (c ? d->background : d->text) : c;
+      if (brush->style == 2) { // hatch lines over an optional background
+        if (c || d->bk_mode == 2) dst[x] = c ? brush->color : d->background;
+      } else
+        dst[x] = brush->monochrome ? (c ? d->background : d->text) : c;
       if (++u == tile->w)
         u = 0;
     }
@@ -1502,6 +1506,8 @@ EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
   changed(d);
   return 1;
 }
+
+#include "gdi_shapes.h"
 
 EXPORT unsigned GetLayout(Handle id) {
   // WXE currently only implements the standard left-to-right mapping.

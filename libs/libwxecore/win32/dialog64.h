@@ -64,8 +64,8 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
 }
 DISPATCH_IMPORT short WxeGetKeyState(int);
 DISPATCH_IMPORT uintptr_t GetNextDlgTabItem(uintptr_t, uintptr_t, int);
-DISPATCH_IMPORT uintptr_t GetFocus(void);
-DISPATCH_IMPORT uintptr_t SetFocus(uintptr_t);
+__declspec(dllexport) uintptr_t GetFocus(void);
+__declspec(dllexport) uintptr_t SetFocus(uintptr_t);
 DISPATCH_IMPORT uintptr_t GetDlgItem(uintptr_t, int);
 DISPATCH_IMPORT int WxeIsWindowEnabled(uintptr_t);
 DISPATCH_IMPORT int WxeEnableWindow(uintptr_t, int);
