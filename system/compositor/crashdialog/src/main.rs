@@ -26,10 +26,8 @@ const DARK_TEXT_SECONDARY: u32 = 0xFF8B949E;
 const DARK_CONTROL_BG: u32 = 0xFF21262D;
 const DARK_CONTROL_HOVER: u32 = 0xFF30363D;
 const DARK_INPUT_BG: u32 = 0xFF0D1117;
-const DARK_INPUT_BORDER: u32 = 0xFF30363D;
 const DARK_SEPARATOR: u32 = 0xFF21262D;
 const DARK_ACCENT: u32 = 0xFF2563EB;
-const DARK_WARNING: u32 = 0xFFF59E0B;
 
 #[repr(C)]
 struct CrashReport {
@@ -107,10 +105,8 @@ struct DialogPalette {
     control: u32,
     control_hover: u32,
     input: u32,
-    input_border: u32,
     separator: u32,
     accent: u32,
-    warning: u32,
 }
 
 impl DialogPalette {
@@ -125,10 +121,8 @@ impl DialogPalette {
                 control: DARK_CONTROL_BG,
                 control_hover: DARK_CONTROL_HOVER,
                 input: DARK_INPUT_BG,
-                input_border: DARK_INPUT_BORDER,
                 separator: DARK_SEPARATOR,
                 accent: DARK_ACCENT,
-                warning: DARK_WARNING,
             }
         } else {
             Self {
@@ -139,10 +133,8 @@ impl DialogPalette {
                 control: tc.control_bg,
                 control_hover: tc.control_hover,
                 input: tc.input_bg,
-                input_border: tc.input_border,
                 separator: tc.separator,
                 accent: tc.accent,
-                warning: tc.warning,
             }
         }
     }
@@ -272,32 +264,6 @@ fn format_problem_details(
     out.push_str("\nBacktrace:\n");
     out.push_str(&format_backtrace(report));
     out
-}
-
-fn draw_warning_icon(canvas: &anyui::Canvas, p: DialogPalette) {
-    canvas.clear(p.bg);
-
-    let top_x = 40i32;
-    let top_y = 8i32;
-    let left_x = 8i32;
-    let right_x = 72i32;
-    let bottom_y = 70i32;
-    let height = bottom_y - top_y;
-
-    let mut y = top_y;
-    while y <= bottom_y {
-        let dy = y - top_y;
-        let lx = top_x - ((top_x - left_x) * dy / height);
-        let rx = top_x + ((right_x - top_x) * dy / height);
-        canvas.fill_rect(lx, y, (rx - lx + 1) as u32, 1, p.warning);
-        y += 1;
-    }
-
-    canvas.draw_thick_line(top_x, top_y, left_x, bottom_y, p.input_border, 3);
-    canvas.draw_thick_line(top_x, top_y, right_x, bottom_y, p.input_border, 3);
-    canvas.draw_thick_line(left_x, bottom_y, right_x, bottom_y, p.input_border, 3);
-    canvas.fill_rect(37, 25, 6, 26, 0xFFFFFFFF);
-    canvas.fill_circle(40, 59, 4, 0xFFFFFFFF);
 }
 
 fn load_crash_report(path: &str) -> Option<CrashReport> {
@@ -432,10 +398,12 @@ fn main() {
     top_rule.set_color(palette.separator);
     root.add(&top_rule);
 
-    let icon = anyui::Canvas::new(80, 80);
-    icon.set_position(LEFT_X, 42);
-    draw_warning_icon(&icon, palette);
-    root.add(&icon);
+    let size = anyui::dpi::scale_size(80, anyui::theme::get_scale_factor());
+    if let Some(icon) = anyui::Icon::load_scaled(anyos_std::icons::WARNING_ICON, size) {
+        let icon = icon.into_image_view(80, 80);
+        icon.set_position(LEFT_X, 42);
+        root.add(&icon);
+    }
 
     let headline = anyui::Label::new(&headline_text);
     headline.set_position(CONTENT_X, 34);

@@ -8,7 +8,8 @@
   icons.py check    fail when a source or a generated file is out of date
 
 NAME.svg is the full drawing. NAME.small.svg is a separate drawing on a 16 px
-grid and is used below 32 px. See docs/icons.md for the design rules.
+grid and is used below 32 px. Files in scenes are banners that place catalogue
+drawings with <!-- icon NAME X Y SIZE -->. See docs/icons.md for the rules.
 Rendering needs rsvg-convert and Pillow. The build itself only copies files.
 """
 import io
@@ -25,6 +26,8 @@ SIZES = (16, 20, 24, 32, 40, 48, 56, 64, 96, 128, 256)
 SMALL = 32  # first size that uses the full drawing
 LIMIT = 256 * 1024  # the icon loaders reject larger files
 DEFS = re.compile(r"<defs>\n.*?</defs>\n", re.S)
+PLACED = re.compile(r"<!-- icon (\S+) (\S+) (\S+) (\S+) -->\n")
+SCENE_SCALE = 2  # stays sharp on displays with a scale factor
 GRADIENT = re.compile(r'<(\w+Gradient) id="([\w-]+)".*?</\1>')
 
 
@@ -85,6 +88,24 @@ def png(name, size):
     return out.getvalue()
 
 
+def scene(name):
+    """Render a banner with the drawings it places at SCENE_SCALE."""
+    from PIL import Image
+
+    def place(m):
+        body = DEFS.sub("", (SRC / f"{m[1]}.svg").read_text())
+        body = body.split(">\n", 1)[1].rsplit("</svg>", 1)[0]
+        return f'<g transform="translate({m[2]} {m[3]}) scale({float(m[4]) / 64})">\n{body}</g>\n'
+
+    text = PLACED.sub(place, (SRC / f"{name}.svg").read_text())
+    width = int(re.search(r'viewBox="0 0 (\d+)', text)[1]) * SCENE_SCALE
+    data = subprocess.run(["rsvg-convert", "-w", str(width)], check=True,
+                          input=synced(text, palette()).encode(), stdout=subprocess.PIPE).stdout
+    out = io.BytesIO()
+    Image.open(io.BytesIO(data)).convert("RGBA").save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command not in ("sync", "build", "check"):
@@ -103,7 +124,10 @@ def main():
             for target in targets:
                 kind = target.rsplit(".", 1)[1]
                 if kind not in data:
-                    data[kind] = ico(name) if kind == "ico" else png(name, 64)
+                    if name.startswith("scenes/"):
+                        data[kind] = scene(name)
+                    else:
+                        data[kind] = ico(name) if kind == "ico" else png(name, 64)
                 if len(data[kind]) > LIMIT:
                     raise SystemExit(f"{target}: {len(data[kind])} bytes exceed {LIMIT}")
                 path = ROOT / target

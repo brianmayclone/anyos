@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 200">
+<defs>
+<radialGradient id="light" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<linearGradient id="sceneblue" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#a9cdf3"/><stop offset="1" stop-color="#4a7fc4"/></linearGradient>
+</defs>
+<rect width="560" height="200" fill="url(#sceneblue)"/>
+<ellipse cx="280" cy="128" rx="235" ry="107" fill="url(#light)"/>
+<path d="M0 148H560V200H0z" fill="#0a1020" fill-opacity="0.160"/>
+<path d="M0 148h560" stroke="#ffffff" stroke-opacity="0.350" stroke-width="1.500"/>
+<!-- icon devices/network 34 86 84 -->
+<!-- icon devices/audio 124 78 92 -->
+<!-- icon devices/monitor 206 24 148 -->
+<!-- icon devices/printer 344 78 92 -->
+<!-- icon devices/stick 444 86 84 -->
+</svg>

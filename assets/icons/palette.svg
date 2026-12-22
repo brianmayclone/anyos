@@ -22,5 +22,10 @@
 <radialGradient id="lens" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="#8fd0ff"/><stop offset="0.4" stop-color="#2f6fd0"/><stop offset="1" stop-color="#0f1f4a"/></radialGradient>
 <radialGradient id="cone" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#4a5361"/><stop offset="0.45" stop-color="#1b2029"/><stop offset="1" stop-color="#3a424f"/></radialGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="sceneblue" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#a9cdf3"/><stop offset="1" stop-color="#4a7fc4"/></linearGradient>
+<linearGradient id="scenegreen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#a5d8c6"/><stop offset="1" stop-color="#3f8a76"/></linearGradient>
+<linearGradient id="sceneviolet" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#c3b8ee"/><stop offset="1" stop-color="#6f60b8"/></linearGradient>
+<linearGradient id="sceneamber" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#f3d9a6"/><stop offset="1" stop-color="#c08a4a"/></linearGradient>
+<radialGradient id="light" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
 </defs>
 </svg>

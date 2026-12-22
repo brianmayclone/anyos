@@ -8,7 +8,6 @@ libaccounts = { path = "../../../libs/libaccounts" }
 anyos_std = { path = "../../../libs/stdlib" }
 dynlink = { path = "../../../libs/dynlink" }
 libanyui_client = { path = "../../../libs/libanyui_client" }
-libsvg_client = { path = "../../../libs/libsvg_client" }
 libimage_client = { path = "../../../libs/libimage_client" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
 libdisplay_client = { path = "../../../libs/libdisplay_client" }

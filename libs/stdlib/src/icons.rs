@@ -19,6 +19,9 @@ pub const DEFAULT_FILE_ICON: &str = "/System/media/icons/default.ico";
 /// Folder icon path.
 pub const FOLDER_ICON: &str = "/System/media/icons/folder.ico";
 
+/// Warning sign for dialogs.
+pub const WARNING_ICON: &str = "/System/media/icons/system/warning.ico";
+
 const MIMETYPES_DEFAULTS: &str = "\
 # anyOS mimetype associations\n\
 # Format: extension|application_path|icon_path (icon_path is optional)\n\

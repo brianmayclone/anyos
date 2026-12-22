@@ -257,7 +257,7 @@ impl FileEntry {
 }
 
 // ============================================================================
-// Icon cache — loads, decodes, and ensures icons are exactly target_size
+// Icon cache: decoded icons in physical pixels
 // ============================================================================
 
 struct CachedIcon {
@@ -278,48 +278,24 @@ impl IconCache {
         }
     }
 
-    /// Load an icon, ensuring it is exactly `target_size x target_size` pixels.
-    fn get_or_load(&mut self, path: &str, target_size: u32) -> Option<(&[u32], u32, u32)> {
-        // Build cache key: path + size
-        if let Some(idx) = self
-            .entries
-            .iter()
-            .position(|e| e.path == path && e.width == target_size)
-        {
-            let e = &self.entries[idx];
-            return Some((&e.pixels, e.width, e.height));
-        }
-
-        // Load via Icon API (selects best ICO variant for preferred_size)
-        let icon = Icon::load(path, target_size)?;
-
-        // If the icon isn't the exact target size, scale it
-        let (final_pixels, final_w, final_h) =
-            if icon.width == target_size && icon.height == target_size {
-                (icon.pixels, icon.width, icon.height)
-            } else {
-                let pixel_count = (target_size * target_size) as usize;
-                let mut scaled = Vec::new();
-                scaled.resize(pixel_count, 0u32);
-                libimage_client::scale_image(
-                    &icon.pixels,
-                    icon.width,
-                    icon.height,
-                    &mut scaled,
-                    target_size,
-                    target_size,
-                    libimage_client::MODE_CONTAIN,
-                );
-                (scaled, target_size, target_size)
-            };
-
-        self.entries.push(CachedIcon {
-            path: String::from(path),
-            pixels: final_pixels,
-            width: final_w,
-            height: final_h,
-        });
-        let e = self.entries.last().unwrap();
+    /// Load an icon for a square of `logical` units at the current scale.
+    fn get_or_load(&mut self, path: &str, logical: u32) -> Option<(&[u32], u32, u32)> {
+        let size = ui::dpi::scale_size(logical, ui::theme::get_scale_factor());
+        let found = self.entries.iter().position(|e| e.path == path && e.width == size);
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let icon = Icon::load_scaled(path, size)?;
+                self.entries.push(CachedIcon {
+                    path: String::from(path),
+                    pixels: icon.pixels,
+                    width: icon.width,
+                    height: icon.height,
+                });
+                self.entries.len() - 1
+            }
+        };
+        let e = &self.entries[index];
         Some((&e.pixels, e.width, e.height))
     }
 }
@@ -1591,12 +1567,12 @@ fn confirm_delete() {
     );
     win.set_color(tc.window_bg);
 
-    let icon_lbl = ui::Label::new("\u{26A0}");
-    icon_lbl.set_position(20, 20);
-    icon_lbl.set_size(24, 24);
-    icon_lbl.set_font_size(20);
-    icon_lbl.set_text_color(tc.warning);
-    win.add(&icon_lbl);
+    let size = ui::dpi::scale_size(24, ui::theme::get_scale_factor());
+    if let Some(icon) = ui::Icon::load_scaled(icons::WARNING_ICON, size) {
+        let icon = icon.into_image_view(24, 24);
+        icon.set_position(20, 20);
+        win.add(&icon);
+    }
 
     let msg_label = ui::Label::new(&msg);
     msg_label.set_position(52, 22);
@@ -2280,7 +2256,7 @@ fn show_properties(idx: usize) {
 
     let icon_iv = ui::ImageView::new(48, 48);
     icon_iv.set_position(16, 11);
-    if let Some((pixels, w, h)) = s.icon_cache.get_or_load(&icon_path, ICON_SIZE_LARGE) {
+    if let Some((pixels, w, h)) = s.icon_cache.get_or_load(&icon_path, 48) {
         icon_iv.set_pixels(pixels, w, h);
     }
     header.add(&icon_iv);
@@ -2721,7 +2697,7 @@ fn populate_grid() {
     }
     s.grid.set_data(&rows);
 
-    // Set icons (always scaled to ICON_SIZE_SMALL)
+    // Set icons (ICON_SIZE_SMALL at the current scale)
     for i in 0..n {
         let icon_path = resolve_icon_path(s, i);
         if let Some((pixels, w, h)) = s.icon_cache.get_or_load(&icon_path, ICON_SIZE_SMALL) {

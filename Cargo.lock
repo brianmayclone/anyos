@@ -1360,7 +1360,6 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf_schema",
- "libimage_client",
  "zeroize",
 ]
 
@@ -3089,7 +3088,6 @@ dependencies = [
  "libconf_schema",
  "libdisplay_client",
  "libimage_client",
- "libsvg_client",
 ]
 
 [[package]]

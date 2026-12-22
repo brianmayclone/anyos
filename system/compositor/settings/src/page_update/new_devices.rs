@@ -8,7 +8,7 @@ use super::{
     row, state_label,
 };
 use crate::layout;
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, i18n::t, net, process, sys};
 use libanyui_client as ui;
 use ui::Widget;
@@ -229,11 +229,10 @@ fn open(rows: u32) -> View {
     let win = ui::Window::new_with_flags(t("New devices"), -1, -1, W, height, flags);
     let hero = ui::ImageView::new(W, HERO);
     hero.set_position(0, 0);
-    // Twice the size keeps it sharp on displays with a scale factor.
-    let (w, h) = (W * 2, HERO * 2);
-    let mut pixels: Vec<u32> = vec![0; (w * h) as usize];
-    libsvg_client::render_to_size(include_bytes!("new_devices.svg"), &mut pixels, w, h, 0);
-    hero.set_pixels(&pixels, w, h);
+    // Generated at twice the size, see `assets/icons/scenes`.
+    if let Some(picture) = ui::Icon::from_bytes(include_bytes!("new_devices.png")) {
+        picture.apply_to(&hero);
+    }
     hero.set_scale_mode(ui::SCALE_STRETCH);
     win.add(&hero);
     let text = |y: u32, h: u32, size: u32, color: u32| {

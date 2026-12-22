@@ -368,5 +368,23 @@
   ],
   "controls/insecure": [
     "sysroot/System/media/icons/controls/insecure.png"
+  ],
+  "system/warning": [
+    "sysroot/System/media/icons/system/warning.ico"
+  ],
+  "scenes/guest-linux": [
+    "apps/avmmanager/art/linux.png"
+  ],
+  "scenes/guest-iso": [
+    "apps/avmmanager/art/iso.png"
+  ],
+  "scenes/guest-window": [
+    "apps/avmmanager/art/windows.png"
+  ],
+  "scenes/guest-kernel": [
+    "apps/avmmanager/art/kernel.png"
+  ],
+  "scenes/new-devices": [
+    "system/compositor/settings/src/page_update/new_devices.png"
   ]
 }

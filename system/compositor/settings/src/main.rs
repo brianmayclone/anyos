@@ -76,7 +76,6 @@ fn main() {
         return;
     }
     // Pictures of devices. Without it they stay empty.
-    libsvg_client::init();
     anyos_std::i18n::init();
     let t = anyos_std::i18n::t;
 
