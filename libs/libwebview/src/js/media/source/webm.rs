@@ -144,11 +144,52 @@ pub(super) fn first_cluster(bytes: &[u8]) -> Option<usize> {
     None
 }
 
+/// Time in nanoseconds from the cluster start to its last packet and to the
+/// end of that packet. A packet without any duration ends where it starts.
+fn packets(cluster: &[u8], scale: u64, default: Option<u64>) -> Option<(u64, u64)> {
+    let mut data = cluster;
+    let (mut last, mut before, mut length) = (None::<u64>, None::<u64>, None::<u64>);
+    while !data.is_empty() {
+        let (id, start, end) = header(data)?;
+        let body = data.get(start..end)?;
+        let (block, own) = match id {
+            0xa3 => (Some(body), None),
+            0xa0 => (payload(body, 0xa1), field(body, 0x9b)),
+            _ => (None, None),
+        };
+        if let Some(block) = block {
+            let width = block.first()?.leading_zeros() as usize + 1;
+            let time = block.get(width..width + 2)?;
+            let ticks = i16::from_be_bytes([time[0], time[1]]).max(0) as u64;
+            let time = ticks.checked_mul(scale)?;
+            if last.is_none_or(|last| time >= last) {
+                before = last.filter(|&last| last < time).or(before);
+                last = Some(time);
+                length = match own {
+                    Some(ticks) => Some(ticks.checked_mul(scale)?),
+                    None => None,
+                };
+            }
+        }
+        data = &data[end..];
+    }
+    let last = last?;
+    // Byte stream format: estimate a missing duration from the neighbours.
+    let length = length
+        .or(default)
+        .or(before.map(|before| last - before))
+        .unwrap_or(0);
+    Some((last, last.checked_add(length)?))
+}
+
 pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
-    let (start, length) = segment(bytes)?;
-    if length > super::LIMIT || (length != 0 && length < bytes.len()) || bytes.len() > super::LIMIT
-    {
+    let (start, mut length) = segment(bytes)?;
+    if (length != 0 && length < bytes.len()) || bytes.len() > super::LIMIT {
         return None;
+    }
+    if length > super::LIMIT {
+        // Long clips never fit completely. Read them sequentially.
+        length = 0;
     }
     if length == bytes.len() {
         return Some((length, u64::MAX));
@@ -156,7 +197,9 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
     let mut data = bytes.get(start..)?;
     let mut scale = None;
     let mut tracks = false;
+    let mut default = None;
     let mut until = 0;
+    let mut newest = 0;
     let mut clusters = 0;
     for _ in 0..4096 {
         let Some((id, start, end)) = header(data) else {
@@ -167,7 +210,10 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
         };
         match id {
             0x1549a966 => scale = Some(field(body, 0x2ad7b1)?),
-            0x1654ae6b => tracks = true,
+            0x1654ae6b => {
+                tracks = true;
+                default = payload(body, 0xae).and_then(|entry| field(entry, 0x23e383));
+            }
             0x1f43b675 if tracks => {
                 if length == 0 {
                     // Unknown-size documents have no index or total length.
@@ -176,20 +222,24 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
                         .or_else(|| payload(body, 0xa0))
                         .filter(|b| b.len() >= 4)?;
                 }
-                let timestamp = field(body, 0xe7)?.checked_mul(scale?)? / 1_000_000;
-                if (clusters == 0 && timestamp > 100) || timestamp < until {
+                let base = field(body, 0xe7)?.checked_mul(scale?)?;
+                let timestamp = base / 1_000_000;
+                if (clusters == 0 && timestamp > 100) || timestamp < newest {
                     return None;
                 }
                 clusters += 1;
-                until = timestamp;
+                // The next segment is chosen from this end, so it includes
+                // every packet of the newest cluster.
+                let (last, end) = packets(body, scale?, default).unwrap_or((0, 0));
+                newest = base.checked_add(last)? / 1_000_000;
+                until = until.max(base.checked_add(end)? / 1_000_000);
             }
             _ => {}
         }
         data = &data[end..];
     }
-    // Only the next cluster timestamp bounds a preceding cluster. Decoder
-    // preroll is a separate constraint from what JavaScript sees as buffered.
-    (clusters >= 2 && until > 0).then_some((length, until))
+    // Decoder preroll is a separate constraint from what JavaScript sees.
+    (until > 0).then_some((length, until))
 }
 
 #[cfg(test)]
@@ -209,6 +259,27 @@ mod tests {
             bad[index] = value;
             assert!(buffered(&bad).is_none());
         }
+    }
+
+    #[test]
+    fn newest_cluster_counts_up_to_the_end_of_its_last_packet() {
+        // Unknown-size segment, 1 ms ticks, one cluster at 0 with packets at
+        // 0, 20 and 40 ms. The spacing supplies the missing duration.
+        let mut data = b"\x1a\x45\xdf\xa3\x80\x18\x53\x80\x67\x01\xff\xff\xff\xff\xff\xff\xff\x15\x49\xa9\x66\x87\x2a\xd7\xb1\x83\x0f\x42\x40\x16\x54\xae\x6b\x80".to_vec();
+        let cluster = b"\x1f\x43\xb6\x75\x98\xe7\x81\0\xa3\x85\x81\0\0\x80\0\xa3\x85\x81\0\x14\x80\0\xa3\x85\x81\0\x28\x80\0";
+        data.extend_from_slice(cluster);
+        assert_eq!(buffered(&data), Some((0, 60)));
+        // The following cluster starts exactly there and extends the range.
+        data.extend_from_slice(&cluster[..7]);
+        data.push(60);
+        data.extend_from_slice(&cluster[8..]);
+        assert_eq!(buffered(&data), Some((0, 120)));
+        // An explicit BlockDuration wins over the estimate.
+        data.extend_from_slice(b"\x1f\x43\xb6\x75\x8f\xe7\x81\x78\xa0\x8a\xa1\x85\x81\0\0\x80\0\x9b\x81\x07");
+        assert_eq!(buffered(&data), Some((0, 127)));
+        // A segment that is appended twice is not a contiguous prefix.
+        data.extend_from_slice(cluster);
+        assert_eq!(buffered(&data), None);
     }
 
     #[test]
