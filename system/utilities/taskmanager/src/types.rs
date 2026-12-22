@@ -34,7 +34,7 @@ impl ResourceView {
     }
 
     pub fn title(self) -> &'static str {
-        match self {
+        anyos_std::i18n::t(match self {
             Self::Overview => "Overview",
             Self::Processes => "Processes",
             Self::Cpu => "Processor",
@@ -43,7 +43,7 @@ impl ResourceView {
             Self::Network => "Network",
             Self::System => "System",
             Self::Graphics => "Graphics",
-        }
+        })
     }
 }
 

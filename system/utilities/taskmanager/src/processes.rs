@@ -4,6 +4,7 @@ use super::{app, render, sample};
 use crate::{format::*, graph::*, icon_cache::Icons, model::Groups, types::*};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{process, sys};
+use anyos_std::i18n::{t as tr, tf};
 use core::fmt::Write;
 use libanyui_client as ui;
 use ui::ColumnDef;
@@ -31,14 +32,14 @@ pub struct Table {
 impl Table {
     pub fn new(win: &ui::Window) -> Self {
         let search = ui::SearchField::new();
-        search.set_placeholder("Name or ID");
+        search.set_placeholder(tr("Name or ID"));
         let grid = ui::DataGrid::new(1, 1);
         grid.set_font_size(12);
         grid.set_header_height(28);
         grid.set_row_height(27);
         grid.set_indent_column(0);
-        let focus = ui::Button::new("Show window");
-        let end = ui::Button::new("End task");
+        let focus = ui::Button::new(tr("Show window"));
+        let end = ui::Button::new(tr("End task"));
         let detail = ui::Canvas::new(1, 1);
         win.add(&search);
         win.add(&grid);
@@ -114,9 +115,9 @@ impl Table {
             count += 1;
         }
         let mut cols = Vec::new();
-        cols.push(ColumnDef::new("Process").width(available));
+        cols.push(ColumnDef::new(tr("Process")).width(available));
         for &(name, n) in sizing.iter().take(count - 1) {
-            let c = ColumnDef::new(name).width(n);
+            let c = ColumnDef::new(tr(name)).width(n);
             cols.push(if name == "State" {
                 c
             } else {
@@ -263,9 +264,9 @@ impl Table {
         self.end
             .set_enabled(selected.is_some_and(|(t, r)| can_end(t, r)));
         self.end.set_text(if self.pending.is_some() {
-            "Confirm"
+            tr("Confirm")
         } else {
-            "End task"
+            tr("End task")
         });
         let tc = ui::theme::colors();
         let cv = Surface::begin(&self.detail, tc.window_bg);
@@ -277,22 +278,9 @@ impl Table {
                 .and_then(|b| core::str::from_utf8(b).ok())
                 .unwrap_or("—");
             let info = if r.count > 1 {
-                format!(
-                    "{} · {} threads · TID {} · {}",
-                    t.name(),
-                    r.count,
-                    t.tid,
-                    owner
-                )
+                tf("{} · {} threads · TID {} · {}", &[&t.name(), &r.count, &t.tid, &owner])
             } else {
-                format!(
-                    "{}   ·   TID {}   ·   {}   ·   {}-bit   ·   Priority {}",
-                    t.name(),
-                    t.tid,
-                    owner,
-                    arch_name(t.arch),
-                    t.priority
-                )
+                tf("{}   ·   TID {}   ·   {}   ·   {}-bit   ·   Priority {}", &[&t.name(), &t.tid, &owner, &arch_name(t.arch), &t.priority])
             };
             cv.text(2, 10, cv.w - 4, 13, tc.text, &info);
             let u = r.usage;
@@ -303,7 +291,7 @@ impl Table {
                     cv.w - 4,
                     12,
                     tc.destructive,
-                    "Confirm within 5 s. Unsaved data may be lost.",
+                    tr("Confirm within 5 s. Unsaved data may be lost."),
                 );
             } else {
                 cv.text(
@@ -312,19 +300,14 @@ impl Table {
                     cv.w - 4,
                     12,
                     tc.text_secondary,
-                    &format!(
-                        "Read {}    Write {}    Network {}",
-                        speed(u.read),
-                        speed(u.write),
-                        speed(u.network())
-                    ),
+                    &tf("Read {}    Write {}    Network {}", &[&speed(u.read), &speed(u.write), &(speed(u.network()))]),
                 );
             }
         } else {
             let text = if self.rows.is_empty() {
-                "No matching tasks"
+                tr("No matching tasks")
             } else {
-                "Select a task for details. Expand a group to view its threads."
+                tr("Select a task for details. Expand a group to view its threads.")
             };
             cv.text(2, 20, cv.w - 4, 12, tc.text_secondary, text);
         }
@@ -402,11 +385,11 @@ pub fn wire() {
         a.table.pending = None;
         let result = process::kill(tid);
         ui::show_notification(
-            "Activity Monitor",
+            tr("Activity Monitor"),
             if result == 0 {
-                "Task ended"
+                tr("Task ended")
             } else {
-                "Unable to end task"
+                tr("Unable to end task")
             },
             None,
             2500,

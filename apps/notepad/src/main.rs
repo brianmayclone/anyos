@@ -115,26 +115,26 @@ fn main() {
 
     // ── Status bar (DOCK_BOTTOM) ──
     let status_panel = anyui::View::new();
-    status_panel.set_color(0xFF007ACC);
+    status_panel.set_color(anyui::theme::colors().sidebar_bg);
     status_panel.set_size(700, 22);
     status_panel.set_dock(anyui::DOCK_BOTTOM);
 
     let status_file = anyui::Label::new(&display_filename(&initial_path));
     status_file.set_position(8, 3);
     status_file.set_font_size(11);
-    status_file.set_text_color(0xFFFFFFFF);
+    status_file.set_text_color(anyui::theme::colors().text_secondary);
     status_panel.add(&status_file);
 
     let status_cursor = anyui::Label::new(&format!("{} 1, {} 1", i18n::t("Ln"), i18n::t("Col")));
     status_cursor.set_position(350, 3);
     status_cursor.set_font_size(11);
-    status_cursor.set_text_color(0xFFFFFFFF);
+    status_cursor.set_text_color(anyui::theme::colors().text_secondary);
     status_panel.add(&status_cursor);
 
     let status_encoding = anyui::Label::new("UTF-8");
     status_encoding.set_position(550, 3);
     status_encoding.set_font_size(11);
-    status_encoding.set_text_color(0xFFFFFFFF);
+    status_encoding.set_text_color(anyui::theme::colors().text_secondary);
     status_panel.add(&status_encoding);
 
     win.add(&status_panel);

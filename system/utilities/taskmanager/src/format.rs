@@ -1,5 +1,6 @@
 use alloc::format;
 use alloc::string::String;
+use anyos_std::i18n::t as tr;
 
 /// Compact IEC units for cards and graphs. Never multiply a large raw
 /// counter before reducing it to a whole and fractional part.
@@ -39,12 +40,12 @@ pub fn mhz(value: u32) -> String {
 }
 pub fn state_name(state: u8) -> &'static str {
     match state {
-        0 => "Ready",
-        1 => "Running",
-        2 => "Waiting",
-        3 => "Exited",
-        4 => "Stopped",
-        _ => "Unknown",
+        0 => tr("Ready"),
+        1 => tr("Running"),
+        2 => tr("Waiting"),
+        3 => tr("Exited"),
+        4 => tr("Stopped"),
+        _ => tr("Unknown"),
     }
 }
 
@@ -58,9 +59,9 @@ pub fn arch_name(arch: u8) -> &'static str {
 
 pub fn power_profile_name(profile: u32) -> &'static str {
     match profile {
-        0 => "Power Saver",
-        2 => "Performance",
-        _ => "Balanced",
+        0 => tr("Power Saver"),
+        2 => tr("Performance"),
+        _ => tr("Balanced"),
     }
 }
 

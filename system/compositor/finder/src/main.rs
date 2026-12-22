@@ -1205,7 +1205,7 @@ fn rebuild_sidebar() {
             path if path.ends_with("/Applications") => "apps",
             _ => "folder",
         };
-        let (row, item, icon) = sidebar_row(&loc.name, glyph, tc.accent, None);
+        let (row, item, icon) = sidebar_row(i18n::t(&loc.name), glyph, tc.accent, None);
         item.set_tooltip(&loc.path);
         for id in [item.id(), icon.id()] {
             let target = ui::Control::from_id(id);
@@ -2815,7 +2815,7 @@ fn update_selection_status_multi() {
             if idx < s.entries.len() {
                 let name = s.entries[idx].name_str();
                 let text = if s.entries[idx].entry_type == TYPE_DIR {
-                    anyos_std::format!("\"{}\" selected", name)
+                    anyos_std::format!("\"{}\" {}", name, i18n::t("selected"))
                 } else {
                     anyos_std::format!("\"{}\" — {}", name, fmt_size(s.entries[idx].size))
                 };
@@ -2823,7 +2823,7 @@ fn update_selection_status_multi() {
             }
         }
     } else {
-        let text = anyos_std::format!("{} items selected", sel_count);
+        let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
         s.sb_sel_label.set_text(&text);
     }
 }
@@ -2833,7 +2833,7 @@ fn update_selection_status(idx: usize) {
     if idx < s.entries.len() {
         let name = s.entries[idx].name_str();
         let text = if s.entries[idx].entry_type == TYPE_DIR {
-            anyos_std::format!("\"{}\" selected", name)
+            anyos_std::format!("\"{}\" {}", name, i18n::t("selected"))
         } else {
             anyos_std::format!("\"{}\" — {}", name, fmt_size(s.entries[idx].size))
         };
@@ -3343,7 +3343,7 @@ fn main() {
         } else if sel_count == 1 {
             update_selection_status(last_sel);
         } else {
-            let text = anyos_std::format!("{} items selected", sel_count);
+            let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
             s.sb_sel_label.set_text(&text);
         }
     });

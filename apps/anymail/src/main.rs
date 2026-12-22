@@ -1181,7 +1181,7 @@ fn main() {
     } else if has_accounts {
         set_status(t("Ready"));
     } else {
-        set_status("Start by adding a mail account.");
+        set_status(t("Start by adding a mail account."));
     }
 
     if let Some((_, full)) = source {
@@ -2246,7 +2246,7 @@ fn remove_account(idx: usize) {
     search::cancel();
     if a.config.accounts.is_empty() {
         ui::msgpane::clear(a.preview_pane);
-        set_status("Start by adding a mail account.");
+        set_status(anyos_std::i18n::t("Start by adding a mail account."));
         open_account_setup(true);
     } else {
         load_folder_messages();

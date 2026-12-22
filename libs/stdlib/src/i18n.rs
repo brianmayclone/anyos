@@ -46,6 +46,8 @@ static mut CURRENT_LANG: Option<String> = None;
 /// Safe to call multiple times (reloads translations).
 pub fn init() {
     let lang = detect_language();
+    // A program may still hold texts of the previous language as &'static str.
+    unsafe { core::mem::forget(core::mem::replace(&mut *core::ptr::addr_of_mut!(TRANSLATIONS), None)) };
 
     // English is the default — no translation file needed
     if lang == "en" {
@@ -80,6 +82,24 @@ pub fn t(key: &str) -> &str {
         }
     }
     key
+}
+
+/// Translate a template and fill its `{}` places in order.
+///
+/// The whole sentence is one key, so a translation can phrase it freely.
+pub fn tf(key: &str, args: &[&dyn core::fmt::Display]) -> String {
+    use core::fmt::Write;
+    let mut out = String::new();
+    let mut args = args.iter();
+    for (i, part) in t(key).split("{}").enumerate() {
+        if i > 0 {
+            if let Some(arg) = args.next() {
+                let _ = write!(out, "{}", arg);
+            }
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 /// Returns the current language code (e.g. `"en"`, `"de"`, `"fr"`, `"it"`, `"gsw"`).

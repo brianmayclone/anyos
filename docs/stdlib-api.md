@@ -1496,6 +1496,7 @@ Simple translation system based on JSON files stored in `/System/translations/{l
 |----------|-----------|-------------|
 | `init` | `fn init()` | Detect language and load translation file. Call once at startup. |
 | `t` | `fn t(key: &str) -> &str` | Translate a string. Returns original key if no translation found. |
+| `tf` | `fn tf(key: &str, args: &[&dyn Display]) -> String` | Translate a whole sentence and fill its `{}` places in order. |
 | `lang` | `fn lang() -> &'static str` | Returns current language code (e.g. "en", "de"). Returns "en" if `init()` not called. |
 
 ### Example

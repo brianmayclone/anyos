@@ -13,6 +13,7 @@ mod types;
 mod views;
 
 use alloc::{format, vec::Vec};
+use anyos_std::i18n::{t as tr, tf};
 use anyos_std::sys;
 use data::*;
 use format::*;
@@ -64,13 +65,13 @@ fn main() {
         .unwrap_or((0, 0, screen_w, screen_h.saturating_sub(100)));
     let width = work_w.saturating_sub(64).clamp(536, 1100);
     let height = work_h.saturating_sub(56).clamp(360, 720);
-    let win = ui::Window::new("Activity Monitor", -1, -1, width, height);
+    let win = ui::Window::new(tr("Activity Monitor"), -1, -1, width, height);
     win.set_min_size(536, 360);
     let sidebar = ui::Canvas::new(1, 1);
     let detail = ui::Canvas::new(1, 1);
-    let pause = ui::Button::new("Pause");
+    let pause = ui::Button::new(tr("Pause"));
     let index = settings::load();
-    let interval = ui::DropDown::new("Every 0.5 s|Every 1 s|Every 2 s");
+    let interval = ui::DropDown::new(tr("Every 0.5 s|Every 1 s|Every 2 s"));
     interval.set_selected_index(index as u32);
     let heading = ui::Label::new("");
     let subtitle = ui::Label::new("");
@@ -149,19 +150,19 @@ fn main() {
     });
     processes::wire();
     let mut mb = ui::MenuBarBuilder::new()
-        .menu("File")
-        .item(1, "Quit", 0)
+        .menu(tr("File"))
+        .item(1, tr("Quit"), 0)
         .end_menu()
-        .menu("View")
-        .item(2, "Pause / Resume", 0)
-        .item(10, "Overview", 0)
-        .item(11, "Processes", 0)
-        .item(12, "Processor", 0)
-        .item(13, "Memory", 0)
-        .item(14, "Storage", 0)
-        .item(15, "Network", 0)
-        .item(16, "System", 0)
-        .item(17, "Graphics", 0)
+        .menu(tr("View"))
+        .item(2, tr("Pause / Resume"), 0)
+        .item(10, tr("Overview"), 0)
+        .item(11, tr("Processes"), 0)
+        .item(12, tr("Processor"), 0)
+        .item(13, tr("Memory"), 0)
+        .item(14, tr("Storage"), 0)
+        .item(15, tr("Network"), 0)
+        .item(16, tr("System"), 0)
+        .item(17, tr("Graphics"), 0)
         .end_menu();
     let menu = ui::MenuBar::set(app().win.id(), mb.build());
     menu.on_item(|e| match e.item_id {
@@ -182,8 +183,8 @@ fn main() {
         a.timer = ui::set_timer_raw(ms, tick, 0);
         if !settings::save(ms) {
             ui::show_notification(
-                "Activity Monitor",
-                "Refresh interval changed for this session only",
+                tr("Activity Monitor"),
+                tr("Refresh interval changed for this session only"),
                 None,
                 2500,
             );
@@ -221,7 +222,7 @@ fn select(a: &mut AppState, view: ResourceView) {
 fn toggle_pause() {
     let a = app();
     a.paused = !a.paused;
-    a.pause.set_text(if a.paused { "Resume" } else { "Pause" });
+    a.pause.set_text(if a.paused { tr("Resume") } else { tr("Pause") });
     if !a.paused {
         sample(a);
     }
@@ -336,24 +337,16 @@ fn sample(a: &mut AppState) {
 }
 
 fn render(a: &mut AppState) {
-    let label = if a.paused { "Paused" } else { "Live" };
+    let label = if a.paused { tr("Paused") } else { tr("Live") };
     let suffix = match a.selected {
-        ResourceView::Processes => format!(
-            "{} processes   ·   {} threads",
-            a.groups.rows.len(),
-            a.tasks.len()
-        ),
-        ResourceView::Cpu => format!("{} cores   ·   {}", a.cpu.num_cpus, mhz(a.cpu.avg_freq_mhz)),
-        ResourceView::Memory => format!("{} total memory", pages(a.mem.total_frames)),
-        ResourceView::Disk => "File I/O by process".into(),
-        ResourceView::Network => "Throughput and connections".into(),
-        ResourceView::System => "Hardware and display".into(),
+        ResourceView::Processes => tf("{} processes   ·   {} threads", &[&a.groups.rows.len(), &a.tasks.len()]),
+        ResourceView::Cpu => tf("{} cores   ·   {}", &[&a.cpu.num_cpus, &mhz(a.cpu.avg_freq_mhz)]),
+        ResourceView::Memory => tf("{} total memory", &[&pages(a.mem.total_frames)]),
+        ResourceView::Disk => tr("File I/O by process").into(),
+        ResourceView::Network => tr("Throughput and connections").into(),
+        ResourceView::System => tr("Hardware and display").into(),
         ResourceView::Graphics => a.graphics.label(),
-        ResourceView::Overview => format!(
-            "{} processes   ·   {} running",
-            a.groups.rows.len(),
-            a.running
-        ),
+        ResourceView::Overview => tf("{} processes   ·   {} running", &[&a.groups.rows.len(), &a.running]),
     };
     a.subtitle.set_text(&format!("{}   ·   {}", label, suffix));
     views::sidebar(a);

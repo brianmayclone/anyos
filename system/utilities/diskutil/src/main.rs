@@ -5,6 +5,7 @@
 #![no_main]
 
 use anyos_std::{format, fs, ipc, process, vec, String, Vec};
+use anyos_std::i18n::{t as tr, tf};
 use libanyui_client as ui;
 use libvolume::{
     guest::{inventory, probe, Raw},
@@ -126,8 +127,9 @@ fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
     let w = ui::Window::new_with_flags(
-        "Disk Utility",
+        tr("Disk Utility"),
         -1,
         -1,
         808,
@@ -135,10 +137,10 @@ fn main() {
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
     w.set_color(ui::theme::colors().window_bg);
-    let header = label(&w, "Storage", 22, 17, 260, 22, true);
-    let initialize = place(&w, ui::Button::new("Erase disk…"), 168, 16, 124, 32);
-    let disk_picker = place(&w, ui::DropDown::new("No disks"), 302, 16, 374, 32);
-    let refresh = place(&w, ui::Button::new("Refresh"), 686, 16, 100, 32);
+    let header = label(&w, tr("Storage"), 22, 17, 260, 22, true);
+    let initialize = place(&w, ui::Button::new(tr("Erase disk…")), 168, 16, 124, 32);
+    let disk_picker = place(&w, ui::DropDown::new(tr("No disks")), 302, 16, 374, 32);
+    let refresh = place(&w, ui::Button::new(tr("Refresh")), 686, 16, 100, 32);
     let overview = place(&w, ui::Card::new(), 20, 62, 768, 102);
     let capacity = label(&overview, "", 18, 11, 266, 16, true);
     let summary = label(&overview, "", 280, 13, 468, 13, false);
@@ -146,23 +148,23 @@ fn main() {
     let bar = place(&overview, ui::Canvas::new(730, 46), 19, 42, 730, 46);
     let grid = place(&w, ui::DataGrid::new(768, 202), 20, 178, 768, 202);
     grid.set_columns(&[
-        ui::ColumnDef::new("Volume").width(176),
-        ui::ColumnDef::new("Format").width(94),
-        ui::ColumnDef::new("Capacity").width(106),
-        ui::ColumnDef::new("Available").width(114),
-        ui::ColumnDef::new("Location").width(275),
+        ui::ColumnDef::new(tr("Volume name")).width(176),
+        ui::ColumnDef::new(tr("Format")).width(94),
+        ui::ColumnDef::new(tr("Capacity")).width(106),
+        ui::ColumnDef::new(tr("Available")).width(114),
+        ui::ColumnDef::new(tr("Location")).width(275),
     ]);
     grid.set_row_height(32);
     grid.set_header_height(28);
     let controls = place(&w, ui::Card::new(), 20, 394, 768, 82);
     let selected = label(&controls, "", 18, 14, 360, 16, true);
     let detail = label(&controls, "", 18, 43, 376, 12, false);
-    let manage = place(&controls, ui::Button::new("More…"), 406, 24, 96, 34);
-    let resize = place(&controls, ui::Button::new("Resize…"), 512, 24, 112, 34);
-    let mount = place(&controls, ui::Button::new("Mount"), 634, 24, 116, 34);
+    let manage = place(&controls, ui::Button::new(tr("More…")), 406, 24, 96, 34);
+    let resize = place(&controls, ui::Button::new(tr("Resize…")), 512, 24, 112, 34);
+    let mount = place(&controls, ui::Button::new(tr("Mount")), 634, 24, 116, 34);
     let status = label(&w, "", 23, 502, 760, 13, false);
-    let cancel = place(&w, ui::Button::new("Cancel"), 586, 494, 88, 34);
-    let confirm = place(&w, ui::Button::new("Apply"), 684, 494, 102, 34);
+    let cancel = place(&w, ui::Button::new(tr("Cancel")), 586, 494, 88, 34);
+    let confirm = place(&w, ui::Button::new(tr("Apply")), 684, 494, 102, 34);
     unsafe {
         WINDOW = Some(Window {
             devices: Vec::new(),
@@ -226,7 +228,7 @@ fn main() {
         let a = app();
         a.preview = None;
         a.select();
-        a.notice("Preview discarded. No changes were made.", false);
+        a.notice(tr("Preview discarded. No changes were made."), false);
     });
     a.confirm.on_click(|_| {
         let a = app();
@@ -237,8 +239,8 @@ fn main() {
     if ui::set_timer_raw(125, poll, 0) == 0 {
         ui::MessageBox::show(
             ui::MessageBoxType::Warning,
-            "Could not start the disk monitor.",
-            Some("Disk Utility"),
+            tr("Could not start the disk monitor."),
+            Some(tr("Disk Utility")),
         );
         return;
     }
@@ -296,7 +298,7 @@ impl Window {
             let name = if d.removable {
                 "USB / SD"
             } else if model.is_empty() {
-                "Disk"
+                tr("Disk")
             } else {
                 model.as_str()
             };
@@ -308,7 +310,7 @@ impl Window {
             ));
         }
         self.disk_picker.set_items(if names.is_empty() {
-            "No disks detected"
+            tr("No disks detected")
         } else {
             &names
         });
@@ -331,18 +333,18 @@ impl Window {
         self.bar.clear(t.card_bg);
         self.capacity.set_text("");
         self.summary.set_text("");
-        self.header.set_text("Storage");
+        self.header.set_text(tr("Storage"));
         if let Some(d) = &self.disk {
             let table = Raw::from_disk(d).and_then(|raw| Table::load(&raw)).ok();
             self.gpt = table.as_ref().is_some_and(|t| t.is_gpt());
             self.editable = table.is_some() && process::getuid() == 0;
             self.header.set_text(if d.removable && !self.setup {
-                "Removable storage"
+                tr("Removable storage")
             } else {
-                "Storage"
+                tr("Storage")
             });
             self.capacity
-                .set_text(&format!("{} capacity", capacity(d.sectors)));
+                .set_text(&tf("{} capacity", &[&capacity(d.sectors)]));
             let ntfs_helper = fs::stat(libvolume::ntfs::HELPER_PATH, &mut [0; 7]) == 0;
             for v in self.devices.iter().filter(|v| v.disk == d.disk) {
                 self.mounted |= v.mount.is_some();
@@ -405,15 +407,13 @@ impl Window {
             } else if self.editable {
                 "MBR"
             } else {
-                "Read only"
+                tr("Read only")
             };
-            self.summary.set_text(&format!(
-                "{}    ·    {} partition{}    ·    {} allocated",
-                scheme,
-                volumes,
-                if volumes == 1 { "" } else { "s" },
-                capacity(allocated)
-            ));
+            self.summary.set_text(&if volumes == 1 {
+                tf("{}    ·    {} partition    ·    {} allocated", &[&scheme, &volumes, &capacity(allocated)])
+            } else {
+                tf("{}    ·    {} partitions    ·    {} allocated", &[&scheme, &volumes, &capacity(allocated)])
+            });
             self.bar.fill_rect(0, 0, 730, 16, t.separator);
             for r in &self.rows {
                 let (name, free, path) = if let Some(v) = &r.dev {
@@ -427,7 +427,7 @@ impl Window {
                         .mount
                         .as_deref()
                         .map(clean)
-                        .unwrap_or_else(|| String::from("Not mounted"));
+                        .unwrap_or_else(|| String::from(tr("Not mounted")));
                     let free = v
                         .mount
                         .as_ref()
@@ -442,14 +442,14 @@ impl Window {
                     (name, free, path)
                 } else {
                     (
-                        String::from("Unallocated"),
+                        String::from(tr("Unallocated")),
                         capacity(r.sectors),
                         String::new(),
                     )
                 };
                 data.push(vec![
                     name,
-                    String::from(r.format),
+                    String::from(tr(r.format)),
                     capacity(r.sectors),
                     free,
                     path,
@@ -468,7 +468,7 @@ impl Window {
                 };
                 self.bar.fill_circle(x + 6, 35, 5, color);
                 self.bar
-                    .draw_text(x + 20, 27, t.text_secondary, 0, 12, name);
+                    .draw_text(x + 20, 27, t.text_secondary, 0, 12, tr(name));
             }
         }
         let refs: Vec<Vec<&str>> = data
@@ -484,56 +484,51 @@ impl Window {
         self.rows.get(self.grid.selected_row() as usize)
     }
     fn select(&self) {
-        let mut status = "Select a partition or an unallocated range.";
+        let mut status = tr("Select a partition or an unallocated range.");
         let r = self.row();
         if let Some(r) = r {
             if let Some(d) = &r.dev {
                 self.selected.set_text(&format!(
                     "{}    ·    {}    ·    {}",
                     d.name(),
-                    r.format,
+                    tr(r.format),
                     capacity(r.sectors)
                 ));
-                self.detail.set_text(&format!(
-                    "First sector {}    ·    Maximum size {} MiB{}",
-                    r.start,
-                    if r.format == "NTFS" { r.sectors.saturating_sub(1) } else { r.max } / 2048,
-                    if r.active { "    ·    Bootable" } else { "" }
-                ));
-                self.resize.set_text(if r.format == "NTFS" { "Shrink…" } else { "Resize…" });
+                self.detail.set_text(&tf("First sector {}    ·    Maximum size {} MiB{}", &[&r.start, &(if r.format == "NTFS" { r.sectors.saturating_sub(1) } else { r.max } / 2048), &(if r.active { tr("    ·    Bootable") } else { "" })]));
+                self.resize.set_text(tr(if r.format == "NTFS" { "Shrink…" } else { "Resize…" }));
                 self.mount.set_text(if d.mount.is_some() {
-                    "Unmount"
+                    tr("Unmount")
                 } else {
-                    "Mount"
+                    tr("Mount")
                 });
-                status = "Preview changes before applying them. Keep a backup of important files.";
+                status = tr("Preview changes before applying them. Keep a backup of important files.");
                 if !r.can_resize {
-                    status = "This partition does not support resizing.";
+                    status = tr("This partition does not support resizing.");
                 } else if r.format == "NTFS" {
-                    status = "Shrink an offline NTFS volume to make room for another partition.";
+                    status = tr("Shrink an offline NTFS volume to make room for another partition.");
                 }
                 if r.system || r.active {
                     status = if self.setup && !self.mounted {
-                        "System partition. Choose More to delete it. Resizing is unavailable."
-                    } else { "This partition is protected." };
+                        tr("System partition. Choose More to delete it. Resizing is unavailable.")
+                    } else { tr("This partition is protected.") };
                 }
             } else {
-                self.selected.set_text("New partition");
+                self.selected.set_text(tr("New partition"));
                 self.detail
-                    .set_text(&format!("Up to {} MiB available here.", r.sectors / 2048));
-                self.resize.set_text("Create…");
-                self.mount.set_text("Mount");
-                status = "Create a partition here, then format it separately.";
+                    .set_text(&tf("Up to {} MiB available here.", &[&(r.sectors / 2048)]));
+                self.resize.set_text(tr("Create…"));
+                self.mount.set_text(tr("Mount"));
+                status = tr("Create a partition here, then format it separately.");
             }
         } else {
-            self.selected.set_text("No selection");
+            self.selected.set_text(tr("No selection"));
             self.detail.set_text("");
         }
         if self.mounted {
-            status = "Unmount all volumes on this disk before editing partitions.";
+            status = tr("Unmount all volumes on this disk before editing partitions.");
         }
         if !self.editable {
-            status = "Read only. Check disk layout and administrator access.";
+            status = tr("Read only. Check disk layout and administrator access.");
         }
         self.buttons();
         self.notice(status, false);
@@ -576,7 +571,8 @@ impl Window {
     }
 
     fn modal(&mut self, title: &str, height: u32) -> ui::Window {
-        let w = ui::Window::new_with_flags(
+        anyos_std::i18n::init();
+    let w = ui::Window::new_with_flags(
             title,
             -1,
             -1,
@@ -612,11 +608,11 @@ impl Window {
         let title = format!(
             "{} {}",
             if create {
-                "Create a partition on"
+                tr("Create a partition on")
             } else if shrink {
-                "Shrink"
+                tr("Shrink")
             } else {
-                "Resize"
+                tr("Resize")
             },
             name
         );
@@ -631,30 +627,25 @@ impl Window {
         let identity = dev.identity();
         let w = self.modal(
             if create {
-                "Create partition"
+                tr("Create partition")
             } else if shrink {
-                "Shrink NTFS partition"
+                tr("Shrink NTFS partition")
             } else {
-                "Resize partition"
+                tr("Resize partition")
             },
             272,
         );
         label(&w, &title, 22, 18, 412, 19, true);
         label(
             &w,
-            &format!(
-                "{} {}    ·    Maximum {} MiB",
-                if create { "Available" } else { "Current size" },
-                capacity(current),
-                max
-            ),
+            &tf("{} {}    ·    Maximum {} MiB", &[&(if create { tr("Available") } else { tr("Current size") }), &capacity(current), &max]),
             22,
             52,
             412,
             13,
             false,
         );
-        label(&w, "New size", 22, 100, 133, 14, true);
+        label(&w, tr("New size"), 22, 100, 133, 14, true);
         let size = place(&w, ui::TextField::new(), 156, 90, 218, 36);
         size.set_max_length(9);
         if create || (!shrink && current % 2048 == 0) {
@@ -664,15 +655,15 @@ impl Window {
         let hint = label(&w, "", 22, 143, 412, 13, false);
         label(
             &w,
-            "Preview checks the layout without writing to disk.",
+            tr("Preview checks the layout without writing to disk."),
             22,
             172,
             412,
             13,
             false,
         );
-        let cancel = place(&w, ui::Button::new("Cancel"), 218, 216, 96, 34);
-        let preview = place(&w, ui::Button::new("Preview"), 324, 216, 110, 34);
+        let cancel = place(&w, ui::Button::new(tr("Cancel")), 218, 216, 96, 34);
+        let preview = place(&w, ui::Button::new(tr("Preview")), 324, 216, 110, 34);
         preview.set_color(ui::theme::colors().accent);
         let update = move || {
             let mut buf = [0; 32];
@@ -691,12 +682,9 @@ impl Window {
                 colors.text_secondary
             });
             match mib {
-                None => hint.set_text(&format!("Enter a whole number between 1 and {} MiB.", max)),
-                Some(_) if !valid => hint.set_text("Enter a different size to preview the change."),
-                Some(n) => hint.set_text(&format!(
-                    "{} will remain unallocated.",
-                    capacity(available - n * 2048)
-                )),
+                None => hint.set_text(&tf("Enter a whole number between 1 and {} MiB.", &[&max])),
+                Some(_) if !valid => hint.set_text(tr("Enter a different size to preview the change.")),
+                Some(n) => hint.set_text(&tf("{} will remain unallocated.", &[&capacity(available - n * 2048)])),
             }
             mib.filter(|_| valid)
         };
@@ -725,14 +713,14 @@ impl Window {
     fn initialize_dialog(&mut self) {
         if self.busy() || !self.setup || self.mounted { return; }
         let Some(disk) = self.disk.clone() else { return };
-        let w = self.modal("Erase entire disk", 230);
+        let w = self.modal(tr("Erase entire disk"), 230);
         label(&w, &format!("{}   ·   {}", disk.name(), capacity(disk.sectors)), 22, 16, 412, 18, true);
-        label(&w, "All partitions, operating systems and files will be lost.", 22, 52, 412, 13, false);
-        label(&w, "Choose GPT for UEFI or MBR for legacy BIOS.", 22, 78, 412, 13, false);
+        label(&w, tr("All partitions, operating systems and files will be lost."), 22, 52, 412, 13, false);
+        label(&w, tr("Choose GPT for UEFI or MBR for legacy BIOS."), 22, 78, 412, 13, false);
         let scheme = place(&w, ui::DropDown::new("GPT|MBR"), 22, 112, 412, 32);
         scheme.set_selected_index(0);
-        place(&w, ui::Button::new("Cancel"), 198, 174, 106, 34).on_click(|_| app().close_dialog());
-        place(&w, ui::Button::new("Preview"), 314, 174, 120, 34).on_click(move |_| {
+        place(&w, ui::Button::new(tr("Cancel")), 198, 174, 106, 34).on_click(|_| app().close_dialog());
+        place(&w, ui::Button::new(tr("Preview")), 314, 174, 120, 34).on_click(move |_| {
             let kind = if scheme.selected_index() == 1 { "mbr" } else { "gpt" };
             let a = app();
             a.close_dialog();
@@ -752,11 +740,11 @@ impl Window {
         let active = row.active;
         let system = row.system;
         let boot = !self.gpt && !system;
-        let w = self.modal("Partition actions", if boot { 262 } else { 212 });
+        let w = self.modal(tr("Partition actions"), if boot { 262 } else { 212 });
         label(&w, &title, 22, 18, 412, 19, true);
         label(
             &w,
-            "Review each change before applying it.",
+            tr("Review each change before applying it."),
             22,
             50,
             412,
@@ -766,7 +754,7 @@ impl Window {
         let fs = place(&w, ui::DropDown::new("exFAT|CoreFS"), 22, 92, 250, 32);
         fs.set_selected_index(0);
         fs.set_enabled(!active && !system);
-        let format = place(&w, ui::Button::new("Format…"), 286, 92, 148, 32);
+        let format = place(&w, ui::Button::new(tr("Format…")), 286, 92, 148, 32);
         format.set_enabled(!active && !system);
         format.on_click(move |_| {
             let a = app();
@@ -782,9 +770,9 @@ impl Window {
             let flag = place(
                 &w,
                 ui::Button::new(if active {
-                    "Clear boot flag…"
+                    tr("Clear boot flag…")
                 } else {
-                    "Set boot flag…"
+                    tr("Set boot flag…")
                 }),
                 22,
                 142,
@@ -797,13 +785,13 @@ impl Window {
             });
         }
         let y = if boot { 206 } else { 156 };
-        let delete = place(&w, ui::Button::new("Delete partition…"), 22, y, 184, 34);
+        let delete = place(&w, ui::Button::new(tr("Delete partition…")), 22, y, 184, 34);
         delete.set_enabled(self.setup || !active);
         delete.on_click(|_| {
             app().close_dialog();
             app().request("delete");
         });
-        place(&w, ui::Button::new("Cancel"), 328, y, 106, 34).on_click(|_| app().close_dialog());
+        place(&w, ui::Button::new(tr("Cancel")), 328, y, 106, 34).on_click(|_| app().close_dialog());
     }
 
     fn request(&mut self, action: &str) {
@@ -850,9 +838,9 @@ impl Window {
                 self.buttons();
                 self.notice(
                     if apply {
-                        "Applying changes. Keep this disk connected."
+                        tr("Applying changes. Keep this disk connected.")
                     } else {
-                        "Checking volume layout and available space…"
+                        tr("Checking volume layout and available space…")
                     },
                     false,
                 );
@@ -861,7 +849,7 @@ impl Window {
             ipc::pipe_close(pipe);
         }
         self.buttons();
-        self.notice("Could not start the disk editor.", true);
+        self.notice(tr("Could not start the disk editor."), true);
     }
     fn done(&mut self, job: Job, code: u32) {
         ipc::pipe_close(job.pipe);
@@ -880,17 +868,17 @@ impl Window {
                 ui::theme::colors().accent
             });
             self.confirm
-                .set_text(if danger { "Erase" } else { "Apply" });
+                .set_text(if danger { tr("Erase") } else { tr("Apply") });
             self.buttons();
             self.notice(&message[5..], danger);
         } else {
             self.reload(true);
             if job.apply && code == 0 && message.starts_with("OK ") {
-                self.notice("Changes applied. The disk list has been refreshed.", false);
+                self.notice(tr("Changes applied. The disk list has been refreshed."), false);
             } else {
                 self.notice(
                     message.strip_prefix("ERROR ").unwrap_or(
-                        "Could not verify the operation. Check the disk before continuing.",
+                        tr("Could not verify the operation. Check the disk before continuing."),
                     ),
                     true,
                 );

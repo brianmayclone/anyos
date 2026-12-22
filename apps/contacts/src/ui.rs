@@ -42,6 +42,29 @@ fn link() -> u32 {
     if tc.window_bg & 255 < 128 { 0xff75bbff } else { 0xff0752b6 }
 }
 
+/// Centred text that wraps at word boundaries, one label per line.
+fn paragraph(v: &ui::View, s: &str, x: i32, mut y: i32, w: u32, color: u32, bold: bool) {
+    let mut line = String::new();
+    for word in s.split(' ').map(Some).chain([None]) {
+        let mut next = line.clone();
+        if let Some(word) = word {
+            if !next.is_empty() {
+                next.push(' ');
+            }
+            next.push_str(word);
+            if line.is_empty() || ui::measure_text(&next, bold as u16, 14).0 <= w {
+                line = next;
+                continue;
+            }
+        }
+        let l = text(&line, x, y, w, 14, color, bold);
+        l.set_text_align(ui::TEXT_ALIGN_CENTER);
+        v.add(&l);
+        y += 21;
+        line = word.map(String::from).unwrap_or_default();
+    }
+}
+
 fn text(s: &str, x: i32, y: i32, w: u32, size: u32, color: u32, bold: bool) -> ui::Label {
     let l = ui::Label::new(s);
     l.set_position(x, y);
@@ -163,14 +186,8 @@ fn welcome(s: &AppState, inner: u32, h: u32) {
     let t1 = text(t("Welcome to Contacts"), x, y + 110, cw, 28, tc.text, true);
     t1.set_text_align(ui::TEXT_ALIGN_CENTER);
     v.add(&t1);
-    let t2 = text(t("One address book for all your apps. Group people, mark favorites, import from files and keep it in sync with your cloud."), x, y + 156, cw, 14, tc.text_secondary, false);
-    t2.set_size(cw, 60);
-    t2.set_text_align(ui::TEXT_ALIGN_CENTER);
-    v.add(&t2);
-    let t3 = text(t("Do you want to add a few sample contacts to explore the features?"), x, y + 226, cw, 14, tc.text, true);
-    t3.set_size(cw, 40);
-    t3.set_text_align(ui::TEXT_ALIGN_CENTER);
-    v.add(&t3);
+    paragraph(v, t("One address book for all your apps. Group people, mark favorites, import from files and keep it in sync with your cloud."), x, y + 150, cw, tc.text_secondary, false);
+    paragraph(v, t("Do you want to add a few sample contacts to explore the features?"), x, y + 224, cw, tc.text, true);
     pill(v, x + (cw as i32 / 2) - 215, y + 290, 210, t("Add sample contacts"), tc.accent, 0xffffffff, |_| crate::finish_welcome(true));
     pill(v, x + (cw as i32 / 2) + 5, y + 290, 210, t("Start empty"), tc.control_hover, link(), |_| crate::finish_welcome(false));
     let t4 = text(t("Sample contacts are fictional and can be deleted at any time."), x, y + 336, cw, 12, tc.text_disabled, false);
@@ -225,10 +242,11 @@ fn nav_item(s: &AppState, y: i32, icon: &str, tint: u32, label: &str, count: Opt
     let g = glyph(icon, 19, tint);
     g.set_position(20, y + 6);
     bar.add(&g);
-    let l = text(&fit(label, selected, 14, SIDE - 100), 46, y + 6, SIDE - 96, 14, if selected { link() } else { tc.text }, selected);
+    let width = SIDE - if count.is_some() { 86 } else { 58 };
+    let l = text(&fit(label, selected, 14, width), 46, y + 6, width + 2, 14, if selected { link() } else { tc.text }, selected);
     bar.add(&l);
     if let Some(n) = count {
-        let c = text(&format!("{}", n), SIDE as i32 - 60, y + 7, 44, 12, tc.text_secondary, false);
+        let c = text(&format!("{}", n), SIDE as i32 - 44, y + 7, 28, 12, tc.text_secondary, false);
         c.set_text_align(ui::TEXT_ALIGN_RIGHT);
         bar.add(&c);
     }

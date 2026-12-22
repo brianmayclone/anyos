@@ -1,5 +1,6 @@
 use crate::{format::*, graph::*, types::*, AppState};
 use alloc::{format, string::String, vec::Vec};
+use anyos_std::i18n::{t as tr, tf};
 use core::cmp::Reverse;
 use libanyui_client as ui;
 use ResourceView::*;
@@ -35,7 +36,7 @@ pub fn sidebar(a: &AppState) {
     let cv = Surface::begin(&a.sidebar, tc.sidebar_bg);
     let (w, h) = (cv.w, cv.h);
     if w >= 100 {
-        cv.title(17, 16, w - 22, 15, tc.text, "Resources");
+        cv.title(17, 16, w - 22, 15, tc.text, tr("Resources"));
     }
     let s = step(h);
     let hist = &a.history;
@@ -64,14 +65,14 @@ pub fn sidebar(a: &AppState) {
         let (value, history, floor) = match view {
             Overview => (
                 if a.paused {
-                    "Paused".into()
+                    tr("Paused").into()
                 } else {
-                    "Live".into()
+                    tr("Live").into()
                 },
                 &hist.cpu,
                 100,
             ),
-            Processes => (format!("{} tasks", a.tasks.len()), &hist.process_count, 1),
+            Processes => (tf("{} tasks", &[&a.tasks.len()]), &hist.process_count, 1),
             Cpu => (format!("{}%", a.cpu.overall_pct), &hist.cpu, 100),
             Memory => (
                 pages(a.mem.total_frames.saturating_sub(a.mem.free_frames)),
@@ -80,7 +81,7 @@ pub fn sidebar(a: &AppState) {
             ),
             Disk => (speed(a.rates.io()), &hist.disk_read, 1),
             Network => (speed(a.rates.network()), &hist.net_rx, 1),
-            System => (format!("{} cores", a.cpu.num_cpus), &hist.cpu_freq, 1),
+            System => (tf("{} cores", &[&a.cpu.num_cpus]), &hist.cpu_freq, 1),
             Graphics => (a.graphics.label(), a.graphics.history(), 1),
         };
         let narrow = w < 158;
@@ -186,7 +187,7 @@ fn activity(s: &Surface, a: &AppState, b: Rect, view: ResourceView) {
         Cpu => (
             "Processor",
             format!("{}%", a.cpu.overall_pct),
-            format!("{} cores   ·   {}", a.cpu.num_cpus, mhz(a.cpu.avg_freq_mhz)),
+            tf("{} cores   ·   {}", &[&a.cpu.num_cpus, &mhz(a.cpu.avg_freq_mhz)]),
             &h.cpu,
             None,
             100,
@@ -194,7 +195,7 @@ fn activity(s: &Surface, a: &AppState, b: Rect, view: ResourceView) {
         Memory => (
             "Memory",
             pages(mem.total_frames.saturating_sub(mem.free_frames)),
-            format!("{}% of {} used", h.memory.get(0), pages(mem.total_frames)),
+            tf("{}% of {} used", &[&h.memory.get(0), &pages(mem.total_frames)]),
             &h.memory,
             None,
             100,
@@ -202,7 +203,7 @@ fn activity(s: &Surface, a: &AppState, b: Rect, view: ResourceView) {
         Disk => (
             "Storage",
             speed(a.rates.read),
-            format!("Write {}", speed(a.rates.write)),
+            tf("Write {}", &[&speed(a.rates.write)]),
             &h.disk_read,
             Some(&h.disk_write),
             1,
@@ -210,7 +211,7 @@ fn activity(s: &Surface, a: &AppState, b: Rect, view: ResourceView) {
         Network => (
             "Network",
             speed(a.rates.rx),
-            format!("Send {}", speed(a.rates.tx)),
+            tf("Send {}", &[&speed(a.rates.tx)]),
             &h.net_rx,
             Some(&h.net_tx),
             1,
@@ -218,7 +219,7 @@ fn activity(s: &Surface, a: &AppState, b: Rect, view: ResourceView) {
         System => (
             "CPU clock",
             mhz(a.cpu.avg_freq_mhz),
-            format!("Maximum {}", mhz(a.cpu.max_freq_mhz)),
+            tf("Maximum {}", &[&mhz(a.cpu.max_freq_mhz)]),
             &h.cpu_freq,
             None,
             a.cpu.max_freq_mhz.max(1) as u64,
@@ -260,7 +261,7 @@ fn chart(
     };
     if small {
         s.round(Rect::new(r.x, r.y + 5, 8, 8), 4, color);
-        s.title(r.x + 14, r.y, r.w - 16, 12, tc.text, title);
+        s.title(r.x + 14, r.y, r.w - 16, 12, tc.text, tr(title));
     } else {
         s.round(Rect::new(r.x, r.y, 30, 30), 9, mix(tc.card_bg, color, 38));
         s.symbol(
@@ -275,7 +276,7 @@ fn chart(
             },
             color,
         );
-        s.title(r.x + 40, r.y + 4, r.w - 42, 15, tc.text, title);
+        s.title(r.x + 40, r.y + 4, r.w - 42, 15, tc.text, tr(title));
     }
     let top = if small { 44 } else { 72 };
     let f = if small { 18 } else { 27 };
@@ -319,19 +320,19 @@ fn chart(
         let baseline = r.y + r.h - 14;
         let tick = if other.is_some() {
             if peak == 0 {
-                "Idle".into()
+                tr("Idle").into()
             } else {
-                format!("Peak {}", speed(peak))
+                tf("Peak {}", &[&speed(peak)])
             }
         } else if view == System {
-            format!("Up to {}", mhz(max as u32))
+            tf("Up to {}", &[&mhz(max as u32)])
         } else {
             format!("0–{}%", max)
         };
         let caption = match line.count {
-            0 => "Collecting data".into(),
-            1 => "1 sample".into(),
-            n => format!("{} samples", n),
+            0 => tr("Collecting data").into(),
+            1 => tr("1 sample").into(),
+            n => tf("{} samples", &[&n]),
         };
         s.text(r.x, baseline, r.w / 2, 11, tc.text_secondary, &caption);
         s.right(
@@ -419,11 +420,7 @@ fn memory(s: &Surface, a: &AppState, b: Rect) {
         card,
         "Kernel heap",
         &bytes(m.heap_used as u64),
-        &format!(
-            "{}% of {}",
-            a.history.heap.get(0),
-            bytes(m.heap_total as u64)
-        ),
+        &tf("{}% of {}", &[&a.history.heap.get(0), &bytes(m.heap_total as u64)]),
         Memory,
         100,
         &a.history.heap,
@@ -431,13 +428,9 @@ fn memory(s: &Surface, a: &AppState, b: Rect) {
     );
     let used = m.swap_total_pages.saturating_sub(m.swap_free_pages);
     let note = if m.swap_areas > 0 {
-        format!(
-            "{}% of {}",
-            a.history.swap.get(0),
-            pages(m.swap_total_pages)
-        )
+        tf("{}% of {}", &[&a.history.swap.get(0), &pages(m.swap_total_pages)])
     } else {
-        "No swap configured".into()
+        tr("No swap configured").into()
     };
     chart(
         s,
@@ -513,14 +506,14 @@ fn rates(s: &Surface, a: &AppState, b: Rect) {
     s.card(bottom);
     let r = bottom.inset(12, 9);
     let w = (r.w / 4).min(155);
-    s.text(r.x, r.y, r.w - 2 * w, 12, tc.text, "Top processes");
+    s.text(r.x, r.y, r.w - 2 * w, 12, tc.text, tr("Top processes"));
     s.right(
         r.x + r.w - 2 * w,
         r.y,
         w,
         12,
         tc.text_secondary,
-        if network { "Receive" } else { "Read" },
+        if network { tr("Receive") } else { tr("Read speed") },
     );
     s.right(
         r.x + r.w - w,
@@ -528,7 +521,7 @@ fn rates(s: &Surface, a: &AppState, b: Rect) {
         w,
         12,
         tc.text_secondary,
-        if network { "Send" } else { "Write" },
+        if network { tr("Send") } else { tr("Write speed") },
     );
     let total = |r: &DisplayRow| {
         if network {
@@ -546,7 +539,7 @@ fn rates(s: &Surface, a: &AppState, b: Rect) {
             r.w,
             12,
             tc.text_secondary,
-            "No activity in the latest sample",
+            tr("No activity in the latest sample"),
         );
     }
     for (i, row) in active
@@ -590,7 +583,7 @@ fn system(s: &Surface, a: &AppState, b: Rect) {
     let r = r.inset(14, 12);
     fn label(raw: &[u8]) -> &str {
         core::str::from_utf8(raw.split(|&v| v == 0).next().unwrap_or(&[]))
-            .unwrap_or("Unknown")
+            .unwrap_or(tr("Unknown"))
             .trim()
     }
     s.text(r.x, r.y, r.w, 15, tc.text, label(&hw.brand));
@@ -627,7 +620,7 @@ fn system(s: &Surface, a: &AppState, b: Rect) {
     for (i, (k, v)) in entries.iter().enumerate() {
         let x = r.x + (i as i32 % 2) * width;
         let y = r.y + 32 + (i as i32 / 2) * step;
-        s.text(x, y, key - 4, 12, tc.text_secondary, k);
+        s.text(x, y, key - 4, 12, tc.text_secondary, tr(k));
         s.text(x + key, y, width - key - 4, 12, tc.text, v);
     }
     s.text(
@@ -636,7 +629,7 @@ fn system(s: &Surface, a: &AppState, b: Rect) {
         key,
         12,
         tc.text_secondary,
-        "Features",
+        tr("Features"),
     );
     s.text(
         r.x + key,

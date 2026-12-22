@@ -7,6 +7,7 @@ use crate::{
     types::{MetricHistory, ResourceView},
 };
 use alloc::{format, string::String, vec::Vec};
+use anyos_std::i18n::{t as tr, tf};
 use libgpu::adapters::{get, stats, AdapterInfo, Stats, DISPLAY, HAS_3D, RENDER, UNKNOWN};
 
 struct Device {
@@ -37,7 +38,7 @@ fn label(bytes: &[u8]) -> &str {
         .unwrap_or("")
         .trim_end_matches('\0');
     if name.is_empty() {
-        "Unavailable"
+        tr("Unavailable")
     } else {
         name
     }
@@ -47,13 +48,13 @@ fn pct(n: u64) -> String {
     if n <= 100 {
         format!("{}%", n)
     } else {
-        "Unavailable".into()
+        tr("Unavailable").into()
     }
 }
 
 fn memory(n: u64) -> String {
     if n == UNKNOWN {
-        "Unavailable".into()
+        tr("Unavailable").into()
     } else {
         bytes(n)
     }
@@ -120,7 +121,7 @@ impl Graphics {
 
     pub fn label(&self) -> String {
         match self.devices.len() {
-            0 => "Unavailable".into(),
+            0 => tr("Unavailable").into(),
             1 => "1 GPU".into(),
             n => format!("{} GPUs", n),
         }
@@ -154,19 +155,19 @@ impl Graphics {
                 b.w,
                 14,
                 tc.text_secondary,
-                "GPU information unavailable",
+                tr("GPU information unavailable"),
             );
             return;
         };
         let id = device.id;
         let stats = device.last;
         let role = match (id.flags & DISPLAY != 0, id.flags & RENDER != 0) {
-            (true, true) if id.flags & HAS_3D != 0 => "Display + render",
-            (true, true) => "Display",
-            (true, false) => "Display",
-            (false, true) => "Render",
-            _ if id.driver[0] == 0 => "No driver",
-            _ => "Standby",
+            (true, true) if id.flags & HAS_3D != 0 => tr("Display + render"),
+            (true, true) => tr("Display"),
+            (true, false) => tr("Display"),
+            (false, true) => tr("Render"),
+            _ if id.driver[0] == 0 => tr("No driver"),
+            _ => tr("Standby"),
         };
         let vendor = match id.vendor {
             0x8086 => "Intel",
@@ -228,9 +229,9 @@ impl Graphics {
                 r.w - 32,
                 12,
                 tc.text_secondary,
-                "Display memory",
+                tr("Display memory"),
             );
-            let used = format!("{} of {}", bytes(stats.vram_used), bytes(stats.vram_total));
+            let used = tf("{} of {}", &[&bytes(stats.vram_used), &bytes(stats.vram_total)]);
             s.title(r.x + 16, top + 36, r.w - 32, 18, tc.text, &used);
             let area = Rect::new(r.x + 16, top + 76, r.w - 32, 10);
             s.round(area, 5, mix(tc.card_bg, tc.text, 20));
@@ -264,11 +265,11 @@ impl Graphics {
             {
                 let r = Rect::new(b.x + i as i32 * (width + 12), top, width, h);
                 s.card(r);
-                s.text(r.x + 14, r.y + 10, r.w - 28, 12, tc.text_secondary, caption);
+                s.text(r.x + 14, r.y + 10, r.w - 28, 12, tc.text_secondary, tr(caption));
                 let value = if !supported {
-                    "Unavailable".into()
+                    tr("Unavailable").into()
                 } else if history.count == 0 {
-                    "Sampling…".into()
+                    tr("Sampling…").into()
                 } else if i == 0 {
                     format!("{}/s", history.get(0))
                 } else {
