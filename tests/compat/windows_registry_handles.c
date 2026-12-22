@@ -188,8 +188,9 @@ void mainCRTStartup(void) {
         H old = handles[i];
         if (RegOpenKeyExW(handles[i - 1], L"", 0, 1, &handles[i]) || RegCloseKey(old) != 6)
             ExitProcess(3);
-        H denied;
-        if (RegOpenKeyExW(handles[i], L"", 0, 2, &denied) != 5)
+        // The key decides about the rights, not the handle it is opened from.
+        H writable;
+        if (RegOpenKeyExW(handles[i], L"", 0, 2, &writable) || RegCloseKey(writable))
             ExitProcess(4);
     }
     for (unsigned i = 0; i < COUNT; i++)
