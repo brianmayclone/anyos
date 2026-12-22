@@ -6,6 +6,7 @@ use crate::{
     drivers::pci,
     memory::address::PhysAddr,
     sync::spinlock::Spinlock,
+    task::scheduler,
 };
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
@@ -60,6 +61,9 @@ struct Loaded {
     name: String,
     image: Image,
     state: AtomicU32,
+    /// All uses. New ones come only from existing ones, so 0 is final.
+    all: AtomicU32,
+    /// The same by kind, to tell what is left.
     uses: [AtomicU32; KINDS.len()],
     detail: Spinlock<String>,
     before: Before,
@@ -75,6 +79,14 @@ impl Loaded {
     fn range(&self) -> core::ops::Range<u64> {
         self.image.base..self.image.base + (self.image.frames.len() * super::PAGE) as u64
     }
+    fn enter(&self, kind: Kind) {
+        self.all.fetch_add(1, SeqCst);
+        self.uses[kind as usize].fetch_add(1, SeqCst);
+    }
+    fn leave(&self, kind: Kind) {
+        self.uses[kind as usize].fetch_sub(1, SeqCst);
+        self.all.fetch_sub(1, SeqCst);
+    }
     fn count(&self, kind: Kind) -> u32 {
         self.uses[kind as usize].load(SeqCst)
     }
@@ -88,31 +100,33 @@ static PAST: Spinlock<Vec<(String, String)>> = Spinlock::new(Vec::new());
 /// Every load and unload, to see whether a module was alone.
 static CHANGES: AtomicU32 = AtomicU32::new(0);
 static ENABLED: AtomicBool = AtomicBool::new(false);
-static LOADING: AtomicBool = AtomicBool::new(false);
+/// Thread that loads a module now. It can be killed meanwhile.
+static LOADING: AtomicU32 = AtomicU32::new(0);
 
 /// Keeps the code of a module in place while something can call it.
 pub(super) struct Use(Option<(&'static Loaded, Kind)>);
 
 impl Use {
-    /// The module that holds this function or table. Nothing for the kernel's.
+    /// The module that holds this function. Nothing for the kernel's own.
     pub fn of(address: u64, kind: Kind) -> Self {
         let list = LOADED.lock();
         let module = list.iter().copied().find(|m| m.range().contains(&address));
         if let Some(m) = module {
-            m.uses[kind as usize].fetch_add(1, SeqCst);
+            m.enter(kind);
         }
         Self(module.map(|m| (m, kind)))
     }
-    /// The module is about to go. Ask after `of`: unloading looks at the uses
-    /// after it has announced itself, so one of both sees the other.
+    /// The module is about to go or did not work, so its data may be gone. Ask
+    /// after `of`: unloading looks at the uses after it has announced itself, so
+    /// one of both sees the other.
     pub fn closing(&self) -> bool {
-        self.0.is_some_and(|(m, _)| m.state() == State::Stopping)
+        self.0.is_some_and(|(m, _)| !matches!(m.state(), State::Starting | State::Running))
     }
 }
 impl Clone for Use {
     fn clone(&self) -> Self {
         if let Some((m, kind)) = self.0 {
-            m.uses[kind as usize].fetch_add(1, SeqCst);
+            m.enter(kind);
         }
         Self(self.0)
     }
@@ -120,7 +134,7 @@ impl Clone for Use {
 impl Drop for Use {
     fn drop(&mut self) {
         if let Some((m, kind)) = self.0 {
-            m.uses[kind as usize].fetch_sub(1, SeqCst);
+            m.leave(kind);
         }
     }
 }
@@ -128,6 +142,7 @@ impl Drop for Use {
 /// What the system looked like before the module started.
 struct Before {
     masters: Vec<(u8, u8, u8)>,
+    touched: Vec<(u8, u8, u8)>,
     held: [i64; services::HELD.len()],
     changes: u32,
 }
@@ -146,11 +161,12 @@ pub(super) fn valid(name: &str) -> bool {
 
 /// Enter the linked image into the list and run its init in a thread.
 pub(super) fn start(name: &str, image: Image) {
-    let before = Before { masters: masters(), held: services::held(), changes: CHANGES.fetch_add(1, SeqCst) + 1 };
+    let before = Before { masters: masters(), touched: services::power::all_touched(), held: services::held(), changes: CHANGES.fetch_add(1, SeqCst) + 1 };
     let module: &'static Loaded = Box::leak(Box::new(Loaded {
         name: name.into(),
         image,
         state: AtomicU32::new(State::Starting as u32),
+        all: AtomicU32::new(0),
         uses: [const { AtomicU32::new(0) }; KINDS.len()],
         detail: Spinlock::new(String::new()),
         before,
@@ -238,11 +254,13 @@ pub fn load(name: &str) -> i32 {
     if !valid(name) {
         return EINVAL;
     }
-    if LOADING.swap(true, SeqCst) {
+    let before = LOADING.load(SeqCst);
+    let busy = before != 0 && scheduler::thread_exists(before);
+    if busy || LOADING.compare_exchange(before, scheduler::current_tid(), SeqCst, SeqCst).is_err() {
         return EBUSY;
     }
     let result = if find(name).is_some() { EEXIST } else { load_new(name) };
-    LOADING.store(false, SeqCst);
+    LOADING.store(0, SeqCst);
     result
 }
 fn load_new(name: &str) -> i32 {
@@ -329,7 +347,12 @@ fn remove(module: &'static Loaded) {
     if !left.is_empty() {
         return defective(module, format!("still in use: {left}"));
     }
-    let leaks = leaks(module);
+    let alone = LOADED.lock().len() == 1 && CHANGES.load(SeqCst) == module.before.changes;
+    let leaks = if alone { leaks(module) } else { String::new() };
+    if alone {
+        // Its devices are quiet again and do not keep the computer awake.
+        services::power::forget(&module.before.touched);
+    }
     LOADED.lock().retain(|m| !core::ptr::eq(*m, module));
     super::unmap(module.image.base, &module.image.frames);
     CHANGES.fetch_add(1, SeqCst);
@@ -342,17 +365,16 @@ fn list(items: impl Iterator<Item = (u64, &'static str)>) -> String {
     items.join(", ")
 }
 fn remains(module: &Loaded) -> String {
+    let used = module.all.load(SeqCst) != 0;
     let uses = module.uses.iter().zip(KINDS).map(|(n, what)| (n.load(SeqCst).into(), what));
     let lines = services::lines_in(module.range());
     // A device that goes on writing to memory would hit pages of others.
     let masters = masters().into_iter().filter(|at| !module.before.masters.contains(at));
-    list(uses.chain([(lines, "interrupts"), (masters.count() as u64, "devices with DMA switched on")]))
+    let left = list(uses.chain([(lines, "interrupts"), (masters.count() as u64, "devices with DMA switched on")]));
+    if used && left.is_empty() { "callbacks".into() } else { left }
 }
-/// Only known if no other module came, went or ran in the meantime.
+/// Only known if no other module was there in the meantime.
 fn leaks(module: &Loaded) -> String {
-    if LOADED.lock().len() != 1 || CHANGES.load(SeqCst) != module.before.changes {
-        return String::new();
-    }
     let now = services::held();
     let more = |i: usize| (now[i] - module.before.held[i]).max(0) as u64;
     list(services::HELD.iter().enumerate().map(|(i, &what)| (more(i), what)))

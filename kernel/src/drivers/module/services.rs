@@ -491,6 +491,7 @@ pub(super) fn lines_in(range: core::ops::Range<u64>) -> u64 {
     LINES.iter().filter(used).count() as u64
 }
 unsafe extern "C" fn ak_irq_open(p: *const Pci, handler: Entry, arg: *mut c_void) -> i32 {
+    power::touch(((*p).bus, (*p).slot, (*p).function));
     let Some(vector) = (*p).find().and_then(|d| pci_msi::enable_msi(&d)) else { return 0 };
     let line = &LINES[vector as usize];
     line.arg.store(arg as usize, Ordering::Relaxed);
@@ -629,6 +630,14 @@ pub(crate) mod power {
     }
     pub(crate) fn touched(at: (u8, u8, u8)) -> bool {
         TOUCHED.lock().contains(&at)
+    }
+
+    pub(in crate::drivers::module) fn all_touched() -> Vec<(u8, u8, u8)> {
+        TOUCHED.lock().clone()
+    }
+    /// Keep only these.
+    pub(in crate::drivers::module) fn forget(keep: &[(u8, u8, u8)]) {
+        TOUCHED.lock().retain(|at| keep.contains(at));
     }
 
     pub(crate) fn covers(at: (u8, u8, u8)) -> bool {

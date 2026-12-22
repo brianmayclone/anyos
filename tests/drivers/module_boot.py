@@ -32,7 +32,7 @@ TESTS = {"services": ["tests/drivers/module_services.c"],
 
 
 # Variants of module_live.c, see its FAULT, and the kernel they name
-LIVE = {"live": 0, "keeps-irq": 1, "keeps-thread": 2, "keeps-dma": 3, "keeps-memory": 4, "bad-init": 5, "bad-exit": 6,
+LIVE = {"live": 0, "keeps-irq": 1, "keeps-thread": 2, "keeps-dma": 3, "keeps-memory": 4, "bad-init": 5, "bad-exit": 6, "heap-table": 7,
         "other-kernel": 0, "unnamed": 0}
 
 

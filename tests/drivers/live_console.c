@@ -83,6 +83,23 @@ static void defective(const char *name, const char *state)
 	check(module(UNLOAD, name) == -16 && module(LOAD, name) == -17, "locked", name);
 }
 
+/* A program holds a file, then only a mapping of it. */
+static void program(const char *name)
+{
+	check(!module(LOAD, name), "load", name);
+	until(name, "running");
+	call(SPAWN, (long)"/System/bin/client", (long)"/System/bin/client", 0);
+	call(SLEEP, 1500, 0, 0);
+	check(module(UNLOAD, name) == -16, "open file", name);
+	call(SLEEP, 3000, 0, 0);
+	check(module(UNLOAD, name) == -16, "mapping", name);
+	until(name, "running");
+	call(SLEEP, 3000, 0, 0);
+	check(!module(UNLOAD, name), "after the program", name);
+	until(name, "unloaded");
+	check(!text[9], "leaks", text);
+}
+
 void _start(void)
 {
 	call(VERBOSE, 1, 0, 0);
@@ -108,18 +125,8 @@ void _start(void)
 	}
 	say("ROUNDS", "");
 
-	check(!module(LOAD, "live"), "load", "live");
-	until("live", "running");
-	call(SPAWN, (long)"/System/bin/client", (long)"/System/bin/client", 0);
-	call(SLEEP, 1500, 0, 0);
-	check(module(UNLOAD, "live") == -16, "open file", "live");
-	call(SLEEP, 3000, 0, 0);
-	check(module(UNLOAD, "live") == -16, "mapping", "live");
-	until("live", "running");
-	call(SLEEP, 3000, 0, 0);
-	check(!module(UNLOAD, "live"), "after the program", "live");
-	until("live", "unloaded");
-	check(!text[9], "leaks", text);
+	program("live");
+	program("heap-table");
 	say("FILES", "");
 
 	check(!module(LOAD, "keeps-memory"), "load", "keeps-memory");

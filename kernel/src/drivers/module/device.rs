@@ -173,7 +173,7 @@ impl Held {
         let mut context = null_mut();
         match (self.ops.mmap)(self.file(), Arc::as_ptr(&area), offset, bytes, prot, &mut context) {
             0 => {
-                let pair = Box::new((self.ops, context as usize, Use::of(self.ops as *const Ops as u64, Kind::Mapping)));
+                let pair = Box::new((self.ops, context as usize, Use::of(self.ops.unmap as u64, Kind::Mapping)));
                 area.set_context(Box::into_raw(pair) as usize);
                 Ok(area)
             }
@@ -232,7 +232,7 @@ pub(super) extern "C" fn ak_fd_new(ops: &'static Ops, file: *mut c_void, cloexec
         (ops.close)(file);
         return EMFILE as i32;
     }
-    let code = Use::of(ops as *const Ops as u64, Kind::File);
+    let code = Use::of(ops.close as u64, Kind::File);
     install(ops, file as usize, None, FdFlags { cloexec: cloexec != 0, nonblock: false }, code) as i32
 }
 pub(super) extern "C" fn ak_fd_file(ops: &'static Ops, fd: i32) -> *mut c_void {

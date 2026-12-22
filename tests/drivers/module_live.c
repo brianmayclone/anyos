@@ -4,7 +4,7 @@
  * loads them all. */
 #include "anyos_module.h"
 
-enum { NONE, KEEPS_IRQ, KEEPS_THREAD, KEEPS_DMA, KEEPS_MEMORY, BAD_INIT, BAD_EXIT };
+enum { NONE, KEEPS_IRQ, KEEPS_THREAD, KEEPS_DMA, KEEPS_MEMORY, BAD_INIT, BAD_EXIT, HEAP_TABLE };
 #ifndef FAULT
 #define FAULT NONE
 #endif
@@ -56,9 +56,14 @@ static void file_unmap(void *area) { (void)area; }
 static const struct ak_file_ops file_ops = {
 	file_hold, file_close, file_ioctl, file_read, file_seek, file_poll, file_mmap, file_fault, file_unmap,
 };
+static struct ak_file_ops *heap;
 static int64_t file_open(void *context, int flags, void **file)
 {
 	(void)flags;
+	if (FAULT == HEAP_TABLE) { /* a second descriptor, whose table lies on the heap */
+		file_hold(context);
+		ak_fd_new(heap, context, 0);
+	}
 	file_hold(*file = context);
 	return 0;
 }
@@ -66,7 +71,7 @@ static int64_t file_open(void *context, int flags, void **file)
 /* The variants that stay loaded keep their device, so each gets its own. */
 static int find(void)
 {
-	unsigned skip = FAULT == BAD_INIT || FAULT == KEEPS_MEMORY ? 0 : FAULT;
+	unsigned skip = FAULT == BAD_INIT || FAULT == KEEPS_MEMORY || FAULT == HEAP_TABLE ? 0 : FAULT;
 	for (unsigned i = 0; ak_pci_at(i, &card); i++) {
 		if (card.vendor == 0x1234 && card.device == 0x11e8 && !skip--)
 			return 1;
@@ -93,6 +98,8 @@ int anyos_module_init(void)
 	ended = ak_semaphore_new(0);
 	ak_pages_alloc(1, 0, &page);
 	*(uint32_t *)ak_ram(page) = 42;
+	heap = ak_alloc(sizeof *heap);
+	*heap = file_ops;
 	irq = ak_irq_open(&card, on_interrupt, 0);
 	ak_thread(load, 0);
 	device = ak_device_new("/dev/live", 240, 0, 0600, 0, file_open, &users, &file_ops);
@@ -117,6 +124,7 @@ int anyos_module_exit(void)
 	ak_semaphore_free(seen);
 	ak_semaphore_free(ended);
 	ak_pages_free(1, 0, &page);
+	ak_free(heap);
 	if (FAULT == KEEPS_MEMORY) {
 		ak_alloc(100);
 		ak_alloc(100);

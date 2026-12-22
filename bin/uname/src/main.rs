@@ -13,8 +13,7 @@ fn main() {
 
     if raw.trim() == "-v" {
         match anyos_std::sys::kernel_source() {
-            Some(s) if s.changed => anyos_std::println!("{} (changed)", s.commit),
-            Some(s) => anyos_std::println!("{}", s.commit),
+            Some(s) => anyos_std::println!("{}", s.id),
             None => anyos_std::println!("unknown"),
         }
         return;

@@ -1378,6 +1378,9 @@ pub fn usb_c_connectors() -> Option<alloc::vec::Vec<UsbCConnector>> {
 
 /// Commit the running kernel was built from.
 pub struct KernelSource {
+    /// What a driver has to name: the commit, and "+" and a checksum of the
+    /// differences if there were any.
+    pub id: alloc::string::String,
     pub commit: alloc::string::String,
     /// The sources differed from the commit. They cannot be obtained.
     pub changed: bool,
@@ -1388,10 +1391,11 @@ pub fn kernel_source() -> Option<KernelSource> {
     let mut data = [0; 65];
     let count = sysinfo(22, &mut data) as usize;
     let text = core::str::from_utf8(data.get(..count)?).ok()?;
-    let commit = text.strip_suffix('+').unwrap_or(text);
+    let (commit, changed) = text.split_once('+').map_or((text, false), |t| (t.0, true));
     (commit.len() >= 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())).then(|| KernelSource {
+        id: text.into(),
         commit: commit.into(),
-        changed: commit.len() != text.len(),
+        changed,
     })
 }
 

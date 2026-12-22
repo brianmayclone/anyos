@@ -92,7 +92,8 @@ void ak_pci_bars(struct ak_pci *);
 int ak_pci_read(const struct ak_pci *, unsigned offset, unsigned width, uint32_t *);
 int ak_pci_write(const struct ak_pci *, unsigned offset, unsigned width, uint32_t);
 /* One message signalled interrupt, 0 on failure. The handler runs with
- * interrupts disabled. After ak_irq_close it does not run any more. */
+ * interrupts disabled. After ak_irq_close it does not run any more, if
+ * that was called with interrupts enabled. */
 int ak_irq_open(const struct ak_pci *, void (*handler)(void *), void *arg);
 void ak_irq_close(const struct ak_pci *, int irq);
 
@@ -163,11 +164,13 @@ void ak_memory(uint64_t *total, uint64_t *unused);
 void *ak_acpi(const char signature[4], unsigned n, size_t *bytes);
 
 /* The driver sets the brightness of the built-in display, in percent, 0 is
- * dark. get must not sleep, set may. NULL gives the brightness back. */
+ * dark. get must not sleep, set may. NULL gives the brightness back, but a call
+ * can still be running then. */
 void ak_backlight(uint32_t (*get)(void), int (*set)(uint32_t percent));
 
 /* The driver can bring this card back after the computer has slept without
  * power (S3). Both may sleep. Applications stand still. suspend returns 0 when
  * the card is ready for it. resume always follows, also when suspend failed or
- * the power was never gone. NULL for both takes it back. */
+ * the power was never gone. NULL for both takes it back. A resume
+ * that is due still follows. */
 int ak_power(const struct ak_pci *, int (*suspend)(void *), void (*resume)(void *), void *context);
