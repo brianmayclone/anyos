@@ -54,8 +54,9 @@ impl InstallerApp {
     }
 
     fn refresh_language(&self) {
-        install_menu(self.win.id());
+        // The menu bar takes the application's name from the window title.
         self.win.set_title(t("Install anyOS"));
+        install_menu(self.win.id());
         for (label, key) in &self.captions {
             label.set_text(t(key));
         }
@@ -68,6 +69,9 @@ impl InstallerApp {
             .set_text(t("Add a CoreFS partition (128 MiB, experimental)"));
         self.directory
             .set_text(t("Set up Active Directory or LDAP after first sign-in"));
+        self.accept.set_text(t(
+            "I accept these licenses, including those of third-party software",
+        ));
         self.advanced.set_text(t("Advanced…"));
         self.show_log.set_text(t("Details"));
         self.prev.set_text(t("Previous"));
@@ -101,9 +105,13 @@ impl InstallerApp {
             let selected = self.selected_disk == Some(idx);
             row.card.set_visible(true);
 
+            row.card.set_color(if selected {
+                view::tint(tc.card_bg)
+            } else {
+                tc.card_bg
+            });
+            view::drawing(&row.drive, d.drawing(), 44);
             row.name.set_text(&d.name());
-            row.name
-                .set_text_color(if selected { tc.accent_hover } else { tc.text });
             row.size.set_text(&d.size());
             row.mark.set_visible(selected);
             let mode = if d.reset.is_some() {
@@ -148,6 +156,7 @@ impl InstallerApp {
         } else {
             t("Ready to install?")
         });
+        view::drawing(&self.review_drive, d.drawing(), 56);
         self.review_name
             .set_text(&format!("{}  ·  {}", d.name(), d.size()));
         let model: String = d.label.chars().take(30).collect();
@@ -232,7 +241,7 @@ impl InstallerApp {
             let skipped = upgrade && i == Page::Account as usize;
             title.set_font(if active { 1 } else { 0 });
             let color = if active {
-                0xffffffff
+                tc.text
             } else if skipped {
                 tc.text_disabled
             } else if done {
@@ -249,7 +258,13 @@ impl InstallerApp {
                 } else {
                     view::STEPS[i].1
                 },
-                if done && !skipped { tc.success } else { color },
+                if done && !skipped {
+                    tc.success
+                } else if active {
+                    tc.accent
+                } else {
+                    color
+                },
                 19,
             );
         }
@@ -319,7 +334,7 @@ impl InstallerApp {
         self.corefs.set_state(0);
         self.render_disks();
         self.disk_hint
-            .set_text("Close Disk Utility to refresh the list.");
+            .set_text(t("Close Disk Utility to refresh the list."));
         self.back.set_enabled(false);
         self.advanced.set_enabled(false);
         self.timer_id = ui::set_timer(300, move || {

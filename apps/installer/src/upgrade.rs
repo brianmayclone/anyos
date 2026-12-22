@@ -196,10 +196,22 @@ pub fn detect(_: &DiskEntry, _: &[DiskEntry]) -> Option<Installed> {
     None
 }
 
-pub fn payload_bytes() -> Option<u64> {
+/// Size and paths of the release on this medium.
+pub fn payload() -> Option<(u64, Vec<String>)> {
     let bytes = release().ok()?;
     let plan = manifest::parse(&bytes).ok()?;
-    Some(plan.files.iter().map(|f| u64::from(f.size)).sum())
+    let size = plan.files.iter().map(|f| u64::from(f.size)).sum();
+    Some((size, plan.files.iter().map(|f| String::from(f.path)).collect()))
+}
+
+/// The disc's file system does not keep the case of names, the release does.
+/// Finds the last component of `path` as it was published.
+pub fn published_name<'a>(release: &'a [String], path: &str) -> Option<&'a str> {
+    release.iter().find_map(|file| {
+        let head = file.get(..path.len())?;
+        let whole = matches!(file.as_bytes().get(path.len()), None | Some(b'/'));
+        (whole && head.eq_ignore_ascii_case(path)).then(|| head.rsplit('/').next())?
+    })
 }
 
 fn release() -> Result<Vec<u8>> {

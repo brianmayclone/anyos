@@ -146,6 +146,34 @@ fn icon(name: &str, x: i32, y: i32, size: u32, color: u32) -> ui::ImageView {
     iv
 }
 
+/// A drawing from the shared icon catalogue at its physical size.
+pub fn drawing(iv: &ui::ImageView, path: &str, size: u32) {
+    iv.load_ico(path, ui::dpi::scale_size(size, ui::theme::get_scale_factor()));
+    iv.set_scale_mode(ui::SCALE_FIT);
+}
+
+fn picture(path: &str, x: i32, y: i32, size: u32) -> ui::ImageView {
+    let iv = ui::ImageView::new(size, size);
+    iv.set_position(x, y);
+    if !path.is_empty() {
+        drawing(&iv, path, size);
+    }
+    iv
+}
+
+/// Top of a one-line label whose text is centred on `middle`. Labels start at
+/// the line origin and carry two logical pixels of leading.
+fn middle(middle: i32, sz: u32) -> i32 {
+    middle - (sz as i32 + 2) / 2
+}
+
+/// The active accent as a quiet tint over another surface.
+pub fn tint(base: u32) -> u32 {
+    let accent = ui::theme::colors().accent;
+    let mix = |s: u32| (((base >> s & 255) * 3 + (accent >> s & 255)) / 4) << s;
+    0xff000000 | mix(16) | mix(8) | mix(0)
+}
+
 // A flat, shadow-free selection. Reusing the renderer’s edge coverage
 // keeps the corners smooth when the scale is fractional.
 #[path = "../../../libs/librender/src/coverage.rs"]
@@ -157,7 +185,7 @@ fn selection() -> ui::ImageView {
     let px = |n| ui::dpi::scale_size(n, scale) as i32;
     let (w, h) = (px(logical_w), px(38));
     let mut pixels = Vec::with_capacity((w * h) as usize);
-    let tint = ui::theme::colors().accent & 0x00ffffff;
+    let tint = tint(ui::theme::colors().sidebar_bg) & 0x00ffffff;
     for y in 0..h {
         for x in 0..w {
             let alpha = coverage::samples(x.min(w - x - 1), y.min(h - y - 1), px(10)) * 255 / 64;
@@ -217,15 +245,20 @@ fn sidebar(win: &ui::Window) -> Vec<(ui::ImageView, ui::Label, ui::ImageView)> {
 
 fn disk_row(page: &ui::View, i: usize) -> Row {
     let tc = ui::theme::colors();
-    let card = ui::Card::new();
+    // A plain surface: cards always use the theme colour, this one is tinted.
+    let card = ui::View::new();
+    card.set_style(ui::STYLE_RADIUS, 10);
     card.set_position(INSET, 125 + 74 * i as i32);
     card.set_size(INNER, 66);
-    card.add(&icon("database", 16, 19, 28, tc.accent));
-    let name = text("", 58, 8, 286, 15, tc.text);
-    let detail = text("", 58, 33, 360, 13, tc.text_secondary);
-    let size = text("", 352, 9, 92, 14, tc.text);
+    // Drawing, size and check mark share the vertical centre of the card.
+    let drive = picture("", 14, 11, 44);
+    let name = text("", 72, 12, 272, 15, tc.text);
+    let detail = text("", 72, 35, 280, 13, tc.text_secondary);
+    let size = text("", 352, 33 - 12, 92, 15, tc.text_secondary);
+    // Unlike left-aligned text, this is centred in the height of its label.
     size.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    let mark = icon("circle-check", 453, 22, 22, tc.accent);
+    let mark = icon("circle-check", 455, 22, 22, tc.accent);
+    card.add(&drive);
     card.add(&name);
     card.add(&detail);
     card.add(&size);
@@ -237,6 +270,7 @@ fn disk_row(page: &ui::View, i: usize) -> Row {
     page.add(&card);
     Row {
         card,
+        drive,
         name,
         detail,
         size,
@@ -363,7 +397,8 @@ pub fn build() -> InstallerApp {
         -1,
         WIN_W,
         WIN_H,
-        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE,
+        // A panel like the device setup. Quit is in the menu.
+        ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_SHADOW,
     );
     let steps = sidebar(&win);
     let pages = core::array::from_fn(|i| {
@@ -376,18 +411,24 @@ pub fn build() -> InstallerApp {
         v
     });
     let welcome = &pages[Page::Welcome as usize];
-    center(&mut captions, welcome, "Welcome to anyOS", 40, 30, tc.text);
+    welcome.add(&picture(
+        "/install/Installer.app/Icon.ico",
+        (BODY as i32 - 72) / 2,
+        24,
+        72,
+    ));
+    center(&mut captions, welcome, "Welcome to anyOS", 104, 28, tc.text);
     center(
         &mut captions,
         welcome,
         "Set up your computer in a few steps.",
-        88,
+        146,
         15,
         tc.text_secondary,
     );
     let overview = ui::Card::new();
-    overview.set_position(INSET, 138);
-    overview.set_size(INNER, 156);
+    overview.set_position(INSET, 186);
+    overview.set_size(INNER, 121);
     overview.set_color(tc.card_bg);
     let lang = ui::DropDown::new("English|Deutsch|Français|Italiano|Schwizerdütsch");
     lang.set_selected_index(0);
@@ -440,16 +481,20 @@ pub fn build() -> InstallerApp {
         }
     });
     for (title, y, control) in [
-        ("System language", 29, lang),
-        ("Keyboard layout", 97, keyboard),
+        ("System language", 14, lang),
+        ("Keyboard layout", 75, keyboard),
     ] {
-        let caption = text(title, 24, y + 7, 182, 15, tc.text);
+        let caption = text(title, 24, middle(y + 16, 15), 182, 15, tc.text);
         captions.push((caption, title));
         overview.add(&caption);
         control.set_position(208, y);
         control.set_size(INNER - 232, 32);
         overview.add(&control);
     }
+    let line = ui::Divider::new();
+    line.set_position(24, 60);
+    line.set_size(INNER - 48, 1);
+    overview.add(&line);
     welcome.add(&overview);
     if anyos_std::net::wifi_ax201_test_requested() {
         show_diagnostics(welcome);
@@ -458,7 +503,7 @@ pub fn build() -> InstallerApp {
             &mut captions,
             welcome,
             "Your keyboard selection applies immediately.",
-            318,
+            326,
             13,
             tc.text_secondary,
         );
@@ -466,25 +511,29 @@ pub fn build() -> InstallerApp {
             &mut captions,
             welcome,
             "You can change both settings after installation.",
-            341,
+            348,
             13,
             tc.text_secondary,
         );
     }
     let choice = &pages[Page::Choice as usize];
     heading(&mut captions, choice, "Installation options", "An existing anyOS installation was found.");
-    for (upgrade, y, glyph, title, detail) in [
-        (true, 134, "refresh", "Upgrade anyOS", "Keep accounts, files and settings."),
-        (false, 252, "device-desktop", "New installation", "Choose a destination for a fresh system."),
+    for (upgrade, y, installed, title, detail) in [
+        (true, 134, true, "Upgrade anyOS", "Keep accounts, files and settings."),
+        (false, 246, false, "New installation", "Choose a destination for a fresh system."),
     ] {
         let card = ui::Card::new();
         card.set_position(INSET, y);
         card.set_size(INNER, 100);
         card.set_color(tc.card_bg);
-        let iv = icon(glyph, 18, 19, 24, tc.accent);
-        card.add(&iv);
-        let name = text(title, 56, 15, INNER - 100, 17, tc.text);
-        let hint = text(detail, 56, 51, INNER - 85, 13, tc.text_secondary);
+        let drive = "/System/media/icons/drives/internal.ico";
+        card.add(&picture(drive, 20, 22, 56));
+        if installed {
+            let badge = "/System/media/icons/drives/badge-anyos.ico";
+            card.add(&picture(badge, 20, 22, 56));
+        }
+        let name = text(title, 94, 25, INNER - 140, 17, tc.text);
+        let hint = text(detail, 94, 54, INNER - 140, 13, tc.text_secondary);
         captions.push((name, title));
         captions.push((hint, detail));
         card.add(&name);
@@ -586,9 +635,10 @@ pub fn build() -> InstallerApp {
     target.set_position(INSET, 130);
     target.set_size(INNER, 97);
     target.set_color(tc.card_bg);
-    target.add(&icon("database", 20, 30, 36, tc.accent));
-    let review_name = text("", 76, 18, INNER - 94, 17, tc.text);
-    let review_detail = text("", 76, 50, INNER - 94, 14, tc.text_secondary);
+    let review_drive = picture("", 20, 20, 56);
+    target.add(&review_drive);
+    let review_name = text("", 94, 24, INNER - 112, 17, tc.text);
+    let review_detail = text("", 94, 52, INNER - 112, 13, tc.text_secondary);
     target.add(&review_name);
     target.add(&review_detail);
     review.add(&target);
@@ -631,8 +681,8 @@ pub fn build() -> InstallerApp {
     let status_label = center(&mut captions, progress, "", 255, 13, tc.text_secondary);
 
     let footer_y = WIN_H as i32 - 54;
-    let back = button("Back", WIN_W as i32 - INSET - 264, footer_y, 96);
-    let next = button("Continue", WIN_W as i32 - INSET - 156, footer_y, 156);
+    let back = button("Back", WIN_W as i32 - INSET - 284, footer_y, 96);
+    let next = button("Continue", WIN_W as i32 - INSET - 176, footer_y, 176);
     let show_log = button("Details", SIDE as i32 + INSET, footer_y, 100);
     let advanced = button("Advanced…", SIDE as i32 + INSET, footer_y, 130);
     win.add(&advanced);
@@ -656,6 +706,7 @@ pub fn build() -> InstallerApp {
         pw_field2,
         pw_error_label,
         review_title,
+        review_drive,
         review_name,
         review_detail,
         review_action,

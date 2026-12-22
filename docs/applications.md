@@ -371,7 +371,8 @@ Features:
 | Category | System |
 | Capabilities | filesystem, display, dll, event, thread, pipe, shm, process, system |
 
-Installs anyOS to a disk partition:
+Installs anyOS to a disk partition. Only installation media carry it, as
+`/install/Installer.app`; it is never copied to the installed system.
 - Disk/partition selection
 - FAT32 and exFAT filesystem support
 - File copy with progress bar

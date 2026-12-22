@@ -510,7 +510,7 @@ add_custom_command(
     -DSYSROOT_DIR=${CMAKE_BINARY_DIR}/iso-accounts
     -P ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
   COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/installer_iso.py
-    ${MKIMAGE_EXECUTABLE} ${ANYOS_VERSION} --iso ${ISO_LXE_ARGS}
+    ${MKIMAGE_EXECUTABLE} ${ANYOS_VERSION} ${INSTALLER_BUNDLE} --iso ${ISO_LXE_ARGS}
     --iso-users ${CMAKE_BINARY_DIR}/iso-accounts/System/users
     --bootloader ${UEFI_BOOTLOADER_EFI}
     --stage1 ${CMAKE_BINARY_DIR}/stage1.bin
@@ -530,6 +530,7 @@ add_custom_command(
     ${SYSROOT_DIR}/.stamp
     ${ISO_LXE}
     ${ISO_SYSROOT_DEPS}
+    ${APP_BINS}
     ${CMAKE_SOURCE_DIR}/scripts/installer_iso.py
     ${CMAKE_SOURCE_DIR}/scripts/pack_update.py
     ${CMAKE_SOURCE_DIR}/config/release-users.conf

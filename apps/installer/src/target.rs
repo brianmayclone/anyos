@@ -23,6 +23,9 @@ pub struct DiskEntry {
     pub blank_header: bool,
     pub installer_media: bool,
     pub reset: Option<u32>,
+    /// Bus of the drive as reported by the kernel: 3 is USB, 4 a card reader.
+    pub transport: u8,
+    pub removable: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,6 +69,18 @@ impl DiskEntry {
             blank_header: false,
             installer_media: record[5] != 0,
             reset: None,
+            transport: record[4],
+            removable: record[3] != 0,
+        }
+    }
+
+    /// The same drawing the desktop uses for this kind of drive.
+    pub fn drawing(&self) -> &'static str {
+        match self.transport {
+            4 => "/System/media/icons/drives/card.ico",
+            3 => "/System/media/icons/drives/external.ico",
+            _ if self.removable => "/System/media/icons/drives/external.ico",
+            _ => "/System/media/icons/drives/internal.ico",
         }
     }
 
@@ -116,7 +131,10 @@ impl DiskEntry {
         let size = self.efi.filter(|e| e.alongside).map_or(size, |e| e.sectors);
         if size >= 2 * 1024 * 1024 {
             let tenths = size * 10 / (2 * 1024 * 1024);
-            format!("{}.{} GiB", tenths / 10, tenths % 10)
+            match tenths % 10 {
+                0 => format!("{} GiB", tenths / 10),
+                rest => format!("{}.{} GiB", tenths / 10, rest),
+            }
         } else {
             format!("{} MiB", size / 2048)
         }
@@ -166,9 +184,21 @@ mod tests {
     #[test]
     fn layout_matches_kernel() {
         let d = disk();
-        assert_eq!(d.size(), "4.0 GiB");
+        assert_eq!(d.size(), "4 GiB");
         assert_eq!(d.label, "QEMU DISK");
         assert!(d.eligible(&[]));
+    }
+
+    #[test]
+    fn drives_use_the_desktop_drawings() {
+        let mut d = disk();
+        assert!(d.drawing().ends_with("internal.ico"));
+        d.removable = true;
+        assert!(d.drawing().ends_with("external.ico"));
+        d.transport = 4;
+        assert!(d.drawing().ends_with("card.ico"));
+        d.transport = 3;
+        assert!(d.drawing().ends_with("external.ico"));
     }
 
     #[test]

@@ -92,7 +92,7 @@ fn is_live_cd_boot() -> bool {
 }
 
 const INSTALLER_NAME: &str = "Installer";
-const INSTALLER_PATH: &str = "/Applications/Installer.app";
+const INSTALLER_PATH: &str = "/install/Installer.app";
 
 /// If booting from live CD, ensure the Installer is in the dock (after Finder).
 fn ensure_installer_on_live_cd(items: &mut Vec<DockItem>) {

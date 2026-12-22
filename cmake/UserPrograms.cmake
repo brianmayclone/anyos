@@ -578,8 +578,14 @@ function(add_app_in_folder NAME SRC_DIR DISPLAY_NAME SUBDIR)
   else()
     set(APP_DIR "${SYSROOT_DIR}/Applications/${SUBDIR}/${DISPLAY_NAME}.app")
   endif()
-  get_filename_component(APP_PARENT "${APP_DIR}" DIRECTORY)
   record_mcp_bundle("${NAME}" "${SRC_DIR}" "${APP_DIR}")
+  add_app_bundle(${NAME} ${SRC_DIR} "${DISPLAY_NAME}" "${APP_DIR}")
+  set(APP_BINS ${APP_BINS} PARENT_SCOPE)
+endfunction()
+
+# Package a bundle at any place, also outside the installed system.
+function(add_app_bundle NAME SRC_DIR DISPLAY_NAME APP_DIR)
+  get_filename_component(APP_PARENT "${APP_DIR}" DIRECTORY)
   set(ELF "${USER_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/${NAME}.elf")
   # Collect mkappbundle arguments and dependencies
   set(_BUNDLE_ARGS
@@ -1474,7 +1480,10 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
 endif()
 add_app(assistant ${CMAKE_SOURCE_DIR}/apps/assistant "Assistant")
 add_app(notifications ${CMAKE_SOURCE_DIR}/apps/notifications "Notifications")
-add_app(installer    ${CMAKE_SOURCE_DIR}/apps/installer     "Installer")
+# Only installation media carry the installer. It is no application of the
+# installed system, so it stays out of the sysroot, disk images and updates.
+set(INSTALLER_BUNDLE "${CMAKE_BINARY_DIR}/media/Installer.app")
+add_app_bundle(installer ${CMAKE_SOURCE_DIR}/apps/installer "Installer" "${INSTALLER_BUNDLE}")
 add_app(keyboard     ${CMAKE_SOURCE_DIR}/apps/keyboard      "Keyboard")
 add_app(updater      ${CMAKE_SOURCE_DIR}/apps/updater       "Software Update")
 add_app(diskusage    ${CMAKE_SOURCE_DIR}/apps/diskusage     "Disk Usage")
@@ -1709,6 +1718,7 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E rm -rf
     "${SYSROOT_DIR}/Applications/ASL Manager.app"
     "${SYSROOT_DIR}/Applications/ASL Console.app"
+    "${SYSROOT_DIR}/Applications/Installer.app"
     ${SYSROOT_DIR}/System/fonts/sfpro.ttf
     ${SYSROOT_DIR}/System/fonts/sfpro-bold.ttf
     ${SYSROOT_DIR}/System/fonts/sfpro-thin.ttf

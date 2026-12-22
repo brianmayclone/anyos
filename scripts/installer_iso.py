@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage update metadata only on the installer, leaving the shared sysroot intact."""
+"""Stage the installer and update metadata only on the media, leaving the shared sysroot intact."""
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +17,7 @@ def link_or_copy(src, dst):
         shutil.copyfile(src, dst)
 
 
-def build(mkimage, version, *options):
+def build(mkimage, version, installer, *options):
     args = list(options)
     source = Path(args[args.index("--sysroot") + 1])
     kernel = args[args.index("--kernel") + 1]
@@ -42,6 +42,7 @@ def build(mkimage, version, *options):
             f.write((version + "\n").encode("ascii"))
         with (root / "System/Boot/bootx64.efi").open("xb") as f:
             f.write(loader.read_bytes())
+        shutil.copytree(installer, root / "install/Installer.app", copy_function=link_or_copy)
         manifest = root / "install/update.manifest"
         if manifest.exists() or manifest.is_symlink():
             raise ValueError("Reserved installer manifest path")

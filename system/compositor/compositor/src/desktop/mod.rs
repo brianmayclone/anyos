@@ -168,6 +168,8 @@ pub struct Desktop {
     pub(crate) app_subs: Vec<(u32, AppIpcTarget)>,
     /// Deferred wallpaper reload after resolution change.
     pub(crate) wallpaper_pending: bool,
+    /// Setup shows the default picture blurred and darkened.
+    pub(crate) soft_wallpaper: bool,
     pub(crate) wallpaper_to_save: Option<alloc::string::String>,
     /// Tray icon events for windowless apps.
     pub(crate) tray_ipc_events: Vec<(Option<AppIpcTarget>, [u32; 5])>,
@@ -312,6 +314,7 @@ impl Desktop {
             has_hw_cursor: anyos_std::ui::window::gpu_has_hw_cursor(),
             app_subs: Vec::with_capacity(16),
             wallpaper_pending: false,
+            soft_wallpaper: false,
             wallpaper_to_save: None,
             tray_ipc_events: Vec::new(),
             wallpaper_path: [0u8; 128],
@@ -666,6 +669,9 @@ impl Desktop {
             }
             self.wallpaper_pixel_cache = dst;
         }
+        if self.soft_wallpaper {
+            self.soften_wallpaper();
+        }
 
         anyos_std::println!(
             "compositor: wallpaper loaded ({}x{} {})",
@@ -674,6 +680,23 @@ impl Desktop {
             format_name
         );
         true
+    }
+
+    /// The familiar picture, but calm enough to stay behind the installer.
+    fn soften_wallpaper(&mut self) {
+        let (w, h) = (self.screen_width, self.screen_height);
+        let pixels = &mut self.wallpaper_pixel_cache;
+        let radius = (h / 60).max(1);
+        crate::compositor::blend::blur_back_buffer_region(
+            pixels, w, h, 0, 0, w, h, radius, 3, &mut Vec::new());
+        for p in pixels.iter_mut() {
+            let dim = |s: u32| ((*p >> s & 255) * 5 / 8) << s;
+            *p = 0xff000000 | dim(16) | dim(8) | dim(0);
+        }
+        if let Some(layer) = self.compositor.layer_pixels(self.bg_layer_id) {
+            let n = layer.len().min(pixels.len());
+            layer[..n].copy_from_slice(&pixels[..n]);
+        }
     }
 
     /// Draw a gradient fallback background.
@@ -711,9 +734,8 @@ impl Desktop {
         let mb_h = menubar_height();
         let h = mb_h + 1;
         if let Some(pixels) = self.compositor.layer_pixels(self.menubar_layer_id) {
-            let body = (mb_h * w) as usize;
-            pixels[..body].fill(color_menubar_bg());
-            pixels[body..body + w as usize].fill(color_menubar_border());
+            // No edge line: over a picture it would glow between bar and shadow.
+            pixels[..(h * w) as usize].fill(color_menubar_bg());
 
             if self.menu_bar.system_menu_open {
                 crate::menu::rendering::highlight(pixels, w, 0, self.menu_bar.system_width);

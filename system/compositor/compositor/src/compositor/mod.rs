@@ -3,7 +3,7 @@
 //! Manages z-ordered layers, tracks damage regions, and composites
 //! visible layers onto a back buffer, then flushes to the framebuffer.
 
-mod blend;
+pub(crate) mod blend;
 mod buffer;
 use buffer::BackBuffer;
 mod compositing;

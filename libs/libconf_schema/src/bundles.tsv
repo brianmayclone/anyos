@@ -44,7 +44,6 @@ lxemanager	com.anyos.lxemanager	/Applications/Management/LXE Manager.app	lxemana
 lxeshell	com.anyos.lxeshell	/Applications/Management/LXE Shell.app	lxeshell_sessions	Canvas	Linux shell sessions and process I/O
 assistant	com.anyos.assistant	/Applications/Assistant.app	assistant_conversations	ComboBox,Checkbox	Assistant options without messages
 notifications	com.anyos.notifications	/Applications/Notifications.app	notifications_history	DataGrid,Toolbar	Notification views without message contents
-installer	com.anyos.installer	/Applications/Installer.app	installer_progress	ProgressBar,RadioButton,Checkbox	Installer progress and selected options
 keyboard	com.anyos.keyboard	/Applications/Keyboard.app	keyboard_layout	SegmentedControl,Canvas	Layout selection without keystrokes
 updater	com.anyos.updater	/Applications/Software Update.app	updater_progress	ProgressBar,Checkbox,DataGrid	Update progress and package selection
 diskusage	com.anyos.diskusage	/Applications/Disk Usage.app	diskusage_usage	TreeView,DataGrid,ProgressBar	Disk analysis progress and filesystem views

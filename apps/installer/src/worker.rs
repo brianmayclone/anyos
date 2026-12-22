@@ -1,7 +1,7 @@
 //! Installation worker thread: executes steps from install.ini script.
 
 use anyos_std::format;
-use anyos_std::{fs, process, sys, String};
+use anyos_std::{fs, process, sys, String, Vec};
 use core::sync::atomic::Ordering;
 use libanyui_client as ui;
 
@@ -176,10 +176,8 @@ pub fn install_worker() {
     log_raw(&format!("Install script: {} steps", total_steps));
 
     // Release manifests exclude mutable files, so leave a tail for setup and sync.
-    let mut meter = CopyMeter {
-        total: crate::upgrade::payload_bytes().unwrap_or(0),
-        copied: 0,
-    };
+    let (total, names) = crate::upgrade::payload().unwrap_or_default();
+    let mut meter = CopyMeter { total, copied: 0, names };
     let last_copy = steps.iter().rposition(|s| matches!(s.action, StepAction::Copy { .. }));
     for (i, step) in steps.iter().enumerate() {
         let pct = match last_copy {
@@ -680,6 +678,8 @@ fn create_partition_dual(
 struct CopyMeter {
     total: u64,
     copied: u64,
+    /// Published paths, for the case of names.
+    names: Vec<String>,
 }
 
 fn copy_tree(source: &str, target: &str, meter: &mut CopyMeter) -> bool {
@@ -720,8 +720,9 @@ fn copy_recursive(src: &str, dst: &str, depth: u32, meter: &mut CopyMeter) -> Co
         if depth == 0 && (name == "src" || name == "apps" || name == "install") {
             continue;
         }
-        let fixed = fix_case(name);
         let child_src = format!("{}/{}", src, name);
+        let fixed = crate::upgrade::published_name(&meter.names, &child_src)
+            .map_or_else(|| fix_case(name), String::from);
         let child_dst = format!("{}/{}", dst, fixed);
         if entry_type == 1 {
             fs::mkdir(&child_dst);

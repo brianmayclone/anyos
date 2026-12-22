@@ -138,15 +138,6 @@ pub(crate) fn color_menubar_bg() -> u32 {
 }
 
 #[inline(always)]
-pub(crate) fn color_menubar_border() -> u32 {
-    if is_light() {
-        0x4025334F
-    } else {
-        0x38FFFFFF
-    }
-}
-
-#[inline(always)]
 pub(crate) fn color_menubar_text() -> u32 {
     if is_light() {
         0xFF1D1D1F

@@ -110,7 +110,8 @@ pub enum Page {
 }
 
 pub struct Row {
-    pub card: ui::Card,
+    pub card: ui::View,
+    pub drive: ui::ImageView,
     pub name: ui::Label,
     pub detail: ui::Label,
     pub size: ui::Label,
@@ -136,6 +137,7 @@ pub struct InstallerApp {
     pub pw_field2: ui::TextField,
     pub pw_error_label: ui::Label,
     pub review_title: ui::Label,
+    pub review_drive: ui::ImageView,
     pub review_name: ui::Label,
     pub review_detail: ui::Label,
     pub review_action: ui::Label,

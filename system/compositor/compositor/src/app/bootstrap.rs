@@ -375,11 +375,12 @@ pub fn run() {
         acquire_lock();
         let desktop = unsafe { desktop_ref() };
         desktop.set_menubar_visible(true);
-        desktop.load_wallpaper("/media/wallpapers/setup.png");
+        desktop.soft_wallpaper = true;
+        desktop.load_default_wallpaper_pub();
         desktop.compositor.damage_all();
         release_lock();
         signal_render();
-        process::spawn("/Applications/Installer.app/Installer", "");
+        process::spawn("/install/Installer.app/Installer", "");
     } else {
         // Hide menubar until login completes (init must finish first, then login)
         acquire_lock();
