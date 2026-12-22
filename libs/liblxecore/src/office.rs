@@ -3,7 +3,7 @@ use super::{
     apt_install, daemon, ensure_rootfs_layout, fs, gui_status, linux_path_in_rootfs, println,
     process, run_user_command, user_launcher_installed, LxeConfig, String,
 };
-use crate::rootfs::{copy_file, file_size, path_exists_no_follow, repair_tool_links};
+use crate::rootfs::{copy_file, file_size, path_exists_no_follow};
 
 const OFFICE: &str = "/usr/lib/libreoffice/program/soffice.bin";
 const CONFIG: &str = "/etc/libreoffice/registry";
@@ -34,14 +34,16 @@ fn ready(config: &LxeConfig) -> bool {
             .all(|name| installed(&alloc::format!("{CONFIG}/{name}.xcd")))
 }
 
-// Debian normally uses ucf in postinst. LXE extracts archives directly.
-// Populate missing defaults only and keep the administrator's changes.
-fn configure(config: &LxeConfig) -> bool {
+// Debian normally uses ucf in postinst. LXE extracts archives directly, and
+// LibreOffice aborts at startup without these files. Runs after every package
+// installation. Populate missing defaults only and keep the administrator's
+// changes.
+pub(super) fn configure(config: &LxeConfig) -> bool {
     for sub in ["", "/res"] {
         let src = linux_path_in_rootfs(&config.rootfs, &alloc::format!("{DEFAULTS}{sub}"));
         let dst = linux_path_in_rootfs(&config.rootfs, &alloc::format!("{CONFIG}{sub}"));
         let Ok(entries) = fs::read_dir(&src) else {
-            return false;
+            continue; // Not installed. ready() checks the required modules.
         };
         for entry in entries {
             if !entry.name.ends_with(".xcd") || entry.name.contains('/') {
@@ -85,10 +87,6 @@ fn prepare(config: &mut LxeConfig, verbose: bool) -> bool {
     ]
     .map(String::from);
     if !apt_install(config, &packages, true, verbose) {
-        return false;
-    }
-    repair_tool_links(&config.rootfs);
-    if !configure(config) {
         return false;
     }
     fs::sync();

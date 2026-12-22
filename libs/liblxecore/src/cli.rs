@@ -885,6 +885,9 @@ fn finish_install(config: &LxeConfig, changed: bool) -> bool {
     {
         return false;
     }
+    if !office::configure(config) {
+        return false;
+    }
     for (tool, args, cache) in [
         (
             "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders",
