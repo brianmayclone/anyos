@@ -1,35 +1,4 @@
 //! VNC Settings — anyOS GUI for configuring the vncd daemon.
-//!
-//! # Layout
-//! ```
-//! ┌─ VNC Settings ──────────────────────────────────────────┐
-//! │ [Save]                                        (toolbar) │
-//! │                                                         │
-//! │ ┌─ VNC Server ──────────────────────────────────────┐  │
-//! │ │  VNC Access     [●] on                            │  │
-//! │ │  Port           [5900          ]                  │  │
-//! │ │  VNC Password   [anyos         ]                  │  │
-//! │ │  Allow Root     [●] on                            │  │
-//! │ └───────────────────────────────────────────────────┘  │
-//! │ ┌─ Allowed Users ───────────────────────────────────┐  │
-//! │ │  [ + Add User… ]   [ − Remove Selected ]          │  │
-//! │ │  ┌──────────────────────────────────────────────┐ │  │
-//! │ │  │ alice                                        │ │  │
-//! │ │  │ bob                                          │ │  │
-//! │ │  └──────────────────────────────────────────────┘ │  │
-//! │ └───────────────────────────────────────────────────┘  │
-//! │                   [ Apply ]   [ Cancel ]               │
-//! │                                             (status)   │
-//! └─────────────────────────────────────────────────────────┘
-//! ```
-//!
-//! Adding a user opens a small dialog window (non-modal, Finder-style):
-//! ```
-//! ┌─ Add Allowed User ──────────────────┐
-//! │  Username: [                      ] │
-//! │                 [ Cancel ]  [ OK ] │
-//! └─────────────────────────────────────┘
-//! ```
 
 #![no_std]
 #![no_main]
@@ -42,13 +11,13 @@ use libanyui_client as ui;
 use libconf_schema::{
     default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema,
 };
-use ui::ColumnDef;
+use ui::{form, ColumnDef};
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const VNCD_PIPE: &str = "vncd";
-const WIN_W: u32 = 440;
-const WIN_H: u32 = 520;
+const WIN_W: u32 = 560;
+const WIN_H: u32 = 600;
 const VNC_SETTINGS_DIRS: &[&str] = &["config"];
 const VNC_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/enabled", false),
@@ -238,12 +207,12 @@ fn apply() {
     let s = app();
     let status = if s.cfg.enabled {
         format!(
-            "    {} {}",
+            "{} {}",
             i18n::t("Saved. VNC enabled on port"),
             s.cfg.port
         )
     } else {
-        format!("    {}", i18n::t("Saved. VNC access disabled."))
+        String::from(i18n::t("Saved. VNC access disabled."))
     };
     s.status_label.set_text(&status);
 }
@@ -260,30 +229,17 @@ fn show_add_user_dialog() {
         i18n::t("Add Allowed User"),
         -1,
         -1,
-        340,
-        120,
+        420,
+        176,
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
-
-    let lbl = ui::Label::new(i18n::t("Username:"));
-    lbl.set_position(12, 18);
-    lbl.set_size(80, 22);
-    dlg.add(&lbl);
-
-    let input = ui::TextField::new();
-    input.set_position(96, 16);
-    input.set_size(228, 26);
-    dlg.add(&input);
-
-    let btn_cancel = ui::Button::new(i18n::t("Cancel"));
-    btn_cancel.set_position(156, 58);
-    btn_cancel.set_size(80, 28);
-    dlg.add(&btn_cancel);
-
-    let btn_ok = ui::Button::new("OK");
-    btn_ok.set_position(244, 58);
-    btn_ok.set_size(80, 28);
-    dlg.add(&btn_ok);
+    let footer = form::footer(&dlg);
+    let btn_ok = form::action(&footer, i18n::t("Add"), 110, ui::DOCK_RIGHT);
+    form::primary(&btn_ok);
+    let btn_cancel = form::action(&footer, i18n::t("Cancel"), 110, ui::DOCK_RIGHT);
+    let page = form::page(&dlg);
+    let (_, card) = form::section(&page, i18n::t("Account on this computer"));
+    let input = form::field(&card, i18n::t("Username"), "", true);
 
     // OK: validate, add to list, close dialog.
     {
@@ -306,21 +262,18 @@ fn show_add_user_dialog() {
             dlg_ok.destroy();
 
             if !user_exists(name) {
-                app().status_label.set_text(&format!(
-                    "    {}",
-                    i18n::t("Error: user does not exist locally.")
-                ));
+                app().status_label.set_text(i18n::t("Error: user does not exist locally."));
                 return;
             }
             let s = app();
             if s.cfg.allowed_users.iter().any(|u| u.as_str() == name) {
                 s.status_label
-                    .set_text(&format!("    {}", i18n::t("User already in list.")));
+                    .set_text(i18n::t("User already in list."));
                 return;
             }
             s.cfg.allowed_users.push(String::from(name));
             s.status_label
-                .set_text(&format!("    {}", i18n::t("User added.")));
+                .set_text(i18n::t("User added."));
             refresh_user_grid();
         });
     }
@@ -334,6 +287,15 @@ fn show_add_user_dialog() {
     }
 
     // Return immediately — dialog lives in the main event loop.
+}
+
+fn tool_button(bar: &ui::View, title: &str, width: u32, left: i32) -> ui::Button {
+    let button = ui::Button::new(title);
+    button.set_dock(ui::DOCK_LEFT);
+    button.set_size(width, 28);
+    button.set_margin(left, 8, 8, 10);
+    bar.add(&button);
+    button
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -350,132 +312,39 @@ fn main() {
 
     // ── Window ───────────────────────────────────────────────────────────────
     let win = ui::Window::new(i18n::t("VNC Settings"), -1, -1, WIN_W, WIN_H);
-    let tc = ui::theme::colors();
 
-    // ── Content scroll area ───────────────────────────────────────────────────
-    let scroll = ui::ScrollView::new();
-    scroll.set_dock(ui::DOCK_FILL);
-    win.add(&scroll);
+    let footer = form::footer(&win);
+    let btn_apply = form::action(&footer, i18n::t("Apply"), 110, ui::DOCK_RIGHT);
+    form::primary(&btn_apply);
+    let btn_cancel = form::action(&footer, i18n::t("Close"), 100, ui::DOCK_RIGHT);
+    let status_label = form::status(&footer);
 
-    // ── Status bar — added last so it is never occluded by other controls ────
-    // Use a View as the coloured container so we can position the label with
-    // explicit 4 px top offset (no set_padding API on Label).
-    let status_bar = ui::View::new();
-    status_bar.set_dock(ui::DOCK_BOTTOM);
-    status_bar.set_size(WIN_W, 26);
-    status_bar.set_color(tc.accent);
-    win.add(&status_bar);
-
-    let status_label = ui::Label::new(&format!("    {}", i18n::t("VNC Settings")));
-    status_label.set_position(0, 4);
-    status_label.set_size(WIN_W, 18);
-    status_label.set_color(tc.accent);
-    status_label.set_text_color(0xFFFFFFFF);
-    status_label.set_font_size(11);
-    status_bar.add(&status_label);
-
-    // ════════════════════════════════════════════════════════════════
-    //  "VNC Server" section — 3-column TableLayout:
-    //  col 0 = label (right-aligned), col 1 = 10 px spacer, col 2 = control
-    //  Total inner width = WIN_W-40 = 400 px → columns [130, 10, 260]
-    //  We nest a fixed-size View in col 1 to enforce the 10 px width.
-    // ════════════════════════════════════════════════════════════════
-    let grp_server = ui::GroupBox::new(i18n::t("VNC Server"));
-    grp_server.set_position(12, 8);
-    grp_server.set_size(WIN_W - 24, 185);
-    scroll.add(&grp_server);
-
-    let tl = ui::TableLayout::new(3);
-    tl.set_position(8, 22);
-    tl.set_size(WIN_W - 40, 155);
-    tl.set_row_height(34);
-    // col 0 = 130 px labels, col 1 = 10 px gap, col 2 = 260 px controls
-    tl.set_column_widths(&[130, 10, WIN_W - 40 - 130 - 10]);
-    grp_server.add(&tl);
-
-    // Helper macro: add one spacer view in the middle column.
-    // (A Label with no text — the layout engine sizes the cell, the view
-    //  sits invisibly in between labels and controls.)
-    macro_rules! spacer {
-        () => {{
-            let s = ui::Label::new("");
-            tl.add(&s);
-        }};
-    }
-
-    // Row 0: VNC Access
-    let lbl_enabled = ui::Label::new(i18n::t("VNC Access"));
-    lbl_enabled.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    tl.add(&lbl_enabled);
-    spacer!();
-    let toggle_enabled = ui::Toggle::new(cfg.enabled);
-    tl.add(&toggle_enabled);
-
-    // Row 1: Port
-    let lbl_port = ui::Label::new(i18n::t("Port"));
-    lbl_port.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    tl.add(&lbl_port);
-    spacer!();
-    let port_field = ui::TextField::new();
+    let page = form::page(&win);
+    let (_, server) = form::section(&page, i18n::t("Screen Sharing"));
+    let toggle_enabled = form::toggle(&server, i18n::t("Allow VNC access"), cfg.enabled, false);
+    let port_field = form::field(&server, i18n::t("Port"), "5900", false);
     port_field.set_text(&format!("{}", cfg.port));
-    tl.add(&port_field);
-
-    // Row 2: VNC Password
-    let lbl_pw = ui::Label::new(i18n::t("VNC Password"));
-    lbl_pw.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    tl.add(&lbl_pw);
-    spacer!();
-    let pw_field = ui::TextField::new();
+    let pw_field = form::field(&server, i18n::t("Password"), i18n::t("Leave empty to keep the current one"), false);
+    pw_field.set_password_mode(true);
     pw_field.set_text(&cfg.password);
-    tl.add(&pw_field);
+    let toggle_root = form::toggle(&server, i18n::t("Allow sign-in as root"), cfg.allow_root, true);
 
-    // Row 3: Allow Root
-    let lbl_root = ui::Label::new(i18n::t("Allow Root"));
-    lbl_root.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    tl.add(&lbl_root);
-    spacer!();
-    let toggle_root = ui::Toggle::new(cfg.allow_root);
-    tl.add(&toggle_root);
-
-    // ════════════════════════════════════════════════════════════════
-    //  "Allowed Users" section
-    // ════════════════════════════════════════════════════════════════
-    let grp_users = ui::GroupBox::new(i18n::t("Allowed Users (must exist locally)"));
-    grp_users.set_position(12, 200);
-    grp_users.set_size(WIN_W - 24, 234);
-    scroll.add(&grp_users);
-
-    let btn_add = ui::Button::new(i18n::t("+ Add User..."));
-    btn_add.set_position(8, 24);
-    btn_add.set_size(110, 26);
-    grp_users.add(&btn_add);
-
-    let btn_remove = ui::Button::new(i18n::t("Remove Selected"));
-    btn_remove.set_position(126, 24);
-    btn_remove.set_size(150, 26);
-    btn_remove.set_enabled(!cfg.allowed_users.is_empty());
-    grp_users.add(&btn_remove);
-
-    let user_grid = ui::DataGrid::new(WIN_W - 40, 168);
-    user_grid.set_position(8, 58);
-    user_grid.set_columns(&[ColumnDef::new(i18n::t("Username")).width(WIN_W - 40)]);
-    user_grid.set_row_height(22);
+    let (_, users) = form::section(&page, i18n::t("Allowed Users"));
+    let user_grid = ui::DataGrid::new(400, 170);
+    user_grid.set_dock(ui::DOCK_TOP);
+    user_grid.set_margin(8, 8, 8, 0);
+    user_grid.set_columns(&[ColumnDef::new(i18n::t("Username")).width(WIN_W - 80)]);
+    user_grid.set_row_height(28);
     user_grid.set_selection_mode(ui::SELECTION_SINGLE);
-    grp_users.add(&user_grid);
-
-    // ════════════════════════════════════════════════════════════════
-    //  Bottom action buttons — positioned manually (8 px gap like
-    //  the Add/Remove buttons above)
-    // ════════════════════════════════════════════════════════════════
-    let btn_cancel = ui::Button::new(i18n::t("Cancel"));
-    btn_cancel.set_position(12, 442);
-    btn_cancel.set_size(90, 28);
-    scroll.add(&btn_cancel);
-
-    let btn_apply = ui::Button::new(i18n::t("Apply"));
-    btn_apply.set_position(12 + 90 + 8, 442); // 8 px gap after Cancel
-    btn_apply.set_size(90, 28);
-    scroll.add(&btn_apply);
+    users.add(&user_grid);
+    let tools = ui::View::new();
+    tools.set_dock(ui::DOCK_TOP);
+    tools.set_size(400, 46);
+    users.add(&tools);
+    let btn_add = tool_button(&tools, i18n::t("Add User..."), 170, 12);
+    let btn_remove = tool_button(&tools, i18n::t("Remove"), 110, 0);
+    btn_remove.set_enabled(!cfg.allowed_users.is_empty());
+    form::note(&page, i18n::t("Only users with an account on this computer can be added."));
 
     // ── Initialize AppState ───────────────────────────────────────────────────
     unsafe {
@@ -511,7 +380,7 @@ fn main() {
         if sel != u32::MAX && (sel as usize) < s.cfg.allowed_users.len() {
             s.cfg.allowed_users.remove(sel as usize);
             s.status_label
-                .set_text(&format!("    {}", i18n::t("User removed.")));
+                .set_text(i18n::t("User removed."));
             refresh_user_grid();
         }
     });

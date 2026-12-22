@@ -16,23 +16,12 @@ const FONT_REGULAR: u32 = 0;
 const FONT_BOLD: u32 = 1;
 const FONT_MONO: u32 = 4;
 
-// ── Colors (dark theme) ──────────────────────────────────────────────────────
-const COLOR_BG: u32 = 0xFF1E1E1E;
-const COLOR_TOOLBAR: u32 = 0xFF252526;
-const COLOR_STATUS: u32 = 0xFF252525;
-const COLOR_TAB_BAR: u32 = 0xFF2D2D2D;
+/// Links and list bullets.
+const TEXT_LINK: u32 = 0xFF3B8EEA;
 
-const TEXT_HEADING: u32 = 0xFFE0E0E0;
-const TEXT_BODY: u32 = 0xFFCCCCCC;
-const TEXT_CODE: u32 = 0xFFD4D4D4;
-const TEXT_QUOTE: u32 = 0xFF9E9E9E;
-const TEXT_LINK: u32 = 0xFF569CD6;
-const TEXT_STATUS: u32 = 0xFF969696;
-const TEXT_LIST_BULLET: u32 = 0xFF569CD6;
-
-const BG_CODE_BLOCK: u32 = 0xFF0D0D0D;
-const BG_CODE_INLINE: u32 = 0xFF2A2A2A;
-const BG_QUOTE: u32 = 0xFF252525;
+fn colors() -> &'static anyui::theme::ThemeColors {
+    anyui::theme::colors()
+}
 
 // ── Heading sizes ────────────────────────────────────────────────────────────
 const H_SIZES: [u32; 6] = [28, 24, 20, 18, 16, 15];
@@ -681,7 +670,7 @@ fn add_heading(panel: &anyui::StackPanel, text: &str, level: usize) {
     let label = anyui::Label::new(&stripped);
     label.set_font(FONT_BOLD);
     label.set_font_size(size);
-    label.set_text_color(TEXT_HEADING);
+    label.set_text_color(colors().text);
     label.set_padding(16, 2, 16, 2);
     label.set_auto_size(true);
     panel.add(&label);
@@ -690,7 +679,7 @@ fn add_heading(panel: &anyui::StackPanel, text: &str, level: usize) {
     if level <= 2 {
         let div = anyui::Divider::new();
         div.set_size(800, 1);
-        div.set_color(0xFF404040);
+        div.set_color(colors().separator);
         div.set_margin(16, 4, 16, 4);
         panel.add(&div);
     }
@@ -705,7 +694,7 @@ fn add_paragraph(panel: &anyui::StackPanel, text: &str) {
     let label = anyui::Label::new(&wrapped);
     label.set_font(FONT_REGULAR);
     label.set_font_size(14);
-    label.set_text_color(TEXT_BODY);
+    label.set_text_color(colors().text);
     label.set_padding(16, 4, 16, 4);
     label.set_auto_size(true);
     panel.add(&label);
@@ -720,7 +709,7 @@ fn add_paragraph(panel: &anyui::StackPanel, text: &str) {
         };
         let tag = anyui::Tag::new(&display);
         tag.set_text_color(TEXT_LINK);
-        tag.set_color(0xFF2D2D30); // subtle dark background for link tags
+        tag.set_color(colors().card_bg);
         tag.set_font_size(12);
         // Measure text to set correct tag size (auto_size not implemented for Tags)
         let (tw, _th) = anyui::measure_text(&display, 0, 12);
@@ -747,7 +736,7 @@ fn add_code_block(panel: &anyui::StackPanel, lines: &[&str]) {
     };
 
     let container = anyui::View::new();
-    container.set_color(BG_CODE_BLOCK);
+    container.set_color(colors().card_bg);
     container.set_margin(16, 4, 16, 4);
     container.set_padding(12, 8, 12, 8);
     container.set_auto_size(true);
@@ -755,7 +744,7 @@ fn add_code_block(panel: &anyui::StackPanel, lines: &[&str]) {
     let label = anyui::Label::new(&code_text);
     label.set_font(FONT_MONO);
     label.set_font_size(13);
-    label.set_text_color(TEXT_CODE);
+    label.set_text_color(colors().text);
     label.set_auto_size(true);
     container.add(&label);
 
@@ -790,7 +779,7 @@ fn add_list_item(
     let label = anyui::Label::new(&wrapped);
     label.set_font(FONT_REGULAR);
     label.set_font_size(14);
-    label.set_text_color(TEXT_BODY);
+    label.set_text_color(colors().text);
     label.set_padding(16, 1, 16, 1);
     label.set_auto_size(true);
     panel.add(&label);
@@ -808,7 +797,7 @@ fn add_blockquote(panel: &anyui::StackPanel, text: &str, depth: usize) {
     let wrapped = word_wrap(&prefixed, WRAP_WIDTH - 4 * depth);
 
     let container = anyui::View::new();
-    container.set_color(BG_QUOTE);
+    container.set_color(colors().card_bg);
     let left_margin = 16 + (depth.saturating_sub(1) * 8) as i32;
     container.set_margin(left_margin, 2, 16, 2);
     container.set_padding(8, 4, 8, 4);
@@ -817,7 +806,7 @@ fn add_blockquote(panel: &anyui::StackPanel, text: &str, depth: usize) {
     let label = anyui::Label::new(&wrapped);
     label.set_font(FONT_REGULAR);
     label.set_font_size(14);
-    label.set_text_color(TEXT_QUOTE);
+    label.set_text_color(colors().text_secondary);
     label.set_auto_size(true);
     container.add(&label);
 
@@ -828,7 +817,7 @@ fn add_horizontal_rule(panel: &anyui::StackPanel) {
     add_spacing(panel, 6);
     let div = anyui::Divider::new();
     div.set_size(800, 1);
-    div.set_color(0xFF505050);
+    div.set_color(colors().separator);
     div.set_margin(16, 0, 16, 0);
     panel.add(&div);
     add_spacing(panel, 6);
@@ -938,7 +927,7 @@ fn add_table(panel: &anyui::StackPanel, header: &[String], rows: &[Vec<String>])
 
     // Render as a code-like block
     let container = anyui::View::new();
-    container.set_color(BG_CODE_BLOCK);
+    container.set_color(colors().card_bg);
     container.set_margin(16, 4, 16, 4);
     container.set_padding(12, 8, 12, 8);
     container.set_auto_size(true);
@@ -946,7 +935,7 @@ fn add_table(panel: &anyui::StackPanel, header: &[String], rows: &[Vec<String>])
     let label = anyui::Label::new(table_text.trim_end());
     label.set_font(FONT_MONO);
     label.set_font_size(13);
-    label.set_text_color(TEXT_CODE);
+    label.set_text_color(colors().text);
     label.set_auto_size(true);
     container.add(&label);
 
@@ -1589,30 +1578,26 @@ fn main() {
     // ── Toolbar ──
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(900, 36);
-    toolbar.set_color(COLOR_TOOLBAR);
+    toolbar.set_size(900, 42);
+    toolbar.set_color(colors().toolbar_bg);
     toolbar.set_padding(4, 4, 4, 4);
 
-    let btn_open = toolbar.add_icon_button(i18n::t("Open"));
-    btn_open.set_size(60, 28);
-    btn_open.set_icon(anyui::ICON_FOLDER_OPEN);
-
-    let btn_source = toolbar.add_icon_button(i18n::t("Source"));
-    btn_source.set_size(70, 28);
-    btn_source.set_icon(anyui::ICON_FILES);
-
-    let btn_save = toolbar.add_icon_button(i18n::t("Save"));
-    btn_save.set_size(60, 28);
-    btn_save.set_icon(anyui::ICON_SAVE);
-
-    let btn_save_as = toolbar.add_icon_button(i18n::t("Save As"));
-    btn_save_as.set_size(70, 28);
-    btn_save_as.set_icon(anyui::ICON_SAVE_ALL);
+    let command = |icon: &str, title: &str| {
+        let button = toolbar.add_icon_button("");
+        button.set_size(34, 34);
+        button.set_system_icon(icon, anyui::IconType::Outline, colors().text, 24);
+        button.set_tooltip(i18n::t(title));
+        button
+    };
+    let btn_open = command("folder-open", "Open");
+    let btn_source = command("code", "Source");
+    let btn_save = command("device-floppy", "Save");
+    let btn_save_as = command("file-export", "Save As");
 
     toolbar.add_separator();
 
     let path_label = toolbar.add_label(i18n::t("No file open"));
-    path_label.set_text_color(TEXT_STATUS);
+    path_label.set_text_color(colors().text_secondary);
 
     win.add(&toolbar);
 
@@ -1620,7 +1605,7 @@ fn main() {
     let tab_bar = anyui::TabBar::new("");
     tab_bar.set_dock(anyui::DOCK_TOP);
     tab_bar.set_size(900, 28);
-    tab_bar.set_color(COLOR_TAB_BAR);
+    tab_bar.set_color(colors().tab_inactive_bg);
     tab_bar.set_visible(false);
     win.add(&tab_bar);
 
@@ -1628,11 +1613,11 @@ fn main() {
     let status_bar = anyui::View::new();
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(900, 24);
-    status_bar.set_color(COLOR_STATUS);
+    status_bar.set_color(colors().toolbar_bg);
 
     let status_label = anyui::Label::new(i18n::t("Ready"));
     status_label.set_position(8, 4);
-    status_label.set_text_color(TEXT_STATUS);
+    status_label.set_text_color(colors().text_secondary);
     status_label.set_font_size(12);
     status_bar.add(&status_label);
 
@@ -1641,7 +1626,7 @@ fn main() {
     // ── Scroll view (DOCK_FILL) ──
     let scroll = anyui::ScrollView::new();
     scroll.set_dock(anyui::DOCK_FILL);
-    scroll.set_color(COLOR_BG);
+    scroll.set_color(colors().window_bg);
     win.add(&scroll);
 
     // ── Initialize global state ──

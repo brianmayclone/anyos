@@ -68,13 +68,6 @@ const KEY_H: i32 = 42;
 const BOARD_X: i32 = 8;
 const BOARD_Y: i32 = 8;
 
-// Colors
-const KEY_BG: u32 = 0xFF3A3A4A;
-const KEY_BG_PRESS: u32 = 0xFF007AFF; // Blue highlight when pressed
-const KEY_BG_MOD: u32 = 0xFF4A4A5A; // Modifier keys
-const KEY_BG_MOD_ON: u32 = 0xFF5856D6; // Active modifier (shift/caps)
-const KEY_TEXT: u32 = 0xFFEEEEEE;
-const KEY_TEXT_DIM: u32 = 0xFF999999;
 
 // ── Key definition ──────────────────────────────────────────────────────────
 
@@ -301,8 +294,9 @@ fn main() {
     toolbar.set_padding(8, 4, 8, 4);
     win.add(&toolbar);
 
-    let lbl = toolbar.add_label("Layout:");
-    lbl.set_size(50, 28);
+    let lbl = toolbar.add_label(anyos_std::i18n::t("Layout"));
+    lbl.set_size(60, 28);
+    lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
 
     // Build layout selector from available layouts
     let mut layouts_buf = [kbd::LayoutInfo {
@@ -344,7 +338,7 @@ fn main() {
     status_label.set_size(WIN_W - 20, 16);
     status_label.set_font_size(11);
     status_label.set_color(ui::theme::darken(tc.window_bg, 6));
-    status_label.set_text_color(0xFF888888);
+    status_label.set_text_color(tc.text_secondary);
     status.add(&status_label);
 
     // ── Keyboard canvas ──
@@ -451,6 +445,16 @@ fn main() {
 
 // ── Draw keyboard ───────────────────────────────────────────────────────────
 
+/// A key with rounded corners, made of circles and two bars.
+fn fill_key(canvas: &ui::Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    const R: i32 = 6;
+    for (cx, cy) in [(x + R, y + R), (x + w - R - 1, y + R), (x + R, y + h - R - 1), (x + w - R - 1, y + h - R - 1)] {
+        canvas.fill_circle(cx, cy, R, color);
+    }
+    canvas.fill_rect(x + R, y, (w - 2 * R) as u32, h as u32, color);
+    canvas.fill_rect(x, y + R, w as u32, (h - 2 * R) as u32, color);
+}
+
 fn draw_keyboard() {
     let a = app();
     let tc = ui::theme::colors();
@@ -475,22 +479,22 @@ fn draw_keyboard() {
                 };
 
             let bg = if is_pressed {
-                KEY_BG_PRESS
+                tc.accent
             } else if is_mod_active {
-                KEY_BG_MOD_ON
+                tc.selection
             } else if kd.is_mod {
-                KEY_BG_MOD
+                tc.control_hover
             } else {
-                KEY_BG
+                tc.control_bg
             };
 
             // Draw key background
-            a.canvas.fill_rect(x, y, w as u32, KEY_H as u32, bg);
+            fill_key(&a.canvas, x, y, w, KEY_H, bg);
 
             // Draw key label
             let label = key_label(kd.scancode, shift);
             if !label.is_empty() {
-                let text_color = if is_pressed { 0xFFFFFFFF } else { KEY_TEXT };
+                let text_color = if is_pressed { 0xFFFFFFFF } else { tc.text };
                 // Center text in key
                 let text_x = x + w / 2 - (label.len() as i32 * 4);
                 let text_y = y + KEY_H / 2 - 6;
@@ -503,7 +507,7 @@ fn draw_keyboard() {
                 let alt_label = key_label(kd.scancode, !shift);
                 if !alt_label.is_empty() && alt_label != label {
                     a.canvas
-                        .draw_text(x + 4, y + 3, KEY_TEXT_DIM, 0, 10, &alt_label);
+                        .draw_text(x + 4, y + 3, tc.text_secondary, 0, 10, &alt_label);
                 }
             }
 

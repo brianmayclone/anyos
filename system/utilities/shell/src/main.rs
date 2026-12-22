@@ -21,7 +21,7 @@ const FONT_SIZES: &[u16] = &[10, 12, 14, 16, 18, 20];
 const DEFAULT_FONT_SIZE_IDX: usize = 2; // 14px
 
 // Colors (ARGB) — default ANSI palette
-const COLOR_BG: u32 = 0xFF1E1E28;
+const COLOR_BG: u32 = 0xFF1E1E1E;
 const COLOR_FG: u32 = 0xFFCCCCCC;
 const COLOR_DIM: u32 = 0xFF969696;
 
@@ -751,6 +751,7 @@ fn main() {
     let alias_defs = libshellcommon::load_dotenv();
 
     // Create window
+    anyos_std::i18n::init();
     let win_id = window::create(anyos_std::i18n::t("Shell"), 80, 80, 720, 450);
     if win_id == u32::MAX {
         anyos_std::println!("shell: failed to create window");

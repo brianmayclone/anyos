@@ -297,14 +297,22 @@ fn main() {
     win.add(&toolbar);
 
     let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_icon(ui::ICON_REFRESH);
+    btn_refresh.set_system_icon("refresh", ui::IconType::Outline, ui::theme::colors().text, 20);
     btn_refresh.set_size(32, 28);
 
     toolbar.add_separator();
 
-    let seg_items = format!("{}|Error|Warn|Info|Kern|Debug", i18n::t("All"));
+    let seg_items = format!(
+        "{}|{}|{}|{}|{}|{}",
+        i18n::t("All"),
+        i18n::t("Errors"),
+        i18n::t("Warnings"),
+        i18n::t("Info"),
+        i18n::t("Kernel"),
+        i18n::t("Debug")
+    );
     let seg_level = ui::SegmentedControl::new(&seg_items);
-    seg_level.set_size(360, 28);
+    seg_level.set_size(470, 28);
     toolbar.add(&seg_level);
 
     toolbar.add_separator();

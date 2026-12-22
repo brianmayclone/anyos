@@ -42,11 +42,23 @@ fn main() {
     let mut args_buf = [0u8; 256];
     let path = anyos_std::process::args(&mut args_buf).trim();
 
-    if path.is_empty() {
-        anyos_std::println!("imgview: no file specified");
-        anyos_std::println!("Usage: imgview <image_file>");
+    if !anyui::init() {
         return;
     }
+    anyos_std::i18n::init();
+    // Started without a picture, for example from Applications: ask for one.
+    let chosen;
+    let path = if path.is_empty() {
+        match anyui::FileDialog::open_file() {
+            Some(file) => {
+                chosen = file;
+                chosen.as_str()
+            }
+            None => return,
+        }
+    } else {
+        path
+    };
 
     // Read image file
     let data = match read_file(path) {
@@ -62,6 +74,11 @@ fn main() {
         Some(i) => i,
         None => {
             anyos_std::println!("imgview: unsupported format");
+            anyui::MessageBox::show(
+                anyui::MessageBoxType::Warning,
+                anyos_std::i18n::t("This file is not a supported picture."),
+                None,
+            );
             return;
         }
     };
@@ -80,11 +97,6 @@ fn main() {
     }
     drop(scratch);
     drop(data);
-
-    if !anyui::init() {
-        return;
-    }
-    anyos_std::i18n::init();
 
     let filename = path.rsplit('/').next().unwrap_or(path);
 

@@ -32,12 +32,6 @@ const WIN_H: u32 = 600;
 const WIN_INITIAL_X: i32 = 100;
 const WIN_INITIAL_Y: i32 = 100;
 
-const COL_BG: u32 = 0xFF1E1E1E;
-const COL_PANEL: u32 = 0xFF2A2A2C;
-const COL_TEXT: u32 = 0xFFE6E6E6;
-const COL_TEXT_DIM: u32 = 0xFF9A9A9A;
-const COL_GRID: u32 = 0xFF2E2E32;
-const COL_GRID_MAJOR: u32 = 0xFF44444A;
 const COL_CROSSHAIR: u32 = 0xFF0A84FF;
 const COL_TRAIL: u32 = 0xFF80B0FF;
 
@@ -97,24 +91,24 @@ fn current_time_ms() -> u32 {
 
 fn button_label(mask: u8) -> &'static str {
     match mask {
-        0 => "(none)",
-        1 => "Left",
-        2 => "Right",
-        4 => "Middle",
-        3 => "Left+Right",
-        5 => "Left+Middle",
-        6 => "Right+Middle",
-        7 => "Left+Right+Middle",
-        _ => "(unknown)",
+        0 => anyos_std::i18n::t("(none)"),
+        1 => anyos_std::i18n::t("Left"),
+        2 => anyos_std::i18n::t("Right"),
+        4 => anyos_std::i18n::t("Middle"),
+        3 => anyos_std::i18n::t("Left+Right"),
+        5 => anyos_std::i18n::t("Left+Middle"),
+        6 => anyos_std::i18n::t("Right+Middle"),
+        7 => anyos_std::i18n::t("Left+Right+Middle"),
+        _ => anyos_std::i18n::t("(unknown)"),
     }
 }
 
 fn click_count_word(n: u32) -> &'static str {
     match n {
-        0 | 1 => "single click",
-        2 => "double click",
-        3 => "triple click",
-        _ => "multi click",
+        0 | 1 => anyos_std::i18n::t("single click"),
+        2 => anyos_std::i18n::t("double click"),
+        3 => anyos_std::i18n::t("triple click"),
+        _ => anyos_std::i18n::t("multi click"),
     }
 }
 
@@ -136,7 +130,7 @@ fn record_click(button: u8) {
 fn render_grid() {
     let s = app();
     let canvas = &s.canvas;
-    canvas.clear(COL_PANEL);
+    canvas.clear(ui::theme::colors().card_bg);
 
     // Grid: minor 25 px, major 100 px.
     let cw = s.canvas_w as i32;
@@ -144,9 +138,9 @@ fn render_grid() {
     let mut x = 0i32;
     while x <= cw {
         let col = if x % 100 == 0 {
-            COL_GRID_MAJOR
+            ui::theme::colors().input_border
         } else {
-            COL_GRID
+            ui::theme::colors().separator
         };
         canvas.fill_rect(x, 0, 1, ch as u32, col);
         x += 25;
@@ -154,9 +148,9 @@ fn render_grid() {
     let mut y = 0i32;
     while y <= ch {
         let col = if y % 100 == 0 {
-            COL_GRID_MAJOR
+            ui::theme::colors().input_border
         } else {
-            COL_GRID
+            ui::theme::colors().separator
         };
         canvas.fill_rect(0, y, cw as u32, 1, col);
         y += 25;
@@ -167,7 +161,7 @@ fn render_grid() {
     while x <= cw {
         if x > 0 && x < cw {
             let label = format!("{}", x);
-            canvas.draw_text(x + 2, 2, COL_TEXT_DIM, 0, 10, &label);
+            canvas.draw_text(x + 2, 2, ui::theme::colors().text_secondary, 0, 10, &label);
         }
         x += 100;
     }
@@ -175,7 +169,7 @@ fn render_grid() {
     while y <= ch {
         if y > 0 && y < ch {
             let label = format!("{}", y);
-            canvas.draw_text(2, y + 2, COL_TEXT_DIM, 0, 10, &label);
+            canvas.draw_text(2, y + 2, ui::theme::colors().text_secondary, 0, 10, &label);
         }
         y += 100;
     }
@@ -409,58 +403,58 @@ fn main() {
     anyos_std::i18n::init();
 
     let win = ui::Window::new(anyos_std::i18n::t("Mouse Test"), WIN_INITIAL_X, WIN_INITIAL_Y, WIN_W, WIN_H);
-    win.set_color(COL_BG);
+    win.set_color(ui::theme::colors().window_bg);
 
     // ── Top info card ─────────────────────────────────────────
     let info = ui::View::new();
     info.set_dock(ui::DOCK_TOP);
     info.set_size(WIN_W, 96);
-    info.set_color(0xFF252526);
+    info.set_color(ui::theme::colors().toolbar_bg);
     info.set_padding(12, 8, 12, 8);
 
     let lbl_win_pos = ui::Label::new(anyos_std::i18n::t("Window pos: (?, ?)"));
-    lbl_win_pos.set_position(0, 0);
+    lbl_win_pos.set_position(16, 8);
     lbl_win_pos.set_size(380, 18);
-    lbl_win_pos.set_text_color(COL_TEXT);
+    lbl_win_pos.set_text_color(ui::theme::colors().text);
     info.add(&lbl_win_pos);
 
     let lbl_win_size = ui::Label::new(anyos_std::i18n::t("Window size: ? x ?"));
-    lbl_win_size.set_position(390, 0);
+    lbl_win_size.set_position(406, 8);
     lbl_win_size.set_size(380, 18);
-    lbl_win_size.set_text_color(COL_TEXT);
+    lbl_win_size.set_text_color(ui::theme::colors().text);
     info.add(&lbl_win_size);
 
     let lbl_canvas_pos = ui::Label::new(anyos_std::i18n::t("Canvas-local: (?, ?)"));
-    lbl_canvas_pos.set_position(0, 22);
+    lbl_canvas_pos.set_position(16, 30);
     lbl_canvas_pos.set_size(380, 18);
-    lbl_canvas_pos.set_text_color(COL_TEXT);
+    lbl_canvas_pos.set_text_color(ui::theme::colors().text);
     info.add(&lbl_canvas_pos);
 
     let lbl_desktop_pos = ui::Label::new(anyos_std::i18n::t("Desktop: (?, ?)"));
-    lbl_desktop_pos.set_position(390, 22);
+    lbl_desktop_pos.set_position(406, 30);
     lbl_desktop_pos.set_size(380, 18);
-    lbl_desktop_pos.set_text_color(COL_TEXT);
+    lbl_desktop_pos.set_text_color(ui::theme::colors().text);
     info.add(&lbl_desktop_pos);
 
     let lbl_monitor = ui::Label::new(anyos_std::i18n::t("Monitor: ?"));
-    lbl_monitor.set_position(0, 44);
+    lbl_monitor.set_position(16, 52);
     lbl_monitor.set_size(380, 18);
-    lbl_monitor.set_text_color(COL_TEXT);
+    lbl_monitor.set_text_color(ui::theme::colors().text);
     info.add(&lbl_monitor);
 
     let lbl_monitor_local = ui::Label::new(anyos_std::i18n::t("Monitor-local: (?, ?)"));
-    lbl_monitor_local.set_position(390, 44);
+    lbl_monitor_local.set_position(406, 52);
     lbl_monitor_local.set_size(380, 18);
-    lbl_monitor_local.set_text_color(COL_TEXT);
+    lbl_monitor_local.set_text_color(ui::theme::colors().text);
     info.add(&lbl_monitor_local);
 
     // Hint
     let hint = ui::Label::new(
         anyos_std::i18n::t("Move / click / scroll over the grid below. Positions are logged to serial every second."),
     );
-    hint.set_position(0, 70);
+    hint.set_position(16, 78);
     hint.set_size(WIN_W - 24, 18);
-    hint.set_text_color(COL_TEXT_DIM);
+    hint.set_text_color(ui::theme::colors().text_secondary);
     hint.set_font_size(11);
     info.add(&hint);
 
@@ -470,19 +464,19 @@ fn main() {
     let status = ui::View::new();
     status.set_dock(ui::DOCK_BOTTOM);
     status.set_size(WIN_W, 36);
-    status.set_color(0xFF252526);
+    status.set_color(ui::theme::colors().toolbar_bg);
     status.set_padding(12, 8, 12, 8);
 
     let lbl_button = ui::Label::new(anyos_std::i18n::t("Last: (no click)"));
-    lbl_button.set_position(0, 0);
+    lbl_button.set_position(16, 8);
     lbl_button.set_size(420, 20);
-    lbl_button.set_text_color(COL_TEXT);
+    lbl_button.set_text_color(ui::theme::colors().text);
     status.add(&lbl_button);
 
     let lbl_wheel = ui::Label::new(anyos_std::i18n::t("Wheel up: 0  down: 0"));
-    lbl_wheel.set_position(430, 0);
+    lbl_wheel.set_position(446, 8);
     lbl_wheel.set_size(280, 20);
-    lbl_wheel.set_text_color(COL_TEXT);
+    lbl_wheel.set_text_color(ui::theme::colors().text);
     status.add(&lbl_wheel);
 
     win.add(&status);

@@ -1176,6 +1176,7 @@ fn sidebar_row(name: &str, glyph: &str, tint: u32, eject_index: Option<usize>) -
         eject.set_dock(ui::DOCK_RIGHT);
         eject.set_size(24, 30);
         eject.set_font_size(13);
+        eject.set_text_align(ui::TEXT_ALIGN_CENTER);
         eject.set_text_color(tint);
         eject.on_click_raw(eject_click_handler, vi as u64);
         row.add(&eject);

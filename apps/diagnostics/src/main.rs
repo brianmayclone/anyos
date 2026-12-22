@@ -481,6 +481,14 @@ fn run_bench_step(state: &mut BenchState, hz: u32) {
 
 // ── DataGrid population ─────────────────────────────────────────────────────
 
+fn colors() -> &'static anyui::theme::ThemeColors {
+    anyui::theme::colors()
+}
+
+fn fact(key: &str) -> anyos_std::String {
+    anyos_std::format!("{} ", i18n::t(key))
+}
+
 fn populate_grid(grid: &anyui::DataGrid, bench: &BenchState) {
     grid.set_row_count(bench.count as u32);
 
@@ -502,9 +510,9 @@ fn populate_grid(grid: &anyui::DataGrid, bench: &BenchState) {
             let is = fmt_u32_str(&mut ibuf, r.iterations);
             data.extend_from_slice(is.as_bytes());
 
-            text_colors.push(0xFFE6E6E6);
-            text_colors.push(0xFF00FF80);
-            text_colors.push(0xFF999999);
+            text_colors.push(colors().text);
+            text_colors.push(colors().success);
+            text_colors.push(colors().text_secondary);
         }
     }
     grid.set_data_raw(&data);
@@ -517,20 +525,20 @@ fn update_ui() {
     let a = app();
     match a.mode {
         Mode::Idle => {
-            a.lbl_line1.set_text("Press Start to run benchmarks,");
-            a.lbl_line1.set_text_color(0xFFE6E6E6);
+            a.lbl_line1.set_text(i18n::t("Press Start to run benchmarks,"));
+            a.lbl_line1.set_text_color(colors().text);
             a.lbl_line2
-                .set_text("or Stress Test for a continuous loop.");
-            a.lbl_stat1.set_text("Stress Test runs syscalls in a loop");
-            a.lbl_stat2.set_text("until you press Stop.");
+                .set_text(i18n::t("or Stress Test for a continuous loop."));
+            a.lbl_stat1.set_text(i18n::t("Stress Test runs syscalls in a loop"));
+            a.lbl_stat2.set_text(i18n::t("until you press Stop."));
             a.lbl_stat3.set_text("");
             a.lbl_stat4.set_text("");
             a.progress.set_state(0);
             a.progress.set_size(0, 0);
             a.grid.set_size(0, 0);
-            a.btn_start.set_text("Start");
-            a.btn_stress.set_text("Stress Test");
-            a.btn_stress.set_size(90, 28);
+            a.btn_start.set_text(i18n::t("Start"));
+            a.btn_stress.set_text(i18n::t("Stress Test"));
+            a.btn_stress.set_size(130, 28);
         }
         Mode::Bench => {
             let cur = a.bench.current_test;
@@ -543,13 +551,13 @@ fn update_ui() {
             let mut buf = [0u8; 40];
             let s = fmt_running(&mut buf, cur, total);
             a.lbl_line1.set_text(s);
-            a.lbl_line1.set_text_color(0xFFE6E6E6);
+            a.lbl_line1.set_text_color(colors().text);
             a.lbl_line2.set_text("");
             a.lbl_stat1.set_text("");
             a.lbl_stat2.set_text("");
             a.lbl_stat3.set_text("");
             a.lbl_stat4.set_text("");
-            a.progress.set_size(WIN_W.saturating_sub(20), 10);
+            a.progress.set_size(WIN_W.saturating_sub(32), 10);
             a.progress.set_state(pct);
             a.grid.set_size(0, 0);
             a.btn_start.set_text("...");
@@ -565,21 +573,21 @@ fn update_ui() {
             a.progress.set_size(0, 0);
             a.grid.set_size(WIN_W.saturating_sub(20), 300);
             populate_grid(&a.grid, &a.bench);
-            a.btn_start.set_text("Re-run");
-            a.btn_stress.set_text("Stress Test");
-            a.btn_stress.set_size(90, 28);
+            a.btn_start.set_text(i18n::t("Re-run"));
+            a.btn_stress.set_text(i18n::t("Stress Test"));
+            a.btn_stress.set_size(130, 28);
         }
         Mode::Stress => {
             let elapsed = ticks_to_sec(ticks_now().wrapping_sub(a.stress.start_tick), a.hz);
             let status_color = if a.stress.errors == 0 {
-                0xFF00FF80
+                colors().success
             } else {
-                0xFFFF4040
+                colors().destructive
             };
             let status_text = if a.stress.errors == 0 {
-                "RUNNING - all OK"
+                i18n::t("RUNNING - all OK")
             } else {
-                "RUNNING - ERRORS"
+                i18n::t("RUNNING - ERRORS")
             };
             a.lbl_line1.set_text(status_text);
             a.lbl_line1.set_text_color(status_color);
@@ -587,44 +595,44 @@ fn update_ui() {
 
             let mut buf1 = [0u8; 32];
             a.lbl_stat1
-                .set_text(fmt_kv(&mut buf1, "Iterations: ", a.stress.iterations));
+                .set_text(fmt_kv(&mut buf1, &fact("Iterations:"), a.stress.iterations));
 
             let mut buf2 = [0u8; 32];
             a.lbl_stat2.set_text(fmt_kv(
                 &mut buf2,
-                "Syscalls:   ",
+                &fact("Syscalls:"),
                 a.stress.total_syscalls as u32,
             ));
 
             let mut buf3 = [0u8; 32];
             a.lbl_stat3
-                .set_text(fmt_elapsed_label(&mut buf3, "Elapsed:    ", elapsed));
+                .set_text(fmt_elapsed_label(&mut buf3, &fact("Elapsed:"), elapsed));
 
             let mut buf4 = [0u8; 32];
             a.lbl_stat4
-                .set_text(fmt_kv(&mut buf4, "Errors:     ", a.stress.errors));
+                .set_text(fmt_kv(&mut buf4, &fact("Errors:"), a.stress.errors));
             a.lbl_stat4.set_text_color(if a.stress.errors == 0 {
-                0xFF00FF80
+                colors().success
             } else {
-                0xFFFF4040
+                colors().destructive
             });
 
-            a.progress.set_size(WIN_W.saturating_sub(20), 6);
+            a.progress.set_size(WIN_W.saturating_sub(32), 6);
             a.progress.set_state((a.stress.iterations % 100) as u32);
             a.grid.set_size(0, 0);
-            a.btn_start.set_text("Stop");
+            a.btn_start.set_text(i18n::t("Stop"));
             a.btn_stress.set_size(0, 0);
         }
         Mode::StressDone => {
             let status_color = if a.stress.errors == 0 {
-                0xFF00FF80
+                colors().success
             } else {
-                0xFFFF4040
+                colors().destructive
             };
             let status_text = if a.stress.errors == 0 {
-                "PASSED - no errors"
+                i18n::t("PASSED - no errors")
             } else {
-                "FAILED - errors detected"
+                i18n::t("FAILED - errors detected")
             };
             a.lbl_line1.set_text(status_text);
             a.lbl_line1.set_text_color(status_color);
@@ -632,36 +640,36 @@ fn update_ui() {
 
             let mut buf1 = [0u8; 32];
             a.lbl_stat1
-                .set_text(fmt_kv(&mut buf1, "Iterations: ", a.stress.iterations));
+                .set_text(fmt_kv(&mut buf1, &fact("Iterations:"), a.stress.iterations));
 
             let mut buf2 = [0u8; 32];
             a.lbl_stat2.set_text(fmt_kv(
                 &mut buf2,
-                "Syscalls:   ",
+                &fact("Syscalls:"),
                 a.stress.total_syscalls as u32,
             ));
 
             let mut buf3 = [0u8; 32];
             a.lbl_stat3.set_text(fmt_elapsed_label(
                 &mut buf3,
-                "Duration:   ",
+                &fact("Duration:"),
                 a.stress.elapsed_sec,
             ));
 
             let mut buf4 = [0u8; 32];
             a.lbl_stat4
-                .set_text(fmt_kv(&mut buf4, "Errors:     ", a.stress.errors));
+                .set_text(fmt_kv(&mut buf4, &fact("Errors:"), a.stress.errors));
             a.lbl_stat4.set_text_color(if a.stress.errors == 0 {
-                0xFF00FF80
+                colors().success
             } else {
-                0xFFFF4040
+                colors().destructive
             });
 
             a.progress.set_size(0, 0);
             a.grid.set_size(0, 0);
-            a.btn_start.set_text("Re-run");
-            a.btn_stress.set_text("Stress Test");
-            a.btn_stress.set_size(90, 28);
+            a.btn_start.set_text(i18n::t("Re-run"));
+            a.btn_stress.set_text(i18n::t("Stress Test"));
+            a.btn_stress.set_size(130, 28);
         }
     }
 }
@@ -679,19 +687,15 @@ fn main() {
     // Toolbar (DOCK_TOP)
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(WIN_W, 36);
-    toolbar.set_color(0xFF252526);
-    toolbar.set_padding(4, 4, 4, 4);
-
-    let title_lbl = toolbar.add_label(i18n::t("System Diagnostics"));
-    title_lbl.set_text_color(0xFF00C8FF);
-    title_lbl.set_size(200, 28);
-
-    let btn_stress = toolbar.add_button(i18n::t("Stress Test"));
-    btn_stress.set_size(90, 28);
+    toolbar.set_size(WIN_W, 44);
+    toolbar.set_color(colors().toolbar_bg);
+    toolbar.set_padding(12, 8, 12, 8);
 
     let btn_start = toolbar.add_button(i18n::t("Start"));
-    btn_start.set_size(80, 28);
+    btn_start.set_size(110, 28);
+
+    let btn_stress = toolbar.add_button(i18n::t("Stress Test"));
+    btn_stress.set_size(130, 28);
 
     win.add(&toolbar);
 
@@ -710,47 +714,47 @@ fn main() {
     // Content area (DOCK_FILL)
     let content = anyui::View::new();
     content.set_dock(anyui::DOCK_FILL);
-    content.set_color(0xFF1E1E1E);
+    content.set_color(colors().window_bg);
 
     let lbl_line1 = anyui::Label::new(i18n::t("Press Start to run benchmarks,"));
-    lbl_line1.set_position(10, 10);
+    lbl_line1.set_position(16, 18);
     lbl_line1.set_size(460, 20);
-    lbl_line1.set_text_color(0xFFE6E6E6);
+    lbl_line1.set_text_color(colors().text);
     content.add(&lbl_line1);
 
     let lbl_line2 = anyui::Label::new(i18n::t("or Stress Test for a continuous loop."));
-    lbl_line2.set_position(10, 30);
+    lbl_line2.set_position(16, 38);
     lbl_line2.set_size(460, 20);
-    lbl_line2.set_text_color(0xFFE6E6E6);
+    lbl_line2.set_text_color(colors().text);
     content.add(&lbl_line2);
 
     let progress = anyui::ProgressBar::new(0);
-    progress.set_position(10, 55);
+    progress.set_position(16, 63);
     progress.set_size(0, 0);
     content.add(&progress);
 
     let lbl_stat1 = anyui::Label::new(i18n::t("Stress Test runs syscalls in a loop"));
-    lbl_stat1.set_position(10, 70);
+    lbl_stat1.set_position(16, 78);
     lbl_stat1.set_size(460, 20);
-    lbl_stat1.set_text_color(0xFF999999);
+    lbl_stat1.set_text_color(colors().text_secondary);
     content.add(&lbl_stat1);
 
     let lbl_stat2 = anyui::Label::new(i18n::t("until you press Stop."));
-    lbl_stat2.set_position(10, 94);
+    lbl_stat2.set_position(16, 102);
     lbl_stat2.set_size(460, 20);
-    lbl_stat2.set_text_color(0xFF999999);
+    lbl_stat2.set_text_color(colors().text_secondary);
     content.add(&lbl_stat2);
 
     let lbl_stat3 = anyui::Label::new("");
-    lbl_stat3.set_position(10, 118);
+    lbl_stat3.set_position(16, 126);
     lbl_stat3.set_size(460, 20);
-    lbl_stat3.set_text_color(0xFFE6E6E6);
+    lbl_stat3.set_text_color(colors().text);
     content.add(&lbl_stat3);
 
     let lbl_stat4 = anyui::Label::new("");
-    lbl_stat4.set_position(10, 142);
+    lbl_stat4.set_position(16, 150);
     lbl_stat4.set_size(460, 20);
-    lbl_stat4.set_text_color(0xFF00FF80);
+    lbl_stat4.set_text_color(colors().success);
     content.add(&lbl_stat4);
 
     let grid = anyui::DataGrid::new(0, 0);

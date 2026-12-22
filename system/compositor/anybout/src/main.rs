@@ -7,7 +7,9 @@ use libanyui_client as ui;
 anyos_std::entry!(main);
 
 const WIN_W: u32 = 380;
-const WIN_H: u32 = 440;
+/// The tile of this program, which shows the anyOS sign.
+const LOGO: &str = "/Applications/About anyOS.app/Icon.ico";
+const WIN_H: u32 = 472;
 
 /// Query total memory in bytes via sysinfo(0).
 /// sysinfo(0) writes [total_frames:u32, free_frames:u32, ...] — each frame is 4 KB.
@@ -50,14 +52,22 @@ fn main() {
     root.set_color(tc.window_bg);
     win.add(&root);
 
+    // ── Logo ─────────────────────────────────────────────────────────
+    let logo = ui::ImageView::new(WIN_W, 88);
+    logo.set_dock(ui::DOCK_TOP);
+    logo.set_margin(0, 22, 0, 0);
+    logo.set_scale_mode(ui::SCALE_FIT);
+    logo.load_ico(LOGO, 256);
+    root.add(&logo);
+
     // ── OS name (.anyOS) ─────────────────────────────────────────────
-    let name_label = ui::Label::new(".anyOS");
+    let name_label = ui::Label::new("anyOS");
     name_label.set_dock(ui::DOCK_TOP);
     name_label.set_size(WIN_W, 40);
-    name_label.set_margin(0, 28, 0, 0);
+    name_label.set_margin(0, 8, 0, 0);
     name_label.set_font(1); // Inter Bold
     name_label.set_font_size(28);
-    name_label.set_text_color(tc.accent);
+    name_label.set_text_color(tc.text);
     name_label.set_text_align(ui::TEXT_ALIGN_CENTER);
     root.add(&name_label);
 
@@ -66,24 +76,17 @@ fn main() {
     let version_label = ui::Label::new(&version_str);
     version_label.set_dock(ui::DOCK_TOP);
     version_label.set_size(WIN_W, 20);
-    version_label.set_margin(0, 4, 0, 0);
+    version_label.set_margin(0, 0, 0, 0);
     version_label.set_font_size(13);
     version_label.set_text_color(tc.text_secondary);
     version_label.set_text_align(ui::TEXT_ALIGN_CENTER);
     root.add(&version_label);
 
-    // ── Divider ──────────────────────────────────────────────────────
-    let divider = ui::Divider::new();
-    divider.set_dock(ui::DOCK_TOP);
-    divider.set_size(WIN_W, 1);
-    divider.set_margin(24, 16, 24, 16);
-    root.add(&divider);
-
     // ── System info card ─────────────────────────────────────────────
     let card = ui::Card::new();
     card.set_dock(ui::DOCK_TOP);
-    card.set_size(WIN_W, 140);
-    card.set_margin(24, 0, 24, 0);
+    card.set_size(WIN_W, 146);
+    card.set_margin(24, 18, 24, 0);
     root.add(&card);
 
     // Info rows inside the card
@@ -107,7 +110,7 @@ fn main() {
     add_info_row_divider(&card, 71);
 
     let cpus = format!("{}", anyos_std::sys::cpu_count());
-    add_info_row(&card, "CPUs", &cpus, 72, tc.text, tc.text_secondary);
+    add_info_row(&card, anyos_std::i18n::t("Processors"), &cpus, 72, tc.text, tc.text_secondary);
     add_info_row_divider(&card, 107);
 
     let mem = format_memory(memory_bytes());
@@ -178,7 +181,7 @@ fn add_info_row(
     card.add(&label);
 
     let value = ui::Label::new(value_text);
-    value.set_position(140, y + 8);
+    value.set_position(136, y + 7);
     value.set_size(180, 20);
     value.set_font_size(13);
     value.set_text_color(value_color);

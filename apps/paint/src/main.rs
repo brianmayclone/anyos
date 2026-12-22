@@ -1,4 +1,4 @@
-//! Paint — Microsoft Paint-style drawing application for anyOS.
+//! Paint — drawing application for anyOS.
 //!
 //! Provides freehand drawing (pencil, brush, eraser), shape tools
 //! (line, rectangle, ellipse), flood fill, color picker, and BMP save/load.
@@ -50,9 +50,13 @@ enum Tool {
     Picker,
 }
 
+const TOOL_ICONS: [&str; 8] = [
+    "pencil", "brush", "eraser", "line", "rectangle", "circle", "bucket", "color-picker",
+];
+
 fn tool_name(idx: usize) -> &'static str {
     const KEYS: [&str; 8] = [
-        "Pencil", "Brush", "Eraser", "Line", "Rect", "Ellipse", "Fill", "Picker",
+        "Pencil", "Brush", "Eraser", "Straight Line", "Rectangle", "Ellipse", "Fill", "Picker",
     ];
     if idx < KEYS.len() {
         i18n::t(KEYS[idx])
@@ -65,7 +69,9 @@ fn tool_name(idx: usize) -> &'static str {
 
 const CANVAS_W: u32 = 640;
 const CANVAS_H: u32 = 480;
-const SIDEBAR_W: u32 = 80;
+const SIDEBAR_W: u32 = 104;
+const WIN_W: u32 = SIDEBAR_W + CANVAS_W + 40;
+const WIN_H: u32 = CANVAS_H + 40 + 42 + 28;
 
 // ── Application state (global, accessed from callbacks) ──────────────
 
@@ -92,7 +98,7 @@ struct PaintApp {
     status_tool: ui::Label,
     fg_swatch: ui::View,
     bg_swatch: ui::View,
-    tool_buttons: [ui::Button; 8],
+    tool_buttons: [ui::IconButton; 8],
     size_label: ui::Label,
 }
 
@@ -107,131 +113,115 @@ fn main() {
         i18n::t("Paint"),
         -1,
         -1,
-        SIDEBAR_W + CANVAS_W + 4,
-        CANVAS_H + 42 + 24 + 4,
+        WIN_W,
+        WIN_H,
     );
     let tc = ui::theme::colors();
 
     // ── Toolbar (top) ────────────────────────────────────────────────
     let toolbar = ui::Toolbar::new();
     toolbar.set_dock(ui::DOCK_TOP);
-    toolbar.set_size(SIDEBAR_W + CANVAS_W + 4, 42);
-    toolbar.set_padding(4, 4, 4, 4);
+    toolbar.set_size(WIN_W, 42);
+    toolbar.set_padding(8, 4, 8, 4);
     win.add(&toolbar);
 
-    let btn_new = toolbar.add_icon_button("");
-    btn_new.set_size(34, 34);
-    btn_new.set_system_icon("file-plus", ui::IconType::Outline, tc.text, 24);
-    let btn_open = toolbar.add_icon_button("");
-    btn_open.set_size(34, 34);
-    btn_open.set_system_icon("folder-open", ui::IconType::Outline, tc.text, 24);
-    let btn_save = toolbar.add_icon_button("");
-    btn_save.set_size(34, 34);
-    btn_save.set_system_icon("device-floppy", ui::IconType::Outline, tc.text, 24);
+    let command = |icon: &str, title: &str| {
+        let button = toolbar.add_icon_button("");
+        button.set_size(34, 34);
+        button.set_system_icon(icon, ui::IconType::Outline, tc.text, 24);
+        button.set_tooltip(i18n::t(title));
+        button
+    };
+    let btn_new = command("file-plus", "New");
+    let btn_open = command("folder-open", "Open");
+    let btn_save = command("device-floppy", "Save");
     toolbar.add_separator();
-
-    let size_label = ui::Label::new(&anyos_std::format!("{}: 3", i18n::t("Size")));
-    size_label.set_size(52, 24);
+    let btn_size_down = command("minus", "Thinner");
+    let size_label = ui::Label::new("3 px");
+    size_label.set_size(48, 34);
+    size_label.set_text_align(ui::TEXT_ALIGN_CENTER);
     size_label.set_text_color(tc.text);
     toolbar.add(&size_label);
-
-    let btn_size_down = toolbar.add_button("-");
-    let btn_size_up = toolbar.add_button("+");
-
-    // ── Sidebar (left) ───────────────────────────────────────────────
-    let sidebar = ui::View::new();
-    sidebar.set_dock(ui::DOCK_LEFT);
-    sidebar.set_size(SIDEBAR_W, CANVAS_H + 24);
-    sidebar.set_color(tc.window_bg);
-    win.add(&sidebar);
-
-    // Tool buttons
-    let mut tool_buttons: [ui::Button; 8] = unsafe { core::mem::zeroed() };
-    for i in 0..8 {
-        let btn = ui::Button::new(tool_name(i));
-        btn.set_position(4, 4 + (i as i32) * 28);
-        btn.set_size(SIDEBAR_W - 8, 24);
-        sidebar.add(&btn);
-        tool_buttons[i] = btn;
-    }
-
-    // Color palette (6x3 grid)
-    let palette_y = 4 + 8 * 28 + 8;
-    for (i, &color) in PALETTE.iter().enumerate() {
-        let col = (i % 6) as i32;
-        let row = (i / 6) as i32;
-        let swatch = ui::View::new();
-        swatch.set_position(4 + col * 12, palette_y + row * 12);
-        swatch.set_size(11, 11);
-        swatch.set_color(color);
-        sidebar.add(&swatch);
-
-        // Register click on each color swatch
-        let c = color;
-        swatch.on_click_raw(palette_click_handler, c as u64);
-    }
-
-    // FG/BG display
-    let fg_label = ui::Label::new(i18n::t("FG"));
-    fg_label.set_position(4, palette_y + 44);
-    fg_label.set_size(20, 16);
-    fg_label.set_text_color(tc.text_secondary);
-    fg_label.set_font_size(11);
-    sidebar.add(&fg_label);
-
-    let fg_swatch = ui::View::new();
-    fg_swatch.set_position(26, palette_y + 42);
-    fg_swatch.set_size(20, 20);
-    fg_swatch.set_color(0xFF000000);
-    sidebar.add(&fg_swatch);
-
-    let bg_label = ui::Label::new(i18n::t("BG"));
-    bg_label.set_position(4, palette_y + 68);
-    bg_label.set_size(20, 16);
-    bg_label.set_text_color(tc.text_secondary);
-    bg_label.set_font_size(11);
-    sidebar.add(&bg_label);
-
-    let bg_swatch = ui::View::new();
-    bg_swatch.set_position(26, palette_y + 66);
-    bg_swatch.set_size(20, 20);
-    bg_swatch.set_color(0xFFFFFFFF);
-    sidebar.add(&bg_swatch);
-
-    // ── Canvas (center) ──────────────────────────────────────────────
-    let canvas = ui::Canvas::new(CANVAS_W, CANVAS_H);
-    canvas.set_dock(ui::DOCK_FILL);
-    canvas.set_interactive(true);
-    canvas.clear(0xFFFFFFFF);
-    win.add(&canvas);
+    let btn_size_up = command("plus", "Thicker");
 
     // ── Status bar (bottom) ──────────────────────────────────────────
     let status = ui::View::new();
     status.set_dock(ui::DOCK_BOTTOM);
-    status.set_size(SIDEBAR_W + CANVAS_W + 4, 22);
-    status.set_color(tc.control_bg);
+    status.set_size(WIN_W, 28);
+    status.set_color(tc.toolbar_bg);
     win.add(&status);
+    let note = |x: i32, width: u32, text: &str| {
+        let label = ui::Label::new(text);
+        label.set_position(x, 7);
+        label.set_size(width, 16);
+        label.set_text_color(tc.text_secondary);
+        label.set_font_size(12);
+        status.add(&label);
+        label
+    };
+    let status_tool = note(16, 150, i18n::t("Pencil"));
+    let status_pos = note(180, 120, "0, 0");
+    note(310, 120, "640 × 480");
 
-    let status_pos = ui::Label::new("0, 0");
-    status_pos.set_position(8, 3);
-    status_pos.set_size(120, 16);
-    status_pos.set_text_color(tc.text_secondary);
-    status_pos.set_font_size(11);
-    status.add(&status_pos);
+    // ── Tools and colours (left) ─────────────────────────────────────
+    let sidebar = ui::View::new();
+    sidebar.set_dock(ui::DOCK_LEFT);
+    sidebar.set_size(SIDEBAR_W, CANVAS_H);
+    sidebar.set_color(tc.sidebar_bg);
+    win.add(&sidebar);
 
-    let status_tool = ui::Label::new(i18n::t("Pencil"));
-    status_tool.set_position(200, 3);
-    status_tool.set_size(100, 16);
-    status_tool.set_text_color(tc.text_secondary);
-    status_tool.set_font_size(11);
-    status.add(&status_tool);
+    let tool_buttons: [ui::IconButton; 8] = core::array::from_fn(|i| {
+        let button = ui::IconButton::new("");
+        button.set_flat_style(true);
+        button.set_position(12 + (i as i32 % 2) * 42, 12 + (i as i32 / 2) * 42);
+        button.set_size(38, 38);
+        button.set_tooltip(tool_name(i));
+        sidebar.add(&button);
+        button
+    });
 
-    let status_dim = ui::Label::new("640 x 480");
-    status_dim.set_position(340, 3);
-    status_dim.set_size(100, 16);
-    status_dim.set_text_color(tc.text_secondary);
-    status_dim.set_font_size(11);
-    status.add(&status_dim);
+    let palette_y = 12 + 4 * 42 + 12;
+    for (i, &color) in PALETTE.iter().enumerate() {
+        let swatch = ui::View::new();
+        swatch.set_position(13 + (i as i32 % 3) * 28, palette_y + (i as i32 / 3) * 28);
+        swatch.set_size(22, 22);
+        swatch.set_color(color);
+        swatch.set_style(ui::STYLE_RADIUS, 11);
+        sidebar.add(&swatch);
+        swatch.on_click_raw(palette_click_handler, color as u64);
+    }
+
+    // The background colour lies half below the drawing colour.
+    let current = |x: i32, y: i32, color: u32| {
+        let ring = ui::View::new();
+        ring.set_position(x, y);
+        ring.set_size(36, 36);
+        ring.set_color(tc.input_border);
+        ring.set_style(ui::STYLE_RADIUS, 9);
+        sidebar.add(&ring);
+        let swatch = ui::View::new();
+        swatch.set_position(2, 2);
+        swatch.set_size(32, 32);
+        swatch.set_color(color);
+        swatch.set_style(ui::STYLE_RADIUS, 7);
+        ring.add(&swatch);
+        swatch
+    };
+    let current_y = palette_y + 6 * 28 + 12;
+    let bg_swatch = current(42, current_y + 18, 0xFFFFFFFF);
+    let fg_swatch = current(22, current_y, 0xFF000000);
+
+    // ── Sheet (centre) ───────────────────────────────────────────────
+    let desk = ui::ScrollView::new();
+    desk.set_dock(ui::DOCK_FILL);
+    desk.set_color(tc.window_bg);
+    win.add(&desk);
+    let canvas = ui::Canvas::new(CANVAS_W, CANVAS_H);
+    canvas.set_position(20, 20);
+    canvas.set_interactive(true);
+    canvas.set_pixel_size(CANVAS_W, CANVAS_H);
+    canvas.clear(0xFFFFFFFF);
+    desk.add(&canvas);
 
     // ── Initialize app state ─────────────────────────────────────────
     unsafe {
@@ -274,8 +264,8 @@ fn main() {
         .item(20, i18n::t("Pencil"), 0)
         .item(21, i18n::t("Brush"), 0)
         .item(22, i18n::t("Eraser"), 0)
-        .item(23, i18n::t("Line"), 0)
-        .item(24, i18n::t("Rect"), 0)
+        .item(23, i18n::t("Straight Line"), 0)
+        .item(24, i18n::t("Rectangle"), 0)
         .item(25, i18n::t("Ellipse"), 0)
         .item(26, i18n::t("Fill"), 0)
         .item(27, i18n::t("Picker"), 0)
@@ -429,18 +419,17 @@ extern "C" fn size_up_handler(_id: u32, _ev: u32, _userdata: u64) {
 fn highlight_active_tool(active_idx: usize) {
     let a = app();
     let tc = ui::theme::colors();
-    for (i, btn) in a.tool_buttons.iter().enumerate() {
-        if i == active_idx {
-            btn.set_color(tc.accent);
-        } else {
-            btn.set_color(tc.control_bg);
-        }
+    for (i, button) in a.tool_buttons.iter().enumerate() {
+        let active = i == active_idx;
+        button.set_color(if active { tc.accent } else { tc.sidebar_bg });
+        let color = if active { 0xFFFFFFFF } else { tc.text };
+        button.set_system_icon(TOOL_ICONS[i], ui::IconType::Outline, color, 24);
     }
 }
 
 fn update_size_label() {
     let a = app();
-    let text = anyos_std::format!("{}: {}", i18n::t("Size"), a.brush_size);
+    let text = anyos_std::format!("{} px", a.brush_size);
     a.size_label.set_text(&text);
 }
 

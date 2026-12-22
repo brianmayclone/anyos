@@ -834,39 +834,27 @@ fn main() {
     // ── Toolbar ──
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(600, 36);
+    toolbar.set_size(600, 42);
     toolbar.set_color(tc.toolbar_bg);
     toolbar.set_padding(4, 4, 4, 4);
 
-    let btn_copy = toolbar.add_icon_button(i18n::t("Paste"));
-    btn_copy.set_size(52, 28);
-
-    let btn_view = toolbar.add_icon_button(i18n::t("View"));
-    btn_view.set_size(52, 28);
-
-    let btn_delete = toolbar.add_icon_button(i18n::t("Delete"));
-    btn_delete.set_size(56, 28);
-
+    let command = |icon: &str, title: &str| {
+        let button = toolbar.add_icon_button("");
+        button.set_size(34, 34);
+        button.set_system_icon(icon, anyui::IconType::Outline, tc.text, 24);
+        button.set_tooltip(i18n::t(title));
+        button
+    };
+    let btn_copy = command("clipboard", "Paste");
+    let btn_view = command("eye", "View");
+    let btn_delete = command("trash", "Delete");
     toolbar.add_separator();
-
-    let btn_clear = toolbar.add_icon_button(i18n::t("Clear All"));
-    btn_clear.set_size(64, 28);
-
+    let btn_add_text = command("text-plus", "Add Text");
+    let btn_from_file = command("file-plus", "From File");
     toolbar.add_separator();
-
-    let btn_add_text = toolbar.add_icon_button(i18n::t("Add Text"));
-    btn_add_text.set_size(68, 28);
-
-    let btn_from_file = toolbar.add_icon_button(i18n::t("From File"));
-    btn_from_file.set_size(72, 28);
-
-    toolbar.add_separator();
-
-    let btn_settings = toolbar.add_icon_button(i18n::t("Settings"));
-    btn_settings.set_size(68, 28);
-
-    let btn_refresh = toolbar.add_icon_button(i18n::t("Refresh"));
-    btn_refresh.set_size(60, 28);
+    let btn_refresh = command("refresh", "Refresh");
+    let btn_settings = command("settings", "Settings");
+    let btn_clear = command("clear-all", "Clear All");
 
     win.add(&toolbar);
 

@@ -12,7 +12,7 @@ use libanyui_client as ui;
 use libconf_schema::{
     default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema,
 };
-use ui::ColumnDef;
+use ui::{form, ColumnDef};
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -313,17 +313,17 @@ fn apply() {
     if ok {
         let status = if s.cfg.enabled {
             format!(
-                "    {} {}",
+                "{} {}",
                 i18n::t("Saved. FTP server enabled on port"),
                 s.cfg.port
             )
         } else {
-            format!("    {}", i18n::t("Saved. FTP server disabled."))
+            String::from(i18n::t("Saved. FTP server disabled."))
         };
         s.status_label.set_text(&status);
     } else {
         s.status_label
-            .set_text(&format!("    {}", i18n::t("Error: could not save config.")));
+            .set_text(i18n::t("Error: could not save config."));
     }
 }
 
@@ -340,8 +340,8 @@ fn show_share_dialog(edit_idx: Option<usize>) {
         title,
         -1,
         -1,
-        400,
-        180,
+        460,
+        330,
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
 
@@ -358,54 +358,19 @@ fn show_share_dialog(edit_idx: Option<usize>) {
         (String::from("*"), String::new(), true, false)
     };
 
-    let lbl_user = ui::Label::new(i18n::t("User (* = all):"));
-    lbl_user.set_position(12, 16);
-    lbl_user.set_size(110, 22);
-    dlg.add(&lbl_user);
-
-    let user_field = ui::TextField::new();
-    user_field.set_position(126, 14);
-    user_field.set_size(258, 26);
+    let footer = form::footer(&dlg);
+    let btn_ok = form::action(&footer, i18n::t("Save"), 110, ui::DOCK_RIGHT);
+    form::primary(&btn_ok);
+    let btn_cancel = form::action(&footer, i18n::t("Cancel"), 110, ui::DOCK_RIGHT);
+    let page = form::page(&dlg);
+    let (_, card) = form::section(&page, i18n::t("Shared Directory"));
+    let user_field = form::field(&card, i18n::t("User"), "", false);
     user_field.set_text(&init_user);
-    dlg.add(&user_field);
-
-    let lbl_path = ui::Label::new(i18n::t("Path:"));
-    lbl_path.set_position(12, 50);
-    lbl_path.set_size(110, 22);
-    dlg.add(&lbl_path);
-
-    let path_field = ui::TextField::new();
-    path_field.set_position(126, 48);
-    path_field.set_size(258, 26);
+    let path_field = form::field(&card, i18n::t("Path"), "", false);
     path_field.set_text(&init_path);
-    dlg.add(&path_field);
-
-    let lbl_perms = ui::Label::new(i18n::t("Access:"));
-    lbl_perms.set_position(12, 86);
-    lbl_perms.set_size(110, 22);
-    dlg.add(&lbl_perms);
-
-    let chk_read = ui::Checkbox::new(i18n::t("Read"));
-    chk_read.set_position(126, 84);
-    chk_read.set_size(80, 22);
-    chk_read.set_state(if init_read { 1 } else { 0 });
-    dlg.add(&chk_read);
-
-    let chk_write = ui::Checkbox::new(i18n::t("Write"));
-    chk_write.set_position(214, 84);
-    chk_write.set_size(80, 22);
-    chk_write.set_state(if init_write { 1 } else { 0 });
-    dlg.add(&chk_write);
-
-    let btn_cancel = ui::Button::new(i18n::t("Cancel"));
-    btn_cancel.set_position(196, 134);
-    btn_cancel.set_size(88, 28);
-    dlg.add(&btn_cancel);
-
-    let btn_ok = ui::Button::new("OK");
-    btn_ok.set_position(292, 134);
-    btn_ok.set_size(88, 28);
-    dlg.add(&btn_ok);
+    let chk_read = form::toggle(&card, i18n::t("Read"), init_read, false);
+    let chk_write = form::toggle(&card, i18n::t("Write"), init_write, true);
+    form::note(&page, i18n::t("An asterisk (*) as the user stands for everyone."));
 
     {
         let user_ref = user_field.clone();
@@ -454,15 +419,12 @@ fn show_share_dialog(edit_idx: Option<usize>) {
                         can_write,
                     };
                     s.status_label
-                        .set_text(&format!("    {}", i18n::t("Share updated.")));
+                        .set_text(i18n::t("Share updated."));
                 }
             } else {
                 // Add new share
                 if s.cfg.shares.len() >= MAX_SHARES {
-                    s.status_label.set_text(&format!(
-                        "    {}",
-                        i18n::t("Error: maximum number of shares reached.")
-                    ));
+                    s.status_label.set_text(i18n::t("Error: maximum number of shares reached."));
                     return;
                 }
                 s.cfg.shares.push(ShareEntry {
@@ -472,7 +434,7 @@ fn show_share_dialog(edit_idx: Option<usize>) {
                     can_write,
                 });
                 s.status_label
-                    .set_text(&format!("    {}", i18n::t("Share added.")));
+                    .set_text(i18n::t("Share added."));
             }
             refresh_shares_grid();
         });
@@ -484,6 +446,15 @@ fn show_share_dialog(edit_idx: Option<usize>) {
             dlg_cancel.destroy();
         });
     }
+}
+
+fn tool_button(bar: &ui::View, title: &str, width: u32, left: i32) -> ui::Button {
+    let button = ui::Button::new(title);
+    button.set_dock(ui::DOCK_LEFT);
+    button.set_size(width, 28);
+    button.set_margin(left, 8, 8, 10);
+    bar.add(&button);
+    button
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -499,186 +470,56 @@ fn main() {
     let cfg = load_conf();
 
     let win = ui::Window::new(i18n::t("FTP Settings"), -1, -1, WIN_W, WIN_H);
-    let tc = ui::theme::colors();
 
-    // ── Status bar (DOCK_BOTTOM, add before DOCK_FILL) ────────────────────────
-    let status_bar = ui::View::new();
-    status_bar.set_dock(ui::DOCK_BOTTOM);
-    status_bar.set_size(WIN_W, 26);
-    status_bar.set_color(tc.accent);
-    win.add(&status_bar);
+    let footer = form::footer(&win);
+    let btn_apply = form::action(&footer, i18n::t("Apply"), 110, ui::DOCK_RIGHT);
+    form::primary(&btn_apply);
+    let btn_cancel = form::action(&footer, i18n::t("Close"), 100, ui::DOCK_RIGHT);
+    let status_label = form::status(&footer);
 
-    let status_label = ui::Label::new(&format!("    {}", i18n::t("FTP Settings")));
-    status_label.set_position(0, 4);
-    status_label.set_size(WIN_W, 18);
-    status_label.set_color(tc.accent);
-    status_label.set_text_color(0xFFFFFFFF);
-    status_label.set_font_size(11);
-    status_bar.add(&status_label);
-
-    // ── Scroll area (DOCK_FILL, add last) ─────────────────────────────────────
-    let scroll = ui::ScrollView::new();
-    scroll.set_dock(ui::DOCK_FILL);
-    win.add(&scroll);
-
-    // ── Outer StackPanel — stacks all sections vertically ─────────────────────
-    // Width = WIN_W, height = tall enough for all content.
-    let stack = ui::StackPanel::vertical();
-    stack.set_position(0, 0);
-    stack.set_size(WIN_W, 900);
-    stack.set_padding(12, 8, 12, 8);
-    scroll.add(&stack);
-
-    // ── Sizes ─────────────────────────────────────────────────────────────────
-    // Inner width available inside the stack (WIN_W - left_pad - right_pad)
-    let inner_w = WIN_W - 24;
-    let col_lbl: u32 = 150;
-    let col_gap: u32 = 10;
-    let col_ctrl = inner_w - 24 - col_lbl - col_gap; // 24 = GroupBox inner padding
-
-    // ── FTP Server GroupBox ───────────────────────────────────────────────────
-    // 9 rows × 34 px + title 24 px + padding 8 px = 338 px
-    let grp_server_h: u32 = 24 + 8 + 9 * 34;
-    let grp_server = ui::GroupBox::new(i18n::t("FTP Server"));
-    grp_server.set_size(inner_w, grp_server_h);
-    grp_server.set_margin(0, 0, 0, 10);
-    stack.add(&grp_server);
-
-    let tl = ui::TableLayout::new(3);
-    tl.set_position(8, 24);
-    tl.set_size(inner_w - 16, grp_server_h - 32);
-    tl.set_row_height(34);
-    tl.set_column_widths(&[col_lbl, col_gap, col_ctrl]);
-    grp_server.add(&tl);
-
-    macro_rules! lbl_right {
-        ($text:expr) => {{
-            let l = ui::Label::new($text);
-            l.set_text_align(ui::TEXT_ALIGN_RIGHT);
-            tl.add(&l);
-        }};
-    }
-    macro_rules! spacer {
-        () => {{
-            tl.add(&ui::Label::new(""));
-        }};
-    }
-
-    // Row 0: FTP Server enabled
-    lbl_right!(i18n::t("FTP Server"));
-    spacer!();
-    let toggle_enabled = ui::Toggle::new(cfg.enabled);
-    tl.add(&toggle_enabled);
-
-    // Row 1: Port
-    lbl_right!(i18n::t("Port"));
-    spacer!();
-    let port_field = ui::TextField::new();
+    let page = form::page(&win);
+    let (_, server) = form::section(&page, i18n::t("FTP Server"));
+    let toggle_enabled = form::toggle(&server, i18n::t("Allow FTP access"), cfg.enabled, false);
+    let port_field = form::field(&server, i18n::t("Port"), "21", false);
     port_field.set_text(&format!("{}", cfg.port));
-    tl.add(&port_field);
-
-    // Row 2: Passive Mode
-    lbl_right!(i18n::t("Passive Mode"));
-    spacer!();
-    let toggle_passive = ui::Toggle::new(cfg.passive_mode);
-    tl.add(&toggle_passive);
-
-    // Row 3: Passive Port Min
-    lbl_right!(i18n::t("Passive Port Min"));
-    spacer!();
-    let pasv_min_field = ui::TextField::new();
-    pasv_min_field.set_text(&format!("{}", cfg.passive_port_min));
-    tl.add(&pasv_min_field);
-
-    // Row 4: Passive Port Max
-    lbl_right!(i18n::t("Passive Port Max"));
-    spacer!();
-    let pasv_max_field = ui::TextField::new();
-    pasv_max_field.set_text(&format!("{}", cfg.passive_port_max));
-    tl.add(&pasv_max_field);
-
-    // Row 5: Allow Anonymous
-    lbl_right!(i18n::t("Allow Anonymous"));
-    spacer!();
-    let toggle_anon = ui::Toggle::new(cfg.allow_anonymous);
-    tl.add(&toggle_anon);
-
-    // Row 6: Anonymous Root
-    lbl_right!(i18n::t("Anonymous Root"));
-    spacer!();
-    let anon_root_field = ui::TextField::new();
-    anon_root_field.set_text(&cfg.anonymous_root);
-    tl.add(&anon_root_field);
-
-    // Row 7: Max Clients
-    lbl_right!(i18n::t("Max Clients"));
-    spacer!();
-    let max_clients_field = ui::TextField::new();
+    let max_clients_field = form::field(&server, i18n::t("Max Clients"), "10", true);
     max_clients_field.set_text(&format!("{}", cfg.max_clients));
-    tl.add(&max_clients_field);
 
-    // Row 8: Chroot / Restrict to Share
-    lbl_right!(i18n::t("Restrict to Share"));
-    spacer!();
-    let toggle_chroot = ui::Toggle::new(cfg.chroot_users);
-    tl.add(&toggle_chroot);
+    let (_, passive) = form::section(&page, i18n::t("Passive Mode"));
+    let toggle_passive =
+        form::toggle(&passive, i18n::t("Allow passive connections"), cfg.passive_mode, false);
+    let pasv_min_field = form::field(&passive, i18n::t("First Port"), "", false);
+    pasv_min_field.set_text(&format!("{}", cfg.passive_port_min));
+    let pasv_max_field = form::field(&passive, i18n::t("Last Port"), "", true);
+    pasv_max_field.set_text(&format!("{}", cfg.passive_port_max));
 
-    // ── Shared Directories GroupBox ───────────────────────────────────────────
-    // toolbar row 30 px + grid 180 px + title 24 px + padding 8 px = 242 px
-    let grp_shares_h: u32 = 24 + 8 + 36 + 180;
-    let grp_shares = ui::GroupBox::new(i18n::t("Shared Directories"));
-    grp_shares.set_size(inner_w, grp_shares_h);
-    grp_shares.set_margin(0, 0, 0, 10);
-    stack.add(&grp_shares);
+    let (_, access) = form::section(&page, i18n::t("Access"));
+    let toggle_chroot =
+        form::toggle(&access, i18n::t("Keep users inside their share"), cfg.chroot_users, false);
+    let toggle_anon =
+        form::toggle(&access, i18n::t("Allow anonymous sign-in"), cfg.allow_anonymous, false);
+    let anon_root_field = form::field(&access, i18n::t("Anonymous Folder"), "", true);
+    anon_root_field.set_text(&cfg.anonymous_root);
 
-    let btn_add_share = ui::Button::new(i18n::t("+ Add Share"));
-    btn_add_share.set_position(8, 28);
-    btn_add_share.set_size(110, 26);
-    grp_shares.add(&btn_add_share);
-
-    let btn_edit_share = ui::Button::new(i18n::t("Edit Selected"));
-    btn_edit_share.set_position(126, 28);
-    btn_edit_share.set_size(120, 26);
-    btn_edit_share.set_enabled(!cfg.shares.is_empty());
-    grp_shares.add(&btn_edit_share);
-
-    let btn_remove_share = ui::Button::new(i18n::t("Remove Selected"));
-    btn_remove_share.set_position(254, 28);
-    btn_remove_share.set_size(140, 26);
-    btn_remove_share.set_enabled(!cfg.shares.is_empty());
-    grp_shares.add(&btn_remove_share);
-
-    let col_user_w = 110u32;
-    let col_path_w = inner_w - 16 - col_user_w - 64;
-    let shares_grid = ui::DataGrid::new(inner_w - 16, 178);
-    shares_grid.set_position(8, 62);
+    let (_, shares) = form::section(&page, i18n::t("Shared Directories"));
+    let shares_grid = ui::DataGrid::new(400, 170);
+    shares_grid.set_dock(ui::DOCK_TOP);
+    shares_grid.set_margin(8, 8, 8, 0);
     shares_grid.set_columns(&[
-        ColumnDef::new(i18n::t("User")).width(col_user_w),
-        ColumnDef::new(i18n::t("Path")).width(col_path_w),
-        ColumnDef::new(i18n::t("Perms")).width(60),
+        ColumnDef::new(i18n::t("User")).width(120),
+        ColumnDef::new(i18n::t("Path")).width(WIN_W - 300),
+        ColumnDef::new(i18n::t("Access")).width(90),
     ]);
-    shares_grid.set_row_height(22);
+    shares_grid.set_row_height(28);
     shares_grid.set_selection_mode(ui::SELECTION_SINGLE);
-    grp_shares.add(&shares_grid);
-
-    // ── Bottom action buttons ─────────────────────────────────────────────────
-    let btn_row = ui::StackPanel::horizontal();
-    btn_row.set_size(inner_w, 36);
-    btn_row.set_padding(0, 4, 0, 4);
-    btn_row.set_margin(0, 0, 0, 4);
-    stack.add(&btn_row);
-
-    let btn_apply = ui::Button::new(i18n::t("Apply"));
-    btn_apply.set_size(90, 28);
-    btn_row.add(&btn_apply);
-
-    let btn_gap = ui::Label::new("");
-    btn_gap.set_size(8, 28);
-    btn_row.add(&btn_gap);
-
-    let btn_cancel = ui::Button::new(i18n::t("Cancel"));
-    btn_cancel.set_size(90, 28);
-    btn_row.add(&btn_cancel);
+    shares.add(&shares_grid);
+    let tools = ui::View::new();
+    tools.set_dock(ui::DOCK_TOP);
+    tools.set_size(400, 46);
+    shares.add(&tools);
+    let btn_add_share = tool_button(&tools, i18n::t("Add Share..."), 180, 12);
+    let btn_edit_share = tool_button(&tools, i18n::t("Edit..."), 120, 0);
+    let btn_remove_share = tool_button(&tools, i18n::t("Remove"), 110, 0);
 
     // ── Initialize AppState ───────────────────────────────────────────────────
     unsafe {
@@ -734,7 +575,7 @@ fn main() {
         if sel != u32::MAX && (sel as usize) < s.cfg.shares.len() {
             s.cfg.shares.remove(sel as usize);
             s.status_label
-                .set_text(&format!("    {}", i18n::t("Share removed.")));
+                .set_text(i18n::t("Share removed."));
             refresh_shares_grid();
         }
     });

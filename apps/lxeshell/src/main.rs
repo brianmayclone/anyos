@@ -23,9 +23,9 @@ const CELL_W: i32 = 8;
 const LINE_H: i32 = 18;
 const PAD_X: i32 = 10;
 const PAD_Y: i32 = 8;
-const BG: u32 = 0xFF171821;
+const BG: u32 = 0xFF1E1E1E;
 const FG: u32 = 0xFFE8E8EA;
-const DIM: u32 = 0xFF8B8D98;
+const DIM: u32 = 0xFF9A9A9A;
 const ERROR: u32 = 0xFFFF6B6B;
 const CURSOR: u32 = 0xFFE8E8EA;
 const SCROLL_TRACK: u32 = 0x332A2D38;
@@ -85,6 +85,7 @@ fn main() {
         return;
     }
 
+    anyos_std::i18n::init();
     let win = anyui::Window::new("LXE Shell", -1, -1, WIN_W, WIN_H);
     let canvas = anyui::Canvas::new(WIN_W, WIN_H);
     canvas.set_dock(anyui::DOCK_FILL);
@@ -161,16 +162,15 @@ fn start_lxe_shell() {
             push_line(&format!("bash: {}", bash), DIM);
         }
         LxeShellAvailability::MissingRootfs { rootfs } => {
-            push_line("LXE Shell cannot start.", ERROR);
-            push_line(&format!("LXE is not installed at {}", rootfs), ERROR);
-            push_line("Run `lxe init` first.", DIM);
+            push_line(anyos_std::i18n::t("LXE Shell cannot start."), ERROR);
+            push_line(&format!("{} ({})", anyos_std::i18n::t("LXE is not installed."), rootfs), DIM);
+            push_line(anyos_std::i18n::t("Run `lxe init` first."), DIM);
             return;
         }
         LxeShellAvailability::MissingBash { rootfs } => {
-            push_line("LXE Shell cannot start.", ERROR);
+            push_line(anyos_std::i18n::t("LXE Shell cannot start."), ERROR);
             push_line(&format!("bash is not installed in {}", rootfs), ERROR);
-            push_line(
-                "Install bash with `lxe apt install bash` or re-run `lxe init`.",
+            push_line(anyos_std::i18n::t("Install bash with `lxe apt install bash` or re-run `lxe init`."),
                 DIM,
             );
             return;
@@ -183,7 +183,7 @@ fn start_lxe_shell() {
     let stdout_pipe = ipc::pipe_create(&out_name);
     let stdin_pipe = ipc::pipe_create(&in_name);
     if stdout_pipe == 0 || stdin_pipe == 0 {
-        push_line("Failed to create LXE Shell pipes.", ERROR);
+        push_line(anyos_std::i18n::t("Failed to create LXE Shell pipes."), ERROR);
         return;
     }
 

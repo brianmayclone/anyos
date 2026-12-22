@@ -24,25 +24,21 @@ const GRID_H: u32 = (ROWS as u32) * (CELL as u32);
 
 // ── Colors (dark theme) ─────────────────────────────────────────────────────
 
-const COL_UNREVEALED: u32 = 0xFF3A3A3C;
-const COL_UNREVEALED_BORDER: u32 = 0xFF505052;
-const COL_REVEALED: u32 = 0xFF2C2C2E;
-const COL_REVEALED_BORDER: u32 = 0xFF38383A;
 const COL_MINE_BG: u32 = 0xFFFF3B30;
 const COL_FLAG: u32 = 0xFFFF9500;
-const COL_MINE: u32 = 0xFF1C1C1E;
+const COL_MINE: u32 = 0xFFFFFFFF;
 const COL_WIN_BG: u32 = 0xFF30D158;
 
 /// Number colors: index 0 unused, 1-8 correspond to adjacent mine counts.
 const NUM_COLORS: [u32; 9] = [
     0x00000000, // 0 — not drawn
-    0xFF5AC8FA, // 1 — blue
+    0xFF3B9BEA, // 1 — blue
     0xFF30D158, // 2 — green
     0xFFFF453A, // 3 — red
     0xFF0A84FF, // 4 — dark blue
     0xFFBF5AF2, // 5 — purple
-    0xFF64D2FF, // 6 — cyan
-    0xFFFFFFFF, // 7 — white
+    0xFF24A8B8, // 6 — teal
+    0xFFFF9F0A, // 7 — orange
     0xFFAEAEB2, // 8 — gray
 ];
 
@@ -178,7 +174,7 @@ fn main() {
     let header = ui::View::new();
     header.set_dock(ui::DOCK_TOP);
     header.set_size(win_w, 44);
-    header.set_color(0xFF1C1C1E);
+    header.set_color(ui::theme::colors().toolbar_bg);
     win.add(&header);
 
     let mine_label = ui::Label::new("010");
@@ -189,8 +185,8 @@ fn main() {
     header.add(&mine_label);
 
     let new_btn = ui::Button::new(i18n::t("New"));
-    new_btn.set_position((win_w as i32 / 2) - 30, 8);
-    new_btn.set_size(60, 28);
+    new_btn.set_position((win_w as i32 / 2) - 40, 8);
+    new_btn.set_size(80, 28);
     header.add(&new_btn);
 
     let timer_label = ui::Label::new("000");
@@ -502,6 +498,13 @@ fn for_neighbors(row: usize, col: usize, mut f: impl FnMut(usize, usize)) {
 impl Game {
     fn render(&self) {
         let canvas = &self.canvas;
+        let tc = ui::theme::colors();
+        // The gaps between the tiles show the window colour.
+        canvas.clear(tc.window_bg);
+        let tile = |x: i32, y: i32, color: u32| {
+            canvas.fill_rect(x + 1, y + 2, CELL as u32 - 2, CELL as u32 - 4, color);
+            canvas.fill_rect(x + 2, y + 1, CELL as u32 - 4, CELL as u32 - 2, color);
+        };
 
         for row in 0..ROWS {
             for col in 0..COLS {
@@ -517,8 +520,7 @@ impl Game {
                         } else {
                             COL_WIN_BG
                         };
-                        canvas.fill_rect(x, y, CELL as u32, CELL as u32, bg);
-                        canvas.draw_rect(x, y, CELL as u32, CELL as u32, COL_REVEALED_BORDER, 1);
+                        tile(x, y, bg);
                         // Draw mine as filled circle
                         let cx = x + CELL / 2;
                         let cy = y + CELL / 2;
@@ -528,8 +530,7 @@ impl Game {
                         canvas.draw_line(cx, cy - 4, cx, cy + 4, COL_MINE);
                     } else {
                         // Revealed empty or numbered cell
-                        canvas.fill_rect(x, y, CELL as u32, CELL as u32, COL_REVEALED);
-                        canvas.draw_rect(x, y, CELL as u32, CELL as u32, COL_REVEALED_BORDER, 1);
+                        tile(x, y, tc.card_bg);
 
                         if cell.adjacent > 0 && cell.adjacent <= 8 {
                             draw_digit(
@@ -543,16 +544,11 @@ impl Game {
                     }
                 } else if cell.is_flagged {
                     // Flagged cell
-                    canvas.fill_rect(x, y, CELL as u32, CELL as u32, COL_UNREVEALED);
-                    canvas.draw_rect(x, y, CELL as u32, CELL as u32, COL_UNREVEALED_BORDER, 1);
+                    tile(x, y, tc.control_bg);
                     draw_flag(canvas, x, y);
                 } else {
-                    // Unrevealed cell — raised look
-                    canvas.fill_rect(x, y, CELL as u32, CELL as u32, COL_UNREVEALED);
-                    canvas.draw_rect(x, y, CELL as u32, CELL as u32, COL_UNREVEALED_BORDER, 1);
-                    // Highlight edges for 3D effect
-                    canvas.draw_line(x + 1, y + 1, x + CELL - 2, y + 1, 0xFF505052);
-                    canvas.draw_line(x + 1, y + 1, x + 1, y + CELL - 2, 0xFF505052);
+                    // Unrevealed cell
+                    tile(x, y, tc.control_bg);
                 }
             }
         }
@@ -596,7 +592,7 @@ fn draw_flag(canvas: &ui::Canvas, cell_x: i32, cell_y: i32) {
     let cy = cell_y + CELL / 2;
 
     // Pole (vertical line)
-    canvas.draw_line(cx, cy - 8, cx, cy + 6, 0xFFAEAEB2);
+    canvas.draw_line(cx, cy - 8, cx, cy + 6, ui::theme::colors().text_secondary);
 
     // Flag triangle (orange, pointing right)
     for dy in 0..7 {
@@ -606,5 +602,5 @@ fn draw_flag(canvas: &ui::Canvas, cell_x: i32, cell_y: i32) {
     }
 
     // Base
-    canvas.draw_line(cx - 3, cy + 6, cx + 3, cy + 6, 0xFFAEAEB2);
+    canvas.draw_line(cx - 3, cy + 6, cx + 3, cy + 6, ui::theme::colors().text_secondary);
 }

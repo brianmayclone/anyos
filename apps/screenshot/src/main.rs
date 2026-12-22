@@ -1,62 +1,37 @@
+//! Screenshot — takes a picture of the whole screen, shows it and saves it as PNG.
+
 #![no_std]
 #![no_main]
 
-use anyos_std::format;
-use anyos_std::fs;
-use anyos_std::process;
-use anyos_std::sys;
-use anyos_std::ui::filedialog;
-use anyos_std::ui::window;
-use anyos_std::String;
-use anyos_std::Vec;
+use anyos_std::{fs, i18n, sys, String, Vec};
+use libanyui_client as ui;
+use ui::{form, Widget};
 
 anyos_std::entry!(main);
 
-// ---- Colors ----
-const BG: u32 = 0xFF1E1E1E;
-const TEXT: u32 = 0xFFE0E0E0;
-const TEXT_DIM: u32 = 0xFF808080;
-const BTN_BG: u32 = 0xFF007AFF;
-const BTN_BG_H: u32 = 0xFF3395FF;
-const BTN_TEXT: u32 = 0xFFFFFFFF;
-const BORDER: u32 = 0xFF3A3A3C;
+const WIN_W: u32 = 560;
+const WIN_H: u32 = 430;
+/// Time for our own window to leave the screen before the picture is taken.
+const HIDE_MS: u32 = 600;
 
-// ---- Layout ----
-const WIN_W: u16 = 340;
-const WIN_H: u16 = 200;
-
-// ---- Button definitions ----
-struct BtnDef {
-    label: &'static str,
-    x: i16,
-    y: i16,
-    w: i16,
-    h: i16,
+struct Picture {
+    width: u32,
+    height: u32,
+    pixels: Vec<u32>,
 }
 
-const BTNS: [BtnDef; 3] = [
-    BtnDef {
-        label: "Full Screen",
-        x: 20,
-        y: 80,
-        w: 140,
-        h: 36,
-    },
-    BtnDef {
-        label: "Selection",
-        x: 20,
-        y: 124,
-        w: 140,
-        h: 36,
-    },
-    BtnDef {
-        label: "Save to File...",
-        x: 180,
-        y: 80,
-        w: 140,
-        h: 36,
-    },
-];
+struct AppState {
+    win: ui::Window,
+    preview: ui::ImageView,
+    hint: ui::Label,
+    status: ui::Label,
+    save: ui::Button,
+    delay: u32,
+    timer: u32,
+    picture: Option<Picture>,
+}
+
+anyos_std::global_app_state!(AppState);
 
 // ---- PNG Encoder ----
 
@@ -243,7 +218,7 @@ fn write_chunk(out: &mut Vec<u8>, crc_table: &[u32; 256], chunk_type: &[u8; 4], 
 // ---- Screen capture ----
 fn capture_screen() -> Option<(u32, u32, Vec<u32>)> {
     // Get screen size to know buffer size
-    let (sw, sh) = window::screen_size();
+    let (sw, sh) = anyos_std::ui::window::screen_size();
     if sw == 0 || sh == 0 {
         return None;
     }
@@ -260,235 +235,151 @@ fn capture_screen() -> Option<(u32, u32, Vec<u32>)> {
     }
 }
 
-fn save_png(width: u32, height: u32, pixels: &[u32]) -> bool {
-    match filedialog::save_file("/", "screenshot.png") {
-        filedialog::FileDialogResult::Selected(path) => {
-            // Ensure .png extension
-            let path = if !path.ends_with(".png") {
-                format!("{}.png", path)
-            } else {
-                path
-            };
-
-            let png_data = encode_png(width, height, pixels);
-
-            let fd = fs::open(&path, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
-            if fd == u32::MAX {
-                return false;
-            }
-            fs::write(fd, &png_data);
-            fs::close(fd);
-            true
-        }
-        _ => false,
+fn save_picture() {
+    let Some(picture) = app().picture.as_ref() else {
+        return;
+    };
+    let Some(mut path) = ui::FileDialog::save_file("screenshot.png") else {
+        return;
+    };
+    if !path.ends_with(".png") {
+        path.push_str(".png");
     }
+    let png = encode_png(picture.width, picture.height, &picture.pixels);
+    app().status.set_text(if fs::write_bytes(&path, &png).is_ok() {
+        i18n::t("Saved")
+    } else {
+        i18n::t("The picture could not be saved.")
+    });
 }
 
-// ---- Rendering ----
-fn render(win: u32, has_capture: bool, pressed: Option<usize>) {
-    window::fill_rect(win, 0, 0, WIN_W, WIN_H, BG);
-
-    // Title
-    window::draw_text_ex(win, 20, 16, TEXT, window::FONT_BOLD, 18, "Screenshot");
-    window::draw_text_ex(
-        win,
-        20,
-        42,
-        TEXT_DIM,
-        0,
-        13,
-        "Capture the screen or a selection.",
-    );
-
-    // Divider
-    window::fill_rect(win, 20, 68, WIN_W - 40, 1, BORDER);
-
-    // Buttons
-    for (i, btn) in BTNS.iter().enumerate() {
-        // Skip "Save" if no capture, skip "Selection" (not yet implemented)
-        let enabled = match i {
-            0 => true,        // Full Screen always enabled
-            1 => false,       // Selection not yet implemented
-            2 => has_capture, // Save only when capture exists
-            _ => false,
-        };
-
-        let is_pressed = pressed == Some(i);
-        let bg = if !enabled {
-            0xFF555555
-        } else if is_pressed {
-            BTN_BG_H
-        } else {
-            BTN_BG
-        };
-        let tc = if !enabled { TEXT_DIM } else { BTN_TEXT };
-
-        window::fill_rounded_rect(win, btn.x, btn.y, btn.w as u16, btn.h as u16, 8, bg);
-        let (tw, th) = window::font_measure(0, 13, btn.label);
-        let tx = btn.x + (btn.w - tw as i16) / 2;
-        let ty = btn.y + (btn.h - th as i16) / 2;
-        window::draw_text_ex(win, tx, ty, tc, 0, 13, btn.label);
-    }
-
-    // Status
-    if has_capture {
-        window::draw_text_ex(
-            win,
-            20,
-            172,
-            TEXT_DIM,
-            0,
-            11,
-            "Screenshot captured. Click Save to export as PNG.",
-        );
-    }
-}
-
-fn hit_test(mx: i16, my: i16) -> Option<usize> {
-    for (i, btn) in BTNS.iter().enumerate() {
-        if mx >= btn.x && mx < btn.x + btn.w && my >= btn.y && my < btn.y + btn.h {
-            return Some(i);
-        }
-    }
-    None
-}
-
-// ---- Main ----
-fn main() {
-    let win = window::create_ex(
-        "Screenshot",
-        200,
-        200,
-        WIN_W,
-        WIN_H,
-        window::WIN_FLAG_NOT_RESIZABLE,
-    );
-    if win == u32::MAX {
+/// Step aside, wait for the chosen delay, take the picture and come back.
+fn start_capture() {
+    let a = app();
+    if a.timer != 0 {
         return;
     }
-
-    let mut mb = window::MenuBarBuilder::new()
-        .menu("Screenshot")
-        .item(100, "About Screenshot", 0)
-        .separator()
-        .item(199, "Quit", 0)
-        .end_menu()
-        .menu("Capture")
-        .item(200, "Full Screen", 0)
-        .end_menu();
-    window::set_menu(win, mb.build());
-
-    let mut capture: Option<(u32, u32, Vec<u32>)> = None;
-    let mut pressed: Option<usize> = None;
-    let mut event = [0u32; 5];
-    let mut dirty = true;
-
-    loop {
-        let t0 = sys::uptime_ms();
-        while window::get_event(win, &mut event) == 1 {
-            match event[0] {
-                window::EVENT_MOUSE_DOWN => {
-                    let mx = event[1] as i16;
-                    let my = event[2] as i16;
-                    pressed = hit_test(mx, my);
-                    dirty = true;
-                }
-                window::EVENT_MOUSE_UP => {
-                    if let Some(idx) = pressed {
-                        match idx {
-                            0 => {
-                                // Full Screen capture
-                                // Hide window, wait, capture, show again
-                                window::destroy(win);
-                                process::sleep(50); // ~500ms at 100Hz
-
-                                if let Some(cap) = capture_screen() {
-                                    capture = Some(cap);
-                                }
-
-                                // Recreate window
-                                let new_win = window::create_ex(
-                                    "Screenshot",
-                                    200,
-                                    200,
-                                    WIN_W,
-                                    WIN_H,
-                                    window::WIN_FLAG_NOT_RESIZABLE,
-                                );
-                                if new_win == u32::MAX {
-                                    return;
-                                }
-                                // Re-set menu
-                                let mut mb2 = window::MenuBarBuilder::new()
-                                    .menu("Screenshot")
-                                    .item(100, "About Screenshot", 0)
-                                    .separator()
-                                    .item(199, "Quit", 0)
-                                    .end_menu()
-                                    .menu("Capture")
-                                    .item(200, "Full Screen", 0)
-                                    .end_menu();
-                                window::set_menu(new_win, mb2.build());
-
-                                render(new_win, capture.is_some(), None);
-                                window::present(new_win);
-                                // Note: we can't update win since it's immutable in the loop
-                                // We need to restructure... let's use a simpler approach
-                                // and just return to let the event loop use the new window
-                                // Actually, we need to restart the main loop.
-                                // For simplicity, let's capture without destroying the window.
-                            }
-                            2 => {
-                                // Save
-                                if let Some((w, h, ref pixels)) = capture {
-                                    save_png(w, h, pixels);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    pressed = None;
-                    dirty = true;
-                }
-                window::EVENT_MENU_ITEM => {
-                    match event[1] {
-                        100 | 0xFFF0 => {
-                            anyos_std::ui::dialog::show_info(
-                                win,
-                                "About Screenshot",
-                                "Screenshot\nVersion 1.0\n\nCaptures the screen.\nPart of anyOS.",
-                            );
-                        }
-                        199 | 0xFFF2 => {
-                            window::destroy(win);
-                            return;
-                        }
-                        200 => {
-                            // Full screen via menu — capture immediately
-                            if let Some(cap) = capture_screen() {
-                                capture = Some(cap);
-                                dirty = true;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                window::EVENT_WINDOW_CLOSE => {
-                    window::destroy(win);
-                    return;
-                }
-                _ => {}
-            }
+    a.win.minimize();
+    a.timer = ui::set_timer(HIDE_MS + a.delay * 1000, || {
+        ui::kill_timer(app().timer);
+        app().timer = 0;
+        let taken = capture_screen().map(|(width, height, pixels)| Picture {
+            width,
+            height,
+            pixels,
+        });
+        // A minimized window returns through the Dock only, so open a new one.
+        let old = core::mem::replace(app(), build(app().delay));
+        let failed = taken.is_none();
+        app().picture = taken.or(old.picture);
+        old.win.destroy();
+        show_picture();
+        if failed {
+            app().status.set_text(i18n::t("The screen could not be captured."));
         }
+    });
+}
 
-        if dirty {
-            render(win, capture.is_some(), pressed);
-            window::present(win);
-            dirty = false;
-        }
-        let elapsed = sys::uptime_ms().wrapping_sub(t0);
-        if elapsed < 16 {
-            process::sleep(16 - elapsed);
-        }
+fn show_picture() {
+    let a = app();
+    a.save.set_enabled(a.picture.is_some());
+    a.hint.set_visible(a.picture.is_none());
+    if let Some(p) = &a.picture {
+        a.preview.set_pixels(&p.pixels, p.width, p.height);
+        a.status
+            .set_text(&anyos_std::format!("{} × {}", p.width, p.height));
     }
+}
+
+fn build(delay: u32) -> AppState {
+    let win = ui::Window::new(i18n::t("Screenshot"), -1, -1, WIN_W, WIN_H);
+    let tc = ui::theme::colors();
+
+    let footer = form::footer(&win);
+    let shoot = form::action(&footer, i18n::t("Take Picture"), 140, ui::DOCK_RIGHT);
+    form::primary(&shoot);
+    let save = form::action(&footer, i18n::t("Save As..."), 130, ui::DOCK_RIGHT);
+    let status = form::status(&footer);
+
+    let options = ui::View::new();
+    options.set_dock(ui::DOCK_TOP);
+    options.set_size(WIN_W, 54);
+    options.set_color(tc.window_bg);
+    win.add(&options);
+    let caption = ui::Label::new(i18n::t("Delay"));
+    caption.set_position(24, 19);
+    caption.set_size(110, 20);
+    caption.set_text_color(tc.text);
+    options.add(&caption);
+    let choice = ui::SegmentedControl::new(&anyos_std::format!(
+        "{}|3 s|10 s",
+        i18n::t("None")
+    ));
+    choice.set_position(140, 13);
+    choice.set_size(240, 28);
+    choice.set_state(match delay {
+        3 => 1,
+        10 => 2,
+        _ => 0,
+    });
+    choice.on_active_changed(|e| app().delay = [0, 3, 10][(e.index as usize).min(2)]);
+    options.add(&choice);
+
+    let stage = ui::View::new();
+    stage.set_dock(ui::DOCK_FILL);
+    stage.set_margin(24, 0, 24, 0);
+    stage.set_color(tc.card_bg);
+    stage.set_style(ui::STYLE_RADIUS, 10);
+    win.add(&stage);
+    let hint = ui::Label::new(i18n::t("Take a picture of the whole screen."));
+    hint.set_dock(ui::DOCK_FILL);
+    hint.set_text_align(ui::TEXT_ALIGN_CENTER);
+    hint.set_text_color(tc.text_secondary);
+    let preview = ui::ImageView::new(WIN_W - 72, WIN_H - 160);
+    preview.set_dock(ui::DOCK_FILL);
+    preview.set_margin(12, 12, 12, 12);
+    preview.set_scale_mode(ui::SCALE_FIT);
+    stage.add(&hint);
+    stage.add(&preview);
+
+    let mut menu = ui::MenuBarBuilder::new()
+        .menu(i18n::t("File"))
+        .item(1, i18n::t("Take Picture"), 0)
+        .item(2, i18n::t("Save As..."), 0)
+        .separator()
+        .item(3, i18n::t("Quit"), 0)
+        .end_menu();
+    ui::MenuBar::set(win.id(), menu.build()).on_item(|e| match e.item_id {
+        1 => start_capture(),
+        2 => save_picture(),
+        3 => ui::quit(),
+        _ => {}
+    });
+    shoot.on_click(|_| start_capture());
+    save.on_click(|_| save_picture());
+    win.on_close(|_| ui::quit());
+
+    AppState {
+        win,
+        preview,
+        hint,
+        status,
+        save,
+        delay,
+        timer: 0,
+        picture: None,
+    }
+}
+
+fn main() {
+    if !ui::init() {
+        return;
+    }
+    i18n::init();
+    let state = build(0);
+    unsafe {
+        APP = Some(state);
+    }
+    show_picture();
+    ui::run();
 }

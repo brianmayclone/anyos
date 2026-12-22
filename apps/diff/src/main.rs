@@ -1791,7 +1791,7 @@ fn populate_grid(s: &AppState) {
 }
 
 fn update_labels(s: &AppState) {
-    let stats = anyos_std::format!("{}A {}D {}C", s.num_added, s.num_deleted, s.num_changed);
+    let stats = anyos_std::format!("+{}  −{}  ~{}", s.num_added, s.num_deleted, s.num_changed);
     s.stats_label.set_text(&stats);
 
     let left_name = if s.left_path.is_empty() {
@@ -1808,7 +1808,7 @@ fn update_labels(s: &AppState) {
     let rmod = if s.right_modified { "*" } else { "" };
 
     let status = anyos_std::format!(
-        "{}A {}D {}C  |  {}{} vs {}{}  |  {} {}",
+        "+{}  −{}  ~{}  |  {}{} vs {}{}  |  {} {}",
         s.num_added,
         s.num_deleted,
         s.num_changed,
@@ -3211,84 +3211,84 @@ fn main() {
     let btn_open_right = toolbar.add_icon_button("");
     btn_open_right.set_size(34, 28);
     btn_open_right.set_system_icon("folder-open", IconType::Outline, ic, isz);
-    btn_open_right.set_tooltip("Open Right");
+    btn_open_right.set_tooltip(i18n::t("Open Right"));
 
     let btn_refresh = toolbar.add_icon_button("");
     btn_refresh.set_size(34, 28);
     btn_refresh.set_system_icon("refresh", IconType::Outline, ic, isz);
-    btn_refresh.set_tooltip("Reload");
+    btn_refresh.set_tooltip(i18n::t("Reload"));
 
     toolbar.add_separator();
 
     let btn_undo = toolbar.add_icon_button("");
     btn_undo.set_size(34, 28);
     btn_undo.set_system_icon("arrow-back-up", IconType::Outline, ic, isz);
-    btn_undo.set_tooltip("Undo");
+    btn_undo.set_tooltip(i18n::t("Undo"));
 
     let btn_redo = toolbar.add_icon_button("");
     btn_redo.set_size(34, 28);
     btn_redo.set_system_icon("arrow-forward-up", IconType::Outline, ic, isz);
-    btn_redo.set_tooltip("Redo");
+    btn_redo.set_tooltip(i18n::t("Redo"));
 
     toolbar.add_separator();
 
     let btn_prev = toolbar.add_icon_button("");
     btn_prev.set_size(34, 28);
     btn_prev.set_system_icon("chevrons-left", IconType::Outline, ic, isz);
-    btn_prev.set_tooltip("Previous Hunk");
+    btn_prev.set_tooltip(i18n::t("Previous Hunk"));
 
     let btn_next = toolbar.add_icon_button("");
     btn_next.set_size(34, 28);
     btn_next.set_system_icon("chevrons-right", IconType::Outline, ic, isz);
-    btn_next.set_tooltip("Next Hunk");
+    btn_next.set_tooltip(i18n::t("Next Hunk"));
 
     toolbar.add_separator();
 
     let btn_merge_right = toolbar.add_icon_button("");
     btn_merge_right.set_size(34, 28);
     btn_merge_right.set_system_icon("arrow-bar-to-right", IconType::Outline, ic, isz);
-    btn_merge_right.set_tooltip("Merge Right");
+    btn_merge_right.set_tooltip(i18n::t("Merge Right"));
 
     let btn_merge_left = toolbar.add_icon_button("");
     btn_merge_left.set_size(34, 28);
     btn_merge_left.set_system_icon("arrow-bar-to-left", IconType::Outline, ic, isz);
-    btn_merge_left.set_tooltip("Merge Left");
+    btn_merge_left.set_tooltip(i18n::t("Merge Left"));
 
     let btn_del_left = toolbar.add_icon_button("");
     btn_del_left.set_size(34, 28);
     btn_del_left.set_system_icon("trash", IconType::Outline, tc.destructive, isz);
-    btn_del_left.set_tooltip("Delete Left");
+    btn_del_left.set_tooltip(i18n::t("Delete Left"));
 
     let btn_del_right = toolbar.add_icon_button("");
     btn_del_right.set_size(34, 28);
     btn_del_right.set_system_icon("trash", IconType::Outline, tc.destructive, isz);
-    btn_del_right.set_tooltip("Delete Right");
+    btn_del_right.set_tooltip(i18n::t("Delete Right"));
 
     toolbar.add_separator();
 
     let btn_save_left = toolbar.add_icon_button("");
     btn_save_left.set_size(34, 28);
     btn_save_left.set_system_icon("device-floppy", IconType::Outline, ic, isz);
-    btn_save_left.set_tooltip("Save Left");
+    btn_save_left.set_tooltip(i18n::t("Save Left"));
 
     let btn_save_right = toolbar.add_icon_button("");
     btn_save_right.set_size(34, 28);
     btn_save_right.set_system_icon("device-floppy", IconType::Outline, ic, isz);
-    btn_save_right.set_tooltip("Save Right");
+    btn_save_right.set_tooltip(i18n::t("Save Right"));
 
     toolbar.add_separator();
 
     let btn_font_up = toolbar.add_icon_button("A+");
     btn_font_up.set_size(34, 28);
-    btn_font_up.set_tooltip("Increase Font Size");
+    btn_font_up.set_tooltip(i18n::t("Increase Font Size"));
 
     let btn_font_down = toolbar.add_icon_button("A-");
     btn_font_down.set_size(34, 28);
-    btn_font_down.set_tooltip("Decrease Font Size");
+    btn_font_down.set_tooltip(i18n::t("Decrease Font Size"));
 
     toolbar.add_separator();
 
-    let stats_label = toolbar.add_label("0A 0D 0C");
+    let stats_label = toolbar.add_label("+0  −0  ~0");
 
     win.add(&toolbar);
 
@@ -3487,14 +3487,14 @@ fn main() {
         anyui::ColumnDef::new("#")
             .width(50)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Left").width(330),
+        anyui::ColumnDef::new(i18n::t("Left")).width(330),
         anyui::ColumnDef::new(" ")
             .width(50)
             .align(anyui::ALIGN_CENTER),
         anyui::ColumnDef::new("#")
             .width(50)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Right").width(330),
+        anyui::ColumnDef::new(i18n::t("Right")).width(330),
     ]);
     // ── Context menu on grid ──
     let ctx_menu = anyui::ContextMenu::new(

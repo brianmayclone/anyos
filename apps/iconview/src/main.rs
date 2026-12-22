@@ -90,7 +90,7 @@ fn parse_icon_names(pak: &[u8]) -> Vec<UniqueIcon> {
     let entry_size = 16usize;
 
     // Pre-allocate to avoid repeated Vec growth
-    icons.reserve(total / 2 + 1);
+    icons.reserve(total);
 
     for i in 0..total {
         let off = index_base + i * entry_size;
@@ -100,7 +100,8 @@ fn parse_icon_names(pak: &[u8]) -> Vec<UniqueIcon> {
 
         let name_off = u32_le(&pak[off..off + 4]) as usize;
         let name_len = u16_le(&pak[off + 4..off + 6]) as usize;
-        let icon_type = pak[off + 6];
+        // Position decides the style: filled entries come first.
+        let filled = i < filled_count;
 
         let abs_name = names_offset + name_off;
         if abs_name + name_len > pak.len() {
@@ -108,24 +109,11 @@ fn parse_icon_names(pak: &[u8]) -> Vec<UniqueIcon> {
         }
 
         if let Ok(name_str) = core::str::from_utf8(&pak[abs_name..abs_name + name_len]) {
-            let mut merged = false;
-            if let Some(last) = icons.last_mut() {
-                if last.name.as_str() == name_str {
-                    if icon_type == 0 {
-                        last.has_filled = true;
-                    } else {
-                        last.has_outline = true;
-                    }
-                    merged = true;
-                }
-            }
-            if !merged {
-                icons.push(UniqueIcon {
-                    name: String::from(name_str),
-                    has_filled: icon_type == 0,
-                    has_outline: icon_type != 0,
-                });
-            }
+            icons.push(UniqueIcon {
+                name: String::from(name_str),
+                has_filled: filled,
+                has_outline: !filled,
+            });
         }
 
         // Yield every 500 entries to avoid starving other tasks
@@ -134,20 +122,16 @@ fn parse_icon_names(pak: &[u8]) -> Vec<UniqueIcon> {
         }
     }
 
-    // Sort alphabetically (insertion sort with yields)
-    let len = icons.len();
-    for i in 1..len {
-        let mut j = i;
-        while j > 0 && icons[j - 1].name.as_str() > icons[j].name.as_str() {
-            icons.swap(j - 1, j);
-            j -= 1;
+    icons.sort_by(|a, b| a.name.cmp(&b.name));
+    // One cell per name, no matter how many styles it has.
+    icons.dedup_by(|next, kept| {
+        let same = next.name == kept.name;
+        if same {
+            kept.has_filled |= next.has_filled;
+            kept.has_outline |= next.has_outline;
         }
-        // Yield every 200 iterations
-        if i % 200 == 0 {
-            anyos_std::process::yield_cpu();
-        }
-    }
-
+        same
+    });
     icons
 }
 
@@ -230,10 +214,11 @@ fn select_cell(cell_idx: usize) {
         let total = s.all_icons.len();
         let matched = matches.len();
         s.status_label.set_text(&anyos_std::format!(
-            "Selected: {} | {} of {} icons",
+            "{}  ·  {} / {} {}",
             name,
             matched,
-            total
+            total,
+            i18n::t("icons")
         ));
         s.selected_icon_name = name;
     }
@@ -260,16 +245,7 @@ fn filter_icons(s: &AppState) -> Vec<(usize, u32)> {
         }
     }
 
-    // Sort by score descending (insertion sort)
-    let len = matches.len();
-    for i in 1..len {
-        let mut j = i;
-        while j > 0 && matches[j].1 > matches[j - 1].1 {
-            matches.swap(j - 1, j);
-            j -= 1;
-        }
-    }
-
+    matches.sort_by(|a, b| b.1.cmp(&a.1));
     matches
 }
 
@@ -299,7 +275,7 @@ fn init_tick() {
 
         let label = anyui::Label::new("");
         label.set_size(CELL_W, 28);
-        label.set_text_color(0xFFA0A0A0);
+        label.set_text_color(anyui::theme::colors().text_secondary);
         label.set_font_size(10);
         label.set_text_align(anyui::TEXT_ALIGN_CENTER);
         container.add(&label);
@@ -317,7 +293,8 @@ fn init_tick() {
     }
 
     s.status_label.set_text(&anyos_std::format!(
-        "Loading... {}/{}",
+        "{} {}/{}",
+        i18n::t("Loading..."),
         s.cells.len(),
         MAX_DISPLAY
     ));
@@ -374,16 +351,15 @@ fn refresh_display() {
     let rows = ((display_count as u32) + cols - 1) / cols;
     s.flow.set_size(900, rows * (CELL_H + 4) + 16);
 
-    let total = s.all_icons.len();
     let matched = matches.len();
     let status = if matched <= display_count {
-        anyos_std::format!("{} icons", matched)
+        anyos_std::format!("{} {}", matched, i18n::t("icons"))
     } else {
         anyos_std::format!(
-            "Showing {} of {} matches ({} total)",
+            "{} / {} {}",
             display_count,
             matched,
-            total
+            i18n::t("icons")
         )
     };
     s.status_label.set_text(&status);
@@ -456,11 +432,11 @@ fn main() {
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
     toolbar.set_size(900, 36);
-    toolbar.set_color(0xFF252526);
+    toolbar.set_color(anyui::theme::colors().toolbar_bg);
     toolbar.set_padding(4, 4, 4, 4);
 
     let search = anyui::SearchField::new();
-    search.set_size(300, 28);
+    search.set_size(260, 28);
     search.set_placeholder(i18n::t("Search icons..."));
     toolbar.add(&search);
 
@@ -473,24 +449,25 @@ fn main() {
         i18n::t("Both")
     );
     let seg = anyui::SegmentedControl::new(&seg_str);
-    seg.set_size(200, 28);
+    seg.set_size(240, 28);
     seg.set_state(2);
     toolbar.add(&seg);
 
     toolbar.add_separator();
 
     let color_label = toolbar.add_label(i18n::t("Color:"));
-    color_label.set_size(42, 28);
+    color_label.set_size(56, 28);
+    color_label.set_text_align(anyui::TEXT_ALIGN_CENTER);
 
     let color_well = anyui::ColorWell::new();
     color_well.set_size(28, 28);
-    color_well.set_selected_color(0xFFE0E0E0);
+    color_well.set_selected_color(anyui::theme::colors().text);
     toolbar.add(&color_well);
 
     toolbar.add_separator();
 
-    let btn_copy = toolbar.add_icon_button("Copy Name");
-    btn_copy.set_size(88, 28);
+    let btn_copy = toolbar.add_icon_button(i18n::t("Copy Name"));
+    btn_copy.set_size(130, 28);
 
     win.add(&toolbar);
 
@@ -509,19 +486,19 @@ fn main() {
     let status_bar = anyui::View::new();
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(900, 24);
-    status_bar.set_color(0xFF1E1E1E);
+    status_bar.set_color(anyui::theme::colors().window_bg);
 
-    let status_label = anyui::Label::new("Loading...");
+    let status_label = anyui::Label::new(i18n::t("Loading..."));
     status_label.set_position(8, 4);
     status_label.set_size(800, 16);
-    status_label.set_text_color(0xFF808080);
+    status_label.set_text_color(anyui::theme::colors().text_secondary);
     status_bar.add(&status_label);
 
     win.add(&status_bar);
 
     let scroll = anyui::ScrollView::new();
     scroll.set_dock(anyui::DOCK_FILL);
-    scroll.set_color(0xFF1E1E1E);
+    scroll.set_color(anyui::theme::colors().window_bg);
 
     let flow = anyui::FlowPanel::new();
     flow.set_size(900, 600);
@@ -539,7 +516,7 @@ fn main() {
             flow,
             all_icons,
             cells: Vec::new(),
-            current_color: 0xFFE0E0E0,
+            current_color: anyui::theme::colors().text,
             icon_mode: 2,
             search_query: String::new(),
             selected_cell: None,
@@ -579,7 +556,7 @@ fn main() {
             anyui::clipboard_set(name.as_str());
             app()
                 .status_label
-                .set_text(&anyos_std::format!("Copied: {}", name));
+                .set_text(&anyos_std::format!("{}: {}", i18n::t("Copied"), name));
         }
     });
 

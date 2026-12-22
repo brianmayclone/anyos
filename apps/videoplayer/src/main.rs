@@ -172,9 +172,25 @@ fn main() {
     let args = anyos_std::process::args(&mut args_buf).trim();
     let bench = args.split_whitespace().next() == Some("--bench");
     let path = if bench { args[7..].trim_start() } else { args }.trim_matches('"');
-    if path.is_empty() {
-        return error(bench, "videoplayer [--bench] <video>");
+    if !anyui::init() {
+        return error(bench, "window system unavailable");
     }
+    anyos_std::i18n::init();
+    // Started without a video, for example from Applications: ask for one.
+    let chosen;
+    let path = if !path.is_empty() {
+        path
+    } else if bench {
+        return error(bench, "videoplayer [--bench] <video>");
+    } else {
+        match anyui::FileDialog::open_file() {
+            Some(file) => {
+                chosen = file;
+                chosen.as_str()
+            }
+            None => return,
+        }
+    };
     let Ok(file) = fs::File::open(path) else {
         return error(bench, "cannot read file");
     };
@@ -187,11 +203,6 @@ fn main() {
     let (Some(front), Some(back)) = (buffer(len as usize), buffer(len as usize)) else {
         return error(bench, "insufficient memory");
     };
-    if !anyui::init() {
-        return error(bench, "window system unavailable");
-    }
-    anyos_std::i18n::init();
-
     let (scr_w, scr_h) = anyui::screen_size();
     let (scr_w, scr_h) = if scr_w == 0 || scr_h == 0 {
         (1024, 768)
@@ -220,18 +231,18 @@ fn main() {
     let controls = anyui::View::new();
     controls.set_dock(anyui::DOCK_BOTTOM);
     controls.set_size(win_w, CONTROLS_H);
-    controls.set_color(0xFF2A2A2A);
+    controls.set_color(anyui::theme::colors().toolbar_bg);
 
     let lbl_status = anyui::Label::new("||");
     lbl_status.set_position(8, 8);
     lbl_status.set_size(20, 16);
-    lbl_status.set_text_color(0xFFE6E6E6);
+    lbl_status.set_text_color(anyui::theme::colors().text);
     controls.add(&lbl_status);
 
     let lbl_time = anyui::Label::new("0:00 / 0:00");
     lbl_time.set_position(28, 8);
     lbl_time.set_size(126, 16);
-    lbl_time.set_text_color(0xFF888888);
+    lbl_time.set_text_color(anyui::theme::colors().text_secondary);
     controls.add(&lbl_time);
 
     let progress = anyui::ProgressBar::new(0);

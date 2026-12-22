@@ -1296,10 +1296,29 @@ fn main() {
     libanyui_client::init();
     anyos_std::i18n::init();
     let window =
-        libanyui_client::Window::new(anyos_std::i18n::t("GL Demo - Phong + RT"), 80, 60, 520, 460);
+        libanyui_client::Window::new(anyos_std::i18n::t("GL Demo - Phong + RT"), -1, -1, 700, 540);
 
-    // Canvas fills the entire window client area
-    let canvas = libanyui_client::Canvas::new(500, 400);
+    // Switches live in their own bar, the picture fills the rest.
+    let bar = libanyui_client::View::new();
+    bar.set_dock(libanyui_client::DOCK_TOP);
+    bar.set_size(700, 44);
+    bar.set_color(libanyui_client::theme::colors().toolbar_bg);
+    window.add(&bar);
+    let switch = |x: i32, title: &str, on: bool| {
+        let toggle = libanyui_client::Toggle::new(on);
+        toggle.set_position(x, 10);
+        toggle.set_size(40, 24);
+        bar.add(&toggle);
+        let label = libanyui_client::Label::new(anyos_std::i18n::t(title));
+        label.set_position(x + 46, 14);
+        label.set_size(78, 18);
+        label.set_text_color(libanyui_client::theme::colors().text);
+        label.set_font_size(13);
+        bar.add(&label);
+        toggle
+    };
+
+    let canvas = libanyui_client::Canvas::new(700, 460);
     canvas.set_interactive(true);
     canvas.set_dock(libanyui_client::DOCK_FILL);
     window.add(&canvas);
@@ -1329,29 +1348,14 @@ fn main() {
 
     // HW/SW toggle (overlaid on canvas)
     let hw_available = gl::has_hw_backend();
-    let hw_label = libanyui_client::Label::new("HW");
-    hw_label.set_position(10, 6);
-    hw_label.set_text_color(0xFFCCCCCC);
-    hw_label.set_font_size(13);
-    window.add(&hw_label);
-
-    let hw_toggle = libanyui_client::Toggle::new(gl::get_hw_backend());
+    let hw_toggle = switch(12, "GPU", gl::get_hw_backend());
     hw_toggle.set_enabled(hw_available);
-    hw_toggle.set_position(40, 4);
     hw_toggle.on_checked_changed(|e| {
         gl::set_hw_backend(e.checked);
         anyos_std::println!("gldemo: hardware active={}", gl::get_hw_backend());
     });
-    window.add(&hw_toggle);
 
-    let rt_label = libanyui_client::Label::new("RT");
-    rt_label.set_position(80, 6);
-    rt_label.set_text_color(0xFFCCCCCC);
-    rt_label.set_font_size(13);
-    window.add(&rt_label);
-
-    let rt_toggle = libanyui_client::Toggle::new(false);
-    rt_toggle.set_position(108, 4);
+    let rt_toggle = switch(130, "Reflections", false);
     rt_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.raytrace_enabled = e.checked;
@@ -1360,31 +1364,15 @@ fn main() {
             e.checked, if gl::get_hw_backend() { "GPU" } else { "CPU" }
         );
     });
-    window.add(&rt_toggle);
 
-    let shadow_label = libanyui_client::Label::new("Shadow");
-    shadow_label.set_position(148, 6);
-    shadow_label.set_text_color(0xFFCCCCCC);
-    shadow_label.set_font_size(13);
-    window.add(&shadow_label);
-
-    let shadow_toggle = libanyui_client::Toggle::new(true);
-    shadow_toggle.set_position(200, 4);
+    let shadow_toggle = switch(266, "Shadows", true);
     shadow_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.shadows_enabled = e.checked;
         anyos_std::println!("gldemo: shadows enabled={}", e.checked);
     });
-    window.add(&shadow_toggle);
 
-    let fps_log_label = libanyui_client::Label::new("FPS");
-    fps_log_label.set_position(240, 6);
-    fps_log_label.set_text_color(0xFFCCCCCC);
-    fps_log_label.set_font_size(13);
-    window.add(&fps_log_label);
-
-    let fps_log_toggle = libanyui_client::Toggle::new(fps_serial_log_default);
-    fps_log_toggle.set_position(270, 4);
+    let fps_log_toggle = switch(390, "FPS log", fps_serial_log_default);
     fps_log_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.fps_serial_log = e.checked;
@@ -1393,7 +1381,6 @@ fn main() {
             if e.checked { "enabled" } else { "disabled" }
         );
     });
-    window.add(&fps_log_toggle);
 
     // ── Compile shaders ──────────────────────────────────────────────────
     let main_vs = gl::create_shader(gl::GL_VERTEX_SHADER);
@@ -1718,8 +1705,8 @@ fn main() {
 
     // ── Boing Ball button ─────────────────────────────────────────────────
     let boing_btn = libanyui_client::Button::new("Boing!");
-    boing_btn.set_position(356, 2);
-    boing_btn.set_size(60, 22);
+    boing_btn.set_position(524, 8);
+    boing_btn.set_size(80, 28);
     boing_btn.on_click(move |_| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.boing_active = true;
@@ -1760,26 +1747,26 @@ fn main() {
         let spin = speed * 0.8;
         gl::physics_set_angular_velocity(s.phys_boing, spin * 0.3, spin, spin * 0.2);
     });
-    window.add(&boing_btn);
+    bar.add(&boing_btn);
 
     // ── Zoom buttons ──────────────────────────────────────────────────────
     let zoom_in_btn = libanyui_client::Button::new("+");
-    zoom_in_btn.set_position(420, 2);
-    zoom_in_btn.set_size(28, 22);
+    zoom_in_btn.set_position(652, 8);
+    zoom_in_btn.set_size(34, 28);
     zoom_in_btn.on_click(move |_| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.camera_dist = (s.camera_dist - 0.5).max(1.5);
     });
-    window.add(&zoom_in_btn);
+    bar.add(&zoom_in_btn);
 
-    let zoom_out_btn = libanyui_client::Button::new("-");
-    zoom_out_btn.set_position(452, 2);
-    zoom_out_btn.set_size(28, 22);
+    let zoom_out_btn = libanyui_client::Button::new("−");
+    zoom_out_btn.set_position(612, 8);
+    zoom_out_btn.set_size(34, 28);
     zoom_out_btn.on_click(move |_| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.camera_dist = (s.camera_dist + 0.5).min(12.0);
     });
-    window.add(&zoom_out_btn);
+    bar.add(&zoom_out_btn);
 
     // ── Store render state ───────────────────────────────────────────────
     unsafe {

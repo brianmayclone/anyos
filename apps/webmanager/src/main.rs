@@ -40,7 +40,7 @@ impl SiteConfig {
     fn new_default(filename: &str) -> Self {
         SiteConfig {
             filename: String::from(filename),
-            name: String::from("New Site"),
+            name: String::from(i18n::t("New Site")),
             port: 80,
             ssl: false,
             ssl_port: 443,
@@ -298,7 +298,7 @@ fn reload_httpd() {
 fn refresh_tree() {
     let s = app();
     s.tree.clear();
-    s.sites_root = s.tree.add_root("Sites");
+    s.sites_root = s.tree.add_root(i18n::t("Websites"));
     s.tree.set_expanded(s.sites_root, true);
     s.tree.set_node_style(s.sites_root, ui::STYLE_BOLD);
 
@@ -424,7 +424,7 @@ fn update_status() {
     }
 
     let ports_str = if ports.is_empty() {
-        String::from("none")
+        String::from("–")
     } else {
         let mut s = String::new();
         for (i, p) in ports.iter().enumerate() {
@@ -437,8 +437,14 @@ fn update_status() {
     };
 
     let text = format!(
-        "  httpd: {} | {} site(s), {} enabled | Ports: {}",
-        status_str, site_count, enabled_count, ports_str
+        "  {}: {}  ·  {}: {}  ·  {}: {}  ·  Ports: {}",
+        i18n::t("Web server"),
+        status_str,
+        i18n::t("Websites"),
+        site_count,
+        i18n::t("Enabled"),
+        enabled_count,
+        ports_str
     );
     s.status_label.set_text(&text);
 }
@@ -501,7 +507,7 @@ fn main() {
     //  Status bar (DOCK_BOTTOM)
     // ═══════════════════════════════════════════════════════════════
 
-    let status_label = ui::Label::new("  httpd: checking...");
+    let status_label = ui::Label::new("");
     status_label.set_dock(ui::DOCK_BOTTOM);
     status_label.set_size(WIN_W, 24);
     status_label.set_color(ui::theme::darken(tc.window_bg, 5));
@@ -560,7 +566,7 @@ fn main() {
     title_label.set_position(16, 8);
     title_label.set_size(300, 22);
     title_label.set_font_size(14);
-    title_label.set_text_color(tc.accent_hover);
+    title_label.set_text_color(tc.text);
     props_card.add(&title_label);
 
     // Form layout constants
@@ -605,16 +611,16 @@ fn main() {
     props_card.add(&lbl);
     let ssl_check = ui::Checkbox::new(i18n::t("Enable SSL"));
     ssl_check.set_position(field_x, y + 2);
-    ssl_check.set_size(100, 22);
+    ssl_check.set_size(150, 22);
     props_card.add(&ssl_check);
 
-    let ssl_port_lbl = ui::Label::new("SSL Port:");
-    ssl_port_lbl.set_position(field_x + 120, y + 4);
-    ssl_port_lbl.set_size(70, 20);
+    let ssl_port_lbl = ui::Label::new(i18n::t("SSL Port:"));
+    ssl_port_lbl.set_position(field_x + 160, y + 4);
+    ssl_port_lbl.set_size(80, 20);
     ssl_port_lbl.set_text_color(tc.text);
     props_card.add(&ssl_port_lbl);
     let ssl_port_field = ui::TextField::new();
-    ssl_port_field.set_position(field_x + 195, y);
+    ssl_port_field.set_position(field_x + 245, y);
     ssl_port_field.set_size(80, 26);
     ssl_port_field.set_placeholder("443");
     ssl_port_field.set_enabled(false);
@@ -629,13 +635,13 @@ fn main() {
     props_card.add(&lbl);
     let root_field = ui::TextField::new();
     root_field.set_position(field_x, y);
-    root_field.set_size(field_w - 80, 26);
+    root_field.set_size(field_w - 118, 26);
     root_field.set_placeholder("/Users/Shared/www");
     props_card.add(&root_field);
 
     let btn_browse = ui::Button::new(i18n::t("Browse"));
-    btn_browse.set_position(field_x + (field_w as i32 - 70), y);
-    btn_browse.set_size(70, 26);
+    btn_browse.set_position(field_x + (field_w as i32 - 110), y);
+    btn_browse.set_size(110, 26);
     props_card.add(&btn_browse);
     y += row_h;
 
@@ -674,17 +680,17 @@ fn main() {
     rewrite_title.set_position(16, 8);
     rewrite_title.set_size(200, 20);
     rewrite_title.set_font_size(13);
-    rewrite_title.set_text_color(tc.accent_hover);
+    rewrite_title.set_text_color(tc.text);
     rewrite_header.add(&rewrite_title);
 
-    let btn_add_rule = ui::Button::new("+ Add");
-    btn_add_rule.set_position(340, 5);
-    btn_add_rule.set_size(70, 26);
+    let btn_add_rule = ui::Button::new(i18n::t("Add"));
+    btn_add_rule.set_position(250, 5);
+    btn_add_rule.set_size(110, 26);
     rewrite_header.add(&btn_add_rule);
 
-    let btn_del_rule = ui::Button::new("- Remove");
-    btn_del_rule.set_position(418, 5);
-    btn_del_rule.set_size(80, 26);
+    let btn_del_rule = ui::Button::new(i18n::t("Remove"));
+    btn_del_rule.set_position(368, 5);
+    btn_del_rule.set_size(100, 26);
     rewrite_header.add(&btn_del_rule);
 
     // Rewrite DataGrid
