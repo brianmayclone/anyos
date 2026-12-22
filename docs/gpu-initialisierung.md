@@ -170,6 +170,28 @@ die beiden ersten GSP-RM-Nachrichten. Die Übergabe an den GSP bleibt
 gesperrt, bis der Treiber DMA-Adressen und geschützte VRAM-Bereiche
 eindeutig zuweisen kann. Für NVENC fehlt außerdem das CFB7-Bildformat.
 
+#### Treiberkern als Modul
+
+Für Karten ab Turing entsteht ein zweiter Weg, der die handgeschriebenen
+Startstufen ablösen soll: NVIDIAs offene Ressourcenverwaltung und ihr
+Anzeigekern laufen unverändert als ladbares Modul. Die Dateien in
+[`drivers/gpu/nvidia/rm`](../drivers/gpu/nvidia/rm) verbinden sie mit den
+[Kerneldiensten für Module](../drivers/module/include/anyos_module.h).
+
+```bash
+scripts/build_nvidia_module.sh
+python3 tests/drivers/module_boot.py --log build/module.log
+python3 tests/drivers/module_boot.py --test nvidia-port --log build/port.log
+python3 tests/drivers/module_boot.py --module build/nvidia/nvidia.mod \
+  --expect 'display core ready' --log build/nvidia.log
+```
+
+Der zweite Befehl prüft die Kerneldienste, der dritte Sperren, Warteschlangen
+und Zeitgeber der Verbindungsschicht. Der letzte startet beide Kerne in einer
+VM ohne NVIDIA-Karte. Auf einer echten Karte ist das Modul noch nicht
+gelaufen. Es liegt nicht im Abbild. Der Kernel lädt nur Module, die
+`/System/etc/modules.conf` nennt. Der Starteintrag „Textmode“ übergeht sie.
+
 ## Reproduzieren
 
 ```sh

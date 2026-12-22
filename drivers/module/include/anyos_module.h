@@ -39,6 +39,8 @@ void ak_unmap(void *, uint64_t bytes);
 uint64_t ak_time_ns(void);
 uint64_t ak_calendar_us(void);
 void ak_spin_us(uint32_t us);
+/* Call this in every loop that waits with interrupts disabled. [irq] */
+void ak_relax(void);
 /* Give up the processor for at least this long, 0 only yields. */
 void ak_sleep_us(uint64_t us);
 
@@ -74,6 +76,13 @@ int ak_pci_write(const struct ak_pci *, unsigned offset, unsigned width, uint32_
  * interrupts disabled. */
 int ak_irq_open(const struct ak_pci *, void (*handler)(void *), void *arg);
 void ak_irq_close(const struct ak_pci *, int irq);
+
+/* The linear framebuffer in use, 0 without one. */
+struct ak_screen {
+	uint64_t address;
+	uint32_t width, height, pitch, depth; /* pitch in bytes, depth in bits */
+};
+int ak_screen(struct ak_screen *);
 
 /* Whole file, released with ak_free. */
 void *ak_file(const char *path, size_t *bytes);

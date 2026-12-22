@@ -8,6 +8,16 @@ Below are the upstream URLs and the commit hashes they were pinned to.
 | bearssl | https://www.bearssl.org/git/BearSSL | `3d9be2f60b7764e46836514bcd6e453abdfa864a` |
 | quake | https://github.com/id-Software/Quake | `bf4ac424ce754894ac8f1dae6a3981954bc9852d` |
 
+## NVIDIA kernel driver
+
+[`scripts/build_nvidia_module.sh`](../scripts/build_nvidia_module.sh)
+downloads the source of the
+[NVIDIA open GPU kernel modules 595.112.07](https://github.com/NVIDIA/open-gpu-kernel-modules/tree/595.112.07)
+and checks its SHA-256 sum. Only `src/nvidia`, `src/nvidia-modeset` and
+`src/common` are compiled, unmodified and under the MIT license. The Linux
+kernel files in `kernel-open` are not used. The GSP firmware has its own
+license, is not downloaded and is not part of the image.
+
 ## Fonts
 
 The fonts in `sysroot/System/fonts` are unmodified release files under the

@@ -17,6 +17,9 @@ static volatile unsigned rounds;
 static void partner(void *arg)
 {
 	check(arg == (void *)&rounds, "thread argument");
+	uint64_t flags;
+	__asm__ volatile("pushfq; popq %0" : "=r"(flags));
+	check(flags >> 9 & 1, "threads start with interrupts on");
 	for (int i = 0; i < 1000; i++) {
 		ak_down(ping, AK_FOREVER);
 		rounds++;
@@ -113,6 +116,9 @@ int anyos_module_init(void)
 	threads();
 	memory();
 	pci();
+	struct ak_screen screen;
+	check(ak_screen(&screen) && screen.address && screen.pitch >= screen.width * 4, "screen");
+	ak_relax();
 	ak_random(random, sizeof random);
 	check(random[0] && random[0] != random[1], "random numbers");
 	char *file = ak_file("/System/etc/modules.conf", &bytes);

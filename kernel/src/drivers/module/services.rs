@@ -33,6 +33,7 @@ macro_rules! exports {
 exports! {
     ak_log ak_alloc ak_free ak_pages_alloc ak_pages_free ak_ram ak_physical
     ak_map_pages ak_map_range ak_unmap ak_time_ns ak_calendar_us ak_spin_us
+    ak_relax ak_screen
     ak_sleep_us ak_thread ak_thread_id ak_cpu ak_cpus ak_cpu_hz
     ak_semaphore_new ak_semaphore_free ak_down ak_try_down ak_up
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
@@ -158,8 +159,15 @@ extern "C" fn ak_calendar_us() -> u64 {
 }
 fn spin_until(end: u64) {
     while pit::elapsed_100ns() < end {
-        core::hint::spin_loop();
+        ak_relax();
     }
+}
+/// The owner of a lock may wait for this processor to drop translations.
+extern "C" fn ak_relax() {
+    if !crate::arch::hal::interrupts_enabled() {
+        smp::poll_tlb_shootdown();
+    }
+    core::hint::spin_loop();
 }
 extern "C" fn ak_spin_us(us: u32) {
     // The first unit has partly passed already.
@@ -184,6 +192,8 @@ static STARTS: Spinlock<VecDeque<(Entry, usize)>> = Spinlock::new(VecDeque::new(
 
 /// All module threads are alike, so any new one may take any entry.
 extern "C" fn thread_main() {
+    // The context switch starts kernel threads with interrupts off.
+    crate::arch::hal::enable_interrupts();
     let next = STARTS.lock().pop_front();
     if let Some((entry, arg)) = next {
         entry(arg as *mut c_void);
@@ -424,6 +434,26 @@ unsafe extern "C" fn ak_irq_close(p: *const Pci, irq: i32) {
         pci_msi::disable_msi(&d, irq as u8);
     }
     line.handler.store(0, Ordering::Release);
+}
+
+#[repr(C)]
+struct Screen {
+    address: u64,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    depth: u32,
+}
+unsafe extern "C" fn ak_screen(out: *mut Screen) -> i32 {
+    let Some(fb) = crate::drivers::framebuffer::info() else { return 0 };
+    out.write(Screen {
+        address: fb.addr,
+        width: fb.width,
+        height: fb.height,
+        pitch: fb.pitch,
+        depth: fb.bpp.into(),
+    });
+    1
 }
 
 // ---- files, random numbers, user memory ----

@@ -2,7 +2,7 @@
 """Load kernel modules in a small anyOS guest (Linux/KVM, OVMF).
 
 The image holds the kernel, the given modules and their list, no user space.
-Without --module the service test in module_services.c is built and used.
+Without --module one of the tests below is built and used.
 """
 import argparse
 import os
@@ -18,17 +18,23 @@ sys.path.insert(0, str(ROOT / "tests/compat"))
 import vm_preview
 from vm_process import vm_process
 
-FLAGS = ["--target=x86_64-unknown-none", "-std=c11", "-O2", "-ffreestanding", "-fno-pic",
+FLAGS = ["--target=x86_64-unknown-none", "-std=gnu11", "-O2", "-ffreestanding", "-fno-pic",
          "-mno-red-zone", "-mgeneral-regs-only", "-mcmodel=kernel", "-fno-stack-protector",
          "-Wall", "-Wextra", "-Werror"]
 
 
-def service_test(work):
-    source = ROOT / "tests/drivers/module_services.c"
-    unlinked, module = work / "services.o", work / "services.mod"
-    subprocess.run(["clang", *FLAGS, "-I", ROOT / "drivers/module/include",
-                    "-c", source, "-o", unlinked], check=True)
-    subprocess.run(["ld", "-r", "-d", unlinked, "-o", module], check=True)
+TESTS = {"services": ["tests/drivers/module_services.c"],
+         "nvidia-port": ["tests/drivers/nvidia_port.c", "drivers/gpu/nvidia/rm/port.c"]}
+
+
+def compile_test(work, name):
+    objects = []
+    for i, source in enumerate(TESTS[name]):
+        objects.append(work / f"{i}.o")
+        subprocess.run(["clang", *FLAGS, "-I", ROOT / "drivers/module/include",
+                        "-c", ROOT / source, "-o", objects[-1]], check=True)
+    module = work / f"{name}.mod"
+    subprocess.run(["ld", "-r", "-d", *objects, "-o", module], check=True)
     return module
 
 
@@ -41,6 +47,11 @@ def build_image(work, build, modules, files):
         (store / (module.stem + ".mod")).write_bytes(module.read_bytes())
     names = "".join(module.stem + "\n" for module in modules)
     (sysroot / "System/etc/modules.conf").write_text("# test\n" + names)
+    console = sysroot / "System/bin/textmode_console"
+    console.parent.mkdir()
+    subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
+                    "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none", ROOT / "tests/drivers/idle.S",
+                    "-o", console], check=True)
     for item in files:
         source, _, target = item.partition("=")
         target = sysroot / target.lstrip("/")
@@ -61,6 +72,7 @@ def main():
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--module", type=Path, action="append", default=[])
+    parser.add_argument("--test", choices=TESTS, default="services")
     parser.add_argument("--file", action="append", default=[], metavar="SOURCE=TARGET")
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
     parser.add_argument("--memory", type=int, default=2048, help="MiB")
@@ -73,7 +85,7 @@ def main():
     args.log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
-        modules = args.module or [service_test(work)]
+        modules = args.module or [compile_test(work, args.test)]
         image = build_image(work, args.build, modules, args.file)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
                    "-m", str(args.memory), "-machine", "q35", "-display", "none", "-vga", "std",
