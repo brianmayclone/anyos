@@ -1196,12 +1196,42 @@ pub(super) fn delete_file(ptr: u64) -> Result<u64, u32> {
     Ok(1)
 }
 
-/// MoveFileExW on regular files within the WXE drive. Reuse the same
+/// Move a directory with its contents. Windows refuses to replace anything
+/// and to move a directory with open files below it.
+fn move_directory(old: &str, dst: u64) -> Result<u64, u32> {
+    use crate::fs::vfs::{self, FsError};
+    let new = edit_path(&read_wxe_string(dst, true).ok_or(87u32)?, true)?;
+    if old == new {
+        return Ok(1);
+    }
+    let inside = new.get(..old.len()).is_some_and(|p| p.eq_ignore_ascii_case(old));
+    if inside && new.as_bytes().get(old.len()) == Some(&b'/') {
+        return Err(5);
+    }
+    match vfs::lstat(&new) {
+        // Another spelling of the same name is a rename, not a conflict.
+        Ok(_) if !new.eq_ignore_ascii_case(old) => return Err(183),
+        Ok(_) | Err(FsError::NotFound) => {}
+        Err(e) => return Err(file_error(e)),
+    }
+    if sharing::open_below(old) {
+        return Err(5);
+    }
+    vfs::rename(old, &new).map_err(file_error)?;
+    Ok(1)
+}
+
+/// MoveFileExW within the WXE drive. Reuse the same
 /// permission checks and durable replacement path as ReplaceFileW.
 pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
     use crate::fs::vfs::{self, FsError};
     if dst == 0 || flags & !0xb != 0 {
         return Err(50);
+    }
+    let old = edit_path(&read_wxe_string(src, true).ok_or(87u32)?, false)?;
+    let st = vfs::lstat(&old).map_err(file_error)?;
+    if st.file_type == crate::fs::file::FileType::Directory && !st.is_symlink {
+        return move_directory(&old, dst);
     }
     let old = existing_file(src)?;
     let new = edit_path(&read_wxe_string(dst, true).ok_or(87u32)?, true)?;

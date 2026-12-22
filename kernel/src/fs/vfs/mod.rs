@@ -3448,6 +3448,17 @@ fn open_backing(
 
 /// Close a global open file slot (by slot_id). Decrements refcount, frees if 0.
 pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
+    close_with(slot_id, true)
+}
+
+/// Close without waiting for the disk. The directory entry is up to date for
+/// every reader, and `writeback_daemon` writes the caches within a second.
+/// An fsync remains the way to make the contents durable.
+pub(crate) fn close_deferred(slot_id: FileDescriptor) -> Result<(), FsError> {
+    close_with(slot_id, false)
+}
+
+fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
     let writer = slot_writer(slot_id)?;
     // sys_close has already removed the local descriptor. A writeback error
     // must reach the caller without leaking the slot or its advisory lock.
@@ -3490,11 +3501,11 @@ pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
                         file.size = file.append_buffer_offset;
                     }
                 }
-                match snapshot_open_exfat_commit(state, slot, true) {
+                match snapshot_open_exfat_commit(state, slot, durable) {
                     Ok(commit) => exfat_commit = commit,
                     Err(err) => result = result.and(Err(err)),
                 }
-                do_writeback = true;
+                do_writeback = durable;
             }
             if was_writable && fs_id == 8 {
                 if let Some(path) = state

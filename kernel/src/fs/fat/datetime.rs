@@ -86,7 +86,7 @@ pub fn unix_to_dos_datetime(ts: u32) -> (u16, u16) {
 /// Get current RTC time as DOS (date, time) pair.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn current_dos_datetime() -> (u16, u16) {
-    let rtc = crate::drivers::rtc::read_time();
+    let rtc = crate::drivers::rtc::recent_time();
     let year = if rtc.year >= 1980 {
         rtc.year as u32 - 1980
     } else {

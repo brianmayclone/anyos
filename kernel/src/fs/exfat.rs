@@ -262,7 +262,7 @@ fn align_up_u64(value: u64, align: u64) -> u64 {
 /// Get current RTC time as exFAT 32-bit timestamp.
 #[cfg(target_arch = "x86_64")]
 fn current_exfat_timestamp() -> u32 {
-    let rtc = crate::drivers::rtc::read_time();
+    let rtc = crate::drivers::rtc::recent_time();
     let year = if rtc.year >= 1980 {
         rtc.year as u32 - 1980
     } else {

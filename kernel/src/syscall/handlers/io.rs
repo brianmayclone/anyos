@@ -591,6 +591,18 @@ pub fn sys_close(fd: u32) -> u32 {
 /// before `close()` made repeated-close traces look successful even when the
 /// second syscall should be EBADF.
 pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>) {
+    close_fd(fd, crate::fs::vfs::close)
+}
+
+/// CloseHandle does not promise that written data has reached the disk.
+pub(crate) fn sys_close_deferred(fd: u32) -> u32 {
+    close_fd(fd, crate::fs::vfs::close_deferred).0
+}
+
+fn close_fd(
+    fd: u32,
+    close_file: fn(crate::fs::file::FileDescriptor) -> Result<(), crate::fs::vfs::FsError>,
+) -> (u32, Option<crate::fs::fd_table::FdKind>) {
     // Some userspace libraries still propagate negative errno-style sentinels
     // through `u32`-typed FDs. Treat those as inert invalid handles instead of
     // surfacing noisy EBADF failures during startup.
@@ -602,7 +614,7 @@ pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>
     // Close the local FD entry — returns the old FdKind for resource cleanup
     let closed = crate::task::scheduler::current_fd_close(fd);
     let ret = match closed {
-        Some(FdKind::File { global_id }) => match crate::fs::vfs::close(global_id) {
+        Some(FdKind::File { global_id }) => match close_file(global_id) {
             Ok(()) => 0,
             Err(e) => fs_err(e),
         },

@@ -189,7 +189,7 @@ static int tx_finish(Handle transaction, int commit) {
             if (!CreateDirectoryW(t->key.path, NULL)) {
                 err = GetLastError();
                 if (err == 183 || !err) err = KTM_CONFLICT;
-            } else signal_watches(0, 0, t->key.path, 1);
+            } else changed(t->key.path, 1);
         } else if (commit && t->staged) {
             Handle key;
             if (!(err = publish(&t->key, &key))) {

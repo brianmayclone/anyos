@@ -178,7 +178,7 @@ static int publish(const Key *key, Handle *out) {
     return 4;
 }
 #ifdef _M_IX86
-#define signal_watches(closed, thread, path, change) ((void)0)
+#define signal_watches(closed, thread, path, change) ((void)(change))
 #else
 static void signal_watches(Handle, unsigned, const Unit *, unsigned);
 #endif
@@ -188,6 +188,12 @@ static long transaction_close_key(Handle);
 static long transaction_set(Handle, const Unit *, unsigned, const void *, unsigned);
 static long transaction_query(Handle, const Unit *, unsigned *, void *, unsigned *);
 #endif
+static void close_cursors(Handle, const Unit *, int);
+// Every change of a key's contents ends the enumerations that list it.
+static void changed(const Unit *path, unsigned change) {
+    close_cursors(0, path, 0);
+    signal_watches(0, 0, path, change);
+}
 long API(RegCloseKey, 4) RegCloseKey(Handle h) {
 #ifndef _M_IX86
     if ((h & ~0xffffffull) == TRANSACTION_KEY) return transaction_close_key(h);
@@ -205,6 +211,7 @@ long API(RegCloseKey, 4) RegCloseKey(Handle h) {
         expected = (unsigned)h;
         __asm__ volatile("pause");
     }
+    close_cursors(h, NULL, 0);
     signal_watches(h, 0, NULL, 0);
     return 0;
 }
@@ -265,16 +272,27 @@ static int hex(Unit *path, unsigned *pos, unsigned n, unsigned digits) {
             return TOO_LONG;
     return 0;
 }
+static int plain(Unit c) {
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
 // Escape punctuation, separators and trailing dots before touching the
-// filesystem. Key and value names occupy disjoint namespaces.
+// filesystem. Key and value names occupy disjoint namespaces. A name that
+// would exceed a file name this way uses the shorter !XX for Latin-1.
 static int component(Unit *path, unsigned *pos, const Unit **src, int value) {
     unsigned start = *pos;
     if (append(path, pos, '\\') || append(path, pos, value ? 'V' : 'K'))
         return TOO_LONG;
+    unsigned length = 2;
+    for (const Unit *s = *src; *s && (value || *s != '\\') && length <= 250; ++s)
+        length += plain(wxe_uppercase(*s)) ? 1 : 5;
+    int dense = length > 250;
     while (**src && (value || **src != '\\')) {
         Unit c = wxe_uppercase(*(*src)++);
-        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+        if (plain(c)) {
             if (append(path, pos, c))
+                return TOO_LONG;
+        } else if (dense && c < 256) {
+            if (append(path, pos, '!') || hex(path, pos, c, 2))
                 return TOO_LONG;
         } else if (append(path, pos, '~') || hex(path, pos, c, 4))
             return TOO_LONG;
@@ -348,7 +366,7 @@ static int key_component(Key *key, unsigned marker, int create, unsigned *dispos
     if (key->temporary && create != VOLATILE)
         return 1021; // ERROR_CHILD_MUST_BE_VOLATILE
     if (CreateDirectoryW(path, NULL)) {
-        signal_watches(0, 0, path, 1);
+        changed(path, 1);
         *disposition = 1;
         return 0;
     }
@@ -571,9 +589,10 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
     unsigned units = 0;
     while (*s) {
         Unit c = *s++;
-        if (c == '~') {
+        if (c == '~' || c == '!') {
+            unsigned digits = c == '~' ? 4 : 2;
             c = 0;
-            for (unsigned i = 0; i < 4; ++i) {
+            for (unsigned i = 0; i < digits; ++i) {
                 Unit digit = *s++;
                 if (digit >= 'A' && digit <= 'F')
                     digit = digit - 'A' + 10;
@@ -585,7 +604,7 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
             }
             if (!c || (directory && c == '\\'))
                 return CORRUPT;
-        } else if (!(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_' && c != '-')
+        } else if (!plain(c))
             return CORRUPT;
         if (selected)
             pick->name[units] = c;
@@ -596,7 +615,7 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
         pick->units = units;
         pick->shadow = shadow;
         if (inv->visit)
-            return units ? inv->visit(inv->context, pick->name, units) : CORRUPT;
+            return units || !directory ? inv->visit(inv->context, pick->name, units) : CORRUPT;
         pick->found = 1;
     }
     if (directory) {
@@ -614,7 +633,10 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
     return 0;
 }
 
-static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
+// Start a pass over the stored or the volatile half of a key. *search stays
+// invalid without an error if there is nothing to list.
+static int begin_scan(const Key *key, int shadow, FindData *data, Handle *search) {
+    *search = (Handle)-1;
     Unit pattern[MAX_PATH_UNITS + 2];
     unsigned n = 0;
     while (key->path[n]) {
@@ -630,9 +652,8 @@ static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
     pattern[n++] = '\\';
     pattern[n++] = '*';
     pattern[n] = 0;
-    FindData data;
-    Handle search = FindFirstFileW(pattern, &data);
-    if (search == (Handle)-1) {
+    *search = FindFirstFileW(pattern, data);
+    if (*search == (Handle)-1) {
         unsigned err = GetLastError();
         // A predefined hive exists before the first write materializes
         // its backing directory. Do not mask a disappeared descendant
@@ -650,7 +671,15 @@ static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
         // Empty directories may have no matches.
         return err == MISSING ? 0 : (err ? (int)err : DENIED);
     }
-    int err;
+    return 0;
+}
+
+static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
+    FindData data;
+    Handle search;
+    int err = begin_scan(key, shadow, &data, &search);
+    if (err || search == (Handle)-1)
+        return err;
     for (;;) {
         err = add_entry(inv, &data, pick, shadow);
         if (err || (pick && pick->found))
@@ -915,6 +944,123 @@ long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsi
     return query_value(h, name, type, data, bytes, 0, 0);
 }
 
+// Programs list a key with index 0, 1, 2, ... Keep the directory search of
+// recent enumerations, or a key with n entries costs n passes over it.
+typedef struct {
+    Handle key, search;
+    unsigned next, used, units; // units and name: the entry before next
+    int directory, shadow;
+    Unit path[MAX_PATH_UNITS], name[260];
+} Cursor;
+static Cursor cursors[16];
+static unsigned cursor_lock, cursor_clock;
+static void lock_cursors(void) {
+    while (__atomic_exchange_n(&cursor_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+}
+static void unlock_cursors(void) {
+    __atomic_store_n(&cursor_lock, 0, __ATOMIC_RELEASE);
+}
+
+// By handle, or by a changed child of the listed key, or with a whole tree.
+// The storage root of the two paths may differ.
+static void close_cursors(Handle h, const Unit *path, int tree) {
+    if (!__atomic_load_n(&cursor_clock, __ATOMIC_ACQUIRE)) return;
+    lock_cursors();
+    for (unsigned i = 0; i < 16; ++i) {
+        Cursor *c = cursors + i;
+        if (!c->key) continue;
+        int match = h && c->key == h;
+        if (path) {
+            unsigned n = ROOT_UNITS;
+            while (path[n] && path[n] == c->path[n]) ++n;
+            if (!path[n]) match = tree ? !c->path[n] || c->path[n] == '\\' : !c->path[n];
+            else if (!c->path[n] && path[n] == '\\' && c->directory == (path[n + 1] != 'V')) {
+                while (path[++n] && path[n] != '\\') {}
+                match = !path[n];
+            }
+        }
+        if (!match) continue;
+        if (c->search != (Handle)-1) FindClose(c->search);
+        c->key = 0;
+    }
+    unlock_cursors();
+}
+
+static int advance(Cursor *c, const Key *key, Selection *pick) {
+    FindData data;
+    for (;;) {
+        int err = 0, more = 1;
+        if (c->search == (Handle)-1) {
+            err = begin_scan(key, c->shadow, &data, &c->search);
+            more = c->search != (Handle)-1;
+        } else if (!FindNextFileW(c->search, &data)) {
+            unsigned last = GetLastError();
+            if (last != 18) err = last ? (int)last : DENIED;
+            more = 0;
+        }
+        if (err) return err;
+        if (more) {
+            Inventory inv = {0};
+            pick->index = 0;
+            pick->found = 0;
+            if ((err = add_entry(&inv, &data, pick, c->shadow))) return err;
+            if (!pick->found) continue;
+            ++c->next;
+            return 0;
+        }
+        if (c->search != (Handle)-1) FindClose(c->search);
+        c->search = (Handle)-1;
+        pick->found = 0;
+        if (c->shadow || !c->directory || key->temporary) return 0;
+        c->shadow = 1;
+    }
+}
+
+static int select_entry(Handle h, const Key *key, Selection *pick) {
+    const unsigned index = pick->index;
+    Cursor *slot = NULL, *oldest = NULL;
+    lock_cursors();
+    for (unsigned i = 0; i < 16; ++i) {
+        Cursor *c = cursors + i;
+        if (c->key == h && c->directory == pick->directory && equal(c->path, key->path)) slot = c;
+        if (!oldest || (oldest->key && (!c->key || cursor_clock - c->used > cursor_clock - oldest->used))) oldest = c;
+    }
+    // Asking again, with a larger buffer or for the data, repeats an entry.
+    // Index 0 always starts over and sees what other processes changed.
+    if (slot && index && index + 1 == slot->next) {
+        copy(pick->name, slot->name, 2 * (slot->units + 1));
+        pick->units = slot->units;
+        pick->shadow = slot->shadow;
+        pick->found = 1;
+        unlock_cursors();
+        return 0;
+    }
+    if (!slot) slot = oldest;
+    else if (index && index >= slot->next) goto ready;
+    if (slot->key && slot->search != (Handle)-1) FindClose(slot->search);
+    slot->key = h;
+    slot->search = (Handle)-1;
+    slot->next = 0;
+    slot->directory = pick->directory;
+    slot->shadow = 0;
+    copy(slot->path, key->path, sizeof slot->path);
+ready:
+    slot->used = ++cursor_clock;
+    int err;
+    do err = advance(slot, key, pick);
+    while (!err && pick->found && slot->next <= index);
+    if (err || !pick->found) slot->key = 0;
+    else {
+        slot->units = pick->units;
+        copy(slot->name, pick->name, 2 * (pick->units + 1));
+    }
+    if (!slot->key && slot->search != (Handle)-1) FindClose(slot->search);
+    unlock_cursors();
+    pick->index = index;
+    return err;
+}
+
 static int select_name(Handle h, Selection *pick, unsigned *length, Key *key) {
     unsigned need = pick->directory ? ACCESS_ENUMERATE : ACCESS_QUERY;
     int err = resolve(h, key, need);
@@ -924,7 +1070,10 @@ static int select_name(Handle h, Selection *pick, unsigned *length, Key *key) {
         return DENIED;
     Inventory inv = {0};
     pick->found = pick->shadow = 0;
-    err = inventory(key, &inv, pick);
+    if (key->package || key->system)
+        err = inventory(key, &inv, pick);
+    else
+        err = select_entry(h, key, pick);
     if (err)
         return err;
     if (!pick->found)
@@ -1042,7 +1191,7 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
     if (err)
         DeleteFileW(temp);
     else
-        signal_watches(0, 0, key.path, 4);
+        changed(key.path, 4);
     return err;
 }
 // Use only names from the registry inventory. Traversal stays in
@@ -1088,7 +1237,7 @@ static int remove_contents(Key *key, int tree, int keep, int can_set) {
                 return err;
             if (!DeleteFileW(key->path))
                 return GetLastError() ? (long)GetLastError() : DENIED;
-            signal_watches(0, 0, key->path, 4);
+            changed(key->path, 4);
             key->path[n] = 0;
             continue;
         }
@@ -1098,7 +1247,7 @@ static int remove_contents(Key *key, int tree, int keep, int can_set) {
             unsigned error = GetLastError();
             return error == 3 ? MISSING : error ? (int)error : DENIED;
         }
-        signal_watches(0, 0, key->path, 1);
+        changed(key->path, 1);
         if (n == start)
             return 0;
         while (n > start && key->path[n] != '\\')
@@ -1162,7 +1311,7 @@ long API(RegDeleteValueW, 8) RegDeleteValueW(Handle h, const Unit *name) {
     if (err || (err = value_path(&key, name, ACCESS_SET)))
         return err;
     if (!DeleteFileW(key.path)) return GetLastError();
-    signal_watches(0, 0, key.path, 4);
+    changed(key.path, 4);
     return 0;
 }
 
@@ -1412,6 +1561,7 @@ long API(RegEnumValueA, 32)
     return query_ansi(h, NULL, label, 0, type, data, bytes, 0);
 }
 
+#include "registry_hive.h"
 #include "win32/sip_registry.h"
 #ifndef _M_IX86
 #include "win32/nt_registry.h"

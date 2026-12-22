@@ -385,7 +385,7 @@ pub(super) fn close(fd: u32) -> u32 {
     let _guard = state.as_ref().map(|s| s.position.lock());
     let reservation = Reservation::closing(fd);
     let doomed = reservation.as_ref().and_then(Reservation::doomed);
-    let result = crate::syscall::handlers::sys_close(fd);
+    let result = crate::syscall::handlers::sys_close_deferred(fd);
     if let Some(path) = doomed {
         // CloseHandle has no way to report a failed deletion.
         let _ = crate::fs::vfs::delete(&path);
@@ -401,6 +401,16 @@ fn with_open<T>(fd: u32, f: impl FnOnce(&mut Open) -> Result<T, u32>) -> Result<
             .find(|f| f.fd == Some(fd) || f.aliases.contains(&fd)))
         .ok_or(6u32)?;
     f(file)
+}
+
+/// Whether any Windows process holds a file or directory below this one.
+pub(super) fn open_below(directory: &str) -> bool {
+    let table = WXE_PROCESSES.lock();
+    let found = table.iter().flat_map(|p| p.open_files.iter().flatten()).any(|f| {
+        f.path.get(..directory.len()).is_some_and(|p| p.eq_ignore_ascii_case(directory))
+            && f.path.as_bytes().get(directory.len()) == Some(&b'/')
+    });
+    found
 }
 
 /// The path of a file or link whose handle was opened with DELETE access.

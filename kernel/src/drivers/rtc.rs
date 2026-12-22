@@ -98,6 +98,24 @@ pub fn read_time() -> RtcTime {
     }
 }
 
+/// The last sample and its age reference, for `recent_time`.
+static RECENT: crate::sync::spinlock::Spinlock<Option<(u64, RtcTime)>> =
+    crate::sync::spinlock::Spinlock::new(None);
+
+/// A sample at most half a second old. Reading the clock takes about twenty
+/// port accesses, and file systems need a time stamp for every new entry.
+pub fn recent_time() -> RtcTime {
+    let now = crate::arch::x86::pit::real_ms_since_boot();
+    if let Some((then, time)) = *RECENT.lock() {
+        if now.checked_sub(then).is_some_and(|age| age < 500) {
+            return time;
+        }
+    }
+    let time = read_time();
+    *RECENT.lock() = Some((now, time));
+    time
+}
+
 /// Read datetime as a tuple: (year, month, day, hour, minute, second)
 pub fn read_datetime() -> (u16, u8, u8, u8, u8, u8) {
     let t = read_time();
@@ -142,6 +160,7 @@ pub fn set_time(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) {
 
     // Re-enable RTC updates (clear bit 7 of register B).
     write_cmos(0x0B, reg_b & !0x80);
+    *RECENT.lock() = None;
 }
 
 // ── CMOS NVRAM (registers 0x10–0x7F) ────────────────────────────────────────
