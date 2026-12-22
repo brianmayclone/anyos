@@ -160,7 +160,6 @@ Affected files:
 - `screenshot/` -- Screenshot tool
 - `clipman/` -- Clipboard history manager (timer-polled, JSON-persistent per user)
 - `mdview/` -- Markdown viewer
-- `vmmanager/` -- VM Manager (create, configure, run VMs)
 - `store/` -- App Store
 - `anybench/` -- Benchmarking tool
 - `gldemo/` -- OpenGL ES 2.0 demo

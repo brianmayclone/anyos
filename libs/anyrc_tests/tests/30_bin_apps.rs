@@ -257,7 +257,6 @@ ccargo_crate_tests! {
     apps_surf, "apps/surf";
     apps_updater, "apps/updater";
     apps_videoplayer, "apps/videoplayer";
-    apps_vmmanager, "apps/vmmanager";
     apps_vnc_settings, "apps/vnc-settings";
     apps_webmanager, "apps/webmanager";
 }

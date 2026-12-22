@@ -33,7 +33,6 @@ gldemo	com.anyos.gldemo	/Applications/GL Demo.app	gldemo_scene	Canvas,Slider,Tog
 forger	com.anyos.forger	/Applications/Forger.app	forger_scene	Toggle,Button,DropDown	Scene surfaces and game settings
 iconview	com.anyos.iconview	/Applications/Icon Browser.app	iconview_icons	ImageView,SegmentedControl,ColorWell	Icon palette and selection
 store	com.anyos.store	/Applications/App Store.app	store_catalog	Sidebar,ProgressBar,Button	Store catalog navigation and installation progress
-vmmanager	com.anyos.vmmanager	/Applications/VM Manager.app	vmmanager_machines	SegmentedControl,Slider,Toggle,Toolbar	Virtual machine list selection and resource usage
 avmmanager	com.anyos.avm	/Applications/AVM.app	avmmanager_machines	SegmentedControl,ImageView,PlainButton	Virtualization views and resource usage
 anyzilla	com.anyos.anyzilla	/Applications/anyzilla.app	anyzilla_transfers	DataGrid,ProgressBar	Transfer queue selections and progress
 amiconsole	com.anyos.amiconsole	/Applications/Management/AMI Console.app	amiconsole_sessions	TreeView,DataGrid,Toolbar	AMI console sessions and process I/O

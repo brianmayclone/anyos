@@ -22,7 +22,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 | **Media** | Video Player |
 | **Benchmark** | anyBench |
 | **Diagnostics** | Diagnostics, Screenshot |
-| **Virtualization** | [AVM](avm-control-center.md), VM Manager |
+| **Virtualization** | [AVM](avm-control-center.md) |
 
 ---
 
@@ -600,25 +600,6 @@ Plays MJV (Motion JPEG Video) files:
 
 ---
 
-### VM Manager
-**Virtual machine manager**
-
-| | |
-|---|---|
-| ID | `com.anyos.vmmanager` |
-| Category | System |
-| Capabilities | filesystem, dll, event, thread, pipe, shm, process |
-
-VM Manager uses CoreVM and keeps a separate library from [AVM](avm-control-center.md).
-- Create, configure, start, stop VMs
-- VGA framebuffer live display (via shared memory)
-- CPU and memory usage monitoring
-- VM configuration editor (RAM, disk, boot order, HPET)
-- Persistent VM configs in `/Users/<user>/VMs/`
-- IPC communication with vmd daemon
-
----
-
 ### VNC Settings
 **VNC server configuration**
 
@@ -670,7 +651,7 @@ Each app declares required capabilities in its `Info.conf`. Missing capabilities
 | `thread` | Thread creation (Thread::spawn_with_stack) | Most apps |
 | `pipe` | Pipe IPC (compositor communication) | Most apps |
 | `shm` | Shared memory (window surface buffers) | Most apps |
-| `process` | Process management (spawn, kill) | anyCode, Runner, Installer, VM Manager, Store |
+| `process` | Process management (spawn, kill) | anyCode, Runner, Installer, Store |
 | `system` | System-level operations (service control) | Diagnostics, FTP/VNC Settings, Web Manager, Installer |
 | `audio` | Audio playback (AC97/HD Audio) | Video Player |
 

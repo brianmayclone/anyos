@@ -259,9 +259,6 @@
   "apps/vnc-settings": [
     "apps/vnc-settings/Icon.ico"
   ],
-  "apps/vmmanager": [
-    "apps/vmmanager/Icon.ico"
-  ],
   "apps/screenshot": [
     "apps/screenshot/Icon.ico",
     "sysroot/System/media/icons/apps/screenshot.ico"

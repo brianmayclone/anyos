@@ -1267,7 +1267,6 @@ capabilities=filesystem,dll # Comma-separated capability list
 | **surf** | Web browser (HTML/CSS/JS via libwebview) |
 | **updater** | System updater |
 | **videoplayer** | Video player |
-| **vmmanager** | VM Manager (create, configure, run VMs via CoreVM) |
 | **vnc-settings** | VNC server settings |
 | **webmanager** | Web management tool |
 

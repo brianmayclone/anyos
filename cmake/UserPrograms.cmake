@@ -1462,7 +1462,6 @@ add_custom_target(store-data DEPENDS "${STORE_DATA_DIR}/catalog.tsv" "${STORE_DA
 
 add_app(contacts    ${CMAKE_SOURCE_DIR}/apps/contacts      "Contacts")
 if(NOT ANYOS_ARCH STREQUAL "arm64")
-  add_app(vmmanager   ${CMAKE_SOURCE_DIR}/apps/vmmanager    "VM Manager")
   add_app(avmmanager  ${CMAKE_SOURCE_DIR}/apps/avmmanager   "AVM")
 
 
@@ -1719,6 +1718,7 @@ add_custom_command(
     "${SYSROOT_DIR}/Applications/ASL Manager.app"
     "${SYSROOT_DIR}/Applications/ASL Console.app"
     "${SYSROOT_DIR}/Applications/Installer.app"
+    "${SYSROOT_DIR}/Applications/VM Manager.app"
     ${SYSROOT_DIR}/System/fonts/sfpro.ttf
     ${SYSROOT_DIR}/System/fonts/sfpro-bold.ttf
     ${SYSROOT_DIR}/System/fonts/sfpro-thin.ttf
