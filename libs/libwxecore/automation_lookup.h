@@ -10,3 +10,14 @@ static int wxe_abi_lookup(WxeInterface *out, const Guid *iid, int server) {
     int n = wxe_automation_read(iid, server, data, sizeof data);
     return n > 0 && wxe_abi_decode(out, iid, data, (unsigned)n);
 }
+
+#ifdef _M_IX86
+int wxe_automation_read_local(const void *iid, void *target, unsigned capacity);
+static inline int wxe_abi_lookup_local(WxeInterface *out, const Guid *iid) {
+    if (!out) return 0;
+    out->slots = out->count = 0;
+    unsigned char data[WXE_ABI_MAX_BYTES];
+    int n = wxe_automation_read_local(iid, data, sizeof data);
+    return n > 0 && wxe_abi_decode_local(out, iid, data, (unsigned)n);
+}
+#endif

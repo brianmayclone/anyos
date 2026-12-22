@@ -119,10 +119,11 @@ static void local_clear(Registration *r) {
 
 // Called on the registering STA. Pin the slot across arbitrary callbacks,
 // including a reentrant revoke or an apartment shutdown during CreateInstance.
+static int sta_pump(void);
 int wxe_pump_activation(void) {
-    int handled = 0;
+    int handled = sta_pump();
     if (!__atomic_load_n(&local_count, __ATOMIC_RELAXED) &&
-        !__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return 0;
+        !__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return handled;
     u32 apt, owner;
     if (caller(&apt, &owner) || !apt) return 0;
     for (Registration *r = classes; r != classes + MAX_CLASSES; ++r) {

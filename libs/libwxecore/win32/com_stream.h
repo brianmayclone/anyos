@@ -9,8 +9,11 @@ struct MarshalEntry {
     Object *value;
     unsigned apartment, owner, strong, readers;
     int revoked;
+    Guid iid;
 };
 static struct MarshalEntry marshal_entries[256];
+
+#include "sta_proxy.h"
 
 static void marshal_leave(unsigned apartment) {
     Object *pending[256];
@@ -27,6 +30,8 @@ static void marshal_leave(unsigned apartment) {
         }
     }
     leave();
+    // No new proxy can claim a stream after the revocation above.
+    sta_disconnect(apartment);
     for (unsigned i = 0; i < count; ++i)
         pending[i]->vt->release(pending[i]);
 }
@@ -105,7 +110,7 @@ static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
     while (i < 256 && marshal_entries[i].value)
         ++i;
     if (i < 256)
-        marshal_entries[i] = (struct MarshalEntry){*key, value, apartment, owner, flags, 0, 0};
+        marshal_entries[i] = (struct MarshalEntry){*key, value, apartment, owner, flags, 0, 0, *iid};
     leave();
     if (i == 256) {
         Object *held = value;
@@ -139,7 +144,7 @@ CoUnmarshalInterface(ClassStream *stream, const Guid *iid, void **out) {
     struct MarshalEntry *lease;
     Object *obj = marshal_take(&key, 0, &lease);
     if (!obj)
-        return 0x800401fdu;
+        return sta_unmarshal(&key, iid, out);
     hr = obj->vt->query(obj, iid, out);
     marshal_drop(lease);
     return hr;

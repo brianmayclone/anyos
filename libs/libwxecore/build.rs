@@ -18,6 +18,8 @@ mod root_certificates;
 mod anchors;
 
 fn main() {
+    println!("cargo:rerun-if-changed=win32/sta_proxy.h");
+    println!("cargo:rerun-if-changed=win32/com_stream.h");
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=win32/profile.rc");
     println!("cargo:rerun-if-changed=registry_notify.h");

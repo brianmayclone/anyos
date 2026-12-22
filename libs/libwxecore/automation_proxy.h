@@ -13,6 +13,7 @@ typedef struct {
 } AutomationProxy;
 
 int wxe_pump_activation(void);
+static u32 sta_call(AutomationProxy *, u32, const u32 *);
 static u32 automation_exchange(LocalProxy *p, LocalQuery *req, LocalResult *reply, u32 capacity) {
     u32 ticket = p->ticket;
     u32 hr = local_call(13, U(req), ticket);
@@ -75,6 +76,7 @@ static u32 API automation_dispatch(AutomationProxy *self, u32 memid, const Guid 
 }
 
 static __declspec(noinline) u32 automation_call(AutomationProxy *self, u32 slot, const u32 *args) {
+    if (!self->root) return sta_call(self, slot, args);
     const WxeMethod *method = wxe_abi_method(&self->shape, slot);
     if (!method) return INVALID_ARG;
     // op 13 copies the request before op 16 uses the same buffer for the reply.

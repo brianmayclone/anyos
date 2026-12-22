@@ -372,7 +372,10 @@ fn session_search(db: super::Streams, line: &str, response: &mut Vec<u8>) -> Res
 // Resolve through the PE caller's registry view. Only the caller may open
 // the registered file. The server independently supplies its local type library.
 
-fn automation(response: &mut Vec<u8>, size: usize, server: bool) -> Result<(), u32> {
+fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
+    // Operations 6 and 11 read a library directly. Operation 7 alone may
+    // request a registered client file. No interface pointers cross this pipe.
+    let server = op != 7;
     let mut iid = [0u8; 16];
     receive(&mut iid)?;
     let len = if server {
@@ -433,7 +436,11 @@ fn automation(response: &mut Vec<u8>, size: usize, server: bool) -> Result<(), u
     } else {
         crate::sltg::lookup(lib, &iid)
     }.ok_or(INVALID)?;
-    let abi = crate::automation_abi::encode(&iid, &info).ok_or(INVALID)?;
+    let abi = if op == 11 {
+        crate::automation_abi::encode_local(&iid, &info)
+    } else {
+        crate::automation_abi::encode(&iid, &info)
+    }.ok_or(INVALID)?;
     response.extend_from_slice(&(abi.len() as u32).to_le_bytes());
     response.extend_from_slice(&abi);
     Ok(())
@@ -448,8 +455,8 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if matches!(op, 6 | 7) && units == 0 {
-        return automation(response, size, op == 6);
+    if matches!(op, 6 | 7 | 11) && units == 0 {
+        return automation(response, size, op);
     }
     let drive = crate::config::WxeConfig::defaults().drive_c;
     let mut large = None;

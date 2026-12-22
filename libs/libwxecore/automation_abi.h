@@ -38,29 +38,41 @@ static inline int wxe_abi_valid_param(const WxeParam *p) {
     }
 }
 
-static inline int wxe_abi_valid_method(const WxeMethod *m) {
+static inline int wxe_abi_valid_param_local(const WxeParam *p) {
+    if (!p || p->words != 1) return 0;
+    if (p->vt == 13) return p->flags == 1 && !p->pointers;
+    if (p->vt == 29 && p->pointers == 2) return p->flags == 10;
+    return wxe_abi_valid_param(p);
+}
+
+static inline int wxe_abi_method_valid_for(const WxeMethod *m, int local) {
     if (!m || m->slot < 7 || m->slot >= WXE_ABI_MAX_SLOTS ||
         m->count > WXE_ABI_MAX_ARGS || m->words != m->count) return 0;
     if (m->invoke != 1 && m->invoke != 2 && m->invoke != 4 && m->invoke != 8) return 0;
     for (unsigned i = 0; i < WXE_ABI_MAX_ARGS; ++i) {
         const WxeParam *p = &m->args[i];
         if (i < m->count) {
-            if (!wxe_abi_valid_param(p) || (p->flags == 10 && i + 1 != m->count)) return 0;
+            if (!(local ? wxe_abi_valid_param_local(p) : wxe_abi_valid_param(p))) return 0;
+            if (p->flags == 10 && i + 1 != m->count) return 0;
         } else if (p->vt || p->flags || p->pointers || p->words) return 0;
     }
     return 1;
 }
 
+static inline int wxe_abi_valid_method(const WxeMethod *m) {
+    return wxe_abi_method_valid_for(m, 0);
+}
+
 // Registry blobs are little-endian. Copy from potentially unaligned storage.
 // On failure the output is unusable, including after a partial decode.
-static inline int wxe_abi_decode(WxeInterface *out, const void *iid,
-                                 const void *data, unsigned len) {
+static inline int wxe_abi_decode_for(WxeInterface *out, const void *iid,
+                                     const void *data, unsigned len, int local) {
     if (!out) return 0;
     out->count = out->slots = 0;
     const unsigned char *b = (const unsigned char *)data;
     const unsigned char *id = (const unsigned char *)iid;
     if (!id || !b || len < 24 || len > WXE_ABI_MAX_BYTES ||
-        b[0] != 'W' || b[1] != 'X' || b[2] != 'A' || b[3] != 1 ||
+        b[0] != 'W' || b[1] != 'X' || b[2] != (local ? 'L' : 'A') || b[3] != 1 ||
         b[20] > WXE_ABI_MAX_SLOTS || !b[21] || b[20] != b[21] + 7 ||
         b[22] || b[23] || len != 24u + 40u * b[21]) return 0;
     unsigned nonzero = 0;
@@ -74,18 +86,40 @@ static inline int wxe_abi_decode(WxeInterface *out, const void *iid,
         WxeMethod *m = &out->methods[i];
         unsigned char *raw = (unsigned char *)m;
         for (unsigned j = 0; j < sizeof(*m); ++j) raw[j] = b[24 + i * 40 + j];
-        if (m->slot != i + 7 || !wxe_abi_valid_method(m)) return 0;
+        if (m->slot != i + 7 || !wxe_abi_method_valid_for(m, local)) return 0;
     }
-    out->reserved[0] = out->reserved[1] = 0;
+    // Preserve the distinction when a validated shape is copied.
+    out->reserved[0] = local ? 1 : 0;
+    out->reserved[1] = 0;
     out->slots = b[20];
     out->count = b[21];
     return 1;
 }
 
-static inline const WxeMethod *wxe_abi_method(const WxeInterface *iface, unsigned slot) {
-    if (!iface || iface->slots > WXE_ABI_MAX_SLOTS || iface->slots != iface->count + 7 ||
+static inline int wxe_abi_decode(WxeInterface *out, const void *iid,
+                                 const void *data, unsigned len) {
+    return wxe_abi_decode_for(out, iid, data, len, 0);
+}
+
+static inline int wxe_abi_decode_local(WxeInterface *out, const void *iid,
+                                       const void *data, unsigned len) {
+    return wxe_abi_decode_for(out, iid, data, len, 1);
+}
+
+static inline const WxeMethod *wxe_abi_method_for(const WxeInterface *iface, unsigned slot,
+                                                  int local) {
+    if (!iface || iface->reserved[0] != local || iface->reserved[1] ||
+        iface->slots > WXE_ABI_MAX_SLOTS || iface->slots != iface->count + 7 ||
         slot < 7 || slot >= iface->slots) return 0;
     const WxeMethod *m = &iface->methods[slot - 7];
-    return m->slot == slot && wxe_abi_valid_method(m) ? m : 0;
+    return m->slot == slot && wxe_abi_method_valid_for(m, local) ? m : 0;
+}
+
+static inline const WxeMethod *wxe_abi_method(const WxeInterface *iface, unsigned slot) {
+    return wxe_abi_method_for(iface, slot, 0);
+}
+
+static inline const WxeMethod *wxe_abi_method_local(const WxeInterface *iface, unsigned slot) {
+    return wxe_abi_method_for(iface, slot, 1);
 }
 #endif

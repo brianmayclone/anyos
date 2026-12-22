@@ -41,8 +41,9 @@ static int automation_file(unsigned input, unsigned output) {
 }
 #endif
 
-static int read_automation_metadata(const void *iid, int server, void *target, unsigned capacity,
+static int read_automation_metadata(const void *iid, unsigned op, void *target, unsigned capacity,
                                     const Byte *resource, unsigned len) {
+    int server = op != 7;
     unsigned in[2], out[2];
     if (server && (!resource || len < 32 || len > 1024 * 1024)) return 0;
     if (WxePipe(in, 0x10)) return 0;
@@ -54,7 +55,7 @@ static int read_automation_metadata(const void *iid, int server, void *target, u
     unsigned tid = WxeMsiStart(in[0], out[1]);
     CloseHandle(in[0]);
     CloseHandle(out[1]);
-    const unsigned header[2] = {server ? 6u : 7u, len};
+    const unsigned header[2] = {op, len};
     int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof header) &&
         send_bytes(in[1], iid, 16) && send_bytes(in[1], resource, len);
     unsigned size = 0;
@@ -111,9 +112,20 @@ int wxe_automation_read(const void *iid, int server, void *target, unsigned capa
     Byte *owned = NULL;
     if (!resource) resource = owned = server_library(&len);
 #endif
-    int result = read_automation_metadata(iid, server, target, capacity, resource, len);
+    int result = read_automation_metadata(iid, server ? 6u : 7u, target, capacity, resource, len);
 #ifdef _M_X64
     free(owned);
 #endif
     return result;
 }
+
+#ifdef _M_IX86
+// Use only the currently loaded PE's TYPELIB resource. No registry lookup,
+// sibling files or peer-supplied metadata are allowed for direct STA calls.
+int wxe_automation_read_local(const void *iid, void *target, unsigned capacity) {
+    if (!iid || !target || !capacity) return 0;
+    unsigned len = 0;
+    const Byte *resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
+    return read_automation_metadata(iid, 11u, target, capacity, resource, len);
+}
+#endif
