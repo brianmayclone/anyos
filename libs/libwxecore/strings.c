@@ -288,6 +288,23 @@ API(lstrcmpiW, 8) int lstrcmpiW(const Unit *a, const Unit *b) {
 API(StrCmpIW, 8) int StrCmpIW(const Unit *a, const Unit *b) {
     return lstrcmpiW(a, b);
 }
+API(StrCmpW, 8) int StrCmpW(const Unit *a, const Unit *b) {
+    return lstrcmpW(a, b);
+}
+static int compare_prefix(const Unit *a, const Unit *b, int limit, unsigned flags) {
+    if (!limit) return 0;
+    if (limit < 0 || !a || !b) return compare_wide(a, b, flags);
+    int na = 0, nb = 0;
+    while (na < limit && a[na]) ++na;
+    while (nb < limit && b[nb]) ++nb;
+    return CompareStringW(0x400, flags, a, na, b, nb) - EQUAL;
+}
+API(StrCmpNW, 12) int StrCmpNW(const Unit *a, const Unit *b, int limit) {
+    return compare_prefix(a, b, limit, 0);
+}
+API(StrCmpNIW, 12) int StrCmpNIW(const Unit *a, const Unit *b, int limit) {
+    return compare_prefix(a, b, limit, IGNORE_CASE);
+}
 #endif
 API(lstrcmpiA, 8) int lstrcmpiA(const char *a, const char *b) {
     return CompareStringA(0x400, 1, a, -1, b, -1) - EQUAL;
