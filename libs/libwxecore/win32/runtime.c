@@ -20,29 +20,33 @@ u16 *WIN(GetCommandLineW, 0) GetCommandLineW(void) { return PTR(process_block() 
 // Keep the real image base for PE header access and FROM_ADDRESS lookups.
 extern const u8 __ImageBase;
 static const char kernel32_path[] = "C:\\Windows\\SysWOW64\\kernel32.dll";
-static u32 kernel32_filename(void *out, u32 n, int wide) {
+static const u32 past_module = 3;
+static const char past_path[] = "C:\\Windows\\SysWOW64\\dpnhpast.dll";
+static u32 provider_filename(u32 mod, void *out, u32 n, int wide) {
+    const char *path = mod == U(&past_module) ? past_path : kernel32_path;
+    u32 size = mod == U(&past_module) ? sizeof past_path : sizeof kernel32_path;
     if (!out || !n) {
         SetLastError(87);
         return 0;
     }
-    u32 count = n < sizeof kernel32_path ? n : sizeof kernel32_path;
+    u32 count = n < size ? n : size;
     for (u32 i = 0; i < count; ++i) {
-        char c = i + 1 == count ? 0 : kernel32_path[i];
+        char c = i + 1 == count ? 0 : path[i];
         if (wide) ((u16 *)out)[i] = c;
         else ((char *)out)[i] = c;
     }
-    if (n < sizeof kernel32_path) {
+    if (n < size) {
         SetLastError(122);
         return n;
     }
     return count - 1;
 }
 u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
-    if (mod == U(&__ImageBase)) return kernel32_filename(out, n, 0);
+    if (mod == U(&__ImageBase) || mod == U(&past_module)) return provider_filename(mod, out, n, 0);
     return wxe_call(0x227, mod, U(out), n, 0);
 }
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
-    if (mod == U(&__ImageBase)) return kernel32_filename(out, n, 1);
+    if (mod == U(&__ImageBase) || mod == U(&past_module)) return provider_filename(mod, out, n, 1);
     return wxe_call(0x223, mod, U(out), n, 0);
 }
 // Win32 keeps its native handle limit. Only DOS used this request to resize it.
@@ -779,6 +783,7 @@ static unsigned system_prefix(const char *name) {
 static const u32 shlwapi_module = 0;
 static const u32 oleaut32_module = 1;
 static const u32 msi_module = 2;
+#include "dpnhpast.h"
 
 // Keep the MSI namespace separate from Winsock (notably ordinal 112).
 // Mirror the PE32 static import table, resolving by name in wxe32.dll.
@@ -935,7 +940,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
-         equals(name, "winmm.dll") || equals(name, "d3d9.dll") || equals(name, "ddraw.dll") ||
+         equals(name, "winmm.dll") || equals(name, "d3d9.dll") || equals(name, "ddraw.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
@@ -943,6 +948,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "powrprof.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
+        if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);
         if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
         return equals(name, "shlwapi.dll") ? U(&shlwapi_module) : U(&__ImageBase);
@@ -1152,7 +1158,7 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     }
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
-        base == U(&oleaut32_module) || base == U(&msi_module) || application_module(base))
+        base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&past_module) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1162,6 +1168,12 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
     ExitThread(status);
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
+    if (base == U(&past_module)) {
+        if (U(name) == 4 || (U(name) > 65535 && equals(name, "DllGetClassObject"))) return past_get;
+        if (U(name) > 65535 && equals(name, "DllCanUnloadNow")) return past_unload;
+        SetLastError(127);
+        return NULL;
+    }
     if (base == U(&oleaut32_module) || base == U(&msi_module)) {
         if (U(name) <= 65535) {
             name = base == U(&msi_module) ? msi_export(U(name)) : automation_export(U(name));
