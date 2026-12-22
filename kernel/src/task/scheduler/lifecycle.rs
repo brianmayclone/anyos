@@ -283,6 +283,28 @@ impl super::Scheduler {
         }
     }
 
+    /// Leave a crashed process waitable by its Linux parent, which sees the
+    /// signal and not an exit code. Browsers restart helpers based on this.
+    /// The native supervisor keeps receiving the plain 128 + signal value.
+    fn publish_linux_crash(&mut self, idx: usize, code: u32) -> bool {
+        let child = &self.threads[idx];
+        if !child.abi.is_linux() || child.pd_shared || !(129..=159).contains(&code) {
+            return false;
+        }
+        let (tid, uid, sig) = (child.tid, child.linux_real_uid as u32, code - 128);
+        let Some(parent) = self.find_idx(child.parent_tid) else { return false };
+        let target = &mut self.threads[parent];
+        if !target.abi.is_linux() || target.state == ThreadState::Terminated
+            || target.linux_retire_requested
+        {
+            return false;
+        }
+        super::signals::queue_signal(target, crate::ipc::signal::SIGCHLD,
+            crate::ipc::signal::SignalInfo { code: 2, pid: tid, uid, status: sig }); // CLD_KILLED
+        self.threads[idx].exit_code = Some(super::linux_signal_exit(sig));
+        true
+    }
+
     /// A retiring sibling keeps its address space alive for the reaper,
     /// but ownership of teardown has already transferred to the winner.
     fn owned_pd(&self, idx: usize) -> Option<PhysAddr> {
@@ -438,9 +460,12 @@ fn terminate_same_pd_threads_for_fault(
             sched.threads[idx].terminated_at_tick = Some(tick);
         }
         sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
-        sched.threads[idx].exit_waiter_tid = None;
-        sched.threads[idx].retain_exit_status = false;
-        sched.threads[idx].parent_tid = 0;
+        // A worker can crash the process. Its status belongs to the leader.
+        if !sched.publish_linux_crash(idx, code) {
+            sched.threads[idx].exit_waiter_tid = None;
+            sched.threads[idx].retain_exit_status = false;
+            sched.threads[idx].parent_tid = 0;
+        }
         if let Some(waiter_tid) = waiter {
             sched.wake_thread_inner(waiter_tid);
         }
@@ -725,9 +750,16 @@ pub fn try_exit_current(code: u32) -> bool {
         sched.threads[idx].cleanup.request(Cleanup::Exit { code, abi_tag, retire });
         sched.threads[idx].terminated_at_tick = Some(tick);
         sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
-        sched.threads[idx].exit_waiter_tid = None;
-        sched.threads[idx].retain_exit_status = false;
-        sched.threads[idx].parent_tid = 0;
+        let waiter = sched.threads[idx].exit_waiter_tid;
+        if sched.publish_linux_crash(idx, code) {
+            if let Some(waiter) = waiter {
+                sched.wake_thread_inner(waiter);
+            }
+        } else {
+            sched.threads[idx].exit_waiter_tid = None;
+            sched.threads[idx].retain_exit_status = false;
+            sched.threads[idx].parent_tid = 0;
+        }
         try_exit_diag_mark(b'J');
 
         try_exit_diag_mark(b'K');

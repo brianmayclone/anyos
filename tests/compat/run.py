@@ -50,7 +50,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     shutil.copyfile(HERE / "tools.sh", opt / "tools.sh")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
-    for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk"):
+    for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
+                "linux_exec_shared", "linux_crash_wait"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     if pressure:
         repo = HERE.parents[1]
@@ -548,6 +549,11 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         check(data.count(retry.encode()) == 1, f"expected one {retry}")
                     print(f"SWAP_RECOVERY_OK lba={swap_error_lba}", flush=True)
                 errors = guest_diagnostics(data)
+                # Both crash children on purpose, so run them after the log check.
+                check(b"linux_exec_shared: PASS" in guest.command("lxe run /opt/linux_exec_shared"),
+                      "processes of one program share its file pages")
+                check(b"linux_crash_wait: PASS" in guest.command("lxe run /opt/linux_crash_wait"),
+                      "wait4, waitid and SIGCHLD for a crashed child")
                 print(f"{name} functional checks passed, diagnostics {errors!r}", flush=True)
                 return errors
             finally:
