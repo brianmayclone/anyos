@@ -3,6 +3,7 @@
 //! checkpoint. Replies and callbacks return on the JS worker.
 pub mod source;
 pub(super) mod fullscreen;
+pub(super) mod tracks;
 use super::{get_bridge, this_node_id, EventData, JsRuntime};
 use crate::{dom::Dom, WebView};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};

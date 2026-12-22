@@ -815,7 +815,7 @@ pub fn make_window(
         native_ctor_fn("Image", super::document::native_image_ctor),
     );
     let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, event_target_proto.clone());
-    let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, event_target_proto);
+    let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, event_target_proto.clone());
     if let JsValue::Function(func) = &window_ctor {
         obj.prototype = func.borrow().prototype.clone();
     }
@@ -1009,6 +1009,7 @@ pub fn make_window(
     install_html_element_constructor(vm, &mut obj, "HTMLAudioElement", media_proto.clone());
     install_html_element_constructor(vm, &mut obj, "HTMLVideoElement", media_proto);
     super::media::install_states(&obj);
+    super::media::tracks::install(vm, &mut obj, event_target_proto);
     install_html_element_constructor(
         vm,
         &mut obj,
