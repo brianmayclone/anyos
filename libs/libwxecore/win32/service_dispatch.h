@@ -5,10 +5,12 @@
 
 typedef u32 (__stdcall *ServiceThread)(void *);
 typedef void (__stdcall *ServiceMain)(u32, u16 **);
+typedef void (__stdcall *ServiceMainA)(u32, char **);
 typedef void (__stdcall *ServiceHandler)(u32);
 typedef u32 (__stdcall *ServiceHandlerEx)(u32, u32, void *, void *);
 DISPATCH_IMPORT Handle __stdcall CreateThread(const u32 *, uintptr_t, ServiceThread, void *, u32, u32 *);
 DISPATCH_IMPORT u32 __stdcall ExpandEnvironmentStringsW(const u16 *, u16 *, u32);
+DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 extern int wxe_split_executable(const void *, int, u16 [512], const void **);
 
 enum { ARGUMENTS = 32, ARG_UNITS = (8192 - 4) / 2, STATUS_HANDLE = 0x5e000001 };
@@ -111,9 +113,17 @@ typedef struct {
     ServiceMain main;
 } TableEntry;
 typedef struct {
+    const char *name;
+    ServiceMainA main;
+} TableEntryA;
+typedef struct {
     ServiceArgs args;
     ServiceMain main;
-    u16 *argv[ARGUMENTS + 2];
+    ServiceMainA ansi;
+    union {
+        u16 *wide[ARGUMENTS + 2];
+        char *narrow[ARGUMENTS + 2];
+    } argv;
 } ServiceWork;
 static struct {
     int active;
@@ -122,7 +132,8 @@ static struct {
     void *context;
 } dispatcher;
 
-static Handle register_handler(const u16 *name, ServiceHandler basic, ServiceHandlerEx extended, void *ctx) {
+// An own-process service is identified by its launch, not its table name.
+static Handle register_handler(const void *name, ServiceHandler basic, ServiceHandlerEx extended, void *ctx) {
     if (!name || (!basic && !extended))
         return fail(INVALID);
     enter();
@@ -143,6 +154,14 @@ Handle WIN(RegisterServiceCtrlHandlerW, 8)
 RegisterServiceCtrlHandlerW(const u16 *name, ServiceHandler handler) {
     return register_handler(name, handler, NULL, NULL);
 }
+Handle WIN(RegisterServiceCtrlHandlerExA, 12)
+RegisterServiceCtrlHandlerExA(const char *name, ServiceHandlerEx handler, void *context) {
+    return register_handler(name, NULL, handler, context);
+}
+Handle WIN(RegisterServiceCtrlHandlerA, 8)
+RegisterServiceCtrlHandlerA(const char *name, ServiceHandler handler) {
+    return register_handler(name, handler, NULL, NULL);
+}
 int WIN(SetServiceStatus, 8) SetServiceStatus(Handle handle, const u32 *status) {
     enter();
     int valid = handle == STATUS_HANDLE && dispatcher.active && (dispatcher.basic || dispatcher.extended);
@@ -156,7 +175,10 @@ int WIN(SetServiceStatus, 8) SetServiceStatus(Handle handle, const u32 *status) 
 }
 static u32 __stdcall service_worker(void *arg) {
     ServiceWork *work = arg;
-    work->main(work->args.count, work->argv);
+    if (work->ansi)
+        work->ansi(work->args.count, work->argv.narrow);
+    else
+        work->main(work->args.count, work->argv.wide);
     HeapFree(GetProcessHeap(), 0, work);
     return 0;
 }
@@ -203,13 +225,38 @@ static u32 serve_controls(Handle thread) {
     return err;
 }
 
-int WIN(StartServiceCtrlDispatcherW, 4) StartServiceCtrlDispatcherW(const TableEntry *table) {
-    if (!table || !table->name || !table->main)
-        return fail(INVALID);
-    if (table[1].name || table[1].main)
-        return fail(UNSUPPORTED);
+// The PE32 ACP may be UTF-8. Each UTF-16 unit needs at most three bytes,
+// including the terminators. Keep all argv storage alive through ServiceMain.
+enum { ANSI_BYTES = ARG_UNITS * 3 };
+static u32 prepare_service_args(ServiceWork *work) {
+    if (!work->args.count || work->args.count > ARGUMENTS + 1)
+        return BAD_DATA;
+    u32 used = 0, bytes = 0;
+    for (u32 i = 0; i < work->args.count; ++i) {
+        u16 *arg = work->args.data + used;
+        u32 n = length(arg, ARG_UNITS - used);
+        if (n >= ARG_UNITS - used || (!i && !n))
+            return BAD_DATA;
+        used += n + 1;
+        if (work->ansi) {
+            char *dest = (char *)(work + 1) + bytes;
+            int written = WideCharToMultiByte(0, 0, arg, n + 1, dest, ANSI_BYTES - bytes, NULL, NULL);
+            if (written <= 0) {
+                u32 err = GetLastError();
+                return err ? err : BAD_DATA;
+            }
+            work->argv.narrow[i] = dest;
+            bytes += (u32)written;
+        } else {
+            work->argv.wide[i] = arg;
+        }
+    }
+    return 0;
+}
+
+static int dispatch_service(ServiceMain main, ServiceMainA ansi) {
     Handle heap = GetProcessHeap();
-    ServiceWork *work = HeapAlloc(heap, 8, sizeof(ServiceWork));
+    ServiceWork *work = HeapAlloc(heap, 8, sizeof(ServiceWork) + (ansi ? ANSI_BYTES : 0));
     if (!work)
         return fail(8);
     u32 err = 997;
@@ -218,16 +265,13 @@ int WIN(StartServiceCtrlDispatcherW, 4) StartServiceCtrlDispatcherW(const TableE
         if (err == 997)
             Sleep(1);
     }
+    work->main = main;
+    work->ansi = ansi;
+    if (!err)
+        err = prepare_service_args(work);
     if (err) {
         HeapFree(heap, 0, work);
         return fail(err == 997 ? 1063 : err);
-    }
-    work->main = table->main;
-    u16 *arg = work->args.data;
-    for (u32 i = 0; i < work->args.count; ++i) {
-        work->argv[i] = arg;
-        while (*arg++)
-            ;
     }
     enter();
     dispatcher.active = 1;
@@ -247,4 +291,19 @@ int WIN(StartServiceCtrlDispatcherW, 4) StartServiceCtrlDispatcherW(const TableE
     dispatcher.context = NULL;
     leave();
     return err ? fail(err) : 1;
+}
+
+int WIN(StartServiceCtrlDispatcherW, 4) StartServiceCtrlDispatcherW(const TableEntry *table) {
+    if (!table || !table->name || !table->main)
+        return fail(INVALID);
+    if (table[1].name || table[1].main)
+        return fail(UNSUPPORTED);
+    return dispatch_service(table->main, NULL);
+}
+int WIN(StartServiceCtrlDispatcherA, 4) StartServiceCtrlDispatcherA(const TableEntryA *table) {
+    if (!table || !table->name || !table->main)
+        return fail(INVALID);
+    if (table[1].name || table[1].main)
+        return fail(UNSUPPORTED);
+    return dispatch_service(NULL, table->main);
 }
