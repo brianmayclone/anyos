@@ -6,6 +6,7 @@ use std::{
 
 fn build_aml() {
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_power.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_events.h");
     println!("cargo:rerun-if-changed=../drivers/network/iwl_wifi/board.h");
     println!("cargo:rerun-if-changed=../drivers/usb4/osc.h");
     println!("cargo:rerun-if-changed=../drivers/input/amd_i2c.h");
@@ -48,7 +49,6 @@ fn build_aml() {
                     "-mno-red-zone",
                     "-mgeneral-regs-only",
                     "-mcmodel=kernel",
-                    "-DUACPI_REDUCED_HARDWARE",
                     "-DUACPI_USE_BUILTIN_STRING",
                     "-DUACPI_DEFAULT_LOOP_TIMEOUT_SECONDS=2",
                     "-DUACPI_DEFAULT_MAX_CALL_STACK_DEPTH=64",

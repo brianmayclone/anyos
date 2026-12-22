@@ -12,7 +12,7 @@ struct power_pack {
 static struct {
     uacpi_namespace_node *battery[8], *adapter[8], *ec;
     unsigned batteries, adapters;
-    uacpi_bool requested, retained, ambiguous_ec, ec_failed;
+    uacpi_bool requested, retained, ambiguous_ec, ec_failed, ec_ready;
     uacpi_u32 (*read)(uacpi_u8);
     uacpi_u32 (*write)(uacpi_u8, uacpi_u8);
     /* Unit and full capacity change rarely, but reading them can take
@@ -118,8 +118,11 @@ uacpi_u32 anyos_power_init(uacpi_u32 (*read)(uacpi_u8), uacpi_u32 (*write)(uacpi
 {
     if (!power_bus.retained) return 0;
     if (uacpi_namespace_for_each_child(uacpi_namespace_root(), power_device, UACPI_NULL,
-            UACPI_OBJECT_DEVICE_BIT, 64, UACPI_NULL) != UACPI_STATUS_OK ||
-        (!power_bus.batteries && !power_bus.adapters)) {
+            UACPI_OBJECT_DEVICE_BIT, 64, UACPI_NULL) != UACPI_STATUS_OK
+#ifdef UACPI_REDUCED_HARDWARE
+        || (!power_bus.batteries && !power_bus.adapters)
+#endif
+    ) {
         uacpi_state_reset();
         power_bus.retained = UACPI_FALSE;
         return 0;
@@ -128,9 +131,11 @@ uacpi_u32 anyos_power_init(uacpi_u32 (*read)(uacpi_u8), uacpi_u32 (*write)(uacpi
     power_bus.write = write;
     if (power_bus.ec && !power_bus.ambiguous_ec && power_ec_ports(power_bus.ec) &&
         uacpi_install_address_space_handler(power_bus.ec, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
-            power_ec_region, UACPI_NULL) == UACPI_STATUS_OK)
+            power_ec_region, UACPI_NULL) == UACPI_STATUS_OK) {
         uacpi_reg_all_opregions(power_bus.ec, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER);
-    return 1;
+        power_bus.ec_ready = UACPI_TRUE;
+    }
+    return power_bus.batteries || power_bus.adapters;
 }
 
 static uacpi_u32 power_integer(uacpi_object *obj)

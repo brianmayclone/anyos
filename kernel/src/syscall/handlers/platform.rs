@@ -134,6 +134,32 @@ pub fn sys_acpi_sleep(state: u32) -> u32 {
     }
 }
 
+/// SYS_POWER (726): brightness of the built-in display and sleep.
+///
+/// 0 brightness in percent, 1 set it, 2 lid (0 none, 1 closed, 2 open),
+/// 3 sleep, 4 display dark (1) or lit (0), 5/6 read the settings words,
+/// 7/8 replace them. `u32::MAX` reports that this computer cannot do it.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_power(op: u32, value: u32) -> u32 {
+    use crate::arch::x86::acpi_pm::{backlight, events, sleep};
+    use core::sync::atomic::Ordering;
+    let done = |ok: bool| if ok { 0 } else { u32::MAX };
+    let desktop = || super::is_compositor() || crate::task::scheduler::current_thread_uid() == 0;
+    match op {
+        0 => backlight::get().unwrap_or(u32::MAX),
+        1 => done(backlight::set(value)),
+        2 => events::lid(),
+        3 => done(desktop() && sleep::request()),
+        4 => done(desktop() && backlight::rest(value != 0)),
+        5 | 6 => sleep::POLICY[op as usize - 5].load(Ordering::Relaxed),
+        7 | 8 => {
+            sleep::POLICY[op as usize - 7].store(value, Ordering::Relaxed);
+            0
+        }
+        _ => u32::MAX,
+    }
+}
+
 // ── SYS_ACPI_PERF (323) ──────────────────────────────────────────────────────
 
 /// Get or set the CPU P-state frequency ratio.

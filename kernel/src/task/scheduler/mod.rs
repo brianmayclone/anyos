@@ -34,6 +34,7 @@ mod diagnostics;
 mod fd_table;
 mod fork;
 mod fpu;
+pub(crate) mod frost;
 mod lifecycle;
 mod perm;
 pub(crate) mod affinity;
@@ -1011,38 +1012,32 @@ pub struct Scheduler {
     idle_tid: [u32; MAX_CPUS],
 }
 
-/// Idle thread entry point. Uses MONITOR/MWAIT when available (faster wake-up,
-/// better VMware scheduling), falling back to STI;HLT (x86) or WFI (ARM64).
-extern "C" fn idle_thread_entry() {
+/// What every CPU without work does. HLT ends with the next interrupt. While
+/// the computer sleeps, MWAIT reaches deeper states where the CPU has them.
+pub(crate) extern "C" fn idle_thread_entry() {
     #[cfg(target_arch = "x86_64")]
     {
-        let use_mwait = crate::arch::hal::has_mwait();
-
-        if use_mwait {
-            // MWAIT with "interrupts as break events" (ECX bit 0 = 1) exits on
-            // any interrupt, matching HLT semantics. EAX=0x00 requests C1 (lowest
-            // latency). The watched address is a dummy — wake is interrupt-driven.
-            let watch: u64 = 0;
-            loop {
-                unsafe {
+        let watch = 0u64;
+        let monitor = crate::arch::hal::has_mwait();
+        loop {
+            let state = crate::arch::x86::power::quiet::enter_idle();
+            unsafe {
+                if monitor && state != 0 {
+                    // ECX bit 0: any interrupt ends the wait.
                     core::arch::asm!(
-                        "sti",
-                        "mov rax, {addr}",
-                        "xor ecx, ecx",
-                        "xor edx, edx",
                         "monitor",
-                        "xor eax, eax",
+                        "mov eax, {state:e}",
                         "mov ecx, 1",
+                        "sti",
                         "mwait",
-                        addr = in(reg) &watch as *const u64 as u64,
-                        options(nomem, nostack),
+                        state = in(reg) state,
+                        inout("rax") &watch as *const u64 as u64 => _,
+                        inout("rcx") 0u64 => _,
+                        in("rdx") 0u64,
+                        options(nostack),
                     );
-                }
-            }
-        } else {
-            loop {
-                unsafe {
-                    core::arch::asm!("sti; hlt");
+                } else {
+                    core::arch::asm!("sti; hlt", options(nomem, nostack));
                 }
             }
         }
@@ -1402,6 +1397,9 @@ impl Scheduler {
                 None => continue,
             };
 
+            if self.threads[idx].is_user && frost::timers_wait() {
+                continue; // `freeze(0)` looks at every deadline again
+            }
             if timer_tick_reached(current_tick, wake_tick) {
                 let target_cpu = self.ready_cpu_for_thread(idx);
                 self.threads[idx].state.set(ThreadState::Ready);
@@ -1915,7 +1913,9 @@ impl Scheduler {
                     if stealing { return None; }
                     return Some(Action::Move(self.allowed_cpu(thread.cpu_mask, cpu), thread.priority));
                 }
-                if thread.linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
+                if frost::held(thread)
+                    || thread.linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0))
+                {
                     return None;
                 }
                 // Do not race an idle owner's wake IPI for its only new
@@ -1968,7 +1968,9 @@ impl Scheduler {
                 self.threads[idx].context.save_complete = 1;
             }
             if self.threads[idx].state == ThreadState::Running {
-                if self.threads[idx].linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
+                if frost::stops(&mut self.threads[idx], cpu, source)
+                    || self.threads[idx].linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0))
+                {
                     // A throttled task must relinquish even a lone CPU.
                     // Publish it unsaved until the normal switch completes.
                     let t = &mut self.threads[idx];
@@ -3222,6 +3224,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             sched.per_cpu[cpu_id].current_tid = Some(next_tid);
             sched.per_cpu[cpu_id].current_idx = Some(next_idx);
             sched.threads[next_idx].state.set(ThreadState::Running);
+            sched.threads[next_idx].frozen = false;
             sched.threads[next_idx].last_cpu = cpu_id;
             sched.adopt_affinity_if_movable(next_idx, cpu_id);
 
@@ -3631,9 +3634,8 @@ pub fn run() -> ! {
         }
     }
     crate::arch::hal::enable_interrupts();
-    loop {
-        crate::arch::hal::halt();
-    }
+    idle_thread_entry();
+    unreachable!()
 }
 
 /// Register the idle thread for an AP.

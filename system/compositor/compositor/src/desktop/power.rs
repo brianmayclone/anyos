@@ -1,0 +1,152 @@
+//! Power button, lid, special keys and rest after a while without input.
+use super::volume_hud::Symbol;
+use super::Desktop;
+use anyos_std::{audio, power, power::event, process, sys};
+
+const SETTINGS: &str = "/Applications/Settings.app";
+
+pub(crate) struct State {
+    last_input: u32,
+    last_check: u32,
+    dark: bool,
+    /// Level of the microphone before it was muted
+    microphone: u8,
+}
+impl State {
+    pub(crate) fn new() -> Self {
+        Self { last_input: sys::uptime_ms(), last_check: 0, dark: false, microphone: 80 }
+    }
+}
+
+/// Is it time, after this many minutes? Zero is never.
+fn due(minutes: u8, idle_ms: u32) -> bool {
+    minutes != 0 && idle_ms >= u32::from(minutes) * 60_000
+}
+
+impl Desktop {
+    /// Somebody is there. True if this input only lights the display.
+    pub(crate) fn note_input(&mut self) -> bool {
+        self.power.last_input = sys::uptime_ms();
+        if !self.power.dark {
+            return false;
+        }
+        self.power.dark = false;
+        power::display_rest(false);
+        true
+    }
+
+    pub(crate) fn power_event(&mut self, kind: u32, value: u32) {
+        match kind {
+            event::POWER_BUTTON => self.power_action(power::Policy::current().button),
+            event::SLEEP_BUTTON => self.power_action(power::Action::Sleep),
+            // With another display attached the computer stays in use.
+            event::LID if value == 0 && self.compositor.outputs.len() < 2 => {
+                self.power_action(power::Policy::current().lid)
+            }
+            event::BRIGHTNESS_UP | event::BRIGHTNESS_DOWN => {
+                let Some(now) = power::brightness() else { return };
+                let new = if kind == event::BRIGHTNESS_UP {
+                    (now / 10 * 10 + 10).min(100)
+                } else {
+                    ((now + 9) / 10 * 10).saturating_sub(10).max(5)
+                };
+                power::set_brightness(new);
+                self.show_level(Symbol::Sun, new as u8, false);
+            }
+            event::MIC_MUTE => {
+                let Some((_, level)) = audio::input_gain(None) else { return };
+                let new = if level > 0 {
+                    self.power.microphone = level;
+                    0
+                } else {
+                    self.power.microphone.max(10)
+                };
+                audio::input_gain(Some(new));
+                self.show_level(Symbol::Microphone, new, new == 0);
+            }
+            event::WIRELESS => {
+                process::spawn(SETTINGS, "--network");
+            }
+            event::BLUETOOTH => {
+                process::spawn(SETTINGS, "--bluetooth");
+            }
+            event::DISPLAY => {
+                process::spawn(SETTINGS, "--display");
+            }
+            event::SETTINGS => {
+                process::spawn(SETTINGS, "settings");
+            }
+            event::WOKE => {
+                self.power.dark = false;
+                self.power.last_input = sys::uptime_ms();
+                // Buttons and keys released meanwhile did not get here.
+                self.mouse_buttons = 0;
+                self.mouse_down_capture = None;
+                self.current_modifiers = 0;
+                self.dragging = None;
+                self.resizing = None;
+                self.compositor.damage_all();
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn power_action(&mut self, action: power::Action) {
+        match action {
+            // The system menu holds every choice. Without a menu bar there is
+            // no way to ask.
+            power::Action::Ask if self.menubar_effective_visible() => {
+                self.menu_bar.close_dropdown_with_compositor(&mut self.compositor);
+                self.menu_bar.open_system_menu(&mut self.compositor);
+                self.draw_menubar();
+                self.compositor.damage_all();
+            }
+            power::Action::Ask | power::Action::Sleep => {
+                power::sleep();
+            }
+            power::Action::ShutDown => self.shutdown_mode = 1,
+            power::Action::Nothing => {}
+        }
+    }
+
+    pub(crate) fn show_level(&mut self, symbol: Symbol, level: u8, muted: bool) {
+        let (width, menubar) = (self.screen_width, self.menubar_layer_id);
+        self.volume_hud.show(&mut self.compositor, width, symbol, level, muted, menubar);
+    }
+
+    /// Once per second is enough.
+    pub(crate) fn power_tick(&mut self) {
+        let now = sys::uptime_ms();
+        if now.wrapping_sub(self.power.last_check) < 1000 {
+            return;
+        }
+        self.power.last_check = now;
+        let sources = sys::power_sources();
+        let battery = sources.is_some_and(|s| s.slots > 0 && s.plugged_in == Some(false));
+        // Better shut down in order than lose power in a minute.
+        if battery && sources.is_some_and(|s| matches!(s.present, Some(1..)) && s.percent.is_some_and(|p| p <= 2)) {
+            self.shutdown_mode = 1;
+            return;
+        }
+        // A film or music goes on without any input.
+        if self.fullscreen_window.is_some() || audio::audio_is_playing() {
+            self.power.last_input = now;
+            return;
+        }
+        let idle = now.wrapping_sub(self.power.last_input);
+        if idle < 60_000 {
+            return;
+        }
+        let policy = power::Policy::current();
+        let column = !battery as usize;
+        if !self.power.dark && due(policy.display_off[column], idle) {
+            self.power.dark = power::display_rest(true);
+        }
+        // Only computers with a battery rest by themselves. Others may serve
+        // somebody over the network.
+        if sources.is_some_and(|s| s.slots > 0) && due(policy.sleep[column], idle) {
+            self.power.last_input = now;
+            power::sleep();
+        }
+    }
+}

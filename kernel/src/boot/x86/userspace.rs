@@ -62,6 +62,7 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
         task::scheduler::spawn(drivers::input::i2c_hid::worker, 50, "i2c_hid");
     } else if crate::arch::x86::pad_aml::has_usb4()
         || crate::arch::x86::acpi_pm::has_power_methods()
+        || crate::arch::x86::acpi_pm::events::wanted()
         || drivers::network::iwl_wifi::needs_board()
         || (!crate::boot::NO_PS2.load(Ordering::Relaxed)
             && crate::arch::x86::acpi_pm::get_fadt().and_then(|f| f.i8042_present) == Some(false))

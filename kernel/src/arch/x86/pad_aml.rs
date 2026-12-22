@@ -78,7 +78,7 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
     let mut info = PadInfo::default();
     let mut found = 0;
     let mut offer = 0xff;
-    let power = super::acpi_pm::has_power_methods();
+    let power = super::acpi_pm::has_power_methods() || super::acpi_pm::events::wanted();
     let status = unsafe {
         if power {
             anyos_request_power();

@@ -992,6 +992,9 @@ fn inspect_aml_table(data: &[u8]) {
 
 #[path = "../../../../drivers/platform/acpi_ec.rs"]
 mod acpi_ec;
+pub(crate) mod events;
+pub(crate) mod backlight;
+pub(crate) mod sleep;
 
 /// Only controllers declaring an unshared legacy port pair reach this path,
 /// and only the power worker owns it. It may sleep between two samples.
@@ -1054,46 +1057,58 @@ extern "C" fn write_ec_byte(offset: u8, value: u8) -> u32 {
     u32::from(acpi_ec::write(&mut EcPorts, offset, value).is_some())
 }
 
+/// Does the firmware report the battery through its methods?
+static DYNAMIC: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Read batteries and adapter. True if the controller missed its deadline.
+fn sample(dynamic: bool) -> bool {
+    let fallback = SUPPLIES.lock().static_power();
+    let mut stalled = false;
+    let status = if dynamic {
+        let mut packs = [[u32::MAX; 5]; 8];
+        let mut online = u32::MAX;
+        let count = unsafe { anyos_power_read(packs.as_mut_ptr(), &mut online) };
+        stalled = unsafe { anyos_power_stalled() } != 0;
+        battery::Sources::firmware_sample(&packs[..(count as usize).min(8)], online)
+    } else {
+        let mut cache = [None; 256];
+        let mut failed = false;
+        fallback.sample(|offset| {
+            if failed { return None; }
+            let entry = &mut cache[offset as usize];
+            if entry.is_none() {
+                *entry = read_ec(offset);
+                failed = entry.is_none();
+            }
+            *entry
+        })
+    };
+    if let Some(data) = status {
+        let now = super::pit::real_ms_since_boot();
+        *POWER.lock() = Some((now, data));
+    }
+    stalled
+}
+
 /// The interpreter and EC are owned by this thread after boot discovery.
 /// No locks are held while reading hardware, running AML or sleeping.
 pub(crate) extern "C" fn power_worker() {
     const POLL_MS: u32 = 5000;
     let dynamic = unsafe { anyos_power_init(read_ec_byte, write_ec_byte) } != 0;
+    DYNAMIC.store(dynamic, core::sync::atomic::Ordering::Relaxed);
+    let events = events::start();
     let fallback = SUPPLIES.lock().static_power();
     // Only a permanently empty inventory can terminate this worker. A
     // missing runtime sample expires the snapshot, never the polling loop.
-    if !dynamic && fallback.sample(|_| None).is_none() {
+    if !events && !dynamic && fallback.sample(|_| None).is_none() {
         return crate::task::scheduler::exit_current(0);
     }
     let mut pause = POLL_MS;
     loop {
-        let mut stalled = false;
-        let status = if dynamic {
-            let mut packs = [[u32::MAX; 5]; 8];
-            let mut online = u32::MAX;
-            let count = unsafe { anyos_power_read(packs.as_mut_ptr(), &mut online) };
-            stalled = unsafe { anyos_power_stalled() } != 0;
-            battery::Sources::firmware_sample(&packs[..(count as usize).min(8)], online)
-        } else {
-            let mut cache = [None; 256];
-            let mut failed = false;
-            fallback.sample(|offset| {
-                if failed { return None; }
-                let entry = &mut cache[offset as usize];
-                if entry.is_none() {
-                    *entry = read_ec(offset);
-                    failed = entry.is_none();
-                }
-                *entry
-            })
-        };
         // Leave a controller that missed its deadline alone for longer.
-        pause = if stalled { (pause * 2).min(60_000) } else { POLL_MS };
-        if let Some(data) = status {
-            let now = super::pit::real_ms_since_boot();
-            *POWER.lock() = Some((now, data));
-        }
-        crate::task::scheduler::sleep_until(super::pit::get_ticks().wrapping_add(pause));
+        pause = if sample(dynamic) { (pause * 2).min(60_000) } else { POLL_MS };
+        events::wait(pause);
+        events::settled();
     }
 }
 

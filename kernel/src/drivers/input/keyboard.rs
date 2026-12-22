@@ -286,6 +286,10 @@ pub fn handle_scancode(scancode: u8) {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
+    if event.pressed && crate::arch::x86::acpi_pm::sleep::wake() {
+        return;
+    }
     {
         let mut buf = KEY_BUFFER.lock();
         if buf.len() < 256 {

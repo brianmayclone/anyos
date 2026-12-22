@@ -239,7 +239,7 @@ impl MenuBar {
             },
             super::MenuItem {
                 item_id: SYS_MENU_SLEEP,
-                flags: MENU_FLAG_DISABLED,
+                flags: if cfg!(target_arch = "x86_64") { 0 } else { MENU_FLAG_DISABLED },
                 label: String::from(anyos_std::i18n::t("Sleep")),
             },
             super::MenuItem {

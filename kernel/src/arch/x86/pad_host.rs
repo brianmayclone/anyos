@@ -225,6 +225,10 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
         {
             0x13
         }
+        // The firmware runs its own methods now, for keys and power. They
+        // reach registers and firmware memory, never memory of anyOS.
+        _ if super::acpi_pm::events::methods() && device_range(phys, end) => 0x13,
+        Some((E820_TYPE_RESERVED, _)) if super::acpi_pm::events::methods() => 3,
         _ if phys == 0xfe0b0400 && len == 4096
             && EC_STORE.load(Ordering::Acquire) == EC_READY && loading_tables() =>
         {

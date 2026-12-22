@@ -8,6 +8,7 @@ const OUTPUT_FULL: u8 = 1;
 const INPUT_FULL: u8 = 2;
 const READ: u8 = 0x80;
 const WRITE: u8 = 0x81;
+const QUERY: u8 = 0x84;
 /// Per handshake. Firmware may keep the controller busy for a long time.
 const DEADLINE_US: u64 = 500_000;
 
@@ -61,6 +62,24 @@ pub fn read(ports: &mut impl Ports, address: u8) -> Option<u8> {
     begin(ports, READ, address)?;
     wait(ports, OUTPUT_FULL, OUTPUT_FULL)?;
     Some(ports.data())
+}
+
+/// Number of the event that waits, if the controller announces one.
+pub fn query(ports: &mut impl Ports) -> Option<u8> {
+    const EVENT: u8 = 0x20;
+    if ports.status() == 0xff || ports.status() & EVENT == 0 {
+        return None;
+    }
+    wait(ports, INPUT_FULL, 0)?;
+    for _ in 0..4 {
+        if ports.status() & OUTPUT_FULL == 0 {
+            ports.command(QUERY);
+            wait(ports, OUTPUT_FULL, OUTPUT_FULL)?;
+            return Some(ports.data()).filter(|n| *n != 0);
+        }
+        ports.data();
+    }
+    None
 }
 
 pub fn write(ports: &mut impl Ports, address: u8, value: u8) -> Option<()> {

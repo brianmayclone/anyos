@@ -31,6 +31,9 @@ static mut IOAPIC_MAX_ENTRIES: u32 = 0;
 /// Default: GSI = IRQ (no override).
 static mut IRQ_TO_GSI: [u32; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
+/// ISA interrupts whose trigger the tables describe
+static mut DESCRIBED: u16 = 0;
+
 /// Initialize the I/O APIC.
 pub fn init(io_apic_info: &[IoApicInfo], isos: &[IsoInfo]) {
     if io_apic_info.is_empty() {
@@ -76,6 +79,7 @@ pub fn init(io_apic_info: &[IoApicInfo], isos: &[IsoInfo]) {
         if (iso.source as usize) < 16 {
             unsafe {
                 IRQ_TO_GSI[iso.source as usize] = iso.gsi;
+                DESCRIBED |= 1 << iso.source;
             }
         }
     }
@@ -156,6 +160,18 @@ pub fn unmask_irq(irq: u8) {
         irq as u32
     };
     unmask(gsi);
+}
+
+/// The ACPI interrupt is level triggered and active low, unless the tables say
+/// otherwise. A pin that still has the default of old devices changes to that.
+pub(crate) fn level_if_default(irq: u8) {
+    let gsi = unsafe { IRQ_TO_GSI[usize::from(irq & 15)] };
+    if gsi >= unsafe { IOAPIC_MAX_ENTRIES } || unsafe { DESCRIBED } >> (irq & 15) & 1 != 0 {
+        return;
+    }
+    let _guard = REG_ACCESS.lock();
+    let entry = read_redir(gsi);
+    write_redir(gsi, entry | REDIR_LEVEL | REDIR_ACTIVELOW);
 }
 
 /// Enable (unmask) a specific GSI on the I/O APIC.

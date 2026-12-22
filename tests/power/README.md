@@ -43,6 +43,36 @@ exists, and u32::MAX on error. Unknown fields use u32::MAX.
 | 3 | _BST bits, 1 discharging, 2 charging, 4 critical |
 | 4 | Capacity-weighted charge, 0 through 100 |
 
+## Buttons, lid and special keys
+
+The same worker owns the event interrupt (SCI), general events and the
+queries of the embedded controller ([acpi_events.h](../../drivers/platform/acpi_events.h)).
+The interrupt only queues work. It recognizes the power and sleep buttons,
+the lid, adapter and battery changes, ACPI video brightness keys, ThinkPad
+keys (IBM0068, LEN0068, LEN0268) and IdeaPad keys (VPC2004). The desktop
+gets them as input type 7 and shows brightness and microphone at the top
+right. If two starts in a row do not last 30 seconds, one start leaves the
+events out.
+
+Brightness comes from a native graphics driver, the PWM of Intel chipsets
+with GPUs at 00:02.0, or _BCM, in this order. Panels on DisplayPort AUX
+brightness are not supported yet. The ThinkPad and IdeaPad keys and the
+Intel PWM have only been run against models, not on a notebook.
+
+## Sleep
+
+Sleep keeps memory and devices powered (S0). Applications stand still,
+timers slow down to about 20 per second, the panel is dark and idle CPUs
+use their deepest MWAIT state. A key, the power button or opening the lid
+ends it. The battery is read once a minute. S3 and hibernation are not
+implemented, and devices do not enter low-power states, so a sleeping
+notebook uses noticeably more power than one in S3. There is no lock
+screen after waking.
+
+Settings → Power selects what the power button and the lid do and when
+display and computer rest. Computers without a battery never sleep by
+themselves. The desktop shuts down in order at 2% on battery.
+
 ## Reproduce
 
 Run from the repository root with Rust, a C compiler and ACPICA iasl.
@@ -59,7 +89,14 @@ iasl -p build/power/control tests/power/control.asl
 cc -std=gnu11 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
   third_party/uacpi/source/*.c tests/power/control.c -o build/power/firmware
 build/power/firmware build/power/control.aml >build/power/firmware.log 2>&1
+iasl -p build/power/events tests/power/events.asl
+cc -std=gnu11 -fsanitize=address,undefined -Ithird_party/uacpi/include \
+  third_party/uacpi/source/*.c tests/power/events.c -o build/power/events
+build/power/events build/power/events.aml >build/power/events.log 2>&1
+rustc --edition 2021 --test drivers/gpu/intel/backlight.rs -o build/power/backlight
+build/power/backlight
 iasl -p build/power/desktop tests/power/desktop.asl
+iasl -p build/power/notebook tests/power/notebook.asl
 ```
 
 The controller test runs slow, silent and absent controllers against a
@@ -74,3 +111,8 @@ and click the battery icon. The synthetic battery starts at 63%, drops to
 one banner per threshold. The static fixture instead stays at 63% and
 charging. Boot without any fixture to check that no synthetic battery
 appears. Actual notebook EC access requires a separate hardware run.
+
+`notebook.aml` adds a panel, a lid and a battery at 63%. It presses a
+brightness key after 20 seconds and closes the lid after 45. The lid opens
+again with the next battery reading, one minute later. Use the monitor
+command `system_powerdown` for the power button and `sendkey a` to wake.

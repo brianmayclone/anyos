@@ -13,6 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 mod amd;
 mod intel;
 mod kvm;
+pub(crate) mod quiet;
 
 // ── MSR Constants ───────────────────────────────────────────────────────────
 

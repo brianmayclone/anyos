@@ -94,6 +94,7 @@ resources.
 | 170 | `thread_create` | entry_rip, user_rsp, name_ptr, name_len, priority | tid or 0 | Create new thread in current process address space |
 | 171 | `set_priority` | tid (0=self), priority (0–127) | 0 or error | Change thread scheduling priority (0=lowest/idle, 127=highest/real-time) |
 | 725 | `cpu_affinity` | 0, writable u64 pointer or 1, mask low u32, mask high u32 | 0 or error | Read or replace the calling process CPU set. Bit 0 selects CPU 0. Reject empty sets and offline CPUs. |
+| 726 | `power` | op, value | value, 0 or error | Built-in display and sleep. 0 brightness in percent, 1 set it, 2 lid (0 none, 1 closed, 2 open), 3 sleep and 4 display dark (desktop or root only), 5/6 read and 7/8 replace the two settings words of `anyos_std::power::Policy` |
 | 172 | `set_critical` | — | 0 | Mark thread as critical (won't be killed on process exit) |
 
 ## Memory Management

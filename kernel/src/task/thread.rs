@@ -253,6 +253,8 @@ pub struct Thread {
     /// Used by non-blocking `WNOHANG` polling so exit status remains observable.
     pub retain_exit_status: bool,
     pub is_user: bool,
+    /// Stopped in its own code because the computer sleeps
+    pub frozen: bool,
     /// Per-process page directory (None for kernel threads that share the kernel PD).
     pub page_directory: Option<PhysAddr>,
     /// Non-owning reference for the reaper until a remote CPU has switched away.
@@ -573,6 +575,7 @@ impl Thread {
             exit_waiter_tid: None,
             retain_exit_status: false,
             is_user: false,
+            frozen: false,
             page_directory: None,
             retiring_pd: None,
             cleanup: Default::default(),

@@ -53,6 +53,15 @@ pub fn init() {
     }
 }
 
+/// About 18 interrupts per second, the slowest it can do
+pub(crate) fn slow() {
+    unsafe {
+        outb(PIT_CMD, 0x36);
+        outb(PIT_CHANNEL0, 0);
+        outb(PIT_CHANNEL0, 0);
+    }
+}
+
 /// Calibrate TSC frequency.
 ///
 /// Tries multiple methods in order of reliability:

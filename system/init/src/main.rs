@@ -26,11 +26,17 @@ const POWER_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "profile/power",
     RegistryScope::System,
     1,
-    &["config", "scheduler"],
+    &["config", "scheduler", "rest"],
     &[
         default_int("config/profile", 1),
         default_int("scheduler/placement", 1),
         default_int("scheduler/efficiency_bias", 50),
+        default_int("rest/button", 0),
+        default_int("rest/lid", 1),
+        default_int("rest/display_battery", 5),
+        default_int("rest/display_adapter", 15),
+        default_int("rest/sleep_battery", 15),
+        default_int("rest/sleep_adapter", 0),
     ],
     &[],
 );
@@ -209,6 +215,16 @@ fn apply_power_config() {
         .read_i64("config/profile")
         .unwrap_or(1)
         .clamp(0, 2) as u32;
+    let read = |key, default| POWER_SCHEMA.read_i64(key).unwrap_or(default);
+    let minutes = |key, default| read(key, default).clamp(0, 255) as u8;
+    let action = |key, default| anyos_std::power::Action::from_index(read(key, default).clamp(0, 3) as u32);
+    anyos_std::power::Policy {
+        button: action("rest/button", 0),
+        lid: action("rest/lid", 1),
+        display_off: [minutes("rest/display_battery", 5), minutes("rest/display_adapter", 15)],
+        sleep: [minutes("rest/sleep_battery", 15), minutes("rest/sleep_adapter", 0)],
+    }
+    .apply();
     if anyos_std::sys::set_cpu_power_profile(profile) {
         println!("init: applied CPU power profile {}", profile);
     } else {

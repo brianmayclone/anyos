@@ -517,3 +517,7 @@ impl Sources {
         ])
     }
 }
+/// Too little left to go on, and nothing charges it.
+pub(super) fn exhausted([_, present, adapter, _, percent]: [u32; 5]) -> bool {
+    matches!(present, 1..=8) && adapter == 0 && percent <= 2
+}

@@ -104,6 +104,7 @@ fn main() {
         "--update" => BuiltinId::Update,
         "--sound" => BuiltinId::Sound,
         "--power" => BuiltinId::Power,
+        "--display" => BuiltinId::Display,
         "--devices" => BuiltinId::Devices,
         "--rdp" => BuiltinId::Rdp,
         "--bluetooth" => BuiltinId::Bluetooth,

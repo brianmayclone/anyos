@@ -245,6 +245,7 @@ pub(crate) const SYS_GETUSERNAME: u32 = 232;
 pub(crate) const SYS_DIRECTORY_PROFILE: u32 = 722;
 pub(crate) const SYS_CONFIGURE_DIRECTORY: u32 = 724;
 pub(crate) const SYS_CPU_AFFINITY: u32 = 725;
+pub(crate) const SYS_POWER: u32 = 726;
 pub(crate) const SYS_GETHOMEDIR: u32 = 235;
 pub(crate) const SYS_SET_IDENTITY: u32 = 233;
 pub(crate) const SYS_CHPASSWD: u32 = 234;

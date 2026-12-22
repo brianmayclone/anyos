@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: MIT
+//! Events of the firmware on their way to the desktop: buttons, lid, power
+//! adapter and special keys. `drivers/platform/acpi_events.h` recognizes them.
+use crate::{
+    arch::x86::{ioapic, irq, pit},
+    fs::vfs,
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::collections::VecDeque;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+/// Numbers of `acpi_events.h`. The desktop gets them unchanged.
+const POWER_BUTTON: u32 = 1;
+const SLEEP_BUTTON: u32 = 2;
+pub(crate) const LID: u32 = 3;
+const ADAPTER: u32 = 4;
+const BATTERY: u32 = 5;
+const BRIGHTNESS_UP: u32 = 6;
+const BRIGHTNESS_DOWN: u32 = 7;
+const UNKNOWN: u32 = 18;
+
+extern "C" {
+    fn anyos_sci();
+    fn anyos_run_work() -> u32;
+    fn anyos_events_start() -> u32;
+    fn anyos_events_summary() -> u32;
+    fn anyos_lid_state() -> u32;
+}
+
+static WAITING: Spinlock<VecDeque<(u32, u32)>> = Spinlock::new(VecDeque::new());
+/// The power sources changed: do not wait for the next sample.
+static SAMPLE: AtomicBool = AtomicBool::new(false);
+static PENDING: AtomicBool = AtomicBool::new(false);
+static WORKER: AtomicU32 = AtomicU32::new(0);
+static LID_STATE: AtomicU32 = AtomicU32::new(0);
+/// Direction and time of the last brightness key. Some computers report one
+/// press in two ways.
+static LAST_KEY: Spinlock<(u32, u64)> = Spinlock::new((0, 0));
+
+pub(crate) fn wake() {
+    anyos_power_wake();
+}
+/// Does the power worker carry out requests?
+pub(crate) fn ready() -> bool {
+    READY.load(Ordering::Acquire)
+}
+static READY: AtomicBool = AtomicBool::new(false);
+#[no_mangle]
+extern "C" fn anyos_power_wake() {
+    PENDING.store(true, Ordering::Release);
+    let tid = WORKER.load(Ordering::Acquire);
+    if tid != 0 && !scheduler::try_wake_thread(tid) {
+        scheduler::deferred_wake(tid);
+    }
+}
+fn interrupt(_: u8) {
+    unsafe { anyos_sci() }
+}
+#[no_mangle]
+extern "C" fn anyos_connect_sci() {
+    let line = super::get_fadt().map_or(9, |f| f.sci_interrupt);
+    if line >= 16 || !irq::register_irq(line as u8, interrupt) {
+        crate::serial_println!("[ACPI] event interrupt {} is not usable", line);
+        return;
+    }
+    ioapic::level_if_default(line as u8);
+    ioapic::unmask_irq(line as u8);
+}
+#[no_mangle]
+extern "C" fn anyos_ec_query() -> u32 {
+    super::acpi_ec::query(&mut super::EcPorts).map_or(0, u32::from)
+}
+#[no_mangle]
+extern "C" fn anyos_power_event(kind: u32, value: u32) {
+    let wakes = match kind {
+        POWER_BUTTON | SLEEP_BUTTON => true,
+        LID => value != 0,
+        ADAPTER | BATTERY | UNKNOWN => false,
+        _ => true,
+    };
+    if wakes && super::sleep::wake() && kind != LID {
+        return;
+    }
+    match kind {
+        ADAPTER | BATTERY => return SAMPLE.store(true, Ordering::Release),
+        BRIGHTNESS_UP | BRIGHTNESS_DOWN => {
+            let now = pit::elapsed_100ns() / 10_000;
+            let before = core::mem::replace(&mut *LAST_KEY.lock(), (kind, now));
+            if before.0 == kind && now.wrapping_sub(before.1) < 40 {
+                return;
+            }
+        }
+        LID => LID_STATE.store(value + 1, Ordering::Release),
+        UNKNOWN => crate::serial_verbose_println!("[ACPI] key {:#x} has no meaning here", value),
+        _ => {}
+    }
+    push(kind, value);
+}
+pub(crate) fn push(kind: u32, value: u32) {
+    {
+        let mut waiting = WAITING.lock();
+        if waiting.len() < 32 {
+            waiting.push_back((kind, value));
+        }
+    }
+    crate::syscall::handlers::wake_compositor_if_blocked();
+}
+/// Next event for the desktop
+pub(crate) fn take() -> Option<(u32, u32)> {
+    WAITING.lock().pop_front()
+}
+/// 0 without a lid, 1 closed, 2 open
+pub(crate) fn lid() -> u32 {
+    LID_STATE.load(Ordering::Acquire)
+}
+
+/// Firmware that stops the computer must not do so at every start. After two
+/// starts that did not last, one runs without events.
+const STARTS: &str = "/System/acpi.starts";
+fn safe_to_start() -> bool {
+    let failed = vfs::read_file_to_vec(STARTS).map_or(0, |b| b.len());
+    if failed >= 2 {
+        let _ = vfs::delete(STARTS);
+        return false;
+    }
+    let Ok(fd) = vfs::open(STARTS, crate::fs::file::FileFlags::CREATE_WRITE) else {
+        return true; // installer media
+    };
+    let _ = vfs::write(fd, &b"xx"[..failed + 1]);
+    let _ = vfs::close(fd);
+    vfs::sync_all();
+    true
+}
+/// True if the firmware has a namespace that stays loaded for events.
+pub(crate) fn wanted() -> bool {
+    super::get_fadt().is_some_and(|f| f.pm1a_cnt_blk != 0) && !OFF.load(Ordering::Relaxed)
+}
+/// Set by `acpi=basic` at the boot prompt
+pub(crate) static OFF: AtomicBool = AtomicBool::new(false);
+
+/// Methods of the firmware may use the registers of the computer.
+static METHODS: AtomicBool = AtomicBool::new(false);
+pub(crate) fn methods() -> bool {
+    METHODS.load(Ordering::Acquire)
+}
+
+/// Called by the power worker once the namespace belongs to it.
+pub(super) fn start() -> bool {
+    WORKER.store(scheduler::current_tid(), Ordering::Release);
+    READY.store(true, Ordering::Release);
+    if !wanted() {
+        return false;
+    }
+    if !safe_to_start() {
+        crate::serial_println!("[ACPI] events left out once after two failed starts");
+        return false;
+    }
+    METHODS.store(true, Ordering::Release);
+    let started = unsafe { anyos_events_start() } != 0;
+    let (found, lid) = unsafe { (anyos_events_summary(), anyos_lid_state()) };
+    LID_STATE.store(lid, Ordering::Release);
+    super::backlight::start();
+    crate::serial_println!(
+        "[ACPI] events {}: lid={} keys={} controller={} brightness levels={}",
+        if started { "on" } else { "unavailable" },
+        ["none", "closed", "open"][lid.min(2) as usize],
+        ["none", "ThinkPad", "IdeaPad", "both"][(found >> 1 & 3) as usize],
+        found >> 4 & 1,
+        found >> 8,
+    );
+    started
+}
+/// Carry out what the firmware and the desktop asked for.
+pub(super) fn run() {
+    PENDING.store(false, Ordering::Release);
+    unsafe { anyos_run_work() };
+    super::backlight::work();
+}
+/// Run what came in and sleep until something new happens or `ms` are over.
+/// Returns early when the power sources have changed.
+pub(super) fn wait(ms: u32) {
+    let end = pit::get_ticks().wrapping_add(pit::TICK_HZ * ms / 1000);
+    loop {
+        run();
+        super::sleep::work();
+        if SAMPLE.swap(false, Ordering::AcqRel) {
+            // Controllers report a change a little before their values.
+            scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 4));
+            return;
+        }
+        if end.wrapping_sub(pit::get_ticks()) as i32 <= 0 {
+            return;
+        }
+        if !PENDING.load(Ordering::Acquire) {
+            scheduler::sleep_until(end);
+        }
+    }
+}
+/// This start has lasted.
+pub(super) fn settled() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if pit::elapsed_100ns() > 30 * 10_000_000 && !DONE.swap(true, Ordering::AcqRel) {
+        let _ = vfs::delete(STARTS);
+    }
+}

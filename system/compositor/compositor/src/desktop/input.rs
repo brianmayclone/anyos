@@ -22,6 +22,7 @@ const INPUT_MOUSE_MOVE: u32 = 3;
 const INPUT_MOUSE_BUTTON: u32 = 4;
 const INPUT_MOUSE_SCROLL: u32 = 5;
 const INPUT_MOUSE_MOVE_ABSOLUTE: u32 = 6;
+const INPUT_POWER: u32 = 7;
 
 /// Map a hardware-pixel mouse coordinate (origin top-left of the panel
 /// in its native landscape orientation) into the compositor's logical
@@ -230,6 +231,10 @@ impl Desktop {
         let mut abs_x: i32 = 0;
         let mut abs_y: i32 = 0;
 
+        if events[..count].iter().any(|e| e[0] != INPUT_POWER) && self.note_input() {
+            return true;
+        }
+
         // Batch mouse moves — only process the final position
         for i in 0..count {
             let evt = events[i];
@@ -350,6 +355,10 @@ impl Desktop {
                 }
                 INPUT_KEY_UP => {
                     if self.approval.is_none() { self.handle_key(evt[1], evt[2], evt[3], false); }
+                }
+                INPUT_POWER => {
+                    self.power_event(evt[1], evt[2]);
+                    needs_compose = true;
                 }
                 _ => {}
             }
@@ -1624,18 +1633,14 @@ impl Desktop {
                     let vol = anyos_std::audio::audio_get_volume();
                     let new_vol = (vol as u32 + 5).min(100) as u8;
                     anyos_std::audio::audio_set_volume(new_vol);
-                    let (sw, mb) = (self.screen_width, self.menubar_layer_id);
-                    self.volume_hud
-                        .show(&mut self.compositor, sw, new_vol, false, mb);
+                    self.show_level(super::volume_hud::Symbol::Speaker, new_vol, false);
                     return;
                 }
                 KEY_VOLUME_DOWN => {
                     let vol = anyos_std::audio::audio_get_volume();
                     let new_vol = vol.saturating_sub(5);
                     anyos_std::audio::audio_set_volume(new_vol);
-                    let (sw, mb) = (self.screen_width, self.menubar_layer_id);
-                    self.volume_hud
-                        .show(&mut self.compositor, sw, new_vol, false, mb);
+                    self.show_level(super::volume_hud::Symbol::Speaker, new_vol, false);
                     return;
                 }
                 KEY_VOLUME_MUTE => {
@@ -1643,9 +1648,7 @@ impl Desktop {
                     if vol > 0 {
                         self.volume_hud.saved_volume = vol;
                         anyos_std::audio::audio_set_volume(0);
-                        let (sw, mb) = (self.screen_width, self.menubar_layer_id);
-                        self.volume_hud
-                            .show(&mut self.compositor, sw, 0, true, mb);
+                        self.show_level(super::volume_hud::Symbol::Speaker, 0, true);
                     } else {
                         let restore = if self.volume_hud.saved_volume > 0 {
                             self.volume_hud.saved_volume
@@ -1653,9 +1656,7 @@ impl Desktop {
                             50
                         };
                         anyos_std::audio::audio_set_volume(restore);
-                        let (sw, mb) = (self.screen_width, self.menubar_layer_id);
-                        self.volume_hud
-                            .show(&mut self.compositor, sw, restore, false, mb);
+                        self.show_level(super::volume_hud::Symbol::Speaker, restore, false);
                     }
                     return;
                 }
@@ -1820,6 +1821,7 @@ impl Desktop {
             crate::menu::SYS_MENU_SETTINGS => {
                 anyos_std::process::spawn("/Applications/Settings.app", "settings");
             }
+            crate::menu::SYS_MENU_SLEEP => self.power_action(anyos_std::power::Action::Sleep),
             crate::menu::SYS_MENU_SHUTDOWN => {
                 self.shutdown_mode = 1;
             }

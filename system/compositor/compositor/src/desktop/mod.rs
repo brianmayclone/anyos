@@ -10,6 +10,7 @@ pub mod input;
 pub mod ipc;
 mod minipng;
 mod motion;
+mod power;
 mod transitions;
 pub mod theme;
 pub mod volume_hud;
@@ -186,6 +187,7 @@ pub struct Desktop {
     /// Volume HUD overlay (centered-bottom).
     approval: Option<authorization::Dialog>,
     pub(crate) volume_hud: volume_hud::VolumeHud,
+    power: power::State,
     /// Frame ACK queue: (reply target, window_id) pairs to emit after compose.
     /// Populated during compose(), drained by render thread via evt_chan_emit_to.
     pub(crate) frame_ack_queue: Vec<(AppIpcTarget, u32)>,
@@ -322,6 +324,7 @@ impl Desktop {
             clipboard_shm_cap: 0,
             approval: None,
             volume_hud: volume_hud::VolumeHud::new(),
+            power: power::State::new(),
             frame_ack_queue: Vec::new(),
             logout_requested: false,
             shutdown_mode: 0,

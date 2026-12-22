@@ -612,6 +612,7 @@ pub(crate) fn management_loop(
         {
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
+            desktop.power_tick();
             let mode = desktop.shutdown_mode;
             if mode != 0 {
                 desktop.shutdown_mode = 0;

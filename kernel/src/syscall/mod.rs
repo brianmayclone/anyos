@@ -543,6 +543,8 @@ pub(crate) fn dispatch_inner(
         #[cfg(target_arch = "x86_64")]
         SYS_ACPI_SLEEP => handlers::sys_acpi_sleep(arg1 as u32),
         #[cfg(target_arch = "x86_64")]
+        SYS_POWER => handlers::sys_power(arg1 as u32, arg2 as u32),
+        #[cfg(target_arch = "x86_64")]
         SYS_ACPI_PERF => handlers::sys_acpi_perf(arg1 as u32, arg2 as u32),
         #[cfg(target_arch = "x86_64")]
         SYS_I2C_READ => handlers::sys_i2c_read(arg1 as u32, arg2 as u32),

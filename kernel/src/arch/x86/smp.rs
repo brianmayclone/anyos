@@ -304,13 +304,12 @@ extern "C" fn ap_entry() -> ! {
             "pause",
             "cmp byte ptr [{count}], {id}",
             "jbe 2b",
-            "3:",
-            "sti",
-            "hlt",
-            "jmp 3b",
+            "call {idle}",
+            "ud2",
             "4:",
             "hlt",
             "jmp 4b",
+            idle = sym crate::task::scheduler::idle_thread_entry,
             stack = in(reg) idle_kstack,
             state = in(reg) AP_COMM_READY,
             count = in(reg) &CPU_COUNT,
@@ -785,6 +784,7 @@ pub fn register_resched_ipi() {
 /// This is used to wake idle remote CPUs promptly when new work is queued for
 /// their run queue, instead of waiting for the next local timer tick.
 fn resched_ipi_handler(_irq: u8) {
+    super::power::quiet::match_timer();
     crate::task::scheduler::schedule_from_ipi();
 }
 
@@ -824,6 +824,13 @@ pub fn halt_other_cpus() {
         }
         let lapic_id = CPU_TO_LAPIC[i].load(Ordering::Relaxed);
         crate::arch::x86::apic::send_ipi(lapic_id, crate::arch::x86::apic::VECTOR_IPI_HALT);
+    }
+}
+
+/// Every other CPU looks at its work again.
+pub(crate) fn resched_others() {
+    for cpu in 0..cpu_count() as usize {
+        resched_cpu(cpu);
     }
 }
 

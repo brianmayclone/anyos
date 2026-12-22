@@ -3094,5 +3094,18 @@
   "User Root": "Benutzerwurzel",
   "{} services": "{} Dienste",
   "confd unavailable: {}": "confd nicht verfügbar: {}",
-  "Failed to load services: {}": "Dienste konnten nicht geladen werden: {}"
+  "Failed to load services: {}": "Dienste konnten nicht geladen werden: {}",
+  "Brightness": "Helligkeit",
+  "Never": "Nie",
+  "After 1 minute": "Nach 1 Minute",
+  "After {} minutes": "Nach {} Minuten",
+  "Show choices": "Auswahl zeigen",
+  "Do nothing": "Nichts tun",
+  "Power button": "Ein/Aus-Taste",
+  "Closing the lid": "Zuklappen",
+  "Display off on battery": "Anzeige aus im Akkubetrieb",
+  "Display off with power adapter": "Anzeige aus am Netzteil",
+  "Sleep on battery": "Ruhezustand im Akkubetrieb",
+  "Sleep with power adapter": "Ruhezustand am Netzteil",
+  "Battery, brightness and sleep": "Akku, Helligkeit und Ruhezustand"
 }

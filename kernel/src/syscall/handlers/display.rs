@@ -1002,6 +1002,13 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
         }
     }
 
+    // 7 = power and special keys: arg0=kind of acpi_events.h, arg1=value
+    while count < max {
+        let Some((kind, value)) = crate::arch::x86::acpi_pm::events::take() else { break };
+        events[count] = [7, kind, value, 0, 0];
+        count += 1;
+    }
+
     let mouse_start = count;
     while count < max {
         let next = if max >= 2 && count == mouse_start {

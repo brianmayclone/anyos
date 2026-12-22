@@ -32,6 +32,11 @@ iasl -p build/ci-tests/ax201_board tests/drivers/ax201_board.asl
 cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
     tests/drivers/ax201_board.c third_party/uacpi/source/*.c -o build/ci-tests/touchpad_aml
 build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml
+iasl -p build/ci-tests/events tests/power/events.asl
+cc -std=gnu11 -O2 -Ithird_party/uacpi/include tests/power/events.c third_party/uacpi/source/*.c -o build/ci-tests/events
+build/ci-tests/events build/ci-tests/events.aml
+rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
+build/ci-tests/backlight
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib
 nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
 cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt

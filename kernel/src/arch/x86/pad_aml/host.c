@@ -215,36 +215,79 @@ uacpi_status uacpi_kernel_handle_firmware_request(uacpi_firmware_request *reques
     return UACPI_STATUS_OK;
 }
 
-// GPE/SCI delivery is compiled out in the reduced-hardware configuration.
+// The event interrupt (SCI) is remembered during table loading and connected
+// when anyOS takes the events over. Its routine only queues work.
+static uacpi_interrupt_handler sci_handler;
+static uacpi_handle sci_context;
 uacpi_status uacpi_kernel_install_interrupt_handler(uacpi_u32 irq,
     uacpi_interrupt_handler handler, uacpi_handle ctx, uacpi_handle *out)
 {
-    (void)irq; (void)handler; (void)ctx; (void)out;
-    return UACPI_STATUS_UNIMPLEMENTED;
+    (void)irq;
+    sci_context = ctx;
+    __atomic_store_n(&sci_handler, handler, __ATOMIC_RELEASE);
+    *out = (void *)1;
+    return UACPI_STATUS_OK;
 }
 uacpi_status uacpi_kernel_uninstall_interrupt_handler(uacpi_interrupt_handler handler,
                                                        uacpi_handle handle)
 {
     (void)handler; (void)handle;
-    return UACPI_STATUS_UNIMPLEMENTED;
+    __atomic_store_n(&sci_handler, NULL, __ATOMIC_RELEASE);
+    return UACPI_STATUS_OK;
+}
+void anyos_sci(void)
+{
+    uacpi_interrupt_handler run = __atomic_load_n(&sci_handler, __ATOMIC_ACQUIRE);
+    if (run) run(sci_context);
 }
 
-// Notify scheduling is synchronous, as permitted by uACPI; notifications
-// are sent only in thread context in reduced hardware mode.
-static uint32_t work_running;
+// Work waits for the power worker, the only user of the namespace. During
+// discovery the thread that loads the tables runs it at the end.
+#define WORK 64
+extern void anyos_power_wake(void);
+static struct { uacpi_work_handler run; uacpi_handle ctx; } work[WORK];
+static uint32_t work_head, work_tail, work_running;
+static struct counter work_lock = {1};
 uacpi_handle uacpi_kernel_create_work_item(void) { return (void *)1; }
 void uacpi_kernel_free_work_item(uacpi_handle item) { (void)item; }
 void uacpi_kernel_schedule_work(uacpi_work_type type, uacpi_handle item,
                                 uacpi_work_handler handler, uacpi_handle ctx)
 {
     (void)type; (void)item;
-    __atomic_add_fetch(&work_running, 1, __ATOMIC_ACQ_REL);
-    handler(ctx);
-    __atomic_sub_fetch(&work_running, 1, __ATOMIC_RELEASE);
+    uacpi_cpu_flags flags = uacpi_kernel_lock_spinlock(&work_lock);
+    bool full = work_tail - work_head == WORK;
+    if (!full) {
+        work[work_tail % WORK].run = handler;
+        work[work_tail % WORK].ctx = ctx;
+        ++work_tail;
+    }
+    uacpi_kernel_unlock_spinlock(&work_lock, flags);
+    if (full) uacpi_kernel_log(UACPI_LOG_ERROR, "ACPI: too many events, one lost");
+    anyos_power_wake();
+}
+uint32_t anyos_run_work(void)
+{
+    uint32_t count = 0;
+    for (;;) {
+        uacpi_work_handler run = NULL;
+        uacpi_handle ctx = NULL;
+        uacpi_cpu_flags flags = uacpi_kernel_lock_spinlock(&work_lock);
+        if (work_head != work_tail) {
+            run = work[work_head % WORK].run;
+            ctx = work[work_head % WORK].ctx;
+            ++work_head;
+        }
+        uacpi_kernel_unlock_spinlock(&work_lock, flags);
+        if (!run) return count;
+        __atomic_add_fetch(&work_running, 1, __ATOMIC_ACQ_REL);
+        run(ctx);
+        __atomic_sub_fetch(&work_running, 1, __ATOMIC_RELEASE);
+        ++count;
+    }
 }
 uacpi_status uacpi_kernel_wait_for_work_completion(void)
 {
-    while (__atomic_load_n(&work_running, __ATOMIC_ACQUIRE))
-        uacpi_kernel_sleep(1);
+    // Called by the thread that runs the work, so nobody else would do it.
+    anyos_run_work();
     return UACPI_STATUS_OK;
 }

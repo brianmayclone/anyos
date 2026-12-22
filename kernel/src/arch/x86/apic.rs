@@ -200,6 +200,17 @@ unsafe fn start_timer_with_count(initial_count: u32) {
     write(LAPIC_TIMER_INIT, initial_count);
 }
 
+/// Scheduling interrupts of this CPU: every n-th tick
+pub(crate) fn set_timer(every: u32) {
+    let count = timer_initial_count();
+    if count == 0 {
+        return;
+    }
+    unsafe {
+        start_timer_with_count(count.saturating_mul(every));
+    }
+}
+
 /// Get this CPU's LAPIC ID.
 pub fn lapic_id() -> u8 {
     unsafe { ((read(LAPIC_ID) >> 24) & 0xFF) as u8 }

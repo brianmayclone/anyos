@@ -1,6 +1,7 @@
-//! Volume HUD — overlay at the top right, below the menu bar, for volume changes.
+//! Overlay at the top right, below the menu bar, for the volume, the brightness
+//! of the display and the microphone.
 //!
-//! Displays a compact rounded rect with a speaker icon, volume bar, and
+//! Displays a compact rounded rect with a symbol, a bar, and
 //! percentage text.  Appears on multimedia key presses, auto-dismisses
 //! after 2 seconds.  Reuses a single compositor layer (no per-frame alloc).
 
@@ -83,6 +84,7 @@ impl VolumeHud {
         &mut self,
         compositor: &mut Compositor,
         screen_width: u32,
+        symbol: Symbol,
         volume: u8,
         muted: bool,
         menubar_layer_id: u32,
@@ -120,7 +122,7 @@ impl VolumeHud {
 
         // Render content
         if let Some(pixels) = compositor.layer_pixels(layer_id) {
-            render_hud(pixels, width, height, volume, muted);
+            render_hud(pixels, width, height, symbol, volume, muted);
         }
         compositor.mark_layer_dirty(layer_id);
 
@@ -244,6 +246,40 @@ fn inside(x: f32, y: f32, [left, top, width, height]: [f32; 4], radius: f32) -> 
     }
     dx * dx + dy * dy <= radius * radius
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Symbol {
+    Speaker,
+    Sun,
+    Microphone,
+}
+/// Disc with eight rays
+fn sun(x: f32, y: f32) -> bool {
+    let (dx, dy) = ((x - 9.0).abs(), y.abs());
+    let square = dx * dx + dy * dy;
+    if square <= 3.8 * 3.8 {
+        return true;
+    }
+    let ring = square >= 5.8 * 5.8 && square <= 8.4 * 8.4;
+    ring && (dx.min(dy) <= 0.8 || (dx - dy).abs() <= 1.1)
+}
+/// Capsule in a holder on a stand, struck through when it is silent
+fn microphone(x: f32, y: f32, muted: bool) -> bool {
+    let dx = x - 9.0;
+    if muted {
+        let across = dx - y;
+        if across.abs() <= 1.0 && y.abs() <= 7.5 {
+            return true;
+        }
+        if across.abs() <= 2.6 {
+            return false; // keeps the line apart from the shape
+        }
+    }
+    let far = dx.abs();
+    let round = |cy: f32, r: f32| dx * dx + (y - cy) * (y - cy) <= r * r;
+    let capsule = far <= 2.6 && (-5.4..=0.4).contains(&y) || round(-5.4, 2.6) || round(0.4, 2.6);
+    let holder = y >= 0.4 && round(0.4, 5.4) && !round(0.4, 4.0);
+    capsule || holder || far <= 0.7 && (5.0..=8.0).contains(&y) || far <= 3.0 && (7.0..=8.2).contains(&y)
+}
 /// Speaker with one or two waves, or a cross when it is silent. The origin is
 /// its left edge at half its height.
 fn speaker(x: f32, y: f32, level: u8) -> bool {
@@ -272,7 +308,7 @@ fn mix(under: u32, over: u32, share: u32, whole: u32) -> u32 {
 }
 
 /// Render the volume HUD content into a pixel buffer.
-fn render_hud(pixels: &mut [u32], w: u32, h: u32, volume: u8, muted: bool) {
+fn render_hud(pixels: &mut [u32], w: u32, h: u32, symbol: Symbol, volume: u8, muted: bool) {
     let level = if muted { 0 } else { volume.min(100) };
     let unit = HUD_W as f32 / w as f32;
     let all = [0.0, 0.0, HUD_W as f32, HUD_H as f32];
@@ -293,7 +329,14 @@ fn render_hud(pixels: &mut [u32], w: u32, h: u32, volume: u8, muted: bool) {
                     inside(sx, sy, inner, RADIUS as f32 - 1.0),
                     inside(sx, sy, bar, round),
                     level > 0 && inside(sx, sy, filled, round),
-                    speaker(sx - ICON_X as f32, sy - HUD_H as f32 / 2.0, level),
+                    {
+                        let (x, y) = (sx - ICON_X as f32, sy - HUD_H as f32 / 2.0);
+                        match symbol {
+                            Symbol::Speaker => speaker(x, y, level),
+                            Symbol::Sun => sun(x, y),
+                            Symbol::Microphone => microphone(x, y, muted),
+                        }
+                    },
                 ];
                 for (n, hit) in hits.iter_mut().zip(shapes) {
                     *n += u32::from(hit);
