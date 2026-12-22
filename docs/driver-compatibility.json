@@ -9289,5 +9289,32 @@
     "origin": "https://github.com/virtio-win/kvm-guest-drivers-windows",
     "firmware": "",
     "bus": "pci"
+  },
+  {
+    "id": "platform.pci-hotplug",
+    "name": "PCI Express hot-plug slots",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "06:04"
+    ],
+    "models": [
+      "PCI Express root and downstream ports with hot-plug support"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Finds devices that are plugged in or removed while the system runs. Four cycles with a virtio disk and three with an e1000e adapter passed in a VM. No devices behind bridges.",
+    "source": "drivers/platform/pci_hotplug.rs",
+    "evidence": [
+      "docs/windows-drivers.md"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
   }
 ]

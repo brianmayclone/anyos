@@ -273,6 +273,41 @@ pub(crate) fn activate(at: Place) -> u32 {
     if launch(package, &p, false) { 0 } else { LATER }
 }
 
+/// A device was plugged in. A package without a user's choice will do.
+pub(crate) fn plugged(p: &PciDevice) {
+    *PACKAGES.lock() = None;
+    if READY.load(core::sync::atomic::Ordering::Acquire) {
+        if let Some(package) = choose(p) {
+            launch(package, p, true);
+        }
+    }
+}
+/// A device is gone. True if a Windows driver served it.
+pub(crate) fn unplugged(p: &PciDevice) -> bool {
+    let running = {
+        let mut all = RUNNING.lock();
+        let index = all.iter().position(|r| place(&r.device) == place(p));
+        index.map(|i| all.swap_remove(i))
+    };
+    let Some(running) = running else { return false };
+    match running.domain {
+        Some(domain) => {
+            domain.stop();
+            ndis::quarantine(domain);
+            wdf::quarantine(domain);
+        }
+        None => storport::unplug(running.thread),
+    }
+    if let Some(name) = hal::pci_driver_name(p) {
+        crate::drivers::network::remove_wired(name.trim_start_matches("Windows: "));
+        crate::drivers::network::remove_wired(&name);
+    }
+    hal::unregister_pci_binding(p);
+    REPORTS.lock().retain(|(at, _)| *at != place(p));
+    *PACKAGES.lock() = None;
+    true
+}
+
 /// Packages for the devices of this computer
 static PACKAGES: Spinlock<Option<Vec<Package>>> = Spinlock::new(None);
 fn packages() -> Vec<Package> {
@@ -443,7 +478,11 @@ extern "C" fn worker() {
             Err(why) => why,
         };
         crate::serial_println!("NT driver {}: {}", package.service, why);
-        report(&device, why);
+        // An unplugged device needs no report.
+        let tid = scheduler::current_tid();
+        if RUNNING.lock().iter().any(|r| r.thread == tid) {
+            report(&device, why);
+        }
         release();
     }
     scheduler::exit_current(1);

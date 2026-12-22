@@ -769,7 +769,7 @@ fn publish(adapter: &'static Adapter, at: Address) -> Result<bool, &'static str>
     let disk = (1..12u8)
         .find(|&n| {
             n != 10
-                && !blockdev::is_removable(n)
+                && (!blockdev::is_removable(n) || FREED.load(Ordering::Acquire) & 1 << n != 0)
                 && !storage::has_io_override(n)
                 && blockdev::find_device(n, None).is_none()
         })
@@ -819,7 +819,28 @@ extern "C" fn partitions() {
 
 /// Called on the failing adapter thread itself.
 pub(super) fn quarantine() {
-    let tid = scheduler::current_tid();
+    detach(scheduler::current_tid());
+}
+static FREED: AtomicU32 = AtomicU32::new(0);
+/// The device of the adapter on this thread is gone, and its disks with it.
+pub(super) fn unplug(tid: u32) {
+    detach(tid);
+    let adapter = ADAPTERS.lock().iter().copied().find(|a| {
+        a.line.thread.load(Ordering::Acquire) == tid
+    });
+    let units = adapter.map(|a| core::mem::take(&mut *a.units.lock())).unwrap_or_default();
+    for unit in units {
+        // Detaching is limited to removable disks. The number may be used
+        // again by the next adapter.
+        blockdev::mark_removable(unit.disk);
+        FREED.fetch_or(1 << unit.disk, Ordering::Release);
+        blockdev::detach(unit.disk, true);
+        storage::unregister_device_io(unit.disk);
+    }
+    crate::fs::vfs::refresh_devfs();
+}
+/// Stop the adapter that this thread serves.
+fn detach(tid: u32) {
     let adapter = ADAPTERS.lock().iter().copied().find(|a| {
         a.line.thread.load(Ordering::Acquire) == tid
     });

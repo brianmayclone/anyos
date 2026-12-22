@@ -114,6 +114,15 @@ pub(crate) fn retire_wired(name: &str) -> bool {
     true
 }
 
+/// The wired adapter of this name was unplugged.
+pub(crate) fn remove_wired(name: &str) {
+    let _selected = PRIMARY_WIFI.lock();
+    let mut net = NET.lock();
+    if net.as_ref().is_some_and(|d| d.name() == name) {
+        *net = None;
+    }
+}
+
 /// Access the registered network driver within a closure.
 pub fn with_net<F, R>(f: F) -> Option<R>
 where

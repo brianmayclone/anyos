@@ -330,6 +330,19 @@ pub(crate) fn register_hotplug_device(path: &str, driver: Box<dyn Driver>) {
     register_device(path, driver, None);
 }
 
+/// Publish the driver of a PCI function that was plugged in.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn register_hotplug_pci(mut driver: Box<dyn Driver>, pci: PciDevice) {
+    let kind = driver.driver_type();
+    let path = {
+        let hal = HAL.lock();
+        let used = |path: &str| hal.as_ref().is_some_and(|r| r.devices.iter().any(|d| d.path == path));
+        (0..).map(|i| make_device_path(kind, i)).find(|p| !used(p)).unwrap()
+    };
+    let failed = driver.init().is_err();
+    register_with_status(&path, driver, Some(pci), failed, true);
+}
+
 /// Retire the exact character node without holding HAL across driver
 /// destruction or event delivery. Worker-only PCI bindings have no path.
 pub(crate) fn unregister_char_device(path: &str) {

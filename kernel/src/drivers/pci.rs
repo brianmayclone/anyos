@@ -212,6 +212,19 @@ fn probe_function(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
     })
 }
 
+/// Take a function that was plugged in into the list.
+pub(crate) fn add(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
+    let found = probe_function(bus, device, function)?;
+    let mut all = PCI_DEVICES.lock();
+    all.retain(|p| (p.bus, p.device, p.function) != (bus, device, function));
+    all.push(found.clone());
+    Some(found)
+}
+pub(crate) fn remove(gone: &PciDevice) {
+    let at = (gone.bus, gone.device, gone.function);
+    PCI_DEVICES.lock().retain(|p| (p.bus, p.device, p.function) != at);
+}
+
 /// Scan all PCI buses and populate the global device list.
 pub fn scan_all() {
     let mut devices = PCI_DEVICES.lock();

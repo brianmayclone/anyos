@@ -345,8 +345,11 @@ from Microsoft or vendors without such a license stay out.
 ## Limits
 
 - PCI devices only. Windows drivers for USB devices need a USB interface in
-  the driver framework first. PCI devices that appear while the system runs
-  are not noticed yet.
+  the driver framework first.
+- `drivers/platform/pci_hotplug.rs` watches PCI Express slots with hot-plug
+  support. A device that is plugged in gets its built-in network driver or its
+  driver package. Bridges, such as those in docks, are not set up, and only one
+  wired network adapter is in use at a time.
 - 64-bit x86 only. No 32-bit, no ARM and no graphics drivers.
 - Drivers that hook into Windows internals, such as anti-cheat and antivirus
   filters, are out of scope.

@@ -31,6 +31,9 @@ pub mod kdrv;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "../../../drivers/nt/mod.rs"]
 pub(crate) mod nt;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+#[path = "../../../drivers/platform/pci_hotplug.rs"]
+pub(crate) mod pci_hotplug;
 #[cfg(target_arch = "x86_64")]
 pub mod monitor;
 #[cfg(target_arch = "x86_64")]
