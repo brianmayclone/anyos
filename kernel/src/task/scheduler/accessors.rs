@@ -63,6 +63,14 @@ pub fn current_thread_name() -> [u8; 32] {
     }
 }
 
+/// State and saved instruction and stack pointers of a thread, for reports
+/// about a thread that no longer makes progress.
+pub(crate) fn stalled_at(tid: u32) -> Option<(ThreadState, u64, u64)> {
+    let guard = SCHEDULER.lock();
+    let thread = guard.as_ref()?.threads.iter().find(|t| t.tid == tid)?;
+    Some((thread.state.get(), thread.context.rip, thread.context.rsp))
+}
+
 /// Lock-free read of the current TID on this CPU.
 pub fn debug_current_tid() -> u32 {
     let cpu_id = crate::arch::hal::cpu_id();

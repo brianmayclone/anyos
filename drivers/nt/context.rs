@@ -10,7 +10,7 @@ use crate::{
     task::scheduler,
 };
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 /// One device with its own copy of the driver
 pub(super) struct Domain {
@@ -23,6 +23,8 @@ pub(super) struct Domain {
 
 pub(super) struct Context {
     irql: AtomicU8,
+    /// Microseconds of short waits since this thread last left the gate
+    stalled: AtomicU32,
     domain: Option<&'static Domain>,
 }
 static THREADS: Spinlock<Vec<(u32, &'static Context)>> = Spinlock::new(Vec::new());
@@ -45,12 +47,12 @@ fn current() -> Option<&'static Context> {
 
 impl Context {
     pub(super) const fn new() -> Self {
-        Self { irql: AtomicU8::new(0), domain: None }
+        Self { irql: AtomicU8::new(0), stalled: AtomicU32::new(0), domain: None }
     }
     /// Join a domain and enter its gate.
     pub(super) fn join(domain: &'static Domain) -> &'static Context {
         let context: &'static Context =
-            Box::leak(Box::new(Self { irql: AtomicU8::new(0), domain: Some(domain) }));
+            Box::leak(Box::new(Self { domain: Some(domain), ..Self::new() }));
         replace(context);
         domain.enter();
         context
@@ -111,6 +113,17 @@ pub(super) fn lower(level: u8) {
         c.lower(level);
     }
 }
+/// Account a short wait. True once they add up to a millisecond on a thread
+/// that may leave the gate.
+pub(super) fn stalled(us: u32) -> bool {
+    let Some(c) = current() else { return false };
+    if c.irql.load(Ordering::Relaxed) >= 2 {
+        return false;
+    }
+    let sum = c.stalled.load(Ordering::Relaxed).saturating_add(us);
+    c.stalled.store(if sum >= 1000 { 0 } else { sum }, Ordering::Relaxed);
+    sum >= 1000
+}
 pub(super) fn domain() -> Option<&'static Domain> {
     current()?.domain
 }
@@ -132,9 +145,55 @@ pub(super) fn idle() -> bool {
     domain().is_none_or(|d| d.calls.lock().is_empty())
 }
 
+/// Reports on threads of a domain that stand still, while tracing.
+pub(super) extern "C" fn watch() {
+    loop {
+        pause(4000);
+        let threads: Vec<_> = THREADS.lock().iter().map(|(t, c)| (*t, *c)).collect();
+        for (tid, c) in threads {
+            let Some(domain) = c.domain else { continue };
+            let Some((state, rip, rsp)) = scheduler::stalled_at(tid) else { continue };
+            crate::serial_println!(
+                "NT driver: watch {} {:?} level {} gate {} at {:#x}",
+                tid, state, c.irql.load(Ordering::Relaxed),
+                domain.gate.is_owned_by_thread(tid), rip
+            );
+            if domain.gate.is_owned_by_thread(tid) {
+                show_calls(rsp);
+            }
+        }
+    }
+}
+
+/// Every five seconds: which threads wait, and where. Service threads of a
+/// driver appear as well.
+fn show_wait() {
+    static SEEN: Spinlock<(u64, Vec<u32>)> = Spinlock::new((0, Vec::new()));
+    let now = pit::elapsed_100ns() / 10_000;
+    if now % 5000 > 1000 {
+        return;
+    }
+    let tid = scheduler::current_tid();
+    {
+        let mut seen = SEEN.lock();
+        if seen.0 != now / 5000 {
+            *seen = (now / 5000, Vec::new());
+        }
+        if seen.1.contains(&tid) {
+            return;
+        }
+        seen.1.push(tid);
+    }
+    crate::serial_println!("NT driver: thread {} waits at level {}", tid, irql());
+    show_calls(&raw const now as u64);
+}
+
 /// Wait outside the gate. Above DISPATCH_LEVEL - 1 a driver may hold a spin
 /// lock, so the others have to stay out.
 pub(super) fn outside<T>(f: impl FnOnce() -> T) -> T {
+    if super::trace::on() {
+        show_wait();
+    }
     let domain = domain().filter(|_| irql() < 2);
     if let Some(d) = domain {
         d.exit();
@@ -168,7 +227,7 @@ pub(super) fn pause(ticks: u32) {
 }
 
 /// End this driver thread without returning to the driver.
-fn finish() -> ! {
+pub(super) fn finish() -> ! {
     if let Some(domain) = domain() {
         domain.exit();
     }
@@ -186,6 +245,7 @@ pub(super) fn abandon(why: &str) -> ! {
     if let Some(domain) = domain() {
         domain.stop();
         super::ndis::quarantine(domain);
+        super::wdf::quarantine(domain);
     }
     super::storport::quarantine();
     super::release();
@@ -194,6 +254,23 @@ pub(super) fn abandon(why: &str) -> ! {
 
 extern "C" fn crashed() -> ! {
     abandon("exception in driver code")
+}
+
+/// Addresses in driver code on the stack, nearest call first. Some may be
+/// leftovers of earlier calls.
+fn show_calls(rsp: u64) {
+    let at = rsp & !7;
+    let mut shown = 0;
+    for i in 0..256 {
+        if (at + i * 8) & !4095 != at & !4095 && i > 64 {
+            break;
+        }
+        let value = unsafe { ((at + i * 8) as *const u64).read_volatile() };
+        if super::memory::in_image(value) && shown < 12 {
+            crate::serial_println!("NT driver:   called from {:#x}", value);
+            shown += 1;
+        }
+    }
 }
 
 /// Called for an exception in kernel mode. Continues on a safe path when
@@ -209,20 +286,7 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         crate::serial_println!("NT driver: jump to {:#x} from {:#x}", *rip, caller);
     }
     crate::serial_println!("NT driver: exception {} (error {:#x}) at {:#x}", vector, error, *rip);
-    // Addresses in driver code on the stack, nearest call first. Some may be
-    // leftovers of earlier calls.
-    let mut shown = 0;
-    for i in 0..256 {
-        let at = *rsp & !7;
-        if (at + i * 8) & !4095 != at & !4095 && i > 64 {
-            break;
-        }
-        let value = unsafe { ((at + i * 8) as *const u64).read_volatile() };
-        if super::memory::in_image(value) && shown < 12 {
-            crate::serial_println!("NT driver:   called from {:#x}", value);
-            shown += 1;
-        }
-    }
+    show_calls(*rsp);
     *rip = crashed as *const () as u64;
     // As after a call: the return address slot is misaligned by eight.
     *rsp = ((*rsp - 256) & !15) - 8;

@@ -9,6 +9,7 @@ use super::{
     interrupt::{self, Message},
     kernel,
     memory::{self, Run},
+    objects,
     storport::{field, set},
 };
 use crate::{
@@ -279,34 +280,10 @@ unsafe extern "win64" fn with_interrupt(_: u64, _: u32, run: u64, argument: u64)
 
 // ---- hardware ----------------------------------------------------------------------
 unsafe extern "win64" fn bus_data(h: u64, _: u32, at: u32, out: *mut u8, bytes: u32) -> u32 {
-    let p = &Nic::of(h).device;
-    let end = at.saturating_add(bytes).min(256);
-    for i in at..end {
-        out.add((i - at) as usize)
-            .write(pci::pci_config_read8(p.bus, p.device, p.function, i as u8));
-    }
-    end.saturating_sub(at)
+    objects::read_config(&Nic::of(h).device, at, out, bytes)
 }
 unsafe extern "win64" fn set_bus_data(h: u64, _: u32, at: u32, from: *const u8, bytes: u32) -> u32 {
-    let p = &Nic::of(h).device;
-    let mut i = 0;
-    while i < bytes && at + i < 256 {
-        let left = (bytes - i).min(256 - at - i);
-        // The widest access that fits, because some registers need it.
-        let n = if (at + i) % 4 == 0 && left >= 4 {
-            4
-        } else if (at + i) % 2 == 0 && left >= 2 {
-            2
-        } else {
-            1
-        };
-        let mut v = [0; 4];
-        v[..n].copy_from_slice(core::slice::from_raw_parts(from.add(i as usize), n));
-        let v = u32::from_le_bytes(v);
-        pci::config_access(p.bus, p.device, p.function, (at + i) as u8, n as u8, Some(v));
-        i += n as u32;
-    }
-    i
+    objects::write_config(&Nic::of(h).device, at, from, bytes)
 }
 /// Address registers as they read after writing ones: size and kind.
 unsafe extern "win64" fn probed_bars(h: u64, out: *mut u32) -> u32 {
@@ -1245,6 +1222,34 @@ unsafe fn filter_resources(nic: &'static Nic, offered: usize) -> Result<usize, S
     Ok(messages.min(offered))
 }
 
+/// Resource list with one entry per address range and interrupt
+pub(super) unsafe fn resources(list: *mut u8, p: &PciDevice, messages: &[Message]) -> usize {
+    set(list, 0, 0x0001_0001u32);
+    let mut n = 0;
+    let mut add = |kind: u8, flags: u16, start: u64, bytes: u32| {
+        let e = list.add(8 + n * 20);
+        set(e, 0, kind);
+        set(e, 2, flags);
+        set(e, 4, start);
+        set(e, 12, bytes);
+        n += 1;
+        set(list, 4, n as u32);
+    };
+    for i in 0..6 {
+        if let Some(bar) = pci::bar(p, i) {
+            add(if bar.io { 1 } else { 3 }, u16::from(bar.io), bar.base, bar.bytes as u32);
+        }
+    }
+    if messages.is_empty() {
+        add(2, 0, u64::from(p.interrupt_line) << 32 | u64::from(DEVICE), 1);
+    }
+    for m in messages {
+        // Level and vector, then the processor mask
+        add(2, 3, u64::from(m.vector) << 32 | u64::from(DEVICE), 1);
+    }
+    n
+}
+
 unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     let s = nic.state();
     if s.driver[3] == 0 {
@@ -1270,35 +1275,13 @@ unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     if wanted > 0 {
         if let Some((messages, map)) = interrupt::enable(p, &nic.domain.line, wanted) {
             s.messages = messages;
-            s.maps.push(map);
+            s.maps.extend(map);
         }
     }
     // Resources: a counted list of 20 byte entries
     let page = Run::new(4096).ok_or("not enough memory")?;
     let list = page.ptr.add(256);
-    set(list, 0, 0x0001_0001u32);
-    let mut n = 0;
-    let mut add = |kind: u8, flags: u16, start: u64, bytes: u32| {
-        let e = list.add(8 + n * 20);
-        set(e, 0, kind);
-        set(e, 2, flags);
-        set(e, 4, start);
-        set(e, 12, bytes);
-        n += 1;
-        set(list, 4, n as u32);
-    };
-    for i in 0..6 {
-        if let Some(bar) = pci::bar(p, i) {
-            add(if bar.io { 1 } else { 3 }, u16::from(bar.io), bar.base, bar.bytes as u32);
-        }
-    }
-    if s.messages.is_empty() {
-        add(2, 0, u64::from(p.interrupt_line) << 32 | u64::from(DEVICE), 1);
-    }
-    for m in &s.messages {
-        // Level and vector, then the processor mask
-        add(2, 3, u64::from(m.vector) << 32 | u64::from(DEVICE), 1);
-    }
+    let n = resources(list, p, &s.messages);
     if let Some(run) = routine::<Call2>(s.options[4]) {
         // The same list once more, with the bus in front
         let all = page.ptr.add(2048);

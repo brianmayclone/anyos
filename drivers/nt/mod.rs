@@ -4,12 +4,16 @@
 //! A package is a folder below `/System/Drivers/nt` with the driver and a
 //! `driver.conf`. A driver only gets a device that nothing else claims.
 mod context;
+mod cx;
 mod image;
 mod interrupt;
 mod kernel;
 mod memory;
 mod ndis;
+mod objects;
 mod storport;
+mod trace;
+mod wdf;
 
 pub(crate) use context::{intercept, uses_fpu};
 pub(crate) use memory::tick;
@@ -18,6 +22,7 @@ pub(crate) use storport::flush;
 use crate::{
     drivers::{
         hal::{self, Driver, DriverError, DriverType},
+        network::dma_domain::Remappers,
         pci::{self, PciDevice},
     },
     fs::vfs,
@@ -38,6 +43,8 @@ struct Package {
     values: Vec<(String, String)>,
     /// Chosen over the built-in driver
     replace: bool,
+    /// Detail of the driver's trace messages, zero for none
+    trace: u8,
 }
 
 fn parse(folder: &str, text: &str) -> Option<Package> {
@@ -48,6 +55,7 @@ fn parse(folder: &str, text: &str) -> Option<Package> {
         ids: Vec::new(),
         values: Vec::new(),
         replace: false,
+        trace: 0,
     };
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let (key, value) = line.split_once('=')?;
@@ -60,6 +68,7 @@ fn parse(folder: &str, text: &str) -> Option<Package> {
             }
             "class" => package.class = value.into(),
             "replace" => package.replace = value == "yes",
+            "trace" => package.trace = value.parse().ok()?,
             "value" => {
                 let (name, number) = value.split_once(':')?;
                 package.values.push((name.into(), number.into()));
@@ -100,6 +109,8 @@ impl Driver for Bound {
     }
 }
 
+/// For the built-in Wi-Fi driver, in case it has to take over
+static UNITS: Spinlock<Option<Remappers<'static>>> = Spinlock::new(None);
 static JOBS: Spinlock<Vec<(Package, PciDevice)>> = Spinlock::new(Vec::new());
 
 /// Called once after the system volume is mounted, before any process runs.
@@ -110,20 +121,18 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     }
     let Ok(entries) = vfs::read_dir(FOLDER) else { return };
     // Drivers get physical addresses for their devices.
-    let units = crate::drivers::network::dma_domain::Remappers::new(acpi);
-    if !units.is_some_and(|u| u.idle()) {
+    let units = Remappers::new(acpi);
+    if !units.as_ref().is_some_and(|u| u.idle()) {
         crate::serial_println!("NT driver: DMA remapping is active or unknown, none started");
+        let units = units.map(Remappers::into_owned);
+        if let Some(p) = pci::devices().iter().find(|p| p.class_code == 2 && claims(p)) {
+            crate::drivers::network::wlan::resume(p, units);
+        }
         return;
     }
-    let mut packages: Vec<Package> = entries
-        .iter()
-        .filter_map(|e| {
-            let folder = alloc::format!("{}/{}", FOLDER, e.name);
-            let text = vfs::read_file_to_vec(&alloc::format!("{}/driver.conf", folder)).ok()?;
-            parse(&folder, core::str::from_utf8(&text).ok()?)
-        })
-        .collect();
-    packages.sort_by(|a, b| a.service.cmp(&b.service));
+    drop(entries);
+    *UNITS.lock() = units.map(Remappers::into_owned);
+    let packages = packages();
     let bound = hal::bound_pci_devices();
     for p in pci::devices() {
         let taken = bound
@@ -143,6 +152,23 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
             hal::unregister_pci_binding(&p);
         }
     }
+}
+fn packages() -> Vec<Package> {
+    let Ok(entries) = vfs::read_dir(FOLDER) else { return Vec::new() };
+    let mut packages: Vec<Package> = entries
+        .iter()
+        .filter_map(|e| {
+            let folder = alloc::format!("{}/{}", FOLDER, e.name);
+            let text = vfs::read_file_to_vec(&alloc::format!("{}/driver.conf", folder)).ok()?;
+            parse(&folder, core::str::from_utf8(&text).ok()?)
+        })
+        .collect();
+    packages.sort_by(|a, b| a.service.cmp(&b.service));
+    packages
+}
+/// A package replaces the built-in driver of this device.
+pub(crate) fn claims(p: &PciDevice) -> bool {
+    packages().iter().any(|k| k.replace && k.ids.contains(&(p.vendor_id, p.device_id)))
 }
 
 /// Stop the built-in driver. Its class has to support that.
@@ -171,12 +197,20 @@ extern "C" fn restore() {
 }
 
 struct Running {
+    folder: String,
     thread: u32,
     domain: Option<&'static context::Domain>,
     device: PciDevice,
     replaced: bool,
 }
 static RUNNING: Spinlock<Vec<Running>> = Spinlock::new(Vec::new());
+/// Package folder of the driver on this thread
+fn folder() -> Option<String> {
+    let own = context::domain()?;
+    let running = RUNNING.lock();
+    let found = running.iter().find(|r| r.domain.is_some_and(|d| core::ptr::eq(d, own)));
+    found.map(|r| r.folder.clone())
+}
 /// Take the device of this driver thread out of service.
 fn release() {
     let tid = scheduler::current_tid();
@@ -192,6 +226,10 @@ fn release() {
     if let Some(Running { device, replaced, .. }) = device {
         pci::bus_master(&device, false);
         hal::unregister_pci_binding(&device);
+        let units = UNITS.lock().take();
+        if crate::drivers::network::wlan::resume(&device, units) {
+            crate::serial_println!("NT driver: the built-in Wi-Fi driver takes the device");
+        }
         if replaced {
             RETURNED.lock().push(device);
             scheduler::spawn_worker(restore, 50, "nt_restore");
@@ -204,6 +242,7 @@ extern "C" fn worker() {
     let job = JOBS.lock().pop();
     if let Some((package, device)) = job {
         RUNNING.lock().push(Running {
+            folder: package.path.rsplit_once('/').map_or("", |(f, _)| f).into(),
             thread: scheduler::current_tid(),
             domain: None,
             device: device.clone(),
@@ -222,17 +261,22 @@ extern "C" fn worker() {
 /// Every device gets its own copy of the driver. A fault in one leaves the
 /// data of the others alone.
 fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
-    if !matches!(package.class.as_str(), "storport" | "ndis") {
+    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf") {
         return Err(alloc::format!("class {} is not supported yet", package.class));
     }
     let file = vfs::read_file_to_vec(&package.path).map_err(|_| "driver file missing")?;
+    trace::level(package.trace);
+    if package.trace > 0 {
+        scheduler::spawn_worker(context::watch, 70, "nt_watch");
+    }
     let base = memory::reserve(image::size(&file)?).ok_or("driver address space is full")?;
     let mut seed = [0; 8];
     crate::crypto::random::fill_from_rng(&mut seed);
     let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| match module {
         "ntoskrnl.exe" | "hal.dll" => kernel::find(name),
         "storport.sys" => storport::find(name),
-        "ndis.sys" => ndis::find(name),
+        "ndis.sys" => ndis::find(name).or_else(|| objects::find_file(name)),
+        "wdfldr.sys" => wdf::find(name),
         "wpprecorder.sys" => kernel::recorder(name),
         _ => None,
     })?;
@@ -242,13 +286,15 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     // DriverEntry runs under a context too, so that a fault in it is caught.
     static LOADING: context::Context = context::Context::new();
     let nic = (package.class == "ndis").then(|| ndis::prepare(device, &package.service, &package.values));
-    match nic {
-        Some(nic) => {
+    let host = (package.class == "wdf").then(|| wdf::prepare(device, &package.service, &package.values));
+    let domain = nic.map(|n| &n.domain).or(host.map(|h| &h.domain));
+    match domain {
+        Some(domain) => {
             let tid = scheduler::current_tid();
             if let Some(r) = RUNNING.lock().iter_mut().find(|r| r.thread == tid) {
-                r.domain = Some(&nic.domain);
+                r.domain = Some(domain);
             }
-            context::Context::join(&nic.domain);
+            context::Context::join(domain);
         }
         None => context::replace(&LOADING),
     }
@@ -285,11 +331,17 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     drop(image);
     core::mem::forget(page);
     if status < 0 {
-        if let Some(nic) = nic {
-            nic.domain.stop();
-            nic.domain.exit();
+        if let Some(domain) = domain {
+            domain.stop();
+            domain.exit();
         }
         return Err(alloc::format!("DriverEntry failed with {:#x}", status));
+    }
+    if let Some(host) = host {
+        let why = wdf::control(host);
+        host.domain.exit();
+        wdf::quarantine(&host.domain);
+        return Ok(why);
     }
     let Some(nic) = nic else {
         return Ok(storport::serve(device.clone(), context::replace).into());

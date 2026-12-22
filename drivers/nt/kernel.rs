@@ -235,7 +235,11 @@ extern "win64" fn bug_check_ex(code: u32, a: u64, b: u64, c: u64, d: u64) -> ! {
 pub(super) extern "win64" fn stall(us: u32) {
     // Give others a chance during a long wait. The driver holds no lock below
     // DISPATCH_LEVEL.
-    if us >= 200 && context::irql() < 2 {
+    if context::stalled(us) {
+        // Many short waits in a row: the driver polls for something that
+        // another of its threads may have to deliver.
+        context::outside(|| context::pause(1));
+    } else if us >= 200 && context::irql() < 2 {
         context::outside(|| busy_wait(us));
     } else {
         busy_wait(us);
@@ -306,7 +310,7 @@ pub(super) unsafe fn run_dpc(dpc: usize, a: u64, b: u64) {
 
 // ---- events, mutexes, waits ---------------------------------------------------
 /// Dispatcher header: kind, then the state at offset 4, then the wait list.
-unsafe fn object(p: *mut u8, kind: u8, size: usize, state: i32) {
+pub(super) unsafe fn object(p: *mut u8, kind: u8, size: usize, state: i32) {
     p.write_bytes(0, size);
     p.write(kind);
     p.add(2).write((size / 4) as u8);
@@ -328,7 +332,7 @@ unsafe extern "win64" fn release_mutex(p: *mut u8, _wait: u8) -> i32 {
     old
 }
 /// One attempt to take the object, as a satisfied wait would.
-unsafe fn take(p: *mut u8) -> bool {
+pub(super) unsafe fn take(p: *mut u8) -> bool {
     let state = p.add(4).cast::<i32>();
     match p.read() & 0x7f {
         // Notification event, thread
@@ -353,13 +357,16 @@ unsafe fn take(p: *mut u8) -> bool {
         }
     }
 }
-unsafe extern "win64" fn wait_single(p: *mut u8, _: u32, _: u8, _: u8, limit: *const i64) -> u32 {
-    let limit = (!limit.is_null()).then(|| {
-        let v = limit.read();
-        // Negative: relative in 100 ns. A deadline is rare and ends at once.
+/// Time limit of a wait in ms, or none. Negative values are relative in units
+/// of 100 ns. A deadline is rare and ends at once.
+pub(super) unsafe fn limit(p: *const i64) -> Option<u64> {
+    (!p.is_null()).then(|| {
+        let v = p.read();
         if v < 0 { v.unsigned_abs().div_ceil(10_000) } else { 0 }
-    });
-    if context::wait(limit, || take(p)) { 0 } else { 0x102 }
+    })
+}
+unsafe extern "win64" fn wait_single(p: *mut u8, _: u32, _: u8, _: u8, limit: *const i64) -> u32 {
+    if context::wait(self::limit(limit), || take(p)) { 0 } else { 0x102 }
 }
 pub(super) unsafe extern "win64" fn init_event(p: *mut u8) {
     object(p, 0, 0x18, 0);
@@ -380,7 +387,23 @@ struct Start {
     routine: u64,
     argument: u64,
     second: u64,
+    /// Thread object that others wait for, or zero
+    object: u64,
     domain: &'static context::Domain,
+}
+/// Objects of running driver threads by thread number
+static OBJECTS: Spinlock<Vec<(u32, u64)>> = Spinlock::new(Vec::new());
+fn signal_end() {
+    let tid = scheduler::current_tid();
+    let mut objects = OBJECTS.lock();
+    if let Some(i) = objects.iter().position(|(t, _)| *t == tid) {
+        let (_, object) = objects.swap_remove(i);
+        unsafe { set_event(object as *mut u8) };
+    }
+}
+extern "win64" fn end_thread(_status: u32) -> ! {
+    signal_end();
+    context::finish()
 }
 static STARTS: Spinlock<Vec<Start>> = Spinlock::new(Vec::new());
 extern "C" fn thread() {
@@ -389,7 +412,11 @@ extern "C" fn thread() {
         if super::memory::leave_low_memory() {
             context::Context::join(s.domain);
             let run: extern "win64" fn(u64, u64) = unsafe { core::mem::transmute(s.routine) };
+            if s.object != 0 {
+                OBJECTS.lock().push((scheduler::current_tid(), s.object));
+            }
             run(s.argument, s.second);
+            signal_end();
             s.domain.exit();
             context::leave();
         }
@@ -398,8 +425,11 @@ extern "C" fn thread() {
 }
 /// Run a driver routine on a thread of its own.
 pub(super) fn spawn(routine: u64, argument: u64, second: u64) -> bool {
+    spawn_with(routine, argument, second, 0)
+}
+fn spawn_with(routine: u64, argument: u64, second: u64, object: u64) -> bool {
     let Some(domain) = context::domain() else { return false };
-    STARTS.lock().push(Start { routine, argument, second, domain });
+    STARTS.lock().push(Start { routine, argument, second, object, domain });
     scheduler::spawn_worker(thread, 55, "nt_thread") != 0 || {
         STARTS.lock().retain(|s| s.argument != argument || s.routine != routine);
         false
@@ -414,10 +444,17 @@ unsafe extern "win64" fn create_thread(
     routine: u64,
     argument: u64,
 ) -> u32 {
-    if !spawn(routine, argument, 0) {
+    let thread = super::memory::allocate(0x40);
+    if thread.is_null() {
         return 0xc000_009a;
     }
-    handle.write(0x1000);
+    object(thread, 6, 0x18, 0);
+    if !spawn_with(routine, argument, 0, thread as u64) {
+        super::memory::free(thread);
+        return 0xc000_009a;
+    }
+    // The object stays: the driver may wait for it at any later time.
+    handle.write(thread as u64);
     0
 }
 
@@ -677,6 +714,9 @@ pub(super) fn recorder(name: &str) -> Option<u64> {
 }
 
 pub(super) fn find(name: &str) -> Option<u64> {
+    if let Some(f) = super::trace::find(name) {
+        return Some(f);
+    }
     let f = match name {
         "DbgPrint" => print as *const () as usize,
         "KeBugCheck" => bug_check as *const () as usize,
@@ -765,7 +805,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "WmiTraceMessage" => nothing as *const () as usize,
         "WmiQueryTraceInformation" => not_found as *const () as usize,
         "IoWMIRegistrationControl" | "IofCompleteRequest" => nothing as *const () as usize,
-        _ => return None,
+        "PsTerminateSystemThread" => end_thread as *const () as usize,
+        _ => return super::objects::find(name),
     };
     Some(f as u64)
 }

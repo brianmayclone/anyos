@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! MSI-X messages for driver threads. The interrupt itself only records the
+//! MSI-X and MSI messages for driver threads. The interrupt itself only records the
 //! message and wakes the thread. Messages are edge triggered, so nothing
 //! has to be silenced at the device before that.
 use crate::{
@@ -45,16 +45,29 @@ fn handler(vector: u8) {
 
 /// Messages the device offers, as far as anyOS serves them
 pub(super) fn available(p: &pci::PciDevice) -> usize {
-    pci_msi::find_msix_cap(p).map_or(0, |cap| usize::from(cap.table_size).min(4))
+    match pci_msi::find_msix_cap(p) {
+        Some(cap) => usize::from(cap.table_size).min(4),
+        None => usize::from(pci_msi::find_msi_cap(p).is_some()),
+    }
 }
 
+/// Devices without a message table send one message.
+fn enable_single(p: &pci::PciDevice, line: &'static Line) -> Option<Vec<Message>> {
+    let vector = pci_msi::enable_msi(p)?;
+    TARGETS[vector as usize].store(line as *const Line as usize, Ordering::Release);
+    pci_msi::register_msi_handler(vector, handler);
+    let address = 0xfee0_0000 | u32::from(apic::lapic_id()) << 12;
+    Some(alloc::vec![Message { vector, address }])
+}
 /// Enable up to four messages. The table stays mapped while the device runs.
 pub(super) fn enable(
     p: &pci::PciDevice,
     line: &'static Line,
     wanted: usize,
-) -> Option<(Vec<Message>, DeviceMapping)> {
-    let cap = pci_msi::find_msix_cap(p)?;
+) -> Option<(Vec<Message>, Option<DeviceMapping>)> {
+    let Some(cap) = pci_msi::find_msix_cap(p) else {
+        return enable_single(p, line).map(|messages| (messages, None));
+    };
     let bar = pci::bar(p, cap.table_bir.into())?;
     let bytes = usize::from(cap.table_size) * 16;
     let start = cap.table_offset as usize;
@@ -90,5 +103,5 @@ pub(super) fn enable(
         unsafe { entry.add(3).write_volatile(u32::from(!active)) };
     }
     access(Some(control & !0x4000))?;
-    Some((messages, map))
+    Some((messages, Some(map)))
 }

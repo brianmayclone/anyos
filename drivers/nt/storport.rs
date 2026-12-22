@@ -650,7 +650,7 @@ fn start(adapter: &'static Adapter) -> Result<(), &'static str> {
     match interrupt::enable(p, &adapter.line, 4) {
         Some((messages, map)) if !messages.is_empty() => {
             w.messages = messages;
-            w.maps.push(map);
+            w.maps.extend(map);
         }
         _ => crate::serial_verbose_println!("NT driver: no MSI-X, polling for completions"),
     }

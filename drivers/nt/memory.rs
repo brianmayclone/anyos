@@ -132,12 +132,14 @@ static EPOCH: AtomicU64 = AtomicU64::new(0);
 /// Kernel memory with a size in front, aligned to 16 bytes and cleared.
 pub(super) fn allocate(bytes: usize) -> *mut u8 {
     let layout = bytes.checked_add(16).and_then(|n| Layout::from_size_align(n, 16).ok());
-    let Some(layout) = layout.filter(|l| l.size() <= 64 << 20) else {
+    let Some(layout) = layout.filter(|l| l.size() <= 192 << 20) else {
+        crate::serial_println!("NT driver: refused {} bytes of memory", bytes);
         return core::ptr::null_mut();
     };
     unsafe {
         let p = alloc::alloc::alloc_zeroed(layout);
         if p.is_null() {
+            crate::serial_println!("NT driver: no memory for {} bytes", bytes);
             return p;
         }
         p.cast::<usize>().write(layout.size());

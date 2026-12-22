@@ -464,8 +464,25 @@ pub(crate) fn inspect_installed(acpi: Option<&AcpiInfo>) {
         (!name.is_null()).then(|| (p.clone(), unsafe { CStr::from_ptr(name) }))
     });
     let Some((device, name)) = found else { return };
+    // A Windows driver package the user chose for this device
+    if crate::drivers::nt::claims(&device) {
+        return;
+    }
+    let units = Remappers::new(acpi).map(Remappers::into_owned);
+    start_on(device, name, units);
+}
+/// Serve the device after a Windows driver gave it up.
+pub(crate) fn resume(device: &pci::PciDevice, units: Option<Remappers<'static>>) -> bool {
+    let name = unsafe { wlan_supported(&describe(device)) };
+    if name.is_null() {
+        return false;
+    }
+    start_on(device.clone(), unsafe { CStr::from_ptr(name) }, units);
+    true
+}
+fn start_on(device: pci::PciDevice, name: &'static CStr, units: Option<Remappers<'static>>) {
     *STATUS.lock() = (name.to_str().unwrap_or("WLAN"), "starting");
-    let Some(units) = Remappers::new(acpi).map(Remappers::into_owned) else {
+    let Some(units) = units else {
         return status("DMA topology unavailable");
     };
     *UNITS.lock() = Some(units);
