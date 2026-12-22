@@ -485,16 +485,16 @@ fn unique_dest_path(dir: &str, name: &str) -> String {
     let (stem, ext) = split_name_ext(name);
     for i in 1..100u32 {
         let new_name = if i == 1 {
-            anyos_std::format!("Copy of {}{}", stem, ext)
+            i18n::tf("Copy of {}{}", &[&(stem), &(ext)])
         } else {
-            anyos_std::format!("Copy {} of {}{}", i, stem, ext)
+            i18n::tf("Copy {} of {}{}", &[&(i), &(stem), &(ext)])
         };
         let p = build_full_path(dir, &new_name);
         if fs::stat(&p, &mut stat_buf) != 0 {
             return p;
         }
     }
-    build_full_path(dir, &anyos_std::format!("Copy of {}", name))
+    build_full_path(dir, &i18n::tf("Copy of {}", &[&(name)]))
 }
 
 // ============================================================================
@@ -739,7 +739,7 @@ fn navigate(path: &str) {
     let mut stat_buf = [0u32; 7];
     let stat_ok = if path.len() > 255 || path.contains('\0') { u32::MAX } else { fs::stat(path, &mut stat_buf) };
     if stat_ok != 0 || stat_buf[0] != TYPE_DIR as u32 {
-        let msg = anyos_std::format!("Path not found:\n{}", path);
+        let msg = i18n::tf("Path not found:\n{}", &[&(path)]);
         ui::MessageBox::show(ui::MessageBoxType::Alert, &msg, None);
         let s = app();
         s.path_field.set_text(&s.cwd);
@@ -854,15 +854,33 @@ fn open_entry(idx: usize) {
                 // launch a different file through a truncated path.
                 if matches!(app_path, "/System/bin/wxe" | "/System/bin/axe") && args.len() > 255 {
                     ui::MessageBox::show(ui::MessageBoxType::Alert,
-                        "The file path is too long. Move the file to a shorter path.", None);
+                        i18n::t("The file path is too long. Move the file to a shorter path."), None);
                     return;
                 }
                 process::launch_app(app_path, &args);
                 return;
             }
         }
-        process::spawn(&full_path, &full_path);
+        if is_program(&full_path) {
+            process::spawn(&full_path, &full_path);
+        } else {
+            show_open_with(idx);
+        }
     }
+}
+
+/// Whether a file holds machine code. Data must never be started: the loader
+/// takes any bytes that are not an ELF image as a flat program.
+fn is_program(path: &str) -> bool {
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return false;
+    }
+    let mut head = [0u8; 4];
+    let read = fs::read(fd, &mut head);
+    fs::close(fd);
+    // Flat programs begin with the prologue of `_start`: push rax; call.
+    read == 4 && (head == *b"\x7fELF" || head[..2] == [0x50, 0xE8])
 }
 
 fn show_package_contents(idx: usize) {
@@ -892,7 +910,7 @@ fn copy_path(idx: usize) {
 fn copy_path_text(path: &str) {
     let s = app();
     ui::clipboard_set(path);
-    s.sb_sel_label.set_text("Path copied");
+    s.sb_sel_label.set_text(i18n::t("Path copied"));
 }
 
 fn copy_location_path(idx: usize) {
@@ -930,7 +948,7 @@ fn eject_volume(idx: usize) {
         navigate("/");
         rebuild_sidebar();
     } else {
-        ui::show_notification("Finder", i18n::t("Could not eject this volume."), None, 3500);
+        ui::show_notification(i18n::t("Finder"), i18n::t("Could not eject this volume."), None, 3500);
     }
 }
 
@@ -983,11 +1001,11 @@ fn attach_volume_menu(
     can_eject: bool,
 ) {
     let items = if is_network {
-        "Open|Copy Path|-|Unmount"
+        i18n::t("Open|Copy Path|-|Unmount")
     } else if can_eject {
-        "Open|Copy Path|-|Eject"
+        i18n::t("Open|Copy Path|-|Eject")
     } else {
-        "Open|Copy Path"
+        i18n::t("Open|Copy Path")
     };
     let menu = ui::ContextMenu::new(items);
     menu.on_click_raw(volume_menu_handler, vol_idx as u64);
@@ -1008,7 +1026,7 @@ extern "C" fn root_menu_handler(control_id: u32, _event_type: u32, _userdata: u6
 }
 
 fn attach_root_menu(target: &ui::Label, panel: &ui::View) {
-    let menu = ui::ContextMenu::new("Open|Copy Path");
+    let menu = ui::ContextMenu::new(i18n::t("Open|Copy Path"));
     menu.on_click_raw(root_menu_handler, 0);
     target.set_context_menu(&menu);
     panel.add(&menu);
@@ -1301,9 +1319,9 @@ fn copy_selected() {
     }
     s.clip_is_cut = false;
     let msg = if s.clip_files.len() == 1 {
-        String::from("Copied")
+        String::from(i18n::t("Copied"))
     } else {
-        anyos_std::format!("{} items copied", s.clip_files.len())
+        i18n::tf("{} items copied", &[&(s.clip_files.len())])
     };
     s.sb_sel_label.set_text(&msg);
 }
@@ -1323,9 +1341,9 @@ fn cut_selected() {
     }
     s.clip_is_cut = true;
     let msg = if s.clip_files.len() == 1 {
-        String::from("Cut")
+        String::from(i18n::t("Item cut"))
     } else {
-        anyos_std::format!("{} items cut", s.clip_files.len())
+        i18n::tf("{} items cut", &[&(s.clip_files.len())])
     };
     s.sb_sel_label.set_text(&msg);
 }
@@ -1333,7 +1351,7 @@ fn cut_selected() {
 fn paste_entry() {
     let s = app();
     if s.clip_files.is_empty() {
-        s.sb_sel_label.set_text("Nothing to paste");
+        s.sb_sel_label.set_text(i18n::t("Nothing to paste"));
         return;
     }
 
@@ -1370,9 +1388,9 @@ fn start_copy_operation(sources: Vec<String>, dest_dir: String, is_cut: bool) {
     let tc = ui::theme::colors();
     let total = sources.len() as u32;
     let title = if is_cut {
-        "Moving Files"
+        i18n::t("Moving Files")
     } else {
-        "Copying Files"
+        i18n::t("Copying Files")
     };
 
     let win = ui::Window::new_with_flags(
@@ -1402,7 +1420,7 @@ fn start_copy_operation(sources: Vec<String>, dest_dir: String, is_cut: bool) {
     dest_label.set_text_color(tc.text_secondary);
     win.add(&dest_label);
 
-    let count_label = ui::Label::new(&anyos_std::format!("0 of {} files", total));
+    let count_label = ui::Label::new(&i18n::tf("0 of {} files", &[&(total)]));
     count_label.set_position(16, 60);
     count_label.set_size(388, 18);
     count_label.set_font_size(12);
@@ -1414,7 +1432,7 @@ fn start_copy_operation(sources: Vec<String>, dest_dir: String, is_cut: bool) {
     progress.set_size(388, 18);
     win.add(&progress);
 
-    let cancel_btn = ui::Button::new("Cancel");
+    let cancel_btn = ui::Button::new(i18n::t("Cancel"));
     cancel_btn.set_position(330, 114);
     cancel_btn.set_size(74, 28);
     cancel_btn.on_click(|_| {
@@ -1484,11 +1502,10 @@ fn copy_operation_tick() {
             s.sb_sel_label.set_text(&anyos_std::format!("{} · {}", failed, i18n::t("items failed")));
         } else if cancelled {
             s.sb_sel_label
-                .set_text(&anyos_std::format!("{} files processed (cancelled)", done));
+                .set_text(&i18n::tf("{} files processed (cancelled)", &[&(done)]));
         } else {
-            let verb = if was_cut { "Moved" } else { "Copied" };
-            s.sb_sel_label
-                .set_text(&anyos_std::format!("{} {} files", verb, done));
+            let text = if was_cut { "{} files moved" } else { "{} files copied" };
+            s.sb_sel_label.set_text(&i18n::tf(text, &[&done]));
         }
         return;
     }
@@ -1499,8 +1516,8 @@ fn copy_operation_tick() {
     let is_cut = op.is_cut;
 
     let src_name = src.rsplit('/').next().unwrap_or("");
-    let verb = if is_cut { "Moving" } else { "Copying" };
-    ui::Control::from_id(op.file_label_id).set_text(&anyos_std::format!("{}: {}", verb, src_name));
+    let text = if is_cut { "Moving: {}" } else { "Copying: {}" };
+    ui::Control::from_id(op.file_label_id).set_text(&i18n::tf(text, &[&src_name]));
 
     let ok = if is_cut {
         transfers::move_to(&src, &dest_dir)
@@ -1519,11 +1536,7 @@ fn copy_operation_tick() {
         0
     };
     ui::Control::from_id(op.progress_id).set_state(pct);
-    ui::Control::from_id(op.count_label_id).set_text(&anyos_std::format!(
-        "{} of {} files",
-        op.done_files,
-        op.total_files
-    ));
+    ui::Control::from_id(op.count_label_id).set_text(&i18n::tf("{} of {} files", &[&(op.done_files), &(op.total_files)]));
 }
 
 fn confirm_delete() {
@@ -1548,14 +1561,14 @@ fn confirm_delete() {
     }
 
     let msg = if names.len() == 1 {
-        anyos_std::format!("Move \"{}\" to Trash?", names[0])
+        i18n::tf("Move \"{}\" to Trash?", &[&(names[0])])
     } else {
-        anyos_std::format!("Move {} items to Trash?", names.len())
+        i18n::tf("Move {} items to Trash?", &[&(names.len())])
     };
 
     let tc = ui::theme::colors();
     let win = ui::Window::new_with_flags(
-        "Delete",
+        i18n::t("Delete"),
         -1,
         -1,
         380,
@@ -1581,7 +1594,7 @@ fn confirm_delete() {
     msg_label.set_text_color(tc.text);
     win.add(&msg_label);
 
-    let trash_btn = ui::Button::new("Move to Trash");
+    let trash_btn = ui::Button::new(i18n::t("Move to Trash"));
     trash_btn.set_position(140, 90);
     trash_btn.set_size(120, 30);
     trash_btn.set_color(tc.destructive);
@@ -1593,15 +1606,15 @@ fn confirm_delete() {
         refresh_current();
         let s = app();
         if names.len() == 1 {
-            s.sb_sel_label.set_text("Moved to Trash");
+            s.sb_sel_label.set_text(i18n::t("Moved to Trash"));
         } else {
-            let msg = anyos_std::format!("{} items moved to Trash", names.len());
+            let msg = i18n::tf("{} items moved to Trash", &[&(names.len())]);
             s.sb_sel_label.set_text(&msg);
         }
     });
     win.add(&trash_btn);
 
-    let cancel_btn = ui::Button::new("Cancel");
+    let cancel_btn = ui::Button::new(i18n::t("Cancel"));
     cancel_btn.set_position(270, 90);
     cancel_btn.set_size(90, 30);
     cancel_btn.on_click(move |_| {
@@ -1671,7 +1684,7 @@ fn apply_rename() {
     let new_path = build_full_path(&s.cwd, new_name);
 
     if fs::rename(&old_path, &new_path) == u32::MAX {
-        s.sb_sel_label.set_text("Rename failed");
+        s.sb_sel_label.set_text(i18n::t("Rename failed"));
         close_rename();
         return;
     }
@@ -1683,7 +1696,7 @@ fn apply_rename() {
         }
     }
 
-    s.sb_sel_label.set_text("Renamed");
+    s.sb_sel_label.set_text(i18n::t("Renamed"));
     close_rename();
     refresh_current();
 }
@@ -1715,7 +1728,7 @@ fn add_to_dock(idx: usize) {
         }
         if let Some(path) = line.splitn(2, '|').nth(1) {
             if path.trim() == full_path {
-                s.sb_sel_label.set_text("Already in Dock");
+                s.sb_sel_label.set_text(i18n::t("Already in Dock"));
                 return;
             }
         }
@@ -1736,7 +1749,7 @@ fn add_to_dock(idx: usize) {
     let dock_chan = anyos_std::ipc::evt_chan_create("dock");
     anyos_std::ipc::evt_chan_emit(dock_chan, &[1, 0, 0, 0, 0]);
 
-    s.sb_sel_label.set_text("Added to Dock");
+    s.sb_sel_label.set_text(i18n::t("Added to Dock"));
 }
 
 fn handle_context_action(index: u32) {
@@ -1826,7 +1839,7 @@ fn update_context_menu() {
     if sel == u32::MAX || sel as usize >= s.entries.len() {
         // No selection — show a minimal menu with just Paste
         s.ctx_menu_variant = 3; // 3 = background (no selection)
-        s.ctx_menu.set_text("Paste");
+        s.ctx_menu.set_text(i18n::t("Paste"));
         return;
     }
 
@@ -1835,15 +1848,15 @@ fn update_context_menu() {
     let is_dir = s.entries[idx].entry_type == TYPE_DIR;
 
     let (menu_text, variant) = if is_app {
-        ("Open|Add to Dock|Show Package Contents|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties", 0u32)
+        (i18n::t("Open|Add to Dock|Show Package Contents|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"), 0u32)
     } else if is_dir {
         (
-            "Open|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties",
+            i18n::t("Open|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"),
             1u32,
         )
     } else {
         (
-            "Open|Open With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties",
+            i18n::t("Open|Open With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"),
             2u32,
         )
     };
@@ -2053,7 +2066,7 @@ fn show_open_with(idx: usize) {
 
     // ── Build the "Open With" dialog ──
     let tc = ui::theme::colors();
-    let title = anyos_std::format!("Open \"{}\" With...", name);
+    let title = i18n::tf("Open \"{}\" With...", &[&(name)]);
     let win = ui::Window::new_with_flags(
         &title,
         -1,
@@ -2065,7 +2078,7 @@ fn show_open_with(idx: usize) {
     win.set_color(tc.window_bg);
 
     // Header label
-    let header = ui::Label::new("Choose an application:");
+    let header = ui::Label::new(i18n::t("Choose an application:"));
     header.set_dock(ui::DOCK_TOP);
     header.set_size(380, 30);
     header.set_font_size(13);
@@ -2084,18 +2097,18 @@ fn show_open_with(idx: usize) {
     div.set_size(0, 1);
     bottom.add(&div);
 
-    let chk_default = ui::Checkbox::new("Always use for this file type");
+    let chk_default = ui::Checkbox::new(i18n::t("Always use for this file type"));
     chk_default.set_position(12, 8);
     chk_default.set_size(250, 20);
     bottom.add(&chk_default);
 
-    let ok_btn = ui::Button::new("Open");
+    let ok_btn = ui::Button::new(i18n::t("Open"));
     ok_btn.set_size(80, 28);
     ok_btn.set_position(200, 34);
     ok_btn.set_color(tc.accent);
     bottom.add(&ok_btn);
 
-    let cancel_btn = ui::Button::new("Cancel");
+    let cancel_btn = ui::Button::new(i18n::t("Cancel"));
     cancel_btn.set_size(80, 28);
     cancel_btn.set_position(288, 34);
     bottom.add(&cancel_btn);
@@ -2105,7 +2118,7 @@ fn show_open_with(idx: usize) {
     // ── DataGrid listing apps (DOCK_FILL, added last) ──
     let grid = ui::DataGrid::new(0, 0);
     grid.set_dock(ui::DOCK_FILL);
-    grid.set_columns(&[ui::ColumnDef::new("Application").width(340)]);
+    grid.set_columns(&[ui::ColumnDef::new(i18n::t("Application")).width(340)]);
     grid.set_row_height(28);
     grid.set_header_height(28);
 
@@ -2207,17 +2220,15 @@ fn show_properties(idx: usize) {
 
     // Type description
     let type_str = if is_app {
-        String::from("Application")
+        String::from(i18n::t("Application"))
     } else if is_dir {
-        String::from("Folder")
+        String::from(i18n::t("Folder"))
     } else {
         match get_extension(&name) {
             Some(ext) => {
-                let mut t = String::from(ext);
-                t.push_str(" File");
-                t
+                i18n::tf("{} File", &[&ext])
             }
-            None => String::from("File"),
+            None => String::from(i18n::t("File")),
         }
     };
 
@@ -2237,7 +2248,7 @@ fn show_properties(idx: usize) {
 
     // ── Build the properties window ──
     let tc = ui::theme::colors();
-    let win_title = anyos_std::format!("{} \u{2014} Properties", display_name);
+    let win_title = i18n::tf("{} — Properties", &[&(display_name)]);
     let win = ui::Window::new_with_flags(
         &win_title,
         -1,
@@ -2301,7 +2312,7 @@ fn show_properties(idx: usize) {
     // Helper: add a row with label + value
     macro_rules! prop_row {
         ($label:expr, $value:expr) => {{
-            let lbl = ui::Label::new($label);
+            let lbl = ui::Label::new(i18n::t($label));
             lbl.set_position(label_x, y);
             lbl.set_size(90, 18);
             lbl.set_font_size(12);
@@ -2327,16 +2338,16 @@ fn show_properties(idx: usize) {
         prop_row!("Size:", &size_str);
 
         let contains_str = if dir_files == 1 {
-            String::from("1 file")
+            String::from(i18n::t("1 file"))
         } else {
-            anyos_std::format!("{} files", dir_files)
+            i18n::tf("{} files", &[&(dir_files)])
         };
         prop_row!("Contains:", &contains_str);
     } else {
         let size_str = if file_size >= 1024 {
-            anyos_std::format!("{} ({} bytes)", fmt_size(file_size), file_size)
+            i18n::tf("{} ({} bytes)", &[&(fmt_size(file_size)), &(file_size)])
         } else {
-            anyos_std::format!("{} bytes", file_size)
+            i18n::tf("{} bytes", &[&(file_size)])
         };
         prop_row!("Size:", &size_str);
     }
@@ -2499,13 +2510,13 @@ fn set_quick_access_drop_preview(target_idx: Option<usize>, append: bool) {
 
     if append {
         s.sb_sel_label
-            .set_text("Drop to add at end of Favorites");
+            .set_text(i18n::t("Drop to add at end of Favorites"));
     } else if let Some(idx) = target_idx {
         if idx < s.locations.len() {
-            let text = anyos_std::format!("Drop before \"{}\"", s.locations[idx].name);
+            let text = i18n::tf("Drop before \"{}\"", &[&(s.locations[idx].name)]);
             s.sb_sel_label.set_text(&text);
         } else {
-            s.sb_sel_label.set_text("Drop into Favorites");
+            s.sb_sel_label.set_text(i18n::t("Drop into Favorites"));
         }
     } else {
         s.sb_sel_label.set_text("");
@@ -3075,7 +3086,7 @@ fn main() {
     status_bar.set_color(tc.card_bg);
     win.add(&status_bar);
 
-    let sb_items_label = ui::Label::new("0 items");
+    let sb_items_label = ui::Label::new(i18n::t("0 items"));
     sb_items_label.set_position(16, 6);
     sb_items_label.set_font_size(12);
     sb_items_label.set_text_color(tc.text_secondary);
@@ -3160,7 +3171,7 @@ fn main() {
     grid.on_drag_start_raw(grid_drag_start_handler, 0);
 
     // Context menu — attached to grid AND added to parent panel (required!)
-    let ctx_menu = ui::ContextMenu::new("Open|Copy Path");
+    let ctx_menu = ui::ContextMenu::new(i18n::t("Open|Copy Path"));
     ctx_menu.on_item_click(|e| {
         handle_context_action(e.index);
     });
@@ -3240,6 +3251,14 @@ fn main() {
         });
     }
 
+    // Rows, breadcrumbs and view buttons pick their colours when built.
+    win.on_theme_changed(|_| {
+        rebuild_sidebar();
+        draw_path();
+        set_view_mode(app().view_mode);
+        refresh_view();
+    });
+
     // ── Initial load ─────────────────────────────────────────────────────
     rebuild_sidebar();
     let mut args_buf = [0u8; 256];
@@ -3296,7 +3315,7 @@ fn main() {
                 let typed = typed.trim();
                 if unc::network_path(typed) {
                     if len as usize >= buf.len() - 1 {
-                        ui::MessageBox::show(ui::MessageBoxType::Alert, "Network path too long.", None);
+                        ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t("Network path too long."), None);
                         return;
                     }
                     network::open(typed);
