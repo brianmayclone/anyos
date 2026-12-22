@@ -284,20 +284,15 @@ fn build_keyboard_card(panel: &ui::View) {
         }
     }
 
-    // Current layout info row
-    let current_label = kbd::label_str(&layout_buf[selected_idx as usize].label);
-    layout::build_info_row(&card, i18n::t("Keyboard"), current_label, true);
-    layout::build_separator(&card);
-
     // DropDown for layout selection
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 44);
-    row.set_margin(24, 0, 24, 8);
+    row.set_margin(20, 4, 20, 4);
 
-    let lbl = ui::Label::new(i18n::t("Layout"));
+    let lbl = ui::Label::new(i18n::t("Keyboard layout"));
     lbl.set_position(0, 12);
-    lbl.set_size(120, 20);
+    lbl.set_size(188, 20);
     lbl.set_text_color(layout::text());
     lbl.set_font_size(13);
     row.add(&lbl);
@@ -343,23 +338,15 @@ fn build_language_card(panel: &ui::View) {
         }
     }
 
-    layout::build_info_row(
-        &card,
-        i18n::t("Language"),
-        LANG_CODES[selected_idx as usize],
-        true,
-    );
-    layout::build_separator(&card);
-
     // DropDown for language selection
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 44);
-    row.set_margin(24, 0, 24, 0);
+    row.set_margin(20, 4, 20, 4);
 
     let lbl = ui::Label::new(i18n::t("Language"));
     lbl.set_position(0, 12);
-    lbl.set_size(120, 20);
+    lbl.set_size(188, 20);
     lbl.set_text_color(layout::text());
     lbl.set_font_size(13);
     row.add(&lbl);
@@ -369,15 +356,6 @@ fn build_language_card(panel: &ui::View) {
     dd.set_margin(196, 8, 0, 8);
     dd.set_size(240, 28);
     dd.set_selected_index(selected_idx);
-
-    // Hint label (hidden initially, shown after language switch)
-    let hint = ui::Label::new(i18n::t("Restart other apps to apply language change"));
-    hint.set_dock(ui::DOCK_TOP);
-    hint.set_size(552, 24);
-    hint.set_margin(24, 4, 24, 8);
-    hint.set_font_size(11);
-    hint.set_text_color(layout::accent());
-    hint.set_visible(false);
 
     dd.on_selection_changed(move |e| {
         let idx = e.index as usize;
@@ -397,12 +375,21 @@ fn build_language_card(panel: &ui::View) {
             }
             // Set environment variable for current session
             env::set("LANG", code);
+            // The login window and new users start with this language.
+            let _ = anyos_std::fs::write_bytes("/System/settings/language.conf", code.as_bytes());
             // Immediately refresh the Settings app UI with the new language
             crate::refresh_after_language_change();
+            // The compositor hands its environment to every new program.
+            anyos_std::ipc::evt_chan_emit(ui::get_compositor_channel(), &[0x1045, 0, 0, 0, 0]);
+            ui::show_notification(
+                i18n::t("Settings"),
+                i18n::t("Restart other apps to apply language change"),
+                None,
+                5000,
+            );
         }
     });
 
     row.add(&dd);
     card.add(&row);
-    card.add(&hint);
 }

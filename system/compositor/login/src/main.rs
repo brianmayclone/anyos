@@ -51,6 +51,11 @@ use avatar::Portrait;
 use motion::{ease, interpolate, Layout};
 
 const PASS_H: u32 = 40;
+/// The sign-in button sits inside the password field.
+const SUBMIT: u32 = 30;
+/// Translucent white that works on any wallpaper.
+const GLASS: u32 = 0x26FFFFFF;
+const ACCENT: u32 = 0xFF2F7CF6;
 
 static mut LOGIN_UID: u32 = u32::MAX;
 static mut USERS: Option<Vec<(u32, String, String)>> = None;
@@ -102,6 +107,7 @@ struct Screen {
     error: ui::Label,
     field: ui::TextField,
     back: ui::IconButton,
+    back_width: u32,
     submit: ui::IconButton,
     prev: ui::IconButton,
     next: ui::IconButton,
@@ -143,6 +149,7 @@ fn icon(win: &ui::Window, name: &str, x: i32, y: i32, size: u32) -> ui::IconButt
     let button = ui::IconButton::new("");
     button.set_system_icon(name, IconType::Outline, 0xFFFFFFFF, size);
     button.set_flat_style(true);
+    button.set_color(GLASS);
     button.set_position(x, y);
     button.set_size(PASS_H, PASS_H);
     win.add(&button);
@@ -288,17 +295,31 @@ fn main() -> u32 {
     next.on_click(|_| screen().page_by(1));
 
     let name = label(&win, "", 0, 0, sw, 30, 20, 1);
-    let back = icon(&win, "chevron-left", 0, 0, 23);
-    let submit = icon(&win, "arrow-right", 0, 0, 23);
     let field = ui::TextField::new();
     field.set_password_mode(true);
     field.set_placeholder(i18n::t("Enter password"));
     field.set_font_size(15);
-    field.set_color(0xA7161929);
+    field.set_color(0x33FFFFFF);
     field.set_text_color(0xFFFFFFFF);
-    field.set_style(ui::STYLE_BORDER, 0x60FFFFFF);
-    field.set_style(ui::STYLE_ACCENT, 0xC6FFFFFF);
+    field.set_style(ui::STYLE_INACTIVE_TEXT, 0xD0FFFFFF);
+    field.set_style(ui::STYLE_BORDER, 0x2AFFFFFF);
+    field.set_style(ui::STYLE_ACCENT, 0x70FFFFFF);
+    field.set_style(ui::STYLE_RADIUS, PASS_H / 2);
+    field.set_padding(10, 0, SUBMIT as i32 + 4, 0);
     win.add(&field);
+    let submit = icon(&win, "arrow-right", 0, 0, 18);
+    submit.set_size(SUBMIT, SUBMIT);
+    submit.set_tooltip(i18n::t("Sign in"));
+    let other = i18n::t("Other user");
+    let back = ui::IconButton::new(other);
+    back.set_system_icon("chevron-left", IconType::Outline, 0xFFFFFFFF, 16);
+    back.set_flat_style(true);
+    back.set_color(GLASS);
+    back.set_font_size(13);
+    back.set_text_color(0xFFFFFFFF);
+    let back_width = ui::measure_text(other, 0, 13).0 + 42;
+    back.set_size(back_width, 28);
+    win.add(&back);
     let error = label(&win, "", 0, 0, sw, 24, 14, 1);
     error.set_text_color(0xFFFFC4BF);
 
@@ -310,6 +331,7 @@ fn main() -> u32 {
             error,
             field,
             back,
+            back_width,
             submit,
             prev,
             next,
@@ -344,7 +366,9 @@ fn main() -> u32 {
     });
     submit.on_click(move |_| submitted());
     field.on_submit(move |_| submitted());
-    field.on_text_changed(|_| set_login_error(""));
+    field.on_text_changed(|_| {
+        set_login_error("");
+    });
     back.on_click(|_| screen().close());
     win.on_key_down(|key| screen().key(key));
     if has_last_user {
@@ -389,6 +413,7 @@ fn current_displayname() -> &'static str {
 
 fn set_login_error(message: &str) {
     screen().error.set_text(message);
+    screen().mark_submit();
 }
 
 extern "C" fn animate(_: u32, _: u32, _: u64) {
@@ -446,11 +471,12 @@ impl Screen {
         self.name.set_size(w, 30);
         let x = layout.center - layout.field_width as i32 / 2;
         let y = name_y + 46;
-        self.back.set_position(x - 50, y);
-        self.submit.set_position(x + layout.field_width as i32 + 10, y);
+        let inset = (PASS_H - SUBMIT) as i32 / 2;
+        self.submit.set_position(x + layout.field_width as i32 - SUBMIT as i32 - inset, y + inset);
+        self.back.set_position(layout.center - self.back_width as i32 / 2, y + PASS_H as i32 + 12);
         self.field.set_position(x, y);
         self.field.set_size(layout.field_width, PASS_H);
-        self.error.set_position(0, y + PASS_H as i32 + 10);
+        self.error.set_position(0, y + PASS_H as i32 + 46);
         self.error.set_size(w, 24);
         self.layout = layout;
         if let Some(i) = self.selected {
@@ -461,6 +487,14 @@ impl Screen {
         } else {
             self.show_picker();
         }
+    }
+
+    /// The button turns blue as soon as there is something to submit.
+    fn mark_submit(&self) {
+        let mut text = [0u8; 4];
+        let empty = self.field.get_text(&mut text) == 0;
+        text.fill(0);
+        self.submit.set_color(if empty { GLASS } else { ACCENT });
     }
 
     fn set_form(&self, visible: bool) {
@@ -574,6 +608,7 @@ impl Screen {
             p.hit.set_visible(false);
         }
         self.set_form(true);
+        self.mark_submit();
         self.field.focus();
         let active = &mut self.accounts[idx];
         active.portrait.emphasis(165);
@@ -758,8 +793,8 @@ fn attempt_login(pf_id: u32) -> bool {
         }
         true
     } else {
-        set_login_error(i18n::t("Invalid password. Please try again."));
         ui::Control::from_id(pf_id).set_text("");
+        set_login_error(i18n::t("Invalid password. Please try again."));
         ui::Control::from_id(pf_id).focus();
         false
     }

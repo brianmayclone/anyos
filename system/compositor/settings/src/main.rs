@@ -50,8 +50,9 @@ struct AppState {
     sidebar_ids: Vec<u32>,
     sidebar_label_ids: Vec<u32>,
     group_ids: Vec<(u32, &'static str)>,
-    title_area_id: u32,
-    search_id: u32,
+    sidebar_id: u32,
+    sidebar_header_id: u32,
+    search: ui::SearchField,
     empty_id: u32,
     compact: bool,
     screen: (u32, u32),
@@ -117,9 +118,19 @@ fn main() {
 
     // ── Left: Sidebar ───────────────────────────────────────────────
     let tc = ui::theme::colors();
+    let sidebar = ui::View::new();
+    sidebar.set_dock(ui::DOCK_LEFT);
+    sidebar.set_size(232, height);
+    sidebar.set_color(tc.sidebar_bg);
+
+    // Title and search stay in place; only the page list below scrolls.
+    let sidebar_header = ui::View::new();
+    sidebar_header.set_dock(ui::DOCK_TOP);
+    sidebar_header.set_size(232, 94);
+    sidebar_header.set_color(tc.sidebar_bg);
+
     let sidebar_scroll = ui::ScrollView::new();
-    sidebar_scroll.set_dock(ui::DOCK_LEFT);
-    sidebar_scroll.set_size(208, height);
+    sidebar_scroll.set_dock(ui::DOCK_FILL);
     sidebar_scroll.set_color(tc.sidebar_bg);
 
     let sidebar_panel = ui::View::new();
@@ -130,22 +141,22 @@ fn main() {
     // Title area
     let title_area = ui::View::new();
     title_area.set_dock(ui::DOCK_TOP);
-    title_area.set_size(208, 46);
+    title_area.set_size(232, 46);
 
     let title_lbl = ui::Label::new(t("Settings"));
-    title_lbl.set_position(16, 16);
-    title_lbl.set_size(180, 28);
+    title_lbl.set_position(14, 16);
+    title_lbl.set_size(200, 28);
     title_lbl.set_font_size(18);
     title_lbl.set_text_color(tc.text);
     title_area.add(&title_lbl);
 
-    sidebar_panel.add(&title_area);
+    sidebar_header.add(&title_area);
 
     // Search field
     let search = ui::SearchField::new();
     search.set_dock(ui::DOCK_TOP);
-    search.set_size(188, 28);
-    search.set_margin(16, 4, 16, 12);
+    search.set_size(200, 28);
+    search.set_margin(12, 4, 16, 12);
     search.set_placeholder(t("Search settings"));
     search.on_text_changed(|_| { filter_pages(); });
     search.on_submit(|_| {
@@ -153,7 +164,8 @@ fn main() {
             switch_page(idx);
         }
     });
-    sidebar_panel.add(&search);
+    sidebar_header.add(&search);
+    sidebar.add(&sidebar_header);
 
     // Page items
     let mut sidebar_ids: Vec<u32> = Vec::new();
@@ -165,10 +177,10 @@ fn main() {
         if page.group != last_group {
             let group = ui::Label::new(t(page.group));
             group.set_dock(ui::DOCK_TOP);
-            group.set_size(208, 18);
+            group.set_size(232, 18);
             group.set_font_size(11);
             group.set_text_color(tc.text_secondary);
-            group.set_margin(18, 8, 8, 2);
+            group.set_margin(22, 8, 8, 2);
             sidebar_panel.add(&group);
             group_ids.push((group.id(), page.group));
             last_group = page.group;
@@ -176,8 +188,9 @@ fn main() {
 
         let item = ui::View::new();
         item.set_dock(ui::DOCK_TOP);
-        item.set_size(208, 32);
-        item.set_margin(8, 1, 8, 1);
+        item.set_size(232, 32);
+        item.set_margin(12, 1, 4, 1);
+        item.set_style(ui::STYLE_RADIUS, 7);
         item.set_tooltip(&page.name);
         if i == initial { item.set_color(layout::selection()); }
 
@@ -203,13 +216,14 @@ fn main() {
 
     let empty = ui::Label::new(t("No matching settings"));
     empty.set_dock(ui::DOCK_TOP);
-    empty.set_size(180, 32);
+    empty.set_size(200, 32);
     empty.set_margin(16, 8, 8, 8);
     empty.set_text_color(tc.text_secondary);
     empty.set_visible(false);
     sidebar_panel.add(&empty);
     sidebar_scroll.add(&sidebar_panel);
-    win.add(&sidebar_scroll);
+    sidebar.add(&sidebar_scroll);
+    win.add(&sidebar);
 
     // ── Right: Content ScrollView ───────────────────────────────────
     let content_scroll = ui::ScrollView::new();
@@ -225,8 +239,9 @@ fn main() {
             sidebar_ids,
             sidebar_label_ids,
             group_ids,
-            title_area_id: title_area.id(),
-            search_id: search.id(),
+            sidebar_id: sidebar.id(),
+            sidebar_header_id: sidebar_header.id(),
+            search,
             empty_id: empty.id(),
             compact: false,
             screen,
@@ -260,16 +275,7 @@ fn main() {
     });
 
     // ── Menu bar ─────────────────────────────────────────────────
-    let mut mb = ui::MenuBarBuilder::new()
-        .menu(t("File"))
-        .item(1, t("Quit"), 0)
-        .end_menu();
-    let menu_data = mb.build();
-    let menu = ui::MenuBar::set(win.id(), menu_data);
-    menu.on_item(|e| match e.item_id {
-        1 => quit(),
-        _ => {}
-    });
+    build_menu();
 
     // set_theme is asynchronous. Rebuild only once the shared palette is ready.
     win.on_theme_changed(|_| invalidate_all_pages());
@@ -281,7 +287,7 @@ fn main() {
             if search_text().is_empty() {
                 quit();
             } else {
-                ui::Control::from_id(app().search_id).set_text("");
+                ui::Control::from_id(app().search.id()).set_text("");
                 filter_pages();
             }
         }
@@ -292,6 +298,20 @@ fn main() {
     });
 
     ui::run();
+}
+
+fn build_menu() {
+    let t = anyos_std::i18n::t;
+    let mut mb = ui::MenuBarBuilder::new()
+        .menu(t("File"))
+        .item(1, t("Quit"), 0)
+        .end_menu();
+    let menu_data = mb.build();
+    let menu = ui::MenuBar::set(app().win_id, menu_data);
+    menu.on_item(|e| match e.item_id {
+        1 => quit(),
+        _ => {}
+    });
 }
 
 fn quit() {
@@ -313,10 +333,9 @@ fn resize_navigation(width: u32) {
     let s = app();
     if compact == s.compact { return; }
     s.compact = compact;
-    let sidebar = ui::Control::from_id(s.sidebar_scroll_id);
-    sidebar.set_size(if compact { 60 } else { 208 }, sidebar.get_size().1);
-    ui::Control::from_id(s.title_area_id).set_visible(!compact);
-    ui::Control::from_id(s.search_id).set_visible(!compact);
+    let sidebar = ui::Control::from_id(s.sidebar_id);
+    sidebar.set_size(if compact { 60 } else { 232 }, sidebar.get_size().1);
+    ui::Control::from_id(s.sidebar_header_id).set_visible(!compact);
     for &id in &s.sidebar_label_ids {
         ui::Control::from_id(id).set_visible(!compact);
     }
@@ -325,7 +344,7 @@ fn resize_navigation(width: u32) {
 
 fn search_text() -> String {
     let mut text = [0u8; 128];
-    let len = ui::Control::from_id(app().search_id).get_text(&mut text) as usize;
+    let len = ui::Control::from_id(app().search.id()).get_text(&mut text) as usize;
     core::str::from_utf8(&text[..len.min(text.len())]).unwrap_or("").trim().to_lowercase()
 }
 
@@ -351,7 +370,7 @@ fn filter_pages() -> Option<usize> {
 pub(crate) fn open_page(id: BuiltinId) {
     if let Some(idx) = app().pages.iter().position(|page| page.id == id) {
         if !search_text().is_empty() {
-            ui::Control::from_id(app().search_id).set_text("");
+            ui::Control::from_id(app().search.id()).set_text("");
             filter_pages();
         }
         switch_page(idx);
@@ -479,6 +498,8 @@ pub(crate) fn refresh_after_language_change() {
     ui::Control::from_id(s.title_label_id).set_text(t("Settings"));
     let win = ui::Window::from_id(s.win_id);
     win.set_title(t("Settings"));
+    s.search.set_placeholder(t("Search settings"));
+    build_menu();
 
     // Rebuild all content pages with new translations
     invalidate_all_pages();
@@ -497,7 +518,9 @@ pub(crate) fn invalidate_all_pages() {
     let tc = ui::theme::colors();
 
     // Update sidebar colours
-    ui::Control::from_id(s.sidebar_scroll_id).set_color(tc.sidebar_bg);
+    for id in [s.sidebar_id, s.sidebar_header_id, s.sidebar_scroll_id] {
+        ui::Control::from_id(id).set_color(tc.sidebar_bg);
+    }
     ui::Control::from_id(s.sidebar_panel_id).set_color(tc.sidebar_bg);
     s.content_scroll.set_color(tc.window_bg);
 

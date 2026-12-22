@@ -50,7 +50,9 @@ pub fn symbol(name: &str, size: u32) -> Option<ui::ImageView> {
         "devices" | "database" | "cpu" => 0xFFE88B39,
         _ => 0xFF469CC0,
     };
-    ui::Icon::system(name, ui::IconType::Outline, color, size)
+    // Drawn at the physical size, otherwise the lines turn coarse when scaled.
+    let physical = (size * ui::theme::get_scale_factor().max(100) + 50) / 100;
+    ui::Icon::system(name, ui::IconType::Outline, color, physical)
         .map(|icon| icon.into_image_view(size, size))
 }
 
@@ -122,6 +124,10 @@ pub fn build_auto_card(parent: &ui::View) -> ui::Card {
 /// If `first` is `true` an extra top margin is added. Returns the row View so
 /// that additional controls (toggles, value labels, etc.) can be placed in it.
 pub fn build_setting_row(card: &ui::Card, label_text: &str, first: bool) -> ui::View {
+    labelled_row(card, label_text, 400, first)
+}
+
+fn labelled_row(card: &ui::Card, label_text: &str, label_width: u32, first: bool) -> ui::View {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 44);
@@ -129,7 +135,7 @@ pub fn build_setting_row(card: &ui::Card, label_text: &str, first: bool) -> ui::
 
     let lbl = ui::Label::new(label_text);
     lbl.set_position(0, 12);
-    lbl.set_size(192, 20);
+    lbl.set_size(label_width, 20);
     lbl.set_text_color(text());
     lbl.set_font_size(13);
     row.add(&lbl);
@@ -142,7 +148,7 @@ pub fn build_setting_row(card: &ui::Card, label_text: &str, first: bool) -> ui::
 
 /// Build a read-only information row (label on the left, value on the right).
 pub fn build_info_row(card: &ui::Card, label_text: &str, value_text: &str, first: bool) {
-    let row = build_setting_row(card, label_text, first);
+    let row = labelled_row(card, label_text, 192, first);
     let val = ui::Label::new(value_text);
     val.set_dock(ui::DOCK_FILL);
     val.set_margin(196, 12, 0, 12);
@@ -160,7 +166,7 @@ pub fn build_info_row_colored(
     color: u32,
     first: bool,
 ) {
-    let row = build_setting_row(card, label_text, first);
+    let row = labelled_row(card, label_text, 192, first);
     let val = ui::Label::new(value_text);
     val.set_dock(ui::DOCK_FILL);
     val.set_margin(196, 12, 0, 12);
