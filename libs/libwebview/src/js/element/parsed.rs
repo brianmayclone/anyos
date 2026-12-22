@@ -153,6 +153,7 @@ impl ParsedDocument {
             native_fn("hasChildNodes", super::has_child_nodes),
         );
         obj.set("remove".into(), native_fn("remove", remove));
+        obj.set("cloneNode".into(), native_fn("cloneNode", clone_node));
         obj.set_hidden("__parsedIndex".into(), JsValue::Number(id as f64));
         obj.set("ownerDocument".into(), JsValue::Object(owner));
         install_accessors(
@@ -257,6 +258,36 @@ fn create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None,
     );
     doc.node(id)
+}
+
+// A clone belongs to the inert document until it is explicitly adopted.
+// Copy node data only, leaving wrappers, event listeners and the source
+// tree untouched. Iterate rather than recursing through untrusted markup.
+fn clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some((key, Some(root))) = lookup(&vm.current_this) else {
+        return super::el_clone_node(vm, args);
+    };
+    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
+        return JsValue::Null;
+    };
+    let Some(original) = doc.dom.nodes.get(root) else {
+        return JsValue::Null;
+    };
+    let copy = doc.dom.add_node(original.node_type.clone(), None);
+    if args.first().is_some_and(JsValue::to_boolean) {
+        let mut pending = alloc::vec![(root, copy)];
+        while let Some((source, dest)) = pending.pop() {
+            for index in 0..doc.dom.nodes[source].children.len() {
+                let id = doc.dom.nodes[source].children[index];
+                let node = doc.dom.nodes[id].node_type.clone();
+                let child = doc.dom.add_node(node, Some(dest));
+                if !doc.dom.nodes[id].children.is_empty() {
+                    pending.push((id, child));
+                }
+            }
+        }
+    }
+    doc.node(copy)
 }
 
 fn append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -540,6 +571,31 @@ pub(super) fn adopt(bridge: &mut DomBridge, arg: &JsValue, owner: &JsValue) -> b
     }
     bridge.parsed_docs.insert(key, doc);
     true
+}
+
+#[test]
+fn inert_styles_can_be_cloned_and_adopted_after_their_content() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_dom_only("<html><head></head><body><main></main></body></html>");
+    page.execute_js(&[String::from(r#"
+        const doc=new DOMParser().parseFromString(
+            '<style id="rule">#tip{display:none}</style><div><span id="tip">tip</span></div>', 'text/html');
+        document.querySelector('main').appendChild(doc.querySelector('div'));
+        const style=doc.querySelector('style');
+        const shallow=style.cloneNode(), deep=style.cloneNode(true);
+        globalThis.pass=shallow.id==='rule' && shallow.textContent==='' &&
+            deep!==style && deep.parentNode===null && deep.ownerDocument===doc &&
+            deep.firstChild!==style.firstChild && deep.textContent===style.textContent &&
+            doc.querySelectorAll('style').length===1;
+        document.head.appendChild(deep);
+    "#)]);
+    assert!(page.js_runtime.engine.vm().get_global("pass").to_boolean());
+    page.relayout();
+    let dom = page.dom().unwrap();
+    let style = selector::find_first(dom, "head > style").unwrap();
+    assert_eq!(dom.text_content(style), "#tip{display:none}");
+    let tip = selector::find_first(dom, "main #tip").unwrap();
+    assert_eq!(page.resolved_style_ref(tip).unwrap().display, crate::style::Display::None);
 }
 
 #[test]
