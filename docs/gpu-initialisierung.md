@@ -298,8 +298,23 @@ Nachbildung: Es legt Puffer an, bildet sie ab, lässt 1 MiB kopieren, wartet üb
 einen Zaun, teilt einen Puffer und einen Speicherbereich mit einem Kindprozess
 und beendet ein Kind mitten im Warten. Auf echter Hardware ist das nicht geprüft.
 
+Mesa 22.3.6 aus Debian Bookworm läuft unverändert mit diesen Gerätedateien. An
+der Nachbildung nennen `vulkaninfo` und
+[`gles_client.c`](../tests/drivers/gles_client.c) die Karte „Intel(R) UHD
+Graphics (CML GT2)“ mit Vulkan 1.3 und OpenGL ES 3.2. Das zweite Programm
+übersetzt Shader und schickt eine Zeichnung ab, die der Treiber bis zum Ende
+begleitet. **Ein richtiges Bild ist damit nicht gezeigt:** Die Nachbildung
+überspringt 3D-Befehle, der Bildvergleich schlägt dort immer fehl. Das bleibt
+echter Hardware vorbehalten. Programme aus einem Linux-Verzeichnis startet
+
+```bash
+python3 tests/drivers/module_boot.py … --root VERZEICHNIS \
+    --run '/usr/bin/vulkaninfo --summary' \
+    --run 'EGL_PLATFORM=surfaceless /usr/bin/gles'
+```
+
 Es fehlen: `userptr`, Abbildungen geteilter Puffer
-über deren eigenen Deskriptor, 32-Bit-Programme sowie Mesa für OpenGL und Vulkan.
+über deren eigenen Deskriptor, 32-Bit-Programme und die Ausgabe in Fenster.
 Bei geteilten Puffern meldet `poll` immer Bereitschaft. Der alte Aufruf
 `I915_GEM_MMAP` ist abgeschaltet, Programme nutzen `I915_GEM_MMAP_OFFSET`.
 

@@ -75,8 +75,9 @@ also [built as a module](gpu-initialisierung.md) and is not part of the image.
 On a [register model](../tests/drivers/intel_gpu.py) of Comet Lake (8086:9b41)
 it drives a DisplayPort monitor or a notebook panel, sets the brightness and
 fills and copies memory with the copy engine, also for a Linux program through
-`/dev/dri/renderD128`. It has not run on Intel hardware, and OpenGL and Vulkan
-drivers for programs are missing. Other generations were not started at all.
+`/dev/dri/renderD128`. Mesa's OpenGL and Vulkan drivers start there and submit
+work, but the model does not draw, so no 3D picture has been checked. Nothing
+of this has run on Intel hardware. Other generations were not started at all.
 
 | Generation | PCI recognition, vendor 8086 | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |
