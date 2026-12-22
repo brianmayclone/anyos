@@ -9,6 +9,7 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     case 0x00000103: return 997;
     case 0x80000005: return 234;
     case 0x80000006: return 18;
+    case 0x8000001a: return 259;
     case 0xc0000001: return 31;
     case 0xc0000002: return 1;
     case 0xc0000005: return 998;
@@ -18,7 +19,8 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     case 0xc0000011: return 38;
     case 0xc0000017: return 8;
     case 0xc0000018: return 487;
-    case 0xc0000022: return 5;
+    case 0xc0000022: case 0xc0000121: return 5;
+    case 0xc0000024: return 6;
     case 0xc0000023: return 122;
     case 0xc0000033: return 123;
     case 0xc0000035: return 183;
@@ -29,9 +31,11 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     case 0xc000009a: return 1450;
     case 0xc00000bb: return 50;
     case 0xc0000103: return 267;
+    case 0xc0000106: return 206;
     case 0xc0000120: return 995;
     case 0xc0000135: return 126;
     case 0xc0000139: return 127;
+    case 0xc0000181: return 1021;
     case 0xc0000225: return 1168;
     default: return 317; // ERROR_MR_MID_NOT_FOUND
     }

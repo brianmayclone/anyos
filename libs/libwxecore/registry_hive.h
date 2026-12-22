@@ -608,18 +608,12 @@ static void retarget_handles(const Unit *old, unsigned units, const Unit *path) 
     }
 }
 
-long API(RegRenameKey, 12) RegRenameKey(Handle h, const Unit *name, const Unit *fresh) {
-    if (!fresh || !*fresh) return INVALID;
+__attribute__((noinline)) static int rename_key(Handle h, const Unit *fresh) {
+    if (!*fresh) return INVALID;
     for (const Unit *p = fresh; *p; ++p)
         if (*p == '\\') return INVALID;
-    if (root_id(h) && (!name || !*name)) return DENIED;
-    Handle opened = h;
-    int err = 0;
-    if (name && *name) err = open_key(h, name, ACCESS_QUERY, 0, &opened, NULL);
-    if (err) return err;
     Key key;
-    err = lookup(opened, &key);
-    if (opened != h) RegCloseKey(opened);
+    int err = lookup(h, &key);
     if (err) return err;
     unsigned uid;
     if (!principal(&uid) || (key.root != USER && uid) || key.system || key.package) return DENIED;
@@ -638,7 +632,7 @@ long API(RegRenameKey, 12) RegRenameKey(Handle h, const Unit *name, const Unit *
     if (is_directory(path)) return DENIED;
     if (!MoveFileExW(key.path, path, 0)) {
         unsigned error = GetLastError();
-        return error == 183 ? DENIED : error ? (long)error : DENIED;
+        return error == 183 ? DENIED : error ? (int)error : DENIED;
     }
     if (!key.temporary) { // keep volatile children with their parent
         Unit from[MAX_PATH_UNITS], to[MAX_PATH_UNITS];
@@ -652,6 +646,25 @@ long API(RegRenameKey, 12) RegRenameKey(Handle h, const Unit *name, const Unit *
     changed(key.path, 1);
     changed(path, 1);
     return 0;
+}
+
+unsigned DECLARE NtRenameKey(Handle, const NtKeyString *);
+long API(RegRenameKey, 12) RegRenameKey(Handle h, const Unit *name, const Unit *fresh) {
+    if (!fresh || !*fresh) return INVALID;
+    for (const Unit *p = fresh; *p; ++p)
+        if (*p == '\\') return INVALID;
+    if (root_id(h) && (!name || !*name)) return DENIED;
+    Handle opened = h;
+    int err = 0;
+    if (name && *name) err = open_key(h, name, ACCESS_QUERY, 0, &opened, NULL);
+    if (err) return err;
+    unsigned units = 0;
+    while (fresh[units]) ++units;
+    if (units >= MAX_PATH_UNITS) err = TOO_LONG;
+    NtKeyString label = {(uint16_t)(2 * units), (uint16_t)(2 * units), fresh};
+    if (!err) err = key_error(NtRenameKey(opened, &label));
+    if (opened != h) RegCloseKey(opened);
+    return err;
 }
 
 // ---- Small wrappers

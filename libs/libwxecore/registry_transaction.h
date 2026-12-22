@@ -170,11 +170,7 @@ static long transaction_query(Handle h, const Unit *name, unsigned *type, void *
         else if (data && t->bytes) copy(data, t->data, t->bytes);
         if (bytes) *bytes = t->bytes;
     } else {
-        Handle key;
-        if (!(err = publish(&t->key, &key))) {
-            err = query_value(key, name, type, data, bytes, 0, 0);
-            RegCloseKey(key);
-        }
+        err = query_key(&t->key, name, type, data, bytes);
     }
     tx_release(t);
     return err;
@@ -191,11 +187,7 @@ static int tx_finish(Handle transaction, int commit) {
                 if (err == 183 || !err) err = KTM_CONFLICT;
             } else changed(t->key.path, 1);
         } else if (commit && t->staged) {
-            Handle key;
-            if (!(err = publish(&t->key, &key))) {
-                err = RegSetValueExW(key, t->value, 0, t->type, t->data, t->bytes);
-                RegCloseKey(key);
-            }
+            err = set_key(&t->key, t->value, t->type, t->data, t->bytes);
         }
         if (!err) t->finished = 1;
         tx_release(t);

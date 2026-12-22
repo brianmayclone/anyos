@@ -64,13 +64,12 @@ static void signal_watches(Handle closed, unsigned thread, const Unit *path, uns
 static void end_registry_thread(void *thread) {
     signal_watches(0, (uintptr_t)thread, NULL, 0);
 }
-long API(RegNotifyChangeKeyValue, 20)
-    RegNotifyChangeKeyValue(Handle h, int subtree, unsigned filter, Handle event, int async) {
+static long watch_key(Handle h, int subtree, unsigned filter, Handle event, int async) {
     if ((filter & ~0x1000000fu) || !(filter & 15)) return INVALID;
     if (!async || !(filter & 5)) return UNSUPPORTED;
     if (!event) return INVALID_HANDLE;
     Key key;
-    int err = resolve(h, &key, ACCESS_NOTIFY);
+    int err = lookup(h, &key);
     if (err || !(key.access & ACCESS_NOTIFY)) return err ? err : DENIED;
     Watch *w = HeapAlloc(GetProcessHeap(), 8, sizeof(*w));
     if (!w) return 8;
@@ -85,7 +84,7 @@ long API(RegNotifyChangeKeyValue, 20)
     lock_watches();
     // A close racing registration either invalidates this lookup or sees
     // the published entry before returning to its caller.
-    if (!root_id(h)) err = lookup(h, &key);
+    err = lookup(h, &key);
     if (!err && __atomic_load_n(&watch_count, __ATOMIC_RELAXED) >= SLOTS) err = 8;
     if (!err && !(filter & 0x10000000)) {
         w->thread = GetCurrentThreadId();

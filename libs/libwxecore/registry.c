@@ -9,10 +9,12 @@ typedef uintptr_t Handle;
 #include "win32/runtime.h"
 #define API(name, n) WIN(name, n)
 #define OS __stdcall
+#define DECLARE __stdcall
 
 #else
 #define API(name, n) __declspec(dllexport)
 #define OS __declspec(dllimport)
+#define DECLARE __declspec(dllexport)
 OS int WxeCurrentPrincipal(unsigned *);
 #endif
 int __stdcall GetVersionExW(unsigned *);
@@ -71,6 +73,7 @@ typedef struct {
     Unit path[MAX_PATH_UNITS];
     unsigned root, access, view;
     int system, temporary, package;
+    unsigned tags; // set and read by the owner of the handle
 } Key;
 typedef struct {
     unsigned id, generation;
@@ -107,6 +110,27 @@ static KeySlot *handle_slot(Handle h) {
     return page ? page + h % PAGE_KEYS : NULL;
 }
 
+// UNICODE_STRING and OBJECT_ATTRIBUTES
+typedef struct {
+    uint16_t length, capacity;
+    const Unit *buffer;
+} NtKeyString;
+typedef struct {
+    unsigned length;
+    Handle root;
+    const NtKeyString *name;
+    unsigned flags;
+    void *security, *qos;
+} NtKeyAttributes;
+unsigned DECLARE NtOpenKeyEx(Handle *, unsigned, const NtKeyAttributes *, unsigned);
+unsigned DECLARE NtCreateKey(Handle *, unsigned, const NtKeyAttributes *, unsigned, const NtKeyString *, unsigned,
+                               unsigned *);
+unsigned DECLARE NtClose(Handle);
+unsigned DECLARE NtDeleteKey(Handle);
+unsigned __stdcall RtlNtStatusToDosError(unsigned);
+// The registry functions of Advapi32 stand on those of ntdll.
+static long key_error(unsigned status) { return (long)RtlNtStatusToDosError(status); }
+
 static int principal(unsigned *out) {
     unsigned value = 0;
 #ifdef _M_IX86
@@ -138,6 +162,7 @@ static int lookup(Handle h, Key *out) {
         out->view = sizeof(Handle) == 8 ? VIEW_64 : VIEW_32;
         out->path[0] = 0;
         out->system = out->temporary = out->package = 0;
+        out->tags = 0;
         return 0;
     }
     KeySlot *slot = handle_slot(h);
@@ -206,6 +231,9 @@ long API(RegCloseKey, 4) RegCloseKey(Handle h) {
 #endif
     if (root_id(h))
         return 0;
+    return handle_slot(h) ? key_error(NtClose(h)) : INVALID_HANDLE;
+}
+static long close_key(Handle h) {
     KeySlot *slot = handle_slot(h);
     if (!slot)
         return INVALID_HANDLE;
@@ -230,15 +258,36 @@ static int equal(const Unit *a, const Unit *b) {
     }
     return *a == *b;
 }
-static const Unit system_key[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
-static int version_value(const Unit *name, unsigned *type, void *data, unsigned *bytes) {
+// Keys of the system itself. Key.system is the index here plus one.
+static const struct {
+    const Unit *path, *names[4];
+} system_keys[] = {
+    {L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+     {L"CurrentMajorVersionNumber", L"CurrentMinorVersionNumber", L"CurrentBuild", L"CurrentBuildNumber"}},
+    // The number of the control set behind CurrentControlSet
+    {L"SYSTEM\\Select", {L"Current", L"Default", L"Failed", L"LastKnownGood"}},
+};
+static int system_key(const Unit *name) {
+    for (unsigned i = 0; i < sizeof system_keys / sizeof *system_keys; ++i)
+        if (equal(name, system_keys[i].path)) return (int)i + 1;
+    return 0;
+}
+static int system_value(int system, const Unit *name, unsigned *type, void *data, unsigned *bytes) {
     unsigned info[71], n, kind;
     info[0] = sizeof info;
     if (!GetVersionExW(info))
         return INVALID;
     const void *value;
     Unit digits[11];
-    if (equal(name, L"CurrentMajorVersionNumber") || equal(name, L"CurrentMinorVersionNumber")) {
+    if (system == 2) {
+        unsigned i = 0;
+        while (i < 4 && !equal(name, system_keys[1].names[i])) ++i;
+        if (i == 4) return MISSING;
+        info[0] = i != 2; // There is one set, and it has not failed.
+        value = info;
+        n = 4;
+        kind = 4;
+    } else if (equal(name, L"CurrentMajorVersionNumber") || equal(name, L"CurrentMinorVersionNumber")) {
         value = info + (equal(name, L"CurrentMajorVersionNumber") ? 1 : 2);
         n = 4;
         kind = 4;
@@ -405,7 +454,19 @@ static int wow64_node(Key *key, unsigned end, const Unit **name, int create) {
     return err ? err : directory(key->path);
 }
 
+// HKLM\SYSTEM\ControlSet001 and CurrentControlSet are the same key. Windows
+// makes the second a link to the first.
+static void control_set(const Key *key, const Unit **name) {
+    static const Unit set[] = L"CONTROLSET001", current[] = L"CurrentControlSet";
+    enum { UNITS = sizeof set / sizeof(Unit) - 1 };
+    if (key->root != MACHINE || !equal(key->path + ROOT_UNITS + 10, L"\\KSYSTEM")) return;
+    for (unsigned i = 0; i < UNITS; ++i)
+        if (wxe_uppercase((*name)[i]) != set[i]) return;
+    if (!(*name)[UNITS] || (*name)[UNITS] == '\\') *name = current;
+}
+
 static int package_key(const Key *key);
+static unsigned full_name(const Key *key, Unit *out);
 
 static int open_direct(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
     if (!out || ((access & 0x300) == 0x300))
@@ -432,6 +493,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         key.view = access & 0x300;
     }
     key.access = access;
+    key.tags = 0;
     // Only the HKCU base path and protected machine writes consume the UID.
     // Always resolve it afresh for those operations.
     unsigned uid = 0;
@@ -440,7 +502,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         return DENIED;
     if (protected_write && uid != 0)
         return DENIED;
-    int system = key.root == MACHINE && !key.path[0] && equal(name, system_key);
+    int system = key.root == MACHINE && !key.path[0] ? system_key(name) : 0;
     if (system && (create || (access & 6)))
         return DENIED;
     if (*name)
@@ -481,7 +543,11 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
             continue;
         }
         unsigned marker = n + 1;
-        if ((err = component(path, &n, &name, 0)))
+        const Unit *part = name;
+        control_set(&key, &part);
+        if (part != name)
+            while (*name && *name != '\\') name++;
+        if ((err = component(path, &n, part == name ? &name : &part, 0)))
             return err;
         if (*name)
             name++;
@@ -497,6 +563,47 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         *disp = disposition;
     return err;
 }
+static long open_nt(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
+    if (!out)
+        return INVALID;
+    *out = 0;
+    if (!name)
+        name = L"";
+    if (*name == '\\')
+        return INVALID;
+    Unit path[MAX_PATH_UNITS + 64];
+    unsigned n = 0, root = root_id(h);
+    if (!root && !handle_slot(h))
+        return INVALID_HANDLE; // ntdll takes 0 for an absolute name
+    if (root) {
+        Key hive;
+        lookup(h, &hive);
+        if (root == USER) {
+            unsigned uid;
+            if (!principal(&uid))
+                return DENIED;
+            hive.path[ROOT_UNITS + 9] = '-';
+            unsigned at = ROOT_UNITS + 10;
+            hex(hive.path, &at, uid, 8);
+        } else {
+            hive.path[ROOT_UNITS + 9] = root == MACHINE ? hive.view == VIEW_64 ? '6' : '3' : 0;
+        }
+        n = full_name(&hive, path);
+        path[n++] = '\\';
+        h = 0;
+    }
+    while (*name) {
+        if (n + 1 >= sizeof path / sizeof *path)
+            return TOO_LONG;
+        path[n++] = *name++;
+    }
+    path[n] = 0;
+    NtKeyString text = {(uint16_t)(2 * n), (uint16_t)(2 * n + 2), path};
+    NtKeyAttributes a = {.length = sizeof a, .root = h, .name = &text, .flags = 0x40};
+    unsigned status = create ? NtCreateKey(out, access, &a, 0, NULL, create == VOLATILE, disp)
+                             : NtOpenKeyEx(out, access, &a, 0);
+    return key_error(status);
+}
 // A named read of HKCR must also find classes published by MSI. Return a
 // handle in the actual backing hive to preserve relative opens, account
 // isolation and WOW64 view. Mutating opens stay in their explicit hive.
@@ -504,26 +611,26 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
     if (root_id(h) != 0x80000000u || create || !name || !*name ||
         !(access & (ACCESS_QUERY | ACCESS_ENUMERATE)) ||
         (access & ~(0x20019u | VIEW_32 | VIEW_64)))
-        return open_direct(h, name, access, create, out, disp);
+        return open_nt(h, name, access, create, out, disp);
     Unit path[MAX_PATH_UNITS] = L"Software\\Classes\\";
     unsigned n = sizeof(L"Software\\Classes\\") / sizeof(Unit) - 1;
     for (unsigned i = 0; name[i]; ++i) {
         if (n + 1 >= MAX_PATH_UNITS)
-            return open_direct(h, name, access, create, out, disp);
+            return open_nt(h, name, access, create, out, disp);
         path[n++] = name[i];
     }
     path[n] = 0;
-    int err = open_direct(USER, path, access, 0, out, NULL);
+    int err = open_nt(USER, path, access, 0, out, NULL);
     if (err == MISSING || err == PATH_NOT_FOUND)
-        err = open_direct(h, name, access, 0, out, NULL);
+        err = open_nt(h, name, access, 0, out, NULL);
     if (err == MISSING || err == PATH_NOT_FOUND)
-        err = open_direct(MACHINE, path, access, 0, out, NULL);
+        err = open_nt(MACHINE, path, access, 0, out, NULL);
     return err;
 }
 
 long API(RegOpenKeyExW, 20)
     RegOpenKeyExW(Handle key, const Unit *name, unsigned options, unsigned access, Handle *out) {
-    if (options)
+    if (options & ~12u) // without links and backup rights, these two change nothing
         return UNSUPPORTED;
     return open_key(key, name, access, 0, out, NULL);
 }
@@ -586,6 +693,7 @@ typedef struct {
 typedef struct {
     unsigned index, units;
     int directory, found, shadow;
+    unsigned written[2];
     Unit name[260];
 } Selection;
 
@@ -599,12 +707,11 @@ static void add_value(Inventory *inv, unsigned units, unsigned bytes) {
 
 #include "appv_registry.h"
 
-static int system_inventory(Inventory *inv, Selection *pick) {
-    static const Unit *const names[] = {L"CurrentMajorVersionNumber", L"CurrentMinorVersionNumber",
-                                       L"CurrentBuild", L"CurrentBuildNumber"};
-    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+static int system_inventory(int system, Inventory *inv, Selection *pick) {
+    const Unit *const *names = system_keys[system - 1].names;
+    for (unsigned i = 0; i < 4; ++i) {
         unsigned n = 0, bytes = 0;
-        int err = version_value(names[i], NULL, NULL, &bytes);
+        int err = system_value(system, names[i], NULL, NULL, &bytes);
         if (err)
             return err;
         while (names[i][n])
@@ -658,6 +765,8 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
         pick->name[units] = 0;
         pick->units = units;
         pick->shadow = shadow;
+        pick->written[0] = entry->written[0];
+        pick->written[1] = entry->written[1];
         if (inv->visit)
             return units || !directory ? inv->visit(inv->context, pick->name, units) : CORRUPT;
         pick->found = 1;
@@ -744,7 +853,7 @@ static int inventory(const Key *key, Inventory *inv, Selection *pick) {
     if (key->package)
         return package_inventory(key, inv, pick);
     if (key->system)
-        return system_inventory(inv, pick);
+        return system_inventory(key->system, inv, pick);
     int err = scan(key, inv, pick, 0);
     if (err || key->temporary || (pick && (pick->found || !pick->directory)))
         return err;
@@ -771,54 +880,15 @@ int wxe_user_subkeys(const Unit *path, int (*visit)(void *, const Unit *, unsign
     return inventory(&key, &inv, &pick);
 }
 
-long API(RegQueryInfoKeyW, 48)
-    RegQueryInfoKeyW(Handle h, Unit *cls, unsigned *class_units, unsigned *reserved,
-                     unsigned *subkeys, unsigned *max_key, unsigned *max_class, unsigned *values,
-                     unsigned *max_name, unsigned *max_size, unsigned *security, unsigned *last_write) {
-    if (reserved || (cls && !class_units))
-        return INVALID;
-    Key key;
-    int err = resolve(h, &key, ACCESS_QUERY);
-    if (err)
-        return err;
-    if (!(key.access & ACCESS_QUERY))
-        return DENIED;
-    // The WXE registry does not expose a Windows security descriptor.
-    if (security || (last_write && (key.system || key.package)))
-        return UNSUPPORTED;
-    unsigned metadata[9]; // WIN32_FILE_ATTRIBUTE_DATA
-    if (last_write && !GetFileAttributesExW(key.path, 0, metadata))
-        return MISSING;
-    Inventory inv = {0};
-    if (subkeys || max_key || values || max_name || max_size) {
-        err = inventory(&key, &inv, NULL);
-        if (err)
-            return err;
-    }
-    // RegCreateKeyExW only accepts keys without a class.
-    int short_class = cls && !*class_units;
-    if (class_units)
-        *class_units = 0;
-    if (cls && !short_class)
-        *cls = 0;
-    if (subkeys)
-        *subkeys = inv.subkeys;
-    if (max_key)
-        *max_key = inv.longest_key;
-    if (max_class)
-        *max_class = 0;
-    if (values)
-        *values = inv.values;
-    if (max_name)
-        *max_name = inv.longest_value;
-    if (max_size)
-        *max_size = inv.largest_size;
-    if (last_write) {
-        last_write[0] = metadata[5];
-        last_write[1] = metadata[6];
-    }
-    return short_class ? MORE : 0;
-}
+// Defined with the other wrappers of ntdll in win32/registry_api.h.
+long DECLARE RegQueryInfoKeyW(Handle, Unit *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *,
+                                unsigned *, unsigned *, unsigned *, unsigned *);
+long DECLARE RegQueryValueExW(Handle, const Unit *, unsigned *, unsigned *, void *, unsigned *);
+long DECLARE RegGetValueW(Handle, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
+long DECLARE RegSetValueExW(Handle, const Unit *, unsigned, unsigned, const void *, unsigned);
+long DECLARE RegDeleteValueW(Handle, const Unit *);
+long DECLARE RegEnumValueW(Handle, unsigned, Unit *, unsigned *, unsigned *, unsigned *, void *, unsigned *);
+long DECLARE RegEnumKeyExW(Handle, unsigned, Unit *, unsigned *, unsigned *, Unit *, unsigned *, unsigned *);
 
 long API(RegQueryInfoKeyA, 48)
     RegQueryInfoKeyA(Handle h, char *cls, unsigned *class_units, unsigned *reserved,
@@ -859,46 +929,32 @@ static int expand_string(const Unit *text, unsigned count, void *data, unsigned 
 
 // RegGetValue repairs absent terminators without changing the stored bytes
 // returned by RegQueryValueEx. Counted REG_MULTI_SZ may contain embedded NULs.
-static int get_string(Handle file, unsigned kind, unsigned size, int expand, void *data, unsigned *bytes) {
+// text has room for two more units.
+static int get_string(Unit *text, unsigned kind, unsigned size, int expand, void *data, unsigned *bytes) {
     if (size & 1)
         return CORRUPT;
-    Unit local[256];
-    Unit *text = size + 4 <= sizeof local ? local : HeapAlloc(GetProcessHeap(), 0, size + 4);
-    if (!text)
-        return 8;
-    unsigned got = 0;
-    int err = 0;
-    if (size && (!ReadFile(file, text, size, &got, NULL) || got != size))
-        err = CORRUPT;
-    else {
-        unsigned count = size / sizeof(Unit);
-        if (!count || text[count - 1])
-            text[count++] = 0;
-        if (kind == 7 && (count < 2 || text[count - 2]))
-            text[count++] = 0;
-        if (expand)
-            err = expand_string(text, count, data, bytes);
-        else if (bytes) {
-            unsigned needed = count * sizeof(Unit);
-            if (data && *bytes < needed)
-                err = MORE;
-            else if (data)
-                copy(data, text, needed);
-            *bytes = needed;
-        }
-    }
-    if (text != local)
-        HeapFree(GetProcessHeap(), 0, text);
-    return err;
+    unsigned count = size / sizeof(Unit);
+    if (!count || text[count - 1])
+        text[count++] = 0;
+    if (kind == 7 && (count < 2 || text[count - 2]))
+        text[count++] = 0;
+    if (expand)
+        return expand_string(text, count, data, bytes);
+    if (!bytes)
+        return 0;
+    unsigned needed = count * sizeof(Unit), cap = *bytes;
+    *bytes = needed;
+    if (data && cap < needed)
+        return MORE;
+    if (data)
+        copy(data, text, needed);
+    return 0;
 }
 
-// Filter and copy from the same open value, even if another process replaces it.
-static int query_value(Handle h, const Unit *name, unsigned *type, void *data, unsigned *bytes,
-                       int filtered, unsigned flags) {
+static int query_key(const Key *from, const Unit *name, unsigned *type, void *data, unsigned *bytes) {
     Key key;
-    int err = resolve(h, &key, ACCESS_QUERY);
-    if (err)
-        return err;
+    int err = 0;
+    copy(&key, from, sizeof key);
     if (key.package) {
         if (!(key.access & ACCESS_QUERY))
             return DENIED;
@@ -906,7 +962,6 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
         const Unit *class_value = class_default(&key, &class_bytes);
         if (class_value) {
             if (name && *name) return MISSING;
-            if (filtered && (err = value_filter(1, flags))) return err;
             unsigned cap = data ? *bytes : 0;
             if (type) *type = 1;
             if (bytes) *bytes = class_bytes;
@@ -914,8 +969,6 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
             if (data) copy(data, class_value, class_bytes);
             return 0;
         }
-        if (filtered && (err = value_filter(4, flags)))
-            return err;
         for (unsigned i = 0; i < language_count; ++i) {
             const PackageValue *v = language_values + i;
             if (!name || !equal(v->name, name) || !equal(v->path, key.path + ROOT_UNITS + 10))
@@ -935,15 +988,8 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
     }
     if ((err = value_path(&key, name, ACCESS_QUERY)))
         return err;
-    if (key.system) {
-        if (filtered) {
-            unsigned kind;
-            err = version_value(name ? name : L"", &kind, NULL, NULL);
-            if (err || (err = value_filter(kind, flags)))
-                return err;
-        }
-        return version_value(name ? name : L"", type, data, bytes);
-    }
+    if (key.system)
+        return system_value(key.system, name ? name : L"", type, data, bytes);
     Handle file = CreateFileW(key.path, 0x80000000u, 7, NULL, 3, 0, 0);
     if (file == (Handle)-1)
         return (long)GetLastError();
@@ -953,39 +999,18 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
         got != 4)
         err = CORRUPT;
     else {
-        int expand = filtered && kind == 2 && !(flags & 0x10000000); // RRF_NOEXPAND
-        if (expand)
-            kind = 1; // REG_EXPAND_SZ becomes REG_SZ
-        if (filtered && (err = value_filter(kind, flags))) {
-            CloseHandle(file);
-            return err;
-        }
         unsigned n = (unsigned)len - 4, cap = data ? *bytes : 0;
         if (type)
             *type = kind;
-        if (filtered && (kind == 1 || kind == 2 || kind == 7))
-            err = get_string(file, kind, n, expand, data, bytes);
-        else {
-            if (bytes)
-                *bytes = n;
-            if (data && cap < n)
-                err = MORE;
-            else if (data && n && (!ReadFile(file, data, n, &got, NULL) || got != n))
-                err = CORRUPT;
-        }
+        if (bytes)
+            *bytes = n;
+        if (data && cap < n)
+            err = MORE;
+        else if (data && n && (!ReadFile(file, data, n, &got, NULL) || got != n))
+            err = CORRUPT;
     }
     CloseHandle(file);
     return err;
-}
-
-long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsigned *reserved,
-                                                unsigned *type, void *data, unsigned *bytes) {
-    if (reserved || (data && !bytes))
-        return INVALID;
-#ifndef _M_IX86
-    if ((h & ~0xffffffull) == TRANSACTION_KEY) return transaction_query(h, name, type, data, bytes);
-#endif
-    return query_value(h, name, type, data, bytes, 0, 0);
 }
 
 // Programs list a key with index 0, 1, 2, ... Keep the directory search of
@@ -994,6 +1019,7 @@ typedef struct {
     Handle key, search;
     unsigned next, used, units; // units and name: the entry before next
     int directory, shadow;
+    unsigned written[2];
     Unit path[MAX_PATH_UNITS], name[260];
 } Cursor;
 static Cursor cursors[16];
@@ -1076,6 +1102,7 @@ static int select_entry(Handle h, const Key *key, Selection *pick) {
         copy(pick->name, slot->name, 2 * (slot->units + 1));
         pick->units = slot->units;
         pick->shadow = slot->shadow;
+        copy(pick->written, slot->written, sizeof pick->written);
         pick->found = 1;
         unlock_cursors();
         return 0;
@@ -1097,6 +1124,7 @@ ready:
     if (err || !pick->found) slot->key = 0;
     else {
         slot->units = pick->units;
+        copy(slot->written, pick->written, sizeof slot->written);
         copy(slot->name, pick->name, 2 * (pick->units + 1));
     }
     if (!slot->key && slot->search != (Handle)-1) FindClose(slot->search);
@@ -1105,85 +1133,21 @@ ready:
     return err;
 }
 
-static int select_name(Handle h, Selection *pick, unsigned *length, Key *key) {
+static int select_name(Handle h, Selection *pick, Key *key) {
     unsigned need = pick->directory ? ACCESS_ENUMERATE : ACCESS_QUERY;
-    int err = resolve(h, key, need);
+    int err = lookup(h, key);
     if (err)
         return err;
     if (!(key->access & need))
         return DENIED;
     Inventory inv = {0};
     pick->found = pick->shadow = 0;
+    pick->written[0] = pick->written[1] = 0;
     if (key->package || key->system)
         err = inventory(key, &inv, pick);
     else
         err = select_entry(h, key, pick);
-    if (err)
-        return err;
-    if (!pick->found)
-        return 259; // ERROR_NO_MORE_ITEMS
-    if (*length <= pick->units)
-        return MORE;
-    *length = pick->units;
-    return 0;
-}
-
-long API(RegEnumValueW, 32)
-    RegEnumValueW(Handle h, unsigned index, Unit *name, unsigned *units, unsigned *reserved,
-                  unsigned *type, void *data, unsigned *bytes) {
-    if (!name || !units || reserved || (data && !bytes))
-        return INVALID;
-    Key key;
-    Selection pick;
-    pick.directory = 0;
-    pick.index = index;
-    int err = select_name(h, &pick, units, &key);
-    if (err)
-        return err;
-    err = RegQueryValueExW(h, pick.name, NULL, type, data, bytes);
-    if (!err || err == MORE)
-        copy(name, pick.name, 2 * (pick.units + 1));
-    return err;
-}
-
-long API(RegEnumKeyExW, 32)
-    RegEnumKeyExW(Handle h, unsigned index, Unit *name, unsigned *units, unsigned *reserved,
-                  Unit *cls, unsigned *class_units, unsigned *last_write) {
-    if (!name || !units || reserved || (cls && !class_units))
-        return INVALID;
-    Key key;
-    Selection pick;
-    pick.directory = 1;
-    pick.index = index;
-    int err = select_name(h, &pick, units, &key);
-    if (err)
-        return err;
-    int short_class = cls && !*class_units;
-    if (class_units)
-        *class_units = 0;
-    if (short_class)
-        return MORE;
-    if (last_write) {
-        const Unit *entry = pick.name;
-        unsigned n = 0, metadata[9];
-        while (key.path[n])
-            ++n;
-        unsigned marker = n + 1;
-        if ((err = component(key.path, &n, &entry, 0)))
-            return err;
-        if (pick.shadow) {
-            copy(key.path, ram_root, ROOT_UNITS * sizeof(Unit));
-            key.path[marker] = 'T';
-        }
-        if (!GetFileAttributesExW(key.path, 0, metadata))
-            return MISSING;
-        last_write[0] = metadata[5];
-        last_write[1] = metadata[6];
-    }
-    if (cls)
-        *cls = 0;
-    copy(name, pick.name, 2 * (pick.units + 1));
-    return 0;
+    return err ? err : pick->found ? 0 : 259; // ERROR_NO_MORE_ITEMS
 }
 
 // Create a file in the staging folder that belongs to this call alone.
@@ -1209,13 +1173,9 @@ static int staging_file(int temporary, Unit *temp, Handle *file) {
 
 // Changes reach the disk within about a second, as the lazy writer of
 // Windows does it. This call returns only after all of them are there.
-long API(RegFlushKey, 4) RegFlushKey(Handle h) {
-    Key key;
-#ifndef _M_IX86
-    if ((h & ~0xffffffull) == TRANSACTION_KEY) return 0; // Nothing is visible before the commit.
-#endif
-    int err = resolve(h, &key, 0);
-    if (err || key.temporary) return err;
+static int flush_key(const Key *key) {
+    if (key->temporary) return 0;
+    int err;
     Unit temp[260];
     Handle file;
     if ((err = staging_file(0, temp, &file))) return err;
@@ -1227,16 +1187,13 @@ long API(RegFlushKey, 4) RegFlushKey(Handle h) {
     return err;
 }
 
-long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned reserved, unsigned kind,
-                                            const void *data, unsigned n) {
-    if (reserved || n > LIMIT || (n && !data))
+static int set_key(const Key *to, const Unit *name, unsigned kind, const void *data, unsigned n) {
+    if (n > LIMIT || (n && !data))
         return INVALID;
     Key key;
-#ifndef _M_IX86
-    if ((h & ~0xffffffull) == TRANSACTION_KEY) return transaction_set(h, name, kind, data, n);
-#endif
-    int err = resolve(h, &key, ACCESS_SET);
-    if (err || (err = value_path(&key, name, ACCESS_SET)))
+    copy(&key, to, sizeof key);
+    int err = value_path(&key, name, ACCESS_SET);
+    if (err)
         return err;
     Unit temp[260];
     Handle file;
@@ -1347,10 +1304,15 @@ static long delete_subkey(Handle h, const Unit *name, unsigned view, int tree) {
         return DENIED;
     if (!keep) {
         Handle sub;
-        err = open_key(h, name, view, 0, &sub, NULL);
+        err = open_key(h, name, view | 0x10000, 0, &sub, NULL); // DELETE
         if (err)
             return err;
         Key target;
+        if (!tree) {
+            err = key_error(NtDeleteKey(sub));
+            RegCloseKey(sub);
+            return err;
+        }
         err = lookup(sub, &target);
         RegCloseKey(sub);
         if (err || target.system || target.package)
@@ -1376,35 +1338,15 @@ long API(RegDeleteTreeW, 8) RegDeleteTreeW(Handle h, const Unit *name) {
     return delete_subkey(h, name, 0, 1);
 }
 
-long API(RegDeleteValueW, 8) RegDeleteValueW(Handle h, const Unit *name) {
+static int delete_value(const Key *from, const Unit *name) {
     Key key;
-    int err = resolve(h, &key, ACCESS_SET);
-    if (err || (err = value_path(&key, name, ACCESS_SET)))
+    copy(&key, from, sizeof key);
+    int err = value_path(&key, name, ACCESS_SET);
+    if (err)
         return err;
     if (!DeleteFileW(key.path)) return GetLastError();
     changed(key.path, 4);
     return 0;
-}
-
-long API(RegGetValueW, 28) RegGetValueW(Handle h, const Unit *path, const Unit *name, unsigned flags,
-                                        unsigned *type, void *data, unsigned *bytes) {
-    unsigned cap = (data && bytes) ? *bytes : 0;
-    Handle opened = 0;
-    int err = 0;
-    if ((data && !bytes) || (flags & ~0x3003ffffu) || (flags & 0x30000) == 0x30000)
-        err = INVALID;
-    if (!err && path && *path) {
-        err = open_key(h, path, ACCESS_QUERY | ((flags >> 8) & 0x300), 0, &opened, NULL);
-        h = opened;
-    }
-    if (!err)
-        err = query_value(h, name, type, data, bytes, 1, flags);
-    if (opened)
-        RegCloseKey(opened);
-    if (err && (flags & 0x20000000))
-        for (unsigned i = 0; i < cap; i++)
-            ((uint8_t *)data)[i] = 0;
-    return err;
 }
 
 // ANSI callers share the exact same registry. Convert counted string data
@@ -1634,7 +1576,9 @@ long API(RegEnumValueA, 32)
 
 #include "registry_hive.h"
 #include "win32/sip_registry.h"
-#ifndef _M_IX86
 #include "win32/nt_registry.h"
+#ifndef _M_IX86
 #include "registry_transaction.h"
+#include "win32/nt_object.h"
 #endif
+#include "win32/registry_api.h"
