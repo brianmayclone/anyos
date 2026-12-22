@@ -7,6 +7,8 @@ mod image;
 #[cfg(target_arch = "x86_64")]
 mod assembly;
 mod reloc;
+#[cfg(target_arch = "x86_64")]
+mod api_set;
 pub(crate) use args::split as split_command_line;
 
 #[cfg(target_arch = "x86_64")]
@@ -1252,7 +1254,8 @@ fn plugin_dependency(pd: PhysAddr, data: &[u8], info: &PeImageInfo) -> Result<Op
         if crate::syscall::windows::lookup_current_module_base(&raw).is_none()
             && load_system_leaf(pd, &raw).is_none()
         {
-            return Ok(Some(normalize_dll_name(&raw)));
+            let name = normalize_dll_name(&raw);
+            return Ok(Some(contract_host(&name).map(String::from).unwrap_or(name)));
         }
     }
     Err("wxe: unterminated plugin imports")
@@ -1332,6 +1335,21 @@ fn protect_pe_image(
     Ok(())
 }
 
+/// The library behind an API set contract that has no file in System32.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn contract_host(name: &str) -> Option<&'static str> {
+    let host = api_set::host(name)?;
+    matches!(crate::fs::vfs::stat(&wxe_system32_path(name)), Err(crate::fs::vfs::FsError::NotFound))
+        .then_some(host)
+}
+
+/// The library behind any contract. A contract file only forwards the names
+/// it knows; the others come from here.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn contract_library(name: &str) -> Option<&'static str> {
+    api_set::host(name)
+}
+
 /// Resolve an import of a dynamically loaded plugin from the generated
 /// System32 libraries. Stateful dependencies require the normal attach path.
 #[cfg(target_arch = "x86_64")]
@@ -1344,6 +1362,11 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     // Let LoadLibrary resolve it as a full dependency rather than a leaf.
     if crate::syscall::windows::application_d3d11(pd.as_u64(), &name) {
         return None;
+    }
+    if let Some(host) = contract_host(&name) {
+        // Hosts are never contracts themselves, so this ends after one step.
+        return crate::syscall::windows::lookup_current_module_base(host)
+            .or_else(|| load_system_leaf(pd, host));
     }
     let path = wxe_system32_path(&name);
     let (uid, gid, mode) = crate::fs::vfs::get_permissions(&path).ok()?;
@@ -1448,6 +1471,7 @@ fn resolve_imports_for_image(
         // NCrypt SECURITY_STATUS results. Never publish such an import.
         let key_storage = normalize_dll_name(&dll_name) == "ncrypt.dll";
         let mut missing_key_api = key_storage && source.is_none();
+        let library = contract_library(&normalize_dll_name(&dll_name));
         let mut source = source;
         let lookup_rva = if original_first_thunk != 0 {
             original_first_thunk
@@ -1488,13 +1512,20 @@ fn resolve_imports_for_image(
                     let symbol = read_cstr_rva(data, info, name_rva, MAX_SYMBOL_BYTES)?;
                     let addr = match source {
                         ImportSource::Startup(loader, idx) => {
-                            resolve_export_by_name(loader, pd_phys, *idx, &symbol, 0).ok()
+                            resolve_export_by_name(loader, pd_phys, *idx, &symbol, 0).ok().or_else(|| {
+                                let host = ensure_wxe_module_loaded(loader, pd_phys, library?).ok()?;
+                                resolve_export_by_name(loader, pd_phys, host, &symbol, 0).ok()
+                            })
                         }
                         ImportSource::Resident(base) => {
                             crt_variable(&dll_name, &symbol).or_else(|| {
                                 crate::syscall::windows::resolve_user_export_by_name(
                                     *base, &symbol, 0,
                                 )
+                            }).or_else(|| {
+                                let host = crate::syscall::windows::lookup_current_module_base(library?)
+                                    .or_else(|| load_system_leaf(pd_phys, library?))?;
+                                crate::syscall::windows::resolve_user_export_by_name(host, &symbol, 0)
                             })
                         }
                     };
@@ -1578,6 +1609,8 @@ fn ensure_wxe_module_loaded(
     };
     let (path, data) = if let Some(data) = system_image {
         (system, data)
+    } else if let Some(host) = contract_host(&name) {
+        return ensure_wxe_module_loaded(ctx, pd_phys, host);
     } else {
         if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
             return Err("wxe: imported DLL missing");

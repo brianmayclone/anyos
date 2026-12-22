@@ -1720,6 +1720,31 @@ fn nt_protect_virtual_memory(
     STATUS_SUCCESS
 }
 
+/// The host of a bare API set name without a file of its own. PE32 processes
+/// already take every system import from their mapped runtime.
+#[cfg(target_arch = "x86_64")]
+fn unmapped_contract(name: &str) -> Option<&'static str> {
+    if name.contains(['/', '\\', ':']) {
+        return None;
+    }
+    let host = crate::task::loader::contract_host(&normalize_module_name(name))?;
+    let pd = current_process_pd()?;
+    WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.pe32_imports.is_none()).then_some(host)
+}
+
+/// A name that a contract's own file lacks, from the library of its family.
+#[cfg(target_arch = "x86_64")]
+fn contract_export(base: u64, name: &str) -> Option<u64> {
+    let library = {
+        let pd = current_process_pd()?;
+        let table = WXE_PROCESSES.lock();
+        let process = table.iter().find(|p| p.pd == pd && p.pe32_imports.is_none())?;
+        let module = process.modules.iter().find(|m| m.base == base)?;
+        crate::task::loader::contract_library(&module.name)?
+    };
+    resolve_user_export_by_name(lookup_current_module_base(library)?, name, 0)
+}
+
 fn wxe_get_module_handle(name_ptr: u64, wide: bool) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
@@ -1749,6 +1774,8 @@ fn wxe_get_module_handle(name_ptr: u64, wide: bool) -> u64 {
     } else {
         None
     };
+    #[cfg(target_arch = "x86_64")]
+    let wanted = unmapped_contract(&raw).map(String::from).unwrap_or(wanted);
     let table = WXE_PROCESSES.lock();
     let Some(proc) = table.iter().find(|proc| proc.pd == pd) else {
         return 0;
@@ -1831,10 +1858,15 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
     }
     #[cfg(target_arch = "x86_64")]
     if let Some(name) = read_wxe_string(name_ptr, wide) {
+        let contract = unmapped_contract(&name);
+        let name = contract.map(String::from).unwrap_or(name);
         let Some(loader) = current_process_pd().and_then(threads::loader) else { return 0 };
         let _guard = loader.lock();
         // A concurrent load may have installed the module while we waited.
-        let base = wxe_get_module_handle(name_ptr, wide);
+        let base = match contract {
+            Some(host) => lookup_current_module_base(host).unwrap_or(0),
+            None => wxe_get_module_handle(name_ptr, wide),
+        };
         if base != 0 && retain_module(base, false) {
             return base;
         }
@@ -2031,7 +2063,12 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
         resolve_user_export_by_ordinal(module_base, proc_name_or_ordinal as u16, 0)
     } else {
         read_user_cstr_owned(proc_name_or_ordinal, MAX_WXE_SYMBOL_BYTES)
-            .and_then(|name| resolve_user_export_by_name(module_base, &name, 0))
+            .and_then(|name| {
+                let found = resolve_user_export_by_name(module_base, &name, 0);
+                #[cfg(target_arch = "x86_64")]
+                let found = found.or_else(|| contract_export(module_base, &name));
+                found
+            })
     };
     address.unwrap_or_else(|| {
         // Delay loaders report this thread error if an optional import is absent.

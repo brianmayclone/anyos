@@ -1,0 +1,43 @@
+//! API set contracts for PE32+: `api-ms-win-<family>-lN-N-N` names a group of
+//! functions, not a file. System32 holds files only for contracts with routes
+//! of their own; every other contract resolves to the library that implements
+//! the family.
+
+/// Longest matching family first.
+const HOSTS: &[(&str, &str)] = &[
+    ("core-com", "combase.dll"),
+    ("core-marshal", "combase.dll"),
+    ("core-winrt", "combase.dll"),
+    ("core-registry", "advapi32.dll"),
+    ("core-shlwapi", "shlwapi.dll"),
+    ("core-version", "version.dll"),
+    ("core", "kernel32.dll"),
+    ("crt", "ucrtbase.dll"),
+    ("downlevel-shlwapi", "shlwapi.dll"),
+    ("eventing", "advapi32.dll"),
+    ("gdi", "gdi32.dll"),
+    ("mm-time", "winmm.dll"),
+    ("ntuser", "user32.dll"),
+    ("power", "powrprof.dll"),
+    ("security", "advapi32.dll"),
+    ("service", "advapi32.dll"),
+    ("shcore", "shcore.dll"),
+    ("shell", "shell32.dll"),
+];
+
+/// The host of a normalized contract name (lower case, with `.dll`). Unknown
+/// families and names without a level stay missing, as on Windows.
+pub(crate) fn host(name: &str) -> Option<&'static str> {
+    let contract = name.strip_prefix("api-ms-win-")?.strip_suffix(".dll")?;
+    let (family, level) = contract.rsplit_once("-l")?;
+    let mut parts = level.split('-');
+    let number = |part: Option<&str>| {
+        part.is_some_and(|n| (1..=2).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit()))
+    };
+    if !(number(parts.next()) && number(parts.next()) && number(parts.next())) || parts.next().is_some() {
+        return None;
+    }
+    HOSTS.iter().find(|(prefix, _)| {
+        family.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    }).map(|&(_, host)| host)
+}

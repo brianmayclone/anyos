@@ -408,6 +408,14 @@ api-ms-win-core-timezone-l1-*        -> kernelbase.dll
 
 Later, WXE can add an api-set schema blob in the PEB if binaries inspect it.
 
+PE32+ programs may use any contract of a known family. The loader first looks
+for a file in System32. Without one, `api-ms-win-<family>-lN-N-N` resolves to
+the library of its family, for example `core` to `kernel32.dll`
+([`api_set.rs`](../../kernel/src/task/loader/windows/api_set.rs)). The same
+library supplies names that an existing contract file does not forward. Unknown
+families still fail with `ERROR_MOD_NOT_FOUND`. `build-pe-api-set.sh` builds the
+guest test.
+
 ## `user32.dll`, `gdi32.dll` and `win32u.dll`
 
 GUI applications remain outside the first acceptance step, but GUI imports need
