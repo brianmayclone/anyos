@@ -23,9 +23,11 @@ void mainCRTStartup(void) {
     if (!child) ExitProcess(5);
     if (!DestroyWindow(child) || !DestroyWindow(root) || !UnregisterClassW(name, exe))
         ExitProcess(6);
-    // A DLL-local class is never a fallback for an omitted EXE instance.
+    // Without an instance a DLL-local class matches as well. The Office
+    // installer creates its splash screen this way. A named instance is strict.
     wc.hInstance = dll;
-    if (!RegisterClassExW(&wc) || create(NULL, NULL) || !UnregisterClassW(name, dll))
-        ExitProcess(7);
+    if (!RegisterClassExW(&wc) || create(NULL, exe)) ExitProcess(7);
+    root = create(NULL, NULL);
+    if (!root || !DestroyWindow(root) || !UnregisterClassW(name, dll)) ExitProcess(8);
     ExitProcess(0);
 }

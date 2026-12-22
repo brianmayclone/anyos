@@ -254,7 +254,9 @@ fn class_info(pd: u64, key: u64, wide: bool, instance: u64, usage: ClassUse) -> 
             let local = |owner| process.classes.iter().position(|c| named(c) && !c.global && c.instance == owner);
             // CreateWindowEx can omit the executable instance. Keep an
             // explicitly NULL registration usable, then try the executable
-            // before a global fallback. Never borrow another DLL's class.
+            // before a global fallback. Without an instance to compare, a
+            // DLL's local class matches last. An explicit instance never
+            // borrows the class of another module.
             local(instance)
                 .or_else(|| if instance == 0 && usage == ClassUse::Create {
                     local(process.main_image_base)
@@ -262,6 +264,11 @@ fn class_info(pd: u64, key: u64, wide: bool, instance: u64, usage: ClassUse) -> 
                     None
                 })
                 .or_else(|| process.classes.iter().position(|c| named(c) && c.global))
+                .or_else(|| if instance == 0 && usage == ClassUse::Create {
+                    process.classes.iter().position(named)
+                } else {
+                    None
+                })
                 .ok_or(1411u32)?
         }
         None => key.checked_sub(0xc000).ok_or(1411u32)? as usize,
