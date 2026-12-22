@@ -230,7 +230,7 @@ impl JsExecutionState {
         self.runtime.event_source_error(&self.dom, id, retry);
     }
 
-    /// Process up to six additional short HTTP or image completions on a detached
+    /// Process up to six additional HTTP, image or overdue timer tasks on a detached
     /// worker before handing the document back to layout.
     pub fn run_worker_tasks(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
         self.runtime.tick_with_http_burst(&self.dom, delta_ms, callback_budget, 6)

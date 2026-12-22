@@ -4072,8 +4072,8 @@ impl JsRuntime {
         self.tick_with_http_burst(dom, delta_ms, max_callbacks, 0)
     }
 
-    /// The detached worker may opt in to a bounded number of additional
-    /// short transport completions. Never spend those slots on page timers.
+    /// The detached worker can spend spare transport slots on overdue
+    /// timers. Ordinary foreground ticks keep their strict callback cap.
     pub(crate) fn tick_with_http_burst(
         &mut self, dom: &Dom, delta_ms: u64, max_callbacks: usize, extra_http: usize,
     ) -> usize {
@@ -4095,6 +4095,7 @@ impl JsRuntime {
         let mut fired = 0usize;
         // A burst of completed HTTP requests must leave time for timers and images.
         let extra = if max_callbacks > 2 { extra_http.min(6) } else { 0 };
+        let burst_limit = max_callbacks.saturating_add(extra);
         let start = if extra > 0 { anyos_std::sys::uptime_ms() } else { 0 };
         if let Some(queue) = self.xhr_queue().filter(|queue| queue.pending()).cloned() {
             while fired < max_callbacks.min(2) + extra {
@@ -4204,13 +4205,25 @@ impl JsRuntime {
             _ => i64::MAX,
         });
 
+        let mut catch_up_start = None;
         for idx in order {
             let Some(mut t) = slots[idx].take() else {
                 continue;
             };
             if t.elapsed_ms >= t.delay_ms {
                 let idle = t.kind.idle_timeout(t.elapsed_ms);
-                if fired >= max_callbacks || (idle == Some(false)
+                // A video workload can consume most of a turn in HTTP and
+                // media events. Use only remaining burst slots for overdue
+                // ordinary tasks, preserving deadline order and snapshot
+                // semantics. Don't chain expensive callbacks indefinitely.
+                let catch_up = fired >= max_callbacks && fired < burst_limit
+                    && t.kind == TimerKind::Ordinary
+                    && t.elapsed_ms.saturating_sub(t.delay_ms) >= 100
+                    && {
+                        let now = anyos_std::sys::uptime_ms();
+                        now.wrapping_sub(*catch_up_start.get_or_insert(now)) < 4
+                    };
+                if (fired >= max_callbacks && !catch_up) || (idle == Some(false)
                     && window::idle::exhausted(*idle_end.get_or_insert_with(window::idle::turn_end))) {
                     keep.push(t);
                     continue;
@@ -6471,6 +6484,26 @@ mod tests {
         assert_eq!(rt.tick_with_http_burst(&dom, 10, 4, 6), 4);
         assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiiiiiiiitiiit");
         assert_eq!(rt.tick_with_http_burst(&dom, 10, 4, 6), 2);
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn detached_worker_catches_up_late_timers_without_unbounded_work() {
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        rt.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            window.trace = "";
+            for (let i=0; i<8; ++i) setInterval(()=>window.trace += "i", 100);
+            setTimeout(()=>window.trace += "h", 3000);
+            for (let i=0; i<12; ++i) setTimeout(()=>window.trace += "t", 3200);
+        "#)]);
+        // The worker is returning from a long task with stale intervals.
+        assert_eq!(rt.tick_with_http_burst(&dom, 3400, 4, 6), 10);
+        assert_eq!(rt.eval_with_dom("trace", &dom).to_js_string(), "iiiiiiiiht");
+        assert_eq!(rt.tick_with_budget(&dom, 1, 4), 4);
+        assert_eq!(rt.tick_with_http_burst(&dom, 0, 4, 6), 7);
+        // No acceleration for newly due intervals.
+        assert_eq!(rt.tick_with_http_burst(&dom, 100, 4, 6), 4);
     }
 
     #[test]
