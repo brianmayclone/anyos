@@ -23,7 +23,7 @@ pub(super) struct Request {
     urb: u64,
     queue: u64,
     status: u32,
-    info: u64,
+    pub(super) info: u64,
     routine: u64,
     argument: u64,
     target: u64,
@@ -38,6 +38,10 @@ pub(super) struct Request {
     /// Results for the completion routine
     params: [u64; 9],
     usb: [u64; 6],
+    /// Request of a peripheral bus, its result, and the routine that stops it
+    pub(super) spb: Option<super::spb::Transfer>,
+    pub(super) end: Option<u32>,
+    pub(super) cancel: u64,
 }
 pub(super) struct Queue {
     /// Sequential, parallel or manual
@@ -92,7 +96,7 @@ fn bus() -> &'static Engine {
     let engine = host().state().usb.engine;
     engine.unwrap_or_else(|| context::abandon("USB call from a driver of another bus"))
 }
-fn request(handle: u64) -> &'static mut Request {
+pub(super) fn request(handle: u64) -> &'static mut Request {
     match &mut object(handle).kind {
         Kind::Request(r) => r,
         _ => context::abandon("driver passed a handle of another kind as a request"),
@@ -170,9 +174,28 @@ unsafe fn completed(context: &Context, handle: u64, status: u32, len: usize) {
     let (routine, target, argument) = (r.routine, r.target, r.argument);
     context.at(DISPATCH, || call!(routine, handle, target, p as u64, argument));
 }
+pub(super) unsafe fn finished(handle: u64, status: u32) {
+    up(handle, status);
+}
+unsafe extern "win64" fn cancel_with(_: u64, handle: u64, routine: u64) -> u32 {
+    request(handle).cancel = routine;
+    OK
+}
+/// The request is no longer cancelable, unless that has begun already.
+unsafe extern "win64" fn cancel_without(_: u64, handle: u64) -> u32 {
+    let r = request(handle);
+    if r.spb.is_some() && core::mem::take(&mut r.cancel) == 0 {
+        return 0xc000_0120; // STATUS_CANCELLED
+    }
+    OK
+}
 /// Give a request from above its result.
 unsafe fn up(handle: u64, status: u32) {
     let r = request(handle);
+    if r.spb.is_some() {
+        r.end = Some(status);
+        return;
+    }
     for q in host().state().usb.queues.clone() {
         if queue(q).busy == handle {
             queue(q).busy = 0;
@@ -316,7 +339,8 @@ unsafe extern "win64" fn request_routine(_: u64, handle: u64, routine: u64, argu
 unsafe extern "win64" fn request_complete(_: u64, handle: u64, status: u32) {
     up(handle, status);
 }
-unsafe extern "win64" fn request_complete_with(_: u64, handle: u64, status: u32, _info: u64) {
+unsafe extern "win64" fn request_complete_with(_: u64, handle: u64, status: u32, info: u64) {
+    request(handle).info = info;
     up(handle, status);
 }
 unsafe extern "win64" fn request_information(_: u64, handle: u64, info: u64) {
@@ -777,6 +801,14 @@ unsafe extern "win64" fn init_property(
     device_property(kind, room, out, used)
 }
 pub(super) unsafe fn device_property(kind: u32, room: u32, out: *mut u8, used: *mut u32) -> u32 {
+    let p = &host().device;
+    if !usb::is(p) {
+        if kind != 1 {
+            return NOT_FOUND;
+        }
+        let text = alloc::format!("PCI\\VEN_{:04X}&DEV_{:04X}\0\0", p.vendor_id, p.device_id);
+        return property_text(&text, room, out, used);
+    }
     let text = match kind {
         // Hardware identifiers, compatible ones, and a description
         1 => usb::ids(&host().device).join("\0") + "\0\0",
@@ -790,6 +822,9 @@ pub(super) unsafe fn device_property(kind: u32, room: u32, out: *mut u8, used: *
         }
         _ => return NOT_FOUND,
     };
+    property_text(&text, room, out, used)
+}
+unsafe fn property_text(text: &str, room: u32, out: *mut u8, used: *mut u32) -> u32 {
     let units: Vec<u16> = text.encode_utf16().collect();
     if !used.is_null() {
         used.write(units.len() as u32 * 2);
@@ -882,6 +917,7 @@ pub(super) fn fill(t: &mut [usize]) {
         251 => request_format,
         253 => request_send,
         254 => request_status,
+        256 => cancel_without,
         260 => request_routine,
         263 => request_complete,
         265 => request_complete_with,
@@ -909,6 +945,7 @@ pub(super) fn fill(t: &mut [usize]) {
         365 => pipe_at,
         366 => pipe_wdm,
         392 => nothing,
+        393 => cancel_with,
         395 => refuse,
     );
 }

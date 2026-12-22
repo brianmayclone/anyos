@@ -6,6 +6,7 @@
 mod cng;
 mod context;
 mod cx;
+mod dma;
 mod image;
 mod interrupt;
 mod kernel;
@@ -13,6 +14,7 @@ mod library;
 mod memory;
 mod ndis;
 mod objects;
+pub(crate) mod spb;
 mod storport;
 mod support;
 mod system;

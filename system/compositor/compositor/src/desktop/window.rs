@@ -2328,7 +2328,9 @@ impl Desktop {
         let ch = self.windows[win_idx].content_height;
         let borderless = self.windows[win_idx].is_borderless();
         let content_y = if borderless { 0 } else { title_bar_height() };
-        let radius = if borderless { 0 } else { corners::radius() };
+        // A borderless window with a shadow is a card. Its shadow is round.
+        let rounded = borderless && self.windows[win_idx].flags & WIN_FLAG_SHADOW != 0;
+        let radius = if borderless && !rounded { 0 } else { corners::radius() };
         let scale_content = self.windows[win_idx].flags & WIN_FLAG_SCALE_CONTENT != 0;
 
         let shm_w = self.windows[win_idx].shm_width;
@@ -2460,6 +2462,9 @@ impl Desktop {
                 };
                 if let Some(content) = pixels.get_mut((content_y * stride) as usize..) {
                     corners::bottom(content, stride, ch, radius, area);
+                    if rounded {
+                        corners::top(content, stride, ch, radius, area);
+                    }
                 }
             }
         }

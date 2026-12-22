@@ -68,6 +68,7 @@ pub(super) struct State {
     pub(super) wdi: super::wdinic::State,
     pub(super) usb: wdfusb::State,
     pub(super) wdm: super::wdm::State,
+    pub(super) spb: super::spb::State,
 }
 pub(super) struct Host {
     pub(super) domain: &'static Domain,
@@ -137,6 +138,7 @@ pub(super) enum Kind {
     Buffer { run: Run },
     Resources { list: u64, count: u32 },
     Dma { longest: usize },
+    Transaction(Box<super::dma::Transaction>),
     Target,
     Key,
     Queue(Box<wdfusb::Queue>),
@@ -146,6 +148,8 @@ pub(super) enum Kind {
     /// Position in the list of the device
     UsbInterface(usize),
     Pipe(Box<wdfusb::Pipe>),
+    /// Connection of a device on a peripheral bus
+    SpbTarget(Vec<u8>),
     Call { run: u64, block: u64 },
     /// Blocks of one size, with the attributes of their objects
     Pool { bytes: usize, inner: [u8; 0x38] },
@@ -824,7 +828,10 @@ fn functions() -> Vec<usize> {
         439 => nothing,
     );
     super::wdfio::fill(&mut t);
-    if usb::is(&host().device) {
+    super::dma::fill(&mut t);
+    // Drivers of buses have requests and queues, on USB and for I2C.
+    let p = &host().device;
+    if usb::is(p) || (p.class_code, p.subclass) == (0x0c, 0x80) {
         wdfusb::fill(&mut t);
     }
     t
@@ -881,6 +888,7 @@ unsafe extern "win64" fn bind_class(_bind: u64, globals: u64, info: *mut u8) -> 
     let table = match (name.as_str(), major) {
         ("NetAdapterCx", 2) => cx::adapter_functions(),
         ("WifiCx", 1) => cx::wifi_functions(),
+        ("SPBCx", 1) => super::spb::functions(),
         _ => {
             crate::serial_println!("NT driver: {} {}.{} is not supported", name, major, minor);
             return 0xc000_0059;
@@ -925,6 +933,13 @@ unsafe fn serve(h: &'static Host, context: &Context) -> bool {
             }
         }
         busy = true;
+    }
+    if s.spb.polled && s.spb.active {
+        for handle in s.interrupts.clone() {
+            if let Kind::Interrupt { config, .. } = object(handle).kind {
+                busy |= context.at(DEVICE, || call!(config[3], handle, 0)) as u8 != 0;
+            }
+        }
     }
     for handle in core::mem::take(&mut h.state().calls) {
         if let Kind::Interrupt { config, .. } = object(handle).kind {
@@ -999,6 +1014,7 @@ pub(super) fn control(h: &'static Host, driver: *mut u8) -> String {
         let started = if driver.is_null() { start(h) } else { super::wdm::start(h, driver) };
         started.and_then(|_| match h.state().usb.engine {
             Some(engine) => usb::bring_up(h, engine).map(|_| super::running()),
+            None if h.state().spb.present() => Ok(super::running()),
             None => cx::start(h),
         })
     };
@@ -1007,7 +1023,7 @@ pub(super) fn control(h: &'static Host, driver: *mut u8) -> String {
         return why;
     }
     while !h.domain.dead() {
-        if h.state().usb.engine.is_none() {
+        if h.state().usb.engine.is_none() && !h.state().spb.present() {
             unsafe { cx::control(h) };
         }
         context::outside(|| context::pause(5));
@@ -1062,9 +1078,16 @@ unsafe fn start(h: &'static Host) -> Result<(), String> {
         return start_usb(h, &pnp);
     }
     let wanted = interrupt::available(p);
-    if let Some((messages, map)) = interrupt::enable(p, &h.domain.line, wanted) {
+    let enabled = if wanted == 0 { None } else { interrupt::enable(p, &h.domain.line, wanted) };
+    if let Some((messages, map)) = enabled {
         h.state().messages = messages;
         h.state().map = map;
+    } else if h.state().spb.present() {
+        // Serial controllers have only a shared line. It stays off, and
+        // their routine is asked while a request runs.
+        let command = pci::config_access(p.bus, p.device, p.function, 4, 2, None).unwrap_or(6);
+        pci::config_access(p.bus, p.device, p.function, 4, 2, Some(command | 1 << 10));
+        h.state().spb.polled = true;
     } else {
         return Err("device offers no usable message interrupts".into());
     }
@@ -1088,5 +1111,6 @@ unsafe fn start(h: &'static Host) -> Result<(), String> {
         }
     }
     failed("starting after interrupts", call!(pnp[2], device, 5))?;
-    failed("starting requests", call!(pnp[9], device))
+    failed("starting requests", call!(pnp[9], device))?;
+    if h.state().spb.present() { super::spb::begin(h) } else { Ok(()) }
 }

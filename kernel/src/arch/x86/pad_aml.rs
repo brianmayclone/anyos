@@ -1,11 +1,13 @@
 //! One shared AML namespace load for HID-over-I2C, USB4 and battery discovery.
 use crate::drivers::input::i2c_hid::gpio;
 
+#[derive(Clone)]
 pub(crate) enum Interrupt {
     Direct(u32),
     Gpio(gpio::Target),
 }
 
+#[derive(Clone)]
 pub(crate) struct Device {
     pub arbitrated: bool,
     pub amd_base: Option<u32>,

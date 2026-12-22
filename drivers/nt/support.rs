@@ -212,7 +212,7 @@ unsafe extern "win64" fn completion(
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
         "MmSystemRangeStart" => &raw const RANGE_START as usize,
-        "EtwWriteString" => zero as *const () as usize,
+        "EtwWriteString" | "EtwActivityIdControl" => zero as *const () as usize,
         "IoForwardIrpSynchronously" => forward as *const () as usize,
         "InitSafeBootMode" => &raw const SAFE_MODE as usize,
         "_wcsicmp" => wcsicmp as *const () as usize,

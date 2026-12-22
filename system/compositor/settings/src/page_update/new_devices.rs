@@ -46,6 +46,8 @@ struct Setup {
     devices: Vec<Item>,
     /// Gone while the search or installation goes on
     view: Option<View>,
+    /// The user closed the card, so it does not come back.
+    dismissed: bool,
 }
 static mut SETUP: Option<Setup> = None;
 fn setup() -> Option<&'static mut Setup> {
@@ -84,7 +86,7 @@ pub fn run() {
     let since = sys::uptime_ms();
     let view = Some(open((devices.len() as u32).min(ROWS)));
     unsafe {
-        SETUP = Some(Setup { stage: Stage::Connecting, since, online: None, devices, view })
+        SETUP = Some(Setup { stage: Stage::Connecting, since, online: None, devices, view, dismissed: false })
     };
     queue::open(changed);
     render();
@@ -98,9 +100,13 @@ pub fn run() {
             process::sleep(3000);
         }
         process::sleep(SETTLE_MS);
-        s.view = Some(open((s.devices.len() as u32).min(ROWS)));
-        begin(s);
-        ui::run();
+        if s.dismissed {
+            begin(s);
+        } else {
+            s.view = Some(open((s.devices.len() as u32).min(ROWS)));
+            begin(s);
+            ui::run();
+        }
     }
     // The user went on to the desktop in the meantime.
     while queue().is_some_and(|q| q.busy()) {
@@ -152,6 +158,13 @@ fn close() {
     }
 }
 
+fn dismiss() {
+    if let Some(s) = setup() {
+        s.dismissed = true;
+    }
+    close();
+}
+
 fn changed() {
     let Some(s) = setup() else { return };
     let Some(q) = queue() else { return };
@@ -186,9 +199,10 @@ fn render() {
         if n > 0 {
             layout::build_separator(&v.list);
         }
-        let (row, texts) = row(&v.list, item);
-        row.add(&state_label(item.state));
-        if matches!(item.state, State::Looking | State::Searching | State::Installing) {
+        let (row, texts) = row(&v.list, item, true);
+        // The ring is at the right edge, a quiet word for it to its left.
+        let working = matches!(item.state, State::Looking | State::Searching | State::Installing);
+        if working {
             let ring = ui::Spinner::new();
             ring.set_dock(ui::DOCK_RIGHT);
             ring.set_size(20, 20);
@@ -196,6 +210,11 @@ fn render() {
             ring.set_progress(None);
             row.add(&ring);
         }
+        let state = state_label(item.state);
+        if working {
+            state.set_text_color(layout::text_dim());
+        }
+        row.add(&state);
         row.add(&texts);
     }
     let has = |state| s.devices.iter().any(|i| i.state == state);
@@ -226,7 +245,9 @@ fn open(rows: u32) -> View {
     let body = rows * ROW + 24;
     let height = HERO + 96 + body + 66;
     let tc = ui::theme::colors();
-    let flags = ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_SHADOW;
+    let flags = ui::WIN_FLAG_BORDERLESS
+        | ui::WIN_FLAG_NOT_RESIZABLE
+        | ui::WIN_FLAG_SHADOW;
     let win = ui::Window::new_with_flags(t("New devices"), -1, -1, W, height, flags);
     let hero = ui::ImageView::new(W, HERO);
     hero.set_position(0, 0);
@@ -262,8 +283,8 @@ fn open(rows: u32) -> View {
     button.set_position((W as i32 - 220) / 2, height as i32 - 52);
     button.set_size(220, 34);
     button.set_color(tc.accent);
-    button.on_click(|_| close());
+    button.on_click(|_| dismiss());
     win.add(&button);
-    win.on_close(|_| close());
+    win.on_close(|_| dismiss());
     View { win, title, note, list, button }
 }

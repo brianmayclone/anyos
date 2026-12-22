@@ -429,3 +429,35 @@ firmware, so this is no proof for a physical chip of these vendors.
   profile. All devices stay powered on.
 
 Adapters need an xHCI controller.
+
+## I2C controllers and touchpads
+
+Touchpads of current notebooks speak HID over I2C. In Windows the controller
+driver comes from the vendor and everything above it from Microsoft. anyOS uses
+the first and has its own replacement for the second:
+
+- `drivers/nt/spb.rs` is SpbCx, the class extension for such buses. It describes
+  the touchpad to the driver in the format of ACPI and hands it writes, reads
+  and sequences.
+- `kernel/src/drivers/input/i2c_hid.rs` finds the touchpad in the ACPI tables
+  and runs the protocol. It works through the Windows driver if a package for
+  the controller is installed, and otherwise through the built-in driver.
+- `drivers/nt/dma.rs` has the DMA transactions of the framework.
+- These controllers have only a shared interrupt pin. It stays off, and the
+  interrupt routine is asked while a transfer runs.
+
+Verified with unmodified drivers and an emulated controller,
+`tests/drivers/i2c_pad.py`. It attaches to QEMU over vfio-user and has a
+precision touchpad behind it. Pointer, clicks and the switch to precision mode
+work:
+
+| Driver | Emulated controller |
+|---|---|
+| Built into anyOS | 8086:02E8 |
+| Intel `iaLPSS2_I2C_CNL.sys` 30.100.2132.2 | Comet Lake, 8086:02E8 |
+| Intel `iaLPSS2_I2C_ADL.sys` | Alder and Raptor Lake, 8086:51E8 |
+
+The emulation follows public register descriptions and the needs of the drivers,
+so this is no proof for a physical notebook. Not done yet: AMD controllers,
+which exist only in ACPI, Windows drivers for GPIO controllers (GpioClx), and
+touchpads on SMBus, which work as a PS/2 mouse meanwhile.

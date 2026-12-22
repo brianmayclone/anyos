@@ -57,6 +57,23 @@ pub(crate) fn bottom(content: &mut [u32], width: u32, height: u32, radius: u32, 
     }
 }
 
+/// The same at the upper edge, for windows without a title bar
+pub(crate) fn top(content: &mut [u32], width: u32, height: u32, radius: u32, update: Rect) {
+    let r = radius.min(width / 2).min(height / 2);
+    let x0 = update.x.max(0) as u32;
+    let x1 = width.min(update.right().max(0) as u32);
+    for y in update.y.max(0) as u32..r.min(update.bottom().max(0) as u32) {
+        let start = (y * width) as usize;
+        let Some(row) = content.get_mut(start..start + width as usize) else {
+            break;
+        };
+        for x in (x0..r.min(x1)).chain((width - r).max(x0)..x1) {
+            let pixel = &mut row[x as usize];
+            *pixel = mask(*pixel, x.min(width - 1 - x), y, r);
+        }
+    }
+}
+
 /// Compare the owned (masked) layer with raw SHM. Retain the fast path
 /// for rows outside the arc and for all borderless windows. Otherwise an
 /// unchanged full-frame present would still damage both bottom corners.

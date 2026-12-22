@@ -145,7 +145,7 @@ fn render() {
         if i > 0 {
             layout::build_separator(&p.list);
         }
-        let row = row(&p.list, item);
+        let row = row(&p.list, item, false);
         if matches!(item.state, State::Offered | State::Failed) {
             let button = ui::Button::new(t(if item.state == State::Failed { "Try again" } else { "Install" }));
             button.set_dock(ui::DOCK_RIGHT);
@@ -206,7 +206,15 @@ fn kind(class: [u8; 3]) -> model::Class {
 }
 /// Icon, name and details of an item. The texts come last because they fill
 /// what the caller leaves.
-fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
+/// The words of a device name without the number that vendors put behind it
+fn plain(name: &str) -> &str {
+    match name.rsplit_once(" - ") {
+        Some((words, id)) if id.len() == 4 && id.bytes().all(|b| b.is_ascii_hexdigit()) => words,
+        _ => name,
+    }
+}
+/// `simple` leaves out identifiers and versions.
+fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 56);
@@ -221,6 +229,7 @@ fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
         Kind::Driver(d) => {
             let class = kind(d.class).label(i18n::lang().starts_with("de"));
             let details = match (&d.old, &d.new) {
+                _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
                 (_, Some(new)) => format!("{}  ·  {new}", t("Driver for a device without one")),
                 _ if item.name.is_some() => format!("{class}  ·  {}", d.id),
@@ -229,9 +238,10 @@ fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
             let image = ui::ImageView::new(32, 32);
             let pixels = icons::pixels(kind(d.class), model::Binding::Detected, 32);
             image.set_pixels(&pixels, 32, 32);
-            let name = item.name.clone().unwrap_or_else(|| match d.new {
-                Some(_) => format!("{class} {}", d.id),
-                None => class.into(),
+            let name = item.name.as_deref().map(|n| if simple { plain(n) } else { n }.into());
+            let name = name.unwrap_or_else(|| match d.new {
+                Some(_) if !simple => format!("{class} {}", d.id),
+                _ => class.into(),
             });
             (Some(image), name, details)
         }
@@ -246,7 +256,7 @@ fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
     let name = ui::Label::new(&title);
     name.set_dock(ui::DOCK_TOP);
     name.set_size(300, 22);
-    name.set_margin(0, 8, 0, 0);
+    name.set_margin(0, if details.is_empty() { 17 } else { 8 }, 0, 0);
     name.set_font_size(14);
     name.set_text_color(layout::text());
     texts.add(&name);
