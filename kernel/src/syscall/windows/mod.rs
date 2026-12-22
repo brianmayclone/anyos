@@ -552,6 +552,21 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02ab if a1 == 0 && a2 as u32 == 0x80000101 => {
             return security::authenticated(super::handlers::sys_getuid() as u16) as u64;
         }
+        // The interactive session for the WTS functions: its number, the
+        // user's primary identity, then name, NUL and directory domain.
+        0x02ab if a2 as u32 == 0x80000102 => {
+            let session = super::handlers::sys_desktop_session(0);
+            if session == 0 { return 0; }
+            let Some(user) = crate::task::users::lookup_uid(session as u16) else { return 0; };
+            let mut value = alloc::vec::Vec::new();
+            value.extend_from_slice(&(session >> 16).to_le_bytes());
+            value.extend_from_slice(&(user.uid as u32 | (user.gid as u32) << 16).to_le_bytes());
+            value.extend_from_slice(user.username_str().as_bytes());
+            value.push(0);
+            value.extend_from_slice(user.directory_domain().unwrap_or("").as_bytes());
+            value.push(0);
+            return super::handlers::helpers::copy_to_user_bytes(a1, &value, 264) as u64;
+        }
         // Return only the effective principal's local name, never a
         // caller-selected account. Win32 spelling and sizing stay in WXE.
         // Extended identity for GetUserNameExW. The domain comes only from
@@ -920,6 +935,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             return 0;
         }
+        0x02d9 if a1 == 0 => return crt::environment_block(a2, a3, a4),
         0x02d9 => return crt::expand_profile(a1, a2, a3 as u32, a4 != 0).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0

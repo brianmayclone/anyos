@@ -486,6 +486,55 @@ pub(super) fn command_line_argv(ptr: u64, argc: u64) -> u64 {
     base
 }
 
+/// Copies the current variables as a double-terminated block and returns
+/// the bytes it needs, which may exceed the capacity in the low half of
+/// `request`. The top bit asks for UTF-8 instead of UTF-16. Variables from
+/// the startup block at `names` keep the spelling used there.
+pub(super) fn environment_block(dst: u64, request: u64, names: u64) -> u64 {
+    let Some(pd) = current_process_pd() else {
+        return 0;
+    };
+    let mut raw = alloc::vec![0u8; 4096];
+    let len = loop {
+        let len = crate::task::env::list(pd, &mut raw);
+        if len <= raw.len() {
+            break len;
+        }
+        raw = alloc::vec![0u8; len];
+    };
+    let spelled = super::child_environment(names).unwrap_or_default();
+    let mut out = Vec::new();
+    let ansi = request & 0x8000_0000 != 0;
+    let mut put = |text: &str| {
+        if ansi {
+            out.extend_from_slice(text.as_bytes());
+            out.push(0);
+        } else {
+            out.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        }
+    };
+    let entries = core::str::from_utf8(&raw[..len]).unwrap_or("");
+    for entry in entries.split_terminator('\0') {
+        let name = entry.find('=').unwrap_or(entry.len());
+        match spelled.iter().filter_map(|s| s.get(..name).filter(|_| s[name..].starts_with('=')))
+            .find(|s| s.eq_ignore_ascii_case(&entry[..name]))
+        {
+            Some(original) => put(&alloc::format!("{original}{}", &entry[name..])),
+            None => put(entry),
+        }
+    }
+    if entries.is_empty() {
+        put("");
+    }
+    put("");
+    if (request & 0x7fff_ffff) as usize >= out.len()
+        && !crate::syscall::handlers::helpers::copy_to_user_bytes(dst, &out, out.len())
+    {
+        return 0;
+    }
+    out.len() as u64
+}
+
 /// USERENV builds a fresh environment rather than inheriting the process.
 /// Scan UTF-16 directly to preserve unknown references and unpaired units.
 /// Both input and expanded output are bounded, including the terminator.

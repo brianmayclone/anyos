@@ -130,7 +130,9 @@ static struct {
     ServiceHandler basic;
     ServiceHandlerEx extended;
     void *context;
+    u32 accepted; // dwControlsAccepted of the last status
 } dispatcher;
+extern u32 wxe_desktop_session(void);
 
 // An own-process service is identified by its launch, not its table name.
 static Handle register_handler(const void *name, ServiceHandler basic, ServiceHandlerEx extended, void *ctx) {
@@ -171,6 +173,8 @@ int WIN(SetServiceStatus, 8) SetServiceStatus(Handle handle, const u32 *status) 
     if (!status)
         return fail(INVALID);
     u32 err = WxeService(SC_STATUS, (Handle)status, 0, 0);
+    if (!err)
+        __atomic_store_n(&dispatcher.accepted, status[2], __ATOMIC_RELEASE);
     return err ? fail(err) : 1;
 }
 static u32 __stdcall service_worker(void *arg) {
@@ -183,8 +187,31 @@ static u32 __stdcall service_worker(void *arg) {
     return 0;
 }
 
-static u32 serve_controls(Handle thread) {
-    u32 err = WxeService(SC_READY, 0, 0, 0);
+// SERVICE_CONTROL_SESSIONCHANGE with WTS_SESSION_LOGOFF or WTS_SESSION_LOGON.
+static void session_event(u32 event, u32 id) {
+    enter();
+    ServiceHandlerEx extended = dispatcher.extended;
+    void *ctx = dispatcher.context;
+    leave();
+    u32 notification[2] = {sizeof notification, id};
+    if (extended && id)
+        extended(14, event, notification, ctx);
+}
+// A logon before the service accepts the event stays pending. The service
+// may have listed the sessions shortly before the user appeared.
+static void watch_session(u32 *seen, u32 *tick) {
+    if (!(__atomic_load_n(&dispatcher.accepted, __ATOMIC_ACQUIRE) & 0x80) || ++*tick % 25)
+        return;
+    u32 now = wxe_desktop_session(), old = *seen;
+    if (now == old)
+        return;
+    *seen = now;
+    session_event(6, old);
+    session_event(5, now);
+}
+
+static u32 serve_controls(Handle thread, u32 seen) {
+    u32 err = WxeService(SC_READY, 0, 0, 0), tick = 0;
     while (!err) {
         u32 code;
         err = WxeService(SC_POLL, (Handle)&code, 0, 0);
@@ -193,6 +220,7 @@ static u32 serve_controls(Handle thread) {
         if (err == 997) {
             u32 result = dispatch_wait(thread, 10);
             if (result == 258) {
+                watch_session(&seen, &tick);
                 err = 0;
                 continue;
             }
@@ -275,13 +303,15 @@ static int dispatch_service(ServiceMain main, ServiceMainA ansi) {
     }
     enter();
     dispatcher.active = 1;
+    dispatcher.accepted = 0;
     leave();
+    u32 session = wxe_desktop_session();
     Handle thread = CreateThread(NULL, 0, service_worker, work, 0, NULL);
     if (!thread) {
         err = GetLastError();
         HeapFree(heap, 0, work);
     } else {
-        err = serve_controls(thread);
+        err = serve_controls(thread, session);
         dispatch_close(thread);
     }
     enter();

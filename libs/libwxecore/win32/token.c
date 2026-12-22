@@ -22,6 +22,24 @@ static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 
 extern int wxe_rpc_thread_identity(u32 *out);
 extern void wxe_rpc_revert(void);
+// TEB.IsImpersonating holds the impersonation level of this thread, or 0.
+static volatile u32 *thread_level(void) {
+#ifdef _M_IX86
+    return (volatile u32 *)(teb() + 0xf9c);
+#else
+    unsigned char *block;
+    __asm__("movq %%gs:0x30, %0" : "=r"(block));
+    return (volatile u32 *)(block + 0x179c);
+#endif
+}
+static int thread_identity(u32 *out, u32 *level) {
+    if (wxe_rpc_thread_identity(out)) {
+        *level = 1;
+        return 1;
+    }
+    *level = *thread_level();
+    return *level && WxeCurrentPrincipal(out);
+}
 
 typedef struct {
     u32 *sid;
@@ -141,10 +159,13 @@ int close_token(uintptr_t handle) {
 }
 
 // Do not attribute the current desktop to a different RPC identity.
+static int desktop_owner(u32 principal);
 static int desktop_member(u32 principal) {
     u32 current;
-    if (!WxeCurrentPrincipal(&current) || current != principal)
+    if (!WxeCurrentPrincipal(&current))
         return 0;
+    if (current != principal)
+        return desktop_owner(principal);
 #ifdef _M_IX86
     return wxe_call(0x2ab, 0, 0x80000101u, 0, 0) == 1;
 #else
@@ -202,7 +223,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     if (!length)
         return error(87);
     u32 value, type, level = 1;
-    if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && wxe_rpc_thread_identity(&value)) {
+    if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && thread_identity(&value, &level)) {
         type = 2;
     } else if (h == (uintptr_t)-5) {
         return error(1008);
@@ -366,15 +387,16 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     *out = 0;
     if (thread != UINTPTR_MAX - 1)
         return error(6);
-    u32 identity;
-    if (!wxe_rpc_thread_identity(&identity))
+    u32 identity, level;
+    if (!thread_identity(&identity, &level))
         return error(1008);
-    if (!(access & 10) || (access & ~0x2000au))
+    if (!(access & 14) || (access & ~0x2000eu))
         return error(5);
-    return allocate(identity, access, 2, 1, out);
+    return allocate(identity, access, 2, level, out);
 }
 int WIN(RevertToSelf, 0) RevertToSelf(void) {
     wxe_rpc_revert();
+    *thread_level() = 0;
     u32 identity;
     return WxeCurrentPrincipal(&identity) ? 1 : error(5);
 }
@@ -1189,3 +1211,9 @@ int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
     sid(admins, 5, 32, 544);
     return CheckTokenMembership(0, (const u8 *)admins, &member) && member;
 }
+
+#include "session.h"
+#include "absolute_sd.h"
+#ifndef _M_IX86
+#include "user_environment.h"
+#endif

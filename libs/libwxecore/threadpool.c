@@ -8,6 +8,9 @@ DISPATCH_IMPORT Handle CreateThread(const u32 *, uintptr_t, Worker, void *, u32,
 DISPATCH_IMPORT Handle CreateEventW(const u32 *, int, int, const u16 *);
 DISPATCH_IMPORT int SetEvent(Handle);
 DISPATCH_IMPORT int ResetEvent(Handle);
+DISPATCH_IMPORT Handle GetProcessHeap(void);
+DISPATCH_IMPORT void *HeapAlloc(Handle, u32, size_t);
+DISPATCH_IMPORT int HeapFree(Handle, u32, void *);
 
 typedef struct Pool {
     Handle wake;
@@ -310,6 +313,47 @@ __declspec(dllexport) void CloseThreadpoolWork(Work *w) {
         settle(w);
     }
     leave();
+}
+// The flags only choose a kind of worker. Every thread has the identity of
+// its process, so WT_TRANSFER_IMPERSONATION needs no further action.
+typedef struct {
+    Worker function;
+    void *context;
+} Item;
+static void run_item(void *instance, void *context, Work *w) {
+    (void)instance;
+    Item item = *(Item *)context;
+    HeapFree(GetProcessHeap(), 0, context);
+    item.function(item.context);
+    CloseThreadpoolWork(w);
+}
+__declspec(dllexport) int QueueUserWorkItem(Worker function, void *context, u32 flags) {
+    (void)flags;
+    if (!function) {
+        SetLastError(87);
+        return 0;
+    }
+    Item *item = HeapAlloc(GetProcessHeap(), 0, sizeof *item);
+    if (!item) {
+        SetLastError(8);
+        return 0;
+    }
+    *item = (Item){function, context};
+    Work *w = CreateThreadpoolWork(run_item, item, NULL);
+    if (!w) {
+        HeapFree(GetProcessHeap(), 0, item);
+        return 0;
+    }
+    SubmitThreadpoolWork(w);
+    return 1;
+}
+// TRUE while the pool can still serve other callbacks.
+__declspec(dllexport) int CallbackMayRunLong(void *instance) {
+    (void)instance;
+    enter();
+    int spare = pools->busy < pools->max;
+    leave();
+    return spare;
 }
 __declspec(dllexport) void CloseThreadpoolCleanupGroupMembers(Group *g, int cancel, void *ctx) {
     enter();

@@ -1414,44 +1414,11 @@ CRT int _controlfp_s(u32 *out, u32 value, u32 mask) {
     return 0;
 }
 
-// Give the caller an independent snapshot, including the final empty string.
-static void *copy_environment(u32 offset, unsigned width) {
-    u8 *src = PTR(process_block() + offset);
-    int last_empty = 0;
-    for (unsigned n = width; n <= 4096; n += width) {
-        if (src[n - width] || (width == 2 && src[n - 1])) {
-            last_empty = 0;
-            continue;
-        }
-        if (!last_empty) {
-            last_empty = 1;
-            continue;
-        }
-        u8 *copy = malloc(n);
-        if (!copy) {
-            SetLastError(8);
-            return NULL;
-        }
-        for (unsigned i = 0; i < n; ++i)
-            copy[i] = src[i];
-        return copy;
-    }
-    SetLastError(13);
-    return NULL;
-}
-u16 *WIN(GetEnvironmentStringsW, 0) GetEnvironmentStringsW(void) { return copy_environment(0x6000, 2); }
-char *WIN(GetEnvironmentStrings, 0) GetEnvironmentStrings(void) { return copy_environment(0x5000, 1); }
-int WIN(FreeEnvironmentStringsW, 4) FreeEnvironmentStringsW(u16 *block) {
-    if (!block) {
-        SetLastError(87);
-        return 0;
-    }
-    free(block);
-    return 1;
-}
-int WIN(FreeEnvironmentStringsA, 4) FreeEnvironmentStringsA(char *block) {
-    return FreeEnvironmentStringsW((u16 *)block);
-}
+#define ENV_ALLOC malloc
+#define ENV_FREE free
+#define ENV_QUERY(dst, request) wxe_call(0x02d9, 0, U(dst), request, process_block() + 0x6000)
+#include "environment.h"
+EnvironmentA WIN(GetEnvironmentStrings, 0) GetEnvironmentStrings(void) { return copy_environment(1); }
 
 // This runtime currently supports only the initial thread of a PE32 image.
 static int times(u32 handle, u32 expected, uint64_t *created, uint64_t *ended, uint64_t *kernel,
