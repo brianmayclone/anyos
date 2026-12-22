@@ -33,6 +33,10 @@ mod fs {
 }
 #[path = "../../libs/libwxecore/src/msi/mod.rs"]
 mod msi;
+#[path = "../../libs/libwxecore/src/typelib.rs"]
+mod typelib;
+#[path = "../../libs/libwxecore/src/sltg.rs"]
+mod sltg;
 
 // Host fixture for the generated WXE DLL. The production resolver verifies
 // the architecture and file format of the replacement as well.

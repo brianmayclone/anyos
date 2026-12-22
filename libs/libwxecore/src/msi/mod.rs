@@ -1085,6 +1085,32 @@ mod cabinet_tests {
         let file = |suffix: &str| &package.files.iter()
             .find(|(path, _)| path.ends_with(suffix)).unwrap().1;
         assert_eq!(file("/IDriver.exe"), file("/IDriver2.exe"));
+        let path = crate::typelib::registered_path(
+            "{6AB6BBD4-8C50-4F3D-9724-314F3D2478E9}",
+            |key, name| {
+                let key = alloc::format!(r"Software\Classes\{key}");
+                let value = package.registry.iter().find(|v| {
+                    v.key.eq_ignore_ascii_case(&key) && v.name == name && v.kind == 1
+                })?;
+                let units: alloc::vec::Vec<_> = value.data.chunks_exact(2)
+                    .map(|w| u16::from_le_bytes([w[0], w[1]])).collect();
+                alloc::string::String::from_utf16(units.strip_suffix(&[0])?).ok()
+            },
+        ).unwrap();
+        let server = path.strip_prefix("C:\\").unwrap().replace('\\', "/");
+        let bytes = crate::typelib::resource(file(&server)).unwrap();
+        assert!(bytes.starts_with(b"SLTG"));
+        let iid = [0xd4, 0xbb, 0xb6, 0x6a, 0x50, 0x8c, 0x3d, 0x4f,
+                   0x97, 0x24, 0x31, 0x4f, 0x3d, 0x24, 0x78, 0xe9];
+        let ty = crate::sltg::lookup(bytes, &iid).unwrap();
+        assert_eq!(ty.name, "IISInstallDriver");
+        assert_eq!(ty.methods.len(), 20);
+        for (name, slot) in [("Install", 10), ("Initialize", 11)] {
+            let m = ty.methods.iter().find(|m| m.name == name).unwrap();
+            assert_eq!((m.slot, m.callconv, m.result.vt), (Some(slot), 4, 25));
+            let size: Option<u16> = m.arguments.iter().map(|p| p.stack_bytes.map(u16::from)).sum();
+            assert_eq!(size, Some(16));
+        }
         let helper = file("/ISBEW64.exe");
         let offset = super::long(helper, 0x3c).unwrap();
         assert_eq!(super::word(helper, offset + 4), Some(0x8664));
