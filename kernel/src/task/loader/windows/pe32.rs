@@ -124,6 +124,7 @@ fn system(dll: &str) -> bool {
             | "shfolder.dll"
             | "d3d9.dll"
             | "ddraw.dll"
+            | "dsound.dll"
             | "powrprof.dll"
             | "sppc.dll"
             | "slc.dll"
@@ -328,6 +329,19 @@ fn link(
                     195 => exports.get("MsiGetFileVersionW"),
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
                     205 => exports.get("MsiEnumRelatedProductsW"),
+                    _ => None,
+                }
+                .copied()
+            } else if dll == "dsound.dll" {
+                match raw & 0x7fff_ffff {
+                    1 => exports.get("DirectSoundCreate"),
+                    2 => exports.get("DirectSoundEnumerateA"),
+                    3 => exports.get("DirectSoundEnumerateW"),
+                    6 => exports.get("DirectSoundCaptureCreate"),
+                    7 => exports.get("DirectSoundCaptureEnumerateA"),
+                    8 => exports.get("DirectSoundCaptureEnumerateW"),
+                    11 => exports.get("DirectSoundCreate8"),
+                    12 => exports.get("DirectSoundCaptureCreate8"),
                     _ => None,
                 }
                 .copied()

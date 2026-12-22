@@ -96,6 +96,27 @@ The Steam installer exercises PE32 startup and window creation. Reaching an
 installer dialog alone gives no evidence of D3D draws, shader execution or a
 usable client login window.
 
+## DirectSound (PE32)
+
+`dsound.dll` offers `IDirectSound8` playback for PE32. One worker thread per
+process mixes all playing buffers with 32-bit float samples and linear
+resampling into the native 48 kHz stereo queue. The reported play cursor is
+the mixing position, about 40 ms ahead of the speakers.
+
+- Formats: PCM8 and PCM16, mono and stereo, 100 Hz to 200 kHz, plain or
+  extensible headers. Other formats return `DSERR_BADFORMAT`.
+- Volume, pan, frequency, duplicates, loops and position notifications.
+- 3D sources need a mono buffer. Distance rolloff, cones, orientation,
+  head-relative mode and deferred settings affect volume and panning. There
+  is no Doppler shift.
+- The primary buffer controls master volume. Direct access to its samples,
+  effects, property sets and capture are not available.
+- Buffers keep playing when their window loses the focus.
+- Without an audio device, creation returns `DSERR_NODRIVER`.
+
+`tests/compat/build-pe-dsound32.sh` builds the probe. It plays 440 Hz left
+with 880 Hz right, the same tones at double rate, then 1000 Hz on the right.
+
 ## Optional Win64 Direct3D 11 provider
 
 For Win64 imports and unqualified LoadLibraryA/W calls, a launcher can pass
