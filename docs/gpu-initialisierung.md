@@ -249,8 +249,11 @@ einer VM ohne Intel-Grafik und der Startweg an einer Nachbildung der Register
 8086:9b41). Dort meldet der Treiber ein Gerät an, liest über
 DisplayPort die Daten eines nachgebildeten Monitors und zeigt das Testbild mit
 1920x1080 und 60 Bildern je Sekunde. Das Bild wird dabei über die Adresstabelle
-der Grafik aus dem Speicher der VM gelesen. Die Nachbildung führt keine Befehle
-aus, deshalb schaltet der Treiber den Rechenteil ab. Zusätzlich zu AMD braucht der Treiber gemeinsamen
+der Grafik aus dem Speicher der VM gelesen. Die vier Rechenwerke (Render, Kopieren,
+Video, Bildaufbereitung) führen die Befehle des Startwegs aus, soweit sie Speicher,
+Register und Sprünge betreffen
+([`tests/drivers/intel_commands.py`](../tests/drivers/intel_commands.py)).
+Zeichenbefehle überspringt die Nachbildung, über 3D sagt sie also nichts aus. Zusätzlich zu AMD braucht der Treiber gemeinsamen
 Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.

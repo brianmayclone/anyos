@@ -8,10 +8,10 @@
 A PCI function served over the vfio-user protocol. Registers keep what was
 written, and those a driver waits for answer as if the hardware had obeyed. A
 DisplayPort monitor with 1920x1080 is attached to port B, screens that are on
-count frames and raise interrupts. It runs no commands. At the end it saves the
+count frames and raise interrupts. At the end it saves the
 picture that the first screen shows, read through the address table of the
 device, and lists the registers that were read most, which shows where a driver
-waited in vain. The picture needs guest memory from a shared memory backend. It
+waited in vain. Commands are run by intel_commands.py. Both need guest memory from a shared memory backend. It
 proves nothing about real hardware.
 """
 import argparse
@@ -27,13 +27,13 @@ import sys
 import time
 import zlib
 
+from intel_commands import ENGINES, Engine
 from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, SET_IRQS, VERSION, WRITE, answer
 
 MIB = 1 << 20
 REGISTERS, GTT = 8 * MIB, 8 * MIB
 BARS = {0: REGISTERS + GTT, 2: 256 * MIB, 4: 64}
 FORCEWAKE = {0xA278: 0xD84, 0xA188: 0x130044, 0xA270: 0xD88}
-ENGINES = {0x2000: "render", 0x22000: "copy", 0x12000: "video", 0x1A000: "enhance"}
 # Registers of an engine whose upper half selects the bits to change
 MASKED = {0x9C, 0xD0, 0x29C, 0x244, 0xC0, 0x20C0}
 PCODE, PCODE_DATA = 0x138124, 0x138128
@@ -99,11 +99,14 @@ class Registers:
         self.reads = collections.Counter()
         self.monitor = Monitor()
         self.started, self.frames, self.flips = {}, {}, set()
+        self.engines = {}
 
     def pending(self):
         """Causes for the main interrupt register"""
         v = self.values
         bits = 0
+        for at, shift, first in ((0x44300, 0, 0), (0x44300, 16, 1), (0x44310, 0, 2), (0x44330, 0, 6)):
+            bits |= (v.get(at + 8, 0) & v.get(at + 12, 0) & 0xFFFF << shift != 0) << first
         for n in range(3):
             bits |= (v.get(0x44408 + 16 * n, 0) & v.get(0x4440C + 16 * n, 0) != 0) << 16 + n
         bits |= (v.get(0x44448, 0) & v.get(0x4444C, 0) != 0) << 20
@@ -147,7 +150,13 @@ class Registers:
             v[at] = value & 0x7FFFFF00
             v[PCODE_DATA] = 1
         elif at == 0x941C:  # resets are over at once
+            for engine in self.engines.values():
+                engine.reset()
             v[at] = 0
+        elif at & ~0xFFF in self.engines and at & 0xFFF == 0x230:
+            self.engines[at & ~0xFFF].submit(value)
+        elif at & ~0xFFF in self.engines and at & 0xFFF == 0x3A0:  # event ring
+            self.engines[at & ~0xFFF].write_index = value & 7
         elif at in (0x45400, 0x45404, 0x45408, 0x4540C):  # power wells: request, state
             v[at] = value & 0xAAAAAAAA | (value & 0xAAAAAAAA) >> 1
         elif at in (0x45008, 0x44FE8):  # display buffer
@@ -158,7 +167,7 @@ class Registers:
         elif at in (0x44308, 0x44318, 0x44328, 0x44338, 0x44408, 0x44418, 0x44428, 0x44448, 0x44468,
                     0x444E8, 0xC4008, 0x64838):  # interrupt causes, ones clear
             v[at] = v.get(at, 0) & ~value
-        elif at in (0xC4000, 0x9120, 0x42000):
+        elif at in (0xC4000, 0x9120, 0x42000) or 0x4260 <= at <= 0x4270:  # fixed, or done at once
             pass
         elif 0x64000 <= at < 0x64500 and at & 0xFF == 0x10:
             self.auxiliary(at, value)
@@ -220,6 +229,7 @@ class Graphics:
         self.table = mmap.mmap(self.shared[0], BARS[0])
         self.ram = []
         self.irq, self.raised = None, False
+        self.registers.engines = {base: Engine(self, base) for base in ENGINES}
         c = bytearray(4096)
         struct.pack_into("<HHHHI", c, 0, 0x8086, ident, 0, 0x10, 0x030000 << 8 | 2)
         self.masks = {0x10: BARS[0], 0x18: BARS[2], 0x20: BARS[4]}
@@ -273,6 +283,8 @@ class Graphics:
     def update(self):
         """Raises the interrupt for new causes. A message is sent once."""
         self.registers.tick()
+        for engine in self.registers.engines.values():
+            engine.run()
         on = self.registers.values.get(0x44200, 0) >> 31 and self.registers.pending()
         if on and not self.raised and self.irq is not None:
             os.write(self.irq, struct.pack("<Q", 1))
@@ -281,8 +293,15 @@ class Graphics:
     def memory(self, address, size):
         for start, length, view in self.ram:
             if start <= address and address + size <= start + length:
-                return view[address - start:address - start + size]
+                return memoryview(view)[address - start:address - start + size]
         return None
+
+    @staticmethod
+    def clock():
+        return time.monotonic_ns() * 12 // 1000
+
+    def busy(self):
+        return self.registers.started or any(e.queue for e in self.registers.engines.values())
 
     def picture(self, path):
         """What the first plane of the first active screen shows"""
@@ -368,14 +387,19 @@ def main():
     connection = listener.accept()[0]
     try:
         while True:
-            wait = .002 if device.registers.started else None
+            wait = .002 if device.busy() else None
             if select.select([connection], [], [], wait)[0] and not answer(connection, device):
                 break
             device.update()
     except (EOFError, ConnectionError):
         pass
+    if args.trace:
+        args.trace.close()
     if args.picture:
         device.picture(args.picture)
+    for engine in device.registers.engines.values():
+        skipped = ", ".join(f"{code} ({n})" for code, n in engine.skipped.most_common(8))
+        print(f"{engine.name}: {engine.done} contexts finished, skipped: {skipped or 'nothing'}")
     print("most read:", ", ".join(f"{at:x} ({n})" for at, n in device.registers.reads.most_common(12)))
 
 
