@@ -382,6 +382,27 @@ rustc --edition 2021 --test -O tests/browser/script_http.rs -o /tmp/script-http
 cargo test -p libwebview --features host --lib -- default_get_cache_respects_fetch_and_xhr_bypasses xhr_and_fetch_share_the_navigation_origin
 ```
 
+## Progressive Fetch delivery
+
+The `script_http.rs` loopback test above checks incremental delivery for
+uncompressed HTTP 200 responses using chunked transfer or Content-Length.
+The fixed-length fixture waits for the first callback before sending the
+remaining bytes. Check that aborts and early EOF terminate the stream without
+replaying the request. Invalid or conflicting framing must fail before any
+bytes reach the reader.
+
+Run the JS reader, clone, CORS and cancellation tests with
+`cargo test -p libwebview --features host --lib -- progressive_fetch`.
+The full Fetch transport retains up to 64 MiB per streamed body and allows
+four active branches including the original. Simple cached same-origin GETs
+still use the whole-response path.
+
+For a guest media check, serve separate VP9 and Opus WebM tracks from a local
+origin. Delay the second part of each response by 1.5 seconds and verify that
+the first read completes during the delay. Compare presented frames, drops
+and captured audio against the source. Track public YouTube playback
+independently in [#771](https://github.com/brianmayclone/anyos/issues/771).
+
 ## Script handoff and image priorities
 
 Copy [script_timer_handoff.html](script_timer_handoff.html) to
