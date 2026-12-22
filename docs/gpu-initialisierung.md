@@ -363,7 +363,15 @@ python3 tests/drivers/card_window.py --sysroot SYSTEM --client card_window \
     --libraries MESA --output build/fenster --run 'lxe gui /opt/es2gears_x11'
 ```
 
-Es fehlt `userptr`, also der direkte Zugriff der Karte auf Programmspeicher.
+Mit `userptr` liest und schreibt die Karte den Speicher eines Programms direkt.
+Der Kernel hält die Seiten fest (`ak_user_hold`), bis der Treiber sie freigibt,
+auch wenn das Programm sie abgibt oder endet. Vor jedem Auftrag vergleicht der
+Treiber, ob unter der Adresse noch dieselben Seiten liegen, und holt sonst die
+neuen. Andere Prozesse, die sich die Gerätedatei teilen, bekommen `EFAULT`.
+Schreibgeschützter Speicher, private Abbildungen von Dateien und Abbildungen der
+Karte werden abgelehnt. In geteilten Abbildungen von Dateien gilt eine Seite, die
+nur die Karte beschrieben hat, nicht als geändert. Ob sie auf den Datenträger
+gelangt, ist nicht geprüft.
 Bei geteilten Puffern meldet `poll` immer Bereitschaft. Der alte Aufruf
 `I915_GEM_MMAP` ist abgeschaltet, Programme nutzen `I915_GEM_MMAP_OFFSET`.
 

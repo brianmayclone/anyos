@@ -3,6 +3,7 @@
  * OpenGL and Vulkan drivers do. No C library, so it runs in a bare guest. */
 #include "linux_program.h"
 #include <linux/dma-buf.h>
+#include <linux/sysinfo.h>
 #include <drm/drm.h>
 #include <drm/i915_drm.h>
 
@@ -143,6 +144,127 @@ static void send_and_map(int buffer)
 	OK("unmap", SYS(munmap, p, SIZE, 0));
 }
 
+static void fill(uint32_t *p, uint32_t factor)
+{
+	for (uint32_t i = 0; i < WORDS; i++)
+		p[i] = i * factor;
+}
+static int copied(uint32_t from, uint32_t to, uint32_t commands)
+{
+	struct pollfd wait = {.fd = copy(from, to, commands), .events = POLLIN};
+	if (wait.fd < 0)
+		return 0;
+	long r = SYS(poll, &wait, 1, 5000);
+	SYS(close, wait.fd, 0, 0);
+	return r == 1;
+}
+static long wrap(void *p, size_t bytes, uint32_t *handle)
+{
+	struct drm_i915_gem_userptr u = {.user_ptr = (uintptr_t)p, .user_size = bytes, .flags = I915_USERPTR_PROBE};
+	long r = request(DRM_IOCTL_I915_GEM_USERPTR, &u);
+	*handle = u.handle;
+	return r;
+}
+static void drop(uint32_t handle)
+{
+	struct drm_gem_close gone = {.handle = handle};
+	OK("close buffer", request(DRM_IOCTL_GEM_CLOSE, &gone));
+}
+/* Has the driver take the pages without running commands. */
+static long take(uint32_t handle)
+{
+	struct drm_i915_gem_set_domain d = {.handle = handle, .read_domains = I915_GEM_DOMAIN_CPU};
+	return request(DRM_IOCTL_I915_GEM_SET_DOMAIN, &d);
+}
+static long unused_memory(void)
+{
+	struct sysinfo info;
+	SYS(sysinfo, &info, 0, 0);
+	return info.freeram / 1024 * info.mem_unit;
+}
+
+/* The card reads and writes the program's own memory. */
+static void own_memory(uint32_t *buffer, uint32_t handle, uint32_t commands)
+{
+	long p = map_memory(NULL, SIZE), q = map_memory(NULL, SIZE);
+	uint32_t *in = (uint32_t *)p, *out = (uint32_t *)q, from, to, other;
+	if (check("memory", 0, !FAILED(p) && !FAILED(q)) || failures)
+		return;
+	fill(in, 5);
+	OK("wrap memory", wrap(in, SIZE, &from));
+	OK("wrap untouched memory", wrap(out, SIZE, &to));
+	check("copy", 0, copied(from, to, commands));
+	long r = wrong(out, 5);
+	check("wrong words in own memory", r, r == 0);
+
+	/* A child gets copies. The card stays with the parent's pages. */
+	int status = -1;
+	fill(in, 7);
+	long child = SYS(fork, 0, 0, 0);
+	if (child == 0) {
+		int bad = wrong(in, 7) != 0;
+		fill(in, 1);
+		fill(out, 1);
+		bad |= take(from) != -14 ? 2 : 0; /* not this process' memory */
+		SYS(exit_group, bad, 0, 0);
+	}
+	OK("child", SYS(wait4, child, &status, 0));
+	check("child's result", status, status == 0);
+	check("copy", 0, copied(from, to, commands));
+	r = wrong(out, 7);
+	check("wrong words after a fork", r, r == 0);
+
+	/* Other pages at the same address. */
+	check("replace memory", 0, map_memory(in, SIZE) == p);
+	fill(in, 11);
+	check("copy", 0, copied(from, to, commands));
+	r = wrong(out, 11);
+	check("wrong words from the new pages", r, r == 0);
+
+	/* The old pages may not reach the program's new ones. */
+	check("replace memory", 0, map_memory(out, SIZE) == q);
+	check("copy", 0, copied(from, handle, commands));
+	r = wrong(buffer, 11);
+	check("wrong words in the card's buffer", r, r == 0);
+	for (uint32_t i = 0; i < WORDS; i++)
+		r += out[i] != 0;
+	check("new memory is empty", r, r == 0);
+
+	/* Gone, while the buffer still exists. */
+	OK("unmap", SYS(munmap, in, SIZE, 0));
+	r = take(from);
+	check("take unmapped memory", r, r == -14);
+	r = wrap(in, SIZE, &other);
+	check("wrap unmapped memory", r, r == -14);
+	r = wrap(buffer, SIZE, &other);
+	check("wrap a mapping of the card", r, r == -14);
+	r = wrap((char *)out + 4, SIZE, &other);
+	check("wrap a crooked address", r, r == -22);
+	drop(from);
+	drop(to);
+
+	/* Nothing may stay behind, in either order. */
+	long before = unused_memory();
+	for (int i = 0; i < 400 && failures == 0; i++) {
+		p = map_memory(NULL, SIZE);
+		r = wrap((void *)p, SIZE, &other) | take(other);
+		if (FAILED(p) || r < 0)
+			check("round", i, 0);
+		if (i % 2)
+			SYS(munmap, p, SIZE, 0);
+		drop(other);
+		if (i % 2 == 0)
+			SYS(munmap, p, SIZE, 0);
+	}
+	r = before - unused_memory();
+	for (int i = 0; i < 30 && r >= 1024; i++) { /* the driver frees later */
+		sleep_ms(100);
+		r = before - unused_memory();
+	}
+	check("KiB lost in 400 rounds", r, r < 1024);
+	SYS(munmap, out, SIZE, 0);
+}
+
 __attribute__((force_align_arg_pointer)) void _start(void)
 {
 	struct stat st;
@@ -217,6 +339,9 @@ __attribute__((force_align_arg_pointer)) void _start(void)
 	check("child's result", status, status == 0);
 	r = wrong(b, 3);
 	check("wrong words after the child", r, r == 0);
+
+	own_memory(b, to, commands);
+	fill(b, 3);
 
 	/* Waiting for something that never happens. */
 	struct drm_syncobj_create event = {0};

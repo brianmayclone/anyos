@@ -53,6 +53,16 @@ static inline long map_file(size_t bytes, int access, int fd, uint64_t offset)
 #endif
 }
 
+static inline long map_memory(void *at, size_t bytes)
+{
+	int flags = MAP_PRIVATE | MAP_ANONYMOUS | (at != NULL ? MAP_FIXED : 0);
+#ifdef __i386__
+	return call(__NR_mmap2, (long)at, bytes, PROT_READ | PROT_WRITE, flags, -1, 0);
+#else
+	return call(__NR_mmap, (long)at, bytes, PROT_READ | PROT_WRITE, flags, -1, 0);
+#endif
+}
+
 static int failures;
 static void say(const char *text, long value)
 {

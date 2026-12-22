@@ -208,6 +208,8 @@ class Build:
                     flags += [f"-I{own}/include", "-Wno-incompatible-function-pointer-types"]
                     # The makefile reader drops quotes. The star allows new chips too.
                     flags = [f for f in flags if "FORCE_PROBE" not in f] + ['-DCONFIG_DRM_I915_FORCE_PROBE="*"']
+                    if part == "i915":
+                        flags += ["-DCONFIG_MMU_NOTIFIER"]  # memory of programs, see user.c
                 for s in sources:
                     # Only these files calculate with floating point.
                     fpu = "/dml" in str(s) or "_fpu" in s.name

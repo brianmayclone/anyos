@@ -491,6 +491,9 @@ void swap_pager_status(int *total, int *used) { *total = *used = 0; }
 
 void vm_page_dirty_KBI(vm_page_t page) {}
 void vm_page_reference(vm_page_t page) {}
+/* Drivers lock a page only to mark it as written, which has no effect here. */
+int vm_page_tryxbusy(vm_page_t page) { return 0; }
+void vm_page_xunbusy_hard(vm_page_t page) {}
 void vm_wait(vm_object_t object) { ak_sleep_us(10000); }
 
 static void write_back(const void *p, size_t bytes)

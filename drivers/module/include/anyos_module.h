@@ -113,6 +113,15 @@ int ak_program_32bit(void); /* the calling program is an i386 one */
 int ak_from_user(void *, uint64_t user, size_t);
 int ak_to_user(uint64_t user, const void *, size_t);
 
+/* Keeps writable pages of the calling program, but not mappings of devices, so
+ * that a device can use them. user is the start of a page. Returns how many
+ * were taken from the start on. The pages stay allocated until ak_user_release,
+ * also when the program unmaps them or ends. */
+size_t ak_user_hold(uint64_t user, size_t pages, uint64_t *addresses);
+void ak_user_release(size_t pages, const uint64_t *addresses);
+/* Whether the calling program still has the same pages there. */
+int ak_user_same(uint64_t user, size_t pages, const uint64_t *addresses);
+
 /* Whether this memory can be used right now without a page fault. [irq] */
 int ak_user_present(uint64_t user, size_t, int write);
 /* Whether the program has to leave the kernel soon, 0 for kernel threads. */

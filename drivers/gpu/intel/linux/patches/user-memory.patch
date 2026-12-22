@@ -1,0 +1,38 @@
+Compares the pages of a program before each use, because the kernel does not tell
+when they change, and refuses other processes that share the file.
+
+--- a/drivers/gpu/drm/i915/gem/i915_gem_userptr.c
++++ b/drivers/gpu/drm/i915/gem/i915_gem_userptr.c
+@@ -238,7 +238,8 @@
+ 	unsigned long notifier_seq;
+ 	int pinned, ret;
+ 
+-	if (obj->userptr.notifier.mm != current->mm)
++	if (obj->userptr.notifier.mm != current->mm ||
++	    !anyos_user_owner(&obj->userptr.notifier))
+ 		return -EFAULT;
+ 
+ 	notifier_seq = mmu_interval_read_begin(&obj->userptr.notifier);
+@@ -247,7 +248,8 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	if (notifier_seq == obj->userptr.notifier_seq && obj->userptr.pvec) {
++	if (notifier_seq == obj->userptr.notifier_seq && obj->userptr.pvec &&
++	    anyos_user_same(obj->userptr.ptr, num_pages, obj->userptr.pvec)) {
+ 		i915_gem_object_unlock(obj);
+ 		return 0;
+ 	}
+@@ -517,6 +519,12 @@
+ 		if (ret)
+ 			return ret;
+ 	}
++#else
++	if (args->flags & I915_USERPTR_PROBE) {
++		ret = anyos_user_probe(args->user_ptr, args->user_size);
++		if (ret)
++			return ret;
++	}
+ #endif
+ 
+ #ifdef CONFIG_MMU_NOTIFIER

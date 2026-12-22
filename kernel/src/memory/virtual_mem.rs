@@ -1813,6 +1813,15 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
     result
 }
 
+/// Whether this page of the current program is still the pinned one.
+pub(crate) fn is_guest_page(addr: u64, frame: u64) -> bool {
+    if addr >= 1 << 47 {
+        return false;
+    }
+    let pte = read_pte(VirtAddr::new(addr));
+    pte & (PAGE_PRESENT | PAGE_USER) == PAGE_PRESENT | PAGE_USER && pte & ADDR_MASK == frame
+}
+
 /// A shared memory object owns one reference independently of its VMAs.
 pub(crate) fn retain_shared_frame(frame: PhysAddr) -> bool {
     cow_refcount_inc_for_fork(frame.as_u64())

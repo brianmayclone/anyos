@@ -39,7 +39,7 @@ exports! {
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
-    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
+    ak_file ak_random ak_user_hold ak_user_release ak_user_same ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -559,6 +559,31 @@ unsafe extern "C" fn ak_from_user(to: *mut u8, user: u64, bytes: usize) -> i32 {
 extern "C" fn ak_user_present(user: u64, bytes: usize, write: i32) -> i32 {
     let Some(end) = user.checked_add(bytes as u64).filter(|&end| end <= 1 << 47 && user != 0) else { return 0 };
     ((user & !4095)..end).step_by(4096).all(|page| virtual_mem::user_page_present(page, write != 0)).into()
+}
+/// The frames stay allocated until they are released, whatever the program does.
+unsafe extern "C" fn ak_user_hold(user: u64, pages: usize, frames: *mut u64) -> usize {
+    let Some(pd) = scheduler::current_thread_page_directory() else { return 0 };
+    let mut held = 0;
+    while held < pages {
+        // Large ranges must not take the last memory, and they take time.
+        if held % 256 == 0 && (physical::free_frame_count() < 16384 || ak_interrupted() == 2) {
+            break;
+        }
+        let Some(at) = (held as u64).checked_mul(FRAME_SIZE as u64).and_then(|n| user.checked_add(n)) else { break };
+        let Some(frame) = virtual_mem::pin_guest_page(pd, at) else { break };
+        frames.add(held).write(frame.as_u64());
+        held += 1;
+    }
+    count(PAGES, held as i64);
+    held
+}
+unsafe extern "C" fn ak_user_release(pages: usize, frames: *const u64) {
+    count(PAGES, -(pages as i64));
+    (0..pages).for_each(|i| virtual_mem::release_shared_frame(PhysAddr::new(frames.add(i).read())));
+}
+unsafe extern "C" fn ak_user_same(user: u64, pages: usize, frames: *const u64) -> i32 {
+    let same = |i: usize| virtual_mem::is_guest_page(user.wrapping_add((i * FRAME_SIZE) as u64), frames.add(i).read());
+    (0..pages).all(same).into()
 }
 unsafe extern "C" fn ak_to_user(user: u64, from: *const u8, bytes: usize) -> i32 {
     let valid = bytes == 0 || helpers::is_user_range_writable(user, bytes as u64);
