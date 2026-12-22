@@ -48,6 +48,7 @@ pub(super) struct WindowState {
     modifiers: u32,
     pointer: Option<(u32, u32)>,
     dialog_error: u32,
+    region: Option<[u32; 4]>,
 }
 
 // A process shares class registration and DPI policy. Every top-level HWND
@@ -734,8 +735,31 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             send(nr, &[a as u32, b as u32, c as u32], "")
         }
         WINDOW_REGION if target == s.shm && regs.r10 == u64::from(target) => {
-            // Fixed-width signed edges only. The HRGN stays in the PE process.
-            send(nr, &[a as u32, b as u32, (b >> 32) as u32, c as u32, (c >> 32) as u32], "")
+            // PE32 cannot pack two edges into one register. Bit 2 selects
+            // a guest RECT. Operation 8 reads the last accepted shape.
+            if a == 8 {
+                let [l, t, r, bottom] = s.region?;
+                return Some(copy_rect(b, l, t, r.wrapping_sub(l), bottom.wrapping_sub(t)));
+            }
+            if a > 7 { return None; }
+            let edges = if a & 1 == 0 {
+                [0; 4]
+            } else if a & 4 != 0 {
+                let bytes = helpers::copy_user_bytes(b, 16, 16)?;
+                let mut rect = [0; 4];
+                for (edge, chunk) in rect.iter_mut().zip(bytes.chunks_exact(4)) {
+                    *edge = u32::from_le_bytes(chunk.try_into().ok()?);
+                }
+                rect
+            } else {
+                [b as u32, (b >> 32) as u32, c as u32, (c >> 32) as u32]
+            };
+            let [l, t, r, bottom] = edges;
+            let result = send(nr, &[a as u32 & 3, l, t, r, bottom], "")?;
+            if result != 0 {
+                state(current_process_pd()?, s.shm, |w| w.region = (a & 1 != 0).then_some(edges))?;
+            }
+            Some(result)
         }
         WINDOW_PROGRESS if target == s.shm => {
             let state = a as u32;

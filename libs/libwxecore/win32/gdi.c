@@ -402,7 +402,101 @@ static int get_object(u32 h, int size, u8 *out, int wide) {
 }
 int WIN(GetObjectW, 12) GetObjectW(u32 h, int size, u8 *out) { return get_object(h, size, out, 1); }
 int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) { return get_object(h, size, out, 0); }
+// Rectangular regions have signed 27-bit coordinates and a lifetime
+// independent of any DC. The window host receives only a snapshot.
+typedef struct {
+    u32 id;
+    int edges[4];
+    int transferring;
+} RectRegion;
+static RectRegion regions[256];
+static u32 region_serial;
+
+static RectRegion *lookup_region(u32 h) {
+    RectRegion *r = regions + (h & 255);
+    return h && r->id == h && !r->transferring ? r : NULL;
+}
+
+static int region_bounds(int *edges, int l, int t, int r, int b) {
+    if (l < -0x4000000 || t < -0x4000000 || r < -0x4000000 || b < -0x4000000 ||
+        l >= 0x4000000 || t >= 0x4000000 || r >= 0x4000000 || b >= 0x4000000) {
+        SetLastError(87);
+        return 0;
+    }
+    if (l == r || t == b) l = t = r = b = 0;
+    edges[0] = l < r ? l : r;
+    edges[1] = t < b ? t : b;
+    edges[2] = l < r ? r : l;
+    edges[3] = t < b ? b : t;
+    return 1;
+}
+
+u32 WIN(CreateRectRgn, 16) CreateRectRgn(int l, int t, int r, int b) {
+    RectRegion value = {0};
+    if (!region_bounds(value.edges, l, t, r, b)) return 0;
+    enter_dc();
+    for (unsigned i = 0; i < 256; ++i) {
+        if (regions[i].id) continue;
+        value.id = 0x56000000 | ((++region_serial & 0xffff) << 8) | i;
+        regions[i] = value;
+        break;
+    }
+    leave_dc();
+    if (!value.id) SetLastError(8);
+    return value.id;
+}
+
+int WIN(SetRectRgn, 20) SetRectRgn(u32 h, int l, int t, int r, int b) {
+    enter_dc();
+    RectRegion *obj = lookup_region(h);
+    int ok = obj && region_bounds(obj->edges, l, t, r, b);
+    leave_dc();
+    return ok;
+}
+
+static int region_kind(const int *edges) {
+    return edges[0] == edges[2] || edges[1] == edges[3] ? 1 : 2;
+}
+
+int WIN(GetRgnBox, 8) GetRgnBox(u32 h, int *out) {
+    if (!out) return 0;
+    enter_dc();
+    RectRegion *obj = lookup_region(h);
+    int kind = obj ? region_kind(obj->edges) : 0;
+    if (obj) __builtin_memcpy(out, obj->edges, sizeof obj->edges);
+    leave_dc();
+    return kind;
+}
+
+int WIN(SetWindowRgn, 12) SetWindowRgn(u32 hwnd, u32 h, int redraw) {
+    if (!hwnd) { SetLastError(1400); return 0; }
+    u32 flags = 4 | (!!redraw << 1);
+    if (!h) return wxe_call(0x166, hwnd, flags, 0, 0);
+    enter_dc();
+    RectRegion *obj = lookup_region(h);
+    if (obj) obj->transferring = 1;
+    leave_dc();
+    if (!obj) { SetLastError(6); return 0; }
+    int ok = wxe_call(0x166, hwnd, flags | 1, U(obj->edges), 0);
+    enter_dc();
+    if (ok) obj->id = 0;
+    obj->transferring = 0;
+    leave_dc();
+    return ok;
+}
+
+int WIN(GetWindowRgn, 8) GetWindowRgn(u32 hwnd, u32 h) {
+    int edges[4];
+    if (!hwnd || !wxe_call(0x166, hwnd, 8, U(edges), 0)) return 0;
+    return SetRectRgn(h, edges[0], edges[1], edges[2], edges[3]) ? region_kind(edges) : 0;
+}
+
 static int delete_object(u32 h) {
+    RectRegion *region = lookup_region(h);
+    if (region) {
+        region->id = 0;
+        return 1;
+    }
     if (h - STOCK < 20 || h - SYS_BRUSH < SYS_COLORS || in_use(h))
         return 0;
     if (pen_object(h)) {
