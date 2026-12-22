@@ -3730,11 +3730,12 @@ const ATL_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/atl.dll"));
 const MSI_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll"));
 const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
 const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
-// PE32 resolves kernel32 exports to the shared runtime. File-based version
+// PE32 resolves kernel32 and d3d9 exports to the shared runtime. File-based version
 // queries through GetSystemDirectoryW must see that same image.
-const PE32_RUNTIME_PATHS: [&str; 2] = [
+const PE32_RUNTIME_PATHS: [&str; 3] = [
     "Windows/SysWOW64/wxe32.dll",
     "Windows/SysWOW64/kernel32.dll",
+    "Windows/SysWOW64/d3d9.dll",
 ];
 
 /// The VC redistributable can replace the unversioned compatibility image.
