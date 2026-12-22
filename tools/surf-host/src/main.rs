@@ -3039,6 +3039,25 @@ fn url_cache_key(url: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// Store a cache entry in one step, so an interrupted run or a parallel
+/// process never leaves or sees a partly written file.
+fn write_cached(path: &std::path::Path, data: &[u8]) {
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    let stored = std::fs::File::create(&part).and_then(|mut file| {
+        use std::io::Write;
+        file.write_all(data)?;
+        file.sync_data()
+    });
+    if stored.and_then(|_| std::fs::rename(&part, path)).is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+}
+
+/// Read a cache entry. An empty one is what a crash left behind.
+fn read_cached(path: &std::path::Path) -> Option<Vec<u8>> {
+    std::fs::read(path).ok().filter(|data| !data.is_empty())
+}
+
 fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
     if url == "about:blank" {
         (
@@ -3096,8 +3115,8 @@ fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
                     }
                 }
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = std::fs::write(&data_path, &bytes);
-                let _ = std::fs::write(&url_path, final_url.as_bytes());
+                write_cached(&data_path, &bytes);
+                write_cached(&url_path, final_url.as_bytes());
                 (body, final_url)
             }
             Err(e) => {
@@ -3105,7 +3124,7 @@ fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
                 if let Some(fallback) = fetch_search_fallback(&full_url) {
                     return fallback;
                 }
-                if let Ok(bytes) = std::fs::read(&data_path) {
+                if let Some(bytes) = read_cached(&data_path) {
                     let final_url =
                         std::fs::read_to_string(&url_path).unwrap_or_else(|_| full_url.clone());
                     return (decode_html_bytes(&bytes, None), final_url);
@@ -3319,7 +3338,7 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
         if let Ok(modified) = meta.modified() {
             if let Ok(age) = modified.elapsed() {
                 if age.as_secs() < CACHE_MAX_AGE_SECS {
-                    if let Ok(data) = std::fs::read(&data_path) {
+                    if let Some(data) = read_cached(&data_path) {
                         return Some(data);
                     }
                 }
@@ -3339,13 +3358,13 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
             resp.into_reader().read_to_end(&mut buf).ok()?;
             // Save to disk cache
             let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(&data_path, &buf);
+            write_cached(&data_path, &buf);
             Some(buf)
         }
         Err(err) => {
             eprintln!("[surf-host] fetch_resource failed: {} ({})", url, err);
             // Fall back to stale cache on network error
-            std::fs::read(&data_path).ok()
+            read_cached(&data_path)
         }
     }
 }
