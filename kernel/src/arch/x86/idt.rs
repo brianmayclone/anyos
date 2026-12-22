@@ -1031,13 +1031,16 @@ fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
         // Even on the clean path we must NOT call schedule() from the fault
         // handler. Re-entering the generic scheduler from an exception frame
         // is fragile and was a major source of corruption when the current
-        // thread faulted during a syscall. Try a few non-blocking exit attempts,
-        // then fall back to the dedicated recovery path.
+        // thread faulted during a syscall. This CPU does not hold the scheduler
+        // lock, so wait some 100 ms for the others, as many programs may crash
+        // at once. Then fall back to the dedicated recovery path.
         if !recovery_state_dirty {
-            for _ in 0..8 {
+            for _ in 0..50_000 {
                 if crate::task::scheduler::try_exit_current(signal) {
                     unreachable!();
                 }
+                // The lock holder may wait for this CPU, which has IF=0.
+                crate::arch::x86::smp::poll_tlb_shootdown();
                 for _ in 0..64 {
                     core::hint::spin_loop();
                 }

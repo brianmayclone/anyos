@@ -304,6 +304,21 @@ impl super::Scheduler {
         true
     }
 
+    /// Tell a Linux parent about the crash, or detach the dead thread.
+    fn report_crash(&mut self, idx: usize, code: u32) {
+        let waiter = self.threads[idx].exit_waiter_tid;
+        if self.publish_linux_crash(idx, code) {
+            if let Some(waiter) = waiter {
+                self.wake_thread_inner(waiter);
+            }
+        } else {
+            let thread = &mut self.threads[idx];
+            thread.exit_waiter_tid = None;
+            thread.retain_exit_status = false;
+            thread.parent_tid = 0;
+        }
+    }
+
     /// A retiring sibling keeps its address space alive for the reaper,
     /// but ownership of teardown has already transferred to the winner.
     fn owned_pd(&self, idx: usize) -> Option<PhysAddr> {
@@ -766,10 +781,7 @@ pub fn try_exit_current(code: u32) -> bool {
     let idle_stack_top: u64;
     let idle_ctx: Option<*const CpuContext>;
     crate::sched_diag::set(my_cpu, crate::sched_diag::PHASE_TRY_EXIT_CURRENT);
-    try_exit_diag_mark(b'A');
-
     {
-        try_exit_diag_mark(b'B');
         let mut guard = match SCHEDULER.try_lock() {
             Some(g) => g,
             None => return false,
@@ -821,16 +833,7 @@ pub fn try_exit_current(code: u32) -> bool {
         sched.threads[idx].cleanup.request(Cleanup::Exit { code, abi_tag, retire });
         sched.threads[idx].terminated_at_tick = Some(tick);
         sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
-        let waiter = sched.threads[idx].exit_waiter_tid;
-        if sched.publish_linux_crash(idx, code) {
-            if let Some(waiter) = waiter {
-                sched.wake_thread_inner(waiter);
-            }
-        } else {
-            sched.threads[idx].exit_waiter_tid = None;
-            sched.threads[idx].retain_exit_status = false;
-            sched.threads[idx].parent_tid = 0;
-        }
+        sched.report_crash(idx, code);
         try_exit_diag_mark(b'J');
 
         try_exit_diag_mark(b'K');
@@ -1018,9 +1021,7 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
                 sched.threads[idx].cleanup.request(Cleanup::Exit { code: signal, abi_tag, retire });
                 sched.threads[idx].terminated_at_tick = Some(tick);
                 sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
-                sched.threads[idx].exit_waiter_tid = None;
-                sched.threads[idx].retain_exit_status = false;
-                sched.threads[idx].parent_tid = 0;
+                sched.report_crash(idx, signal);
             }
         }
         sched.per_cpu[cpu_id].current_tid = None;
