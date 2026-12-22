@@ -452,6 +452,24 @@ static int run_guest(int shared, enum probe op) {
         memcpy(info, ram + 0x240, sizeof(info));
         CHECK(wall[0] && !(wall[0] & 1) && wall[1] && wall[2] < 1000000000U);
         CHECK(info[0] && !(info[0] & 1) && (info[3] >> 24) == 0x40 && info[6]);
+        CHECK(ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_GET_TSC_KHZ) > 0);
+        int khz = ioctl(cpu, KVM_GET_TSC_KHZ, 0);
+        if (khz == -1) {
+            // Nested hosts can hide the invariant TSC feature.
+            CHECK(errno == EIO);
+            puts("LXE_KVM_TSC_KHZ_UNSTABLE");
+        } else {
+            CHECK(khz > 0);
+            // A millisecond worth of TSC ticks should convert to one million
+            // nanoseconds through the guest's published pvclock multiplier.
+            int shift = (int8_t)info[7];
+            CHECK(shift >= -31 && shift <= 31);
+            uint64_t ticks = khz;
+            ticks = shift < 0 ? ticks >> -shift : ticks << shift;
+            uint64_t ns = ((__uint128_t)ticks * info[6]) >> 32;
+            CHECK(ns >= 999980 && ns <= 1000020);
+            printf("LXE_KVM_TSC_KHZ_OK %d\n", khz);
+        }
         uint64_t published;
         memcpy(&published, &info[4], sizeof(published));
         struct kvm_clock_data after = {0};

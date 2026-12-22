@@ -166,9 +166,25 @@ fn extension(cap: u64) -> u64 {
         9 | 66 => MAX_CPUS,
         10 => 32,
         // Intel still needs EPT invalidation on all CPUs that ran the VM.
-        4 | 7 | 8 | 21 | 30 | 39 if virt::virt_type() == virt::VirtType::Svm => 1,
+        4 | 7 | 8 | 21 | 30 | 39 | 61 if virt::virt_type() == virt::VirtType::Svm => 1,
         3 | 14 | 105 | 136 => 1,
         _ => 0,
+    }
+}
+
+// SVM virtualizes the offset, not the rate. Keep this in sync with
+// svm::pvclock and return an error if the calibrated TSC is unreliable.
+fn tsc_khz() -> u64 {
+    use crate::arch::x86::{cpuid::cpuid, pit};
+    let invariant = cpuid(0x80000000, 0).0 >= 0x80000007
+        && cpuid(0x80000007, 0).3 & (1 << 8) != 0;
+    // A KVM host advertising PVCLOCK_TSC_STABLE_BIT support does not
+    // guarantee that the current pvclock sample actually sets that bit.
+    let khz = pit::tsc_hz() / 1000;
+    if invariant && (1..=i32::MAX as u64).contains(&khz) {
+        khz
+    } else {
+        linux_err(EIO)
     }
 }
 
@@ -264,6 +280,7 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
                     interrupt(vm.id, *cpu, arg)
                 }
                 0xae80 if arg == 0 => run(vm.id, *cpu, page),
+                0xaea3 if extension(61) != 0 => tsc_khz(), // KVM_GET_TSC_KHZ
                 0x8090ae81 => regs(vm.id, *cpu, arg, false),
                 0x4090ae82 => regs(vm.id, *cpu, arg, true),
                 _ => linux_err(ENOTTY),
