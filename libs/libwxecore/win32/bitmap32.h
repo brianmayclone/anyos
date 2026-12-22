@@ -92,6 +92,24 @@ u32 wxe_create_bitmap(u32 w, u32 h) {
     return publish_bitmap(image);
 }
 
+// CBM_INIT supplies a BITMAPINFO and a separate, DWORD-aligned row array.
+// The source height sign sets the orientation independently of the DDB.
+u32 wxe_create_dibitmap(const u8 *header, u32 init, const u8 *bits, const u8 *info, u32 usage) {
+    if (!header || dword(header) != 40 || word(header + 12) != 1 || usage ||
+        (init && init != 4)) goto invalid;
+    u32 w = dword(header + 4), h = dword(header + 8);
+    if (h >> 31) h = 0u - h;
+    if (!init) return wxe_create_bitmap(w, h);
+    if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216 ||
+        !info || !bits || dword(info) != 40 ||
+        (dword(info + 8) != h && dword(info + 8) != 0u - h)) goto invalid;
+    Icon *image = decode_pixels(info, 40, w, h, w, h, 1, 0, bits);
+    return image ? publish_bitmap(image) : 0;
+invalid:
+    SetLastError(87);
+    return 0;
+}
+
 // Bitmap slots use the icon group's field for exclusive DC ownership.
 // Change both slots under the same lock as deletion. Zero means stock.
 int wxe_bind_bitmap(u32 dc, u32 old, u32 next, u32 **pixels, u32 *width, u32 *height) {

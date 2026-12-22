@@ -479,7 +479,8 @@ int WIN(ImageList_Destroy, 4) ImageList_Destroy(uintptr_t h) {
 
 // BITMAPINFOHEADER with a bottom-up color bitmap followed by the AND
 // bitmap. A nonzero alpha plane takes precedence over the legacy mask.
-static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh, int bitmap, u32 bits_offset) {
+static Icon *decode_pixels(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh,
+                           int bitmap, u32 bits_offset, const u8 *separate_bits) {
     if (!bitmap && n >= 8 && dword(p) == 0x474e5089) {
         u32 pw, ph, *pixels;
         if (wxe_png(p, n, 256, &pw, &ph, &pixels))
@@ -525,9 +526,9 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh, int bitmap
     // Icon directory limits each dimension to 256. BMP input is bounded
     // to 8192 per dimension and 16 MiB of source data before decoding.
     u32 stride = ((sw * bits + 31) / 32) * 4, mask_stride = ((sw + 31) / 32) * 4;
-    if (offset > n || stride * sh > n - offset)
+    if (!separate_bits && (offset > n || stride * sh > n - offset))
         goto invalid;
-    const u8 *bottom = p + offset, *mask = bottom + stride * sh;
+    const u8 *bottom = separate_bits ? separate_bits : p + offset, *mask = bottom + stride * sh;
     u32 alpha = 0;
     if (!bitmap && bits == 32)
         for (u32 j = 3; j < stride * sh; j += 4)
@@ -571,6 +572,10 @@ invalid:
     SetLastError(13);
     return NULL;
 }
+static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh, int bitmap, u32 bits_offset) {
+    return decode_pixels(p, n, w, h, sw, sh, bitmap, bits_offset, NULL);
+}
+
 static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags) {
     if (!module || (flags & ~0x8040u)) {
         SetLastError(50);

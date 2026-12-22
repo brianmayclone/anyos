@@ -165,3 +165,10 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     if (!d->local_pixels) wxe_dc_dirty();
     return 1;
 }
+
+u32 WIN(CreateDIBitmap, 24)
+CreateDIBitmap(u32 dc, const u8 *header, u32 init, const u8 *bits, const u8 *info, u32 usage) {
+    extern u32 wxe_create_dibitmap(const u8 *, u32, const u8 *, const u8 *, u32);
+    if (dc && !context(dc)) return 0;
+    return wxe_create_dibitmap(header, init, bits, info, usage);
+}
