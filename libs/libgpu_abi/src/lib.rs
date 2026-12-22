@@ -25,6 +25,8 @@ pub fn virgl_texel_bytes(target: u32, format: u32) -> Option<u32> {
     if target == 0 { return Some(1); }
     match format {
         1..=4 | 17..=22 | 68 | 98..=104 | 121 | 134 => Some(4),
+        97 => Some(3), // R8G8B8_SRGB
+        124 | 125 => Some(4), // packed R11G11B10_FLOAT and R9G9B9E5_FLOAT
         // R8G8B8X8_{SNORM,SRGB,UINT,SINT} and B10G10R10X2_UNORM.
         // The unused X component still occupies storage on the wire.
         229..=233 => Some(4),
@@ -163,6 +165,11 @@ mod tests {
 
     #[test]
     fn rgbx_texture_upload_keeps_padding() {
+        assert_eq!(virgl_texel_bytes(2, 97), Some(3));
+        for format in [124, 125] {
+            assert_eq!(virgl_texel_bytes(2, format).map(|b| b * 1024 * 512), Some(2097152));
+            assert_eq!(virgl_texel_bytes(0, format), Some(1));
+        }
         for format in 229..=233 {
             assert_eq!(virgl_texel_bytes(2, format).map(|b| b * 8 * 8), Some(256));
             assert_eq!(virgl_texel_bytes(0, format), Some(1));
