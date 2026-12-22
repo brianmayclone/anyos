@@ -317,6 +317,8 @@ int WIN(MapWindowPoints, 16) MapWindowPoints(uintptr_t from, uintptr_t to, u32 *
 
 #ifdef _M_IX86
 
+int __stdcall InvalidateRect(u32, const int *, int);
+int __stdcall UpdateWindow(u32);
 typedef Owner SendBinding;
 static SendBinding *send_binding(uintptr_t h) { return find_window(h); }
 #include "sent.h"
@@ -526,7 +528,7 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
             field = &owner->dialog_user;
         break;
     }
-    int subclass = (index == GWL_WNDPROC || index == DWL_DLGPROC) && owner->tid == me() && value;
+    int subclass = (index == GWL_WNDPROC || index == DWL_DLGPROC) && value;
     if (!field || (write && !subclass && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
         leave();
         return fail(field ? 50 : 1413); // unsupported mutation or invalid index
@@ -1624,7 +1626,20 @@ int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t h, const int *rect, uintptr_t r
     return 1;
 }
 #else
+// A foreign thread can mark a surface dirty without waiting. UpdateWindow
+// must wait for the owner to drain native events and finish WM_PAINT.
+static u32 foreign_surface(u32 h) {
+    enter();
+    Owner *o = find_window(h);
+    u32 serial = o && o->tid != me() ? o->serial : 0;
+    leave();
+    return serial;
+}
+
 int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
+    u32 serial = foreign_surface(h);
+    if (serial)
+        return queue_operation((WinMessage){.h = h, .w = erase, .l = U(rect)}, 0, serial, 1, SEND_INVALIDATE);
     if (!h || GetWindowThreadProcessId(h, NULL) != me())
         return fail(1400);
     // The WXE canvas currently repaints the whole surface. Avoid waking
@@ -1641,11 +1656,19 @@ int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
 }
 
 int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
+    u32 serial = foreign_surface(h);
+    if (serial)
+        return queue_operation((WinMessage){.h = h}, 0, serial, 0, SEND_UPDATE);
     if (!h || GetWindowThreadProcessId(h, NULL) != me())
         return fail(1400);
     typedef int(__stdcall * WindowProc)(u32, u32, u32, u32);
-    WindowProc proc = PTR(wxe_call(0x12d, h, 0, 0, 0));
-    if (!proc)
+    enter();
+    Owner *surface = find_window(h);
+    u32 generation = surface ? surface->serial : 0;
+    u32 local = surface ? surface->info.proc : 0;
+    leave();
+    u32 fallback = local ? 0 : wxe_call(0x12d, h, 0, 0, 0);
+    if (!local && !fallback)
         return fail(50); // native child controls paint in the anyUI host
     if (!wxe_call(0x14f, h, 0, 0, 0))
         return 1; // message-only window, no surface
@@ -1658,6 +1681,14 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
         if (status != POLL_PAINT)
             return status == POLL_IDLE ? 1 : fail(1816);
     }
+    // Polling can re-enter application code. Recheck both the HWND
+    // generation and the active subclass after staging native events.
+    enter();
+    surface = find_window(h);
+    int valid = surface && surface->serial == generation && surface->tid == me();
+    WindowProc proc = valid && surface->info.proc ? PTR(surface->info.proc) : PTR(fallback);
+    leave();
+    if (!valid || !proc) return fail(1400);
     proc(h, 15, 0, 0);
     wxe_draw_controls(h, 0);
     return 1;
