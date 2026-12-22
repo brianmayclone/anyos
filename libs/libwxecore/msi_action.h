@@ -324,8 +324,16 @@ static unsigned validate_ui_action(unsigned session, unsigned db, struct Databas
         return resolve_source(session, state->source_file);
     if (same_property(name, L"CostInitialize"))
         return cost_initialize(session, package, state);
-    if (same_property(name, L"FileCost"))
-        return file_cost(package, state->cost);
+    if (same_property(name, L"FileCost") || same_property(name, L"CostFinalize")) {
+        unsigned result = MsiSetPropertyW(session, L"CostingComplete", L"0");
+        if (!result)
+            result = MsiSetPropertyW(session, L"PrimaryVolumeSpaceRequired", NULL);
+        if (result)
+            return result;
+        if (same_property(name, L"FileCost"))
+            return file_cost(package, state->cost);
+        return cost_finalize(session, db, package, state->cost);
+    }
     if (same_property(name, L"AppSearch"))
         return session_search(session);
     if (same_property(name, L"LaunchConditions"))

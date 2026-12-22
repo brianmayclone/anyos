@@ -3,7 +3,7 @@
 // Component, Feature and File streams of a decoded database.
 struct CostEntry {
     uint64_t bytes;
-    unsigned directory, level;
+    unsigned directory, level, condition, selected;
     int feature;
 };
 struct CostPlan {
@@ -45,6 +45,9 @@ static unsigned cost_metadata(struct Database *db, struct CostPlan *plan, int fe
             if (entry->directory || value >= plan->count)
                 goto done;
             entry->directory = value;
+            if (!cost_column(db, v, 4, L"Condition", 2, 1))
+                goto done;
+            entry->condition = u16(v->data.p + v->columns[4].offset + 2 * i);
         }
     }
     result = 0;
@@ -110,4 +113,95 @@ static unsigned file_cost(struct Database *db, struct CostPlan *plan) {
 done:
     free_view(v);
     return finish(plan->files_ready ? 0 : OPEN_FAILED);
+}
+
+#include "msi_dirs.h"
+
+// Only the default level-based selection is supported by this UI pass.
+// Leave the transaction planner responsible for validating the install.
+static unsigned cost_finalize(unsigned session, unsigned db, struct Database *package,
+                              struct CostPlan *plan) {
+    if (!plan || !plan->files_ready)
+        return ACTION_FAILED;
+    if (action_has_rows(package, L"Condition"))
+        return NOT_SUPPORTED;
+    static const Unit *const selections[] = {L"ADDLOCAL", L"ADDSOURCE", L"REMOVE", L"ADVERTISE",
+                                              L"ADDDEFAULT", L"COMPADDLOCAL", L"COMPADDSOURCE",
+                                              L"REINSTALL"};
+    for (unsigned i = 0; i < sizeof selections / sizeof selections[0]; ++i) {
+        unsigned n = 0;
+        unsigned r = MsiGetPropertyW(session, selections[i], NULL, &n);
+        if (r || n)
+            return r ? r : NOT_SUPPORTED;
+    }
+    Unit value[24];
+    unsigned n = 24;
+    int level = 1;
+    unsigned status = MsiGetPropertyW(session, L"INSTALLLEVEL", value, &n);
+    if (status || (n && (!cond_integer(value, n, &level) || level < 0)))
+        return status ? status : INVALID;
+    for (unsigned i = 0; i < plan->count; ++i)
+        plan->entries[i].selected = 0;
+    if (action_has_rows(package, L"FeatureComponents")) {
+        struct View *v = allocate(sizeof(*v));
+        if (!v)
+            return NO_MEMORY;
+        lock_slots();
+        if (!open_table(package, v, L"FeatureComponents") ||
+            !cost_column(package, v, 0, L"Feature_", 2, 1) ||
+            !cost_column(package, v, 1, L"Component_", 2, 1)) {
+            status = OPEN_FAILED;
+        } else {
+            for (unsigned i = 0; i < v->rows; ++i) {
+                unsigned fid = u16(v->data.p + 2 * i);
+                unsigned cid = u16(v->data.p + v->columns[1].offset + 2 * i);
+                if (fid >= plan->count || cid >= plan->count ||
+                    !plan->entries[fid].feature || !plan->entries[cid].directory) {
+                    status = OPEN_FAILED;
+                    break;
+                }
+                unsigned minimum = plan->entries[fid].level;
+                if (minimum && minimum <= (unsigned)level)
+                    plan->entries[cid].selected = 1;
+            }
+        }
+        finish(0);
+        free_view(v);
+        if (status)
+            return status;
+    }
+    uint64_t bytes = 0;
+    for (unsigned i = 1; i < plan->count; ++i) {
+        struct CostEntry *e = &plan->entries[i];
+        if (!e->selected)
+            continue;
+        if (e->condition) {
+            Unit expr[256];
+            if (!dir_text(package, e->condition, expr, 256))
+                return OPEN_FAILED;
+            int enabled = MsiEvaluateConditionW(session, expr);
+            if (enabled != 0 && enabled != 1)
+                return NOT_SUPPORTED;
+            e->selected = enabled;
+        }
+        if (e->selected)
+            bytes += e->bytes;
+    }
+    status = resolve_cost_directories(session, db, package);
+    if (status)
+        return status;
+    // Windows reports volume cost in 512-byte units. Avoid 64-bit division
+    // helpers in the freestanding x86 DLL.
+    uint64_t sectors = (bytes + 511) >> 9;
+    if (sectors > UINT32_MAX)
+        return NOT_SUPPORTED;
+    unsigned units = (unsigned)sectors;
+    n = 23;
+    value[n] = 0;
+    do {
+        value[--n] = '0' + units % 10;
+        units /= 10;
+    } while (units);
+    status = MsiSetPropertyW(session, L"PrimaryVolumeSpaceRequired", value + n);
+    return status ? status : MsiSetPropertyW(session, L"CostingComplete", L"1");
 }
