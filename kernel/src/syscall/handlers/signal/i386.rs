@@ -95,8 +95,17 @@ pub(super) fn import_i387(src: &[u8], fx: &mut [u8]) {
     }
 }
 
-pub(crate) fn deliver_pending_signal_linux32(frame: &mut InterruptFrame) {
-    let Some((sig, action, active, blocked)) = super::next_linux_handler() else {
+pub(crate) fn deliver_pending_signal_linux32(frame: &mut InterruptFrame, call: u32) {
+    let next = super::next_linux_handler();
+    if frame.rax as u32 == -crate::syscall::linux::ERESTARTSYS as u32 {
+        if next.is_none_or(|(_, action, _, _)| action.1 & super::SA_RESTART != 0) {
+            frame.rax = call as u64;
+            frame.rip -= 2; // INT 0x80
+        } else {
+            frame.rax = -4i32 as u32 as u64; // EINTR
+        }
+    }
+    let Some((sig, action, active, blocked)) = next else {
         return;
     };
     if !install(frame, sig, action, active, blocked, None) {

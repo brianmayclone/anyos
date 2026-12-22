@@ -821,6 +821,7 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
     let mut info = [0u8; 128];
     match scheduler::linux_wait_child(target, opts & WNOHANG != 0, keep) {
         LinuxChildStatus::Missing => return linux_err(ECHILD),
+        LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
         LinuxChildStatus::Running => {}
         LinuxChildStatus::Exited { pid, uid, code } => {
             // The i386 siginfo union starts immediately after si_code.
@@ -897,6 +898,7 @@ pub(super) fn linux_wait4(
             }
             return linux_err(ECHILD);
         }
+        LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
         LinuxChildStatus::Running => return 0,
         LinuxChildStatus::Exited { pid, code, .. } => (pid, code),
     };
@@ -927,19 +929,50 @@ pub(super) fn linux_wait4(
 }
 
 pub(super) fn linux_kill(pid: i64, sig: u64) -> u64 {
-    linux_send_signal(pid, sig, 0) // SI_USER
+    if pid > 0 {
+        return linux_send_signal(pid, sig, 0); // SI_USER
+    }
+    if sig > 64 { return linux_err(EINVAL); }
+    // Broadcasting to every process (-1) is not supported.
+    let Some(group) = i32::try_from(pid).ok().filter(|&pid| pid != -1 && pid != i32::MIN) else {
+        return linux_err(ESRCH);
+    };
+    use crate::task::scheduler;
+    let group = if group == 0 {
+        scheduler::linux_job(scheduler::current_tid()).map(|job| job.pgid)
+    } else {
+        scheduler::linux_group_native(-group as u32)
+    };
+    let Some(group) = group.filter(|&group| group != 0) else { return linux_err(ESRCH) };
+    // Signal the caller last. It may not survive.
+    let own = scheduler::linux_process_id();
+    let (mut result, mut last, mut own_group) = (linux_err(ESRCH), 0, false);
+    while let Some(tid) = scheduler::linux_group_next(group, last) {
+        last = tid;
+        if tid == own {
+            own_group = true;
+        } else if result != 0 {
+            result = signal_process(tid, sig, 0);
+        } else {
+            signal_process(tid, sig, 0);
+        }
+    }
+    if own_group {
+        signal_process(own, sig, 0);
+        result = 0;
+    }
+    result
 }
 
 fn linux_send_signal(pid: i64, sig: u64, code: i32) -> u64 {
     if sig > 64 { return linux_err(EINVAL); }
-    let tid = if pid > 0 {
-        let Some(target) = crate::task::scheduler::linux_pid_native(pid as u32) else { return linux_err(ESRCH) };
-        target
-    } else if pid == 0 {
-        crate::task::scheduler::current_tid()
-    } else {
-        return if sig == 0 { 0 } else { linux_err(ESRCH) };
-    };
+    match crate::task::scheduler::linux_pid_native(pid as u32) {
+        Some(tid) => signal_process(tid, sig, code),
+        None => linux_err(ESRCH),
+    }
+}
+
+fn signal_process(tid: u32, sig: u64, code: i32) -> u64 {
     match crate::task::scheduler::linux_signal_allowed(tid) {
         None => return linux_err(ESRCH),
         Some(false) => return linux_err(EPERM),

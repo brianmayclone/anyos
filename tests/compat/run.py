@@ -51,8 +51,11 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
-                "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_kill_fs"):
+                "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_kill_fs", "linux_kill_group",
+                "linux_wait_signal"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
+    subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
+                    "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
     if pressure:
         repo = HERE.parents[1]
         for name in ("swap", "shm", "serial", "event", "pipe"):
@@ -367,8 +370,9 @@ class Guest:
               and re.search(rb"wxe run: process \d+ exited with 34", out),
               "incorrect standard or extended PE32 dialog result")
 
-    def gui(self):
-        self.windows_dialogs()
+    def gui(self, lxe_only=False):
+        if not lxe_only:
+            self.windows_dialogs()
         time.sleep(.75)
         print("LXE XCB", flush=True)
         self.enter("lxe gui /opt/x11")
@@ -384,6 +388,8 @@ class Guest:
         for platform, command, path in [
                 ("windows", "wxe run /system/bin/mosaic.exe", b"wxe/drive_c/mosaic.bmp"),
                 ("linux", "lxe gui /opt/mosaic", b"lxe/rootfs/tmp/mosaic.bmp")]:
+            if lxe_only and platform == "windows":
+                continue
             print(command, flush=True)
             self.enter(command)
             self.wait(rb"first_present tid=\d+ win=\d+ size=800x552")
@@ -489,16 +495,18 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     out = guest.command("lxe run /opt/swap pressure", 180)
                     check(b"PRESSURE_OK" in out, "LXE pressure")
                 elif not reboot:
-                    check(b"generated WXE PE DLL" in guest.command("wxe init"), "wxe init")
+                    if not args.lxe_only:
+                        check(b"generated WXE PE DLL" in guest.command("wxe init"), "wxe init")
                     if args.xml_probe:
                         for bits, exe in [(32, "xml.exe"), (64, "xml64.exe")]:
                             xml = guest.command("wxe run /system/bin/" + exe)
                             check(re.search(rb"wxe run: process \d+ exited with 0\b", xml),
                                   f"WXE{bits} XMLDOM activation, local file loading or DOM query failed")
                             print(f"WXE{bits}_XML_OK", flush=True)
-                    check(guest.windows() != guest.windows(), "Windows PIDs did not change")
+                    if not args.lxe_only:
+                        check(guest.windows() != guest.windows(), "Windows PIDs did not change")
                     guest.bootstrap()
-                else:
+                elif not args.lxe_only:
                     persisted = guest.command("wxe run /system/bin/i386.exe verify")
                     check(re.search(rb"wxe run: process \d+ exited with 67", persisted),
                           "registry did not persist across reboot")
@@ -521,7 +529,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 check(b"SCHED_DONE" in guest.command("lxe run /opt/sched"), "fork/yield/wait")
                 if not args.pressure:
                     check(b"READCACHE_OK" in guest.command("lxe run /opt/readcache"), "positional read coherence")
-                    guest.gui()
+                    guest.gui(args.lxe_only)
                 if args.tools:
                     if not reboot:
                         guest.command("lxe apt install -y nodejs gh rustc cargo", 1800)
@@ -550,6 +558,12 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     print(f"SWAP_RECOVERY_OK lba={swap_error_lba}", flush=True)
                 check(b"linux_foreground: PASS" in guest.command("lxe run /opt/linux_foreground"),
                       "foreground process group of the terminal")
+                check(b"linux_kill_group: PASS" in guest.command("lxe run /opt/linux_kill_group"),
+                      "signals for a process group")
+                check(b"linux_wait_signal: PASS" in guest.command("lxe run /opt/linux_wait_signal"),
+                      "signals during wait4 and waitid")
+                check(b"exited with status 32" in guest.command("lxe run /opt/linux_wait_signal32", expected_status=32),
+                      "signals during waitpid on i386")
                 errors = guest_diagnostics(data)
                 # The next command hangs if a killed process kept a file system lock.
                 for _ in range(4):
@@ -599,6 +613,7 @@ if __name__ == "__main__":
     parser.add_argument("--tcg", action="store_true", help="run without KVM")
     parser.add_argument("--tools", action="store_true", help="also install and run Node.js, gh, rustc and cargo")
     parser.add_argument("--xml-probe", action="store_true", help="also run the offline PE32 and PE32+ XMLDOM tests")
+    parser.add_argument("--lxe-only", action="store_true", help="skip the Windows programs")
     parser.add_argument("--pressure", action="store_true",
                         help="offline 768 MiB guest for native and Linux paging, CoW and event tests")
     parser.add_argument("--swap-recovery", action="store_true",
@@ -609,6 +624,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.swap_recovery:
         args.pressure = True
+    if args.lxe_only and args.xml_probe:
+        parser.error("--xml-probe runs Windows programs")
     if args.pressure and (args.tools or args.self_host or args.xml_probe):
         parser.error("--pressure requires a separate small guest")
     args.build = args.build.resolve()

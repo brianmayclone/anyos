@@ -17,12 +17,13 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     scheduler::stop_retired_user_thread();
     let args = [frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp]
         .map(|r| r as u32 as u64);
+    let call = frame.rax as u32;
     frame.rax = seccomp::check(frame.rax as u32, frame.rip, args, None).unwrap_or_else(|| match frame.rax as u32 {
         119 => handlers::linux_sigreturn32(frame, false),
         173 => handlers::linux_sigreturn32(frame, true),
         _ => dispatch32(frame),
     }) as u32 as u64;
-    handlers::deliver_pending_signal_linux32(frame);
+    handlers::deliver_pending_signal_linux32(frame, call);
     crate::memory::virtual_mem::finish_cow_writes();
     scheduler::stop_retired_user_thread();
     unsafe { core::arch::asm!("cli", options(nostack)) };
@@ -384,6 +385,7 @@ fn waitpid(pid: i32, status: u64, options: u64, usage: u64) -> u64 {
     };
     match scheduler::linux_wait_child(target, options & WNOHANG != 0, false) {
         LinuxChildStatus::Missing => linux_err(ECHILD),
+        LinuxChildStatus::Interrupted => linux_err(ERESTARTSYS),
         LinuxChildStatus::Running => 0,
         LinuxChildStatus::Exited { pid, code, .. } => {
             if status != 0 {

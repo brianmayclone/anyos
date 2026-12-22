@@ -505,6 +505,20 @@ pub(crate) fn linux_group_exists(pgid: u32) -> bool {
     }))
 }
 
+/// Next live process of a group with a TID above `after`, as far as the
+/// caller can see it. Walking by TID needs no allocation under the lock.
+pub(crate) fn linux_group_next(pgid: u32, after: u32) -> Option<u32> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let me = &sched.threads[sched.current_idx(get_cpu_id())?];
+    sched.threads.iter().filter(|t| {
+        t.tid > after && t.linux_job.pgid == pgid && t.abi.is_linux() && !t.pd_shared
+            && t.state != ThreadState::Terminated
+            && me.linux_identity.pids.as_ref()
+                .is_none_or(|ns| ns.contains(t.linux_identity.pids.as_deref()))
+    }).map(|t| t.tid).min()
+}
+
 pub(crate) enum LinuxJobError {
     Missing,
     Denied,

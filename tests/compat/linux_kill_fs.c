@@ -1,5 +1,5 @@
 /* Processes killed while they use the filesystem must release its locks.
- *   linux_kill_fs         kill -9, with waiting, computing and threaded children
+ *   linux_kill_fs         kill -9, with sleeping, computing, threaded and wait4 children
  *   linux_kill_fs orphan  end while children still write. Run a command
  *                         afterwards: it hangs if a lock was left behind.
  * Use a directory on the system disk, not tmpfs.
@@ -10,6 +10,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -39,6 +40,18 @@ static void child(int kind) {
     if (kind == 1) for (;;) __asm__ volatile("");
     if (kind == 2) for (;;) pause();
     if (kind == 3) for (long i = 1; i < 4; i++) pthread_create(&t, 0, files, (void *)i);
+    if (kind >= 4) {
+        // Wait for a live child, once with every signal blocked.
+        sigset_t all;
+        sigfillset(&all);
+        if (kind == 5) sigprocmask(SIG_BLOCK, &all, 0);
+        if (fork() == 0) {
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            for (;;) pause();
+        }
+        waitpid(-1, 0, 0);
+        _exit(1);
+    }
     files(0);
 }
 
@@ -54,7 +67,7 @@ int main(int argc, char **argv) {
     int failures = 0;
     for (int round = 0; round < 120; round++) {
         pid_t pid = fork();
-        if (pid == 0) child(round % 4);
+        if (pid == 0) child(round % 6);
         usleep(2000 + round * 137 % 9000);
         int status = 0;
         if (kill(pid, SIGKILL) || waitpid(pid, &status, 0) != pid ||

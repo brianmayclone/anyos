@@ -628,6 +628,19 @@ pub(crate) fn linux_pid_native(pid: u32) -> Option<u32> {
     linux_pid_translate(pid, true)
 }
 
+/// Native ID of a process group. Unlike a process, a group can outlive the
+/// task it is named after, so callers have to check its members.
+pub(crate) fn linux_group_native(pgid: u32) -> Option<u32> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let me = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let Some(ns) = &me.linux_identity.pids else { return Some(pgid) };
+    match pgid {
+        1 => Some(ns.init_tid()),
+        _ => (pgid != ns.init_tid()).then_some(pgid),
+    }
+}
+
 /// Restrict procfs FD access to the caller's own thread group. LXE has
 /// no ptrace access checks for delegating descriptor access across groups.
 pub(crate) fn linux_owns_fds(tid: u32) -> bool {

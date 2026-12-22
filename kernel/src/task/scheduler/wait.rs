@@ -182,6 +182,8 @@ fn wait_backstop_deadline() -> u32 {
 pub(crate) enum LinuxChildStatus {
     Missing,
     Running,
+    /// A signal has to be handled first. The call may be restarted after it.
+    Interrupted,
     Exited { pid: u32, uid: u32, code: u32 },
 }
 
@@ -223,7 +225,7 @@ pub(crate) fn linux_wait_child(
                 return Missing;
             };
             let caller = &sched.threads[me];
-            if caller.linux_retire_requested {
+            if caller.retirement_requested() {
                 return Missing;
             }
             let waiter = caller.tid;
@@ -263,6 +265,10 @@ pub(crate) fn linux_wait_child(
             }
             if nonblock {
                 return Running;
+            }
+            // Signals are queued under this lock, so none is lost before sleeping.
+            if sched.threads[me].signals.interrupts_io() {
+                return Interrupted;
             }
             let backstop = wait_backstop_deadline();
             let current = &mut sched.threads[me];

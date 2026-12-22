@@ -126,6 +126,9 @@ const ESPIPE: i32 = 29;
 const EPERM: i32 = 1;
 const ESRCH: i32 = 3;
 const EINTR: i32 = 4;
+/// Never reaches the program. Signal delivery turns it into EINTR or runs
+/// the call again.
+pub(crate) const ERESTARTSYS: i32 = 512;
 const E2BIG: i32 = 7;
 const ENOEXEC: i32 = 8;
 const ECHILD: i32 = 10;

@@ -357,6 +357,7 @@ fn deliver_linux_fault(
 }
 
 type LinuxAction = (u64, u64, u64, u64);
+const SA_RESTART: u64 = 0x1000_0000;
 
 fn next_linux_handler() -> Option<(u32, LinuxAction, u32, u32)> {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
@@ -389,8 +390,17 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u32, u32)> {
 
 /// Deliver one pending Linux x86_64 signal using the same user-visible
 /// rt_sigframe as synchronous exceptions.
-pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, result: u64) -> u64 {
-    let Some((sig, action, active_mask, old_blocked)) = next_linux_handler() else { return result };
+pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, mut result: u64) -> u64 {
+    let next = next_linux_handler();
+    if result as i64 == -(crate::syscall::linux::ERESTARTSYS as i64) {
+        if next.is_none_or(|(_, action, _, _)| action.1 & SA_RESTART != 0) {
+            result = regs.rax;
+            regs.rip -= 2; // SYSCALL
+        } else {
+            result = -4i64 as u64; // EINTR
+        }
+    }
+    let Some((sig, action, active_mask, old_blocked)) = next else { return result };
     let (handler, _, restorer, _) = action;
     if restorer == 0 {
         crate::serial_verbose_println!(
