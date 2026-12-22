@@ -16,10 +16,33 @@ u32 WIN(GetCurrentProcess, 0) GetCurrentProcess(void) { return UINT32_MAX; }
 u32 WIN(GetCurrentThread, 0) GetCurrentThread(void) { return UINT32_MAX - 1; }
 u8 *WIN(GetCommandLineA, 0) GetCommandLineA(void) { return PTR(process_block() + 0x3000); }
 u16 *WIN(GetCommandLineW, 0) GetCommandLineW(void) { return PTR(process_block() + 0x3800); }
+// Use kernel32 as the canonical name of the shared PE32 core image.
+// Keep the real image base for PE header access and FROM_ADDRESS lookups.
+extern const u8 __ImageBase;
+static const char kernel32_path[] = "C:\\Windows\\SysWOW64\\kernel32.dll";
+static u32 kernel32_filename(void *out, u32 n, int wide) {
+    if (!out || !n) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 count = n < sizeof kernel32_path ? n : sizeof kernel32_path;
+    for (u32 i = 0; i < count; ++i) {
+        char c = i + 1 == count ? 0 : kernel32_path[i];
+        if (wide) ((u16 *)out)[i] = c;
+        else ((char *)out)[i] = c;
+    }
+    if (n < sizeof kernel32_path) {
+        SetLastError(122);
+        return n;
+    }
+    return count - 1;
+}
 u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
+    if (mod == U(&__ImageBase)) return kernel32_filename(out, n, 0);
     return wxe_call(0x227, mod, U(out), n, 0);
 }
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
+    if (mod == U(&__ImageBase)) return kernel32_filename(out, n, 1);
     return wxe_call(0x223, mod, U(out), n, 0);
 }
 // Win32 keeps its native handle limit. Only DOS used this request to resize it.
@@ -727,7 +750,6 @@ int WIN(IsBadCodePtr, 4) IsBadCodePtr(const void *p) {
     return prot != 0x10 && prot != 0x20 && prot != 0x40 && prot != 0x80;
 }
 
-extern const u8 __ImageBase;
 static int equals(const char *a, const char *b) {
     while (*a && *a == *b) {
         ++a;
