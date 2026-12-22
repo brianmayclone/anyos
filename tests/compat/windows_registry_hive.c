@@ -154,6 +154,12 @@ void start(void) {
     }
     CHECK(count(h, &v) == MANY - 20 && !RegCloseKey(h));
     CHECK(!RegOpenCurrentUser(0x20019, &h) && h && !RegCloseKey(h));
+    // The parent handle's own rights do not limit how a child is opened.
+    H narrow;
+    CHECK(!RegOpenKeyExW(MACHINE, L"SOFTWARE\\anyOS hive test", 0, 0x20006, &narrow));
+    CHECK(!RegOpenKeyExW(narrow, L"A longer name", 0, 0x20019, &h) && !RegCloseKey(h) && !RegCloseKey(narrow));
+    CHECK(!RegOpenKeyExW(MACHINE, L"SOFTWARE\\anyOS hive test", 0, 0x20019, &narrow));
+    CHECK(!RegCreateKeyExW(narrow, L"From a reader", 0, 0, 0, ALL, 0, &h, 0) && !RegCloseKey(h) && !RegCloseKey(narrow));
     CHECK(!RegFlushKey(b) && !RegFlushKey(MACHINE) && RegFlushKey((H)1) == 6);
     CHECK(!RegCloseKey(a) && !RegCloseKey(b) && !RegCloseKey(base));
     CHECK(!RegDeleteTreeW(MACHINE, L"SOFTWARE\\anyOS hive test"));

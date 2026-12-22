@@ -387,9 +387,10 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         return err;
     if (!name)
         name = L"";
-    if (create && (key.package || !(key.access & ACCESS_CREATE)))
-        return DENIED;
-    if (!root_id(h) && (access & 15 & ~key.access))
+    // Windows checks the child itself here, never the rights with which the
+    // parent handle was opened. Machine writes are checked below. Only a
+    // second handle to the same key stays within the rights of the first.
+    if ((create && key.package) || (!*name && !root_id(h) && (access & 15 & ~key.access)))
         return DENIED;
     if (access & 0x300) {
         if (*key.path && key.view != (access & 0x300))
