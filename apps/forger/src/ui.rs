@@ -1,3 +1,4 @@
+use anyos_std::i18n::{t, tf};
 use alloc::format;
 use alloc::string::String;
 
@@ -53,9 +54,9 @@ pub fn draw_hud(
         draw_mining_overlay(canvas, canvas_w, canvas_h, mining_progress, target_block);
         if rescued || !captured {
             let text = if rescued {
-                "Am Startpunkt gerettet"
+                t("Rescued to the starting point")
             } else {
-                "Klick   Blick steuern     E   Inventar     Esc   Menü"
+                t("Click   Look around     E   Inventory     Esc   Menu")
             };
             canvas.fill_rect(cx - 157, cy + 54, 314, 26, 0xE2152430);
             canvas.draw_text(cx - 143, cy + 60, 0xFFEDF6E8, 1, 12, text);
@@ -101,17 +102,17 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
     c.fill_rect(ox, oy, 468, 348, 0xFF0F1E29);
     c.draw_rect(ox, oy, 468, 348, 0xFF5C7D85, 1);
     c.fill_rect(ox + 18, oy + 14, 4, 20, 0xFFF9C46A);
-    c.draw_text(ox + 29, oy + 14, 0xFFFFF1D9, 1, 18, "Vorrat");
-    c.draw_text(ox + 338, oy + 17, 0xFF9DC5C6, 1, 12, "E   Schließen");
+    c.draw_text(ox + 29, oy + 14, 0xFFFFF1D9, 1, 18, t("Supplies"));
+    c.draw_text(ox + 338, oy + 17, 0xFF9DC5C6, 1, 12, t("E   Close"));
     c.draw_text(
         ox + 18,
         oy + 41,
         0xFFB4CFD4,
         1,
         12,
-        &format!(
-            "1–9   Platz wählen     Klick   Material auf Platz {} legen",
-            inventory.selected_slot() + 1
+        &tf(
+            "1–9   Choose a slot     Click   Put material on slot {}",
+            &[&format!("{}", inventory.selected_slot() + 1)],
         ),
     );
     for (i, &id) in crate::inventory::MATERIALS.iter().enumerate() {
@@ -130,10 +131,10 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
             if n > 0 { 0xFFFFFFFF } else { 0xFFA1B3BC },
             1,
             10,
-            block::BLOCK_NAMES[id as usize],
+            t(block::BLOCK_NAMES[id as usize]),
         );
     }
-    c.draw_text(ox + 18, oy + 249, 0xFFFFE6B3, 1, 13, "Werkbank");
+    c.draw_text(ox + 18, oy + 249, 0xFFFFE6B3, 1, 13, t("Crafting"));
     for (i, r) in crate::inventory::RECIPES.iter().enumerate() {
         let x = ox + 18 + (i % 2) as i32 * 216;
         let y = oy + 272 + (i / 2) as i32 * 30;
@@ -154,9 +155,9 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
             &format!(
                 "{} {}   →   {} {}",
                 r.cost,
-                block::BLOCK_NAMES[r.ingredient as usize],
+                t(block::BLOCK_NAMES[r.ingredient as usize]),
                 r.yield_count,
-                block::BLOCK_NAMES[r.product as usize]
+                t(block::BLOCK_NAMES[r.product as usize])
             ),
         );
     }
@@ -304,6 +305,6 @@ fn draw_mining_overlay(
         0xFFFFFFFF,
         1,
         12,
-        block::BLOCK_NAMES[block_id as usize],
+        t(block::BLOCK_NAMES[block_id as usize]),
     );
 }

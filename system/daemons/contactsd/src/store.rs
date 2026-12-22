@@ -99,7 +99,8 @@ impl Store {
                 }
             }
         } else {
-            for (n, c, i) in [("Familie", 0xFFFF375Fu32, "heart"), ("Freunde", 0xFF30D158, "users"), ("Arbeit", 0xFF0A84FF, "briefcase")] {
+            // English names, Contacts translates them for display.
+            for (n, c, i) in [("Family", 0xFFFF375Fu32, "heart"), ("Friends", 0xFF30D158, "users"), ("Work", 0xFF0A84FF, "briefcase")] {
                 self.groups.push(GroupMeta { name: n.into(), color: c, icon: i.into() });
             }
             self.save_groups();

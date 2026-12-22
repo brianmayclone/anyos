@@ -1,3 +1,4 @@
+use anyos_std::i18n::t;
 use alloc::string::String;
 
 use libanyui_client as ui;
@@ -48,7 +49,7 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     title.set_color(0x00000000);
     overlay.add(&title);
 
-    let subtitle = ui::Label::new("Blockwelt Edition");
+    let subtitle = ui::Label::new(t("Block World Edition"));
     subtitle.set_font_size(14);
     subtitle.set_text_color(0xFFE0C97F);
     subtitle.set_text_align(ui::TEXT_ALIGN_CENTER);
@@ -59,15 +60,15 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     hero_panel.set_color(0xAA1B120B);
     overlay.add(&hero_panel);
 
-    let play_btn = ui::Button::new("Spielen");
+    let play_btn = ui::Button::new(t("Play"));
     play_btn.set_color(0xFF6A8B2F);
     hero_panel.add(&play_btn);
 
-    let settings_btn = ui::Button::new("Einstellungen");
+    let settings_btn = ui::Button::new(t("Settings"));
     settings_btn.set_color(0xFF6C4B2C);
     hero_panel.add(&settings_btn);
 
-    let back_btn = ui::Button::new("Zurueck");
+    let back_btn = ui::Button::new(t("Back"));
     back_btn.set_color(0xFF43362B);
     overlay.add(&back_btn);
 
@@ -75,17 +76,17 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     world_panel.set_color(0xC419120B);
     overlay.add(&world_panel);
 
-    let world_title = ui::Label::new("Welten");
+    let world_title = ui::Label::new(t("Worlds"));
     world_title.set_font_size(24);
     world_title.set_text_color(0xFFF5E8C8);
     world_panel.add(&world_title);
 
-    let survival_label = ui::Label::new("Überleben");
+    let survival_label = ui::Label::new(t("Survival"));
     survival_label.set_text_color(0xFFFFDEA5);
     world_panel.add(&survival_label);
     let survival_toggle = ui::Toggle::new(true);
     world_panel.add(&survival_toggle);
-    let world_hint = ui::Label::new("Neue Welt erstellen oder einen Spielstand laden.");
+    let world_hint = ui::Label::new(t("Create a new world or load a saved one."));
     world_hint.set_text_color(0xFFD9C8AE);
     world_panel.add(&world_hint);
 
@@ -96,10 +97,10 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     worlds_scroll.add(&worlds_list);
 
     let new_world_name = ui::TextField::new();
-    new_world_name.set_placeholder("Name der neuen Welt");
+    new_world_name.set_placeholder(t("Name of the new world"));
     world_panel.add(&new_world_name);
 
-    let create_world_btn = ui::Button::new("Erstellen");
+    let create_world_btn = ui::Button::new(t("Create"));
     create_world_btn.set_color(0xFF7D5A32);
     world_panel.add(&create_world_btn);
 
@@ -107,35 +108,35 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     settings_panel.set_color(0xC419120B);
     overlay.add(&settings_panel);
 
-    let settings_title = ui::Label::new("Einstellungen");
+    let settings_title = ui::Label::new(t("Settings"));
     settings_title.set_font_size(24);
     settings_title.set_text_color(0xFFF5E8C8);
     settings_panel.add(&settings_title);
 
-    let graphics_label = ui::Label::new("Grafikqualitaet");
+    let graphics_label = ui::Label::new(t("Graphics quality"));
     graphics_label.set_text_color(0xFFE4D8C0);
     settings_panel.add(&graphics_label);
 
-    let graphics_drop = ui::DropDown::new("Schnell|Normal|Hoch");
+    let graphics_drop = ui::DropDown::new(t("Fast|Normal|High"));
     graphics_drop.set_selected_index(settings.graphics_quality_index());
     settings_panel.add(&graphics_drop);
 
-    let shadows_label = ui::Label::new("Schatten");
+    let shadows_label = ui::Label::new(t("Shadows"));
     shadows_label.set_text_color(0xFFE4D8C0);
     settings_panel.add(&shadows_label);
 
     let shadows_toggle = ui::Toggle::new(settings.shadows_enabled);
     settings_panel.add(&shadows_toggle);
 
-    let shadow_quality_label = ui::Label::new("Schattenqualitaet");
+    let shadow_quality_label = ui::Label::new(t("Shadow quality"));
     shadow_quality_label.set_text_color(0xFFE4D8C0);
     settings_panel.add(&shadow_quality_label);
 
-    let shadow_quality_drop = ui::DropDown::new("Weich|Normal|Scharf");
+    let shadow_quality_drop = ui::DropDown::new(t("Soft|Normal|Sharp"));
     shadow_quality_drop.set_selected_index(settings.shadow_quality_index());
     settings_panel.add(&shadow_quality_drop);
 
-    let apply_btn = ui::Button::new("Anwenden");
+    let apply_btn = ui::Button::new(t("Apply"));
     apply_btn.set_color(0xFF6A8B2F);
     settings_panel.add(&apply_btn);
 
@@ -276,7 +277,7 @@ pub fn refresh_world_list(ui: &MenuUi, worlds: &[WorldSummary]) {
     let mut content_h = 0u32;
 
     if worlds.is_empty() {
-        let empty = ui::Label::new("Noch keine Welten vorhanden.");
+        let empty = ui::Label::new(t("No worlds yet."));
         empty.set_size(420, 24);
         empty.set_margin(0, 8, 0, 0);
         empty.set_text_color(0xFFE8D4B6);
@@ -302,7 +303,7 @@ pub fn refresh_world_list(ui: &MenuUi, worlds: &[WorldSummary]) {
             sub.set_text_color(0xFFC7B79C);
             row.add(&sub);
 
-            let open_btn = ui::Button::new("Spielen");
+            let open_btn = ui::Button::new(t("Play"));
             open_btn.set_position(332, 10);
             open_btn.set_size(100, 34);
             open_btn.set_color(0xFF6A8B2F);
@@ -370,7 +371,7 @@ pub fn refresh_menu_state(s: &mut crate::state::GameState) {
     show_mode(&s.menu_ui, s.app_mode);
     apply_ingame_visibility(s);
     if s.app_mode == AppMode::WorldSelect {
-        set_status(&s.menu_ui, "Gib einen Namen ein und druecke Enter.");
+        set_status(&s.menu_ui, t("Enter a name and press Enter."));
         s.menu_ui.new_world_name.focus();
     }
 }
@@ -385,10 +386,10 @@ pub fn create_world_from_field(s: &mut crate::state::GameState) {
     {
         s.world_summaries = crate::save::load_world_summaries();
         s.menu_ui.new_world_name.set_text("");
-        set_status(&s.menu_ui, "Welt erstellt.");
+        set_status(&s.menu_ui, t("World created."));
         open_world(s, &summary.id);
     } else {
-        set_status(&s.menu_ui, "Welt konnte nicht erstellt werden.");
+        set_status(&s.menu_ui, t("The world could not be created."));
         s.menu_ui.new_world_name.focus();
     }
 }
@@ -401,13 +402,13 @@ pub fn apply_settings_from_controls(s: &mut crate::state::GameState) {
         .set_shadow_quality_from_index(s.menu_ui.shadow_quality_drop.selected_index());
     s.settings.save();
     crate::state::apply_settings(s);
-    set_status(&s.menu_ui, "Einstellungen gespeichert.");
+    set_status(&s.menu_ui, t("Settings saved."));
     refresh_menu_state(s);
 }
 
 pub fn open_world(s: &mut crate::state::GameState, world_id: &str) {
     let Some(snapshot) = crate::save::load_world(world_id) else {
-        set_status(&s.menu_ui, "Welt konnte nicht geladen werden.");
+        set_status(&s.menu_ui, t("The world could not be loaded."));
         return;
     };
 
@@ -425,7 +426,7 @@ fn apply_ingame_visibility(s: &mut crate::state::GameState) {
     s.mode_label.set_visible(in_game);
     s.mode_label.set_size(75, 18);
     s.mode_label
-        .set_text(if s.vitals.survival { "Survival" } else { "Fly" });
+        .set_text(if s.vitals.survival { t("Survival") } else { t("Fly") });
     s.shadow_label.set_visible(in_game);
     s.rt_label.set_visible(in_game);
     s.rt_toggle.set_visible(in_game);

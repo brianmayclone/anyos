@@ -132,7 +132,7 @@ pub fn fresh_world(seed: u32, survival: bool) -> WorldSnapshot {
 pub fn create_world(name: &str, seed: u32, survival: bool) -> Option<WorldSummary> {
     let trimmed = name.trim();
     let display_name = if trimmed.is_empty() {
-        "Neue Welt"
+        anyos_std::i18n::t("New world")
     } else {
         trimmed
     };

@@ -382,31 +382,35 @@ fn samples() -> Vec<Contact> {
         if !phone.is_empty() {
             c.phones.push(Labeled::new("cell", phone));
         }
-        c.groups = groups.iter().map(|g| String::from(*g)).collect();
+        // Older address books were created with the German names.
+        c.groups = groups.iter().map(|g| {
+            let old = t(g);
+            String::from(if app().groups.iter().any(|x| x.name == old) { old } else { g })
+        }).collect();
         c
     };
     let mut list = Vec::new();
-    let mut anna = mk("Anna", "Keller", "", "", "anna.keller@example.org", "+41 79 555 01 01", &["Familie"]);
+    let mut anna = mk("Anna", "Keller", "", "", "anna.keller@example.org", "+41 79 555 01 01", &["Family"]);
     anna.favorite = true;
     anna.birthday = "1988-04-12".into();
     anna.addresses.push(Address { label: "home".into(), street: "Seestrasse 12".into(), postal: "8500".into(), city: "Frauenfeld".into(), region: String::new(), country: "Schweiz".into() });
     anna.notes = "Sample contact.\nBirthday cake: lemon.".into();
     list.push(anna);
-    let mut paul = mk("Paul", "Keller", "", "", "paul@example.org", "+41 79 555 01 02", &["Familie"]);
+    let mut paul = mk("Paul", "Keller", "", "", "paul@example.org", "+41 79 555 01 02", &["Family"]);
     paul.phones.push(Labeled::new("home", "+41 52 555 01 03"));
     list.push(paul);
-    list.push(mk("Lena", "Meier", "", "", "lena.meier@example.com", "+41 78 555 02 01", &["Freunde"]));
-    let mut tom = mk("Tom", "Brunner", "", "", "tom.brunner@example.com", "+41 78 555 02 02", &["Freunde"]);
+    list.push(mk("Lena", "Meier", "", "", "lena.meier@example.com", "+41 78 555 02 01", &["Friends"]));
+    let mut tom = mk("Tom", "Brunner", "", "", "tom.brunner@example.com", "+41 78 555 02 02", &["Friends"]);
     tom.favorite = true;
     tom.urls.push(Labeled::new("", "https://example.com/tom"));
     list.push(tom);
-    list.push(mk("Sofia", "Rossi", "", "", "sofia.rossi@example.net", "+39 06 555 0199", &["Freunde"]));
-    let mut mia = mk("Mia", "Frei", "Nordwind AG", "Head of Design", "mia.frei@nordwind.example", "+41 44 555 03 01", &["Arbeit"]);
+    list.push(mk("Sofia", "Rossi", "", "", "sofia.rossi@example.net", "+39 06 555 0199", &["Friends"]));
+    let mut mia = mk("Mia", "Frei", "Nordwind AG", "Head of Design", "mia.frei@nordwind.example", "+41 44 555 03 01", &["Work"]);
     mia.phones.push(Labeled::new("work", "+41 44 555 03 00"));
     mia.addresses.push(Address { label: "work".into(), street: "Bahnhofplatz 3".into(), postal: "8001".into(), city: "Zürich".into(), region: String::new(), country: "Schweiz".into() });
     list.push(mia);
-    list.push(mk("Jonas", "Weber", "Nordwind AG", "Developer", "jonas.weber@nordwind.example", "", &["Arbeit"]));
-    list.push(mk("Elif", "Yilmaz", "Hafenwerk GmbH", "Project Manager", "e.yilmaz@hafenwerk.example", "+49 40 555 0123", &["Arbeit", "Freunde"]));
+    list.push(mk("Jonas", "Weber", "Nordwind AG", "Developer", "jonas.weber@nordwind.example", "", &["Work"]));
+    list.push(mk("Elif", "Yilmaz", "Hafenwerk GmbH", "Project Manager", "e.yilmaz@hafenwerk.example", "+49 40 555 0123", &["Work", "Friends"]));
     let mut org = Contact::default();
     org.kind = libcontacts::Kind::Organization;
     org.org = "Café Lindenhof".into();

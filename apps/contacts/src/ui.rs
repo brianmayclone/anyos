@@ -280,7 +280,7 @@ fn sidebar(s: &mut AppState, h: u32) {
         if g.name == "Auto" {
             continue;
         }
-        nav_item(s, y, &g.icon, g.color, &g.name, Some(g.count), Nav::Group(g.name.clone()));
+        nav_item(s, y, &g.icon, g.color, t(&g.name), Some(g.count), Nav::Group(g.name.clone()));
         y += 34;
         if y > h as i32 - 150 {
             break;
@@ -310,7 +310,7 @@ fn browse(s: &mut AppState, inner: u32, h: u32) {
     let title = match &s.nav {
         Nav::Favorites => String::from(t("Favorites")),
         Nav::Group(g) if g == "Auto" => String::from(t("Auto-learned")),
-        Nav::Group(g) => g.clone(),
+        Nav::Group(g) => String::from(t(g)),
         _ if !s.search.is_empty() => String::from(t("Search results")),
         _ => String::from(t("All Contacts")),
     };
@@ -537,7 +537,7 @@ fn detail(s: &AppState, pane: &ui::ScrollView, c: &Contact, dw: u32) {
         if g == "Auto" {
             continue;
         }
-        let gw = ui::measure_text(g, 1, 11).0 + 22;
+        let gw = ui::measure_text(t(g), 1, 11).0 + 22;
         if cx + gw as i32 > x0 + cw as i32 {
             break;
         }
@@ -545,7 +545,7 @@ fn detail(s: &AppState, pane: &ui::ScrollView, c: &Contact, dw: u32) {
         let chip = art::rounded(gw, 22, 11, (col & 0x00ffffff) | 0x33000000);
         chip.set_position(cx, y + 70);
         pane.add(&chip);
-        let l = text(g, cx, y + 71, gw, 11, col | 0xff000000, true);
+        let l = text(t(g), cx, y + 71, gw, 11, col | 0xff000000, true);
         l.set_text_align(ui::TEXT_ALIGN_CENTER);
         l.set_size(gw, 20);
         pane.add(&l);
@@ -803,7 +803,7 @@ fn editor(s: &mut AppState, pane: &ui::ScrollView, dw: u32) {
     let mut gx = x0;
     for g in groups.iter().filter(|g| g.name != "Auto") {
         let on = ed.groups.iter().any(|x| x.eq_ignore_ascii_case(&g.name));
-        let gw = ui::measure_text(&g.name, 1, 12).0 + 26;
+        let gw = ui::measure_text(t(&g.name), 1, 12).0 + 26;
         if gx + gw as i32 > x0 + cw as i32 {
             gx = x0;
             y += 34;
@@ -812,7 +812,7 @@ fn editor(s: &mut AppState, pane: &ui::ScrollView, dw: u32) {
         let bg = art::rounded(gw, 26, 13, if on { col } else { tc.control_hover });
         bg.set_position(gx, y);
         pane.add(&bg);
-        let l = text(&g.name, gx, y + 3, gw, 12, if on { 0xffffffff } else { tc.text }, true);
+        let l = text(t(&g.name), gx, y + 3, gw, 12, if on { 0xffffffff } else { tc.text }, true);
         l.set_text_align(ui::TEXT_ALIGN_CENTER);
         l.set_size(gw, 22);
         let name = g.name.clone();

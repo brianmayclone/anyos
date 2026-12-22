@@ -92,9 +92,7 @@ fn main() {
     btn_save_as.set_tooltip(i18n::t("Save As"));
 
     // Separator
-    let sep = toolbar.add_icon_button("");
-    sep.set_size(2, 28);
-    sep.set_color(0xFF555555);
+    toolbar.add_separator();
 
     let btn_cut = toolbar.add_icon_button("");
     btn_cut.set_size(34, 34);

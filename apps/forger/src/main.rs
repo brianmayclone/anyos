@@ -161,7 +161,7 @@ fn main() {
         }
     }
 
-    let mode_label = libanyui_client::Label::new("Fly");
+    let mode_label = libanyui_client::Label::new(anyos_std::i18n::t("Fly"));
     mode_label.set_position(12, 9);
     mode_label.set_size(32, 18);
     mode_label.set_text_color(0xFFFFFFFF);
@@ -178,7 +178,7 @@ fn main() {
     });
     window.add(&mode_toggle);
 
-    let shadow_label = libanyui_client::Label::new("Shadow");
+    let shadow_label = libanyui_client::Label::new(anyos_std::i18n::t("Shadows"));
     shadow_label.set_position(88, 9);
     shadow_label.set_size(56, 18);
     shadow_label.set_text_color(0xFFFFFFFF);
@@ -203,7 +203,7 @@ fn main() {
     let rt_toggle = libanyui_client::Toggle::new(false);
     rt_toggle.set_position(216, 6);
     rt_toggle.set_enabled(renderer.reflections_available());
-    rt_toggle.set_tooltip("Wasserspiegelungen per Shader");
+    rt_toggle.set_tooltip(anyos_std::i18n::t("Water reflections by shader"));
     rt_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.renderer.set_reflections(e.checked);

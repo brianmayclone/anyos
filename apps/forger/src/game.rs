@@ -199,9 +199,10 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         s.sun_debug_label.set_visible(s.canvas_w >= 644);
         s.sun_debug_label.set_position(s.canvas_w as i32 - 178, 9);
         s.sun_debug_label.set_text(&alloc::format!(
-            "{:02}:{:02}     E   Inventar",
+            "{:02}:{:02}     {}",
             sun.hour,
-            sun.minute
+            sun.minute,
+            anyos_std::i18n::t("E   Inventory")
         ));
     }
 
@@ -332,6 +333,6 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
 fn selected_block_name(inventory: &Inventory) -> &'static str {
     inventory
         .selected_block()
-        .map(|block_id| block::BLOCK_NAMES[block_id as usize])
-        .unwrap_or("Hands")
+        .map(|block_id| anyos_std::i18n::t(block::BLOCK_NAMES[block_id as usize]))
+        .unwrap_or(anyos_std::i18n::t("Hands"))
 }
