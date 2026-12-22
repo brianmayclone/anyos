@@ -443,6 +443,14 @@ u32 wxe_button_dialog_code(u32 hwnd) {
     return code;
 }
 
+const u16 *wxe_builtin_name(u32 h) {
+    enter();
+    Owner *owner = find_window(h);
+    const u16 *name = owner ? owner->info.builtin_name : NULL;
+    leave();
+    return name;
+}
+
 int wxe_richedit_target(u32 h) {
     enter();
     Owner *owner = find_window(h);

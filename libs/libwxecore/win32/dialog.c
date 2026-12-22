@@ -131,6 +131,26 @@ static int rich_edit_class(u32 cls, int wide) {
     return 0;
 }
 
+// Do not retain pointers into the application or its temporary template.
+static const u16 *builtin_name(u32 cls, int wide) {
+    static const u16 *const names[] = {
+        L"Button", L"Edit", L"Static", L"ListBox", L"ScrollBar", L"ComboBox",
+        L"RichEdit20A", L"RichEdit20W", L"RICHEDIT50W"
+    };
+    if (cls <= 65535) return cls >= 0x80 && cls <= 0x85 ? names[cls - 0x80] : NULL;
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; ++i) {
+        for (unsigned j = 0; ; ++j) {
+            unsigned c = wide ? ((const u16 *)cls)[j] : ((const u8 *)cls)[j];
+            unsigned expected = names[i][j];
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (expected >= 'A' && expected <= 'Z') expected += 32;
+            if (c != expected) break;
+            if (!c) return names[i];
+        }
+    }
+    return NULL;
+}
+
 static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
                          u32 parent, u32 menu, u32 instance, u32 arg) {
     u32 h =
@@ -140,7 +160,8 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
-    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0, 0, 0};
+    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0, 0, 0, NULL};
+    if (!proc) binding.builtin_name = builtin_name(cls, wide);
     binding.button = !proc && is_button(cls, wide);
     binding.rich_edit = !proc && rich_edit_class(cls, wide);
     u32 icon = 0;
@@ -316,6 +337,7 @@ int WIN(SetDlgItemTextA, 12) SetDlgItemTextA(u32 hwnd, int id, const char *s) {
 int WIN(EnableWindow, 8) EnableWindow(u32 hwnd, int value) { return wxe_call(0x147, hwnd, value, 0, 0); }
 int WIN(IsWindowEnabled, 4) IsWindowEnabled(u32 hwnd) { return wxe_call(0x148, hwnd, 0, 0, 0); }
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) { return wxe_call(0x117, hwnd, show, 0, 0); }
+u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
     u32 old = wxe_call(0x126, hwnd, 0, 0, 0);
     if (active && wxe_dialog_target(active->hwnd, hwnd))
@@ -618,7 +640,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!window)
         return -1;
     s->hwnd = window;
-    WindowInfo binding = {U(forward), instance, parent, 0, f->style, f->extended, U(s->proc), 0, 0, 0};
+    WindowInfo binding = {U(forward), instance, parent, 0, f->style, f->extended, U(s->proc), 0, 0, 0, L"#32770"};
     if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);
@@ -846,6 +868,7 @@ int WIN(SendDlgItemMessageA, 20) SendDlgItemMessageA(u32 hwnd, int id, u32 msg, 
 }
 
 int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
+    if (!hwnd) { SetLastError(1400); return 0; }
     Session *s = dialog_for(hwnd);
     if (s && (s == &modeless || s->parent)) {
         if (s->done) return 0;

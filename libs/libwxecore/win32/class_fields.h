@@ -127,10 +127,13 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
     }
     u16 name[256];
     int length = 0;
-    lock();
-    u32 atom = WxeWindowClassAtom(hwnd, 1);
-    u32 index = atom - FIRST_ATOM;
     const u16 *source = NULL;
+#ifdef _M_IX86
+    source = wxe_builtin_name(hwnd);
+#endif
+    lock();
+    u32 atom = source ? 0 : WxeWindowClassAtom(hwnd, 1);
+    u32 index = atom - FIRST_ATOM;
     if (atom == 0x82) source = L"Static";
     else if (index < COUNT && classes[index].wc.proc) source = classes[index].name;
     if (source) {

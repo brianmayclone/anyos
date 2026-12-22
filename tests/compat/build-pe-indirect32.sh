@@ -14,7 +14,7 @@ def kernel32 ExitProcess@4 GetModuleHandleW@4 GetProcessHeap@0 HeapAlloc@12 Heap
 def user32 CreateDialogIndirectParamA@20 CreateDialogIndirectParamW@20 \
     DialogBoxIndirectParamA@20 DialogBoxIndirectParamW@20 GetDlgItem@8 \
     GetWindowTextW@12 EndDialog@8 DestroyWindow@4 IsWindow@4 IsIconic@4 IsZoomed@4 \
-    RegisterClassExW@4 DefWindowProcW@16 CreateWindowExW@48 GetParent@4
+    RegisterClassExW@4 DefWindowProcW@16 CreateWindowExW@48 GetParent@4 GetFocus@0 SetFocus@4 GetClassNameA@12 GetClassNameW@12
 clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_indirect32.c" -o "$work/client.obj"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console \

@@ -24,6 +24,10 @@ API uint16_t RegisterClassExW(const U *);
 API U DefWindowProcW(U, U, U, U);
 API U CreateWindowExW(U, const uint16_t *, const uint16_t *, U, int, int, int, int, U, U, U, U);
 API U GetParent(U);
+API U GetFocus(void);
+API U SetFocus(U);
+API int GetClassNameA(U, char *, int);
+API int GetClassNameW(U, uint16_t *, int);
 
 static _Alignas(4) uint16_t dialog[] = {
     0, 0x80c8, 0, 0, 1, 0, 0, 160, 80, // WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -42,6 +46,10 @@ static int __stdcall callback(U h, U msg, U w, U l) {
         child = GetDlgItem(h, 42);
         if (!child || child != w) ExitProcess(base + 2);
         uint16_t text[8];
+        char cls[8];
+        if (GetClassNameA(child, cls, 8) != 6 || cls[0] != 'B' || cls[5] != 'n' || cls[6]) ExitProcess(71);
+        if (GetClassNameW(child, text, 4) != 3 || text[2] != 't' || text[3]) ExitProcess(72);
+        if (GetClassNameW(h, text, 8) != 6 || text[0] != '#' || text[5] != '0') ExitProcess(73);
         if (GetWindowTextW(child, text, 8) != 2 || text[0] != 'O' || text[1] != 'K' || text[2])
             ExitProcess(base + 3);
         state = 1;
@@ -75,6 +83,7 @@ void mainCRTStartup(void) {
                              : CreateDialogIndirectParamW(instance, dialog, 0, callback, param);
             if (!h || window != h || state != 1 || !IsWindow(h) || !IsWindow(child))
                 ExitProcess(base + 6);
+            if (DestroyWindow(0) || !IsWindow(h) || state != 1) ExitProcess(74);
             if (!DestroyWindow(h)) ExitProcess(base + 7);
         } else {
             int result = base == 30 ? DialogBoxIndirectParamA(instance, dialog, 0, callback, param)
@@ -97,6 +106,8 @@ void mainCRTStartup(void) {
                          : CreateDialogIndirectParamW(instance, dialog, owner, callback, param);
         if (!h || window != h || state != 1 || !IsWindow(h) || !IsWindow(child))
             ExitProcess(base + 6);
+        SetFocus(child);
+        if (GetFocus() != child) ExitProcess(base + 3);
         if (GetParent(h) != owner || GetParent(child) != h) ExitProcess(base + 4);
         // First close the popup and reuse its owner. Then close the owner first.
         if (!DestroyWindow(base == 50 ? h : owner)) ExitProcess(base + 7);
