@@ -138,7 +138,7 @@ u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
 }
 
 int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx, int sy, u32 op) {
-    if (op != 0x00cc0020) { // SRCCOPY
+    if (op != 0xcc0020 && op != 0x8800c6 && op != 0xee0086 && op != 0x660046) {
         SetLastError(50);
         return 0;
     }
@@ -157,13 +157,31 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     int l = max_i(0, max_i(-x, -sx)), r = min_i(w, min_i(dw - x, sw - sx));
     int t = max_i(0, max_i(-y, -sy)), b = min_i(h, min_i(dh - y, sh - sy));
     if (l >= r || t >= b) return 1;
+    extern int wxe_bitmap_mono(u32);
+    Context *source = context(src);
+    int sm = wxe_bitmap_mono(source->bitmap), dm = wxe_bitmap_mono(d->bitmap);
     // Overlapping copies read the original pixels even for self-blits.
     int reverse = to == from && y > sy;
     for (int i = 0; i < b - t; ++i) {
         int row_index = reverse ? b - 1 - i : t + i;
         u32 *out = to + (y + row_index) * dw + (x + l);
         const u32 *in = from + (sy + row_index) * sw + (sx + l);
-        __builtin_memmove(out, in, (r - l) * sizeof(*out));
+        if (sm == dm && op == 0xcc0020) {
+            __builtin_memmove(out, in, (r - l) * sizeof(*out));
+            continue;
+        }
+        for (int j = 0; j < r - l; ++j) {
+            int k = to == from && x > sx ? r - l - j - 1 : j;
+            u32 v = in[k];
+            if (sm && !dm)
+                v = 0xff000000 | swap_rb((v & 0xffffff) ? d->background : d->text);
+            if (!sm && dm)
+                v = swap_rb(v) == source->background ? 0xffffffff : 0xff000000;
+            if (op == 0x8800c6) v &= out[k]; // SRCAND
+            if (op == 0xee0086) v |= out[k]; // SRCPAINT
+            if (op == 0x660046) v ^= out[k]; // SRCINVERT
+            out[k] = v | 0xff000000;
+        }
     }
     if (!d->local_pixels) wxe_dc_dirty(dst);
     return 1;

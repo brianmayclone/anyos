@@ -37,7 +37,9 @@ int wxe_bitmap_info(u32 h, int size, u8 *out) {
     Icon *image = bitmap_ref(h, 0);
     if (!image)
         return 0;
-    u32 info[6] = {0, image->width, image->height, 4 * image->width, 0x200001, 0};
+    u32 depth = image->bitmap_depth ? image->bitmap_depth : 32;
+    u32 stride = ((image->width * depth + 15) / 16) * 2;
+    u32 info[6] = {0, image->width, image->height, stride, (depth << 16) | 1, 0};
     release(image);
     if (out && size < (int)sizeof(info)) {
         SetLastError(122);
@@ -77,7 +79,16 @@ static u32 publish_bitmap(Icon *image) {
     return 0;
 }
 
-u32 wxe_create_bitmap(u32 w, u32 h) {
+u32 WIN(CreateBitmap, 20) CreateBitmap(u32 w, u32 h, u32 planes, u32 depth, const u8 *bits) {
+    if (planes != 1 || (depth != 1 && depth != 24 && depth != 32) ||
+        (int)w < 0 || (int)h < 0) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!w || !h) {
+        w = h = depth = 1;
+        bits = NULL;
+    }
     if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216) {
         SetLastError(87);
         return 0;
@@ -87,9 +98,35 @@ u32 wxe_create_bitmap(u32 w, u32 h) {
         SetLastError(8);
         return 0;
     }
-    *image = (Icon){w, h, 1, 0};
-    for (u32 i = 0; i < w * h; ++i) image->pixels[i] = 0xff000000;
+    *image = (Icon){w, h, 1, {.bitmap_depth = depth}};
+    // Unlike DIBs, DDB scan lines are top-down and WORD aligned.
+    u32 stride = ((w * depth + 15) / 16) * 2;
+    for (u32 y = 0; y < h; ++y) {
+        const u8 *row = bits ? bits + y * stride : NULL;
+        for (u32 x = 0; x < w; ++x) {
+            u32 rgb = 0;
+            if (row && depth == 1) {
+                if (row[x / 8] & (0x80 >> (x % 8))) rgb = 0xffffff;
+            } else if (row) {
+                const u8 *p = row + x * (depth / 8);
+                rgb = word(p) | p[2] << 16;
+            }
+            image->pixels[y * w + x] = 0xff000000 | rgb;
+        }
+    }
     return publish_bitmap(image);
+}
+
+u32 wxe_create_bitmap(u32 w, u32 h) {
+    return CreateBitmap(w, h, 1, 32, NULL);
+}
+
+int wxe_bitmap_mono(u32 h) {
+    lock();
+    Slot *s = &bitmaps[h & 127];
+    int mono = h && s->handle == h && s->image->bitmap_depth == 1;
+    unlock();
+    return mono;
 }
 
 // CBM_INIT supplies a BITMAPINFO and a separate, DWORD-aligned row array.

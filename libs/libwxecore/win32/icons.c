@@ -21,7 +21,11 @@ static u32 word(const u8 *p) { return p[0] | p[1] << 8; }
 static u32 dword(const u8 *p) { return word(p) | word(p + 2) << 16; }
 
 typedef struct {
-    u32 width, height, refs, cursor_shape;
+    u32 width, height, refs;
+    union {
+        u32 cursor_shape;
+        u32 bitmap_depth; // Only the separate bitmap handle table uses this field.
+    };
     u32 pixels[];
 } Icon;
 typedef struct {
