@@ -60,7 +60,8 @@ enum {
     BASE = 0x53000000,
     MAX_PATH_UNITS = 480,
     PAGE_KEYS = 64,
-    SLOTS = 16 * PAGE_KEYS,
+    PAGES = 1024,
+    SLOTS = PAGES * PAGE_KEYS, // Leaves 256 generations per handle value.
     LIMIT = 1024 * 1024
 };
 #define MACHINE 0x80000002u
@@ -80,7 +81,8 @@ typedef struct {
 // pages on demand. Published pages stay put until process exit so a racing
 // lookup/close only needs to synchronize access to its own slot.
 static KeySlot initial[PAGE_KEYS];
-static KeySlot *pages[SLOTS / PAGE_KEYS] = {initial};
+static KeySlot *pages[PAGES] = {initial};
+static unsigned used[PAGES]; // Open keys, so that a search skips full pages.
 static unsigned sequence;
 
 static KeySlot *page_at(unsigned page, int create) {
@@ -157,7 +159,9 @@ static int publish(const Key *key, Handle *out) {
     // One immutable starting offset per scan. Two concurrent publishers
     // must not take alternate numbers from a shared counter and miss holes.
     unsigned start = __atomic_fetch_add(&sequence, 1, __ATOMIC_RELAXED);
-    for (unsigned p = 0; p < SLOTS / PAGE_KEYS; p++) {
+    for (unsigned p = 0; p < PAGES; p++) {
+        if (__atomic_load_n(&used[p], __ATOMIC_RELAXED) >= PAGE_KEYS)
+            continue;
         KeySlot *page = page_at(p, 1);
         if (!page)
             return 8; // ERROR_NOT_ENOUGH_MEMORY
@@ -170,6 +174,7 @@ static int publish(const Key *key, Handle *out) {
                 continue;
             unsigned id = BASE + slot->generation + p * PAGE_KEYS + index;
             slot->generation = (slot->generation + SLOTS) & 0xffffff;
+            __atomic_fetch_add(&used[p], 1, __ATOMIC_RELAXED);
             copy(&slot->key, key, sizeof *key);
             __atomic_store_n(&slot->id, id, __ATOMIC_RELEASE);
             *out = id;
@@ -212,6 +217,7 @@ long API(RegCloseKey, 4) RegCloseKey(Handle h) {
         expected = (unsigned)h;
         __asm__ volatile("pause");
     }
+    __atomic_fetch_sub(&used[(h % SLOTS) / PAGE_KEYS], 1, __ATOMIC_RELAXED);
     close_cursors(h, NULL, 0);
     signal_watches(h, 0, NULL, 0);
     return 0;

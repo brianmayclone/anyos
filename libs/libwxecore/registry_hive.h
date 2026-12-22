@@ -588,7 +588,7 @@ long API(RegCopyTreeW, 12) RegCopyTreeW(Handle source, const Unit *name, Handle 
 // Open handles follow a renamed key.
 static void retarget_handles(const Unit *old, unsigned units, const Unit *path) {
     unsigned length = path_units(path);
-    for (unsigned p = 0; p < SLOTS / PAGE_KEYS; ++p) {
+    for (unsigned p = 0; p < PAGES; ++p) {
         KeySlot *page = page_at(p, 0);
         for (unsigned i = 0; page && i < PAGE_KEYS; ++i) {
             unsigned id = __atomic_load_n(&page[i].id, __ATOMIC_ACQUIRE);

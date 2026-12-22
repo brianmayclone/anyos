@@ -102,7 +102,7 @@ static void check_writes(void) {
         RegDeleteKeyW(user, path)) ExitProcess(16);
 }
 
-enum { COUNT = 512 };
+enum { COUNT = 5000 }; // Office publishes with thousands of open keys.
 static H handles[COUNT];
 
 void mainCRTStartup(void) {
