@@ -30,6 +30,7 @@ struct _device {
 	struct pci_map map[6];
 	uint32_t saved[16];
 	bool has_saved;
+	size_t rom_bytes;
 };
 static struct devclass classes[16] = { { "root" }, { "pci" }, { "function" } };
 static struct _device *functions, *buses;
@@ -298,9 +299,35 @@ bool pci_device_is_present(struct pci_dev *pdev)
 {
 	return get(pdev->dev.bsddev, PCIR_VENDOR, 2) == pdev->vendor;
 }
-/* Discrete cards have their firmware image behind the ROM register. */
-void *linuxkpi_pci_map_rom(struct pci_dev *pdev, size_t *bytes) { return NULL; }
-void linuxkpi_pci_unmap_rom(struct pci_dev *pdev, void *rom) {}
+/* The firmware image of a card. Its register stays enabled only meanwhile. */
+void *linuxkpi_pci_map_rom(struct pci_dev *pdev, size_t *bytes)
+{
+	device_t dev = pdev->dev.bsddev;
+	uint32_t old = get(dev, PCIR_BIOS, 4);
+	uint64_t address = old & PCIM_BIOS_ADDR_MASK;
+	if (address == 0)
+		return NULL;
+	set(dev, PCIR_BIOS, PCIM_BIOS_ADDR_MASK, 4);
+	uint32_t mask = get(dev, PCIR_BIOS, 4) & PCIM_BIOS_ADDR_MASK;
+	set(dev, PCIR_BIOS, address | PCIM_BIOS_ENABLE, 4);
+	*bytes = -mask;
+	/* Firmware that gave it no address leaves the value of this very test. */
+	const volatile uint8_t *rom = mask != 0 && address != mask ? ak_map_range(address, *bytes, AK_UNCACHED) : NULL;
+	if (rom != NULL && (rom[0] != 0x55 || rom[1] != 0xaa)) {
+		ak_unmap((void *)rom, *bytes);
+		rom = NULL;
+	}
+	if (rom == NULL)
+		set(dev, PCIR_BIOS, old, 4);
+	dev->rom_bytes = *bytes;
+	return (void *)rom;
+}
+void linuxkpi_pci_unmap_rom(struct pci_dev *pdev, void *rom)
+{
+	device_t dev = pdev->dev.bsddev;
+	ak_unmap(rom, dev->rom_bytes);
+	set(dev, PCIR_BIOS, get(dev, PCIR_BIOS, 4) & ~PCIM_BIOS_ENABLE, 4);
+}
 
 /* ---- Linux devices ---- */
 

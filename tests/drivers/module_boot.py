@@ -75,6 +75,7 @@ def main():
     parser.add_argument("--test", choices=TESTS, default="services")
     parser.add_argument("--file", action="append", default=[], metavar="SOURCE=TARGET")
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
+    parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
     parser.add_argument("--memory", type=int, default=2048, help="MiB")
     parser.add_argument("--expect", default="MODTEST PASS", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
@@ -97,6 +98,8 @@ def main():
             args.device += ["edu", "pci-testdev,membar=32G"]
         for device in args.device:
             command += ["-device", device]
+        for table in args.acpi:
+            command += ["-acpitable", f"file={table}"]
         attach = vm_preview.standalone_monitor(command)
         start = time.monotonic()
         with vm_process(command) as vm:

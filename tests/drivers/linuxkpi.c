@@ -31,6 +31,7 @@
 #include <linux/ww_mutex.h>
 #include <linux/xarray.h>
 #include <asm/fpu/api.h>
+#include <asm/processor.h>
 #include <anyos_module.h>
 
 static int failures;
@@ -274,10 +275,21 @@ static void others(void)
 		pci_dev_put(bridge);
 	}
 
+	struct pci_dev *screen = pci_get_base_class(PCI_BASE_CLASS_DISPLAY, NULL);
+	CHECK(screen != NULL && pci_resource_len(screen, 0) != 0);
+	size_t bytes = 0;
+	const uint8_t *rom = screen != NULL ? pci_map_rom(screen, &bytes) : NULL;
+	printf("MODTEST ROM %p, %zu bytes\n", rom, bytes);
+	if (rom != NULL) {
+		CHECK(rom[0] == 0x55 && rom[1] == 0xaa && bytes >= 32768);
+		pci_unmap_rom(screen, (void *)rom);
+	}
+
 	ktime_t start = ktime_get();
 	udelay(200);
 	CHECK(ktime_us_delta(ktime_get(), start) >= 199);
 
+	CHECK(boot_cpu_has(X86_FEATURE_HYPERVISOR)); /* amdgpu has to notice */
 	uint32_t rounding = 0;
 	kernel_fpu_begin();
 	__asm __volatile("cvtsi2sd %0, %%xmm3; sqrtsd %%xmm3, %%xmm3" : : "r"(144));
