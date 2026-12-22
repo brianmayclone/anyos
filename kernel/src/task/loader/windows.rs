@@ -357,6 +357,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
         result.entry
     );
 
+    if inherited.is_none() {
+        super::inherit_environment(pd_phys);
+    }
     super::apply_spawn_stdio(tid, stdio);
     if let Some((files, _)) = inherited {
         files.install(tid);

@@ -891,6 +891,9 @@ fn load_and_run_with_args_x86_64(
 
     // Linux userspace probes terminal state very early (isatty/ioctl TCGETS).
     // Attach PTY stdio before wake so bash/readline never observes legacy fds.
+    if !android {
+        super::inherit_environment(pd_phys);
+    }
     super::apply_spawn_stdio(tid, stdio);
     if let Some(files) = files {
         files.install(tid);

@@ -1057,23 +1057,6 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             if let Some(slot) = admission {
                 slot.publish(tid);
             }
-            // Inherit parent's cwd — but NOT for .app bundles, which already
-            // had their CWD set from Info.conf inside load_and_run_with_args.
-            if !path.ends_with(".app") {
-                let mut cwd_buf = [0u8; 512];
-                let cwd_len = crate::task::scheduler::current_thread_cwd(&mut cwd_buf);
-                if cwd_len > 0 {
-                    if let Ok(cwd) = core::str::from_utf8(&cwd_buf[..cwd_len]) {
-                        crate::task::scheduler::set_thread_cwd(tid, cwd);
-                    }
-                }
-            }
-            // Inherit parent's environment variables
-            if let Some(parent_pd) = crate::task::scheduler::current_thread_page_directory() {
-                if let Some(child_pd) = crate::task::scheduler::thread_page_directory(tid) {
-                    crate::task::env::clone_env(parent_pd.0, child_pd.0);
-                }
-            }
             crate::debug_println!("sys_spawn: returning TID={}", tid);
             tid
         }
@@ -1106,11 +1089,6 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
     match crate::task::loader::load_and_run_linux_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
             crate::task::scheduler::set_thread_cwd(tid, "/");
-            if let Some(parent_pd) = crate::task::scheduler::current_thread_page_directory() {
-                if let Some(child_pd) = crate::task::scheduler::thread_page_directory(tid) {
-                    crate::task::env::clone_env(parent_pd.0, child_pd.0);
-                }
-            }
             tid
         }
         Err(e) => {
@@ -1198,11 +1176,6 @@ pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
 
     match crate::task::loader::load_and_run_windows_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
-            if let Some(parent_pd) = crate::task::scheduler::current_thread_page_directory() {
-                if let Some(child_pd) = crate::task::scheduler::thread_page_directory(tid) {
-                    crate::task::env::clone_env(parent_pd.0, child_pd.0);
-                }
-            }
             tid
         }
         Err(e) => {

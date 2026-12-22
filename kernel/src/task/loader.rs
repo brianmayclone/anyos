@@ -896,6 +896,14 @@ impl SpawnStdio {
     };
 }
 
+/// Give a blocked child the environment of its creator. Must run before the
+/// child is woken: programs read LANG and HOME in their first instructions.
+pub(crate) fn inherit_environment(child: crate::memory::address::PhysAddr) {
+    if let Some(parent) = crate::task::scheduler::current_thread_page_directory() {
+        crate::task::env::clone_env(parent.as_u64(), child.as_u64());
+    }
+}
+
 pub(crate) fn apply_spawn_stdio(tid: u32, stdio: SpawnStdio) {
     if stdio.stdout_pipe != 0 {
         crate::task::scheduler::set_thread_stdout_pipe(tid, stdio.stdout_pipe);
@@ -1277,6 +1285,14 @@ fn load_and_run_with_args_abi_stdio(
     // Set CWD for .app bundle processes
     if let Some(ref cwd) = bundle_cwd {
         crate::task::scheduler::set_thread_cwd(tid, cwd);
+    } else if !path.ends_with(".app") {
+        let mut buf = [0u8; 512];
+        let len = crate::task::scheduler::current_thread_cwd(&mut buf);
+        if let Some(cwd) = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()) {
+            if !cwd.is_empty() {
+                crate::task::scheduler::set_thread_cwd(tid, cwd);
+            }
+        }
     }
 
     // Set capabilities: .app bundles use Info.conf intersected with stored permissions,
@@ -1368,7 +1384,9 @@ fn load_and_run_with_args_abi_stdio(
         files.install(tid);
     }
 
-    // All setup complete (CR3, pending data, args, CWD, caps). Now make the thread runnable.
+    inherit_environment(pd_phys);
+
+    // All setup complete (CR3, pending data, args, CWD, environment, caps). Now make the thread runnable.
     crate::task::scheduler::wake_thread(tid);
 
     Ok(tid)
