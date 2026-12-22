@@ -82,7 +82,8 @@ repeated a short check with 67 applications at `e7578b872` and again with
 the window management change `39bc81a29`: install through
 LXE APT, open, watch for crashes and close. The guests used four KVM vCPUs,
 standard VGA without 3D and 3 GiB or 8 GiB RAM. This does not repeat the
-workflows above.
+workflows above. A repeat with 4 GiB RAM after the timer change `4f5454e0d`
+gave the same result.
 
 | Result | Applications |
 |---|---|
