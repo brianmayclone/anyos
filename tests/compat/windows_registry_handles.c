@@ -21,6 +21,7 @@ API long __stdcall RegQueryValueExW(H, const W *, unsigned *, unsigned *, void *
 API long __stdcall RegDeleteValueW(H, const W *);
 API long __stdcall RegCreateKeyExW(H, const W *, unsigned, W *, unsigned, unsigned, void *, H *, unsigned *);
 API long __stdcall RegDeleteKeyW(H, const W *);
+API long __stdcall RegDeleteKeyExW(H, const W *, unsigned, unsigned);
 
 #ifdef _WIN64
 API H CreateEventW(void *, int, int, const W *);
@@ -102,6 +103,34 @@ static void check_writes(void) {
         RegDeleteKeyW(user, path)) ExitProcess(16);
 }
 
+// A key opened below a handle of the other registry view is the one that a
+// direct open in that view finds.
+static void check_views(void) {
+    const H machine = 0x80000002u;
+    const W *name = L"WXEViewProbe", *path = L"Software\\WXEViewProbe";
+    H software, wide, narrow, direct;
+    unsigned value = 64, size = 4;
+    if (RegOpenKeyExW(machine, L"Software", 0, 0x100 | 0x20019, &software) ||
+        RegCreateKeyExW(software, name, 0, 0, 0, 0x100 | 6, 0, &wide, 0) ||
+        RegSetValueExW(wide, L"Bits", 0, 4, &value, 4) ||
+        RegCreateKeyExW(software, name, 0, 0, 0, 0x200 | 7, 0, &narrow, 0) ||
+        RegQueryValueExW(narrow, L"Bits", 0, 0, &value, &size) != 2)
+        ExitProcess(30);
+    value = 32;
+    if (RegSetValueExW(narrow, L"Bits", 0, 4, &value, 4) ||
+        RegOpenKeyExW(machine, path, 0, 0x100 | 1, &direct))
+        ExitProcess(31);
+    for (unsigned view = 64;; view = 32) {
+        size = 4;
+        if (RegQueryValueExW(direct, L"Bits", 0, 0, &value, &size) || value != view || RegCloseKey(direct))
+            ExitProcess(view);
+        if (view == 32) break;
+        if (RegOpenKeyExW(machine, path, 0, 0x200 | 1, &direct)) ExitProcess(33);
+    }
+    if (RegDeleteKeyExW(machine, path, 0x100, 0) || RegDeleteKeyExW(machine, path, 0x200, 0) ||
+        RegCloseKey(wide) || RegCloseKey(narrow) || RegCloseKey(software)) ExitProcess(34);
+}
+
 enum { COUNT = 5000 }; // Office publishes with thousands of open keys.
 static H handles[COUNT];
 
@@ -130,5 +159,6 @@ void mainCRTStartup(void) {
         if (RegCloseKey(handles[i]) || RegCloseKey(handles[i]) != 6)
             ExitProcess(5);
     check_writes();
+    check_views();
     ExitProcess(0);
 }

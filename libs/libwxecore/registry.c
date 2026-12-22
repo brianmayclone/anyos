@@ -399,8 +399,12 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
     if ((create && key.package) || (!*name && !root_id(h) && (access & 15 & ~key.access)))
         return DENIED;
     if (access & 0x300) {
-        if (*key.path && key.view != (access & 0x300))
-            return INVALID;
+        // Another view than the parent's names the same place over there.
+        if (*key.path && key.view != (access & 0x300) && key.root == MACHINE) {
+            key.path[ROOT_UNITS + 9] = access & VIEW_64 ? '6' : '3';
+            if (create && !key.path[ROOT_UNITS + 10] && (err = directory(key.path)))
+                return err;
+        }
         key.view = access & 0x300;
     }
     key.access = access;
