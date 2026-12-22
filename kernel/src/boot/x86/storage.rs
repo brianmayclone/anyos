@@ -82,6 +82,8 @@ pub(super) fn init_storage_and_userspace(
     #[cfg(not(test))]
     drivers::network::wlan::inspect_installed(acpi_info.as_ref());
     crate::drivers::rsod::stage(&"External drivers");
+    #[cfg(not(test))]
+    drivers::nt::start();
     drivers::kdrv::probe_external_drivers();
     crate::drivers::rsod::stage(&"User accounts and input");
     task::users::init();

@@ -40,6 +40,14 @@ pub(super) struct PciDriverEntry {
     pub specificity: u8,
 }
 
+/// A built-in driver names this exact device. It may serve the device
+/// without a binding, as the random number source does.
+pub(super) fn has_exact_driver(dev: &PciDevice) -> bool {
+    PCI_DRIVER_TABLE.iter().any(|entry| {
+        !matches!(entry.match_rule, PciMatch::Class { .. }) && matches_pci(&entry.match_rule, dev)
+    })
+}
+
 pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
     match rule {
         PciMatch::Predicate(matches) => matches(dev),

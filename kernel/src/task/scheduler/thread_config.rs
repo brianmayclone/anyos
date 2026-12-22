@@ -46,6 +46,26 @@ pub fn set_thread_user_info(tid: u32, pd: PhysAddr, brk: u64) {
     }
 }
 
+/// Give the current kernel thread its own view of the lower half. The kernel
+/// half is shared. The page directory must stay valid while the thread runs.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_kernel_thread_page_table(pd: PhysAddr) {
+    let cpu_id = get_cpu_id();
+    // The guard also keeps this thread on the CPU until CR3 matches.
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    let Some(idx) = sched.current_idx(cpu_id) else { return };
+    let thread = &mut sched.threads[idx];
+    if thread.is_user || thread.page_directory.is_some() {
+        return;
+    }
+    thread.context.set_page_table(pd.as_u64());
+    thread.context.checksum = thread.context.compute_checksum();
+    unsafe {
+        core::arch::asm!("mov cr3, {}", in(reg) pd.as_u64(), options(nostack, preserves_flags));
+    }
+}
+
 /// Set the ABI personality for a thread.
 pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
     let cpu_id = get_cpu_id();

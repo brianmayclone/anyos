@@ -107,6 +107,7 @@ file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/third_party/rtw89/*.h"
   "${CMAKE_SOURCE_DIR}/drivers/input/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/platform/*.rs"
+  "${CMAKE_SOURCE_DIR}/drivers/nt/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/storage/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/gpu/amd/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/gpu/amd/*.gfx*"

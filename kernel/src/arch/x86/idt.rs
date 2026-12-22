@@ -1218,6 +1218,15 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
     }
 
     let is_user_mode = frame.cs & 3 != 0;
+    // Division, breakpoint after a fast fail, invalid opcode, protection and
+    // page faults of a Windows driver stop that driver, not the system.
+    #[cfg(not(test))]
+    if !is_user_mode && matches!(frame.int_no, 0 | 3 | 6 | 12 | 13 | 14 | 17 | 19) {
+        let (vector, error) = (frame.int_no, frame.err_code);
+        if crate::drivers::nt::intercept(&mut frame.rip, &mut frame.rsp, vector, error) {
+            return;
+        }
+    }
     match frame.int_no {
         0 => {
             let dbg_tid = crate::task::scheduler::debug_current_tid();
@@ -1567,6 +1576,11 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             if is_user_mode {
                 crate::task::scheduler::handle_device_not_available();
                 return; // Retry the faulting FPU/SSE instruction
+            }
+            #[cfg(not(test))]
+            if crate::drivers::nt::uses_fpu(frame.rip) {
+                crate::task::scheduler::handle_device_not_available();
+                return;
             }
             // Kernel never uses FPU (soft-float) — #NM in kernel is a bug
             crate::drivers::serial::enter_panic_mode();

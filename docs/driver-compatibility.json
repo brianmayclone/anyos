@@ -1713,6 +1713,32 @@
     ]
   },
   {
+    "id": "storage.windows-storport",
+    "name": "Windows Storport drivers",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1001",
+      "1AF4:1042",
+      "1AF4:1004",
+      "1AF4:1048"
+    ],
+    "classes": [],
+    "models": [
+      "viostor.sys",
+      "vioscsi.sys"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Loads unmodified 64-bit Storport miniport drivers that the user supplies. Verified with viostor and vioscsi from virtio-win 0.1.302. anyOS ships no Windows driver.",
+    "source": "drivers/nt/storport.rs",
+    "evidence": [
+      "tests/drivers/nt/image.rs",
+      "tests/drivers/nt/faulty.c"
+    ]
+  },
+  {
     "id": "net.rtl8188eu",
     "name": "Realtek USB WLAN",
     "category": "network",

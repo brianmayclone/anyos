@@ -65,11 +65,19 @@ extern SAVED_FAULT_ES
     test rcx, 3
     jnz %%ok                      ; user return gets normal sanitising below
     mov rax, [rsp + 16]           ; original RIP after two pushes
-    mov rcx, 0xFFFFFFFF80100000
-    cmp rax, rcx
-    jb %%bad
-    mov rcx, 0xFFFFFFFF82000000
-    cmp rax, rcx
+    mov rcx, 0xFFFFFFFF80100000   ; kernel text
+    sub rax, rcx
+    cmp rax, 0x01F00000
+    jb %%ok
+    mov rax, [rsp + 16]
+    mov rcx, 0xFFFFFFFFB0000000   ; KDRV modules
+    sub rax, rcx
+    cmp rax, 0x0FE00000
+    jb %%ok
+    mov rax, [rsp + 16]
+    mov rcx, 0xFFFFF80000000000   ; Windows drivers
+    sub rax, rcx
+    cmp rax, 0x40000000
     jae %%bad
 %%ok:
     pop rcx

@@ -109,6 +109,56 @@ pub(crate) fn config_access(
     Some(0)
 }
 
+/// One base address register with its size.
+pub(crate) struct Bar {
+    pub base: u64,
+    pub bytes: usize,
+    pub io: bool,
+}
+
+/// Decoding is off while the size is read. `None` for unused registers and
+/// for the upper half of a 64-bit one.
+pub(crate) fn bar(p: &PciDevice, index: usize) -> Option<Bar> {
+    let mut i = 0;
+    while i < index {
+        i += if p.bars[i] & 7 == 4 { 2 } else { 1 };
+    }
+    if i != index || index >= 6 {
+        return None;
+    }
+    let low = p.bars[index];
+    let io = low & 1 != 0;
+    let wide = low & 7 == 4 && index < 5;
+    let mask = if io { !3 } else { !15 };
+    let high = if wide { u64::from(p.bars[index + 1]) << 32 } else { 0 };
+    let base = high | u64::from(low & mask);
+    let at = 0x10 + index as u8 * 4;
+    let access = |o, w, v| config_access(p.bus, p.device, p.function, o, w, v);
+    let command = access(4, 2, None)?;
+    if base == 0 || access(at, 4, None)? != low {
+        return None;
+    }
+    access(4, 2, Some(command & !7))?;
+    access(at, 4, Some(u32::MAX))?;
+    let size = access(at, 4, None)?;
+    access(at, 4, Some(low))?;
+    access(4, 2, Some(command))?;
+    let size = !(size & mask | if io { 0xffff_0000 } else { 0 });
+    let bytes = size.wrapping_add(1) as usize;
+    let valid = bytes.is_power_of_two() && bytes <= 256 << 20 && base % bytes as u64 == 0;
+    valid.then_some(Bar { base, bytes, io })
+}
+
+/// Turn memory and port decoding on and device DMA on or off. The legacy
+/// interrupt line stays off.
+pub(crate) fn bus_master(p: &PciDevice, on: bool) -> bool {
+    let access = |v| config_access(p.bus, p.device, p.function, 4, 2, v);
+    let Some(now) = access(None) else { return false };
+    let next = if on { now | 0x407 } else { (now | 0x403) & !4 };
+    access(Some(next));
+    access(None).is_some_and(|v| v != 0xffff && v & 0x404 == next & 0x404)
+}
+
 fn read_bars(bus: u8, device: u8, function: u8) -> [u32; 6] {
     let mut bars = [0u32; 6];
     for i in 0..6 {

@@ -1270,6 +1270,10 @@ pub fn flush_disk(disk_id: u8) {
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     if network_block::owns(disk_id){return network_block::flush(disk_id);}
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    if let Some(done) = crate::drivers::nt::flush(disk_id) {
+        return done;
+    }
     if blockdev::is_removable(disk_id) {
         if ahci::hotplug::owns(disk_id) {
             return ahci::flush_disk(disk_id);
