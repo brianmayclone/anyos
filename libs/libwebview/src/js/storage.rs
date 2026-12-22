@@ -28,13 +28,24 @@ use super::arg_string;
 // Public constructor
 // ═══════════════════════════════════════════════════════════
 
+/// Install the methods all storage objects share.
+pub fn populate_prototype(proto: &mut JsObject) {
+    proto.set_hidden("getItem".into(), native_fn("getItem", storage_get_item));
+    proto.set_hidden("setItem".into(), native_fn("setItem", storage_set_item));
+    proto.set_hidden("removeItem".into(), native_fn("removeItem", storage_remove_item));
+    proto.set_hidden("clear".into(), native_fn("clear", storage_clear));
+    proto.set_hidden("key".into(), native_fn("key", storage_key));
+}
+
 /// Create a storage object (localStorage or sessionStorage).
 ///
 /// * `origin` — the page origin string (e.g. `"https://example.com"`).
 ///   Used to derive the persistence file path when `persistent = true`.
 /// * `persistent` — when `true` the storage is loaded from and saved to disk;
 ///   when `false` (sessionStorage) data lives only in memory.
-pub fn make_storage(origin: &str, persistent: bool) -> JsValue {
+///
+/// `prototype` is `Storage.prototype`, where scripts look for the methods.
+pub fn make_storage(origin: &str, persistent: bool, prototype: Option<Rc<RefCell<JsObject>>>) -> JsValue {
     let mut obj = JsObject::new();
     obj.set_hidden(
         String::from("__data"),
@@ -50,20 +61,7 @@ pub fn make_storage(origin: &str, persistent: bool) -> JsValue {
         obj.set_hidden(String::from("__path"), JsValue::String(path.into()));
     }
 
-    obj.set_hidden(
-        String::from("getItem"),
-        native_fn("getItem", storage_get_item),
-    );
-    obj.set_hidden(
-        String::from("setItem"),
-        native_fn("setItem", storage_set_item),
-    );
-    obj.set_hidden(
-        String::from("removeItem"),
-        native_fn("removeItem", storage_remove_item),
-    );
-    obj.set_hidden(String::from("clear"), native_fn("clear", storage_clear));
-    obj.set_hidden(String::from("key"), native_fn("key", storage_key));
+    obj.prototype = prototype;
     obj.set_hidden(
         String::from("length"),
         JsValue::Number(storage_len(&obj) as f64),

@@ -86,3 +86,20 @@ fn addresses_turn_into_strings() {
     assert!(out.contains("A https://site.test true false"), "{out}");
     assert!(out.contains("B ?y=1 https://site.test/x?y=1 [object HTML"), "{out}");
 }
+
+#[test]
+fn attribute_maps_are_live_and_storage_has_an_interface() {
+    let out = run(r#"
+        const p = document.getElementById('p'); p.className = 'a'; p.title = 't';
+        const map = p.attributes, first = map[0]; let rounds = 0;
+        console.log('A', map === p.attributes, first === p.getAttributeNode('id'), map.length);
+        while (map.length && rounds++ < 9) p.removeAttributeNode(map[0]);
+        console.log('B', rounds, map.length, first.ownerElement, p.outerHTML);
+        const set = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) { return set.call(this, k, v + '!') };
+        sessionStorage.setItem('k', 'v');
+        console.log('C', sessionStorage.getItem('k'), sessionStorage instanceof Storage, Object.keys(sessionStorage).join(), sessionStorage.length);
+    "#);
+    assert!(out.contains("A true true 3") && out.contains("B 3 0 null <p>text</p>"), "{out}");
+    assert!(out.contains("C v! true k 1"), "{out}");
+}

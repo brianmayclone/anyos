@@ -551,13 +551,22 @@ pub fn make_window(
     obj.set(String::from("performance"), perf);
 
     // Storage.
+    let storage_ctor = make_native_constructor(vm, "Storage", illegal_constructor, None);
+    let storage_proto = match vm.get_property_with_proto(&storage_ctor, "prototype") {
+        JsValue::Object(proto) => {
+            storage::populate_prototype(&mut proto.borrow_mut());
+            Some(proto)
+        }
+        _ => None,
+    };
+    obj.set("Storage".into(), storage_ctor);
     obj.set(
         String::from("localStorage"),
-        storage::make_storage(origin, true),
+        storage::make_storage(origin, true, storage_proto.clone()),
     );
     obj.set(
         String::from("sessionStorage"),
-        storage::make_storage(origin, false),
+        storage::make_storage(origin, false, storage_proto),
     );
 
     // History.

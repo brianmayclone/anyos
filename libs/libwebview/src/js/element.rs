@@ -1963,6 +1963,7 @@ pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("src") {
         prepare_connected_script(vm);
     }
+    refresh_attribute_map(vm, &vm.current_this.clone());
     components::attribute_changed(vm,&name,old,JsValue::String(value.into()));
     JsValue::Undefined
 }
@@ -2787,6 +2788,7 @@ pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .mutations
             .push(DomMutation::RemoveAttribute { node_id: nid, name: name.clone() });
     }
+    refresh_attribute_map(vm, &vm.current_this.clone());
     if !old.is_null() {
         components::attribute_changed(vm, &name, old, JsValue::Null);
     }
@@ -2835,19 +2837,26 @@ fn attribute_node(owner: &JsValue, name: String, value: String) -> JsValue {
 
 fn el_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = arg_string(args, 0);
-    let id = this_node_id(vm);
-    node_attributes(vm, id).into_iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(&name))
-        .map_or(JsValue::Null, |(key, value)| attribute_node(&vm.current_this, key, value))
+    let JsValue::Array(map) = el_attributes(vm, &[]) else { return JsValue::Null };
+    let map = map.borrow();
+    let found = map.elements.values()
+        .find(|attr| attr.get_property("name").to_js_string().eq_ignore_ascii_case(&name));
+    found.cloned().unwrap_or(JsValue::Null)
 }
 
+const ATTRIBUTE_MAP: &str = "\0attributes";
+
+/// The element's NamedNodeMap: one live object, whose Attr nodes stay the
+/// same while their attribute exists.
 fn el_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let owner = vm.current_this.clone();
-    let id = this_node_id(vm);
-    let list = node_attributes(vm, id).into_iter()
-        .map(|(name, value)| attribute_node(&owner, name, value)).collect();
-    let map = make_array(list);
-    map.set_hidden_property("__attributeOwner".into(), owner);
+    let known = owner.get_property(ATTRIBUTE_MAP);
+    if matches!(known, JsValue::Array(_)) {
+        refresh_attribute_map(vm, &owner);
+        return known;
+    }
+    let map = make_array(Vec::new());
+    map.set_hidden_property("__attributeOwner".into(), owner.clone());
     map.set_hidden_property("item".into(), native_fn("item", |vm, args| {
         let n = args.first().map_or(0., JsValue::to_number);
         if n < 0. {
@@ -2859,7 +2868,35 @@ fn el_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         let name = arg_string(args, 0);
         lookup_attribute(vm, |_, key| key.eq_ignore_ascii_case(&name))
     }));
+    owner.set_hidden_property(ATTRIBUTE_MAP.into(), map.clone());
+    refresh_attribute_map(vm, &owner);
     map
+}
+
+/// Bring a map that a script holds up to date after an attribute changed.
+fn refresh_attribute_map(vm: &mut Vm, owner: &JsValue) {
+    let JsValue::Array(map) = owner.get_property(ATTRIBUTE_MAP) else { return };
+    let mut known: Vec<JsValue> = map.borrow().elements.values().cloned().collect();
+    let current = node_attributes(vm, extract_node_id(owner));
+    let mut nodes = Vec::with_capacity(current.len());
+    for (name, value) in current {
+        match known.iter().position(|attr| attr.get_property("name").to_js_string() == name) {
+            Some(at) => {
+                let attr = known.swap_remove(at);
+                let value = JsValue::String(value.into());
+                attr.set_property("value".into(), value.clone());
+                attr.set_property("nodeValue".into(), value);
+                nodes.push(attr);
+            }
+            None => nodes.push(attribute_node(owner, name, value)),
+        }
+    }
+    for removed in known {
+        removed.set_property("ownerElement".into(), JsValue::Null);
+    }
+    let mut map = map.borrow_mut();
+    map.length = nodes.len();
+    map.elements = libjs::value::JsArray::from_vec(nodes).elements;
 }
 
 /// Keep the indexed Attr object when possible, but resolve the current
