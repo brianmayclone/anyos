@@ -23,6 +23,8 @@
 #include <linux/rcupdate.h>
 #include <linux/rwsem.h>
 #include <linux/scatterlist.h>
+#include <linux/shmem_fs.h>
+#include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/timer.h>
 #include <linux/vmalloc.h>
@@ -299,9 +301,61 @@ static void others(void)
 	CHECK(rounding == 12);
 }
 
+/* The first round also lets the kernel's heap grow, the second gives all back. */
+static void shared_memory(int round)
+{
+	uint64_t total, before, after;
+	ak_memory(&total, &before);
+	struct file *f = shmem_file_setup("test", 1000 * PAGE_SIZE - 5, 0);
+	CHECK(!IS_ERR(f));
+	bool zero = true, same = true;
+	for (int i = 0; i < 1000; i++) {
+		struct page *page = shmem_read_mapping_page(f->f_shmem, i);
+		CHECK(!IS_ERR(page));
+		u32 *p = page_address(page);
+		zero &= p[0] == 0 && p[1023] == 0;
+		p[7] = i;
+		put_page(page);
+	}
+	for (int i = 0; i < 1000; i++) {
+		struct page *page = shmem_read_mapping_page(f->f_shmem, i);
+		same &= ((u32 *)page_address(page))[7] == i;
+		put_page(page);
+	}
+	CHECK(zero && same);
+	CHECK(IS_ERR(shmem_read_mapping_page(f->f_shmem, 1000)));
+
+	/* A page in use outlives its place in the file. */
+	struct page *held = shmem_read_mapping_page(f->f_shmem, 500), *kept = shmem_read_mapping_page(f->f_shmem, 499);
+	shmem_truncate_range(f->f_shmem, 500 * PAGE_SIZE, (loff_t)-1);
+	struct page *fresh = shmem_read_mapping_page(f->f_shmem, 500);
+	CHECK(fresh != held && ((u32 *)page_address(fresh))[7] == 0 && ((u32 *)page_address(held))[7] == 500);
+	put_page(kept);
+	kept = shmem_read_mapping_page(f->f_shmem, 499);
+	CHECK(((u32 *)page_address(kept))[7] == 499);
+
+	/* The same pages under one address, by number */
+	unsigned long numbers[2] = { page_to_pfn(kept), page_to_pfn(held) };
+	u32 *both = vmap_pfn(numbers, 2, PAGE_KERNEL);
+	CHECK(both != NULL && is_vmalloc_addr(both) && both[7] == 499 && both[1024 + 7] == 500);
+	vunmap(both);
+	CHECK(!is_vmalloc_addr(both));
+	put_page(kept);
+	put_page(fresh);
+	fput(f);
+	CHECK(((u32 *)page_address(held))[7] == 500);
+	put_page(held);
+	rcu_barrier();
+	msleep(50);
+	ak_memory(&total, &after);
+	CHECK(round == 0 || before < after + (1 << 20));
+}
+
 static void test(void *arg)
 {
 	memory();
+	for (int round = 0; round < 2; round++)
+		shared_memory(round);
 	printf("MODTEST memory checked\n");
 	threads();
 	printf("MODTEST threads checked\n");

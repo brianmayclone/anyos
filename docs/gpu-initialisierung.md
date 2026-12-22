@@ -215,8 +215,7 @@ python3 tests/drivers/module_boot.py --module build/amdgpu/amdgpu.mod --memory 4
 ```
 
 Geprüft sind die Schicht selbst und das Laden aller Teile des Treibers in einer
-VM ohne AMD-Karte. Auf einer echten Karte ist das Modul noch nicht gelaufen. Es
-liegt nicht im Abbild. Firmware sucht es unter `/System/Drivers/firmware/amdgpu/`.
+VM ohne AMD-Karte. Es liegt nicht im Abbild. Firmware sucht es unter `/System/Drivers/firmware/amdgpu/`.
 
 **Stand auf echter Hardware (22.12.2026):** In einer VM mit der durchgereichten
 Grafik eines Ryzen (1002:13c0, GC 10.3.6, DCN 3.1.5) lief der Treiber einmal
@@ -231,6 +230,24 @@ Treiber setzt deshalb nicht zurück. Er versucht, den Kern zu wecken (Erfolg noc
 nicht belegt), und bricht sonst mit einer Meldung ab. Tests geben die Karte mit
 `/System/etc/linuxkpi-unload` (Wartezeit in Sekunden, eine Ziffer) vor dem
 Ausschalten zurück.
+
+#### Intel-Treiber als Modul
+
+Intels freier Linux-Treiber `i915` läuft auf derselben Schicht. Er ist für
+Prozessorgrafik ab Gen6 gedacht, ältere Chips brauchen Teile des Chipsatzes, die
+hier fehlen.
+
+```bash
+scripts/build_drm_module.py --driver i915
+python3 tests/drivers/module_boot.py --module build/amdgpu/i915.mod --memory 3072 \
+    --expect 'linuxkpi: started' --log build/i915.log
+```
+
+Geprüft ist nur das Laden in einer VM ohne Intel-Grafik. Auf Intel-Hardware ist
+das Modul noch nicht gelaufen. Zusätzlich zu AMD braucht der Treiber gemeinsamen
+Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
+Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
+aus dem Konfigurationsraum liest.
 
 ## Reproduzieren
 

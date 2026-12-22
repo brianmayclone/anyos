@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Build AMD's open Linux graphics driver as an anyOS module.
+"""Build an open Linux graphics driver as an anyOS module.
 
-    scripts/build_drm_module.py [--output DIRECTORY] [--test FILE]
+    scripts/build_drm_module.py [--driver amdgpu|i915] [--output DIRECTORY] [--test FILE]
 
 Needs clang, git, awk and binutils on x86-64 Linux. The driver comes from
 FreeBSD's port of the Linux graphics code, the Linux functions it calls from
 FreeBSD's linuxkpi, and everything below that from drivers/linuxkpi. Both
 sources are fetched once at a fixed commit, see third_party/ORIGINS.md. Files
 under the GPL alone are deleted after the download. The result is
-DIRECTORY/amdgpu.mod. Cards also need AMD's firmware files.
+DIRECTORY/<driver>.mod. Cards also need the firmware files of their maker.
 """
 import argparse
 import collections
@@ -23,23 +23,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GLUE = ROOT / "drivers/linuxkpi"
-AMD = ROOT / "drivers/gpu/amd/linux"
+SHARED = ROOT / "drivers/gpu/linux"
+DRIVERS = {"amdgpu": ("amd/amdgpu", ROOT / "drivers/gpu/amd/linux"),
+           "i915": ("i915", ROOT / "drivers/gpu/intel/linux")}
 DRM_COMMIT = "a6dd136bda189c218af82fb446a7f3f7b1ae32ab"
 SYS_COMMIT = "d87a78f451fbcda85ba97cbf7622ac4568da8055"
 SYS_PATHS = """amd64/include bsm cam compat/lindebugfs compat/linuxkpi contrib/ck/include
-contrib/dev/acpica/include crypto ddb dev/acpica dev/backlight dev/clk dev/drm2 dev/evdev dev/fb
+contrib/dev/acpica/include crypto ddb dev/acpica dev/agp/*.h dev/backlight dev/clk dev/drm2 dev/evdev dev/fb
 dev/fdt dev/firmware dev/iicbus dev/ofw dev/pci/*.h dev/pci/*.m dev/usb dev/vt fs i386/include isa
 kern/*.m kern/kern_condvar.c kern/kern_sema.c kern/subr_*.c kern/vnode_if.src libkern net net80211
 netinet netinet6 opencrypto security/audit security/mac sys teken tools ufs vm x86/include""".split()
 GPL_ONLY = """drivers/gpu/drm/drm_gem_ttm_helper.c drivers/gpu/drm/drm_panel_backlight_quirks.c
 drivers/gpu/drm/drm_writeback.c drivers/gpu/drm/display/drm_hdcp_helper.c
-drivers/gpu/drm/amd/amdgpu/amdgpu_vkms.h
+drivers/gpu/drm/amd/amdgpu/amdgpu_vkms.h drivers/gpu/drm/i915/intel_uncore_trace.c
 drivers/gpu/drm/amd/include/ivsrcid/vcn/irqsrcs_vcn_5_0.h
 include/drm/drm_format_helper.h include/drm/drm_gem_ttm_helper.h""".split()
 # Beside those: screens for a Linux console, a panic screen and a console client.
 LEFT_OUT = {Path(p).name for p in GPL_ONLY} | {
     "amdgpu_vkms.c", "drm_format_helper.c", "drm_panic.c", "drm_client_setup.c", "linux_fb.c", "vt_drmfb.c"}
-PARTS = {"drm": "drm", "ttm": "ttm", "dmabuf": "dmabuf", "amdgpu": "amd/amdgpu"}
+PARTS = {"drm": "drm", "ttm": "ttm", "dmabuf": "dmabuf"}
 KPI = """compat devres dmi domain firmware folio hdmi hrtimer idr kmod kobject kthread lock math radix
 schedule seq_buf seq_file shrinker simple_attr siphash slab tasklet timesub work xarray""".split()
 KERN = """kern_condvar kern_sema subr_taskqueue subr_kobj subr_eventhandler subr_sbuf subr_scanf
@@ -54,10 +56,14 @@ def run(*command, **options):
     return subprocess.run([str(c) for c in command], check=True, **options)
 
 
+def patches():
+    return [p for _, own in DRIVERS.values() for p in sorted((own / "patches").glob("*.patch"))]
+
+
 def fetch(folder, url, commit, paths=None):
-    state = commit
+    state = commit + "".join("\n" + p for p in paths or [])
     if folder.name == "drm-kmod":
-        state += "".join("\n" + p.read_text() for p in sorted((AMD / "patches").glob("*.patch")))
+        state += "".join("\n" + p for p in GPL_ONLY + [p.read_text() for p in patches()])
     if (folder / ".complete").exists() and (folder / ".complete").read_text() == state:
         return
     folder.mkdir(parents=True, exist_ok=True)
@@ -71,17 +77,18 @@ def fetch(folder, url, commit, paths=None):
     if folder.name == "drm-kmod":
         for path in GPL_ONLY:
             (folder / path).unlink()
-        for patch in sorted((AMD / "patches").glob("*.patch")):
+        for patch in patches():
             run(*git, "apply", patch)
     (folder / ".complete").write_text(state)
 
 
 class Build:
-    def __init__(self, out):
+    def __init__(self, out, driver):
+        self.driver = driver
         self.out, self.gen = out, out / "generated"
         self.drm, self.sys = out / "drm-kmod", out / "freebsd/sys"
         kpi = self.sys / "compat/linuxkpi"
-        folders = [GLUE / "include", AMD / "include", self.gen, self.drm / "linuxkpi/bsd/include",
+        folders = [GLUE / "include", SHARED / "include", self.gen, self.drm / "linuxkpi/bsd/include",
                    kpi / "common/include", kpi / "dummy/include", self.drm / "include",
                    self.drm / "include/drm", self.drm / "include/uapi", self.drm / "drivers/gpu",
                    self.sys, self.sys / "contrib/ck/include"]
@@ -89,7 +96,8 @@ class Build:
             -fno-common -fwrapv -mcmodel=kernel -mno-red-zone -fno-strict-aliasing
             -fno-stack-protector -ffunction-sections -fdata-sections -ferror-limit=4 -D_KERNEL
             -DKLD_MODULE -DLINUXKPI_VERSION=61400 -DSMP""".split()
-        self.base += ["-include", str(self.gen / "opt_global.h"), "-include", "linux/compiler.h"]
+        self.base += ["-include", str(self.gen / "opt_global.h"), "-include", "linux/compiler.h",
+                      "-include", "linux/kconfig.h"]
         self.base += [f"-I{f}" for f in folders]
         self.base += [f"-ffile-prefix-map={out}=.", f"-ffile-prefix-map={ROOT}=."]
         self.integer = "-msoft-float -mno-mmx -mno-sse -mno-avx".split()
@@ -176,19 +184,25 @@ class Build:
             if name.endswith(".c") and name not in LEFT_OUT:
                 sources.append(next(Path(p) / name for p in paths.split() if (Path(p) / name).exists()))
         flags = re.sub("['\"]", "", expand(values["CFLAGS"])).split()
-        flags = [f for f in flags if f.startswith("-I")]
+        flags = [f for f in flags if f.startswith(("-I", "-DI915"))]
         return sources, flags + ["-DCONFIG_" + o for o in re.findall(r'\w+(?:="?[^\s]*)?', " ".join(options()))]
 
     def jobs(self, glue_only):
         quiet, name = ["-w"], '-DKBUILD_MODNAME="linuxkpi"'
         if not glue_only:
-            for part, folder in PARTS.items():
+            main, own = DRIVERS[self.driver]
+            for part, folder in {**PARTS, self.driver: main}.items():
                 sources, flags = self.makefile(folder)
-                sysctl = "dri" if part == "drm" else part
+                sysctl = {"drm": "dri", "i915": "i915kms"}.get(part, part)
                 flags += quiet + [f'-DKBUILD_MODNAME="{part}"', f"-DLINUXKPI_PARAM_PREFIX={part}_",
                                   f"-DDRM_SYSCTL_PARAM_PREFIX=_{sysctl}"]
-                if part == "amdgpu":
-                    sources += sorted(AMD.glob("*.c"))
+                if part == "drm":
+                    sources += sorted(SHARED.glob("*.c"))
+                if part == self.driver:
+                    sources += sorted(own.glob("*.c"))
+                    flags += [f"-I{own}/include", "-Wno-incompatible-function-pointer-types"]
+                    # The makefile reader drops quotes. The star allows new chips too.
+                    flags = [f for f in flags if "FORCE_PROBE" not in f] + ['-DCONFIG_DRM_I915_FORCE_PROBE="*"']
                 for s in sources:
                     # Only these files calculate with floating point.
                     fpu = "/dml" in str(s) or "_fpu" in s.name
@@ -222,7 +236,7 @@ class Build:
         o = self.out / "objects" / part / (source.name + ".o")
         o.parent.mkdir(parents=True, exist_ok=True)
         depends, made = Path(f"{o}.d"), Path(f"{o}.flags")
-        wanted = "\n".join(flags)
+        wanted = "\n".join([str(source), *flags])
         if o.exists() and depends.exists() and made.exists() and made.read_text() == wanted:
             names = depends.read_text().replace("\\\n", " ").split(":", 1)[1].split()
             if all(changed(n) < o.stat().st_mtime for n in names):
@@ -274,9 +288,10 @@ def changed(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, default=ROOT / "build/amdgpu")
+    parser.add_argument("--driver", choices=DRIVERS, default="amdgpu")
     parser.add_argument("--test", type=Path, help="Link this C file instead of the graphics driver")
     args = parser.parse_args()
-    build = Build(args.output.resolve())
+    build = Build(args.output.resolve(), args.driver)
     fetch(build.drm, "https://github.com/freebsd/drm-kmod.git", DRM_COMMIT)
     fetch(build.sys.parent, "https://github.com/freebsd/freebsd-src.git", SYS_COMMIT,
           [f"/sys/{p}" for p in SYS_PATHS])
@@ -295,7 +310,7 @@ def main():
         sys.exit(f"{failed} of {len(jobs)} files failed")
     print(f"{len(jobs)} files compiled")
     build.check_licences(objects)
-    build.link(args.test.stem if args.test else "amdgpu", objects)
+    build.link(args.test.stem if args.test else args.driver, objects)
 
 
 if __name__ == "__main__":

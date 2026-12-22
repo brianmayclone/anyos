@@ -8,6 +8,7 @@
 #include <vm/vm_object.h>
 #include <vm/vm_page.h>
 #include <vm/vm_phys.h>
+#include <vm/swap_pager.h>
 #include <machine/md_var.h>
 #include <linux/dma-mapping.h>
 #include <linux/gfp.h>
@@ -15,6 +16,8 @@
 #include <linux/mm.h>
 #include <linux/page.h>
 #include <linux/scatterlist.h>
+#include <linux/shmem_fs.h>
+#include <linux/slab.h>
 #include <linux/vmalloc.h>
 #undef malloc
 /* Linux means the other bits by it. */
@@ -96,6 +99,19 @@ void *vmap(struct page **pages, unsigned count, unsigned long flags, int prot)
 	ak_free(list);
 	return p;
 }
+
+void *linuxkpi_vmap_pfn(unsigned long *numbers, unsigned count, int prot)
+{
+	uint64_t *list = ak_alloc(count * sizeof(*list));
+	if (list == NULL)
+		return NULL;
+	for (unsigned i = 0; i < count; i++)
+		list[i] = ptoa(numbers[i]);
+	void *p = remember(ak_map_pages(list, count, caching(pgprot2cachemode(prot))), (size_t)count * PAGE_SIZE);
+	ak_free(list);
+	return p;
+}
+int is_vmalloc_addr(const void *address) { return find(address, false) != NULL; }
 
 /* ---- heap ----
  * An item keeps its size and origin in front of itself. Runs of pages and
@@ -393,6 +409,84 @@ void linux_free_kmem(vm_offset_t address, unsigned order)
 {
 	linux_free_pages(PHYS_TO_VM_PAGE(ak_physical((void *)address)), order);
 }
+
+/* Shared memory: pages that appear on first use. There is no swap space, they
+ * stay until the owner gives them up. */
+struct shared {
+	struct vm_object object;
+	struct sx lock;
+	size_t count;
+	struct page *pages[];
+};
+struct linux_file *linux_shmem_file_setup(const char *name, loff_t bytes, unsigned long flags)
+{
+	if (bytes < 0)
+		return ERR_PTR(-EINVAL);
+	size_t count = howmany((size_t)bytes, PAGE_SIZE);
+	struct linux_file *file = kzalloc(sizeof(*file), GFP_KERNEL);
+	struct shared *s = malloc(sizeof(*s) + count * sizeof(s->pages[0]), M_TEMP, M_NOWAIT);
+	if (file == NULL || s == NULL) {
+		kfree(file);
+		free(s, M_TEMP);
+		return ERR_PTR(-ENOMEM);
+	}
+	memset(s, 0, sizeof(*s) + count * sizeof(s->pages[0]));
+	s->object.type = OBJT_SWAP;
+	s->object.size = s->count = count;
+	sx_init(&s->lock, "shared memory");
+	file->f_count = 1;
+	file->f_shmem = &s->object;
+	return file;
+}
+struct linux_file *linux_shmem_file_setup_with_mnt(struct vfsmount *mount, const char *name,
+    loff_t bytes, unsigned long flags)
+{
+	return linux_shmem_file_setup(name, bytes, flags);
+}
+/* The caller gets a reference of its own. */
+struct page *linux_shmem_read_mapping_page_gfp(vm_object_t object, int index, gfp_t flags)
+{
+	struct shared *s = (struct shared *)object;
+	if (index < 0 || (size_t)index >= s->count)
+		return ERR_PTR(-EINVAL);
+	sx_xlock(&s->lock);
+	struct page *page = s->pages[index];
+	if (page == NULL) {
+		page = linux_alloc_pages(flags, 0);
+		if (page != NULL) {
+			memset(linux_page_address(page), 0, PAGE_SIZE);
+			s->pages[index] = page;
+		}
+	}
+	if (page != NULL)
+		atomic_add_int(&page->ref_count, 1);
+	sx_xunlock(&s->lock);
+	return page != NULL ? page : ERR_PTR(-ENOMEM);
+}
+void linux_shmem_truncate_range(vm_object_t object, loff_t from, loff_t to)
+{
+	struct shared *s = (struct shared *)object;
+	size_t first = howmany((uint64_t)from, PAGE_SIZE);
+	size_t end = to == -1 ? s->count : MIN(s->count, ((uint64_t)to + 1) / PAGE_SIZE);
+	sx_xlock(&s->lock);
+	for (size_t i = first; i < end; i++) {
+		if (s->pages[i] != NULL)
+			linux_free_pages(s->pages[i], 0);
+		s->pages[i] = NULL;
+	}
+	sx_xunlock(&s->lock);
+}
+void vm_object_deallocate(vm_object_t object)
+{
+	/* Only shared memory makes objects. */
+	if (object == NULL)
+		return;
+	linux_shmem_truncate_range(object, 0, -1);
+	sx_destroy(&((struct shared *)object)->lock);
+	free(object, M_TEMP);
+}
+void swap_pager_status(int *total, int *used) { *total = *used = 0; }
+
 void vm_page_dirty_KBI(vm_page_t page) {}
 void vm_page_reference(vm_page_t page) {}
 void vm_wait(vm_object_t object) { ak_sleep_us(10000); }
@@ -440,6 +534,7 @@ int lkpi_arch_phys_wc_add(unsigned long base, unsigned long bytes) { return 0; }
 void lkpi_arch_phys_wc_del(int reg) {}
 
 struct kva_layout_s kva_layout;
+long physmem;
 vm_paddr_t dmaplimit;
 
 void si_meminfo(struct sysinfo *si)
@@ -523,5 +618,8 @@ int memcmp(const void *a, const void *b, size_t n)
 
 void memory_start(void)
 {
+	uint64_t total, unused;
+	ak_memory(&total, &unused);
+	physmem = atop(total);
 	kva_layout.dmap_low = (vm_offset_t)ak_ram(PAGE_SIZE) - PAGE_SIZE;
 }

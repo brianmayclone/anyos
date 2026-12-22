@@ -37,16 +37,22 @@
 	absent framebuffer_alloc, framebuffer_release, freeuio, fsetown, funsetown, getenv_string
 	absent invfo_chmod, invfo_chown, invfo_kqfilter, invfo_rdwr, invfo_sendfile, invfo_truncate
 	absent kcmp_cmp, knlist_add, knlist_init, knlist_remove, knote, knote_triv_copy
-	absent linux_register_framebuffer, linux_shmem_file_setup_with_mnt
-	absent linux_shmem_read_mapping_page_gfp, linux_unregister_framebuffer
+	absent linux_register_framebuffer, linux_unregister_framebuffer
 	absent lkpi_eventfd_ctx_fdget, lkpi_eventfd_ctx_put, lkpi_vmf_insert_pfn_prot_locked
 	absent msgbuf_addchar, msgbuf_addstr, msgbuf_clear, msgbuf_copy, msgbuf_lock
 	absent msgbuf_peekbytes, msgbuf_reinit, pmap_remove_all, rm_destroy, rm_init_flags
 	absent rms_destroy, rms_init, seldrain, selrecord, selwakeup, sess_hold, sess_release
 	absent sglist_alloc, sglist_append_phys, sglist_free, subyte, suword64, swi_add, swi_sched
-	absent tty_checkoutq, tty_putchar, uiomove, vm_mmap_object, vm_object_deallocate
+	absent tty_checkoutq, tty_putchar, uiomove, vm_mmap_object
 	absent vm_object_set_memattr, vm_page_getfake, vm_page_iter_limit_init, vm_page_replace
 	absent vm_page_updatefake, vm_page_valid, vm_pager_allocate, vn_fill_kinfo_vnode, vref, vrele
+	absent acpi_target_system_state, debugfs_create_str, lim_cur_proc, vm_fault_disable_pagefaults
+	absent vm_fault_enable_pagefaults, vm_map_find, vm_mmap_to_errno, vm_object_reference
+	absent vm_page_iter_init, rman_get_end, rman_get_start
+
+/* Address tables in the chipset, only Intel graphics before Gen6 */
+	absent intel_gtt_chipset_flush, intel_gtt_clear_range, intel_gtt_get, intel_gtt_install_pte
+	absent intel_gtt_read_pte
 
 /* Nothing is mapped into programs yet. */
 	.globl lkpi_unmap_mapping_range
@@ -56,7 +62,7 @@ lkpi_unmap_mapping_range:
 /* Variables only used by such code, all zero */
 	.bss
 	.balign 64
-.irp name, proctree_lock, initproc, cap_no_rights, net_epoch_preempt, consmsgbuf, constty, cn_mute
+.irp name, pageproc, pci_power_names, proctree_lock, initproc, cap_no_rights, net_epoch_preempt, consmsgbuf, constty, cn_mute
 	.globl \name
 \name:	.skip 64
 .endr

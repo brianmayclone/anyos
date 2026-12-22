@@ -193,6 +193,16 @@ ACPI_STATUS AcpiGetTable(char *signature, UINT32 instance, ACPI_TABLE_HEADER **o
 	return *out != NULL ? AE_OK : AE_NOT_FOUND;
 }
 void arc4random_buf(void *p, size_t bytes) { ak_random(p, bytes); }
+uint32_t arc4random_uniform(uint32_t limit)
+{
+	uint64_t v;
+	ak_random(&v, sizeof(v));
+	return limit != 0 ? v % limit : 0;
+}
+/* Callers take the slow way through copyin and copyout then. */
+int copyin_nofault(const void *user, void *to, size_t bytes) { return EFAULT; }
+int copyout_nofault(const void *from, void *user, size_t bytes) { return EFAULT; }
+uint64_t tsc_freq;
 int power_profile_get_state(void) { return POWER_PROFILE_PERFORMANCE; }
 suspend_state_t pm_suspend_target_state = PM_SUSPEND_ON;
 
@@ -243,11 +253,6 @@ struct backlight_device *linux_backlight_device_register(const char *name, struc
 }
 void linux_backlight_device_unregister(struct backlight_device *b) { free(b, M_TEMP); }
 
-/* There is no swap space, buffers stay in memory. */
-struct linux_file *linux_shmem_file_setup(const char *name, loff_t bytes, unsigned long flags)
-{
-	return ERR_PTR(-ENOMEM);
-}
 struct domainset domainset_prefer[MAXMEMDOM], domainset_roundrobin;
 
 /* Device files exist as objects only, programs do not reach them yet. */
@@ -416,6 +421,7 @@ SET_DECLARE(sysinit_set, struct sysinit);
 
 int anyos_module_init(void)
 {
+	tsc_freq = ak_cpu_hz();
 	memory_start();
 	sync_start();
 	timer_start();

@@ -389,6 +389,34 @@ struct pci_dev *lkpi_pci_get_domain_bus_and_slot(int domain, unsigned bus, unsig
 	}
 	return NULL;
 }
+struct pci_dev *lkpi_pci_get_class(unsigned class, struct pci_dev *from)
+{
+	device_t dev = from != NULL ? from->dev.bsddev->next : functions;
+	pci_dev_put(from);
+	while (dev != NULL && dev->pci.class_code >> 8 != class >> 8)
+		dev = dev->next;
+	return dev != NULL ? lkpinew_pci_dev(dev) : NULL;
+}
+device_t pci_find_device(uint16_t vendor, uint16_t device)
+{
+	device_t dev = functions;
+	while (dev != NULL && (dev->pci.vendor != vendor || dev->pci.device != device))
+		dev = dev->next;
+	return dev;
+}
+void *linuxkpi_pci_iomap_range(struct pci_dev *pdev, int bar, unsigned long offset, unsigned long most)
+{
+	unsigned long start = pci_resource_start(pdev, bar), bytes = pci_resource_len(pdev, bar);
+	if (start == 0 || offset >= bytes)
+		return NULL;
+	bytes -= offset;
+	if (most != 0 && most < bytes)
+		bytes = most;
+	unsigned long skip = offset % PAGE_SIZE;
+	char *p = _ioremap_attr(start + offset - skip, round_page(bytes + skip), VM_MEMATTR_UNCACHEABLE);
+	return p != NULL ? p + skip : NULL;
+}
+void linuxkpi_pci_iounmap(struct pci_dev *pdev, void *p) { iounmap((void *)trunc_page((uintptr_t)p)); }
 static const struct pci_device_id *match(const struct pci_driver *driver, const struct ak_pci *p)
 {
 	for (const struct pci_device_id *id = driver->id_table; id->vendor != 0; id++) {
@@ -484,6 +512,11 @@ static struct irq {
 	struct thread *thread;
 } irqs[16];
 
+int _lkpi_pci_enable_msi_range(struct pci_dev *pdev, int least, int most)
+{
+	int count = most < least ? -EINVAL : pci_alloc_irq_vectors(pdev, least, most, PCI_IRQ_MSI);
+	return count < 0 ? count : 0;
+}
 int pci_alloc_irq_vectors(struct pci_dev *pdev, int least, int most, unsigned flags)
 {
 	if (least > 1 || (flags & (PCI_IRQ_MSI | PCI_IRQ_MSIX)) == 0)
@@ -552,6 +585,15 @@ void lkpi_disable_irq(unsigned number)
 		return;
 	__sync_fetch_and_add(&q->disabled, 1);
 	if (q->thread != NULL && q->thread != curthread) { /* wait for the handler */
+		sx_xlock(&q->busy);
+		sx_xunlock(&q->busy);
+	}
+}
+/* Waits until a running handler is done. */
+void _intr_drain(int number)
+{
+	struct irq *q = irq_of(number);
+	if (q != NULL && q->thread != NULL && q->thread != curthread) {
 		sx_xlock(&q->busy);
 		sx_xunlock(&q->busy);
 	}
