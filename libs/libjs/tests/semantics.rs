@@ -77,3 +77,9 @@ fn eval_completion_of_a_branch_keeps_the_loop_iterator() {
     check("const g={};let n=0;for(const v of [1,9,2]){n+=v;if(v<3)g}n", "12");
     check("if(1){5}", "5");
 }
+
+#[test]
+fn boolean_wrappers_convert_to_their_value() {
+    check("const b=Object(true),f=new Boolean(false);[b==true,b==1,b+1,f==0,Object.keys(f).length].join()",
+        "true,true,2,true,0");
+}

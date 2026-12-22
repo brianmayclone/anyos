@@ -484,7 +484,6 @@ impl Vm {
             p.prototype = Some(self.object_proto.clone());
             p.internal_tag = Some(String::from("__boolean__"));
             p.primitive_value = Some(Box::new(JsValue::Bool(false)));
-            p.set_hidden(String::from("__bool_data__"), JsValue::Bool(false));
             p.set_hidden(
                 String::from("toString"),
                 native_fn("toString", native_globals::boolean_to_string),

@@ -614,7 +614,7 @@ fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
 /// `Boolean(value)` — converts to boolean, or creates a wrapper object when called as `new`.
 ///
 /// When called as `new Boolean(x)`, `vm.current_this` is the freshly allocated
-/// object (set by `new_object()`).  We tag it with `__bool_data__` and return it
+/// object (set by `new_object()`).  We store the primitive value and return it
 /// so the caller receives the wrapper.  When called as a plain function,
 /// `current_this` is `undefined` and we return the primitive bool.
 pub fn ctor_boolean(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -623,10 +623,7 @@ pub fn ctor_boolean(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         if let JsValue::Object(obj) = vm.current_this.clone() {
             let mut o = obj.borrow_mut();
             o.internal_tag = Some(String::from("__boolean__"));
-            // Store the bool both as [[PrimitiveValue]] (for abstract equality) and
-            // as a named property (for backward compatibility with extract_bool_this).
             o.primitive_value = Some(Box::new(JsValue::Bool(b)));
-            o.set(String::from("__bool_data__"), JsValue::Bool(b));
             drop(o);
             return vm.current_this.clone();
         }
@@ -675,11 +672,7 @@ fn extract_bool_this(vm: &Vm) -> Option<JsValue> {
         JsValue::Object(obj) => {
             let o = obj.borrow();
             if o.internal_tag.as_deref() == Some("__boolean__") {
-                if let Some(prop) = o.properties.get("__bool_data__") {
-                    Some(prop.value.clone())
-                } else {
-                    Some(JsValue::Bool(false))
-                }
+                return o.primitive_value.as_deref().cloned();
             } else {
                 None
             }

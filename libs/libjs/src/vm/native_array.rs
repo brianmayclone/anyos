@@ -1125,7 +1125,6 @@ fn wrap_primitive_for_concat(vm: &Vm, value: &JsValue) -> JsValue {
             obj.prototype = Some(vm.boolean_proto.clone());
             obj.internal_tag = Some(String::from("__boolean__"));
             obj.primitive_value = Some(Box::new(JsValue::Bool(*b)));
-            obj.set(String::from("__bool_data__"), JsValue::Bool(*b));
         }
         JsValue::Number(n) => {
             obj.prototype = Some(vm.number_proto.clone());
