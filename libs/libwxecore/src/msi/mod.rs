@@ -776,6 +776,13 @@ fn plan_with<T: Content>(
             continue;
         }
         let custom_action = preview.handled_actions.contains(&step.name);
+        // A live session has returned its final script-generation properties.
+        // Never discard an actual reboot request or a conditional expression.
+        if !custom_action && options.cost_action.is_some() && install
+            && step.name == "ScheduleReboot" && step.condition == "ISSCHEDULEREBOOT"
+            && prop("ISSCHEDULEREBOOT").is_none() && options.get("ISSCHEDULEREBOOT").is_none() {
+            continue;
+        }
         // The live cost prefix has already checked these discovery rows.
         // Preflight rejects nonempty upgrade, CCP and isolation tables.
         if options.cost_action.is_some() && !finalized && !custom_action && matches!(step.name,
@@ -789,6 +796,8 @@ fn plan_with<T: Content>(
         let checked = matches!(step.name, "SelfUnregModules" | "InstallFiles" | "ResolveSource")
             || (matches!(step.name, "StopServices" | "DeleteServices" | "InstallServices" | "StartServices")
                 && step.condition == "VersionNT")
+            || (step.name == "AllocateRegistrySpace"
+                && step.condition.eq_ignore_ascii_case("Not Installed"))
             || (step.name == "MsiUnpublishAssemblies" && step.condition == "MsiNetAssemblySupport");
         if (!custom_action && !checked && !step.condition.is_empty()) || step.order <= 0 {
             return None;
@@ -826,6 +835,10 @@ fn plan_with<T: Content>(
             "InstallExecute" if install => {}
             // No actionable rows remain after resource costing and the table
             // allowlist above.
+            "MigrateFeatureStates" | "RemoveExistingProducts" if finalized && !install => {}
+            "RemoveEnvironmentStrings" | "UnregisterComPlus" | "UnregisterTypeLibraries"
+                if finalized && !install => {}
+            "PatchFiles" | "RegisterComPlus" | "RegisterTypeLibraries" if install => {}
             "SetODBCFolders" | "CreateShortcuts" | "RegisterExtensionInfo" | "RegisterMIMEInfo"
             | "PublishComponents" | "AllocateRegistrySpace" | "RemoveODBC"
             | "UnpublishComponents" | "StopServices" | "DeleteServices" | "SelfUnregModules"
@@ -1341,4 +1354,56 @@ mod cabinet_tests {
             assert!(cabinet(&corrupt).is_none());
         }
     }
+}
+
+#[test]
+#[cfg(all(wxe_native_lzx, not(feature = "host")))]
+#[ignore = "WXE_STREAM_MSI must point to the original trial MSI"]
+fn trial_transaction_plan() {
+    use std::cell::RefCell;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(std::env::var("WXE_STREAM_MSI").unwrap()).unwrap();
+    // Model the completed live prefix. No package code is run by this test.
+    let mut options = options::Options::parse(
+        "ISSETUPDRIVEN=1 ARPSYSTEMCOMPONENT=1 ARPNOREMOVE=1 ARPNOMODIFY=1",
+    ).unwrap();
+    options.registry = true;
+    options.deferred = true;
+    options.immediate = true;
+    options.cost_action = Some("SetARPINSTALLLOCATION".into());
+    options.values.insert("ARPINSTALLLOCATION".into(), r"C:\Age of Empires III\".into());
+    for name in ["CostingComplete", "ISSETUPFILESCOMPLETED", "CLEANUPUNINSTALLROLLBACK"] {
+        options.values.insert(name.into(), "1".into());
+    }
+
+    let data = RefCell::new(Vec::new());
+    let read = |at: usize, out: &mut [u8]| {
+        out.copy_from_slice(&data.borrow()[at..at + out.len()]);
+        true
+    };
+    let package = stream::plan_staged(
+        file.metadata().unwrap().len() as usize,
+        |at, out| {
+            file.seek(SeekFrom::Start(at as u64)).ok()?;
+            file.read_exact(out).ok()
+        },
+        700_000_000,
+        |chunk| {
+            data.borrow_mut().extend_from_slice(chunk);
+            Some(())
+        },
+        |_| Some(&read),
+        |db| {
+            // A requested reboot must not be silently treated as an empty action.
+            options.values.insert("ISSCHEDULEREBOOT".into(), "1".into());
+            assert!(plan_with::<Vec<u8>>(db, &options, |_| panic!("unexpected payload")).is_none());
+            options.values.remove("ISSCHEDULEREBOOT");
+            Ok(options)
+        },
+    ).unwrap();
+    assert_eq!(package.files.len(), 305);
+    assert_eq!(package.selfreg, [r"C:\Windows\SysWOW64\msxml4.dll"]);
+    assert_eq!(package.readonly.len(), 9);
+    assert_eq!(package.script.len(), 6);
+    assert!(package.files.iter().any(|(path, _)| path.eq_ignore_ascii_case("Age of Empires III/age3.exe")));
 }

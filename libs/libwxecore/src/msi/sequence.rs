@@ -752,6 +752,17 @@ fn cost_for_user<'a>(
             .skip_while(|s| s.name != "CostFinalize")
             .skip(1)
         {
+            // Only allow a proven inactive reboot action. Reject unresolved
+            // writes as well as late property and AppSearch assignments.
+            if strict && step.name == "ScheduleReboot" && options.cost_action.is_some() {
+                let key = "ISSCHEDULEREBOOT";
+                if step.condition != key || written.contains(key)
+                    || after.get(key).is_some_and(|v| !v.is_empty())
+                    || options.search.as_ref().is_some_and(|s| s.values.contains_key(key))
+                {
+                    return None;
+                }
+            }
             paths_in_use |= matches!(
                 step.name,
                 "CreateFolders"
