@@ -431,15 +431,19 @@ fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
     } else {
         crate::typelib::resource(&data).ok_or(INVALID)?
     };
-    let info = if lib.starts_with(b"MSFT") {
-        crate::msft::lookup(lib, &iid)
+    let abi = if op == 11 && lib.starts_with(b"SLTG") {
+        crate::automation_abi::encode_sltg_local(&iid, lib)
     } else {
-        crate::sltg::lookup(lib, &iid)
-    }.ok_or(INVALID)?;
-    let abi = if op == 11 {
-        crate::automation_abi::encode_local(&iid, &info)
-    } else {
-        crate::automation_abi::encode(&iid, &info)
+        let info = if lib.starts_with(b"MSFT") {
+            crate::msft::lookup(lib, &iid)
+        } else {
+            crate::sltg::lookup(lib, &iid)
+        }.ok_or(INVALID)?;
+        if op == 11 {
+            crate::automation_abi::encode_local(&iid, &info)
+        } else {
+            crate::automation_abi::encode(&iid, &info)
+        }
     }.ok_or(INVALID)?;
     response.extend_from_slice(&(abi.len() as u32).to_le_bytes());
     response.extend_from_slice(&abi);

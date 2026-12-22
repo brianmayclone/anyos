@@ -120,3 +120,43 @@ fn c_decoder_consumes_rust_blob() {
     std::fs::remove_dir(dir).unwrap();
     assert!(status.success());
 }
+
+#[allow(dead_code)]
+#[path = "../../libs/libwxecore/src/typelib.rs"]
+mod typelib;
+
+#[test]
+#[ignore = "set WXE_IDRIVER_EXE to the original InstallShield 11 driver"]
+fn installshield_window_interfaces() {
+    let image = std::fs::read(std::env::var("WXE_IDRIVER_EXE").unwrap()).unwrap();
+    let lib = typelib::resource(&image).unwrap();
+    let ui = 0xc206dc3d_b91d_4108_92c6_e3b24185afe4u128;
+    let window3 = 0x002ed9d1_096a_4a1f_b91c_892cb7128203u128;
+    let reboot = 0x559cecb9_8354_4884_9172_119fdad6538fu128;
+    let guid = |id: u128| {
+        let mut bytes = id.to_be_bytes();
+        bytes[..4].reverse();
+        bytes[4..6].reverse();
+        bytes[6..8].reverse();
+        bytes
+    };
+    let ui = guid(ui);
+    let primary = sltg::lookup_local(lib, &ui).unwrap();
+    assert_eq!(primary.results.len(), 1);
+    let (slot, main) = primary.results[0];
+    assert_eq!(slot, 7);
+    for (iid, name, first, end) in [
+        (ui, "ISetupUserInterface", 7, 10),
+        (main, "ISetupMainWindow", 7, 20),
+        (guid(window3), "ISetupMainWindow3", 7, 26),
+        (guid(reboot), "ISetupRebootable", 3, 4),
+    ] {
+        let shape = sltg::lookup_local(lib, &iid).unwrap();
+        assert_eq!(shape.info.name, name);
+        assert_eq!(shape.first, first);
+        assert_eq!(shape.info.vtable_slots, end);
+        let bytes = automation_abi::encode_sltg_local(&iid, lib).expect(name);
+        assert_eq!(&bytes[..3], b"WXL");
+        assert!(encode(&iid, &shape.info).is_none());
+    }
+}

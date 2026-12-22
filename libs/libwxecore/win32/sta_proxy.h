@@ -6,11 +6,12 @@
 typedef struct StaRequest {
     const WxeMethod *method;
     uintptr_t args[WXE_ABI_MAX_ARGS];
-    u32 done, status;
+    struct StaProxy *result;
+    u32 done, status, bound;
 } StaRequest;
 typedef struct StaProxy {
     AutomationProxy iface;
-    struct StaProxy *next;
+    struct StaProxy *next, *identity;
     Object *value;
     StaRequest *pending;
     u32 apartment, owner, client, refs, busy;
@@ -27,20 +28,14 @@ static u32 API sta_add(StaProxy *p) {
 static u32 API sta_release(StaProxy *p) {
     enter();
     u32 n = --p->refs;
+    StaProxy *identity = n ? NULL : p->identity;
     int destroy = !n && !p->value;
     leave();
+    if (identity) sta_release(identity);
     if (destroy) free(p);
     return n;
 }
-static u32 API sta_query(StaProxy *p, const Guid *iid, void **out) {
-    if (!out) return BAD_PTR;
-    *out = NULL;
-    if (!iid || (!equal_id(iid, &local_unknown) && !equal_id(iid, &p->iface.iid)))
-        return LOCAL_NO_IID;
-    sta_add(p);
-    *out = p;
-    return 0;
-}
+static u32 API sta_query(StaProxy *, const Guid *, void **);
 static StaProxy *sta_alloc(const Guid *iid) {
     StaProxy *p = malloc(sizeof *p);
     if (!p) return NULL;
@@ -58,7 +53,7 @@ static StaProxy *sta_alloc(const Guid *iid) {
     a->slots[4] = automation_info;
     a->slots[5] = automation_names;
     a->slots[6] = automation_dispatch;
-    for (u32 slot = 7; slot < a->shape.slots; ++slot) {
+    for (u32 slot = wxe_abi_first_slot(&a->shape); slot < a->shape.slots; ++slot) {
         const WxeMethod *m = wxe_abi_method_local(&a->shape, slot);
         if (!m) goto unsupported;
         a->slots[slot] = automation_entries[slot][m->words];
@@ -153,12 +148,34 @@ static int sta_pump(void) {
         p->pending = NULL;
         ++p->busy;
         leave();
-        u32 hr = automation_invoke(p->value, r->method, r->args);
+        // The server writes its own interface pointer into an owner-local
+        // variable. The waiting caller only ever receives the prepared proxy.
+        Object *result = NULL;
+        u32 hr;
+        if (r->method) {
+            if (r->result) r->args[r->method->count - 1] = U(&result);
+            hr = automation_invoke(p->value, r->method, r->args);
+        } else {
+            hr = p->value->vt->query(p->value, &r->result->iface.iid, (void **)&result);
+            if (!(hr >> 31) && !result) hr = LOCAL_NO_IID;
+        }
         enter();
+        if (result && !(hr >> 31) && p->apartment) {
+            if (!r->method) {
+                StaProxy *identity = p->identity ? p->identity : p;
+                ++identity->refs;
+                r->result->identity = identity;
+            }
+            sta_bind(r->result, result, apt, owner, p->client);
+            r->bound = 1;
+            result = NULL;
+        }
+        if (!p->apartment) hr = 0x800401fd;
         int disconnected = !--p->busy && !p->apartment;
         if (disconnected) p->apartment = apt;
         sta_finish(r, hr);
         leave();
+        if (result) result->vt->release(result);
         if (disconnected) sta_disconnect(apt);
         return 1;
     }
@@ -189,6 +206,29 @@ static u32 sta_send(StaProxy *p, StaRequest *r) {
     }
     return r->status;
 }
+static u32 API sta_query(StaProxy *p, const Guid *iid, void **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!iid) return LOCAL_NO_IID;
+    u32 apt, owner;
+    if (caller(&apt, &owner) || apt != p->client || owner != p->owner)
+        return WRONG_THREAD;
+    StaProxy *identity = p->identity ? p->identity : p;
+    if (equal_id(iid, &local_unknown) || equal_id(iid, &identity->iface.iid)) p = identity;
+    else if (!equal_id(iid, &p->iface.iid)) {
+        sta_add(p);
+        StaRequest r = {.result = sta_alloc(iid)};
+        u32 hr = r.result ? sta_send(p, &r) : LOCAL_NO_IID;
+        if (r.bound) *out = r.result;
+        else free(r.result);
+        sta_release(p);
+        return hr;
+    }
+    sta_add(p);
+    *out = p;
+    return 0;
+}
+
 static u32 sta_call(AutomationProxy *self, u32 slot, const u32 *args) {
     StaProxy *p = (StaProxy *)self;
     u32 apt, owner;
@@ -197,13 +237,25 @@ static u32 sta_call(AutomationProxy *self, u32 slot, const u32 *args) {
     const WxeMethod *m = wxe_abi_method_local(&self->shape, slot);
     if (!m) return INVALID_ARG;
     StaRequest r = {.method = m};
+    void **destination = NULL;
     StaProxy *wrapped[WXE_ABI_MAX_ARGS] = {0};
     u32 hr = NOT_IMPL;
     sta_add(p);
     for (unsigned i = 0; i < m->count; ++i) {
         const WxeParam *param = m->args + i;
-        // A null input needs no proxy. Never copy a typed pointer without an IID.
-        if (param->vt == 29 && (param->flags != 1 || args[i])) goto done;
+        if (param->vt == 29 && param->flags == 10) {
+            if (!args[i]) { hr = BAD_PTR; goto done; }
+            destination = PTR(args[i]);
+            *destination = NULL;
+            const unsigned char *bytes = wxe_abi_result_iid(&self->shape, slot);
+            if (!bytes) goto done;
+            Guid iid;
+            for (unsigned j = 0; j < 16; ++j) iid.bytes[j] = bytes[j];
+            r.result = sta_alloc(&iid);
+            if (!r.result) goto done;
+            continue;
+        }
+        if (param->vt == 29 && args[i]) goto done;
         r.args[i] = args[i];
         if (param->vt != 13 || !args[i]) continue;
         StaProxy *back = sta_alloc(&local_unknown);
@@ -225,6 +277,8 @@ static u32 sta_call(AutomationProxy *self, u32 slot, const u32 *args) {
     }
     hr = sta_send(p, &r);
 done:
+    if (r.bound) *destination = r.result;
+    else if (r.result) free(r.result);
     for (unsigned i = 0; i < m->count; ++i)
         if (wrapped[i]) sta_release(wrapped[i]);
     sta_release(p);

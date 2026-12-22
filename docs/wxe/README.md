@@ -116,12 +116,30 @@ boot. The worker plans duplicate files, conditional directory assignments,
 registry entries and demand-start service registration in the WXE prefix.
 It does not start the service. When equal-version Itanium and AMD64 PE
 images share the same target, the x86-64 build selects AMD64 after
-validating both payloads. The original setup launches `IDriver.exe`, registers two classes but
-cannot retrieve its running object. After 40 seconds it reports
-[InstallDriver activation error 1608](https://github.com/brianmayclone/anyos/issues/1997)
-(`0x800401E3`, `MK_E_UNAVAILABLE`). Item monikers currently support lookup
-within the same apartment only.
-The game itself remains uninstalled.
+validating both payloads. The original setup now activates
+[`IDriver.exe`](https://github.com/brianmayclone/anyos/issues/1997),
+runs the UI sequence and communicates with the PE64 helper. The
+[trial installation](https://github.com/brianmayclone/anyos/issues/1989)
+is still incomplete.
+
+Running object lookups support early-bound Automation calls using
+independently checked method metadata in each process. The wire format
+does not transfer raw COM pointers. Within a single PE32 process,
+[stream transfers](https://github.com/brianmayclone/anyos/issues/2033)
+between single-threaded apartments use a separate metadata format.
+The receiving thread gets a proxy. The original thread must keep pumping
+messages to handle calls and release the object. This path supports
+one-shot transfers of interfaces described by the executable's embedded
+type library. It does not implement a general COM marshaler.
+
+Build the two-thread regression with
+`tests/compat/build-pe-sta_proxy.sh build/sta.exe` and run the resulting
+PE32 file under WXE. It verifies the thread that receives each call,
+the identity of queried interfaces and the final reference count.
+For the optional host regression, build
+`rustc --edition 2021 --test tests/compat/windows_automation_abi.rs -o build/automation-test`
+and run `WXE_IDRIVER_EXE=/path/to/IDriver.exe build/automation-test --include-ignored`
+with the InstallShield 11 driver from the trial.
 
 PE32 supports single-use local COM factories on a pumping STA for an
 explicit `CLSCTX_LOCAL_SERVER` request from a second process under the

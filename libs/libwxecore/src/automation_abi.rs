@@ -33,39 +33,61 @@ fn supported(p: &Param, local: bool) -> bool {
 /// method has a signed DISPID, slot, INVOKEKIND, argument and DWORD counts,
 /// then eight (VARTYPE, PARAMFLAG, pointer depth, DWORD width) descriptors.
 pub fn encode(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
-    encode_for(iid, info, false)
+    encode_for(iid, info, false, FIRST, &[])
 }
 
 /// Metadata for PE32 in-process STA calls. Distinct magic prevents
 /// accidental use by the broker even for otherwise compatible signatures.
 pub fn encode_local(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
-    encode_for(iid, info, true)
+    encode_for(iid, info, true, FIRST, &[])
 }
 
-fn encode_for(iid: &[u8; 16], info: &TypeInfo<'_>, local: bool) -> Option<Vec<u8>> {
+pub fn encode_sltg_local(iid: &[u8; 16], image: &[u8]) -> Option<Vec<u8>> {
+    let shape = crate::sltg::lookup_local(image, iid)?;
+    encode_for(iid, &shape.info, true, shape.first as usize, &shape.results)
+}
+
+fn encode_for(
+    iid: &[u8; 16],
+    info: &TypeInfo<'_>,
+    local: bool,
+    first: usize,
+    results: &[(u16, [u8; 16])],
+) -> Option<Vec<u8>> {
     let count = info.methods.len();
     let dual = info.flags & 0x40 != 0;
     let automation_dispatch = info.flags & 0x1100 == 0x1100;
     if *iid == [0; 16]
         || !matches!(info.kind, 3 | 4)
-        || !(dual || automation_dispatch)
-        || !(8..=64).contains(&info.vtable_slots)
-        || count != info.vtable_slots as usize - FIRST
+        || !(dual
+            || automation_dispatch
+            || (first == 3 && local && info.kind == 3 && info.flags & 0x100 != 0))
+        || !(first == FIRST || (local && first == 3 && !dual && !automation_dispatch))
+        || !(first + 1..=64).contains(&(info.vtable_slots as usize))
+        || count != info.vtable_slots as usize - first
     {
         return None;
     }
-    let size = HEADER + count * METHOD;
+    // WXL2 appends a GUID per typed result in ascending slot order.
+    // The local trailer must fit in the unused tail of the fixed method array.
+    if results.len() > count || (!local && !results.is_empty()) {
+        return None;
+    }
+    let end = HEADER + count * METHOD;
+    let size = end + 16 * results.len();
     if size > MAX_BYTES {
         return None;
     }
     let mut blob = alloc::vec![0u8;size];
-    blob[..4].copy_from_slice(if local { b"WXL\x01" } else { b"WXA\x01" });
+    blob[..4].copy_from_slice(if local { b"WXL\x02" } else { b"WXA\x01" });
     blob[4..20].copy_from_slice(iid);
     blob[20] = info.vtable_slots as u8;
     blob[21] = count as u8;
+    blob[22] = results.len() as u8;
+    let mut typed = 0;
     for m in &info.methods {
         let slot = m.slot? as usize;
-        if !(FIRST..info.vtable_slots as usize).contains(&slot)
+        if !(first..info.vtable_slots as usize).contains(&slot)
             || m.callconv != 4
             || m.result.vt != 25
             || m.result.pointers != 0
@@ -75,7 +97,7 @@ fn encode_for(iid: &[u8; 16], info: &TypeInfo<'_>, local: bool) -> Option<Vec<u8
         {
             return None;
         }
-        let start = HEADER + (slot - FIRST) * METHOD;
+        let start = HEADER + (slot - first) * METHOD;
         let row = &mut blob[start..start + METHOD];
         if row[4] != 0 {
             return None;
@@ -86,8 +108,28 @@ fn encode_for(iid: &[u8; 16], info: &TypeInfo<'_>, local: bool) -> Option<Vec<u8
             if !supported(p, local) || (p.flags == 10 && i + 1 != m.arguments.len()) {
                 return None;
             }
+            if p.vt == 29 && p.pointers == 2 {
+                typed += 1;
+            }
             row[8 + i * 4..12 + i * 4].copy_from_slice(&[p.vt as u8, p.flags as u8, p.pointers, 1]);
         }
+    }
+    if typed != results.len() {
+        return None;
+    }
+    let mut prev = 0;
+    for (i, &(slot, guid)) in results.iter().enumerate() {
+        let slot = slot as usize;
+        if slot <= prev || !(first..first + count).contains(&slot) || guid == [0; 16] {
+            return None;
+        }
+        prev = slot;
+        let start = HEADER + (slot - first) * METHOD;
+        let n = blob[start + 6] as usize;
+        if n == 0 || blob[start + 4 + n * 4] != 29 || blob[start + 6 + n * 4] != 2 {
+            return None;
+        }
+        blob[end + 16 * i..end + 16 * (i + 1)].copy_from_slice(&guid);
     }
     Some(blob)
 }
@@ -100,7 +142,12 @@ mod local_tests {
     const IID: [u8; 16] = [1; 16];
 
     fn param(vt: u16, pointers: u8, flags: u16) -> Param {
-        Param { vt, pointers, flags, stack_bytes: Some(4) }
+        Param {
+            vt,
+            pointers,
+            flags,
+            stack_bytes: Some(4),
+        }
     }
 
     fn shape(args: Vec<Param>) -> TypeInfo<'static> {
@@ -124,11 +171,11 @@ mod local_tests {
 
     #[test]
     fn interface_references_require_local_metadata() {
-        for p in [param(13, 0, 1), param(29, 2, 10)] {
+        for p in [param(13, 0, 1)] {
             let t = shape(alloc::vec![p]);
             assert!(encode(&IID, &t).is_none());
             let local = encode_local(&IID, &t).unwrap();
-            assert_eq!(&local[..4], b"WXL\x01");
+            assert_eq!(&local[..4], b"WXL\x02");
             assert_eq!(local.len(), HEADER + METHOD);
         }
         let t = shape(alloc::vec![param(8, 0, 1)]);
@@ -136,6 +183,32 @@ mod local_tests {
         let local = encode_local(&IID, &t).unwrap();
         assert_eq!(&wire[..4], b"WXA\x01");
         assert_eq!(&wire[4..], &local[4..]);
+    }
+
+    #[test]
+    fn typed_result_requires_matching_iid() {
+        let t = shape(alloc::vec![param(29, 2, 10)]);
+        assert!(encode(&IID, &t).is_none());
+        assert!(encode_local(&IID, &t).is_none());
+        assert!(encode_for(&IID, &t, true, 7, &[(8, IID)]).is_none());
+        assert!(encode_for(&IID, &t, true, 7, &[(7, [0; 16])]).is_none());
+        let blob = encode_for(&IID, &t, true, 7, &[(7, IID)]).unwrap();
+        assert_eq!(blob[22], 1);
+        assert_eq!(blob[64..], IID);
+    }
+
+    #[test]
+    fn unknown_base_only_for_validated_local_interfaces() {
+        let mut t = shape(alloc::vec![param(11, 0, 1)]);
+        t.flags = 0x190;
+        t.methods[0].slot = Some(3);
+        t.vtable_slots = 4;
+        assert!(encode(&IID, &t).is_none());
+        assert!(encode_local(&IID, &t).is_none());
+        let blob = encode_for(&IID, &t, true, 3, &[]).unwrap();
+        assert_eq!(blob[20] - blob[21], 3);
+        t.methods[0].slot = Some(4);
+        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
     }
 
     #[test]

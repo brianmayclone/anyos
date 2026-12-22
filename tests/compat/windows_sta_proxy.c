@@ -33,6 +33,7 @@ API int CloseHandle(void *);
 API __declspec(noreturn) void ExitProcess(U);
 
 static const uint8_t iid[16] = {0x51, 0x57, 0x58, 0x45, [8]=0xc0, [15]=0x46};
+static const uint8_t other[16] = {0x52, 0x57, 0x58, 0x45, [8]=0xc0, [15]=0x46};
 static const uint8_t unknown[16] = {[8]=0xc0, [15]=0x46};
 static U owner, calls, refs = 1;
 
@@ -44,26 +45,45 @@ static U __stdcall release(Object *o) {
     (void)o;
     return __atomic_sub_fetch(&refs, 1, __ATOMIC_RELAXED);
 }
+static Object instance, second;
 static U __stdcall query(Object *o, const uint8_t *id, Object **out) {
+    (void)o;
     *out = NULL;
-    const uint8_t *wanted = id[0] == iid[0] ? iid : unknown;
+    if (GetCurrentThreadId() != owner) return 0x8001010e;
+    const uint8_t *wanted = id[0] == iid[0] ? iid : id[0] == other[0] ? other : unknown;
     for (U i = 0; i < 16; ++i)
         if (id[i] != wanted[i]) return 0x80004002;
-    *out = o;
-    add(o);
+    *out = wanted == other ? &second : &instance;
+    add(*out);
     return 0;
 }
 static U __stdcall read_on_owner(Object *o, U value, U *out);
 static const struct VTable methods = {query, add, release, {NULL}, read_on_owner};
-static Object instance = { &methods };
+static Object instance = { &methods }, second = { &methods };
 
 static U __stdcall read_on_owner(Object *o, U value, U *out) {
-    if (o != &instance || !out) return 0x80004003;
+    if (o != (calls == 2 ? &second : &instance) || !out) return 0x80004003;
     if (GetCurrentThreadId() != owner) return 0x8001010e;
     if (value != 0x81234567u + calls) return 0x80070057;
     ++calls;
     *out = GetCurrentThreadId();
     return 0;
+}
+
+static U check_second(Object *proxy) {
+    Object *view = NULL, *first_id = NULL, *second_id = NULL;
+    if (proxy->v->query(proxy, other, &view) || !view) return 40;
+    if (view == &second || view == &instance) return 41;
+    U status = 0, observed = 0;
+    if (proxy->v->query(proxy, unknown, &first_id) || !first_id) status = 42;
+    else if (view->v->query(view, unknown, &second_id) || !second_id) status = 43;
+    else if (first_id != second_id || first_id == &instance) status = 44;
+    else if (view->v->read(view, 0x81234569u, &observed)) status = 45;
+    else if (observed != owner) status = 46;
+    if (second_id) second_id->v->release(second_id);
+    if (first_id) first_id->v->release(first_id);
+    view->v->release(view);
+    return status;
 }
 
 static U __stdcall receive(void *stream) {
@@ -83,6 +103,7 @@ static U __stdcall receive(void *stream) {
                 break;
             }
         }
+        if (!status) status = check_second(proxy);
         proxy->v->release(proxy);
     }
     CoUninitialize();
@@ -118,7 +139,7 @@ void mainCRTStartup(void) {
     start = GetTickCount();
     while (__atomic_load_n(&refs, __ATOMIC_RELAXED) != 1 && GetTickCount() - start < 1000)
         pump();
-    if (calls != 2) ExitProcess(15);
+    if (calls != 3) ExitProcess(15);
     if (__atomic_load_n(&refs, __ATOMIC_RELAXED) != 1) ExitProcess(16);
     CoUninitialize();
     ExitProcess(0);

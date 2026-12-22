@@ -15,40 +15,43 @@ def kernel32 ExitProcess@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThre
 def ole32 CoInitializeEx@8 CoUninitialize@0 CoMarshalInterThreadInterfaceInStream@12 \
     CoGetInterfaceAndReleaseStream@12
 def user32 PeekMessageW@20 TranslateMessage@4 DispatchMessageW@4
-# Synthetic Win32 MSFT ITest::Read([in] LONG, [out] LONG*), slot 7.
+# Synthetic Win32 MSFT ITest::Read and IOther::Read([in] LONG, [out] LONG*), slot 7.
 (
     cd "$work"
     python3 - <<'PY'
 from pathlib import Path
 from struct import pack_into
 
-directory = 88
+directory = 92
 typeinfo = directory + 15 * 16
-guid = typeinfo + 100
-names = guid + 24
-desc = names + 40
+guid = typeinfo + 200
+names = guid + 48
+desc = names + 60
 body = desc + 8
-data = bytearray(body + 64)
+data = bytearray(body + 128)
 def put(offset, *words):
     pack_into("<" + "I" * len(words), data, offset, *words)
 
 data[:4] = b"MSFT"
 put(4, 0x10002)
 put(20, 0x41)
-put(32, 1)
-for index, start, size in [(0, typeinfo, 100), (5, guid, 24), (7, names, 40), (9, desc, 8)]:
+put(32, 2)
+put(84, 0, 100)
+for index, start, size in [(0, typeinfo, 200), (5, guid, 48), (7, names, 60), (9, desc, 8)]:
     put(directory + 16 * index, start, size)
-put(typeinfo, 4, body)
-put(typeinfo + 24, 1)
-put(typeinfo + 48, 0x1140)
-put(typeinfo + 76, 32 << 16 | 1)
-data[guid:guid+16] = bytes.fromhex("5157584500000000c000000000000046")
-for off, name in [(names, b"ITest"), (names + 20, b"Read")]:
+for i in range(2):
+    ty = typeinfo + i * 100
+    put(ty, 4 | i << 16, body + i * 64)
+    put(ty + 24, 1)
+    put(ty + 44, i * 24, 0x1140, i * 20)
+    put(ty + 76, 32 << 16 | 1)
+    put(guid + i * 24, 0x45585751 + i, 0, 0xc0, 0x46000000, i * 100)
+    put(body + i * 64, 48, 48, 0x80190019, 0, 28, 0x409, 2,
+        0x80030003, 0xffffffff, 1, 0, 0xffffffff, 2, 42 + i, 40, 0)
+for off, name in [(names, b"ITest"), (names + 20, b"IOther"), (names + 40, b"Read")]:
     data[off + 8] = len(name)
     data[off + 12:off + 12 + len(name)] = name
 put(desc, 26, 0x80030003)
-put(body, 48, 48, 0x80190019, 0, 28, 0x409, 2,
-    0x80030003, 0xffffffff, 1, 0, 0xffffffff, 2, 42, 20, 0)
 Path("test.tlb").write_bytes(data)
 PY
     echo '1 TYPELIB "test.tlb"' >test.rc

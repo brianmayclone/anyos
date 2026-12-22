@@ -75,6 +75,35 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
     if image.get(..4)? != b"SLTG" || iid == &[0; 16] {
         return None;
     }
+    let library = directory(image)?;
+    let entry = library.find(iid)?;
+    Some(decode(entry, library.names, &mut Vec::new())?.0)
+}
+
+struct Entry<'a> {
+    block: &'a [u8],
+    offset: u16,
+    kind: u16,
+    iid: [u8; 16],
+}
+
+struct Library<'a> {
+    entries: Vec<Entry<'a>>,
+    names: &'a [u8],
+}
+
+impl<'a> Library<'a> {
+    fn find(&self, iid: &[u8; 16]) -> Option<&Entry<'a>> {
+        let mut matches = self.entries.iter().filter(|e| &e.iid == iid);
+        let entry = matches.next()?;
+        (matches.next().is_none() && entry.kind <= 7 && *iid != [0; 16]).then_some(entry)
+    }
+}
+
+fn directory(image: &[u8]) -> Option<Library<'_>> {
+    if image.get(..4)? != b"SLTG" {
+        return None;
+    }
     let count = word(image, 4)?.checked_sub(1)? as usize;
     if !(2..=4096).contains(&count) {
         return None;
@@ -125,7 +154,7 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
     {
         return None;
     }
-    let mut selected = None;
+    let mut entries = Vec::with_capacity(blocks.len());
     for (key, block) in blocks {
         if string(&mut meta)? != key {
             return None;
@@ -136,14 +165,13 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
         take(&mut meta, 8)?;
         let guid = take(&mut meta, 16)?;
         let kind = word(take(&mut meta, 2)?, 0)?;
-        if guid == iid {
-            if selected.is_some() || kind > 7 {
-                return None;
-            }
-            selected = Some((block, word(info, 2)?, kind as u8));
-        }
+        entries.push(Entry {
+            block,
+            offset: word(info, 2)?,
+            kind,
+            iid: guid.try_into().ok()?,
+        });
     }
-    let (block, offset, kind) = selected?;
     let jump = long(take(&mut meta, 4)?, 0)? as usize;
     if jump < library.len() - meta.len() {
         return None;
@@ -156,6 +184,18 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
             _ => return None,
         }..,
     )?;
+    Some(Library { entries, names })
+}
+
+fn decode<'a>(
+    entry: &Entry<'a>,
+    names: &'a [u8],
+    results: &mut Vec<(u16, u16)>,
+) -> Option<(TypeInfo<'a>, Option<u16>)> {
+    let block = entry.block;
+    let offset = entry.offset;
+    let kind = u8::try_from(entry.kind).ok()?;
+    let mut parent = None;
     if word(block, 0)? != 0x501 {
         return None;
     }
@@ -186,12 +226,28 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
             return None;
         }
         info.vtable_slots = bytes / 4;
-        info.methods = methods(body, tail, names, bytes)?;
+        info.methods = methods(body, tail, names, bytes, results)?;
+        // Local proxies require one unambiguous base. Keep plain lookup
+        // usable for readers that only require the declared methods.
+        if word(tail, 4)? == 1
+            && word(tail, 12)? == 0
+            && body.len() >= 22
+            && word(body, 0)? == 0x4a
+            && word(body, 2)? == 0xffff
+        {
+            parent = word(body, 10);
+        }
     }
-    Some(info)
+    Some((info, parent))
 }
 
-fn methods<'a>(body: &[u8], tail: &[u8], names: &'a [u8], bytes: u16) -> Option<Vec<Method<'a>>> {
+fn methods<'a>(
+    body: &[u8],
+    tail: &[u8],
+    names: &'a [u8],
+    bytes: u16,
+    results: &mut Vec<(u16, u16)>,
+) -> Option<Vec<Method<'a>>> {
     let count = word(tail, 0)? as usize;
     if count > 2048 || count * 22 > body.len() {
         return None;
@@ -250,17 +306,23 @@ fn methods<'a>(body: &[u8], tail: &[u8], names: &'a [u8], bytes: u16) -> Option<
         for i in 0..params {
             // The low bit of each name reference selects inline vs offset type.
             let inline = word(take(&mut args, 2)?, 0)? & 1 != 0;
+            let mut href = None;
             let mut item = if inline {
-                parameter(&mut args)?
+                parameter(&mut args, &mut href)?
             } else {
                 let target = word(take(&mut args, 2)?, 0)?;
-                parameter(&mut body.get(target as usize..)?)?
+                parameter(&mut body.get(target as usize..)?, &mut href)?
             };
             if item.vt == 24 && item.pointers == 0 {
                 return None;
             }
             if i >= params - optional {
                 item.flags |= 16
+            }
+            if item.flags == 10 && item.pointers == 2 && item.vt == 29 {
+                if let Some(slot) = slot {
+                    results.push((slot, href?));
+                }
             }
             arguments.push(item);
         }
@@ -272,7 +334,7 @@ fn methods<'a>(body: &[u8], tail: &[u8], names: &'a [u8], bytes: u16) -> Option<
             params,
             callconv: f[16] & 7,
             arguments,
-            result: parameter(&mut ret)?,
+            result: parameter(&mut ret, &mut None)?,
         });
     }
     if count > 0 && next != 0xffff {
@@ -281,7 +343,7 @@ fn methods<'a>(body: &[u8], tail: &[u8], names: &'a [u8], bytes: u16) -> Option<
     Some(result)
 }
 
-fn parameter(input: &mut &[u8]) -> Option<Param> {
+fn parameter(input: &mut &[u8], href: &mut Option<u16>) -> Option<Param> {
     let first = word(input, 0)?;
     let mut flags = match first >> 14 {
         0 => 1,
@@ -308,7 +370,7 @@ fn parameter(input: &mut &[u8]) -> Option<Param> {
                 continue;
             }
             29 => {
-                take(input, 2)?;
+                *href = word(take(input, 2)?, 0);
                 None
             }
             24 => Some(0),
@@ -326,4 +388,194 @@ fn parameter(input: &mut &[u8]) -> Option<Param> {
         });
     }
     None
+}
+
+/// A local reference is a directory index. The only external base understood
+/// here is IUnknown or IDispatch from stdole32. Never open an imported file.
+#[derive(Debug, PartialEq, Eq)]
+enum Reference {
+    Local(usize),
+    Standard(u8),
+}
+
+fn reference(block: &[u8], names: &[u8], index: u16) -> Option<Reference> {
+    let start = long(block, 2)? as usize;
+    let end = long(block, 10)? as usize;
+    let table = block.get(start..end)?;
+    if start < 34 || *table.first()? != 0xdf {
+        return None;
+    }
+    let bytes = long(table, 68)? as usize;
+    if bytes > 4096 * 8 || bytes % 8 != 0 || index as usize >= bytes / 8 {
+        return None;
+    }
+    let mut strings = table.get(79 + bytes..)?;
+    let mut selected = None;
+    for i in 0..bytes / 8 {
+        let value = string(&mut strings)?;
+        if i == index as usize {
+            selected = Some(value);
+        }
+    }
+    if strings != [0xdf] {
+        return None;
+    }
+    let text = core::str::from_utf8(selected?).ok()?;
+    let (a, b) = text.strip_prefix(r"*\R")?.split_once("*#")?;
+    let hex = |s: &str| {
+        if s.len() > 4 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        u16::from_str_radix(s, 16).ok()
+    };
+    let library = hex(a)?;
+    let number = hex(b)?;
+    if library == 0xffff {
+        return Some(Reference::Local(number as usize));
+    }
+    let expected = br"*\G{00020430-0000-0000-C000-000000000046}#1.0#";
+    let import = names.get(library as usize..)?.get(..expected.len())?;
+    if !import.eq_ignore_ascii_case(expected) {
+        return None;
+    }
+    match number {
+        3 => Some(Reference::Standard(3)),
+        4 => Some(Reference::Standard(7)),
+        _ => None,
+    }
+}
+
+pub struct Local<'a> {
+    pub info: TypeInfo<'a>,
+    pub first: u8,
+    pub results: Vec<(u16, [u8; 16])>,
+}
+
+impl<'a> Library<'a> {
+    fn interface(&self, index: usize) -> Option<&Entry<'a>> {
+        let target = self.entries.get(index)?;
+        let typ = self.find(&target.iid)?;
+        if !matches!(typ.kind, 3 | 4) || word(typ.block, 0)? != 0x501 || *typ.block.get(29)? != 3 {
+            return None;
+        }
+        Some(typ)
+    }
+}
+
+/// Flatten only the local vtable, leaving process-wire lookup unchanged.
+/// Validate every link and slot range before combining declarations.
+pub fn lookup_local<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<Local<'a>> {
+    let library = directory(image)?;
+    let mut entry = library.find(iid)?;
+    let mut seen = Vec::new();
+    let mut results = Vec::new();
+    let mut combined: Option<TypeInfo<'a>> = None;
+    let mut expected = None;
+    loop {
+        if seen.len() >= 16 || seen.contains(&entry.iid) {
+            return None;
+        }
+        seen.push(entry.iid);
+        let mut refs = Vec::new();
+        let (info, base) = decode(entry, library.names, &mut refs)?;
+        let slots = info.vtable_slots;
+        let first = (slots as usize).checked_sub(info.methods.len())?;
+        if slots > 64
+            || first < 3
+            || expected.is_some_and(|x| x != slots as usize)
+            || info
+                .methods
+                .iter()
+                .any(|m| m.slot.is_none_or(|s| (s as usize) < first))
+        {
+            return None;
+        }
+        for (slot, href) in refs {
+            if href % 4 != 0 {
+                return None;
+            }
+            let Reference::Local(index) = reference(entry.block, library.names, href / 4)? else {
+                return None;
+            };
+            results.push((slot, library.interface(index)?.iid));
+        }
+        if let Some(shape) = combined.as_mut() {
+            shape.methods.extend(info.methods);
+        } else {
+            combined = Some(info);
+        }
+        match reference(entry.block, library.names, base?)? {
+            Reference::Standard(start) => {
+                if first != start as usize {
+                    return None;
+                }
+                let mut info = combined?;
+                info.methods.sort_unstable_by_key(|m| m.slot);
+                results.sort_unstable_by_key(|p| p.0);
+                return Some(Local {
+                    info,
+                    first: start,
+                    results,
+                });
+            }
+            Reference::Local(index) => {
+                entry = library.interface(index)?;
+                expected = Some(first);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+
+    fn block(value: &[u8]) -> Vec<u8> {
+        let mut b = alloc::vec![0; 34 + 79 + 8];
+        b[2..6].copy_from_slice(&34u32.to_le_bytes());
+        b[34] = 0xdf;
+        b[34 + 68] = 8;
+        b.extend_from_slice(&(value.len() as u16).to_le_bytes());
+        b.extend_from_slice(value);
+        b.push(0xdf);
+        let n = b.len() as u32;
+        b[10..14].copy_from_slice(&n.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn bounded_local_reference_table() {
+        let b = block(br"*\Rffff*#6f");
+        assert_eq!(reference(&b, &[], 0), Some(Reference::Local(111)));
+        assert_eq!(reference(&b, &[], 1), None);
+        for n in 0..b.len() {
+            assert_eq!(reference(&b[..n], &[], 0), None);
+        }
+        let mut malformed = b.clone();
+        malformed[34 + 68] = 9;
+        assert_eq!(reference(&malformed, &[], 0), None);
+        *malformed.last_mut().unwrap() = 0;
+        malformed[34 + 68] = 8;
+        assert_eq!(reference(&malformed, &[], 0), None);
+        assert_eq!(reference(&block(br"*\Rffff*#-1"), &[], 0), None);
+        assert_eq!(reference(&block(br"*\Rffff*#6f!"), &[], 0), None);
+    }
+
+    #[test]
+    fn imports_require_a_recognized_standard_base() {
+        let names = br"*\G{00020430-0000-0000-C000-000000000046}#1.0#";
+        assert_eq!(
+            reference(&block(br"*\R0*#3"), names, 0),
+            Some(Reference::Standard(3))
+        );
+        assert_eq!(
+            reference(&block(br"*\R0*#4"), names, 0),
+            Some(Reference::Standard(7))
+        );
+        assert_eq!(reference(&block(br"*\R0*#2"), names, 0), None);
+        assert_eq!(reference(&block(br"*\R1*#4"), names, 0), None);
+        let mut foreign = *names;
+        foreign[9] = b'9';
+        assert_eq!(reference(&block(br"*\R0*#4"), &foreign, 0), None);
+    }
 }
