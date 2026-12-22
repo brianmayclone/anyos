@@ -8,7 +8,7 @@ use core::cell::RefCell;
 use libjs::{
     vm::{
         native_fn,
-        native_typed_array::{get_buffer, get_typed_array_info},
+        native_typed_array::{data_view_info, get_buffer, get_typed_array_info},
     },
     JsValue, Vm,
 };
@@ -521,6 +521,8 @@ fn append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let (data, offset, length) = if let Some((buf, start, len, _)) = get_typed_array_info(value) {
         (buf, start, len)
+    } else if let Some(view) = data_view_info(value) {
+        view
     } else if let Some(buf) = get_buffer(value) {
         let len = buf.borrow().len();
         (buf, 0, len)
@@ -958,7 +960,11 @@ fn media_source_preserves_order_and_view_offsets() {
             b.addEventListener('updateend',()=>{
                 console.log("end",step,b.updating);
                 if (step++==0) b.appendBuffer(new Uint8Array([5,6]).buffer);
-                else {s.endOfStream(); v.play();}
+                else if (step===2) {
+                    const bytes = new Uint8Array([7,0,128,255,8]);
+                    b.appendBuffer(new DataView(bytes.buffer, 1, 3));
+                    bytes[2] = 9;
+                } else {s.endOfStream(); v.play();}
             });
             const a=new Uint8Array([1,2,3,4]);
             b.appendBuffer(a.subarray(1,3));
@@ -974,11 +980,11 @@ fn media_source_preserves_order_and_view_offsets() {
     let MediaInput::Ready { video, .. } = page.media_input(id, url) else {
         panic!("no buffered data")
     };
-    assert_eq!(&video[..], &[2, 3, 5, 6]);
+    assert_eq!(&video[..], &[2, 3, 5, 6, 0, 128, 255]);
     assert!(page
         .js_console()
         .join(" ")
-        .contains("open open end 0 false end 1 false"));
+        .contains("open open end 0 false end 1 false end 2 false"));
 }
 
 #[cfg(all(test, feature = "host"))]

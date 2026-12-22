@@ -211,6 +211,11 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                     if indexed_mp4:
                         body = body.replace(b'video/webm; codecs="vp9"', b'video/mp4; codecs="avc1.42C01E"')
                         body = body.replace(b"/video.webm", b"/video.mp4")
+                        # Exercise the byte offset on every subsequent MP4 chunk.
+                        body = body.replace(b"b.appendBuffer(part);", b"""
+                            b.appendBuffer(url === "/video.mp4" ?
+                                new DataView(part.buffer, part.byteOffset, part.byteLength) : part);
+                        """)
                     if blob:
                         body = body.replace(b"r => r.arrayBuffer()", b"""r => r.blob().then(file => {
                             if (!(file instanceof Blob) || !file.size) throw Error("missing binary Blob");
