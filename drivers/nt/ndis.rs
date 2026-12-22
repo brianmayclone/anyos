@@ -59,6 +59,8 @@ struct State {
     value: Option<Run>,
     timers: Vec<Timer>,
     mac: [u8; 6],
+    /// Device object, created when the driver asks for it
+    object: u64,
 }
 struct Timer {
     key: u64,
@@ -70,6 +72,8 @@ struct Timer {
 }
 pub(super) struct Nic {
     pub(super) domain: Domain,
+    /// Imports the WDI registration
+    wifi: bool,
     device: PciDevice,
     /// Shown to the user, and tells Windows drivers from built-in ones
     name: String,
@@ -172,6 +176,39 @@ unsafe extern "win64" fn register(
         None => 0,
     }
 }
+/// A Wi-Fi driver with the WDI interface. Its other routines are the same.
+unsafe extern "win64" fn register_wdi(
+    object: u64,
+    path: u64,
+    context: u64,
+    data: *const u8,
+    wifi: *const u8,
+    handle: *mut u64,
+) -> u32 {
+    super::wdinic::registered(wifi);
+    register(object, path, context, data, handle)
+}
+/// A Wi-Fi message as a request, its status and the length of the answer
+pub(super) unsafe fn message(id: u16, buffer: *mut u8, input: u32, room: u32) -> (u32, u32) {
+    let Some(nic) = own() else { return (FAILURE, 0) };
+    let s = nic.state();
+    s.answer = None;
+    let sent = super::wdinic::command(s.driver[8], s.adapter, id, buffer, input, room);
+    let (p, mut status) = match sent {
+        Ok(sent) => sent,
+        Err(status) => return (status, 0),
+    };
+    if status == PENDING {
+        if !context::wait(Some(10_000), || nic.state().answer.is_some()) {
+            crate::serial_println!("NT driver: Wi-Fi message {} got no answer", id);
+            return (PENDING, 0);
+        }
+        status = nic.state().answer.take().unwrap_or(FAILURE);
+    }
+    let bytes = field::<u32>(p, 0x3c);
+    memory::free(p);
+    (status, bytes)
+}
 unsafe extern "win64" fn set_options(handle: u64, data: *const u8) -> u32 {
     // Plug and play handlers. Others are accepted and stay unused.
     if field::<u8>(data, 0) == 0x92 {
@@ -211,6 +248,12 @@ unsafe extern "win64" fn status(handle: u64, data: *const u8) {
         (field(data, 0x14), field(data, 0x30), field(data, 0x38));
     if code == 0x4001_0017 && bytes >= 8 && !buffer.is_null() {
         link(Nic::of(handle), field(buffer, 4));
+    }
+    // Reports of WDI drivers carry the number of the message.
+    if code >> 16 == 0x4005 && !buffer.is_null() {
+        let message = core::slice::from_raw_parts(buffer, bytes as usize).to_vec();
+        let id = super::wdi::report(code as u16);
+        super::wdf::host().state().cx.indications.push((id, message));
     }
 }
 unsafe extern "win64" fn remove(handle: u64) {
@@ -538,7 +581,7 @@ unsafe extern "win64" fn allocate_pool(_: u64, data: *const u8) -> *mut u8 {
 /// A buffer list and one buffer in a single block
 const BUFFER: usize = 0x300;
 const EXTRA: usize = 0x3c0;
-unsafe fn wire(p: *mut u8, pool: u64, mdl: *const u8, offset: u32, bytes: u64) {
+pub(super) unsafe fn wire(p: *mut u8, pool: u64, mdl: *const u8, offset: u32, bytes: u64) {
     let b = p.add(BUFFER);
     set(p, 0x08, b as u64);
     set(p, 0x20, pool);
@@ -694,6 +737,10 @@ unsafe fn serve(nic: &'static Nic, context: &Context) -> bool {
     busy |= run_timers(nic, context);
     busy |= super::system::run_timers(&nic.domain, context);
     busy |= super::wdf::assist(&nic.domain, context);
+    let host = super::wdf::host();
+    if host.state().wdi.present() {
+        busy |= super::wdinic::serve(host, context);
+    }
     while let Some((dpc, a, b)) = nic.domain.call() {
         context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
         busy = true;
@@ -732,11 +779,13 @@ extern "C" fn service() {
     if let Some(nic) = nic.filter(|_| memory::leave_low_memory()) {
         nic.domain.line.thread.store(scheduler::current_tid(), Ordering::Release);
         let context = Context::join(&nic.domain);
+        let host = super::wdf::host();
         let mut idle = 0u32;
         while !nic.domain.dead() {
             let busy = unsafe { serve(nic, context) };
             let polled = nic.state().interrupt[6] == 0;
             nic.domain.exit();
+            super::cx::deliver(host);
             if !nic.rx.lock().is_empty() {
                 // Like a receive interrupt. No lock is held.
                 crate::net::poll_rx();
@@ -867,10 +916,22 @@ unsafe extern "win64" fn finished(handle: u64, status: u32) {
 unsafe extern "win64" fn log_error(_: u64, code: u32, count: u32, a: u32, b: u32) {
     crate::serial_println!("NT driver: event {:#x} ({}: {:#x} {:#x})", code, count, a, b);
 }
-unsafe extern "win64" fn properties(_: u64, a: *mut u64, b: *mut u64, c: *mut u64, d: *mut u64) {
-    for p in [a, b, c, d] {
-        if !p.is_null() {
-            p.write(0);
+/// Physical, own and next lower device object. One object stands for all.
+unsafe extern "win64" fn properties(
+    h: u64,
+    physical: *mut u64,
+    own: *mut u64,
+    next: *mut u64,
+    _resources: *mut u64,
+    _translated: *mut u64,
+) {
+    let s = Nic::of(h).state();
+    if s.object == 0 {
+        objects::new_device(0, 0, 0, 0x17, 0, 0, &mut s.object);
+    }
+    for out in [physical, own, next] {
+        if !out.is_null() {
+            out.write(s.object);
         }
     }
 }
@@ -974,7 +1035,7 @@ unsafe extern "win64" fn data_buffer(
     core::ptr::null_mut()
 }
 /// Copy from a position in the data. Returns the bytes that were there.
-unsafe fn gather(b: *const u8, from: usize, out: *mut u8, bytes: usize) -> usize {
+pub(super) unsafe fn gather(b: *const u8, from: usize, out: *mut u8, bytes: usize) -> usize {
     let bytes = bytes.min((field::<u64>(b, 0x18) as usize).saturating_sub(from));
     let mut mdl = field::<*const u8>(b, 0x20);
     let mut skip = field::<u32>(b, 0x28) as usize + from;
@@ -1083,8 +1144,13 @@ unsafe extern "win64" fn receive_processors(_: u64, out: *mut u8, size: *mut u64
         set(p, 0x1c, 8u32);
     })
 }
+/// Wi-Fi drivers need the version of the reported Windows build. Others work
+/// with the older one and leave out offloads that anyOS lacks.
 extern "win64" fn version() -> u32 {
-    VERSION
+    match own() {
+        Some(nic) if nic.wifi => 0x0006_0053,
+        _ => VERSION,
+    }
 }
 extern "win64" fn nothing() -> u64 {
     0
@@ -1096,6 +1162,8 @@ extern "win64" fn refuse() -> u32 {
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
         "NdisMRegisterMiniportDriver" => register as *const () as usize,
+        "NdisMRegisterWdiMiniportDriver" => register_wdi as *const () as usize,
+        "NdisMDeregisterWdiMiniportDriver" => nothing as *const () as usize,
         "NdisSetOptionalHandlers" => set_options as *const () as usize,
         "NdisMSetMiniportAttributes" => set_attributes as *const () as usize,
         "NdisMIndicateStatusEx" => status as *const () as usize,
@@ -1229,9 +1297,15 @@ pub(super) fn find(name: &str) -> Option<u64> {
 
 // ---- adapter life ------------------------------------------------------------------------
 /// Before DriverEntry, because the driver registers itself there.
-pub(super) fn prepare(device: &PciDevice, service: &str, values: &[(String, String)]) -> &'static Nic {
+pub(super) fn prepare(
+    device: &PciDevice,
+    service: &str,
+    values: &[(String, String)],
+    wifi: bool,
+) -> &'static Nic {
     let nic: &'static Nic = Box::leak(Box::new(Nic {
         domain: Domain::new(),
+        wifi,
         device: device.clone(),
         name: alloc::format!("Windows: {}", service),
         values: UnsafeCell::new(values.to_vec()),
@@ -1281,6 +1355,11 @@ pub(super) fn control(nic: &'static Nic) -> String {
         Err(why) => why,
         Ok(()) => {
             let mut rounds = 0u32;
+            let host = super::wdf::host();
+            while host.state().wdi.present() && !nic.domain.dead() {
+                unsafe { super::wdi::control(host) };
+                context::outside(|| context::pause(5));
+            }
             while !nic.domain.dead() {
                 context::outside(|| context::pause(1000));
                 rounds += 1;
@@ -1407,7 +1486,7 @@ pub(super) unsafe fn resources(list: *mut u8, p: &PciDevice, messages: &[Message
 
 unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     let s = nic.state();
-    if s.driver[3] == 0 {
+    if s.driver[3] == 0 && !super::wdf::host().state().wdi.present() {
         return Err("driver registered no NDIS miniport".into());
     }
     let p = &nic.device;
@@ -1461,6 +1540,20 @@ unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     if scheduler::spawn_worker(service, 60, "nt_ndis") == 0 {
         SERVICE.lock().retain(|n| !core::ptr::eq(*n, nic));
         return Err("no thread for the adapter".into());
+    }
+    let host = super::wdf::host();
+    if host.state().wdi.present() {
+        let handle = nic.handle();
+        let context = s.driver_context;
+        let attributes = |a: *const u8| {
+            set_attributes(handle, a);
+        };
+        let result = super::wdinic::start(host, handle, context, parameters as u64, attributes);
+        core::mem::forget(page);
+        if result.is_err() {
+            nic.domain.stop();
+        }
+        return result;
     }
     let begin: Call3 = routine(s.driver[3]).unwrap();
     let status = begin(nic.handle(), s.driver_context, parameters as u64);

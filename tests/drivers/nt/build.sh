@@ -9,3 +9,9 @@ for name in faulty missing; do
 	clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -w $flag -c "$here/faulty.c" -o "$out/$name.obj"
 	lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/$name.sys" "$out/$name.obj" "$out/storport.lib"
 done
+# A Wi-Fi driver without hardware
+printf 'LIBRARY ndis.sys\nEXPORTS\nNdisMRegisterWdiMiniportDriver\nNdisMOidRequestComplete\nNdisMIndicateStatusEx\nNdisAllocateMemoryWithTagPriority\nNdisFreeMemory\n' > "$out/ndis.def"
+printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nKeBugCheckEx\n' > "$out/kernel.def"
+for name in ndis kernel; do llvm-dlltool -m i386:x86-64 -d "$out/$name.def" -l "$out/$name.lib"; done
+clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -mno-stack-arg-probe -w -c "$here/wdisim.c" -o "$out/wdisim.obj"
+lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/wdisim.sys" "$out/wdisim.obj" "$out/ndis.lib" "$out/kernel.lib"

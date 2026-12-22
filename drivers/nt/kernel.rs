@@ -103,6 +103,17 @@ unsafe fn expand(format: *const u8, mut args: *const u64, wide_text: bool, mut p
                 put(next() as u8);
                 continue;
             }
+            // Counted strings: bytes, or UTF-16 with a prefix
+            b'Z' => {
+                let p = next() as *const u8;
+                if !p.is_null() {
+                    let step = if long { 2 } else { 1 };
+                    let n = usize::from(p.cast::<u16>().read()) / step;
+                    let data = p.add(8).cast::<*const u8>().read();
+                    (0..n.min(1024)).for_each(|i| put(*data.add(i * step)));
+                }
+                continue;
+            }
             b's' | b'S' if long || wide_text == (kind == b's') => {
                 let p = next() as *const u16;
                 let mut len = 0;

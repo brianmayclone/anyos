@@ -876,7 +876,7 @@ Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies.
 <a id="driver-wlan-windows-wificx"></a>
 ### Windows WiFiCx drivers
 
-Loads unmodified 64-bit WiFiCx drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. No WPA3, 6 GHz or power saving. anyOS ships no Windows driver.
+Loads unmodified 64-bit WiFiCx and WDI drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. WDI drivers have only been started without their hardware. No WPA3, 6 GHz or power saving. anyOS ships no Windows driver.
 
 - **Models** `rtwlane711.sys`
 - **Device IDs** `10EC:8922`

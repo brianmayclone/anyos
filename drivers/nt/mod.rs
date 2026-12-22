@@ -19,6 +19,7 @@ mod trace;
 mod wdf;
 mod wdfio;
 mod wdi;
+mod wdinic;
 
 pub(crate) use context::{intercept, uses_fpu};
 pub(crate) use memory::tick;
@@ -277,10 +278,14 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let base = memory::reserve(image::size(&file)?).ok_or("driver address space is full")?;
     let mut seed = [0; 8];
     crate::crypto::random::fill_from_rng(&mut seed);
+    let wifi = core::cell::Cell::new(false);
     let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| match module {
         "ntoskrnl.exe" | "hal.dll" => kernel::find(name),
         "storport.sys" => storport::find(name),
-        "ndis.sys" => ndis::find(name).or_else(|| objects::find_file(name)),
+        "ndis.sys" => {
+            wifi.set(wifi.get() || name == "NdisMRegisterWdiMiniportDriver");
+            ndis::find(name).or_else(|| objects::find_file(name))
+        }
         "wdfldr.sys" => wdf::find(name),
         "cng.sys" => cng::find(name),
         "netio.sys" => system::find_network(name),
@@ -294,7 +299,9 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     crate::serial_println!("NT driver {}: loaded at {:#x}", package.service, base);
     // DriverEntry runs under a context too, so that a fault in it is caught.
     static LOADING: context::Context = context::Context::new();
-    let nic = (package.class == "ndis").then(|| ndis::prepare(device, &package.service, &package.values));
+    let nic = (package.class == "ndis").then(|| {
+        ndis::prepare(device, &package.service, &package.values, wifi.get())
+    });
     let host = (package.class != "storport").then(|| {
         let domain = nic.map(|n| &n.domain);
         wdf::prepare(device, &package.service, &package.values, domain)

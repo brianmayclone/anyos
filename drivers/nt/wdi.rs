@@ -46,9 +46,9 @@ const CHANNEL: u16 = 0x3a;
 
 // ---- fields ---------------------------------------------------------------------------
 #[derive(Default)]
-struct Body(Vec<u8>);
+pub(super) struct Body(pub(super) Vec<u8>);
 impl Body {
-    fn add(mut self, kind: u16, value: &[u8]) -> Self {
+    pub(super) fn add(mut self, kind: u16, value: &[u8]) -> Self {
         self.0.extend_from_slice(&kind.to_le_bytes());
         self.0.extend_from_slice(&(value.len() as u16).to_le_bytes());
         self.0.extend_from_slice(value);
@@ -75,7 +75,7 @@ impl<'a> Iterator for Fields<'a> {
         Some((u16::from_le_bytes([*k0, *k1]), value))
     }
 }
-fn find(fields: &[u8], kind: u16) -> Option<&[u8]> {
+pub(super) fn find(fields: &[u8], kind: u16) -> Option<&[u8]> {
     Fields(fields).find(|(k, _)| *k == kind).map(|(_, v)| v)
 }
 fn word(bytes: &[u8], at: usize) -> u32 {
@@ -155,6 +155,11 @@ impl Adapter {
         frame.extend_from_slice(&[0, 0, 0xaa, 0xaa, 3, 0, 0, 0]);
         frame.extend_from_slice(&packet[12..]);
         Some((frame, handshake))
+    }
+    /// Frames to send
+    pub(super) fn queued(&self) -> usize {
+        let q = self.0.lock();
+        q.keys_out.len() + q.tx.len()
     }
     pub(super) fn waiting(&self) -> bool {
         !self.0.lock().rx.is_empty()
@@ -432,6 +437,7 @@ fn settings(version: u32) -> Vec<u8> {
     let mut s = alloc::vec![0; 13];
     let extra = match version {
         0..=0x1_0000 => 0,
+        0x1_010d..=0x1_ffff => 2,
         0..=0x2_0006 => 1,
         0x2_0007 => 2,
         0x2_0008..=0x2_0009 => 3,
@@ -443,8 +449,8 @@ fn settings(version: u32) -> Vec<u8> {
 }
 unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     let Join { id, bss, credential } = join;
-    let version = h.state().cx.version();
-    let mac = h.state().cx.mac();
+    let version = cx::version(h);
+    let mac = cx::mac(h);
     let name = &bss.ssid[..bss.ssid_len];
     let heard = &h.state().cx.wdi.heard;
     let Some(entry) = heard.iter().find(|n| n.bssid == bss.bssid) else {

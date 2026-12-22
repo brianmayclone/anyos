@@ -64,6 +64,7 @@ pub(super) struct State {
     /// Descriptors for the driver, while its resource callback runs
     resources: u64,
     pub(super) cx: cx::State,
+    pub(super) wdi: super::wdinic::State,
 }
 pub(super) struct Host {
     pub(super) domain: &'static Domain,
@@ -94,7 +95,7 @@ pub(super) fn host() -> &'static Host {
 }
 pub(super) fn quarantine(domain: &Domain) {
     let host = HOSTS.lock().iter().copied().find(|h| core::ptr::eq(h.domain, domain));
-    if let Some(h) = host.filter(|h| h.state().cx.is_wifi()) {
+    if let Some(h) = host.filter(|h| h.state().cx.is_wifi() || h.state().wdi.present()) {
         wdi::detach(h);
     }
 }
@@ -795,7 +796,14 @@ unsafe extern "win64" fn bind(_driver: u64, _path: u64, info: *mut u8, out: *mut
     name.enumerate().for_each(|(i, c)| set(globals, 0x10 + i, c));
     set(globals, 0x0c, 0x5746_4457u32);
     h.state().globals = globals as u64;
-    field::<*mut u64>(info, 0x20).write(functions().leak().as_ptr() as u64);
+    let table = functions().leak();
+    if minor < 15 {
+        // Older drivers hold the table itself, newer ones an address of it.
+        let own: *mut usize = field(info, 0x20);
+        own.copy_from_nonoverlapping(table.as_ptr(), count as usize);
+    } else {
+        field::<*mut u64>(info, 0x20).write(table.as_ptr() as u64);
+    }
     // Newer drivers ask what of their version exists. All of it, as far as
     // they can tell: a missing function stops them with its number.
     if field::<u32>(info, 0) >= 0x50 {

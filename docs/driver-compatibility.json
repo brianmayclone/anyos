@@ -1778,7 +1778,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads unmodified 64-bit WiFiCx drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. No WPA3, 6 GHz or power saving. anyOS ships no Windows driver.",
+    "scope": "Loads unmodified 64-bit WiFiCx and WDI drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. WDI drivers have only been started without their hardware. No WPA3, 6 GHz or power saving. anyOS ships no Windows driver.",
     "source": "drivers/nt/wdi.rs",
     "evidence": [
       "tests/drivers/nt/image.rs"

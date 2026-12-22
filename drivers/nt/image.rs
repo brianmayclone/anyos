@@ -124,7 +124,9 @@ pub fn load(
     let delta = base.wrapping_sub(u64_at(&b, opt + 24)?);
     let (mut at, bytes) = directory(&b, 5)?;
     let end = at + bytes;
-    if delta != 0 && at == 0 {
+    // Code without absolute addresses has no table. Only the flag says that
+    // one was removed.
+    if delta != 0 && at == 0 && u16_at(&b, opt - 2)? & 1 != 0 {
         return bad("image cannot be moved");
     }
     while at + 8 <= end {

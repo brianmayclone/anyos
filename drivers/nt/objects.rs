@@ -240,7 +240,7 @@ unsafe extern "win64" fn reuse_request(p: *mut u8, status: u32) {
 unsafe extern "win64" fn free_request(p: *mut u8) {
     memory::free(p);
 }
-unsafe extern "win64" fn new_device(
+pub(super) unsafe extern "win64" fn new_device(
     driver: u64, extra: u32, _name: u64, kind: u32, _: u32, _: u8, out: *mut u64,
 ) -> u32 {
     let p = memory::allocate(0x150 + extra as usize);

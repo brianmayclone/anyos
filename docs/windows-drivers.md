@@ -209,6 +209,7 @@ on the physical card, passed through to a VM:
 | --- | --- | --- |
 | KMDF 1.x | `wdf.rs` | Objects, device start, interrupts, timers, work items, DMA buffers |
 | NetAdapterCx 2.x, WiFiCx 1.x | `cx.rs` | Adapter, packet rings, settings, message requests |
+| WDI miniports | `wdinic.rs` | Start sequence, messages as NDIS requests, packet path |
 | Wi-Fi messages | `wdi.rs` | Scan, connect, keys, link to the anyOS Wi-Fi interface |
 | C library, lists, time | `library.rs` | Tested on the host by `tests/drivers/nt/library.rs` |
 | Files, timers, DMA, clocks | `system.rs` | Files only from the own package, read only |
@@ -246,11 +247,21 @@ and stopped at the point where it looks for its own chip:
 | Intel AX210 `NETwaw18.sys` (WiFiCx) | Firmware file read, then no hardware |
 | MediaTek MT7925 `mtkwecx.sys` (WiFiCx) | Hardware preparation |
 | Qualcomm WCN6855, WCN7850 `qcwlan64.sys` (WiFiCx) | Refuses the foreign device ID |
+| Intel AX201 `NETwtw08.sys`, 7265 `NETwtw04.sys` (WDI) | Adapter opened, first register reads |
+| MediaTek MT7921, MT7922 `mtkwl6ex.sys` (WDI) | Adapter opened, no hardware |
+| Realtek 8723BE, 8822CE, 8852BE `rtwlane*.sys` (WDI) | Adapter not found |
+| Qualcomm QCA6174 `Qcamain10x64.sys` (WDI) | Refuses the foreign device ID |
 | Realtek 8168 `rt640x64.sys` (NDIS with KMDF) | Adapter not found |
 | Intel I225 `e2fn.sys` (NetAdapterCx) | Hardware preparation |
 | Broadcom BCM4360 `bcmwl63a.sys`, Atheros AR9485 `athw10x.sys` (NDIS) | Adapter initialization |
 
 Ethernet drivers on NetAdapterCx have a data path that no hardware has tested.
+
+No WDI card was available. `tests/drivers/nt/wdisim.c` is a WDI driver without
+hardware that offers an open network and returns every frame. It checks call
+order, messages and frame layout, and stops with a bug check on a violation.
+Scan, connect, traffic and a second connection passed. It shows that both sides
+fit together as anyOS understands the interface, not that a real card works.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)
@@ -271,14 +282,15 @@ registration function and the class extensions that a driver names:
 | Older NDIS miniport without either, presumably native 802.11 | Atheros AR9485. Broadcom BCM4352, BCM4360 |
 
 This is a sample of packages from the Microsoft Update Catalog, not a complete
-list. Only the RTL8922AE driver has been run. All of them also import WDF.
+list. Only the RTL8922AE driver has been run on hardware. All of them also
+import WDF.
 
 anyOS therefore gets one Wi-Fi interface above the drivers and one adapter per
 model below it. Scan, connect, keys and link state are the same for all.
 WiFiCx passes the same kind of WDI messages as the WDI model, so their encoder
 and decoder are shared. Nothing in these layers may depend on a chip or vendor.
 
-Next: other WiFiCx drivers, WDI drivers, then the older NDIS model, the Realtek 8168 and the Intel I225. Only the RTL8922AE is at hand
+Next: WDI and WiFiCx drivers on their own hardware, the older NDIS model, the Realtek 8168 and the Intel I225. Only the RTL8922AE is at hand
 as a physical card. Other chips can be checked for loading, and need a computer
 that has them for everything else. Bluetooth also needs USB targets and an
 anyOS Bluetooth stack above the driver.

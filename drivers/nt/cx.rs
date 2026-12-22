@@ -45,6 +45,8 @@ pub(super) struct State {
     pub(super) queues: Vec<u64>,
     pub(super) indications: Vec<(u16, Vec<u8>)>,
     transaction: u32,
+    /// Number of the station port in messages
+    port: u16,
     /// A wired adapter that the network knows
     wired: bool,
     pub(super) wdi: wdi::State,
@@ -400,18 +402,28 @@ unsafe extern "win64" fn request_complete(_: u64, handle: u64, status: u32, byte
 /// bytes. An answer may name an error of its own.
 pub(super) unsafe fn command(h: &'static Host, id: u16, device: bool, body: &[u8]) -> Result<Vec<u8>, u32> {
     let s = h.state();
-    let send = s.cx.wifi.ok_or(NOT_FOUND)?[1];
-    let buffer = Run::new(64 * 1024).ok_or(NO_MEMORY)?;
-    s.cx.transaction += 1;
-    // Port of the station, or the device as a whole
-    set(buffer.ptr, 0x00, if device { u16::MAX } else { 0 });
-    set(buffer.ptr, 0x08, s.cx.transaction);
-    buffer.ptr.add(16).copy_from_nonoverlapping(body.as_ptr(), body.len());
-    let new = Request { id, buffer, input: 16 + body.len() as u32, output: 0, done: None };
-    let device = s.device;
     if 16 + body.len() > 64 * 1024 {
         return Err(INVALID);
     }
+    let buffer = Run::new(64 * 1024).ok_or(NO_MEMORY)?;
+    s.cx.transaction += 1;
+    // Port of the station, or the device as a whole
+    set(buffer.ptr, 0x00, if device { u16::MAX } else { s.cx.port });
+    set(buffer.ptr, 0x08, s.cx.transaction);
+    buffer.ptr.add(16).copy_from_nonoverlapping(body.as_ptr(), body.len());
+    let input = 16 + body.len() as u32;
+    if s.wdi.present() {
+        let (status, bytes) = super::ndis::message(id, buffer.ptr, input, buffer.bytes as u32);
+        let n = (bytes as usize).min(buffer.bytes);
+        let answer = core::slice::from_raw_parts(buffer.ptr, n).to_vec();
+        if status == 0x103 {
+            core::mem::forget(buffer); // the driver may still use it
+        }
+        return judge(id, status, answer);
+    }
+    let send = s.cx.wifi.ok_or(NOT_FOUND)?[1];
+    let new = Request { id, buffer, input, output: 0, done: None };
+    let device = s.device;
     let handle = create(wdf::Kind::Cx(Kind::Request(new)), core::ptr::null(), device)?;
     call!(send, device, handle);
     if !super::context::wait(Some(10_000), || request(handle).done.is_some()) {
@@ -423,15 +435,21 @@ pub(super) unsafe fn command(h: &'static Host, id: u16, device: bool, body: &[u8
     let (status, bytes) = r.done.unwrap_or((INVALID, 0));
     let answer = core::slice::from_raw_parts(r.buffer.ptr, (bytes as usize).min(r.buffer.bytes));
     let answer = answer.to_vec();
-    let own = if answer.len() >= 16 { field::<u32>(answer.as_ptr(), 4) } else { 0 };
     wdf::delete(handle);
+    judge(id, status, answer)
+}
+/// A request may fail as a whole, or its answer names an error.
+fn judge(id: u16, status: u32, answer: Vec<u8>) -> Result<Vec<u8>, u32> {
+    let own = answer.get(4..8).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     crate::serial_verbose_println!(
-        "NT driver: Wi-Fi message {} answered with {:#x}/{:#x}, {} bytes", id, status, own, bytes
+        "NT driver: Wi-Fi message {} answered with {:#x}/{:#x}, {} bytes",
+        id, status, own, answer.len()
     );
+    let bad = |status: u32| (status as i32) < 0 || status == 0x103;
     match (status, own) {
-        (0, 0) => Ok(answer),
-        (0, own) => Err(own),
-        (status, _) => Err(status),
+        (status, _) if bad(status) => Err(status),
+        (_, own) if own != 0 => Err(own),
+        _ => Ok(answer),
     }
 }
 
@@ -606,6 +624,9 @@ const WRAP: u32 = RING - 1;
 
 /// Nothing handed to the driver for sending is unfinished.
 pub(super) fn sent(h: &Host) -> bool {
+    if h.state().wdi.present() {
+        return h.state().wdi.idle();
+    }
     h.state().cx.queues.iter().map(|q| queue(*q)).filter(|q| !q.receive).all(|q| {
         index(&q.packets, BEGIN) == index(&q.packets, END)
     })
@@ -710,7 +731,7 @@ unsafe fn receive(h: &Host, q: &mut Queue, context: &Context) -> bool {
     some
 }
 /// An 802.11 data frame from the access point as an Ethernet frame
-fn ethernet(f: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn ethernet(f: &[u8]) -> Option<Vec<u8>> {
     if f.len() < 32 || f[0] & 0x0c != 8 || f[0] & 0x40 != 0 || f[1] & 3 != 2 {
         return None;
     }
@@ -732,11 +753,16 @@ impl State {
     pub(super) fn is_wifi(&self) -> bool {
         self.wifi.is_some()
     }
-    /// Version of the messages the driver speaks
-    pub(super) fn version(&self) -> u32 {
-        self.wifi.map_or(0, |w| w[0] as u32)
+    pub(super) fn set_port(&mut self, port: u16) {
+        self.port = port;
     }
-    pub(super) fn mac(&self) -> [u8; 6] {
-        adapter(self.adapter).mac
-    }
+}
+/// Version of the messages the driver speaks
+pub(super) fn version(h: &Host) -> u32 {
+    let s = h.state();
+    if s.wdi.present() { s.wdi.version() } else { s.cx.wifi.map_or(0, |w| w[0] as u32) }
+}
+pub(super) fn mac(h: &Host) -> [u8; 6] {
+    let s = h.state();
+    if s.wdi.present() { s.wdi.mac } else { adapter(s.cx.adapter).mac }
 }
