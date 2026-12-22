@@ -1769,6 +1769,15 @@ fn js_exception_summary(exc: &JsValue) -> String {
     }
 }
 
+/// Only retain the control state a script can query, not the full cascade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ControlStyle {
+    position: crate::style::Position,
+    visibility: crate::style::Visibility,
+    pointer_events_none: bool,
+    opacity: u8,
+}
+
 /// Keep the inexpensive per-node CSS display values with the corresponding
 /// bounds so that worker handoff and frame history cannot mix revisions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1776,6 +1785,7 @@ pub(super) struct Geometry {
     rects: Vec<Option<[i32; 4]>>,
     fixed: Vec<bool>,
     displays: Vec<crate::style::Display>,
+    controls: Vec<ControlStyle>,
     /// CSS pixel dimensions of unboxed nodes (e.g. behind display:none).
     /// These are computed values, never bounds for offset* or hit testing.
     unboxed_sizes: BTreeMap<usize, [Option<i32>; 2]>,
@@ -1844,6 +1854,13 @@ impl JsRuntime {
         let snapshot = Arc::make_mut(&mut self.geometry);
         snapshot.displays.clear();
         snapshot.displays.extend(styles.iter().map(|style| style.display));
+        snapshot.controls.clear();
+        snapshot.controls.extend(styles.iter().map(|style| ControlStyle {
+            position: style.position,
+            visibility: style.visibility,
+            pointer_events_none: style.pointer_events == crate::style::PointerEventsVal::None,
+            opacity: style.opacity.clamp(0, 255) as u8,
+        }));
         snapshot.measure(root, node_count);
         snapshot.unboxed_sizes.clear();
         for (id, (rect, style)) in snapshot.rects.iter().zip(styles).enumerate() {

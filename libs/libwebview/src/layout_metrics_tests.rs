@@ -2512,3 +2512,28 @@ fn absolute_and_fixed_auto_insets_add_own_margin_once() {
     assert_eq!(rect(&view, "neg").1, 27);
     assert_eq!(rect(&view, "explicit").1, 11);
 }
+
+#[test]
+fn computed_control_visibility_matches_carousel_hover_across_worker_handoff() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js(r#"<style>
+        .tray {position:relative;width:400px;height:120px}
+        .arrow {position:absolute;opacity:0;pointer-events:none}
+        .tray:hover .arrow:not(.disabled) {opacity:1;pointer-events:auto}
+        .hidden {visibility:hidden;opacity:.5}
+    </style><div class="tray" id="tray"><span class="arrow disabled" id="prev"></span>
+        <span class="arrow" id="next"></span><span class="hidden" id="label"></span></div>"#);
+    let dom = page.dom().unwrap();
+    let tray = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("tray")).unwrap();
+    page.set_hovered_node(Some(tray));
+    let mut worker = page.take_js_execution_state().unwrap();
+    worker.execute_script_source(String::from(r#"
+        for (const id of ["prev","next","label"]) {
+            const s = getComputedStyle(document.getElementById(id));
+            console.log(s.position, s.opacity, s.getPropertyValue("pointer-events"), s.visibility);
+        }
+    "#));
+    page.finish_js_execution_state(worker);
+    assert_eq!(page.js_console().join(" "),
+        "absolute 0 none visible absolute 1 auto visible static 0.5 auto hidden");
+}

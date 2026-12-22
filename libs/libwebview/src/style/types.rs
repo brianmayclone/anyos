@@ -191,7 +191,7 @@ pub struct GridArea {
     pub col_end: i32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Position {
     Static,
     Relative,
@@ -206,7 +206,7 @@ pub enum BoxSizing {
     BorderBox,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visibility {
     Visible,
     Hidden,

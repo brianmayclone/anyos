@@ -1692,6 +1692,47 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    // A worker can query an offscreen control even without its own layout
+    // tree. As for display above, prefer pending inline values to the most
+    // recent committed stylesheet snapshot.
+    if let Some(style) = get_bridge(vm).and_then(|bridge| {
+        let id = bridge.resolve_node_id(node_id)?;
+        bridge.geometry.controls.get(id).copied()
+    }) {
+        use crate::style::{Position, Visibility};
+        let position = match style.position {
+            Position::Static => "static",
+            Position::Relative => "relative",
+            Position::Absolute => "absolute",
+            Position::Fixed => "fixed",
+            Position::Sticky => "sticky",
+        };
+        let visibility = match style.visibility {
+            Visibility::Visible => "visible",
+            Visibility::Hidden => "hidden",
+            Visibility::Collapse => "collapse",
+        };
+        for (key, value) in [
+            ("position", position),
+            ("visibility", visibility),
+            ("pointerEvents", if style.pointer_events_none { "none" } else { "auto" }),
+        ] {
+            if obj.get(key).is_undefined() {
+                obj.set(key.into(), JsValue::String(value.into()));
+            }
+        }
+        if obj.get("opacity").is_undefined() {
+            // Recover the engine's hundredths from its 8-bit paint value.
+            let value = match (u32::from(style.opacity) * 100 + 127) / 255 {
+                0 => String::from("0"),
+                100 => String::from("1"),
+                n if n % 10 == 0 => alloc::format!("0.{}", n / 10),
+                n => alloc::format!("0.{n:02}"),
+            };
+            obj.set("opacity".into(), JsValue::String(value));
+        }
+    }
+
     // Computed width/height resolve auto and percentages after layout,
     // including wrappers created by JS before they were attached to the DOM.
     if let Some([_, _, w, h]) = super::element::committed_rect(vm, node_id) {
