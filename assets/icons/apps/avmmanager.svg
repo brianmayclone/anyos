@@ -1,16 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
-<linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="violet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a86f2"/><stop offset="1" stop-color="#6349cf"/></linearGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tilewhite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6eaf0"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="56" rx="26" ry="2.8" fill="url(#shadow)"/>
-<rect x="4.5" y="7.5" width="42" height="33" rx="5" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
-<path d="M10 9H41" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
-<rect x="8" y="11" width="35" height="26" rx="2" fill="url(#violet)"/>
-<rect x="17.5" y="19.5" width="42" height="35" rx="5" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
-<path d="M23 21H54" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
-<rect x="21" y="23" width="35" height="28" rx="2" fill="url(#screen)"/><path d="M34.500 30l11 7-11 7z" fill="#ffffff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilewhite)"/>
+<g clip-path="url(#tile)">
+<rect x="12" y="15" width="31" height="25" rx="5.5" fill="#7cc0ff"/><rect x="20" y="22.5" width="32" height="26" rx="5.5" fill="url(#accent)"/><path d="M32.500 29.500q0-1.800 1.600-.9l9 5.400q1.500 1 0 1.900l-9 5.400q-1.600.9-1.600-.9z" fill="#ffffff"/>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="#0a1020" stroke-opacity="0.140" stroke-width="0.700"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

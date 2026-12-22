@@ -1,6 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="tilesky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe5ff"/></linearGradient>
 </defs>
-<rect x="0" y="1" width="16" height="14" rx="1.500" fill="url(#steel)"/><path d="M1 2h14v12H1z" fill="#eef1f5"/><path d="M2 3h12v10H2z" fill="#4f9dfb"/><path d="M2 11l4-5 5 7H2z" fill="#176352"/><path d="M7 13l3.500-4 3.500 4z" fill="#2fae7a"/><path d="M10 4h2v2h-2z" fill="#ffe9a8"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilesky)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<circle cx="43" cy="20.5" r="5.5" fill="#ffb52e"/><path d="M0 50L20.500 26q3-3.500 6 0L52 58H0z" fill="url(#accent)"/><path d="M20 60L38.500 36.500q3-3.500 6 0L64 58z" fill="#0b4fc0" fill-opacity="0.55"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#0a1020" stroke-opacity="0.160" stroke-width="0.500"/>
 </svg>

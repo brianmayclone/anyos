@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 </defs>
-<path d="M4.500 8V5Q4.500 1.500 8 1.500T11.500 5v3" fill="none" stroke="#77818f" stroke-width="2"/><rect x="2" y="7" width="12" height="9" rx="1.500" fill="url(#gold)"/><path d="M7 10h2v4H7z" fill="#3d2705"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M23.500 29v-5.500a8.500 8.500 0 0 1 17 0V29" fill="none" stroke="#ffffff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.7"/><rect x="16.5" y="27.5" width="31" height="22" rx="6" fill="#ffffff"/><circle cx="32" cy="38.5" r="3.8" fill="#1866de"/>
+</g>
+</g>
 </svg>

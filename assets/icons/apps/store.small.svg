@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 </defs>
-<path d="M5 6V4q0-3 3-3t3 3v2" fill="none" stroke="#77818f" stroke-width="1.500"/><path d="M2 5h12l1 9.500q0 1.500-1.500 1.500h-11Q1 16 1 14.500z" fill="url(#blue)"/><path d="M4 12h2v2H4zM7 7h5v7H7v-4h3V9H7zM9 11v1h1v-1z" fill="#ffffff" fill-rule="evenodd"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M24.500 26v-3.500a7.500 7.500 0 0 1 15 0V26" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.75"/><path d="M18.500 25h27q2 0 2.200 2l1.500 16.500q.3 4.500-4 4.500H18.800q-4.300 0-4-4.500L16.300 27q.2-2 2.200-2z" fill="#ffffff"/>
+</g>
+</g>
 </svg>

@@ -1,8 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="tilesky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe5ff"/></linearGradient>
 </defs>
-<path d="M6 12h4v2h2v1H4v-1h2z" fill="url(#steel)"/><rect x="0" y="2" width="16" height="11" rx="1.500" fill="url(#graphite)"/><path d="M1 3h14v8H1z" fill="url(#screen)"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilesky)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M0 0h64v64H0z" fill="url(#accent)"/><rect x="14" y="41" width="36" height="10.5" rx="4.5" fill="#ffffff" fill-opacity="0.4"/><rect x="18.5" y="43.2" width="6" height="6" rx="1.8" fill="#ffffff"/><rect x="29" y="43.2" width="6" height="6" rx="1.8" fill="#ffffff"/><rect x="39.5" y="43.2" width="6" height="6" rx="1.8" fill="#ffffff"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#0a1020" stroke-opacity="0.160" stroke-width="0.500"/>
 </svg>

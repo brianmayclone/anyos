@@ -34,8 +34,7 @@
     "sysroot/System/media/icons/apps/doom.ico"
   ],
   "devices/keyboard": [
-    "sysroot/System/media/icons/devices/keyboard.ico",
-    "apps/keyboard/Icon.ico"
+    "sysroot/System/media/icons/devices/keyboard.ico"
   ],
   "devices/memory": [
     "sysroot/System/media/icons/devices/memory.ico"
@@ -128,8 +127,7 @@
     "sysroot/System/media/icons/controls/folder.ico"
   ],
   "files/program": [
-    "sysroot/System/media/icons/program.ico",
-    "sysroot/System/media/icons/apps/default.ico"
+    "sysroot/System/media/icons/program.ico"
   ],
   "files/package": [
     "sysroot/System/media/icons/package.ico"
@@ -386,5 +384,11 @@
   ],
   "scenes/new-devices": [
     "system/compositor/settings/src/page_update/new_devices.png"
+  ],
+  "apps/keyboard": [
+    "apps/keyboard/Icon.ico"
+  ],
+  "apps/default": [
+    "sysroot/System/media/icons/apps/default.ico"
   ]
 }

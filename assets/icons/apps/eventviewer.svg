@@ -1,11 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tilewhite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6eaf0"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="21" ry="2.8" fill="url(#shadow)"/>
-<rect x="10.5" y="4.5" width="43" height="55" rx="5" fill="url(#paper)" stroke="url(#aluedge)"/>
-<path d="M16 6H48" stroke="#ffffff" stroke-opacity="0.95" stroke-linecap="round"/>
-<circle cx="19.500" cy="16" r="3.400" fill="#2f7bea"/><path d="M27.500 16h18" stroke="#aab3c1" stroke-width="2.800" stroke-linecap="round"/><circle cx="19.500" cy="27" r="3.400" fill="#2f7bea"/><path d="M27.500 27h14" stroke="#aab3c1" stroke-width="2.800" stroke-linecap="round"/><circle cx="19.500" cy="38" r="3.400" fill="#e5484d"/><path d="M27.500 38h18" stroke="#aab3c1" stroke-width="2.800" stroke-linecap="round"/><circle cx="19.500" cy="49" r="3.400" fill="#2f7bea"/><path d="M27.500 49h11" stroke="#aab3c1" stroke-width="2.800" stroke-linecap="round"/>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilewhite)"/>
+<g clip-path="url(#tile)">
+<circle cx="17.5" cy="20.5" r="3.6" fill="#2f86ee"/><path d="M27 20.5h21" fill="none" stroke="#b4bdca" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17.5" cy="31.5" r="3.6" fill="#f0453f"/><path d="M27 31.5h21" fill="none" stroke="#b4bdca" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17.5" cy="42.5" r="3.6" fill="#2f86ee"/><path d="M27 42.5h13" fill="none" stroke="#b4bdca" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="#0a1020" stroke-opacity="0.140" stroke-width="0.700"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

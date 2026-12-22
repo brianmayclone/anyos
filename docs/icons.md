@@ -12,7 +12,8 @@ from `ico.pak` and are described in [libimage-api.md](libimage-api.md).
 An icon shows a real object from the front, slightly lit from above, made of a
 few recurring materials. The silhouette has to identify the object without
 colour or label. There are no faces, no emoji, no letters as decoration and no
-coloured tile behind a glyph just to make icons look alike. Trademarks and
+coloured tile behind a glyph just to make icons look alike. Application icons
+are the exception, see below. Trademarks and
 logos of other vendors are not drawn. That includes connector and radio logos,
 so Bluetooth shows an adapter with radio waves.
 
@@ -70,15 +71,25 @@ ends.
 
 ## Applications
 
-An application icon is calm. It shows one object and nothing around it: an
-envelope, a gauge, a folder for Finder. No loupe laid over another motif, no
-sparks, motion lines or second object to explain the first. One accent colour is
-enough, next to the neutral materials. A second accent needs a meaning, such as
-red for an error.
+Application icons differ from everything else in the catalogue. They share one
+shape, a square with continuous corners, and hold a flat symbol instead of an
+object. Folders, file types, drives and devices stay free-standing objects.
 
-Related programs share a body and differ in one attribute. All terminals are
-the same window with another prompt colour, storage tools stand on the same
-drive, remote displays on the same monitor.
+- The tile covers 53 of 64 units and has one of five backgrounds: `tilewhite`,
+  `tilegraphite`, `tileblue`, `tilegrey` or `tilesky`. Other colours appear only
+  as an accent with a meaning, such as green for activity or amber for notices.
+- The symbol is built from a few filled shapes that may overlap and be
+  translucent. It has no outline, bevel, reflection or shadow of its own.
+- Strokes are at least 3 units wide with round ends.
+- No text unless it is the subject, as in the font viewer. The anyOS mark is
+  reserved for the system itself and for programs without an icon.
+- No window frames, title bars or copies of hardware.
+- Below 32 px the tile fills the whole image, so that the symbol gets larger.
+  Detailed symbols are drawn anew for this size.
+- The idea of the symbol has to be our own. Icons of other systems are not
+  redrawn, even when the subject is the same.
+
+All terminals show the same prompt in a different colour.
 
 ## State
 

@@ -1,6 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
+<linearGradient id="tilegraphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5461"/><stop offset="1" stop-color="#20252d"/></linearGradient>
 </defs>
-<path d="M5 2h6l1 2h3q1 0 1 1v8q0 1-1 1H1q-1 0-1-1V5q0-1 1-1h3z" fill="url(#slate)"/><circle cx="8" cy="9" r="4" fill="#eef1f5"/><circle cx="8" cy="9" r="2.800" fill="#1f63d6"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilegraphite)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M14 23v-4q0-5 5-5h4M41 14h4q5 0 5 5v4M50 40v4q0 5-5 5h-4M23 49h-4q-5 0-5-5v-4" fill="none" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="31.5" r="8.5" fill="#58adff"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

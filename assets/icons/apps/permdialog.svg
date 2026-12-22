@@ -1,11 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="21" ry="2.8" fill="url(#shadow)"/>
-<path d="M19.500 29V19Q19.500 6 32 6t12.500 13v10" fill="none" stroke="#5b6675" stroke-width="8"/><path d="M19.500 29V19Q19.500 6 32 6t12.500 13v10" fill="none" stroke="#c6cdd8" stroke-width="6"/>
-<rect x="9.5" y="26.5" width="45" height="33" rx="6" fill="url(#gold)" stroke="#8a6220"/>
-<path d="M16 28H48" stroke="#ffffff" stroke-opacity="0.95" stroke-linecap="round"/>
-<circle cx="32" cy="40" r="4.500" fill="#3d2705"/><path d="M30 41h4l1.500 10h-7z" fill="#3d2705"/>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<path d="M23.500 29v-5.500a8.500 8.500 0 0 1 17 0V29" fill="none" stroke="#ffffff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.7"/><rect x="16.5" y="27.5" width="31" height="22" rx="6" fill="#ffffff"/><circle cx="32" cy="38.5" r="3.8" fill="#1866de"/>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="folder" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc0f8"/><stop offset="1" stop-color="#3f8fe0"/></linearGradient>
-<linearGradient id="folderback" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b86d6"/><stop offset="1" stop-color="#2465b4"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 </defs>
-<path d="M0 3q0-1 1-1h5l1 2h8q1 0 1 1v8H0z" fill="url(#folderback)"/>
-<path d="M0 6h16v7q0 1-1 1H1q-1 0-1-1z" fill="url(#folder)"/><path d="M0 6h16v1H0z" fill="#b5dcfb"/>
-<path d="M4 9h5V7.500L12 9.500 9 11.500V10H4zM12 13H8v1.500L5 12.500 8 11z" fill="#ffffff"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M16 25h30M38.500 17l8 8-8 8" fill="none" stroke="#ffffff" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M48 40H18M25 32.500L17.500 40l7.500 7.500" fill="none" stroke="#ffffff" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.6"/>
+</g>
+</g>
 </svg>

@@ -1,13 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="well" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#171b23"/><stop offset="1" stop-color="#2b313c"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tilewhite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6eaf0"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
-<circle cx="32" cy="32" r="27.500" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="32" cy="32" r="23" fill="url(#well)"/>
-<g stroke="#dfe4eb" stroke-width="2" stroke-linecap="round"><path d="M32 12.5v5" transform="rotate(-120 32 32)"/><path d="M32 12.5v3" transform="rotate(-90 32 32)"/><path d="M32 12.5v5" transform="rotate(-60 32 32)"/><path d="M32 12.5v3" transform="rotate(-30 32 32)"/><path d="M32 12.5v5" transform="rotate(0 32 32)"/><path d="M32 12.5v3" transform="rotate(30 32 32)"/><path d="M32 12.5v5" transform="rotate(60 32 32)"/><path d="M32 12.5v3" transform="rotate(90 32 32)"/><path d="M32 12.5v5" transform="rotate(120 32 32)"/></g>
-<path d="M29.800 34L45.500 20.500 34 34.200z" fill="url(#red)" stroke="#cf3236" stroke-linejoin="round"/><circle cx="32" cy="32" r="4.500" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.800"/>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilewhite)"/>
+<g clip-path="url(#tile)">
+<path d="M17.28 43.50A17 17 0 1 1 46.72 43.50" fill="none" stroke="#d3d9e2" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.28 43.50A17 17 0 0 1 41.75 21.07" fill="none" stroke="#2f86ee" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 35L39.500 25" fill="none" stroke="#3f4753" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="35" r="4" fill="#3f4753"/>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="#0a1020" stroke-opacity="0.140" stroke-width="0.700"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

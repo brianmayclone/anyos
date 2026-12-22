@@ -1,11 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
-<circle cx="32" cy="32" r="28.500" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="32" cy="32" r="24.500" fill="url(#blue)" stroke="#1c4db0" stroke-width="0.800"/><path d="M14 23Q19 11 32 10.500T50 23" fill="none" stroke="#ffffff" stroke-opacity="0.350" stroke-width="1.500" stroke-linecap="round"/>
-<circle cx="32" cy="20.500" r="3.800" fill="#ffffff"/><path d="M26.500 28H34q1 0 1 1v14h2.500q1 0 1 1v2.500q0 1-1 1h-11q-1 0-1-1V44q0-1 1-1H29V32.500h-2.500q-1 0-1-1V29q0-1 1-1z" fill="#ffffff"/>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(14 17.3) scale(1.29)"><circle cx="4" cy="18" r="3.6" fill="#ffffff"/><path fill="#ffffff" fill-rule="evenodd" d="M9 7 C9 2.5 12 0.5 18 0.5 C24 0.5 27 2.6 27 7 L27 21.5 H20.5 V19 C19 21 17 21.7 14.5 21.7 C10.4 21.7 8 19.3 8 15.5 C8 11 10.6 9.2 15.1 8.7 L20.5 8.1 V7 C20.5 5.3 19.7 4.7 18 4.7 C16.2 4.7 15.5 5.4 15.5 7 Z M20.5 12 L17.5 12.4 C15.6 12.6 14.7 13.5 14.7 15.2 C14.7 16.8 15.7 17.5 17 17.5 C19.1 17.5 20.5 16 20.5 14 Z"/></g>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

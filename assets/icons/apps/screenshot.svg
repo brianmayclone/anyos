@@ -1,15 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
-<radialGradient id="lens" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="#8fd0ff"/><stop offset="0.4" stop-color="#2f6fd0"/><stop offset="1" stop-color="#0f1f4a"/></radialGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tilegraphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5461"/><stop offset="1" stop-color="#20252d"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="55" rx="26" ry="2.8" fill="url(#shadow)"/>
-<g transform="translate(-8.500 -10) scale(1.265)">
-<path d="M23 20l2-4.500q.8-1.500 2.500-1.500h9q1.700 0 2.500 1.500l2 4.500h6.500q4 0 4 4v22q0 4-4 4h-31q-4 0-4-4V24q0-4 4-4z" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M12.500 27h39v4h-39z" fill="url(#alu)"/>
-<circle cx="32" cy="35.500" r="11" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="32" cy="35.500" r="8.500" fill="#12161d"/><circle cx="32" cy="35.500" r="6.500" fill="url(#lens)"/><ellipse cx="29.800" cy="33" rx="2" ry="1.400" fill="#ffffff" fill-opacity="0.800"/><circle cx="46.500" cy="24" r="1.500" fill="#ffcb4d"/>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilegraphite)"/>
+<g clip-path="url(#tile)">
+<path d="M14 23v-4q0-5 5-5h4M41 14h4q5 0 5 5v4M50 40v4q0 5-5 5h-4M23 49h-4q-5 0-5-5v-4" fill="none" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="31.5" r="8.5" fill="#58adff"/>
 </g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

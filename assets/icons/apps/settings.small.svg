@@ -1,7 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="tilewhite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6eaf0"/></linearGradient>
 </defs>
-<path fill-rule="evenodd" d="M6.55 2.18L6.75 0.10L9.25 0.10L9.45 2.18L11.09 2.86L12.70 1.53L14.47 3.30L13.14 4.91L13.82 6.55L15.90 6.75L15.90 9.25L13.82 9.45L13.14 11.09L14.47 12.70L12.70 14.47L11.09 13.14L9.45 13.82L9.25 15.90L6.75 15.90L6.55 13.82L4.91 13.14L3.30 14.47L1.53 12.70L2.86 11.09L2.18 9.45L0.10 9.25L0.10 6.75L2.18 6.55L2.86 4.91L1.53 3.30L3.30 1.53L4.91 2.86zM7 8a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z" fill="url(#steel)"/>
-<circle cx="8" cy="8" r="4.500" fill="#eef1f5"/><circle cx="8" cy="8" r="2.500" fill="#5b6675"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilewhite)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path fill-rule="evenodd" d="M28.27 16.97L29.10 12.22L34.90 12.22L35.73 16.97L39.64 18.59L43.59 15.81L47.69 19.91L44.91 23.86L46.53 27.77L51.28 28.60L51.28 34.40L46.53 35.23L44.91 39.14L47.69 43.09L43.59 47.19L39.64 44.41L35.73 46.03L34.90 50.78L29.10 50.78L28.27 46.03L24.36 44.41L20.41 47.19L16.31 43.09L19.09 39.14L17.47 35.23L12.72 34.40L12.72 28.60L17.47 27.77L19.09 23.86L16.31 19.91L20.41 15.81L24.36 18.59zM24 31.5a8 8 0 1 0 16 0a8 8 0 1 0-16 0z" fill="#4d5461" fill-opacity="1" stroke="#4d5461" stroke-opacity="1" stroke-width="1.600" stroke-linejoin="round"/><circle cx="32" cy="31.5" r="5" fill="#2f86ee"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#0a1020" stroke-opacity="0.160" stroke-width="0.500"/>
 </svg>

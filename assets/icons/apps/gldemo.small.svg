@@ -1,3 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<circle cx="8" cy="8" r="7.500" fill="#2b6fdc"/><circle cx="5.500" cy="5.500" r="2" fill="#cfe6ff"/>
+<defs>
+<linearGradient id="tilegraphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5461"/><stop offset="1" stop-color="#20252d"/></linearGradient>
+</defs>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilegraphite)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M32 12.500L48 21.500 32 30.500 16 21.500z" fill="#a8d4ff"/><path d="M16 21.500L32 30.500V49.500L16 40.500z" fill="#58adff"/><path d="M48 21.500L32 30.500V49.500L48 40.500z" fill="#1866de"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

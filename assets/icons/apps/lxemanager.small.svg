@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 </defs>
-<rect x="0" y="8" width="16" height="7" rx="1" fill="url(#blue)"/><rect x="2" y="1" width="12" height="6" rx="1" fill="url(#blue)"/><path d="M4 2h1v4H4zM7 2h1v4H7zM10 2h1v4h-1z" fill="#1c4db0"/><path d="M2 9h1v5H2zM5 9h1v5H5zM8 9h1v5H8zM11 9h1v5h-1zM13 9h1v5h-1z" fill="#1c4db0"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<rect x="22.5" y="14.5" width="19" height="15" rx="3.5" fill="#ffffff"/><rect x="12" y="32.5" width="19" height="15" rx="3.5" fill="#ffffff" fill-opacity="0.8"/><rect x="33" y="32.5" width="19" height="15" rx="3.5" fill="#ffffff" fill-opacity="0.55"/>
+</g>
+</g>
 </svg>

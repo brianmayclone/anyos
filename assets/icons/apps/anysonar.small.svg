@@ -1,6 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
+<linearGradient id="tilegraphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5461"/><stop offset="1" stop-color="#20252d"/></linearGradient>
 </defs>
-<circle cx="8" cy="8" r="8" fill="url(#slate)"/><circle cx="8" cy="8" r="6.500" fill="#0f2a26"/><path d="M8 8V1.500A6.500 6.500 0 0 1 14 5.500z" fill="#46c98b"/><circle cx="8" cy="8" r="3.500" fill="none" stroke="#2f9c7a"/><path d="M4 9h2v2H4z" fill="#8df0be"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilegraphite)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M49.93 33.07A18 18 0 1 1 32.00 13.50" fill="none" stroke="#4be08a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.45"/><path d="M41.96 32.37A10 10 0 1 1 32.00 21.50" fill="none" stroke="#4be08a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.7"/><path d="M32 31.500V11.500A20 20 0 0 1 52 31.500z" fill="#4be08a" fill-opacity="0.4"/><circle cx="32" cy="31.5" r="3.8" fill="#4be08a"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

@@ -1,6 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="tilegraphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5461"/><stop offset="1" stop-color="#20252d"/></linearGradient>
 </defs>
-<path d="M2 3q0-3 6-3t6 3v10q0 3-6 3t-6-3z" fill="url(#blue)"/><ellipse cx="8" cy="3" rx="5.500" ry="2" fill="#b5dcfb"/><path d="M2 6.500q1 2 6 2t6-2v1q-1 2-6 2t-6-2zM2 10.500q1 2 6 2t6-2v1q-1 2-6 2t-6-2z" fill="#b5dcfb"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilegraphite)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<rect x="16" y="38" width="32" height="9" rx="4.5" fill="url(#accent)"/><rect x="16" y="27" width="32" height="9" rx="4.5" fill="url(#accent)"/><rect x="16" y="16" width="32" height="9" rx="4.5" fill="#ffffff"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
+<linearGradient id="tilegrey" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c4cbd5"/><stop offset="1" stop-color="#8792a2"/></linearGradient>
 </defs>
-<rect x="0" y="1" width="16" height="4" rx="1" fill="url(#slate)"/><rect x="0" y="6" width="16" height="4" rx="1" fill="url(#slate)"/><rect x="0" y="11" width="16" height="4" rx="1" fill="url(#slate)"/><path d="M2 3h4v1H2zM2 8h4v1H2zM2 13h4v1H2z" fill="#20252e"/><circle cx="11" cy="11" r="5" fill="#ffffff"/><circle cx="11" cy="11" r="4.500" fill="#2f7bea"/><path d="M9.500 13V9.500M8 10.500L9.500 8.500 11 10.500M12.500 9v3.500M11 11.500l1.500 2 1.500-2" fill="none" stroke="#ffffff"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilegrey)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M23.500 47V17M15.500 25l8-8 8 8" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M40.500 16v30M32.500 38l8 8 8-8" fill="none" stroke="#3f4753" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
 </svg>

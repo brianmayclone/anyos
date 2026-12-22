@@ -1,7 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6a7382"/><stop offset="1" stop-color="#343b46"/></linearGradient>
+<linearGradient id="tilesky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe5ff"/></linearGradient>
 </defs>
-<rect x="3" y="0" width="10" height="16" rx="5" fill="url(#alu)"/><rect x="3.500" y="0.500" width="9" height="15" rx="4.500" fill="none" stroke="#77818f"/>
-<path d="M4 7h8v1H4z" fill="#8a94a4"/><path d="M7 2h2v5H7z" fill="#2c323d"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilesky)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<rect x="19.5" y="12" width="25" height="39" rx="12.5" fill="url(#ink)"/><path d="M32 20v6.500" fill="none" stroke="#58adff" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#0a1020" stroke-opacity="0.160" stroke-width="0.500"/>
 </svg>

@@ -1,13 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tilewhite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6eaf0"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
-<path fill-rule="evenodd" d="M28.36 9.30L29.02 3.16L34.98 3.16L35.64 9.30L39.95 10.45L43.59 5.46L48.75 8.44L46.25 14.09L49.41 17.25L55.06 14.75L58.04 19.91L53.05 23.55L54.20 27.86L60.34 28.52L60.34 34.48L54.20 35.14L53.05 39.45L58.04 43.09L55.06 48.25L49.41 45.75L46.25 48.91L48.75 54.56L43.59 57.54L39.95 52.55L35.64 53.70L34.98 59.84L29.02 59.84L28.36 53.70L24.05 52.55L20.41 57.54L15.25 54.56L17.75 48.91L14.59 45.75L8.94 48.25L5.96 43.09L10.95 39.45L9.80 35.14L3.66 34.48L3.66 28.52L9.80 27.86L10.95 23.55L5.96 19.91L8.94 14.75L14.59 17.25L17.75 14.09L15.25 8.44L20.41 5.46L24.05 10.45zM24 31.5a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z" fill="url(#steel)" stroke="#5b6675" stroke-linejoin="round"/>
-<circle cx="32" cy="31.500" r="18.500" fill="none" stroke="#ffffff" stroke-opacity="0.450" stroke-width="1.200"/>
-<path fill-rule="evenodd" d="M15 31.500a17 17 0 1 0 34 0a17 17 0 1 0-34 0zM24 31.500a8 8 0 1 0 16 0a8 8 0 1 0-16 0z" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.800"/><circle cx="32" cy="31.500" r="8" fill="url(#slate)" stroke="#5b6675" stroke-width="0.800"/>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilewhite)"/>
+<g clip-path="url(#tile)">
+<path fill-rule="evenodd" d="M28.27 16.97L29.10 12.22L34.90 12.22L35.73 16.97L39.64 18.59L43.59 15.81L47.69 19.91L44.91 23.86L46.53 27.77L51.28 28.60L51.28 34.40L46.53 35.23L44.91 39.14L47.69 43.09L43.59 47.19L39.64 44.41L35.73 46.03L34.90 50.78L29.10 50.78L28.27 46.03L24.36 44.41L20.41 47.19L16.31 43.09L19.09 39.14L17.47 35.23L12.72 34.40L12.72 28.60L17.47 27.77L19.09 23.86L16.31 19.91L20.41 15.81L24.36 18.59zM24 31.5a8 8 0 1 0 16 0a8 8 0 1 0-16 0z" fill="#4d5461" fill-opacity="1" stroke="#4d5461" stroke-opacity="1" stroke-width="1.600" stroke-linejoin="round"/><circle cx="32" cy="31.5" r="5" fill="#2f86ee"/>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="#0a1020" stroke-opacity="0.140" stroke-width="0.700"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

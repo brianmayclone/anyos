@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 </defs>
-<circle cx="8" cy="8" r="8" fill="url(#steel)"/><circle cx="8" cy="8" r="7" fill="#ffffff"/><path d="M4 7.500A4 4 0 0 1 11 5M12 8.500A4 4 0 0 1 5 11" fill="none" stroke="#1f63d6" stroke-width="1.800"/><path d="M13 3v4H9zM3 13V9h4z" fill="#1f63d6"/>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M17.03 27.49A15.5 15.5 0 0 1 44.70 22.61" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M46.97 35.51A15.5 15.5 0 0 1 19.30 40.39" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.65"/><path d="M50.500 17v10.500q0 1.500-1.500 1.500H38.500q-2 0-.7-1.500L48.800 16.300q1.700-1.300 1.700.7z" fill="#ffffff"/><path d="M13.500 46V35.500q0-1.500 1.500-1.500h10.500q2 0 .7 1.500L15.200 46.700q-1.700 1.300-1.700-.7z" fill="#ffffff" fill-opacity="0.65"/>
+</g>
+</g>
 </svg>

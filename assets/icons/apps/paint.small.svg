@@ -1,3 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<path d="M1 13q0-3 3-3.500L7 8l2 2q-1 5-6 5-2 0-2-2z" fill="#2f7bea"/><path d="M15 1L9.500 7" stroke="#5b6675" stroke-width="2.600" stroke-linecap="round"/><path d="M8.500 5.500l3 3L8 12 5 9z" fill="#c99a63"/>
+<defs>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="tilewhite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6eaf0"/></linearGradient>
+</defs>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilewhite)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M13 45.500q0-10 9.500-11.500l8 7.500q-1.500 9-12 9-5.500 0-5.500-5z" fill="url(#accent)"/><path d="M29.500 35.500L47.500 16.500" fill="none" stroke="#4d5461" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#0a1020" stroke-opacity="0.160" stroke-width="0.500"/>
 </svg>

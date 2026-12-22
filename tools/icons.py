@@ -39,7 +39,8 @@ def palette():
 def synced(text, colors):
     """Return the source with exactly the palette gradients it refers to."""
     body = DEFS.sub("", text)
-    used = sorted(set(re.findall(r"url\(#([\w-]+)\)", body)))
+    own = set(re.findall(r'<clipPath id="([\w-]+)"', body))
+    used = sorted(set(re.findall(r"url\(#([\w-]+)\)", body)) - own)
     missing = [name for name in used if name not in colors]
     if missing:
         raise SystemExit(f"unknown palette entries: {missing}")
