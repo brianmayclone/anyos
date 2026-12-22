@@ -15,6 +15,7 @@ use libwebview::{
 #[path = "../../videoplayer/src/clock.rs"]
 mod clock;
 pub(crate) mod fullscreen;
+mod preroll;
 use clock::{Playback, Update};
 
 pub fn video_response(headers: &str) -> bool {
@@ -125,7 +126,7 @@ impl Player {
             canvas.set_visible(visible);
         }
         self.clock
-            .set_playing(uptime_ms(), visible && !self.awaiting_seek_data && !self.paused && !self.clock.ended);
+            .set_playing(uptime_ms(), visible && !self.seeking && !self.awaiting_seek_data && !self.paused && !self.clock.ended);
         let running = !self.awaiting_seek_data && (self.clock.playing || (visible && self.seeking));
         if running && self.timer == 0 {
             self.timer = libanyui_client::set_timer(8, tick);
@@ -191,7 +192,7 @@ impl Player {
             }
         }
         self.growing = growing;
-        if !self.awaiting_seek_data && !self.clock.playing && !self.paused && self.visible {
+        if !self.seeking && !self.awaiting_seek_data && !self.clock.playing && !self.paused && self.visible {
             self.clock.set_playing(uptime_ms(), true);
         }
         Ok(())
@@ -255,36 +256,68 @@ impl Player {
         self.visible(self.visible);
     }
 
+    fn next_audio_packet(&mut self) -> Result<(), ()> {
+        let Some(track) = &mut self.audio else {
+            return Ok(());
+        };
+        let Some((frames, pts)) = track.next_pcm(&mut self.pending)? else {
+            self.audio_eof = true;
+            return Ok(());
+        };
+        // Advance the decoder even while muted so unmuting resumes at
+        // the video clock. Scale once, including across short writes.
+        if self.gain != 1. {
+            for sample in &mut self.pending[..frames * 2] {
+                *sample = (*sample as f64 * self.gain) as i16;
+            }
+        }
+        self.available = frames;
+        let skip = self.audio_floor.saturating_sub(pts).saturating_mul(48);
+        self.consumed = skip.min(frames as u64) as usize;
+        self.pcm_start = pts;
+        Ok(())
+    }
+
+    // Decode and trim without sending PCM or exposing intermediate pictures.
+    // Once either track reaches the target, keep it parked for the other.
+    fn prime_track(&mut self, track: preroll::Track, now: u32) -> Result<bool, ()> {
+        match track {
+            preroll::Track::Audio => {
+                if self.audio.is_none() { return Ok(true); }
+                for _ in 0..8 {
+                    if self.audio_eof || self.consumed < self.available { return Ok(true); }
+                    if self.next_audio_packet().is_err() {
+                        self.audio = None;
+                        crate::surf_log!("[surf-media] audio decode failed during seek");
+                        return Ok(true);
+                    }
+                }
+                Ok(self.audio_eof || self.consumed < self.available)
+            }
+            preroll::Track::Video => {
+                if !self.clock.visible() {
+                    let dropped = self.clock.dropped;
+                    self.clock.tick(now, |i| self.decoder.next_frame(&mut self.frame[i]))?;
+                    self.clock.dropped = dropped;
+                }
+                Ok(self.clock.visible())
+            }
+        }
+    }
+
     fn pump(&mut self) -> Result<(), ()> {
         if self.audio_eof || self.paused || !self.clock.visible() {
             return Ok(());
         }
-        let Some(track) = &mut self.audio else {
-            return Ok(());
-        };
+        if self.audio.is_none() { return Ok(()); }
         let now = self.clock.position;
         // Limit decoded audio queued ahead of the displayed video. A short
         // device write leaves its unconsumed samples for the next UI tick.
         for _ in 0..8 {
             if self.consumed == self.available {
-                let Some((frames, pts)) = track.next_pcm(&mut self.pending)? else {
-                    self.audio_eof = true;
-                    break;
-                };
-                // Advance the decoder even while muted so unmuting resumes at
-                // the video clock. Scale once, including across short writes.
-                if self.gain != 1. {
-                    for sample in &mut self.pending[..frames * 2] {
-                        *sample = (*sample as f64 * self.gain) as i16;
-                    }
-                }
-                self.available = frames;
-                let skip = self.audio_floor.saturating_sub(pts).saturating_mul(48);
-                self.consumed = skip.min(frames as u64) as usize;
-                self.pcm_start = pts;
-                if self.consumed == frames {
-                    continue;
-                }
+                self.next_audio_packet()?;
+                if self.audio_eof { break; }
+                if self.consumed == self.available { continue; }
             }
             let start = self.pcm_start + self.consumed as u64 / 48;
             // Drain the audio lead as we approach a buffering pause. Otherwise
@@ -325,15 +358,15 @@ impl Player {
             self.clock.set_playing(now, false);
             return Ok(());
         }
-        let dropped = self.clock.dropped;
-        let change = self
-            .clock
-            .tick(now, |i| self.decoder.next_frame(&mut self.frame[i]))?;
-        // Decoding from the preceding keyframe during a deliberate seek is
-        // preroll. No intervening picture was due for display.
-        if self.seeking {
-            self.clock.dropped = dropped;
-        }
+        let change = if self.seeking {
+            if !preroll::step(uptime_ms, |track| self.prime_track(track, now))? {
+                return Ok(());
+            }
+            self.clock.set_playing(uptime_ms(), !self.paused);
+            Update::Present
+        } else {
+            self.clock.tick(now, |i| self.decoder.next_frame(&mut self.frame[i]))?
+        };
         if self.pump().is_err() {
             self.audio = None;
             crate::surf_log!("[surf-media] audio decode failed");
@@ -411,7 +444,7 @@ impl Player {
             },
         };
         let size = (canvas.get_stride() as usize, canvas.get_height() as usize);
-        if size.0 == 0 || size.1 == 0 || !self.clock.visible() {
+        if size.0 == 0 || size.1 == 0 || self.seeking || !self.clock.visible() {
             return Ok(());
         }
         if !force && size == self.last_size {
