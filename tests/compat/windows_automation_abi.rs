@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+//! From repository root: rustc --test --edition=2021 tests/compat/windows_automation_abi.rs
+extern crate alloc;
+#[path = "../../libs/libwxecore/src/automation_abi.rs"]
+mod automation_abi;
+#[allow(dead_code)]
+#[path = "../../libs/libwxecore/src/sltg.rs"]
+mod sltg;
+use automation_abi::encode;
+use sltg::{Method, Param, TypeInfo};
+
+const IID: [u8; 16] = [0x42; 16];
+fn param(vt: u16, flags: u16, pointers: u8) -> Param {
+    Param {
+        vt,
+        flags,
+        pointers,
+        stack_bytes: Some(4),
+    }
+}
+fn method(slot: u16, arguments: Vec<Param>) -> Method<'static> {
+    Method {
+        name: "Example",
+        slot: Some(slot),
+        dispid: slot as i32 - 10,
+        invoke: 1,
+        params: arguments.len() as u8,
+        callconv: 4,
+        arguments,
+        result: param(25, 1, 0),
+    }
+}
+fn fixture() -> TypeInfo<'static> {
+    TypeInfo {
+        name: "ITest",
+        kind: 3,
+        flags: 0x1100,
+        vtable_slots: 9,
+        methods: vec![
+            method(8, vec![]),
+            method(7, vec![param(8, 1, 0), param(11, 1, 0), param(3, 10, 1)]),
+        ],
+    }
+}
+
+#[test]
+fn rejects_partial_or_unsupported_tables() {
+    let changes: &[fn(&mut TypeInfo<'static>)] = &[
+        |t| t.flags = 0,
+        |t| t.kind = 5,
+        |t| t.vtable_slots = 10,
+        |t| t.methods[0].slot = Some(7),
+        |t| t.methods[0].slot = Some(6),
+        |t| t.methods[0].slot = None,
+        |t| t.methods[0].callconv = 1,
+        |t| t.methods[0].result.vt = 3,
+        |t| t.methods[0].result.pointers = 1,
+        |t| t.methods[0].params = 1,
+        |t| t.methods[1].arguments[0] = param(29, 1, 0),
+        |t| t.methods[1].arguments[0] = param(8, 2, 0),
+        |t| t.methods[1].arguments[0] = param(8, 10, 1),
+        |t| t.methods[1].arguments[0] = param(8, 3, 1),
+        |t| t.methods[1].arguments[0].stack_bytes = Some(8),
+        |t| t.methods[1].arguments[0].stack_bytes = None,
+        |t| t.methods[1].arguments[0].vt = 0x108,
+        |t| t.methods[0] = method(8, (0..9).map(|_| param(3, 1, 0)).collect()),
+    ];
+    for (i, change) in changes.iter().enumerate() {
+        let mut t = fixture();
+        change(&mut t);
+        assert!(encode(&IID, &t).is_none(), "change {i}");
+    }
+    assert!(encode(&[0; 16], &fixture()).is_none());
+}
+#[test]
+fn full_table_fits() {
+    let mut t = fixture();
+    t.kind = 4;
+    t.flags = 0x40;
+    t.vtable_slots = 64;
+    t.methods = (7..64)
+        .map(|s| method(s, (0..8).map(|_| param(29, 1, 1)).collect()))
+        .collect();
+    assert_eq!(encode(&IID, &t).unwrap().len(), automation_abi::MAX_BYTES);
+    t.methods.push(method(64, vec![]));
+    t.vtable_slots += 1;
+    assert!(encode(&IID, &t).is_none());
+}
+#[test]
+fn c_decoder_consumes_rust_blob() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let dir = std::env::temp_dir().join(format!("wxe-abi-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let exe = dir.join("decode");
+    let result = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "tests/compat/windows_automation_abi.c",
+            "-o",
+        ])
+        .arg(&exe)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    let mut child = Command::new(&exe).stdin(Stdio::piped()).spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&encode(&IID, &fixture()).unwrap())
+        .unwrap();
+    let status = child.wait().unwrap();
+    std::fs::remove_file(exe).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    assert!(status.success());
+}

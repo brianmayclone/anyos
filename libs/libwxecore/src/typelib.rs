@@ -2,6 +2,23 @@
 //! its executable or running any registration callbacks.
 use alloc::{format, string::String};
 
+pub fn iid_text(b: &[u8; 16]) -> String {
+    format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        u16::from_le_bytes([b[4], b[5]]),
+        u16::from_le_bytes([b[6], b[7]]),
+        b[8],
+        b[9],
+        b[10],
+        b[11],
+        b[12],
+        b[13],
+        b[14],
+        b[15]
+    )
+}
+
 fn guid(s: &str) -> bool {
     s.len() == 38
         && s.bytes().enumerate().all(|(i, b)| match i {

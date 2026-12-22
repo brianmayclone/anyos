@@ -1104,6 +1104,10 @@ mod cabinet_tests {
                    0x97, 0x24, 0x31, 0x4f, 0x3d, 0x24, 0x78, 0xe9];
         let ty = crate::sltg::lookup(bytes, &iid).unwrap();
         assert_eq!(ty.name, "IISInstallDriver");
+        assert_eq!(crate::typelib::iid_text(&iid), "{6AB6BBD4-8C50-4F3D-9724-314F3D2478E9}");
+        let signature = crate::automation_abi::encode(&iid, &ty).unwrap();
+        assert_eq!(signature.len(), 824);
+        assert_eq!(&signature[20..22], &[27, 20]);
         assert_eq!(ty.methods.len(), 20);
         for (name, slot) in [("Install", 10), ("Initialize", 11)] {
             let m = ty.methods.iter().find(|m| m.name == name).unwrap();
