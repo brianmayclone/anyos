@@ -4472,15 +4472,32 @@ impl JsRuntime {
                         _ => continue,
                     };
 
-                    // Don't start a duplicate transition for the same node + property.
+                    // Interrupt an in-flight transition at its current value.
+                    // Keeping the previous endpoint would let a rapid second
+                    // state change finish on the wrong side of a fade.
                     let dominated = core::mem::discriminant(&to.property);
-                    let already = self.active_transitions.iter().any(|tr| {
+                    let active = self.active_transitions.iter().position(|tr| {
                         tr.node_id == node_id
                             && core::mem::discriminant(&tr.to_decl.property) == dominated
                     });
-                    if already {
-                        continue;
-                    }
+                    let from = if let Some(index) = active {
+                        if self.active_transitions[index].to_decl.value == to.value {
+                            continue;
+                        }
+                        let old = self.active_transitions.remove(index);
+                        let elapsed = old.elapsed_ms.saturating_sub(u64::from(old.delay_ms));
+                        let duration = u64::from(old.duration_ms.max(1));
+                        let fraction = (elapsed.min(duration) * 1000 / duration) as i32;
+                        let t = apply_timing(old.timing, fraction).clamp(0, 1000);
+                        let current = interpolate_decl(old.from_decl.as_ref(), &old.to_decl, t)
+                            .unwrap_or(from);
+                        if current.value == to.value {
+                            continue;
+                        }
+                        current
+                    } else {
+                        from
+                    };
 
                     self.active_transitions.push(ActiveTransition {
                         node_id,

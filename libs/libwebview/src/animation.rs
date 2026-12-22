@@ -212,6 +212,27 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_control_fade_ends_at_the_new_opacity() {
+        let mut view = WebView::new(240, 160);
+        view.set_html_no_js(r#"<style>
+            #box {width:100px;height:60px;background-color:red;
+                transition:opacity .6s linear;opacity:0}
+            .show #box {opacity:1}
+        </style><div id="player"><div id="box"></div></div>"#);
+        view.execute_js(&["document.getElementById('player').classList.add('show')".into()]);
+        view.relayout();
+        view.tick_visual_only(300);
+        let half = opacity(&view);
+        assert!((120..=135).contains(&half), "half={half}");
+        view.execute_js(&["document.getElementById('player').classList.remove('show')".into()]);
+        view.relayout();
+        view.tick_visual_only(100);
+        assert!(opacity(&view) < half);
+        view.tick_visual_only(600);
+        assert_eq!(opacity(&view), 0);
+    }
+
+    #[test]
     fn paint_frames_update_pixels_without_rebuilding_sibling_boxes() {
         let mut view = page("lights 1s linear infinite alternate");
         let retained = view.layout_root_ref().unwrap().children.as_ptr();
