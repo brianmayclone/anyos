@@ -148,14 +148,37 @@ static int reject_action(unsigned input, unsigned output, int deferred) {
 }
 #endif
 
+// Operation 8 sends the same package and property bytes as operation 1,
+// but only on demand. A worker that cannot open its private scratch (or
+// predates this protocol) can reject the header without a blocked writer.
+enum { MSI_PULL = 0x52564737u, MSI_BLOCK = 65536 };
+static int send_package_block(unsigned out, uintptr_t file, Byte *buf, unsigned *remaining) {
+    unsigned count = *remaining < MSI_BLOCK ? *remaining : MSI_BLOCK;
+    if (!count)
+        return 0;
+    for (unsigned at = 0; at < count;) {
+        unsigned n = 0;
+        if (!ReadFile(file, buf + at, count - at, &n, NULL) || !n || n > count - at)
+            return 0;
+        at += n;
+    }
+    if (!send_bytes(out, buf, count))
+        return 0;
+    *remaining -= count;
+    return 1;
+}
+
 static unsigned worker_request(unsigned action, const Byte *data, unsigned size, Unit *local,
                                const Unit *properties, unsigned length, unsigned session,
-                               unsigned revision) {
-    unsigned in[2], out[2], header[2] = {action | (length << 16), size};
+                               unsigned revision, uintptr_t file) {
+    int stream = action == 1 && !data;
+    if (stream && (size <= 16 * LIMIT || size > 1024u * LIMIT || file == UINTPTR_MAX))
+        return INVALID;
+    unsigned in[2], out[2], header[2] = {(stream ? 8u : action) | (length << 16), size};
 #ifdef _M_IX86
     if (session || revision ||
         !((action == 3 && size == 38 && local && !properties && !length) ||
-          (action == 1 && data && size >= 512 && size <= 16 * LIMIT && !local &&
+          (action == 1 && (stream || (data && size >= 512 && size <= 16 * LIMIT)) && !local &&
            length <= 8192 && (!length || properties))))
         return NOT_SUPPORTED;
 #endif
@@ -169,9 +192,11 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     unsigned tid = WxeMsiStart(in[0], out[1]);
     CloseHandle(in[0]);
     CloseHandle(out[1]);
-    int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
-             send_bytes(in[1], data, size) &&
-             send_bytes(in[1], (const Byte *)properties, length * 2);
+    unsigned remaining = stream ? size : 0;
+    Byte *chunk = stream ? allocate(MSI_BLOCK) : NULL;
+    int ok = tid && (!stream || chunk) && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
+             (stream || (send_bytes(in[1], data, size) &&
+                         send_bytes(in[1], (const Byte *)properties, length * 2)));
     unsigned status = 1601;
 #ifdef _M_X64
     unsigned live = 0;
@@ -181,12 +206,22 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             ok = 0;
             break;
         }
+        if (status == MSI_PULL) {
+            ok = stream && send_package_block(in[1], file, chunk, &remaining) &&
+                 (remaining || send_bytes(in[1], (const Byte *)properties, length * 2));
+            continue;
+        }
+        if (remaining || (stream && (status == 0x52564735u || status == 0x52564736u))) {
+            if (!status || status >= REG_QUERY)
+                ok = 0;
+            break;
+        }
 #ifdef _M_X64
-        if (status == 0x52564736u) {
+        if (!stream && status == 0x52564736u) {
             ok = action == 1 && deferred_request(out[0], in[1], data, size);
             continue;
         }
-        if (status == 0x52564735u) {
+        if (!stream && status == 0x52564735u) {
             ok = action == 1 && action_request(out[0], in[1], data, size, &live);
             continue;
         }
@@ -208,6 +243,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
         ok = registry_request(out[0], in[1], status);
     }
+    discard(chunk);
     CloseHandle(in[1]);
     if (!ok)
         status = 1601;
@@ -239,7 +275,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
 }
 
 static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
-                         const Unit *properties) {
+                         const Unit *properties, uintptr_t file) {
     unsigned length = 0;
     while (properties && properties[length]) {
         if (length == 8192) {
@@ -248,7 +284,7 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
         }
         ++length;
     }
-    return worker_request(action, data, size, local, properties, length, 0, 0);
+    return worker_request(action, data, size, local, properties, length, 0, 0, file);
 }
 
 #ifdef _M_X64
@@ -261,7 +297,7 @@ static unsigned session_search(unsigned session) {
         return result;
     const struct Database *db = slots[session % SLOTS].db;
     result = db->backed || props.units > 8192 ? NOT_SUPPORTED :
-        worker_request(5, db->bytes, db->size, NULL, props.text, props.units, session, props.revision);
+        worker_request(5, db->bytes, db->size, NULL, props.text, props.units, session, props.revision, 0);
     discard(props.text);
     return result;
 }
@@ -276,7 +312,12 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
         return 1619;
     uint64_t size;
     unsigned status = 1620;
-    if (GetFileSizeEx(f, &size) && size >= 512 && size <= 16 * LIMIT) {
+    if (GetFileSizeEx(f, &size) && size >= 512 && size <= 1024u * LIMIT) {
+        if (size > 16 * LIMIT) {
+            status = transact(1, NULL, (unsigned)size, NULL, properties, f);
+            CloseHandle(f);
+            return status;
+        }
         Byte *data = allocate((unsigned)size);
         if (!data)
             status = NO_MEMORY;
@@ -288,7 +329,7 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
             got += n;
         }
         if (got == size)
-            status = transact(1, data, got, NULL, properties);
+            status = transact(1, data, got, NULL, properties, 0);
         discard(data);
     }
     CloseHandle(f);
@@ -347,7 +388,7 @@ unsigned API MsiConfigureProductExW(const Unit *code, int level, int state,
     Byte guid_bytes[38];
     for (unsigned i = 0; i < 38; ++i)
         guid_bytes[i] = (Byte)code[i];
-    return transact(2, guid_bytes, sizeof(guid_bytes), NULL, properties);
+    return transact(2, guid_bytes, sizeof(guid_bytes), NULL, properties, 0);
 }
 
 #endif
@@ -393,7 +434,7 @@ static unsigned local_package(const Unit *product, Unit *path) {
     Byte code[38];
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
-    return worker_request(3, code, sizeof code, path, NULL, 0, 0, 0);
+    return worker_request(3, code, sizeof code, path, NULL, 0, 0, 0, 0);
 }
 static int indexed_product(const Unit *product) {
     struct Index index;
@@ -517,7 +558,7 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     if (missing_local_package(product))
         status = UNKNOWN_PRODUCT;
     else
-        status = transact(4, code, sizeof(code), NULL, feature);
+        status = transact(4, code, sizeof(code), NULL, feature, 0);
     if (status == UNKNOWN_PRODUCT) {
         struct Index index;
         if (!load(&index)) {

@@ -1,6 +1,7 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
 use super::staged::cache_name;
+use super::scratch::{Scratch, PULL};
 use super::transaction::{check, read, Input, Mode, RECEIPT};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
@@ -60,10 +61,36 @@ fn receive(mut dst: &mut [u8]) -> Result<(), u32> {
     Ok(())
 }
 
-fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u32> {
+enum PackageSource {
+    Memory(Vec<u8>),
+    Large(Scratch),
+}
+
+impl PackageSource {
+    fn with_input<T>(&self, f: impl FnOnce(Input<'_>) -> Result<T, u32>) -> Result<T, u32> {
+        match self {
+            Self::Memory(bytes) => f(Input::Memory(bytes)),
+            Self::Large(source) => f(Input::Staged {
+                at: 0,
+                len: source.len().ok_or(FAILED)?,
+                read_at: &|at, buf| source.read_at(at, buf),
+            }),
+        }
+    }
+
+    fn matches(&self, source: Input<'_>) -> bool {
+        match self {
+            Self::Memory(bytes) => matches!(source, Input::Memory(data) if data == bytes),
+            Self::Large(file) => file.matches(source),
+        }
+    }
+}
+
+fn cached(drive: &str, code: &str) -> Result<Option<(String, PackageSource, String)>, u32> {
+    let base = format!("{drive}/Program Files (x86)");
     let cache = cache_name(code);
     let mut found = None;
-    for entry in fs::read_dir(base).map_err(|_| FAILED)? {
+    for entry in fs::read_dir(&base).map_err(|_| FAILED)? {
         if entry.file_type != 1 || entry.is_symlink || !super::safe(&entry.name) {
             continue;
         }
@@ -75,11 +102,17 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u
         if found.is_some() {
             return Err(FAILED);
         }
-        let data = read(&path, MAX_PACKAGE).ok_or(FAILED)?;
+        let data = if check(&path, 0).ok_or(FAILED)? > MAX_PACKAGE {
+            PackageSource::Large(Scratch::reopen(drive, &path).ok_or(FAILED)?)
+        } else {
+            PackageSource::Memory(read(&path, MAX_PACKAGE).ok_or(FAILED)?)
+        };
         let stored = read(&format!("{dir}/{RECEIPT}"), 32 + 512 * 129).ok_or(FAILED)?;
         let selection =
             core::str::from_utf8(stored.get(32..).ok_or(FAILED)?).map_err(|_| FAILED)?;
-        if stored != super::staged::receipt(Input::Memory(&data), selection).ok_or(FAILED)? {
+        if stored
+            != data.with_input(|source| super::staged::receipt(source, selection).ok_or(FAILED))?
+        {
             return Err(FAILED);
         }
         found = Some((entry.name, data, selection.into()));
@@ -399,10 +432,23 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     if matches!(op, 6 | 7) && units == 0 {
         return automation(response, size, op == 6);
     }
-    if !matches!((op, size), (1 | 5, 512..=MAX_PACKAGE) | (2 | 3 | 4, 38)) {
+    let drive = crate::config::WxeConfig::defaults().drive_c;
+    let mut large = None;
+    if op == 8 {
+        if size <= MAX_PACKAGE || size > super::scratch::MAX {
+            return Err(INVALID);
+        }
+        large = Some(
+            Scratch::capture(&drive, size, |chunk| {
+                send(&PULL.to_le_bytes()).is_ok() && receive(chunk).is_ok()
+            })
+            .ok_or(FAILED)?,
+        );
+    } else if !matches!((op, size), (1 | 5, 512..=MAX_PACKAGE) | (2 | 3 | 4, 38)) {
         return Err(INVALID);
     }
-    let mut bytes = vec![0; size];
+    let op = if op == 8 { 1 } else { op };
+    let mut bytes = vec![0; if large.is_some() { 0 } else { size }];
     receive(&mut bytes)?;
     let mut raw = vec![0; units * 2];
     receive(&mut raw)?;
@@ -442,7 +488,6 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             );
         }
     })?;
-    let drive = crate::config::WxeConfig::defaults().drive_c;
     let base = format!("{drive}/Program Files (x86)");
     if check(&drive, 1).is_none() || check(&base, 1).is_none() {
         return Err(FAILED);
@@ -452,7 +497,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         if !super::product_code(code) {
             return Err(INVALID);
         }
-        let (dir, data, selected) = cached(&base, code)?.ok_or(UNKNOWN)?;
+        let (dir, data, selected) = cached(&drive, code)?.ok_or(UNKNOWN)?;
         options.values.clear();
         let (local, advertised) = selected.split_once(';').unwrap_or((&selected, ""));
         if !local.is_empty() {
@@ -462,12 +507,30 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             options.values.insert("ADVERTISE".into(), advertised.into());
         }
         let existing = (dir, code.to_ascii_uppercase(), selected);
-        bytes = data;
+        match data {
+            PackageSource::Memory(data) => bytes = data,
+            PackageSource::Large(data) => large = Some(data),
+        }
         Some(existing)
     } else {
         None
     };
-    let db = super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?;
+    let db = if let Some(file) = &large {
+        let db = super::compound::decode_metadata(file.len().ok_or(FAILED)?, |at, buf| {
+            file.read_at(at, buf).then_some(())
+        })
+        .ok_or(BAD_PACKAGE)?;
+        if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
+            fs::write(
+                2,
+                b"[wxe-msi] streamed Binary actions require an execution host\n",
+            );
+            return Err(BAD_PACKAGE);
+        }
+        db
+    } else {
+        super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?
+    };
     if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
         options.search = Some(super::appsearch::query(&db, &options, query_registry)?);
     }
@@ -520,7 +583,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             .as_bytes(),
         );
     }
-    let package = super::plan(&db, &options).ok_or_else(|| {
+    let rejected = || {
         if op == 1 && db.contains_key("!CustomAction") {
             if let Some(preview) = super::sequence::with_options(&db, &options) {
                 let d = preview.deferred;
@@ -530,8 +593,58 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         }
         fs::write(2, b"[wxe-msi] package plan rejected\n");
         BAD_PACKAGE
-    })?;
+    };
+    if let Some(file) = &large {
+        let size = file.len().ok_or(FAILED)?;
+        let spool = Scratch::new(&drive).ok_or(FAILED)?;
+        let read = |at, buf: &mut [u8]| file.read_at(at, buf);
+        let staged = |at, buf: &mut [u8]| spool.read_at(at, buf);
+        let package = super::stream::plan_staged(
+            size,
+            |at, buf| read(at, buf).then_some(()),
+            super::scratch::MAX,
+            |chunk| spool.append(chunk),
+            |n| {
+                spool.seal(n)?;
+                Some(&staged)
+            },
+            &options,
+            Some(&db),
+        )
+        .ok_or_else(rejected)?;
+        if !package.script.is_empty() {
+            return Err(BAD_PACKAGE);
+        }
+        drop(db);
+        let source = Input::Staged {
+            at: 0,
+            len: size,
+            read_at: &read,
+        };
+        return complete(package, source, op, existing, &drive, line, response);
+    }
+    let package = super::plan(&db, &options).ok_or_else(rejected)?;
     drop(db);
+    complete(
+        package,
+        Input::Memory(&bytes),
+        op,
+        existing,
+        &drive,
+        line,
+        response,
+    )
+}
+
+fn complete<T: super::staged::Source>(
+    package: super::Package<T>,
+    source: Input<'_>,
+    op: u16,
+    existing: Option<(String, String, String)>,
+    drive: &str,
+    line: String,
+    response: &mut Vec<u8>,
+) -> Result<(), u32> {
     let mut selected = String::new();
     if package.features.len() > 1 {
         for (id, active) in &package.features {
@@ -555,11 +668,11 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         {
             return Err(FAILED);
         }
-    } else if let Some((dir, source, stored)) = cached(&base, &package.code)? {
+    } else if let Some((dir, cached_source, stored)) = cached(drive, &package.code)? {
         // ProductCode alone does not distinguish an identical repeat from a
         // different package. Keep conflicting versions and feature changes
         // out of the read-only maintenance path.
-        if source != bytes || dir != package.directory {
+        if !cached_source.matches(source) || dir != package.directory {
             return Err(1638);
         }
         if stored != selected {
@@ -591,13 +704,12 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         response[..path.len()].copy_from_slice(path.as_bytes());
         return Ok(());
     }
-    let source = Input::Memory(&bytes);
     if verify {
         super::staged::apply(&package, &drive, &selected, source, Mode::Verify, || false)
             .map_err(|_| FAILED)?;
         for v in &package.registry {
-            let (kind, data) = registry_message(v.root, &v.key, &v.name, None, v.kind == 0)?
-                .ok_or(FAILED)?;
+            let (kind, data) =
+                registry_message(v.root, &v.key, &v.name, None, v.kind == 0)?.ok_or(FAILED)?;
             if kind != v.kind || data != v.data {
                 return Err(FAILED);
             }

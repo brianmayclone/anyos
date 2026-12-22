@@ -6,15 +6,81 @@ extern crate self as anyos_std;
 pub mod crypto;
 #[path = "../../libs/stdlib/src/host/fs.rs"]
 mod host;
+mod config {
+    pub struct WxeConfig {
+        pub drive_c: String,
+    }
+    impl WxeConfig {
+        pub fn defaults() -> Self {
+            Self {
+                drive_c: super::fs::DRIVE.with(|drive| drive.borrow().clone()),
+            }
+        }
+    }
+}
+
 mod fs {
-    pub use super::host::{close, lstat, mkdir, open, read, O_CREATE, O_WRITE};
-    pub use std::fs::read_dir;
+    pub use super::host::{
+        chmod, close, fsync, lseek64, lstat, mkdir, open, O_CREATE, O_EXLOCK, O_WRITE,
+    };
+    // Adapt host directory metadata to the native ReadDir shape.
+    pub struct Entry {
+        pub name: String,
+        pub file_type: u8,
+        pub is_symlink: bool,
+    }
+
+    impl Entry {
+        pub fn is_dir(&self) -> bool {
+            self.file_type == 1
+        }
+    }
+
+    pub fn read_dir(path: &str) -> std::io::Result<std::vec::IntoIter<Entry>> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            let e = entry?;
+            let ty = e.file_type()?;
+            entries.push(Entry {
+                name: e.file_name().to_string_lossy().into_owned(),
+                file_type: ty.is_dir() as u8,
+                is_symlink: ty.is_symlink(),
+            });
+        }
+        Ok(entries.into_iter())
+    }
+
+    // Only the worker's two pipe descriptors use this transport. Every
+    // package, cache, receipt and transaction path goes through real files.
+    use std::{cell::RefCell, io::Read};
+    thread_local! {
+        pub static DRIVE: RefCell<String> = RefCell::new(String::new());
+        pub static INPUT: RefCell<Option<Box<dyn Read>>> = RefCell::new(None);
+        pub static OUTPUT: RefCell<Vec<u8>> = RefCell::new(Vec::new());
+    }
+    pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
+        if fd != 0 {
+            return super::host::read(fd, buf);
+        }
+        let count = buf.len().min(4093);
+        INPUT.with(|pipe| {
+            pipe.borrow_mut()
+                .as_mut()
+                .unwrap()
+                .read(&mut buf[..count])
+                .unwrap() as u32
+        })
+    }
 
     thread_local! {
         pub static FAIL_WRITES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         pub static FAIL_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     pub fn write(fd: u32, bytes: &[u8]) -> u32 {
+        if fd == 1 {
+            OUTPUT.with(|pipe| pipe.borrow_mut().extend_from_slice(bytes));
+            return bytes.len() as u32;
+        }
         if FAIL_WRITES.with(|fail| {
             let n = fail.get();
             fail.set(n.saturating_sub(1));
@@ -31,6 +97,7 @@ mod fs {
         super::host::unlink(path)
     }
 }
+
 #[path = "../../libs/libwxecore/src/msi/mod.rs"]
 mod msi;
 #[path = "../../libs/libwxecore/src/typelib.rs"]
@@ -771,4 +838,247 @@ fn staged_worker_rejects_bad_flush_and_changed_scratch() {
         assert!(!scratch.borrow().is_empty());
         assert!(package.is_none());
     }
+}
+
+#[test]
+fn worker_scratch_fails_closed_and_cleans_up() {
+    use msi::scratch::{Scratch, MAX};
+    let root = std::env::temp_dir().join(format!("wxe-scratch-{}", std::process::id()));
+    let temp = root.join("Windows/Temp");
+    std::fs::create_dir(&root).unwrap();
+    let drive = root.to_str().unwrap();
+    assert!(Scratch::new(drive).is_none());
+    std::fs::create_dir(root.join("Windows")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&root, &temp).unwrap();
+        assert!(Scratch::new(drive).is_none());
+        std::fs::remove_file(&temp).unwrap();
+    }
+    std::fs::create_dir(&temp).unwrap();
+    assert!(Scratch::capture(drive, MAX + 1, |_| panic!()).is_none());
+    let mut blocks = 0;
+    assert!(Scratch::capture(drive, MAX, |buf| {
+        assert_eq!(buf.len(), 65536);
+        blocks += 1;
+        blocks < 3
+    })
+    .is_none());
+    assert_eq!(blocks, 3);
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    {
+        let scratch = Scratch::new(drive).unwrap();
+        scratch.append(b"hello").unwrap();
+        let other = Scratch::new(drive).unwrap();
+        assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 2);
+        let mut buf = [0; 4];
+        assert!(!scratch.read_at(0, &mut buf));
+        assert!(scratch.seal(6).is_none());
+        scratch.seal(5).unwrap();
+        assert!(scratch.seal(5).is_none());
+        assert!(scratch.append(b"x").is_none());
+        assert!(scratch.read_at(1, &mut buf));
+        assert_eq!(&buf, b"ello");
+        assert!(!scratch.read_at(2, &mut buf));
+        assert!(!scratch.read_at(usize::MAX, &mut buf));
+        assert!(scratch.read_at(0, &mut buf));
+        assert_eq!(&buf, b"hell");
+        assert!(!other.read_at(0, &mut buf));
+    }
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    std::fs::remove_dir(temp).unwrap();
+    std::fs::remove_dir(root.join("Windows")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+#[ignore = "WXE_LARGE_DEMO requires a large wixl package and its original files"]
+fn worker_large_cache_reopen_and_rollback() {
+    use msi::scratch::Scratch;
+    use msi::transaction::{Input, Mode};
+    use std::io::Read;
+    let mut file = std::fs::File::open(std::env::var("WXE_LARGE_DEMO").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len() as usize;
+    let root = std::env::temp_dir().join(format!("wxe-cached-{}", std::process::id()));
+    let temp = root.join("Windows/Temp");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir_all(&temp).unwrap();
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir(&base).unwrap();
+    let dir = base.join("MsiDemo");
+    let drive = root.to_str().unwrap();
+    let apply = |input: &Scratch, mode, publish| {
+        let spool = Scratch::new(drive).unwrap();
+        let staged = |at, buf: &mut [u8]| spool.read_at(at, buf);
+        let read = |at, buf: &mut [u8]| input.read_at(at, buf);
+        let package = msi::stream::plan_default(
+            input.len().unwrap(),
+            |at, buf| read(at, buf).then_some(()),
+            msi::scratch::MAX,
+            |chunk| spool.append(chunk),
+            |n| {
+                spool.seal(n)?;
+                Some(&staged)
+            },
+        )
+        .unwrap();
+        let source = Input::Staged {
+            at: 0,
+            len: size,
+            read_at: &read,
+        };
+        assert!(input.matches(source));
+        msi::staged::apply(&package, drive, "", source, mode, || publish)
+    };
+    let mut count = 0;
+    let upload = Scratch::capture(drive, size, |buf| {
+        assert!(buf.len() <= 65536);
+        count += 1;
+        file.read_exact(buf).is_ok()
+    })
+    .unwrap();
+    assert_eq!(count, size.div_ceil(65536));
+    apply(&upload, Mode::Install, true).unwrap();
+    drop(upload);
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    let path = dir.join("wxe-3bdb6920-8a74-46c9-bde8-ab876113adb1.msi");
+    let cache = Scratch::reopen(drive, path.to_str().unwrap()).unwrap();
+    apply(&cache, Mode::Verify, false).unwrap();
+    assert!(apply(&cache, Mode::Remove, false).is_err());
+    drop(cache);
+    assert!(path.exists());
+    let cache = Scratch::reopen(drive, path.to_str().unwrap()).unwrap();
+    apply(&cache, Mode::Verify, false).unwrap();
+    apply(&cache, Mode::Remove, true).unwrap();
+    drop(cache);
+    assert!(!dir.exists());
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    std::fs::remove_dir(temp).unwrap();
+    std::fs::remove_dir(root.join("Windows")).unwrap();
+    std::fs::remove_dir(base).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+fn worker_pipe(
+    op: u16,
+    size: u32,
+    data: impl std::io::Read + 'static,
+    properties: &str,
+) -> Vec<u32> {
+    use std::io::{Cursor, Read};
+    let mut header = Vec::new();
+    header.extend_from_slice(&op.to_le_bytes());
+    header.extend_from_slice(&(properties.encode_utf16().count() as u16).to_le_bytes());
+    header.extend_from_slice(&size.to_le_bytes());
+    let tail: Vec<u8> = properties
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let input = Cursor::new(header).chain(data).chain(Cursor::new(tail));
+    fs::INPUT.with(|pipe| *pipe.borrow_mut() = Some(Box::new(input)));
+    msi::worker::run();
+    fs::INPUT.with(|pipe| *pipe.borrow_mut() = None);
+    let response = fs::OUTPUT.with(|pipe| std::mem::take(&mut *pipe.borrow_mut()));
+    assert_eq!(response.len() % 4, 0);
+    response
+        .chunks_exact(4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+        .collect()
+}
+
+fn run_wix_worker(path: &str, large: bool) {
+    use std::io::Cursor;
+    let size = std::fs::metadata(path).unwrap().len() as u32;
+    assert_eq!(large, size > 16 * 1024 * 1024);
+    let root = std::env::temp_dir().join(format!("wxe-worker-{large}-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let temp = root.join("Windows/Temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir(&base).unwrap();
+    let dir = base.join("MsiDemo");
+    fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
+    let code = b"{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
+    let query = |op| worker_pipe(op, 38, Cursor::new(code), "");
+    let cache = dir.join("wxe-3bdb6920-8a74-46c9-bde8-ab876113adb1.msi");
+    if large {
+        let partial = worker_pipe(8, size, Cursor::new(vec![0u8; 65536]), "");
+        assert_eq!(partial, [0x52564737, 0x52564737, 1603]);
+        assert!(!dir.exists());
+        assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    }
+    for _ in 0..2 {
+        let reply = worker_pipe(
+            if large { 8 } else { 1 },
+            size,
+            std::fs::File::open(path).unwrap(),
+            "ADDLOCAL=ALL",
+        );
+        assert_eq!(reply.last(), Some(&0));
+        assert_eq!(
+            reply.len(),
+            1 + if large {
+                size.div_ceil(65536) as usize
+            } else {
+                0
+            }
+        );
+        assert!(reply[..reply.len() - 1].iter().all(|n| *n == 0x52564737));
+        assert_eq!(std::fs::metadata(&cache).unwrap().len(), size as u64);
+        let location = query(3);
+        assert_eq!(location.len(), 65);
+        assert_eq!(location[0], 0);
+        assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    }
+    let record = dir.join(".wxe-msi");
+    let mut proof = std::fs::read(&record).unwrap();
+    proof[0] ^= 1;
+    std::fs::write(&record, &proof).unwrap();
+    assert_eq!(query(2), [1603]);
+    assert!(dir.join("hello.txt").exists());
+    proof[0] ^= 1;
+    std::fs::write(&record, &proof).unwrap();
+    assert_eq!(query(2), [0]);
+    assert_eq!(query(3), [1605]);
+    assert!(!dir.exists());
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+    std::fs::remove_dir(temp).unwrap();
+    std::fs::remove_dir(root.join("Windows")).unwrap();
+    std::fs::remove_dir(base).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn memory_worker_round_trip() {
+    run_wix_worker(&std::env::var("WXE_TEST_MSI").unwrap(), false);
+}
+
+#[test]
+#[ignore = "WXE_LARGE_DEMO requires a large wixl package"]
+fn streamed_worker_round_trip() {
+    run_wix_worker(&std::env::var("WXE_LARGE_DEMO").unwrap(), true);
+}
+
+#[test]
+#[ignore = "WXE_STREAM_MSI must be the trial MSI requiring InstallShield actions"]
+fn streamed_worker_denies_missing_binary_host() {
+    let path = std::env::var("WXE_STREAM_MSI").unwrap();
+    let file = std::fs::File::open(path).unwrap();
+    let size = file.metadata().unwrap().len();
+    assert_eq!(size, 439_024_128);
+    let root = std::env::temp_dir().join(format!("wxe-worker-trial-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let temp = root.join("Windows/Temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir(&base).unwrap();
+    fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
+    let reply = worker_pipe(8, size as u32, file, "");
+    assert_eq!(reply.len(), size.div_ceil(65536) as usize + 1);
+    assert!(reply[..reply.len() - 1].iter().all(|n| *n == 0x52564737));
+    assert_eq!(reply.last(), Some(&1620));
+    std::fs::remove_dir(temp).unwrap();
+    std::fs::remove_dir(root.join("Windows")).unwrap();
+    std::fs::remove_dir(base).unwrap();
+    std::fs::remove_dir(root).unwrap();
 }

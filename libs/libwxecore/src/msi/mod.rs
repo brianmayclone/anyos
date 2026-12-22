@@ -107,10 +107,12 @@ pub mod install;
 pub(crate) mod transaction;
 #[cfg(not(feature = "host"))]
 pub(crate) mod staged;
+#[cfg(not(feature = "host"))]
+pub(crate) mod scratch;
 #[cfg(all(test, not(feature = "host")))]
 #[path = "../../../libtls/src/crypto/sha256.rs"]
 pub(crate) mod sha256;
-#[cfg(not(any(feature = "host", test)))]
+#[cfg(not(feature = "host"))]
 pub(crate) mod worker;
 #[cfg(not(any(feature = "host", test)))]
 pub(crate) mod service;

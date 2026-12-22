@@ -264,22 +264,34 @@ pub(super) fn plan_staged<'a>(
     append: impl FnMut(&[u8]) -> Option<()>,
     finish: impl FnOnce(usize) -> Option<&'a dyn Fn(usize, &mut [u8]) -> bool>,
     options: &super::options::Options,
+    expected: Option<&compound::Streams>,
 ) -> Option<super::Package<super::transaction::Input<'a>>> {
     let payload = stage(size, read, budget, append)?;
     let read_at = finish(payload.bytes)?;
     let db = &payload.metadata;
-    if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
+    if expected.is_some_and(|snapshot| snapshot != db)
+        || db.get("!Binary").is_some_and(|t| !t.is_empty())
+    {
         return None;
     }
     // stage() validated the only Media row against this exact metadata.
     super::plan_with(db, options, |_| {
-        Some(payload.files.into_iter().map(|(key, range)| {
-            (key, super::transaction::Input::Staged {
-                at: range.start,
-                len: range.len(),
-                read_at,
-            })
-        }).collect())
+        Some(
+            payload
+                .files
+                .into_iter()
+                .map(|(key, range)| {
+                    (
+                        key,
+                        super::transaction::Input::Staged {
+                            at: range.start,
+                            len: range.len(),
+                            read_at,
+                        },
+                    )
+                })
+                .collect(),
+        )
     })
 }
 
@@ -291,5 +303,13 @@ pub(crate) fn plan_default<'a>(
     append: impl FnMut(&[u8]) -> Option<()>,
     finish: impl FnOnce(usize) -> Option<&'a dyn Fn(usize, &mut [u8]) -> bool>,
 ) -> Option<super::Package<super::transaction::Input<'a>>> {
-    plan_staged(size, read, budget, append, finish, &Default::default())
+    plan_staged(
+        size,
+        read,
+        budget,
+        append,
+        finish,
+        &Default::default(),
+        None,
+    )
 }
