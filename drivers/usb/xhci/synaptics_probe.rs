@@ -67,10 +67,14 @@ pub(in crate::drivers::usb) fn advance(addr: u8, q: &mut Query) -> Result<Option
     let dci = if q.phase == Phase::Sending { 2 } else { 3 };
     let id = ctrl.slots[idx].id;
     let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or(())?;
+    // A transfer can already be retired when this worker resumes after its
+    // deadline. Reclaim it normally, but never start a second transfer or
+    // publish a stale version reply. Only stop endpoints still in flight.
+    let expired = q.expired(now);
     let count = match ring.receive {
         Receive::Ready(n) => n,
         Receive::Waiting { .. } => {
-            if !q.expired(now) {
+            if !expired {
                 return Ok(None);
             }
             // No retries or DMA reuse. Retire this endpoint only. If the
@@ -86,7 +90,7 @@ pub(in crate::drivers::usb) fn advance(addr: u8, q: &mut Query) -> Result<Option
     let page = ring.rx_page.take().ok_or(())?;
     ring.receive = Receive::Idle;
     if q.phase == Phase::Sending {
-        if count != 1 {
+        if expired || count != 1 {
             return Err(());
         }
         submit(ctrl, idx, true)?;
@@ -95,7 +99,7 @@ pub(in crate::drivers::usb) fn advance(addr: u8, q: &mut Query) -> Result<Option
     }
     // Only the version fields survive this completion. Scrub the entire
     // raw response, including the device serial, before freeing its page.
-    let result = if count <= REPLY_LEN {
+    let result = if !expired && count <= REPLY_LEN {
         let reply = unsafe { core::slice::from_raw_parts(page.ptr(), count) };
         firmware(reply)
     } else {

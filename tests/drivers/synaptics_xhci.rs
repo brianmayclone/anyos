@@ -190,6 +190,33 @@ mod drivers {
             assert!(ctrl.ring(2).rx_page.is_some());
             ctrl.ring(2).receive.complete(32, 0, true);
             assert_eq!(ctrl.ring(2).receive, Receive::Failed);
+            drop(ctrl);
+
+            // The xHCI event loop may already have retired the transfer
+            // while the sensor worker was off CPU for more than a second.
+            for dci in [2, 3] {
+                let attachment = 80 + dci as u64;
+                XHCI_CTRL.lock().slots[0] = slot(attachment);
+                let mut q = Query::new(attachment);
+                TICKS.store(u32::MAX - 99, Ordering::Relaxed);
+                assert_eq!(probe::advance(5, &mut q), Ok(None));
+                XHCI_CTRL.lock().ring(2).receive.complete(32, 0, true);
+                if dci == 3 {
+                    assert_eq!(probe::advance(5, &mut q), Ok(None));
+                    let mut ctrl = XHCI_CTRL.lock();
+                    let ep = ctrl.ring(3);
+                    ep.rx_page.as_mut().unwrap().1.get_mut()[10] = 10;
+                    ep.receive.complete(32, 12, true);
+                }
+                let submissions = XHCI_CTRL.lock().submitted.len();
+                TICKS.store(900, Ordering::Relaxed);
+                assert_eq!(probe::advance(5, &mut q), Err(()));
+                let mut ctrl = XHCI_CTRL.lock();
+                assert_eq!(ctrl.submitted.len(), submissions);
+                assert_eq!(ctrl.stopped, [2]);
+                assert_eq!(ctrl.ring(dci).receive, Receive::Idle);
+                assert!(ctrl.ring(dci).rx_page.is_none());
+            }
         }
     }
 }
