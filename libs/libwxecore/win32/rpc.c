@@ -632,7 +632,11 @@ static u32 deliver(WxePacket *p, Call *current) {
         if (!error) table->DispatchTable[p->proc](&m);
 #endif
         if (!error) error = current->fault;
-        if (!error && (m.Buffer != current->result || m.BufferLength > current->capacity))
+        // A void stub can leave the request pointer untouched without
+        // allocating a reply. serve() sends only current->result, never input.
+        int empty_reply = !current->result && m.Buffer == current->input && !m.BufferLength;
+        if (!error && !empty_reply &&
+            (m.Buffer != current->result || m.BufferLength > current->capacity))
             error = BAD_STUB_DATA;
     }
     current->impersonating = 0;

@@ -35,8 +35,8 @@ static void __stdcall release(void *p) {
     ++releases;
 }
 static void __stdcall dispatch(RPC_MESSAGE *m);
-static RPC_DISPATCH_FUNCTION functions[] = {dispatch, dispatch, dispatch, dispatch};
-static RPC_DISPATCH_TABLE table = {4, functions, 0};
+static RPC_DISPATCH_FUNCTION functions[] = {dispatch, dispatch, dispatch, dispatch, dispatch, dispatch, dispatch};
+static RPC_DISPATCH_TABLE table = {7, functions, 0};
 static RPC_SERVER_INTERFACE spec = {
     sizeof spec, {{0x12, 0x98, 0x31, 0x7d, 0x01, 0x23, 0x96, 0x42,
                    0x83, 0x70, 0x14, 0x46, 0x75, 0x24, 0x26, 0x09}, 1, 0},
@@ -62,6 +62,13 @@ static void __stdcall dispatch(RPC_MESSAGE *m) {
         NdrPointerFree(&stub, s, stack_ptr + 4);
         if (allocations || releases) ExitProcess(18);
     } else if (m->BufferLength) ExitProcess(13);
+    if (m->ProcNum >= 4) {
+        // Generated void stubs return the cursor delta without I_RpcGetBuffer.
+        m->BufferLength = (unsigned)(stub.Buffer - (u8 *)m->Buffer);
+        if (m->ProcNum == 5) m->BufferLength = 1;
+        if (m->ProcNum == 6) m->Buffer = memory;
+        return;
+    }
     if (m->ProcNum >= 2) {
         u8 *text = NULL;
         if (m->ProcNum == 2) {
@@ -131,6 +138,19 @@ void mainCRTStartup(void) {
         }
         if (m.BufferLength != 4 || !stub.Buffer || *(unsigned *)stub.Buffer != 123 + proc)
             ExitProcess(3);
+        NdrFreeBuffer(&stub);
+    }
+    for (unsigned proc = 4; proc <= 6; ++proc) {
+        RPC_MESSAGE m;
+        MIDL_STUB_MESSAGE stub;
+        NdrClientInitializeNew(&m, &stub, &desc, proc);
+        NdrGetBuffer(&stub, 0, binding);
+        if (proc == 4) {
+            NdrSendReceive(&stub, stub.Buffer);
+            if (m.BufferLength || stub.BufferStart != stub.BufferEnd) ExitProcess(28);
+        } else if (I_RpcSendReceive(&m) != 1783) {
+            ExitProcess(29);
+        }
         NdrFreeBuffer(&stub);
     }
     if (RpcBindingFree(&binding) || RpcMgmtStopServerListening(0) ||
