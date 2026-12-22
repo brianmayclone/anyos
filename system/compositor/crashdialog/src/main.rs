@@ -8,26 +8,15 @@ use libanyui_client as anyui;
 
 anyos_std::entry!(main);
 
-const DIALOG_W: u32 = 720;
-const DIALOG_H_EXPANDED: u32 = 600;
-const DIALOG_H_COLLAPSED: u32 = 370;
-
-const LEFT_X: i32 = 34;
-const CONTENT_X: i32 = 150;
-const CONTENT_W: u32 = 536;
-const FOOTER_H: u32 = 64;
-const FOOTER_Y_EXPANDED: i32 = 536;
-const FOOTER_Y_COLLAPSED: i32 = 306;
-
-const DARK_BG: u32 = 0xFF0D1117;
-const DARK_PANEL: u32 = 0xFF161B22;
-const DARK_TEXT: u32 = 0xFFE6EDF3;
-const DARK_TEXT_SECONDARY: u32 = 0xFF8B949E;
-const DARK_CONTROL_BG: u32 = 0xFF21262D;
-const DARK_CONTROL_HOVER: u32 = 0xFF30363D;
-const DARK_INPUT_BG: u32 = 0xFF0D1117;
-const DARK_SEPARATOR: u32 = 0xFF21262D;
-const DARK_ACCENT: u32 = 0xFF2563EB;
+const DIALOG_W: u32 = 560;
+const PAD: i32 = 24;
+const ICON: u32 = 64;
+const TEXT_X: i32 = PAD + ICON as i32 + 18;
+const TEXT_W: u32 = DIALOG_W - TEXT_X as u32 - PAD as u32;
+/// Icon and message above the details and the buttons.
+const HEADER_H: u32 = 124;
+const DETAILS_H: u32 = 260;
+const FOOTER_H: u32 = 56;
 
 #[repr(C)]
 struct CrashReport {
@@ -95,52 +84,6 @@ impl CrashReport {
         }
     }
 }
-
-#[derive(Clone, Copy)]
-struct DialogPalette {
-    bg: u32,
-    panel: u32,
-    text: u32,
-    secondary: u32,
-    control: u32,
-    control_hover: u32,
-    input: u32,
-    separator: u32,
-    accent: u32,
-}
-
-impl DialogPalette {
-    fn current_dark() -> Self {
-        let tc = anyui::theme::colors();
-        if anyui::theme::is_light() {
-            Self {
-                bg: DARK_BG,
-                panel: DARK_PANEL,
-                text: DARK_TEXT,
-                secondary: DARK_TEXT_SECONDARY,
-                control: DARK_CONTROL_BG,
-                control_hover: DARK_CONTROL_HOVER,
-                input: DARK_INPUT_BG,
-                separator: DARK_SEPARATOR,
-                accent: DARK_ACCENT,
-            }
-        } else {
-            Self {
-                bg: tc.window_bg,
-                panel: tc.sidebar_bg,
-                text: tc.text,
-                secondary: tc.text_secondary,
-                control: tc.control_bg,
-                control_hover: tc.control_hover,
-                input: tc.input_bg,
-                separator: tc.separator,
-                accent: tc.accent,
-            }
-        }
-    }
-}
-
-static mut DETAILS_VISIBLE: bool = true;
 
 fn signal_name(sig: u32) -> &'static str {
     match sig {
@@ -355,209 +298,99 @@ fn main() {
         "unknown"
     };
 
-    let crash_signal = report.map(|r| r.signal).unwrap_or(signal);
-    let problem_title = anyos_std::i18n::tf("Problem Report for {}", &[&thread_name]);
-    let headline_text = anyos_std::i18n::tf("{} quit unexpectedly.", &[&thread_name]);
-    let detail_text = if report.is_some() {
+    if !anyui::init() {
+        println!("crashdialog: failed to init anyui");
+        return;
+    }
+    // The texts below need the language.
+    anyos_std::i18n::init();
+    let t = anyos_std::i18n::t;
+    let title = anyos_std::i18n::tf("Problem Report for {}", &[&thread_name]);
+    let headline = anyos_std::i18n::tf("{} quit unexpectedly.", &[&thread_name]);
+    let cause = format!("{} ({})", signal_detail(signal), signal_name(signal));
+    let details_text = if report.is_some() {
         format_problem_details(report, tid, signal, rip, thread_name)
     } else {
         format_missing_report(crash_log_path)
     };
 
-    if !anyui::init() {
-        println!("crashdialog: failed to init anyui");
-        return;
-    }
-    anyos_std::i18n::init();
-
-    let palette = DialogPalette::current_dark();
-    unsafe {
-        DETAILS_VISIBLE = true;
-    }
-
-    let (screen_w, screen_h) = anyui::screen_size();
-    let wx = (screen_w.saturating_sub(DIALOG_W) / 2) as i32;
-    let wy = (screen_h.saturating_sub(DIALOG_H_EXPANDED) / 2) as i32;
-
+    let tc = anyui::theme::colors();
     let win = anyui::Window::new_with_flags(
-        &problem_title,
-        wx,
-        wy,
+        &title,
+        -1,
+        -1,
         DIALOG_W,
-        DIALOG_H_EXPANDED,
+        HEADER_H + FOOTER_H,
         anyui::WIN_FLAG_ALWAYS_ON_TOP
             | anyui::WIN_FLAG_SKIP_TASKBAR
             | anyui::WIN_FLAG_SHADOW
+            | anyui::WIN_FLAG_NO_MINIMIZE
+            | anyui::WIN_FLAG_NO_MAXIMIZE
             | anyui::WIN_FLAG_NOT_RESIZABLE,
     );
+    win.set_color(tc.window_bg);
 
-    let root = anyui::View::new();
-    root.set_dock(anyui::DOCK_FILL);
-    root.set_color(palette.bg);
-    win.add(&root);
+    let footer = anyui::form::footer(&win);
+    let ok = anyui::form::action(&footer, "OK", 104, anyui::DOCK_RIGHT);
+    anyui::form::primary(&ok);
+    ok.on_click(|_| anyui::quit());
+    let toggle = anyui::form::action(&footer, t("Show Details"), 150, anyui::DOCK_LEFT);
 
-    let top_rule = anyui::View::new();
-    top_rule.set_position(0, 0);
-    top_rule.set_size(DIALOG_W, 1);
-    top_rule.set_color(palette.separator);
-    root.add(&top_rule);
+    let header = anyui::View::new();
+    header.set_dock(anyui::DOCK_TOP);
+    header.set_size(DIALOG_W, HEADER_H);
+    header.set_color(tc.window_bg);
+    win.add(&header);
 
-    let size = anyui::dpi::scale_size(80, anyui::theme::get_scale_factor());
+    let size = anyui::dpi::scale_size(ICON, anyui::theme::get_scale_factor());
     if let Some(icon) = anyui::Icon::load_scaled(anyos_std::icons::WARNING_ICON, size) {
-        let icon = icon.into_image_view(80, 80);
-        icon.set_position(LEFT_X, 42);
-        root.add(&icon);
+        let icon = icon.into_image_view(ICON, ICON);
+        icon.set_position(PAD, 26);
+        header.add(&icon);
     }
-
-    let headline = anyui::Label::new(&headline_text);
-    headline.set_position(CONTENT_X, 34);
-    headline.set_size(CONTENT_W, 30);
-    headline.set_font(1);
-    headline.set_font_size(18);
-    headline.set_text_color(palette.text);
-    root.add(&headline);
-
-    let message = anyui::Label::new(anyos_std::i18n::t("anyOS captured a diagnostic report for this process."));
-    message.set_position(CONTENT_X, 70);
-    message.set_size(CONTENT_W, 22);
-    message.set_font_size(14);
-    message.set_text_color(palette.text);
-    root.add(&message);
-
-    let signal_line = format!(
-        "{} ({})",
-        signal_name(crash_signal),
-        signal_detail(crash_signal)
-    );
-    let signal_label = anyui::Label::new(&signal_line);
-    signal_label.set_position(CONTENT_X, 94);
-    signal_label.set_size(CONTENT_W, 20);
-    signal_label.set_font_size(12);
-    signal_label.set_text_color(palette.secondary);
-    root.add(&signal_label);
-
-    let comments_header = anyui::Label::new(anyos_std::i18n::t("Comments"));
-    comments_header.set_position(CONTENT_X, 132);
-    comments_header.set_size(CONTENT_W, 24);
-    comments_header.set_font_size(15);
-    comments_header.set_text_color(palette.text);
-    root.add(&comments_header);
-
-    let comments = anyui::TextArea::new();
-    comments.set_position(CONTENT_X, 160);
-    comments.set_size(CONTENT_W, 92);
-    comments.set_color(palette.input);
-    comments.set_text_color(palette.secondary);
-    comments.set_font_size(14);
-    comments.set_max_length(2048);
-    root.add(&comments);
-
-    let comment_placeholder =
-        anyui::Label::new(anyos_std::i18n::t("Provide any steps necessary to reproduce the problem."));
-    comment_placeholder.set_position(CONTENT_X + 10, 168);
-    comment_placeholder.set_size(CONTENT_W - 20, 20);
-    comment_placeholder.set_font_size(14);
-    comment_placeholder.set_text_color(palette.secondary);
-    root.add(&comment_placeholder);
-
-    {
-        let comments = comments;
-        let comment_placeholder = comment_placeholder;
-        comments.on_text_changed(move |_| {
-            let mut first = [0u8; 1];
-            comment_placeholder.set_visible(comments.get_text(&mut first) == 0);
-        });
+    for (text, y, size, bold, color) in [
+        (headline.as_str(), 28, 17, true, tc.text),
+        (t("anyOS captured a diagnostic report for this process."), 58, 13, false, tc.text),
+        (cause.as_str(), 80, 12, false, tc.text_secondary),
+    ] {
+        let label = anyui::Label::new(text);
+        label.set_position(TEXT_X, y);
+        label.set_size(TEXT_W, 24);
+        label.set_font_size(size);
+        if bold {
+            label.set_font(1);
+        }
+        label.set_text_color(color);
+        header.add(&label);
     }
-
-    let details_label = anyui::Label::new(anyos_std::i18n::t("Problem Details and System Configuration"));
-    details_label.set_position(CONTENT_X, 274);
-    details_label.set_size(CONTENT_W, 24);
-    details_label.set_font_size(15);
-    details_label.set_text_color(palette.text);
-    root.add(&details_label);
 
     let details = anyui::TextArea::new();
-    details.set_position(CONTENT_X, 302);
-    details.set_size(CONTENT_W, 206);
-    details.set_color(palette.input);
-    details.set_text_color(palette.text);
+    details.set_dock(anyui::DOCK_FILL);
+    details.set_margin(PAD, 0, PAD, 4);
     details.set_font(4);
     details.set_font_size(12);
     details.set_read_only(true);
-    details.set_text(&detail_text);
+    details.set_text(&details_text);
     details.set_cursor(0);
-    root.add(&details);
+    details.set_visible(false);
+    win.add(&details);
 
-    let footer_rule = anyui::View::new();
-    footer_rule.set_position(0, FOOTER_Y_EXPANDED - 12);
-    footer_rule.set_size(DIALOG_W, 1);
-    footer_rule.set_color(palette.separator);
-    root.add(&footer_rule);
-
-    let footer = anyui::View::new();
-    footer.set_position(0, FOOTER_Y_EXPANDED);
-    footer.set_size(DIALOG_W, FOOTER_H);
-    footer.set_color(palette.panel);
-    root.add(&footer);
-
-    let help = anyui::Label::new("?");
-    help.set_position(28, 16);
-    help.set_size(32, 32);
-    help.set_color(palette.control_hover);
-    help.set_text_align(anyui::TEXT_ALIGN_CENTER);
-    help.set_font(1);
-    help.set_font_size(18);
-    help.set_text_color(palette.accent);
-    footer.add(&help);
-
-    let details_toggle = anyui::Button::new(anyos_std::i18n::t("Hide Details"));
-    details_toggle.set_position(CONTENT_X, 17);
-    details_toggle.set_size(124, 30);
-    details_toggle.set_color(palette.control);
-    footer.add(&details_toggle);
-
-    let ok = anyui::Button::new("OK");
-    ok.set_position(582, 17);
-    ok.set_size(104, 30);
-    ok.set_color(palette.accent);
-    ok.on_click(|_| anyui::quit());
-    footer.add(&ok);
-
-    {
-        let win = win;
-        let details = details;
-        let details_label = details_label;
-        let footer = footer;
-        let footer_rule = footer_rule;
-        let details_toggle = details_toggle;
-        details_toggle.on_click(move |_| {
-            let visible = unsafe {
-                DETAILS_VISIBLE = !DETAILS_VISIBLE;
-                DETAILS_VISIBLE
-            };
-            details.set_visible(visible);
-            details_label.set_visible(visible);
-
-            if visible {
-                footer_rule.set_position(0, FOOTER_Y_EXPANDED - 12);
-                footer.set_position(0, FOOTER_Y_EXPANDED);
-                details_toggle.set_text(anyos_std::i18n::t("Hide Details"));
-                win.resize(DIALOG_W, DIALOG_H_EXPANDED);
-            } else {
-                footer_rule.set_position(0, FOOTER_Y_COLLAPSED - 12);
-                footer.set_position(0, FOOTER_Y_COLLAPSED);
-                details_toggle.set_text(anyos_std::i18n::t("Show Details"));
-                win.resize(DIALOG_W, DIALOG_H_COLLAPSED);
-            }
-        });
-    }
+    let mut open = false;
+    toggle.on_click(move |_| {
+        open = !open;
+        details.set_visible(open);
+        toggle.set_text(t(if open { "Hide Details" } else { "Show Details" }));
+        win.resize(DIALOG_W, HEADER_H + FOOTER_H + if open { DETAILS_H } else { 0 });
+    });
 
     win.on_close(|_| anyui::quit());
     win.on_key_down(|e| {
-        if e.keycode == 27 || e.keycode == 13 {
+        if e.keycode == anyui::KEY_ESCAPE {
             anyui::quit();
         }
     });
+    // Enter confirms.
+    ok.focus();
 
     anyui::run();
 }
