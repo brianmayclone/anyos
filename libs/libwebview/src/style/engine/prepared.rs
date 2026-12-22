@@ -98,7 +98,7 @@ impl AttrRecalcFeatures {
             match pc {
                 PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
                     for inner in list {
-                        self.collect_simple(inner);
+                        self.collect_selector(inner);
                     }
                 }
                 PseudoClass::Has(list) => {

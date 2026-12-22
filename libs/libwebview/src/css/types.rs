@@ -179,9 +179,9 @@ pub enum PseudoClass {
     NthLastChild(i32),
     FirstOfType,
     LastOfType,
-    Not(Vec<SimpleSelector>),
-    Is(Vec<SimpleSelector>),
-    Where(Vec<SimpleSelector>),
+    Not(Vec<Selector>),
+    Is(Vec<Selector>),
+    Where(Vec<Selector>),
     Has(Vec<RelativeSelector>),
     Empty,
     Checked,
@@ -485,6 +485,10 @@ impl SimpleSelector {
         let mut result = (ids, classes, tags);
         for pseudo in &self.pseudo_classes {
             let weight = match pseudo {
+                PseudoClass::Where(_) => (0, 0, 0),
+                PseudoClass::Is(list) | PseudoClass::Not(list) => {
+                    list.iter().map(Selector::specificity).max().unwrap_or_default()
+                }
                 PseudoClass::Has(list) => list.iter().map(|chain| {
                     chain.iter().fold((0, 0, 0), |(a, b, c), (_, step)| {
                         let (x, y, z) = step.specificity();

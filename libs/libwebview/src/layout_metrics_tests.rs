@@ -2447,3 +2447,27 @@ fn position_only_background_clears_the_previous_poster_layer() {
     assert_eq!((shifted.background_position_x, shifted.background_position_y), (2500, 10));
     assert_eq!(style("longhand").background_color, 0xff162034);
 }
+
+#[test]
+fn logical_selector_lists_keep_combinators_and_argument_specificity() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        .icon { display:block; width:10px; height:10px }
+        :is(.row .prev,.row~.prev,.row.rtl .next,.row.rtl~.next) .icon { width:20px }
+        .icon:not(.prev > .icon) { height:15px }
+        :where(#back) { height:30px }
+        :is(#unknown,.next > .icon) { height:22px }
+        .next .icon { height:16px }
+        </style><body>
+        <section class=row>
+          <div class=prev><i class=icon id=back></i></div>
+          <div class=next><i class=icon id=forward></i></div>
+        </section>
+        <div class=prev><i class=icon id=sibling></i></div>
+        <section class="row rtl"><div class=next><i class=icon id=rtl></i></div></section>
+        </body>"#);
+    for (name, width, height) in [("back",20,10), ("forward",10,22), ("sibling",20,10), ("rtl",20,22)] {
+        let (_,_,w,h) = rect(&view, name);
+        assert_eq!((w,h), (width,height), "{name}");
+    }
+}

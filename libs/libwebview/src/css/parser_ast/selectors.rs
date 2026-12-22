@@ -440,19 +440,18 @@ fn parse_pseudo_class_ast_from_name(
     }
 }
 
-fn parse_pseudo_selector_list_arg(input: &str, i: &mut usize) -> Option<Vec<CssSimpleSelectorAst>> {
-    if *i >= input.len() || input.as_bytes()[*i] != b'(' {
+fn parse_pseudo_selector_list_arg(input: &str, i: &mut usize) -> Option<Vec<CssSelectorAst>> {
+    if input.as_bytes().get(*i) != Some(&b'(') {
         return None;
     }
     let start = *i + 1;
     skip_balanced_parens(input, i);
-    let end = i.saturating_sub(1);
-    let list = parse_simple_selector_list_ast(&input[start..end]);
-    if list.is_empty() {
-        None
-    } else {
-        Some(list)
-    }
+    let args = input.get(start..*i)?.strip_suffix(')')?;
+    // Pseudo-elements are not valid arguments to logical pseudo-classes.
+    let mut list = parse_selector_list_ast(args);
+    list.retain(|sel| sel.first.pseudo_element.is_none()
+        && sel.rest.iter().all(|(_, part)| part.pseudo_element.is_none()));
+    (!list.is_empty()).then_some(list)
 }
 
 fn parse_pseudo_has_arg(input: &str, i: &mut usize) -> Option<Vec<(Combinator, CssSelectorAst)>> {
@@ -473,74 +472,6 @@ fn parse_pseudo_has_arg(input: &str, i: &mut usize) -> Option<Vec<(Combinator, C
         list.push((axis, parse_selector_ast(rest.trim())?));
     }
     (!list.is_empty()).then_some(list)
-}
-
-fn parse_simple_selector_list_ast(input: &str) -> Vec<CssSimpleSelectorAst> {
-    let mut out = Vec::new();
-    let bytes = input.as_bytes();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut paren_depth = 0i32;
-    let mut bracket_depth = 0i32;
-    let mut string_quote = 0u8;
-
-    while i < bytes.len() {
-        let ch = bytes[i];
-        if string_quote != 0 {
-            if ch == b'\\' {
-                i = (i + 2).min(bytes.len());
-                continue;
-            }
-            i += 1;
-            if ch == string_quote {
-                string_quote = 0;
-            }
-            continue;
-        }
-
-        match ch {
-            b'"' | b'\'' => {
-                string_quote = ch;
-                i += 1;
-            }
-            b'(' => {
-                paren_depth += 1;
-                i += 1;
-            }
-            b')' => {
-                if paren_depth > 0 {
-                    paren_depth -= 1;
-                }
-                i += 1;
-            }
-            b'[' => {
-                bracket_depth += 1;
-                i += 1;
-            }
-            b']' => {
-                if bracket_depth > 0 {
-                    bracket_depth -= 1;
-                }
-                i += 1;
-            }
-            b',' if paren_depth == 0 && bracket_depth == 0 => {
-                if let Some(selector) = parse_simple_selector_ast(input[start..i].trim()) {
-                    out.push(selector);
-                }
-                i += 1;
-                start = i;
-            }
-            _ => i += 1,
-        }
-    }
-
-    if start < bytes.len() {
-        if let Some(selector) = parse_simple_selector_ast(input[start..].trim()) {
-            out.push(selector);
-        }
-    }
-
-    out
 }
 
 fn parse_pseudo_nth_arg(input: &str, i: &mut usize, fallback: i32) -> i32 {

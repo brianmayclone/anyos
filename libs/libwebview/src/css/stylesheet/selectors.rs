@@ -273,13 +273,13 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::FirstOfType => PseudoClass::FirstOfType,
         CssPseudoClassAst::LastOfType => PseudoClass::LastOfType,
         CssPseudoClassAst::Not(selectors) => {
-            PseudoClass::Not(lower_simple_selector_list_ast(selectors)?)
+            PseudoClass::Not(lower_selector_list_ast(selectors))
         }
         CssPseudoClassAst::Is(selectors) => {
-            PseudoClass::Is(lower_simple_selector_list_ast(selectors)?)
+            PseudoClass::Is(lower_selector_list_ast(selectors))
         }
         CssPseudoClassAst::Where(selectors) => {
-            PseudoClass::Where(lower_simple_selector_list_ast(selectors)?)
+            PseudoClass::Where(lower_selector_list_ast(selectors))
         }
         CssPseudoClassAst::Has(list) => {
             let mut relative = Vec::with_capacity(list.len());
@@ -320,14 +320,6 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Indeterminate => PseudoClass::Indeterminate,
         CssPseudoClassAst::Unsupported => PseudoClass::Unsupported,
     })
-}
-
-fn lower_simple_selector_list_ast(ast: &[CssSimpleSelectorAst]) -> Option<Vec<SimpleSelector>> {
-    let mut out = Vec::with_capacity(ast.len());
-    for selector in ast {
-        out.push(lower_simple_selector_ast(selector)?);
-    }
-    Some(out)
 }
 
 #[cfg(test)]

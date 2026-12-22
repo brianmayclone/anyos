@@ -48,29 +48,17 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
                 Some(PseudoClass::NthLastChild(1))
             }
         }
-        "not" => {
-            if p.peek() == b'(' {
-                let selectors = parse_selector_list_in_parens(p);
-                Some(PseudoClass::Not(selectors))
-            } else {
-                Some(PseudoClass::Unsupported)
-            }
-        }
-        "is" | "matches" | "-webkit-any" | "-moz-any" => {
-            if p.peek() == b'(' {
-                let selectors = parse_selector_list_in_parens(p);
-                Some(PseudoClass::Is(selectors))
-            } else {
-                Some(PseudoClass::Unsupported)
-            }
-        }
-        "where" => {
-            if p.peek() == b'(' {
-                let selectors = parse_selector_list_in_parens(p);
-                Some(PseudoClass::Where(selectors))
-            } else {
-                Some(PseudoClass::Unsupported)
-            }
+        "not" | "is" | "matches" | "-webkit-any" | "-moz-any" | "where" => {
+            let input = core::str::from_utf8(p.input).ok()?;
+            let Some(args) = parse_pseudo_selector_list_arg(input, &mut p.pos) else {
+                return Some(PseudoClass::Unsupported);
+            };
+            let selectors = lower_selector_list_ast(&args);
+            Some(match lower {
+                "not" => PseudoClass::Not(selectors),
+                "where" => PseudoClass::Where(selectors),
+                _ => PseudoClass::Is(selectors),
+            })
         }
         "has" => {
             let input = core::str::from_utf8(p.input).ok()?;
@@ -106,46 +94,6 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
             Some(PseudoClass::Unsupported)
         }
     }
-}
-
-fn parse_selector_list_in_parens(p: &mut Parser) -> Vec<SimpleSelector> {
-    let mut selectors = Vec::new();
-    if p.peek() != b'(' {
-        return selectors;
-    }
-    p.pos += 1;
-    loop {
-        skip_spaces_only(p);
-        if p.eof() || p.peek() == b')' {
-            if p.peek() == b')' {
-                p.pos += 1;
-            }
-            break;
-        }
-        let before = p.pos;
-        let sel = parse_simple_selector(p);
-        selectors.push(sel);
-        skip_spaces_only(p);
-        if p.peek() == b',' {
-            p.pos += 1;
-        }
-        if p.pos == before {
-            p.pos += 1;
-        }
-        if selectors.len() > 1000 {
-            let mut depth = 1i32;
-            while !p.eof() && depth > 0 {
-                match p.input[p.pos] {
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-                p.pos += 1;
-            }
-            break;
-        }
-    }
-    selectors
 }
 
 fn parse_nth_arg(p: &mut Parser) -> i32 {

@@ -541,7 +541,7 @@ fn pseudo_class_matches(
             // :not(a, b, c) — matches if NONE of the listed selectors match.
             !selectors
                 .iter()
-                .any(|sel| simple_matches(sel, dom, node_id, selector_state))
+                .any(|sel| selector_matches(sel, dom, node_id, selector_state))
         }
         PseudoClass::Checked | PseudoClass::Disabled | PseudoClass::Enabled => {
             // Check for corresponding HTML attributes
@@ -565,7 +565,7 @@ fn pseudo_class_matches(
         // :is() — matches if any selector in the list matches.
         PseudoClass::Is(selectors) | PseudoClass::Where(selectors) => selectors
             .iter()
-            .any(|sel| simple_matches(sel, dom, node_id, selector_state)),
+            .any(|sel| selector_matches(sel, dom, node_id, selector_state)),
         PseudoClass::Has(list) => list.iter().any(|chain| {
             relative_matches(dom, node_id, chain, selector_state)
         }),
