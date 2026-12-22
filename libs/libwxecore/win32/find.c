@@ -744,6 +744,8 @@ __declspec(dllexport) int _wfindnext(intptr_t h, LegacyFind *out) {
     return 0;
 }
 
+#endif
+
 int WIN(MoveFileExA, 12) MoveFileExA(const char *from, const char *to, u32 flags) {
     if (!from) {
         SetLastError(87);
@@ -764,6 +766,12 @@ int WIN(MoveFileExA, 12) MoveFileExA(const char *from, const char *to, u32 flags
     return ok;
 }
 
+#ifdef _M_IX86
+int WIN(MoveFileA, 8) MoveFileA(const char *from, const char *to) {
+    return MoveFileExA(from, to, 2); // MOVEFILE_COPY_ALLOWED, no replacement
+}
+#endif
+
 // WXE currently exposes rename within one volume. The progress callback
 // describes data copied between volumes. A rename transfers no data and
 // must not generate a fabricated copy event or fall back on access errors.
@@ -780,6 +788,7 @@ MoveFileWithProgressA(const char *from, const char *to, CopyProgress progress, v
     return MoveFileExA(from, to, flags);
 }
 
+#ifndef _M_IX86
 __declspec(dllexport) int remove(const char *path) {
     u16 name[1024];
     if (!path || !MultiByteToWideChar(0, 0, path, -1, name, 1024)) {
