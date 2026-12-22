@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+// PE32 compound file writer. Run in a disposable guest. Leave C:\test.stg
+// for independent inspection of the directory, mini stream and FAT chains.
+#include <stddef.h>
+#include <stdint.h>
+typedef uint32_t U;
+typedef uint16_t W;
+typedef struct Stream Stream;
+typedef struct Storage Storage;
+struct Stream {
+    const struct {
+        void *query, *add;
+        U (__stdcall *release)(Stream *);
+        U (__stdcall *read)(Stream *, void *, U, U *);
+        U (__stdcall *write)(Stream *, const void *, U, U *);
+        U (__stdcall *seek)(Stream *, int64_t, U, uint64_t *);
+        void *set_size, *copy_to, *commit, *revert, *lock, *unlock, *stat;
+        U (__stdcall *clone)(Stream *, Stream **);
+    } *v;
+};
+struct Storage {
+    const struct {
+        void *query, *add;
+        U (__stdcall *release)(Storage *);
+        U (__stdcall *create)(Storage *, const W *, U, U, U, Stream **);
+        void *open, *create_storage, *open_storage, *copy, *move;
+        U (__stdcall *commit)(Storage *, U);
+    } *v;
+};
+
+#define API __declspec(dllimport) __stdcall
+API __declspec(noreturn) void ExitProcess(U);
+API U StgCreateDocfile(const W *, U, U, Storage **);
+API U CreateFileW(const W *, U, U, void *, U, U, U);
+API int ReadFile(U, void *, U, U *, void *);
+API int CloseHandle(U);
+enum { MODE = 0x1012 }; // STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE
+static const W path[] = L"C:\\test.stg";
+
+static void check_replacement(Storage *file) {
+    Stream *s = NULL, *clone = NULL, *bad = (Stream *)1;
+    if (file->v->create(file, L"Small", MODE, 0, 0, &s) || !s) ExitProcess(50);
+    if (file->v->create(file, L"SMALL", MODE, 0, 0, &bad) != 0x80030005 || bad)
+        ExitProcess(51);
+    if (s->v->clone(s, &clone) || !clone || clone == s) ExitProcess(52);
+    s->v->release(s);
+    bad = (Stream *)1;
+    if (file->v->create(file, L"Small", MODE, 0, 0, &bad) != 0x80030005 || bad)
+        ExitProcess(53);
+    // Seeking beyond EOF is legal. The first byte beyond the maximum
+    // stream size must fail without growing the block or moving its cursor.
+    const uint64_t limit = 4 * 1024 * 1024;
+    uint64_t pos = 0;
+    if (clone->v->seek(clone, limit, 0, &pos) || pos != limit) ExitProcess(54);
+    U done = 1;
+    if (clone->v->write(clone, "x", 1, &done) != 0x80030070 || done) ExitProcess(55);
+    if (clone->v->seek(clone, 0, 1, &pos) || pos != limit ||
+        clone->v->seek(clone, 0, 2, &pos) || pos) ExitProcess(56);
+    clone->v->release(clone);
+}
+
+static void check_stream(Storage *file, const W *name, U size, U base) {
+    Stream *s = NULL;
+    if (file->v->create(file, name, MODE, 0, 0, &s) || !s) ExitProcess(base);
+    static uint8_t input[4608], output[4609];
+    for (U i = 0; i < size; ++i) input[i] = (uint8_t)(base + i * 7);
+    U done = 0;
+    if (s->v->write(s, input, size, &done) || done != size) ExitProcess(base + 1);
+    uint64_t pos = UINT64_MAX;
+    if ((int32_t)s->v->seek(s, -1, 0, &pos) >= 0) ExitProcess(base + 2);
+    if (s->v->seek(s, 0, 0, &pos) || pos) ExitProcess(base + 3);
+    output[size] = 0x55;
+    if (s->v->read(s, output, size + 1, &done) != 1 || done != size || output[size] != 0x55)
+        ExitProcess(base + 4);
+    for (U i = 0; i < size; ++i)
+        if (input[i] != output[i]) ExitProcess(base + 5);
+    s->v->release(s);
+}
+
+static void check_file(void) {
+    static const uint8_t signature[8] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
+    U h = CreateFileW(path, 0x80000000u, 0, NULL, 3, 0, 0);
+    if (h == UINT32_MAX) ExitProcess(40);
+    uint8_t header[512];
+    U n = 0;
+    if (!ReadFile(h, header, sizeof header, &n, NULL) || n != sizeof header || !CloseHandle(h))
+        ExitProcess(41);
+    for (U i = 0; i < sizeof signature; ++i)
+        if (header[i] != signature[i]) ExitProcess(42);
+}
+
+void mainCRTStartup(void) {
+    Storage *file = (Storage *)1;
+    if (StgCreateDocfile(path, MODE, 1, &file) != 0x80030057 || file) ExitProcess(10);
+    if (StgCreateDocfile(path, MODE, 0, &file) || !file) ExitProcess(11);
+    Stream *bad = (Stream *)1;
+    if (file->v->create(file, L"Bad", MODE, 1, 0, &bad) != 0x80030057 || bad)
+        ExitProcess(12);
+    bad = (Stream *)1;
+    if (file->v->create(file, L"01234567890123456789012345678901", MODE, 0, 0, &bad)
+        != 0x800300fc || bad) ExitProcess(13);
+    check_replacement(file);
+    // Both cursors are gone, so STGM_CREATE must now replace the stream.
+    check_stream(file, L"Small", 73, 20);
+    check_stream(file, L"Large", 4608, 30);
+    bad = (Stream *)1;
+    if (file->v->create(file, L"small", 0x12, 0, 0, &bad) != 0x80030050 || bad)
+        ExitProcess(14);
+    if (file->v->commit(file, 0)) ExitProcess(15);
+    if (file->v->release(file)) ExitProcess(16);
+    check_file();
+    ExitProcess(0);
+}

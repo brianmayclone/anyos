@@ -24,6 +24,9 @@ typedef struct {
     size_t size;
     u32 pins, streams;
     int owned;
+#ifdef _M_IX86
+    u32 *doc_remaining;
+#endif
 } Block;
 static Block blocks[BLOCKS];
 static Handle generation;
@@ -57,6 +60,12 @@ static Block *lookup(Handle h) {
 }
 static void destroy(Block *b) {
     Byte *bytes = b->bytes;
+#ifdef _M_IX86
+    if (b->doc_remaining) {
+        __atomic_fetch_add(b->doc_remaining, b->size, __ATOMIC_RELAXED);
+        b->doc_remaining = NULL;
+    }
+#endif
     b->bytes = NULL;
     b->size = b->pins = b->streams = b->owned = 0;
     publish(b, 0);
@@ -237,15 +246,34 @@ static int resize(Block *b, size_t n, int allow_move) {
     int movable = key(b) & MOVEABLE;
     if (b->pins || (!movable && !allow_move))
         return 0;
+#ifdef _M_IX86
+    // Charge growth before the allocation, including CopyTo via clones.
+    size_t growth = n > b->size ? n - b->size : 0;
+    if (b->doc_remaining && growth) {
+        u32 left = __atomic_load_n(b->doc_remaining, __ATOMIC_RELAXED);
+        do {
+            if (growth > left) return 0;
+        } while (!__atomic_compare_exchange_n(b->doc_remaining, &left, left - growth,
+                                              0, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    }
+#endif
     Byte *next = NULL;
     if (n || !movable) {
         size_t amount = n ? n : 1;
         next = b->bytes ? HeapReAlloc(GetProcessHeap(), 8, b->bytes, amount) : allocate(amount);
-        if (!next)
+        if (!next) {
+#ifdef _M_IX86
+            if (b->doc_remaining) __atomic_fetch_add(b->doc_remaining, growth, __ATOMIC_RELAXED);
+#endif
             return 0;
+        }
     } else
         drop(b->bytes);
     b->bytes = next;
+#ifdef _M_IX86
+    if (b->doc_remaining && n < b->size)
+        __atomic_fetch_add(b->doc_remaining, b->size - n, __ATOMIC_RELAXED);
+#endif
     b->size = n;
     if (!movable)
         publish(b, (Handle)next);
@@ -299,6 +327,9 @@ struct Stream {
     u32 refs;
 };
 static const Methods methods;
+#ifdef _M_IX86
+static const Methods cursor_methods;
+#endif
 int wxe_write_image(void *stream, const Byte *data, u32 length) {
     Stream *s = stream;
     if (!s || !s->methods || !s->methods->write)
@@ -495,7 +526,11 @@ static u32 __stdcall copy_to(Stream *s, Stream *dst, U64 n, U64 *read_count, U64
     size_t available = s->cursor < b->size ? b->size - (size_t)s->cursor : 0;
     if (n > available)
         n = available;
-    if (n && dst->methods == &methods && dst->block == b) {
+    int internal = dst->methods == &methods;
+#ifdef _M_IX86
+    internal |= dst->methods == &cursor_methods;
+#endif
+    if (n && internal && dst->block == b) {
         if (dst->cursor > SIZE_MAX - n ||
             (dst->cursor + n > b->size && !resize(b, (size_t)(dst->cursor + n), 1))) {
             unlock(b);
@@ -965,4 +1000,8 @@ CreateStreamOverRandomAccessStream(RandomStream *r, const void *iid, void **out)
         return NO_INTERFACE;
     return r->source->methods->query(r->source, iid, out);
 }
+#endif
+
+#ifdef _M_IX86
+#include "docfile.h"
 #endif
