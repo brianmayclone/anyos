@@ -1477,9 +1477,13 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let frame = Frame::overlapped(s.metrics((0, 0)), regs.r9 as u32, regs.r10 as u32, creation[2] != 0);
     let (width, height) = frame.client(width, height);
     let mut size = window_capacity(width, height)?;
-    // Reserve room only for roots which can be resized interactively. The
-    // kernel and host both bound future frames by this actual mapping.
-    if regs.r9 as u32 & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+    // Borderless application popups can transition to fullscreen via
+    // SetWindowPos even without a resize frame. Exclude tools and children.
+    let style = regs.r9 as u32;
+    let extended = regs.r10 as u32;
+    let standalone_popup = style & 0xc000_0000 == 0x8000_0000 && creation[3] == 0
+        && extended & 0x80 == 0 && borderless_window(style, extended);
+    if standalone_popup || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
         if let Some((w, h)) = screen_size() {
             if let Some(full) = surface_size(w.min(4096), h.min(4096)) {
                 size = size.max(full);

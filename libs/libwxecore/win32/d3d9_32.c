@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Windowed PE32 Direct3D 9. Rasterize transformed, diffuse triangles directly
+// PE32 Direct3D 9. Rasterize transformed, diffuse triangles directly
 // into a private color buffer. Only Present touches the WXE window canvas.
 #include "runtime.h"
 
 void *malloc(size_t);
 void free(void *);
 int __stdcall GetSystemMetrics(int);
+int __stdcall GetWindowRect(u32, void *);
+int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
 int __stdcall GetClientRect(u32, void *);
 u32 __stdcall GetDC(u32);
 int __stdcall ReleaseDC(u32, u32);
@@ -36,6 +38,8 @@ typedef struct {
     Object *parent;
     u32 creation[4];
     Params pp;
+    Rect saved;
+    u32 expanded;
     u32 *pixels;
     View view;
     u32 scene, fvf, cull, locked;
@@ -43,6 +47,14 @@ typedef struct {
 } Device;
 _Static_assert(sizeof(Params) == 56, "D3DPRESENT_PARAMETERS");
 static void *const factory_vt[17], *const device_vt[119], *const surface_vt[17];
+
+static void restore_window(Device *d) {
+    if (d->expanded) {
+        Rect r = d->saved;
+        SetWindowPos(d->expanded, 0, r.l, r.t, r.r - r.l, r.b - r.t, 0x14);
+        d->expanded = 0;
+    }
+}
 
 static Device *owner(Object *s) { return (Device *)((u8 *)s - offsetof(Device, back)); }
 
@@ -61,6 +73,7 @@ static u32 CALL release(Object *o) {
     else if (!left) {
         if (o->vt == device_vt) {
             Device *d = (Device *)o;
+            restore_window(d);
             free(d->pixels);
             release(d->parent);
         }
@@ -104,9 +117,28 @@ static u32 CALL identifier(Object *o, u32 adapter, u32 flags, char *out) {
     __builtin_memcpy(out + 1024, "\\\\.\\DISPLAY1", 13);
     return 0;
 }
+// Keep the physical mode unchanged. Present scales these logical modes
+// to the same desktop-sized client surface, without duplicate resolutions.
+static u32 mode_list(u32 list[][2]) {
+    u32 w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+    if (!w || !h) return 0;
+    list[0][0] = w;
+    list[0][1] = h;
+    u32 n = 1;
+    static const u32 sizes[][2] = {{640,480},{800,600},{1024,768},{1280,720}};
+    for (unsigned i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+        u32 x = sizes[i][0], y = sizes[i][1];
+        if (x <= w && y <= h && (x != w || y != h)) {
+            list[n][0] = x;
+            list[n++][1] = y;
+        }
+    }
+    return n;
+}
 static u32 CALL modes(Object *o, u32 adapter, u32 format) {
     (void)o;
-    return !adapter && format == 22;
+    u32 list[5][2];
+    return !adapter && format == 22 ? mode_list(list) : 0;
 }
 static u32 CALL display(Object *o, u32 adapter, u32 *out) {
     (void)o;
@@ -114,12 +146,19 @@ static u32 CALL display(Object *o, u32 adapter, u32 *out) {
         return INVALID;
     out[0] = GetSystemMetrics(0);
     out[1] = GetSystemMetrics(1);
-    out[2] = 0;
+    out[2] = 60;
     out[3] = 22;
     return out[0] && out[1] ? 0 : UNAVAILABLE;
 }
 static u32 CALL enumerate(Object *o, u32 adapter, u32 format, u32 index, u32 *out) {
-    return index || !modes(o, adapter, format) ? INVALID : display(o, adapter, out);
+    (void)o;
+    u32 list[5][2];
+    if (!out || adapter || format != 22 || index >= mode_list(list)) return INVALID;
+    out[0] = list[index][0];
+    out[1] = list[index][1];
+    out[2] = 60;
+    out[3] = format;
+    return 0;
 }
 static u32 CALL monitor(Object *o, u32 adapter) {
     (void)o;
@@ -129,7 +168,7 @@ static u32 CALL check(Object *o, u32 adapter, u32 type, u32 mode, u32 color, u32
     (void)o;
     if (adapter)
         return INVALID;
-    return type == 1 && mode == 22 && windowed && (!color || color == 21 || color == 22)
+    return type == 1 && mode == 22 && ((windowed && !color) || color == 21 || color == 22)
                ? 0
                : UNAVAILABLE;
 }
@@ -231,12 +270,18 @@ static u32 CALL reset(Device *d, Params *params) {
     Rect r;
     if (!p.window || !GetClientRect(p.window, &r))
         return INVALID;
+    u32 list[5][2];
+    if (!p.windowed) {
+        u32 count = mode_list(list), i = 0;
+        while (i < count && (list[i][0] != p.width || list[i][1] != p.height)) i++;
+        if (i == count || (p.refresh && p.refresh != 60)) return INVALID;
+    }
     if (!p.width)
         p.width = r.r;
     if (!p.height)
         p.height = r.b;
     if (!p.width || !p.height || p.width > 8192 || p.height > 8192 ||
-        p.width * p.height > 16777216 || p.count > 1 || p.refresh || p.quality)
+        p.width * p.height > 16777216 || p.count > 1 || (p.windowed && p.refresh) || p.quality)
         return INVALID;
     if (check(d->parent, 0, 1, 22, p.format, p.windowed) || p.samples || p.depth ||
         (p.swap != 1 && p.swap != 3) || p.flags & ~1u || (p.interval && p.interval != 0x80000000))
@@ -249,6 +294,19 @@ static u32 CALL reset(Device *d, Params *params) {
     if (!pixels)
         return OOM;
     __builtin_memset(pixels, 0, size);
+    if (!p.windowed && d->expanded != p.window) {
+        Rect original;
+        if (!GetWindowRect(p.window, &original) ||
+            !SetWindowPos(p.window, 0, 0, 0, list[0][0], list[0][1], 0x14)) {
+            free(pixels);
+            return LOST;
+        }
+        restore_window(d);
+        d->saved = original;
+        d->expanded = p.window;
+    } else if (p.windowed) {
+        restore_window(d);
+    }
     if (d->pixels)
         free(d->pixels);
     d->pixels = pixels;

@@ -44,7 +44,7 @@ void mainCRTStartup(void) {
     if (!dll || !factory || factory(0))
         ExitProcess(3);
     Object *f = Direct3DCreate9(32), *d = 0, *s = 0, *other = 0;
-    if (!f || METHOD(f, 4)(f) != 1 || METHOD(f, 6, U, U)(f, 0, 22) != 1)
+    if (!f || METHOD(f, 4)(f) != 1 || METHOD(f, 6, U, U)(f, 0, 22) < 1)
         ExitProcess(4);
     U id[276], mode[4], caps[77], quality = 0;
     caps[76] = id[275] = 1234;
@@ -99,7 +99,21 @@ void mainCRTStartup(void) {
     if (!dc || GetPixel(dc, 160, 120) != 0x64da32 || GetPixel(dc, 0, 0) != 0x563412 ||
         !ReleaseDC(window, dc))
         ExitProcess(13);
-    if (DROP(s) || METHOD(d, 16, U *)(d, pp) || METHOD(d, 18, U, U, U, Object **)(d, 0, 0, 0, &s) ||
+    U full[14] = {800, 600, 22, 1, [6] = 1, [12] = 60};
+    U count = METHOD(f, 6, U, U)(f, 0, 22), found = 0;
+    for (U i = 0; i < count; ++i) {
+        if (METHOD(f, 7, U, U, U, U *)(f, 0, 22, i, mode)) ExitProcess(15);
+        found += mode[0] == 800 && mode[1] == 600;
+    }
+    if (found != 1 || METHOD(f, 7, U, U, U, U *)(f, 0, 22, count, mode) != INVALID ||
+        DROP(s) || METHOD(d, 16, U *)(d, full) ||
+        METHOD(d, 43, U, U, U, U, float, U)(d, 0, 0, 1, 0xff123456, 1.f, 0) ||
+        METHOD(d, 17, U, U, U, U)(d, 0, 0, 0, 0)) ExitProcess(16);
+    dc = GetDC(window);
+    if (!dc || GetPixel(dc, 0, 0) != 0x563412 || !ReleaseDC(window, dc)) ExitProcess(17);
+    full[0] = 799;
+    if (METHOD(d, 16, U *)(d, full) != INVALID) ExitProcess(18);
+    if (METHOD(d, 16, U *)(d, pp) || METHOD(d, 18, U, U, U, Object **)(d, 0, 0, 0, &s) ||
         DROP(d) != 1 || METHOD(s, 3, Object **)(s, &other) || other != d || DROP(other) != 1 ||
         DROP(s) || !DestroyWindow(window))
         ExitProcess(14);
