@@ -542,7 +542,7 @@ impl PaletteChange {
         self.map(color, ColorUse::Fill, &mut 0)
     }
 
-    /// Recolour a symbol drawn in one single palette colour. Pictures stay.
+    /// Recolour a symbol or shape drawn in one single palette colour. Pictures stay.
     pub fn symbol(&self, pixels: &mut [u32]) {
         let Some(first) = pixels.iter().find(|p| **p >> 24 != 0).copied() else {
             return;
@@ -551,7 +551,12 @@ impl PaletteChange {
         if pixels.iter().any(|p| p >> 24 != 0 && p & 0x00FF_FFFF != rgb) {
             return;
         }
-        let new = self.text(first | 0xFF00_0000) & 0x00FF_FFFF;
+        // Symbols use text colours, rounded backgrounds use surface colours.
+        let solid = first | 0xFF00_0000;
+        let new = match self.text(solid) {
+            same if same == solid => self.fill(solid),
+            new => new,
+        } & 0x00FF_FFFF;
         if new != rgb {
             for p in pixels.iter_mut().filter(|p| **p >> 24 != 0) {
                 *p = (*p & 0xFF00_0000) | new;

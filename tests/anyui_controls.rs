@@ -562,6 +562,9 @@ fn stored_colours_follow_a_theme_change() {
     let mut symbol = [0, 0x40000000 | dark.text & 0xFFFFFF, dark.text];
     there.symbol(&mut symbol);
     assert_eq!(symbol, [0, 0x40000000 | light.text & 0xFFFFFF, light.text]);
+    let mut shape = [0x20000000 | dark.card_bg & 0xFFFFFF, dark.card_bg];
+    there.symbol(&mut shape);
+    assert_eq!(shape, [0x20000000 | light.card_bg & 0xFFFFFF, light.card_bg]);
     let mut picture = [dark.text, 0xFF00FF00];
     there.symbol(&mut picture);
     assert_eq!(picture, [dark.text, 0xFF00FF00]);

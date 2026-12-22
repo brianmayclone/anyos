@@ -1114,6 +1114,7 @@ pub fn run_once() -> u32 {
                                                     dd.text_base.text.clone();
                                                 let dd_w = dd.text_base.base.w;
                                                 let dd_h = dd.text_base.base.h;
+                                                let selected = dd.text_base.base.state;
                                                 let dd_abs =
                                                     control::abs_position(&st.controls, target_id);
 
@@ -1141,6 +1142,8 @@ pub fn run_once() -> u32 {
                                                 {
                                                     let menu_w = st.controls[mi].base().w.max(dd_w);
                                                     st.controls[mi].base_mut().w = menu_w;
+                                                    // Open on the current choice; arrow keys start there.
+                                                    st.controls[mi].base_mut().state = selected;
                                                     let menu_h = st.controls[mi].base().h;
 
                                                     // Shadow margin (logical pixels)

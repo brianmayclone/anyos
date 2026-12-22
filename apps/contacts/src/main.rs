@@ -704,6 +704,7 @@ fn main() {
         }
     });
     app().win.on_resize(|_| app().render());
+    app().win.on_theme_changed(|_| app().render());
     app().win.on_close(|_| anyui::quit());
     app().render();
     internet::refresh(app(), true);
