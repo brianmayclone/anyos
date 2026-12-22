@@ -10,6 +10,7 @@ crate-type = ["staticlib", "lib"]
 host = ["libheap/host"]
 
 [dependencies]
+brotli-decompressor = { version = "6.4.2", default-features = false }
 libheap = { path = "../libheap" }
 libsyscall = { path = "../libsyscall" }
 

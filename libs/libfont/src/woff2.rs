@@ -250,18 +250,14 @@ pub fn convert_to_ttf(data: &[u8]) -> Option<Vec<u8>> {
 
     // Compressed data starts after table directory
     let compressed_start = pos;
-    let compressed_end = (compressed_start + total_compressed_size as usize).min(data.len());
-    let compressed_data = &data[compressed_start..compressed_end];
+    let compressed_end = compressed_start.checked_add(total_compressed_size as usize)?;
+    let compressed_data = data.get(compressed_start..compressed_end)?;
 
     // Decompress all table data with Brotli
-    let decompressed = brotli::decompress(compressed_data)?;
-
     let expected_decompressed_len = tables.iter().try_fold(0usize, |sum, table| {
         sum.checked_add(table.transform_length as usize)
     })?;
-    if decompressed.len() < expected_decompressed_len {
-        return None;
-    }
+    let decompressed = brotli::decompress(compressed_data, expected_decompressed_len)?;
     if decompressed[..expected_decompressed_len].iter().all(|&b| b == 0) {
         return None;
     }
@@ -422,6 +418,8 @@ fn reconstruct_glyf_loca(
                 explicit_bbox.unwrap_or((0, 0, 0, 0)),
                 composite_stream,
                 &mut composite_pos,
+                glyph_stream,
+                &mut glyph_pos,
                 instruction_stream,
                 &mut instruction_pos,
             )?;
@@ -524,7 +522,7 @@ fn build_simple_glyph(
         let (dx, dy) = decode_triplet(transformed_flag & 0x7f, glyph_stream, glyph_pos)?;
         x = x.wrapping_add(dx);
         y = y.wrapping_add(dy);
-        flags.push(if (transformed_flag & 0x80) != 0 { 0x01 } else { 0x00 });
+        flags.push(if (transformed_flag & 0x80) == 0 { 0x01 } else { 0x00 });
         x_coords.push(x);
         y_coords.push(y);
     }
@@ -539,7 +537,7 @@ fn build_simple_glyph(
     for end_pt in end_pts {
         write_u16_be(out, end_pt);
     }
-    let instruction_len = read_255_u16(instruction_stream, instruction_pos)? as usize;
+    let instruction_len = read_255_u16(glyph_stream, glyph_pos)? as usize;
     if *instruction_pos + instruction_len > instruction_stream.len() {
         return None;
     }
@@ -559,6 +557,8 @@ fn build_composite_glyph(
     bbox: (i16, i16, i16, i16),
     composite_stream: &[u8],
     composite_pos: &mut usize,
+    glyph_stream: &[u8],
+    glyph_pos: &mut usize,
     instruction_stream: &[u8],
     instruction_pos: &mut usize,
 ) -> Option<(i16, i16, i16, i16)> {
@@ -608,7 +608,7 @@ fn build_composite_glyph(
     }
 
     if have_instructions {
-        let instruction_len = read_255_u16(instruction_stream, instruction_pos)? as usize;
+        let instruction_len = read_255_u16(glyph_stream, glyph_pos)? as usize;
         if *instruction_pos + instruction_len > instruction_stream.len() {
             return None;
         }
@@ -621,15 +621,10 @@ fn build_composite_glyph(
 
 fn decode_triplet(flag: u8, data: &[u8], pos: &mut usize) -> Option<(i16, i16)> {
     fn signed(value: i16, positive: bool) -> i16 {
-        if positive { value } else { -value }
+        if positive { value } else { value.wrapping_neg() }
     }
     fn signed_pair(x: i16, y: i16, code: u8) -> (i16, i16) {
-        match code & 3 {
-            0 => (-x, -y),
-            1 => (x, -y),
-            2 => (-x, y),
-            _ => (x, y),
-        }
+        (signed(x, code & 1 != 0), signed(y, code & 2 != 0))
     }
 
     match flag {
@@ -921,4 +916,45 @@ fn table_checksum(data: &[u8]) -> u32 {
         sum = sum.wrapping_add(last);
     }
     sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simple_outline_flags_and_instruction_lengths_use_separate_streams() {
+        // One contour from (0,0) via an off-curve (10,0) to (10,8).
+        // Each glyph carries a length in the glyph stream, even without hints.
+        let mut out = Vec::new();
+        let mut glyph_pos = 0;
+        let mut instruction_pos = 0;
+        let bbox = build_simple_glyph(
+            &mut out, 1, None, &[3], &mut 0, &[1, 0x80 | 11, 1], &mut 0,
+            &[0, 10, 8, 2], &mut glyph_pos, &[0xb0, 0x00], &mut instruction_pos,
+        ).unwrap();
+        assert_eq!(bbox, (0, 0, 10, 8));
+        assert_eq!((glyph_pos, instruction_pos), (4, 2));
+        assert_eq!(&out[12..16], &[0, 2, 0xb0, 0]);
+        assert_eq!([out[16] & 1, out[17] & 1, out[18] & 1], [1, 0, 1]);
+        assert!(build_simple_glyph(
+            &mut Vec::new(), 1, None, &[1], &mut 0, &[1], &mut 0,
+            &[0, 0], &mut 0, &[], &mut 0,
+        ).is_some());
+    }
+
+    #[test]
+    fn composite_instruction_data_must_match_declared_glyph_length() {
+        let component = [1, 0, 0, 2, 0, 0];
+        let mut out = Vec::new();
+        build_composite_glyph(
+            &mut out, (0, 0, 10, 8), &component, &mut 0,
+            &[1], &mut 0, &[0x2d], &mut 0,
+        ).unwrap();
+        assert_eq!(&out[16..], &[0, 1, 0x2d]);
+        assert!(build_composite_glyph(
+            &mut Vec::new(), (0, 0, 10, 8), &component, &mut 0,
+            &[2], &mut 0, &[0x2d], &mut 0,
+        ).is_none());
+    }
 }
