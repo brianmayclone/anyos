@@ -366,6 +366,21 @@ fn id(&self) -> u32                      // Get control ID
 
 ## Container Base Class
 
+### Page transitions
+
+Call `container.begin_transition(kind)` right before replacing the contents
+(`clear`, `set_visible`, new children). The library keeps the old picture of the
+area and moves to the new one in 320 ms. The new page is usable at once.
+
+| Kind | Movement |
+|------|----------|
+| `Transition::Fade` | Cross-fade in place, also for a whole window |
+| `Transition::Forward` | The next page comes in from the right |
+| `Transition::Back` | The previous page comes back from the left |
+
+It returns `false` and changes at once when animations are off in Settings.
+
+
 Extends Control with:
 
 ```rust

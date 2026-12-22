@@ -280,4 +280,5 @@ anyui_marshal_set_text
     anyui_tabbar_show_plus
     anyui_tabbar_set_tab_icon
     anyui_set_window_clip
+    anyui_begin_transition
     anyui_set_title_actions

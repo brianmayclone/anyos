@@ -104,7 +104,7 @@ pub fn run() {
         }
 
         // VSync back-pressure: poll faster when a frame is pending ACK
-        if st.comp_windows.iter().any(|cw| cw.frame_presented) {
+        if st.comp_windows.iter().any(|cw| cw.frame_presented || cw.transition.is_some()) {
             min_wait = min_wait.min(8);
         }
 
@@ -2621,7 +2621,8 @@ pub fn run_once() -> u32 {
 
         let frame_presented = st.comp_windows[wi].frame_presented;
         let needs_render = st.comp_windows[wi].dirty;
-        let has_pending_present = st.comp_windows[wi].present_pending;
+        let has_pending_present =
+            st.comp_windows[wi].present_pending || st.comp_windows[wi].transition.is_some();
 
         // No new rendering work and nothing staged for upload.
         if !needs_render && !has_pending_present {
@@ -2752,11 +2753,21 @@ pub fn run_once() -> u32 {
         // Respect compositor ACK strictly: never overwrite the SHM surface while
         // the previous frame may still be in flight. New renders stay staged in
         // the persistent back buffer until EVT_FRAME_ACK arrives.
-        if frame_presented || !st.comp_windows[wi].present_pending {
+        if frame_presented
+            || !st.comp_windows[wi].present_pending && st.comp_windows[wi].transition.is_none()
+        {
             continue;
         }
 
-        let pending_rect = st.comp_windows[wi].pending_present_rect;
+        let mut pending_rect = st.comp_windows[wi].pending_present_rect;
+        if let Some(transition) = &st.comp_windows[wi].transition {
+            let area = Some(transition.area);
+            pending_rect = if st.comp_windows[wi].present_pending {
+                merge_pending_present_rect(pending_rect, area)
+            } else {
+                area
+            };
+        }
         let back_buf = st.comp_windows[wi].back_buffer.as_ptr();
 
         unsafe {
@@ -2797,6 +2808,17 @@ pub fn run_once() -> u32 {
             } else {
                 let pixel_count = (sw as usize) * (sh as usize);
                 core::ptr::copy_nonoverlapping(back_buf, surface_ptr, pixel_count);
+            }
+        }
+        let cw = &mut st.comp_windows[wi];
+        if let Some(transition) = &mut cw.transition {
+            let position = transition.position(crate::syscall::uptime_ms());
+            if position < 256 && cw.clip.is_none() {
+                let len = cw.back_buffer.len().min(sw as usize * sh as usize);
+                let out = unsafe { core::slice::from_raw_parts_mut(surface_ptr, len) };
+                transition.compose(&cw.back_buffer, out, sw, position);
+            } else {
+                cw.transition = None;
             }
         }
 
@@ -3783,7 +3805,7 @@ fn rects_intersect(ax: i32, ay: i32, aw: u32, ah: u32, bx: i32, by: i32, bw: u32
     ax < bx + bw as i32 && ax + aw as i32 > bx && ay < by + bh as i32 && ay + ah as i32 > by
 }
 
-fn scale_and_clamp_rect(
+pub(crate) fn scale_and_clamp_rect(
     rect: (i32, i32, u32, u32),
     sw: u32,
     sh: u32,

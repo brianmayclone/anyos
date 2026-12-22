@@ -409,6 +409,7 @@ struct AnyuiLib {
     pub(crate) set_scale_factor: extern "C" fn(u32),
     pub(crate) get_scale_factor: extern "C" fn() -> u32,
     // Window title
+    begin_transition: Option<extern "C" fn(u32, u32, u32) -> u32>,
     set_window_clip: Option<extern "C" fn(u32, u32, i32, i32, i32, i32) -> u32>,
     set_title_actions: Option<extern "C" fn(u32, *const TitleAction, u32) -> u32>,
     set_title: extern "C" fn(u32, *const u8, u32),
@@ -790,6 +791,7 @@ pub fn init() -> bool {
             set_scale_factor: resolve(&handle, "anyui_set_scale_factor"),
             get_scale_factor: resolve(&handle, "anyui_get_scale_factor"),
             // Window title
+            begin_transition: resolve_optional(&handle, "anyui_begin_transition"),
             set_window_clip: resolve_optional(&handle, "anyui_set_window_clip"),
             set_title_actions: resolve_optional(&handle, "anyui_set_title_actions"),
             set_title: resolve(&handle, "anyui_set_title"),
@@ -1593,6 +1595,13 @@ impl Container {
         (lib().remove_child_fn)(self.ctrl.id, child.id());
     }
 
+    /// Animate the next change of this area. Call it right before `clear` or
+    /// before showing another page. False means the change appears at once,
+    /// which is also the case when the user turned animations off.
+    pub fn begin_transition(&self, kind: Transition) -> bool {
+        lib().begin_transition.is_some_and(|begin| begin(self.ctrl.id, kind as u32, 320) != 0)
+    }
+
     /// Remove and destroy ALL children of this container.
     /// The container itself is preserved.
     pub fn clear(&self) {
@@ -1603,6 +1612,16 @@ impl Container {
 // ══════════════════════════════════════════════════════════════════════
 //  Macros for generating typed control structs
 // ══════════════════════════════════════════════════════════════════════
+
+/// How the contents of a container change, see `Container::begin_transition`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Transition {
+    Fade = 0,
+    /// The next page comes in from the right.
+    Forward = 1,
+    /// The previous page comes back from the left.
+    Back = 2,
+}
 
 /// Generate a leaf control (non-container). Derefs to Control.
 macro_rules! leaf_control {

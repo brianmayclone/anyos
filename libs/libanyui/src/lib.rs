@@ -79,6 +79,7 @@ pub mod icons;
 mod layout;
 mod marshal;
 mod motion;
+mod transition;
 pub mod syscall;
 pub mod theme;
 mod timer;
@@ -97,6 +98,8 @@ use control::{Callback, Control, ControlId, ControlKind, DockStyle, Orientation}
 pub(crate) struct CompWindow {
     /// Optional rectangular alpha mask in source pixels and source DPI percent.
     pub clip: Option<([i32; 4], u32)>,
+    /// Running change from one page to the next
+    pub transition: Option<transition::Transition>,
     pub title_bar: title_bar::TitleBar,
     pub window_id: u32,
     pub shm_id: u32,
@@ -164,6 +167,41 @@ pub extern "C" fn anyui_set_window_clip(id: u32, scale: u32, l: i32, t: i32, r: 
     1
 }
 
+/// Animate the next change of everything inside control `id`. Call it right
+/// before replacing the contents. `kind` is one of the constants in
+/// `transition`. Returns 0 if the change appears at once, for example because
+/// animations are off or the window was not painted yet.
+#[no_mangle]
+pub extern "C" fn anyui_begin_transition(id: ControlId, kind: u32, duration_ms: u32) -> u32 {
+    let st = state();
+    let Some(control) = control::find_idx(&st.controls, id) else { return 0 };
+    let (_, _, w, h) = {
+        let b = st.controls[control].base();
+        (b.x, b.y, b.w, b.h)
+    };
+    let (x, y) = control::abs_position(&st.controls, id);
+    let mut root = control;
+    while st.controls[root].parent_id() != 0 {
+        let Some(parent) = control::find_idx(&st.controls, st.controls[root].parent_id()) else {
+            return 0;
+        };
+        root = parent;
+    }
+    let root = st.controls[root].id();
+    let Some(i) = st.windows.iter().position(|w| *w == root) else { return 0 };
+    let win = &mut st.comp_windows[i];
+    win.transition = None;
+    // The first frame is complete once nothing asks for a full repaint.
+    if !motion::enabled() || win.clip.is_some() || win.dirty && win.dirty_rect.is_none() {
+        return 0;
+    }
+    win.transition = event_loop::scale_and_clamp_rect((x, y, w, h), win.width, win.height)
+        .and_then(|area| {
+            transition::Transition::capture(&win.back_buffer, win.width, area, kind, duration_ms)
+        });
+    win.transition.is_some() as u32
+}
+
 impl CompWindow {
     /// Keep the stride, back buffer and shared surface in sync. A resize
     /// request may fail under memory pressure. Drawing a larger frame into
@@ -202,6 +240,7 @@ impl CompWindow {
         self.logical_width = logical.0;
         self.logical_height = logical.1;
         self.back_buffer.resize(count, 0);
+        self.transition = None;
         self.present_pending = false;
         self.pending_present_rect = None;
         self.dirty = true;
@@ -755,6 +794,7 @@ pub extern "C" fn anyui_create_window(
         compositor::get_window_position(st.channel_id, st.sub_id, window_id);
     st.comp_windows.push(CompWindow {
         clip: None,
+        transition: None,
         title_bar: title_bar::TitleBar::default(),
         window_id,
         shm_id,
