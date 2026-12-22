@@ -2292,3 +2292,50 @@ fn intrinsic_sprite_offsets_crop_the_source_without_moving_the_clip() {
     assert_eq!(pixels[28 * 300 + 4], 0xff00ff00);
     assert_eq!(pixels[28 * 300 + 6], 0xff123456);
 }
+
+#[test]
+fn floated_headline_keeps_summary_below_the_headings_escaping_float() {
+    let mut page = WebView::new_headless(886, 547);
+    page.set_html_no_js(r#"<style>body,h3,p{margin:0}
+        article{float:left;width:846px}
+        h3{font:10px/10px Arial}
+        #label{display:inline-block;height:20px;margin-bottom:6px}
+        #title{float:left;width:100%;display:-webkit-box;overflow:hidden;
+            -webkit-box-orient:vertical;-webkit-line-clamp:4;font:30px/36px Arial;margin-bottom:10px}
+        #body{float:left;width:100%;font:18px/24px Arial}
+        </style><article><h3 id=heading><span id=label>News</span>
+        <span id=title>Headline with <span>multiple parts</span></span></h3>
+        <p id=body>Story summary</p></article>"#);
+    let (_, top, width, height) = rect(&page, "title");
+    assert_eq!(width, 846);
+    assert_eq!(height, 36);
+    assert!(top >= rect(&page, "heading").3);
+    assert_eq!(rect(&page, "body").1, top + height + 10);
+}
+
+#[test]
+fn nested_float_reserves_only_its_margin_box_in_parent_flow() {
+    for direction in ["left", "right"] {
+        let mut page = WebView::new_headless(440, 300);
+        page.set_html_no_js(&format!(r#"<style>body{{margin:0}}section{{display:flow-root;padding:0 20px}}
+            #wrap{{padding:8px 10px 0}}
+            #item{{float:{direction};width:120px;height:40px;margin:0 5px 7px}}
+            #adjacent{{float:{direction};width:240px;height:30px}}
+            #next{{clear:{direction};height:12px}}
+            </style><section><div id=wrap><div><div id=item></div></div></div>
+            <div id=adjacent></div><div id=next></div></section>"#));
+        let x = if direction == "left" { 160 } else { 40 };
+        assert_eq!(rect(&page, "adjacent"), (x, 8, 240, 30));
+        assert_eq!(rect(&page, "next").1, 55);
+    }
+}
+
+#[test]
+fn float_placement_skips_tall_exclusions_and_allows_oversized_content() {
+    let mut page = WebView::new_headless(400, 200);
+    page.set_html_no_js(r#"<style>body{margin:0}section{display:flow-root}
+        #tall{float:left;width:100%;height:14000px}
+        #wide{float:left;width:400px;margin-right:50px;height:12px}
+        </style><section><div><div id=tall></div></div><div id=wide></div></section>"#);
+    assert_eq!(rect(&page, "wide"), (0, 14000, 400, 12));
+}

@@ -16,6 +16,7 @@ pub mod grid;
 pub mod inline;
 pub mod table;
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -49,7 +50,7 @@ pub struct LayoutBox {
     // collapses through several ancestors. The net value alone loses it.
     collapsed_top_negative: i32,
     // Float margin edges escape ordinary blocks up to the nearest BFC.
-    escaping_float_bottom: i32,
+    escaping_floats: Box<[PlacedFloat]>,
     pub padding: Edges,
     pub border_width: i32,
     pub children: Vec<LayoutBox>,
@@ -555,7 +556,7 @@ impl LayoutBox {
             height: 0,
             margin: Edges::default(),
             collapsed_top_negative: 0,
-            escaping_float_bottom: 0,
+            escaping_floats: Box::default(),
             padding: Edges::default(),
             border_width: 0,
             children: Vec::new(),
@@ -2490,7 +2491,6 @@ pub(super) fn layout_children_ex_with_budget(
     let mut cursor_y: i32 = bw + parent.padding.top;
     let mut prev_margin_bottom: i32 = 0;
     let mut float_ctx = FloatContext::new(flow_width);
-    let mut descendant_float_bottom = 0;
     let parent_is_bfc = establishes_block_formatting_context(&styles[_parent_node]);
     let mut can_collapse_top = !parent_is_bfc
         && bw == 0
@@ -2663,7 +2663,9 @@ pub(super) fn layout_children_ex_with_budget(
 
                 float_ctx.add(PlacedFloat {
                     side: float_val,
-                    x: placed.x - placed.margin.left,
+                    // Intrusions are measured from the content edge, before
+                    // relative positioning changes the painted location.
+                    x: placed.x - relative_x - bw - parent.padding.left - placed.margin.left,
                     y: place_y,
                     width: total_w,
                     height: total_h,
@@ -2862,9 +2864,17 @@ pub(super) fn layout_children_ex_with_budget(
             }
 
             placed.y = placed_y + relative_y;
-            if placed.escaping_float_bottom > 0 {
-                descendant_float_bottom = descendant_float_bottom
-                    .max(placed_y.saturating_add(placed.escaping_float_bottom));
+            // Ordinary block descendants share this float context. Translate
+            // their exclusion rectangles, not just the lowest edge: later
+            // siblings may fit alongside a float, need to drop, or clear it.
+            if !placed.escaping_floats.is_empty() {
+                let x = placed.x - relative_x - bw - parent.padding.left
+                    + placed.border_width + placed.padding.left;
+                for mut f in core::mem::take(&mut placed.escaping_floats).into_vec() {
+                    f.x = f.x.saturating_add(x);
+                    f.y = f.y.saturating_add(placed_y);
+                    float_ctx.add(f);
+                }
             }
             cursor_y = placed_y + placed.height + placed.margin.bottom;
             prev_margin_bottom = placed.margin.bottom;
@@ -3293,13 +3303,10 @@ pub(super) fn layout_children_ex_with_budget(
     // BFC (Block Formatting Context) containment (CSS2 §9.4.1, CSS Display §3):
     // Elements that establish a new BFC must contain their own floated children.
     // If any floats extend below cursor_y, expand cursor_y to cover them.
-    let float_bottom = float_ctx.floats.iter()
-        .map(|f| f.y.saturating_add(f.height))
-        .fold(descendant_float_bottom, i32::max);
     if parent_is_bfc {
-        cursor_y = cursor_y.max(float_bottom);
+        cursor_y = cursor_y.max(float_ctx.clear_y(ClearVal::Both));
     } else {
-        parent.escaping_float_bottom = float_bottom;
+        parent.escaping_floats = float_ctx.floats.into_boxed_slice();
     }
 
     cursor_y
@@ -3427,8 +3434,8 @@ impl FloatContext {
     fn left_intrusion_at(&self, y: i32, h: i32) -> i32 {
         let mut max_right = 0i32;
         for f in &self.floats {
-            if f.side == FloatVal::Left && f.y < y + h && f.y + f.height > y {
-                let right = f.x + f.width;
+            if f.side == FloatVal::Left && f.y < y.saturating_add(h) && f.y.saturating_add(f.height) > y {
+                let right = f.x.saturating_add(f.width);
                 if right > max_right {
                     max_right = right;
                 }
@@ -3441,20 +3448,20 @@ impl FloatContext {
     fn right_intrusion_at(&self, y: i32, h: i32) -> i32 {
         let mut max_left = self.container_width;
         for f in &self.floats {
-            if f.side == FloatVal::Right && f.y < y + h && f.y + f.height > y {
+            if f.side == FloatVal::Right && f.y < y.saturating_add(h) && f.y.saturating_add(f.height) > y {
                 if f.x < max_left {
                     max_left = f.x;
                 }
             }
         }
-        self.container_width - max_left
+        self.container_width.saturating_sub(max_left)
     }
 
     /// Available horizontal space at a given Y band.
     fn available_width_at(&self, y: i32, h: i32) -> i32 {
         let li = self.left_intrusion_at(y, h);
         let ri = self.right_intrusion_at(y, h);
-        (self.container_width - li - ri).max(0)
+        self.container_width.saturating_sub(li).saturating_sub(ri).max(0)
     }
 
     /// Y position past which all floats matching `clear` are cleared.
@@ -3468,7 +3475,7 @@ impl FloatContext {
                 ClearVal::None => false,
             };
             if dominated {
-                let bot = f.y + f.height;
+                let bot = f.y.saturating_add(f.height);
                 if bot > max_bottom {
                     max_bottom = bot;
                 }
@@ -3513,20 +3520,22 @@ impl FloatContext {
     }
 
     /// Find the Y position where a float of `width` can be placed.
-    /// Scans downward from `start_y` in 1-px increments until there's room.
+    /// Only a float's lower edge can make more space available.
     fn find_y_for_float(&self, _side: FloatVal, width: i32, height: i32, start_y: i32) -> i32 {
         let mut y = start_y;
         loop {
-            let li = self.left_intrusion_at(y, height);
-            let ri = self.right_intrusion_at(y, height);
-            let avail = self.container_width - li - ri;
-            if avail >= width {
+            if self.available_width_at(y, height) >= width {
                 return y;
             }
-            y += 1;
-            if y > start_y + 10000 {
-                return y;
-            } // safety cap
+            // An oversized float without obstacles overflows at this
+            // position. Never walk one pixel at a time through tall floats.
+            let Some(bottom) = self.floats.iter()
+                .filter(|f| f.y < y.saturating_add(height))
+                .map(|f| f.y.saturating_add(f.height))
+                .filter(|&bottom| bottom > y)
+                .min()
+            else { return y };
+            y = bottom;
         }
     }
 
