@@ -771,18 +771,9 @@ fn apply_js_host_mutations(tab_index: usize) {
     let mutations = st.tabs[tab_index].webview.js_runtime().take_mutations();
     for mutation in mutations {
         match mutation {
-            libwebview::js::DomMutation::SetCookie { value } => {
-                st.cookies
-                    .store_from_document_cookie(&value, &url.host, &url.path);
-                let is_secure = url.scheme == "https";
-                if let Some(cookie_hdr) = st.cookies.cookie_header(&url.host, &url.path, is_secure)
-                {
-                    st.tabs[tab_index]
-                        .webview
-                        .js_runtime()
-                        .set_cookies(&cookie_hdr);
-                }
-            }
+            // Only a top-level document bound to its session may write
+            // cookies, through the synchronous host accessor.
+            libwebview::js::DomMutation::SetCookie { .. } => {}
             libwebview::js::DomMutation::FormSubmit { form_node_id } => {
                 if let Some((action, method, enctype)) = st.tabs[tab_index]
                     .webview
@@ -2504,7 +2495,7 @@ fn handle_nav_done(
     tab_index: usize,
     response: http::Response,
     original_url: http::Url,
-    worker_cookies: http::CookieJar,
+    _worker_cookies: http::CookieJar,
     generation: u32,
 ) {
     let st = state();
@@ -2518,8 +2509,6 @@ fn handle_nav_done(
         return;
     }
 
-    // Merge cookies that the worker collected during the fetch.
-    merge_cookies(worker_cookies);
     crate::surf_log!(
         "[surf] nav done: tab={} status={} bytes={} gen={}",
         tab_idx,
@@ -2597,18 +2586,7 @@ fn handle_nav_done(
 
     // Set URL and cookies on the JS runtime before rendering.
     st.tabs[tab_idx].webview.set_url(&url_str);
-    let is_secure = base_url.scheme == "https";
-    if let Some(cookie_hdr) = st
-        .cookies
-        .cookie_header(&base_url.host, &base_url.path, is_secure)
-    {
-        st.tabs[tab_idx]
-            .webview
-            .js_runtime()
-            .set_cookies(&cookie_hdr);
-    } else {
-        st.tabs[tab_idx].webview.js_runtime().set_cookies("");
-    }
+    st.tabs[tab_idx].webview.js_runtime().set_cookies("");
 
     // Parse and store the HTML document (without JS). We intentionally defer
     // the first expensive full relayout until the stylesheet gate is ready so
@@ -2625,6 +2603,7 @@ fn handle_nav_done(
     st.tabs[tab_idx].webview.js_runtime().set_cacheable_same_origin_get(http::cached_script_get);
     st.tabs[tab_idx].webview.js_runtime().set_script_transport(&url_str, http::script_request);
     st.tabs[tab_idx].webview.js_runtime().set_stream_transport(http::stream_request);
+    st.tabs[tab_idx].webview.js_runtime().set_first_party_cookies(st.cookies.for_document(&base_url));
     if response.timing.redirects == 0 && response.timing.response_status == 200 {
         st.tabs[tab_idx].webview.enable_fetch_origin_referrer(&response.headers);
     }
@@ -3541,28 +3520,6 @@ fn execute_pending_scripts(tab_index: usize) {
     schedule_script_pump_for_tab(tab_index);
 }
 
-/// Merge cookies returned by the worker thread into the main cookie jar.
-///
-/// Worker-side cookies take precedence (they represent the most recent
-/// Set-Cookie headers from the server).
-fn merge_cookies(worker_jar: http::CookieJar) {
-    let st = state();
-    for cookie in worker_jar.cookies {
-        // Replace existing cookie with same name+domain+path, or add new.
-        let existing =
-            st.cookies.cookies.iter_mut().find(|c| {
-                c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path
-            });
-        if let Some(existing) = existing {
-            existing.value = cookie.value;
-            existing.secure = cookie.secure;
-            existing.http_only = cookie.http_only;
-        } else {
-            st.cookies.cookies.push(cookie);
-        }
-    }
-}
-
 // ═══════════════════════════════════════════════════════════
 // Entry point
 // ═══════════════════════════════════════════════════════════
@@ -3735,9 +3692,7 @@ fn main() {
             devtools,
             tabs: vec![initial_tab],
             active_tab: 0,
-            cookies: http::CookieJar {
-                cookies: Vec::new(),
-            },
+            cookies: http::CookieJar::new(),
             conn_pool: http::ConnPool::new(),
             ws_connections: Vec::new(),
             event_streams: Vec::new(),

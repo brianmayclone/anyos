@@ -5478,6 +5478,7 @@ fn prepare_external_script(vm: &mut Vm, url: &JsValue) -> Option<super::http::Pr
         body: Default::default(),
         mode: "cors",
         include_credentials: false,
+        omit_credentials: true,
         allow_cache: false,
     })?;
     if let super::http::Prepared::Full { request, .. } = &mut prepared {

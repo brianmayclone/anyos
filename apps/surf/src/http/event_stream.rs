@@ -54,7 +54,7 @@ pub fn event_stream(
     let initial_url = url;
     let mut url = url.clone();
     let mut pool = ConnPool::new();
-    let mut cookies = cookies.clone();
+    let cookies = cookies.clone();
     for _ in 0..10 {
         if cancelled.load(Ordering::Acquire) {
             return false;
@@ -113,7 +113,7 @@ pub fn event_stream(
         };
         let headers = response_headers(&incoming[..header_end]);
         let (status, _) = parse_status_line(&headers);
-        cookies.store_from_headers(&headers, &url.host, target::request_target(&url.path));
+        cookies.store_from_headers(&headers, &url);
         if !emit(Notice::Headers {
             url: url.clone(),
             headers: String::from(headers.as_ref()),

@@ -139,165 +139,9 @@ impl FetchDestination {
 // Cookie jar
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
-pub struct Cookie {
-    pub domain: String,
-    pub path: String,
-    pub name: String,
-    pub value: String,
-    pub secure: bool,
-    pub http_only: bool,
-}
-
-#[derive(Clone)]
-pub struct CookieJar {
-    pub cookies: Vec<Cookie>,
-}
-
-impl CookieJar {
-    pub fn new() -> Self {
-        CookieJar {
-            cookies: Vec::new(),
-        }
-    }
-
-    /// Parse and store cookies from Set-Cookie headers.
-    pub fn store_from_headers(&mut self, headers: &str, request_host: &str, request_path: &str) {
-        for line in headers.split('\n') {
-            let line = line.trim_end_matches('\r');
-            if !starts_with_ignore_case(line, "set-cookie") {
-                continue;
-            }
-            let rest = &line["set-cookie".len()..];
-            if !rest.starts_with(':') {
-                continue;
-            }
-            let val = rest[1..].trim_start();
-            self.parse_set_cookie(val, request_host, request_path);
-        }
-    }
-
-    /// Store a cookie written by JavaScript via `document.cookie`.
-    pub fn store_from_document_cookie(
-        &mut self,
-        cookie: &str,
-        request_host: &str,
-        request_path: &str,
-    ) {
-        self.parse_set_cookie(cookie, request_host, request_path);
-    }
-
-    fn parse_set_cookie(&mut self, header: &str, request_host: &str, request_path: &str) {
-        // Format: name=value; Path=/; Domain=.example.com; Secure; HttpOnly
-        let mut parts = header.splitn(2, ';');
-        let name_value = match parts.next() {
-            Some(nv) => nv.trim(),
-            None => return,
-        };
-        let (name, value) = match name_value.find('=') {
-            Some(eq) => (name_value[..eq].trim(), name_value[eq + 1..].trim()),
-            None => return,
-        };
-        if name.is_empty() {
-            return;
-        }
-
-        let mut domain = String::from(request_host);
-        let mut path = String::from(request_path);
-        // Trim path to directory
-        if let Some(slash) = path.rfind('/') {
-            path.truncate(slash + 1);
-        }
-        let mut secure = false;
-        let mut http_only = false;
-
-        // Parse attributes
-        if let Some(attrs) = parts.next() {
-            for attr in attrs.split(';') {
-                let attr = attr.trim();
-                if starts_with_ignore_case(attr, "domain=") {
-                    let d = attr[7..].trim().trim_start_matches('.');
-                    if !d.is_empty() {
-                        domain = String::from(d);
-                    }
-                } else if starts_with_ignore_case(attr, "path=") {
-                    let p = attr[5..].trim();
-                    if !p.is_empty() {
-                        path = String::from(p);
-                    }
-                } else if eq_ignore_case(attr, "secure") {
-                    secure = true;
-                } else if eq_ignore_case(attr, "httponly") {
-                    http_only = true;
-                }
-                // Max-Age, Expires not handled (session cookies only)
-            }
-        }
-
-        // Remove existing cookie with same name+domain+path
-        self.cookies
-            .retain(|c| !(c.name == name && c.domain == domain && c.path == path));
-
-        self.cookies.push(Cookie {
-            domain: domain.to_ascii_lowercase(),
-            path,
-            name: String::from(name),
-            value: String::from(value),
-            secure,
-            http_only,
-        });
-    }
-
-    /// Build the Cookie header value for a request.
-    pub fn cookie_header(&self, host: &str, path: &str, is_secure: bool) -> Option<String> {
-        let host_lower = host.to_ascii_lowercase();
-        let mut pairs: Vec<(&str, &str)> = Vec::new();
-
-        for c in &self.cookies {
-            // Domain match: host ends with cookie domain
-            if !domain_matches(&host_lower, &c.domain) {
-                continue;
-            }
-            // Path match: request path starts with cookie path
-            if !path.starts_with(c.path.as_str()) {
-                continue;
-            }
-            // Secure check
-            if c.secure && !is_secure {
-                continue;
-            }
-            pairs.push((&c.name, &c.value));
-        }
-
-        if pairs.is_empty() {
-            return None;
-        }
-
-        let mut s = String::new();
-        for (i, (name, value)) in pairs.iter().enumerate() {
-            if i > 0 {
-                s.push_str("; ");
-            }
-            s.push_str(name);
-            s.push('=');
-            s.push_str(value);
-        }
-        Some(s)
-    }
-}
-
-fn domain_matches(host: &str, domain: &str) -> bool {
-    if host == domain {
-        return true;
-    }
-    if host.ends_with(domain) {
-        let prefix_len = host.len() - domain.len();
-        if prefix_len > 0 && host.as_bytes()[prefix_len - 1] == b'.' {
-            return true;
-        }
-    }
-    false
-}
+#[path = "http/cookies.rs"]
+mod cookies;
+pub use cookies::CookieJar;
 
 fn eq_ignore_case(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
@@ -1016,7 +860,7 @@ pub fn fetch_with_destination(
 }
 
 /// One credential-free network hop for the shared Fetch/XHR bridge.
-/// Never replay POST on a stale connection or carry cookies into a script request.
+/// Never replay POST on a stale connection or forward script requests through a redirect.
 pub(crate) fn script_request(
     request: &libwebview::js::ScriptRequest,
 ) -> Option<libwebview::js::ScriptResponse> {
@@ -1234,7 +1078,11 @@ fn fetch_inner(
         anyos_std::println!("[http] HTTP {}", status);
 
         if destination != FetchDestination::SameOriginGet {
-            cookies.store_from_headers(header_str, &current.host, target::request_target(&current.path));
+            cookies.store_from_headers(header_str, &current);
+        } else if let Some(request) = script.filter(|r| !r.cross_origin && !r.classic_script && !is_redirect(status)) {
+            if let Some(first_party) = &request.first_party {
+                first_party.response(&request.url, header_str);
+            }
         }
 
         // 5. Handle redirects — close connection, don't pool.
@@ -1458,7 +1306,7 @@ pub fn fetch_post(
         let headers = String::from(header_str);
         anyos_std::println!("[http] HTTP {}", status);
 
-        cookies.store_from_headers(header_str, &current.host, target::request_target(&current.path));
+        cookies.store_from_headers(header_str, &current);
 
         if (200..400).contains(&status) {
             invalidate_script(&script_key(&current));
@@ -1966,7 +1814,16 @@ fn build_request_with_method(
 
     // Append cookies
     let is_secure = url.scheme == "https";
-    if let Some(cookie_val) = cookies.cookie_header(&url.host, target::request_target(&url.path), is_secure) {
+    let header = if let Some(request) = script {
+        request.first_party.as_ref()
+            .filter(|_| !request.cross_origin && !request.classic_script)
+            .and_then(|jar| jar.request(&request.url))
+    } else if destination == FetchDestination::Document {
+        cookies.navigation_header(url, method)
+    } else {
+        cookies.cookie_header(&url.host, target::request_target(&url.path), is_secure)
+    };
+    if let Some(cookie_val) = header {
         req.push_str("\r\nCookie: ");
         req.push_str(&cookie_val);
     }

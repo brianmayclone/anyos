@@ -43,8 +43,12 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("GET")
     };
 
-    let Some((referrer, policy)) = referrer_options(vm, &input, &options) else {
-        return JsValue::Undefined;
+    let Some((referrer, policy, credentials)) = request_context(vm, &input, &options) else {
+        // Fetch rejects its promise on RequestInit conversion errors. The
+        // standalone Request constructor still throws synchronously.
+        let error = vm.pending_exception.take()
+            .unwrap_or_else(|| vm.make_type_error("Invalid RequestInit"));
+        return native_promise::promise_reject(vm, &[error]);
     };
     let raw = request_body_value(&input, &options);
     if !raw.is_nullish() && (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD")) {
@@ -81,7 +85,8 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             body,
             headers: &headers,
             mode: &mode,
-            include_credentials: option("credentials", "same-origin") == "include",
+            include_credentials: credentials == "include",
+            omit_credentials: credentials == "omit",
             allow_cache: headers.is_undefined() && option("cache", "default") == "default",
         },
     );
@@ -129,7 +134,7 @@ fn response(vm: &mut Vm, reply: Option<http::Reply>) -> Result<JsValue, JsValue>
 
 // RequestInit dictionaries may define these options via inherited getters.
 // If conversion throws, do not transfer the body or enqueue a network request.
-fn referrer_options(vm: &mut Vm, input: &JsValue, init: &JsValue) -> Option<(String, String)> {
+fn request_context(vm: &mut Vm, input: &JsValue, init: &JsValue) -> Option<(String, String, String)> {
     let mut read = |key: &str, fallback: &str| {
         for obj in [init, input] {
             if !matches!(obj, JsValue::Object(_)) {
@@ -146,7 +151,12 @@ fn referrer_options(vm: &mut Vm, input: &JsValue, init: &JsValue) -> Option<(Str
         }
         Some(String::from(fallback))
     };
-    Some((read("referrer", "about:client")?, read("referrerPolicy", "")?))
+    let credentials = read("credentials", "same-origin")?;
+    if !matches!(credentials.as_str(), "omit" | "same-origin" | "include") {
+        vm.throw_native(vm.make_type_error("Invalid credentials mode"));
+        return None;
+    }
+    Some((read("referrer", "about:client")?, read("referrerPolicy", "")?, credentials))
 }
 
 fn request_property_string(obj: &JsValue, key: &str, default: &str) -> String {
@@ -287,7 +297,7 @@ pub fn native_request_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) -> JsValue {
     let reference = input_url(vm, input);
-    let Some((referrer, policy)) = referrer_options(vm, input, init) else {
+    let Some((referrer, policy, credentials)) = request_context(vm, input, init) else {
         return JsValue::Undefined;
     };
     let base_url = http::resolve_request_url(vm, &reference);
@@ -341,7 +351,7 @@ fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) ->
     obj.set(String::from("cache"), option("cache", "default"));
     obj.set(
         String::from("credentials"),
-        option("credentials", "same-origin"),
+        JsValue::String(credentials),
     );
     obj.set(String::from("destination"), JsValue::String(String::new()));
     obj.set(String::from("integrity"), option("integrity", ""));

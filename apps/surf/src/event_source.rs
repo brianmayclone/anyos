@@ -269,10 +269,9 @@ fn poll() {
                     break;
                 };
                 match notice {
-                    Notice::Headers { url, headers } => {
-                        st.cookies
-                            .store_from_headers(&headers, &url.host, &url.path);
-                    }
+                    // The network worker has already applied Set-Cookie to
+                    // the shared session, before delivering any events.
+                    Notice::Headers { .. } => {}
                     other => stream.pending.push(other),
                 }
             }

@@ -51,7 +51,7 @@ use crate::css::{Declaration, KeyframeSet};
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{apply_timing, TimingFunction, TransitionDef};
 
-pub use transport::{ScriptRequest, ScriptResponse};
+pub use transport::{FirstPartyCookies, ScriptRequest, ScriptResponse};
 
 /// Optional progressive Fetch transport. The callback receives the
 /// response head and an immutable, cumulative prefix of the decoded body.
@@ -61,6 +61,7 @@ pub type StreamTransport = fn(&ScriptRequest, &mut dyn FnMut(ScriptResponse, &[u
 /// Captured by the embedder at navigation, never read from JS.
 #[derive(Clone)]
 struct HttpTransport {
+    first_party: Option<Arc<dyn FirstPartyCookies>>,
     origin_referrer: bool,
     xhr: Option<xhr_async::Queue>,
     document_url: String,
@@ -2047,9 +2048,9 @@ impl JsRuntime {
     /// as the `Cookie` HTTP request header: `"name=value; name2=value2"`.
     pub fn set_cookies(&mut self, cookies: &str) {
         self.cookies = String::from(cookies);
-        if self.native_api_initialized {
+        if self.native_api_initialized && self.http_get.as_ref().is_none_or(|h| h.first_party.is_none()) {
             let doc = self.engine.vm().get_global("document");
-            if !doc.is_undefined() {
+            if !doc.is_undefined() && self.http_get.as_ref().is_none_or(|h| h.first_party.is_none()) {
                 doc.set_property(
                     String::from("cookie"),
                     JsValue::String(self.cookies.clone()),
@@ -2279,7 +2280,7 @@ impl JsRuntime {
         } else {
             js_trace!("[js] setup native api reuse: url={}", url);
             let doc = self.engine.vm().get_global("document");
-            if !doc.is_undefined() {
+            if !doc.is_undefined() && self.http_get.as_ref().is_none_or(|h| h.first_party.is_none()) {
                 doc.set_property(
                     String::from("cookie"),
                     JsValue::String(self.cookies.clone()),
@@ -2545,6 +2546,9 @@ impl JsRuntime {
         // Create document object natively.
         js_trace!("[js] setup native api: document make begin");
         let doc = document::make_document(vm, dom, url, cookies);
+        if self.http_get.as_ref().is_some_and(|h| h.first_party.is_some()) {
+            document::install_session_cookie(&doc);
+        }
         js_trace!("[js] setup native api: document make done");
         js_trace!("[js] setup native api: document global begin");
         vm.set_global("document", doc.clone());
@@ -3061,6 +3065,7 @@ impl JsRuntime {
     /// The transport must also enforce the origin on each redirect.
     pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, Vec<u8>)>) {
         self.http_get = Some(HttpTransport {
+            first_party: None,
             origin_referrer: false,
             streaming: None,
             xhr: None,
@@ -3090,12 +3095,14 @@ impl JsRuntime {
         if let Some(handler) = self.http_get.as_mut() {
             if handler.document_url == document_url {
                 handler.origin_referrer = false;
+                handler.first_party = None;
                 handler.request = Some(request);
                 handler.streaming = None;
                 return;
             }
         }
         self.http_get = Some(HttpTransport {
+            first_party: None,
             origin_referrer: false,
             streaming: None,
             xhr: None,
@@ -3104,6 +3111,16 @@ impl JsRuntime {
             cached: None,
             request: Some(request),
         });
+    }
+
+    /// Opt the current top-level HTTP(S) document into the host's session.
+    /// No cookie handle is inherited by a replacement transport.
+    pub fn set_first_party_cookies(&mut self, jar: Arc<dyn FirstPartyCookies>) {
+        if let Some(handler) = &mut self.http_get {
+            if handler.request.is_some() && http::serialized_origin(&handler.document_url).is_some() {
+                handler.first_party = Some(jar);
+            }
+        }
     }
 
     /// Install after set_script_transport. Only async Fetch uses streaming.

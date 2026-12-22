@@ -224,6 +224,7 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             headers: &headers,
             mode: "cors",
             include_credentials,
+            omit_credentials: false,
             allow_cache,
         },
     );

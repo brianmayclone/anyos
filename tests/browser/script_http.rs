@@ -340,6 +340,7 @@ fn repeated_gets_and_cache_bypasses() {
     http::cached_script_get(&url).unwrap();
     assert_eq!(count() - initial, 5);
     let mut request = js::ScriptRequest {
+        first_party: None,
         origin_referrer: false,
         method: "POST".into(),
         url: format!("{base}/binary"),

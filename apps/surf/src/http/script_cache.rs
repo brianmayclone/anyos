@@ -316,7 +316,7 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: boo
 }
 
 // IMF-fixdate only. Unrecognized date formats bypass this cache.
-fn http_date(value: &str) -> Option<u32> {
+pub(super) fn http_date(value: &str) -> Option<u32> {
     if value.len() != 29
         || !value.is_ascii()
         || !value.ends_with(" GMT")

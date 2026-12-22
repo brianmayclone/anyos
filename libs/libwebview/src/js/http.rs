@@ -1,5 +1,5 @@
 //! Fetch/XHR bridge. The host supplies transport, never origin policy.
-//! This subset sends no credentials and supports simple CORS requests.
+//! Only opt-in same-origin requests may access the host cookie store.
 //! Preflight and scripted redirects fail closed.
 
 use alloc::string::String;
@@ -67,6 +67,7 @@ pub(super) struct RequestOptions<'a> {
     pub headers: &'a JsValue,
     pub mode: &'a str,
     pub include_credentials: bool,
+    pub omit_credentials: bool,
     pub allow_cache: bool,
     pub needs_response_headers: bool,
 }
@@ -405,7 +406,12 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
     if no_cors && headers.iter().any(|(name, _)| name == "range") {
         return None;
     }
-    if method == "GET" && !cross_origin {
+    let first_party = if !cross_origin && !options.omit_credentials {
+        handler.first_party.clone()
+    } else {
+        None
+    };
+    if method == "GET" && !cross_origin && first_party.is_none() {
         // Preserve the existing same-origin read cache for plain GETs.
         // Never drop custom headers where the full transport is available.
         if let Some(load) = handler
@@ -421,6 +427,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         }
     }
     let request = ScriptRequest {
+        first_party,
         origin_referrer: false,
         origin: ((cross_origin && !no_cors) || method == "POST").then(|| source.clone()),
         body: body.bytes,
@@ -979,6 +986,55 @@ mod tests {
                               ("include", "false/false"), ("invalid", "false/false")] {
             assert_eq!(win.get_property(name).to_js_string(), format!("{flags}/false/false"));
         }
+    }
+
+    #[test]
+    fn credentials_are_scoped_to_the_origin_and_invalid_fetch_rejects() {
+        struct Jar;
+        impl super::super::FirstPartyCookies for Jar {
+            fn document(&self, _: Option<&str>) -> String { "a=1".into() }
+            fn request(&self, _: &str) -> Option<String> { None }
+            fn response(&self, _: &str, _: &str) {}
+        }
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/index.html";
+        runtime.set_script_transport(base, |req| {
+            assert_eq!(req.first_party.is_some(), matches!(req.url.as_str(),
+                "https://example.test/default" | "https://example.test/clone" | "https://example.test/xhr"));
+            Some(ScriptResponse {
+                status: 200,
+                headers: vec![
+                    ("Access-Control-Allow-Origin".into(), "https://example.test".into()),
+                    ("Access-Control-Allow-Credentials".into(), "true".into()),
+                ],
+                ..ScriptResponse::default()
+            })
+        });
+        runtime.set_first_party_cookies(alloc::sync::Arc::new(Jar));
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            window.view = document.cookie;
+            fetch('/default').then(r => window.normal = r.ok);
+            fetch('/omit', {credentials:'omit'}).then(r => window.omit = r.ok);
+            const copy = new Request('/clone', {credentials:'include'}).clone();
+            fetch(copy).then(r => window.copyOK = copy.credentials === 'include' && r.ok);
+            fetch('https://example.test:444/other', {credentials:'include'}).then(r => window.other = r.ok);
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/xhr', false); xhr.send();
+            window.xhrOK = xhr.status === 200;
+            try { new Request('/bad', {credentials:'invalid'}); } catch(e) { window.construct = e.name; }
+            fetch('/bad', {credentials:'invalid'}).catch(e => window.rejected = e.name);
+            fetch('/bad', {get credentials(){throw new Error('test');}}).catch(e => window.getter = e.message);
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("view").to_js_string(), "a=1");
+        for key in ["normal", "omit", "copyOK", "other", "xhrOK"] {
+            assert!(win.get_property(key).to_boolean(), "{key}");
+        }
+        for key in ["construct", "rejected"] {
+            assert_eq!(win.get_property(key).to_js_string(), "TypeError", "{key}");
+        }
+        assert_eq!(win.get_property("getter").to_js_string(), "test");
     }
 
     #[test]

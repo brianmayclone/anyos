@@ -196,6 +196,30 @@ fn doc_property_hook(_data: *mut u8, key: &str, value: &libjs::JsValue) {
     });
 }
 
+/// The host supplies a filtered document view. Request-only values never
+/// enter a JS object, and the original document URL stays host-owned.
+pub(super) fn install_session_cookie(doc: &JsValue) {
+    let JsValue::Object(obj) = doc else { return };
+    let mut obj = obj.borrow_mut();
+    obj.set_hook = None;
+    obj.properties.insert("cookie".into(), Property::accessor(
+        Some(native_fn("get cookie", |vm, _| {
+            let value = get_bridge(vm)
+                .and_then(|b| b.http_get.as_ref()?.first_party.as_ref())
+                .map(|session| session.document(None))
+                .unwrap_or_default();
+            JsValue::String(value)
+        })),
+        Some(native_fn("set cookie", |vm, args| {
+            let value = arg_string(args, 0);
+            if let Some(session) = get_bridge(vm).and_then(|b| b.http_get.as_ref()?.first_party.as_ref()) {
+                session.document(Some(&value));
+            }
+            JsValue::Undefined
+        })),
+    ));
+}
+
 fn queue_navigation(vm: &mut Vm, url: String, replace: bool) -> JsValue {
     if url.is_empty() || url == "undefined" {
         return JsValue::Undefined;
