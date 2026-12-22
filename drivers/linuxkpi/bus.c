@@ -12,6 +12,8 @@
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/pci.h>
+#include <linux/pm.h>
+#include <linux/suspend.h>
 #undef resource
 #undef pci_save_state
 #undef pci_restore_state
@@ -30,6 +32,7 @@ struct _device {
 	struct pci_map map[6];
 	uint32_t saved[16];
 	bool has_saved;
+	int steps; /* taken towards sleep */
 	size_t rom_bytes;
 };
 static struct devclass classes[16] = { { "root" }, { "pci" }, { "function" } };
@@ -457,6 +460,45 @@ void bus_probe(void)
 	for (size_t i = 0; i < nitems(waiting) && waiting[i] != NULL; i++)
 		probe_devices(waiting[i]);
 }
+/* ---- sleep without power ---- */
+
+/* All steps of Linux up to the point where its kernel would switch off. */
+static int suspend_card(void *context)
+{
+	struct pci_dev *pdev = context;
+	const struct dev_pm_ops *pm = pdev->pdrv->driver.pm;
+	int (*const steps[])(struct device *) = { pm->prepare, pm->suspend, pm->suspend_late, pm->suspend_noirq };
+	linux_set_current(curthread);
+	pm_suspend_target_state = PM_SUSPEND_MEM;
+	for (pdev->dev.bsddev->steps = 0; pdev->dev.bsddev->steps < (int)nitems(steps); pdev->dev.bsddev->steps++) {
+		int step = pdev->dev.bsddev->steps;
+		int error = steps[step] != NULL ? steps[step](&pdev->dev) : 0;
+		if (error != 0) {
+			printf("%s: step %d to suspend %s failed with %d\n", pdev->pdrv->name, step, pdev->path_name, error);
+			return error;
+		}
+	}
+	return 0;
+}
+/* Only what was suspended is resumed. A step that failed took itself back. */
+static void resume_card(void *context)
+{
+	struct pci_dev *pdev = context;
+	const struct dev_pm_ops *pm = pdev->pdrv->driver.pm;
+	int (*const steps[])(struct device *) = { NULL, pm->resume, pm->resume_early, NULL };
+	int done = pdev->dev.bsddev->steps;
+	linux_set_current(curthread);
+	for (int step = done - 1; step >= 0; step--) {
+		int error = steps[step] != NULL ? steps[step](&pdev->dev) : 0;
+		if (error != 0)
+			printf("%s: step %d to resume %s failed with %d\n", pdev->pdrv->name, step, pdev->path_name, error);
+	}
+	if (done > 0 && pm->complete != NULL)
+		(pm->complete)(&pdev->dev); /* not the macro */
+	pm_suspend_target_state = PM_SUSPEND_ON;
+	printf("%s: %s is back\n", pdev->pdrv->name, pdev->path_name);
+}
+
 static void probe_devices(struct pci_driver *driver)
 {
 	int count = 0;
@@ -479,6 +521,8 @@ static void probe_devices(struct pci_driver *driver)
 			pci_dev_put(pdev);
 			continue;
 		}
+		if (driver->driver.pm != NULL && driver->driver.pm->suspend != NULL && driver->driver.pm->resume != NULL)
+			ak_power(&dev->pci, suspend_card, resume_card, pdev);
 		count++;
 	}
 	printf("%s: %d devices\n", driver->name, count);
@@ -488,6 +532,7 @@ void linux_pci_unregister_driver(struct pci_driver *driver)
 	for (device_t dev = functions; dev != NULL; dev = dev->next) {
 		struct pci_dev *pdev = dev->softc;
 		if (pdev != NULL && pdev->pdrv == driver) {
+			ak_power(&dev->pci, NULL, NULL, NULL);
 			driver->remove(pdev);
 			dev->softc = NULL;
 			lkpi_devres_release_free_list(&pdev->dev);

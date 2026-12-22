@@ -168,6 +168,8 @@ static void threads(void)
 	start = jiffies;
 	schedule_timeout_uninterruptible(20);
 	CHECK(jiffies - start >= 18);
+	uint64_t before = ktime_get_raw_ns(), between = local_clock();
+	CHECK(before <= between && between <= ktime_get_raw_ns());
 
 	ww_mutex_init(&contended, &contended_class);
 	atomic_set(&done, 0);

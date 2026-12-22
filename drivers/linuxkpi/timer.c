@@ -12,6 +12,7 @@ volatile int ticks; /* only read by code for hung user accesses */
 int cold;
 
 unsigned long anyos_jiffies(void) { return ak_time_ns() / 1000000; }
+uint64_t anyos_local_clock(void) { return ak_time_ns(); }
 static sbintime_t now(void) { return nstosbt(ak_time_ns()); }
 
 void nanouptime(struct timespec *ts)

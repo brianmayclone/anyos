@@ -2,7 +2,7 @@
 //! Which devices can lose their power and be brought back. A computer only
 //! suspends to RAM if every device in use is listed here. Otherwise it stays
 //! in the lighter sleep that keeps the devices running.
-use super::{audio, gpu, hal, network, pci, storage, usb};
+use super::{audio, gpu, hal, module, network, pci, storage, usb};
 use crate::sync::spinlock::Spinlock;
 use alloc::{string::String, vec::Vec};
 
@@ -84,6 +84,16 @@ fn restart_e1000() {
     }
 }
 
+/// Cards whose driver is a module that knows how to do this. They are not in
+/// the device list.
+static MODULES: Ops = Ops {
+    name: "driver modules",
+    early: module::power::early,
+    stop: module::power::ready,
+    late: module::power::late,
+    ..PASSIVE
+};
+
 pub(crate) struct Set(Vec<&'static Ops>);
 
 impl Set {
@@ -106,7 +116,11 @@ impl Set {
             // A device that may write to memory belongs to somebody. A display
             // that only the firmware has set up would stay dark.
             let used = d.class_code == 3 || pci::pci_config_read16(at.0, at.1, at.2, 4) & 4 != 0;
-            if used && !bound.contains(&at) {
+            if module::power::covers(at) {
+                if !set.iter().any(|o: &&Ops| core::ptr::eq(*o, &MODULES)) {
+                    set.push(&MODULES);
+                }
+            } else if used && !bound.contains(&at) {
                 return Err(alloc::format!(
                     "{:04x}:{:04x} class {:02x}{:02x}",
                     d.vendor_id, d.device_id, d.class_code, d.subclass

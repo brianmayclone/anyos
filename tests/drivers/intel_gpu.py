@@ -29,7 +29,7 @@ import time
 import zlib
 
 from intel_commands import ENGINES, Engine
-from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, SET_IRQS, VERSION, WRITE, answer
+from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, VERSION, WRITE, answer
 
 MIB = 1 << 20
 REGISTERS, GTT = 8 * MIB, 8 * MIB
@@ -96,7 +96,7 @@ class Monitor:
 
 class Registers:
     def __init__(self, panel):
-        self.values = {0x42000: 0xF8000000,  # fuses of all power wells are read
+        self.values = {0x42000: 0xFE000000,  # fuses of all power wells are read
                        0x9120: 0x02000000 | 7 << 20,
                        0xC4000: 0 if panel else 1 << 21,  # port B is plugged in
                        0x64000: 0x91 if panel else 0x90,  # port A: display found, idle, four lanes
@@ -229,7 +229,7 @@ class Registers:
 class Graphics:
     """The PCI function"""
     def __init__(self, ident, trace, panel):
-        self.trace = trace
+        self.trace, self.panel, self.resets = trace, panel, 0
         self.registers = Registers(panel)
         self.shared = {}
         for bar, bytes_ in ((0, BARS[0]), (2, BARS[2])):
@@ -253,6 +253,23 @@ class Graphics:
         c[0x40:0x4E] = struct.pack("<BBHIIH", 5, 0xD0, 0x80, 0, 0, 0)  # MSI, 64-bit address
         c[0xD0:0xD8] = struct.pack("<BBHHH", 1, 0, 3, 8, 0)  # power management
         self.config = c
+
+    def reset(self):
+        """The power was gone. Only what the model counts for its report stays."""
+        old = self.registers
+        self.resets += len(old.values) > 20  # the first ones find nothing to lose
+        self.registers = Registers(self.panel)
+        self.registers.reads = old.reads
+        self.registers.engines = {base: Engine(self, base) for base in ENGINES}
+        for base, engine in old.engines.items():
+            new = self.registers.engines[base]
+            new.done, new.skipped = engine.done, engine.skipped
+        self.table[REGISTERS:] = bytes(GTT)
+        self.config[4:6] = bytes(2)
+        self.config[0x42:0x4E] = struct.pack("<HIIH", 0x80, 0, 0, 0)
+        self.config[0xD4:0xD6] = struct.pack("<H", 8)
+        self.config_write(0x10, bytes(0x14))
+        self.raised = False
 
     def config_write(self, at, data):
         for i, value in enumerate(data):
@@ -366,6 +383,9 @@ class Graphics:
             if index == 1 and flags & 0x20:
                 self.irq = fds[0] if flags & 4 and fds else None
             return b""
+        if command == RESET:
+            self.reset()
+            return b""
         if command == DMA_MAP:
             _, flags, offset, address, size = struct.unpack_from("<IIQQQ", body)
             if fds:
@@ -408,6 +428,8 @@ def main():
         args.trace.close()
     if args.picture:
         device.picture(args.picture)
+    if device.resets:
+        print(f"lost its state {device.resets} times")
     v = device.registers.values
     if v.get(0xC8250, 0) >> 31 and v.get(0xC8254):
         print(f"backlight: {100 * v.get(0xC8258, 0) / v[0xC8254]:.0f}%")

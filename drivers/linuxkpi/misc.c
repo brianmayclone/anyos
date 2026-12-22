@@ -227,6 +227,10 @@ static bool may_touch(uintptr_t user, size_t bytes, int write)
 uint64_t tsc_freq;
 int power_profile_get_state(void) { return POWER_PROFILE_PERFORMANCE; }
 suspend_state_t pm_suspend_target_state = PM_SUSPEND_ON;
+uint32_t acpi_target_system_state(void)
+{
+	return pm_suspend_target_state == PM_SUSPEND_MEM ? ACPI_STATE_S3 : ACPI_STATE_S0;
+}
 
 /* Without AML the firmware offers no methods for the card. */
 ACPI_HANDLE bsd_acpi_get_handle(device_t dev) { return NULL; }

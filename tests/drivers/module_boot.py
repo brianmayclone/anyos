@@ -5,13 +5,16 @@ The image holds the kernel, the given modules and their list, no user space.
 Without --module one of the tests below is built and used.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +42,7 @@ def compile_test(work, name):
     return module
 
 
-def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=()):
+def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=(), sleep=None):
     sysroot = work / "sysroot"
     store = sysroot / "System/Drivers/modules"
     store.mkdir(parents=True)
@@ -53,6 +56,7 @@ def build_image(work, build, modules, files, brightness=None, client=None, root=
     subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
                     "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none",
                     *([f"-DBRIGHTNESS={brightness}"] if brightness else []),
+                    *([f"-DSLEEP={sleep}"] if sleep else []),
                     *(["-DLINUX"] if client else []), ROOT / "tests/drivers/idle.S",
                     "-o", console], check=True)
     if client:
@@ -78,6 +82,22 @@ def build_image(work, build, modules, files, brightness=None, client=None, root=
     return image
 
 
+def wake(path):
+    """Wait until the computer is suspended and wake it a second later."""
+    with socket.socket(socket.AF_UNIX) as s:
+        while True:
+            try:
+                s.connect(str(path))
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                time.sleep(.05)
+        s.sendall(b'{"execute":"qmp_capabilities"}\n')
+        for line in s.makefile():
+            if json.loads(line).get("event") == "SUSPEND":
+                time.sleep(1)
+                s.sendall(b'{"execute":"system_wakeup"}\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build", type=Path, default=ROOT / "build")
@@ -90,6 +110,8 @@ def main():
     parser.add_argument("--memory", type=int, default=2048, help="MiB")
     parser.add_argument("--shared-memory", action="store_true", help="for devices served over vfio-user")
     parser.add_argument("--brightness", type=int, help="Percent that a program in the guest asks for")
+    parser.add_argument("--sleep", type=int, metavar="SECONDS",
+                        help="suspend to RAM after this time, wake up and run the program again")
     parser.add_argument("--client", type=Path, help="C file of a Linux program to run, without a C library")
     parser.add_argument("--root", type=Path, help="Linux root directory for the guest")
     parser.add_argument("--run", action="append", default=[], metavar="COMMAND",
@@ -105,6 +127,8 @@ def main():
         if not args.root:
             parser.error("--run needs --root")
         args.client = args.client or ROOT / "tests/drivers/run_client.c"
+    if not args.expect and args.sleep:
+        args.expect = r"is back[\s\S]*awake after[\s\S]*CLIENT PASS"
     if not args.expect:
         args.expect = r"MODTEST PASS[\s\S]*CLIENT PASS" if args.client else "MODTEST PASS"
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Kernel module")
@@ -114,7 +138,7 @@ def main():
         work = Path(work)
         modules = args.module or [compile_test(work, args.test)]
         image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
-                            args.root, args.run)
+                            args.root, args.run, args.sleep)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
                    "-m", str(args.memory), "-machine", "q35", "-display", "none", "-vga", "std",
                    "-nic", "none", "-no-reboot", "-serial", f"file:{args.log.resolve()}",
@@ -128,10 +152,15 @@ def main():
             command += ["-device", device]
         for table in args.acpi:
             command += ["-acpitable", f"file={table}"]
+        monitor = work / "qmp"
+        if args.sleep:
+            command += ["-qmp", f"unix:{monitor},server=on,wait=off"]
         attach = vm_preview.standalone_monitor(command)
         start = time.monotonic()
         with vm_process(command) as vm:
             attach(vm, args.log)
+            if args.sleep:
+                threading.Thread(target=wake, args=(monitor,), daemon=True).start()
             result = "timeout"
             while time.monotonic() - start < args.timeout:
                 text = args.log.read_text(errors="replace")

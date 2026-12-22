@@ -73,7 +73,9 @@ Listed so far: AHCI, NVMe, xHCI with its devices, Intel HDA, Intel E1000 and
 of them have been run in QEMU only. USB devices are found again after waking,
 so a mounted USB disk prevents S3.
 A display that only the firmware has set up is not enough, so notebooks
-still use the lighter sleep. A computer that did not wake twice in a row uses
+still use the lighter sleep. The exception is a display whose driver is a module
+that registers with `ak_power`, such as i915. That has only been run against a
+[register model](../../docs/gpu-initialisierung.md#schlaf). A computer that did not wake twice in a row uses
 the lighter sleep until the next version (`/System/sleep.unfinished`).
 
 The lighter sleep keeps memory and devices powered (S0). Applications stand

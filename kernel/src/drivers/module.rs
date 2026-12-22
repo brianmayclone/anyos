@@ -8,6 +8,7 @@
 mod image;
 pub(crate) mod device;
 mod services;
+pub(crate) use services::power;
 mod window;
 
 use crate::memory::{

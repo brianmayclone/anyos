@@ -265,6 +265,27 @@ Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.
 
+#### Schlaf
+
+Ein Modul meldet mit `ak_power` zwei Funktionen für seine Karte an. Vor dem
+Schlaf ohne Strom (S3) legt der Kernel die Karte damit schlafen, danach weckt er
+sie, auch wenn der Schlaf nicht zustande kam. Für Linux-Treiber ruft die Schicht
+deren eigene Schritte auf (`dev_pm_ops`). Ohne Anmeldung bleibt der Rechner im
+leichteren Schlaf.
+
+```bash
+python3 tests/drivers/intel_gpu.py --socket /tmp/gpu.sock --panel --picture build/gpu.png &
+python3 tests/drivers/module_boot.py --module build/amdgpu/i915.mod --memory 3072 \
+    --shared-memory --client tests/drivers/gpu_client.c --sleep 6 --brightness 60 \
+    --device '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"/tmp/gpu.sock"}}' \
+    --log build/sleep.log
+```
+
+Die Nachbildung verliert dabei alle Register und die Adresstabelle. Danach
+stehen Testbild und Helligkeit wieder wie zuvor, und das Programm besteht ein
+zweites Mal. Offen sind echte Hardware, ein Programm, das während des Schlafs
+auf der Karte rechnet, und amdgpu.
+
 #### Zugriff für Programme
 
 Meldet ein Modul Gerätedateien an, erscheinen sie für Linux-Programme in LXE

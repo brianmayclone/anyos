@@ -103,6 +103,8 @@ class Build:
                       "-include", "linux/kconfig.h"]
         self.base += [f"-I{f}" for f in folders]
         self.base += [f"-ffile-prefix-map={out}=.", f"-ffile-prefix-map={ROOT}=."]
+        # A new one may take the place of a header that objects were made from.
+        self.own_headers = sorted(str(h) for f in (GLUE, SHARED) for h in (f / "include").rglob("*.h"))
         self.integer = "-msoft-float -mno-mmx -mno-sse -mno-avx".split()
 
     def generate(self):
@@ -244,7 +246,7 @@ class Build:
         o = self.out / "objects" / part / (source.name + ".o")
         o.parent.mkdir(parents=True, exist_ok=True)
         depends, made = Path(f"{o}.d"), Path(f"{o}.flags")
-        wanted = "\n".join([str(source), *flags])
+        wanted = "\n".join([str(source), *flags, *self.own_headers])
         if o.exists() and depends.exists() and made.exists() and made.read_text() == wanted:
             names = depends.read_text().replace("\\\n", " ").split(":", 1)[1].split()
             if all(changed(n) < o.stat().st_mtime for n in names):

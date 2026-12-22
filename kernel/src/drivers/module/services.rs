@@ -39,7 +39,7 @@ exports! {
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
-    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi ak_backlight
+    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -520,6 +520,75 @@ unsafe extern "C" fn ak_acpi(signature: *const [u8; 4], n: u32, bytes: *mut usiz
     }
     p
 }
+
+// ---- sleep without power ----
+
+/// Cards of modules in a sleep that switches the devices off.
+pub(crate) mod power {
+    use super::*;
+
+    type Suspend = extern "C" fn(*mut c_void) -> i32;
+    type Resume = extern "C" fn(*mut c_void);
+    #[derive(Clone, Copy)]
+    struct Card {
+        at: (u8, u8, u8),
+        suspend: Suspend,
+        resume: Resume,
+        context: usize,
+    }
+    static CARDS: Spinlock<Vec<Card>> = Spinlock::new(Vec::new());
+    /// Those that were told to suspend, and whether all of them did
+    static ASLEEP: Spinlock<(Vec<Card>, bool)> = Spinlock::new((Vec::new(), true));
+
+    pub(super) unsafe extern "C" fn ak_power(
+        p: *const Pci, suspend: Option<Suspend>, resume: Option<Resume>, context: *mut c_void,
+    ) -> i32 {
+        let at = ((*p).bus, (*p).slot, (*p).function);
+        let mut cards = CARDS.lock();
+        cards.retain(|c| c.at != at);
+        if let Some((suspend, resume)) = suspend.zip(resume) {
+            if cards.try_reserve(1).is_err() {
+                return 0;
+            }
+            cards.push(Card { at, suspend, resume, context: context as usize });
+        }
+        1
+    }
+
+    pub(crate) fn covers(at: (u8, u8, u8)) -> bool {
+        CARDS.lock().iter().any(|c| c.at == at)
+    }
+
+    pub(crate) fn early() {
+        let cards = CARDS.lock().clone();
+        let mut told = Vec::new();
+        let mut ready = true;
+        for card in cards {
+            let code = (card.suspend)(card.context as *mut c_void);
+            told.push(card);
+            if code != 0 {
+                let (bus, slot, function) = card.at;
+                crate::serial_println!("[sleep] {:02x}:{:02x}.{} did not suspend: {}", bus, slot, function, code);
+                ready = false;
+                break;
+            }
+        }
+        *ASLEEP.lock() = (told, ready);
+    }
+
+    /// Runs on the last processor, so nobody holds the lock.
+    pub(crate) fn ready() -> bool {
+        ASLEEP.lock().1
+    }
+
+    pub(crate) fn late() {
+        let (cards, _) = core::mem::replace(&mut *ASLEEP.lock(), (Vec::new(), true));
+        for card in cards.iter().rev() {
+            (card.resume)(card.context as *mut c_void);
+        }
+    }
+}
+use power::ak_power;
 
 // ---- brightness ----
 

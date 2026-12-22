@@ -45,7 +45,7 @@
 	absent tty_checkoutq, tty_putchar, uiomove, vm_mmap_object
 	absent vm_object_set_memattr, vm_page_getfake, vm_page_iter_limit_init, vm_page_replace
 	absent vm_page_updatefake, vm_page_valid, vm_pager_allocate, vn_fill_kinfo_vnode
-	absent acpi_target_system_state, debugfs_create_str, lim_cur_proc
+	absent debugfs_create_str, lim_cur_proc
 	absent vm_mmap_to_errno, vm_object_reference
 	absent vm_page_iter_init, rman_get_end, rman_get_start
 
