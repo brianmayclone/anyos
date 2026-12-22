@@ -1910,6 +1910,11 @@ impl Display {
                     send(fd, &out)?;
                 }
             }
+            protocol::XINERAMA => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());
+                send(fd, &protocol::xinerama(seq, b, valid, self.desktop.screen))?;
+            }
             protocol::randr::OPCODE => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());

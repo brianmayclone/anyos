@@ -73,6 +73,7 @@ pub(super) fn setup_success(base: u32, (w, h): (u32, u32), dpi: u32) -> [u8; 184
 pub(super) const PRESENT: u8 = 151;
 pub(super) const XFIXES: u8 = 152;
 pub(super) const BIG_REQUESTS: u8 = 153;
+pub(super) const XINERAMA: u8 = 157;
 pub(super) const MAX_REQUEST_WORDS: u32 = 512 * 1024;
 const SELECTION_NOTIFY: u8 = 92;
 const BAD_REGION: u8 = 180;
@@ -80,9 +81,9 @@ const BAD_REGION: u8 = 180;
 pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
     use super::{glx, xi};
     if b[0] == 99 && b.len() == 4 {
-        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension";
+        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA";
         let mut out = reply(seq, names.len());
-        out[1] = 7;
+        out[1] = 8;
         out[32..32 + names.len()].copy_from_slice(names);
         return out;
     }
@@ -98,7 +99,57 @@ pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
         b"XInputExtension" => out[8..12].copy_from_slice(&[1, xi::OPCODE, 100, xi::ERR]),
         b"Generic Event Extension" => out[8..12].copy_from_slice(&[1, xi::GE, 0, 0]),
         b"RANDR" => out[8..12].copy_from_slice(&[1, randr::OPCODE, randr::EVENT, randr::ERROR]),
+        b"XINERAMA" => out[8..12].copy_from_slice(&[1, XINERAMA, 0, 0]),
         _ => {}
+    }
+    out
+}
+
+/// Xinerama 1.1 exposes the same logical monitor as the private RandR root.
+/// A client can request fresh geometry after a display or DPI change.
+pub(super) fn xinerama(seq: u16, b: &[u8], valid: bool, (w, h): (u32, u32)) -> Vec<u8> {
+    let minor = b.get(1).copied().unwrap_or(0);
+    let fail = |code, value| {
+        let mut out = error(seq, code, XINERAMA, value);
+        put16(&mut out, 8, minor as u16);
+        out.to_vec()
+    };
+    let bytes = match minor {
+        0..=2 => 8,
+        3 => 12,
+        4 | 5 => 4,
+        _ => return fail(1, 0),
+    };
+    if b.len() != bytes {
+        return fail(16, 0);
+    }
+    if (1..=3).contains(&minor) && !valid {
+        return fail(3, id(b, 4));
+    }
+    let mut out = reply(seq, if minor == 5 { 8 } else { 0 });
+    match minor {
+        0 => {
+            put16(&mut out, 8, 1);
+            put16(&mut out, 10, 1);
+        }
+        1 | 2 => {
+            out[1] = 1;
+            put32(&mut out, 8, id(b, 4));
+        }
+        3 => {
+            if id(b, 8) != 0 {
+                return fail(2, id(b, 8));
+            }
+            put32(&mut out, 8, w);
+            put32(&mut out, 12, h);
+            put32(&mut out, 16, id(b, 4));
+        }
+        4 => put32(&mut out, 8, 1),
+        _ => {
+            put32(&mut out, 8, 1);
+            put16(&mut out, 36, w.min(u16::MAX as u32) as u16);
+            put16(&mut out, 38, h.min(u16::MAX as u32) as u16);
+        }
     }
     out
 }

@@ -634,6 +634,32 @@ fn randr_notifications_follow_the_selecting_window_and_actual_changes() {
 }
 
 #[test]
+fn xinerama_reports_one_live_root_and_validates_legacy_windows() {
+    let mut ext = req(98, 0, 16);
+    put16(&mut ext, 4, 8);
+    ext[8..].copy_from_slice(b"XINERAMA");
+    let opcode = protocol::XINERAMA;
+    assert_eq!(&protocol::query_extension(11, &ext)[8..12], &[1, opcode, 0, 0]);
+    let call = |m, n| protocol::xinerama(12, &req(opcode, m, n), false, (1366, 768));
+    assert_eq!(&call(0, 8)[8..12], &[1, 0, 1, 0]);
+    assert_eq!(id(&call(4, 4), 8), 1);
+    assert_eq!(call(1, 8)[1], 3);
+    assert_eq!(call(3, 8)[1], 16);
+    assert_eq!(call(6, 4)[1], 1);
+    for (w, h) in [(1366, 768), (3840, 2160)] {
+        let out = protocol::xinerama(12, &req(opcode, 5, 4), false, (w, h));
+        assert_eq!((out.len(), id(&out, 4), id(&out, 8)), (40, 2, 1));
+        assert_eq!((id(&out, 32), word(&out, 36), word(&out, 38)), (0, w as u16, h as u16));
+    }
+    let mut legacy = req(opcode, 3, 12);
+    put32(&mut legacy, 4, 1);
+    let out = protocol::xinerama(12, &legacy, true, (1024, 768));
+    assert_eq!((id(&out, 8), id(&out, 12), id(&out, 16)), (1024, 768, 1));
+    put32(&mut legacy, 8, 1);
+    assert_eq!(protocol::xinerama(12, &legacy, true, (1024, 768))[1], 2);
+}
+
+#[test]
 fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let mut ext = req(98, 0, 20);
     put16(&mut ext, 4, 12);
@@ -641,9 +667,10 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4));
-    assert_eq!(names[1], 7);
+    assert_eq!(names[1], 8);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
     assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
+    assert_eq!(&names[110..119], b"\x08XINERAMA");
 
     let count = 256 * 256;
     let size = 28 + count * 4;
