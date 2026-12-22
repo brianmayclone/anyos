@@ -296,8 +296,32 @@ static unsigned launch_conditions(unsigned session, unsigned db) {
 
 #include "msi_cost.h"
 
+static unsigned resolve_source(unsigned session, const Unit *file) {
+    if (!file)
+        return 1612;
+    unsigned attr = GetFileAttributesW(file);
+    if (attr == UINT32_MAX || (attr & 16))
+        return 1612;
+    unsigned end = 0;
+    for (unsigned i = 0; file[i]; ++i)
+        if (file[i] == 92 || file[i] == '/')
+            end = i + 1;
+    if (!end)
+        return 1612;
+    Unit *directory = allocate((end + 1) * sizeof(Unit));
+    if (!directory)
+        return NO_MEMORY;
+    for (unsigned i = 0; i < end; ++i)
+        directory[i] = file[i] == '/' ? 92 : file[i];
+    unsigned result = MsiSetPropertyW(session, L"SourceDir", directory);
+    discard(directory);
+    return result;
+}
+
 static unsigned validate_ui_action(unsigned session, unsigned db, struct Database *package,
                                    struct Session *state, const Unit *name) {
+    if (same_property(name, L"ResolveSource"))
+        return resolve_source(session, state->source_file);
     if (same_property(name, L"CostInitialize"))
         return cost_initialize(session, package, state);
     if (same_property(name, L"FileCost"))

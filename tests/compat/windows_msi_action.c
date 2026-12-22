@@ -56,6 +56,12 @@ void mainCRTStartup(void) {
     if (MsiSetPropertyW(package, L"ProductID", L"existing") ||
         MsiDoActionW(package, L"ValidateProductID"))
         ExitProcess(19);
+    Unit source[260];
+    unsigned source_len = 260;
+    if (MsiDoActionW(package, L"ResolveSource") ||
+        MsiGetPropertyW(package, L"SourceDir", source, &source_len) ||
+        source_len != 3 || source[0] != 'C' || source[1] != ':' || source[2] != 92)
+        ExitProcess(22);
     if (MsiDoActionW(package, L"FileCost") != 1603)
         ExitProcess(20);
     for (unsigned i = 0; i < 2; ++i) {

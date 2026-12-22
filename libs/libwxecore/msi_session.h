@@ -17,6 +17,7 @@ struct Session {
     struct Stream properties;
     struct Override *changes, *directories;
     struct CostPlan *cost;
+    Unit *source_file;
     unsigned storage, revision, script_mode, invoked;
 };
 static void free_overrides(struct Override *head) {
@@ -39,6 +40,7 @@ static void release_session(struct Session *session) {
     free_overrides(session->changes);
     free_overrides(session->directories);
     discard(session->cost);
+    discard(session->source_file);
     discard(session->properties.p);
     discard(session);
 }
@@ -73,6 +75,7 @@ static unsigned open_session(struct Database *db, unsigned *out) {
     return finish(status);
 }
 
+IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
 unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     if (!out || !file || !*file)
         return INVALID;
@@ -81,7 +84,26 @@ unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     unsigned result = load_storage(file, &db);
     if (result)
         return result;
-    return open_session(db, out);
+    unsigned handle;
+    result = open_session(db, &handle);
+    if (result)
+        return result;
+    // Keep a private absolute path. Later working-directory or property
+    // changes must not redirect a source availability check.
+    Unit *path = allocate(32768 * sizeof(Unit));
+    if (!path) {
+        MsiCloseHandle(handle);
+        return NO_MEMORY;
+    }
+    unsigned n = GetFullPathNameW(file, 32768, path, NULL);
+    lock_slots();
+    struct Slot *s = lookup(handle, SESSION);
+    if (!s || !n || n >= 32768)
+        discard(path);
+    else
+        s->session->source_file = path;
+    *out = handle;
+    return finish(s ? 0 : BAD_HANDLE);
 }
 
 unsigned API MsiGetActiveDatabase(unsigned handle) {
@@ -243,6 +265,8 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
         value = change->text;
         while (*value++)
             ;
+    } else if (session->source_file && same_property(name, L"OriginalDatabase")) {
+        value = session->source_file;
     } else if (standard) {
         value = standard;
     } else {
