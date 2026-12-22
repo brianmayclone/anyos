@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // PE32 local-server smoke test. Put both programs at C:\ and run localtest.exe.
-// No registry entries, ROT, surrogate or in-process fallback.
+// Both class and item moniker activation. No registry entries or remote machine.
 #include <stddef.h>
 #include <stdint.h>
 typedef uint32_t U;
@@ -34,6 +34,19 @@ API __declspec(noreturn) void ExitProcess(U);
 API U CoInitializeEx(void *, U);
 API void CoUninitialize(void);
 API U CoGetClassObject(const GUID *, U, void *, const GUID *, Obj **);
+typedef struct Rot Rot;
+struct Rot {
+    const struct {
+        void *query, *add;
+        U (CALL *release)(Rot *);
+        U (CALL *publish)(Rot *, U, Obj *, Obj *, U *);
+        U (CALL *revoke)(Rot *, U);
+        U (CALL *running)(Rot *, Obj *);
+        U (CALL *get)(Rot *, Obj *, Obj **);
+    } *v;
+};
+API U GetRunningObjectTable(U, Rot **);
+API U CreateItemMoniker(const uint16_t *, const uint16_t *, Obj **);
 #ifdef CLIENT
 static const U contexts[COUNT] = {CLSCTX_LOCAL_SERVER, 5, 0x15, 0x17};
 static U activate(const GUID *idClass, U context) {
@@ -64,13 +77,53 @@ static U activate(const GUID *idClass, U context) {
         return 25;
     return 0;
 }
+static Obj *disconnect_proxy;
+static U inspect_item(void) {
+    Rot *rot;
+    Obj *item, *o = NULL, *identity = NULL;
+    if (GetRunningObjectTable(0, &rot) || CreateItemMoniker(NULL, L"WXE-RUNNING", &item))
+        return 31;
+    if (rot->v->running(rot, item)) return 32;
+    for (U i = 0; i < 2; ++i) {
+        U hr = rot->v->get(rot, item, &o);
+        if (hr || !o) return hr ? hr : 33;
+        if (o->v->query(o, &unknown, &identity) || o != identity) return 34;
+        identity->v->release(identity);
+        o->v->release(o);
+    }
+    item->v->release(item);
+    if (CreateItemMoniker(L"!", L"wxe-other", &item)) return 35;
+    if (rot->v->running(rot, item) != 1 || rot->v->get(rot, item, &o) != 0x800401e3 || o)
+        return 36;
+    item->v->release(item);
+    // A weak publication must survive the first Release if a second
+    // external reference is still alive. The final one retires both aliases.
+    Obj *a, *b;
+    if (CreateItemMoniker(L"!", L"wxe-weak", &item) ||
+        rot->v->get(rot, item, &a) || rot->v->get(rot, item, &b)) return 41;
+    a->v->release(a);
+    if (rot->v->running(rot, item)) return 42;
+    b->v->release(b);
+    item->v->release(item);
+    if (CreateItemMoniker(NULL, L"wxe-disconnect", &item) ||
+        rot->v->get(rot, item, &disconnect_proxy) || !disconnect_proxy) return 50;
+    item->v->release(item);
+    rot->v->release(rot);
+    return 0;
+}
 static U run(void) {
+    U status = inspect_item();
+    if (status) return status;
     GUID id = cls;
     for (U i = 0; i < COUNT; ++i, ++id.a) {
         U hr = activate(&id, contexts[i]);
         if (hr)
             return hr;
     }
+    Obj *test = NULL;
+    if (disconnect_proxy->v->query(disconnect_proxy, &unknown, &test) != 0x800401fd || test)
+        return 51;
+    disconnect_proxy->v->release(disconnect_proxy);
     return 0;
 }
 #else
@@ -87,9 +140,20 @@ API U GetExitCodeProcess(U, U *);
 API U CloseHandle(U);
 static U owner;
 static volatile U created;
-static Obj server, object;
+API U CoDisconnectObject(Obj *, U);
+static Obj server, object, weak, disconnect;
+static Rot *registry;
+static Obj *alias;
+static U reentered;
 static U CALL add(Obj *o) { return ++o->refs; }
-static U CALL release(Obj *o) { return --o->refs; }
+static U CALL release(Obj *o) {
+    U n = --o->refs;
+    if (o == &weak && n == 1 && alias) {
+        if (registry->v->running(registry, alias) != 1) ExitProcess(48);
+        ++reentered;
+    }
+    return n;
+}
 static int same(const GUID *x, const GUID *y) {
     for (U i = 0; i < sizeof *x; i++)
         if (((const uint8_t *)x)[i] != ((const uint8_t *)y)[i])
@@ -114,6 +178,7 @@ static U CALL create(Obj *o, Obj *outer, const GUID *id, Obj **out) {
         return 0x80040110;
     if (GetCurrentThreadId() != owner || o != &server)
         return 0x8001010e;
+    if (!created && CoDisconnectObject(&disconnect, 0)) return 0x80004005;
     ++created;
     return query(&object, id, out);
 }
@@ -123,7 +188,7 @@ static U CALL lock(Obj *o, U enabled) {
     return 0;
 }
 static const Vtbl fv = {query, add, release, create, lock}, uv = {query, add, release, NULL, NULL};
-static Obj server = {&fv, 1}, object = {&uv, 1};
+static Obj server = {&fv, 1}, object = {&uv, 1}, weak = {&uv, 1}, disconnect = {&uv, 1};
 static U pump(void) {
     static U si[17] = {68};
     static char line[] = "C:\\localclient.exe";
@@ -158,7 +223,40 @@ static U run(void) {
         if (hr || !cookies[i])
             return hr ? hr : 11;
     }
+    Rot *rot;
+    Obj *name;
+    U key;
+    if (GetRunningObjectTable(0, &rot) || CreateItemMoniker(L"!", L"wxe-running", &name) ||
+        rot->v->publish(rot, 1, &object, name, &key)) return 30;
+    registry = rot;
+    Obj *weak_name;
+    U weak_cookie, other;
+    if (CreateItemMoniker(L"!", L"wxe-weak", &weak_name) ||
+        CreateItemMoniker(L"!", L"wxe-alias", &alias) ||
+        rot->v->publish(rot, 0, &weak, weak_name, &weak_cookie) ||
+        rot->v->publish(rot, 0, &weak, alias, &other) || weak.refs != 3) return 43;
+    Obj *disconnect_name;
+    U disconnect_cookie;
+    if (CreateItemMoniker(L"!", L"wxe-disconnect", &disconnect_name) ||
+        rot->v->publish(rot, 0, &disconnect, disconnect_name, &disconnect_cookie)) return 52;
     U r = pump();
+    if (r) return r;
+    if (disconnect.refs != 1 || rot->v->running(rot, disconnect_name) != 1) return 53;
+    if (rot->v->publish(rot, 0, &disconnect, disconnect_name, &disconnect_cookie) ||
+        disconnect.refs != 2) return 54;
+    disconnect_name->v->release(disconnect_name); // registration lives until STA teardown
+    if (weak.refs != 1 || reentered != 1 || rot->v->running(rot, weak_name) != 1 ||
+        rot->v->running(rot, alias) != 1) return 44;
+    if (rot->v->publish(rot, 0, &weak, weak_name, &weak_cookie) ||
+        rot->v->revoke(rot, weak_cookie) || weak.refs != 1 || reentered != 2) return 45;
+    if (rot->v->publish(rot, 0, &weak, alias, &other) ||
+        CoDisconnectObject(&weak, 0) || weak.refs != 1 || reentered != 3) return 46;
+    weak_name->v->release(weak_name);
+    alias->v->release(alias);
+    alias = NULL;
+    if (rot->v->revoke(rot, key)) return 37;
+    name->v->release(name);
+    rot->v->release(rot);
     for (U i = 0; i < COUNT; ++i)
         if (CoRevokeClassObject(cookies[i]))
             return 16;
@@ -173,5 +271,8 @@ void mainCRTStartup(void) {
         ExitProcess(hr);
     U rc = run();
     CoUninitialize();
+#ifndef CLIENT
+    if (!rc && disconnect.refs != 1) ExitProcess(55);
+#endif
     ExitProcess(rc);
 }

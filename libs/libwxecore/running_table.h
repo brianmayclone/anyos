@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// No COM marshaler is available. Keep strong registrations visible only
-// to their originating apartment and principal. Use immutable WXE monikers
-// for comparisons so no application call ever runs under the table lock.
+// Apartment-local COM objects and PE32 STA item-moniker lookups.
+// The owner executes all callbacks. Only canonical names, tickets and
+// status codes cross the broker boundary.
 #ifdef _M_IX86
 void API GetSystemTimeAsFileTime(int64_t *);
 #else
@@ -15,6 +15,9 @@ typedef struct {
     Registration reg;
     LocalMoniker *name;
     int64_t changed;
+#ifdef _M_IX86
+    uint32_t publication, weak;
+#endif
 } RunningEntry;
 static RunningEntry running[MAX_CLASSES];
 static uint32_t running_sequence;
@@ -47,6 +50,150 @@ static RunningEntry *rot_find(uint32_t apt, uint32_t owner, LocalMoniker *name, 
     }
     return NULL;
 }
+#ifdef _M_IX86
+// Use the same comparison key as mk_equal. Never truncate a name or
+// identify an object by a hash. Unsupported names stay apartment-local.
+static u32 rot_key(LocalMoniker *name, u32 op) {
+    u32 n;
+    if (name->vt != mk_methods || name->kind != MK_ITEM ||
+        !(n = name->len - name->prefix) || n > 256)
+        return op == 11 ? 1 : 0x800401e3;
+    uint16_t key[256];
+    for (u32 i = 0; i < n; ++i)
+        key[i] = mk_unit(name, name->prefix + i);
+    return local_call(op, U(key), n * 2);
+}
+
+static u32 rot_remote(LocalMoniker *name, Object **out) {
+    static const Vtable vt = {proxy_query, proxy_add, proxy_release, NULL};
+    u32 ticket = rot_key(name, 10);
+    if (!ticket || ticket >> 31) return ticket ? ticket : 0x800401e3;
+    LocalProxy *p = malloc(sizeof *p);
+    if (!p) {
+        local_call(7, ticket, 0);
+        return 0x8007000e;
+    }
+    *p = (LocalProxy){{&vt}, ticket, 1, 0};
+    return proxy_wait(p, (void **)out);
+}
+
+// References acquired by a client outlive revocation of the name. Keep
+// each in its original STA until final proxy Release or client exit.
+typedef struct {
+    u32 ticket, apt, owner;
+    Object *obj;
+} RotLease;
+static RotLease leases[MAX_CLASSES];
+
+// A weak ROT registration still owns an IUnknown reference. Drop it when
+// the last WXE-marshaled connection goes away. Direct server-internal
+// Release calls are not observable; without a client the server must
+// Revoke, disconnect or leave its apartment. See IRunningObjectTable::Register.
+enum RotReason { ROT_LAST_CLIENT, ROT_DISCONNECT, ROT_SHUTDOWN };
+static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
+    Object *release[2 * MAX_CLASSES];
+    LocalMoniker *names[MAX_CLASSES];
+    u32 tickets[2 * MAX_CLASSES];
+    unsigned nr = 0, nn = 0, nt = 0;
+    enter();
+    for (RotLease *l = leases; l < leases + MAX_CLASSES; ++l) {
+        if (!l->ticket || l->apt != apt ||
+            (reason != ROT_SHUTDOWN && (l->owner != owner || l->obj != id))) continue;
+        if (reason == ROT_LAST_CLIENT) {
+            leave();
+            return;
+        }
+        release[nr++] = l->obj;
+        tickets[nt++] = l->ticket;
+        *l = (RotLease){0};
+    }
+    for (RunningEntry *e = running; e < running + MAX_CLASSES; ++e) {
+        Registration *r = &e->reg;
+        if (!r->cookie || r->apartment != apt ||
+            (reason != ROT_SHUTDOWN && (r->owner != owner || r->object != id)) ||
+            (reason == ROT_LAST_CLIENT && !e->weak)) continue;
+        if (e->publication) tickets[nt++] = e->publication;
+        names[nn++] = e->name;
+        e->publication = r->cookie = 0;
+        e->name = NULL;
+        Object *drop = detach(r);
+        if (drop) release[nr++] = drop;
+    }
+    __atomic_sub_fetch(&rot_count, nt, __ATOMIC_RELAXED);
+    leave();
+    // Invalidate all names before the first Release can call back into COM.
+    while (nt) local_call(5, tickets[--nt], 0);
+    while (nn) mk_release(names[--nn]);
+    while (nr) {
+        Object *o = release[--nr];
+        o->vt->release(o);
+    }
+}
+
+static int rot_release_clients(u32 apt, u32 owner) {
+    int handled = 0;
+    enter();
+    for (unsigned i = 0; i < MAX_CLASSES; ++i) {
+        RotLease held = leases[i];
+        if (!held.ticket || held.apt != apt || held.owner != owner) continue;
+        leave();
+        u32 action = local_call(3, held.ticket, 0);
+        enter();
+        if (!action || leases[i].ticket != held.ticket) continue;
+        leases[i] = (RotLease){0};
+        __atomic_sub_fetch(&rot_count, 1, __ATOMIC_RELAXED);
+        leave();
+        local_call(5, held.ticket, 0);
+        rot_cleanup(apt, owner, held.obj, ROT_LAST_CLIENT);
+        held.obj->vt->release(held.obj);
+        handled = 1;
+        enter();
+    }
+    leave();
+    return handled;
+}
+static int rot_pump(u32 apt, u32 owner) {
+    int handled = rot_release_clients(apt, owner);
+    enter();
+    for (RunningEntry *e = running; e < running + MAX_CLASSES; ++e) {
+        u32 pub = e->publication;
+        if (!pub || e->reg.readers || e->reg.apartment != apt || e->reg.owner != owner) continue;
+        ++e->reg.readers;
+        Object *obj = e->reg.object;
+        leave();
+        u32 ticket = local_call(12, pub, 0);
+        Object *identity = NULL;
+        u32 hr = 0;
+        if (ticket && !(ticket >> 31)) {
+            handled = 1;
+            hr = obj->vt->query(obj, &local_unknown, (void **)&identity);
+            if (!(hr >> 31) && (hr || !identity)) hr = 0x80004002;
+        } else ticket = 0;
+        enter();
+        --e->reg.readers;
+        if (!e->reg.cookie) hr = 0x800401e3;
+        Object *drop = detach(&e->reg);
+        if (ticket && !hr) {
+            RotLease *slot = leases;
+            while (slot != leases + MAX_CLASSES && slot->ticket) ++slot;
+            if (slot == leases + MAX_CLASSES) hr = 0x8007000e;
+            else {
+                *slot = (RotLease){ticket, apt, owner, identity};
+                __atomic_add_fetch(&rot_count, 1, __ATOMIC_RELAXED);
+                identity = NULL;
+            }
+        }
+        leave();
+        if (ticket && local_call(4, ticket, hr) && hr) local_call(5, ticket, 0);
+        if (drop) drop->vt->release(drop);
+        if (identity) identity->vt->release(identity);
+        enter();
+    }
+    leave();
+    return handled;
+}
+#endif
+
 static uint32_t API rot_register(RunningTable *t, uint32_t flags, Object *obj,
                                  LocalMoniker *name, uint32_t *cookie) {
     (void)t;
@@ -54,14 +201,39 @@ static uint32_t API rot_register(RunningTable *t, uint32_t flags, Object *obj,
     *cookie = 0;
     if (!obj || !name || (flags & ~3u)) return INVALID_ARG;
     if (flags & 2) return DENIED;
-    // Weak references require a marshaler to observe the last strong release.
-    if (!(flags & 1) || name->vt != mk_methods) return NOT_IMPL;
+    if (name->vt != mk_methods) return NOT_IMPL;
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr) return hr;
     int64_t now;
     GetSystemTimeAsFileTime(&now);
-    obj->vt->add_ref(obj);
+#ifdef _M_IX86
+    int publish = 0;
+    if (apt && name->kind == MK_ITEM && name->len > name->prefix &&
+        name->len - name->prefix <= 256) {
+        Object *identity = NULL;
+        hr = obj->vt->query(obj, &local_unknown, (void **)&identity);
+        if (!hr && identity) {
+            obj = identity;
+            publish = 1;
+        } else if (hr != 0x80004002) return hr ? hr : 0x80004002;
+    }
+    // Preserve local strong references for objects without canonical IUnknown.
+    if (!publish)
+#endif
+    {
+        if (!(flags & 1)) return NOT_IMPL;
+        obj->vt->add_ref(obj);
+    }
     mk_add(name);
+#ifdef _M_IX86
+    u32 publication = publish ? rot_key(name, 9) : 0;
+    if (publication >> 31) publication = 0;
+    if (!publication && !(flags & 1)) {
+        mk_release(name);
+        obj->vt->release(obj);
+        return NOT_IMPL;
+    }
+#endif
     enter();
     int duplicate = rot_find(apt, owner, name, 0) != NULL;
     for (unsigned i = 0; i < MAX_CLASSES; ++i) {
@@ -70,9 +242,17 @@ static uint32_t API rot_register(RunningTable *t, uint32_t flags, Object *obj,
         *cookie = ++running_sequence;
         *e = (RunningEntry){.reg = {.object = obj, .owner = owner, .apartment = apt, .cookie = *cookie},
                             .name = name, .changed = now};
+#ifdef _M_IX86
+        e->weak = !(flags & 1);
+        if ((e->publication = publication))
+            __atomic_add_fetch(&rot_count, 1, __ATOMIC_RELAXED);
+#endif
         break;
     }
     leave();
+#ifdef _M_IX86
+    if (!*cookie && publication) local_call(5, publication, 0);
+#endif
     if (*cookie) return duplicate ? 0x401e7 : 0;
     mk_release(name);
     obj->vt->release(obj);
@@ -82,20 +262,32 @@ static uint32_t API rot_register(RunningTable *t, uint32_t flags, Object *obj,
 // The last reader takes ownership of the table's outstanding reference.
 static void rot_detach(RunningEntry *e) {
     LocalMoniker *name = e->name;
+#ifdef _M_IX86
+    u32 pub = e->publication;
+    e->publication = 0;
+    if (pub) __atomic_sub_fetch(&rot_count, 1, __ATOMIC_RELAXED);
+#endif
     e->name = NULL;
     e->reg.cookie = 0;
     Object *obj = detach(&e->reg);
     leave();
+#ifdef _M_IX86
+    if (pub) local_call(5, pub, 0);
+#endif
     mk_release(name);
     if (obj) obj->vt->release(obj);
 }
 static void rot_leave(uint32_t apt) {
+#ifdef _M_IX86
+    rot_cleanup(apt, 0, NULL, ROT_SHUTDOWN);
+#else
     for (unsigned i = 0; i < MAX_CLASSES; ++i) {
         enter();
         if (running[i].reg.cookie && running[i].reg.apartment == apt)
             rot_detach(&running[i]);
         else leave();
     }
+#endif
 }
 static uint32_t API rot_revoke(RunningTable *t, uint32_t cookie) {
     (void)t;
@@ -115,6 +307,9 @@ static uint32_t API rot_running(RunningTable *t, LocalMoniker *name) {
     enter();
     RunningEntry *e = rot_find(apt, owner, name, 0);
     leave();
+#ifdef _M_IX86
+    if (!e && apt) return rot_key(name, 11);
+#endif
     return e ? 0 : 1;
 }
 static uint32_t API rot_get(RunningTable *t, LocalMoniker *name, Object **out) {
@@ -128,6 +323,9 @@ static uint32_t API rot_get(RunningTable *t, LocalMoniker *name, Object **out) {
     RunningEntry *e = rot_find(apt, owner, name, 0);
     if (!e) {
         leave();
+#ifdef _M_IX86
+        if (apt) return rot_remote(name, out);
+#endif
         return 0x800401e3u; // MK_E_UNAVAILABLE
     }
     ++e->reg.readers;
@@ -184,4 +382,34 @@ uint32_t WIN(GetRunningObjectTable, 8) GetRunningObjectTable(uint32_t reserved, 
     *out = &table;
     rot_add(&table);
     return 0;
+}
+
+// Only identifiers exported through the PE32 STA item broker have a
+// disconnect path here. Custom marshaling and remote activation are separate.
+uint32_t WIN(CoDisconnectObject, 8) CoDisconnectObject(Object *obj, uint32_t reserved) {
+    if (!obj || reserved) return INVALID_ARG;
+#ifdef _M_IX86
+    u32 apt, owner, hr = caller(&apt, &owner);
+    if (hr || !apt) return hr ? hr : NOT_IMPL;
+    Object *id = NULL;
+    hr = obj->vt->query(obj, &local_unknown, (void **)&id);
+    if (hr || !id) return hr ? hr : 0x80004002;
+    int exported = 0;
+    enter();
+    for (unsigned i = 0; i < MAX_CLASSES; ++i) {
+        Registration *r = &running[i].reg;
+        RotLease *l = &leases[i];
+        if ((r->cookie && r->owner == owner && r->apartment == apt && r->object == id) ||
+            (l->ticket && l->owner == owner && l->apt == apt && l->obj == id)) {
+            exported = 1;
+            break;
+        }
+    }
+    leave();
+    if (exported) rot_cleanup(apt, owner, id, ROT_DISCONNECT);
+    id->vt->release(id);
+    return exported ? 0 : NOT_IMPL;
+#else
+    return NOT_IMPL;
+#endif
 }

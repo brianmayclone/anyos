@@ -315,6 +315,7 @@ ole32.dll!CoRegisterActivationFilter=forward:wxegdi.dll!CoRegisterActivationFilt
 ole32.dll!CoGetClassObject=forward:wxegdi.dll!CoGetClassObject
 ole32.dll!MkParseDisplayName=forward:wxegdi.dll!MkParseDisplayName
 ole32.dll!GetRunningObjectTable=forward:wxegdi.dll!GetRunningObjectTable
+ole32.dll!CoDisconnectObject=forward:wxegdi.dll!CoDisconnectObject
 ole32.dll!CreateBindCtx=forward:wxegdi.dll!CreateBindCtx
 ole32.dll!CreateItemMoniker=forward:wxegdi.dll!CreateItemMoniker
 ole32.dll!CreateFileMoniker=forward:wxegdi.dll!CreateFileMoniker

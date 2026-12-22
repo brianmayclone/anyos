@@ -28,11 +28,30 @@ static u32 API proxy_query(Object *o, const Guid *iid, void **out) {
     *out = NULL;
     if (!iid || (!equal_id(iid, &local_unknown) &&
                  !(((LocalProxy *)o)->factory && equal_id(iid, &local_factory)))) return 0x80004002;
+    LocalProxy *p = (LocalProxy *)o;
+    if (!p->factory && local_call(6, p->ticket, 0) >> 31)
+        return 0x800401fd; // CO_E_OBJNOTCONNECTED
     proxy_add(o);
     *out = o;
     return 0;
 }
 int wxe_pump_activation(void);
+static u32 proxy_wait(LocalProxy *p, void **out) {
+    u32 hr = 0x8000000a;
+    for (unsigned i = 0; i < 5000; ++i) {
+        hr = local_call(6, p->ticket, 0);
+        if (hr != 0x8000000a) break;
+        wxe_pump_activation();
+        Sleep(1);
+    }
+    if (hr >> 31) {
+        proxy_release(&p->base);
+        return hr == 0x8000000a ? 0x8001011f : hr;
+    }
+    *out = p;
+    return hr;
+}
+
 static u32 API proxy_create(Object *factory, void *outer, const Guid *iid, void **out) {
     static const Vtable vt = {proxy_query, proxy_add, proxy_release, NULL};
     if (!out) return BAD_PTR;
@@ -52,18 +71,7 @@ static u32 API proxy_create(Object *factory, void *outer, const Guid *iid, void 
         proxy_release(&p->base);
         return hr;
     }
-    for (unsigned i = 0; i < 5000; ++i) {
-        hr = local_call(6, ticket, 0);
-        if (hr != 0x8000000a) break;
-        wxe_pump_activation();
-        Sleep(1);
-    }
-    if (hr >> 31) {
-        proxy_release(&p->base);
-        return hr == 0x8000000a ? 0x8001011f : hr;
-    }
-    *out = p;
-    return hr;
+    return proxy_wait(p, out);
 }
 
 static u32 API proxy_lock(Object *obj, int lock) {
@@ -89,7 +97,8 @@ static u32 local_get(const Guid *cls, const Guid *iid, void **out) {
     return 0;
 }
 
-static u32 local_count;
+static u32 local_count, rot_count;
+static int rot_pump(u32 apt, u32 owner);
 static void local_clear(Registration *r) {
     enter();
     u32 ticket = r->ticket;
@@ -106,7 +115,8 @@ static void local_clear(Registration *r) {
 // including a reentrant revoke or an apartment shutdown during CreateInstance.
 int wxe_pump_activation(void) {
     int handled = 0;
-    if (!__atomic_load_n(&local_count, __ATOMIC_RELAXED)) return 0;
+    if (!__atomic_load_n(&local_count, __ATOMIC_RELAXED) &&
+        !__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return 0;
     u32 apt, owner;
     if (caller(&apt, &owner) || !apt) return 0;
     for (Registration *r = classes; r != classes + MAX_CLASSES; ++r) {
@@ -140,5 +150,7 @@ int wxe_pump_activation(void) {
         leave();
         if (drop) drop->vt->release(drop);
     }
+    if (__atomic_load_n(&rot_count, __ATOMIC_RELAXED))
+        handled |= rot_pump(apt, owner);
     return handled;
 }
