@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// PE32 Automation arrays. This subset owns the descriptor and storage as
-// one allocation. No descriptor-only allocation or redimensioning API.
+// PE32 Automation arrays. Storage starts inline. Growth may move the
+// data to a separate buffer while keeping the public descriptor stable.
 #pragma once
 
 enum {
@@ -14,7 +14,8 @@ _Static_assert(offsetof(SafeArray, bounds) == 16 && sizeof(SafeBound) == 8,
 // The DWORD immediately before a FADF_HAVEVARTYPE descriptor holds its
 // element VARTYPE. Keep the allocation extent separate from public bounds.
 typedef struct {
-    u32 count, bytes, dims, type;
+    void *data;
+    u32 capacity, count, bytes, dims, type;
 } SafeOwner;
 
 static u32 sa_width(u16 type) {
@@ -54,12 +55,12 @@ static int sa_extent(const SafeBound *bounds, u32 dims, u32 *count) {
 }
 
 static SafeOwner *sa_check(const SafeArray *a) {
-    if (!a || !(a->flags & SA_TYPED) || !a->dims || !a->width ||
-        a->data != a->bounds + a->dims)
+    if (!a || !(a->flags & SA_TYPED) || !a->dims || !a->width || !a->data)
         return NULL;
     SafeOwner *h = (SafeOwner *)a - 1;
     u32 count;
-    if (h->dims != a->dims || h->type > UINT16_MAX ||
+    if (a->data != h->data || h->bytes > h->capacity ||
+        h->dims != a->dims || h->type > UINT16_MAX ||
         a->flags != sa_flags(h->type) || a->width != sa_width(h->type) ||
         !sa_extent(a->bounds, a->dims, &count) || h->count != count ||
         (uint64_t)count * a->width != h->bytes)
@@ -75,13 +76,13 @@ static SafeArray *sa_allocate(u16 type, u32 dims, const SafeBound *bounds, int r
     if (count > (INT32_MAX - header) / width) return NULL;
     SafeOwner *h = malloc(header + count * width);
     if (!h) return NULL;
-    *h = (SafeOwner){count, count * width, dims, type};
     SafeArray *a = (SafeArray *)(h + 1);
     a->dims = dims;
     a->flags = sa_flags(type);
     a->width = width;
     a->locks = 0;
     a->data = a->bounds + dims;
+    *h = (SafeOwner){a->data, count * width, count, count * width, dims, type};
     for (u32 i = 0; i < dims; ++i)
         a->bounds[i] = bounds[reverse ? dims - 1 - i : i];
     for (u32 i = 0; i < h->bytes; ++i)
@@ -111,22 +112,26 @@ u32 __stdcall SafeArrayGetUBound(const SafeArray *a, u32 dim, int32_t *out) {
 }
 
 // Check nested arrays before mutation. Locked children leave owners intact.
-static u32 sa_check_tree(SafeArray *a, unsigned depth, int destroy) {
+static u32 sa_check_range(SafeArray *a, unsigned depth, int destroy, u32 first) {
     SafeOwner *h = sa_check(a);
     if (!h || depth >= SA_MAX_DEPTH) return AUTO_INVALID;
     if (destroy && a->locks) return SA_LOCKED;
     if (h->type == VT_VARIANT) {
         const Variant *items = a->data;
-        for (u32 i = 0; i < h->count; ++i) {
+        for (u32 i = first; i < h->count; ++i) {
             u16 type = items[i].type;
             if (!auto_valid_type(type)) return AUTO_BAD_TAG;
             if ((type & (VT_ARRAY | VT_BYREF)) == VT_ARRAY && items[i].object) {
-                u32 hr = sa_check_tree(items[i].object, depth + 1, destroy);
+                u32 hr = sa_check_range(items[i].object, depth + 1, destroy, 0);
                 if (hr) return hr;
             }
         }
     }
     return 0;
+}
+
+static u32 sa_check_tree(SafeArray *a, unsigned depth, int destroy) {
+    return sa_check_range(a, depth, destroy, 0);
 }
 
 static void sa_ref(void *obj, unsigned slot) {
@@ -137,31 +142,88 @@ static void sa_ref(void *obj, unsigned slot) {
     }
 }
 
-u32 __stdcall SafeArrayDestroy(SafeArray *a) {
-    if (!a) return 0;
-    u32 hr = sa_check_tree(a, 0, 1);
-    if (hr) return hr;
-    SafeOwner *h = (SafeOwner *)a - 1;
-    ++a->locks;
+static u32 sa_clear_range(SafeOwner *h, u32 first, u32 end) {
     if (h->type == VT_VARIANT) {
-        Variant *items = a->data;
-        for (u32 i = 0; i < h->count; ++i) {
-            hr = VariantClear(items + i);
-            if (hr) {
-                --a->locks;
-                return hr;
-            }
+        Variant *items = h->data;
+        for (u32 i = first; i < end; ++i) {
+            u32 hr = VariantClear(items + i);
+            if (hr) return hr;
         }
     } else if (h->type == VT_BSTR || h->type == VT_UNKNOWN || h->type == VT_DISPATCH) {
-        void **items = a->data;
-        for (u32 i = 0; i < h->count; ++i) {
+        void **items = h->data;
+        for (u32 i = first; i < end; ++i) {
             void *value = items[i];
             items[i] = NULL;
             if (h->type == VT_BSTR) SysFreeString(value);
             else sa_ref(value, 2);
         }
     }
+    return 0;
+}
+
+u32 __stdcall SafeArrayDestroy(SafeArray *a) {
+    if (!a) return 0;
+    u32 hr = sa_check_tree(a, 0, 1);
+    if (hr) return hr;
+    SafeOwner *h = (SafeOwner *)a - 1;
+    ++a->locks;
+    hr = sa_clear_range(h, 0, h->count);
+    if (hr) {
+        --a->locks;
+        return hr;
+    }
+    if (h->data != a->bounds + a->dims) free(h->data);
     free(h);
+    return 0;
+}
+
+u32 __stdcall SafeArrayRedim(SafeArray *a, const SafeBound *bound) {
+    SafeOwner *h = sa_check(a);
+    if (!h || !bound) return AUTO_INVALID;
+    if (a->locks) return SA_LOCKED;
+    // The rightmost dimension is stored first and has the largest stride.
+    // Rebasing changes indices, not the order of the surviving cells.
+    SafeBound next = *bound;
+    u32 count, stride;
+    if (!sa_extent(&next, 1, &count)) return AUTO_INVALID;
+    if (!sa_extent(a->bounds + 1, a->dims - 1, &stride) ||
+        (count && stride > INT32_MAX / a->width / count)) return AUTO_OOM;
+    count *= stride;
+    u32 bytes = count * a->width;
+    if (count < h->count) {
+        // A locked nested array in the retained prefix is unaffected.
+        u32 hr = sa_check_range(a, 0, 1, count);
+        if (hr) return hr;
+        // Hide discarded cells before calling potentially reentrant Release.
+        u32 old_count = h->count;
+        SafeBound old = a->bounds[0];
+        ++a->locks;
+        a->bounds[0] = next;
+        h->count = count;
+        h->bytes = bytes;
+        hr = sa_clear_range(h, count, old_count);
+        if (hr) {
+            a->bounds[0] = old;
+            h->count = old_count;
+            h->bytes = old_count * a->width;
+        }
+        --a->locks;
+        return hr;
+    }
+    if (bytes > h->capacity) {
+        void *storage = malloc(bytes);
+        if (!storage) return AUTO_OOM;
+        // Move ownership. Do not copy BSTRs or AddRef surviving objects.
+        __builtin_memcpy(storage, h->data, h->bytes);
+        if (h->data != a->bounds + a->dims) free(h->data);
+        a->data = h->data = storage;
+        h->capacity = bytes;
+    }
+    if (bytes > h->bytes)
+        __builtin_memset((uint8_t *)h->data + h->bytes, 0, bytes - h->bytes);
+    h->count = count;
+    h->bytes = bytes;
+    a->bounds[0] = next;
     return 0;
 }
 

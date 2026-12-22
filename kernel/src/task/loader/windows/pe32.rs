@@ -15,7 +15,9 @@ const RUNTIME_PATH: &str = "/System/var/wxe/drive_c/Windows/SysWOW64/wxe32.dll";
 const TLS: u64 = TEB + 0x10_0000;
 const MISSING: usize = 0x10000;
 const MAX_MISSING: usize = 4096;
-const BLOCK: usize = MISSING + 8 * MAX_MISSING;
+const LABELS: usize = MISSING + 8 * MAX_MISSING;
+const LABEL_SIZE: usize = 7; // "#65535" and its terminator
+const BLOCK: usize = LABELS + LABEL_SIZE * MAX_MISSING;
 const BAD: &str = "wxe: invalid PE32 directory";
 const BAD_TLS: &str = "wxe: invalid PE32 TLS";
 const INVALID_ENTRY: &str = "wxe: PE32 entry must be executable";
@@ -230,6 +232,7 @@ fn link(
                     8 => exports.get("VariantInit"),
                     9 => exports.get("VariantClear"),
                     10 => exports.get("VariantCopy"),
+                    11 => exports.get("VariantCopyInd"),
                     12 => exports.get("VariantChangeType"),
                     15 => exports.get("SafeArrayCreate"),
                     16 => exports.get("SafeArrayDestroy"),
@@ -239,6 +242,8 @@ fn link(
                     25 => exports.get("SafeArrayGetElement"),
                     26 => exports.get("SafeArrayPutElement"),
                     27 => exports.get("SafeArrayCopy"),
+                    28 => exports.get("DispGetParam"),
+                    40 => exports.get("SafeArrayRedim"),
                     149 => exports.get("SysStringByteLen"),
                     150 => exports.get("SysAllocStringByteLen"),
                     162 => exports.get("LoadRegTypeLib"),
@@ -344,22 +349,26 @@ fn link(
                 if *missing >= MAX_MISSING {
                     return Err("wxe: too many unresolved PE32 imports");
                 }
-                // Keep the existing DLL/name pointer ABI. Each unresolved
-                // ordinal adds at most seven bytes ("#65535" plus NUL).
+                // Reserve the same bounded label slot for initial and late
+                // imports. The runtime still sees two ordinary PE32 pointers.
                 let slot = MISSING + *missing * 8;
                 let library = info.image_base + name as u64;
-                if let Some(block) = block.as_deref_mut() {
-                    if symbol == 0 {
-                        symbol = TEB + block.len() as u64;
-                        let label = alloc::format!("#{}\0", raw as u16);
-                        block.extend_from_slice(label.as_bytes());
+                if symbol == 0 {
+                    let offset = LABELS + *missing * LABEL_SIZE;
+                    let label = alloc::format!("#{}\0", raw as u16);
+                    symbol = TEB + offset as u64;
+                    if let Some(block) = block.as_deref_mut() {
+                        block[offset..offset + label.len()].copy_from_slice(label.as_bytes());
+                    } else if !crate::syscall::handlers::helpers::copy_to_user_bytes(
+                        symbol, label.as_bytes(), LABEL_SIZE,
+                    ) {
+                        return Err(BAD);
                     }
+                }
+                if let Some(block) = block.as_deref_mut() {
                     word(block, slot, library);
                     word(block, slot + 4, symbol);
                 } else {
-                    // The initial TEB is live. Check the user mapping and never
-                    // append strings beyond its original allocation. A null
-                    // name is the runtime's existing unnamed ordinal fallback.
                     let record = (library | (symbol << 32)).to_le_bytes();
                     if !crate::syscall::handlers::helpers::copy_to_user_bytes(
                         TEB + slot as u64, &record, 8,
@@ -656,7 +665,6 @@ pub(super) fn load(
     // Creation time of the process and its initial thread, in FILETIME units.
     let created = (crate::time::wall_clock_unix_ms() + 11_644_473_600_000) * 10_000;
     block[0x808..0x810].copy_from_slice(&created.to_le_bytes());
-    // Append only as many pages as the actual ordinal labels require.
     pages += allocate(pd, TEB, (block.len() as u64).div_ceil(PAGE_SIZE))?;
     copy_to_user_pd(pd, TEB, &block);
     protect_pe_image(pd, &data, &info)?;

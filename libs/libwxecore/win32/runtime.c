@@ -813,6 +813,7 @@ static const char *automation_export(u32 ordinal) {
     case 8: return "VariantInit";
     case 9: return "VariantClear";
     case 10: return "VariantCopy";
+    case 11: return "VariantCopyInd";
     case 12: return "VariantChangeType";
     case 15: return "SafeArrayCreate";
     case 16: return "SafeArrayDestroy";
@@ -822,6 +823,8 @@ static const char *automation_export(u32 ordinal) {
     case 25: return "SafeArrayGetElement";
     case 26: return "SafeArrayPutElement";
     case 27: return "SafeArrayCopy";
+    case 28: return "DispGetParam";
+    case 40: return "SafeArrayRedim";
     case 147: return "VariantChangeTypeEx";
     case 149: return "SysStringByteLen";
     case 150: return "SysAllocStringByteLen";

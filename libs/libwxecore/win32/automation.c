@@ -178,7 +178,13 @@ static u32 dereference(Variant *value) {
         case VT_BOOL: case VT_I2: case VT_UI2: size = 2; break;
         case VT_I4: case VT_UI4: case VT_INT: case VT_UINT: size = 4; break;
         case VT_BSTR: case VT_UNKNOWN: case VT_DISPATCH: size = sizeof(void *); break;
-        default: return AUTO_TYPE;
+        case 4: case 10: size = 4; break; // R4, ERROR
+        case 5: case 6: case 7: case 20: case 21: size = 8; break; // R8, CY, DATE, I8, UI8
+        default:
+#ifdef _M_IX86
+            if ((tag & VT_ARRAY) && auto_valid_type(tag)) { size = sizeof(void *); break; }
+#endif
+            return AUTO_TYPE;
         }
         *value = (Variant){.type = tag};
         for (u32 i = 0; i < size; ++i)
@@ -311,5 +317,34 @@ u32 __stdcall VariantChangeTypeEx(Variant *dest, const Variant *src, u32 lcid,
 }
 
 #ifdef _M_IX86
+u32 __stdcall VariantCopyInd(Variant *dest, const Variant *src) {
+    if (!dest || !src) return AUTO_INVALID;
+    if (!(src->type & VT_BYREF)) return VariantCopy(dest, src);
+    Variant value = *src;
+    u32 hr = dereference(&value);
+    return hr ? hr : VariantCopy(dest, &value);
+}
+
+typedef struct {
+    const Variant *args;
+    const u32 *ids;
+    u32 count, named;
+} AutoParams;
+
+u32 __stdcall DispGetParam(const AutoParams *p, u32 position, u16 type, Variant *out, u32 *error) {
+    if (!p || !out || p->named > p->count || (p->count && !p->args) ||
+        (p->named && !p->ids) || p->count > SIZE_MAX / sizeof(Variant)) return AUTO_INVALID;
+    // Named arguments occupy the front. Positional arguments run backwards.
+    u32 index;
+    if (position < p->count) index = p->count - 1 - position;
+    else {
+        for (index = 0; index < p->named; ++index)
+            if (p->ids[index] == position) break;
+        if (index == p->named) return 0x80020004u; // DISP_E_PARAMNOTFOUND
+    }
+    u32 hr = VariantChangeType(out, p->args + index, 0, type);
+    if (hr && error) *error = index;
+    return hr;
+}
 #include "create_error.h"
 #endif
