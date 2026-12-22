@@ -990,9 +990,7 @@ static int sd_query(WxeDescriptor *d, unsigned field, int *present, void **out, 
     return 1;
 }
 
-static u32 describe_owner(u32 identity, u32 info, void **owner, void **group, void **descriptor) {
-    u32 *sd = sid_alloc(20 + (info == 3 ? 32 : 16));
-    if (!sd) return 8;
+static void fill_owner(u32 *sd, u32 identity, u32 info, void **owner, void **group) {
     sd[0] = 0x80000001; // revision 1, self-relative
     sd[1] = sd[2] = sd[3] = sd[4] = 0;
     u32 *next = sd + 5;
@@ -1007,12 +1005,61 @@ static u32 describe_owner(u32 identity, u32 info, void **owner, void **group, vo
         sid(next, 22, 2, identity >> 16);
         if (group) *group = next;
     }
+}
+
+static u32 describe_owner(u32 identity, u32 info, void **owner, void **group, void **descriptor) {
+    u32 *sd = sid_alloc(20 + (info == 3 ? 32 : 16));
+    if (!sd) return 8;
+    fill_owner(sd, identity, info, owner, group);
     *descriptor = sd;
     return 0;
 }
 
-#ifndef _M_IX86
+#ifdef _M_IX86
+static u32 WxeNamedPrincipal(const u16 *name, u32 *identity) {
+    return wxe_call(0x310, U(name), U(identity), 0, 0);
+}
+#else
 DISPATCH_IMPORT u32 WxeNamedPrincipal(const u16 *, u32 *);
+#endif
+
+static u32 file_principal(const u16 *name, u32 *identity) {
+    u32 caller, process;
+    if (!WxeCurrentPrincipal(&process) ||
+        (wxe_rpc_thread_identity(&caller) && caller != process)) return 5;
+    return WxeNamedPrincipal(name, identity);
+}
+
+#ifdef _M_IX86
+// File owners and groups are backed by the native stat result. The host
+// has no matching Windows discretionary or auditing ACL for a file.
+int WIN(GetFileSecurityW, 20) GetFileSecurityW(const u16 *name, u32 info,
+        void *out, u32 capacity, u32 *needed) {
+    if (!name || !needed || !info) return error(87);
+    *needed = 0;
+    if (info & ~3u) return error(50);
+    u32 identity;
+    u32 status = file_principal(name, &identity);
+    if (status) return error(status);
+    u32 bytes = info == 3 ? 52 : 36;
+    *needed = bytes;
+    if (capacity < bytes) return error(122);
+    if (!out) return error(87);
+    u32 sd[13];
+    fill_owner(sd, identity, info, NULL, NULL);
+    __builtin_memcpy(out, sd, bytes);
+    return 1;
+}
+
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+int WIN(GetFileSecurityA, 20) GetFileSecurityA(const char *name, u32 info,
+        void *out, u32 capacity, u32 *needed) {
+    if (!name) return error(87);
+    u16 path[1024];
+    if (!MultiByteToWideChar(0, 0, name, -1, path, 1024)) return 0;
+    return GetFileSecurityW(path, info, out, capacity, needed);
+}
+#else
 u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 type, u32 info,
         void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
     if (descriptor) *descriptor = NULL;
@@ -1022,10 +1069,8 @@ u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 ty
     if (sacl) *sacl = NULL;
     if (!name || !descriptor || !info) return 87;
     if (type != 1 || (info & ~3u)) return 50;
-    u32 caller, process, identity;
-    if (!WxeCurrentPrincipal(&process) ||
-        (wxe_rpc_thread_identity(&caller) && caller != process)) return 5;
-    u32 status = WxeNamedPrincipal(name, &identity);
+    u32 identity;
+    u32 status = file_principal(name, &identity);
     if (status) return status;
     return describe_owner(identity, info, owner, group, descriptor);
 }
