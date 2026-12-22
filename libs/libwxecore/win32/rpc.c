@@ -54,6 +54,9 @@ typedef struct {
     u32 service, timeout;
 } Binding;
 typedef u32 (__stdcall *Check)(void *, Handle);
+#ifdef _M_IX86
+u32 wxe_rpc_dispatch(RPC_DISPATCH_FUNCTION, RPC_MESSAGE *, Check);
+#endif
 typedef struct {
     RPC_SERVER_INTERFACE *spec;
     void *epv;
@@ -621,11 +624,14 @@ static u32 deliver(WxePacket *p, Call *current) {
         error = 1745; // RPC_S_PROCNUM_OUT_OF_RANGE
     else if (slot->check && (!p->service && !(slot->flags & 16)))
         error = DENIED;
-    else if (slot->check)
-        error = slot->check(spec, m.Handle);
-    if (!error) {
-        table->DispatchTable[p->proc](&m);
-        error = current->fault;
+    else {
+#ifdef _M_IX86
+        error = wxe_rpc_dispatch(table->DispatchTable[p->proc], &m, slot->check);
+#else
+        if (slot->check) error = slot->check(spec, m.Handle);
+        if (!error) table->DispatchTable[p->proc](&m);
+#endif
+        if (!error) error = current->fault;
         if (!error && (m.Buffer != current->result || m.BufferLength > current->capacity))
             error = BAD_STUB_DATA;
     }
