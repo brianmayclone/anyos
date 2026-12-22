@@ -28,14 +28,21 @@ static const GUID cls = {
 static const GUID unknown = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
 static const GUID factory = {1, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
 enum { CLSCTX_LOCAL_SERVER = 4, REGCLS_SINGLEUSE = 0, COINIT_APARTMENTTHREADED = 2 };
+// Exercise pure local, INPROC_SERVER | LOCAL_SERVER, CLSCTX_SERVER and CLSCTX_ALL.
+enum { COUNT = 4 };
 API __declspec(noreturn) void ExitProcess(U);
 API U CoInitializeEx(void *, U);
 API void CoUninitialize(void);
 API U CoGetClassObject(const GUID *, U, void *, const GUID *, Obj **);
 #ifdef CLIENT
-static U run(void) {
+static const U contexts[COUNT] = {CLSCTX_LOCAL_SERVER, 5, 0x15, 0x17};
+static U activate(const GUID *idClass, U context) {
     Obj *f = NULL, *o = NULL, *id = NULL, *again = NULL;
-    U hr = CoGetClassObject(&cls, CLSCTX_LOCAL_SERVER, NULL, &factory, &f);
+    // An in-process-only lookup must not consume the local registration.
+    U hr = CoGetClassObject(idClass, 1, NULL, &factory, &f);
+    if (hr != 0x80040154 || f)
+        return 20;
+    hr = CoGetClassObject(idClass, context, NULL, &factory, &f);
     if (hr || !f)
         return hr ? hr : 21;
     hr = f->v->create(f, NULL, &unknown, &o);
@@ -50,11 +57,20 @@ static U run(void) {
     o->v->release(o);
     if (!equal)
         return 24;
-    hr = CoGetClassObject(&cls, CLSCTX_LOCAL_SERVER, NULL, &factory, &again);
+    hr = CoGetClassObject(idClass, CLSCTX_LOCAL_SERVER, NULL, &factory, &again);
     if (again)
         again->v->release(again);
     if (!hr || again)
         return 25;
+    return 0;
+}
+static U run(void) {
+    GUID id = cls;
+    for (U i = 0; i < COUNT; ++i, ++id.a) {
+        U hr = activate(&id, contexts[i]);
+        if (hr)
+            return hr;
+    }
     return 0;
 }
 #else
@@ -126,7 +142,7 @@ static U pump(void) {
             continue;
         if (wait || !GetExitCodeProcess(pi[0], &result))
             result = 14;
-        else if (!result && created != 1)
+        else if (!result && created != COUNT)
             result = 15;
         break;
     }
@@ -134,13 +150,19 @@ static U pump(void) {
     return result;
 }
 static U run(void) {
-    U cookie = 0;
+    U cookies[COUNT];
+    GUID id = cls;
     owner = GetCurrentThreadId();
-    U hr = CoRegisterClassObject(&cls, &server, CLSCTX_LOCAL_SERVER, REGCLS_SINGLEUSE, &cookie);
-    if (hr || !cookie)
-        return hr ? hr : 11;
+    for (U i = 0; i < COUNT; ++i, ++id.a) {
+        U hr = CoRegisterClassObject(&id, &server, CLSCTX_LOCAL_SERVER, REGCLS_SINGLEUSE, &cookies[i]);
+        if (hr || !cookies[i])
+            return hr ? hr : 11;
+    }
     U r = pump();
-    if (CoRevokeClassObject(cookie) || server.refs != 1 || object.refs != 1)
+    for (U i = 0; i < COUNT; ++i)
+        if (CoRevokeClassObject(cookies[i]))
+            return 16;
+    if (server.refs != 1 || object.refs != 1)
         return 16;
     return r;
 }

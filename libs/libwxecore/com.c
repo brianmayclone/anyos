@@ -26,6 +26,7 @@ enum {
     WRONG_THREAD = 0x8001010eu,
     CLASS_NOT_REG = 0x80040154u,
     INPROC_SERVER = 1,
+    LOCAL_SERVER = 4,
     MULTIPLEUSE = 1,
     MULTI_SEPARATE = 2,
     AUTH_DEFAULT = 0,
@@ -370,7 +371,7 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
     if (!id || !object || !object->vt)
         return INVALID_ARG;
 #ifdef _M_IX86
-    if (context == 4 && mode == 0) {
+    if (context == LOCAL_SERVER && mode == 0) {
         u32 apt, owner, hr = caller(&apt, &owner);
         if (hr || !apt) return hr ? hr : NOT_IMPL;
         object->vt->add_ref(object);
@@ -566,7 +567,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
             return hr;
     }
 #ifdef _M_IX86
-    if (context == 4) return local_get(id, iid, out);
+    if (context == LOCAL_SERVER) return local_get(id, iid, out);
 #endif
     Registration *match = NULL;
     hr = CLASS_NOT_REG;
@@ -613,6 +614,14 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return kf_make(kf_factory_vt, NULL, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
+#ifdef _M_IX86
+    // CLSCTX_SERVER and CLSCTX_ALL allow local activation too. Prefer in-process
+    // classes and preserve denials, apartment errors and unsupported modifiers.
+    // The local broker only resolves already-published, same-user factories.
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && (context & LOCAL_SERVER) &&
+        !(context & ~0x17u))
+        return local_get(id, iid, out);
+#endif
     if (!match)
         return hr;
     Object *object = match->object;
