@@ -32,6 +32,7 @@ IMPORT Handle CreateWindowExA(unsigned, const char *, const char *, unsigned,
                               void *);
 IMPORT int ShowWindow(Handle, int);
 IMPORT Handle GetDC(Handle);
+IMPORT int AdjustWindowRect(int *, unsigned, int);
 IMPORT int GetMessageA(Message *, Handle, unsigned, unsigned);
 IMPORT Word DispatchMessageA(const Message *);
 IMPORT Word DefWindowProcA(Handle, unsigned, Word, Word);
@@ -95,8 +96,12 @@ void mainCRTStartup(void) {
   landscape();
   if (!RegisterClassA(&cls))
     ExitProcess(91);
-  Handle hwnd = CreateWindowExA(0, cls.name, "Mosaic Studio  /  Windows",
-                                0x00cf0000, 40, 40, W, H, 0, 0, 0, 0);
+  // The canvas is the client area. The frame comes on top of it.
+  int r[4] = {0, 0, W, H};
+  if (!AdjustWindowRect(r, 0x00cf0000, 0))
+    ExitProcess(95);
+  Handle hwnd = CreateWindowExA(0, cls.name, "Mosaic Studio  /  Windows", 0x00cf0000,
+                                40, 40, r[2] - r[0], r[3] - r[1], 0, 0, 0, 0);
   if (!hwnd)
     ExitProcess(92);
   ShowWindow(hwnd, 5);

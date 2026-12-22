@@ -72,6 +72,26 @@ static UINT present_from_worker(void *context) {
   return 0;
 }
 
+// An image larger than the client area is clipped and still counts all
+// of its scan lines. The green edge outside must never reach the window.
+static int present_oversized(Handle dc) {
+  static UINT pixels[500 * 260];
+  for (int up = 0; up < 2; up++) {
+    const UINT info[10] = {40, 500, up ? 260 : -260, 0x200001};
+    for (UINT y = 0; y < 260; y++)
+      for (UINT x = 0; x < 500; x++)
+        pixels[(up ? 259 - y : y) * 500 + x] = x < 480 && y < 240 ? 0x2040c0 : 0x00ff00;
+    if (SetDIBitsToDevice(dc, 0, 0, 500, 260, 0, 0, 0, 260, pixels, info, 0) != 260)
+      return 0;
+  }
+  return 1;
+}
+
+static UINT oversized_from_worker(void *context) {
+  Handle dc = GetDC((Handle)context);
+  return dc && present_oversized(dc) && ReleaseDC((Handle)context, dc) ? 0 : 4;
+}
+
 void mainCRTStartup(void) {
   Handle dc;
   int level = 99;
@@ -177,6 +197,10 @@ void mainCRTStartup(void) {
   if (!worker || WaitForSingleObject(worker, 5000) ||
       !GetExitCodeThread(worker, &code) || code || !CloseHandle(worker))
     ExitProcess(34);
+  worker = CreateThread(0, 0, oversized_from_worker, (void *)window, 0, 0);
+  if (!worker || WaitForSingleObject(worker, 5000) ||
+      !GetExitCodeThread(worker, &code) || code || !CloseHandle(worker))
+    ExitProcess(35);
   dc = GetDC(window);
   if (!dc || GetDeviceCaps(dc, 90) != DPI || GetDeviceCaps(dc, 8) != SCREEN_W)
     ExitProcess(17);
@@ -186,7 +210,7 @@ void mainCRTStartup(void) {
   static const UINT info[10] = {40, 480, -240, 0x200001};
   if (SetDIBitsToDevice(dc, 0, 0, 480, 240, 0, 0, 0, 240, pixels, info, 0) !=
           240 ||
-      !ReleaseDC(window, dc))
+      !present_oversized(dc) || !ReleaseDC(window, dc))
     ExitProcess(18);
 #ifdef DPI_MANIFEST
   const char message[] = "WXE_MANIFEST_DPI_OK\r\n";

@@ -1874,7 +1874,8 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
 fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs) -> Option<u64> {
     let (w, h) = (u32::try_from(regs.rdx).ok()?, u32::try_from(regs.r8).ok()?);
     let bytes = child_frame_bytes(w, h, root.capacity)?;
-    publish_worker_frame(pd, root, Some(hwnd), w, h, regs.r9, bytes, false)
+    let pixels = helpers::copy_user_bytes(regs.r9, bytes, root.capacity - PIXELS)?;
+    publish_worker_frame(pd, root, Some(hwnd), w, h, &pixels, false)
 }
 
 // A rendering thread can hold a window DC while the UI thread resizes
@@ -1886,12 +1887,10 @@ fn publish_worker_frame(
     child: Option<u32>,
     w: u32,
     h: u32,
-    bits: u64,
-    bytes: usize,
+    pixels: &[u8],
     bottom_up: bool,
 ) -> Option<u64> {
-    let len = PIXELS + bytes;
-    let pixels = helpers::copy_user_bytes(bits, bytes, root.capacity - PIXELS)?;
+    let len = PIXELS + pixels.len();
     for _ in 0..200 {
         if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
@@ -1943,9 +1942,37 @@ fn publish_worker_frame(
     None
 }
 
-/// SetDIBitsToDevice for an entire BI_RGB 32-bit DIB. The sign of biHeight
+/// An entire BI_RGB 32-bit DIB that covers the client area.
+struct Dib {
+    bits: u64,
+    width: u32,
+    height: u32,
+    bottom_up: bool,
+}
+
+impl Dib {
+    /// Copy the part inside a `w` x `h` client area. Keeps the row order.
+    fn client_pixels(&self, w: u32, h: u32) -> Option<Vec<u8>> {
+        let (row, pitch) = (w as usize * 4, self.width as u64 * 4);
+        // The upper edge of the image is at the end of a bottom-up DIB.
+        let first = if self.bottom_up { (self.height - h) as u64 } else { 0 };
+        let start = self.bits + first * pitch;
+        if self.width == w {
+            return helpers::copy_user_bytes(start, row * h as usize, row * h as usize);
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(row * h as usize).ok()?;
+        for y in 0..h as u64 {
+            out.extend_from_slice(&helpers::copy_user_bytes(start + y * pitch, row, row)?);
+        }
+        Some(out)
+    }
+}
+
+/// SetDIBitsToDevice for an entire DIB at the origin. A DIB larger than the
+/// client area is clipped, as a window DC does. The sign of biHeight
 /// distinguishes a top-down DIB from Windows' default bottom-up format.
-fn dib_source(s: WindowState, regs: &SyscallRegs) -> Option<(u64, bool)> {
+fn dib_source(s: WindowState, regs: &SyscallRegs) -> Option<Dib> {
     if s.width == 0 || s.height == 0 || surface_size(s.width, s.height)? > s.capacity {
         return None;
     }
@@ -1953,18 +1980,19 @@ fn dib_source(s: WindowState, regs: &SyscallRegs) -> Option<(u64, bool)> {
     let info = helpers::copy_user_bytes(stack_arg(regs, 11)?, 20, 20)?;
     let field = |i: usize| u32::from_le_bytes(info[i..i + 4].try_into().unwrap());
     let h = field(8) as i32;
+    let (width, height) = (field(4), h.unsigned_abs());
     if regs.rdx as u32 != 0
         || regs.r8 as u32 != 0
-        || regs.r9 as u32 != s.width
-        || stack_arg(regs, 5)? as u32 != s.height
+        || regs.r9 as u32 != width
+        || stack_arg(regs, 5)? as u32 != height
         || stack_arg(regs, 6)? as u32 != 0
         || stack_arg(regs, 7)? as u32 != 0
         || stack_arg(regs, 8)? as u32 != 0
-        || stack_arg(regs, 9)? as u32 != s.height
+        || stack_arg(regs, 9)? as u32 != height
         || stack_arg(regs, 12)? as u32 != 0
         || field(0) < 40
-        || field(4) != s.width
-        || h.unsigned_abs() != s.height
+        || !(s.width..=32767).contains(&width)
+        || !(s.height..=32767).contains(&height)
         || field(12) != 0x00200001
         || field(16) != 0
     {
@@ -1972,18 +2000,20 @@ fn dib_source(s: WindowState, regs: &SyscallRegs) -> Option<(u64, bool)> {
     }
     let stride = s.width as usize * 4;
     let bytes = stride * s.height as usize;
+    let source = width as u64 * 4 * height as u64;
     let dest = s.address + PIXELS as u64;
-    if !helpers::is_user_range_accessible(bits, bytes as u64)
+    if !helpers::is_user_range_accessible(bits, source)
         || !helpers::is_user_range_accessible(dest, bytes as u64)
-        || (bits < dest + bytes as u64 && bits + bytes as u64 > s.address)
+        || (bits < dest + bytes as u64 && bits + source > s.address)
     {
         return None;
     }
-    Some((bits, h > 0))
+    Some(Dib { bits, width, height, bottom_up: h > 0 })
 }
 
 fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
-    let (bits, bottom_up) = dib_source(s, regs)?;
+    let dib = dib_source(s, regs)?;
+    let pitch = dib.width as usize * 4;
     let stride = s.width as usize * 4;
     let bytes = stride * s.height as usize;
     let dest = s.address + PIXELS as u64;
@@ -1999,13 +2029,14 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
         };
         if ready {
             unsafe {
-                if !bottom_up {
-                    core::ptr::copy_nonoverlapping(bits as *const u8, dest as *mut u8, bytes);
+                if !dib.bottom_up && pitch == stride {
+                    core::ptr::copy_nonoverlapping(dib.bits as *const u8, dest as *mut u8, bytes);
                 } else {
-                    for row in (0..bytes).step_by(stride) {
+                    for y in 0..s.height as usize {
+                        let row = if dib.bottom_up { dib.height as usize - 1 - y } else { y };
                         core::ptr::copy_nonoverlapping(
-                            (bits as usize + row) as *const u8,
-                            (dest as usize + bytes - row - stride) as *mut u8,
+                            (dib.bits as usize + row * pitch) as *const u8,
+                            (dest as usize + y * stride) as *mut u8,
                             stride,
                         );
                     }
@@ -2013,7 +2044,7 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
             }
             surface.frame_size.store(s.width | (s.height << 16), Ordering::Relaxed);
             surface.frame_ready.store(FRAME_ROOT, Ordering::Release);
-            return Some(s.height as u64);
+            return Some(dib.height as u64);
         }
         crate::syscall::handlers::sys_sleep(2);
     }
@@ -2328,10 +2359,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         })).flatten();
         let Some(root) = root else { return 0 };
         if nr == GET_DC { return target; }
-        let Some((bits, bottom_up)) = dib_source(root, regs) else { return 0 };
-        let bytes = root.width as usize * root.height as usize * 4;
-        return publish_worker_frame(pd, root, None, root.width, root.height, bits, bytes, bottom_up)
-            .map_or(0, |_| u64::from(root.height));
+        let Some(dib) = dib_source(root, regs) else { return 0 };
+        let Some(pixels) = dib.client_pixels(root.width, root.height) else { return 0 };
+        return publish_worker_frame(pd, root, None, root.width, root.height, &pixels, dib.bottom_up)
+            .map_or(0, |_| u64::from(dib.height));
     }
     if nr == TRY_MESSAGE && clipboard != 0 {
         if let Some(status) = formats::poll(pd, clipboard, regs.r10) {
