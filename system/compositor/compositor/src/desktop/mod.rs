@@ -239,6 +239,8 @@ pub struct Desktop {
 
     /// Whether a Super/Win key is currently held down (for shortcut matching).
     pub(crate) super_held: bool,
+    /// Thread and start time of the quick search opened last.
+    pub(crate) runner: (u32, u32),
 
     /// Window ID of the currently fullscreen window, or None.
     pub(crate) fullscreen_window: Option<u32>,
@@ -351,6 +353,7 @@ impl Desktop {
             super_key_solo: false,
             shortcuts: crate::config::read_shortcuts(),
             super_held: false,
+            runner: (0, 0),
             fullscreen_window: None,
             fullscreen_hidden: Vec::new(),
             fkey_slots: [0u32; 12],

@@ -1432,14 +1432,27 @@ impl Desktop {
                 return;
             }
 
-            // Alt+R: Launch app runner
+            // Alt+R: Open the quick search, or close the one that is open
             // The desktop is not there yet while devices are being set up.
             if alt && !ctrl && key_code == 0x13 && self.menubar_visible {
+                let now = anyos_std::sys::uptime_ms();
+                let (tid, opened) = self.runner;
+                if tid != 0 {
+                    if let Some(id) = self.windows.iter().find(|w| w.owner_tid == tid).map(|w| w.id) {
+                        self.push_event(id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
+                        return;
+                    }
+                    // Still starting, for example while the keys repeat.
+                    if now.wrapping_sub(opened) < 700 {
+                        return;
+                    }
+                }
                 // Runner is fire-and-forget. Allow the reaper to reclaim its
                 // kernel stack after exit even while the desktop stays alive.
                 let tid = anyos_std::process::spawn("/System/Runner.app", "");
                 if tid != 0 && tid != u32::MAX {
                     anyos_std::process::detach(tid);
+                    self.runner = (tid, now);
                 }
                 return;
             }
