@@ -1922,14 +1922,24 @@ fn build_request_with_method(
     if let Some(script) = script {
         req.push_str(if script.no_cors { "no-cors" } else { "cors" });
         req.push_str("\r\nSec-Fetch-Site: ");
-        req.push_str(if script.cross_origin {
-            "cross-site"
-        } else {
+        req.push_str(if !script.cross_origin {
             "same-origin"
+        } else if script.origin.as_deref().and_then(|origin| parse_url(origin).ok())
+            .is_some_and(|source| source.scheme == url.scheme && source.host.eq_ignore_ascii_case(&url.host))
+        {
+            // Different ports on one scheme and host are still same-site.
+            "same-site"
+        } else {
+            "cross-site"
         });
         if let Some(origin) = &script.origin {
             req.push_str("\r\nOrigin: ");
             req.push_str(origin);
+            if script.origin_referrer && !script.no_cors {
+                req.push_str("\r\nReferer: ");
+                req.push_str(origin);
+                req.push('/');
+            }
         }
         for (name, value) in &script.headers {
             req.push_str("\r\n");

@@ -17,6 +17,7 @@ mod realm;
 mod mutation_observer;
 mod event_target;
 mod fetch;
+mod referrer;
 mod http;
 pub(crate) mod frame_svg;
 mod selector;
@@ -60,6 +61,7 @@ pub type StreamTransport = fn(&ScriptRequest, &mut dyn FnMut(ScriptResponse, &[u
 /// Captured by the embedder at navigation, never read from JS.
 #[derive(Clone)]
 struct HttpTransport {
+    origin_referrer: bool,
     xhr: Option<xhr_async::Queue>,
     document_url: String,
     load: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
@@ -3059,6 +3061,7 @@ impl JsRuntime {
     /// The transport must also enforce the origin on each redirect.
     pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, Vec<u8>)>) {
         self.http_get = Some(HttpTransport {
+            origin_referrer: false,
             streaming: None,
             xhr: None,
             document_url: String::from(document_url),
@@ -3086,12 +3089,14 @@ impl JsRuntime {
     ) {
         if let Some(handler) = self.http_get.as_mut() {
             if handler.document_url == document_url {
+                handler.origin_referrer = false;
                 handler.request = Some(request);
                 handler.streaming = None;
                 return;
             }
         }
         self.http_get = Some(HttpTransport {
+            origin_referrer: false,
             streaming: None,
             xhr: None,
             document_url: String::from(document_url),

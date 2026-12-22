@@ -421,6 +421,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         }
     }
     let request = ScriptRequest {
+        origin_referrer: false,
         origin: ((cross_origin && !no_cors) || method == "POST").then(|| source.clone()),
         body: body.bytes,
         method,

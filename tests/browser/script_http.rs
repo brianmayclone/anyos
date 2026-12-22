@@ -222,7 +222,15 @@ fn repeated_gets_and_cache_bypasses() {
                 continue;
             }
             let (status, extra) = match path {
+                "/origin" => {
+                    assert!(fields.iter().any(|line| line == "Sec-Fetch-Site: same-site"));
+                    assert!(fields.iter().any(|line| line == "Origin: http://127.0.0.1:8081"));
+                    assert!(fields.iter().any(|line| line == "Referer: http://127.0.0.1:8081/"));
+                    ("200 OK", "")
+                }
                 "/binary" => {
+                    assert!(!fields.iter().any(|line| line.starts_with("Referer:")));
+                    assert!(fields.iter().any(|line| line == "Sec-Fetch-Site: cross-site"));
                     assert!(request.starts_with("POST "));
                     assert_eq!(payload, [0, 0x80, 0xff]);
                     assert!(fields
@@ -332,6 +340,7 @@ fn repeated_gets_and_cache_bypasses() {
     http::cached_script_get(&url).unwrap();
     assert_eq!(count() - initial, 5);
     let mut request = js::ScriptRequest {
+        origin_referrer: false,
         method: "POST".into(),
         url: format!("{base}/binary"),
         headers: vec![("content-type".into(), "text/plain".into())],
@@ -348,6 +357,12 @@ fn repeated_gets_and_cache_bypasses() {
         .headers
         .iter()
         .any(|(k, v)| { k == "access-control-allow-origin" && v == "https://example.test" }));
+    request.origin_referrer = true;
+    request.origin = Some("http://127.0.0.1:8081".into());
+    request.url = format!("{base}/origin");
+    assert_eq!(http::script_request(&request).unwrap().status, 200);
+    request.origin_referrer = false;
+    request.origin = Some("https://example.test".into());
     request.url = format!("{base}/short");
     let before = count();
     assert!(http::script_request(&request).is_none());

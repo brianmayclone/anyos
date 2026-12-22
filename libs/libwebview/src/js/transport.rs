@@ -9,6 +9,9 @@ pub struct ScriptRequest {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub origin: Option<String>,
+    /// If true the embedder may repeat the already transmitted Origin
+    /// with a trailing slash as Referer. Never accept a URL from script.
+    pub origin_referrer: bool,
     pub cross_origin: bool,
     pub no_cors: bool,
     /// Only external classic scripts use the executable resource cache.

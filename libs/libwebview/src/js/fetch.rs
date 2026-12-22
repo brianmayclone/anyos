@@ -43,6 +43,9 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("GET")
     };
 
+    let Some((referrer, policy)) = referrer_options(vm, &input, &options) else {
+        return JsValue::Undefined;
+    };
     let raw = request_body_value(&input, &options);
     if !raw.is_nullish() && (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD")) {
         let err = vm.make_type_error("GET or HEAD request cannot have a body");
@@ -69,7 +72,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         )
     };
     let mode = option("mode", "cors");
-    let request = http::prepare_request(
+    let mut request = http::prepare_request(
         vm,
         http::RequestOptions {
             needs_response_headers: false,
@@ -82,6 +85,10 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             allow_cache: headers.is_undefined() && option("cache", "default") == "default",
         },
     );
+    if let Some(http::Prepared::Full { request, .. }) = &mut request {
+        request.origin_referrer = request.origin.is_some() && !request.no_cors
+            && referrer == "about:client" && super::referrer::allows(vm, &policy);
+    }
     if let Some(queue) = super::xhr_async::queue(vm) {
         let promise = native_promise::make_pending_promise(vm);
         let target = super::xhr_async::Target::Fetch { promise: promise.clone(), signal, delivery: Default::default() };
@@ -118,6 +125,28 @@ fn response(vm: &mut Vm, reply: Option<http::Reply>) -> Result<JsValue, JsValue>
     }
     response.set_property("headers".into(), native_headers_ctor(vm, &[headers]));
     Ok(response)
+}
+
+// RequestInit dictionaries may define these options via inherited getters.
+// If conversion throws, do not transfer the body or enqueue a network request.
+fn referrer_options(vm: &mut Vm, input: &JsValue, init: &JsValue) -> Option<(String, String)> {
+    let mut read = |key: &str, fallback: &str| {
+        for obj in [init, input] {
+            if !matches!(obj, JsValue::Object(_)) {
+                continue;
+            }
+            let value = vm.get_property_invoking_getter(obj, key);
+            if vm.pending_exception.is_some() {
+                return None;
+            }
+            if !value.is_undefined() {
+                let text = vm.to_primitive_for_op(value, "string").to_js_string();
+                return vm.pending_exception.is_none().then_some(text);
+            }
+        }
+        Some(String::from(fallback))
+    };
+    Some((read("referrer", "about:client")?, read("referrerPolicy", "")?))
 }
 
 fn request_property_string(obj: &JsValue, key: &str, default: &str) -> String {
@@ -258,6 +287,9 @@ pub fn native_request_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) -> JsValue {
     let reference = input_url(vm, input);
+    let Some((referrer, policy)) = referrer_options(vm, input, init) else {
+        return JsValue::Undefined;
+    };
     let base_url = http::resolve_request_url(vm, &reference);
     let init_method = request_property_string(init, "method", "");
     let method = if init_method.is_empty() {
@@ -316,7 +348,8 @@ fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) ->
     obj.set(String::from("keepalive"), JsValue::Bool(false));
     obj.set(String::from("mode"), option("mode", "cors"));
     obj.set(String::from("redirect"), option("redirect", "follow"));
-    obj.set(String::from("referrer"), option("referrer", "about:client"));
+    obj.set(String::from("referrer"), JsValue::String(referrer));
+    obj.set(String::from("referrerPolicy"), JsValue::String(policy));
     let source = request_signal(input, init);
     let sources = if source.is_nullish() { &[][..] } else { core::slice::from_ref(&source) };
     let signal = super::window::abort::dependent(vm, sources);
