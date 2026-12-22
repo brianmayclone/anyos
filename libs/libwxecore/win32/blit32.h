@@ -15,7 +15,7 @@ static int saved_bitmap(Context *d, u32 h) {
     return 0;
 }
 
-static u32 select_bitmap(Context *d, u32 bitmap) {
+static u32 select_bitmap_locked(Context *d, u32 bitmap) {
     u32 old = d->bitmap;
     if (!old) {
         SetLastError(6);
@@ -30,6 +30,13 @@ static u32 select_bitmap(Context *d, u32 bitmap) {
         d->width = d->height = 1;
     }
     d->bitmap = bitmap;
+    return old;
+}
+
+static u32 select_bitmap(Context *d, u32 bitmap) {
+    enter_dc();
+    u32 old = select_bitmap_locked(d, bitmap);
+    leave_dc();
     return old;
 }
 
@@ -64,8 +71,11 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
         return 0;
     }
     SavedDC s = d->saved[index];
-    if (s.bitmap && !select_bitmap(d, s.bitmap)) return 0;
     enter_dc();
+    if (s.bitmap && !select_bitmap_locked(d, s.bitmap)) {
+        leave_dc();
+        return 0;
+    }
     d->font = s.font;
     d->brush = s.brush;
     d->pen = s.pen;
@@ -89,10 +99,12 @@ u32 WIN(CreateCompatibleDC, 4) CreateCompatibleDC(u32 source) {
     u32 handle = allocate_dc(0, src ? src->surface : wxe_call(0x118, 0, 0, 0, 0));
     if (!handle) return 0;
     Context *d = contexts + (handle & 31);
+    enter_dc();
     d->bitmap = DEFAULT_BITMAP;
     d->stock_pixel = 0xff000000;
     d->local_pixels = &d->stock_pixel;
     d->width = d->height = 1;
+    leave_dc();
     return handle;
 }
 
@@ -152,14 +164,37 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     if (!d) return 0;
     int dw, dh, sw, sh;
     u32 *to = wxe_dc_pixels(dst, &dw, &dh);
-    u32 *from = wxe_dc_pixels(src, &sw, &sh);
-    if (!to || !from) return 0;
+    if (!to) return 0;
+    // A worker can render a cached bitmap prepared on the UI thread.
+    // Pin the selection against SelectObject, RestoreDC and DeleteDC
+    // through the copy. Never borrow another thread's window canvas.
+    enter_dc();
+    Context *source = contexts + (src & 31);
+    int foreign = source->tid != current_tid();
+    u32 *from;
+    if (foreign) {
+        if (!src || source->handle != src || !source->bitmap ||
+            source->bitmap == DEFAULT_BITMAP || !source->local_pixels) {
+            leave_dc();
+            SetLastError(6);
+            return 0;
+        }
+        from = source->local_pixels;
+        sw = source->width;
+        sh = source->height;
+    } else {
+        leave_dc();
+        from = wxe_dc_pixels(src, &sw, &sh);
+        if (!from) return 0;
+    }
     // Clip in copy-relative coordinates to preserve source alignment.
     int l = max_i(0, max_i(-x, -sx)), r = min_i(w, min_i(dw - x, sw - sx));
     int t = max_i(0, max_i(-y, -sy)), b = min_i(h, min_i(dh - y, sh - sy));
-    if (l >= r || t >= b) return 1;
+    if (l >= r || t >= b) {
+        if (foreign) leave_dc();
+        return 1;
+    }
     extern int wxe_bitmap_mono(u32);
-    Context *source = context(src);
     int sm = wxe_bitmap_mono(source->bitmap), dm = wxe_bitmap_mono(d->bitmap);
     // Overlapping copies read the original pixels even for self-blits.
     int reverse = to == from && y > sy;
@@ -184,6 +219,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
             out[k] = v | 0xff000000;
         }
     }
+    if (foreign) leave_dc();
     if (!d->local_pixels) wxe_dc_dirty(dst);
     return 1;
 }

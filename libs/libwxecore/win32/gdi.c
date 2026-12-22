@@ -892,7 +892,12 @@ u32 WIN(SetTextColor, 8) SetTextColor(u32 dc, u32 color) {
 }
 u32 WIN(SetBkColor, 8) SetBkColor(u32 dc, u32 color) {
     Context *d = context(dc);
-    return d ? change_color(&d->background, color) : UINT32_MAX;
+    if (!d) return UINT32_MAX;
+    // A cross-thread color-to-mono BitBlt reads the source background.
+    enter_dc();
+    u32 old = change_color(&d->background, color);
+    leave_dc();
+    return old;
 }
 u32 WIN(SetDCBrushColor, 8) SetDCBrushColor(u32 dc, u32 color) {
     Context *d = context(dc);
