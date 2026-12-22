@@ -375,13 +375,8 @@ fn waitpid(pid: i32, status: u64, options: u64, usage: u64) -> u64 {
     {
         return linux_err(EFAULT);
     }
-    let target = match pid {
-        -1 => None,
-        1.. => match scheduler::linux_pid_native(pid as u32) {
-            Some(tid) => Some(tid),
-            None => return linux_err(ECHILD),
-        },
-        _ => return linux_err(EINVAL),
+    let Some(target) = scheduler::LinuxChildren::from_pid(pid) else {
+        return linux_err(ECHILD);
     };
     match scheduler::linux_wait_child(target, options & WNOHANG != 0, false) {
         LinuxChildStatus::Missing => linux_err(ECHILD),

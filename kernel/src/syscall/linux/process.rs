@@ -790,7 +790,7 @@ pub(super) fn linux_wait_status(code: u32) -> u32 {
     if reason == 1 { value << 8 } else { value }
 }
 
-/// waitid(P_ALL/P_PID, WEXITED). WNOWAIT observes an exit while leaving
+/// waitid(P_ALL/P_PID/P_PGID, WEXITED). WNOWAIT observes an exit while leaving
 /// both the status and SIGCHLD available to a subsequent reaper.
 pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) -> u64 {
     use crate::task::scheduler::{self, LinuxChildStatus};
@@ -807,15 +807,16 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
     {
         return linux_err(EFAULT);
     }
-    let target = match kind {
-        0 => None,
-        1 if id > 0 && id <= i32::MAX as u64 => {
-            let Some(tid) = scheduler::linux_pid_native(id as u32) else {
-                return linux_err(ECHILD);
-            };
-            Some(tid)
-        }
+    use scheduler::LinuxChildren;
+    let target = match (kind, id as i32) {
+        (0, _) => Some(LinuxChildren::Any),
+        (1, id @ 1..) => LinuxChildren::from_pid(id),
+        (2, 0) => LinuxChildren::from_pid(0),
+        (2, id @ 1..) => scheduler::linux_group_native(id as u32).map(LinuxChildren::Group),
         _ => return linux_err(EINVAL),
+    };
+    let Some(target) = target else {
+        return linux_err(ECHILD);
     };
     let keep = opts & WNOWAIT != 0;
     let mut info = [0u8; 128];
@@ -868,10 +869,8 @@ pub(super) fn linux_wait4(
         return linux_err(EFAULT);
     }
 
-    let pid = if pid > 0 {
-        let Some(pid) = crate::task::scheduler::linux_pid_native(pid as u32) else { return linux_err(ECHILD) };
-        pid as i64
-    } else { pid };
+    use crate::task::scheduler::{linux_wait_child, LinuxChildStatus, LinuxChildren};
+    let Some(target) = LinuxChildren::from_pid(pid as i32) else { return linux_err(ECHILD) };
     let log_wait4 = super::trace::enabled() && should_log_wait4_debug();
     if log_wait4 {
         crate::serial_verbose_println!(
@@ -888,8 +887,6 @@ pub(super) fn linux_wait4(
     }
 
     let wnohang = (options & WNOHANG) != 0;
-    use crate::task::scheduler::{linux_wait_child, LinuxChildStatus};
-    let target = (pid > 0).then_some(pid as u32);
     let (child_tid, code) = match linux_wait_child(target, wnohang, false) {
         LinuxChildStatus::Missing => {
             if log_wait4 {

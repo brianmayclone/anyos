@@ -208,8 +208,28 @@ pub(crate) fn linux_exit_info(code: u32) -> (u32, u32) {
     }
 }
 
+/// Which children a wait call is about, in native IDs.
+#[derive(Clone, Copy)]
+pub(crate) enum LinuxChildren {
+    Any,
+    Process(u32),
+    Group(u32),
+}
+
+impl LinuxChildren {
+    /// The first argument of waitpid. None when no such child can exist.
+    pub(crate) fn from_pid(pid: i32) -> Option<Self> {
+        Some(match pid {
+            -1 => Self::Any,
+            0 => Self::Group(super::linux_job(super::current_tid())?.pgid),
+            1.. => Self::Process(super::linux_pid_native(pid as u32)?),
+            _ => Self::Group(super::linux_group_native(pid.unsigned_abs())?),
+        })
+    }
+}
+
 pub(crate) fn linux_wait_child(
-    target: Option<u32>,
+    target: LinuxChildren,
     nonblock: bool,
     keep: bool,
 ) -> LinuxChildStatus {
@@ -233,7 +253,12 @@ pub(crate) fn linux_wait_child(
             let mut found = false;
             for i in 0..sched.threads.len() {
                 let t = &sched.threads[i];
-                if t.pd_shared || t.parent_tid == 0 || target.is_some_and(|tid| tid != t.tid) {
+                let wanted = match target {
+                    LinuxChildren::Any => true,
+                    LinuxChildren::Process(tid) => tid == t.tid,
+                    LinuxChildren::Group(pgid) => pgid == t.linux_job.pgid,
+                };
+                if t.pd_shared || t.parent_tid == 0 || !wanted {
                     continue;
                 }
                 if t.parent_tid != waiter
