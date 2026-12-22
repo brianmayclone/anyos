@@ -9,7 +9,5 @@
 <ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
 <circle cx="32" cy="32" r="27.500" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="32" cy="32" r="23" fill="url(#well)"/>
 <g stroke="#dfe4eb" stroke-width="2" stroke-linecap="round"><path d="M32 12.5v5" transform="rotate(-120 32 32)"/><path d="M32 12.5v3" transform="rotate(-90 32 32)"/><path d="M32 12.5v5" transform="rotate(-60 32 32)"/><path d="M32 12.5v3" transform="rotate(-30 32 32)"/><path d="M32 12.5v5" transform="rotate(0 32 32)"/><path d="M32 12.5v3" transform="rotate(30 32 32)"/><path d="M32 12.5v5" transform="rotate(60 32 32)"/><path d="M32 12.5v3" transform="rotate(90 32 32)"/><path d="M32 12.5v5" transform="rotate(120 32 32)"/></g>
-<path d="M46.700 19.200A19.500 19.500 0 0 1 48.900 41.700" fill="none" stroke="url(#red)" stroke-width="3"/>
 <path d="M29.800 34L45.500 20.500 34 34.200z" fill="url(#red)" stroke="#cf3236" stroke-linejoin="round"/><circle cx="32" cy="32" r="4.500" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.800"/>
-<rect x="25" y="43" width="14" height="6" rx="1.500" fill="#2f7bea"/>
 </svg>

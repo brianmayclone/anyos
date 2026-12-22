@@ -2,5 +2,5 @@
 <defs>
 <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
 </defs>
-<path d="M5 6V4q0-3 3-3t3 3v2" fill="none" stroke="#77818f" stroke-width="1.500"/><path d="M2 5h12l1 9.500q0 1.500-1.500 1.500h-11Q1 16 1 14.500z" fill="url(#blue)"/><path d="M5 8h2v2H5zM9 8h2v2H9zM5 12h2v2H5z" fill="#ffffff"/><path d="M9 12h2v2H9z" fill="#ffcb4d"/>
+<path d="M5 6V4q0-3 3-3t3 3v2" fill="none" stroke="#77818f" stroke-width="1.500"/><path d="M2 5h12l1 9.500q0 1.500-1.500 1.500h-11Q1 16 1 14.500z" fill="url(#blue)"/><path d="M4 12h2v2H4zM7 7h5v7H7v-4h3V9H7zM9 11v1h1v-1z" fill="#ffffff" fill-rule="evenodd"/>
 </svg>

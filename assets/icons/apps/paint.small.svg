@@ -1,6 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<defs>
-<linearGradient id="carton" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3bd8c"/><stop offset="1" stop-color="#b98650"/></linearGradient>
-</defs>
-<path d="M7 2q8 0 9 6 0 3-3 3-2.500 0-2.500 2 .5 2-2.500 2-8 0-8-7 0-5.500 7-6z" fill="url(#carton)"/><path d="M4 4h2v2H4z" fill="#1d8f5f"/><path d="M2 8h2v2H2z" fill="#1f63d6"/><path d="M4 11h2v2H4z" fill="#cf3236"/><path d="M8 3h2v2H8z" fill="#ffcb4d"/><path d="M15 0L9 8.500" stroke="#cf3236" stroke-width="1.800" stroke-linecap="round"/><path d="M9.800 7.300L7 11l3.700-2.600z" fill="#2c323d"/>
+<path d="M1 13q0-3 3-3.500L7 8l2 2q-1 5-6 5-2 0-2-2z" fill="#2f7bea"/><path d="M15 1L9.500 7" stroke="#5b6675" stroke-width="2.600" stroke-linecap="round"/><path d="M8.500 5.500l3 3L8 12 5 9z" fill="#c99a63"/>
 </svg>

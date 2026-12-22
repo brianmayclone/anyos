@@ -9,5 +9,5 @@
 <path d="M11 9H53" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
 <path d="M8 18h48v30q0 3-3 3H11q-3 0-3-3z" fill="#171b23"/>
 <g fill="#929dad"><circle cx="11.500" cy="13" r="1.800"/><circle cx="17" cy="13" r="1.800"/><circle cx="22.500" cy="13" r="1.800"/></g>
-<path d="M14.500 25l8 7-8 7" fill="none" stroke="#5fe39b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M27 40h12" stroke="#f6f8fb" stroke-width="4" stroke-linecap="round"/>
+<path d="M14.500 25l8 7-8 7" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M27 40h12" stroke="#f6f8fb" stroke-width="4" stroke-linecap="round"/>
 </svg>

@@ -10,5 +10,5 @@
 <rect x="3.5" y="6.5" width="57" height="49" rx="4" fill="url(#alu)" stroke="url(#aluedge)"/>
 <path d="M8 8H56" stroke="#ffffff" stroke-opacity="0.95" stroke-linecap="round"/>
 <rect x="8.500" y="11.500" width="47" height="39" rx="1.500" fill="url(#screen)" stroke="#77818f" stroke-width="0.800"/><circle cx="43" cy="21.500" r="5" fill="#ffe9a8"/>
-<path d="M9 42l13-15q2-2.200 4 0l13 15v8H10q-1 0-1-1z" fill="#176352"/><path d="M26 50l12-13q2-2 4 0l13 13z" fill="url(#green)"/><path d="M20 29.300l2-2.300q2-2.200 4 0l2 2.300-2.200 1.700-2-1.500-2 1.800z" fill="#ffffff"/>
+<path d="M9 42l13-15q2-2.200 4 0l13 15v8H10q-1 0-1-1z" fill="#176352"/><path d="M26 50l12-13q2-2 4 0l13 13z" fill="url(#green)"/>
 </svg>

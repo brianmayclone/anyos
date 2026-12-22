@@ -3,5 +3,5 @@
 <linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
 <linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
 </defs>
-<path d="M3 4h10l3 5H0z" fill="url(#alu)"/><rect x="0" y="9" width="16" height="6" rx="1.500" fill="url(#slate)"/><path d="M2 12h5v1H2z" fill="#20252e"/><path d="M13 12h1v1h-1z" fill="#5fe39b"/><circle cx="8" cy="5" r="5" fill="#ffffff"/><path d="M5 3A3.500 3.500 0 1 1 4.500 6" fill="none" stroke="#1d8f5f" stroke-width="1.500"/><path d="M3 1v4h4z" fill="#1d8f5f"/>
+<path d="M3 4h10l3 5H0z" fill="url(#alu)"/><rect x="0" y="9" width="16" height="6" rx="1.500" fill="url(#slate)"/><path d="M2 12h5v1H2z" fill="#20252e"/><path d="M13 12h1v1h-1z" fill="#5fe39b"/><circle cx="8" cy="5" r="5" fill="#ffffff"/><path d="M5 3A3.500 3.500 0 1 1 4.500 6" fill="none" stroke="#2f7bea" stroke-width="1.500"/><path d="M3 1v4h4z" fill="#2f7bea"/>
 </svg>

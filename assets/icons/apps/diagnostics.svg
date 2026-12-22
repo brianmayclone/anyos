@@ -2,12 +2,12 @@
 <defs>
 <linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
 <linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
 </defs>
 <ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
 <path d="M12 9v13q0 13 12 13t12-13V9" fill="none" stroke="#2c323d" stroke-width="5.500"/><path d="M24 35v7q0 13 12.500 13T49 42v-3" fill="none" stroke="#2c323d" stroke-width="5.500"/>
 <path d="M12 9v13q0 13 12 13t12-13V9" fill="none" stroke="#7a8595" stroke-width="3.500"/><path d="M24 35v7q0 13 12.500 13T49 42v-3" fill="none" stroke="#7a8595" stroke-width="3.500"/>
 <g fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.800"><rect x="9" y="4" width="10" height="6" rx="3"/><rect x="29" y="4" width="10" height="6" rx="3"/></g>
-<circle cx="49" cy="31" r="10.500" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="49" cy="31" r="7" fill="url(#blue)"/><path d="M44.500 31h2.500l1.500-3.500 2 6.500 1.300-3h1.700" fill="none" stroke="#ffffff" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="49" cy="31" r="10.500" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="49" cy="31" r="6.500" fill="url(#steel)"/>
 </svg>

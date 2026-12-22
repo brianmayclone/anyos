@@ -5,13 +5,10 @@
 <linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
 </defs>
-<g transform="translate(3 8) scale(0.880)">
 <ellipse cx="32" cy="59" rx="16" ry="3" fill="url(#shadow)"/>
 <path d="M14.500 24Q14.500 4.500 32 4.500T49.500 24V40Q49.500 58.500 32 58.500T14.500 40z" fill="url(#alu)" stroke="url(#aluedge)"/>
 <path d="M16.500 22Q18 6.500 32 6.500T47.500 22" fill="none" stroke="#ffffff" stroke-width="1.400"/>
 <path d="M32 5v22M15 27q17 5 34 0" fill="none" stroke="#8a94a4" stroke-width="1.200"/>
 <rect x="28" y="12" width="8" height="14" rx="4" fill="#c6cdd8"/><rect x="29.500" y="13" width="5" height="12" rx="2.500" fill="url(#graphite)"/>
 <path d="M30 17h4M30 19.500h4M30 22h4" stroke="#171b23" stroke-width="0.900"/>
-</g>
-<g fill="none" stroke="#2f7bea" stroke-width="3.400" stroke-linecap="round"><path d="M31 1.800v6M14 6.500l4 5M48 6.500l-4 5M5 18.500l6 2.500M57 18.500L51 21"/></g>
 </svg>

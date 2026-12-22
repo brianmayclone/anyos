@@ -1,3 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<path d="M0 3l3 2M0 8h3M1 13l3-2M10 5l2-2M4 0l1 2M9 0L8 2" stroke="#77818f" stroke-width="1.200"/><path d="M4 3q0-2 2.500-2T9 3z" fill="#5b6675"/><ellipse cx="6.500" cy="8" rx="4" ry="5.500" fill="#cf3236"/><path d="M6 3h1v10H6z" fill="#7d1a1e"/><path d="M12.4 12.4L15 15" stroke="#5b6675" stroke-width="2.200" stroke-linecap="round"/><circle cx="10" cy="10" r="3.5" fill="#dceeff" fill-opacity="0.800" stroke="#5b6675" stroke-width="1.500"/>
+<path d="M10 10l4.500 4.500" stroke="#5b6675" stroke-width="3" stroke-linecap="round"/><circle cx="6.500" cy="6.500" r="5.300" fill="#dceeff" stroke="#77818f" stroke-width="1.800"/>
 </svg>

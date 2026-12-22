@@ -1,16 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
 <linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
 </defs>
-<ellipse cx="32" cy="57" rx="27" ry="2.8" fill="url(#shadow)"/>
-<rect x="4.500" y="5.5" width="55" height="15" rx="3.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M9 7H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
-<path d="M10 13h18" stroke="#171b23" stroke-width="2.600" stroke-linecap="round"/><circle cx="53" cy="13" r="1.800" fill="#5fe39b"/><circle cx="47" cy="13" r="1.800" fill="#63b7ff"/>
-<rect x="4.500" y="22.5" width="55" height="15" rx="3.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M9 24H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
-<path d="M10 30h18" stroke="#171b23" stroke-width="2.600" stroke-linecap="round"/><circle cx="53" cy="30" r="1.800" fill="#5fe39b"/><circle cx="47" cy="30" r="1.800" fill="#63b7ff"/>
-<rect x="4.500" y="39.5" width="55" height="15" rx="3.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M9 41H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
-<path d="M10 47h18" stroke="#171b23" stroke-width="2.600" stroke-linecap="round"/><circle cx="53" cy="47" r="1.800" fill="#5fe39b"/><circle cx="47" cy="47" r="1.800" fill="#63b7ff"/>
-<circle cx="45" cy="45" r="16" fill="#ffffff"/><circle cx="45" cy="45" r="14" fill="url(#screen)" stroke="#1c4db0"/><g fill="none" stroke="#ffffff" stroke-opacity="0.850" stroke-width="1.500"><ellipse cx="45" cy="45" rx="6.3" ry="13.2"/><path d="M31.8 45h26.4M33.0 38.7q12.0 3.5 24.1 0M33.0 51.3q12.0-3.5 24.1 0"/></g>
+<ellipse cx="32" cy="60" rx="21" ry="2.8" fill="url(#shadow)"/>
+<circle cx="32" cy="32" r="27.500" fill="url(#screen)" stroke="#1c4db0"/><g fill="none" stroke="#ffffff" stroke-width="2"><ellipse cx="32" cy="32" rx="12" ry="26.500"/><path d="M5 32h54M9.500 18.500h45M9.500 45.500h45M32 5v54"/></g>
 </svg>

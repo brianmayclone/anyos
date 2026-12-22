@@ -6,5 +6,5 @@
 <ellipse cx="24" cy="59" rx="14" ry="2.5" fill="url(#shadow)"/>
 <path d="M14 6.500h36q9.500 0 9.500 9.500v20q0 9.500-9.500 9.500H31L18.500 57q-2 1.500-2-1V45.500H14Q4.500 45.500 4.500 36V16Q4.500 6.500 14 6.500z" fill="url(#blue)" stroke="#1c4db0" stroke-linejoin="round"/>
 <path d="M14 8.2H50" stroke="#ffffff" stroke-opacity="0.5" stroke-linecap="round"/>
-<path d="M29 12.500q1.800 11.200 13 13-11.200 1.800-13 13-1.800-11.200-13-13 11.200-1.800 13-13z" fill="#ffffff"/><path d="M46.500 11.500q.8 5.200 6 6-5.200.8-6 6-.8-5.200-6-6 5.200-.8 6-6z" fill="#cfe6ff"/>
+<path transform="translate(3 .5)" d="M29 12.500q1.800 11.200 13 13-11.200 1.800-13 13-1.800-11.200-13-13 11.200-1.800 13-13z" fill="#ffffff"/>
 </svg>

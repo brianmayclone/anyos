@@ -70,12 +70,15 @@ ends.
 
 ## Applications
 
-An application shows the thing it works with: an envelope, a gauge, a set of
-containers. Related programs share a body and differ in one attribute. All
-terminals are the same window, all storage tools stand on the same drive, all
-server settings on the same rack, all remote displays on the same monitor. The
-attribute sits in the lower right corner and has a white rim when it overlaps
-a dark body.
+An application icon is calm. It shows one object and nothing around it: an
+envelope, a gauge, a folder for Finder. No loupe laid over another motif, no
+sparks, motion lines or second object to explain the first. One accent colour is
+enough, next to the neutral materials. A second accent needs a meaning, such as
+red for an error.
+
+Related programs share a body and differ in one attribute. All terminals are
+the same window with another prompt colour, storage tools stand on the same
+drive, remote displays on the same monitor.
 
 ## State
 

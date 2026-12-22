@@ -2,5 +2,7 @@
 <defs>
 <linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
 </defs>
-<path d="M1 2h11v14H1z" fill="url(#aluedge)"/><path d="M2 5h9v10H2z" fill="#ffffff"/><path d="M1 2h11v3H1z" fill="#2f7bea"/><path d="M3 1h1v3H3zM6 1h1v3H6zM9 1h1v3H9z" fill="#8a94a4"/><path d="M3 7h6v1H3zM3 9h5v1H3zM3 11h3v1H3z" fill="#8a94a4"/><path d="M13.500 5L16 7.500 9.500 14 7 14.500 7.300 12z" fill="#f0a019"/><path d="M7 14.500l.2-1.500 1.300 1.200z" fill="#2c323d"/>
+<g transform="translate(1.5 0)">
+<path d="M1 2h11v14H1z" fill="url(#aluedge)"/><path d="M2 5h9v10H2z" fill="#ffffff"/><path d="M1 2h11v3H1z" fill="#2f7bea"/><path d="M3 1h1v3H3zM6 1h1v3H6zM9 1h1v3H9z" fill="#8a94a4"/><path d="M3 7h6v1H3zM3 9h5v1H3zM3 11h3v1H3z" fill="#8a94a4"/>
+</g>
 </svg>

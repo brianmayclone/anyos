@@ -3,5 +3,5 @@
 <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
 <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
 </defs>
-<rect x="0" y="0" width="16" height="16" rx="2" fill="url(#steel)"/><path d="M1 1h14v14H1z" fill="url(#paper)"/><path fill-rule="evenodd" d="M5 3h2l3 10H8l-.6-2H4.600L4 13H2zM6 5.500L5 9.200h2z" fill="#2c323d"/><path d="M11 7h3v6h-3v-3h1.500V8.500H11z" fill="#2f7bea"/>
+<rect x="0" y="0" width="16" height="16" rx="2" fill="url(#steel)"/><path d="M1 1h14v14H1z" fill="url(#paper)"/><path fill-rule="evenodd" d="M5 3h2l3 10H8l-.6-2H4.600L4 13H2zM6 5.500L5 9.200h2z" fill="#2c323d"/><path d="M11 7h3v6h-3v-3h1.500V8.500H11z" fill="#5b6675"/>
 </svg>

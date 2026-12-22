@@ -11,5 +11,5 @@
 <path d="M4.500 37.500h55V51q0 4.500-4.500 4.500H9q-4.500 0-4.500-4.500z" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
 <path d="M9 39H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
 <path d="M10 47h20" stroke="#171b23" stroke-width="2.600" stroke-linecap="round"/><circle cx="52" cy="47" r="2" fill="#5fe39b"/>
-<path d="M20.500 12.500A13.500 13.500 0 1 1 18.700 22" fill="none" stroke="#ffffff" stroke-width="7.500" stroke-linecap="round"/><path d="M15 4.500v12.500h12.500z" fill="#ffffff" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/><path d="M20.500 12.500A13.500 13.500 0 1 1 18.700 22" fill="none" stroke="#1d8f5f" stroke-width="4.500" stroke-linecap="round"/><path d="M15 4.500v12.500h12.500z" fill="#1d8f5f" stroke="#1d8f5f" stroke-linejoin="round"/><path d="M32 12.500V19l4 3" fill="none" stroke="#3a424f" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M20.500 14.500A13 13 0 1 1 19 23" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/><path d="M15.500 6v12H27.500z" fill="#ffffff" stroke="#ffffff" stroke-width="4.5" stroke-linejoin="round"/><path d="M20.500 14.500A13 13 0 1 1 19 23" fill="none" stroke="#2f7bea" stroke-width="4.6" stroke-linecap="round"/><path d="M15.500 6v12H27.500z" fill="#2f7bea" stroke="#2f7bea" stroke-width="1" stroke-linejoin="round"/>
 </svg>

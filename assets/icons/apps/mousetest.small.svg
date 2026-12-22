@@ -2,5 +2,6 @@
 <defs>
 <linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
 </defs>
-<rect x="4" y="3" width="8" height="13" rx="4" fill="url(#alu)"/><rect x="4.500" y="3.500" width="7" height="12" rx="3.500" fill="none" stroke="#77818f"/><path d="M7 5h2v4H7z" fill="#2c323d"/><path d="M7 0h2v2H7zM2 2h2v2H2zM12 2h2v2h-2zM0 6h2v2H0zM14 6h2v2h-2z" fill="#2f7bea"/>
+<rect x="3" y="0" width="10" height="16" rx="5" fill="url(#alu)"/><rect x="3.500" y="0.500" width="9" height="15" rx="4.500" fill="none" stroke="#77818f"/>
+<path d="M4 7h8v1H4z" fill="#8a94a4"/><path d="M7 2h2v5H7z" fill="#2c323d"/>
 </svg>

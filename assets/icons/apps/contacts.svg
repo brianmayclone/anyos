@@ -1,13 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
 <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
-<linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46c98b"/><stop offset="1" stop-color="#1d8f5f"/></linearGradient>
-<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
 </defs>
 <ellipse cx="32" cy="60" rx="21" ry="2.8" fill="url(#shadow)"/>
-<path d="M52 12h4q1.500 0 1.500 1.500v8q0 1.500-1.500 1.500h-4z" fill="url(#amber)"/><path d="M52 25h4q1.500 0 1.500 1.500v8q0 1.500-1.500 1.500h-4z" fill="url(#green)"/><path d="M52 38h4q1.500 0 1.500 1.500v8q0 1.500-1.500 1.500h-4z" fill="url(#red)"/>
+<path d="M52 12h4q1.500 0 1.500 1.500v8q0 1.500-1.500 1.500h-4z" fill="url(#steel)"/><path d="M52 25h4q1.500 0 1.500 1.500v8q0 1.500-1.500 1.500h-4z" fill="url(#steel)"/><path d="M52 38h4q1.500 0 1.500 1.500v8q0 1.500-1.500 1.500h-4z" fill="url(#steel)"/>
 <path d="M12 5h38q3 0 3 3v48q0 3-3 3H12z" fill="#dfe4eb"/>
 <rect x="8.5" y="3.5" width="42" height="56" rx="5" fill="url(#blue)" stroke="#1c4db0"/>
 <path d="M14 5H45" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>

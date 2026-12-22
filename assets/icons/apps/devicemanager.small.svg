@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9c7a"/><stop offset="1" stop-color="#176352"/></linearGradient>
+<linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
 </defs>
-<path d="M3 0h1v13H3zM6 0h1v13H6zM9 0h1v13H9zM0 3h13v1H0zM0 6h13v1H0zM0 9h13v1H0z" fill="#d0a048"/><rect x="1" y="1" width="11" height="11" rx="1" fill="url(#pcb)"/><path d="M3 3h7v7H3z" fill="#dfe4eb"/><path d="M12.1 12.1L15 15" stroke="#5b6675" stroke-width="2.200" stroke-linecap="round"/><circle cx="9.5" cy="9.5" r="3.7" fill="#dceeff" fill-opacity="0.800" stroke="#5b6675" stroke-width="1.500"/>
+<path d="M4 0h2v16H4zM10 0h2v16h-2zM0 4h16v2H0zM0 10h16v2H0z" fill="#8a94a4"/><rect x="2" y="2" width="12" height="12" rx="1.500" fill="url(#slate)"/><rect x="5" y="5" width="6" height="6" rx="0.500" fill="#eef1f5"/>
 </svg>

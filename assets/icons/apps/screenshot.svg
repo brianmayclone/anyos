@@ -7,8 +7,9 @@
 <radialGradient id="lens" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="#8fd0ff"/><stop offset="0.4" stop-color="#2f6fd0"/><stop offset="1" stop-color="#0f1f4a"/></radialGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
 </defs>
-<ellipse cx="32" cy="55" rx="20" ry="2.8" fill="url(#shadow)"/>
-<g fill="none" stroke="#2f7bea" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15V7q0-3 3-3h8M49 4h8q3 0 3 3v8M60 49v8q0 3-3 3h-8M15 60H7q-3 0-3-3v-8"/></g>
+<ellipse cx="32" cy="55" rx="26" ry="2.8" fill="url(#shadow)"/>
+<g transform="translate(-8.500 -10) scale(1.265)">
 <path d="M23 20l2-4.500q.8-1.500 2.500-1.500h9q1.700 0 2.500 1.500l2 4.500h6.500q4 0 4 4v22q0 4-4 4h-31q-4 0-4-4V24q0-4 4-4z" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M12.500 27h39v4h-39z" fill="url(#alu)"/>
 <circle cx="32" cy="35.500" r="11" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="32" cy="35.500" r="8.500" fill="#12161d"/><circle cx="32" cy="35.500" r="6.500" fill="url(#lens)"/><ellipse cx="29.800" cy="33" rx="2" ry="1.400" fill="#ffffff" fill-opacity="0.800"/><circle cx="46.500" cy="24" r="1.500" fill="#ffcb4d"/>
+</g>
 </svg>

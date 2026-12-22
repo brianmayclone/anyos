@@ -2,20 +2,13 @@
 <defs>
 <linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
 <linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
-<linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9c7a"/><stop offset="1" stop-color="#176352"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
 </defs>
-<g transform="translate(-1.500 -1.500) scale(0.860)">
-<ellipse cx="32" cy="59" rx="24" ry="2.500" fill="url(#shadow)"/>
-<path d="M16 3.500v57M22.400 3.500v57M28.800 3.500v57M35.200 3.500v57M41.600 3.500v57M48 3.500v57M3.500 16h57M3.500 22.400h57M3.500 28.800h57M3.500 35.200h57M3.500 41.600h57M3.500 48h57" stroke="#d9ad55" stroke-width="2.400" stroke-linecap="round"/>
-<rect x="8.500" y="8.500" width="47" height="47" rx="4" fill="url(#pcb)" stroke="#12493d"/>
-<path d="M12 10h40" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
-<path d="M11 53l0-4 4 4z" fill="url(#gold)"/>
-<path d="M17 14.500h30q2.500 0 2.500 2.500v30q0 2.500-2.500 2.500H17q-2.500 0-2.500-2.500V17q0-2.500 2.500-2.500z" fill="url(#alu)" stroke="url(#aluedge)"/>
-<rect x="19" y="19" width="26" height="26" rx="2" fill="#ffffff" fill-opacity="0.350" stroke="#ffffff" stroke-opacity="0.700" stroke-width="0.800"/>
-<path d="M24 26h16M24 31h10M24 36h13" stroke="#8a94a4" stroke-width="1.800" stroke-linecap="round"/>
-</g>
-<path d="M49.3 49.3l2.9 2.9" stroke="url(#steel)" stroke-width="4"/><path d="M51.8 51.8l8.0 8.0" stroke="#8792a3" stroke-width="7.600" stroke-linecap="round"/><path d="M51.8 51.8l8.0 8.0" stroke="#3a424f" stroke-width="5.800" stroke-linecap="round"/><circle cx="39.5" cy="39.5" r="12.5" fill="#dceeff" fill-opacity="0.550"/><circle cx="39.5" cy="39.5" r="12.5" fill="none" stroke="#5b6675" stroke-width="5"/><circle cx="39.5" cy="39.5" r="12.5" fill="none" stroke="url(#alu)" stroke-width="3.400"/><path d="M32.6 37.6q1.2-5.0 6.2-6.2" fill="none" stroke="#ffffff" stroke-opacity="0.900" stroke-width="1.800" stroke-linecap="round"/>
+<ellipse cx="32" cy="60" rx="21" ry="2.8" fill="url(#shadow)"/>
+<path d="M18.5 4v56M4 18.5h56M27.5 4v56M4 27.5h56M36.5 4v56M4 36.5h56M45.5 4v56M4 45.5h56" stroke="#aab3c1" stroke-width="3.600" stroke-linecap="round"/>
+<rect x="9.5" y="9.5" width="45" height="45" rx="7" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
+<path d="M17 11H47" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<rect x="18.500" y="18.500" width="27" height="27" rx="4" fill="url(#alu)" stroke="url(#aluedge)"/>
 </svg>

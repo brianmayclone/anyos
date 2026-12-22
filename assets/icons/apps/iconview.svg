@@ -2,16 +2,9 @@
 <defs>
 <linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
 <linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
 <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
-<linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46c98b"/><stop offset="1" stop-color="#1d8f5f"/></linearGradient>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
-<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
 <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="24" ry="2.8" fill="url(#shadow)"/>
-<rect x="5.5" y="4.5" width="53" height="54" rx="7" fill="url(#alu)" stroke="url(#aluedge)"/>
-<path d="M13 6H51" stroke="#ffffff" stroke-opacity="0.95" stroke-linecap="round"/>
-<g fill="url(#paper)" stroke="#c6cdd8" stroke-width="0.800"><rect x="10" y="9" width="21" height="21.500" rx="3.500"/><rect x="33" y="9" width="21" height="21.500" rx="3.500"/><rect x="10" y="32.500" width="21" height="21.500" rx="3.500"/><rect x="33" y="32.500" width="21" height="21.500" rx="3.500"/></g>
-<circle cx="20.500" cy="19.700" r="6" fill="url(#blue)"/><path d="M43.500 13l7 12.500h-14z" fill="url(#amber)" stroke="#f0a019" stroke-linejoin="round"/><rect x="15" y="37.500" width="11" height="11" rx="2.500" fill="url(#green)"/><path d="M43.500 49.500q-7-5-7-9 0-3 3-3 2.500 0 4 2.500 1.500-2.500 4-2.500 3 0 3 3 0 4-7 9z" fill="url(#red)"/>
+<ellipse cx="32" cy="60" rx="21" ry="2.8" fill="url(#shadow)"/>
+<rect x="5" y="5" width="24.500" height="24.500" rx="6" fill="url(#blue)" stroke="#1c4db0" stroke-width="0.900"/><rect x="34.5" y="5" width="24.500" height="24.500" rx="6" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.900"/><rect x="5" y="34.5" width="24.500" height="24.500" rx="6" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.900"/><rect x="34.5" y="34.5" width="24.500" height="24.500" rx="6" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.900"/>
 </svg>

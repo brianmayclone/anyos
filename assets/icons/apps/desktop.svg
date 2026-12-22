@@ -11,5 +11,4 @@
 <ellipse cx="32" cy="58" rx="20" ry="2.8" fill="url(#shadow)"/>
 <path d="M27 46h10l1.500 9h-13z" fill="url(#steel)"/><rect x="18.500" y="54.500" width="27" height="3" rx="1.500" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.800"/>
 <rect x="3.500" y="7.500" width="57" height="40" rx="4.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><rect x="6" y="10" width="52" height="33" rx="2" fill="url(#screen)"/>
-<rect x="14" y="33" width="36" height="7.500" rx="2.500" fill="#ffffff" fill-opacity="0.450"/><rect x="17" y="34.500" width="4.500" height="4.500" rx="1.200" fill="#ffffff"/><rect x="24" y="34.500" width="4.500" height="4.500" rx="1.200" fill="#ffcb4d"/><rect x="31" y="34.500" width="4.500" height="4.500" rx="1.200" fill="#46c98b"/><rect x="38" y="34.500" width="4.500" height="4.500" rx="1.200" fill="#f4695f"/>
 </svg>
