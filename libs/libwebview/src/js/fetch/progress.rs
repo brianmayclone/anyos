@@ -241,6 +241,37 @@ mod tests {
     }
 
     #[test]
+    fn progressive_partial_fetch_exposes_range_metadata_only_when_permitted() {
+        let mut rt = runtime();
+        rt.set_stream_transport(|req, emit| {
+            assert_eq!(req.headers, vec![("range".into(), "bytes=2-5".into())]);
+            let head = || ScriptResponse {
+                status: 206,
+                headers: vec![
+                    ("Access-Control-Allow-Origin".into(), "https://example.test".into()),
+                    ("Access-Control-Expose-Headers".into(), "Content-Range".into()),
+                    ("Content-Range".into(), "bytes 2-5/6".into()),
+                ],
+                ..Default::default()
+            };
+            assert!(emit(head(), b"cd"));
+            Some(ScriptResponse { body: b"cdef".to_vec(), ..head() })
+        });
+        let dom = html::parse("<body></body>");
+        rt.execute_script_sources(&dom, "https://example.test/", &[r#"
+            fetch('https://media.test/x',{headers:{Range:"bytes=2-5"}}).then(r=>{
+              window.log=r.status+"/"+r.headers.get("content-range");
+              r.clone().text().then(text=>window.log+="/"+text);
+              r.body.getReader().read().then(x=>window.log+="/"+x.value.length);
+            });
+        "#.into()]);
+        rt.tick_with_budget(&dom, 16, 1);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "206/bytes 2-5/6/2");
+        rt.tick_with_budget(&dom, 16, 1);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "206/bytes 2-5/6/2/cdef");
+    }
+
+    #[test]
     fn progressive_fetch_never_exposes_denied_or_opaque_response_bytes() {
         let mut rt = runtime();
         let dom = html::parse("<body></body>");

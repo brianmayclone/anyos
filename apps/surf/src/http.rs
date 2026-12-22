@@ -14,6 +14,8 @@ use crate::deflate;
 
 #[path = "http/target.rs"]
 mod target;
+#[path = "http/partial.rs"]
+mod partial;
 #[path = "http/event_stream.rs"]
 mod event_stream;
 pub(crate) use event_stream::event_stream;
@@ -1266,10 +1268,24 @@ fn fetch_inner(
 
         // Only publish validated prefixes of unencoded successful responses.
         // Never retry after publishing a prefix, even if the tail fails.
-        let report_prefix = status == 200 && progress.is_some()
+        let streamable = progress.is_some()
             && find_header_value(header_str, "content-encoding").is_none()
             && (find_header_value(header_str, "transfer-encoding").is_some()
                 || find_header_value(header_str, "content-length").is_some());
+        let mut partial_len = None;
+        if streamable && status == 206 && method == "GET" {
+            if let Some((_, range)) = script.and_then(|s| s.headers.iter()
+                .find(|(k, v)| k == "range" && v.starts_with("bytes=")
+                    && !v.starts_with("bytes=-") && !v.contains(',')))
+            {
+                partial_len = partial::length(range, header_str);
+                if partial_len.is_none() {
+                    close_conn(sock, tls_handle);
+                    return Err(FetchError::NoResponse);
+                }
+            }
+        }
+        let report_prefix = streamable && (status == 200 || partial_len.is_some());
         // Coalesce small reads while delivering the first prefix immediately.
         let mut reported = 0;
         let mut last_report = 0;
@@ -1289,7 +1305,7 @@ fn fetch_inner(
         let Some((body, reusable)) = read_response_body(
             sock, tls_handle, &current, header_str, &response_buf[header_end..],
             matches!(status, 204 | 304) || method == "HEAD", &mut timing,
-            if report_prefix { Some(&mut report) } else { None },
+            if report_prefix { Some(&mut report) } else { None }, partial_len,
         ) else {
             close_conn(sock, tls_handle);
             // Recover truncated dependencies on a fresh socket too. Only
@@ -1308,6 +1324,10 @@ fn fetch_inner(
             anyos_std::println!("[http] rejecting incomplete {} response (status {})", method, status);
             return Err(FetchError::NoResponse);
         };
+        if partial_len.is_some_and(|len| body.len() != len) {
+            close_conn(sock, tls_handle);
+            return Err(FetchError::NoResponse);
+        }
         if reusable {
             pool.put(
                 current.host.clone(),
@@ -1461,7 +1481,7 @@ pub fn fetch_post(
 
         let Some((body, reusable)) = read_response_body(
             sock, tls_handle, &current, header_str, &response_buf[header_end..],
-            matches!(status, 204 | 304), &mut timing, None,
+            matches!(status, 204 | 304), &mut timing, None, None,
         ) else {
             close_conn(sock, tls_handle);
             anyos_std::println!("[http] rejecting incomplete form response");
@@ -1507,6 +1527,7 @@ fn read_response_body(
     no_body: bool,
     timing: &mut RequestTiming,
     progress: Option<&mut dyn FnMut(&[u8]) -> bool>,
+    partial_len: Option<usize>,
 ) -> Option<(Vec<u8>, bool)> {
     if no_body {
         return Some((Vec::new(), trailing.is_empty() && !response_says_close(headers)));
@@ -1548,7 +1569,7 @@ fn read_response_body(
     };
     let start = anyos_std::sys::uptime_ms();
     let raw = if chunked {
-        read_chunked_body(sock, tls_handle, trailing, progress)
+        read_chunked_body(sock, tls_handle, trailing, progress, partial_len.unwrap_or(MAX_STREAM_BODY))
     } else if let Some(report) = progress {
         read_fixed_stream(sock, tls_handle, trailing, length? as usize, report)
     } else {
@@ -1692,6 +1713,7 @@ fn read_chunked_body(
     tls_handle: Option<crate::tls::TlsHandle>,
     initial: &[u8],
     mut progress: Option<&mut dyn FnMut(&[u8]) -> bool>,
+    limit: usize,
 ) -> Option<Vec<u8>> {
     let mut buf = initial.to_vec();
     let mut cursor = 0;
@@ -1737,7 +1759,7 @@ fn read_chunked_body(
         }
         // Cap deferred storage before receiving a declared chunk. The
         // decoder and the JS-visible MediaSource also cap stores at 64 MiB.
-        if progress.is_some() && body.len().checked_add(len)? > MAX_STREAM_BODY {
+        if progress.is_some() && body.len().checked_add(len)? > limit {
             return None;
         }
         let end = cursor.checked_add(len)?;

@@ -147,6 +147,34 @@ fn repeated_gets_and_cache_bypasses() {
             }
             READS.fetch_add(1, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(5));
+            if let Some(case) = path.strip_prefix("/partial/") {
+                assert!(fields.iter().any(|line| line == "range: bytes=3-7"));
+                let first = if case == "wrong" { 2 } else { 3 };
+                let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {first}-7/20\r\nConnection: close\r\n");
+                let chunked = matches!(case, "chunked" | "short" | "long");
+                if chunked {
+                    write!(socket, "{head}Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n").unwrap();
+                } else {
+                    let len = if case == "mismatch" { 6 } else { 5 };
+                    write!(socket, "{head}Content-Length: {len}\r\n\r\nabc").unwrap();
+                }
+                if !matches!(case, "wrong" | "mismatch") {
+                    prefix_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                    let tail: &[u8] = match case {
+                        "short" => b"0\r\n\r\n",
+                        "long" => b"3\r\n",
+                        "chunked" => b"2\r\nxy\r\n0\r\n\r\n",
+                        _ => b"xy",
+                    };
+                    socket.write_all(tail).unwrap();
+                    if case == "long" {
+                        // Only two bytes remain. Reject the size line before payload.
+                        socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                        assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+                    }
+                }
+                continue;
+            }
             if let Some(case) = path.strip_prefix("/fixed/") {
                 if matches!(case, "te-duplicate" | "te-other") {
                     let extra = if case == "te-duplicate" { "chunked" } else { "gzip" };
@@ -425,6 +453,29 @@ fn repeated_gets_and_cache_bypasses() {
             "ok" | "same" => assert_eq!(response.unwrap().body, b"abcxy"),
             "empty" => assert!(response.unwrap().body.is_empty()),
             _ => assert!(response.is_none(), "accepted {path}"),
+        }
+    }
+    request.headers = vec![("range".into(), "bytes=3-7".into())];
+    for path in ["fixed", "chunked", "short", "long", "wrong", "mismatch"] {
+        request.url = format!("{base}/partial/{path}");
+        let before = count();
+        let mut delivered = false;
+        let response = http::stream_request(&request, &mut |head, prefix| {
+            assert_eq!(head.status, 206);
+            assert!(!prefix.is_empty() && b"abcxy".starts_with(prefix));
+            if !delivered {
+                assert!(b"abc".starts_with(prefix));
+                prefix_tx.send(()).unwrap();
+                delivered = true;
+            }
+            true
+        });
+        assert_eq!(count() - before, 1, "unexpected retry after {path}");
+        assert_eq!(delivered, !matches!(path, "wrong" | "mismatch"));
+        if matches!(path, "fixed" | "chunked") {
+            assert_eq!(response.unwrap().body, b"abcxy");
+        } else {
+            assert!(response.is_none());
         }
     }
     http::script_get(&format!("{base}/stop"));

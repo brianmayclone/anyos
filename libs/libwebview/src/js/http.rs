@@ -471,7 +471,7 @@ impl Prepared {
                     load(&request, &mut |head, bytes| {
                         // Never expose partial data from an opaque, denied,
                         // redirected or bodyless response.
-                        if head.status == 200 && !request.no_cors {
+                        if matches!(head.status, 200 | 206) && !request.no_cors {
                             if let Some(reply) = filter_response(&request, head, source.clone(), include_credentials) {
                                 return publish(reply, bytes);
                             }
@@ -513,10 +513,30 @@ fn filter_response(
             return None;
         }
     }
+    // A media server can explicitly expose range metadata. A wildcard is
+    // only a wildcard for credential-free requests. Cookie headers are
+    // forbidden even if the server explicitly lists them.
+    let mut exposed = alloc::collections::BTreeSet::new();
+    if cross_origin {
+        'fields: for (_, field) in response.headers.iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("access-control-expose-headers"))
+        {
+            for token in field.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)) {
+                    exposed.clear();
+                    break 'fields;
+                }
+                exposed.insert(token.to_ascii_lowercase());
+            }
+        }
+    }
+    let wildcard = !include_credentials && exposed.contains("*");
     response.headers.retain(|(key, _)| {
         let name = key.to_ascii_lowercase();
         !matches!(name.as_str(), "set-cookie" | "set-cookie2")
             && (!cross_origin
+                || wildcard
+                || exposed.contains(&name)
                 || matches!(
                     name.as_str(),
                     "cache-control"
@@ -918,6 +938,46 @@ mod tests {
         let win = runtime.engine.vm().get_global("window");
         assert_eq!(win.get_property("partial").to_number(), 206.);
         assert_eq!(win.get_property("rejected").to_number(), 3.);
+    }
+
+    #[test]
+    fn cors_exposed_range_headers_respect_credentials_and_cookie_exclusions() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/";
+        runtime.set_script_transport(base, |req| {
+            let expose = if req.url.ends_with("/invalid") {
+                "Content-Range, not valid"
+            } else if req.url.ends_with("/explicit") {
+                "Set-Cookie2, CoNtent-RaNge, set-cookie"
+            } else {
+                "*"
+            };
+            let headers = vec![
+                ("Access-Control-Allow-Origin".into(), "https://example.test".into()),
+                ("Access-Control-Allow-Credentials".into(), "true".into()),
+                ("Access-Control-Expose-Headers".into(), expose.into()),
+                ("Content-Range".into(), "bytes 0-1/4".into()),
+                ("Set-Cookie".into(), "hidden".into()),
+                ("Set-Cookie2".into(), "hidden".into()),
+                ("X-Metadata".into(), "hidden".into()),
+            ];
+            Some(ScriptResponse { status: 206, body: vec![4,5], headers, ..ScriptResponse::default() })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            for (const mode of ["explicit","public","include","invalid"]) {
+                const credentials = mode==="public" ? "omit" : "include";
+                fetch("https://media.test/"+mode,{credentials,headers:{Range:"bytes=0-1"}}).then(r=>{
+                    const h=r.headers;
+                    window[mode]=[h.has("content-range"),h.has("x-metadata"),h.has("set-cookie"),h.has("set-cookie2")].join("/");
+                });
+            }
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        for (name, flags) in [("explicit", "true/false"), ("public", "true/true"),
+                              ("include", "false/false"), ("invalid", "false/false")] {
+            assert_eq!(win.get_property(name).to_js_string(), format!("{flags}/false/false"));
+        }
     }
 
     #[test]
