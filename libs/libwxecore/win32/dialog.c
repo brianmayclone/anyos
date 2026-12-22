@@ -182,8 +182,10 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             wxe_call(0x147, h, 0, 0, 0);
         if (!(style & 0x10000000))
             wxe_call(0x117, h, 0, 0, 0);
-        if ((style & 15) == 11 && binding.button) {
-            wxe_owner_button(h);
+        // SS_TYPEMASK has five bits, BS_TYPEMASK has four.
+        int owner_static = (style & 31) == 13 && binding.builtin_name == builtin_name(0x82, 1);
+        if (owner_static || ((style & 15) == 11 && binding.button)) {
+            wxe_owner_draw(h, owner_static ? 5 : 4); // ODT_STATIC / ODT_BUTTON
             wxe_call(0x13a, parent, 0, 0, 0);
         }
         return h; // native child control
@@ -706,7 +708,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         DialogProc current = window_proc(window);
         int handled = current ? current(window, event, w, l) : 0;
         if (event == 15 && !s->done)
-            wxe_draw_buttons(window, 0);
+            wxe_draw_controls(window, 0);
         if (!handled && !s->done) {
             if (event == 0x10) {
                 if (!forward(window, 0x111, 2, GetDlgItem(window, 2)) && !s->done)
@@ -913,7 +915,7 @@ int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     DialogProc proc = window_proc(msg[0]);
     int result = proc ? proc(msg[0], msg[1], msg[2], msg[3]) : 0;
     if (proc && msg[1] == 15)
-        wxe_draw_buttons(msg[0], 0);
+        wxe_draw_controls(msg[0], 0);
     return result;
 }
 int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {

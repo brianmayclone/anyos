@@ -32,8 +32,8 @@ typedef struct {
 } WindowInfo;
 const u16 *wxe_builtin_name(u32 h);
 int bind_window(u32 h, WindowInfo info);
-void wxe_owner_button(u32 h);
-void wxe_draw_buttons(u32 parent, u32 only);
+void wxe_owner_draw(u32 h, u32 type);
+void wxe_draw_controls(u32 parent, u32 only);
 u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height);
 void unbind_window(u32 h);
 void wxe_finish_input(u32 h, u32 token);

@@ -62,6 +62,10 @@ struct Child {
 }
 
 impl Child {
+    fn owner_drawn(&self) -> bool {
+        matches!((self.kind, self.button_type), (STATIC, 13) | (BUTTON, 11))
+    }
+
     fn reflow(&self) {
         if self.caption_style.wrap {
             if let Some(source) = &self.caption {
@@ -213,7 +217,7 @@ impl Controls {
     }
 
     pub fn present_child(&mut self, hwnd: u32, pixels: &[u32], width: u32, height: u32) {
-        if let Some(child) = self.children.iter_mut().find(|c| c.hwnd == hwnd && c.kind == CUSTOM_CHILD) {
+        if let Some(child) = self.children.iter_mut().find(|c| c.hwnd == hwnd && (c.kind == CUSTOM_CHILD || c.owner_drawn())) {
             child.present(pixels, width, height);
         }
     }
@@ -613,7 +617,7 @@ impl Controls {
             let read_only = matches!(kind, EDIT | RICHEDIT) && (a >> 16) & 0x800 != 0;
             // ES_MULTILINE with ES_CENTER or ES_RIGHT, without ES_AUTOHSCROLL.
             let aligned_edit = read_only && (a >> 16) & 0x84 == 4 && matches!((a >> 16) & 3, 1 | 2);
-            let button_type = (a >> 16) & 15;
+            let button_type = (a >> 16) & if kind == STATIC { 31 } else { 15 };
             let caption_style = if kind == STATIC {
                 mnemonic::CaptionStyle::from_static(a >> 16)
             } else {
@@ -675,6 +679,9 @@ impl Controls {
                     edit = Some(area);
                     *area
                 }
+                // Keep the original text available through GET_TEXT_W. An
+                // owner-drawn static paints only the pixels from WM_DRAWITEM.
+                STATIC if button_type == 13 => **ui::View::new(),
                 STATIC | STATUS => {
                     let label = ui::Label::new(text);
                     let style = (a >> 16) & 0x1f;
@@ -973,7 +980,7 @@ impl Controls {
                 return Some(1);
             }
             CONTROL_PIXELS if child.kind == CUSTOM_CHILD
-                || (child.kind == BUTTON && child.button_type == 11)
+                || child.owner_drawn()
                 || (child.kind == STATIC && matches!(child.button_type, 3 | 14)) => {
                 // GDI surfaces use BGRX. SS_ICON supplies an ARGB image
                 // with transparency, including the legacy AND mask.
@@ -993,7 +1000,7 @@ impl Controls {
                     return None;
                 }
                 pixels.extend(bytes.chunks_exact(4).map(|p| {
-                    u32::from_le_bytes([p[0], p[1], p[2], if child.kind == STATIC { p[3] } else { 255 }])
+                    u32::from_le_bytes([p[0], p[1], p[2], if child.kind == STATIC && !child.owner_drawn() { p[3] } else { 255 }])
                 }));
                 if pixels.len() == count {
                     child.present(pixels, a, b);
