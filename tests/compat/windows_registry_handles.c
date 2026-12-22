@@ -131,6 +131,40 @@ static void check_views(void) {
         RegCloseKey(wide) || RegCloseKey(narrow) || RegCloseKey(software)) ExitProcess(34);
 }
 
+// Wow6432Node is the 32-bit view under another name, for both architectures.
+static void check_wow64_node(void) {
+    const H machine = 0x80000002u;
+    static const W *const plain[] = {L"Software\\WXENodeProbe", L"Software\\Classes\\WXENodeProbe"};
+    static const W *const node[] = {L"Software\\Wow6432Node\\WXENodeProbe",
+                                    L"Software\\Classes\\WOW6432NODE\\WXENodeProbe"};
+    for (unsigned i = 0; i < 2; ++i) {
+        H key, seen;
+        unsigned value = 32 + i, size = 4, disposition = 0;
+        // Written through the view, read through the name.
+        if (RegCreateKeyExW(machine, plain[i], 0, 0, 0, 0x200 | 6, 0, &key, &disposition) || disposition != 1 ||
+            RegSetValueExW(key, L"Bits", 0, 4, &value, 4) || RegCloseKey(key) ||
+            RegOpenKeyExW(machine, node[i], 0, 1, &seen))
+            ExitProcess(40 + i);
+        value = 0;
+        if (RegQueryValueExW(seen, L"Bits", 0, 0, &value, &size) || value != 32 + i || RegCloseKey(seen))
+            ExitProcess(42 + i);
+        if (RegOpenKeyExW(machine, plain[i], 0, 0x100 | 1, &seen) != 2) ExitProcess(44 + i);
+        if (RegDeleteKeyExW(machine, node[i], 0, 0) || RegOpenKeyExW(machine, plain[i], 0, 0x200 | 1, &seen) != 2)
+            ExitProcess(46 + i);
+        // The other way round. A 32-bit program needs no flag.
+        value = 64 + i;
+        if (RegCreateKeyExW(machine, node[i], 0, 0, 0, 0x100 | 6, 0, &key, &disposition) || disposition != 1 ||
+            RegSetValueExW(key, L"Bits", 0, 4, &value, 4) || RegCloseKey(key) ||
+            RegOpenKeyExW(machine, plain[i], 0, sizeof(void *) == 4 ? 1 : 0x200 | 1, &seen))
+            ExitProcess(48 + i);
+        size = 4;
+        if (RegQueryValueExW(seen, L"Bits", 0, 0, &value, &size) || value != 64 + i || RegCloseKey(seen) ||
+            RegDeleteKeyExW(machine, plain[i], 0x200, 0)) ExitProcess(50 + i);
+    }
+    H key;
+    if (RegOpenKeyExW(machine, L"Software\\Wow6432NodeX", 0, 1, &key) != 2) ExitProcess(52);
+}
+
 enum { COUNT = 5000 }; // Office publishes with thousands of open keys.
 static H handles[COUNT];
 
@@ -160,5 +194,6 @@ void mainCRTStartup(void) {
             ExitProcess(5);
     check_writes();
     check_views();
+    check_wow64_node();
     ExitProcess(0);
 }

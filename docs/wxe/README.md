@@ -187,6 +187,12 @@ directories at depth zero and can return the parent of a file found via
 the registry. Recursive searches and file signatures remain unsupported.
 The standalone preview does not read the live registry.
 
+`HKLM\Software\Wow6432Node` and `HKLM\Software\Classes\Wow6432Node` name
+the 32-bit registry view, for 32-bit and 64-bit programs alike. Older
+builds kept such keys separately in the 64-bit view, where 32-bit programs
+never saw them. Keys written that way stay on disk but are not taken over;
+reinstall the program that wrote them.
+
 The same API path supports [Registry table](https://learn.microsoft.com/en-us/windows/win32/msi/registry-table)
 value publication and removal for selected file components. It accepts
 strings, expandable strings, binary data, DWORDs and references to installed

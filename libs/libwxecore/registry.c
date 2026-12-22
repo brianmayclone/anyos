@@ -381,6 +381,30 @@ static int key_component(Key *key, unsigned marker, int create, unsigned *dispos
     return error == 183 && is_directory(path) ? 0 : (error ? (int)error : DENIED);
 }
 
+// HKLM\Software\Wow6432Node and HKLM\Software\Classes\Wow6432Node name the
+// 32-bit view. Continue the walk there, from either view, as Windows does.
+// Returns -1 when the component is an ordinary key.
+static int wow64_node(Key *key, unsigned end, const Unit **name, int create) {
+    static const Unit node[] = L"WOW6432NODE";
+    enum { UNITS = sizeof node / sizeof(Unit) - 1 };
+    const Unit *below = key->path + ROOT_UNITS + 10;
+    if (key->root != MACHINE || key->temporary ||
+        (!equal(below, L"\\KSOFTWARE") && !equal(below, L"\\KSOFTWARE\\KCLASSES")))
+        return -1;
+    for (unsigned i = 0; i < UNITS; ++i)
+        if (wxe_uppercase((*name)[i]) != node[i])
+            return -1;
+    if ((*name)[UNITS] && (*name)[UNITS] != '\\')
+        return -1;
+    *name += UNITS;
+    key->path[ROOT_UNITS + 9] = '3';
+    key->view = VIEW_32;
+    if (!create)
+        return is_directory(key->path) ? 0 : MISSING;
+    int err = mirror_parents(key->path, end);
+    return err ? err : directory(key->path);
+}
+
 static int package_key(const Key *key);
 
 static int open_direct(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
@@ -448,6 +472,14 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
     while (*name) {
         if (*name == '\\')
             return INVALID;
+        if ((err = wow64_node(&key, n, &name, create)) >= 0) {
+            if (err)
+                return err;
+            disposition = 2;
+            if (*name)
+                name++;
+            continue;
+        }
         unsigned marker = n + 1;
         if ((err = component(path, &n, &name, 0)))
             return err;
