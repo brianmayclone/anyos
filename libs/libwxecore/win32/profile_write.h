@@ -32,13 +32,7 @@ static int ini_write(uintptr_t out, const char *p, u32 n) {
     return 1;
 }
 
-static u32 ini_update(ProfileEdit *e, const u16 *section, const u16 *key, const u16 *value, const u16 *path) {
-    int sn = WideCharToMultiByte(0, 0, section, -1, e->section, INI_FIELD, NULL, NULL);
-    int kn = key ? WideCharToMultiByte(0, 0, key, -1, e->key, INI_FIELD, NULL, NULL) : 0;
-    int vn = value ? WideCharToMultiByte(0, 0, value, -1, e->value, INI_FIELD, NULL, NULL) : 0;
-    if (sn <= 1 || (key && kn <= 1) || (value && !vn))
-        return 87;
-
+static u32 ini_load(ProfileEdit *e, const u16 *path, u32 *length, u16 **part_out, int *exists_out, int writing) {
     // Relative INI names are resolved in the Windows directory.
     unsigned prefix = 0;
     if (!separator(*path) && path[1] != ':') {
@@ -58,7 +52,7 @@ static u32 ini_update(ProfileEdit *e, const u16 *section, const u16 *key, const 
     u32 attrs = GetFileAttributesW(e->path), n = 0;
     int exists = attrs != UINT32_MAX;
     if (exists) {
-        if (attrs & 0x11) return 5;
+        if (attrs & (writing ? 0x11 : 0x10)) return 5;
         uintptr_t in = CreateFileW(e->path, 0x80000000u, 1, NULL, 3, 0, 0);
         if (in == UINTPTR_MAX) return copy_error();
         int64_t size;
@@ -76,6 +70,22 @@ static u32 ini_update(ProfileEdit *e, const u16 *section, const u16 *key, const 
         if (n >= 2 && ((unsigned char)e->data[0] == 255 || (unsigned char)e->data[0] == 254))
             return 13;
     }
+    *length = n;
+    *part_out = part;
+    *exists_out = exists;
+    return 0;
+}
+
+// A null key selects the entire section. A non-null section payload is
+// a validated list of NUL-separated lines, terminated by an empty line.
+static u32 ini_commit_locked(ProfileEdit *e, int sn, int kn, int vn, const u16 *path,
+                      const char *lines) {
+    u32 n;
+    u16 *part;
+    int exists;
+    u32 status = ini_load(e, path, &n, &part, &exists, 1);
+    if (status) return status;
+    int key = kn != 0, value = vn != 0 || lines != NULL;
     char *end = e->data + n, *start = end, *after = end;
     int active = 0;
     char *p = e->data;
@@ -124,18 +134,58 @@ static u32 ini_update(ProfileEdit *e, const u16 *section, const u16 *key, const 
         if (ok && value) {
             if (start > e->data && start[-1] != '\n' && start[-1] != '\r')
                 ok = ini_write(out, "\r\n", 2);
-            if (ok && !active)
+            if (ok && (!active || lines))
                 ok = ini_write(out, "[", 1) && ini_write(out, e->section, sn - 1) && ini_write(out, "]\r\n", 3);
-            ok = ok && ini_write(out, e->key, kn - 1) && ini_write(out, "=", 1) &&
+            if (lines) {
+                // Keep comment lines from a replaced section.
+                for (const char *q = start; ok && q < after;) {
+                    const char *line = q;
+                    while (q < after && (*q == ' ' || *q == '\t')) ++q;
+                    int comment = q < after && *q == ';';
+                    while (q < after && *q != '\r' && *q != '\n') ++q;
+                    if (comment)
+                        ok = ini_write(out, line, q - line) && ini_write(out, "\r\n", 2);
+                    while (q < after && (*q == '\r' || *q == '\n')) ++q;
+                }
+                while (ok && *lines) {
+                    const char *line = lines;
+                    while (*lines) ++lines;
+                    ok = ini_write(out, line, lines - line) && ini_write(out, "\r\n", 2);
+                    ++lines;
+                }
+            } else ok = ok && ini_write(out, e->key, kn - 1) && ini_write(out, "=", 1) &&
                  ini_write(out, e->value, vn - 1) && ini_write(out, "\r\n", 2);
         }
         ok = ok && ini_write(out, after, end - after);
+        int64_t final_size;
+        if (ok && (!GetFileSizeEx(out, &final_size) || final_size > INI_LIMIT))
+            error = 223; // ERROR_FILE_TOO_LARGE
         if (!CloseHandle(out) || !ok) error = 29;
     }
     if (!error && !MoveFileExW(e->temp, e->path, exists ? 1 : 0))
         error = copy_error();
     if (error) DeleteFileW(e->temp);
     return error;
+}
+
+// Serialize read-modify-replace within this process, across both APIs.
+static u32 ini_commit(ProfileEdit *e, int sn, int kn, int vn, const u16 *path,
+                      const char *lines) {
+    static unsigned char busy;
+    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
+    u32 status = ini_commit_locked(e, sn, kn, vn, path, lines);
+    __atomic_clear(&busy, __ATOMIC_RELEASE);
+    return status;
+}
+
+static u32 ini_update(ProfileEdit *e, const u16 *section, const u16 *key, const u16 *value, const u16 *path) {
+    int sn = WideCharToMultiByte(0, 0, section, -1, e->section, INI_FIELD, NULL, NULL);
+    int kn = key ? WideCharToMultiByte(0, 0, key, -1, e->key, INI_FIELD, NULL, NULL) : 0;
+    int vn = value ? WideCharToMultiByte(0, 0, value, -1, e->value, INI_FIELD, NULL, NULL) : 0;
+    if (sn <= 1 || (key && kn <= 1) || (value && !vn))
+        return 87;
+
+    return ini_commit(e, sn, kn, vn, path, NULL);
 }
 
 int WIN(WritePrivateProfileStringW, 16)
