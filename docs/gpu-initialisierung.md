@@ -253,6 +253,8 @@ der Grafik aus dem Speicher der VM gelesen. Die vier Rechenwerke (Render, Kopier
 Video, Bildaufbereitung) führen die Befehle des Startwegs aus, soweit sie Speicher,
 Register und Sprünge betreffen
 ([`tests/drivers/intel_commands.py`](../tests/drivers/intel_commands.py)).
+Vor dem Testbild füllt und kopiert das Modul 4 MiB mit dem Kopierwerk und
+vergleicht jedes Wort (`copy engine: result 0, 0 of 1048576 words wrong`).
 Zeichenbefehle überspringt die Nachbildung, über 3D sagt sie also nichts aus. Zusätzlich zu AMD braucht der Treiber gemeinsamen
 Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`

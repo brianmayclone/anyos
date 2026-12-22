@@ -2,6 +2,7 @@
 """Command execution for the register model in intel_gpu.py: Intel Gen9 engines
 with execution lists. A submitted context runs at once, up to the end of its
 ring or a semaphore that is not met. Memory, register and jump commands work,
+the copy engine fills and copies linear pictures with 32 bits per pixel,
 drawing commands are skipped and counted."""
 import collections
 import struct
@@ -142,7 +143,7 @@ class Engine:
             first = fetch(0)
             kind, code = first >> 29, first >> 23 & 63
             if kind == 0:
-                size = 1 if code < 0x10 else (first & (0x3F if code == 0x26 else 0xFF)) + 2
+                size = 1 if code < 0x10 else (first & {0x20: 0x3FF, 0x26: 0x3F}.get(code, 0xFF)) + 2
             elif kind == 3 and first >> 27 & 3 == 1:
                 size = 1
             else:
@@ -158,6 +159,8 @@ class Engine:
                 self.memory_interface(context, code, words)
             elif first >> 16 == 0x7A00:
                 self.pipe_control(context, words)
+            elif kind == 2 and first & {0x42: 0x306000, 0x50: 0x800}.get(first >> 22 & 127, first) == 0:
+                self.blit(context, words)
             else:
                 self.skipped[f"{first >> 16:04x}"] += 1
         raise Fault("endless commands")
@@ -167,6 +170,25 @@ class Engine:
         data = words[1]
         return (value > data, value >= data, value < data, value <= data, value == data,
                 value != data)[words[0] >> 12 & 7]
+
+    def blit(self, context, words):
+        """Fills a rectangle or copies one"""
+        copy = words[0] >> 22 & 127 == 0x42
+        if words[1] >> 24 & 3 != 3:
+            raise Fault("picture without 32 bits per pixel")
+        left, top, right, bottom = words[2] & 0xFFFF, words[2] >> 16, words[3] & 0xFFFF, words[3] >> 16
+        target, size = words[4] | words[5] << 32, 4 * (right - left)
+        for y in range(bottom - top):
+            to = target + (top + y) * (words[1] & 0xFFFF) + 4 * left
+            if copy:
+                start = (words[8] | words[9] << 32) + ((words[6] >> 16) + y) * (words[7] & 0xFFFF) + 4 * (words[6] & 0xFFFF)
+            for n in range(0, size, 4096):  # both are aligned to pages here
+                part = min(size - n, 4096)
+                if copy:
+                    data = self.view(context, start + n, part, False)
+                else:
+                    data = struct.pack("<I", words[6]) * (part // 4)
+                self.view(context, to + n, part, False)[:] = data
 
     def pipe_control(self, context, words):
         flags, address = words[1], words[2] & ~3 | words[3] << 32
