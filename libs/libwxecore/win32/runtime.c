@@ -816,6 +816,8 @@ static const char *msi_export(u32 ordinal) {
     case 141: return "MsiSetInternalUI";
     case 144: return "MsiSetPropertyA";
     case 145: return "MsiSetPropertyW";
+    case 146: return "MsiSetTargetPathA";
+    case 147: return "MsiSetTargetPathW";
     case 159: return "MsiViewExecute";
     case 160: return "MsiViewFetch";
     case 173: return "MsiGetComponentPathW";

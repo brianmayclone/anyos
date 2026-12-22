@@ -290,6 +290,8 @@ fn link(
                     141 => exports.get("MsiSetInternalUI"),
                     144 => exports.get("MsiSetPropertyA"),
                     145 => exports.get("MsiSetPropertyW"),
+                    146 => exports.get("MsiSetTargetPathA"),
+                    147 => exports.get("MsiSetTargetPathW"),
                     159 => exports.get("MsiViewExecute"),
                     160 => exports.get("MsiViewFetch"),
                     173 => exports.get("MsiGetComponentPathW"),

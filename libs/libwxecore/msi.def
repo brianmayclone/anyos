@@ -41,6 +41,8 @@ EXPORTS
     MsiSetExternalUIW @137
     MsiSetInternalUI @141
     MsiSetPropertyW @145
+    MsiSetTargetPathA @146
+    MsiSetTargetPathW @147
     MsiUseFeatureW @155
     MsiViewExecute @159
     MsiViewFetch @160

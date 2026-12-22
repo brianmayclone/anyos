@@ -7,6 +7,8 @@ MSI MsiDoActionA(unsigned, const char *);
 MSI MsiGetPropertyA(unsigned, const char *, char *, unsigned *);
 MSI MsiGetTargetPathA(unsigned, const char *, char *, unsigned *);
 MSI MsiGetTargetPathW(unsigned, const unsigned short *, unsigned short *, unsigned *);
+MSI MsiSetTargetPathA(unsigned, const char *, const char *);
+MSI MsiSetTargetPathW(unsigned, const unsigned short *, const unsigned short *);
 MSI MsiSetPropertyA(unsigned, const char *, const char *);
 MSI MsiCloseHandle(unsigned);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
@@ -67,6 +69,35 @@ static unsigned cost(unsigned session) {
     return 0;
 }
 
+static unsigned retarget(unsigned session) {
+    // No explicit recost between the setters and the reads. Check both the
+    // resolved Directory table and the property used by package UI actions.
+    const char *first = "C:\\Test Folder\\art\\ui\\techs\\abbasid_common_market\\";
+    if (MsiSetTargetPathA(session, "INSTALLDIR", "C:\\Test Folder")) return 70;
+    if (!matches(session, "INSTALLDIR", "C:\\Test Folder\\") ||
+        !matches(session, "ABBASID_COMMON_MARKET", first)) return 71;
+    if (target(session, first)) return 72;
+    const char *second = "C:\\Second\\art\\ui\\techs\\abbasid_common_market\\";
+    if (MsiSetTargetPathW(session, L"INSTALLDIR", L"C:\\Second\\")) return 73;
+    if (!matches(session, "ABBASID_COMMON_MARKET", second)) return 74;
+    if (target(session, second)) return 75;
+    if (MsiSetTargetPathA(0, "INSTALLDIR", "C:\\Third") != 6 ||
+        MsiSetTargetPathW(0, L"INSTALLDIR", L"C:\\Third") != 6) return 76;
+    if (MsiSetTargetPathA(session, "NO_SUCH_DIRECTORY", "C:\\Third") != 267 ||
+        MsiSetTargetPathW(session, L"NO_SUCH_DIRECTORY", L"C:\\Third") != 267) return 77;
+    if (MsiSetTargetPathA(session, 0, "C:\\Third") != 87 ||
+        MsiSetTargetPathW(session, L"INSTALLDIR", 0) != 87) return 78;
+    if (MsiSetTargetPathA(session, "INSTALLDIR", "relative") != 267 ||
+        MsiSetTargetPathW(session, L"INSTALLDIR", L"C:\\..\\Third") != 267) return 79;
+    // A failed setter must leave the prior directory tree usable.
+    if (!matches(session, "TARGETDIR", "C:\\") ||
+        !matches(session, "ABBASID_COMMON_MARKET", second) || target(session, second)) return 80;
+    if (!matches(session, "INSTALLDIR", "C:\\Second\\")) return 81;
+    if (MsiDoActionA(session, "CostFinalize") || target(session, second) ||
+        !matches(session, "CostingComplete", "1")) return 82;
+    return 0;
+}
+
 static unsigned check(unsigned session) {
     unsigned result = cost(session);
     if (result) return 10 + result;
@@ -75,6 +106,8 @@ static unsigned check(unsigned session) {
     if (!matches(session, "ABBASID_COMMON_MARKET", initial)) return 16;
     result = target(session, initial);
     if (result) return 50 + result;
+    result = retarget(session);
+    if (result) return result;
     if (MsiSetPropertyA(session, "INSTALLDIR", "D:\\Games")) return 20;
     result = cost(session);
     if (result) return 20 + result;

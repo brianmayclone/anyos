@@ -187,7 +187,7 @@ static unsigned cost_finalize(unsigned session, unsigned db, struct Database *pa
         if (e->selected)
             bytes += e->bytes;
     }
-    status = resolve_cost_directories(session, db, package);
+    status = resolve_cost_directories(session, db, package, NULL, NULL);
     if (status)
         return status;
     // Windows reports volume cost in 512-byte units. Avoid 64-bit division

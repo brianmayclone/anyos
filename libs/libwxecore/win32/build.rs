@@ -255,6 +255,9 @@ pub fn build() {
                 "/export:MsiSetInternalUI=_MsiSetInternalUI@8,@141",
                 "/export:WxeMsiActionHost=_WxeMsiActionHost@0",
                 "/export:MsiSetPropertyW=_MsiSetPropertyW@12,@145",
+                "/export:MsiSetTargetPathA=_MsiSetTargetPathA@12,@146",
+                // Ordinal 147 in the shared PE32 dispatcher belongs to VariantChangeTypeEx.
+                "/export:MsiSetTargetPathW=_MsiSetTargetPathW@12",
                 "/export:MsiOpenPackageW=_MsiOpenPackageW@8,@94",
                 "/export:MsiGetProductInfoA=_MsiGetProductInfoA@16,@67",
                 "/export:MsiGetProductInfoW=_MsiGetProductInfoW@16,@70",

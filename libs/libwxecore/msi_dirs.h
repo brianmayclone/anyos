@@ -202,7 +202,8 @@ static unsigned dir_index(const Unit *key, unsigned *map, struct CostDirectory *
 
 static unsigned dir_walk(struct Database *db, const struct View *v, const struct Stream *properties,
                          const struct PropertyBlock *props, struct CostDirectory *dirs,
-                         unsigned *map, unsigned *stack, struct Override **out) {
+                         unsigned *map, unsigned *stack, struct Override **out,
+                         const struct Override *targets) {
     Unit key[DIR_NAME + 1];
     unsigned n = v->rows, root = 0;
     for (unsigned i = 1; i <= n; ++i) {
@@ -263,6 +264,11 @@ static unsigned dir_walk(struct Database *db, const struct View *v, const struct
         unsigned index = map[dir_index(name, map, dirs)];
         if (index) dirs[index].override = value;
     }
+    for (const struct Override *p = targets; p; p = p->next) {
+        unsigned index = map[dir_index(p->text, map, dirs)];
+        if (!index) return 267; // ERROR_DIRECTORY
+        dirs[index].override = p->text + dirs[index].key_len + 1;
+    }
     if (drive && *drive && !dirs[root].override && !dirs[root].preset)
         dirs[root].override = drive;
 
@@ -287,23 +293,67 @@ static unsigned dir_walk(struct Database *db, const struct View *v, const struct
     return 0;
 }
 
-static unsigned resolve_cost_directories(unsigned session, unsigned db, struct Database *package) {
+// Prepare explicit overrides only for the chosen directory and its existing
+// aliases. Descendants stay derived, so a later costing pass can move them.
+static unsigned dir_targets(struct Session *state, const Unit *name, const Unit *value,
+                            struct Override **targets, unsigned *storage) {
+    struct Override *target = *find_override(&state->directories, name);
+    if (!target) return 267;
+    const Unit *previous = target->text;
+    while (*previous++)
+        ;
+    unsigned n = 0;
+    if (!dir_absolute(value, &n)) return 267;
+    unsigned slash = value[n - 1] != '\\';
+    if (n + slash >= DIR_PATH) return 267;
+    *storage = state->storage;
+    for (struct Override *dir = state->directories; dir; dir = dir->next) {
+        unsigned key = 0;
+        while (dir->text[key]) ++key;
+        if (compare(previous, dir->text + key + 1)) continue;
+        unsigned units = key + n + slash + 2;
+        struct Override *old = *find_change(state, dir->text);
+        *storage += units;
+        if (old) *storage -= old->units;
+        if (*storage > LIMIT / 2) return NO_MEMORY;
+        struct Override *p = allocate(sizeof(*p) + units * sizeof(Unit));
+        if (!p) return NO_MEMORY;
+        p->units = units;
+        for (unsigned i = 0; i <= key; ++i) p->text[i] = dir->text[i];
+        Unit *path = p->text + key + 1;
+        for (unsigned i = 0; i < n; ++i) path[i] = value[i];
+        if (slash) path[n] = '\\';
+        path[n + slash] = 0;
+        p->next = *targets;
+        *targets = p;
+    }
+    return 0;
+}
+
+static unsigned resolve_cost_directories(unsigned session, unsigned db, struct Database *package,
+                                         const Unit *name, const Unit *value) {
     struct PropertyBlock props = {0};
     unsigned result = snapshot_changes(session, &props);
     if (result) return result;
     struct View *view = allocate(sizeof(*view));
-    struct Override *pending = NULL;
+    struct Override *pending = NULL, *targets = NULL;
+    unsigned storage = 0;
     if (!view) {
         discard(props.text);
         return NO_MEMORY;
     }
-    // dispatch_action pins the session, property stream and database.
+    // The calling action or setter pins the session and database.
     // Avoid holding the shared cursor lock during path construction.
     lock_slots();
     struct Slot *s = lookup(session, SESSION);
     struct Slot *database = lookup(db, DATABASE);
-    if (!s || !s->action_running || !database || s->db != package || database->db != package) {
+    if (!s || !s->action_running || s->db != package ||
+        (!name && (!database || database->db != package))) {
         result = finish(BAD_HANDLE);
+        goto done;
+    }
+    if (name && (result = dir_targets(s->session, name, value, &targets, &storage))) {
+        finish(0);
         goto done;
     }
     if (!action_has_rows(package, L"Directory")) {
@@ -326,7 +376,8 @@ static unsigned resolve_cost_directories(unsigned session, unsigned db, struct D
     unsigned *map = allocate(2 * DIR_MAX * sizeof(*map));
     unsigned *stack = allocate(view->rows * sizeof(*stack));
     result = dirs && map && stack ?
-        dir_walk(package, view, &properties, &props, dirs, map, stack, &pending) : NO_MEMORY;
+        dir_walk(package, view, &properties, &props, dirs, map, stack, &pending, targets) : NO_MEMORY;
+    if (name && result == OPEN_FAILED) result = 267;
     discard(stack);
     discard(map);
     discard(dirs);
@@ -336,6 +387,18 @@ static unsigned resolve_cost_directories(unsigned session, unsigned db, struct D
         if (!s || !s->action_running || s->session->revision != props.revision) {
             result = 170;
         } else {
+            // All validation and allocation has succeeded. Publish properties
+            // and the complete resolved hierarchy under the same lock.
+            if (targets) s->session->storage = storage;
+            while (targets) {
+                struct Override *p = targets;
+                targets = p->next;
+                struct Override **link = find_change(s->session, p->text);
+                struct Override *replaced = *link;
+                p->next = replaced ? replaced->next : NULL;
+                *link = p;
+                discard(replaced);
+            }
             struct Override *old = s->session->directories;
             s->session->directories = pending;
             pending = old;
@@ -344,8 +407,51 @@ static unsigned resolve_cost_directories(unsigned session, unsigned db, struct D
         finish(0);
     }
 done:
+    free_overrides(targets);
     free_overrides(pending);
     discard(props.text);
     free_view(view);
     return result;
+}
+
+unsigned API MsiSetTargetPathW(unsigned handle, const Unit *name, const Unit *value) {
+    if (!name || !*name || !value) return INVALID;
+    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
+    int immediate = slot != UINT32_MAX && (uintptr_t)FlsGetValue(slot) == handle;
+    lock_slots();
+    struct Slot *s = lookup(handle, SESSION);
+    if (!s) return finish(BAD_HANDLE);
+    if (s->session->script_mode) return finish(1627);
+    // A synchronous immediate DLL action already pins this exact session.
+    unsigned nested = s->action_running;
+    if (nested && !immediate) return finish(170);
+    if (!nested) s->action_running = 1;
+    finish(0);
+    unsigned n, status = 267;
+    if (dir_absolute(value, &n)) {
+        // Check the existing destination without creating missing folders.
+        // A trailing separator can hide a file from GetFileAttributesW.
+        Unit path[DIR_PATH];
+        if (n > 3 && value[n - 1] == '\\') --n;
+        for (unsigned i = 0; i < n; ++i) path[i] = value[i];
+        path[n] = 0;
+        unsigned attr = GetFileAttributesW(path);
+        if (attr == UINT32_MAX || (attr & (16 | 1)) == 16)
+            status = resolve_cost_directories(handle, 0, s->db, name, path);
+    }
+    if (nested) return status;
+    lock_slots();
+    s->action_running = 0;
+    return finish(status);
+}
+
+unsigned API MsiSetTargetPathA(unsigned handle, const char *name, const char *value) {
+    if (!name || !*name || !value) return INVALID;
+    Unit *key = NULL, *text = NULL;
+    unsigned status = install_text(name, DIR_NAME, 267, &key);
+    if (!status) status = install_text(value, DIR_PATH - 1, 267, &text);
+    if (!status) status = MsiSetTargetPathW(handle, key, text);
+    discard(text);
+    discard(key);
+    return status;
 }

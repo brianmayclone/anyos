@@ -78,7 +78,7 @@ static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned se
             FlsFree(fresh);
     }
     void *previous = FlsGetValue(slot);
-    if (!FlsSetValue(slot, (void *)1))
+    if (!FlsSetValue(slot, (void *)(uintptr_t)session))
         return 8;
     unsigned result = action(session);
     FlsSetValue(slot, previous);

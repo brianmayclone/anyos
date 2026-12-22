@@ -345,7 +345,6 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     return status;
 }
 
-#ifdef _M_IX86
 // CP_ACP may be multibyte. Bound the byte scan separately from the UTF-16
 // limits and never install with a truncated path or property list.
 static unsigned install_text(const char *text, unsigned limit, unsigned too_long, Unit **out) {
@@ -370,6 +369,7 @@ static unsigned install_text(const char *text, unsigned limit, unsigned too_long
     return 0;
 }
 
+#ifdef _M_IX86
 unsigned API MsiInstallProductA(const char *file, const char *properties) {
     if (!file || !*file)
         return INVALID;

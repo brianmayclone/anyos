@@ -14,6 +14,8 @@ MsiGetTargetPathA@16 @79 NONAME
 MsiGetTargetPathW@16 @80 NONAME
 MsiOpenPackageA@8 @93 NONAME
 MsiSetPropertyA@12 @144 NONAME
+MsiSetTargetPathA@12 @146 NONAME
+MsiSetTargetPathW@12 @147 NONAME
 DEF
 for dll in kernel32 msi; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
