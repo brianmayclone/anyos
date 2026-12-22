@@ -868,11 +868,12 @@ static int utf8_page(u16 cp) {
 }
 // Invalid or truncated UTF-8 bytes advance by one, so even malformed input
 // can be traversed without skipping the terminator or looping forever.
-static unsigned char_bytes(const u8 *p) {
+static unsigned bounded_char_bytes(const u8 *p, unsigned remaining) {
     unsigned c = *p;
     if (c < 0xc2 || c > 0xf4)
         return 1;
     unsigned n = c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+    if (n > remaining) return 1;
     for (unsigned i = 1; i < n; ++i)
         if ((p[i] & 0xc0) != 0x80)
             return 1;
@@ -881,6 +882,7 @@ static unsigned char_bytes(const u8 *p) {
         return 1;
     return n;
 }
+static unsigned char_bytes(const u8 *p) { return bounded_char_bytes(p, 4); }
 WIN(CharNextExA, 12) const u8 *CharNextExA(u16 cp, const u8 *p, u32 flags) {
     (void)flags;
     if (!p || !*p)
@@ -1011,6 +1013,24 @@ static char *map_user_ansi(char *s, int upper) {
 }
 WIN(CharUpperA, 4) char *CharUpperA(char *s) { return map_user_ansi(s, 1); }
 WIN(CharLowerA, 4) char *CharLowerA(char *s) { return map_user_ansi(s, 0); }
+
+#ifdef _M_IX86
+// Unlike CharLowerA, every byte in the caller's span participates,
+// including embedded NULs. Never append a terminator or complete a split
+// UTF-8 sequence from bytes outside the buffer.
+u32 WIN(CharLowerBuffA, 8) CharLowerBuffA(char *text, u32 count) {
+    if (!text || !count) return 0;
+    int utf8 = utf8_page(0);
+    u8 *bytes = (u8 *)text;
+    u32 written = 0;
+    for (u32 i = 0; i < count;) {
+        unsigned n = utf8 ? bounded_char_bytes(bytes + i, count - i) : 1;
+        written += map_ansi_char(bytes + written, bytes + i, n, utf8, 0);
+        i += n;
+    }
+    return written;
+}
+#endif
 
 // Both ANSI entry points take an LCID. Use the locale's ANSI page even on
 // PE32, whose process default is UTF-8. Only Western locales in the table
