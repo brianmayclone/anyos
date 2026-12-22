@@ -682,7 +682,9 @@ pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     shadow.set_property("host".into(), host.clone());
     shadow.set_property("mode".into(), JsValue::String(mode.clone().into()));
     shadow.set_property("nodeType".into(), JsValue::Number(11.0));
-    shadow.set_property("adoptedStyleSheets".into(), make_array(Vec::new()));
+    if let JsValue::Object(root) = &shadow {
+        root.borrow_mut().properties.insert("adoptedStyleSheets".into(), document::stylesheets::adopted_sheets_property());
+    }
     host.set_hidden_property("__hasShadow".into(), JsValue::Bool(true));
     if mode == "open" {
         host.set_property("shadowRoot".into(), shadow.clone());

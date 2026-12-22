@@ -1076,6 +1076,27 @@ impl WebView {
                 }
             }
         }
+        for (at, (tree, text)) in self.js_runtime.adopted_sheets(dom).into_iter().enumerate() {
+            // They follow all sheets of the document.
+            let order = usize::MAX - 65536 + at;
+            let source = (order, tree.map_or(String::new(), |id| alloc::format!("{id}")), text);
+            let sheet = if let Some(sheet) = known.remove(&source) {
+                reused += 1;
+                sheet
+            } else {
+                // Components usually share one sheet between all their roots.
+                let twin = self.inline_sheet_sources.iter().position(|(at, _, text)| *at > usize::MAX - 65537 && *text == source.2);
+                let mut sheet = match twin {
+                    Some(twin) => self.inline_sheets[twin].1.clone(),
+                    None => css::parse_stylesheet(&source.2),
+                };
+                sheet.source_order = alloc::vec![order];
+                sheet.adopted_by = Some(tree);
+                (css::MediaList::parse(""), sheet)
+            };
+            self.inline_sheets.push(sheet);
+            self.inline_sheet_sources.push(source);
+        }
         self.inline_sheets_dirty = false;
         if reused != previous || reused != self.inline_sheets.len() {
             self.keyframes_dirty = true;

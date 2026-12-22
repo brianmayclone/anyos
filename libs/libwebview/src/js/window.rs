@@ -1090,7 +1090,7 @@ pub fn make_window(
     );
     obj.set(String::from("customElements"), custom_elements);
     obj.set("CSSStyleDeclaration".into(), super::element::css_declaration_constructor(vm));
-    obj.set("CSSStyleSheet".into(), make_native_constructor(vm, "CSSStyleSheet", win_style_sheet_ctor, None));
+    obj.set("CSSStyleSheet".into(), make_native_constructor(vm, "CSSStyleSheet", super::document::stylesheets::construct, None));
 
     // GlobalEventHandlers and WindowEventHandlers (HTML, 8.1.8.2).
     for name in ["abort", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick", "error", "focus",
@@ -1496,16 +1496,6 @@ fn attr_value_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     vm.current_this
         .set_property(String::from("nodeValue"), value.clone());
     JsValue::Undefined
-}
-
-fn win_style_sheet_ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let sheet = vm.current_this.clone();
-    sheet.set_hidden_property("__sheetText".into(),JsValue::String(String::new().into()));
-    sheet.set_property("replaceSync".into(),native_fn("replaceSync", |vm,args| {
-        vm.current_this.set_hidden_property("__sheetText".into(),JsValue::String(arg_string(args,0).into()));
-        JsValue::Undefined
-    }));
-    sheet
 }
 
 fn win_custom_element_registry_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {

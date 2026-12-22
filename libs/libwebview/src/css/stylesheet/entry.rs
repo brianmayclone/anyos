@@ -50,6 +50,7 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
     Stylesheet {
         user_agent: false,
         source_order: Vec::new(),
+        adopted_by: None,
         rules,
         layer_order,
         media_rules,

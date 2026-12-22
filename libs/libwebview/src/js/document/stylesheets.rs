@@ -1,6 +1,7 @@
 //! Document-owned stylesheet metadata. Only expose external sheets recorded
 //! in the last applied CSS snapshot. No cross-origin rule text is exposed.
 mod rules;
+pub(in crate::js) use rules::{adopted_sheets_property, construct};
 use super::{element, get_bridge, native_fn, selector, JsValue, Property, Query, Vec, Vm};
 
 pub(super) fn collection() -> JsValue {

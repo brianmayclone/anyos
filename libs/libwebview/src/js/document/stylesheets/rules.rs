@@ -13,6 +13,70 @@ pub(super) fn install(sheet: &mut libjs::value::JsObject) {
     );
 }
 
+/// Text of a sheet made with `new CSSStyleSheet()`. It has no owner element.
+const TEXT: &str = "__sheetText";
+/// The sheets a script assigned to `document.adoptedStyleSheets`.
+const ADOPTED: &str = "\0adopted";
+
+/// `new CSSStyleSheet()` (CSSOM, 6.2.1).
+pub(in crate::js) fn construct(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let sheet = vm.current_this.clone();
+    sheet.set_hidden_property(TEXT.into(), JsValue::String("".into()));
+    if let JsValue::Object(object) = &sheet {
+        let mut object = object.borrow_mut();
+        install(&mut object);
+        object.set_hidden("replaceSync".into(), native_fn("replaceSync", |vm, args| {
+            replace(vm, args);
+            JsValue::Undefined
+        }));
+        object.set_hidden("replace".into(), native_fn("replace", |vm, args| {
+            replace(vm, args);
+            let sheet = vm.current_this.clone();
+            libjs::vm::native_promise::promise_resolve(vm, &[sheet])
+        }));
+    }
+    sheet
+}
+
+/// Imports are not allowed here and are dropped.
+fn replace(vm: &mut Vm, args: &[JsValue]) {
+    let text = args.first().map(JsValue::to_js_string).unwrap_or_default();
+    let rules = crate::css::cssom_rules(&text, false).unwrap_or_default();
+    let mut kept = String::new();
+    for rule in rules.iter().filter(|rule| !rule.trim_start().starts_with("@import")) {
+        kept.push_str(rule);
+        kept.push('\n');
+    }
+    vm.current_this.set_hidden_property(TEXT.into(), JsValue::String(kept.into()));
+    announce(vm);
+}
+
+/// Scripts also change the list in place, so reading it may lead to a change.
+pub(in crate::js) fn adopted_sheets_property() -> Property {
+    Property::accessor(
+        Some(native_fn("get adoptedStyleSheets", |vm, _| {
+            let document = vm.current_this.clone();
+            if !matches!(document.get_property(ADOPTED), JsValue::Array(_)) {
+                document.set_hidden_property(ADOPTED.into(), JsValue::new_array(Default::default()));
+            }
+            announce(vm);
+            document.get_property(ADOPTED)
+        })),
+        Some(native_fn("set adoptedStyleSheets", |vm, args| {
+            let sheets = match args.first() {
+                Some(JsValue::Array(sheets)) => sheets.borrow().values_vec(),
+                _ => return fail(vm, "TypeError"),
+            };
+            if sheets.iter().any(|sheet| !matches!(sheet.get_property(TEXT), JsValue::String(_))) {
+                return fail(vm, "NotAllowedError");
+            }
+            vm.current_this.set_hidden_property(ADOPTED.into(), JsValue::new_array(sheets));
+            announce(vm);
+            JsValue::Undefined
+        })),
+    )
+}
+
 fn fail(vm: &mut Vm, name: &str) -> JsValue {
     let err = vm.make_type_error(name);
     err.set_property("name".into(), JsValue::String(name.into()));
@@ -133,13 +197,17 @@ fn item(vm: &mut Vm, index: usize) -> JsValue {
 
 fn list(vm: &mut Vm) -> JsValue {
     let sheet = vm.current_this.clone();
-    let id = sheet.get_property("\0ownerId").to_number() as i64;
-    // The applied snapshot has no verified origin-clean flag for linked sheets.
-    if !super::super::super::read_tag_name(vm, id).eq_ignore_ascii_case("style") {
-        return fail(vm, "SecurityError");
-    }
-    let owner = element::make_element(vm, id);
-    let source = element::live_descendant_text(vm, &owner);
+    let source = if let JsValue::String(text) = sheet.get_property(TEXT) {
+        String::from(&*text)
+    } else {
+        let id = sheet.get_property("\0ownerId").to_number() as i64;
+        // The applied snapshot has no verified origin-clean flag for linked sheets.
+        if !super::super::super::read_tag_name(vm, id).eq_ignore_ascii_case("style") {
+            return fail(vm, "SecurityError");
+        }
+        let owner = element::make_element(vm, id);
+        element::live_descendant_text(vm, &owner)
+    };
     if let JsValue::String(old) = sheet.get_property("\0source") {
         if old == source {
             return sheet.get_property("\0rules");
@@ -236,9 +304,30 @@ fn delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+fn text_of(items: &JsValue) -> String {
+    let mut text = String::new();
+    let JsValue::Array(items) = items else { return text };
+    for (_, value) in items.borrow().iter_entries() {
+        if let JsValue::String(css) = value.get_property("cssText") {
+            text.push_str(&css);
+            text.push('\n');
+        }
+    }
+    text
+}
+
 fn changed(vm: &mut Vm) {
-    vm.current_this
-        .set_hidden_property("\0edited".into(), JsValue::Bool(true));
+    let sheet = vm.current_this.clone();
+    sheet.set_hidden_property("\0edited".into(), JsValue::Bool(true));
+    if let JsValue::String(_) = sheet.get_property(TEXT) {
+        let text = JsValue::String(text_of(&sheet.get_property("\0rules").get_property("\0items")).into());
+        sheet.set_hidden_property(TEXT.into(), text.clone());
+        sheet.set_hidden_property("\0source".into(), text);
+    }
+    announce(vm);
+}
+
+fn announce(vm: &mut Vm) {
     if let Some(b) = get_bridge(vm) {
         if !matches!(b.mutations.last(), Some(DomMutation::StyleSheetChanged)) {
             b.mutations.push(DomMutation::StyleSheetChanged);
@@ -262,16 +351,30 @@ impl JsRuntime {
         if !sheet.get_property("\0edited").to_boolean() {
             return;
         }
-        let JsValue::Array(items) = sheet.get_property("\0rules").get_property("\0items") else {
-            return;
+        *text = text_of(&sheet.get_property("\0rules").get_property("\0items"));
+    }
+
+    /// Adopted sheets in cascade order: the shadow root, or None for the
+    /// document, and the text.
+    pub(crate) fn adopted_sheets(&mut self, dom: &crate::dom::Dom) -> alloc::vec::Vec<(Option<usize>, String)> {
+        let mut found = alloc::vec::Vec::new();
+        let mut add = |tree: Option<usize>, owner: &JsValue| {
+            let JsValue::Array(sheets) = owner.get_property(ADOPTED) else { return };
+            for sheet in sheets.borrow().values_vec() {
+                if let (JsValue::String(text), false) = (sheet.get_property(TEXT), sheet.get_property("disabled").to_boolean()) {
+                    found.push((tree, String::from(&*text)));
+                }
+            }
         };
-        text.clear();
-        for (_, value) in items.borrow().iter_entries() {
-            if let JsValue::String(css) = value.get_property("cssText") {
-                text.push_str(&css);
-                text.push('\n');
+        add(None, &self.engine.get_global("document"));
+        for id in 0..dom.nodes.len() {
+            if dom.attr(id, element::components::SHADOW).is_some() {
+                if let Some(root) = self.element_wrappers.get(&(id as i64)) {
+                    add(Some(id), root);
+                }
             }
         }
+        found
     }
 }
 
@@ -338,4 +441,39 @@ fn dynamic_sheet_handles_nested_text_and_replacement() {
         "document.querySelector('style').textContent = '#x { width: 77px }'",
     )]);
     assert_eq!(page.node_bounds(id).unwrap().2, 77);
+}
+
+#[test]
+fn constructed_sheets_can_be_edited_and_adopted() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js("<head><style>#x{width:30px}</style></head><body><div id=x>abc</div></body>");
+    let width = |page: &mut crate::WebView, script: &str| {
+        page.execute_js(&[String::from(script)]);
+        let dom = page.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("x")).unwrap();
+        page.node_bounds(id).unwrap().2
+    };
+    assert_eq!(width(&mut page, "var s = new CSSStyleSheet(); s.insertRule('#x{width:41px}'); s.insertRule('p{}'); s.deleteRule(0)"), 30);
+    assert_eq!(width(&mut page, "document.adoptedStyleSheets = [s]; console.log(s.cssRules.length, document.adoptedStyleSheets[0] === s)"), 41);
+    assert_eq!(width(&mut page, "s.replaceSync('@import url(a.css); #x{width:52px}')"), 52);
+    assert_eq!(width(&mut page, "var t = new CSSStyleSheet(); t.replace('#x{width:63px}').then(v => console.log(v === t)); document.adoptedStyleSheets.push(t)"), 63);
+    assert_eq!(width(&mut page, "try { document.adoptedStyleSheets = [{}] } catch (e) { console.log(e.name) } document.adoptedStyleSheets = []"), 30);
+    let out = page.js_console().join(" ");
+    assert!(out.contains("1 true") && out.contains("NotAllowedError"), "{out}");
+}
+
+#[test]
+fn shadow_roots_adopt_sheets_for_their_own_tree() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js("<body><b class=x>o</b><div id=host></div></body>");
+    page.execute_js(&[String::from(r#"
+        const sheet = new CSSStyleSheet(); sheet.replaceSync('.x{display:block;width:77px} :host{display:block;width:88px}');
+        const root = document.getElementById('host').attachShadow({ mode: 'open' });
+        root.innerHTML = '<style>.x{width:5px}</style><b class=x>i</b>'; root.adoptedStyleSheets = [sheet];
+    "#)]);
+    let dom = page.dom().unwrap();
+    let ids: alloc::vec::Vec<usize> = (0..dom.nodes.len())
+        .filter(|&n| dom.attr(n, "class") == Some("x") || dom.attr(n, "id") == Some("host")).collect();
+    let widths: alloc::vec::Vec<i32> = ids.iter().map(|&id| page.node_bounds(id).map_or(-1, |b| b.2)).collect();
+    assert!(widths[0] < 70 && widths[1..] == [88, 77], "{widths:?}");
 }

@@ -226,7 +226,7 @@ impl PreparedStylesheets {
             let owner = if sheet.user_agent {
                 RuleOwner::UserAgent
             } else {
-                RuleOwner::Author(sheet.source_order.first().copied())
+                RuleOwner::Author(sheet.adopted_by.unwrap_or_else(|| sheet.source_order.first().copied()))
             };
             let mut cursor = 0;
             for mr in &sheet.media_rules {

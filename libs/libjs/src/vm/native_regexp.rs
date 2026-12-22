@@ -383,7 +383,7 @@ pub fn regexp_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Returns None if no custom method was found and the caller should continue.
 fn dispatch_well_known(vm: &mut Vm, args: &[JsValue], sym_key: &str) -> Option<JsValue> {
     let arg = args.first()?;
-    if matches!(arg, JsValue::Null | JsValue::Undefined) {
+    if !matches!(arg, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
         return None;
     }
     let arg_clone = arg.clone();
