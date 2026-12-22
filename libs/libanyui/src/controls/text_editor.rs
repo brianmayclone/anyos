@@ -208,6 +208,11 @@ pub struct TextEditor {
     folded_ranges: Vec<FoldRange>,
     /// When true, text cannot be edited (navigation and copy still work).
     pub(crate) read_only: bool,
+    /// A list of suggestions is open next to the caret. Its navigation keys
+    /// only reach the key callback.
+    pub(crate) suggesting: bool,
+    /// Last pointer position within the control.
+    pointer: (i32, i32),
 }
 
 impl TextEditor {
@@ -237,7 +242,49 @@ impl TextEditor {
             diagnostic_marks: Vec::new(),
             folded_ranges: Vec::new(),
             read_only: false,
+            suggesting: false,
+            pointer: (0, 0),
         }
+    }
+
+    /// Row and column of the character under the pointer, None beside text.
+    pub fn hovered_position(&self) -> Option<(usize, usize)> {
+        let (x, y) = self.pointer;
+        let left = self.gutter_width as i32 + 1;
+        if x < left || y < 1 || y - 1 + self.scroll_y >= self.content_height() {
+            return None;
+        }
+        let (row, _) = self.pixel_to_cursor(x, y);
+        let column = ((x - left + self.scroll_x) / self.char_width.max(1) as i32) as usize;
+        (column < self.lines[row].len()).then_some((row, column))
+    }
+
+    /// Lower left corner of the caret within the control, unscaled.
+    pub fn caret_position(&self) -> (i32, i32) {
+        let row = self.visible_index_for_row(self.cursor_row) as i32 + 1;
+        (
+            1 + self.gutter_width as i32 + self.cursor_col as i32 * self.char_width as i32
+                - self.scroll_x,
+            1 + row * self.line_height as i32 - self.scroll_y,
+        )
+    }
+
+    /// Replace a range as one undoable step. The caret follows the new text.
+    pub fn replace_range(&mut self, start: (usize, usize), end: (usize, usize), text: &[u8]) {
+        if start > end || start.0 >= self.lines.len() {
+            return;
+        }
+        self.push_undo();
+        self.selection = Some(Selection {
+            start_row: start.0,
+            start_col: start.1,
+            end_row: end.0.min(self.lines.len() - 1),
+            end_col: end.1,
+        });
+        if !self.delete_selection() {
+            self.set_cursor(start.0, start.1);
+        }
+        self.insert_text_at_cursor(text);
     }
 
     /// Snapshot current state onto the undo stack before a mutation.
@@ -1121,6 +1168,7 @@ impl Control for TextEditor {
     }
 
     fn handle_mouse_move(&mut self, lx: i32, ly: i32) -> EventResponse {
+        self.pointer = (lx, ly);
         if self.selection.is_some() {
             let (row, col) = self.pixel_to_cursor(lx, ly);
             if let Some(ref mut sel) = self.selection {
@@ -1161,6 +1209,12 @@ impl Control for TextEditor {
         use crate::control::*;
         let has_ctrl = (modifiers & MOD_CTRL) != 0;
         let has_shift = (modifiers & MOD_SHIFT) != 0;
+
+        if self.suggesting
+            && matches!(keycode, KEY_UP | KEY_DOWN | KEY_ENTER | KEY_TAB | KEY_ESCAPE)
+        {
+            return EventResponse::CONSUMED;
+        }
 
         // ── Ctrl shortcuts ──
         if has_ctrl {

@@ -2985,6 +2985,84 @@ pub extern "C" fn anyui_texteditor_toggle_fold_at_cursor(id: ControlId) {
     }
 }
 
+/// While a list of suggestions is open, its navigation keys (up, down, enter,
+/// tab and escape) only call the key callback.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_suggesting(id: ControlId, on: u32) {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(te) = as_text_editor(ctrl) {
+            te.suggesting = on != 0;
+        }
+    }
+}
+
+/// Lower left corner of the caret within the control.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_get_caret_position(id: ControlId, out: *mut i32) {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
+        if let Some(te) = as_text_editor_ref(ctrl) {
+            let (x, y) = te.caret_position();
+            if !out.is_null() {
+                unsafe {
+                    *out = x;
+                    *out.add(1) = y;
+                }
+            }
+        }
+    }
+}
+
+/// Row and column of the character under the pointer. Returns 0 beside text.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_get_hovered(id: ControlId, out: *mut u32) -> u32 {
+    let st = state();
+    let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) else {
+        return 0;
+    };
+    match as_text_editor_ref(ctrl).and_then(|te| te.hovered_position()) {
+        Some((row, column)) if !out.is_null() => {
+            unsafe {
+                *out = row as u32;
+                *out.add(1) = column as u32;
+            }
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Replace a range as one undoable step. `range` holds the start row and
+/// column followed by the end row and column, all zero-based.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_replace_range(
+    id: ControlId,
+    range: *const u32,
+    data: *const u8,
+    len: u32,
+) {
+    if range.is_null() || (data.is_null() && len > 0) {
+        return;
+    }
+    let at = unsafe { core::slice::from_raw_parts(range, 4) };
+    let text = if len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(data, len as usize) }
+    };
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(te) = as_text_editor(ctrl) {
+            te.replace_range(
+                (at[0] as usize, at[1] as usize),
+                (at[2] as usize, at[3] as usize),
+                text,
+            );
+        }
+    }
+}
+
 // ── TreeView ──────────────────────────────────────────────────────────
 
 fn as_tree_view(

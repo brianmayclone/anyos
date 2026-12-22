@@ -177,6 +177,39 @@ impl TextEditor {
         }
     }
 
+    /// While a list of suggestions is open next to the caret, up, down, enter,
+    /// tab and escape only call the key-down handler.
+    pub fn set_suggesting(&self, on: bool) {
+        if let Some(set) = lib().texteditor_set_suggesting {
+            set(self.ctrl.id, on as u32);
+        }
+    }
+
+    /// Lower left corner of the caret within the editor.
+    pub fn caret_position(&self) -> (i32, i32) {
+        let mut at = [0i32; 2];
+        if let Some(get) = lib().texteditor_get_caret_position {
+            get(self.ctrl.id, at.as_mut_ptr());
+        }
+        (at[0], at[1])
+    }
+
+    /// Row and column of the character under the pointer, None beside text.
+    pub fn hovered(&self) -> Option<(u32, u32)> {
+        let mut at = [0u32; 2];
+        let get = lib().texteditor_get_hovered?;
+        (get(self.ctrl.id, at.as_mut_ptr()) != 0).then_some((at[0], at[1]))
+    }
+
+    /// Replace the text between two (row, column) places as one undoable step.
+    /// The caret ends up behind the new text.
+    pub fn replace_range(&self, start: (u32, u32), end: (u32, u32), text: &str) {
+        if let Some(replace) = lib().texteditor_replace_range {
+            let range = [start.0, start.1, end.0, end.1];
+            replace(self.ctrl.id, range.as_ptr(), text.as_ptr(), text.len() as u32);
+        }
+    }
+
     /// Register a typed key-down handler.
     pub fn on_key_down(&self, mut f: impl FnMut(&KeyEvent) + 'static) {
         let (thunk, ud) = events::register(move |_id, _| {

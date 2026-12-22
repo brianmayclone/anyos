@@ -360,6 +360,10 @@ struct AnyuiLib {
     texteditor_set_read_only: extern "C" fn(u32, u32),
     texteditor_ensure_line_visible: extern "C" fn(u32, u32),
     texteditor_toggle_fold_at_cursor: Option<extern "C" fn(u32)>,
+    texteditor_set_suggesting: Option<extern "C" fn(u32, u32)>,
+    texteditor_get_caret_position: Option<extern "C" fn(u32, *mut i32)>,
+    texteditor_get_hovered: Option<extern "C" fn(u32, *mut u32) -> u32>,
+    texteditor_replace_range: Option<extern "C" fn(u32, *const u32, *const u8, u32)>,
     // TreeView
     treeview_add_node: extern "C" fn(u32, u32, *const u8, u32) -> u32,
     treeview_remove_node: extern "C" fn(u32, u32),
@@ -742,6 +746,19 @@ pub fn init() -> bool {
             texteditor_toggle_fold_at_cursor: resolve_optional(
                 &handle,
                 "anyui_texteditor_toggle_fold_at_cursor",
+            ),
+            texteditor_set_suggesting: resolve_optional(
+                &handle,
+                "anyui_texteditor_set_suggesting",
+            ),
+            texteditor_get_caret_position: resolve_optional(
+                &handle,
+                "anyui_texteditor_get_caret_position",
+            ),
+            texteditor_get_hovered: resolve_optional(&handle, "anyui_texteditor_get_hovered"),
+            texteditor_replace_range: resolve_optional(
+                &handle,
+                "anyui_texteditor_replace_range",
             ),
             // TreeView
             treeview_add_node: resolve(&handle, "anyui_treeview_add_node"),
