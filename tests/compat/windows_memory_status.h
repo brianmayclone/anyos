@@ -43,6 +43,23 @@ static int test_memory_status(uintptr_t kernel) {
         memory.free > memory.total || memory.remaining > memory.commit || !memory.available ||
         memory.available >= memory.space || memory.extended)
         return 0;
+    // Two DWORDs, then eight or nine SIZE_T of the calling architecture.
+    int (STATUS_CALL *process)(uintptr_t, void *, unsigned) = GetProcAddress(kernel, "K32GetProcessMemoryInfo");
+    enum { BASE = 8 + 8 * sizeof(uintptr_t), EXTENDED = BASE + sizeof(uintptr_t) };
+    struct {
+        unsigned size, faults;
+        uintptr_t fields[9], guard;
+    } usage;
+    usage.size = 0;
+    usage.fields[8] = 47;
+    usage.guard = 48;
+    if (!process || process(0, &usage, BASE) || GetLastError() != 6 ||
+        process((uintptr_t)-1, &usage, BASE - 1) || GetLastError() != 87 || usage.size ||
+        !process((uintptr_t)-1, &usage, BASE) || usage.size != BASE || !usage.fields[1] ||
+        usage.fields[0] < usage.fields[1] || usage.fields[8] != 47 ||
+        !process((uintptr_t)-1, &usage, sizeof usage) || usage.size != EXTENDED ||
+        usage.fields[8] == 47 || usage.guard != 48)
+        return 0;
     void (STATUS_CALL *legacy)(void *) = GetProcAddress(kernel, "GlobalMemoryStatus");
     struct {
         unsigned length, load;

@@ -79,28 +79,41 @@ static u32 WxeMemoryStats(Stats *s, u32 size) { return wxe_call(0x2b0, U(s), siz
 #else
 DISPATCH_IMPORT u32 WxeMemoryStats(void *, u32);
 DISPATCH_IMPORT u32 WxeCurrentProcessQuery(uintptr_t);
+#endif
 
-// PROCESS_MEMORY_COUNTERS and PROCESS_MEMORY_COUNTERS_EX share a 72-byte
-// prefix. Validate the handle before querying the caller's address space.
+// PROCESS_MEMORY_COUNTERS and PROCESS_MEMORY_COUNTERS_EX share a prefix: two
+// DWORDs and eight SIZE_T. The kernel always answers with 64-bit fields.
+// Validate the handle before querying the caller's address space.
 int WIN(K32GetProcessMemoryInfo, 12) K32GetProcessMemoryInfo(uintptr_t process, void *out, u32 bytes) {
+    enum { BASE = 8 + 8 * sizeof(uintptr_t), EXTENDED = BASE + sizeof(uintptr_t) };
+#ifdef _M_IX86
+    if (process != UINTPTR_MAX && !wxe_call(0x2dd, process, 1, 0, 0))
+        return 0;
+#else
     if (process != UINTPTR_MAX && !WxeCurrentProcessQuery(process))
         return 0;
-    if (!out || bytes < 72) {
+#endif
+    if (!out || bytes < BASE) {
         SetLastError(87);
         return 0;
     }
-    u32 counters[20] = {0};
-    if (!WxeMemoryStats(counters, sizeof counters) || counters[0] != sizeof counters) {
+    struct {
+        u32 size, faults;
+        uint64_t fields[9];
+    } counters = {0};
+    if (!WxeMemoryStats((void *)&counters, sizeof counters) || counters.size != sizeof counters) {
+        // Older kernels only know the two-field capacity query.
         SetLastError(50);
         return 0;
     }
-    // Older kernels only know the two-field capacity query.
-    counters[0] = bytes >= sizeof counters ? sizeof counters : 72;
-    for (u32 i = 0; i < counters[0]; i++)
-        ((unsigned char *)out)[i] = ((unsigned char *)counters)[i];
+    u32 size = bytes >= EXTENDED ? EXTENDED : BASE;
+    ((u32 *)out)[0] = size;
+    ((u32 *)out)[1] = counters.faults;
+    uintptr_t *fields = (uintptr_t *)((u32 *)out + 2);
+    for (u32 i = 0; i < (size - 8) / sizeof *fields; i++)
+        fields[i] = counters.fields[i] > UINTPTR_MAX ? UINTPTR_MAX : (uintptr_t)counters.fields[i];
     return 1;
 }
-#endif
 
 typedef struct {
     u32 length, load;
