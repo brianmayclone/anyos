@@ -123,6 +123,7 @@ fn system(dll: &str) -> bool {
             | "shell32.dll"
             | "shfolder.dll"
             | "d3d9.dll"
+            | "ddraw.dll"
             | "powrprof.dll"
             | "sppc.dll"
             | "slc.dll"

@@ -607,6 +607,9 @@ static u32 local_class(const Guid *id, const Guid *iid, void **out, u32 apt, u32
 static u32 inproc_class(const Guid *, const Guid *, void **, u32);
 #endif
 
+#ifdef _M_IX86
+#include "win32/dxdiag.h"
+#endif
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -669,6 +672,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
          equal_id(id, &dom_document60) || equal_id(id, &free_document60)))
         return wxe_xml_factory(iid->bytes, out, equal_id(id, &free_document60),
                                equal_id(id, &dom_document30));
+#ifdef _M_IX86
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &dx_class))
+        return dx_make(DX_FACTORY, iid, out);
+#endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &schema_cache60))
         return wxe_xml_schema_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))

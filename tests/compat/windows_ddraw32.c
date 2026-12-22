@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// Check PE32 DirectDraw7 discovery and software surface accounting.
+#include <stdint.h>
+typedef uint32_t U;
+typedef struct {
+    void **vt;
+} Object;
+#define API __declspec(dllimport) __stdcall
+API __declspec(noreturn) void ExitProcess(U);
+API U LoadLibraryA(const char *);
+API void *GetProcAddress(U, const char *);
+API int FreeLibrary(U);
+typedef int(__stdcall *Callback)(const U *, char *, char *, void *, U);
+API U DirectDrawEnumerateExA(Callback, void *, U);
+API U DirectDrawCreateEx(const U *, Object **, const U *, void *);
+static const U iid[] = {0x15e65ec0, 0x11d23b9c, 0x60002fb9, 0x5bea9797};
+static const U invalid[] = {0, 0, 0, 0};
+#define METHOD(o, n, ...) ((U(__stdcall *)(Object *, ##__VA_ARGS__))((o)->vt[n]))
+#define DROP(o) METHOD(o, 2)(o)
+#define MEMORY(o) METHOD(o, 23, U *, U *, U *)
+#define LOCK(o) METHOD(o, 25, U, U *, U, U)
+static int __stdcall adapter(const U *guid, char *desc, char *name, void *context, U monitor) {
+    if (guid || !desc || !desc[0] || !name || !name[0] || !monitor || !context)
+        ExitProcess(1);
+    ++*(U *)context;
+    return 0;
+}
+static int __stdcall mode(U *desc, void *context) {
+    U *current = context;
+    if (desc[0] != 124 || desc[2] != current[2] || desc[3] != current[3])
+        ExitProcess(2);
+    ++current[31];
+    return 0;
+}
+void mainCRTStartup(void) {
+    U dll = LoadLibraryA("ddraw.dll"), count = 0;
+    U(__stdcall * enumerate)(Callback, void *, U) = GetProcAddress(dll, "DirectDrawEnumerateExA");
+    U(__stdcall * create)(const U *, Object **, const U *, void *) =
+        GetProcAddress(dll, "DirectDrawCreateEx");
+    if (!dll || !enumerate || !create || enumerate(adapter, &count, 1) || count != 1 ||
+        !DirectDrawEnumerateExA(adapter, &count, 8) || count != 1)
+        ExitProcess(3);
+    Object *d = 0, *s = 0, *other = 0;
+    if (!DirectDrawCreateEx(0, &d, invalid, 0) || d || create(0, &d, iid, 0) || !d ||
+        METHOD(d, 0, const U *, Object **)(d, iid, &other) || other != d || DROP(other) != 1)
+        ExitProcess(4);
+    if (METHOD(d, 20, U, U)(d, 0, 8) || METHOD(d, 26)(d))
+        ExitProcess(5);
+    static U current[32] = {124};
+    if (METHOD(d, 12, U *)(d, current) || !current[2] || !current[3] ||
+        current[4] != 4 * current[3] || current[18] != 32 || current[21] != 32 ||
+        current[22] != 0xff0000 || METHOD(d, 8, U, U, U *, void *)(d, 0, 0, current, mode) ||
+        current[31] != 1)
+        ExitProcess(6);
+    static U identity[269], hw[96] = {380}, sw[96] = {380};
+    identity[268] = hw[95] = sw[95] = 123;
+    if (METHOD(d, 27, U *, U)(d, identity, 0) || !identity[0] || !identity[128] ||
+        identity[268] != 123 || METHOD(d, 11, U *, U *)(d, hw, sw) || hw[95] != 123 ||
+        sw[95] != 123 || !(hw[1] & 0x02000000) || hw[15] || !sw[15] || sw[16] > sw[15])
+        ExitProcess(7);
+    U caps[4] = {0}, total = 0, left = 0;
+    static const U classes[] = {0x4200, 0x10007000, 0x10005000, 0x10004040};
+    for (U i = 0; i < 4; i++) {
+        caps[0] = classes[i];
+        if (MEMORY(d)(d, caps, &total, &left) || left > total || (i < 3 && total))
+            ExitProcess(8);
+    }
+    if (!total || total != sw[15] || left < 16384 || !MEMORY(d)(d, caps, 0, 0))
+        ExitProcess(9);
+    static U desc[31] = {124, 7, 64, 64, [26] = 0x10004040}, locked[31] = {124};
+    if (METHOD(d, 6, U *, Object **, U)(d, desc, &s, 0) || !s || LOCK(s)(s, 0, locked, 1, 0) ||
+        !locked[9] || locked[4] != 256 || !LOCK(s)(s, 0, locked, 1, 0))
+        ExitProcess(10);
+    ((U *)locked[9])[4095] = 0x112233;
+    if (METHOD(s, 32, U)(s, 0) || LOCK(s)(s, 0, locked, 16, 0) ||
+        ((U *)locked[9])[4095] != 0x112233 || METHOD(s, 32, U)(s, 0))
+        ExitProcess(11);
+    if (DirectDrawCreateEx(0, &other, iid, 0) || MEMORY(other)(other, caps, 0, &left) ||
+        left > total - 16384 || DROP(d) != 1 || DROP(s))
+        ExitProcess(12);
+    if (MEMORY(other)(other, caps, 0, &left) || left != total || DROP(other) || !FreeLibrary(dll))
+        ExitProcess(13);
+    ExitProcess(0);
+}
