@@ -131,6 +131,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "linux_cascade_unwinds",
+            run: scheduler::scheduling_tests::linux_cascade_unwinds,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "windows_worker_publication",
             run: scheduler::scheduling_tests::windows_worker_publication,
         },

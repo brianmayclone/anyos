@@ -63,6 +63,7 @@ struct Thread {
     parent_tid: u32,
     state: Cell<ThreadState>,
     is_idle: bool,
+    linux: bool,
     linux_retire_requested: bool,
     exit_waiter_tid: Option<u32>,
     exit_code: Option<u32>,
@@ -73,6 +74,11 @@ struct Thread {
     fd_table_released: bool,
     cascade: cascade::Link,
     cleanup: PendingCleanup,
+}
+impl Thread {
+    fn retirement_requested(&self) -> bool {
+        self.linux_retire_requested
+    }
 }
 type ThreadBox = Box<Thread>;
 fn record(tid: u32, parent_tid: u32, pd: u64) -> ThreadBox {
@@ -108,6 +114,16 @@ impl Scheduler {
     }
     fn is_idle_tid(&self, tid: u32) -> bool {
         tid == u32::MAX
+    }
+    fn unwind_linux_child(&mut self, _root: usize, i: usize, kicks: &mut u64) -> bool {
+        let child = &mut self.threads[i];
+        if !child.linux || child.state.get() == ThreadState::Terminated {
+            return false;
+        }
+        child.linux_retire_requested = true;
+        child.parent_tid = 0;
+        *kicks |= 1 << 5;
+        true
     }
     fn wake_thread_inner(&mut self, tid: u32) -> Option<usize> {
         assert_eq!(self.woken.replace(tid), None);
@@ -285,4 +301,35 @@ fn check_lifetimes() {
     s.threads[6].parent_tid = 6;
     assert_eq!(s.exit(7).count, 2);
     assert_eq!(s.collect(None).len(), 2);
+}
+
+#[test]
+fn linux_children_leave_the_kernel_before_they_end() {
+    // 3 may hold a filesystem lock. Its native child 4 must not survive.
+    let mut s = Scheduler::new(vec![
+        record(1, 0, 0x1000),
+        record(2, 1, 0x2000),
+        record(3, 2, 0x3000),
+        record(4, 3, 0x4000),
+        record(5, 1, 0x5000),
+    ]);
+    s.threads[2].linux = true;
+    s.threads[4].linux = true;
+    s.threads[4].state.set(ThreadState::Terminated);
+    for tid in [2, 3, 4] {
+        s.per_cpu[0].run_queue.enqueue(tid, 100);
+    }
+    let exits = s.exit(0);
+    assert_eq!(exits.count, 4);
+    assert_eq!(exits.kicks, 1 << 5);
+    let live = &s.threads[2];
+    assert_eq!(live.state.get(), ThreadState::Ready);
+    assert_eq!(live.page_directory, Some(PhysAddr(0x3000)));
+    assert!(live.linux_retire_requested && !live.cleanup.is_pending());
+    assert_eq!(s.per_cpu[0].run_queue.total_count(), 1);
+    assert_eq!(s.per_cpu[0].run_queue.find_candidate(Some).unwrap().2, 3);
+    for i in [1, 3, 4] {
+        assert_eq!(s.threads[i].state.get(), ThreadState::Terminated);
+        assert!(s.threads[i].page_directory.is_none());
+    }
 }

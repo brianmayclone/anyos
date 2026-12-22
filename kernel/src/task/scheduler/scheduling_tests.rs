@@ -231,6 +231,36 @@ pub(crate) fn windows_job_retirement(ctx: &mut TestContext) {
 }
 
 #[cfg(target_arch = "x86_64")]
+pub(crate) fn linux_cascade_unwinds(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let mut add = |state, linux: bool, pd, parent| {
+        let mut t = kunit_make_pinned_user_thread(state, 0, 0);
+        if linux {
+            t.abi = crate::task::abi::AbiPersonality::LinuxX86_64;
+        }
+        t.page_directory = Some(crate::memory::address::PhysAddr::new(pd));
+        t.parent_tid = parent;
+        let tid = t.tid;
+        (insert(&mut sched, t), tid)
+    };
+    let (root, root_tid) = add(ThreadState::Running, true, 0x45000, 0);
+    let (child, child_tid) = add(ThreadState::Blocked, true, 0x46000, root_tid);
+    let (native, _) = add(ThreadState::Blocked, false, 0x47000, child_tid);
+    ctx.expect_eq(sched.terminate_children(root, 1).count, 2, "both descendants end");
+    let t = &sched.threads[child];
+    ctx.expect_true(
+        t.state == ThreadState::Ready && t.retirement_requested() && t.page_directory.is_some()
+            && t.parent_tid == 0 && kunit_count_tid_in_runqueues(&sched, child_tid) == 1,
+        "a Linux child runs once more to release its kernel locks",
+    );
+    ctx.expect_true(
+        sched.threads[native].state == ThreadState::Terminated,
+        "a native descendant still ends at once",
+    );
+    ctx.expect_eq(sched.terminate_children(root, 2).count, 0, "a second cascade finds nothing");
+}
+
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     use crate::task::thread::WorkerStart;
     let mut sched = Scheduler::new();

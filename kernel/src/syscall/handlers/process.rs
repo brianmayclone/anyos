@@ -131,6 +131,9 @@ pub(crate) fn sys_kill_with_info(tid: u32, sig: u32, info: crate::ipc::signal::S
     };
 
     if effective_sig == crate::ipc::signal::SIGKILL {
+        if crate::task::scheduler::kill_linux_process(tid) {
+            return 0;
+        }
         // Force-kill — existing behavior
         crate::debug_println!("sys_kill({}, SIGKILL)", tid);
         return crate::task::scheduler::kill_thread(tid);

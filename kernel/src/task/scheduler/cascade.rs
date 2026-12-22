@@ -149,6 +149,18 @@ impl Scheduler {
         }
         threads[root].cascade.mark = Mark::Outside;
 
+        // A live Linux process may hold a filesystem lock inside a system
+        // call. It has to leave the kernel before it ends.
+        for i in 0..self.threads.len() {
+            if self.threads[i].cascade.mark == Mark::Descendant
+                && self.unwind_linux_child(root, i, &mut result.kicks)
+            {
+                self.threads[i].cascade.mark = Mark::Outside;
+                result.count += 1;
+            }
+        }
+        let threads = &mut self.threads;
+
         // Remove whole subtrees in one FIFO-preserving pass over each run
         // queue. Wake external waiters only after marking all descendants.
         for (cpu, state) in self.per_cpu.iter_mut().enumerate() {

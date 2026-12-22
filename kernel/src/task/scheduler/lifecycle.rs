@@ -403,6 +403,78 @@ impl super::Scheduler {
         self.wake_for_retirement(idx, &mut running, &mut wake);
         Some((running, wake))
     }
+
+    /// End the Linux process of task `idx` once every thread has left the
+    /// kernel. Dropping a task inside a system call would leave its locks
+    /// held forever, for example the one of the root filesystem.
+    /// `gone` is exiting itself and cannot finish the process.
+    #[cfg(target_arch = "x86_64")]
+    fn request_linux_kill(&mut self, idx: usize, gone: Option<usize>, code: u32, kicks: &mut u64) -> bool {
+        let task = &self.threads[idx];
+        if !task.abi.is_linux() || task.state == ThreadState::Terminated {
+            return false;
+        }
+        if task.retirement_requested() {
+            return true;
+        }
+        let Some(pd) = task.page_directory else { return false };
+        // The leader publishes the status. It may have ended before its workers.
+        let owner = self.threads.iter().enumerate().position(|(i, t)| {
+            Some(i) != gone && t.page_directory == Some(pd) && !t.pd_shared
+                && t.state != ThreadState::Terminated
+        }).unwrap_or(idx);
+        if self.threads[owner].retirement_requested() {
+            return true;
+        }
+        // Interrupt waits that only look for signals.
+        super::signals::queue_signal(&mut self.threads[owner],
+            crate::ipc::signal::SIGKILL, crate::ipc::signal::SignalInfo::empty());
+        let Some((running, wake)) = self.request_windows_exit(owner, code) else { return false };
+        if running != 0 {
+            super::RETIRE_USER_CPUS.fetch_or(running, Ordering::Release);
+        }
+        *kicks |= running | wake;
+        true
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    fn request_linux_kill(&mut self, _: usize, _: Option<usize>, _: u32, _: &mut u64) -> bool {
+        false
+    }
+
+    /// Cascade from `root` to a live Linux task. Nobody collects its status.
+    /// False leaves the task to the caller.
+    pub(super) fn unwind_linux_child(&mut self, root: usize, idx: usize, kicks: &mut u64) -> bool {
+        if !self.request_linux_kill(idx, Some(root), 9, kicks) {
+            return false;
+        }
+        self.threads[idx].parent_tid = 0;
+        self.threads[idx].retain_exit_status = false;
+        true
+    }
+}
+
+/// SIGKILL for a live Linux process other than the caller's. False if the
+/// target needs `kill_thread`. A native caller also ends all descendants.
+pub(crate) fn kill_linux_process(tid: u32) -> bool {
+    let mut kicks = 0;
+    {
+        let mut guard = SCHEDULER.lock();
+        let Some(sched) = guard.as_mut() else { return false };
+        let Some(idx) = sched.find_idx(tid) else { return false };
+        let Some(caller) = sched.current_idx(get_cpu_id()) else { return false };
+        if sched.threads[caller].page_directory == sched.threads[idx].page_directory
+            || !sched.request_linux_kill(idx, None, super::linux_signal_exit(9), &mut kicks)
+        {
+            return false;
+        }
+        if !sched.threads[caller].abi.is_linux() {
+            let tick = crate::arch::hal::timer_current_ticks();
+            kicks |= sched.terminate_children(idx, tick).kicks;
+        }
+    }
+    kick_after_exit(kicks, None);
+    true
 }
 
 fn terminate_linux_siblings(current_tid: u32, old_pd: PhysAddr, group_code: Option<u32>) -> bool {

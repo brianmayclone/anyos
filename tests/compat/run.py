@@ -51,7 +51,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
-                "linux_exec_shared", "linux_crash_wait", "linux_foreground"):
+                "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_kill_fs"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     if pressure:
         repo = HERE.parents[1]
@@ -551,6 +551,11 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 check(b"linux_foreground: PASS" in guest.command("lxe run /opt/linux_foreground"),
                       "foreground process group of the terminal")
                 errors = guest_diagnostics(data)
+                # The next command hangs if a killed process kept a file system lock.
+                for _ in range(4):
+                    guest.command("lxe run /opt/linux_kill_fs orphan")
+                check(b"linux_kill_fs: PASS" in guest.command("lxe run /opt/linux_kill_fs"),
+                      "SIGKILL during file system calls")
                 # Both crash children on purpose, so run them after the log check.
                 check(b"linux_exec_shared: PASS" in guest.command("lxe run /opt/linux_exec_shared"),
                       "processes of one program share its file pages")
