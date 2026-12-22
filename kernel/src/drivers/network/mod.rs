@@ -74,6 +74,9 @@ pub trait NetworkDriver: Send {
 
 /// Global network driver instance, set during PCI probe.
 static NET: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
+/// Further wired adapters. One of them takes over when the one in use goes.
+/// Lock it after `NET`.
+static SPARE: Spinlock<Vec<Box<dyn NetworkDriver>>> = Spinlock::new(Vec::new());
 static PRIMARY_WIFI: Spinlock<bool> = Spinlock::new(false);
 
 /// Register a network driver (called from driver init during PCI probe).
@@ -92,34 +95,75 @@ fn register_wired(mut driver: Box<dyn NetworkDriver>, replace: bool) -> bool {
         return false;
     }
     crate::serial_verbose_println!("  Network: registered '{}'", driver.name());
-    if let Some(old) = net.as_mut() {
-        old.set_enabled(false);
+    // A connection that works stays. The new adapter waits for its turn.
+    if net.as_ref().is_some_and(|old| old.name() != driver.name() && old.link_up()) {
+        driver.set_enabled(false);
+        SPARE.lock().push(driver);
+        return true;
     }
+    if let Some(mut old) = net.take() {
+        old.set_enabled(false);
+        if old.name() != driver.name() {
+            SPARE.lock().push(old);
+        }
+    }
+    use_wired(&mut net, driver, *selected);
+    true
+}
+fn use_wired(net: &mut Option<Box<dyn NetworkDriver>>, mut driver: Box<dyn NetworkDriver>, wifi: bool) {
     driver.set_enabled(true);
-    if !*selected {
+    if !wifi {
         crate::net::changes::observe(driver.as_ref());
     }
     *net = Some(driver);
-    true
+}
+/// Fill the free place, with an adapter that has a link if there is one.
+fn promote(net: &mut Option<Box<dyn NetworkDriver>>, wifi: bool) {
+    let next = {
+        let mut spare = SPARE.lock();
+        if spare.is_empty() {
+            return;
+        }
+        let linked = spare.iter_mut().position(|d| {
+            d.set_enabled(true);
+            let up = d.link_up();
+            d.set_enabled(up);
+            up
+        });
+        spare.remove(linked.unwrap_or(0))
+    };
+    crate::serial_println!("  Network: '{}' takes over", next.name());
+    use_wired(net, next, wifi);
 }
 
 /// Stop the wired driver of this name and free its place.
 pub(crate) fn retire_wired(name: &str) -> bool {
-    let _selected = PRIMARY_WIFI.lock();
+    let selected = PRIMARY_WIFI.lock();
     let mut net = NET.lock();
-    if !net.as_mut().is_some_and(|d| d.name() == name && d.retire()) {
-        return false;
+    if net.as_ref().is_some_and(|d| d.name() == name) {
+        if !net.as_mut().is_some_and(|d| d.retire()) {
+            return false;
+        }
+        *net = None;
+        promote(&mut net, *selected);
+        return true;
     }
-    *net = None;
+    let mut spare = SPARE.lock();
+    let Some(i) = spare.iter_mut().position(|d| d.name() == name && d.retire()) else {
+        return false;
+    };
+    spare.remove(i);
     true
 }
 
 /// The wired adapter of this name was unplugged.
 pub(crate) fn remove_wired(name: &str) {
-    let _selected = PRIMARY_WIFI.lock();
+    let selected = PRIMARY_WIFI.lock();
     let mut net = NET.lock();
+    SPARE.lock().retain(|d| d.name() != name);
     if net.as_ref().is_some_and(|d| d.name() == name) {
         *net = None;
+        promote(&mut net, *selected);
     }
 }
 

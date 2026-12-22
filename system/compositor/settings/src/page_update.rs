@@ -1,49 +1,30 @@
-//! Native Settings front end for /System/bin/sysupdate.
-//! Only a completed check can enable installation of its exact version.
+//! System Update: releases of anyOS and drivers in one list, both from
+//! /System/bin/sysupdate.
 
+pub mod new_devices;
 mod protocol;
+mod queue;
 
-use crate::layout;
+use crate::{icons, layout, model};
 use alloc::{format, string::String};
-use anyos_std::{i18n::t, ipc, process};
+use anyos_std::{i18n, i18n::t, process};
 use libanyui_client as ui;
-use protocol::{Decoder, Reply};
+use queue::{queue, Item, Kind, Queue, State};
 use ui::Widget;
-
-const UPDATER: &str = "/System/bin/sysupdate";
 
 struct Page {
     panel: u32,
     title: ui::Label,
     description: ui::Label,
     progress: ui::ProgressBar,
-    separator: ui::Divider,
-    actions: ui::View,
     check: ui::Button,
     install: ui::Button,
-    details: ui::Card,
-    values: [ui::Label; 3],
+    list: ui::Card,
 }
+static mut PAGE: Option<Page> = None;
 
-struct Job {
-    tid: u32,
-    pipe: u32,
-    timer: u32,
-    install: Option<String>,
-    decoder: Decoder,
-    exit: Option<u32>,
-}
-
-struct Updater {
-    page: Page,
-    job: Option<Job>,
-    result: Option<Reply>,
-}
-
-anyos_std::global_app_state!(Updater);
-
-/// A theme or language switch can replace the widgets while a job is active.
-/// Keep the pipe and transaction independent of the current view.
+/// A theme or language switch can replace the widgets while the updater
+/// works. The queue is independent of the current view.
 pub fn build(parent: &ui::ScrollView) -> u32 {
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
@@ -70,7 +51,6 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     let title = ui::Label::new("");
     title.set_dock(ui::DOCK_TOP);
     title.set_size(440, 28);
-    title.set_text_color(layout::text());
     title.set_font_size(17);
     status.add(&title);
     let description = ui::Label::new("");
@@ -95,255 +75,206 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     actions.set_size(544, 32);
     actions.set_margin(20, 12, 20, 16);
     card.add(&actions);
-    let install = ui::Button::new(t("Install update"));
+    let install = ui::Button::new(t("Install all"));
     install.set_dock(ui::DOCK_RIGHT);
     install.set_size(164, 32);
     install.set_color(layout::accent());
-    install.on_click(|_| start(true));
+    install.on_click(|_| {
+        if let Some(q) = queue() {
+            q.install(None)
+        }
+    });
     actions.add(&install);
     let check = ui::Button::new(t("Check for Updates"));
     check.set_dock(ui::DOCK_LEFT);
     check.set_size(184, 32);
-    check.on_click(|_| start(false));
+    check.on_click(|_| {
+        if let Some(q) = queue() {
+            q.check(true)
+        }
+    });
     actions.add(&check);
 
-    let details = layout::build_auto_card(&panel);
-    let values = ["Files to update", "Download size", "Changed data"].map(|key| {
-        let first = key == "Files to update";
-        if !first {
-            layout::build_separator(&details);
-        }
-        let row = layout::build_setting_row(&details, t(key), first);
-        let value = ui::Label::new("");
-        value.set_dock(ui::DOCK_FILL);
-        value.set_margin(166, 12, 0, 12);
-        value.set_text_color(layout::text_dim());
-        value.set_text_align(ui::TEXT_ALIGN_RIGHT);
-        value.set_font_size(13);
-        row.add(&value);
-        value
-    });
+    let list = layout::build_auto_card(&panel);
     parent.add(&panel);
     let id = panel.id();
-    let page = Page {
-        panel: id,
-        title,
-        description,
-        progress,
-        separator,
-        actions,
-        check,
-        install,
-        details,
-        values,
-    };
-    unsafe {
-        if let Some(state) = APP.as_mut() {
-            state.page = page;
-            state.render();
-        } else {
-            APP = Some(Updater {
-                page,
-                job: None,
-                result: None,
-            });
-            start(false);
+    unsafe { PAGE = Some(Page { panel: id, title, description, progress, check, install, list }) };
+    if queue().is_none() {
+        queue::open(refresh);
+        if let Some(q) = queue() {
+            q.check(true);
         }
     }
+    render();
     id
 }
 
-fn start(install: bool) {
-    let state = app();
-    if state.job.is_some() {
-        return;
-    }
-    let selected = match (&state.result, install) {
-        (Some(Reply::Available(plan)), true) if process::getuid() == 0 => {
-            Some(plan.version.clone())
-        }
-        (_, true) => return,
-        (_, false) => None,
-    };
-    let args = match &selected {
-        Some(version) => format!("sysupdate install {}", version),
-        None => String::from("sysupdate check"),
-    };
-    let pipe = ipc::pipe_create(&format!("settings-update-{}", process::getpid()));
-    if pipe != 0 && pipe != u32::MAX {
-        // Reserve the poller before spawning so a failed timer allocation
-        // never starts an unobservable transaction.
-        let timer = ui::set_timer_raw(100, poll, 0);
-        if timer != 0 {
-            let tid = process::spawn_piped(UPDATER, &args, pipe);
-            if tid > 0 && tid < process::STOPPED {
-                if install {
-                    // Closing Settings must not terminate an in-progress update.
-                    process::detach(tid);
-                }
-                state.job = Some(Job {
-                    tid,
-                    pipe,
-                    timer,
-                    install: selected,
-                    decoder: Decoder::default(),
-                    exit: None,
-                });
-                state.result = None;
-                state.render();
-                return;
-            }
-            ui::kill_timer(timer);
-        }
-        ipc::pipe_close(pipe);
-    }
-    state.result = Some(Reply::Error("unavailable".into()));
-    state.render();
-}
-
-extern "C" fn poll(_: u32, _: u32, _: u64) {
-    let state = app();
-    let Some(job) = state.job.as_mut() else {
-        return;
-    };
-    // Observe termination first, then drain any final partial line. Limit work
-    // per frame so other Settings pages keep responding to input.
-    if job.exit.is_none() {
-        let status = process::try_waitpid(job.tid);
-        if status != process::STILL_RUNNING && status != process::STOPPED {
-            job.exit = Some(status);
-        }
-    }
-    let previous = job.decoder.progress;
-    let mut buffer = [0u8; 512];
-    for _ in 0..8 {
-        let count = ipc::pipe_read(job.pipe, &mut buffer);
-        if count == 0 || count == u32::MAX {
-            if let Some(exit) = job.exit {
-                let job = state.job.take().unwrap();
-                job.release();
-                state.result = Some(job.decoder.finish(job.install.as_deref(), exit));
-                state.refresh();
-                return;
-            }
-            break;
-        }
-        job.decoder.push(&buffer[..count as usize]);
-    }
-    if previous != job.decoder.progress {
-        state.refresh();
-    }
-}
-
-impl Job {
-    fn release(&self) {
-        ui::kill_timer(self.timer);
-        ipc::pipe_close(self.pipe);
-    }
-}
-
 pub fn shutdown() {
-    if let Some(job) = unsafe { APP.take() }.and_then(|state| state.job) {
-        job.release();
+    queue::close();
+    unsafe { PAGE = None };
+}
+/// The page may be gone while its queue still works.
+fn refresh() {
+    let page = unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() };
+    if page.is_some_and(|p| crate::app().pages.iter().any(|e| e.panel_id == p.panel)) {
+        render();
     }
 }
 
-impl Updater {
-    fn refresh(&self) {
-        if crate::app()
-            .pages
-            .iter()
-            .any(|entry| entry.panel_id == self.page.panel)
-        {
-            self.render();
-        }
-    }
+fn render() {
+    let Some(p) = (unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() }) else { return };
+    let Some(q) = queue() else { return };
+    let root = process::getuid() == 0;
+    let offered = q.items.iter().filter(|i| matches!(i.state, State::Offered | State::Failed)).count();
+    p.check.set_enabled(!q.busy());
+    p.check.set_color(if offered > 0 { ui::theme::colors().control_bg } else { layout::accent() });
+    p.install.set_visible(offered > 0);
+    p.install.set_enabled(root && !q.busy());
+    p.progress.set_visible(q.progress.is_some());
+    p.progress.set_state(q.progress.unwrap_or(0));
 
-    fn render(&self) {
-        let p = &self.page;
-        let progress = self.job.as_ref().and_then(|job| job.decoder.progress);
-        let plan = matches!(self.result, Some(Reply::Available(_)));
-        let enabled = self.job.is_none() && !matches!(self.result, Some(Reply::Done(_)));
-        let root = process::getuid() == 0;
-        let actions_visible = !matches!(self.result, Some(Reply::Done(_)))
-            && !self.job.as_ref().is_some_and(|job| job.install.is_some());
-        p.actions.set_visible(actions_visible);
-        p.separator.set_visible(actions_visible);
-        p.install.set_visible(plan);
-        p.install.set_enabled(plan && root && enabled);
-        p.details.set_visible(plan);
-        p.check.set_enabled(enabled);
-        p.check.set_text(if plan {
-            t("Check again")
-        } else {
-            t("Check for Updates")
-        });
-        p.check.set_color(if plan {
-            ui::theme::colors().control_bg
-        } else {
-            layout::accent()
-        });
-        p.progress.set_visible(progress.is_some());
-        if let Some(n) = progress {
-            p.progress.set_state(n);
+    let failed = q.error.is_some() && q.items.is_empty() && !q.busy();
+    p.title.set_text_color(if failed { ui::theme::colors().destructive } else { layout::text() });
+    let (title, note) = summary(q, offered, root);
+    p.title.set_text(&title);
+    p.description.set_text(&note);
+
+    p.list.set_visible(!q.items.is_empty());
+    p.list.clear();
+    for (i, item) in q.items.iter().enumerate() {
+        if i > 0 {
+            layout::build_separator(&p.list);
         }
-        p.title.set_text_color(layout::text());
-        match self.result.as_ref() {
-            Some(Reply::Available(update)) => {
-                p.title.set_text(&format!(
-                    "{}  ·  anyOS {}",
-                    t("Update available"),
-                    update.version
-                ));
-                p.description.set_text(if root {
-                    t("Save your work before installing.")
-                } else {
-                    t("Sign in as root to install this update.")
-                });
-                p.values[0].set_text(&format!("{}", update.files));
-                p.values[1].set_text(&bytes(update.download));
-                p.values[2].set_text(&bytes(update.changed));
-            }
-            Some(Reply::Current(version)) => {
-                p.title.set_text(t("Your system is up to date"));
-                p.description
-                    .set_text(&format!("{}  ·  anyOS {}", t("Latest release"), version));
-            }
-            Some(Reply::NoRelease) => {
-                p.title.set_text(t("No release available"));
-                p.description
-                    .set_text(t("No system release has been published yet."));
-            }
-            Some(Reply::Done(version)) => {
-                p.title
-                    .set_text(&format!("{}  ·  anyOS {}", t("Update installed"), version));
-                p.description
-                    .set_text(t("Restart your computer to finish the update."));
-            }
-            Some(Reply::Error(code)) => {
-                p.title.set_text(t("Update unavailable"));
-                p.title.set_text_color(ui::theme::colors().destructive);
-                p.description.set_text(message(code));
-            }
-            None => {
-                let install = self.job.as_ref().and_then(|j| j.install.as_ref());
-                let text = match install {
-                    Some(v) => format!("{} anyOS {}", t("Installing"), v),
-                    None => String::from(t("Checking for updates…")),
-                };
-                if let Some(n) = progress {
-                    p.title.set_text(&format!("{}  ·  {}%", text, n));
-                } else {
-                    p.title.set_text(&text);
+        let row = row(&p.list, item);
+        if matches!(item.state, State::Offered | State::Failed) {
+            let button = ui::Button::new(t(if item.state == State::Failed { "Try again" } else { "Install" }));
+            button.set_dock(ui::DOCK_RIGHT);
+            button.set_size(112, 28);
+            button.set_margin(8, 14, 0, 14);
+            button.set_enabled(root && !q.checking());
+            button.on_click(move |_| {
+                if let Some(q) = queue() {
+                    q.install(Some(i))
                 }
-                p.description.set_text(if install.is_some() {
-                    t("Keep your computer turned on.")
-                } else {
-                    t("Looking for a newer release of anyOS.")
-                });
-            }
+            });
+            row.0.add(&button);
+        } else {
+            row.0.add(&state_label(item.state));
         }
+        row.0.add(&row.1);
     }
+}
+fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
+    let line = |a: &str, b: String| (String::from(a), b);
+    if q.checking() {
+        return line(
+            t("Checking for updates…"),
+            t("Looking for anyOS releases and drivers for your devices.").into(),
+        );
+    }
+    if q.busy() {
+        let title = match q.progress {
+            Some(n) => format!("{}  ·  {}%", t("Installing updates…"), n),
+            None => t("Installing updates…").into(),
+        };
+        return (title, t("Keep your computer turned on.").into());
+    }
+    if offered > 0 {
+        let note = match &q.error {
+            Some(code) => message(code),
+            None if !root => t("Sign in as root to install this update."),
+            None => t("Drivers start right away. A new anyOS version needs a restart."),
+        };
+        return (format!("{}  ·  {}", t("Updates available"), offered), note.into());
+    }
+    if q.has(State::Restart) {
+        return line(t("Update installed"), t("Restart your computer to finish the update.").into());
+    }
+    if let Some(code) = &q.error {
+        return line(t("Update unavailable"), message(code).into());
+    }
+    let note = match &q.release {
+        Some(version) => format!("{}  ·  anyOS {}", t("Latest release"), version),
+        None => t("There are no updates for anyOS and your drivers.").into(),
+    };
+    line(t("Your system is up to date"), note)
+}
+
+/// Icon, name and details of an item. The texts come last because they fill
+/// what the caller leaves.
+fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(552, 56);
+    row.set_margin(20, 4, 20, 4);
+    list.add(&row);
+    let (icon, title, details) = match &item.kind {
+        Kind::System(plan) => (
+            layout::symbol("refresh", 32),
+            format!("anyOS {}", plan.version),
+            format!("{}: {}  ·  {}", t("Files to update"), plan.files, bytes(plan.download)),
+        ),
+        Kind::Driver(d) => {
+            let class = model::pci(d.class).label(i18n::lang().starts_with("de"));
+            let details = match (&d.old, &d.new) {
+                (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
+                (_, Some(new)) => format!("{}  ·  {new}", t("Driver for a device without one")),
+                _ if item.name.is_some() => format!("{class}  ·  {}", d.id),
+                _ => d.id.clone(),
+            };
+            let image = ui::ImageView::new(32, 32);
+            let pixels = icons::pixels(model::pci(d.class), model::Binding::Detected, 32);
+            image.set_pixels(&pixels, 32, 32);
+            let name = item.name.clone().unwrap_or_else(|| match d.new {
+                Some(_) => format!("{class} {}", d.id),
+                None => class.into(),
+            });
+            (Some(image), name, details)
+        }
+    };
+    if let Some(image) = icon {
+        image.set_dock(ui::DOCK_LEFT);
+        image.set_margin(0, 12, 14, 12);
+        row.add(&image);
+    }
+    let texts = ui::View::new();
+    texts.set_dock(ui::DOCK_FILL);
+    let name = ui::Label::new(&title);
+    name.set_dock(ui::DOCK_TOP);
+    name.set_size(300, 22);
+    name.set_margin(0, 8, 0, 0);
+    name.set_font_size(14);
+    name.set_text_color(layout::text());
+    texts.add(&name);
+    let info = ui::Label::new(&details);
+    info.set_dock(ui::DOCK_TOP);
+    info.set_size(300, 18);
+    info.set_font_size(12);
+    info.set_text_color(layout::text_dim());
+    texts.add(&info);
+    (row, texts)
+}
+fn state_label(state: State) -> ui::Label {
+    let (text, color) = match state {
+        State::Offered | State::Waiting => ("Waiting…", layout::text_dim()),
+        State::Looking => ("Searching…", layout::accent()),
+        State::Searching => ("Downloading…", layout::accent()),
+        State::Installing => ("Installing…", layout::accent()),
+        State::Done => ("Installed", 0xFF2C_B07E),
+        State::Restart => ("Restart required", 0xFFE8_8B39),
+        State::Nothing => ("No suitable driver", layout::text_dim()),
+        State::Reverted => ("Did not start, undone", layout::text_dim()),
+        State::Failed => ("Failed", ui::theme::colors().destructive),
+    };
+    let text = t(text);
+    let label = ui::Label::new(text);
+    label.set_dock(ui::DOCK_RIGHT);
+    label.set_size(ui::measure_text(text, 0, 13).0 + 8, 20);
+    label.set_margin(8, 18, 0, 18);
+    label.set_font_size(13);
+    label.set_text_align(ui::TEXT_ALIGN_RIGHT);
+    label.set_text_color(color);
+    label
 }
 
 fn message(code: &str) -> &'static str {

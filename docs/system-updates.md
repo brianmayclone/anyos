@@ -57,6 +57,8 @@ below with the three numbers printed by the command, without a leading v.
 ```sh
 sysupdate check
 sysupdate install VERSION
+sysupdate windows-list                 # drivers for devices, new and newer
+sysupdate windows-install 00:05.0      # find, install and start one
 ```
 
 For offline use, copy the matching anyos-x86_64.manifest, anyos-x86_64.sig

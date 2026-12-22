@@ -16,6 +16,8 @@ mod image;
 
 const STORE: &str = "/System/Drivers/nt";
 const STAGE: &str = "/System/Drivers/nt.pending";
+/// Package that an update replaced, until the new driver runs
+const PREVIOUS: &str = "/System/Drivers/nt.previous";
 const FILE_LIMIT: u32 = 64 << 20;
 /// Folders and files of one search
 const ENTRIES: usize = 20_000;
@@ -229,6 +231,13 @@ fn exists(path: &str) -> bool {
 pub fn installed(id: [u16; 2]) -> bool {
     exists(&folder(id))
 }
+/// Version of the installed package
+pub fn installed_version(id: [u16; 2]) -> Option<String> {
+    let folder = folder(id);
+    let mut entries = fs::read_dir(&folder).ok()?;
+    let name = entries.find(|e| e.name.to_ascii_lowercase().ends_with(".inf"))?.name;
+    Some(Inf::parse(&fs::read_to_vec(&format!("{folder}/{name}")).ok()?)?.version().1)
+}
 /// Packages that the updater fetched. Only administrators can write here, so
 /// nobody can exchange the files.
 pub const DOWNLOAD: &str = "/System/Drivers/download";
@@ -269,14 +278,35 @@ fn administrator() -> Result<()> {
 }
 
 impl Package {
+    /// Name of the device in the package
+    pub fn device(&self) -> &str {
+        &self.fit.name
+    }
+    pub fn version(&self) -> &str {
+        &self.version
+    }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
+        if installed(id) {
+            return Err(failed());
+        }
+        self.put(id)
+    }
+    /// Install in place of the present package, which `undo` brings back.
+    pub fn replace(&self, id: [u16; 2]) -> Result<()> {
+        administrator()?;
+        if !clear(PREVIOUS) {
+            return Err(failed());
+        }
+        self.put(id)
+    }
+    fn put(&self, id: [u16; 2]) -> Result<()> {
         administrator()?;
         // Read again: the files may lie on a removable disk.
         let trust = check(&self.inf, &self.setup, &self.files, &self.catalog);
         if trust != self.trust || trust == Trust::Changed {
             return Err(changed().into());
         }
-        if installed(id) || !clear(STAGE) {
+        if !clear(STAGE) {
             return Err(failed());
         }
         let result = self.copy(id);
@@ -314,11 +344,33 @@ impl Package {
         }
         let choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
         put("install.conf", choice.as_bytes())?;
-        if fs::rename(STAGE, &folder(id)) != 0 {
+        let folder = folder(id);
+        let old = exists(&folder);
+        if old && fs::rename(&folder, PREVIOUS) != 0 {
+            return Err(failed());
+        }
+        if fs::rename(STAGE, &folder) != 0 {
+            if old {
+                fs::rename(PREVIOUS, &folder);
+            }
             return Err(failed());
         }
         Ok(())
     }
+}
+/// The new driver runs: forget the replaced package.
+pub fn keep() {
+    clear(PREVIOUS);
+    fs::sync();
+}
+/// The new driver does not run: remove it and bring back what was there.
+pub fn undo(id: [u16; 2]) -> Result<()> {
+    remove(id)?;
+    if exists(PREVIOUS) && fs::rename(PREVIOUS, &folder(id)) != 0 {
+        return Err(failed());
+    }
+    fs::sync();
+    Ok(())
 }
 pub fn remove(id: [u16; 2]) -> Result<()> {
     administrator()?;
@@ -330,11 +382,35 @@ pub fn remove(id: [u16; 2]) -> Result<()> {
     fs::sync();
     Ok(())
 }
+/// Kinds of devices whose driver the user removed, one per line. The system
+/// does not install one by itself again.
+const DECLINED: &str = "/System/Drivers/nt.declined";
+pub fn declined(id: [u16; 2]) -> bool {
+    let line = format!("{:04X}:{:04X}", id[0], id[1]);
+    fs::read_to_string(DECLINED).is_ok_and(|text| text.lines().any(|l| l == line))
+}
+pub fn decline(id: [u16; 2]) {
+    if !declined(id) {
+        let mut text = fs::read_to_string(DECLINED).unwrap_or_default();
+        text.push_str(&format!("{:04X}:{:04X}\n", id[0], id[1]));
+        let _ = fs::write_bytes(DECLINED, text.as_bytes());
+    }
+}
+/// A driver took the device within a second.
+fn served(at: [u8; 3]) -> bool {
+    (0..10).any(|_| {
+        process::sleep(100);
+        let all = anyos_std::sys::pci_devices().unwrap_or_default();
+        all.iter().any(|p| [p.bus, p.device, p.function] == at && p.binding == 1)
+    })
+}
 /// Hand the device back to its anyOS driver after the package is removed.
 pub fn give_back(at: [u8; 3]) -> &'static str {
     match anyos_std::sys::start_windows_driver(at) {
-        0 => t("Removed. The device uses its anyOS driver again.",
+        0 if served(at) => t("Removed. The device uses its anyOS driver again.",
                "Entfernt. Das Gerät nutzt wieder seinen anyOS-Treiber."),
+        0 => t("Removed. The device has no driver now.",
+               "Entfernt. Das Gerät hat jetzt keinen Treiber."),
         _ => t("Removed. The change takes effect after a restart.",
                "Entfernt. Die Änderung wirkt nach einem Neustart."),
     }

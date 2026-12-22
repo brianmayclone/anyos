@@ -29,6 +29,12 @@ mod page_profile;
 mod page_rdp;
 mod page_sound;
 mod page_update;
+#[allow(dead_code)]
+#[path = "../../../../apps/devicemanager/src/icons.rs"]
+mod icons;
+#[allow(dead_code)]
+#[path = "../../../../apps/devicemanager/src/model.rs"]
+mod model;
 #[path = "../../../daemons/rdpd/src/config.rs"]
 mod rdp_config;
 mod types;
@@ -69,6 +75,8 @@ fn main() {
     if !ui::init() {
         return;
     }
+    // Pictures of devices. Without it they stay empty.
+    libsvg_client::init();
     anyos_std::i18n::init();
     let t = anyos_std::i18n::t;
 
@@ -85,6 +93,10 @@ fn main() {
     }
     if mode == "--directory-advanced" && anyos_std::process::getuid() == 0 {
         directory::run();
+        return;
+    }
+    if mode == "--new-devices" {
+        page_update::new_devices::run();
         return;
     }
     let start_page = match mode {

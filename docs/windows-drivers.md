@@ -106,6 +106,14 @@ loader can load a package itself.
   and the new one starts. Only a driver that cannot stop keeps its device until
   the next start. The same button removes the package.
   Installation needs an administrator.
+- **After login**, a card appears before the desktop when devices have no
+  driver. It searches, installs and starts drivers by itself and shows the state
+  of each device. Without a network the desktop comes after 8 seconds and the
+  search follows when there is one. A device whose driver the user removed is
+  left alone.
+- **Settings, System updates** lists drivers next to releases of anyOS: for
+  devices without one, and newer versions of installed packages. If a new driver
+  does not run, the device gets its former one back.
 - The globe button fetches the driver online. `sysupdate windows-driver` looks
   the device up in the Microsoft Update Catalog, downloads the archive from the
   update servers of Microsoft, checks its digest, unpacks it with `libs/libcab`

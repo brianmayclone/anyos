@@ -111,9 +111,15 @@ fn run() -> Result<()> {
     let raw = process::args(&mut buf);
     let mut args = raw.split_ascii_whitespace();
     let action = args.next().unwrap_or("check");
-    if action == "windows-driver" {
+    if action == "windows-list" {
+        return windows_update::list(args.next() == Some("new"));
+    }
+    if matches!(action, "windows-driver" | "windows-install") {
         let address = args.next().filter(|s| s.len() == 7).ok_or("manifest")?;
-        return windows_update::run(address);
+        return match action {
+            "windows-install" => windows_update::install(address),
+            _ => windows_update::run(address),
+        };
     }
     if action.starts_with("driver-") {
         return driver_update::run(action, args);

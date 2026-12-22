@@ -1,0 +1,294 @@
+//! Runs the updater step by step for the update page and for the question
+//! about new devices. Drivers and releases of anyOS are items of one list.
+use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply};
+use alloc::{format, string::String, vec::Vec};
+use anyos_std::{ipc, process};
+use libanyui_client as ui;
+
+const UPDATER: &str = "/System/bin/sysupdate";
+
+pub enum Kind {
+    System(Plan),
+    Driver(Driver),
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum State {
+    Offered,
+    Waiting,
+    /// The catalog is being asked
+    Looking,
+    Searching,
+    Installing,
+    Done,
+    Restart,
+    Nothing,
+    Reverted,
+    Failed,
+}
+pub struct Item {
+    pub kind: Kind,
+    /// Name of the device, once a package tells it
+    pub name: Option<String>,
+    pub state: State,
+}
+impl Item {
+    pub fn new(kind: Kind) -> Self {
+        Self { kind, name: None, state: State::Offered }
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Task {
+    Release,
+    Drivers,
+    /// Only for devices without a driver
+    NewDrivers,
+    Install(usize),
+}
+enum Reader {
+    System(Decoder, Option<String>),
+    Driver(Drivers),
+}
+struct Job {
+    task: Task,
+    tid: u32,
+    pipe: u32,
+    exit: Option<u32>,
+    reader: Reader,
+}
+pub struct Queue {
+    pub items: Vec<Item>,
+    /// Code of the last problem
+    pub error: Option<String>,
+    /// Latest published release, if this system has it
+    pub release: Option<String>,
+    pub progress: Option<u32>,
+    todo: Vec<Task>,
+    job: Option<Job>,
+    timer: u32,
+    changed: fn(),
+}
+
+static mut QUEUE: Option<Queue> = None;
+pub fn queue() -> Option<&'static mut Queue> {
+    unsafe { (*core::ptr::addr_of_mut!(QUEUE)).as_mut() }
+}
+/// `changed` runs after every step.
+pub fn open(changed: fn()) {
+    let timer = ui::set_timer_raw(100, poll, 0);
+    unsafe {
+        QUEUE = Some(Queue {
+            items: Vec::new(),
+            error: (timer == 0).then(|| "unavailable".into()),
+            release: None,
+            progress: None,
+            todo: Vec::new(),
+            job: None,
+            timer,
+            changed,
+        });
+    }
+}
+pub fn close() {
+    if let Some(q) = unsafe { (*core::ptr::addr_of_mut!(QUEUE)).take() } {
+        ui::kill_timer(q.timer);
+        if let Some(job) = q.job {
+            ipc::pipe_close(job.pipe);
+        }
+    }
+}
+extern "C" fn poll(_: u32, _: u32, _: u64) {
+    advance();
+}
+/// One step. The timer does it while an event loop runs.
+pub fn advance() {
+    if let Some(q) = queue() {
+        if q.step() {
+            (q.changed)();
+        }
+    }
+}
+
+impl Queue {
+    pub fn busy(&self) -> bool {
+        self.job.is_some() || !self.todo.is_empty()
+    }
+    pub fn checking(&self) -> bool {
+        let looks = |t: &Task| !matches!(t, Task::Install(_));
+        self.job.as_ref().map(|j| looks(&j.task)).or(self.todo.first().map(looks)) == Some(true)
+    }
+    pub fn has(&self, state: State) -> bool {
+        self.items.iter().any(|i| i.state == state)
+    }
+    /// Look for everything, or only for drivers of new devices.
+    pub fn check(&mut self, everything: bool) {
+        if self.busy() || self.timer == 0 {
+            return;
+        }
+        self.items.clear();
+        self.error = None;
+        self.release = None;
+        if everything {
+            self.todo.extend([Task::Release, Task::Drivers]);
+        } else {
+            self.todo.push(Task::NewDrivers);
+        }
+        (self.changed)();
+    }
+    /// Install one item or all of them. The system comes last, as it needs a
+    /// restart.
+    pub fn install(&mut self, only: Option<usize>) {
+        if process::getuid() != 0 || self.checking() {
+            return;
+        }
+        for system in [false, true] {
+            for (i, item) in self.items.iter_mut().enumerate() {
+                let fits = only.is_none_or(|n| n == i)
+                    && matches!(item.kind, Kind::System(_)) == system;
+                if fits && matches!(item.state, State::Offered | State::Failed) {
+                    item.state = State::Waiting;
+                    self.todo.push(Task::Install(i));
+                }
+            }
+        }
+        self.error = None;
+        (self.changed)();
+    }
+    fn start(&mut self, task: Task) {
+        let (args, reader) = match task {
+            Task::Release => ("sysupdate check".into(), Reader::System(Decoder::default(), None)),
+            Task::Drivers => ("sysupdate windows-list".into(), Reader::Driver(Drivers::default())),
+            Task::NewDrivers => {
+                ("sysupdate windows-list new".into(), Reader::Driver(Drivers::default()))
+            }
+            Task::Install(i) => {
+                let Some(item) = self.items.get_mut(i) else { return };
+                match &item.kind {
+                    Kind::System(plan) => {
+                        item.state = State::Installing;
+                        let version = plan.version.clone();
+                        (
+                            format!("sysupdate install {version}"),
+                            Reader::System(Decoder::default(), Some(version)),
+                        )
+                    }
+                    Kind::Driver(d) => {
+                        item.state = State::Searching;
+                        (
+                            format!("sysupdate windows-install {}", d.address),
+                            Reader::Driver(Drivers::default()),
+                        )
+                    }
+                }
+            }
+        };
+        let pipe = ipc::pipe_create(&format!("settings-update-{}", process::getpid()));
+        if pipe != 0 && pipe != u32::MAX {
+            let tid = process::spawn_piped(UPDATER, &args, pipe);
+            if tid > 0 && tid < process::STOPPED {
+                if matches!(task, Task::Install(_)) {
+                    // Closing the window must not break off an installation.
+                    process::detach(tid);
+                }
+                self.job = Some(Job { task, tid, pipe, exit: None, reader });
+                return;
+            }
+            ipc::pipe_close(pipe);
+        }
+        self.fail(task, "unavailable".into());
+    }
+    fn fail(&mut self, task: Task, code: String) {
+        self.error = Some(code);
+        if let Task::Install(i) = task {
+            self.items[i].state = State::Failed;
+        }
+    }
+    /// True if there is something new to show
+    fn step(&mut self) -> bool {
+        let Some(job) = self.job.as_mut() else {
+            if self.todo.is_empty() {
+                return false;
+            }
+            let task = self.todo.remove(0);
+            self.progress = None;
+            self.start(task);
+            return true;
+        };
+        // Look at the end first, then read the rest of its output.
+        if job.exit.is_none() {
+            let status = process::try_waitpid(job.tid);
+            if status != process::STILL_RUNNING && status != process::STOPPED {
+                job.exit = Some(status);
+            }
+        }
+        let mut buffer = [0u8; 512];
+        let mut drained = false;
+        for _ in 0..8 {
+            let n = ipc::pipe_read(job.pipe, &mut buffer) as usize;
+            if n == 0 || n > buffer.len() {
+                drained = true;
+                break;
+            }
+            match &mut job.reader {
+                Reader::System(d, _) => d.push(&buffer[..n]),
+                Reader::Driver(d) => d.push(&buffer[..n]),
+            }
+        }
+        if let (true, Some(exit)) = (drained, job.exit) {
+            let job = self.job.take().unwrap();
+            ipc::pipe_close(job.pipe);
+            self.progress = None;
+            self.finish(job.task, job.reader, exit);
+            return true;
+        }
+        match (&job.reader, job.task) {
+            (Reader::System(d, _), _) if d.progress != self.progress => {
+                self.progress = d.progress;
+                true
+            }
+            (Reader::Driver(d), Task::Install(i))
+                if d.installing.is_some() && self.items[i].state == State::Searching =>
+            {
+                self.items[i].state = State::Installing;
+                self.items[i].name = d.installing.clone().filter(|n| !n.is_empty());
+                true
+            }
+            _ => false,
+        }
+    }
+    fn finish(&mut self, task: Task, reader: Reader, exit: u32) {
+        match (reader, task) {
+            (Reader::System(d, version), _) => match (d.finish(version.as_deref(), exit), task) {
+                (Reply::Available(plan), _) => {
+                    self.items.push(Item::new(Kind::System(plan)))
+                }
+                (Reply::Current(version), _) => self.release = Some(version),
+                (Reply::NoRelease, _) => {}
+                (Reply::Done(_), Task::Install(i)) => self.items[i].state = State::Restart,
+                (Reply::Done(_), _) => self.fail(task, "protocol".into()),
+                (Reply::Error(code), _) => self.fail(task, code),
+            },
+            (Reader::Driver(mut d), Task::Install(i)) => {
+                d.end_line();
+                if let Some(name) = d.installing.take().filter(|n| !n.is_empty()) {
+                    self.items[i].name = Some(name);
+                }
+                self.items[i].state = match d.outcome {
+                    Some(Outcome::Installed) => State::Done,
+                    Some(Outcome::Restart) => State::Restart,
+                    Some(Outcome::Nothing) => State::Nothing,
+                    Some(Outcome::Reverted) => State::Reverted,
+                    None => return self.fail(task, d.error.unwrap_or("install".into())),
+                };
+            }
+            (Reader::Driver(mut d), _) => {
+                d.end_line();
+                if let Some(code) = d.error {
+                    self.error = Some(code);
+                } else if !d.complete {
+                    self.error = Some("protocol".into());
+                }
+                self.items.extend(d.offers.into_iter().map(|d| Item::new(Kind::Driver(d))));
+            }
+        }
+    }
+}

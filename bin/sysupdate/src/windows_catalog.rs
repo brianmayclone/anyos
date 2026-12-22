@@ -14,6 +14,8 @@ pub struct Entry {
     /// Year, month and day as one number
     pub date: u32,
     pub bytes: usize,
+    /// Empty if the page does not say
+    pub version: String,
 }
 #[derive(Debug, PartialEq)]
 pub struct Archive {
@@ -34,6 +36,21 @@ fn guid(id: &str) -> bool {
             if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() }
         })
 }
+/// The four numbers of a driver version, for comparing
+pub fn numbers(version: &str) -> Option<[u32; 4]> {
+    let mut out = [0; 4];
+    let mut parts = version.trim().split('.');
+    for n in &mut out {
+        *n = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+/// Version in its own column, or at the end of the title
+fn version(column: &str, title: &str) -> String {
+    let tail = title.rsplit([' ', '(']).next().unwrap_or("").trim_end_matches(')');
+    let found = [column, tail].into_iter().find(|v| numbers(v).is_some());
+    found.unwrap_or("").into()
+}
 /// Address of the search for a device
 pub fn search(vendor: u16, device: u16) -> String {
     format!("{SEARCH}PCI%5CVEN_{vendor:04X}%26DEV_{device:04X}")
@@ -49,6 +66,7 @@ pub fn entries(page: &str) -> Vec<Entry> {
             continue;
         }
         let title = between(row, "_link'", "</a>").and_then(|t| t.split_once('>'));
+        let title = title.map(|(_, t)| plain(t)).unwrap_or_default();
         let mut date = [0u32; 3];
         for (out, part) in date.iter_mut().zip(text(4).split('/')) {
             *out = part.parse().unwrap_or(0);
@@ -67,7 +85,8 @@ pub fn entries(page: &str) -> Vec<Entry> {
         let system = early.or(late).or(order.iter().position(named)).unwrap_or(other);
         found.push(Entry {
             id: id.into(),
-            title: title.map(|(_, t)| plain(t)).unwrap_or_default(),
+            version: version(&text(5), &title),
+            title,
             system: system as u32,
             date: date[2] * 10_000 + date[0] * 100 + date[1],
             bytes: between(row, "_originalSize\">", "<").and_then(|n| n.parse().ok()).unwrap_or(0),
@@ -125,6 +144,16 @@ mod tests {
              <td id=\"{id}_C2_R0\">\n {products} </td><td id=\"{id}_C3_R0\"> Drivers (Networking) </td>\
              <td id=\"{id}_C4_R0\"> {date} </td><span id=\"{id}_originalSize\">123</span></tr>"
         )
+    }
+    #[test]
+    fn finds_and_compares_versions() {
+        assert_eq!(version("24.60.0.3", "Intel net"), "24.60.0.3");
+        assert_eq!(version("n/a", "Realtek - Net - 1168.19.704.2024"), "1168.19.704.2024");
+        assert_eq!(version("", "Intel Net Driver Update (12.19.2.66)"), "12.19.2.66");
+        assert_eq!(version("n/a", "Intel - LAN - Gigabit CT"), "");
+        assert!(numbers("12.19.2.66") > numbers("12.19.2.9"));
+        assert_eq!(numbers("1.2.3"), None);
+        assert_eq!(numbers("1.2.3.4.5"), None);
     }
     #[test]
     fn prefers_drivers_for_early_versions() {

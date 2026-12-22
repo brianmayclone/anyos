@@ -113,6 +113,7 @@ pub(crate) fn management_loop(
     let mut ipc_buf = [0u32; 5];
     let mut login_retries: u32 = 0;
     let mut login_failed = false;
+    let mut setup = super::new_devices::Setup::default();
     const MAX_LOGIN_RETRIES: u32 = 10;
 
     let boot_start_ms: u32 = sys::uptime_ms();
@@ -420,7 +421,12 @@ pub(crate) fn management_loop(
             }
         }
 
-        if !*init_pending && !*login_pending && !*dock_spawned && !login_failed {
+        if *login_pending {
+            setup = Default::default();
+        }
+        if !*init_pending && !*login_pending && !*dock_spawned && !login_failed
+            && setup.finished(service_tids)
+        {
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
             desktop.on_process_exit(*login_tid);

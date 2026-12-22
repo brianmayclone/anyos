@@ -211,7 +211,10 @@ fn remove(state: &State, owner: &ui::Window, target: Target) {
         let result = if !unchanged(&target) {
             Err(changed())
         } else if windows::installed(id) {
-            windows::remove(id).map(|_| windows::give_back(location))
+            windows::remove(id).map(|_| {
+                windows::decline(id);
+                windows::give_back(location)
+            })
         } else {
             drivers::path(target.hw)
                 .ok_or("")

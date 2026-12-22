@@ -22,6 +22,13 @@ impl Monitor {
     pub fn new(known: &str) -> Self {
         Self { known: known.lines().map(String::from).collect(), begun: Vec::new() }
     }
+    pub fn merge(&mut self, known: &str) {
+        for line in known.lines() {
+            if !self.known.iter().any(|k| k == line) {
+                self.known.push(line.into());
+            }
+        }
+    }
     /// Next message as title and text. The caller asks until there is none.
     pub fn next(&mut self, entries: &[Entry], german: bool) -> Option<(&'static str, String)> {
         let t = |en, de| if german { de } else { en };
@@ -71,6 +78,9 @@ impl Watch {
             return Vec::new();
         }
         self.revision = revision;
+        // System Update shows its own installations and notes them here.
+        let known = fs::read_to_string(KNOWN).unwrap_or_default();
+        self.monitor.merge(&known);
         let devices = sys::pci_devices().unwrap_or_default();
         let entries: Vec<Entry> = devices
             .iter()
@@ -106,6 +116,14 @@ mod tests {
         let mut later = Monitor::new(&m.text());
         assert_eq!(later.next(&entry("starting"), false), None);
         assert_eq!(later.next(&entry("running"), false), None);
+    }
+    #[test]
+    fn leaves_out_what_system_update_shows() {
+        let mut m = Monitor::new("");
+        m.merge("1:2 Card\n");
+        m.merge("1:2 Card\n");
+        assert_eq!(m.next(&entry("running"), false), None);
+        assert_eq!(m.text(), "1:2 Card\n");
     }
     #[test]
     fn reports_a_failure() {

@@ -118,9 +118,136 @@ impl Decoder {
     }
 }
 
+/// A driver that the updater offers for a device
+#[derive(Clone, Debug, PartialEq)]
+pub struct Driver {
+    /// Bus, device and function as `bb:dd.f`
+    pub address: String,
+    pub id: String,
+    pub class: [u8; 3],
+    /// Installed version. Without one the device has no driver yet.
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+impl Driver {
+    /// `DRIVER ITEM address missing|update id class old new`
+    pub fn parse(line: &str) -> Option<Self> {
+        let mut f = line.strip_prefix("DRIVER ITEM ")?.split_ascii_whitespace();
+        let address = f.next()?;
+        // It goes back to the updater as an argument.
+        let shape = address.bytes().enumerate().all(|(i, b)| match i {
+            2 => b == b':',
+            5 => b == b'.',
+            _ => b.is_ascii_hexdigit(),
+        });
+        let missing = match f.next()? {
+            "missing" => true,
+            "update" => false,
+            _ => return None,
+        };
+        let id = f.next()?;
+        let class = u32::from_str_radix(f.next()?, 16).ok()?.to_be_bytes();
+        let mut number = || match f.next()? {
+            "-" => Some(None),
+            v => version(v).map(Some),
+        };
+        let (old, new) = (number()?, number()?);
+        let good = address.len() == 7 && shape && id.len() == 9 && missing == old.is_none();
+        (good && f.next().is_none()).then(|| Self {
+            address: address.into(),
+            id: id.into(),
+            class: [class[1], class[2], class[3]],
+            old,
+            new,
+        })
+    }
+}
+/// How the installation of a driver ended
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    Installed,
+    Restart,
+    /// The catalog has nothing that anyOS can run
+    Nothing,
+    /// It did not run. The device has its former driver again.
+    Reverted,
+}
+/// Lines about drivers. Returns the offers and what the last line said.
+#[derive(Default)]
+pub struct Drivers {
+    line: String,
+    pub offers: alloc::vec::Vec<Driver>,
+    pub complete: bool,
+    /// Name of the device in the package that is being installed
+    pub installing: Option<String>,
+    pub outcome: Option<Outcome>,
+    pub error: Option<String>,
+}
+impl Drivers {
+    pub fn push(&mut self, data: &[u8]) {
+        for &b in data {
+            if b == b'\n' {
+                self.end_line();
+            } else if self.line.len() < 256 && b.is_ascii() {
+                self.line.push(b as char);
+            }
+        }
+    }
+    pub fn end_line(&mut self) {
+        let line = core::mem::take(&mut self.line);
+        let line = line.trim();
+        if let Some(code) = line.strip_prefix("UPDATE ERROR ") {
+            self.error = Some(code.into());
+        }
+        self.offers.extend(Driver::parse(line));
+        match line.split(' ').take(2).last().filter(|_| line.starts_with("DRIVER ")) {
+            Some("END") => self.complete = true,
+            Some("INSTALL") => {
+                self.installing = Some(line.get(15..).unwrap_or("").trim().into())
+            }
+            Some("DONE") => self.outcome = Some(Outcome::Installed),
+            Some("RESTART") => self.outcome = Some(Outcome::Restart),
+            Some("NONE") => self.outcome = Some(Outcome::Nothing),
+            Some("FAILED") => self.outcome = Some(Outcome::Reverted),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn driver_offers() {
+        let mut d = Drivers::default();
+        for b in b"noise\nDRIVER ITEM 00:05.0 missing 10EC:8922 028000 - 6001.16.1.2\nDRIVER ITEM 01:00.0 update 8086:10D3 020000 12.1.2.3 12.19.2.66\nDRIVER END\n" {
+            d.push(&[*b]);
+        }
+        assert!(d.complete && d.error.is_none());
+        assert_eq!(d.offers.len(), 2);
+        assert_eq!((d.offers[0].class, &d.offers[0].old), ([2, 0x80, 0], &None));
+        assert_eq!(d.offers[1].old.as_deref(), Some("12.1.2.3"));
+        for bad in [
+            "DRIVER ITEM 00:05.0;x missing 10EC:8922 028000 - 1",
+            "DRIVER ITEM 00:05 0 missing 10EC:8922 028000 - 1",
+            "DRIVER ITEM 00:05.0 update 10EC:8922 028000 - 1",
+            "DRIVER ITEM 00:05.0 missing 10EC:8922 028000 -",
+            "DRIVER ITEM 00:05.0 missing 10EC:8922 028000 - 1 more",
+        ] {
+            assert_eq!(Driver::parse(bad), None, "{bad}");
+        }
+    }
+    #[test]
+    fn driver_outcome() {
+        let mut d = Drivers::default();
+        d.push(b"DRIVER SEARCH\nDRIVER INSTALL Intel(R) 82576 Gigabit\nDRIVER DONE 1.2.3.4\n");
+        assert_eq!(d.installing.as_deref(), Some("Intel(R) 82576 Gigabit"));
+        assert_eq!(d.outcome, Some(Outcome::Installed));
+        let mut d = Drivers::default();
+        d.push(b"DRIVER SEARCH\nUPDATE ERROR network");
+        d.end_line();
+        assert_eq!((d.outcome, d.error.as_deref()), (None, Some("network")));
+    }
     #[test]
     fn fragmented_plan() {
         let mut d = Decoder::default();

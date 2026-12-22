@@ -1450,7 +1450,8 @@ impl Desktop {
             }
 
             // Alt+R: Launch app runner
-            if alt && !ctrl && key_code == 0x13 {
+            // The desktop is not there yet while devices are being set up.
+            if alt && !ctrl && key_code == 0x13 && self.menubar_visible {
                 // Runner is fire-and-forget. Allow the reaper to reclaim its
                 // kernel stack after exit even while the desktop stays alive.
                 let tid = anyos_std::process::spawn("/System/Runner.app", "");

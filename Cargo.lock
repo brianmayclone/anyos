@@ -3090,6 +3090,7 @@ dependencies = [
  "libconf_schema",
  "libdisplay_client",
  "libimage_client",
+ "libsvg_client",
 ]
 
 [[package]]
