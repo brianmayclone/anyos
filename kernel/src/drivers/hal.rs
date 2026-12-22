@@ -210,6 +210,31 @@ pub fn register_pci_binding(driver: Box<dyn Driver>, pci: PciDevice) {
     register_with_status("", driver, Some(pci), false, false);
 }
 
+/// Take the driver off a function to hand the device over. The caller has
+/// stopped the device before.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn take_pci_driver(pci: &PciDevice) -> Option<Box<dyn Driver>> {
+    let mut hal = HAL.lock();
+    let devices = &mut hal.as_mut()?.devices;
+    let index = devices.iter().position(|d| {
+        d.pci.as_ref().is_some_and(|b| {
+            (b.bus, b.device, b.function) == (pci.bus, pci.device, pci.function)
+        })
+    })?;
+    Some(devices.remove(index).driver)
+}
+/// Name of the driver that serves a function
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn pci_driver_name(pci: &PciDevice) -> Option<String> {
+    let hal = HAL.lock();
+    let device = hal.as_ref()?.devices.iter().find(|d| {
+        d.pci.as_ref().is_some_and(|b| {
+            (b.bus, b.device, b.function) == (pci.bus, pci.device, pci.function)
+        })
+    })?;
+    Some(device.driver.name().into())
+}
+
 /// Remove a worker-owned PCI binding after the worker stops serving it.
 #[cfg(target_arch = "x86_64")]
 pub fn unregister_pci_binding(pci: &PciDevice) {

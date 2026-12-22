@@ -1,9 +1,9 @@
 # Windows kernel drivers
 
-Status: disk drivers work. Unmodified `viostor.sys` and `vioscsi.sys` from
-virtio-win 0.1.302 read and write disks in a VM. There is no installation
-yet, and no other device class. Progress is tracked in
-[#2034](https://github.com/brianmayclone/anyos/issues/2034).
+Status: disk and Ethernet drivers work in a VM, with the unmodified
+`viostor.sys`, `vioscsi.sys` and `netkvm.sys` from virtio-win 0.1.302. There
+is no installation yet, and no wireless or Bluetooth driver. Progress is
+tracked in [#2034](https://github.com/brianmayclone/anyos/issues/2034).
 
 anyOS starts with its own drivers. Once the system volume is mounted it may
 replace a basic driver, or fill a gap, with a Windows driver package the user
@@ -144,6 +144,58 @@ management, and no exception handlers inside drivers (`__C_specific_handler`).
   `fsck.exfat` on Linux confirmed the copies. `vioscsi.sys` found two disks on
   one adapter. Six failing drivers in the same boot were stopped or refused
   while the copy ran and the desktop kept working.
+
+## Ethernet drivers (step 2)
+
+`class=ndis` loads an NDIS 6 miniport driver. `replace=yes` lets a package take
+a device from the built-in driver, which stops the device first. If the
+Windows driver fails at any point, the built-in driver starts again. So far
+only the built-in virtio driver can hand its device over.
+
+```
+# /System/Drivers/nt/netkvm/driver.conf
+service=netkvm
+image=netkvm.sys
+class=ndis
+replace=yes
+match=1AF4:1000
+match=1AF4:1041
+# Optional whole numbers that the driver reads from its registry key
+value=*RSS:0
+```
+
+One thread initializes the adapter. A second one runs its interrupts, deferred
+calls, sending and returned buffers. Threads that the driver starts share a
+gate with them: only one of them is inside the driver, and it leaves the gate
+while it waits. anyOS reports itself as NDIS 6.30. No offloads, no jumbo
+frames, no driver parameters as text, no polling mode, and no suspend.
+
+In a VM `netkvm.sys` obtained DHCP and downloaded 64 MiB five times in a row at
+about 30 MB/s. After a driver that crashes in DriverEntry, and after one that
+registers no miniport, the built-in driver took over and the same download
+completed.
+
+## Drivers that ship with anyOS
+
+Windows packages need a network connection or a USB stick to get onto a
+computer. The basic drivers for usual notebook hardware therefore belong into
+the image, network first. They come from anyOS itself or from sources whose
+license fits, with firmware that may be redistributed.
+
+Linux v6.12 has such drivers for every large maker of wireless chips:
+
+| Driver | Chips | License |
+| --- | --- | --- |
+| rtw88, rtw89 | Realtek | GPL-2.0 or BSD-3-Clause |
+| mt76 | MediaTek | ISC |
+| ath9k, ath10k | Atheros, Qualcomm | ISC |
+| ath11k, ath12k | Qualcomm | BSD-3-Clause-Clear |
+| brcmfmac | Broadcom | ISC |
+| iwlwifi | Intel | GPL-2.0 or BSD-3-Clause |
+
+rtw89 already runs through `drivers/compat`. Many Ethernet drivers of Linux are
+GPL only. For those chips anyOS keeps its own drivers. GPL only code and files
+from Microsoft or vendors without such a license stay out.
 
 ## Limits
 

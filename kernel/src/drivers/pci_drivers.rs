@@ -48,6 +48,14 @@ pub(super) fn has_exact_driver(dev: &PciDevice) -> bool {
     })
 }
 
+/// Start the built-in driver that names this device.
+pub(super) fn probe_exact(dev: &PciDevice) -> Option<Box<dyn Driver>> {
+    let entry = PCI_DRIVER_TABLE.iter().find(|entry| {
+        !matches!(entry.match_rule, PciMatch::Class { .. }) && matches_pci(&entry.match_rule, dev)
+    })?;
+    (entry.factory)(dev)
+}
+
 pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
     match rule {
         PciMatch::Predicate(matches) => matches(dev),

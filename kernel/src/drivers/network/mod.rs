@@ -61,6 +61,11 @@ pub trait NetworkDriver: Send {
     fn get_stats(&self) -> (u64, u64, u64, u64, u64, u64) {
         (0, 0, 0, 0, 0, 0)
     }
+    /// Stop the device for good, so that another driver can take it over.
+    /// `false` when this driver cannot do that.
+    fn retire(&mut self) -> bool {
+        false
+    }
     /// Get the NIC driver name for display (e.g. "e1000", "virtio-net").
     fn driver_name(&self) -> &str {
         self.name()
@@ -95,6 +100,17 @@ fn register_wired(mut driver: Box<dyn NetworkDriver>, replace: bool) -> bool {
         crate::net::changes::observe(driver.as_ref());
     }
     *net = Some(driver);
+    true
+}
+
+/// Stop the wired driver of this name and free its place.
+pub(crate) fn retire_wired(name: &str) -> bool {
+    let _selected = PRIMARY_WIFI.lock();
+    let mut net = NET.lock();
+    if !net.as_mut().is_some_and(|d| d.name() == name && d.retire()) {
+        return false;
+    }
+    *net = None;
     true
 }
 

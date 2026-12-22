@@ -8,9 +8,11 @@ mod image;
 mod interrupt;
 mod kernel;
 mod memory;
+mod ndis;
 mod storport;
 
 pub(crate) use context::{intercept, uses_fpu};
+pub(crate) use memory::tick;
 pub(crate) use storport::flush;
 
 use crate::{
@@ -32,6 +34,10 @@ struct Package {
     path: String,
     class: String,
     ids: Vec<(u16, u16)>,
+    /// Parameters of the driver, whole numbers only
+    values: Vec<(String, u32)>,
+    /// Chosen over the built-in driver
+    replace: bool,
 }
 
 fn parse(folder: &str, text: &str) -> Option<Package> {
@@ -40,6 +46,8 @@ fn parse(folder: &str, text: &str) -> Option<Package> {
         path: String::new(),
         class: String::new(),
         ids: Vec::new(),
+        values: Vec::new(),
+        replace: false,
     };
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let (key, value) = line.split_once('=')?;
@@ -51,6 +59,11 @@ fn parse(folder: &str, text: &str) -> Option<Package> {
                 package.path = alloc::format!("{}/{}", folder, value)
             }
             "class" => package.class = value.into(),
+            "replace" => package.replace = value == "yes",
+            "value" => {
+                let (name, number) = value.rsplit_once(':')?;
+                package.values.push((name.into(), number.parse().ok()?));
+            }
             "match" => {
                 let (vendor, device) = value.split_once(':')?;
                 package.ids.push((
@@ -110,9 +123,13 @@ pub(crate) fn start() {
         let taken = bound
             .iter()
             .any(|b| (b.bus, b.device, b.function) == (p.bus, p.device, p.function));
-        let taken = taken || crate::drivers::pci_drivers::has_exact_driver(&p);
         let found = packages.iter().find(|k| k.ids.contains(&(p.vendor_id, p.device_id)));
-        let (false, Some(package)) = (taken, found) else { continue };
+        let Some(package) = found else { continue };
+        if taken || crate::drivers::pci_drivers::has_exact_driver(&p) {
+            if !package.replace || !take_over(package, &p) {
+                continue;
+            }
+        }
         hal::register_pci_binding(Box::new(Bound(package.service.clone())), p.clone());
         JOBS.lock().push((package.clone(), p.clone()));
         if scheduler::spawn_worker(worker, 60, "nt_driver") == 0 {
@@ -122,17 +139,57 @@ pub(crate) fn start() {
     }
 }
 
-static RUNNING: Spinlock<Vec<(u32, PciDevice)>> = Spinlock::new(Vec::new());
+/// Stop the built-in driver. Its class has to support that.
+fn take_over(package: &Package, p: &PciDevice) -> bool {
+    let name = hal::pci_driver_name(p);
+    let stopped = package.class == "ndis"
+        && name.is_some_and(|n| crate::drivers::network::retire_wired(&n));
+    if stopped {
+        drop(hal::take_pci_driver(p));
+    } else {
+        crate::serial_println!("NT driver {}: built-in driver stays", package.service);
+    }
+    stopped
+}
+/// Give the device back to its built-in driver after a failure.
+static RETURNED: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
+extern "C" fn restore() {
+    let device = RETURNED.lock().pop();
+    if let Some(p) = device {
+        if let Some(driver) = crate::drivers::pci_drivers::probe_exact(&p) {
+            crate::serial_println!("NT driver: {} serves its device again", driver.name());
+            hal::register_device("/dev/net0", driver, Some(p));
+        }
+    }
+    scheduler::exit_current(0);
+}
+
+struct Running {
+    thread: u32,
+    domain: Option<&'static context::Domain>,
+    device: PciDevice,
+    replaced: bool,
+}
+static RUNNING: Spinlock<Vec<Running>> = Spinlock::new(Vec::new());
 /// Take the device of this driver thread out of service.
 fn release() {
     let tid = scheduler::current_tid();
     let device = {
         let mut running = RUNNING.lock();
-        running.iter().position(|(t, _)| *t == tid).map(|i| running.swap_remove(i).1)
+        let own = context::domain();
+        let index = running.iter().position(|r| {
+            r.thread == tid
+                || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b))
+        });
+        index.map(|i| running.swap_remove(i))
     };
-    if let Some(device) = device {
+    if let Some(Running { device, replaced, .. }) = device {
         pci::bus_master(&device, false);
         hal::unregister_pci_binding(&device);
+        if replaced {
+            RETURNED.lock().push(device);
+            scheduler::spawn_worker(restore, 50, "nt_restore");
+        }
     }
     context::leave();
 }
@@ -140,9 +197,14 @@ fn release() {
 extern "C" fn worker() {
     let job = JOBS.lock().pop();
     if let Some((package, device)) = job {
-        RUNNING.lock().push((scheduler::current_tid(), device.clone()));
+        RUNNING.lock().push(Running {
+            thread: scheduler::current_tid(),
+            domain: None,
+            device: device.clone(),
+            replaced: package.replace && crate::drivers::pci_drivers::has_exact_driver(&device),
+        });
         let why = match run(&package, &device) {
-            Ok(why) => String::from(why),
+            Ok(why) => why,
             Err(why) => why,
         };
         crate::serial_println!("NT driver {}: {}", package.service, why);
@@ -153,8 +215,8 @@ extern "C" fn worker() {
 
 /// Every device gets its own copy of the driver. A fault in one leaves the
 /// data of the others alone.
-fn run(package: &Package, device: &PciDevice) -> image::Result<&'static str> {
-    if package.class != "storport" {
+fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
+    if !matches!(package.class.as_str(), "storport" | "ndis") {
         return Err(alloc::format!("class {} is not supported yet", package.class));
     }
     let file = vfs::read_file_to_vec(&package.path).map_err(|_| "driver file missing")?;
@@ -164,6 +226,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<&'static str> {
     let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| match module {
         "ntoskrnl.exe" | "hal.dll" => kernel::find(name),
         "storport.sys" => storport::find(name),
+        "ndis.sys" => ndis::find(name),
         _ => None,
     })?;
     drop(file);
@@ -171,7 +234,17 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<&'static str> {
     crate::serial_println!("NT driver {}: loaded at {:#x}", package.service, base);
     // DriverEntry runs under a context too, so that a fault in it is caught.
     static LOADING: context::Context = context::Context::new();
-    context::enter(&LOADING);
+    let nic = (package.class == "ndis").then(|| ndis::prepare(device, &package.values));
+    match nic {
+        Some(nic) => {
+            let tid = scheduler::current_tid();
+            if let Some(r) = RUNNING.lock().iter_mut().find(|r| r.thread == tid) {
+                r.domain = Some(&nic.domain);
+            }
+            context::Context::join(&nic.domain);
+        }
+        None => context::replace(&LOADING),
+    }
     let registry = alloc::format!(
         "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\{}",
         package.service
@@ -205,7 +278,17 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<&'static str> {
     drop(image);
     core::mem::forget(page);
     if status < 0 {
+        if let Some(nic) = nic {
+            nic.domain.stop();
+            nic.domain.exit();
+        }
         return Err(alloc::format!("DriverEntry failed with {:#x}", status));
     }
-    Ok(storport::serve(device.clone(), context::replace))
+    let Some(nic) = nic else {
+        return Ok(storport::serve(device.clone(), context::replace).into());
+    };
+    let why = ndis::control(nic);
+    nic.domain.exit();
+    ndis::quarantine(&nic.domain);
+    Ok(why)
 }

@@ -1,0 +1,994 @@
+// SPDX-License-Identifier: MIT
+//! NDIS 6 for miniport drivers of Ethernet adapters. One thread initializes
+//! and controls the adapter, a second one runs its interrupts, deferred
+//! calls, sending and returned buffers. Offsets are those of the 64-bit
+//! Windows structures. The handles of driver and adapter are the same value,
+//! because every device has its own copy of the driver.
+use super::{
+    context::{self, Context, Domain},
+    interrupt::{self, Message},
+    kernel,
+    memory::{self, Run},
+    storport::{field, set},
+};
+use crate::{
+    arch::x86::pad_host::DeviceMapping,
+    drivers::{
+        network,
+        pci::{self, PciDevice},
+    },
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::{boxed::Box, collections::VecDeque, string::String, vec::Vec};
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+};
+
+const QUEUE: usize = 512;
+const PACKETS: usize = 256;
+const DISPATCH: u8 = 2;
+const DEVICE: u8 = 5;
+const PENDING: u32 = 0x103;
+const FAILURE: u32 = 0xc000_0001;
+const NO_MEMORY: u32 = 0xc000_009a;
+const UNSUPPORTED: u32 = 0xc000_00bb;
+/// NDIS 6.30, as in Windows 8. Newer drivers reduce themselves to it.
+const VERSION: u32 = 0x0006_001e;
+
+/// Everything here belongs to the thread inside the gate.
+#[derive(Default)]
+struct State {
+    driver: [u64; 24],
+    driver_context: u64,
+    options: [u64; 5],
+    add_context: u64,
+    adapter: u64,
+    interrupt: [u64; 12],
+    interrupt_context: u64,
+    messages: Vec<Message>,
+    table: Option<Run>,
+    maps: Vec<DeviceMapping>,
+    shared: Vec<Run>,
+    calls: Vec<(u32, u64)>,
+    returns: Vec<u64>,
+    packets: Vec<usize>,
+    answer: Option<u32>,
+    value: Option<Run>,
+    mac: [u8; 6],
+}
+pub(super) struct Nic {
+    pub(super) domain: Domain,
+    device: PciDevice,
+    values: Vec<(String, u32)>,
+    state: UnsafeCell<State>,
+    rx: Spinlock<VecDeque<Vec<u8>>>,
+    tx: Spinlock<VecDeque<Vec<u8>>>,
+    link: AtomicBool,
+    running: AtomicBool,
+    dropped: AtomicU32,
+}
+unsafe impl Sync for Nic {}
+unsafe impl Send for Nic {}
+static NICS: Spinlock<Vec<&'static Nic>> = Spinlock::new(Vec::new());
+
+type Call1 = unsafe extern "win64" fn(u64) -> u32;
+type Call2 = unsafe extern "win64" fn(u64, u64) -> u32;
+type Call3 = unsafe extern "win64" fn(u64, u64, u64) -> u32;
+type Call4 = unsafe extern "win64" fn(u64, u64, u64, u64) -> u32;
+type Call5 = unsafe extern "win64" fn(u64, u64, u64, u64, u64) -> u32;
+/// A handler as a function, or `None` when the driver has none.
+fn routine<T: Copy>(address: u64) -> Option<T> {
+    assert!(core::mem::size_of::<T>() == 8);
+    (address != 0).then(|| unsafe { core::mem::transmute_copy(&address) })
+}
+
+impl Nic {
+    #[allow(clippy::mut_from_ref)]
+    fn state(&self) -> &mut State {
+        unsafe { &mut *self.state.get() }
+    }
+    fn handle(&'static self) -> u64 {
+        self as *const Nic as u64
+    }
+    unsafe fn of(handle: u64) -> &'static Nic {
+        &*(handle as *const Nic)
+    }
+}
+
+// ---- interface to the system --------------------------------------------------
+struct Card(&'static Nic, [u8; 6]);
+impl network::NetworkDriver for Card {
+    fn name(&self) -> &str {
+        "Windows network driver"
+    }
+    fn driver_name(&self) -> &str {
+        "ndis"
+    }
+    fn get_mac(&self) -> [u8; 6] {
+        self.1
+    }
+    fn link_up(&self) -> bool {
+        self.0.link.load(Ordering::Acquire) && !self.0.domain.dead()
+    }
+    fn transmit(&mut self, packet: &[u8]) -> bool {
+        if !(14..=1514).contains(&packet.len()) || !self.link_up() {
+            return false;
+        }
+        let mut q = self.0.tx.lock();
+        if q.len() >= QUEUE {
+            return false;
+        }
+        q.push_back(packet.to_vec());
+        drop(q);
+        self.0.domain.line.wake();
+        true
+    }
+    fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
+        out.extend(self.0.rx.lock().drain(..));
+    }
+}
+pub(super) fn quarantine(domain: &Domain) {
+    let nic = NICS.lock().iter().copied().find(|n| core::ptr::eq(&n.domain, domain));
+    if let Some(nic) = nic {
+        nic.link.store(false, Ordering::Release);
+        nic.tx.lock().clear();
+    }
+}
+
+// ---- driver and adapter registration -------------------------------------------
+unsafe extern "win64" fn register(
+    _object: u64,
+    _path: u64,
+    context: u64,
+    data: *const u8,
+    handle: *mut u64,
+) -> u32 {
+    let Some(nic) = own() else { return FAILURE };
+    if field::<u8>(data, 4) != 6 {
+        crate::serial_println!("NT driver: NDIS {} is not supported", field::<u8>(data, 4));
+        return 0xc001_0004; // NDIS_STATUS_BAD_VERSION
+    }
+    let s = nic.state();
+    let bytes = usize::from(field::<u16>(data, 2)).min(core::mem::size_of_val(&s.driver));
+    s.driver.as_mut_ptr().cast::<u8>().copy_from_nonoverlapping(data, bytes);
+    s.driver_context = context;
+    handle.write(nic.handle());
+    match routine::<Call2>(s.driver[2]) {
+        Some(options) => options(nic.handle(), context),
+        None => 0,
+    }
+}
+unsafe extern "win64" fn set_options(handle: u64, data: *const u8) -> u32 {
+    // Plug and play handlers. Others are accepted and stay unused.
+    if field::<u8>(data, 0) == 0x92 {
+        let s = Nic::of(handle).state();
+        for i in 1..5 {
+            s.options[i] = field(data, i * 8);
+        }
+    }
+    0
+}
+unsafe extern "win64" fn set_attributes(handle: u64, data: *const u8) -> u32 {
+    let s = Nic::of(handle).state();
+    match field::<u8>(data, 0) {
+        0xa4 => s.add_context = field(data, 8),
+        0x9e => s.adapter = field(data, 8),
+        0x9f => {
+            if field::<u32>(data, 8) != 0 {
+                return UNSUPPORTED; // not Ethernet
+            }
+            s.mac = field(data, 0x7e);
+            link(Nic::of(handle), field(data, 0x38));
+        }
+        // Offloads and other capabilities stay unused.
+        _ => {}
+    }
+    0
+}
+fn link(nic: &Nic, state: u32) {
+    // Unknown counts as connected: the adapter cannot tell.
+    let up = state != 2;
+    if nic.link.swap(up, Ordering::AcqRel) != up {
+        crate::serial_println!("NT driver: link {}", if up { "up" } else { "down" });
+    }
+}
+unsafe extern "win64" fn status(handle: u64, data: *const u8) {
+    let (code, buffer, bytes): (u32, *const u8, u32) =
+        (field(data, 0x14), field(data, 0x30), field(data, 0x38));
+    if code == 0x4001_0017 && bytes >= 8 && !buffer.is_null() {
+        link(Nic::of(handle), field(buffer, 4));
+    }
+}
+unsafe extern "win64" fn remove(handle: u64) {
+    crate::serial_println!("NT driver: driver gives up its device");
+    Nic::of(handle).domain.stop();
+}
+fn own() -> Option<&'static Nic> {
+    let domain = context::domain()?;
+    NICS.lock().iter().copied().find(|n| core::ptr::eq(&n.domain, domain))
+}
+
+// ---- interrupts ------------------------------------------------------------------
+unsafe extern "win64" fn register_interrupt(
+    handle: u64,
+    context: u64,
+    data: *mut u8,
+    out: *mut u64,
+) -> u32 {
+    let s = Nic::of(handle).state();
+    s.interrupt_context = context;
+    for (i, v) in s.interrupt.iter_mut().enumerate().take(10) {
+        *v = field(data, i * 8);
+    }
+    let by_message = field::<u8>(data, 0x28) != 0 && !s.messages.is_empty();
+    if by_message {
+        let Some(table) = Run::new(4096) else { return NO_MEMORY };
+        set(table.ptr, 0, DEVICE);
+        set(table.ptr, 4, s.messages.len() as u32);
+        for (i, m) in s.messages.iter().enumerate() {
+            let entry = table.ptr.add(8 + i * 0x30);
+            set(entry, 0x00, u64::from(m.address));
+            set(entry, 0x08, 1u64);
+            set(entry, 0x18, u32::from(m.vector));
+            set(entry, 0x1c, u32::from(m.vector));
+            set(entry, 0x20, DEVICE);
+            set(entry, 0x24, 1u32);
+        }
+        set(data, 0x58, table.ptr as u64);
+        s.table = Some(table);
+    } else {
+        // Zero marks the other kind for the service thread.
+        s.interrupt[6] = 0;
+    }
+    set(data, 0x50, if by_message { 2u32 } else { 1u32 });
+    out.write(handle);
+    0
+}
+unsafe extern "win64" fn unregister_interrupt(handle: u64) {
+    Nic::of(handle).state().interrupt = [0; 12];
+}
+unsafe extern "win64" fn queue_call(handle: u64, message: u32, _cpu: u64, context: u64) -> u32 {
+    let nic = Nic::of(handle);
+    let calls = &mut nic.state().calls;
+    if calls.iter().any(|(m, _)| *m == message) {
+        return 0;
+    }
+    calls.push((message, context));
+    nic.domain.line.wake();
+    1
+}
+unsafe extern "win64" fn with_interrupt(_: u64, _: u32, run: u64, argument: u64) -> u8 {
+    let old = context::raise(DEVICE);
+    let result = routine::<Call1>(run).map_or(0, |run| run(argument));
+    context::lower(old);
+    result as u8
+}
+
+// ---- hardware ----------------------------------------------------------------------
+unsafe extern "win64" fn bus_data(h: u64, _: u32, at: u32, out: *mut u8, bytes: u32) -> u32 {
+    let p = &Nic::of(h).device;
+    let end = at.saturating_add(bytes).min(256);
+    for i in at..end {
+        out.add((i - at) as usize)
+            .write(pci::pci_config_read8(p.bus, p.device, p.function, i as u8));
+    }
+    end.saturating_sub(at)
+}
+unsafe extern "win64" fn map_io(out: *mut u64, handle: u64, address: u64, bytes: u32) -> u32 {
+    let page = address & !4095;
+    let span = (address - page + u64::from(bytes)).next_multiple_of(4096) as usize;
+    let Some(map) = DeviceMapping::new(page, span) else { return NO_MEMORY };
+    out.write(map.base() + (address - page));
+    Nic::of(handle).state().maps.push(map);
+    0
+}
+unsafe extern "win64" fn ports(out: *mut u64, _: u64, first: u32, _count: u32) -> u32 {
+    out.write(first.into());
+    0
+}
+unsafe extern "win64" fn shared(h: u64, bytes: u32, _: u8, va: *mut u64, pa: *mut u64) {
+    va.write(0);
+    pa.write(0);
+    if let Some(run) = Run::new(bytes as usize) {
+        va.write(run.ptr as u64);
+        pa.write(run.physical());
+        Nic::of(h).state().shared.push(run);
+    }
+}
+unsafe extern "win64" fn free_shared(h: u64, _: u32, _: u8, va: u64, _: u64) {
+    let runs = &mut Nic::of(h).state().shared;
+    if let Some(i) = runs.iter().position(|r| r.ptr as u64 == va) {
+        runs.swap_remove(i);
+    }
+}
+unsafe extern "win64" fn register_dma(handle: u64, data: *mut u8, out: *mut u64) -> u32 {
+    // The handler for transfer lists stays with the handle.
+    let Some(dma) = heap(16) else { return NO_MEMORY };
+    set(dma, 0, field::<u64>(data, 0x10));
+    set(dma, 8, handle);
+    set(data, 0x20, 0x10 + 24 * 20u32);
+    out.write(dma as u64);
+    0
+}
+unsafe extern "win64" fn free_block(p: *mut u8) {
+    memory::free(p);
+}
+fn heap(bytes: usize) -> Option<*mut u8> {
+    let p = memory::allocate(bytes);
+    (!p.is_null()).then_some(p)
+}
+
+/// Physical pieces of `length` bytes, starting `offset` bytes into a chain of
+/// memory descriptors.
+unsafe fn pieces(mut mdl: *const u8, mut offset: usize, mut length: usize) -> Option<Vec<(u64, usize)>> {
+    let mut out: Vec<(u64, usize)> = Vec::new();
+    while length > 0 {
+        if mdl.is_null() {
+            return None;
+        }
+        let count = field::<u32>(mdl, 0x28) as usize;
+        if offset < count {
+            let mut at = field::<u64>(mdl, 0x18) + offset as u64;
+            let mut left = (count - offset).min(length);
+            length -= left;
+            while left > 0 {
+                let n = left.min(4096 - (at as usize & 4095));
+                let physical = memory::physical(at)?;
+                match out.last_mut() {
+                    Some((start, bytes)) if *start + *bytes as u64 == physical => *bytes += n,
+                    _ => out.push((physical, n)),
+                }
+                at += n as u64;
+                left -= n;
+            }
+            offset = 0;
+        } else {
+            offset -= count;
+        }
+        mdl = field(mdl, 0);
+    }
+    Some(out)
+}
+unsafe extern "win64" fn transfer_list(dma: *const u8, buffer: *const u8, context: u64) -> u32 {
+    let (mdl, offset, length) =
+        (field(buffer, 0x08), field::<u32>(buffer, 0x10), field::<u32>(buffer, 0x18));
+    let Some(list) = pieces(mdl, offset as usize, length as usize) else { return FAILURE };
+    let Some(p) = heap(16 + list.len() * 24) else { return NO_MEMORY };
+    set(p, 0, list.len() as u32);
+    for (i, (address, bytes)) in list.iter().enumerate() {
+        set(p, 16 + i * 24, *address);
+        set(p, 24 + i * 24, *bytes as u32);
+    }
+    let Some(run) = routine::<Call4>(field(dma, 0)) else { return FAILURE };
+    let old = context::raise(DISPATCH);
+    run(0, 0, p as u64, context);
+    context::lower(old);
+    0
+}
+unsafe extern "win64" fn free_transfer_list(_dma: u64, list: *mut u8, _buffer: u64) {
+    memory::free(list);
+}
+
+// ---- memory and buffers ---------------------------------------------------------------
+extern "win64" fn allocate(_: u64, bytes: u32, _tag: u32, _priority: u32) -> *mut u8 {
+    memory::allocate(bytes as usize)
+}
+unsafe extern "win64" fn release(p: *mut u8, _bytes: u32, _flags: u32) {
+    memory::free(p);
+}
+unsafe extern "win64" fn release_tagged(_: u64, p: *mut u8, _tag: u32) {
+    memory::free(p);
+}
+unsafe fn describe(mdl: *mut u8, address: u64, bytes: u32) {
+    let pages = ((address & 4095) + u64::from(bytes)).div_ceil(4096) as usize;
+    set(mdl, 0x08, (0x30 + pages * 8) as u16);
+    set(mdl, 0x0a, 5u16); // mapped, nonpaged
+    set(mdl, 0x18, address);
+    set(mdl, 0x20, address & !4095);
+    set(mdl, 0x28, bytes);
+    set(mdl, 0x2c, (address & 4095) as u32);
+    for i in 0..pages {
+        let page = memory::physical((address & !4095) + i as u64 * 4096).unwrap_or(0);
+        set(mdl, 0x30 + i * 8, page >> 12);
+    }
+}
+unsafe extern "win64" fn allocate_mdl(_: u64, address: u64, bytes: u32) -> *mut u8 {
+    let pages = ((address & 4095) + u64::from(bytes)).div_ceil(4096) as usize;
+    let p = memory::allocate(0x30 + pages.max(1) * 8);
+    if !p.is_null() {
+        describe(p, address, bytes);
+    }
+    p
+}
+unsafe extern "win64" fn allocate_pool(_: u64, data: *const u8) -> *mut u8 {
+    let p = memory::allocate(16);
+    if !p.is_null() {
+        p.copy_from_nonoverlapping(data, 16);
+    }
+    p
+}
+/// A buffer list and one buffer in a single block
+const BUFFER: usize = 0x300;
+const EXTRA: usize = 0x3c0;
+unsafe fn wire(p: *mut u8, pool: u64, mdl: *const u8, offset: u32, bytes: u64) {
+    let b = p.add(BUFFER);
+    set(p, 0x08, b as u64);
+    set(p, 0x20, pool);
+    // The position within the chain as well as from its start
+    let (mut current, mut inside) = (mdl, offset);
+    while !current.is_null() && inside > 0 && inside >= field::<u32>(current, 0x28) {
+        inside -= field::<u32>(current, 0x28);
+        current = field(current, 0);
+    }
+    set(b, 0x08, current as u64);
+    set(b, 0x10, inside);
+    set(b, 0x18, bytes);
+    set(b, 0x20, mdl as u64);
+    set(b, 0x28, offset);
+}
+unsafe extern "win64" fn allocate_list(
+    pool: u64,
+    context: u16,
+    fill: u16,
+    mdl: *const u8,
+    offset: u32,
+    bytes: u64,
+) -> *mut u8 {
+    let extra = usize::from(context) + usize::from(fill);
+    let p = memory::allocate(EXTRA + 16 + extra);
+    if !p.is_null() {
+        wire(p, pool, mdl, offset, bytes);
+        if extra != 0 {
+            let c = p.add(EXTRA);
+            set(p, 0x10, c as u64);
+            set(c, 8, extra as u16);
+            set(c, 10, fill);
+        }
+    }
+    p
+}
+
+// ---- data path ------------------------------------------------------------------------
+unsafe extern "win64" fn received(h: u64, list: u64, _port: u32, _count: u32, flags: u32) {
+    let nic = Nic::of(h);
+    let mut p = list as *const u8;
+    while !p.is_null() {
+        let mut buffer: *const u8 = field(p, 0x08);
+        while !buffer.is_null() {
+            let length = field::<u32>(buffer, 0x18) as usize;
+            let mut mdl: *const u8 = field(buffer, 0x08);
+            let mut offset = field::<u32>(buffer, 0x10) as usize;
+            // Frames the stack cannot take are counted and left out.
+            if (14..=1518).contains(&length) {
+                let mut frame = Vec::with_capacity(length);
+                while !mdl.is_null() && frame.len() < length {
+                    let count = field::<u32>(mdl, 0x28) as usize;
+                    let n = count.saturating_sub(offset).min(length - frame.len());
+                    let from = (field::<u64>(mdl, 0x18) + offset as u64) as *const u8;
+                    frame.extend_from_slice(core::slice::from_raw_parts(from, n));
+                    offset = 0;
+                    mdl = field(mdl, 0);
+                }
+                let mut q = nic.rx.lock();
+                if frame.len() == length && q.len() < 2 * QUEUE {
+                    q.push_back(frame);
+                } else {
+                    nic.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            } else {
+                nic.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            buffer = field(buffer, 0);
+        }
+        p = field(p, 0);
+    }
+    // With the resources flag the driver keeps its buffers. Otherwise they
+    // go back once it has left this call.
+    if flags & 2 == 0 && list != 0 {
+        nic.state().returns.push(list);
+    }
+}
+unsafe extern "win64" fn sent(h: u64, list: u64, _flags: u32) {
+    let packets = &mut Nic::of(h).state().packets;
+    let mut p = list;
+    while p != 0 {
+        let next = field(p as *const u8, 0);
+        packets.push(p as usize);
+        p = next;
+    }
+}
+/// Packets are one page each: descriptions in the first half, data after it.
+unsafe fn send(nic: &'static Nic) -> bool {
+    let s = nic.state();
+    let (mut first, mut last) = (0u64, core::ptr::null_mut::<u8>());
+    while let Some(packet) = s.packets.pop() {
+        let Some(data) = nic.tx.lock().pop_front() else {
+            s.packets.push(packet);
+            break;
+        };
+        let p = packet as *mut u8;
+        p.write_bytes(0, 0x800);
+        let bytes = data.len().max(60);
+        p.add(0x800).write_bytes(0, 60);
+        p.add(0x800).copy_from_nonoverlapping(data.as_ptr(), data.len());
+        let mdl = p.add(0x400);
+        describe(mdl, p as u64 + 0x800, bytes as u32);
+        wire(p, 0, mdl, 0, bytes as u64);
+        // The sender. Drivers take packets with their own handle for theirs.
+        set(p, 0x78, nic.handle() + 8);
+        if last.is_null() {
+            first = p as u64;
+        } else {
+            set(last, 0, p as u64);
+        }
+        last = p;
+    }
+    if first == 0 {
+        return false;
+    }
+    if let Some(run) = routine::<Call4>(s.driver[9]) {
+        // The flag says that the caller is at DISPATCH_LEVEL.
+        run(s.adapter, first, 0, 1);
+    }
+    true
+}
+
+/// One round of the service thread inside the gate
+unsafe fn serve(nic: &'static Nic, context: &Context) -> bool {
+    let s = nic.state();
+    let mut busy = false;
+    let own = s.interrupt_context;
+    let mut later = [0u8; 8];
+    if s.interrupt[6] != 0 {
+        let pending = nic.domain.line.pending.swap(0, Ordering::AcqRel);
+        for i in 0..4 {
+            if pending & 1 << i != 0 {
+                let run: Call4 = routine(s.interrupt[6]).unwrap();
+                let p = later.as_mut_ptr();
+                context.at(DEVICE, || run(own, i.into(), p as u64, p as u64 + 4));
+                if later[0] != 0 {
+                    queue_call(nic.handle(), i, 0, 0);
+                }
+                busy = true;
+            }
+        }
+    } else if let Some(run) = routine::<Call3>(s.interrupt[1]) {
+        let p = later.as_mut_ptr();
+        context.at(DEVICE, || run(own, p as u64, p as u64 + 4));
+        if later[0] != 0 {
+            queue_call(nic.handle(), 0, 0, 0);
+            busy = true;
+        }
+    }
+    while let Some((dpc, a, b)) = nic.domain.call() {
+        context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
+        busy = true;
+    }
+    for (message, argument) in core::mem::take(&mut nic.state().calls) {
+        // Receive limit of one call, and a flag for more
+        let mut limit = [256u32, 0];
+        let limit = limit.as_mut_ptr() as u64;
+        let s = nic.state();
+        context.at(DISPATCH, || {
+            if s.interrupt[6] != 0 {
+                if let Some(run) = routine::<Call5>(s.interrupt[7]) {
+                    run(own, message.into(), argument, limit, 0);
+                }
+            } else if let Some(run) = routine::<Call4>(s.interrupt[2]) {
+                run(own, argument, limit, 0);
+            }
+        });
+        busy = true;
+    }
+    if nic.running.load(Ordering::Acquire) {
+        busy |= context.at(DISPATCH, || send(nic));
+    }
+    for list in core::mem::take(&mut nic.state().returns) {
+        let s = nic.state();
+        if let Some(run) = routine::<Call3>(s.driver[10]) {
+            context.at(DISPATCH, || run(s.adapter, list, 1));
+        }
+        busy = true;
+    }
+    busy
+}
+static SERVICE: Spinlock<Vec<&'static Nic>> = Spinlock::new(Vec::new());
+extern "C" fn service() {
+    let nic = SERVICE.lock().pop();
+    if let Some(nic) = nic.filter(|_| memory::leave_low_memory()) {
+        nic.domain.line.thread.store(scheduler::current_tid(), Ordering::Release);
+        let context = Context::join(&nic.domain);
+        let mut idle = 0u32;
+        while !nic.domain.dead() {
+            let busy = unsafe { serve(nic, context) };
+            let polled = nic.state().interrupt[6] == 0;
+            nic.domain.exit();
+            if !nic.rx.lock().is_empty() {
+                // Like a receive interrupt. No lock is held.
+                crate::net::poll_rx();
+            }
+            idle = if busy { 0 } else { idle + 1 };
+            if idle > 64 {
+                context::pause(if polled { 1 } else { 10 });
+            } else if idle > 0 {
+                core::hint::spin_loop();
+            }
+            nic.domain.enter();
+        }
+        nic.domain.exit();
+        context::leave();
+    }
+    scheduler::exit_current(0);
+}
+
+// ---- configuration and work -------------------------------------------------------------
+unsafe extern "win64" fn open_configuration(data: *const u8, out: *mut u64) -> u32 {
+    out.write(field(data, 8));
+    if field::<u8>(data, 0) == 0 { FAILURE } else { 0 }
+}
+unsafe extern "win64" fn open_key(status: *mut u32, _: u64, _name: u64, out: *mut u64) {
+    status.write(FAILURE);
+    out.write(0);
+}
+unsafe extern "win64" fn read_value(
+    status: *mut u32,
+    out: *mut u64,
+    _handle: u64,
+    name: *const u8,
+    _kind: u32,
+) {
+    status.write(FAILURE);
+    out.write(0);
+    let Some(nic) = own() else { return };
+    let n = usize::from(field::<u16>(name, 0)) / 2;
+    let text = field::<*const u16>(name, 8);
+    let same = |key: &str| {
+        key.len() == n
+            && key.bytes().enumerate().all(|(i, c)| {
+                (text.add(i).read_unaligned() as u8).eq_ignore_ascii_case(&c)
+            })
+    };
+    let Some((_, value)) = nic.values.iter().find(|(key, _)| same(key)) else { return };
+    let s = nic.state();
+    if s.value.is_none() {
+        s.value = Run::new(16);
+    }
+    if let Some(run) = &s.value {
+        set(run.ptr, 0, 0u32);
+        set(run.ptr, 8, *value);
+        out.write(run.ptr as u64);
+        status.write(0);
+    }
+}
+unsafe extern "win64" fn read_address(status: *mut u32, out: *mut u64, n: *mut u32, _: u64) {
+    status.write(FAILURE);
+    out.write(0);
+    n.write(0);
+}
+unsafe extern "win64" fn init_string(out: *mut u8, text: *const u8) {
+    let mut n = 0;
+    while n < 1024 && *text.add(n) != 0 {
+        n += 1;
+    }
+    let p = memory::allocate(n * 2 + 2);
+    if p.is_null() {
+        n = 0;
+    }
+    for i in 0..n {
+        set(p, i * 2, u16::from(*text.add(i)));
+    }
+    set(out, 0, n as u16 * 2);
+    set(out, 2, n as u16 * 2 + 2);
+    set(out, 8, p as u64);
+}
+extern "win64" fn work_item(_: u64) -> *mut u8 {
+    memory::allocate(16)
+}
+extern "win64" fn queue_work(item: u64, run: u64, argument: u64) {
+    if !kernel::spawn(run, argument, item) {
+        crate::serial_println!("NT driver: no thread for a work item");
+    }
+}
+extern "win64" fn sleep(us: u32) {
+    context::outside(|| context::pause(us.div_ceil(1000).max(1)));
+}
+unsafe extern "win64" fn answered(handle: u64, _request: u64, status: u32) {
+    Nic::of(handle).state().answer = Some(status);
+}
+unsafe extern "win64" fn log_error(_: u64, code: u32, count: u32, a: u32, b: u32) {
+    crate::serial_println!("NT driver: event {:#x} ({}: {:#x} {:#x})", code, count, a, b);
+}
+unsafe extern "win64" fn properties(_: u64, a: *mut u64, b: *mut u64, c: *mut u64, d: *mut u64) {
+    for p in [a, b, c, d] {
+        if !p.is_null() {
+            p.write(0);
+        }
+    }
+}
+/// Control device for tools of the vendor. Nobody can open it yet, but
+/// drivers keep data in its extension.
+unsafe extern "win64" fn control_device(_: u64, _: u64, object: *mut u64, handle: *mut u64) -> u32 {
+    let Some(p) = heap(4096) else { return NO_MEMORY };
+    object.write(p as u64);
+    handle.write(p as u64);
+    0
+}
+extern "win64" fn control_extension(object: u64) -> u64 {
+    object + 0x400
+}
+unsafe extern "win64" fn protocol(_context: u64, _data: u64, out: *mut u64) -> u32 {
+    // Accepted, but no adapter will ever be bound to it.
+    out.write(1);
+    0
+}
+unsafe extern "win64" fn read_lock(_: u64, state: *mut u8, _: u8) {
+    state.write(context::raise(DISPATCH));
+}
+unsafe extern "win64" fn unlock(_: u64, state: *mut u8) {
+    context::lower(state.read());
+}
+extern "win64" fn processors(_: u16) -> u32 {
+    crate::arch::x86::smp::cpu_count().into()
+}
+extern "win64" fn version() -> u32 {
+    VERSION
+}
+extern "win64" fn nothing() -> u64 {
+    0
+}
+extern "win64" fn refuse() -> u32 {
+    UNSUPPORTED
+}
+
+pub(super) fn find(name: &str) -> Option<u64> {
+    let f = match name {
+        "NdisMRegisterMiniportDriver" => register as *const () as usize,
+        "NdisSetOptionalHandlers" => set_options as *const () as usize,
+        "NdisMSetMiniportAttributes" => set_attributes as *const () as usize,
+        "NdisMIndicateStatusEx" => status as *const () as usize,
+        "NdisMRemoveMiniport" => remove as *const () as usize,
+        "NdisMRegisterInterruptEx" => register_interrupt as *const () as usize,
+        "NdisMDeregisterInterruptEx" => unregister_interrupt as *const () as usize,
+        "NdisMQueueDpcEx" => queue_call as *const () as usize,
+        "NdisMSynchronizeWithInterruptEx" => with_interrupt as *const () as usize,
+        "NdisMGetBusData" => bus_data as *const () as usize,
+        "NdisMMapIoSpace" => map_io as *const () as usize,
+        "NdisMRegisterIoPortRange" => ports as *const () as usize,
+        "NdisMAllocateSharedMemory" => shared as *const () as usize,
+        "NdisMFreeSharedMemory" => free_shared as *const () as usize,
+        "NdisMRegisterScatterGatherDma" => register_dma as *const () as usize,
+        "NdisMAllocateNetBufferSGList" => transfer_list as *const () as usize,
+        "NdisMFreeNetBufferSGList" => free_transfer_list as *const () as usize,
+        "NdisAllocateMemoryWithTagPriority" => allocate as *const () as usize,
+        "NdisFreeMemory" => release as *const () as usize,
+        "NdisFreeMemoryWithTagPriority" => release_tagged as *const () as usize,
+        "NdisAllocateMdl" => allocate_mdl as *const () as usize,
+        "NdisAllocateNetBufferListPool" => allocate_pool as *const () as usize,
+        "NdisAllocateNetBufferAndNetBufferList" => allocate_list as *const () as usize,
+        "NdisFreeMdl"
+        | "NdisFreeNetBufferList"
+        | "NdisFreeNetBufferListPool"
+        | "NdisFreeIoWorkItem"
+        | "NdisMDeregisterScatterGatherDma" => free_block as *const () as usize,
+        "NdisMIndicateReceiveNetBufferLists" => received as *const () as usize,
+        "NdisMSendNetBufferListsComplete" => sent as *const () as usize,
+        "NdisMOidRequestComplete" => answered as *const () as usize,
+        "NdisOpenConfigurationEx" => open_configuration as *const () as usize,
+        "NdisOpenConfigurationKeyByName" => open_key as *const () as usize,
+        "NdisReadConfiguration" => read_value as *const () as usize,
+        "NdisReadNetworkAddress" => read_address as *const () as usize,
+        "NdisInitializeString" => init_string as *const () as usize,
+        "NdisAllocateIoWorkItem" => work_item as *const () as usize,
+        "NdisQueueIoWorkItem" => queue_work as *const () as usize,
+        "NdisMSleep" => sleep as *const () as usize,
+        "NdisWriteErrorLogEntry" => log_error as *const () as usize,
+        "NdisMGetDeviceProperty" => properties as *const () as usize,
+        "NdisRegisterDeviceEx" => control_device as *const () as usize,
+        "NdisGetDeviceReservedExtension" => control_extension as *const () as usize,
+        "NdisRegisterProtocolDriver" => protocol as *const () as usize,
+        "NdisInitializeEvent" => kernel::init_event as *const () as usize,
+        "NdisSetEvent" => kernel::set_event as *const () as usize,
+        "NdisResetEvent" => kernel::reset_event as *const () as usize,
+        "NdisWaitEvent" => kernel::wait_event as *const () as usize,
+        "NdisAllocateRWLock" => work_item as *const () as usize,
+        "NdisFreeRWLock" => free_block as *const () as usize,
+        "NdisAcquireRWLockRead" | "NdisAcquireRWLockWrite" => read_lock as *const () as usize,
+        "NdisReleaseRWLock" => unlock as *const () as usize,
+        "NdisGroupActiveProcessorCount" => processors as *const () as usize,
+        "NdisProcessorNumberToIndex" => return kernel::find("KeGetProcessorIndexFromNumber"),
+        "NdisGetVersion" => version as *const () as usize,
+        // Nothing to undo: the system frees these with the device.
+        "NdisMDeregisterMiniportDriver"
+        | "NdisMDeregisterIoPortRange"
+        | "NdisMUnmapIoSpace"
+        | "NdisCloseConfiguration"
+        | "NdisDeregisterDeviceEx"
+        | "NdisDeregisterProtocolDriver"
+        | "NdisFreeCloneNetBufferList"
+        // No clone and no polling interface: drivers go without.
+        | "NdisAllocateCloneNetBufferList"
+        | "NdisDeregisterPoll"
+        | "NdisRequestPoll"
+        | "NdisSetPollAffinity"
+        // Reached only through a bound protocol
+        | "NdisReturnNetBufferLists"
+        | "NdisSendNetBufferLists" => nothing as *const () as usize,
+        "NdisRegisterPoll" | "NdisOpenAdapterEx" | "NdisCloseAdapterEx" | "NdisOidRequest" => {
+            refuse as *const () as usize
+        }
+        _ => return None,
+    };
+    Some(f as u64)
+}
+
+// ---- adapter life ------------------------------------------------------------------------
+/// Before DriverEntry, because the driver registers itself there.
+pub(super) fn prepare(device: &PciDevice, values: &[(String, u32)]) -> &'static Nic {
+    let nic: &'static Nic = Box::leak(Box::new(Nic {
+        domain: Domain::new(),
+        device: device.clone(),
+        values: values.to_vec(),
+        state: UnsafeCell::new(State::default()),
+        rx: Spinlock::new(VecDeque::new()),
+        tx: Spinlock::new(VecDeque::new()),
+        link: AtomicBool::new(false),
+        running: AtomicBool::new(false),
+        dropped: AtomicU32::new(0),
+    }));
+    NICS.lock().push(nic);
+    nic
+}
+
+/// Set or query one value of the adapter.
+unsafe fn request(nic: &'static Nic, id: u32, data: &mut [u8], write: bool) -> Result<(), u32> {
+    let s = nic.state();
+    let run: Call2 = routine(s.driver[8]).ok_or(UNSUPPORTED)?;
+    let page = Run::new(4096).ok_or(NO_MEMORY)?;
+    let (p, buffer) = (page.ptr, page.ptr.add(2048));
+    let n = data.len().min(2048);
+    buffer.copy_from_nonoverlapping(data.as_ptr(), n);
+    set(p, 0x00, 0x00f0_0196u32);
+    set(p, 0x04, u32::from(write));
+    set(p, 0x20, id);
+    set(p, 0x28, buffer as u64);
+    set(p, 0x30, n as u32);
+    s.answer = None;
+    let mut status = run(s.adapter, p as u64);
+    if status == PENDING {
+        if !context::wait(Some(5000), || nic.state().answer.is_some()) {
+            core::mem::forget(page); // the driver may still use it
+            return Err(PENDING);
+        }
+        status = nic.state().answer.take().unwrap_or(FAILURE);
+    }
+    if status != 0 {
+        return Err(status);
+    }
+    data[..n].copy_from_slice(core::slice::from_raw_parts(buffer, n));
+    Ok(())
+}
+
+/// Runs on the control thread after DriverEntry, inside the gate.
+pub(super) fn control(nic: &'static Nic) -> String {
+    match unsafe { start(nic) } {
+        Err(why) => why,
+        Ok(()) => {
+            let mut rounds = 0u32;
+            while !nic.domain.dead() {
+                context::outside(|| context::pause(1000));
+                rounds += 1;
+                let s = nic.state();
+                if rounds % 4 != 0 || nic.domain.dead() {
+                    continue;
+                }
+                // The driver decides whether its device hangs.
+                let hangs = routine::<Call1>(s.driver[12])
+                    .is_some_and(|run| unsafe { run(s.adapter) } as u8 != 0);
+                if hangs {
+                    crate::serial_println!("NT driver: resetting the adapter");
+                    let mut again = 0u64;
+                    if let Some(run) = routine::<Call2>(s.driver[13]) {
+                        unsafe { run(s.adapter, &mut again as *mut u64 as u64) };
+                    }
+                }
+            }
+            "device stopped".into()
+        }
+    }
+}
+
+unsafe fn start(nic: &'static Nic) -> Result<(), String> {
+    let s = nic.state();
+    if s.driver[3] == 0 {
+        return Err("driver registered no NDIS miniport".into());
+    }
+    let p = &nic.device;
+    pci::bus_master(p, true);
+    if let Some((messages, map)) = interrupt::enable(p, &nic.domain.line, 3) {
+        s.messages = messages;
+        s.maps.push(map);
+    }
+    for _ in 0..PACKETS {
+        let Some(run) = Run::new(4096) else { break };
+        s.packets.push(run.ptr as usize);
+        core::mem::forget(run);
+    }
+    if s.packets.is_empty() {
+        return Err("not enough memory".into());
+    }
+    if let Some(add) = routine::<Call2>(s.options[1]) {
+        let status = add(nic.handle(), s.driver_context);
+        if status != 0 {
+            return Err(alloc::format!("driver refused the device with {:#x}", status));
+        }
+    }
+    // Resources: a counted list of 20 byte entries
+    let page = Run::new(4096).ok_or("not enough memory")?;
+    let list = page.ptr.add(256);
+    set(list, 0, 0x0001_0001u32);
+    let mut n = 0;
+    let mut add = |kind: u8, flags: u16, start: u64, bytes: u32| {
+        let e = list.add(8 + n * 20);
+        set(e, 0, kind);
+        set(e, 2, flags);
+        set(e, 4, start);
+        set(e, 12, bytes);
+        n += 1;
+        set(list, 4, n as u32);
+    };
+    for i in 0..6 {
+        if let Some(bar) = pci::bar(p, i) {
+            add(if bar.io { 1 } else { 3 }, u16::from(bar.io), bar.base, bar.bytes as u32);
+        }
+    }
+    if s.messages.is_empty() {
+        add(2, 0, u64::from(p.interrupt_line) << 32 | u64::from(DEVICE), 1);
+    }
+    for m in &s.messages {
+        // Level and vector, then the processor mask
+        add(2, 3, u64::from(m.vector) << 32 | u64::from(DEVICE), 1);
+    }
+    let parameters = page.ptr;
+    set(parameters, 0, 0x0040_0181u32);
+    set(parameters, 0x08, list as u64);
+    set(parameters, 0x18, s.add_context);
+    set(parameters, 0x20, 1u32);
+    SERVICE.lock().push(nic);
+    if scheduler::spawn_worker(service, 60, "nt_ndis") == 0 {
+        SERVICE.lock().retain(|n| !core::ptr::eq(*n, nic));
+        return Err("no thread for the adapter".into());
+    }
+    let begin: Call3 = routine(s.driver[3]).unwrap();
+    let status = begin(nic.handle(), s.driver_context, parameters as u64);
+    core::mem::forget(page);
+    if status != 0 {
+        nic.domain.stop();
+        return Err(alloc::format!("driver could not initialize the device ({:#x})", status));
+    }
+    if let Some(run) = routine::<Call2>(nic.state().driver[7]) {
+        let page = Run::new(4096).ok_or("not enough memory")?;
+        set(page.ptr, 0, 0x0018_0193u32);
+        let mut status = run(nic.state().adapter, page.ptr as u64);
+        if status == PENDING {
+            context::wait(Some(3000), || false);
+            status = 0;
+        }
+        if status != 0 {
+            nic.domain.stop();
+            return Err(alloc::format!("adapter did not start ({:#x})", status));
+        }
+    }
+    // Own address, all multicast, broadcast
+    let mut filter = 0x0du32.to_le_bytes();
+    if let Err(code) = request(nic, 0x0001_010e, &mut filter, true) {
+        nic.domain.stop();
+        return Err(alloc::format!("adapter refused the packet filter ({:#x})", code));
+    }
+    let mac = nic.state().mac;
+    nic.running.store(true, Ordering::Release);
+    network::register(Box::new(Card(nic, mac)));
+    crate::serial_println!("NT driver: network adapter ready");
+    Ok(())
+}

@@ -317,6 +317,7 @@ pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
 // ── IRQ Handler ─────────────────────────────────────────────────────────────
 
 /// ISR address for the VirtIO-Net device (set during probe).
+static IRQ: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 static ISR_ADDR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 fn virtio_net_irq_handler(_irq: u8) {
@@ -375,6 +376,18 @@ impl super::NetworkDriver for VirtioNetDriver {
     }
     fn driver_name(&self) -> &str {
         "virtio-net"
+    }
+    fn retire(&mut self) -> bool {
+        // After the reset the device no longer reads or writes memory.
+        ISR_ADDR.store(0, core::sync::atomic::Ordering::Relaxed);
+        let old = STATE.lock().take();
+        let Some(net) = old else { return false };
+        net.vdev.reset();
+        crate::arch::x86::irq::unregister_handler(IRQ.load(core::sync::atomic::Ordering::Relaxed), virtio_net_irq_handler);
+        for page in net.rx_bufs_phys.iter().chain(&net.tx_bufs_phys) {
+            physical::free_frame(PhysAddr::new(*page));
+        }
+        true
     }
 }
 
@@ -496,6 +509,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     // 12. Register IRQ handler for interrupt-driven RX.
     let irq = pci.interrupt_line;
     crate::serial_verbose_println!("VirtIO Net: IRQ = {}", irq);
+    IRQ.store(irq, core::sync::atomic::Ordering::Relaxed);
     crate::arch::x86::irq::register_irq(irq, virtio_net_irq_handler);
     if crate::arch::x86::apic::is_initialized() {
         crate::arch::x86::ioapic::unmask_irq(irq);

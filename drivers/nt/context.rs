@@ -1,20 +1,33 @@
 // SPDX-License-Identifier: MIT
-//! Threads that execute driver code. One thread runs all routines of one
-//! adapter, one after the other, so its locks are never contended.
-use crate::{sync::spinlock::Spinlock, task::scheduler};
-use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU8, Ordering};
+//! Threads that execute driver code. All threads of one device share a gate
+//! and only one of them is inside the driver at a time. A thread leaves the
+//! gate while it waits, as Windows would run others then. Spin locks of the
+//! driver are therefore never contended and only move the interrupt level.
+use super::interrupt::Line;
+use crate::{
+    arch::x86::pit,
+    sync::{mutex::Mutex, spinlock::Spinlock},
+    task::scheduler,
+};
+use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+/// One device with its own copy of the driver
+pub(super) struct Domain {
+    gate: Mutex<()>,
+    dead: AtomicBool,
+    /// Wakes the thread that runs interrupts and deferred calls.
+    pub(super) line: Line,
+    calls: Spinlock<VecDeque<(usize, u64, u64)>>,
+}
 
 pub(super) struct Context {
     irql: AtomicU8,
+    domain: Option<&'static Domain>,
 }
 static THREADS: Spinlock<Vec<(u32, &'static Context)>> = Spinlock::new(Vec::new());
 
-pub(super) fn enter(context: &'static Context) {
-    let tid = scheduler::current_tid();
-    THREADS.lock().push((tid, context));
-}
-/// Later routines of this thread belong to its adapter.
+/// Later routines of this thread run with this context.
 pub(super) fn replace(context: &'static Context) {
     let tid = scheduler::current_tid();
     let mut threads = THREADS.lock();
@@ -32,7 +45,15 @@ fn current() -> Option<&'static Context> {
 
 impl Context {
     pub(super) const fn new() -> Self {
-        Self { irql: AtomicU8::new(0) }
+        Self { irql: AtomicU8::new(0), domain: None }
+    }
+    /// Join a domain and enter its gate.
+    pub(super) fn join(domain: &'static Domain) -> &'static Context {
+        let context: &'static Context =
+            Box::leak(Box::new(Self { irql: AtomicU8::new(0), domain: Some(domain) }));
+        replace(context);
+        domain.enter();
+        context
     }
     /// Run a routine at the interrupt level its documentation promises.
     pub(super) fn at<T>(&self, level: u8, f: impl FnOnce() -> T) -> T {
@@ -48,20 +69,122 @@ impl Context {
         self.irql.store(level, Ordering::Relaxed);
     }
 }
+
+impl Domain {
+    pub(super) fn new() -> Self {
+        Self {
+            gate: Mutex::new(()),
+            dead: AtomicBool::new(false),
+            line: Line::default(),
+            calls: Spinlock::new(VecDeque::new()),
+        }
+    }
+    pub(super) fn enter(&self) {
+        core::mem::forget(self.gate.lock());
+    }
+    pub(super) fn exit(&self) {
+        if self.gate.is_owned_by_thread(scheduler::current_tid()) {
+            unsafe { self.gate.force_unlock() };
+        }
+    }
+    pub(super) fn dead(&self) -> bool {
+        self.dead.load(Ordering::Acquire)
+    }
+    pub(super) fn stop(&self) {
+        self.dead.store(true, Ordering::Release);
+        self.line.wake();
+    }
+    /// The next queued KDPC with its two arguments
+    pub(super) fn call(&self) -> Option<(usize, u64, u64)> {
+        self.calls.lock().pop_front()
+    }
+}
+
 pub(super) fn irql() -> u8 {
     current().map_or(0, |c| c.irql.load(Ordering::Relaxed))
 }
+pub(super) fn raise(level: u8) -> u8 {
+    current().map_or(0, |c| c.raise(level))
+}
+pub(super) fn lower(level: u8) {
+    if let Some(c) = current() {
+        c.lower(level);
+    }
+}
+pub(super) fn domain() -> Option<&'static Domain> {
+    current()?.domain
+}
+/// Queue a KDPC once.
+pub(super) fn defer(dpc: usize, a: u64, b: u64) -> bool {
+    let Some(domain) = domain() else { return false };
+    let mut calls = domain.calls.lock();
+    if calls.iter().any(|(d, _, _)| *d == dpc) {
+        return false;
+    }
+    calls.push_back((dpc, a, b));
+    drop(calls);
+    domain.line.wake();
+    true
+}
 
-/// The driver's state is unknown from here on. Its thread never returns to
-/// it, and requests to the device fail.
-pub(super) fn abandon(why: &str) -> ! {
-    crate::serial_println!("NT driver: {}, device stopped", why);
-    super::storport::quarantine();
-    super::release();
+/// Wait outside the gate. Above DISPATCH_LEVEL - 1 a driver may hold a spin
+/// lock, so the others have to stay out.
+pub(super) fn outside<T>(f: impl FnOnce() -> T) -> T {
+    let domain = domain().filter(|_| irql() < 2);
+    if let Some(d) = domain {
+        d.exit();
+    }
+    let result = f();
+    if let Some(d) = domain {
+        d.enter();
+        if d.dead() {
+            // Another thread of this device failed meanwhile.
+            finish();
+        }
+    }
+    result
+}
+/// Wait until `ready` holds or the time is over. It is checked in the gate.
+pub(super) fn wait(limit_ms: Option<u64>, mut ready: impl FnMut() -> bool) -> bool {
+    let start = pit::elapsed_100ns();
+    loop {
+        if ready() {
+            return true;
+        }
+        let late = (pit::elapsed_100ns() - start) / 10_000;
+        if limit_ms.is_some_and(|limit| late >= limit) {
+            return false;
+        }
+        outside(|| pause(1));
+    }
+}
+pub(super) fn pause(ticks: u32) {
+    scheduler::sleep_until(pit::get_ticks().wrapping_add(ticks));
+}
+
+/// End this driver thread without returning to the driver.
+fn finish() -> ! {
+    if let Some(domain) = domain() {
+        domain.exit();
+    }
+    leave();
     scheduler::exit_current(1);
     loop {
-        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(60_000));
+        pause(60_000);
     }
+}
+
+/// The driver's state is unknown from here on. No thread returns to it, and
+/// requests to the device fail.
+pub(super) fn abandon(why: &str) -> ! {
+    crate::serial_println!("NT driver: {}, device stopped", why);
+    if let Some(domain) = domain() {
+        domain.stop();
+        super::ndis::quarantine(domain);
+    }
+    super::storport::quarantine();
+    super::release();
+    finish()
 }
 
 extern "C" fn crashed() -> ! {
@@ -71,8 +194,14 @@ extern "C" fn crashed() -> ! {
 /// Called for an exception in kernel mode. Continues on a safe path when
 /// driver code on a driver thread caused it.
 pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -> bool {
-    if !super::memory::in_image(*rip) || current().is_none() {
+    // Also after a jump through an empty or wild pointer of the driver.
+    let wild = *rip < 0xffff_8000_0000_0000;
+    if !(wild || super::memory::in_image(*rip)) || current().is_none() {
         return false;
+    }
+    if wild {
+        let caller = unsafe { (*rsp as *const u64).read_volatile() };
+        crate::serial_println!("NT driver: jump to {:#x} from {:#x}", *rip, caller);
     }
     crate::serial_println!("NT driver: exception {} (error {:#x}) at {:#x}", vector, error, *rip);
     *rip = crashed as *const () as u64;

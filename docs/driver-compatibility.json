@@ -1739,6 +1739,29 @@
     ]
   },
   {
+    "id": "net.windows-ndis",
+    "name": "Windows NDIS 6 drivers",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1000",
+      "1AF4:1041"
+    ],
+    "classes": [],
+    "models": [
+      "netkvm.sys"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302. anyOS ships no Windows driver.",
+    "source": "drivers/nt/ndis.rs",
+    "evidence": [
+      "tests/drivers/nt/image.rs",
+      "tests/drivers/nt/faulty.c"
+    ]
+  },
+  {
     "id": "net.rtl8188eu",
     "name": "Realtek USB WLAN",
     "category": "network",

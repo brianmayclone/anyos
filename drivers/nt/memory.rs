@@ -7,6 +7,10 @@ use crate::memory::{
 };
 use crate::sync::spinlock::Spinlock;
 use alloc::string::String;
+use core::{
+    alloc::Layout,
+    sync::atomic::{AtomicPtr, AtomicU64, Ordering},
+};
 
 /// Kernel images of Windows live in this part of the address space too.
 const BASE: u64 = 0xffff_f800_0000_0000;
@@ -44,6 +48,12 @@ pub(super) fn prepare() -> bool {
         shared.add(0x26c).cast::<u32>().write(10);
         shared.add(0x270).cast::<u32>().write(0);
     }
+    // Seconds since 1601 in units of 100 ns
+    let unix = crate::time::wall_clock_unix_ms() / 1000;
+    let now = crate::arch::x86::pit::elapsed_100ns();
+    EPOCH.store((unix + 11_644_473_600) * 10_000_000 - now, Ordering::Relaxed);
+    unsafe { shared.add(0x04).cast::<u32>().write(0x0fa0_0000) };
+    CLOCKS.store(shared, Ordering::Relaxed);
     map(BASE, nx).is_some()
 }
 
@@ -88,6 +98,50 @@ pub(super) fn install(image: &Image, base: u64) -> Result<(), String> {
         unsafe { target.copy_from_nonoverlapping(page.as_ptr(), FRAME_SIZE) };
     }
     Ok(())
+}
+
+/// Clocks on the shared page: interrupt time, system time and tick count.
+pub(crate) fn tick() {
+    let page = CLOCKS.load(Ordering::Relaxed);
+    if page.is_null() {
+        return;
+    }
+    let now = crate::arch::x86::pit::elapsed_100ns();
+    // KSYSTEM_TIME: low, high, high again. Readers compare both high parts.
+    let set = |at: usize, value: u64| unsafe {
+        let p = page.add(at).cast::<u32>();
+        p.add(2).write_volatile((value >> 32) as u32);
+        p.write_volatile(value as u32);
+        p.add(1).write_volatile((value >> 32) as u32);
+    };
+    set(0x08, now);
+    set(0x14, EPOCH.load(Ordering::Relaxed) + now);
+    set(0x320, now / 156_250);
+}
+static CLOCKS: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Kernel memory with a size in front, aligned to 16 bytes and cleared.
+pub(super) fn allocate(bytes: usize) -> *mut u8 {
+    let layout = bytes.checked_add(16).and_then(|n| Layout::from_size_align(n, 16).ok());
+    let Some(layout) = layout.filter(|l| l.size() <= 64 << 20) else {
+        return core::ptr::null_mut();
+    };
+    unsafe {
+        let p = alloc::alloc::alloc_zeroed(layout);
+        if p.is_null() {
+            return p;
+        }
+        p.cast::<usize>().write(layout.size());
+        p.add(16)
+    }
+}
+pub(super) unsafe fn free(p: *mut u8) {
+    if !p.is_null() {
+        let base = p.sub(16);
+        let size = base.cast::<usize>().read();
+        alloc::alloc::dealloc(base, Layout::from_size_align_unchecked(size, 16));
+    }
 }
 
 pub(super) fn physical(address: u64) -> Option<u64> {

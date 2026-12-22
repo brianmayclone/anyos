@@ -182,6 +182,8 @@ unsafe fn calibrate_tsc_pit() -> u64 {
 /// Also updates the cached millisecond counter from TSC (avoids per-syscall division).
 pub fn tick() {
     TICK_COUNT.fetch_add(1, Ordering::Relaxed);
+    #[cfg(not(test))]
+    crate::drivers::nt::tick();
 
     // Update cached ms from TSC (only after calibration)
     let tsc_hz = TSC_HZ.load(Ordering::Relaxed);
