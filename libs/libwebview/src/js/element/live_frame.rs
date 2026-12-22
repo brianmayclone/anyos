@@ -617,6 +617,7 @@ impl LiveFrame {
             }
         }
         let mut failure = None;
+        let held = hold_microtasks(runtime, true);
         let result = runtime.run_with_dom(dom, |engine| {
             let vm = engine.vm();
             vm.steps = 0;
@@ -628,12 +629,12 @@ impl LiveFrame {
                 return JsValue::Undefined;
             }
             let value = vm.call_value(&callback, &params, receiver);
-            vm.drain_microtasks();
             if let Some(exc) = vm.last_exception.as_ref().or(vm.pending_exception.as_ref()) {
                 failure = Some(super::super::js_exception_summary(exc));
             }
             value
         });
+        hold_microtasks(runtime, held);
         self.commit_changes();
         let runtime = &self.page.js_runtime;
         let result_id = if let JsValue::Number(raw) = result.get_property("__nodeId") {
@@ -660,6 +661,23 @@ impl LiveFrame {
             return result;
         }
         result_id.map_or(JsValue::Undefined, |id| self.proxy(parent, id))
+    }
+
+    fn run_microtasks(&mut self) {
+        let runtime = &mut self.page.js_runtime;
+        if !runtime.engine.vm().event_loop.has_microtasks() {
+            return;
+        }
+        let _scope = HookScope(super::super::HOOK_TARGET.replace(None));
+        let Some(dom) = self.page.dom_val.as_mut() else { return };
+        runtime.run_with_dom(dom, |engine| {
+            let vm = engine.vm();
+            vm.steps = 0;
+            vm.drain_microtasks();
+            JsValue::Undefined
+        });
+        self.commit_changes();
+        self.dirty = true;
     }
 
     fn commit_changes(&mut self) {
@@ -742,6 +760,7 @@ impl LiveFrame {
             self.history.clear();
             set_checked(dom, !was_checked);
         }
+        let held = hold_microtasks(runtime, true);
         let allowed = runtime.dispatch_event(dom, id, name, &event_data(name, event));
         if is_checkbox {
             if allowed {
@@ -752,6 +771,7 @@ impl LiveFrame {
             }
             self.layout_pending = true;
         }
+        hold_microtasks(runtime, held);
         let target = target.clone();
         self.commit_changes();
         #[cfg(feature = "host")]
@@ -777,6 +797,27 @@ impl LiveFrame {
             }
         }
         allowed
+    }
+}
+
+fn hold_microtasks(runtime: &mut crate::js::JsRuntime, held: bool) -> bool {
+    core::mem::replace(&mut runtime.engine.vm().microtasks_held, held)
+}
+
+/// Child realms share the microtask checkpoint of their same-origin parent:
+/// callbacks queued by a synchronous call from the parent run only after the
+/// parent script has left the stack.
+pub(in crate::js) fn microtask_checkpoint(vm: &mut Vm) {
+    let Some(bridge) = get_bridge(vm) else { return };
+    let ids: alloc::vec::Vec<usize> = bridge.live_frames.keys().copied().collect();
+    for id in ids {
+        let Some(bridge) = get_bridge(vm) else { return };
+        let Some(mut frame) = bridge.live_frames.remove(&id) else { continue };
+        frame.run_microtasks();
+        if let Some(bridge) = get_bridge(vm) {
+            // A callback cannot replace its own frame while it is running.
+            bridge.live_frames.entry(id).or_insert(frame);
+        }
     }
 }
 

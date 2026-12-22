@@ -796,6 +796,18 @@ impl DomBridge {
     }
 }
 
+fn new_engine() -> JsEngine {
+    let mut engine = JsEngine::new();
+    engine.vm().microtask_checkpoint = Some(|vm| {
+        // Helper scripts also run without a document. Only a bridge that is
+        // entered right now is valid.
+        if !vm.userdata.is_null() && hook_target() == Some(vm.userdata as *mut DomBridge) {
+            element::live_frame::microtask_checkpoint(vm);
+        }
+    });
+    engine
+}
+
 /// Retrieve the DomBridge from vm.userdata.
 fn get_bridge(vm: &mut Vm) -> Option<&mut DomBridge> {
     let ptr = vm.userdata;
@@ -1919,7 +1931,7 @@ impl JsRuntime {
     }
 
     pub fn new() -> Self {
-        let engine: core::cell::LazyCell<JsEngine> = core::cell::LazyCell::new(JsEngine::new);
+        let engine: core::cell::LazyCell<JsEngine> = core::cell::LazyCell::new(new_engine);
         Self {
             engine,
             console: Vec::new(),
@@ -3012,7 +3024,7 @@ impl JsRuntime {
     /// (timers, event listeners, WebSocket connections, animations).
     pub fn reset(&mut self) {
         self.release_document_realm();
-        self.engine = core::cell::LazyCell::new(JsEngine::new);
+        self.engine = core::cell::LazyCell::new(new_engine);
         self.total_elapsed_ms = 0;
         self.console.clear();
         self.mutations.clear();
@@ -3643,24 +3655,19 @@ impl JsRuntime {
     }
 
     fn adopt_detached_framework_roots(&self, dom: &mut Dom, created_ids: &[usize]) {
+        // Commits happen after every event. Look at the few new nodes before
+        // searching the whole document.
+        let roots: Vec<usize> = created_ids.iter().copied().filter(|&id| {
+            dom.nodes.get(id)
+                .is_some_and(|node| node.parent.is_none() && detached_node_is_visual_root(node))
+        }).collect();
+        if roots.is_empty() {
+            return;
+        }
         let Some(root_id) = find_element_by_id(dom, "root") else {
             return;
         };
         if !dom.nodes[root_id].children.is_empty() {
-            return;
-        }
-
-        let mut roots: Vec<usize> = Vec::new();
-        for &node_id in created_ids {
-            let Some(node) = dom.nodes.get(node_id) else {
-                continue;
-            };
-            if node.parent.is_some() || !detached_node_is_visual_root(node) {
-                continue;
-            }
-            roots.push(node_id);
-        }
-        if roots.is_empty() {
             return;
         }
 
@@ -3981,10 +3988,14 @@ impl JsRuntime {
         if let Some(JsValue::Object(element)) = self.element_wrappers.get(&(node as i64)) {
             let mut element = element.borrow_mut();
             for (name, value) in [("scrollTop", top), ("scrollLeft", left)] {
+                let value = JsValue::Number(value as f64);
                 if let Some(prop) = element.properties.get_mut(name) {
                     if prop.getter.is_none() && prop.setter.is_none() && prop.writable {
-                        prop.value = JsValue::Number(value as f64);
+                        prop.value = value;
                     }
+                } else {
+                    element.properties.insert(name.into(), libjs::value::Property::hidden(value));
+                    element.invalidate_shape();
                 }
             }
         }

@@ -265,6 +265,10 @@ pub struct Vm {
     pub current_property_name: String,
     /// Target frame depth for re-entrant run() calls (0 = run to completion).
     pub run_target_depth: usize,
+    /// Script of an outer realm is running: this realm's microtasks wait.
+    pub microtasks_held: bool,
+    /// Runs held microtasks of nested realms once the own queue is empty.
+    pub microtask_checkpoint: Option<fn(&mut Vm)>,
     /// Pending exception set by native functions via `throw_native()`.
     /// Checked after every native call and turned into a VM-level throw.
     pub pending_exception: Option<JsValue>,
@@ -403,6 +407,8 @@ impl Vm {
             current_this: JsValue::Undefined,
             current_property_name: String::new(),
             run_target_depth: 0,
+            microtasks_held: false,
+            microtask_checkpoint: None,
             pending_exception: None,
             last_exception: None,
             control_flow_restored: false,
@@ -956,20 +962,33 @@ impl Vm {
     }
 
     /// Drain all pending microtasks (Promise callbacks, queueMicrotask).
+    ///
+    /// The host can hold them while script of another realm is on the stack,
+    /// and joins the queues of nested realms through `microtask_checkpoint`.
     pub fn drain_microtasks(&mut self) {
+        if self.microtasks_held {
+            return;
+        }
         let mut safety = 0u32;
-        while let Some(task) = self.event_loop.pop_microtask() {
-            if self.cancelled() {
-                break;
+        loop {
+            while let Some(task) = self.event_loop.pop_microtask() {
+                if self.cancelled() {
+                    return;
+                }
+                // Use call_value (not invoke_function) so bytecode callbacks are
+                // executed re-entrantly — invoke_function only pushes a frame
+                // without calling run(), which does nothing after the main loop exits.
+                self.call_value(&task.callback, &task.args, JsValue::Undefined);
+                safety += 1;
+                if safety > 10000 {
+                    return;
+                } // prevent infinite microtask loop
             }
-            // Use call_value (not invoke_function) so bytecode callbacks are
-            // executed re-entrantly — invoke_function only pushes a frame
-            // without calling run(), which does nothing after the main loop exits.
-            self.call_value(&task.callback, &task.args, JsValue::Undefined);
-            safety += 1;
-            if safety > 10000 {
-                break;
-            } // prevent infinite microtask loop
+            let Some(checkpoint) = self.microtask_checkpoint else { return };
+            checkpoint(self);
+            if !self.event_loop.has_microtasks() {
+                return;
+            }
         }
     }
 

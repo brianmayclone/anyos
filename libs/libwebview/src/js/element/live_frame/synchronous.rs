@@ -555,3 +555,32 @@ fn projected_geometry_timing() {
         eprintln!("40 projected reads and one paint: {:?}", start.elapsed());
     }
 }
+
+#[test]
+fn child_microtasks_wait_until_the_parent_script_has_finished() {
+    let url = "https://site.test/a/input.html";
+    let (mut page, id) = parent();
+    let mut child = WebView::new_headless(320, 180);
+    child.set_url(url);
+    child.set_html_no_js("<body><button>go</button></body>");
+    child.execute_js(&[String::from(
+        r#"
+        let seen = '';
+        document.querySelector('button').addEventListener('click', () => {
+            seen += 'c';
+            Promise.resolve().then(() => { seen += 'm'; }).then(() => { seen += 'n'; });
+        });
+        window.sequence = () => seen;
+    "#,
+    )]);
+    assert!(page.attach_child_frame(id, "input.html", url, Box::new(child)));
+    let mut run = |code: &str| {
+        page.js_runtime.eval_with_dom(code, page.dom_val.as_ref().unwrap()).to_js_string()
+    };
+    let button = "f.contentDocument.querySelector('button')";
+    let during = run(&alloc::format!(
+        "{button}.click(); {button}.click(); f.contentWindow.sequence()"
+    ));
+    assert_eq!(during, "cc");
+    assert_eq!(run("f.contentWindow.sequence()"), "ccmmnn");
+}
