@@ -628,7 +628,7 @@ I/O is routed to the active backend, auto-detected at boot:
 | **NVMe** | PCIe NVMe controller (submission/completion queue pairs) |
 | **ATAPI** | CD-ROM / ISO 9660 access |
 | **LSI SCSI** | LSI MegaRAID SCSI controller |
-| **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, PIO mode, Realtek/O2 Micro/Genesys Logic) |
+| **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, DMA with PIO fallback, Realtek/O2 Micro/Genesys Logic) |
 
 The primary AHCI port serializes non-queued commands and cache flushes
 inside the driver. This keeps unrelated devices using the legacy `IO_LOCK`

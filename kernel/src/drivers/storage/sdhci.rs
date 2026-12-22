@@ -15,7 +15,7 @@
 //! Supports SDSC (≤2 GB), SDHC (2-32 GB), and SDXC (32-2048 GB) cards.
 
 use crate::drivers::pci::PciDevice;
-use crate::memory::address::PhysAddr;
+use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
@@ -52,6 +52,7 @@ const STATE_WRITE_PROTECT: u32 = 1 << 19;
 const INT_CMD_COMPLETE: u32 = 1 << 0;
 const INT_TRANSFER_COMPLETE: u32 = 1 << 1;
 const INT_DMA_INT: u32 = 1 << 3;
+const INT_BUFFER_WRITE_READY: u32 = 1 << 4;
 const INT_BUFFER_READ_READY: u32 = 1 << 5;
 const INT_CARD_INSERT: u32 = 1 << 6;
 const INT_CARD_REMOVE: u32 = 1 << 7;
@@ -63,10 +64,14 @@ const RESET_CMD: u8 = 0x02;
 const RESET_DAT: u8 = 0x04;
 
 // Transfer Mode bits
+const TM_DMA: u16 = 1 << 0;
 const TM_READ: u16 = 1 << 4; // Data direction: read
 const TM_MULTI_BLOCK: u16 = 1 << 5;
 const TM_BLOCK_COUNT_EN: u16 = 1 << 1;
 const TM_AUTO_CMD12: u16 = 1 << 2;
+
+/// Command register flag, passed together with the command index.
+const CMD_HAS_DATA: u16 = 1 << 15;
 
 // SD Commands
 const CMD_GO_IDLE: u16 = 0;
@@ -76,6 +81,7 @@ const CMD_SELECT_CARD: u16 = 7;
 const CMD_SEND_IF_COND: u16 = 8;
 const CMD_SEND_CSD: u16 = 9;
 const CMD_STOP: u16 = 12;
+const CMD_SET_BLOCKLEN: u16 = 16;
 const CMD_READ_SINGLE: u16 = 17;
 const CMD_READ_MULTIPLE: u16 = 18;
 const CMD_WRITE_SINGLE: u16 = 24;
@@ -93,6 +99,8 @@ struct SdhciController {
     card_sdhc: bool, // SDHC/SDXC (block addressing)
     total_sectors: u64,
     disk_id: u8,
+    /// Buffer below 4 GiB for controller DMA. None = copy through the port.
+    bounce: Option<u32>,
 }
 
 static SDHCI_STATE: Spinlock<Option<SdhciController>> = Spinlock::new(None);
@@ -166,6 +174,7 @@ fn send_cmd(mmio: u64, cmd: u16, arg: u32, resp_type: u8) -> Option<[u32; 4]> {
 
     // Build command register: [13:8]=cmd_index, [1:0]=resp_type, [5]=data_present
     let cmd_reg = ((cmd & 0x3F) << 8)
+        | if cmd & CMD_HAS_DATA != 0 { 0x20 } else { 0 }
         | match resp_type {
             0 => 0x00, // No response
             1 => 0x1A, // R1: 48-bit, check CRC+index
@@ -208,6 +217,27 @@ fn send_cmd(mmio: u64, cmd: u16, arg: u32, resp_type: u8) -> Option<[u32; 4]> {
     None
 }
 
+/// Run the card clock at `khz` or slower.
+fn set_clock(mmio: u64, base_mhz: u32, khz: u32) {
+    // Every controller supports power-of-two divisors up to 256.
+    let mut half = 0u32;
+    while base_mhz * 1000 / (half * 2).max(1) > khz && half < 128 {
+        half = (half * 2).max(1);
+    }
+    let divider = (half as u16) << 8;
+    unsafe {
+        wr16(mmio, SDHCI_CLOCK_CONTROL, 0);
+        wr16(mmio, SDHCI_CLOCK_CONTROL, divider | 0x0001);
+        for _ in 0..100_000 {
+            if rd16(mmio, SDHCI_CLOCK_CONTROL) & 0x0002 != 0 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        wr16(mmio, SDHCI_CLOCK_CONTROL, divider | 0x0005);
+    }
+}
+
 // ── Card Initialization ─────────────────────────────────────────────────────
 
 fn init_card(mmio: u64) -> Option<(u16, bool, u64)> {
@@ -216,24 +246,29 @@ fn init_card(mmio: u64) -> Option<(u16, bool, u64)> {
 
     // CMD8: SEND_IF_COND (voltage check, required for SDHC)
     let is_v2 = send_cmd(mmio, CMD_SEND_IF_COND, 0x000001AA, 1).is_some();
+    if !is_v2 {
+        reset_lines(mmio);
+    }
 
     // ACMD41: SD_SEND_OP_COND — repeat until card ready
+    let mut ready = false;
     let mut is_sdhc = false;
+    // A card may take up to one second to leave its power-up state.
     for _ in 0..100 {
         send_cmd(mmio, CMD_APP_CMD, 0, 1)?;
         let hcs = if is_v2 { 1 << 30 } else { 0 }; // Host Capacity Support
         let ocr_arg = 0x00FF8000 | hcs; // 3.2-3.4V
         if let Some(resp) = send_cmd(mmio, ACMD_SD_SEND_OP_COND, ocr_arg, 3) {
             if resp[0] & (1 << 31) != 0 {
-                // Card ready
+                ready = true;
                 is_sdhc = resp[0] & (1 << 30) != 0;
                 break;
             }
         }
-        // Small delay
-        for _ in 0..10_000 {
-            core::hint::spin_loop();
-        }
+        crate::arch::hal::delay_ms(10);
+    }
+    if !ready {
+        return None;
     }
 
     // CMD2: ALL_SEND_CID
@@ -243,138 +278,164 @@ fn init_card(mmio: u64) -> Option<(u16, bool, u64)> {
     let resp = send_cmd(mmio, CMD_SEND_RELATIVE_ADDR, 0, 6)?;
     let rca = (resp[0] >> 16) as u16;
 
+    // The card answers CMD9 only in stand-by state, before it is selected.
+    let csd = send_cmd(mmio, CMD_SEND_CSD, (rca as u32) << 16, 2)?;
+    let total_sectors = super::sd_csd::sectors(&csd)?;
+
     // CMD7: SELECT_CARD
     send_cmd(mmio, CMD_SELECT_CARD, (rca as u32) << 16, 7)?;
-
-    // Read card capacity from CSD
-    send_cmd(mmio, CMD_SEND_CSD, (rca as u32) << 16, 2);
-    // For SDHC: total sectors = (C_SIZE + 1) * 1024
-    // Simplified: use a default and read actual capacity later
-    let total_sectors = if is_sdhc { 0 } else { 0 }; // Will be determined from CSD
+    if !wait_dat_ready(mmio) {
+        return None;
+    }
+    if !is_sdhc {
+        // Standard cards may default to another block length.
+        send_cmd(mmio, CMD_SET_BLOCKLEN, 512, 1)?;
+    }
 
     Some((rca, is_sdhc, total_sectors))
 }
 
 // ── Block I/O ───────────────────────────────────────────────────────────────
 
-/// Read a single 512-byte sector via PIO.
-fn read_sector_pio(mmio: u64, lba: u32, buf: &mut [u8]) -> bool {
-    if buf.len() < 512 {
-        return false;
-    }
-    if !wait_dat_ready(mmio) {
-        return false;
-    }
-
+/// Recover the command and data lines after an error or an unanswered command.
+fn reset_lines(mmio: u64) {
     unsafe {
-        // Set block size = 512, block count = 1
-        wr16(mmio, SDHCI_BLOCK_SIZE, 512);
-        wr16(mmio, SDHCI_BLOCK_SIZE + 2, 1);
-
-        // Transfer mode: single block, read
-        wr16(mmio, SDHCI_TRANSFER_MODE, TM_READ);
-    }
-
-    // CMD17: READ_SINGLE_BLOCK
-    if send_cmd(mmio, CMD_READ_SINGLE, lba, 1).is_none() {
-        return false;
-    }
-
-    // Wait for buffer read ready
-    for _ in 0..500_000 {
-        let status = unsafe { rd32(mmio, SDHCI_INT_STATUS) };
-        if status & INT_ERROR != 0 {
-            unsafe {
-                wr32(mmio, SDHCI_INT_STATUS, status);
+        wr8(mmio, SDHCI_SOFTWARE_RESET, RESET_CMD | RESET_DAT);
+        for _ in 0..100_000 {
+            if rd8(mmio, SDHCI_SOFTWARE_RESET) & (RESET_CMD | RESET_DAT) == 0 {
+                break;
             }
-            return false;
+            core::hint::spin_loop();
         }
-        if status & INT_BUFFER_READ_READY != 0 {
-            unsafe {
-                wr32(mmio, SDHCI_INT_STATUS, INT_BUFFER_READ_READY);
-            }
-            break;
-        }
-        core::hint::spin_loop();
+        wr32(mmio, SDHCI_INT_STATUS, 0xFFFF_FFFF);
     }
-
-    // Read 512 bytes (128 x 32-bit words)
-    for i in 0..128 {
-        let word = unsafe { rd32(mmio, SDHCI_BUFFER_DATA) };
-        let bytes = word.to_le_bytes();
-        buf[i * 4..i * 4 + 4].copy_from_slice(&bytes);
-    }
-
-    // Wait for transfer complete
-    for _ in 0..100_000 {
-        let status = unsafe { rd32(mmio, SDHCI_INT_STATUS) };
-        if status & INT_TRANSFER_COMPLETE != 0 {
-            unsafe {
-                wr32(mmio, SDHCI_INT_STATUS, INT_TRANSFER_COMPLETE);
-            }
-            return true;
-        }
-        core::hint::spin_loop();
-    }
-    true
 }
 
-/// Write a single 512-byte sector via PIO.
-fn write_sector_pio(mmio: u64, lba: u32, buf: &[u8]) -> bool {
-    if buf.len() < 512 {
-        return false;
-    }
-    if !wait_dat_ready(mmio) {
-        return false;
-    }
-
-    unsafe {
-        wr16(mmio, SDHCI_BLOCK_SIZE, 512);
-        wr16(mmio, SDHCI_BLOCK_SIZE + 2, 1);
-        wr16(mmio, SDHCI_TRANSFER_MODE, 0); // Single block, write (no TM_READ)
-    }
-
-    // CMD24: WRITE_SINGLE_BLOCK
-    if send_cmd(mmio, CMD_WRITE_SINGLE, lba, 1).is_none() {
-        return false;
-    }
-
-    // Wait for buffer write ready
-    for _ in 0..500_000 {
+/// Wait for one status bit and acknowledge it. False on error or timeout.
+fn wait_status(mmio: u64, bit: u32) -> bool {
+    // Cards may stay busy for 250 ms after a write.
+    for _ in 0..5_000_000 {
         let status = unsafe { rd32(mmio, SDHCI_INT_STATUS) };
-        if status & (1 << 4) != 0 {
-            // Buffer Write Ready
-            unsafe {
-                wr32(mmio, SDHCI_INT_STATUS, 1 << 4);
-            }
-            break;
+        if status & INT_ERROR != 0 {
+            return false;
         }
-        core::hint::spin_loop();
-    }
-
-    // Write 512 bytes
-    for i in 0..128 {
-        let word = u32::from_le_bytes([buf[i * 4], buf[i * 4 + 1], buf[i * 4 + 2], buf[i * 4 + 3]]);
-        unsafe {
-            wr32(mmio, SDHCI_BUFFER_DATA, word);
-        }
-    }
-
-    // Wait for transfer complete
-    for _ in 0..100_000 {
-        let status = unsafe { rd32(mmio, SDHCI_INT_STATUS) };
-        if status & INT_TRANSFER_COMPLETE != 0 {
-            unsafe {
-                wr32(mmio, SDHCI_INT_STATUS, INT_TRANSFER_COMPLETE);
-            }
+        if status & bit != 0 {
+            unsafe { wr32(mmio, SDHCI_INT_STATUS, bit) };
             return true;
         }
         core::hint::spin_loop();
     }
-    true
+    false
+}
+
+/// Start a transfer of `blocks` sectors at a card address.
+fn start_transfer(mmio: u64, addr: u32, blocks: u16, read: bool, dma: Option<u32>) -> bool {
+    if !wait_cmd_ready(mmio) || !wait_dat_ready(mmio) {
+        return false;
+    }
+    let mut mode = if read { TM_READ } else { 0 };
+    if blocks > 1 {
+        mode |= TM_MULTI_BLOCK | TM_BLOCK_COUNT_EN | TM_AUTO_CMD12;
+    }
+    let mut block_size = 512;
+    if let Some(phys) = dma {
+        mode |= TM_DMA;
+        // One interrupt boundary covers 512 KiB, more than any transfer here.
+        block_size |= 7 << 12;
+        unsafe { wr32(mmio, SDHCI_DMA_ADDRESS, phys) };
+    }
+    unsafe {
+        wr16(mmio, SDHCI_BLOCK_SIZE, block_size);
+        wr16(mmio, SDHCI_BLOCK_SIZE + 2, blocks);
+        wr16(mmio, SDHCI_TRANSFER_MODE, mode);
+    }
+    let cmd = match (read, blocks > 1) {
+        (true, false) => CMD_READ_SINGLE,
+        (true, true) => CMD_READ_MULTIPLE,
+        (false, false) => CMD_WRITE_SINGLE,
+        (false, true) => CMD_WRITE_MULTIPLE,
+    };
+    // R1 with the data-present bit: without it no data phase follows.
+    send_cmd(mmio, cmd | CMD_HAS_DATA, addr, 1).is_some()
+}
+
+/// Read whole sectors through the buffer port.
+fn read_pio(mmio: u64, addr: u32, buf: &mut [u8]) -> bool {
+    let blocks = (buf.len() / 512) as u16;
+    let ok = start_transfer(mmio, addr, blocks, true, None)
+        && buf.chunks_exact_mut(512).all(|sector| {
+            if !wait_status(mmio, INT_BUFFER_READ_READY) {
+                return false;
+            }
+            for word in sector.chunks_exact_mut(4) {
+                word.copy_from_slice(&unsafe { rd32(mmio, SDHCI_BUFFER_DATA) }.to_le_bytes());
+            }
+            true
+        })
+        && wait_status(mmio, INT_TRANSFER_COMPLETE);
+    if !ok {
+        reset_lines(mmio);
+    }
+    ok
+}
+
+/// Write whole sectors through the buffer port.
+fn write_pio(mmio: u64, addr: u32, buf: &[u8]) -> bool {
+    let blocks = (buf.len() / 512) as u16;
+    let ok = start_transfer(mmio, addr, blocks, false, None)
+        && buf.chunks_exact(512).all(|sector| {
+            if !wait_status(mmio, INT_BUFFER_WRITE_READY) {
+                return false;
+            }
+            for word in sector.chunks_exact(4) {
+                let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                unsafe { wr32(mmio, SDHCI_BUFFER_DATA, word) };
+            }
+            true
+        })
+        && wait_status(mmio, INT_TRANSFER_COMPLETE);
+    if !ok {
+        reset_lines(mmio);
+    }
+    ok
+}
+
+/// Move whole sectors between the card and the DMA buffer.
+fn transfer_dma(mmio: u64, addr: u32, blocks: u16, read: bool, phys: u32) -> bool {
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    let ok = start_transfer(mmio, addr, blocks, read, Some(phys))
+        && wait_status(mmio, INT_TRANSFER_COMPLETE);
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    if !ok {
+        reset_lines(mmio);
+    }
+    ok
+}
+
+/// Allocate the DMA buffer, aligned so that no transfer meets a boundary.
+fn alloc_bounce() -> Option<u32> {
+    let phys = crate::memory::physical::alloc_contiguous(BOUNCE_PAGES * 2)?.as_u64();
+    let size = (BOUNCE_PAGES * 4096) as u64;
+    let phys = (phys + size - 1) & !(size - 1);
+    if phys + size > 1 << 32 {
+        return None;
+    }
+    for page in (phys..phys + size).step_by(4096) {
+        virtual_mem::map_page(VirtAddr::new(page), PhysAddr::new(page), 0x03);
+    }
+    Some(phys as u32)
+}
+
+/// Card address of a sector: blocks on SDHC/SDXC, bytes on SDSC.
+fn card_address(sd: &SdhciController, lba: u64) -> Option<u32> {
+    u32::try_from(if sd.card_sdhc { lba } else { lba * 512 }).ok()
 }
 
 // ── Public I/O functions (for blockdev override) ────────────────────────────
+
+/// The lock is held during a transfer, so keep one command short.
+const MAX_BLOCKS: usize = 128;
+const BOUNCE_PAGES: usize = MAX_BLOCKS * 512 / 4096;
 
 fn sdhci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     let guard = SDHCI_STATE.lock();
@@ -386,19 +447,31 @@ fn sdhci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
         return false;
     }
 
-    for i in 0..count {
-        let offset = (i as usize) * 512;
-        if offset + 512 > buf.len() {
+    let Some(buf) = buf.get_mut(..count as usize * 512) else {
+        return false;
+    };
+    let mut lba = lba as u64;
+    for part in buf.chunks_mut(MAX_BLOCKS * 512) {
+        let Some(addr) = card_address(sd, lba) else {
             return false;
-        }
-        let addr = if sd.card_sdhc {
-            lba + i
-        } else {
-            (lba + i) * 512
         };
-        if !read_sector_pio(sd.mmio, addr, &mut buf[offset..offset + 512]) {
+        let ok = match sd.bounce {
+            Some(phys) => {
+                let blocks = (part.len() / 512) as u16;
+                let ok = transfer_dma(sd.mmio, addr, blocks, true, phys);
+                if ok {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(phys as u64 as *const u8, part.as_mut_ptr(), part.len());
+                    }
+                }
+                ok
+            }
+            None => read_pio(sd.mmio, addr, part),
+        };
+        if !ok {
             return false;
         }
+        lba += (part.len() / 512) as u64;
     }
     true
 }
@@ -413,19 +486,27 @@ fn sdhci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
         return false;
     }
 
-    for i in 0..count {
-        let offset = (i as usize) * 512;
-        if offset + 512 > buf.len() {
+    let Some(buf) = buf.get(..count as usize * 512) else {
+        return false;
+    };
+    let mut lba = lba as u64;
+    for part in buf.chunks(MAX_BLOCKS * 512) {
+        let Some(addr) = card_address(sd, lba) else {
             return false;
-        }
-        let addr = if sd.card_sdhc {
-            lba + i
-        } else {
-            (lba + i) * 512
         };
-        if !write_sector_pio(sd.mmio, addr, &buf[offset..offset + 512]) {
+        let ok = match sd.bounce {
+            Some(phys) => {
+                unsafe {
+                    core::ptr::copy_nonoverlapping(part.as_ptr(), phys as u64 as *mut u8, part.len());
+                }
+                transfer_dma(sd.mmio, addr, (part.len() / 512) as u16, false, phys)
+            }
+            None => write_pio(sd.mmio, addr, part),
+        };
+        if !ok {
             return false;
         }
+        lba += (part.len() / 512) as u64;
     }
     true
 }
@@ -473,19 +554,12 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         wr8(mmio, SDHCI_POWER_CONTROL, 0x0F);
     } // SD Bus Power + 3.3V
 
-    // Clock: enable internal clock, wait stable, then enable SD clock
-    unsafe {
-        wr16(mmio, SDHCI_CLOCK_CONTROL, 0x0001); // Internal Clock Enable
-        for _ in 0..10_000 {
-            if rd16(mmio, SDHCI_CLOCK_CONTROL) & 0x0002 != 0 {
-                break;
-            } // Internal Clock Stable
-            core::hint::spin_loop();
-        }
-        // Set divider for ~400 kHz init clock (assume 48 MHz base: div=120 → 400 kHz)
-        let divider: u16 = 60; // Upper bits of 120
-        wr16(mmio, SDHCI_CLOCK_CONTROL, (divider << 8) | 0x0005); // Divider + Internal + SD Clock
-    }
+    // Identification runs at 400 kHz or less.
+    let field = (caps >> 8) & if version & 0xFF >= 2 { 0xFF } else { 0x3F };
+    let base_mhz = if field == 0 { 50 } else { field };
+    set_clock(mmio, base_mhz, 400);
+    // The card needs 74 clock cycles after power-up.
+    crate::arch::hal::delay_ms(2);
 
     // Enable interrupts
     unsafe {
@@ -506,6 +580,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
             card_sdhc: false,
             total_sectors: 0,
             disk_id: 10,
+            bounce: None,
         });
         crate::serial_println!("[OK] SDHCI controller ready (no card)");
         return true;
@@ -515,11 +590,21 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     match init_card(mmio) {
         Some((rca, is_sdhc, sectors)) => {
             let disk_id = 10u8; // Fixed disk ID for SD card
-            let total_sectors = if sectors > 0 {
-                sectors
-            } else {
-                16 * 1024 * 1024 / 512
-            }; // Default 16 MiB
+            let total_sectors = sectors;
+            set_clock(mmio, base_mhz, 25_000);
+
+            // The partition scan below already reads through this state.
+            *SDHCI_STATE.lock() = Some(SdhciController {
+                mmio,
+                irq,
+                card_rca: rca,
+                card_inserted: true,
+                card_sdhc: is_sdhc,
+                total_sectors,
+                disk_id,
+                // Capability bit 22: single-buffer DMA.
+                bounce: if caps & (1 << 22) != 0 { alloc_bounce() } else { None },
+            });
 
             // Register block device
             let mut sd_label = [0u8; 40];
@@ -547,16 +632,6 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
             super::blockdev::scan_and_register_partitions(disk_id);
             super::blockdev::auto_mount_removable(disk_id);
 
-            *SDHCI_STATE.lock() = Some(SdhciController {
-                mmio,
-                irq,
-                card_rca: rca,
-                card_inserted: true,
-                card_sdhc: is_sdhc,
-                total_sectors,
-                disk_id,
-            });
-
             crate::serial_println!(
                 "[OK] SDHCI: SD{} card ({} sectors, RCA={:#06x})",
                 if is_sdhc { "HC" } else { "SC" },
@@ -583,6 +658,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
                 card_sdhc: false,
                 total_sectors: 0,
                 disk_id: 10,
+                bounce: None,
             });
         }
     }

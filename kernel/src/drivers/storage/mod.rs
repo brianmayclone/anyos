@@ -19,6 +19,7 @@ pub mod network_nvme;
 pub mod network_iscsi;
 pub mod network_spec;
 pub mod network_block;
+mod sd_csd;
 pub mod sdhci;
 
 use crate::sync::spinlock::Spinlock;
