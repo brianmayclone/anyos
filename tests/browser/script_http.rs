@@ -120,6 +120,7 @@ fn repeated_gets_and_cache_bypasses() {
     static READS: AtomicUsize = AtomicUsize::new(0);
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", server.local_addr().unwrap());
+    let (prefix_tx, prefix_rx) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         for socket in server.incoming() {
             let mut socket = socket.unwrap();
@@ -146,6 +147,36 @@ fn repeated_gets_and_cache_bypasses() {
             }
             READS.fetch_add(1, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(5));
+            if let Some(case) = path.strip_prefix("/fixed/") {
+                if matches!(case, "te-duplicate" | "te-other") {
+                    let extra = if case == "te-duplicate" { "chunked" } else { "gzip" };
+                    write!(socket, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\ntransfer-encoding: {extra}\r\nConnection: close\r\n\r\n3\r\nabc\r\n0\r\n\r\n").unwrap();
+                    continue;
+                }
+                let length = match case {
+                    "huge" => "67108865",
+                    "invalid" => "5 bytes",
+                    "conflict" => "5\r\nContent-Length: 9",
+                    "same" => "5\r\nContent-Length: 5",
+                    "both" => "5\r\nTransfer-Encoding: chunked",
+                    "empty" => "0",
+                    _ => "5",
+                };
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n").unwrap();
+                if matches!(case, "ok" | "same" | "short" | "cancel") {
+                    socket.write_all(b"abc").unwrap();
+                    // The client must see progress before we release the tail.
+                    prefix_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                    if matches!(case, "ok" | "same") {
+                        socket.write_all(b"xy").unwrap();
+                    }
+                }
+                if case != "short" {
+                    socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    assert_eq!(socket.read(&mut [0]).unwrap(), 0, "client did not close {case}");
+                }
+                continue;
+            }
             if path.starts_with("/chunks/") {
                 socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").unwrap();
                 let bytes: &[u8] = match path {
@@ -366,6 +397,34 @@ fn repeated_gets_and_cache_bypasses() {
             assert_eq!(response.unwrap().body, b"abcxy");
         } else {
             assert!(response.is_none());
+        }
+    }
+    for path in [
+        "ok", "same", "short", "cancel", "huge", "invalid", "conflict", "both", "empty",
+        "te-duplicate", "te-other",
+    ] {
+        request.url = format!("{base}/fixed/{path}");
+        let before = count();
+        let mut seen = Vec::new();
+        let response = http::stream_request(&request, &mut |head, bytes| {
+            assert_eq!(head.status, 200);
+            assert!(head.body.is_empty());
+            if seen.is_empty() {
+                prefix_tx.send(()).unwrap();
+            }
+            seen.push(bytes.to_vec());
+            path != "cancel"
+        });
+        assert_eq!(count() - before, 1, "unexpected retry after {path}");
+        if matches!(path, "ok" | "same" | "short" | "cancel") {
+            assert!(!seen[0].is_empty() && b"abc".starts_with(&seen[0]));
+        } else {
+            assert!(seen.is_empty(), "unexpected data for {path}");
+        }
+        match path {
+            "ok" | "same" => assert_eq!(response.unwrap().body, b"abcxy"),
+            "empty" => assert!(response.unwrap().body.is_empty()),
+            _ => assert!(response.is_none(), "accepted {path}"),
         }
     }
     http::script_get(&format!("{base}/stop"));

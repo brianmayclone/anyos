@@ -1264,13 +1264,22 @@ fn fetch_inner(
             });
         }
 
-        // Only publish complete chunks of unencoded successful responses.
+        // Only publish validated prefixes of unencoded successful responses.
         // Never retry after publishing a prefix, even if the tail fails.
         let report_prefix = status == 200 && progress.is_some()
             && find_header_value(header_str, "content-encoding").is_none()
-            && find_header_value(header_str, "transfer-encoding")
-                .is_some_and(|s| s.eq_ignore_ascii_case("chunked"));
+            && (find_header_value(header_str, "transfer-encoding").is_some()
+                || find_header_value(header_str, "content-length").is_some());
+        // Coalesce small reads while delivering the first prefix immediately.
+        let mut reported = 0;
+        let mut last_report = 0;
         let mut report = |bytes: &[u8]| {
+            let now = anyos_std::sys::uptime_ms();
+            if reported != 0 && bytes.len() - reported < 16384 && now.wrapping_sub(last_report) < 16 {
+                return true;
+            }
+            last_report = now;
+            reported = bytes.len();
             if let Some(callback) = progress.as_mut() {
                 return callback(script_response(status, header_str, Vec::new()), bytes);
             }
@@ -1502,15 +1511,46 @@ fn read_response_body(
     if no_body {
         return Some((Vec::new(), trailing.is_empty() && !response_says_close(headers)));
     }
-    let chunked = match find_header_value(headers, "transfer-encoding") {
-        Some(value) if value.eq_ignore_ascii_case("chunked") => true,
-        Some(_) => return None,
-        None => false,
+    // This decoder only supports a single chunked coding. Do not ignore
+    // other codings specified on additional Transfer-Encoding lines.
+    let mut chunked = false;
+    for (name, value) in headers.lines().filter_map(|line| line.split_once(':')) {
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            if chunked || !value.trim().eq_ignore_ascii_case("chunked") {
+                return None;
+            }
+            chunked = true;
+        }
+    }
+    let length = if progress.is_some() {
+        // Do not publish bytes with conflicting or malformed framing.
+        let mut declared = None;
+        for (name, value) in headers.lines().filter_map(|line| line.split_once(':')) {
+            if name.eq_ignore_ascii_case("content-length") {
+                if chunked {
+                    return None;
+                }
+                for n in value.split(',').map(str::trim) {
+                    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+                        return None;
+                    }
+                    let n = n.parse::<u32>().ok()?;
+                    if declared.is_some_and(|other| other != n) || n as usize > MAX_STREAM_BODY {
+                        return None;
+                    }
+                    declared = Some(n);
+                }
+            }
+        }
+        declared
+    } else {
+        parse_content_length(headers)
     };
-    let length = parse_content_length(headers);
     let start = anyos_std::sys::uptime_ms();
     let raw = if chunked {
         read_chunked_body(sock, tls_handle, trailing, progress)
+    } else if let Some(report) = progress {
+        read_fixed_stream(sock, tls_handle, trailing, length? as usize, report)
     } else {
         let bytes = if let Some(handle) = tls_handle {
             read_body_tls(handle, trailing, length)
@@ -1533,6 +1573,51 @@ fn read_response_body(
         .decode_ms
         .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(decode_start));
     Some((body?, (chunked || length.is_some()) && !response_says_close(headers)))
+}
+
+const MAX_STREAM_BODY: usize = 64 << 20;
+
+/// The server may send the first bytes together with the headers. Pass them
+/// on before blocking for more, and require the entire body for completion.
+fn read_fixed_stream(
+    sock: u32,
+    tls_handle: Option<crate::tls::TlsHandle>,
+    initial: &[u8],
+    length: usize,
+    report: &mut dyn FnMut(&[u8]) -> bool,
+) -> Option<Vec<u8>> {
+    if initial.len() > length {
+        return None;
+    }
+    let mut body = Vec::with_capacity(length.min(65536));
+    body.extend_from_slice(initial);
+    let mut buf = [0; RECV_BUF_SIZE];
+    let mut retries = 0;
+    loop {
+        if !body.is_empty() && !report(&body) {
+            return None;
+        }
+        if body.len() == length {
+            return Some(body);
+        }
+        loop {
+            let n = recv_some(sock, tls_handle, &mut buf);
+            if n > 0 {
+                if n > length - body.len() {
+                    return None;
+                }
+                body.extend_from_slice(&buf[..n]);
+                retries = 0;
+                break;
+            }
+            // Match the transient TLS timeout tolerance of read_body_tls.
+            if tls_handle.is_none() || retries == 3 {
+                return None;
+            }
+            retries += 1;
+            anyos_std::process::sleep(50);
+        }
+    }
 }
 
 fn read_body(sock: u32, initial: &[u8], content_length: Option<u32>) -> Vec<u8> {
@@ -1622,8 +1707,6 @@ fn read_chunked_body(
     };
 
     let mut trailers = false;
-    let mut reported = 0;
-    let mut last_report = 0;
     loop {
         if cursor > 65536 {
             buf.drain(..cursor);
@@ -1654,7 +1737,7 @@ fn read_chunked_body(
         }
         // Cap deferred storage before receiving a declared chunk. The
         // decoder and the JS-visible MediaSource also cap stores at 64 MiB.
-        if progress.is_some() && body.len().checked_add(len)? > 64 << 20 {
+        if progress.is_some() && body.len().checked_add(len)? > MAX_STREAM_BODY {
             return None;
         }
         let end = cursor.checked_add(len)?;
@@ -1667,15 +1750,8 @@ fn read_chunked_body(
         }
         body.extend_from_slice(&buf[cursor..end]);
         if let Some(report) = progress.as_mut() {
-            // Coalesce tiny chunks into roughly one packet per JS poll
-            // while delivering the first one immediately.
-            let now = anyos_std::sys::uptime_ms();
-            if reported == 0 || body.len() - reported >= 16384 || now.wrapping_sub(last_report) >= 16 {
-                if !report(&body) {
-                    return None;
-                }
-                last_report = now;
-                reported = body.len();
+            if !report(&body) {
+                return None;
             }
         }
         cursor = next;
