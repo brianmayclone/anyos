@@ -416,12 +416,28 @@ fn append_method_name(payload: &mut Vec<u8>, name: &str) -> Option<()> {
     Some(())
 }
 
+// Both endpoints derive the callback identity and layout independently.
+// Never accept a callback IID or a second type library from the peer.
+fn callback_info(lib: &[u8], iid: &[u8; 16], [slot, index]: [u8; 2]) -> Option<Vec<u8>> {
+    let target = crate::sltg::parameter_iid(lib, iid, slot, usize::from(index))?;
+    let shape = crate::sltg::lookup_local(lib, &target)?;
+    let abi = crate::automation_abi::encode(&target, &shape.info)?;
+    let mut payload = target.to_vec();
+    payload.extend_from_slice(&abi);
+    Some(payload)
+}
+
 fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
-    // Operations 6, 11 and 12 read a library directly. Operation 7 alone may
-    // request a registered client file. No interface pointers cross this pipe.
-    let server = op != 7;
+    // Only 7 and 14 may request a registered client file. Callback operations
+    // 13 and 14 add a slot and parameter index after the parent IID.
+    let server = !matches!(op, 7 | 14);
     let mut iid = [0u8; 16];
     receive(&mut iid)?;
+    let mut selector = [0; 2];
+    let callback = matches!(op, 13 | 14);
+    if callback {
+        receive(&mut selector)?;
+    }
     let len = if server {
         if !(32..=1024 * 1024).contains(&size) {
             return Err(INVALID);
@@ -475,7 +491,9 @@ fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
     } else {
         crate::typelib::resource(&data).ok_or(INVALID)?
     };
-    let abi = if op == 12 {
+    let abi = if callback {
+        callback_info(lib, &iid, selector)
+    } else if op == 12 {
         local_type_info(lib, &iid)
     } else if op == 11 && lib.starts_with(b"SLTG") {
         crate::automation_abi::encode_sltg_local(&iid, lib)
@@ -501,11 +519,11 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     receive(&mut header)?;
     let op = u16::from_le_bytes(header[..2].try_into().unwrap());
     let units = u16::from_le_bytes(header[2..4].try_into().unwrap()) as usize;
-    if units > 8192 || (matches!(op, 3 | 12) && units != 0) {
+    if units > 8192 || (matches!(op, 3 | 12..=14) && units != 0) {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if matches!(op, 6 | 7 | 11 | 12) && units == 0 {
+    if matches!(op, 6 | 7 | 11..=14) && units == 0 {
         return automation(response, size, op);
     }
     let drive = crate::config::WxeConfig::defaults().drive_c;

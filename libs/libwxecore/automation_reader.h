@@ -42,8 +42,8 @@ static int automation_file(unsigned input, unsigned output) {
 #endif
 
 static int read_automation_metadata(const void *iid, unsigned op, void *target, unsigned capacity,
-                                    const Byte *resource, unsigned len) {
-    int server = op != 7;
+                                    const Byte *resource, unsigned len, const Byte *selector) {
+    int server = op != 7 && op != 14;
     unsigned in[2], out[2];
     if (server && (!resource || len < 32 || len > 1024 * 1024)) return 0;
     if (WxePipe(in, 0x10)) return 0;
@@ -57,7 +57,8 @@ static int read_automation_metadata(const void *iid, unsigned op, void *target, 
     CloseHandle(out[1]);
     const unsigned header[2] = {op, len};
     int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof header) &&
-        send_bytes(in[1], iid, 16) && send_bytes(in[1], resource, len);
+        send_bytes(in[1], iid, 16) &&
+        (!selector || send_bytes(in[1], selector, 2)) && send_bytes(in[1], resource, len);
     unsigned size = 0;
 #ifdef _M_IX86
     unsigned requested = 0;
@@ -94,7 +95,8 @@ static int read_automation_metadata(const void *iid, unsigned op, void *target, 
     return (int)size;
 }
 
-int wxe_automation_read(const void *iid, int server, void *target, unsigned capacity) {
+static int read_broker_metadata(const void *iid, int server, void *target, unsigned capacity,
+                                const Byte *selector) {
     if (!iid || !target || !capacity) return 0;
     unsigned len = 0;
     const Byte *resource = NULL;
@@ -110,13 +112,27 @@ int wxe_automation_read(const void *iid, int server, void *target, unsigned capa
 #endif
 #ifdef _M_X64
     Byte *owned = NULL;
-    if (!resource) resource = owned = server_library(&len);
+    if (!resource && !selector) resource = owned = server_library(&len);
 #endif
-    int result = read_automation_metadata(iid, server ? 6u : 7u, target, capacity, resource, len);
+    unsigned op = selector ? (server ? 13u : 14u) : (server ? 6u : 7u);
+    int result = read_automation_metadata(iid, op, target, capacity, resource, len, selector);
 #ifdef _M_X64
     free(owned);
 #endif
     return result;
+}
+
+int wxe_automation_read(const void *iid, int server, void *target, unsigned capacity) {
+    return read_broker_metadata(iid, server, target, capacity, NULL);
+}
+
+int wxe_callback_read(const void *iid, int server, unsigned slot, unsigned index,
+                      void *target, unsigned capacity) {
+    // Broker metadata has at most 64 slots and eight parameters per method.
+    if (slot < 7 || slot >= 64 || index >= 8 || capacity <= 16) return 0;
+    const Byte selector[2] = {(Byte)slot, (Byte)index};
+    int n = read_broker_metadata(iid, server, target, capacity, selector);
+    return n > 16 ? n : 0;
 }
 
 #ifdef _M_IX86
@@ -125,13 +141,13 @@ int wxe_automation_read(const void *iid, int server, void *target, unsigned capa
 int wxe_type_metadata(const void *iid, void *target, unsigned capacity) {
     unsigned len = 0;
     const Byte *resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
-    return read_automation_metadata(iid, 12u, target, capacity, resource, len);
+    return read_automation_metadata(iid, 12u, target, capacity, resource, len, NULL);
 }
 
 int wxe_automation_read_local(const void *iid, void *target, unsigned capacity) {
     if (!iid || !target || !capacity) return 0;
     unsigned len = 0;
     const Byte *resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
-    return read_automation_metadata(iid, 11u, target, capacity, resource, len);
+    return read_automation_metadata(iid, 11u, target, capacity, resource, len, NULL);
 }
 #endif

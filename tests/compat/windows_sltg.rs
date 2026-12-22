@@ -213,3 +213,52 @@ fn void_valid_only_as_result_or_behind_pointer() {
     w(&mut b, BODY + 52, 0x4080 | 24);
     assert!(sltg::lookup(&b, &IID).is_none());
 }
+
+#[test]
+fn local_input_interface_uses_its_own_reference_table() {
+    // ITest inherits IDispatch and takes itself as the second argument.
+    let mut b = fixture();
+    b.extend(br"*\G{00020430-0000-0000-C000-000000000046}#1.0#");
+    let len = (b.len() - LIB) as u32;
+    d(&mut b, 36, len);
+    let mut table = vec![0; 79 + 16];
+    table[0] = 0xdf;
+    d(&mut table, 68, 16);
+    for value in [br"*\R11*#4".as_slice(), br"*\Rffff*#0"] {
+        table.extend((value.len() as u16).to_le_bytes());
+        table.extend(value);
+    }
+    table.push(0xdf);
+    let mut base = vec![0; 22];
+    w(&mut base, 0, 0x4a);
+    w(&mut base, 2, 0xffff);
+    w(&mut b, BODY + 2, 44);
+    w(&mut b, BODY + 14, 66);
+    w(&mut b, BODY + 50, 74);
+    w(&mut b, BODY + 52, 0xe1d);
+    w(&mut b, BODY + 54, 4);
+    w(&mut b, TAIL + 4, 1);
+    w(&mut b, TAIL + 8, 22);
+    d(&mut b, BODY - 4, 78);
+    d(&mut b, TYPE + 2, 34);
+    d(&mut b, TYPE + 10, (34 + table.len()) as u32);
+    d(&mut b, 44, (LIB - TYPE + table.len() + base.len()) as u32);
+    let arg = BODY + 52 + table.len() + base.len();
+    b.splice(BODY..BODY, base);
+    b.splice(TYPE + 34..TYPE + 34, table);
+    let resolve = |b: &[u8]| sltg::parameter_iid(b, &IID, 7, 1);
+    assert_eq!(resolve(&b), Some(IID));
+    assert!(sltg::lookup_local(&b, &IID).unwrap().results.is_empty());
+    assert_eq!(sltg::parameter_iid(&b, &IID, 7, 0), None);
+    assert_eq!(sltg::parameter_iid(&b, &IID, 8, 1), None);
+    assert_eq!(sltg::parameter_iid(&b, &IID, 7, usize::MAX), None);
+    for href in [0, 1, 5, 8, 0xfffc] {
+        w(&mut b, arg + 2, href);
+        assert_eq!(resolve(&b), None);
+    }
+    w(&mut b, arg + 2, 4);
+    for vt in [29, 0x4e1d, 0x8e1d, 0xe03] {
+        w(&mut b, arg, vt);
+        assert_eq!(resolve(&b), None);
+    }
+}

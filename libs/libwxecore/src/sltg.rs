@@ -77,7 +77,7 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
     }
     let library = directory(image)?;
     let entry = library.find(iid)?;
-    Some(decode(entry, library.names, &mut Vec::new())?.0)
+    Some(decode(entry, library.names, &mut References::default())?.0)
 }
 
 struct Entry<'a> {
@@ -210,10 +210,18 @@ fn directory(image: &[u8]) -> Option<Library<'_>> {
     })
 }
 
+// Resolve only the requested edge. In particular an unrelated VT_USERDEFINED
+// argument may be a record or enum and must not break retval lookup.
+#[derive(Default)]
+struct References {
+    input: Option<(u8, usize)>,
+    matches: Vec<(u16, u16)>,
+}
+
 fn decode<'a>(
     entry: &Entry<'a>,
     names: &'a [u8],
-    results: &mut Vec<(u16, u16)>,
+    refs: &mut References,
 ) -> Option<(TypeInfo<'a>, Option<u16>)> {
     let block = entry.block;
     let offset = entry.offset;
@@ -249,7 +257,7 @@ fn decode<'a>(
             return None;
         }
         info.vtable_slots = bytes / 4;
-        info.methods = methods(body, tail, names, bytes, results)?;
+        info.methods = methods(body, tail, names, bytes, refs)?;
         // Local proxies require one unambiguous base. Keep plain lookup
         // usable for readers that only require the declared methods.
         if word(tail, 4)? == 1
@@ -269,7 +277,7 @@ fn methods<'a>(
     tail: &[u8],
     names: &'a [u8],
     bytes: u16,
-    results: &mut Vec<(u16, u16)>,
+    refs: &mut References,
 ) -> Option<Vec<Method<'a>>> {
     let count = word(tail, 0)? as usize;
     if count > 2048 || count * 22 > body.len() {
@@ -342,9 +350,18 @@ fn methods<'a>(
             if i >= params - optional {
                 item.flags |= 16
             }
-            if item.flags == 10 && item.pointers == 2 && item.vt == 29 {
-                if let Some(slot) = slot {
-                    results.push((slot, href?));
+            if let Some(slot) = slot {
+                let requested = match refs.input {
+                    None => item.flags == 10 && item.pointers == 2,
+                    Some((method, index)) => {
+                        slot == u16::from(method)
+                            && usize::from(i) == index
+                            && item.flags == 1
+                            && item.pointers == 1
+                    }
+                };
+                if item.vt == 29 && requested {
+                    refs.matches.push((slot, href?));
                 }
             }
             arguments.push(item);
@@ -488,6 +505,25 @@ impl<'a> Library<'a> {
 /// Flatten only the local vtable, leaving process-wire lookup unchanged.
 /// Validate every link and slot range before combining declarations.
 pub fn lookup_local<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<Local<'a>> {
+    resolve_local(image, iid, None)
+}
+
+/// Resolve a required [in] interface pointer by vtable slot and zero-based
+/// declaration index. The reference belongs to the declaring interface's
+/// block even when the requested slot is inherited.
+pub fn parameter_iid(image: &[u8], iid: &[u8; 16], slot: u8, index: usize) -> Option<[u8; 16]> {
+    let local = resolve_local(image, iid, Some((slot, index)))?;
+    match local.results.as_slice() {
+        [(_, target)] => Some(*target),
+        _ => None,
+    }
+}
+
+fn resolve_local<'a>(
+    image: &'a [u8],
+    iid: &[u8; 16],
+    input: Option<(u8, usize)>,
+) -> Option<Local<'a>> {
     let library = directory(image)?;
     let mut entry = library.find(iid)?;
     let mut seen = Vec::new();
@@ -499,7 +535,10 @@ pub fn lookup_local<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<Local<'a>> {
             return None;
         }
         seen.push(entry.iid);
-        let mut refs = Vec::new();
+        let mut refs = References {
+            input,
+            matches: Vec::new(),
+        };
         let (info, base) = decode(entry, library.names, &mut refs)?;
         let slots = info.vtable_slots;
         let first = (slots as usize).checked_sub(info.methods.len())?;
@@ -513,7 +552,7 @@ pub fn lookup_local<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<Local<'a>> {
         {
             return None;
         }
-        for (slot, href) in refs {
+        for (slot, href) in refs.matches {
             if href % 4 != 0 {
                 return None;
             }
