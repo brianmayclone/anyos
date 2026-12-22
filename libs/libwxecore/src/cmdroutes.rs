@@ -417,6 +417,7 @@ const CMD_IMPORTS: &[(&str, &[&str])] = &[
         "FreeEnvironmentStringsW",
         "SetEnvironmentVariableW",
         "SetEnvironmentStringsW",
+        "SearchPathA",
         "SearchPathW",
         "ExpandEnvironmentStringsW",
         "SetCurrentDirectoryW",

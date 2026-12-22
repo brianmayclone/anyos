@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Put any ordinary file at C:\Case.Name in the disposable guest.
+// Put ordinary files at C:\Case.Name and C:\Café\Case.Name in the disposable guest.
 #include <stdint.h>
 typedef uint16_t W;
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned __stdcall SearchPathW(const W *, const W *, const W *, unsigned, W *, W **);
+IMPORT unsigned __stdcall SearchPathA(const char *, const char *, const char *, unsigned, char *, char **);
+IMPORT unsigned __stdcall GetACP(void);
 IMPORT unsigned __stdcall GetLastError(void);
 IMPORT __declspec(noreturn) void __stdcall ExitProcess(unsigned);
 static int same(const W *a, const W *b) {
@@ -13,6 +15,55 @@ static int same(const W *a, const W *b) {
     }
     return *a == *b;
 }
+static int same_a(const char *a, const char *b) {
+    if (!a) return 0;
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+static void check_ansi(const char *list, const char *full, unsigned required, unsigned base) {
+    char out[512], *part = 0;
+    if (SearchPathA(list, "Case", ".Name", 0, 0, &part) != required)
+        ExitProcess(base);
+    out[0] = 'Z';
+    if (SearchPathA(list, "Case", ".Name", required - 1, out, &part) != required || out[0] != 'Z')
+        ExitProcess(base + 1);
+    // lpFilePart counts bytes, even after a multibyte directory component.
+    out[required] = '!';
+    if (SearchPathA(list, "Case", ".Name", required, out, &part) != required - 1 ||
+        out[required] != '!' || out[required - 1] || !same_a(out, full))
+        ExitProcess(base + 2);
+    if (part != out + required - sizeof("Case.Name") || !same_a(part, "Case.Name"))
+        ExitProcess(base + 3);
+    if (SearchPathA("C:\\Windows", full, ".exe", sizeof out, out, 0) != required - 1 ||
+        !same_a(out, full)) ExitProcess(base + 4);
+}
+
+static void ansi(void) {
+    char out[512], *part = 0;
+    static const char list[] = "C:\\Missing;C:\\;";
+    static const char full[] = "C:\\Case.Name";
+    check_ansi(list, full, sizeof full, 10);
+    if (SearchPathA(list, "Windows", 0, sizeof out, out, 0) || GetLastError() != 2)
+        ExitProcess(15);
+    if (!SearchPathA(0, "kernel32", ".dll", sizeof out, out, &part) || !same_a(part, "kernel32.dll"))
+        ExitProcess(16);
+    if (SearchPathA(0, "does-not-exist-WXE", ".exe", sizeof out, out, 0) || GetLastError() != 2)
+        ExitProcess(17);
+    if (SearchPathA(list, "", 0, sizeof out, out, 0) || GetLastError() != 87)
+        ExitProcess(18);
+    if (GetACP() == 65001) {
+        static const char path[] = "C:\\Caf\xc3\xa9\\Case.Name";
+        check_ansi("C:\\Caf\xc3\xa9", path, sizeof path, 20);
+    } else if (GetACP() == 1252) {
+        static const char path[] = "C:\\Caf\xe9\\Case.Name";
+        check_ansi("C:\\Caf\xe9", path, sizeof path, 20);
+    } else ExitProcess(19);
+}
+
 void mainCRTStartup(void) {
     static const W list[] = L"C:\\Missing;C:\\;";
     static const W full[] = L"C:\\Case.Name";
@@ -34,5 +85,6 @@ void mainCRTStartup(void) {
         ExitProcess(6);
     if (SearchPathW(0, L"does-not-exist-WXE", L".exe", 512, out, 0) || GetLastError() != 2)
         ExitProcess(7);
+    ansi();
     ExitProcess(0);
 }

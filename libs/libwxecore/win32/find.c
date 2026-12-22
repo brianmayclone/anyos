@@ -313,6 +313,45 @@ u32 WIN(SearchPathW, 24) SearchPathW(const u16 *list, const u16 *name, const u16
     return found && found >= cap ? found + 1 : found;
 }
 
+// The return value and the file-part offset are measured in ACP bytes.
+// Do not modify either caller output for a sizing query or short buffer.
+u32 WIN(SearchPathA, 24) SearchPathA(const char *list, const char *name, const char *ext,
+                                     u32 cap, char *out, char **part) {
+    if (!name || !*name || (cap && !out)) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t heap = GetProcessHeap();
+    u16 *wide = HeapAlloc(heap, 0, 4 * PATH_CAP * sizeof(u16));
+    if (!wide) {
+        SetLastError(8);
+        return 0;
+    }
+    u16 *dirs = wide + PATH_CAP, *file = dirs + PATH_CAP, *suffix = file + PATH_CAP;
+    u32 result = 0;
+    if (MultiByteToWideChar(0, 0, name, -1, file, PATH_CAP) &&
+        (!list || MultiByteToWideChar(0, 0, list, -1, dirs, PATH_CAP)) &&
+        (!ext || MultiByteToWideChar(0, 0, ext, -1, suffix, PATH_CAP))) {
+        u32 n = SearchPathW(list ? dirs : NULL, file, ext ? suffix : NULL, PATH_CAP, wide, NULL);
+        if (n && n < PATH_CAP) {
+            int bytes = WideCharToMultiByte(0, 0, wide, n + 1, NULL, 0, NULL, NULL);
+            if (bytes > 0 && (u32)bytes > cap) result = bytes;
+            else if (bytes > 0 && WideCharToMultiByte(0, 0, wide, n + 1, out, bytes, NULL, NULL)) {
+                result = bytes - 1;
+                if (part) {
+                    char *p = out + result;
+                    while (p > out && !separator((unsigned char)p[-1])) --p;
+                    *part = p;
+                }
+            }
+        }
+    }
+    u32 error = GetLastError();
+    HeapFree(heap, 0, wide);
+    if (!result) SetLastError(error == 122 ? 206 : error);
+    return result;
+}
+
 typedef struct {
     u16 src[PATH_CAP], dst[PATH_CAP], temporary[260];
     unsigned char data[BLOCK];
