@@ -445,7 +445,9 @@ impl JsRuntime {
         }
         let ready = update.frames.ready_state(update.position_ms, event);
         let mut previous = 0;
+        let mut was_paused = true;
         if let Some(video) = self.element_wrappers.get(&(id as i64)) {
+            was_paused = !matches!(video.get_property("paused"), JsValue::Bool(false));
             previous = video.get_property("readyState").to_number() as u8;
             update.frames.apply(video);
             video.set_property(
@@ -478,6 +480,11 @@ impl JsRuntime {
             if previous < threshold && ready >= threshold {
                 self.dispatch_event(dom, id, name, &EventData::None);
             }
+        }
+        // Starting and resuming playback clear paused. A decoder that
+        // becomes ready again after buffering only emits playing.
+        if event == VideoEvent::Playing && was_paused {
+            self.dispatch_event(dom, id, "play", &EventData::None);
         }
         let name = match event {
             VideoEvent::Playing => "playing",
@@ -556,6 +563,30 @@ mod tests {
         assert!(page.video_muted(id));
         page.execute_js(&[String::from("v.muted=false")]);
         assert_eq!(page.video_volume(id), 0.5);
+    }
+
+    #[test]
+    fn play_event_precedes_playing_only_on_a_paused_transition() {
+        let mut page = WebView::new(256, 200);
+        page.set_html_no_js("<video src='clip.webm'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from(r#"
+            var v = document.querySelector("video");
+            v.addEventListener("play", () => console.log("play", v.paused));
+            v.addEventListener("playing", () => console.log("playing"));
+            v.addEventListener("pause", () => console.log("pause", v.paused));
+            v.play();
+        "#)]);
+        let id = page.take_video_commands()[0].0;
+        for event in [VideoEvent::Playing, VideoEvent::Playing, VideoEvent::Paused, VideoEvent::Playing] {
+            page.queue_video_update(VideoUpdate {
+                id, event, position_ms: 20, duration_ms: 6000, frames: VideoFrames::default(),
+            });
+            let mut worker = page.take_js_execution_state().unwrap();
+            worker.run_timers_with_budget(5, 8);
+            page.finish_js_execution_state(worker);
+        }
+        assert_eq!(page.js_console().join(" "), "play false playing playing pause true play false playing");
     }
 
     #[test]
