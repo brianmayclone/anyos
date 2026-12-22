@@ -357,7 +357,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
         result.entry
     );
 
-    if inherited.is_none() {
+    // A Windows creator has already passed its block, adapted to the child's
+    // architecture. Copying its variables again would undo that.
+    if !windows_parent {
         super::inherit_environment(pd_phys);
     }
     super::apply_spawn_stdio(tid, stdio);
