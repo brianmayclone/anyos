@@ -15,7 +15,7 @@ fn run(body: &str, script: &str) -> String {
 fn svg_markup_becomes_elements_with_their_xml_names() {
     assert_eq!(
         run(
-            "<body><div id=a></div><svg id=s viewBox='0 0 9 9'><title>tip</title><defs><linearGradient id=g/></defs>\
+            "<body><div id=a></div><svg id=s viewBox='0 0 9 9'><title>tip</title><defs><linearGradient id=g /></defs>\
              <g><path d='M0 0'/><rect width=3 /></g><foreignObject><div>html</div></foreignObject></svg><p id=after>x</p></body>",
             r#"const s=at('s');
             console.log([...s.querySelectorAll('g,path,rect,linearGradient')].map(n=>n.localName).join());

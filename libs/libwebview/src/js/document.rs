@@ -485,6 +485,10 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         );
         hash_prop.value = JsValue::String(hash.into());
         borrowed.properties.insert("hash".into(), hash_prop);
+        borrowed.set_hidden(
+            "toString".into(),
+            native_fn("toString", |vm, _| vm.current_this.get_property("href")),
+        );
     }
     obj.set(String::from("location"), loc);
 

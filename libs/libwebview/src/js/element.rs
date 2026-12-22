@@ -1404,13 +1404,21 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
         // URL attributes preserve the literal spelling for getAttribute,
         // while the IDL property resolves against the document.
         let raw = if stored.is_undefined() {
-            read_attribute(vm, this_node_id(vm), "src")
+            super::live_attribute(vm, this_node_id(vm), "src")
         } else {
             stored
         };
         return match raw {
-            JsValue::String(value) => JsValue::String(super::http::resolve_request_url(vm, &value).into()),
+            JsValue::String(value) => JsValue::String(super::window::reflect_url(vm, &value).into()),
             _ => JsValue::String(String::new().into()),
+        };
+    }
+    if name == "href" {
+        let id = this_node_id(vm);
+        let raw = if stored.is_undefined() { super::live_attribute(vm, id, "href") } else { stored };
+        return match raw {
+            JsValue::Undefined | JsValue::Null => JsValue::String(String::new().into()),
+            value => JsValue::String(super::window::reflect_url(vm, &value.to_js_string()).into()),
         };
     }
     if !stored.is_undefined() {
@@ -1425,7 +1433,7 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
         "outerHTML" => JsValue::String(crate::js::read_outer_html(vm, this_node_id(vm)).into()),
         "contentWindow" => vm.get_global("window"),
         "contentDocument" => vm.get_global("document"),
-        _ => match read_attribute(vm, this_node_id(vm), reflected_attribute_name(&name)) {
+        _ => match super::live_attribute(vm, this_node_id(vm), reflected_attribute_name(&name)) {
             JsValue::String(s) => JsValue::String(s),
             _ => JsValue::String(String::new().into()),
         },
@@ -1436,11 +1444,14 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     reflected_set(vm, args, vm.current_property_name.clone().into())
 }
 
+/// Properties whose only state is the content attribute.
+fn is_attribute_only(name: &str) -> bool {
+    matches!(name, "id" | "dir" | "placeholder" | "src" | "srcdoc" | "href" | "name" | "type"
+        | "alt" | "target" | "rel" | "title" | "lang" | "content" | "httpEquiv")
+}
+
 pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if name == "src" {
-        super::media::source::attach(vm, &value.to_js_string());
-    }
     if matches!(name.as_str(), "noModule" | "async" | "loop") {
         if name == "async" {
             vm.current_this.delete_property("__forceAsync");
@@ -1455,8 +1466,9 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
     if name == "className" {
         return el_set_attribute(vm, &[JsValue::String("class".into()), value]);
     }
-    if matches!(name.as_str(), "id" | "dir" | "placeholder") {
-        return el_set_attribute(vm, &[JsValue::String(name.into()), value]);
+    if is_attribute_only(&name) {
+        let attribute = JsValue::String(reflected_attribute_name(&name).into());
+        return el_set_attribute(vm, &[attribute, value]);
     }
     if matches!(name.as_str(), "data" | "nodeValue" | "textContent" | "innerText")
         && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 3 | 8)
@@ -1538,10 +1550,6 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
                 queue_attribute(bridge, nid, reflected_attribute_name(&name).into(), value.to_js_string());
             }
         }
-    }
-
-    if name == "src" {
-        prepare_connected_script(vm);
     }
     JsValue::Undefined
 }
@@ -1871,7 +1879,17 @@ pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.current_this.set_property("disabled".into(), JsValue::Bool(true));
     }
     let old = super::live_attribute(vm,nid,&name);
-    let value = arg_string(args, 1);
+    let value = match args.get(1) {
+        Some(object @ JsValue::Object(_)) => {
+            // Such as a URL or a TrustedScriptURL.
+            let text = vm.to_primitive_for_op(object.clone(), "string");
+            if vm.pending_exception.is_some() {
+                return JsValue::Undefined;
+            }
+            text.to_js_string()
+        }
+        _ => arg_string(args, 1),
+    };
     if name.eq_ignore_ascii_case("src") {
         super::media::source::attach(vm, &value);
     }
@@ -4082,8 +4100,18 @@ fn el_get_client_rects(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
-fn el_to_string(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::from("[object HTMLElement]").into())
+fn el_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let this = vm.current_this.clone();
+    // Links stringify to their address (HTMLHyperlinkElementUtils).
+    if matches!(this.get_property("localName").to_js_string().as_str(), "a" | "area") {
+        return vm.get_property_invoking_getter(&this, "href");
+    }
+    let interface = vm.get_property_with_proto(&this, "constructor").get_property("name");
+    let interface = match interface {
+        JsValue::String(name) if !name.is_empty() => name.into(),
+        _ => String::from("HTMLElement"),
+    };
+    JsValue::String(alloc::format!("[object {interface}]").into())
 }
 
 // ── ParentNode: prepend / append / replaceChildren (W3C DOM §4.2.6) ──

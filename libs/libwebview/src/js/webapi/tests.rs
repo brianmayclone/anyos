@@ -69,3 +69,20 @@ fn images_report_their_state() {
     assert!(out.contains("false,0,0|false,0,0|true,0,0"), "{out}");
     assert!(out.contains("true,3,2|true,0,0|true,0,0"), "{out}");
 }
+
+#[test]
+fn addresses_turn_into_strings() {
+    let out = run(r#"
+        const a = document.createElement('a'); a.href = 'https://site.test/x?y=1';
+        console.log('A', new URL(window.location).origin, String(location) === location.href, Object.keys(location).includes('toString'));
+        console.log('B', new URL(a).search, '' + a, String(document.getElementById('p')));
+        a.setAttribute('href', '../z#k'); const empty = document.createElement('a');
+        console.log('C', a.href, a.getAttribute('href'), a.pathname, '[' + empty.href + ']');
+        a.href = new URL('/obj', location); a.rel = 'x'; a.removeAttribute('rel');
+        console.log('D', a.getAttribute('href'), '[' + a.rel + ']');
+    "#);
+    assert!(out.contains("C https://site.test/z#k ../z#k /z []"), "{out}");
+    assert!(out.contains("D https://site.test/obj []"), "{out}");
+    assert!(out.contains("A https://site.test true false"), "{out}");
+    assert!(out.contains("B ?y=1 https://site.test/x?y=1 [object HTML"), "{out}");
+}

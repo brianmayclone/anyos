@@ -536,12 +536,12 @@ fn read_attr_value(bytes: &[u8], pos: &mut usize) -> String {
         }
         val
     } else {
-        // Unquoted value — until whitespace, >, or /
+        // Unquoted value — until whitespace or >. A slash belongs to it
+        // (HTML, 13.2.5.38), as in src=https://example.org/a.js.
         let mut val = String::new();
         while *pos < bytes.len()
             && !is_ws(bytes[*pos])
             && bytes[*pos] != b'>'
-            && bytes[*pos] != b'/'
         {
             if bytes[*pos] == b'&' {
                 *pos += 1;
@@ -554,7 +554,6 @@ fn read_attr_value(bytes: &[u8], pos: &mut usize) -> String {
                 while *pos < bytes.len()
                     && !is_ws(bytes[*pos])
                     && bytes[*pos] != b'>'
-                    && bytes[*pos] != b'/'
                     && bytes[*pos] != b'&'
                 {
                     *pos += 1;
@@ -1458,6 +1457,8 @@ mod entity_tests {
             ("'x?b=1&ampersand&note=a&or;'", "x?b=1&ampersand&note=a∨"),
             ("x?foo=1&or=w&lang=en", "x?foo=1&or=w&lang=en"),
             ("'&copy &amp; &#38; &#x26;'", "© & & &"),
+            ("https://site.test/a/b.js?x=1&y=/ defer", "https://site.test/a/b.js?x=1&y=/"),
+            ("/z>text", "/z"),
         ] {
             assert_eq!(super::read_attr_value(attr.as_bytes(), &mut 0), expected);
         }

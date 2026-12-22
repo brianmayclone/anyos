@@ -2899,6 +2899,16 @@ fn win_url_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     url::create(vm, &reference, base.as_deref())
 }
 
+/// The value of an attribute that reflects a URL: resolved against the
+/// document base, or the literal text when it does not parse.
+pub(super) fn reflect_url(vm: &mut Vm, raw: &str) -> String {
+    let record = url::Record::parse(raw, None).or_else(|| {
+        let base = super::document::base_uri(vm, &[]).to_js_string();
+        url::Record::parse(raw, url::Record::parse(&base, None).as_ref())
+    });
+    record.map_or_else(|| String::from(raw), |record| record.href())
+}
+
 mod codec;
 use codec::{win_text_decoder, win_text_encoder};
 
