@@ -226,9 +226,17 @@ unsafe extern "win64" fn interrupt_info(_: u64, handle: u64, out: *mut u8) {
     set(out, 0x30, 1u8);
 }
 unsafe extern "win64" fn queue_create(
-    _: u64, device: u64, _config: u64, attributes: *const u8, out: *mut u64,
+    _: u64, device: u64, config: *const u8, attributes: *const u8, out: *mut u64,
 ) -> u32 {
-    let result = create(Kind::Queue, attributes, device);
+    let queue = alloc::boxed::Box::new(super::wdfusb::Queue::new(config));
+    let result = create(Kind::Queue(queue), attributes, device);
+    if let Ok(handle) = result {
+        let s = &mut host().state().usb;
+        s.queues.push(handle);
+        if field::<u8>(config, 0x0d) != 0 && device == host().state().device {
+            s.default = handle;
+        }
+    }
     match result {
         // The driver may pass no address for its default queue.
         Ok(_) if out.is_null() => OK,

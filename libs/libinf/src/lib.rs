@@ -13,18 +13,23 @@ pub const WINDOWS: (u32, u32, u32) = (10, 0, 19041);
 /// Largest file that is read. Vendor files reach three megabytes.
 pub const LIMIT: usize = 8 << 20;
 
-/// A PCI device
+/// A device on the PCI bus or on USB
 #[derive(Clone, Copy, Debug)]
 pub struct Hardware {
+    pub usb: bool,
     pub vendor: u16,
     pub device: u16,
     /// Vendor and device of the board
     pub subsystem: Option<[u16; 2]>,
-    pub revision: u8,
+    pub revision: u16,
 }
 impl Hardware {
     /// Identifiers from the most exact to the most general one
     fn ids(&self) -> Vec<String> {
+        if self.usb {
+            let own = format!("USB\\VID_{:04X}&PID_{:04X}", self.vendor, self.device);
+            return [format!("{}&REV_{:04X}", own, self.revision), own].into();
+        }
         let own = format!("PCI\\VEN_{:04X}&DEV_{:04X}", self.vendor, self.device);
         let mut all = Vec::new();
         if let Some([vendor, device]) = self.subsystem {
@@ -87,7 +92,11 @@ fn decode(bytes: &[u8]) -> String {
 /// Quick test in one pass, so that most files need no parsing
 pub fn mentions(bytes: &[u8], devices: &[Hardware]) -> bool {
     let step = if bytes.starts_with(&[0xff, 0xfe]) { 2 } else { 1 };
-    let pattern = b"VEN_????&DEV_????";
+    [(b"VEN_????&DEV_????", false), (b"VID_????&PID_????", true)].iter().any(|(pattern, usb)| {
+        devices.iter().any(|d| d.usb == *usb) && names(bytes, step, *pattern, *usb, devices)
+    })
+}
+fn names(bytes: &[u8], step: usize, pattern: &[u8; 17], usb: bool, devices: &[Hardware]) -> bool {
     let Some(last) = bytes.len().checked_sub(pattern.len() * step) else { return false };
     let hex = |at: usize| {
         (0..4).try_fold(0u16, |n, i| {
@@ -102,7 +111,7 @@ pub fn mentions(bytes: &[u8], devices: &[Hardware]) -> bool {
                 .enumerate()
                 .all(|(k, c)| *c == b'?' || bytes[i + k * step].eq_ignore_ascii_case(c))
             && matches!((hex(i + 4 * step), hex(i + 13 * step)), (Some(v), Some(d))
-                if devices.iter().any(|h| (h.vendor, h.device) == (v, d)))
+                if devices.iter().any(|h| (h.usb, h.vendor, h.device) == (usb, v, d)))
     })
 }
 /// The part of a line in front of a comment
@@ -335,7 +344,8 @@ impl Inf {
         for (key, value) in defaults.into_iter().chain(direct) {
             store(&mut setup.values, key, value);
         }
-        // The service that belongs to the device, or the only one
+        // The service that belongs to the device, a filter, or the only one
+        let filters = self.filters(&format!("{}.hw", main));
         let services = format!("{}.services", main);
         let mut chosen: Option<(bool, String, String)> = None;
         for (key, value) in self.lines(&services).filter_map(pair) {
@@ -344,13 +354,21 @@ impl Inf {
             }
             let entry = self.fields(value);
             let [name, flags, section, ..] = entry.as_slice() else { continue };
-            let own = number(flags).unwrap_or(0) & 2 != 0;
+            let filter = filters.iter().any(|f| f.eq_ignore_ascii_case(name));
+            let own = number(flags).unwrap_or(0) & 2 != 0 || filter;
             if chosen.as_ref().is_none_or(|(c, _, _)| own && !c) {
                 chosen = Some((own, name.clone(), section.clone()));
             }
         }
         let (_, service, section) = chosen?;
         setup.service = service;
+        for (key, value) in self.lines(&section).filter_map(pair) {
+            if key.eq_ignore_ascii_case("addreg") {
+                for list in self.fields(value) {
+                    self.parameters(&list, &mut setup.values);
+                }
+            }
+        }
         setup.image = file_name(&self.value(&section, "servicebinary")?).into();
         if setup.image.is_empty() {
             return None;
@@ -359,6 +377,39 @@ impl Inf {
             setup.files.insert(0, setup.image.clone());
         }
         Some(setup)
+    }
+    /// Drivers below the one of the device, from the hardware section
+    fn filters(&self, section: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for (key, value) in self.lines(section).filter_map(pair) {
+            if !key.eq_ignore_ascii_case("addreg") {
+                continue;
+            }
+            for list in self.fields(value) {
+                for line in self.lines(&list) {
+                    let entry = self.fields(line);
+                    if entry.get(2).is_some_and(|n| n.eq_ignore_ascii_case("lowerfilters")) {
+                        found.extend(entry.into_iter().skip(4));
+                    }
+                }
+            }
+        }
+        found
+    }
+    /// Settings of the service itself
+    fn parameters(&self, section: &str, values: &mut Vec<(String, String)>) {
+        for line in self.lines(section) {
+            let entry = self.fields(line);
+            let [root, key, name, flags, value, ..] = entry.as_slice() else { continue };
+            if root.eq_ignore_ascii_case("hkr") && key.eq_ignore_ascii_case("parameters") {
+                let numeric = number(flags).unwrap_or(0) & 0x1_0001 == 0x1_0001;
+                match number(value).filter(|_| numeric) {
+                    Some(n) => store(values, name.clone(), format!("{}", n)),
+                    None if !numeric => store(values, name.clone(), value.clone()),
+                    None => {}
+                }
+            }
+        }
     }
     fn copied(&self, list: &str, files: &mut Vec<String>) {
         let mut add = |name: &str| {

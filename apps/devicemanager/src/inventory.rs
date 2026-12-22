@@ -165,10 +165,11 @@ fn hardware(devices: &mut Vec<Device>) {
             class: p.class,
         });
         d.board = Some(libinf::Hardware {
+            usb: false,
             vendor: p.vendor,
             device: p.product,
             subsystem: p.subsystem,
-            revision: p.revision,
+            revision: p.revision.into(),
         });
         if d.binding.problem() {
             d.add(

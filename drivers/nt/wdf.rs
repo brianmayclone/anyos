@@ -11,7 +11,7 @@ use super::{
     interrupt::{self, Message},
     kernel,
     memory::{self, Run},
-    ndis, objects, wdi,
+    ndis, objects, usb, wdfusb, wdi,
     storport::{field, set},
 };
 use crate::{
@@ -65,6 +65,7 @@ pub(super) struct State {
     resources: u64,
     pub(super) cx: cx::State,
     pub(super) wdi: super::wdinic::State,
+    pub(super) usb: wdfusb::State,
 }
 pub(super) struct Host {
     pub(super) domain: &'static Domain,
@@ -136,7 +137,13 @@ pub(super) enum Kind {
     Dma { longest: usize },
     Target,
     Key,
-    Queue,
+    Queue(Box<wdfusb::Queue>),
+    Request(Box<wdfusb::Request>),
+    Collection(Vec<u64>),
+    Usb,
+    /// Position in the list of the device
+    UsbInterface(usize),
+    Pipe(Box<wdfusb::Pipe>),
     Call { run: u64, block: u64 },
     /// Blocks of one size, with the attributes of their objects
     Pool { bytes: usize, inner: [u8; 0x38] },
@@ -151,8 +158,16 @@ pub(super) struct Object {
     contexts: Vec<(u64, u64)>,
     cleanup: Vec<u64>,
     destroy: Vec<u64>,
+    /// References beside the one that deleting takes away
+    held: u32,
+    deleted: bool,
 }
 const MAGIC: u32 = 0x4657_444b;
+impl Object {
+    pub(super) fn children(&self) -> &[u64] {
+        &self.children
+    }
+}
 
 /// The object behind a handle
 pub(super) fn object(handle: u64) -> &'static mut Object {
@@ -161,6 +176,8 @@ pub(super) fn object(handle: u64) -> &'static mut Object {
         && handle % core::mem::align_of::<Object>() as u64 == 0
         && unsafe { (&raw const (*p).magic).read_volatile() } == MAGIC;
     if !valid {
+        crate::serial_println!("NT driver: {:#x} is no framework handle", handle);
+        context::show_callers();
         context::abandon("driver passed an invalid framework handle");
     }
     unsafe { &mut *p }
@@ -207,6 +224,8 @@ pub(super) unsafe fn create(kind: Kind, attributes: *const u8, parent: u64) -> R
         contexts: Vec::new(),
         cleanup: Vec::new(),
         destroy: Vec::new(),
+        held: 0,
+        deleted: false,
     });
     add_context(&mut o, attributes)?;
     let handle = Box::into_raw(o) as u64;
@@ -232,15 +251,37 @@ pub(super) unsafe fn delete(handle: u64) {
     }
     dispose(handle);
 }
+pub(super) fn hold(handle: u64) {
+    object(handle).held += 1;
+}
+/// Give a reference back. The last one frees a deleted object.
+pub(super) unsafe fn let_go(handle: u64) {
+    let o = object(handle);
+    o.held = o.held.saturating_sub(1);
+    if o.deleted && o.held == 0 {
+        dispose_rest(handle);
+    }
+}
 unsafe fn dispose(handle: u64) {
+    if core::mem::replace(&mut object(handle).deleted, true) {
+        return;
+    }
     for f in core::mem::take(&mut object(handle).cleanup) {
         call!(f, handle);
     }
     for child in core::mem::take(&mut object(handle).children) {
         dispose(child);
     }
+    if object(handle).held == 0 {
+        dispose_rest(handle);
+    }
+}
+unsafe fn dispose_rest(handle: u64) {
     for f in core::mem::take(&mut object(handle).destroy) {
         call!(f, handle);
+    }
+    if matches!(object(handle).kind, Kind::Request(_) | Kind::Queue(_) | Kind::Pipe(_)) {
+        wdfusb::dropped(host(), handle);
     }
     let s = host().state();
     for list in [&mut s.interrupts, &mut s.calls, &mut s.timers] {
@@ -777,6 +818,9 @@ fn functions() -> Vec<usize> {
         439 => nothing,
     );
     super::wdfio::fill(&mut t);
+    if usb::is(&host().device) {
+        wdfusb::fill(&mut t);
+    }
     t
 }
 unsafe extern "win64" fn bind(_driver: u64, _path: u64, info: *mut u8, out: *mut u64) -> u32 {
@@ -903,7 +947,7 @@ unsafe fn serve(h: &'static Host, context: &Context) -> bool {
             }
         }
     }
-    busy | super::system::run_timers(h.domain, context)
+    busy | wdfusb::serve(h, context) | super::system::run_timers(h.domain, context)
 }
 /// Timers and calls of the framework on the service thread of another driver
 /// model
@@ -944,20 +988,45 @@ fn failed(what: &str, status: u64) -> Result<(), String> {
 }
 /// Runs on the control thread after DriverEntry, inside the gate.
 pub(super) fn control(h: &'static Host) -> String {
-    let started = unsafe { start(h).and_then(|_| cx::start(h)) };
+    let started = unsafe {
+        start(h).and_then(|_| match h.state().usb.engine {
+            Some(engine) => usb::bring_up(h, engine).map(|_| super::running()),
+            None => cx::start(h),
+        })
+    };
     if let Err(why) = started {
         h.domain.stop();
         return why;
     }
     while !h.domain.dead() {
-        unsafe { cx::control(h) };
+        if h.state().usb.engine.is_none() {
+            unsafe { cx::control(h) };
+        }
         context::outside(|| context::pause(5));
     }
     "device stopped".into()
 }
+/// No resources and no interrupts: the bus does the work.
+unsafe fn start_usb(h: &'static Host, pnp: &[u64; 18]) -> Result<(), String> {
+    let device = h.state().device;
+    let page = Run::new(4096).ok_or("not enough memory")?;
+    let list = page.ptr as u64 + 8;
+    core::mem::forget(page);
+    let resources = || create(Kind::Resources { list, count: 0 }, core::ptr::null(), device);
+    let raw = resources().map_err(|_| "not enough memory")?;
+    let translated = resources().map_err(|_| "not enough memory")?;
+    failed("preparing the hardware", call!(pnp[5], device, raw, translated))?;
+    failed("powering up", call!(pnp[1], device, 5))?;
+    failed("starting requests", call!(pnp[9], device))?;
+    if wdfusb::begin() { Ok(()) } else { Err("no thread for requests".into()) }
+}
 unsafe fn start(h: &'static Host) -> Result<(), String> {
     let p = &h.device;
-    pci::bus_master(p, true);
+    if usb::is(p) {
+        h.state().usb.engine = Some(usb::attach(p, h.domain).ok_or("device is gone")?);
+    } else {
+        pci::bus_master(p, true);
+    }
     SERVICE.lock().push(h);
     if scheduler::spawn_worker(service, 60, "nt_wdf") == 0 {
         SERVICE.lock().retain(|s| !core::ptr::eq(*s, h));
@@ -976,6 +1045,9 @@ unsafe fn start(h: &'static Host) -> Result<(), String> {
     let device = h.state().device;
     let Kind::Device { pnp, .. } = object(device).kind else { return Err("no device".into()) };
 
+    if usb::is(p) {
+        return start_usb(h, &pnp);
+    }
     let wanted = interrupt::available(p);
     if let Some((messages, map)) = interrupt::enable(p, &h.domain.line, wanted) {
         h.state().messages = messages;

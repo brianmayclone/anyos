@@ -266,6 +266,11 @@ extern "C" fn crashed() -> ! {
     abandon("exception in driver code")
 }
 
+/// Where in the driver the present call comes from
+pub(super) fn show_callers() {
+    let here = 0u64;
+    show_calls(&raw const here as u64);
+}
 /// Addresses in driver code on the stack, nearest call first. Some may be
 /// leftovers of earlier calls.
 fn show_calls(rsp: u64) {

@@ -54,8 +54,8 @@ ServiceBinary = %12%\other.sys
 Maker = "Test ""Maker"" Inc."
 Card = "Card, fast"
 "#;
-fn hw(device: u16, subsystem: Option<[u16; 2]>, revision: u8) -> Hardware {
-    Hardware { vendor: 0x1234, device, subsystem, revision }
+fn hw(device: u16, subsystem: Option<[u16; 2]>, revision: u16) -> Hardware {
+    Hardware { usb: false, vendor: 0x1234, device, subsystem, revision }
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn finds_devices_in_vendor_packages() {
     for line in list.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let n = |i: usize| u16::from_str_radix(f[i], 16).unwrap();
-        let hw = Hardware { vendor: n(1), device: n(2), subsystem: Some([n(3), n(4)]), revision: 1 };
+        let hw = Hardware { usb: false, vendor: n(1), device: n(2), subsystem: Some([n(3), n(4)]), revision: 1 };
         let bytes = fs::read(Path::new(&folder).join(f[0])).unwrap();
         assert!(mentions(&bytes, &[hw]), "{line}");
         let inf = Inf::parse(&bytes).unwrap();
@@ -207,4 +207,18 @@ fn checks_vendor_catalogs() {
         let drivers = all.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sys")));
         println!("{name}: {} catalogs, inf {}, drivers {:?}", good.len(), covered(&inf), drivers.map(|p| covered(p)).collect::<Vec<_>>());
     }
+}
+
+#[test]
+fn finds_a_filter_for_a_usb_device() {
+    let text = "[Version]\nSignature=\"$WINDOWS NT$\"\n[Manufacturer]\n%M%=R,NTamd64\n[R.NTamd64]\n\"Radio\"=I, USB\\VID_13D3&PID_3617\n[I.NT]\nCopyFiles=C\n[C]\na.sys\nfw.dat\n[I.NT.HW]\nAddReg=F\n[F]\nHKR,,LowerFilters,0x00010000,flt\n[I.NT.Services]\nAddService=tool,0x800,T\nAddService=flt,,S\n[T]\nServiceBinary=%13%\\t.exe\n[S]\nServiceBinary=%13%\\a.sys\nAddReg=P\n[P]\nHKR,Parameters,Power,0x00010001,1\n[Strings]\nM=\"R\"\n";
+    let radio = Hardware { usb: true, vendor: 0x13d3, device: 0x3617, subsystem: None, revision: 0 };
+    let card = Hardware { usb: false, ..radio };
+    assert!(mentions(text.as_bytes(), &[radio]) && !mentions(text.as_bytes(), &[card]));
+    let inf = Inf::parse(text.as_bytes()).unwrap();
+    assert!(inf.find(&card).is_none());
+    let setup = inf.setup(&inf.find(&radio).unwrap()).unwrap();
+    assert_eq!((setup.service.as_str(), setup.image.as_str()), ("flt", "a.sys"));
+    assert_eq!(setup.files, ["a.sys", "fw.dat"]);
+    assert_eq!(setup.values, [("Power".into(), "1".into())]);
 }

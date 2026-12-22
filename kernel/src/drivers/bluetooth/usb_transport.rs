@@ -24,6 +24,8 @@ struct Adapter {
     input_active: bool,
     host: ControllerType,
     started: bool,
+    /// End of the time in which a driver may load the firmware
+    patience: Option<u32>,
     port: u8,
     address: u8,
     interface: u8,
@@ -33,6 +35,51 @@ struct Adapter {
     toggle: u8,
     command_active: bool,
     hci: Controller,
+}
+
+/// Way to an adapter: through its Windows driver if it has one
+mod link {
+    use crate::drivers::{
+        nt::usb::{self as driver, State},
+        usb::{xhci, SetupPacket},
+    };
+    type Result<T> = core::result::Result<T, &'static str>;
+    pub(super) fn driven(addr: u8) -> bool {
+        driver::state(addr) != State::None
+    }
+    pub(super) fn poll_in(addr: u8, ep: u8, buf: &mut [u8]) -> Result<usize> {
+        match driver::state(addr) {
+            State::None => xhci::poll_in(addr, ep, buf),
+            _ => driver::poll_in(addr, ep, buf),
+        }
+    }
+    /// The next packet of an event, or a whole one through a driver
+    pub(super) fn event(addr: u8, ep: super::UsbEndpoint, buf: &mut [u8]) -> Result<usize> {
+        match driver::state(addr) {
+            State::None => xhci::poll_in(addr, ep.address, &mut buf[..ep.max_packet_size as usize]),
+            _ => driver::poll_in(addr, ep.address, buf),
+        }
+    }
+    pub(super) fn control_out(addr: u8, setup: &SetupPacket, data: &[u8]) -> Result<()> {
+        match driver::state(addr) {
+            State::None => xhci::class_control_out(addr, setup, data),
+            _ => driver::control_out(addr, setup, data),
+        }
+    }
+    pub(super) fn bulk_out(addr: u8, ep: u8, data: &[u8]) -> Result<()> {
+        match driver::state(addr) {
+            State::None => xhci::class_bulk_out(addr, ep, data),
+            _ => driver::bulk_out(addr, ep, data),
+        }
+    }
+}
+/// Another way to the adapter: begin with a reset of it.
+pub(crate) fn restart(address: u8) {
+    if let Some(a) = ADAPTER.lock().as_mut().filter(|a| a.address == address) {
+        a.release();
+        a.started = false;
+        a.hci = Controller::new(get_ticks());
+    }
 }
 
 static ADAPTER: Spinlock<Option<Adapter>> = Spinlock::new(None);
@@ -130,6 +177,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         input_active: false,
         host: dev.controller,
         started: false,
+        patience: None,
         port: dev.port,
         address: dev.address,
         interface: iface.number,
@@ -294,6 +342,10 @@ fn poll_controller() {
     else {
         return;
     };
+    // Its driver loads the firmware first.
+    if crate::drivers::nt::usb::state(addr) == crate::drivers::nt::usb::State::Starting {
+        return;
+    }
     let result = if host == ControllerType::Xhci {
         poll_xhci(addr, ep).and_then(|_| poll_acl(addr))
     } else {
@@ -327,7 +379,7 @@ fn poll_controller() {
 // Release ADAPTER before acquiring the xHCI controller or waiting on EP0.
 fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
     let mut event = [0; 1024];
-    let n = xhci::poll_in(addr, ep.address, &mut event[..ep.max_packet_size as usize])?;
+    let n = link::event(addr, ep, &mut event)?;
     let mut command = [0; 25];
     let setup = {
         let mut slot = ADAPTER.lock();
@@ -341,6 +393,7 @@ fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
         if !a.started {
             a.hci = Controller::new(now);
             a.started = true;
+            a.patience = link::driven(addr).then(|| now.wrapping_add(30 * TICK_HZ));
         }
         a.hci.receive(&event[..n], now)?;
         a.check_deadlines(now)?;
@@ -360,7 +413,7 @@ fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
         }
     };
     let n = setup.w_length as usize;
-    let result = xhci::class_control_out(addr, &setup, &command[..n]);
+    let result = link::control_out(addr, &setup, &command[..n]);
     for byte in &mut command {
         unsafe { core::ptr::write_volatile(byte, 0) }
     }
@@ -389,7 +442,7 @@ fn poll_acl(addr: u8) -> Result<(), &'static str> {
         (a.acl_in, a.acl_out)
     };
     let mut buf = [0; 1024];
-    let n = xhci::poll_in(addr, rx, &mut buf)?;
+    let n = link::poll_in(addr, rx, &mut buf)?;
     let outgoing = {
         let mut slot = ADAPTER.lock();
         let Some(a) = slot.as_mut() else {
@@ -427,12 +480,12 @@ fn poll_acl(addr: u8) -> Result<(), &'static str> {
         (cmd, media)
     };
     if let (Some(pkt), _) = outgoing {
-        xhci::class_bulk_out(addr, tx, &pkt[..4 + pkt[2] as usize])?
+        link::bulk_out(addr, tx, &pkt[..4 + pkt[2] as usize])?
     } else if let (_, Some((handle, cid))) = outgoing {
         let mut packet = [0; super::hci::ssp::avdtp::MTU + 8];
         let n = output::send(handle, cid, &mut packet)?;
         if n != 0 {
-            xhci::class_bulk_out(addr, tx, &packet[..n])?
+            link::bulk_out(addr, tx, &packet[..n])?
         } else if let Some(link) = ADAPTER
             .lock()
             .as_mut()
@@ -467,7 +520,11 @@ impl Adapter {
                 // removal or transport failure clears the discovery cache.
             }
         }
-        if self.hci.expired(now, TICK_HZ) {
+        if self.hci.state == State::Ready {
+            self.patience = None;
+        }
+        let waits = self.patience.is_some_and(|end| (end.wrapping_sub(now) as i32) > 0);
+        if !waits && self.hci.expired(now, TICK_HZ) {
             return Err("timeout");
         }
         Ok(())

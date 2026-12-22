@@ -192,8 +192,11 @@ pub fn register_device(mut dev: UsbDevice) {
     if dev.interfaces.iter().any(|i| i.sensor_query.is_some()) {
         synaptics::wake();
     }
+    let added = dev.clone();
     devices.push(dev);
     super::hotplug::publish(change);
+    drop(devices);
+    super::nt::usb::arrived(&added);
 }
 
 /// Validate the USB DFU runtime interface's functional descriptor. Runtime
@@ -366,6 +369,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         if controller == ControllerType::Ohci { ohci::disconnect(dev.address); }
         audio::disconnect(&dev);
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
+        super::nt::usb::gone(&dev);
         crate::serial_verbose_println!(
             "  USB: removed device {} (port {}, {:04x}:{:04x})",
             dev.address,

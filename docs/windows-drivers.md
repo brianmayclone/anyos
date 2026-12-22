@@ -375,3 +375,25 @@ from Microsoft or vendors without such a license stay out.
   filters, are out of scope.
 - A driver that works on Windows 11 may still fail here. Support is recorded
   per driver and version in the [catalog](driver-compatibility.md).
+
+## Bluetooth adapters on USB
+
+Vendor drivers for Bluetooth are filters. In Windows they sit between the USB
+bus and the Bluetooth driver of Microsoft, load the firmware and pass all
+requests on. In anyOS
+
+- `drivers/nt/usb.rs` is the bus below: it runs their transfers with the USB
+  core of anyOS, and it sends them the requests of the anyOS Bluetooth stack in
+  the format of Windows (URB). The order matters: descriptors, configuration,
+  then several waiting requests for events. The Realtek driver starts to load
+  its firmware when it sees the third one.
+- `drivers/nt/wdfusb.rs` has the framework objects for that: requests, queues,
+  collections, USB device, interfaces and pipes.
+- `kernel/src/drivers/bluetooth/usb_transport.rs` goes through the driver if
+  there is one. If the driver fails, it uses the adapter directly.
+
+Verified with the unmodified Realtek driver 18.4032 and the physical RTL8922A
+radio (13D3:3617), started without firmware: firmware loaded, adapter ready
+after 3.5 seconds, search for devices runs to its end. Pairing through a driver
+is not verified yet. Adapters need an xHCI controller. Drivers without the
+framework (Intel, MediaTek, Qualcomm, Broadcom) are not supported yet.

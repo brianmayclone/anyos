@@ -1021,8 +1021,18 @@ fn endpoint_dci(address: u8) -> ResultHC<usize> {
 /// No DMA ever targets a caller's stack. Disable Slot retires the endpoint's
 /// private page and ring together, even across disconnect during a NAK.
 pub(crate) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> {
+    let len = buf.len();
+    poll_input(dev, endpoint, len, buf, true).map(|n| n.unwrap_or(0))
+}
+/// Like `poll_in`, but asks for the next input only when called again.
+pub(crate) fn poll_once(dev: u8, endpoint: u8, len: usize, buf: &mut [u8]) -> ResultHC<Option<usize>> {
+    poll_input(dev, endpoint, len, buf, false)
+}
+fn poll_input(
+    dev: u8, endpoint: u8, len: usize, buf: &mut [u8], again: bool,
+) -> ResultHC<Option<usize>> {
     let dci = endpoint_dci(endpoint)?;
-    if dci & 1 == 0 || buf.is_empty() || buf.len() > 4096 {
+    if dci & 1 == 0 || len == 0 || len > buf.len() || buf.len() > 4096 {
         return Err("xHCI: invalid input request");
     }
     let mut guard = XHCI_CTRL.lock();
@@ -1048,8 +1058,8 @@ pub(crate) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> 
     }
     let page = ring.rx_page.as_ref().unwrap();
     let n = match ring.receive {
-        Receive::Idle => 0,
-        Receive::Waiting { .. } => return Ok(0),
+        Receive::Idle => None,
+        Receive::Waiting { .. } => return Ok(None),
         Receive::Failed => return Err("xHCI: input transfer failed"),
         Receive::Ready(n) => {
             if n > buf.len() {
@@ -1058,17 +1068,21 @@ pub(crate) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> 
             unsafe {
                 core::ptr::copy_nonoverlapping(page.ptr(), buf.as_mut_ptr(), n);
             }
-            n
+            Some(n)
         }
     };
+    if n.is_some() && !again {
+        ring.receive = Receive::Idle;
+        return Ok(n);
+    }
     let at = ring.submit(&[Trb {
         param: page.0,
-        status: buf.len() as u32,
+        status: len as u32,
         ctrl: TRB_NORMAL << 10 | TRB_ISP | TRB_IOC,
     }]);
     ring.receive = Receive::Waiting {
         trb: at,
-        bytes: buf.len(),
+        bytes: len,
     };
     ctrl.doorbell(id, dci as u32);
     Ok(n)

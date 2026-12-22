@@ -17,8 +17,10 @@ mod storport;
 mod support;
 mod system;
 mod trace;
+pub(crate) mod usb;
 mod wdf;
 mod wdfio;
+mod wdfusb;
 mod wdi;
 mod wdinic;
 
@@ -50,11 +52,22 @@ fn place(p: &PciDevice) -> Place {
 }
 fn hardware(p: &PciDevice) -> libinf::Hardware {
     libinf::Hardware {
+        usb: usb::is(p),
         vendor: p.vendor_id,
         device: p.device_id,
-        subsystem: p.subsystem,
-        revision: p.revision_id,
+        subsystem: p.subsystem.filter(|_| !usb::is(p)),
+        revision: match p.subsystem {
+            Some([revision, _]) if usb::is(p) => revision,
+            _ => p.revision_id.into(),
+        },
     }
+}
+
+/// Everything that a package can be for
+fn hardware_list() -> Vec<PciDevice> {
+    let mut all = pci::devices();
+    all.extend(usb::devices());
+    all
 }
 
 #[derive(Clone)]
@@ -212,7 +225,7 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let units = Remappers::new(acpi);
     let idle = units.as_ref().is_some_and(|u| u.idle());
     let mut units = units.map(Remappers::into_owned);
-    let devices = pci::devices();
+    let devices = hardware_list();
     let wanted: Vec<_> = devices.iter().filter_map(|p| Some((p, choose(p)?))).collect();
     if !idle || (!wanted.is_empty() && !safe_to_start()) {
         let why = match idle {
@@ -235,6 +248,12 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     }
 }
 fn launch(package: Package, p: &PciDevice) -> bool {
+    if usb::is(p) {
+        usb::claim(p);
+        report(p, "starting".into());
+        JOBS.lock().push((package, p.clone()));
+        return scheduler::spawn_worker(worker, 60, "nt_driver") != 0;
+    }
     let taken = hal::bound_pci_devices().iter().any(|b| place(b) == place(p));
     // A built-in driver that works keeps its device unless the user decided
     // otherwise. One that left the device alone gives way.
@@ -263,7 +282,7 @@ fn launch(package: Package, p: &PciDevice) -> bool {
 pub(crate) fn activate(at: Place) -> u32 {
     const NONE: u32 = (-19i32) as u32;
     const LATER: u32 = (-95i32) as u32;
-    let Some(p) = pci::devices().into_iter().find(|p| place(p) == at) else { return NONE };
+    let Some(p) = hardware_list().into_iter().find(|p| place(p) == at) else { return NONE };
     if !READY.load(core::sync::atomic::Ordering::Acquire) {
         return LATER;
     }
@@ -273,6 +292,17 @@ pub(crate) fn activate(at: Place) -> u32 {
     // Without a package only a Windows driver has to go.
     if package.is_none() && !windows {
         return NONE;
+    }
+    if usb::is(&p) {
+        if windows {
+            unplugged(&p);
+            context::pause(100);
+            usb::release(&p);
+        }
+        return match package {
+            Some(package) if !launch(package.clone(), &p) => LATER,
+            _ => 0,
+        };
     }
     if crate::drivers::network::iwl_wifi::uses(&p) {
         return LATER;
@@ -348,7 +378,7 @@ fn packages() -> Vec<Package> {
     if let Some(known) = PACKAGES.lock().as_ref() {
         return known.clone();
     }
-    let devices = pci::devices();
+    let devices = hardware_list();
     let mut found = Vec::new();
     for e in vfs::read_dir(FOLDER).unwrap_or_default() {
         let folder = alloc::format!("{}/{}", FOLDER, e.name);
@@ -486,6 +516,10 @@ fn release() {
         index.map(|i| running.swap_remove(i))
     };
     if let Some(Running { device, replaced, .. }) = device {
+        if usb::is(&device) {
+            usb::release(&device);
+            return context::leave();
+        }
         // Whatever state the driver left behind, the next one starts afresh.
         if !pci::reset(&device, context::pause) {
             pci::bus_master(&device, false);

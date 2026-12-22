@@ -65,10 +65,11 @@ fn devices() -> Result<Vec<Device>> {
                 class: p.class,
             },
             board: libinf::Hardware {
+                usb: false,
                 vendor: p.vendor,
                 device: p.product,
                 subsystem: p.subsystem,
-                revision: p.revision,
+                revision: p.revision.into(),
             },
         })
         .collect())
