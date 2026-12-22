@@ -5872,6 +5872,39 @@ impl WebView {
         })
     }
 
+    // JS builds subtrees at the arena tail, even when mounting them near the
+    // start of the page. A progressive cascade limited to the parser prefix
+    // would otherwise leave them display:none until the next scroll upgrade.
+    fn mounted_outside_cascade(
+        &self, dom: &dom::Dom, first_new: usize, changes: &[js::DomMutation],
+    ) -> bool {
+        use js::DomMutation::*;
+        let Some(limit) = self.style_budget_for_document(dom) else { return false };
+        // Also cover a detached subtree assembled during an earlier event.
+        let moved = changes.iter().filter_map(|change| {
+            let id = match change {
+                AppendChild { child_id, .. } => child_id,
+                InsertBefore { new_child_id, .. } | ReplaceChild { new_child_id, .. } => new_child_id,
+                _ => return None,
+            };
+            self.js_runtime.resolve_style_node(*id).filter(|&id| id >= limit && id < first_new)
+        });
+        (first_new.max(limit)..dom.nodes.len()).chain(moved).any(|id| {
+            let Some(parent) = dom.get(id).parent else { return false };
+            if parent >= limit || self.node_bounds(parent).is_none() {
+                return false;
+            }
+            match &dom.get(id).node_type {
+                dom::NodeType::Comment(_) => false,
+                dom::NodeType::Text(text) => !text.trim().is_empty(),
+                dom::NodeType::Element { tag, .. } => !matches!(
+                    tag, dom::Tag::Script | dom::Tag::Style | dom::Tag::Link
+                        | dom::Tag::Meta | dom::Tag::Template
+                ),
+            }
+        })
+    }
+
     fn flush_pending_mutations(&mut self, dom: &mut dom::Dom) -> MutationImpact {
         self.title_dirty |= self.js_runtime.mutations.iter().any(|change| matches!(change,
             js::DomMutation::SetTextContent { .. } | js::DomMutation::AppendChild { .. }
@@ -5904,6 +5937,11 @@ impl WebView {
         let id_map = self.js_runtime.apply_mutations(dom);
         let impact = if self.deferred_full_layout_pending && self.inserted_dialog(dom, first_new, &pending_mutations) {
             self.clear_deferred_layout_state();
+            MutationImpact::LayoutRestyle
+        } else if self.mounted_outside_cascade(dom, first_new, &pending_mutations) {
+            // Styles are indexed by arena ID. Retain the pixel layout budget
+            // while resolving through the newly mounted descendant IDs.
+            self.deferred_style_node_budget = dom.nodes.len();
             MutationImpact::LayoutRestyle
         } else {
             impact

@@ -2339,3 +2339,37 @@ fn float_placement_skips_tall_exclusions_and_allows_oversized_content() {
         </style><section><div><div id=tall></div></div><div id=wide></div></section>"#);
     assert_eq!(rect(&page, "wide"), (0, 14000, 400, 12));
 }
+
+#[test]
+fn late_carousel_in_the_styled_prefix_does_not_wait_for_scroll() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}p{{height:10px;margin:0}}.slide{{width:140px;height:80px}}</style><body><div id='mount'></div>{}</body>",
+        "<p></p>".repeat(2400)
+    ));
+    let budget = view.deferred_style_node_budget;
+    assert!(budget > 0 && budget < view.dom().unwrap().nodes.len());
+    view.execute_js(&[String::from(r#"
+        const track = document.createElement('div');
+        const slide = document.createElement('div');
+        slide.className = 'slide';
+        slide.id = 'slide';
+        track.appendChild(slide);
+        document.body.appendChild(document.createElement('script'));
+    "#)]);
+    assert_eq!(view.deferred_style_node_budget, budget);
+    view.execute_js(&[String::from("document.getElementById('mount').appendChild(track);")]);
+    assert_eq!(rect(&view, "slide"), (0, 0, 140, 80));
+    assert!(view.deferred_full_layout_pending, "offscreen layout remains budgeted");
+}
+
+#[test]
+fn new_markup_in_the_styled_prefix_gets_its_styles_immediately() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}p{{height:10px;margin:0}}#new{{width:40px;height:12px}}</style><body><div id='mount'></div>{}</body>",
+        "<p></p>".repeat(2400)
+    ));
+    view.execute_js(&[String::from("document.getElementById('mount').innerHTML = '<div id=new></div>';")]);
+    assert_eq!(rect(&view, "new"), (0, 0, 40, 12));
+}
