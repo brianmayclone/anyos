@@ -78,7 +78,8 @@ does not invalidate a verified save or extraction.
 ## Regression run
 
 On 22 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
-repeated a short check with 67 applications at `e7578b872`: install through
+repeated a short check with 67 applications at `e7578b872` and again with
+the window management change `39bc81a29`: install through
 LXE APT, open, watch for crashes and close. The guests used four KVM vCPUs,
 standard VGA without 3D and 3 GiB or 8 GiB RAM. This does not repeat the
 workflows above.
@@ -91,7 +92,10 @@ workflows above.
 
 QTerminal asked for confirmation before closing. Godot, KiCad, Blender,
 Kdenlive, Minetest and MATE Terminal closed without a crash report, but the
-launcher returned status 1. Not covered: 3D acceleration, sound and
+launcher returned status 1. Firefox, Thunderbird, Blender and LibreOffice now
+fill the work area unscaled. [`store_lxe.py`](../../tests/compat/store_lxe.py)
+installed LibreOffice Calc through App Store, then saved, reopened and
+recalculated a sheet. Not covered: 3D acceleration, sound and
 applications outside this list.
 
 ## Editors and archives
