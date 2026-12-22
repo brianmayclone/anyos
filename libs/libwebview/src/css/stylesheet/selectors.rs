@@ -268,8 +268,9 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Visited => PseudoClass::Visited,
         CssPseudoClassAst::FirstChild => PseudoClass::FirstChild,
         CssPseudoClassAst::LastChild => PseudoClass::LastChild,
-        CssPseudoClassAst::NthChild(n) => PseudoClass::NthChild(*n),
-        CssPseudoClassAst::NthLastChild(n) => PseudoClass::NthLastChild(*n),
+        CssPseudoClassAst::Nth(nth) => PseudoClass::Nth(*nth),
+        CssPseudoClassAst::OnlyChild => PseudoClass::OnlyChild,
+        CssPseudoClassAst::OnlyOfType => PseudoClass::OnlyOfType,
         CssPseudoClassAst::FirstOfType => PseudoClass::FirstOfType,
         CssPseudoClassAst::LastOfType => PseudoClass::LastOfType,
         CssPseudoClassAst::Not(selectors) => {

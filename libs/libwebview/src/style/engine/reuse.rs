@@ -114,25 +114,40 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
 
 /// Add what sibling selectors can see of each child's position. Everything
 /// about earlier siblings follows from the chain of previous elements.
-fn place_children(dom: &Dom, parent: NodeId, reverse: bool, prints: &mut [Fingerprint]) {
-    let mut next = None;
+fn place_children(dom: &Dom, parent: NodeId, features: &AttrRecalcFeatures, prints: &mut [Fingerprint]) {
+    let mut next: Option<(NodeId, u64)> = None;
     let mut behind = 0u64;
-    let mut place = |child: NodeId, previous: Option<NodeId>, behind: u64| {
+    // Last element of each type with the number of its type from the end.
+    let mut types: Vec<(NodeId, u64)> = Vec::new();
+    // An added element must not concern siblings that no rule can tell from
+    // their old position. Otherwise every item restyles the whole list.
+    let reach = features.reverse.max(1);
+    let mut place = |child: NodeId, previous: Option<NodeId>, behind: u64, of_type: u64| {
         let print = &mut prints[child].own;
         *print = mix(*print, previous.map_or(u64::MAX, |id| id as u64));
-        *print = mix(*print, if reverse { behind } else { behind.min(1) });
+        *print = mix(mix(*print, behind.min(reach)), of_type);
     };
     for &child in dom.nodes[parent].children.iter().rev() {
         if child >= dom.nodes.len() || dom.nodes[child].parent != Some(parent) || dom.tag(child).is_none() {
             continue;
         }
-        if let Some(next) = next.replace(child) {
-            place(next, Some(child), behind);
+        let mut of_type = 0;
+        if features.reverse_of_type != 0 {
+            match types.iter_mut().find(|(other, _)| same_type(dom, *other, child)) {
+                Some((_, count)) => {
+                    *count += 1;
+                    of_type = (*count).min(features.reverse_of_type);
+                }
+                None => types.push((child, 0)),
+            }
+        }
+        if let Some((next, of_type)) = next.replace((child, of_type)) {
+            place(next, Some(child), behind, of_type);
             behind += 1;
         }
     }
-    if let Some(first) = next {
-        place(first, None, behind);
+    if let Some((first, of_type)) = next {
+        place(first, None, behind, of_type);
     }
 }
 
@@ -308,7 +323,7 @@ impl StyleReuse {
         let mut candidates = Vec::new();
         let mut prints: Vec<_> = (0..count).map(|id| fingerprint(dom, id, features)).collect();
         for id in 0..count {
-            place_children(dom, id, features.needs_reverse, &mut prints);
+            place_children(dom, id, features, &mut prints);
             if !prepared.distant_index.selectors.is_empty() {
                 prints[id].distant =
                     distant_matches(dom, id, prepared, scopes, context, &mut candidates);
@@ -409,7 +424,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 5] = [
+    const SHEETS: [&str; 6] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -418,6 +433,8 @@ mod reuse_tests {
         ".a { --x: #123456; font-size: 2em } .b { --x: blue } .c { color: var(--x); width: 2em }",
         ".b { container-type: inline-size; width: 200px } @container (min-width: 100px) { li { right: 6px } }",
         "[data-on] { opacity: 0.5 } [data-on=y] .c { bottom: 8px } .a { color: green !important } #r { font-size: 30px }",
+        "li:nth-child(2n+1) { width: 11px } li:nth-last-child(-n+3) .c { height: 6px } p:nth-last-of-type(2) { top: 8px } \
+         li:nth-last-of-type(3n) { left: 9px } .a:only-child, li:only-of-type { right: 2px } .b:nth-last-child(3) + li { top: 4px }",
     ];
 
     /// Every pass below is compared with a full cascade inside
@@ -531,5 +548,34 @@ mod reuse_tests {
         let context = SelectorContext::new(&dom, &state, &prepared.attr_features, false);
         let plan = reuse.plan(&dom, &prepared, (800, 600), &state, &scopes, &context);
         assert_eq!(plan.restyle.iter().filter(|&&node| node).count(), 2);
+    }
+
+    /// Matching items of six, as a list of positions.
+    fn matching(selector: &str) -> Vec<usize> {
+        let sheet = crate::css::parse_stylesheet(&alloc::format!("{selector} {{ width: 7px }}"));
+        let dom = crate::html::parse("<body><p>1<i>x</i></p><p>2</p><x-a>3</x-a><p>4</p><x-b>5</x-b><x-a>6</x-a>");
+        let prepared = PreparedStylesheets::prepare(&[&sheet], 500, 500);
+        let body = dom.find_body().unwrap();
+        let state = SelectorState::default();
+        let (styles, _) = resolve_styles_prepared_budgeted_with_state(
+            &dom, &prepared, 500, 500, &mut Vec::new(), usize::MAX, &state,
+        );
+        dom.nodes[body].children.iter().enumerate()
+            .filter(|(_, &id)| styles[id].width == Some(7)).map(|(at, _)| at + 1).collect()
+    }
+
+    #[test]
+    fn counted_positions_follow_the_selectors_specification() {
+        for (selector, expected) in [
+            (":nth-child(even)", &[2, 4, 6][..]), (":nth-child( ODD )", &[1, 3, 5]), (":nth-child(3n+1)", &[1, 4]),
+            (":nth-child(3n - 1)", &[2, 5]), (":nth-child(-n+2)", &[1, 2]), (":nth-child(n+5)", &[5, 6]),
+            (":nth-child(+4)", &[4]), (":nth-child(n)", &[1, 2, 3, 4, 5, 6]), (":nth-last-child(2)", &[5]),
+            (":nth-last-child(-2n+3)", &[4, 6]), ("p:nth-of-type(2n+1)", &[1, 4]), (":nth-last-of-type(2)", &[2, 3]),
+            (":only-of-type", &[5]), (":only-child", &[]), (":last-of-type", &[4, 5, 6]), (":first-of-type", &[1, 3, 5]),
+            (":nth-child(3 n)", &[]), (":nth-child(n 2)", &[]), (":nth-child(- 1)", &[]), (":nth-child()", &[]),
+            (":not(:nth-child(-n+4))", &[5, 6]),
+        ] {
+            assert_eq!(matching(&alloc::format!("body > {selector}")), expected, "{selector}");
+        }
     }
 }

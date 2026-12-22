@@ -20,33 +20,25 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
         "enabled" => Some(PseudoClass::Enabled),
         "root" => Some(PseudoClass::Root),
         "host" if p.peek() != b'(' => Some(PseudoClass::Host),
-        "nth-child" => {
-            if p.peek() == b'(' {
-                p.pos += 1;
-                skip_spaces_only(p);
-                let n = parse_nth_arg(p);
-                skip_spaces_only(p);
-                if p.peek() == b')' {
-                    p.pos += 1;
-                }
-                Some(PseudoClass::NthChild(n))
-            } else {
-                Some(PseudoClass::NthChild(1))
+        "only-child" => Some(PseudoClass::OnlyChild),
+        "only-of-type" => Some(PseudoClass::OnlyOfType),
+        "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
+            if p.peek() != b'(' {
+                return Some(PseudoClass::Unsupported);
             }
-        }
-        "nth-last-child" => {
-            if p.peek() == b'(' {
-                p.pos += 1;
-                skip_spaces_only(p);
-                let n = parse_nth_arg(p);
-                skip_spaces_only(p);
-                if p.peek() == b')' {
-                    p.pos += 1;
+            p.pos += 1;
+            let start = p.pos;
+            let mut depth = 1u32;
+            while !p.eof() && depth > 0 {
+                match p.advance() {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
                 }
-                Some(PseudoClass::NthLastChild(n))
-            } else {
-                Some(PseudoClass::NthLastChild(1))
             }
+            let end = if depth == 0 { p.pos - 1 } else { p.pos };
+            let argument = core::str::from_utf8(&p.input[start..end]).unwrap_or("");
+            Some(Nth::parse(lower, argument).map_or(PseudoClass::Unsupported, PseudoClass::Nth))
         }
         "not" | "is" | "matches" | "-webkit-any" | "-moz-any" | "where" => {
             let input = core::str::from_utf8(p.input).ok()?;
@@ -96,16 +88,3 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
     }
 }
 
-fn parse_nth_arg(p: &mut Parser) -> i32 {
-    let start = p.pos;
-    while !p.eof() && p.peek() != b')' {
-        p.pos += 1;
-    }
-    let arg = core::str::from_utf8(&p.input[start..p.pos]).unwrap_or("");
-    let arg = arg.trim();
-    match arg {
-        "odd" => 1,
-        "even" => 2,
-        _ => parse_int(arg).unwrap_or(1),
-    }
-}

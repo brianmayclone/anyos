@@ -476,66 +476,21 @@ fn pseudo_class_matches(
                 false
             }
         }
-        PseudoClass::NthChild(n) => {
-            if let Some(pos) = selector_state.positions.get(node_id) {
-                return pos.index != 0 && *n > 0 && pos.index == *n as u32;
+        PseudoClass::Nth(nth) => {
+            if let (Some(pos), false) = (selector_state.positions.get(node_id), nth.of_type) {
+                let place = if nth.from_end { pos.total + 1 - pos.index } else { pos.index };
+                return pos.index != 0 && nth.matches(place);
             }
-            if let Some(pid) = dom.nodes[node_id].parent {
-                let children = &dom.nodes[pid].children;
-                let mut count = 0i32;
-                for &c in children {
-                    if matches!(dom.nodes[c].node_type, NodeType::Element { .. }) {
-                        count += 1;
-                        if c == node_id {
-                            return count == *n;
-                        }
-                    }
-                }
-            }
-            false
+            sibling_place(dom, node_id, nth.from_end, nth.of_type).is_some_and(|at| nth.matches(at))
         }
-        PseudoClass::NthLastChild(n) => {
-            if let Some(pos) = selector_state.positions.get(node_id) {
-                return pos.index != 0 && *n > 0 && pos.total + 1 - pos.index == *n as u32;
-            }
-            if let Some(pid) = dom.nodes[node_id].parent {
-                let children = &dom.nodes[pid].children;
-                let mut count = 0i32;
-                for &c in children.iter().rev() {
-                    if matches!(dom.nodes[c].node_type, NodeType::Element { .. }) {
-                        count += 1;
-                        if c == node_id {
-                            return count == *n;
-                        }
-                    }
-                }
-            }
-            false
-        }
-        PseudoClass::FirstOfType => {
-            if let Some(pid) = dom.nodes[node_id].parent {
-                let my_tag = dom.tag(node_id);
-                let children = &dom.nodes[pid].children;
-                for &c in children {
-                    if dom.tag(c) == my_tag {
-                        return c == node_id;
-                    }
-                }
-            }
-            false
-        }
-        PseudoClass::LastOfType => {
-            if let Some(pid) = dom.nodes[node_id].parent {
-                let my_tag = dom.tag(node_id);
-                let children = &dom.nodes[pid].children;
-                for &c in children.iter().rev() {
-                    if dom.tag(c) == my_tag {
-                        return c == node_id;
-                    }
-                }
-            }
-            false
-        }
+        PseudoClass::FirstOfType => sibling_place(dom, node_id, false, true) == Some(1),
+        PseudoClass::LastOfType => sibling_place(dom, node_id, true, true) == Some(1),
+        PseudoClass::OnlyChild => [false, true]
+            .iter()
+            .all(|&end| sibling_place(dom, node_id, end, false) == Some(1)),
+        PseudoClass::OnlyOfType => [false, true]
+            .iter()
+            .all(|&end| sibling_place(dom, node_id, end, true) == Some(1)),
         PseudoClass::Empty => dom.nodes[node_id].children.is_empty(),
         PseudoClass::Not(selectors) => {
             // :not(a, b, c) — matches if NONE of the listed selectors match.
@@ -1121,3 +1076,21 @@ fn container_query_matches(query: &ContainerQuery, containers: &[ActiveContainer
 }
 
 // ---------------------------------------------------------------------------
+
+/// Elements without a tag of their own keep their name in an attribute.
+fn same_type(dom: &Dom, a: NodeId, b: NodeId) -> bool {
+    dom.tag(a) == dom.tag(b)
+        && (dom.tag(a) != Some(Tag::Unknown) || dom.attr(a, "\0") == dom.attr(b, "\0"))
+}
+
+/// Position among the sibling elements, counted from one.
+fn sibling_place(dom: &Dom, id: NodeId, from_end: bool, of_type: bool) -> Option<u32> {
+    let children = &dom.nodes[dom.nodes[id].parent?].children;
+    let mut place = 0;
+    let mut reached = |&&child: &&NodeId| {
+        place += (dom.tag(child).is_some() && (!of_type || same_type(dom, child, id))) as u32;
+        child == id
+    };
+    let found = if from_end { children.iter().rev().find(&mut reached) } else { children.iter().find(&mut reached) };
+    found.map(|_| place)
+}

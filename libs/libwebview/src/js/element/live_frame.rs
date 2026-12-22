@@ -122,7 +122,6 @@ impl LayoutProjection {
                 let mut view = Box::new(WebView::new_headless(width as u32, page.viewport_height));
                 view.current_url = page.current_url.clone();
                 view.skip_progressive_layout = true;
-                view.external_sheets = page.external_sheets.clone();
                 (view, BTreeMap::new())
             }
         };
@@ -140,6 +139,9 @@ impl LayoutProjection {
                     let target = dom.get_mut(copy);
                     if !same_node(&target.node_type, &node.node_type) {
                         target.node_type = node.node_type.clone();
+                        if let Some(style) = view.inline_style_cache.get_mut(copy) {
+                            *style = None;
+                        }
                     }
                     // The children follow in tree order and add themselves.
                     target.children.clear();
@@ -161,6 +163,7 @@ impl LayoutProjection {
             }
         }
 
+        view.copy_stylesheets(page, &ids);
         core::mem::swap(&mut view.images, &mut page.images);
         // Nothing advances animations of the copy. As in a new document,
         // changed values apply at once.
@@ -771,7 +774,6 @@ impl LiveFrame {
         }
         if rebuild_sheets {
             self.page.inline_sheets_dirty = true;
-            self.page.prepared_stylesheets = None;
         }
         self.layout_pending = true;
         self.page.js_runtime.layout_stale = true;

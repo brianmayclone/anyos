@@ -4,9 +4,9 @@ pub struct Stylesheet {
     /// Node index, then import indices, terminated by MAX so imports sort
     /// before the importing sheet. Unattached sheets keep insertion order.
     pub source_order: Vec<usize>,
-    /// For a sheet without an owner element, the document (None) or the
-    /// shadow root that adopted it.
-    pub(crate) adopted_by: Option<Option<usize>>,
+    /// Set if the owner is not the first entry of `source_order`: the shadow
+    /// root that adopted the sheet, or None for the document.
+    pub(crate) owned_by: Option<Option<usize>>,
     pub rules: Vec<Rule>,
     pub layer_order: Vec<String>,
     pub media_rules: Vec<MediaRule>,
@@ -170,6 +170,73 @@ pub enum Combinator {
 /// Steps from the :has() subject to a matching element, in source order.
 pub type RelativeSelector = Vec<(Combinator, SimpleSelector)>;
 
+/// `:nth-child()` and its relatives: positions A*n+B, counted from one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Nth {
+    pub a: i32,
+    pub b: i32,
+    pub from_end: bool,
+    pub of_type: bool,
+}
+
+impl Nth {
+    /// `name` is lowercase. None if it is not one of these pseudo-classes or
+    /// the argument is not a valid An+B.
+    pub fn parse(name: &str, argument: &str) -> Option<Self> {
+        let (from_end, of_type) = match name {
+            "nth-child" => (false, false),
+            "nth-last-child" => (true, false),
+            "nth-of-type" => (false, true),
+            "nth-last-of-type" => (true, true),
+            _ => return None,
+        };
+        let text = argument.trim().to_ascii_lowercase();
+        let number = |text: &str| -> Option<i32> {
+            let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+            let valid = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+            let value: i64 = valid.then(|| digits.parse().unwrap_or(i64::from(i32::MAX)))?;
+            let value = value.min(i64::from(i32::MAX)) as i32;
+            Some(if text.starts_with('-') { -value } else { value })
+        };
+        let (a, b) = match text.as_str() {
+            "odd" => (2, 1),
+            "even" => (2, 0),
+            text => match text.split_once('n') {
+                None => (0, number(text)?),
+                Some((step, offset)) => {
+                    let step = match step {
+                        "" | "+" => 1,
+                        "-" => -1,
+                        step => number(step)?,
+                    };
+                    let offset = offset.trim();
+                    let offset = if offset.is_empty() {
+                        0
+                    } else {
+                        // Spaces may surround the sign, which is required.
+                        let digits = offset.strip_prefix(['+', '-'])?.trim_start();
+                        let value = digits.bytes().next()?.is_ascii_digit().then(|| number(digits))??;
+                        if offset.starts_with('-') { -value } else { value }
+                    };
+                    (step, offset)
+                }
+            },
+        };
+        Some(Self { a, b, from_end, of_type })
+    }
+
+    pub fn matches(&self, position: u32) -> bool {
+        let distance = i64::from(position) - i64::from(self.b);
+        let step = i64::from(self.a);
+        if step == 0 { distance == 0 } else { distance % step == 0 && distance / step >= 0 }
+    }
+
+    /// Largest position that has to be told apart from all later ones.
+    pub fn horizon(&self) -> u64 {
+        if self.a > 1 { u64::MAX } else { self.b.max(1) as u64 }
+    }
+}
+
 #[derive(Clone)]
 pub enum PseudoClass {
     Hover,
@@ -178,8 +245,9 @@ pub enum PseudoClass {
     Visited,
     FirstChild,
     LastChild,
-    NthChild(i32),
-    NthLastChild(i32),
+    Nth(Nth),
+    OnlyChild,
+    OnlyOfType,
     FirstOfType,
     LastOfType,
     Not(Vec<Selector>),
@@ -505,5 +573,12 @@ impl SimpleSelector {
             result.2 += weight.2;
         }
         result
+    }
+}
+
+impl Stylesheet {
+    /// The node whose tree this sheet applies to, None for the document.
+    pub(crate) fn owner(&self) -> Option<usize> {
+        self.owned_by.unwrap_or_else(|| self.source_order.first().copied())
     }
 }

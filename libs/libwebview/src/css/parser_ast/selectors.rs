@@ -404,12 +404,18 @@ fn parse_pseudo_class_ast_from_name(
         "out-of-range" => Some(CssPseudoClassAst::OutOfRange),
         "default" => Some(CssPseudoClassAst::Default),
         "indeterminate" => Some(CssPseudoClassAst::Indeterminate),
-        "nth-child" => Some(CssPseudoClassAst::NthChild(parse_pseudo_nth_arg(
-            input, i, 1,
-        ))),
-        "nth-last-child" => Some(CssPseudoClassAst::NthLastChild(parse_pseudo_nth_arg(
-            input, i, 1,
-        ))),
+        "only-child" => Some(CssPseudoClassAst::OnlyChild),
+        "only-of-type" => Some(CssPseudoClassAst::OnlyOfType),
+        "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
+            let start = *i + 1;
+            if input.as_bytes().get(*i) != Some(&b'(') {
+                return Some(CssPseudoClassAst::Unsupported);
+            }
+            skip_balanced_parens(input, i);
+            let argument = input.get(start..i.saturating_sub(1)).unwrap_or("");
+            Some(Nth::parse(lower, argument)
+                .map_or(CssPseudoClassAst::Unsupported, CssPseudoClassAst::Nth))
+        }
         "not" => Some(
             parse_pseudo_selector_list_arg(input, i)
                 .map(CssPseudoClassAst::Not)
@@ -472,20 +478,6 @@ fn parse_pseudo_has_arg(input: &str, i: &mut usize) -> Option<Vec<(Combinator, C
         list.push((axis, parse_selector_ast(rest.trim())?));
     }
     (!list.is_empty()).then_some(list)
-}
-
-fn parse_pseudo_nth_arg(input: &str, i: &mut usize, fallback: i32) -> i32 {
-    if *i >= input.len() || input.as_bytes()[*i] != b'(' {
-        return fallback;
-    }
-    let start = *i + 1;
-    skip_balanced_parens(input, i);
-    let end = i.saturating_sub(1);
-    match input[start..end].trim() {
-        "odd" => 1,
-        "even" => 2,
-        raw => parse_int(raw).unwrap_or(fallback),
-    }
 }
 
 fn skip_inline_selector_whitespace(input: &str, i: &mut usize) {

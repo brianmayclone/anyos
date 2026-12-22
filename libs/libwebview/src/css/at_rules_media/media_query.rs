@@ -1,4 +1,5 @@
 /// Keep media attributes with their parsed sheets so resize only refilters rules.
+#[derive(Clone)]
 pub(crate) struct MediaList(Vec<MediaQuery>);
 
 impl MediaList {

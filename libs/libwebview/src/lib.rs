@@ -67,6 +67,7 @@ pub fn debug_heap_pos() -> u64 {
 
 #[macro_use]
 mod thread_slot;
+mod animated_styles;
 mod animation;
 pub mod css;
 pub mod dom;
@@ -619,6 +620,7 @@ pub struct WebView {
     /// Previous resolved styles — kept for CSS transition change detection.
     prev_styles: Arc<Vec<style::ComputedStyle>>,
     style_reuse: style::StyleReuse,
+    animated_styles: animated_styles::AnimatedStyles,
     layout_reuse: Option<alloc::boxed::Box<layout::LayoutReuse>>,
     /// Last fully resolved styles used for layout. Reused for safe local DOM
     /// mutations that do not require a global restyle pass.
@@ -760,6 +762,7 @@ impl WebView {
             system_fonts: Arc::new(Vec::new()),
             prev_styles: Arc::default(),
             style_reuse: Default::default(),
+            animated_styles: Default::default(),
             layout_reuse: None,
             resolved_styles_cache: Arc::default(),
             image_usage_cache: BTreeMap::new(),
@@ -1091,7 +1094,7 @@ impl WebView {
                     None => css::parse_stylesheet(&source.2),
                 };
                 sheet.source_order = alloc::vec![order];
-                sheet.adopted_by = Some(tree);
+                sheet.owned_by = Some(tree);
                 (css::MediaList::parse(""), sheet)
             };
             self.inline_sheets.push(sheet);
@@ -1106,6 +1109,40 @@ impl WebView {
             "[webview] primed {} inline <style> blocks without initial relayout",
             self.inline_sheets.len()
         );
+    }
+
+    /// Take over the sheets of a page whose nodes have copies here, with the
+    /// edits scripts made to them. `ids` maps the nodes of the page.
+    fn copy_stylesheets(&mut self, page: &WebView, ids: &alloc::collections::BTreeMap<usize, usize>) {
+        // The owner decides to which tree a sheet applies, if to any.
+        let owner = |sheet: &css::Stylesheet| match sheet.owner() {
+            Some(node) => ids.get(&node).map(|&copy| Some(copy)),
+            None => Some(None),
+        };
+        let external = page.external_sheets.iter().filter_map(|sheet| Some((owner(sheet)?, None, sheet)));
+        let inline = page.inline_sheets.iter().filter_map(|(media, sheet)| Some((owner(sheet)?, Some(media), sheet)));
+        let sheets: Vec<_> = external.chain(inline).collect();
+        self.inline_sheets_dirty = false;
+        let held = self.external_sheets.iter().chain(self.inline_sheets.iter().map(|(_, sheet)| sheet));
+        // The caller starts a new copy when the text of a sheet changes.
+        if self.prepared_stylesheets.is_some()
+            && held.map(|sheet| (sheet.owner(), &sheet.source_order))
+                .eq(sheets.iter().map(|(owner, _, sheet)| (*owner, &sheet.source_order)))
+        {
+            return;
+        }
+        self.external_sheets.clear();
+        self.inline_sheets.clear();
+        for (owner, media, sheet) in sheets {
+            let mut sheet = sheet.clone();
+            sheet.owned_by = Some(owner);
+            match media {
+                Some(media) => self.inline_sheets.push((media.clone(), sheet)),
+                None => self.external_sheets.push(sheet),
+            }
+        }
+        self.keyframes_dirty = true;
+        self.prepared_stylesheets = None;
     }
 
     /// Return the selected direct video URL for a native user action.
@@ -5768,15 +5805,26 @@ impl WebView {
     }
 
     fn apply_animation_overrides_to_styles(
-        &self,
+        &mut self,
         d: &dom::Dom,
         styles: &mut Arc<Vec<style::ComputedStyle>>,
     ) {
         if self.anim_overrides.is_empty() && self.js_runtime.completed_animations.is_empty() {
+            self.animated_styles = Default::default();
             return;
         }
-        let styles = Arc::make_mut(styles);
+        let pass = if self.style_reuse.holds(styles) { self.style_reuse.last_pass().0 } else { 0 };
+        let mut kept = core::mem::take(&mut self.animated_styles);
+        kept.follow(styles, pass, self.style_reuse.last_pass().1);
+        kept.altered = self.altered_nodes();
+        #[cfg(test)]
+        assert!(kept.styles == *styles, "kept styles differ from the cascade");
+        self.apply_overrides(d, Arc::make_mut(&mut kept.styles).as_mut_slice());
+        *styles = Arc::clone(&kept.styles);
+        self.animated_styles = kept;
+    }
 
+    fn apply_overrides(&self, d: &dom::Dom, styles: &mut [style::ComputedStyle]) {
         let root_fs = if !styles.is_empty() {
             styles[0].font_size
         } else {

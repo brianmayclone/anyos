@@ -88,8 +88,10 @@ pub struct AttrRecalcFeatures {
     uses_id: bool,
     needs_positions: bool,
     needs_chain: bool,
-    /// A selector counts siblings from the end, beyond :last-child.
-    needs_reverse: bool,
+    /// How far selectors count siblings from the end, and those of one type.
+    /// :last-child always takes part.
+    reverse: u64,
+    reverse_of_type: u64,
 }
 
 impl AttrRecalcFeatures {
@@ -142,12 +144,16 @@ impl AttrRecalcFeatures {
                         self.collect_simple(step);
                     }
                 }
-                PseudoClass::NthChild(_) => self.needs_positions = true,
-                PseudoClass::NthLastChild(_) => {
-                    self.needs_positions = true;
-                    self.needs_reverse = true;
+                PseudoClass::Nth(nth) => {
+                    self.needs_positions |= !nth.of_type;
+                    if nth.from_end {
+                        let reach = if nth.of_type { &mut self.reverse_of_type } else { &mut self.reverse };
+                        *reach = nth.horizon().max(*reach);
+                    }
                 }
-                PseudoClass::LastOfType => self.needs_reverse = true,
+                PseudoClass::LastOfType | PseudoClass::OnlyOfType => {
+                    self.reverse_of_type = self.reverse_of_type.max(1);
+                }
                 _ => {}
             }
         }
@@ -226,7 +232,7 @@ impl PreparedStylesheets {
             let owner = if sheet.user_agent {
                 RuleOwner::UserAgent
             } else {
-                RuleOwner::Author(sheet.adopted_by.unwrap_or_else(|| sheet.source_order.first().copied()))
+                RuleOwner::Author(sheet.owner())
             };
             let mut cursor = 0;
             for mr in &sheet.media_rules {

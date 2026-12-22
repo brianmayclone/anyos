@@ -544,10 +544,14 @@ fn projection_follows_moved_inserted_and_removed_nodes() {
         "d.body.children[5].innerHTML = '<p>one</p><p>two</p>'",
         "sheet = d.createElement('style'); sheet.textContent = 'p {height: 70px}'; d.body.appendChild(sheet)",
         "sheet.textContent = 'p {height: 20px}'; d.body.insertBefore(late, d.querySelector('#panel'))",
+        "sheet.sheet.insertRule('p {height: 23px !important}', 0)",
+        "extra = new CSSStyleSheet(); extra.replaceSync('button {height: 61px}'); d.adoptedStyleSheets = [extra]",
+        "d.body.removeChild(sheet)",
+        "d.body.insertBefore(sheet, d.body.firstChild)",
     ];
     // The child changes its own document, the parent reads all boxes.
     let install = alloc::format!(
-        "var d = document, late, sheet, steps = [{}]; \
+        "var d = document, late, sheet, extra, steps = [{}]; \
          d.querySelector('span').addEventListener('click', function() {{ steps.shift()(); }});",
         steps.map(|step| alloc::format!("function() {{ {step} }}")).join(",")
     );
