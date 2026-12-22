@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use anyos_std::prelude::*;
 use anyos_std::ipc;
 use anyos_std::process;
 
@@ -41,6 +42,9 @@ fn main() {
 
     anyos_std::println!("[sessionhost] channel '{}' ready", CHANNEL_NAME);
 
+    // Other programs must start while a permission dialog is open.
+    let mut asking: Vec<launch::Asking> = Vec::new();
+
     loop {
         let mut evt = [0u32; 5];
 
@@ -61,20 +65,9 @@ fn main() {
                     requester_sub,
                     shm_id
                 );
-                let tid = launch::launch_app(shm_id);
-                anyos_std::println!(
-                    "[sessionhost] launch result requester_sub={} tid={}",
-                    requester_sub,
-                    tid
-                );
-                // Send result back to requester
-                let reply = [EVT_LAUNCH_RESULT, tid, 0, 0, 0];
-                ipc::evt_chan_emit_to(chan, requester_sub, &reply);
-                anyos_std::println!(
-                    "[sessionhost] reply emitted requester_sub={} tid={}",
-                    requester_sub,
-                    tid
-                );
+                if let Some(tid) = launch::launch_app(shm_id, requester_sub, &mut asking) {
+                    reply(chan, requester_sub, tid);
+                }
             }
             continue;
         }
@@ -88,6 +81,9 @@ fn main() {
                 // The kernel accepts detach only for our direct children.
                 process::detach(exited_tid);
                 let exit_code = evt[2];
+                if let Some(i) = asking.iter().position(|a| a.dialog == exited_tid) {
+                    answer(chan, asking.remove(i), exit_code);
+                }
                 let abi = evt[3];
                 if exit_code > 128 && exit_code < 256 && abi == ABI_ANYOS {
                     let _ = crash::launch_crash_dialog(exited_tid, exit_code);
@@ -96,6 +92,27 @@ fn main() {
             continue;
         }
 
+        // In case the exit event was lost.
+        if let Some((i, code)) = asking.iter().enumerate().find_map(|(i, a)| {
+            match process::try_waitpid(a.dialog) {
+                process::STILL_RUNNING => None,
+                code => Some((i, code)),
+            }
+        }) {
+            answer(chan, asking.remove(i), code);
+        }
+
         process::sleep(50);
     }
+}
+
+fn answer(chan: u32, asking: launch::Asking, exit_code: u32) {
+    let requester = asking.requester;
+    reply(chan, requester, asking.finish(exit_code));
+}
+
+/// Send the result back to the requester.
+fn reply(chan: u32, requester: u32, tid: u32) {
+    ipc::evt_chan_emit_to(chan, requester, &[EVT_LAUNCH_RESULT, tid, 0, 0, 0]);
+    anyos_std::println!("[sessionhost] reply emitted requester_sub={} tid={}", requester, tid);
 }

@@ -410,6 +410,59 @@ pub fn launch_app_quiet(path: &str) -> u32 {
 }
 
 fn launch_app_impl(path: &str, args: &str, verbose: bool) -> u32 {
+    let Some(launch) = begin_launch(path, args, verbose) else {
+        return u32::MAX;
+    };
+    // Wait for response (with timeout)
+    for _ in 0..600 {
+        // 600 * 50ms = 30s timeout
+        if let Some(tid) = launch.poll() {
+            if verbose {
+                crate::println!("[launch_app] done tid={}", tid);
+            }
+            return tid;
+        }
+        sleep(50);
+    }
+    if verbose {
+        crate::println!("[launch_app] timeout waiting for sessionhost");
+    }
+    u32::MAX
+}
+
+/// A requested program start. The answer can take as long as the user needs
+/// for the permission dialog, so event loops poll it from a timer.
+pub struct PendingLaunch {
+    chan: u32,
+    sub: u32,
+}
+
+impl PendingLaunch {
+    /// The thread ID once the program runs, `u32::MAX` if it was not started.
+    pub fn poll(&self) -> Option<u32> {
+        const EVT_LAUNCH_RESULT: u32 = 0x5002;
+        let mut evt = [0u32; 5];
+        while crate::ipc::evt_chan_poll(self.chan, self.sub, &mut evt) {
+            if evt[0] == EVT_LAUNCH_RESULT {
+                return Some(evt[1]);
+            }
+        }
+        None
+    }
+}
+
+impl Drop for PendingLaunch {
+    fn drop(&mut self) {
+        crate::ipc::evt_chan_unsubscribe(self.chan, self.sub);
+    }
+}
+
+/// Like [`launch_app`], but returns at once.
+pub fn launch_app_async(path: &str, args: &str) -> Option<PendingLaunch> {
+    begin_launch(path, args, true)
+}
+
+fn begin_launch(path: &str, args: &str, verbose: bool) -> Option<PendingLaunch> {
     use crate::ipc;
     macro_rules! trace {
         ($($arg:tt)*) => { if verbose { crate::println!($($arg)*); } };
@@ -434,7 +487,7 @@ fn launch_app_impl(path: &str, args: &str, verbose: bool) -> u32 {
     if shm_id == 0 {
         trace!("[launch_app] shm_create failed");
         ipc::evt_chan_unsubscribe(chan, sub);
-        return u32::MAX;
+        return None;
     }
     trace!("[launch_app] shm_id={} size={}", shm_id, shm_size);
     let addr = ipc::shm_map(shm_id);
@@ -442,7 +495,7 @@ fn launch_app_impl(path: &str, args: &str, verbose: bool) -> u32 {
         trace!("[launch_app] shm_map failed for shm_id={}", shm_id);
         ipc::shm_destroy(shm_id);
         ipc::evt_chan_unsubscribe(chan, sub);
-        return u32::MAX;
+        return None;
     }
     trace!("[launch_app] shm mapped at 0x{:x}", addr);
 
@@ -482,31 +535,7 @@ fn launch_app_impl(path: &str, args: &str, verbose: bool) -> u32 {
         sub
     );
 
-    // Wait for response (with timeout)
-    let mut evt = [0u32; 5];
-    for _ in 0..600 {
-        // 600 * 50ms = 30s timeout
-        if ipc::evt_chan_poll(chan, sub, &mut evt) {
-            trace!(
-                "[launch_app] response evt={} arg1={} arg2={} arg3={} arg4={}",
-                evt[0],
-                evt[1],
-                evt[2],
-                evt[3],
-                evt[4]
-            );
-            if evt[0] == EVT_LAUNCH_RESULT {
-                ipc::evt_chan_unsubscribe(chan, sub);
-                trace!("[launch_app] done tid={}", evt[1]);
-                return evt[1];
-            }
-        }
-        sleep(50);
-    }
-
-    ipc::evt_chan_unsubscribe(chan, sub);
-    trace!("[launch_app] timeout waiting for sessionhost");
-    u32::MAX
+    Some(PendingLaunch { chan, sub })
 }
 
 /// Spawn a new process with stdout redirected to a pipe.

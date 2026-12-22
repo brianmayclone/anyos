@@ -90,6 +90,7 @@ fn main() {
     let dialog_h = HEADER_H + list_h + FOOTER_H;
     let flags = ui::WIN_FLAG_BORDERLESS
         | ui::WIN_FLAG_NOT_RESIZABLE
+        | ui::WIN_FLAG_ALWAYS_ON_TOP
         | ui::WIN_FLAG_SKIP_TASKBAR
         | ui::WIN_FLAG_SHADOW;
     let win = ui::Window::new_with_flags(t("Permissions"), -1, -1, DIALOG_W, dialog_h, flags);

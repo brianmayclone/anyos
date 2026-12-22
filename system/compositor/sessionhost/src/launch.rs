@@ -1,25 +1,49 @@
+use anyos_std::prelude::*;
 use anyos_std::ipc;
 use anyos_std::permissions;
 use anyos_std::process;
 
 const PERM_DIALOG_PATH: &str = "/System/permdialog";
 
+/// A start that waits for the user's answer in the permission dialog.
+pub struct Asking {
+    pub dialog: u32,
+    pub requester: u32,
+    path: String,
+    args: String,
+}
+
+impl Asking {
+    /// Start the program if the dialog ended with "Allow".
+    pub fn finish(self, exit_code: u32) -> u32 {
+        anyos_std::println!("[sessionhost/launch] permdialog exit={}", exit_code);
+        if exit_code != 0 {
+            return u32::MAX; // User denied
+        }
+        // Retry — permissions should now be stored
+        let tid = process::spawn_piped(&self.path, &self.args, 0);
+        anyos_std::println!("[sessionhost/launch] retry spawn returned {}", tid);
+        tid
+    }
+}
+
 /// Launch an app from a shared memory path buffer.
 ///
 /// The SHM contains: "path\x1Fargs" (args optional).
-/// Returns the spawned TID, or u32::MAX on failure.
-pub fn launch_app(shm_id: u32) -> u32 {
+/// Returns the spawned TID, or u32::MAX on failure. If the user has to be
+/// asked first, the start is added to `asking` and there is no result yet.
+pub fn launch_app(shm_id: u32, requester: u32, asking: &mut Vec<Asking>) -> Option<u32> {
     anyos_std::println!("[sessionhost/launch] start shm_id={}", shm_id);
     if shm_id == 0 {
         anyos_std::println!("[sessionhost/launch] invalid shm_id=0");
-        return u32::MAX;
+        return Some(u32::MAX);
     }
 
     // Map the shared memory to read the path
     let addr = ipc::shm_map(shm_id);
     if addr == 0 {
         anyos_std::println!("[sessionhost/launch] shm_map failed shm_id={}", shm_id);
-        return u32::MAX;
+        return Some(u32::MAX);
     }
     anyos_std::println!("[sessionhost/launch] shm mapped addr=0x{:x}", addr);
 
@@ -41,7 +65,7 @@ pub fn launch_app(shm_id: u32) -> u32 {
 
     if len == 0 {
         anyos_std::println!("[sessionhost/launch] empty request");
-        return u32::MAX;
+        return Some(u32::MAX);
     }
 
     // Split on \x1F: "path\x1Fargs"
@@ -55,12 +79,17 @@ pub fn launch_app(shm_id: u32) -> u32 {
         Ok(s) => s,
         Err(_) => {
             anyos_std::println!("[sessionhost/launch] invalid utf8 path");
-            return u32::MAX;
+            return Some(u32::MAX);
         }
     };
     let args = core::str::from_utf8(args_bytes).unwrap_or("");
     // Launch arguments can contain private URLs or account identifiers.
     anyos_std::println!("[sessionhost/launch] spawn path='{}'", path);
+
+    if asking.iter().any(|a| a.path == path) {
+        anyos_std::println!("[sessionhost/launch] already asking");
+        return Some(u32::MAX);
+    }
 
     // Programs inherit this environment. The language may have changed since
     // the session started.
@@ -79,35 +108,26 @@ pub fn launch_app(shm_id: u32) -> u32 {
         let info_len = permissions::perm_pending_info(&mut info_buf);
         if info_len == 0 {
             anyos_std::println!("[sessionhost/launch] perm_pending_info empty");
-            return u32::MAX;
+            return Some(u32::MAX);
         }
         let info = match core::str::from_utf8(&info_buf[..info_len as usize]) {
             Ok(s) => s,
             Err(_) => {
                 anyos_std::println!("[sessionhost/launch] invalid permission info utf8");
-                return u32::MAX;
+                return Some(u32::MAX);
             }
         };
 
         let dialog_tid = process::spawn_piped(PERM_DIALOG_PATH, info, 0);
         anyos_std::println!("[sessionhost/launch] permdialog tid={}", dialog_tid);
         if dialog_tid == u32::MAX || dialog_tid == permissions::PERM_NEEDED {
-            return u32::MAX;
+            return Some(u32::MAX);
         }
 
-        // Wait for user decision
-        let exit_code = process::waitpid(dialog_tid);
-        anyos_std::println!("[sessionhost/launch] permdialog exit={}", exit_code);
-        if exit_code != 0 {
-            return u32::MAX; // User denied
-        }
-
-        // Retry — permissions should now be stored
-        let retry_tid = process::spawn_piped(path, args, 0);
-        anyos_std::println!("[sessionhost/launch] retry spawn returned {}", retry_tid);
-        return retry_tid;
+        asking.push(Asking { dialog: dialog_tid, requester, path: path.into(), args: args.into() });
+        return None;
     }
 
     anyos_std::println!("[sessionhost/launch] done tid={}", tid);
-    tid
+    Some(tid)
 }

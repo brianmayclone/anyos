@@ -107,6 +107,8 @@ struct DockApp {
     items: Vec<DockItem>,
     hovered_idx: Option<usize>,
     bounce_items: Vec<(usize, u32)>,
+    /// Starts that may still wait for the permission dialog.
+    launching: Vec<(String, process::PendingLaunch)>,
     screen_width: u32,
     screen_height: u32,
     scale_factor: u32,
@@ -381,6 +383,7 @@ fn needs_fast_timer() -> bool {
     a.drag_active
         || a.drag_mouse_down
         || !a.bounce_items.is_empty()
+        || !a.launching.is_empty()
         || busy_visible(a)
         || a.mouse_in_dock
         || a.following
@@ -498,6 +501,7 @@ fn main() {
             items,
             hovered_idx: None,
             bounce_items: Vec::new(),
+            launching: Vec::new(),
             screen_width,
             screen_height,
             scale_factor: anyui::theme::get_scale_factor(),
@@ -704,6 +708,7 @@ fn tick() {
     let now = anyos_std::sys::uptime();
     let hz = anyos_std::sys::tick_hz().max(1);
 
+    poll_launches(a);
     poll_compositor_cursor();
     update_auto_hide_hot_from_cursor();
 
@@ -1009,15 +1014,45 @@ fn activate_dock_item(idx: usize) {
         item.tid = 0;
     }
 
-    let tid = process::launch_app(&item.bin_path, "");
-    if tid != 0 && tid != u32::MAX {
-        item.tid = tid;
-        item.running = true;
-        if anyui::theme::animations_enabled() {
-            a.bounce_items.push((idx, anyos_std::sys::uptime()));
-            ensure_fast_timer();
+    launch(idx);
+}
+
+/// Request the start; `poll_launches` picks up the answer.
+fn launch(idx: usize) {
+    let a = app();
+    let Some(item) = a.items.get(idx) else { return };
+    if a.launching.iter().any(|(path, _)| *path == item.bin_path) {
+        return;
+    }
+    if let Some(pending) = process::launch_app_async(&item.bin_path, "") {
+        a.launching.push((item.bin_path.clone(), pending));
+        ensure_fast_timer();
+    }
+}
+
+fn poll_launches(a: &mut DockApp) {
+    let mut i = 0;
+    while i < a.launching.len() {
+        let Some(tid) = a.launching[i].1.poll() else {
+            i += 1;
+            continue;
+        };
+        let (path, _) = a.launching.remove(i);
+        if tid == 0 || tid == u32::MAX {
+            continue;
         }
-        a.needs_redraw = true;
+        // The items may have moved in the meantime.
+        if let Some(idx) = a.items.iter().position(|it| it.bin_path == path) {
+            // Its window may be here already, with another owner for Linux programs.
+            if a.items[idx].tid == 0 {
+                a.items[idx].tid = tid;
+                a.items[idx].running = true;
+            }
+            if anyui::theme::animations_enabled() {
+                a.bounce_items.push((idx, anyos_std::sys::uptime()));
+            }
+            a.needs_redraw = true;
+        }
     }
 }
 
@@ -1103,19 +1138,7 @@ fn action_quit(idx: usize) {
 }
 
 fn action_open(idx: usize) {
-    let a = app();
-    if let Some(item) = a.items.get_mut(idx) {
-        let tid = process::launch_app(&item.bin_path, "");
-        if tid != 0 && tid != u32::MAX {
-            item.tid = tid;
-            item.running = true;
-            if anyui::theme::animations_enabled() {
-                a.bounce_items.push((idx, anyos_std::sys::uptime()));
-                ensure_fast_timer();
-            }
-            a.needs_redraw = true;
-        }
-    }
+    launch(idx);
 }
 
 fn action_pin(idx: usize) {
