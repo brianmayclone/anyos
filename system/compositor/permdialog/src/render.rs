@@ -1,16 +1,28 @@
-//! Dialog layout constants, cleanup helper, and title formatter.
+//! Dialog layout constants, icon lookup and cleanup helper.
 
+use alloc::string::String;
 use anyos_std::ipc;
 use anyos_std::process;
 
 // ── Layout constants ──
 
-pub const DIALOG_W: u32 = 380;
+pub const DIALOG_W: u32 = 400;
 pub const PAD: i32 = 24;
-pub const ROW_H: i32 = 48;
-pub const BTN_W: u32 = 130;
+pub const CARD_W: u32 = DIALOG_W - 2 * PAD as u32;
+pub const ICON: u32 = 64;
+/// Icon, title and note above the list.
+pub const HEADER_H: u32 = 166;
+pub const ROW_H: u32 = 50;
+pub const FOOTER_H: u32 = 20 + BTN_H + PAD as u32;
 pub const BTN_H: u32 = 34;
-pub const BTN_PAD: i32 = 12;
+pub const GAP: u32 = 12;
+pub const DEFAULT_ICON: &str = "/System/media/icons/program.ico";
+
+/// The kernel passes the bundle or the program inside it.
+pub fn icon_path(bundle: &str) -> String {
+    let app = bundle.find(".app").map_or(bundle, |end| &bundle[..end + 4]);
+    alloc::format!("{app}/Icon.ico")
+}
 
 /// Release the singleton lock pipe and exit with the given code.
 pub fn cleanup(lock_pipe: u32, code: u32) -> ! {
@@ -18,45 +30,4 @@ pub fn cleanup(lock_pipe: u32, code: u32) -> ! {
         ipc::pipe_close(lock_pipe);
     }
     process::exit(code);
-}
-
-/// Format `"AppName" wants access to:` into `buf` using UTF-8 curly quotes.
-/// Returns the number of bytes written.
-pub fn format_title(app_name: &str, buf: &mut [u8]) -> usize {
-    let mut pos = 0usize;
-    let max = buf.len().saturating_sub(1);
-
-    // Opening double quote (UTF-8: E2 80 9C)
-    if pos + 2 < max {
-        buf[pos] = 0xE2;
-        buf[pos + 1] = 0x80;
-        buf[pos + 2] = 0x9C;
-        pos += 3;
-    }
-
-    for &b in app_name.as_bytes() {
-        if pos >= max {
-            break;
-        }
-        buf[pos] = b;
-        pos += 1;
-    }
-
-    // Closing double quote (UTF-8: E2 80 9D)
-    if pos + 2 < max {
-        buf[pos] = 0xE2;
-        buf[pos + 1] = 0x80;
-        buf[pos + 2] = 0x9D;
-        pos += 3;
-    }
-
-    for &b in anyos_std::i18n::t(" wants access to:").as_bytes() {
-        if pos >= max {
-            break;
-        }
-        buf[pos] = b;
-        pos += 1;
-    }
-
-    pos
 }

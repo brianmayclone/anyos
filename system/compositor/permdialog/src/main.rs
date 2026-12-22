@@ -48,7 +48,7 @@ fn main() {
         cleanup(lock_pipe, 1);
     }
 
-    let (app_id, app_name, declared_caps) = match parse_args(args_str) {
+    let (app_id, app_name, declared_caps, bundle) = match parse_args(args_str) {
         Some(parsed) => parsed,
         None => cleanup(lock_pipe, 1),
     };
@@ -84,120 +84,97 @@ fn main() {
     }
     anyos_std::i18n::init();
 
-    // ── Compute dialog dimensions (same formula as before) ──
-    let header_h: i32 = 80;
-    let list_h = num_active as i32 * ROW_H;
-    let footer_h: i32 = BTN_H as i32 + BTN_PAD * 2 + 8;
-    let dialog_h = (header_h + list_h + footer_h) as u32;
-
-    let (sw, sh) = ui::screen_size();
-    let dx = ((sw as i32 - DIALOG_W as i32) / 2).max(0);
-    let dy = ((sh as i32 - dialog_h as i32) / 2).max(0);
-
-    // ── Create the dialog window (not resizable, not closable) ──
-    let flags = ui::WIN_FLAG_NOT_RESIZABLE
-        | ui::WIN_FLAG_NO_CLOSE
-        | ui::WIN_FLAG_NO_MINIMIZE
-        | ui::WIN_FLAG_NO_MAXIMIZE;
-    let win = ui::Window::new_with_flags(
-        anyos_std::i18n::t("Permissions"),
-        dx,
-        dy,
-        DIALOG_W,
-        dialog_h,
-        flags,
-    );
+    let t = anyos_std::i18n::t;
+    let tc = ui::theme::colors();
+    let list_h = num_active as u32 * ROW_H;
+    let dialog_h = HEADER_H + list_h + FOOTER_H;
+    let flags = ui::WIN_FLAG_BORDERLESS
+        | ui::WIN_FLAG_NOT_RESIZABLE
+        | ui::WIN_FLAG_SKIP_TASKBAR
+        | ui::WIN_FLAG_SHADOW;
+    let win = ui::Window::new_with_flags(t("Permissions"), -1, -1, DIALOG_W, dialog_h, flags);
 
     anyos_std::println!("[permdialog] dialog win={}", win.id());
     if win.id() == u32::MAX {
         cleanup(lock_pipe, 1);
     }
+    win.set_color(tc.window_bg);
 
-    let tc = ui::theme::colors();
-    let content_w = (DIALOG_W as i32 - PAD * 2) as u32; // 332
+    // ── Icon and name of the app ──
+    let icon = ui::ImageView::new(ICON, ICON);
+    icon.set_position((DIALOG_W - ICON) as i32 / 2, 26);
+    let pixels = ui::dpi::scale_size(ICON, ui::theme::get_scale_factor());
+    let image = ui::Icon::load_scaled(&icon_path(bundle), pixels)
+        .or_else(|| ui::Icon::load_scaled(DEFAULT_ICON, pixels));
+    if let Some(image) = image {
+        icon.set_pixels(&image.pixels, image.width, image.height);
+    }
+    win.add(&icon);
 
-    // ── Title: "AppName" wants access to: ──
-    let mut title_buf = [0u8; 128];
-    let title_len = format_title(app_name, &mut title_buf);
-    let title_str = core::str::from_utf8(&title_buf[..title_len]).unwrap_or("App wants access to:");
+    let title = anyos_std::i18n::tf("Allow access for {}?", &[&t(app_name)]);
+    let note = t("You can change this later in Settings.");
+    for (text, y, size, bold, color) in [
+        (title.as_str(), 102, 17, true, tc.text),
+        (note, 130, 12, false, tc.text_secondary),
+    ] {
+        let label = ui::Label::new(text);
+        label.set_position(PAD, y);
+        label.set_size(CARD_W, 24);
+        label.set_font_size(size);
+        if bold {
+            label.set_font(1);
+        }
+        label.set_text_color(color);
+        label.set_text_align(ui::TEXT_ALIGN_CENTER);
+        win.add(&label);
+    }
 
-    let title_lbl = ui::Label::new(title_str);
-    title_lbl.set_position(PAD, 20);
-    title_lbl.set_size(content_w, 22);
-    title_lbl.set_font_size(13);
-    title_lbl.set_text_color(tc.text);
-    win.add(&title_lbl);
-
-    // ── Subtitle ──
-    let sub_lbl = ui::Label::new(anyos_std::i18n::t(
-        "This app requests the following permissions:",
-    ));
-    sub_lbl.set_position(PAD, 46);
-    sub_lbl.set_size(content_w, 16);
-    sub_lbl.set_font_size(11);
-    sub_lbl.set_text_color(tc.text_secondary);
-    win.add(&sub_lbl);
-
-    // ── Header separator ──
-    let hdiv = ui::Divider::new();
-    hdiv.set_position(PAD, 74);
-    hdiv.set_size(content_w, 1);
-    win.add(&hdiv);
-
-    // ── Permission rows ──
-    let mut cb_ids = [0u32; PERM_GROUPS.len()];
-
+    // ── One switch per group, on by default ──
+    let card = ui::Card::new();
+    card.set_position(PAD, HEADER_H as i32);
+    card.set_size(CARD_W, list_h);
+    win.add(&card);
+    let mut switch_ids = [0u32; PERM_GROUPS.len()];
     for i in 0..num_active {
         let group = &PERM_GROUPS[active_groups[i]];
-        let row_y = header_h + (i as i32 * ROW_H);
-
-        // Checkbox with group name — checked by default
-        let cb = ui::Checkbox::new(anyos_std::i18n::t(group.name));
-        cb.set_position(PAD, row_y + 8);
-        cb.set_size(content_w, 20);
-        cb.set_state(1);
-        cb_ids[i] = cb.id();
-        win.add(&cb);
-
-        // Description label
-        let desc = ui::Label::new(anyos_std::i18n::t(group.desc));
-        desc.set_position(PAD + 30, row_y + 28);
-        desc.set_size(content_w - 30, 14);
-        desc.set_font_size(11);
-        desc.set_text_color(tc.text_secondary);
-        win.add(&desc);
-
-        // Row separator (between groups, not after the last one)
+        let y = i as i32 * ROW_H as i32;
+        for (text, dy, size, color) in [
+            (group.name, 8, 13, tc.text),
+            (group.desc, 27, 11, tc.text_secondary),
+        ] {
+            let label = ui::Label::new(t(text));
+            label.set_position(16, y + dy);
+            label.set_size(CARD_W - 84, 18);
+            label.set_font_size(size);
+            label.set_text_color(color);
+            card.add(&label);
+        }
+        let switch = ui::Toggle::new(true);
+        switch.set_position(CARD_W as i32 - 56, y + 13);
+        switch.set_size(40, 24);
+        switch_ids[i] = switch.id();
+        card.add(&switch);
         if i + 1 < num_active {
-            let rdiv = ui::Divider::new();
-            rdiv.set_position(PAD, row_y + ROW_H - 2);
-            rdiv.set_size(content_w, 1);
-            win.add(&rdiv);
+            let rule = ui::Divider::new();
+            rule.set_position(16, y + ROW_H as i32 - 1);
+            rule.set_size(CARD_W - 32, 1);
+            card.add(&rule);
         }
     }
 
-    // ── Footer separator ──
-    let btn_div_y = dialog_h as i32 - BTN_H as i32 - BTN_PAD * 2 - 12;
-    let fdiv = ui::Divider::new();
-    fdiv.set_position(PAD, btn_div_y);
-    fdiv.set_size(content_w, 1);
-    win.add(&fdiv);
-
-    // ── Buttons: "Don't Allow" (left) and "Allow" (right, accent color) ──
-    let total_btn_w = BTN_W * 2 + BTN_PAD as u32;
-    let btn_base_x = (DIALOG_W as i32 - total_btn_w as i32) / 2;
-    let btn_y = dialog_h as i32 - BTN_H as i32 - BTN_PAD;
-
-    let deny = ui::Button::new(anyos_std::i18n::t("Don't Allow"));
-    deny.set_position(btn_base_x, btn_y);
-    deny.set_size(BTN_W, BTN_H);
-    win.add(&deny);
-
-    let allow = ui::Button::new(anyos_std::i18n::t("Allow"));
-    allow.set_position(btn_base_x + BTN_W as i32 + BTN_PAD, btn_y);
-    allow.set_size(BTN_W, BTN_H);
-    allow.set_color(tc.accent);
-    win.add(&allow);
+    // ── "Don't Allow" and "Allow" share the width ──
+    let button_w = (CARD_W - GAP) / 2;
+    let button_y = (dialog_h - BTN_H) as i32 - PAD;
+    let button = |text, x| {
+        let button = ui::Button::new(t(text));
+        button.set_position(x, button_y);
+        button.set_size(button_w, BTN_H);
+        win.add(&button);
+        button
+    };
+    let deny = button("Don't Allow", PAD);
+    let allow = button("Allow", PAD + (button_w + GAP) as i32);
+    ui::form::primary(&allow);
 
     // ── Callbacks ──
 
@@ -214,11 +191,11 @@ fn main() {
 
     // Allow — collect checked permissions, store, exit with 0 (or 2 on store failure)
     let active_groups_snap = active_groups;
-    let cb_ids_snap = cb_ids;
+    let switch_ids_snap = switch_ids;
     allow.on_click(move |_| {
         let mut granted: u32 = 0;
         for i in 0..num_active {
-            if ui::Control::from_id(cb_ids_snap[i]).get_state() != 0 {
+            if ui::Control::from_id(switch_ids_snap[i]).get_state() != 0 {
                 granted |= PERM_GROUPS[active_groups_snap[i]].mask;
             }
         }
@@ -244,12 +221,12 @@ fn main() {
     anyos_std::println!("[permdialog] entering event loop");
     ui::run();
 
-    // Unreachable: WIN_FLAG_NO_CLOSE means run() only exits via process::exit() in a callback
+    // Unreachable: without a close button run() only exits via process::exit() in a callback
     cleanup(lock_pipe, 1);
 }
 
-/// Parse `"\x1F"`-delimited args into `(app_id, app_name, declared_caps)`.
-fn parse_args(args_str: &str) -> Option<(&str, &str, u32)> {
+/// Parse `"\x1F"`-delimited args into `(app_id, app_name, declared_caps, bundle_path)`.
+fn parse_args(args_str: &str) -> Option<(&str, &str, u32, &str)> {
     let mut offsets: [(usize, usize); 4] = [(0, 0); 4];
     let mut part_count = 0usize;
     let mut start = 0usize;
@@ -276,5 +253,7 @@ fn parse_args(args_str: &str) -> Option<(&str, &str, u32)> {
     let caps_hex = &args_str[offsets[2].0..offsets[2].1];
     let declared_caps = parse_hex(caps_hex);
 
-    Some((app_id, app_name, declared_caps))
+    let bundle = &args_str[offsets[3].0..offsets[3].1];
+
+    Some((app_id, app_name, declared_caps, bundle))
 }

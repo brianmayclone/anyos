@@ -3526,5 +3526,7 @@
   "Computer": "Computer",
   "Printing": "Drucken",
   "Allow reading": "Lesen erlauben",
-  "Allow writing": "Schreiben erlauben"
+  "Allow writing": "Schreiben erlauben",
+  "Allow access for {}?": "Zugriff für {} erlauben?",
+  "You can change this later in Settings.": "Du kannst das später in den Einstellungen ändern."
 }
