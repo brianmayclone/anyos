@@ -1,0 +1,7 @@
+LIBRARY atl.dll
+EXPORTS
+    AtlModuleInit @16
+    AtlModuleTerm @21
+    AtlComPtrAssign @30
+    AtlInternalQueryInterface @32
+    AtlModuleAddTermFunc @58

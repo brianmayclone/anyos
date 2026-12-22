@@ -18,6 +18,7 @@ cfgmgr32.dll
 shlwapi.dll
 ole32.dll
 oleaut32.dll
+atl.dll
 oleacc.dll
 uiautomationcore.dll
 netapi32.dll
@@ -3432,6 +3433,7 @@ const BASE_DLLS: &[&str] = &[
     "shlwapi.dll",
     "ole32.dll",
     "oleaut32.dll",
+    "atl.dll",
     "combase.dll",
     "api-ms-win-core-winrt-l1-1-0.dll",
     "api-ms-win-core-winrt-error-l1-1-0.dll",
@@ -3546,6 +3548,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
     }
     if !fs::read_to_vec(&installed_dll_path(config, "api-ms-win-crt-locale-l1-1-0.dll"))
         .is_ok_and(|bytes| bytes.as_slice() == LOCALE_DLL) {
+        return false;
+    }
+    if !fs::read_to_vec(&installed_dll_path(config, "atl.dll"))
+        .is_ok_and(|bytes| bytes.as_slice() == ATL_DLL) {
         return false;
     }
     if !fs::read_to_vec(&installed_dll_path(config, "msi.dll"))
@@ -3701,6 +3707,7 @@ const MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe
 const MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
 const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
 const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
+const ATL_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/atl.dll"));
 const MSI_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll"));
 const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
 const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
@@ -3775,6 +3782,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             LOCALE_DLL.to_vec()
         } else if *dll == "secur32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/secur32.dll")).to_vec()
+        } else if *dll == "atl.dll" {
+            ATL_DLL.to_vec()
         } else if *dll == "oleaut32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/oleaut32.dll")).to_vec()
         } else if *dll == "winmm.dll" {
