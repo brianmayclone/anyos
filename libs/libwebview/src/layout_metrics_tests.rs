@@ -2495,3 +2495,20 @@ fn absolute_video_paints_the_final_positioned_content_box() {
     }
     assert_eq!(pixels[326 + 350 * 90], 0xffff0000);
 }
+
+#[test]
+fn absolute_and_fixed_auto_insets_add_own_margin_once() {
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(r#"<style>body{margin:0} main{position:relative;padding-top:5px}
+        header{position:fixed;display:flex;margin:10px 0;height:20px;left:0}
+        #before{height:20px;margin:0 0 6px}
+        aside{position:absolute;height:8px;left:0}
+        #pos{margin-top:12px}#neg{margin-top:-4px}#explicit{top:3px;margin-top:8px}
+    </style><main><header id=bar></header><div id=before></div><aside id=pos></aside>
+        <aside id=neg></aside><aside id=explicit></aside></main>"#);
+    assert_eq!(rect(&view, "bar").1, 15);
+    assert_eq!(rect(&view, "before").1, 5);
+    assert_eq!(rect(&view, "pos").1, 43);
+    assert_eq!(rect(&view, "neg").1, 27);
+    assert_eq!(rect(&view, "explicit").1, 11);
+}

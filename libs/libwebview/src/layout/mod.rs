@@ -2595,8 +2595,10 @@ pub(super) fn layout_children_ex_with_budget(
             let li = float_ctx.left_intrusion_at(cursor_y, 1);
             let ri = float_ctx.right_intrusion_at(cursor_y, 1);
             let static_width = (flow_width - li - ri).max(0);
-            let (collapsed, _) = adjoining_margins(prev_margin_bottom, 0, style.margin_top, 0);
-            let static_y = cursor_y + collapsed - prev_margin_bottom;
+            // Static position starts at the margin edge. Out-of-flow margins
+            // do not collapse with siblings, and resolve_axis adds the
+            // element's own margin when both vertical insets are auto.
+            let static_y = cursor_y;
             let static_x = bw + parent.padding.left + li;
             deferred_abs.push((cid, static_x, static_y, static_width, 0));
             i += 1;
