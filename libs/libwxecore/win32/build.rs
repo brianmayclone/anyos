@@ -280,6 +280,8 @@ pub fn build() {
                 "/export:MsiDatabaseOpenViewA=_MsiDatabaseOpenViewA@12,@31",
                 "/export:MsiDoActionA=_MsiDoActionA@8,@33",
                 "/export:MsiDoActionW=_MsiDoActionW@8,@34",
+                "/export:MsiEvaluateConditionA=_MsiEvaluateConditionA@8,@46",
+                "/export:MsiEvaluateConditionW=_MsiEvaluateConditionW@8,@47",
                 "/export:MsiOpenDatabaseA=_MsiOpenDatabaseA@12,@91",
                 "/export:MsiOpenPackageA=_MsiOpenPackageA@8,@93",
                 "/export:MsiRecordGetStringA=_MsiRecordGetStringA@16,@117",

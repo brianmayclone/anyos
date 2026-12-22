@@ -8,6 +8,8 @@ EXPORTS
     MsiEnumClientsW @37
     MsiEnumComponentQualifiersW @39
     MsiEnumProductsW @45
+    MsiEvaluateConditionA @46
+    MsiEvaluateConditionW @47
     MsiGetActiveDatabase @49
     MsiGetComponentStateW @51
     MsiGetMode @64

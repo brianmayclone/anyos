@@ -257,6 +257,8 @@ fn link(
                     37 => exports.get("MsiEnumClientsW"),
                     39 => exports.get("MsiEnumComponentQualifiersW"),
                     45 => exports.get("MsiEnumProductsW"),
+                    46 => exports.get("MsiEvaluateConditionA"),
+                    47 => exports.get("MsiEvaluateConditionW"),
                     49 => exports.get("MsiGetActiveDatabase"),
                     66 => exports.get("MsiGetProductCodeW"),
                     67 => exports.get("MsiGetProductInfoA"),
