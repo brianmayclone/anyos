@@ -36,7 +36,7 @@ fn main() {
         }
     };
 
-    // Parse "uid:username\n..." to find matching uid
+    // Parse "uid:username:fullname\n..." to find matching uid
     let mut found_uid: Option<u16> = None;
     for line in list.split('\n') {
         if line.is_empty() {
@@ -44,7 +44,7 @@ fn main() {
         }
         if let Some(colon) = line.find(':') {
             let uid_str = &line[..colon];
-            let name = &line[colon + 1..];
+            let name = line[colon + 1..].split(':').next().unwrap_or("");
             if name == username {
                 // Parse uid
                 let mut uid: u16 = 0;
