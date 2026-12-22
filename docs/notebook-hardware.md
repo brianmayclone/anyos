@@ -337,8 +337,27 @@ provides absolute degrees Celsius at BAR0 + 0x5978. The driver checks the
 temperature target at 0x599c separately. It does not change trip points, issue
 ME commands or initiate flash cycles. The CPU temperature syscall prefers
 the digital thermal sensor and falls back to the PCI reading. Invalid samples
-are omitted. PMT (a77d) and shared SRAM (51ef) have inventory names only.
-PMT requires an endpoint layout matched to its telemetry GUID.
+are omitted. Shared SRAM (51ef) has an inventory name only.
+
+### Raptor Lake PMT discovery on the LOQ
+
+Press `K` on the UEFI splash screen for the notebook diagnostic boot.
+For Intel `8086:a77d` on segment and bus zero, look for `[PMT]` in the
+kernel log. Record the endpoint GUIDs, capability revisions, BAR indices and
+byte counts after a cold boot. A zero count means all entries were inactive
+or excluded. A discovery failure discards the entire list. The UEFI serial
+log gives the reason when the firmware exposed a matching device.
+The normal boot path skips this diagnostic.
+
+The loader reads discovery headers through EFI PCI I/O and checks BAR
+lengths from firmware resource descriptors. It follows the Raptor Lake
+[table offset quirk](https://github.com/torvalds/linux/blob/v6.14/drivers/platform/x86/intel/vsec.c#L413-L441)
+and [early-client BAR addressing](https://github.com/torvalds/linux/blob/v6.14/drivers/platform/x86/intel/pmt/class.c#L195-L248).
+It excludes [overlapping fixed entries](https://github.com/torvalds/linux/blob/v6.14/drivers/platform/x86/intel/pmt/telemetry.c#L47-L91).
+The handoff holds up to 32 endpoint descriptions. No sample windows are read
+or exposed. The PMT device remains unbound until documented layouts and units
+can be matched to the physical GUIDs. The separate a71d temperature driver
+operates independently.
 
 Run these register models on the host. Physical LOQ validation is pending.
 On the notebook, record the build revision, PCI IDs, bound drivers and readings
@@ -346,6 +365,8 @@ after cold boot and a second inventory refresh. Check that an inaccessible
 device shows no sensor value.
 
 ```sh
+rustc +stable --edition 2021 --test tests/drivers/intel_pmt.rs -o /tmp/intel-pmt
+/tmp/intel-pmt
 rustc +stable --edition 2021 --test drivers/platform/intel_dts.rs -o /tmp/intel-dts
 /tmp/intel-dts
 rustc +stable --edition 2021 --test --cfg 'target_os="none"' \

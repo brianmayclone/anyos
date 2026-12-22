@@ -183,6 +183,14 @@ fn capacity_handoff_preserves_the_legacy_prefix_and_rejects_bad_tags() {
     }
     assert_eq!(installed_memory_kib(), Some(8192));
     assert_eq!(lpss_bar(), Some(0x1_fe04_0000));
+    block[31] = pmt::WITH_LPSS;
+    unsafe { capture_installed_memory(block.as_ptr() as u64) };
+    assert_eq!(lpss_bar(), Some(0x1_fe04_0000));
+    assert_eq!(installed_memory_kib(), Some(8192));
+    block[31] = pmt::TAG;
+    unsafe { capture_installed_memory(block.as_ptr() as u64) };
+    assert_eq!(lpss_bar(), None);
+    assert_eq!(installed_memory_kib(), Some(8192));
     block[31] = MEMORY_TAG;
     unsafe { capture_installed_memory(block.as_ptr() as u64) };
     assert_eq!(lpss_bar(), None);

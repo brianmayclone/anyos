@@ -15,6 +15,9 @@ pub(crate) mod pci;
 #[cfg(target_arch = "x86_64")]
 #[path = "boot_info/lpss.rs"]
 mod lpss;
+#[cfg(target_arch = "x86_64")]
+#[path = "boot_info/pmt.rs"]
+pub(crate) mod pmt;
 
 #[cfg(all(test, target_arch = "x86_64"))]
 #[path = "boot_info/tests.rs"]
@@ -47,7 +50,7 @@ pub fn installed_memory_kib() -> Option<u64> {
 #[cfg(target_arch = "x86_64")]
 pub(crate) unsafe fn capture_installed_memory(address: u64) {
     let info = &*(address as *const BootInfo);
-    let lpss_address = if info.validate() && info.boot_mode == 1 && info._padding == lpss::TAG {
+    let lpss_address = if info.validate() && info.boot_mode == 1 && matches!(info._padding, lpss::TAG | pmt::WITH_LPSS) {
         let snapshot = ((address as usize + lpss::OFFSET) as *const lpss::Snapshot).read_unaligned();
         snapshot.address()
     } else {
@@ -55,7 +58,7 @@ pub(crate) unsafe fn capture_installed_memory(address: u64) {
     };
     LPSS_BAR.store(lpss_address.unwrap_or(0), Ordering::Relaxed);
     let value = match (info.validate(), info.boot_mode, info._padding) {
-        (true, 1, smbios::MEMORY_TAG | pci::TAG | lpss::TAG) => {
+        (true, 1, smbios::MEMORY_TAG | pci::TAG | lpss::TAG | pmt::TAG | pmt::WITH_LPSS) => {
             let kib = ((address as *const BootInfo).add(1) as *const u64).read_unaligned();
             (kib <= smbios::MAX_CAPACITY_KIB).then_some(kib)
         }

@@ -25,6 +25,10 @@ mod smbios;
 mod inventory;
 #[path = "../../../kernel/src/boot_info/lpss.rs"]
 mod lpss;
+mod pmt;
+#[path = "../../../kernel/src/boot_info/pmt.rs"]
+mod pmt_info;
+const _: () = assert!(lpss::OFFSET + core::mem::size_of::<lpss::Snapshot>() <= pmt_info::OFFSET);
 mod pci;
 
 use core::{arch::asm, fmt::Write, time::Duration};
@@ -498,7 +502,9 @@ fn main() -> Status {
     boot_info.gop_pci = gop_pci;
     boot_info.framebuffer_addr64 = fb_addr;
 
-    let (lpss_snapshot, lpss_hint) = if BOOT_ENTRIES[selected_entry].params == b"bootlog probeps2" {
+    let diagnostic = BOOT_ENTRIES[selected_entry].params == b"bootlog probeps2";
+    let pmt = diagnostic.then(pci::pmt_snapshot).flatten();
+    let (lpss_snapshot, lpss_hint) = if diagnostic {
         pci::lpss_snapshot().unwrap_or((None, None))
     } else {
         (None, None)
@@ -582,6 +588,11 @@ fn main() -> Status {
             (addr as *mut lpss::Snapshot).write(snapshot);
             bi._padding = lpss::TAG;
         }
+        if let Some(report) = pmt.filter(|_| bi._padding != inventory::TAG) {
+            let addr = BOOT_INFO_ADDR as usize + pmt_info::OFFSET;
+            (addr as *mut pmt_info::Report).write(report);
+            bi._padding = if lpss_snapshot.is_some() { pmt_info::WITH_LPSS } else { pmt_info::TAG };
+        }
     }
 
     serial_print("[UEFI] E820 entries: ");
@@ -607,7 +618,9 @@ fn main() -> Status {
 #[repr(C)]
 #[uefi::proto::unsafe_protocol("4cf5b200-68b8-4ca5-9eec-b23e3f50029a")]
 struct PciIo {
-    unused: [usize; 6],
+    poll: [usize; 2],
+    mem_read: unsafe extern "efiapi" fn(*const Self, u32, u8, u64, usize, *mut u32) -> Status,
+    mem_write_and_io: [usize; 3],
     read: unsafe extern "efiapi" fn(*const Self, u32, u32, usize, *mut u32) -> Status,
     write_and_mapping: [usize; 6],
     flush: unsafe extern "efiapi" fn(*const Self) -> Status,

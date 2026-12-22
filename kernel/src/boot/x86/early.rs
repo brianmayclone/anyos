@@ -44,6 +44,22 @@ pub(super) fn read_boot_info(boot_info_addr: u64) -> &'static BootInfo {
         serial_println!("SMBIOS: installed system memory {} KiB", kib);
     }
     parse_boot_params(boot_info);
+    use boot_info::pmt;
+    if boot_info.validate() && boot_mode == 1
+        && matches!(boot_info._padding, pmt::TAG | pmt::WITH_LPSS)
+    {
+        let ptr = (boot_info_addr as usize + pmt::OFFSET) as *const pmt::Report;
+        let report = unsafe { ptr.read_unaligned() };
+        if let Some(entries) = report.entries() {
+            serial_println!("[PMT] 8086:a77d BDF={:04x} endpoints={}", report.bdf, entries.len());
+            for e in entries {
+                serial_println!("[PMT] GUID={:08x} cap-rev={} BAR={} bytes={} decoder=unsupported",
+                    e.guid, e.revision, e.bar, e.size);
+            }
+        } else {
+            serial_println!("[PMT] 8086:a77d discovery unavailable");
+        }
+    }
     store_bootloader_edid(boot_info);
     boot_info
 }

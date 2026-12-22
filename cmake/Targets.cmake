@@ -350,6 +350,8 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/main.rs
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/mode.rs
     ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/pci.rs
+    ${CMAKE_SOURCE_DIR}/bootloader/uefi/src/pmt.rs
+    ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/pmt.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/pci.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/lpss.rs
     ${CMAKE_SOURCE_DIR}/kernel/src/boot_info/smbios.rs
