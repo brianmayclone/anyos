@@ -463,14 +463,21 @@ pub(super) fn measure_max_content(
             if matches!(cst.position, Position::Absolute | Position::Fixed) {
                 continue;
             }
-            let cw = measure_max_content(dom, styles, pseudo, cid, images, viewport_w);
-            if cw > 0 {
-                if count > 0 {
-                    total += gap;
-                }
-                total += cw + cst.margin_left + cst.margin_right;
-                count += 1;
+            if matches!(&dom.get(cid).node_type, NodeType::Comment(_))
+                || matches!(&dom.get(cid).node_type, NodeType::Text(t) if t.trim().is_empty())
+                || (dom.tag(cid) == Some(Tag::Input)
+                    && dom.attr(cid, "type").is_some_and(|s| s.eq_ignore_ascii_case("hidden")))
+            {
+                continue;
             }
+            // Even a zero-width item contributes its margins and creates a
+            // gap. Omitting these shrinks neighboring buttons in nested rows.
+            let cw = measure_max_content(dom, styles, pseudo, cid, images, viewport_w);
+            if count > 0 {
+                total += gap;
+            }
+            total += cw + cst.margin_left + cst.margin_right;
+            count += 1;
         }
         return clamp_intrinsic_outer_width(st, total + pad_border, pad_border, viewport_w);
     }
@@ -1636,4 +1643,22 @@ pub fn layout_flex(
             .unwrap_or(bw + parent.padding.top)
     };
     result
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn shrink_to_fit_includes_margins_and_gaps_of_empty_flex_items() {
+    let mut page = crate::WebView::new_headless(900, 200);
+    page.set_html_no_js(r#"<style>body{margin:0}
+      #outer{position:absolute;right:0;display:flex} #row{display:flex;gap:8px}
+      #spacer{display:flex;margin:0 16px}
+      #icon{width:20px;height:20px}
+    </style><div id=outer><div id=row><a id=spacer></a> <a id=icon></a></div></div>"#);
+    let dom = page.dom().unwrap();
+    let width = |id| {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        page.node_bounds(n).unwrap().2
+    };
+    assert_eq!(width("row"), 60);
+    assert_eq!(width("icon"), 20);
 }

@@ -29,6 +29,22 @@ fn parse_clip_rect(s: &str, parent_fs: i32, root_fs: i32) -> Option<[i32; 4]> {
     Some(vals)
 }
 
+#[test]
+fn pseudo_content_reads_literal_text_from_its_originating_element() {
+    let mut page = crate::WebView::new_headless(400, 180);
+    page.set_html_no_js(r#"<style>
+        a::before{content:attr(aria-label) / "accessible name"}
+        a::after{content:"(" attr(data-note, 'empty') ")"}
+    </style><a aria-label="Settings &amp; links"></a><a data-note="url(test.png)"></a>"#);
+    page.relayout();
+    let before = page.resolved_pseudo_styles.before.iter().flatten()
+        .map(|s| s.content.as_deref().unwrap()).collect::<Vec<_>>();
+    let after = page.resolved_pseudo_styles.after.iter().flatten()
+        .map(|s| s.content.as_deref().unwrap()).collect::<Vec<_>>();
+    assert_eq!(before, ["Settings & links", ""]);
+    assert_eq!(after, ["(empty)", "(url(test.png))"]);
+}
+
 /// Parse a CSS `content` property value.
 ///
 /// Handles:
@@ -42,6 +58,10 @@ fn parse_clip_rect(s: &str, parent_fs: i32, root_fs: i32) -> Option<[i32; 4]> {
 ///
 /// Returns `(text_content, url_content)`.
 pub(crate) fn parse_content_value(raw: &str) -> (Option<String>, Option<String>) {
+    parse_generated_content(raw, None)
+}
+
+fn parse_generated_content(raw: &str, host: Option<(&Dom, NodeId)>) -> (Option<String>, Option<String>) {
     let s = raw.trim();
     if s.is_empty() {
         return (None, None);
@@ -68,6 +88,7 @@ pub(crate) fn parse_content_value(raw: &str) -> (Option<String>, Option<String>)
 
     // Multi-value parser: iterate over tokens
     let mut result = String::new();
+    let mut has_attribute = false;
     let mut url_found: Option<String> = None;
     let bytes = s.as_bytes();
     let mut pos = 0;
@@ -81,7 +102,10 @@ pub(crate) fn parse_content_value(raw: &str) -> (Option<String>, Option<String>)
             break;
         }
 
-        if bytes[pos] == b'"' || bytes[pos] == b'\'' {
+        if bytes[pos] == b'/' {
+            // Text following the slash is an accessibility alternative.
+            break;
+        } else if bytes[pos] == b'"' || bytes[pos] == b'\'' {
             // Quoted string: collect content between quotes
             let quote = bytes[pos];
             pos += 1;
@@ -140,13 +164,26 @@ pub(crate) fn parse_content_value(raw: &str) -> (Option<String>, Option<String>)
             result.push('\u{201D}');
             pos += 11;
         } else if rest_starts_with_ci(bytes, pos, b"attr(") {
-            // attr(name) — skip for now
             pos += 5;
-            while pos < bytes.len() && bytes[pos] != b')' {
-                pos += 1;
+            let Some(len) = s[pos..].find(')') else { return (None, None) };
+            let arg = s[pos..pos + len].trim();
+            pos += len + 1;
+            let (name, fallback) = arg.split_once(',').unwrap_or((arg, ""));
+            let name = name.trim();
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return (None, None);
             }
-            if pos < bytes.len() {
-                pos += 1;
+            has_attribute = true;
+            // Insert literal attribute text, never parse it as CSS or URLs.
+            if let Some(value) = host.and_then(|(dom, id)| dom.attr(id, name)) {
+                result.push_str(value);
+            } else {
+                let fallback = fallback.trim();
+                if fallback.len() >= 2 && matches!(fallback.as_bytes()[0], b'"' | b'\'')
+                    && fallback.as_bytes()[0] == fallback.as_bytes()[fallback.len() - 1]
+                {
+                    result.push_str(&unescape_css_string(&fallback[1..fallback.len() - 1]));
+                }
             }
         } else {
             // Unknown token — skip to next whitespace or quote
@@ -161,7 +198,7 @@ pub(crate) fn parse_content_value(raw: &str) -> (Option<String>, Option<String>)
         }
     }
 
-    if result.is_empty() && url_found.is_none() {
+    if result.is_empty() && url_found.is_none() && !has_attribute {
         // Nothing useful parsed — treat the raw value as a plain text string
         // (handles icon font chars stored as unquoted keywords)
         let stripped = s.trim_matches('"').trim_matches('\'');

@@ -2328,6 +2328,7 @@ impl WebView {
             .iter()
             .find(|(id, _)| *id == control_id)
             .map(|(_, url)| url.as_str())
+            .filter(|url| Self::is_navigation_link(url))
     }
 
     // Passive controls have separate rectangular hit regions. They must
@@ -3094,6 +3095,12 @@ impl WebView {
         self.link_url_for_node(self.hit_test_node_viewport(vx, vy, scroll_y)?)
     }
 
+    // Click handlers have already run. A script URL on a button is not
+    // a relative HTTP path and must not navigate away from the page.
+    fn is_navigation_link(url: &str) -> bool {
+        !url.trim_start().get(.."javascript:".len()).is_some_and(|s| s.eq_ignore_ascii_case("javascript:"))
+    }
+
     /// Resolve the default action from the original click target. A dialog
     /// that hides itself on click must not activate a link underneath it.
     pub fn link_url_for_node(&self, mut id: usize) -> Option<&str> {
@@ -3101,7 +3108,7 @@ impl WebView {
         let dom = self.dom_val.as_ref()?;
         while let Some(node) = dom.nodes.get(id) {
             match dom.tag(id) {
-                Some(Tag::A) => return dom.attr(id, "href"),
+                Some(Tag::A) => return dom.attr(id, "href").filter(|url| Self::is_navigation_link(url)),
                 Some(Tag::Button | Tag::Input | Tag::Select | Tag::Textarea) => return None,
                 _ => id = node.parent?,
             }
@@ -7788,6 +7795,23 @@ mod tests {
             wv.resolved_style_ref(panel).expect("panel after").display,
             Display::Block
         ));
+    }
+
+    #[test]
+    fn icon_button_keeps_its_label_and_does_not_navigate_to_a_script_url() {
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(r#"<style>body{margin:0}
+          #icon{display:block;width:20px;height:20px;position:relative}
+          #icon::after{position:absolute;top:100%;content:attr(aria-label);white-space:nowrap;padding:10px 15px}
+        </style><body><a id=icon href=" JaVaScRiPt:void(0)" aria-label="Settings and Quick Links"></a>
+        <a id=article href="/javascript:guide">Guide</a></body>"#);
+        let dom = view.dom().unwrap();
+        let icon = find_node_by_id(dom, "icon");
+        let bx = find_layout_box_by_node(view.layout_root.as_ref().unwrap(), icon).unwrap();
+        let label = bx.children.iter().find(|c| c.is_out_of_flow).unwrap();
+        assert!(label.width > 100);
+        assert_eq!(view.link_url_for_node(icon), None);
+        assert_eq!(view.link_url_for_node(find_node_by_id(dom,"article")), Some("/javascript:guide"));
     }
 
     #[test]

@@ -589,6 +589,10 @@ fn apply_decl_with_vars(
     } else {
         decl
     };
+    if let (Property::Content, CssValue::Keyword(raw)) = (&decl.property, &decl.value) {
+        (style.content, style.content_url) = parse_generated_content(raw, Some((dom, node_id)));
+        return;
+    }
     // A later inherited value cancels any earlier explicit value. Update
     // immediately for em units and pseudo-elements, and repeat in DOM order
     // for children created before their parents.

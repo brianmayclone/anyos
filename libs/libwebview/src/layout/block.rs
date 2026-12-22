@@ -1907,7 +1907,17 @@ pub(super) fn build_pseudo_element_box(
             tb.y = pb.padding.top + pb.border_top_width;
             // Estimate text width/height
             let (tw, th) = super::measure_text(content_text, fs, tb.custom_font_id, bold, italic);
-            tb.width = tw.min(inner_for_text);
+            // An unbreakable absolutely positioned tooltip can be much wider
+            // than its originating icon. Keep its intrinsic text width when
+            // resolving the padding box and percentage translations.
+            let nowrap = matches!(ps.white_space, crate::style::WhiteSpace::Nowrap | crate::style::WhiteSpace::Pre);
+            tb.width = if nowrap && is_positioned_pseudo(ps) && ps.width.is_none()
+                && ps.width_pct.is_none() && ps.width_calc.is_none()
+            {
+                tw
+            } else {
+                tw.min(inner_for_text)
+            };
             tb.height = th.max(fs + 2);
             if ps.height.is_none() {
                 pb.height = pb
