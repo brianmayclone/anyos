@@ -2,6 +2,7 @@
 // Process-local USER32 menus. Each handle names one live generation.
 #include "dispatcher.h"
 
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT void *malloc(size_t);
 DISPATCH_IMPORT void free(void *);
 DISPATCH_IMPORT int __stdcall InvalidateRect(uintptr_t, const int *, int);
@@ -205,6 +206,29 @@ int WIN(ModifyMenuW, 20) ModifyMenuW(uintptr_t h, u32 item, u32 flags, uintptr_t
 
 int WIN(AppendMenuW, 16) AppendMenuW(uintptr_t h, u32 flags, uintptr_t id, const u16 *text) {
     return InsertMenuW(h, ~0u, flags | 0x400, id, text);
+}
+// A bitmap or owner-drawn item can supply an opaque value instead of text.
+static int put_ansi(uintptr_t h, u32 before, u32 flags, uintptr_t id, const char *text, int replace) {
+    if (!text || flags & (4 | 0x100 | 0x800))
+        return put_item(h, before, flags, id, 0, replace);
+    int len = 0;
+    while (len < 32768 && text[len]) ++len;
+    if (len == 32768) { SetLastError(87); return 0; }
+    u16 *wide = malloc((len + 1) * sizeof(u16));
+    if (!wide) { SetLastError(8); return 0; }
+    int count = MultiByteToWideChar(0, 0, text, len + 1, wide, len + 1);
+    int ok = count > 0 && put_item(h, before, flags, id, wide, replace);
+    free(wide);
+    return ok;
+}
+int WIN(InsertMenuA, 20) InsertMenuA(uintptr_t h, u32 before, u32 flags, uintptr_t id, const char *text) {
+    return put_ansi(h, before, flags, id, text, 0);
+}
+int WIN(ModifyMenuA, 20) ModifyMenuA(uintptr_t h, u32 item, u32 flags, uintptr_t id, const char *text) {
+    return put_ansi(h, item, flags, id, text, 1);
+}
+int WIN(AppendMenuA, 16) AppendMenuA(uintptr_t h, u32 flags, uintptr_t id, const char *text) {
+    return InsertMenuA(h, ~0u, flags | 0x400, id, text);
 }
 uintptr_t WIN(GetSubMenu, 8) GetSubMenu(uintptr_t h, int index) {
     Menu *m = lock_menu(h);

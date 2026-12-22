@@ -5,6 +5,9 @@ typedef uintptr_t H;
 #define API __declspec(dllimport) __stdcall
 H API CreateMenu(void);
 H API CreatePopupMenu(void);
+int API AppendMenuA(H, U, H, const char *);
+int API InsertMenuA(H, U, U, H, const char *);
+int API ModifyMenuA(H, U, U, H, const char *);
 int API AppendMenuW(H, U, H, const unsigned short *);
 int API ModifyMenuW(H, U, U, H, const unsigned short *);
 int API GetMenuStringW(H, U, unsigned short *, int, U);
@@ -22,6 +25,44 @@ int API DeleteMenu(H, U, U);
 int API SetMenuItemBitmaps(H, U, U, H, H);
 int API GetMenuItemInfoW(H, U, int, void *);
 void API ExitProcess(U);
+U API GetACP(void);
+
+static void ansi_menu(void) {
+    H m = CreatePopupMenu();
+    unsigned short s[8];
+    // WXE currently uses UTF-8 for PE32 and Windows-1252 for PE64.
+    U acp = GetACP();
+    if (acp != 65001 && acp != 1252) ExitProcess(29);
+    char euro_utf8[] = "&\xe2\x82\xac", euro_ansi[] = "&\x80";
+    char *label = acp == 65001 ? euro_utf8 : euro_ansi;
+    const char *cafe = acp == 65001 ? "Caf\xc3\xa9" : "Caf\xe9";
+    const char *quoted = acp == 65001 ? "\xe2\x80\x9cOK\xe2\x80\x9d" : "\x93OK\x94";
+    if (!m || !AppendMenuA(m, 0, 5, label)) ExitProcess(30);
+    label[1] = '!';
+    if (GetMenuStringW(m, 5, s, 8, 0) != 2 || s[0] != '&' || s[1] != 0x20ac || s[2])
+        ExitProcess(31);
+    if (!InsertMenuA(m, 5, 0, 6, cafe) || GetMenuItemID(m, 0) != 6 ||
+        GetMenuStringW(m, 0, s, 8, 0x400) != 4 || s[3] != 0xe9 || s[4]) ExitProcess(32);
+    if (!ModifyMenuA(m, 1, 0x408, 7, quoted) || GetMenuState(m, 7, 0) != 8 ||
+        GetMenuStringW(m, 7, s, 8, 0) != 4 || s[0] != 0x201c || s[3] != 0x201d || s[4])
+        ExitProcess(33);
+    if (!AppendMenuA(m, 0x800, 0, 0) || GetMenuItemCount(m) != 3 ||
+        !(GetMenuState(m, 2, 0x400) & 0x800) || GetMenuStringW(m, 2, s, 8, 0x400))
+        ExitProcess(34);
+    // MF_BITMAP takes a handle. Invalid handles must never be read as strings.
+    const char *invalid = (const char *)(H)0x1234;
+    if (AppendMenuA(m, 4, 8, invalid) || InsertMenuA(m, 6, 4, 9, invalid) ||
+        ModifyMenuA(m, 7, 4, 10, invalid)) ExitProcess(35);
+    if (AppendMenuA(m, 0x100, 8, invalid) || InsertMenuA(m, 6, 0x100, 9, invalid) ||
+        ModifyMenuA(m, 7, 0x100, 10, invalid)) ExitProcess(37);
+    static char oversized[32769];
+    for (U i = 0; i < 32768; ++i) oversized[i] = 'a';
+    if (AppendMenuA(m, 0, 8, oversized) || InsertMenuA(m, 6, 0, 9, oversized) ||
+        ModifyMenuA(m, 7, 0, 10, oversized)) ExitProcess(38);
+    if (GetMenuItemCount(m) != 3 || GetMenuItemID(m, 1) != 7 ||
+        GetMenuStringW(m, 7, s, 8, 0) != 4 || s[0] != 0x201c || !DestroyMenu(m))
+        ExitProcess(36);
+}
 
 void mainCRTStartup(void) {
     H m = CreateMenu();
@@ -94,5 +135,6 @@ void mainCRTStartup(void) {
         parent = next;
     }
     if (!DestroyMenu(root) || IsMenu(root) || IsMenu(parent)) ExitProcess(23);
+    ansi_menu();
     ExitProcess(0);
 }
