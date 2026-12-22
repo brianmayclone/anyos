@@ -1140,7 +1140,9 @@ fn collect_inline_fragments(
                     matches!(style.visibility, Visibility::Hidden | Visibility::Collapse);
                 out.push(InlineFragment {
                     width: 0,
-                    height: 0,
+                    // A forced break generates a line even without text.
+                    // Use the CSS advance so line-height:0 stays collapsed.
+                    height: style.line_height.max(0),
                     layout_box: brk,
                     breaks_after: true,
                 });

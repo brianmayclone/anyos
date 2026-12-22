@@ -19,6 +19,21 @@ fn text_rect(b: &LayoutBox, text: &str) -> Option<(i32, i32, i32, i32)> {
 }
 
 #[test]
+fn forced_breaks_preserve_empty_lines_without_inflating_collapsed_boxes() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body,p{margin:0;font:14px/17px Arial}
+        #collapsed{height:0;overflow:hidden}
+        #zero{line-height:0}
+    </style><p id=blank><br></p><p id=pair>one<br><br>three</p>
+        <p id=zero><br></p><p id=collapsed><br></p><p id=end>done</p>"#);
+    assert_eq!(rect(&view, "blank").3, 17);
+    assert_eq!(rect(&view, "pair").3, 51);
+    assert_eq!(rect(&view, "zero").3, 0);
+    assert_eq!(rect(&view, "collapsed").3, 0);
+    assert_eq!(rect(&view, "end").1, 68);
+}
+
+#[test]
 fn stylesheet_arrival_survives_pending_script_mutations() {
     use crate::js::DomMutation;
     for kind in 0..3 {
