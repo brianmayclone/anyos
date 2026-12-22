@@ -6,28 +6,54 @@
 //   -Os tests/compat/windows_msi32_probe.c -o /tmp/msi-test && /tmp/msi-test
 #include "../../libs/libwxecore/msi.c"
 
-// The linked action/session code has additional imports. This probe uses
-// only synthetic database bytes and must never reach DLL execution.
-int API FreeLibrary(uintptr_t h) { __builtin_trap(); }
+// Defer the worker entry to exercise either completion order deterministically.
+static ActionThread pending;
+static void *pending_arg, *values[4];
+static void (API *callbacks[4])(void *);
+static unsigned current = 1, unloaded, fail_start, fls_used;
+uintptr_t API CreateThread(const unsigned *attrs, uintptr_t stack, ActionThread proc,
+                           void *arg, unsigned flags, unsigned *tid) {
+    if (fail_start || pending || attrs || stack || flags || tid) return 0;
+    pending = proc;
+    pending_arg = arg;
+    return 7;
+}
+int API FreeLibrary(uintptr_t h) {
+    if (h != 42 || db_lock) __builtin_trap();
+    ++unloaded;
+    return 1;
+}
 void *API GetProcAddress(uintptr_t h, const char *name) { __builtin_trap(); }
-unsigned API GetCurrentThreadId(void) { return 1; }
-unsigned API FlsAlloc(void (API *callback)(void *)) { __builtin_trap(); }
-int API FlsFree(unsigned id) { __builtin_trap(); }
-void *API FlsGetValue(unsigned id) { __builtin_trap(); }
-int API FlsSetValue(unsigned id, void *value) { __builtin_trap(); }
+unsigned API GetCurrentThreadId(void) { return current; }
+unsigned API FlsAlloc(void (API *callback)(void *)) {
+    for (unsigned i = 1; i < 4; ++i) {
+        if (fls_used & (1u << i)) continue;
+        fls_used |= 1u << i;
+        callbacks[i] = callback;
+        return i;
+    }
+    return UINT32_MAX;
+}
+int API FlsFree(unsigned id) {
+    fls_used &= ~(1u << id);
+    callbacks[id] = NULL;
+    return 1;
+}
+void *API FlsGetValue(unsigned id) { return values[id]; }
+int API FlsSetValue(unsigned id, void *value) { values[id] = value; return 1; }
 int API SetFilePointerEx(uintptr_t h, int64_t delta, int64_t *pos, unsigned mode) { __builtin_trap(); }
 unsigned API GetEnvironmentVariableW(const Unit *key, Unit *out, unsigned n) { __builtin_trap(); }
 int API WideCharToMultiByte(unsigned cp, unsigned flags, const Unit *s, int n, char *out,
                             int cap, const char *fallback, int *used) { __builtin_trap(); }
 
 static unsigned made, live, refused, fail_alloc, reads, length, offset, pipes, closed, starts;
-static Byte memory[6][20000], sent[20000];
+static Byte memory[24][20000], sent[20000];
 static const Byte *reply;
 static unsigned reply_size;
 static char too_many[8194];
 uintptr_t API GetProcessHeap(void) { return 1; }
 void *API HeapAlloc(uintptr_t heap, unsigned flags, size_t n) {
-    if (++made == fail_alloc || n > sizeof memory[0] || made > 6)
+    if (++made == fail_alloc || n > sizeof memory[0] || made > 24)
         return NULL;
     live++;
     if (flags & 8) for (unsigned i = 0; i < n; ++i) memory[made - 1][i] = 0;
@@ -97,6 +123,70 @@ static void reset(const unsigned *response, unsigned size) {
 
 #define CHECK(c) do { if (!(c)) return __LINE__; } while (0)
 #define PACKAGE "C:\\test\x80.msi"
+static unsigned API server(unsigned handle) {
+    unsigned n = 8;
+    Unit value[8];
+    CHECK(current == 2 && !unloaded && FlsGetValue(action_slot) == (void *)handle);
+    CHECK(lookup(handle, SESSION)->owner == 2 && MsiCloseHandle(handle) == 170);
+    CHECK(!MsiGetPropertyW(handle, L"Flag", value, &n) && !compare(value, L"before"));
+    CHECK(!MsiSetPropertyW(handle, L"Flag", L"server"));
+    CHECK(MsiGetActiveDatabase(handle)); // Thread cleanup must reclaim this handle.
+    return 1603; // Continue ignores the result.
+}
+
+static int async_test(int parent_first) {
+    reset(NULL, 0);
+    unloaded = 0;
+    struct Database *db = allocate(sizeof(*db));
+    struct Session *state = allocate(sizeof(*state));
+    struct ActionModule *module = allocate(sizeof(*module));
+    CHECK(db && state && module);
+    module->module = 42;
+    module->refs = 1;
+    state->modules = module;
+    state->properties.n = 4;
+    state->properties.p = allocate(4);
+    unsigned parent = add_slot(SESSION, db, NULL, 0);
+    struct Slot *slot = lookup(parent, SESSION);
+    slot->session = state;
+    slot->action_running = 1;
+    CHECK(!MsiSetPropertyW(parent, L"Flag", L"before"));
+    unsigned baseline = live;
+    fail_start = 1;
+    CHECK(start_async(parent, module, server) == ACTION_FAILED);
+    fail_start = 0;
+    CHECK(!pending && module->refs == 1 && db->refs == 1 && live == baseline);
+    fail_alloc = made + 4; // Fail while copying the override list.
+    CHECK(start_async(parent, module, server) == NO_MEMORY);
+    fail_alloc = 0;
+    CHECK(!pending && module->refs == 1 && db->refs == 1 && live == baseline);
+    CHECK(!start_async(parent, module, server));
+    slot->action_running = 0;
+    CHECK(pending && module->refs == 2 && db->refs == 2 && closed == (1u << 7));
+    CHECK(!MsiSetPropertyW(parent, L"Flag", L"client"));
+    if (parent_first) CHECK(!MsiCloseHandle(parent) && !unloaded);
+    current = 2;
+    CHECK(pending(pending_arg) == 1603);
+    pending = NULL;
+    // Mirror ExitThread's FLS cleanup, also used on explicit ExitThread.
+    for (unsigned i = 1; i < 4; ++i) {
+        void *arg = values[i];
+        values[i] = NULL;
+        if (arg && callbacks[i]) callbacks[i](arg);
+    }
+    current = 1;
+    CHECK(fls_used == (1u << action_slot));
+    if (!parent_first) {
+        unsigned n = 8;
+        Unit value[8];
+        CHECK(!unloaded && module->refs == 1 && db->refs == 1);
+        CHECK(!MsiGetPropertyW(parent, L"Flag", value, &n) && !compare(value, L"client"));
+        CHECK(!MsiCloseHandle(parent));
+    }
+    CHECK(unloaded == 1 && !live);
+    return 0;
+}
+
 static int test(void) {
     uintptr_t owner = 42;
     CHECK(MsiSetInternalUI(2, &owner) == 1 && !owner);
@@ -166,6 +256,8 @@ static int test(void) {
 }
 __attribute__((force_align_arg_pointer)) void _start(void) {
     int code = test();
+    if (!code) code = async_test(0);
+    if (!code) code = async_test(1);
     __asm__ volatile ("int $0x80" :: "a"(1), "b"(code) : "memory");
     __builtin_unreachable();
 }

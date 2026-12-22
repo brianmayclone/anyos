@@ -10,6 +10,7 @@ IMPORT int FreeLibrary(uintptr_t);
 struct ActionModule {
     struct ActionModule *next;
     uintptr_t module;
+    unsigned refs;
     Unit source[128];
 };
 struct Session {
@@ -28,14 +29,20 @@ static void free_overrides(struct Override *head) {
     }
 }
 
+static void release_module(struct ActionModule *module) {
+    if (!__atomic_sub_fetch(&module->refs, 1, __ATOMIC_ACQ_REL)) {
+        FreeLibrary(module->module);
+        discard(module);
+    }
+}
+
 static void release_session(struct Session *session) {
     if (!session)
         return;
     while (session->modules) {
         struct ActionModule *module = session->modules;
         session->modules = module->next;
-        FreeLibrary(module->module);
-        discard(module);
+        release_module(module);
     }
     free_overrides(session->changes);
     free_overrides(session->directories);
@@ -44,6 +51,61 @@ static void release_session(struct Session *session) {
     discard(session->properties.p);
     discard(session);
 }
+
+#ifdef _M_IX86
+static int clone_overrides(struct Override **out, const struct Override *node) {
+    for (; node; node = node->next) {
+        struct Override *copy = allocate(sizeof(*copy) + node->units * sizeof(Unit));
+        if (!copy) return 0;
+        copy->units = node->units;
+        for (unsigned i = 0; i < node->units; ++i)
+            copy->text[i] = node->text[i];
+        *out = copy;
+        out = &copy->next;
+    }
+    return 1;
+}
+
+// Publish a busy child handle under the same lock as the property snapshot.
+// Share the decoded database (including any file cursor), never mutable
+// session state. The action holds its own reference to the selected DLL.
+static unsigned async_session(unsigned parent) {
+    struct Session *child = allocate(sizeof(*child));
+    if (!child) return 0;
+    unsigned handle = 0;
+    lock_slots();
+    struct Slot *slot = lookup(parent, SESSION);
+    if (!slot || !slot->action_running || slot->session->script_mode) goto done;
+    const struct Session *src = slot->session;
+    child->properties.n = src->properties.n;
+    child->properties.p = allocate(src->properties.n);
+    if (!child->properties.p) goto done;
+    for (unsigned i = 0; i < src->properties.n; ++i)
+        child->properties.p[i] = src->properties.p[i];
+    if (!clone_overrides(&child->changes, src->changes) ||
+        !clone_overrides(&child->directories, src->directories)) goto done;
+    child->storage = src->storage;
+    if (src->source_file) {
+        unsigned n = 0;
+        while (src->source_file[n]) ++n;
+        child->source_file = allocate((n + 1) * sizeof(Unit));
+        if (!child->source_file) goto done;
+        for (unsigned i = 0; i <= n; ++i)
+            child->source_file[i] = src->source_file[i];
+    }
+    handle = add_slot(SESSION, slot->db, NULL, 0);
+    if (handle) {
+        struct Slot *s = lookup(handle, SESSION);
+        s->session = child;
+        s->action_running = 1;
+        s->owner = 0; // Claimed by the new thread before entering the DLL.
+    }
+done:
+    finish(0);
+    if (!handle) release_session(child);
+    return handle;
+}
+#endif
 
 // The caller holds a reference to a decoded database. Immediate and
 // deferred sessions own separate properties and DLL state. Serialize the

@@ -222,8 +222,15 @@ fn run_early(
     db: &super::Streams,
     options: &mut super::options::Options,
     install: bool,
+    drive: &str,
 ) -> Result<(), u32> {
-    let actions = super::schedule::early(db).ok_or(BAD_PACKAGE)?;
+    // Product recovery validates the original fresh-install prefix but
+    // returns below without issuing any callbacks. A new execution must
+    // establish that the product is absent before a Not Installed action.
+    let actions = super::schedule::early_for(db, |code| {
+        Some(!install || cached(drive, code).ok()?.is_none())
+    })
+    .ok_or(BAD_PACKAGE)?;
     if actions.is_empty() {
         return Ok(());
     }
@@ -679,7 +686,7 @@ fn prepare(
         }
     }
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
-        run_early(db, &mut options, op == 1)?;
+        run_early(db, &mut options, op == 1, drive)?;
     }
     options.registry = true;
     options.deferred = true;

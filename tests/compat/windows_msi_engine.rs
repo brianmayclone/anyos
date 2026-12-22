@@ -967,6 +967,16 @@ fn worker_bytes(
     data: impl std::io::Read + 'static,
     properties: &str,
 ) -> Vec<u8> {
+    worker_exchange(op, size, data, properties, Vec::new())
+}
+
+fn worker_exchange(
+    op: u16,
+    size: u32,
+    data: impl std::io::Read + 'static,
+    properties: &str,
+    replies: Vec<u8>,
+) -> Vec<u8> {
     use std::io::{Cursor, Read};
     let mut header = Vec::new();
     header.extend_from_slice(&op.to_le_bytes());
@@ -976,7 +986,10 @@ fn worker_bytes(
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    let input = Cursor::new(header).chain(data).chain(Cursor::new(tail));
+    let input = Cursor::new(header)
+        .chain(data)
+        .chain(Cursor::new(tail))
+        .chain(Cursor::new(replies));
     fs::INPUT.with(|pipe| *pipe.borrow_mut() = Some(Box::new(input)));
     msi::worker::run();
     fs::INPUT.with(|pipe| *pipe.borrow_mut() = None);
@@ -1157,7 +1170,7 @@ fn streamed_worker_appsearch_metadata_only() {
 
 #[test]
 #[ignore = "WXE_STREAM_MSI must be the trial MSI requiring InstallShield actions"]
-fn streamed_worker_rejects_unsupported_async_trial_prefix() {
+fn streamed_worker_dispatches_trial_prefix_in_order() {
     let path = std::env::var("WXE_STREAM_MSI").unwrap();
     let file = std::fs::File::open(path).unwrap();
     let size = file.metadata().unwrap().len();
@@ -1169,17 +1182,36 @@ fn streamed_worker_rejects_unsupported_async_trial_prefix() {
     let base = root.join("Program Files (x86)");
     std::fs::create_dir(&base).unwrap();
     fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
-    let reply = worker_pipe(
-        10,
-        size as u32,
-        file,
-        "SETUPEXEDIR=C: ARPSYSTEMCOMPONENT=1 ARPNOMODIFY=1 ARPNOREMOVE=1 ISSETUPDRIVEN=1",
-    );
-    // The second row is an asynchronous DLL action (type 193). No
-    // action from a partially supported prefix may be dispatched.
-    assert_eq!(reply.len(), size.div_ceil(65536) as usize + 1);
-    assert!(reply[..reply.len() - 1].iter().all(|n| *n == 0x52564737));
-    assert_eq!(reply.last(), Some(&1620));
+    // Supply synthetic callbacks instead of loading the package DLLs. Stop
+    // at the synchronous client immediately following the async server.
+    let props = "SETUPEXEDIR=C: ARPSYSTEMCOMPONENT=1 ARPNOMODIFY=1 ARPNOREMOVE=1 ISSETUPDRIVEN=1";
+    let replies = [0u32, 0, 0, 0, 1602, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let reply = worker_exchange(10, size as u32, file, props, replies);
+    let (pulls, mut calls) = reply.split_at(size.div_ceil(65536) as usize * 4);
+    assert!(pulls
+        .chunks_exact(4)
+        .all(|n| n == 0x52564737u32.to_le_bytes()));
+    for expected in [
+        "SystemFolder.21206420_6BA8_4CFB_A48C_C72A6BFE80C0",
+        "ISMsiServerStartup",
+        "ISStartup",
+    ] {
+        assert_eq!(calls.get(..4), Some(0x52564735u32.to_le_bytes().as_slice()));
+        let units = u32::from_le_bytes(calls[4..8].try_into().unwrap()) as usize;
+        let values = u32::from_le_bytes(calls[8..12].try_into().unwrap()) as usize;
+        assert_eq!(
+            &calls[12..12 + 2 * units],
+            expected
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+        calls = &calls[12 + 2 * (units + values)..];
+    }
+    assert_eq!(calls, 1602u32.to_le_bytes());
     std::fs::remove_dir(temp).unwrap();
     std::fs::remove_dir(root.join("Windows")).unwrap();
     std::fs::remove_dir(base).unwrap();

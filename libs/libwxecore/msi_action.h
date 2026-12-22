@@ -157,7 +157,78 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     return 0;
 }
 
-static unsigned run_dll_action(unsigned session, struct Session *state, unsigned db, unsigned row) {
+#ifdef _M_IX86
+typedef unsigned (API *ActionThread)(void *);
+IMPORT uintptr_t CreateThread(const unsigned *, uintptr_t, ActionThread, void *, unsigned, unsigned *);
+struct AsyncAction {
+    struct ActionModule *module;
+    ActionProc proc;
+    unsigned session, cleanup;
+};
+
+static void release_async(struct AsyncAction *work) {
+    lock_slots();
+    struct Slot *slot = lookup(work->session, SESSION);
+    if (slot) slot->action_running = 0;
+    finish(0);
+    MsiCloseHandle(work->session);
+    release_module(work->module);
+    discard(work);
+}
+
+// ExitThread also runs FLS callbacks if the DLL exits without returning.
+static void API async_cleanup(void *arg) {
+    struct AsyncAction *work = arg;
+    FlsFree(work->cleanup);
+    MsiCloseAllHandles();
+    release_async(work);
+}
+
+static unsigned API async_entry(void *arg) {
+    struct AsyncAction *work = arg;
+    lock_slots();
+    lookup(work->session, SESSION)->owner = GetCurrentThreadId();
+    finish(0);
+    if (!FlsSetValue(work->cleanup, work)) {
+        async_cleanup(work);
+        return ACTION_FAILED;
+    }
+    return call_custom_action(work->proc, work->session);
+}
+
+static unsigned start_async(unsigned session, struct ActionModule *module, ActionProc proc) {
+    struct AsyncAction *work = allocate(sizeof(*work));
+    if (!work) return NO_MEMORY;
+    work->session = async_session(session);
+    if (!work->session) {
+        discard(work);
+        return NO_MEMORY;
+    }
+    work->module = module;
+    work->proc = proc;
+    __atomic_add_fetch(&module->refs, 1, __ATOMIC_RELAXED);
+    work->cleanup = FlsAlloc(async_cleanup);
+    if (work->cleanup == UINT32_MAX) {
+        release_async(work);
+        return NO_MEMORY;
+    }
+    uintptr_t thread = CreateThread(NULL, 0, async_entry, work, 0, NULL);
+    if (!thread) {
+        FlsFree(work->cleanup);
+        release_async(work);
+        return ACTION_FAILED;
+    }
+    // Async + Continue: the thread owns work, even if it already exited.
+    CloseHandle(thread);
+    return 0;
+}
+#endif
+
+static unsigned run_dll_action(unsigned session, struct Session *state, unsigned db, unsigned row,
+                               unsigned type) {
+#ifndef _M_IX86
+    (void)type;
+#endif
     unsigned binary = 0;
     Unit source[128], target[256];
     char entry[256];
@@ -213,6 +284,7 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
             else {
                 for (unsigned i = 0; source[i]; ++i)
                     module->source[i] = source[i];
+                module->refs = 1;
                 module->next = state->modules;
                 state->modules = module;
             }
@@ -222,6 +294,10 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
     if (!result) {
         ActionProc action = (ActionProc)GetProcAddress(module->module, entry);
         if (action) state->invoked = 1;
+#ifdef _M_IX86
+        if (action && type == (1 | 0x40 | 0x80))
+            return start_async(session, module, action);
+#endif
         result = action ? call_custom_action(action, session) : ACTION_FAILED;
     }
     return result;
@@ -384,14 +460,18 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         result = NOT_SUPPORTED;
     if (!result && kind) {
         result = (unsigned)MsiRecordGetInteger(row, 2) == kind
-            ? run_dll_action(session, state, db, row) : NOT_SUPPORTED;
+            ? run_dll_action(session, state, db, row, kind) : NOT_SUPPORTED;
     } else if (!result) {
-        switch (MsiRecordGetInteger(row, 2)) {
+        unsigned type = MsiRecordGetInteger(row, 2);
+        switch (type) {
+#ifdef _M_IX86
+        case 1 | 0x40 | 0x80: // DLL, Continue, Async
+#endif
         case 1:
         // FirstSequence changes scheduling between UI and execute sequences.
         // An explicit immediate invocation still calls the DLL synchronously.
         case 1 | 0x100:
-            result = run_dll_action(session, state, db, row);
+            result = run_dll_action(session, state, db, row, type);
             break;
         case 51:
             result = run_property_action(session, row);

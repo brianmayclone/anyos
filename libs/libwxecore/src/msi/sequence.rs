@@ -485,7 +485,7 @@ fn cost_for_user<'a>(
             // used exclusively by the UI sequence does not run here.
             if strict
                 && ((!matches!(ty, 35 | 51)
-                    && !(ty == 1
+                    && !(matches!(ty, 1 | 193 | 257)
                         && (options.immediate || !actions.iter().any(|a| a.name == name)))
                     && !super::resources::empty_scheduler(db, name, ty, source, target)
                     && !(options.deferred && super::deferred::supported(ty)))
@@ -529,7 +529,7 @@ fn cost_for_user<'a>(
         let Some(&(ty, key, value)) = custom.get(action.name) else {
             continue;
         };
-        if ty == 1 && options.immediate {
+        if matches!(ty, 1 | 193 | 257) && options.immediate {
             handled_actions.push(action.name);
             continue;
         }
