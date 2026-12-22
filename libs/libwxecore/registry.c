@@ -34,6 +34,7 @@ OS int ReadFile(Handle, void *, unsigned, unsigned *, void *);
 OS int WriteFile(Handle, const void *, unsigned, unsigned *, void *);
 OS int GetFileSizeEx(Handle, uint64_t *);
 OS int CloseHandle(Handle);
+OS int FlushFileBuffers(Handle);
 OS int DeleteFileW(const Unit *);
 OS int RemoveDirectoryW(const Unit *);
 OS int MoveFileExW(const Unit *, const Unit *, unsigned);
@@ -1142,6 +1143,47 @@ long API(RegEnumKeyExW, 32)
     return 0;
 }
 
+// Create a file in the staging folder that belongs to this call alone.
+static int staging_file(int temporary, Unit *temp, Handle *file) {
+    // A nonzero unique value asks only for the path. Create the file
+    // exclusively and keep this handle until the full value is written.
+    // Never open, truncate or delete a name that belonged to another writer.
+    static unsigned sequence;
+    unsigned salt = GetCurrentProcessId() * 40503u;
+    for (unsigned attempt = 0; attempt < 256; ++attempt) {
+        unsigned id = (salt + __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED)) & 0xffff;
+        if (!id) continue;
+        if (!GetTempFileNameW(temporary ? ram_root : L"C:\\Windows\\Temp", L"REG", id, temp))
+            return (int)GetLastError();
+        *file = CreateFileW(temp, 0x40000000u, 0, NULL, 1, 0, 0);
+        if (*file != (Handle)-1) return 0;
+        unsigned reason = GetLastError();
+        if (reason != 80 && reason != 183 && reason != 32)
+            return reason ? (int)reason : DENIED;
+    }
+    return 80;
+}
+
+// Changes reach the disk within about a second, as the lazy writer of
+// Windows does it. This call returns only after all of them are there.
+long API(RegFlushKey, 4) RegFlushKey(Handle h) {
+    Key key;
+#ifndef _M_IX86
+    if ((h & ~0xffffffull) == TRANSACTION_KEY) return 0; // Nothing is visible before the commit.
+#endif
+    int err = resolve(h, &key, 0);
+    if (err || key.temporary) return err;
+    Unit temp[260];
+    Handle file;
+    if ((err = staging_file(0, temp, &file))) return err;
+    unsigned char byte = 0;
+    unsigned wrote = 0;
+    if (!WriteFile(file, &byte, 1, &wrote, NULL) || !FlushFileBuffers(file)) err = 29;
+    if (!CloseHandle(file)) err = 29;
+    DeleteFileW(temp);
+    return err;
+}
+
 long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned reserved, unsigned kind,
                                             const void *data, unsigned n) {
     if (reserved || n > LIMIT || (n && !data))
@@ -1153,25 +1195,9 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
     int err = resolve(h, &key, ACCESS_SET);
     if (err || (err = value_path(&key, name, ACCESS_SET)))
         return err;
-    // A nonzero unique value asks only for the path. Create the file
-    // exclusively and keep this handle until the full value is written.
-    // Never open, truncate or delete a name that belonged to another writer.
-    static unsigned sequence;
     Unit temp[260];
-    unsigned salt = GetCurrentProcessId() * 40503u;
-    Handle file = (Handle)-1;
-    for (unsigned attempt = 0; attempt < 256; ++attempt) {
-        unsigned id = (salt + __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED)) & 0xffff;
-        if (!id) continue;
-        if (!GetTempFileNameW(key.temporary ? ram_root : L"C:\\Windows\\Temp", L"REG", id, temp))
-            return (long)GetLastError();
-        file = CreateFileW(temp, 0x40000000u, 0, NULL, 1, 0, 0);
-        if (file != (Handle)-1) break;
-        unsigned reason = GetLastError();
-        if (reason != 80 && reason != 183 && reason != 32)
-            return reason ? (long)reason : DENIED;
-    }
-    if (file == (Handle)-1) return 80;
+    Handle file;
+    if ((err = staging_file(key.temporary, temp, &file))) return err;
     // Keep the type and small payload in a single write. Larger values
     // stream from the caller without allocating an additional copy.
     unsigned char record[512];
@@ -1186,7 +1212,7 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
         err = 29;
     }
     if (!CloseHandle(file)) err = 29;
-    if (!err && !MoveFileExW(temp, key.path, 9))
+    if (!err && !MoveFileExW(temp, key.path, 1))
         err = DENIED;
     if (err)
         DeleteFileW(temp);

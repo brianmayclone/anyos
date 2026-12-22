@@ -35,6 +35,7 @@ API long CALL RegRenameKey(H, const W *, const W *);
 API long CALL RegSetKeyValueW(H, const W *, const W *, U, const void *, U);
 API long CALL RegDeleteKeyValueW(H, const W *, const W *);
 API long CALL RegOpenCurrentUser(U, H *);
+API long CALL RegFlushKey(H);
 #define CHECK(c) do { if (!(c)) ExitProcess(__LINE__); } while (0)
 #define MACHINE ((H)(int)0x80000002)
 #define ALL 0xf003f
@@ -153,6 +154,7 @@ void start(void) {
     }
     CHECK(count(h, &v) == MANY - 20 && !RegCloseKey(h));
     CHECK(!RegOpenCurrentUser(0x20019, &h) && h && !RegCloseKey(h));
+    CHECK(!RegFlushKey(b) && !RegFlushKey(MACHINE) && RegFlushKey((H)1) == 6);
     CHECK(!RegCloseKey(a) && !RegCloseKey(b) && !RegCloseKey(base));
     CHECK(!RegDeleteTreeW(MACHINE, L"SOFTWARE\\anyOS hive test"));
     ExitProcess(0);

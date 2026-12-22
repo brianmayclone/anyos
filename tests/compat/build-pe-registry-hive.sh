@@ -10,7 +10,7 @@ build() {
     local kernel=(ExitProcess@4 CreateFileW@28 ReadFile@20 WriteFile@20 CloseHandle@4 DeleteFileW@4 SetFilePointer@16 GetTickCount@0 FindFirstFileW@8 FindNextFileW@8 GetStdHandle@4)
     local registry=(RegOpenKeyExW@20 RegCloseKey@4 RegCreateKeyExW@36 RegSetValueExW@24 RegQueryValueExW@24
         RegEnumKeyExW@32 RegEnumValueW@32 RegQueryInfoKeyW@48 RegDeleteTreeW@8 RegDeleteKeyW@8 RegRestoreKeyW@12
-        RegSaveKeyExW@16 RegCopyTreeW@12 RegRenameKey@12 RegSetKeyValueW@24 RegDeleteKeyValueW@12 RegOpenCurrentUser@8)
+        RegSaveKeyExW@16 RegCopyTreeW@12 RegRenameKey@12 RegSetKeyValueW@24 RegDeleteKeyValueW@12 RegOpenCurrentUser@8 RegFlushKey@4)
     if [[ $machine == x64 ]]; then
         kernel=("${kernel[@]%@*}")
         registry=("${registry[@]%@*}")
