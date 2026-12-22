@@ -32,6 +32,7 @@ pub(super) struct Request {
     kind: u32,
     memory: u64,
     sent: bool,
+    irp: u64,
     /// Its result goes up without another look of the driver.
     forget: bool,
     /// Results for the completion routine
@@ -80,6 +81,10 @@ pub(super) struct State {
     /// Queue for requests without another one
     pub(super) default: u64,
     interfaces: Vec<u64>,
+    /// Attributes for the objects of requests from above
+    attributes: Option<[u64; 7]>,
+    /// The device object of the bus
+    below: u64,
 }
 fn bus() -> &'static Engine {
     let engine = host().state().usb.engine;
@@ -96,6 +101,10 @@ fn queue(handle: u64) -> &'static mut Queue {
         Kind::Queue(q) => q,
         _ => context::abandon("driver passed a handle of another kind as a queue"),
     }
+}
+/// Memory of a request that ends
+pub(super) unsafe fn free(r: &Request) {
+    memory::free(r.irp as *mut u8);
 }
 /// An object goes away: its transfers have nobody who waits for them.
 pub(super) fn dropped(h: &Host, handle: u64) {
@@ -191,7 +200,9 @@ pub(super) unsafe extern "win64" fn present(_: u64, _: u64) {
         while let Some((id, urb)) = { let job = e.jobs.lock().pop_front(); job } {
             let new = Request { upper: id, urb, ..Default::default() };
             let device = h.state().device;
-            let Ok(handle) = create(Kind::Request(Box::new(new)), core::ptr::null(), device) else {
+            let attributes = h.state().usb.attributes;
+            let attributes = attributes.as_ref().map_or(core::ptr::null(), |a| a.as_ptr().cast());
+            let Ok(handle) = create(Kind::Request(Box::new(new)), attributes, device) else {
                 e.answer(id, NO_MEMORY);
                 continue;
             };
@@ -336,6 +347,118 @@ unsafe extern "win64" fn request_again(_: u64, handle: u64) -> u32 {
 unsafe extern "win64" fn request_queue(_: u64, handle: u64) -> u64 {
     request(handle).queue
 }
+/// The same request as an IRP, for drivers that look into its stack location
+unsafe extern "win64" fn request_irp(_: u64, handle: u64) -> u64 {
+    let r = request(handle);
+    if r.irp == 0 {
+        let p = memory::allocate(0xd0 + 2 * 0x48);
+        if p.is_null() {
+            return 0;
+        }
+        let own = p.add(0xd0 + 0x48);
+        set(p, 0x00, 6u16);
+        set(p, 0x02, 0x160u16);
+        set(p, 0x42, 2u8);
+        set(p, 0x43, 2u8);
+        set(p, 0xb8, own as u64);
+        set(own, 0, INTERNAL as u8);
+        set(own, 0x18, SUBMIT);
+        r.irp = p as u64;
+    }
+    set((r.irp as *mut u8).add(0xd0 + 0x48), 8, r.urb);
+    r.irp
+}
+/// Prepare a USB request that the driver itself built.
+unsafe fn format_own(handle: u64, urb: u64, memory: u64, kind: u32) -> u32 {
+    let r = request(handle);
+    (r.kind, r.memory, r.urb) = (kind, memory, urb);
+    r.op = usb::parse(bus(), urb as *mut u8, handle);
+    if r.op.is_some() { OK } else { NOT_FOR_THIS }
+}
+unsafe extern "win64" fn format_urb(_: u64, _device: u64, handle: u64, memory: u64, part: *const u64) -> u32 {
+    let Some((urb, 1..)) = span(memory, part) else { return INVALID };
+    format_own(handle, urb, memory, 4)
+}
+/// Internal control codes of the bus: a USB request, or a question about the
+/// port, which is connected and enabled
+unsafe extern "win64" fn format_others(
+    _: u64, _target: u64, handle: u64, code: u32, one: u64, part: *const u64, _: u64, _: u64, _: u64, _: u64,
+) -> u32 {
+    let Some((data, _)) = span(one, part) else { return INVALID };
+    others(handle, code, data)
+}
+unsafe fn others(handle: u64, code: u32, data: u64) -> u32 {
+    match code {
+        SUBMIT if data != 0 => format_own(handle, data, 0, 0),
+        // Port status, and reset of the port
+        0x22_0013 | 0x22_0007 => {
+            if code == 0x22_0013 && data != 0 {
+                (data as *mut u32).write(3);
+            }
+            request(handle).op = Some(Op { id: handle, what: What::Nothing, data: 0, len: 0 });
+            OK
+        }
+        _ => {
+            crate::serial_println!("NT driver: USB control code {:#x} is not supported", code);
+            NOT_FOR_THIS
+        }
+    }
+}
+unsafe extern "win64" fn send_others(
+    _: u64, target: u64, given: u64, code: u32, one: *const u8, _: u64, _: u64, options: *const u8,
+    used: *mut u64,
+) -> u32 {
+    let own = Request { target, ..Default::default() };
+    let handle = match given {
+        0 => match create(Kind::Request(Box::new(own)), core::ptr::null(), host().state().device) {
+            Ok(handle) => handle,
+            Err(status) => return status,
+        },
+        given => given,
+    };
+    // A buffer, a memory list or a memory object
+    let data = match (one.is_null(), if one.is_null() { 0 } else { field::<u32>(one, 0) }) {
+        (false, 1) => field(one, 8),
+        (false, 2) => field(field::<*const u8>(one, 8), 0x18),
+        (false, 3) => span(field(one, 8), field(one, 0x10)).map_or(0, |s| s.0),
+        _ => 0,
+    };
+    let mut status = others(handle, code, data);
+    if status == OK {
+        // Always wait, with the time limit of the caller.
+        let limit: i64 = if options.is_null() { 0 } else { field(options, 8) };
+        let mut wait = [0u64; 2];
+        let p = wait.as_mut_ptr() as *mut u8;
+        set(p, 0, 16u32);
+        set(p, 4, 2u32 | u32::from(limit != 0));
+        set(p, 8, limit);
+        request_send(0, handle, target, p);
+        status = request(handle).status;
+        if !used.is_null() {
+            used.write(request(handle).info);
+        }
+    }
+    if given == 0 {
+        wdf::delete(handle);
+    }
+    status
+}
+unsafe extern "win64" fn request_attributes(_: u64, _init: u64, attributes: *const [u64; 7]) {
+    host().state().usb.attributes = Some(attributes.read_unaligned());
+}
+unsafe extern "win64" fn device_below(_: u64, _device: u64) -> u64 {
+    let s = host().state();
+    if s.usb.below == 0 {
+        s.usb.below = wdf::device_object(wdf::driver_object(0, s.driver)).unwrap_or(0);
+    }
+    s.usb.below
+}
+extern "win64" fn unknown() -> u32 {
+    NOT_FOUND
+}
+extern "win64" fn none() -> u32 {
+    EMPTY
+}
 extern "win64" fn refuse() -> u32 {
     INVALID
 }
@@ -392,6 +515,13 @@ unsafe extern "win64" fn queue_start(_: u64, handle: u64) {
     if let Kind::Queue(q) = &mut object(handle).kind {
         q.open = true;
     }
+}
+unsafe extern "win64" fn queue_stop(_: u64, handle: u64, routine: u64, argument: u64) {
+    queue(handle).open = false;
+    call!(routine, handle, argument);
+}
+unsafe extern "win64" fn queue_purge_now(g: u64, handle: u64) {
+    queue_purge(g, handle, 0, 0);
 }
 unsafe extern "win64" fn queue_purge(_: u64, handle: u64, routine: u64, argument: u64) {
     queue(handle).open = false;
@@ -521,6 +651,25 @@ fn pipe(handle: u64) -> &'static mut Pipe {
 unsafe extern "win64" fn pipe_at(_: u64, interface: u64, index: u8, out: *mut u8) -> u64 {
     let Some(handle) = pipes(interface).get(usize::from(index)).copied() else { return 0 };
     if !out.is_null() {
+        pipe_information(0, handle, out);
+    }
+    handle
+}
+unsafe extern "win64" fn pipe_input(_: u64, handle: u64) -> u8 {
+    pipe(handle).endpoint >> 7
+}
+unsafe extern "win64" fn pipe_output(_: u64, handle: u64) -> u8 {
+    1 - (pipe(handle).endpoint >> 7)
+}
+unsafe extern "win64" fn pipe_kind(_: u64, handle: u64) -> u32 {
+    pipe(handle).kind
+}
+unsafe extern "win64" fn pipe_abort(_: u64, handle: u64, _request: u64, _options: u64) -> u32 {
+    bus().abort(pipe(handle).endpoint);
+    OK
+}
+unsafe extern "win64" fn pipe_information(_: u64, handle: u64, out: *mut u8) {
+    {
         let p = pipe(handle);
         set(out, 4, u32::from(p.size));
         set(out, 8, p.endpoint);
@@ -529,7 +678,6 @@ unsafe extern "win64" fn pipe_at(_: u64, interface: u64, index: u8, out: *mut u8
         set(out, 0xc, p.kind);
         set(out, 0x10, 65536u32);
     }
-    handle
 }
 unsafe extern "win64" fn pipe_wdm(_: u64, handle: u64) -> u64 {
     usb::pipe_handle(pipe(handle).endpoint)
@@ -668,6 +816,36 @@ pub(super) fn fill(t: &mut [usize]) {
         17 => list_remove_at,
         18 => list_item,
         19 => list_first,
+        32 => device_below,
+        66 => nothing, // kind of device, characteristics and files
+        70 => nothing,
+        71 => nothing,
+        72 => request_attributes,
+        78 => nothing,
+        137 => nothing,
+        139 => nothing,
+        155 => queue_stop,
+        159 => none,
+        164 => queue_purge_now,
+        190 => send_others,
+        191 => format_others,
+        211 => nothing,
+        228 => nothing,
+        262 => nothing,
+        277 => nothing,
+        284 => nothing,
+        285 => request_irp,
+        335 => nothing,
+        336 => nothing,
+        337 => nothing,
+        340 => format_urb,
+        341 => pipe_information,
+        342 => pipe_input,
+        343 => pipe_output,
+        344 => pipe_kind,
+        351 => pipe_abort,
+        433 => unknown,
+        435 => nothing,
         29 => nothing, // state for the user interface
         68 => nothing,
         79 => refuse, // no program opens the device

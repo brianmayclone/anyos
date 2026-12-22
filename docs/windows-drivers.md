@@ -396,5 +396,12 @@ Verified with the unmodified Realtek driver 18.4032 and the physical RTL8922A
 radio (13D3:3617), started without firmware: firmware loaded, adapter ready
 after 3.5 seconds, search for devices runs to its end. Pairing through a driver
 is not verified yet. The setup card after login also found, installed and
-started this driver by itself. Adapters need an xHCI controller. Drivers without the
-framework (Intel, MediaTek, Qualcomm, Broadcom) are not supported yet.
+started this driver by itself.
+
+The unmodified Intel driver 24.80 for the AX201 (8087:0026) runs against an
+emulated radio, `tests/drivers/bt_radio.py`: it sends its firmware of 800 KB,
+starts it, sets the radio up and passes the commands of the Bluetooth stack on.
+The emulation accepts any firmware, so this is no proof for a physical AX201.
+
+Adapters need an xHCI controller. The drivers of MediaTek, Qualcomm and Broadcom
+use the older driver model (WDM) and are not supported yet.

@@ -161,6 +161,8 @@ pub(super) struct Object {
     /// References beside the one that deleting takes away
     held: u32,
     deleted: bool,
+    /// Somebody inside the driver has the lock of the object.
+    pub(super) locked: bool,
 }
 const MAGIC: u32 = 0x4657_444b;
 impl Object {
@@ -226,6 +228,7 @@ pub(super) unsafe fn create(kind: Kind, attributes: *const u8, parent: u64) -> R
         destroy: Vec::new(),
         held: 0,
         deleted: false,
+        locked: false,
     });
     add_context(&mut o, attributes)?;
     let handle = Box::into_raw(o) as u64;
@@ -295,6 +298,7 @@ unsafe fn dispose_rest(handle: u64) {
     match o.kind {
         Kind::Memory { data, own: true, .. } => memory::free(data as *mut u8),
         Kind::Text { counted } => memory::free(counted[1] as *mut u8),
+        Kind::Request(ref r) => wdfusb::free(r),
         Kind::Call { block, .. } => context::forget(block as usize, || memory::free(block as *mut u8)),
         _ => {}
     }
@@ -350,7 +354,7 @@ unsafe extern "win64" fn driver_create(
         Err(status) => status,
     }
 }
-unsafe extern "win64" fn driver_object(_: u64, driver: u64) -> u64 {
+pub(super) unsafe extern "win64" fn driver_object(_: u64, driver: u64) -> u64 {
     match object(driver).kind {
         Kind::Driver { object } => object,
         _ => 0,
@@ -371,7 +375,7 @@ unsafe extern "win64" fn init_callbacks(_: u64, init: u64, callbacks: *const u8)
     }
 }
 /// A DEVICE_OBJECT that names its driver. No request queue stands behind it.
-unsafe fn device_object(driver: u64) -> Option<u64> {
+pub(super) unsafe fn device_object(driver: u64) -> Option<u64> {
     let p = memory::allocate(0x150);
     (!p.is_null()).then(|| {
         set(p, 0x00, 3u16);

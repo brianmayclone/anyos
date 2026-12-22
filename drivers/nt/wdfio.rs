@@ -154,6 +154,57 @@ unsafe extern "win64" fn assign_text(_: u64, _key: u64, name: *const u8, text: *
 unsafe extern "win64" fn assign_number(_: u64, _key: u64, name: *const u8, n: u32) -> u32 {
     store(name, alloc::format!("{}", n))
 }
+unsafe extern "win64" fn assign_value(
+    _: u64, _key: u64, name: *const u8, kind: u32, bytes: u32, data: *const u8,
+) -> u32 {
+    let all = core::slice::from_raw_parts(data, bytes as usize);
+    let text = match (kind, all) {
+        (4, [a, b, c, d]) => alloc::format!("{}", u32::from_le_bytes([*a, *b, *c, *d])),
+        (1 | 2, _) => {
+            let units: Vec<u16> = all.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&units).trim_end_matches('\0').into()
+        }
+        _ => {
+            let mut text = String::from("hex:");
+            all.iter().for_each(|b| text.push_str(&alloc::format!("{:02x}", b)));
+            text
+        }
+    };
+    store(name, text)
+}
+unsafe extern "win64" fn remove_value(_: u64, _key: u64, name: *const u8) -> u32 {
+    let name = unicode(name);
+    let values = &mut *host().values.get();
+    let before = values.len();
+    values.retain(|(k, _)| !k.eq_ignore_ascii_case(&name));
+    if values.len() < before { OK } else { NOT_FOUND }
+}
+unsafe extern "win64" fn key_create(
+    _: u64, _parent: u64, _name: u64, _access: u32, _options: u32, made: *mut u32,
+    attributes: *const u8, out: *mut u64,
+) -> u32 {
+    if !made.is_null() {
+        made.write(2); // the key exists already
+    }
+    hand_out(create(Kind::Key, attributes, host().state().driver), out)
+}
+unsafe extern "win64" fn copy_in(_: u64, handle: u64, at: usize, from: *const u8, n: usize) -> u32 {
+    let Kind::Memory { data, bytes, .. } = object(handle).kind else { return INVALID };
+    if at.checked_add(n).is_none_or(|end| end > bytes) {
+        return 0xc000_0023; // STATUS_BUFFER_TOO_SMALL
+    }
+    core::ptr::copy(from, (data as *mut u8).add(at), n);
+    OK
+}
+/// The lock of any object. Only a thread that waits leaves the gate, so there
+/// is something to do only for such threads.
+unsafe extern "win64" fn object_lock(_: u64, handle: u64) {
+    context::wait(None, || context::irql() >= 2 || !object(handle).locked);
+    object(handle).locked = true;
+}
+unsafe extern "win64" fn object_unlock(_: u64, handle: u64) {
+    object(handle).locked = false;
+}
 unsafe extern "win64" fn string_create(
     _: u64, from: *const u8, attributes: *const u8, out: *mut u64,
 ) -> u32 {
@@ -360,6 +411,12 @@ pub(super) fn fill(t: &mut [usize]) {
         174 => device_of,
         177 => unsupported,
         196 => copy_out,
+        197 => copy_in,
+        230 => key_create,
+        234 => remove_value,
+        241 => assign_value,
+        310 => object_lock,
+        311 => object_unlock,
         198 => pool_create,
         199 => pool_take,
         200 => miniport_device,

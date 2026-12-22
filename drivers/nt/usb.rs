@@ -106,8 +106,12 @@ pub(super) unsafe fn parse(engine: &Engine, urb: *mut u8, id: u64) -> Option<Op>
             select(engine, urb);
             What::Nothing
         }
-        // Abort, reset and clear a pipe
-        2 | 0x1e | 0x30 | 0x31 => What::Nothing,
+        2 => {
+            engine.abort(field::<u64>(urb, 0x18) as u8);
+            What::Nothing
+        }
+        // Reset and clear a pipe
+        0x1e | 0x30 | 0x31 => What::Nothing,
         8 | 0x32 => {
             let mut setup = [0u8; 8];
             setup.as_mut_ptr().copy_from_nonoverlapping(urb.add(0x80), 8);
@@ -226,6 +230,20 @@ impl Engine {
             self.done.lock().push_back((id, status, len));
             drop(live);
             self.domain.line.wake();
+        }
+    }
+    /// Take back what waits at an endpoint. Its requests end as cancelled.
+    pub(super) fn abort(&self, endpoint: u8) {
+        let mut stopped = Vec::new();
+        self.ops.lock().retain(|op| {
+            let hit = matches!(op.what, What::Transfer(ep) if ep == endpoint);
+            if hit {
+                stopped.push(op.id);
+            }
+            !hit
+        });
+        for id in stopped {
+            self.end(id, CANCELLED, 0);
         }
     }
     pub(super) fn finished(&self) -> Option<(u64, u32, usize)> {

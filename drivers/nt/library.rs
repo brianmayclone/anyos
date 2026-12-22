@@ -139,6 +139,20 @@ pub(super) unsafe extern "win64" fn wcsncpy_s(
 unsafe extern "win64" fn wcscpy_s(out: *mut u16, size: usize, from: *const u16) -> i32 {
     wcsncpy_s(out, size, from, wide_length(from))
 }
+/// Text of a driver is ASCII.
+unsafe extern "win64" fn mbstowcs(out: *mut u16, from: *const u8, n: usize) -> usize {
+    let mut i = 0;
+    while (out.is_null() || i < n) && *from.add(i) != 0 {
+        if !out.is_null() {
+            *out.add(i) = u16::from(*from.add(i));
+        }
+        i += 1;
+    }
+    if !out.is_null() && i < n {
+        *out.add(i) = 0;
+    }
+    i
+}
 unsafe extern "win64" fn wcstombs(out: *mut u8, from: *const u16, n: usize) -> usize {
     let k = wide_length(from);
     if out.is_null() {
@@ -557,6 +571,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "wcsncpy_s" => wcsncpy_s as *const () as usize,
         "wcscpy_s" => wcscpy_s as *const () as usize,
         "wcstombs" => wcstombs as *const () as usize,
+        "mbstowcs" => mbstowcs as *const () as usize,
         "_wcslwr" => wcslwr as *const () as usize,
         "_wcsupr" => wcsupr as *const () as usize,
         "memmove_s" => memmove_s as *const () as usize,

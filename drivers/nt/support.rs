@@ -13,6 +13,13 @@ const RANGE: i32 = 34;
 
 /// Not started in safe mode
 static SAFE_MODE: AtomicU32 = AtomicU32::new(0);
+/// Start of the addresses that belong to the system
+static RANGE_START: u64 = 0xffff_8000_0000_0000;
+/// The bus agrees with every request of the system.
+unsafe extern "win64" fn forward(_device: u64, irp: *mut u8) -> u8 {
+    set(irp, 0x30, 0u32);
+    1
+}
 
 // ---- text ------------------------------------------------------------------------
 fn lower(c: u16) -> u16 {
@@ -204,6 +211,9 @@ unsafe extern "win64" fn completion(
 
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
+        "MmSystemRangeStart" => &raw const RANGE_START as usize,
+        "EtwWriteString" => zero as *const () as usize,
+        "IoForwardIrpSynchronously" => forward as *const () as usize,
         "InitSafeBootMode" => &raw const SAFE_MODE as usize,
         "_wcsicmp" => wcsicmp as *const () as usize,
         "_wcsnicmp" => wcsnicmp as *const () as usize,

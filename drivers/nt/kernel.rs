@@ -572,6 +572,17 @@ variable!(snwprintf_s, (out: *mut u16, size: usize, count: usize, format: *const
     }
     n
 });
+variable!(swprintf_s, (out: *mut u16, size: usize, format: *const u16), |args| {
+    let n = vsnwprintf(out, size, format, args);
+    if n < 0 || n as usize >= size {
+        if size > 0 {
+            *out = 0;
+        }
+        return -1;
+    }
+    *out.add(n as usize) = 0;
+    n
+});
 unsafe extern "win64" fn vsprintf_s(out: *mut u8, size: usize, format: *const u8, args: *const u64) -> i32 {
     vsnprintf_s(out, size, usize::MAX, format, args)
 }
@@ -802,6 +813,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "_vsnwprintf" => vsnwprintf as *const () as usize,
         "sprintf" => sprintf as *const () as usize,
         "swprintf" => swprintf as *const () as usize,
+        "swprintf_s" => swprintf_s as *const () as usize,
         "_snwprintf_s" => snwprintf_s as *const () as usize,
         "sprintf_s" => sprintf_s as *const () as usize,
         "vsprintf_s" => vsprintf_s as *const () as usize,
