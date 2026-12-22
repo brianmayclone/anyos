@@ -12,6 +12,7 @@ use libjs::vm::{native_ctor_fn, native_fn, native_promise, native_symbol};
 use libjs::JsValue;
 use libjs::Vm;
 
+mod exception;
 pub(super) mod idle;
 use super::fetch;
 use super::storage;
@@ -647,6 +648,7 @@ pub fn make_window(
     xhr::install(vm, &mut obj, event_target_proto.clone());
     obj.set(String::from("Range"), super::selection::range_constructor(vm));
     obj.set(String::from("EventTarget"), event_target_ctor);
+    obj.set(String::from("DOMException"), exception::constructor(vm));
     // Dispatch helpers attach their metadata to event prototypes. Returning
     // plain objects here would put those fields on Object.prototype instead.
     let mut event_type = |name: &str, native, parent| {

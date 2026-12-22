@@ -2767,6 +2767,7 @@ impl JsRuntime {
             "MessageChannel",
             "MessagePort",
             "IdleDeadline",
+            "DOMException",
             "requestIdleCallback",
             "cancelIdleCallback",
             "structuredClone",
