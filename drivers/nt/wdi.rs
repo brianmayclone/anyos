@@ -138,11 +138,14 @@ impl Adapter {
             q.rx.push_back(frame);
         }
     }
-    /// The next frame to send, handshake first, with an 802.11 header
-    pub(super) fn next(&self) -> Option<(Vec<u8>, bool)> {
+    /// The next frame to send, handshake first, with an 802.11 header on Wi-Fi
+    pub(super) fn next(&self, wifi: bool) -> Option<(Vec<u8>, bool)> {
         let mut q = self.0.lock();
         let handshake = !q.keys_out.is_empty();
         let packet = q.keys_out.pop_front().or_else(|| q.tx.pop_front())?;
+        if !wifi {
+            return Some((packet, false));
+        }
         // Data to the access point, which passes it on
         let mut frame = Vec::with_capacity(packet.len() + 18);
         frame.extend_from_slice(&[8, 1, 0, 0]);
@@ -155,6 +158,10 @@ impl Adapter {
     }
     pub(super) fn waiting(&self) -> bool {
         !self.0.lock().rx.is_empty()
+    }
+    /// For wired adapters, which have no connection to manage
+    pub(super) fn set_online(&self, online: bool) {
+        self.0.lock().online = online;
     }
     fn wanted(&self, id: u64) -> bool {
         self.0.lock().active == Some(id)
@@ -670,6 +677,9 @@ fn finish(h: &'static Host, id: u64) {
     q.tx.clear();
     q.keys_in.clear();
     q.keys_out.clear();
+}
+pub(super) fn register_wired(h: &'static Host, mac: [u8; 6]) {
+    network::register(Box::new(Card(h, mac)));
 }
 /// The driver is gone: take the adapter away from the system.
 pub(super) fn detach(h: &'static Host) {

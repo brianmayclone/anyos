@@ -19,6 +19,7 @@ amdvi-fault-test = ["amdvi-guest-test"]
 bt-classic-sbc = { version = "=0.0.6", default-features = false }
 # Kernel code must not dispatch into SIMD implementations.
 sha2 = { version = "0.10.9", default-features = false, features = ["force-soft"] }
+aes = { version = "=0.9.4", default-features = false, features = ["zeroize"] }
 md4 = { version = "0.11", default-features = false, features = ["zeroize"] }
 md-5 = { version = "0.11", default-features = false, features = ["zeroize"] }
 hmac = { version = "0.13", default-features = false, features = ["zeroize"] }

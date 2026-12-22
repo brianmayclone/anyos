@@ -6,6 +6,7 @@ use super::{
     kernel::{self, object, take},
     memory,
     storport::{field, set},
+    wdf::call,
 };
 use crate::{
     arch::x86::pad_host::DeviceMapping,
@@ -187,7 +188,7 @@ unsafe extern "win64" fn build_request(
     }
     p
 }
-unsafe extern "win64" fn call_driver(_device: u64, irp: *mut u8) -> u32 {
+unsafe extern "win64" fn call_driver(device: u64, irp: *mut u8) -> u32 {
     let stack = (field::<u64>(irp, 0xb8) - STACK as u64) as *const u8;
     // Query of a bus interface
     let status = if field::<u16>(stack, 0) == 0x081b {
@@ -203,8 +204,62 @@ unsafe extern "win64" fn call_driver(_device: u64, irp: *mut u8) -> u32 {
     if !event.is_null() {
         kernel::set_event(event);
     }
-    memory::free(irp);
+    if field::<u8>(irp, 0x47) == 0 {
+        memory::free(irp);
+        return status;
+    }
+    // A packet of the driver: it wants a call, and keeps the packet.
+    set(irp, 0x30, status);
+    let (run, argument): (u64, u64) = (field(stack, 0x38), field(stack, 0x40));
+    call!(run, device, irp, argument);
     status
+}
+/// Packets of a driver are marked, others belong to `call_driver`.
+unsafe extern "win64" fn allocate_request(stacks: u8, _charge: u8) -> *mut u8 {
+    let bytes = 0xd0 + STACK * usize::from(stacks);
+    let p = memory::allocate(bytes);
+    if !p.is_null() {
+        reset_request(p, stacks);
+    }
+    p
+}
+unsafe fn reset_request(p: *mut u8, stacks: u8) {
+    let bytes = 0xd0 + STACK * usize::from(stacks);
+    p.write_bytes(0, bytes);
+    set(p, 0x00, 6u16);
+    set(p, 0x02, bytes as u16);
+    set(p, 0x42, stacks);
+    set(p, 0x43, stacks + 1);
+    set(p, 0x47, 1u8);
+    set(p, 0xb8, p as u64 + bytes as u64);
+}
+unsafe extern "win64" fn reuse_request(p: *mut u8, status: u32) {
+    reset_request(p, field(p, 0x42));
+    set(p, 0x30, status);
+}
+unsafe extern "win64" fn free_request(p: *mut u8) {
+    memory::free(p);
+}
+unsafe extern "win64" fn new_device(
+    driver: u64, extra: u32, _name: u64, kind: u32, _: u32, _: u8, out: *mut u64,
+) -> u32 {
+    let p = memory::allocate(0x150 + extra as usize);
+    if p.is_null() {
+        return NO_MEMORY;
+    }
+    set(p, 0x00, 3u16);
+    set(p, 0x02, 0x150 + extra.min(0xfe00) as u16);
+    set(p, 0x04, 1u32);
+    set(p, 0x08, driver);
+    set(p, 0x40, if extra != 0 { p as u64 + 0x150 } else { 0 });
+    set(p, 0x48, kind);
+    set(p, 0x4c, 1u8);
+    out.write(p as u64);
+    0
+}
+/// The device below becomes the target of the new one.
+extern "win64" fn attach(_source: u64, target: u64) -> u64 {
+    target
 }
 type Queue1 = unsafe extern "win64" fn(*mut u8, u64);
 type Lock = unsafe extern "win64" fn(*mut u8, *mut u8);
@@ -564,13 +619,20 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "MmUnmapIoSpace" => unmap_io as *const () as usize,
         "IoGetAttachedDeviceReference" | "IoGetAttachedDevice" => attached as *const () as usize,
         "IoBuildSynchronousFsdRequest" => build_request as *const () as usize,
+        "IoAllocateIrp" => allocate_request as *const () as usize,
+        "IoReuseIrp" => reuse_request as *const () as usize,
+        "IoFreeIrp" | "IoDeleteDevice" => free_request as *const () as usize,
+        "IoCreateDevice" => new_device as *const () as usize,
+        "IoAttachDeviceToDeviceStack" => attach as *const () as usize,
+        "IoDetachDevice" => zero as *const () as usize,
+        "PoCallDriver" => call_driver as *const () as usize,
         "IofCallDriver" => call_driver as *const () as usize,
         "IoCsqInitialize" => init_queue as *const () as usize,
         "IoCsqInsertIrp" => queue_insert as *const () as usize,
         "IoCsqRemoveNextIrp" => queue_remove as *const () as usize,
         "IoWMIOpenBlock" | "IoWMIQueryAllData" => unsupported as *const () as usize,
         "ZwOpenKey" | "ZwQueryValueKey" => missing as *const () as usize,
-        "RtlInitAnsiString" => init_ansi as *const () as usize,
+        "RtlInitAnsiString" | "RtlInitString" => init_ansi as *const () as usize,
         "RtlAnsiStringToUnicodeString" => ansi_to_unicode as *const () as usize,
         "RtlFreeUnicodeString" => free_unicode as *const () as usize,
         "RtlGUIDFromString" => guid_from_text as *const () as usize,
@@ -579,7 +641,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "memchr" => memchr as *const () as usize,
         "strncpy" => strncpy as *const () as usize,
         "sscanf_s" => sscanf_s as *const () as usize,
-        _ => return None,
+        _ => return super::system::find(name),
     };
     Some(f as u64)
 }

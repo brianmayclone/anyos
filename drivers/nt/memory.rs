@@ -129,6 +129,11 @@ pub(crate) fn tick() {
 static CLOCKS: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
+/// 100 ns since 1601
+pub(super) fn system_time() -> u64 {
+    EPOCH.load(Ordering::Relaxed) + crate::arch::x86::pit::elapsed_100ns()
+}
+
 /// Kernel memory with a size in front, aligned to 16 bytes and cleared.
 pub(super) fn allocate(bytes: usize) -> *mut u8 {
     let layout = bytes.checked_add(16).and_then(|n| Layout::from_size_align(n, 16).ok());

@@ -210,6 +210,10 @@ on the physical card, passed through to a VM:
 | KMDF 1.x | `wdf.rs` | Objects, device start, interrupts, timers, work items, DMA buffers |
 | NetAdapterCx 2.x, WiFiCx 1.x | `cx.rs` | Adapter, packet rings, settings, message requests |
 | Wi-Fi messages | `wdi.rs` | Scan, connect, keys, link to the anyOS Wi-Fi interface |
+| C library, lists, time | `library.rs` | Tested on the host by `tests/drivers/nt/library.rs` |
+| Files, timers, DMA, clocks | `system.rs` | Files only from the own package, read only |
+| Firmware checks | `cng.rs` | SHA-1, SHA-2, AES |
+| Registry keys, queues, properties | `wdfio.rs` | Settings of the package under every key |
 | Trace | `trace.rs` | `trace=1` to `trace=5` in `driver.conf` shows what a driver reports to its developers |
 
 The driver associates and encrypts. anyOS runs the key handshake with
@@ -229,7 +233,24 @@ of the entries. The counts come from pattern matching and are lower bounds:
 
 Not implemented: WPA3, WPA2 with protected management frames, 6 GHz, roaming,
 Wi-Fi Direct, access point, power saving, offloads, more than one transmit
-queue, NDIS drivers with KMDF, Ethernet drivers on NetAdapterCx, USB, unload.
+queue, USB, unload, ECDSA signature checks for optional firmware files.
+
+### Drivers of other makers
+
+Without their hardware these drivers can only show that they load and start.
+The test binds them to the `edu` device of QEMU. Each one ran its entry point
+and stopped at the point where it looks for its own chip:
+
+| Driver | Reached |
+| --- | --- |
+| Intel AX210 `NETwaw18.sys` (WiFiCx) | Firmware file read, then no hardware |
+| MediaTek MT7925 `mtkwecx.sys` (WiFiCx) | Hardware preparation |
+| Qualcomm WCN6855, WCN7850 `qcwlan64.sys` (WiFiCx) | Refuses the foreign device ID |
+| Realtek 8168 `rt640x64.sys` (NDIS with KMDF) | Adapter not found |
+| Intel I225 `e2fn.sys` (NetAdapterCx) | Hardware preparation |
+| Broadcom BCM4360 `bcmwl63a.sys`, Atheros AR9485 `athw10x.sys` (NDIS) | Adapter initialization |
+
+Ethernet drivers on NetAdapterCx have a data path that no hardware has tested.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)

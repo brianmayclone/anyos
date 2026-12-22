@@ -52,13 +52,13 @@ pub(super) use call;
 #[derive(Default)]
 pub(super) struct State {
     globals: u64,
-    driver: u64,
+    pub(super) driver: u64,
     add: u64,
     /// The device object of the driver for its PCI device
     pub(super) device: u64,
-    messages: Vec<Message>,
+    pub(super) messages: Vec<Message>,
     map: Option<DeviceMapping>,
-    interrupts: Vec<u64>,
+    pub(super) interrupts: Vec<u64>,
     calls: Vec<u64>,
     timers: Vec<u64>,
     /// Descriptors for the driver, while its resource callback runs
@@ -66,7 +66,7 @@ pub(super) struct State {
     pub(super) cx: cx::State,
 }
 pub(super) struct Host {
-    pub(super) domain: Domain,
+    pub(super) domain: &'static Domain,
     pub(super) device: PciDevice,
     pub(super) name: String,
     pub(super) radio: wdi::Adapter,
@@ -88,19 +88,25 @@ impl Host {
 pub(super) fn host() -> &'static Host {
     let own = context::domain();
     let found = own.and_then(|d| {
-        HOSTS.lock().iter().copied().find(|h| core::ptr::eq(&h.domain, d))
+        HOSTS.lock().iter().copied().find(|h| core::ptr::eq(h.domain, d))
     });
     found.unwrap_or_else(|| context::abandon("framework call from an unknown thread"))
 }
 pub(super) fn quarantine(domain: &Domain) {
-    let host = HOSTS.lock().iter().copied().find(|h| core::ptr::eq(&h.domain, domain));
-    if let Some(h) = host {
+    let host = HOSTS.lock().iter().copied().find(|h| core::ptr::eq(h.domain, domain));
+    if let Some(h) = host.filter(|h| h.state().cx.is_wifi()) {
         wdi::detach(h);
     }
 }
-pub(super) fn prepare(device: &PciDevice, service: &str, values: &[(String, String)]) -> &'static Host {
+/// `domain` is that of an NDIS driver, which uses only parts of the framework.
+pub(super) fn prepare(
+    device: &PciDevice,
+    service: &str,
+    values: &[(String, String)],
+    domain: Option<&'static Domain>,
+) -> &'static Host {
     let host: &'static Host = Box::leak(Box::new(Host {
-        domain: Domain::new(),
+        domain: domain.unwrap_or_else(|| Box::leak(Box::new(Domain::new()))),
         device: device.clone(),
         name: alloc::format!("Windows: {}", service),
         radio: wdi::Adapter::new(),
@@ -126,8 +132,13 @@ pub(super) enum Kind {
     Text { counted: [u64; 2] },
     Buffer { run: Run },
     Resources { list: u64, count: u32 },
-    Dma,
+    Dma { longest: usize },
     Target,
+    Key,
+    Queue,
+    Call { run: u64, block: u64 },
+    /// Blocks of one size, with the attributes of their objects
+    Pool { bytes: usize, inner: [u8; 0x38] },
     Cx(cx::Kind),
 }
 pub(super) struct Object {
@@ -242,6 +253,7 @@ unsafe fn dispose(handle: u64) {
     match o.kind {
         Kind::Memory { data, own: true, .. } => memory::free(data as *mut u8),
         Kind::Text { counted } => memory::free(counted[1] as *mut u8),
+        Kind::Call { block, .. } => context::forget(block as usize, || memory::free(block as *mut u8)),
         _ => {}
     }
     drop(Box::from_raw(handle as *mut Object));
@@ -503,7 +515,7 @@ unsafe extern "win64" fn timer_stop(_: u64, handle: u64, _wait: u8) -> u8 {
     let Kind::Timer { due, .. } = &mut object(handle).kind else { return 0 };
     (core::mem::replace(due, 0) != 0).into()
 }
-unsafe extern "win64" fn parent_of(_: u64, handle: u64) -> u64 {
+pub(super) unsafe extern "win64" fn parent_of(_: u64, handle: u64) -> u64 {
     object(handle).parent
 }
 unsafe extern "win64" fn work_create(
@@ -618,11 +630,12 @@ unsafe extern "win64" fn string_get(_: u64, handle: u64, out: *mut [u64; 2]) {
 unsafe extern "win64" fn dma_create(
     _: u64,
     device: u64,
-    _config: u64,
+    config: *const u8,
     attributes: *const u8,
     out: *mut u64,
 ) -> u32 {
-    hand_out(create(Kind::Dma, attributes, device), out)
+    let longest = field(config, 0x08);
+    hand_out(create(Kind::Dma { longest }, attributes, device), out)
 }
 unsafe extern "win64" fn buffer_create(
     _: u64,
@@ -638,10 +651,14 @@ unsafe extern "win64" fn buffer_create_with(
     _: u64,
     dma: u64,
     bytes: usize,
-    _config: u64,
+    config: *const u8,
     attributes: *const u8,
     out: *mut u64,
 ) -> u32 {
+    // Memory starts at a page. The driver gives the wanted boundary less one.
+    if !config.is_null() && field::<u32>(config, 4) > 4095 {
+        return UNSUPPORTED;
+    }
     buffer_create(0, dma, bytes, attributes, out)
 }
 unsafe extern "win64" fn buffer_address(_: u64, handle: u64) -> u64 {
@@ -753,10 +770,12 @@ fn functions() -> Vec<usize> {
         380 => work_queue,
         381 => parent_of,
         382 => work_flush,
+        383 => buffer_create_with,
         388 => nothing, // no change of the system power state
         438 => nothing, // power references: the device stays on
         439 => nothing,
     );
+    super::wdfio::fill(&mut t);
     t
 }
 unsafe extern "win64" fn bind(_driver: u64, _path: u64, info: *mut u8, out: *mut u64) -> u32 {
@@ -835,9 +854,11 @@ pub(super) fn find(name: &str) -> Option<u64> {
 // ---- service thread ------------------------------------------------------------------------------------
 unsafe fn serve(h: &'static Host, context: &Context) -> bool {
     let mut busy = false;
-    let pending = h.domain.line.pending.swap(0, Ordering::AcqRel);
     let s = h.state();
-    if pending != 0 && !s.interrupts.is_empty() {
+    // Without interrupt objects the messages belong to somebody else.
+    let line = &h.domain.line.pending;
+    let pending = if s.interrupts.is_empty() { 0 } else { line.swap(0, Ordering::AcqRel) };
+    if pending != 0 {
         for i in (0..4).filter(|i| pending & 1 << i != 0) {
             // Messages belong to the interrupt objects in their order.
             let handle = s.interrupts[i.min(s.interrupts.len() - 1)];
@@ -874,16 +895,22 @@ unsafe fn serve(h: &'static Host, context: &Context) -> bool {
             }
         }
     }
-    busy | cx::serve(h, context)
+    busy | super::system::run_timers(h.domain, context)
+}
+/// Timers and calls of the framework on the service thread of another driver
+/// model
+pub(super) unsafe fn assist(domain: &Domain, context: &Context) -> bool {
+    let host = HOSTS.lock().iter().copied().find(|h| core::ptr::eq(h.domain, domain));
+    host.is_some_and(|h| h.state().globals != 0 && serve(h, context))
 }
 extern "C" fn service() {
     let host = SERVICE.lock().pop();
     if let Some(h) = host.filter(|_| memory::leave_low_memory()) {
         h.domain.line.thread.store(scheduler::current_tid(), Ordering::Release);
-        let context = Context::join(&h.domain);
+        let context = Context::join(h.domain);
         let mut idle = 0u32;
         while !h.domain.dead() {
-            let busy = unsafe { serve(h, context) };
+            let busy = unsafe { serve(h, context) | cx::serve(h, context) };
             h.domain.exit();
             cx::deliver(h);
             idle = if busy { 0 } else { idle + 1 };

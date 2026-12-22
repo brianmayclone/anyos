@@ -45,6 +45,8 @@ pub(super) struct State {
     pub(super) queues: Vec<u64>,
     pub(super) indications: Vec<(u16, Vec<u8>)>,
     transaction: u32,
+    /// A wired adapter that the network knows
+    wired: bool,
     pub(super) wdi: wdi::State,
 }
 pub(super) enum Kind {
@@ -54,6 +56,7 @@ pub(super) enum Kind {
     Queue(Queue),
     Configuration,
     Request(Request),
+    Filter,
 }
 #[derive(Default)]
 pub(super) struct Adapter {
@@ -67,6 +70,8 @@ pub(super) struct Adapter {
     frame: usize,
     /// Bytes the driver wants free in front of a packet
     backfill: usize,
+    /// Routine that takes a new receive filter
+    filter: u64,
 }
 pub(super) struct Queue {
     receive: bool,
@@ -163,6 +168,27 @@ unsafe extern "win64" fn set_address(_: u64, handle: u64, address: *const u8) {
     if field::<u16>(address, 0) == 6 {
         adapter(handle).mac = field(address, 2);
     }
+}
+/// Drivers of wired adapters create their adapter themselves.
+unsafe extern "win64" fn adapter_init(_: u64, _device: u64) -> u64 {
+    let kind = Kind::AdapterInit { datapath: [0; 2] };
+    create(wdf::Kind::Cx(kind), core::ptr::null(), 0).unwrap_or(0)
+}
+unsafe extern "win64" fn adapter_init_free(_: u64, init: u64) {
+    wdf::delete(init);
+}
+unsafe extern "win64" fn adapter_stop(_: u64, handle: u64) {
+    adapter(handle).started = false;
+}
+unsafe extern "win64" fn set_filter(_: u64, handle: u64, data: *const u8) {
+    adapter(handle).filter = field(data, 0x10);
+}
+/// Own address, all multicast and broadcast. The list of groups is empty.
+extern "win64" fn filter_flags() -> u32 {
+    0x0d
+}
+extern "win64" fn not_found() -> u32 {
+    NOT_FOUND
 }
 /// Lists of offloads and wake sources. None is ever configured.
 unsafe extern "win64" fn empty_list(_: u64, _device: u64, _list: u64) {}
@@ -418,14 +444,18 @@ macro_rules! fill {
 pub(super) fn adapter_functions() -> Vec<usize> {
     let mut t = wdf::table::<1>(128);
     fill!(t,
+        0 => adapter_init,
+        1 => adapter_init_free,
         2 => set_datapath,
         3 => adapter_create,
         4 => adapter_start,
+        5 => adapter_stop,
         6 => nothing, // speed limits
         7 => nothing, // MTU
         8 => nothing, 9 => nothing, 10 => nothing, 11 => nothing, 12 => nothing, 13 => nothing,
         14 => set_datapath_limits,
         15 => set_link,
+        17 => open_configuration,
         18 => nothing, // permanent address
         19 => set_address,
         20 => nothing,
@@ -434,6 +464,8 @@ pub(super) fn adapter_functions() -> Vec<usize> {
         35 => close_configuration,
         37 => query_number,
         38 => query_text,
+        40 => not_found,
+        41 => not_found,
         42 => assign_number,
         43 => assign_text,
         46 => nothing, // NetDeviceInitConfig
@@ -453,16 +485,20 @@ pub(super) fn adapter_functions() -> Vec<usize> {
         65 => queue_number,
         66 => queue_rings,
         67 => queue_extension,
-        68 => nothing, 70 => nothing, 71 => nothing,
+        68 => nothing, 69 => nothing, 70 => nothing, 71 => nothing,
         72 => empty_list,
         73 => nothing, 74 => nothing, 75 => nothing,
-        76 => nothing, // receive filters, not needed on Wi-Fi
+        76 => set_filter,
+        77 => filter_flags,
+        78 => nothing,
+        79 => nothing,
         89 => nothing, 90 => nothing, 91 => nothing, 92 => nothing,
         93 => nothing, 94 => nothing, 95 => nothing, 96 => nothing,
         97 => nothing, 98 => nothing, 99 => nothing, 100 => nothing, 101 => nothing,
         102 => nothing, 103 => nothing, 104 => nothing, 105 => nothing, 106 => nothing,
         112 => nothing, 113 => nothing,
         114 => reset_wanted,
+        120 => nothing,
     );
     t
 }
@@ -488,11 +524,11 @@ pub(super) fn wifi_functions() -> Vec<usize> {
         21 => adapter_kind,
         23 => nothing, // one transmit queue
         24 => nothing, 25 => nothing, 26 => nothing, 27 => nothing,
-        28 => nothing, 30 => nothing,
+        28 => nothing, 29 => nothing, 30 => nothing,
         31 => empty_list,
-        32 => nothing, 33 => nothing,
+        32 => nothing, 33 => nothing, 34 => nothing, 35 => nothing,
         36 => empty_list,
-        37 => nothing,
+        37 => nothing, 38 => nothing, 39 => nothing,
     );
     t
 }
@@ -503,7 +539,12 @@ pub(super) unsafe fn prepared(_h: &'static Host) -> Result<(), String> {
 }
 pub(super) unsafe fn start(h: &'static Host) -> Result<(), String> {
     let Some(config) = h.state().cx.wifi else {
-        return Err("driver registered no network adapter".into());
+        // A wired adapter, which its driver has created on its own
+        return if h.state().cx.adapter == 0 {
+            Err("driver registered no network adapter".into())
+        } else {
+            Ok(())
+        };
     };
     let device = h.state().device;
     let init = create(
@@ -537,7 +578,19 @@ pub(super) unsafe fn control(h: &'static Host) {
             queue(handle).running = true;
         }
     }
-    wdi::control(h);
+    if h.state().cx.is_wifi() {
+        return wdi::control(h);
+    }
+    let own = adapter(h.state().cx.adapter);
+    h.radio.set_online(own.started && own.link);
+    if own.started && !core::mem::replace(&mut h.state().cx.wired, true) {
+        let filter = create(wdf::Kind::Cx(Kind::Filter), core::ptr::null(), h.state().device);
+        if let Ok(filter) = filter {
+            call!(own.filter, h.state().cx.adapter, filter);
+        }
+        wdi::register_wired(h, own.mac);
+        crate::serial_println!("NT driver: network adapter ready");
+    }
 }
 fn index(run: &Run, at: usize) -> u32 {
     unsafe { (run.ptr.add(at) as *const u32).read_volatile() }
@@ -587,6 +640,7 @@ pub(super) unsafe fn serve(h: &'static Host, context: &Context) -> bool {
 }
 unsafe fn send(h: &Host, q: &mut Queue) -> bool {
     let backfill = adapter(h.state().cx.adapter).backfill;
+    let wifi = h.state().cx.is_wifi();
     let mut moved = false;
     loop {
         let i = index(&q.packets, END);
@@ -594,7 +648,7 @@ unsafe fn send(h: &Host, q: &mut Queue) -> bool {
         if next == index(&q.packets, BEGIN) {
             break;
         }
-        let Some((frame, handshake)) = h.radio.next() else { break };
+        let Some((frame, handshake)) = h.radio.next(wifi) else { break };
         let Some(room) = q.buffers.get(i as usize) else { break };
         if backfill + frame.len() > room.bytes {
             continue;
@@ -610,9 +664,10 @@ unsafe fn send(h: &Host, q: &mut Queue) -> bool {
         p.write_bytes(0, PACKET);
         set(p, 0, i);
         set(p, 4, 1u16);
-        // 802.11 and its protocol field, upper layers not described
-        set(p, 6, 32u16);
-        set(p, 9, 3u8);
+        // Ethernet, or 802.11 and its protocol field. Upper layers are not
+        // described.
+        set(p, 6, if wifi { 32u16 } else { 14 });
+        set(p, 9, if wifi { 3u8 } else { 2 });
         // Handshake frames may leave without a key for their peer.
         set(p, EXEMPTION, if handshake { 2u8 } else { 0 });
         move_to(&q.fragments, END, next);
@@ -643,7 +698,7 @@ unsafe fn receive(h: &Host, q: &mut Queue, context: &Context) -> bool {
         let (ignored, kind) = (field::<u8>(p, 11) & 1 != 0, field::<u8>(p, 9) & 15);
         if !ignored {
             // Without a kind the medium decides, and that is 802.11 here.
-            let frame = if kind == 2 { Some(frame) } else { ethernet(&frame) };
+            let frame = if kind == 2 || !h.state().cx.is_wifi() { Some(frame) } else { ethernet(&frame) };
             if let Some(frame) = frame {
                 h.radio.received(frame);
             }
@@ -674,6 +729,9 @@ pub(super) fn deliver(h: &'static Host) {
     }
 }
 impl State {
+    pub(super) fn is_wifi(&self) -> bool {
+        self.wifi.is_some()
+    }
     /// Version of the messages the driver speaks
     pub(super) fn version(&self) -> u32 {
         self.wifi.map_or(0, |w| w[0] as u32)

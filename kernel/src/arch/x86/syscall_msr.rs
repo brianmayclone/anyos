@@ -269,6 +269,9 @@ fn setup_msrs(cpu_id: usize) {
         // Set MSR_KERNEL_GS_BASE to this CPU's per-CPU data
         let percpu_addr = &PERCPU[cpu_id] as *const SyscallPerCpu as u64;
         wrmsr(MSR_KERNEL_GS_BASE, percpu_addr);
+        // The kernel runs with the same base from the start, not only after
+        // the first entry from user mode. Windows drivers read through it.
+        wrmsr(MSR_GS_BASE, percpu_addr);
     }
 
     crate::serial_verbose_println!(

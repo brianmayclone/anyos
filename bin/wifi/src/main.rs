@@ -205,7 +205,15 @@ fn cmd_connect(args: &anyos_std::args::ParsedArgs) -> u32 {
     let ssid_line = format!("Connecting to \"{}\"...\n", ssid);
     show(&ssid_line);
 
-    let rc = net::wifi_connect(ssid, password);
+    // A scan in the background keeps the radio busy for a few seconds.
+    let mut rc = net::wifi_connect(ssid, password);
+    for _ in 0..60 {
+        if rc != u32::MAX || !matches!(net::wifi_state(), net::WifiState::Scanning) {
+            break;
+        }
+        process::sleep(100);
+        rc = net::wifi_connect(ssid, password);
+    }
     if rc == u32::MAX {
         show("wifi connect: invalid profile or unsupported by radio\n");
         return 1;

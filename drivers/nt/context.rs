@@ -19,6 +19,7 @@ pub(super) struct Domain {
     /// Wakes the thread that runs interrupts and deferred calls.
     pub(super) line: Line,
     calls: Spinlock<VecDeque<(usize, u64, u64)>>,
+    pub(super) timers: super::system::Timers,
 }
 
 pub(super) struct Context {
@@ -79,6 +80,7 @@ impl Domain {
             dead: AtomicBool::new(false),
             line: Line::default(),
             calls: Spinlock::new(VecDeque::new()),
+            timers: Spinlock::new(Vec::new()),
         }
     }
     pub(super) fn enter(&self) {
@@ -138,6 +140,14 @@ pub(super) fn defer(dpc: usize, a: u64, b: u64) -> bool {
     drop(calls);
     domain.line.wake();
     true
+}
+
+/// Take a KDPC out of the queue before its memory goes away.
+pub(super) fn forget(dpc: usize, then: impl FnOnce()) {
+    if let Some(domain) = domain() {
+        domain.calls.lock().retain(|(d, _, _)| *d != dpc);
+    }
+    then();
 }
 
 /// No deferred call is queued.

@@ -291,7 +291,7 @@ unsafe extern "win64" fn remove_head(head: *mut [u64; 2], _lock: u64) -> u64 {
 }
 
 // ---- deferred calls ----------------------------------------------------------
-unsafe extern "win64" fn init_dpc(dpc: *mut u8, routine: u64, argument: u64) {
+pub(super) unsafe extern "win64" fn init_dpc(dpc: *mut u8, routine: u64, argument: u64) {
     dpc.write_bytes(0, 64);
     dpc.write(0x13);
     dpc.add(0x18).cast::<u64>().write(routine);
@@ -545,6 +545,22 @@ variable!(snprintf_s, (out: *mut u8, size: usize, count: usize, format: *const u
 variable!(print_ex, (_component: u32, _level: u32, format: *const u8), |args: *const u64| {
     print(format, *args, *args.add(1), *args.add(2), *args.add(3), *args.add(4))
 });
+variable!(sprintf, (out: *mut u8, format: *const u8), |args| {
+    vsnprintf(out, 4096, format, args)
+});
+variable!(swprintf, (out: *mut u16, format: *const u16), |args| {
+    vsnwprintf(out, 4096, format, args)
+});
+variable!(snwprintf_s, (out: *mut u16, size: usize, count: usize, format: *const u16), |args| {
+    let n = vsnwprintf(out, size, format, args);
+    if n < 0 || n as usize > count || n as usize >= size {
+        if size > 0 {
+            *out.add(count.min(size - 1)) = 0;
+        }
+        return -1;
+    }
+    n
+});
 unsafe extern "win64" fn vsprintf_s(out: *mut u8, size: usize, format: *const u8, args: *const u64) -> i32 {
     vsnprintf_s(out, size, usize::MAX, format, args)
 }
@@ -757,14 +773,13 @@ pub(super) fn find(name: &str) -> Option<u64> {
         // No log entry: callers skip the message.
         | "IoAllocateErrorLogEntry"
         | "IoWriteErrorLogEntry"
-        | "ZwClose" => nothing as *const () as usize,
+        => nothing as *const () as usize,
         "PoRegisterPowerSettingCallback" => power_callback as *const () as usize,
         "IoGetAffinityInterrupt" => affinity as *const () as usize,
         "KeConvertAuxiliaryCounterToPerformanceCounter" | "ZwPowerInformation" => {
             unsupported as *const () as usize
         }
         "KeQueryPerformanceCounter" => performance_counter as *const () as usize,
-        "ZwOpenFile" | "ZwCreateFile" => not_found as *const () as usize,
         "ExAllocatePoolWithTag" | "ExAllocatePoolWithQuotaTag" => pool as *const () as usize,
         "ExAllocatePool2" => pool2 as *const () as usize,
         "ExFreePoolWithTag" | "ExFreePool" => pool_free as *const () as usize,
@@ -774,6 +789,9 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlCompareMemory" => compare_memory as *const () as usize,
         "DbgPrintEx" => print_ex as *const () as usize,
         "_vsnwprintf" => vsnwprintf as *const () as usize,
+        "sprintf" => sprintf as *const () as usize,
+        "swprintf" => swprintf as *const () as usize,
+        "_snwprintf_s" => snwprintf_s as *const () as usize,
         "sprintf_s" => sprintf_s as *const () as usize,
         "vsprintf_s" => vsprintf_s as *const () as usize,
         "_snprintf" => snprintf as *const () as usize,

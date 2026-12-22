@@ -73,7 +73,7 @@ pub(super) struct Nic {
     device: PciDevice,
     /// Shown to the user, and tells Windows drivers from built-in ones
     name: String,
-    values: Vec<(String, String)>,
+    values: UnsafeCell<Vec<(String, String)>>,
     state: UnsafeCell<State>,
     rx: Spinlock<VecDeque<Vec<u8>>>,
     tx: Spinlock<VecDeque<Vec<u8>>>,
@@ -448,7 +448,7 @@ fn heap(bytes: usize) -> Option<*mut u8> {
 
 /// Physical pieces of `length` bytes, starting `offset` bytes into a chain of
 /// memory descriptors.
-unsafe fn pieces(mut mdl: *const u8, mut offset: usize, mut length: usize) -> Option<Vec<(u64, usize)>> {
+pub(super) unsafe fn pieces(mut mdl: *const u8, mut offset: usize, mut length: usize) -> Option<Vec<(u64, usize)>> {
     let mut out: Vec<(u64, usize)> = Vec::new();
     while length > 0 {
         if mdl.is_null() {
@@ -507,7 +507,7 @@ unsafe extern "win64" fn release(p: *mut u8, _bytes: u32, _flags: u32) {
 unsafe extern "win64" fn release_tagged(_: u64, p: *mut u8, _tag: u32) {
     memory::free(p);
 }
-unsafe fn describe(mdl: *mut u8, address: u64, bytes: u32) {
+pub(super) unsafe fn describe(mdl: *mut u8, address: u64, bytes: u32) {
     let pages = ((address & 4095) + u64::from(bytes)).div_ceil(4096) as usize;
     set(mdl, 0x08, (0x30 + pages * 8) as u16);
     set(mdl, 0x0a, 5u16); // mapped, nonpaged
@@ -542,6 +542,9 @@ unsafe fn wire(p: *mut u8, pool: u64, mdl: *const u8, offset: u32, bytes: u64) {
     let b = p.add(BUFFER);
     set(p, 0x08, b as u64);
     set(p, 0x20, pool);
+    fill_buffer(b, mdl, offset, bytes);
+}
+unsafe fn fill_buffer(b: *mut u8, mdl: *const u8, offset: u32, bytes: u64) {
     // The position within the chain as well as from its start
     let (mut current, mut inside) = (mdl, offset);
     while !current.is_null() && inside > 0 && inside >= field::<u32>(current, 0x28) {
@@ -689,6 +692,8 @@ unsafe fn serve(nic: &'static Nic, context: &Context) -> bool {
         }
     }
     busy |= run_timers(nic, context);
+    busy |= super::system::run_timers(&nic.domain, context);
+    busy |= super::wdf::assist(&nic.domain, context);
     while let Some((dpc, a, b)) = nic.domain.call() {
         context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
         busy = true;
@@ -777,7 +782,7 @@ unsafe extern "win64" fn read_value(
                 (text.add(i).read_unaligned() as u8).eq_ignore_ascii_case(&c)
             })
     };
-    let Some((_, value)) = nic.values.iter().find(|(key, _)| same(key)) else { return };
+    let Some((_, value)) = (*nic.values.get()).iter().find(|(key, _)| same(key)) else { return };
     let s = nic.state();
     if s.value.is_none() {
         s.value = Run::new(4096);
@@ -804,6 +809,22 @@ unsafe extern "win64" fn read_value(
         out.write(run.ptr as u64);
         status.write(0);
     }
+}
+/// Settings last until the driver ends.
+unsafe extern "win64" fn write_value(status: *mut u32, _: u64, name: *const u8, value: *const u8) {
+    let Some(nic) = own() else { return status.write(FAILURE) };
+    let text = match field::<u32>(value, 0) {
+        0 | 1 => alloc::format!("{}", field::<u32>(value, 8)),
+        2 => objects::unicode(value.add(8)),
+        _ => return status.write(UNSUPPORTED),
+    };
+    let name = objects::unicode(name);
+    let values = &mut *nic.values.get();
+    match values.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&name)) {
+        Some((_, v)) => *v = text,
+        None => values.push((name, text)),
+    }
+    status.write(0);
 }
 unsafe extern "win64" fn read_address(status: *mut u32, out: *mut u64, n: *mut u32, _: u64) {
     status.write(FAILURE);
@@ -838,6 +859,9 @@ extern "win64" fn sleep(us: u32) {
     context::outside(|| context::pause(us.div_ceil(1000).max(1)));
 }
 unsafe extern "win64" fn answered(handle: u64, _request: u64, status: u32) {
+    Nic::of(handle).state().answer = Some(status);
+}
+unsafe extern "win64" fn finished(handle: u64, status: u32) {
     Nic::of(handle).state().answer = Some(status);
 }
 unsafe extern "win64" fn log_error(_: u64, code: u32, count: u32, a: u32, b: u32) {
@@ -908,6 +932,118 @@ unsafe extern "win64" fn retreat(b: *mut u8, bytes: u32, _fill: u32, _allocate: 
     set(b, 0x28, offset - bytes);
     set(b, 0x18, field::<u32>(b, 0x18) + bytes);
     0
+}
+unsafe extern "win64" fn retreat_all(list: *const u8, bytes: u32, fill: u32, a: u64, _: u64) -> u32 {
+    let mut b = field::<*mut u8>(list, 0x08);
+    while !b.is_null() {
+        let status = retreat(b, bytes, fill, a);
+        if status != 0 {
+            return status;
+        }
+        b = field(b, 0);
+    }
+    0
+}
+unsafe extern "win64" fn advance(b: *mut u8, bytes: u32, _free: u8, _: u64) {
+    let mdl = field::<*const u8>(b, 0x20);
+    let left = field::<u64>(b, 0x18).saturating_sub(bytes.into());
+    fill_buffer(b, mdl, field::<u32>(b, 0x28) + bytes, left);
+}
+/// Packet data in one piece: in place if it lies so, else in the caller's room
+unsafe extern "win64" fn data_buffer(
+    b: *const u8,
+    bytes: u32,
+    room: *mut u8,
+    align: u32,
+    offset: u32,
+) -> *mut u8 {
+    if u64::from(bytes) > field::<u64>(b, 0x18) {
+        return core::ptr::null_mut();
+    }
+    let mdl = field::<*const u8>(b, 0x08);
+    let inside = field::<u32>(b, 0x10);
+    if !mdl.is_null() && inside + bytes <= field::<u32>(mdl, 0x28) {
+        let p = field::<u64>(mdl, 0x18) + u64::from(inside);
+        if align < 2 || p % u64::from(align) == u64::from(offset) {
+            return p as *mut u8;
+        }
+    }
+    if !room.is_null() && gather(b, 0, room, bytes as usize) == bytes as usize {
+        return room;
+    }
+    core::ptr::null_mut()
+}
+/// Copy from a position in the data. Returns the bytes that were there.
+unsafe fn gather(b: *const u8, from: usize, out: *mut u8, bytes: usize) -> usize {
+    let bytes = bytes.min((field::<u64>(b, 0x18) as usize).saturating_sub(from));
+    let mut mdl = field::<*const u8>(b, 0x20);
+    let mut skip = field::<u32>(b, 0x28) as usize + from;
+    let mut done = 0;
+    while !mdl.is_null() && done < bytes {
+        let n = field::<u32>(mdl, 0x28) as usize;
+        if skip < n {
+            let k = (n - skip).min(bytes - done);
+            let source = (field::<u64>(mdl, 0x18) as *const u8).add(skip);
+            out.add(done).copy_from_nonoverlapping(source, k);
+            (done, skip) = (done + k, 0);
+        } else {
+            skip -= n;
+        }
+        mdl = field(mdl, 0);
+    }
+    done
+}
+unsafe extern "win64" fn copy_buffer(
+    to: *mut u8,
+    to_offset: u32,
+    bytes: u32,
+    from: *const u8,
+    from_offset: u32,
+    copied: *mut u32,
+) -> u32 {
+    copied.write(0);
+    let room = (field::<u64>(to, 0x18) as usize).saturating_sub(to_offset as usize);
+    let mut data = alloc::vec![0u8; (bytes as usize).min(room)];
+    let n = gather(from, from_offset as usize, data.as_mut_ptr(), data.len());
+    let mut mdl = field::<*const u8>(to, 0x20);
+    let mut skip = (field::<u32>(to, 0x28) + to_offset) as usize;
+    let mut done = 0;
+    while !mdl.is_null() && done < n {
+        let size = field::<u32>(mdl, 0x28) as usize;
+        if skip < size {
+            let k = (size - skip).min(n - done);
+            let target = (field::<u64>(mdl, 0x18) as *mut u8).add(skip);
+            target.copy_from_nonoverlapping(data.as_ptr().add(done), k);
+            (done, skip) = (done + k, 0);
+        } else {
+            skip -= size;
+        }
+        mdl = field(mdl, 0);
+    }
+    copied.write(done as u32);
+    0
+}
+unsafe extern "win64" fn allocate_buffer(pool: u64, mdl: *const u8, offset: u32, bytes: u64) -> *mut u8 {
+    let b = memory::allocate(0x100);
+    if !b.is_null() {
+        set(b, 0x40, pool);
+        fill_buffer(b, mdl, offset, bytes);
+    }
+    b
+}
+unsafe extern "win64" fn uptime(out: *mut u64) {
+    out.write(now_ms());
+}
+unsafe extern "win64" fn new_port(_: u64, port: *mut u8) -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    set(port, 4, NEXT.fetch_add(1, Ordering::Relaxed));
+    0
+}
+extern "win64" fn cache_line() -> u32 {
+    64
+}
+extern "win64" fn failure() -> u32 {
+    FAILURE
 }
 unsafe extern "win64" fn read_lock(_: u64, state: *mut u8, _: u8) {
     state.write(context::raise(DISPATCH));
@@ -989,6 +1125,25 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "NdisAllocateNetBufferList" => allocate_empty as *const () as usize,
         "NdisGetRoutineAddress" => routine_address as *const () as usize,
         "NdisRetreatNetBufferDataStart" => retreat as *const () as usize,
+        "NdisRetreatNetBufferListDataStart" => retreat_all as *const () as usize,
+        "NdisAdvanceNetBufferDataStart" => advance as *const () as usize,
+        "NdisGetDataBuffer" => data_buffer as *const () as usize,
+        "NdisCopyFromNetBufferToNetBuffer" => copy_buffer as *const () as usize,
+        "NdisAllocateNetBufferPool" => allocate_pool as *const () as usize,
+        "NdisAllocateNetBuffer" => allocate_buffer as *const () as usize,
+        "NdisFreeNetBufferPool" | "NdisFreeNetBuffer" => free_block as *const () as usize,
+        "NdisWriteConfiguration" => write_value as *const () as usize,
+        "NdisGetSystemUpTimeEx" => uptime as *const () as usize,
+        "NdisMAllocatePort" => new_port as *const () as usize,
+        "NdisMGetDmaAlignment" | "NdisGetSharedDataAlignment" => cache_line as *const () as usize,
+        "NdisGroupMaxProcessorCount" => kernel::processors as *const () as usize,
+        // The event log has no reader, and no protocol asks for events.
+        "NdisWriteEventLogEntry" | "NdisMNetPnPEvent" | "NdisMFreePort" => {
+            nothing as *const () as usize
+        }
+        "NdisMPauseComplete" | "NdisMRestartComplete" => finished as *const () as usize,
+        "NdisMDirectOidRequestComplete" => answered as *const () as usize,
+        "NdisMAllocateSharedMemoryAsync" => failure as *const () as usize,
         "NdisMMapIoSpace" => map_io as *const () as usize,
         "NdisMRegisterIoPortRange" => ports as *const () as usize,
         "NdisAllocateSharedMemory" => allocate_shared as *const () as usize,
@@ -1079,7 +1234,7 @@ pub(super) fn prepare(device: &PciDevice, service: &str, values: &[(String, Stri
         domain: Domain::new(),
         device: device.clone(),
         name: alloc::format!("Windows: {}", service),
-        values: values.to_vec(),
+        values: UnsafeCell::new(values.to_vec()),
         state: UnsafeCell::new(State::default()),
         rx: Spinlock::new(VecDeque::new()),
         tx: Spinlock::new(VecDeque::new()),
@@ -1317,10 +1472,11 @@ unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     if let Some(run) = routine::<Call2>(nic.state().driver[7]) {
         let page = Run::new(4096).ok_or("not enough memory")?;
         set(page.ptr, 0, 0x0018_0193u32);
+        nic.state().answer = None;
         let mut status = run(nic.state().adapter, page.ptr as u64);
         if status == PENDING {
-            context::wait(Some(3000), || false);
-            status = 0;
+            context::wait(Some(3000), || nic.state().answer.is_some());
+            status = nic.state().answer.take().unwrap_or(0);
         }
         if status != 0 {
             nic.domain.stop();

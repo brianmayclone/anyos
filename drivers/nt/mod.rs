@@ -3,17 +3,21 @@
 //!
 //! A package is a folder below `/System/Drivers/nt` with the driver and a
 //! `driver.conf`. A driver only gets a device that nothing else claims.
+mod cng;
 mod context;
 mod cx;
 mod image;
 mod interrupt;
 mod kernel;
+mod library;
 mod memory;
 mod ndis;
 mod objects;
 mod storport;
+mod system;
 mod trace;
 mod wdf;
+mod wdfio;
 mod wdi;
 
 pub(crate) use context::{intercept, uses_fpu};
@@ -278,6 +282,10 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         "storport.sys" => storport::find(name),
         "ndis.sys" => ndis::find(name).or_else(|| objects::find_file(name)),
         "wdfldr.sys" => wdf::find(name),
+        "cng.sys" => cng::find(name),
+        "netio.sys" => system::find_network(name),
+        // Crash reports, an optional part of Windows
+        "ext-ms-win-ntos-werkernel-l1-1-1.dll" => kernel::find(name),
         "wpprecorder.sys" => kernel::recorder(name),
         _ => None,
     })?;
@@ -287,8 +295,11 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     // DriverEntry runs under a context too, so that a fault in it is caught.
     static LOADING: context::Context = context::Context::new();
     let nic = (package.class == "ndis").then(|| ndis::prepare(device, &package.service, &package.values));
-    let host = (package.class == "wdf").then(|| wdf::prepare(device, &package.service, &package.values));
-    let domain = nic.map(|n| &n.domain).or(host.map(|h| &h.domain));
+    let host = (package.class != "storport").then(|| {
+        let domain = nic.map(|n| &n.domain);
+        wdf::prepare(device, &package.service, &package.values, domain)
+    });
+    let domain = host.map(|h| h.domain);
     match domain {
         Some(domain) => {
             let tid = scheduler::current_tid();
@@ -338,10 +349,10 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         }
         return Err(alloc::format!("DriverEntry failed with {:#x}", status));
     }
-    if let Some(host) = host {
+    if let Some(host) = host.filter(|_| nic.is_none()) {
         let why = wdf::control(host);
         host.domain.exit();
-        wdf::quarantine(&host.domain);
+        wdf::quarantine(host.domain);
         return Ok(why);
     }
     let Some(nic) = nic else {

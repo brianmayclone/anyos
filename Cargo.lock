@@ -229,6 +229,7 @@ dependencies = [
 name = "anyos_kernel"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "bincode",
  "bt-classic-sbc",
  "corefs-core",
