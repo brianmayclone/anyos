@@ -96,6 +96,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         13 => LINUX_SYS_TIME,
         14 => LINUX_SYS_MKNOD,
         15 => LINUX_SYS_CHMOD,
+        19 => {
+            args[1] = b as i32 as i64 as u64;
+            LINUX_SYS_LSEEK
+        }
         20 => LINUX_SYS_GETPID,
         21 => LINUX_SYS_MOUNT,
         30 => LINUX_SYS_UTIME,
@@ -111,6 +115,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         // Network ioctls handle the compat ifconf/ifreq layout explicitly.
         // Only fixed-width tty structures. The framebuffer ABI, in
         // particular, embeds unsigned long fields in fb_fix_screeninfo.
+        // Drivers know the 32-bit layout of their own requests.
+        54 if module_dev::is_open(a as u32) => LINUX_SYS_IOCTL,
         54 if matches!(
             b,
             0x5401..=0x5404 | 0x540e..=0x5410 | 0x5413 | 0x5414 | 0x541b | 0x5421 | 0x802c542a
@@ -140,6 +146,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
             if number == 92 { LINUX_SYS_TRUNCATE } else { LINUX_SYS_FTRUNCATE }
         }
         94 => LINUX_SYS_FCHMOD,
+        96 => LINUX_SYS_GETPRIORITY,
+        97 => LINUX_SYS_SETPRIORITY,
         114 => return waitpid(a as i32, b, c, d),
         116 => LINUX_SYS_SYSINFO,
         117 => return ipc(a, b, c, d, e, f),
@@ -197,6 +205,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         201 => LINUX_SYS_GETEUID,
         202 => LINUX_SYS_GETEGID,
         217 => LINUX_SYS_PIVOT_ROOT,
+        218 => LINUX_SYS_MINCORE, // Mesa checks pointers with it
         219 => LINUX_SYS_MADVISE,
         220 => LINUX_SYS_GETDENTS64,
         224 => LINUX_SYS_GETTID,

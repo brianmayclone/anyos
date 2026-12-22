@@ -172,7 +172,10 @@ static int64_t do_ioctl(void *p, uint32_t request, uint64_t argument, int nonblo
 	struct thread *own = program_enter();
 	if (is_linux(fp)) {
 		struct linux_file *filp = linux_part(fp, nonblock);
-		if (filp->f_op->unlocked_ioctl != NULL)
+		/* As in Linux: without a translation only requests that need none. */
+		if (ak_program_32bit() && filp->f_op->compat_ioctl != NULL)
+			result = filp->f_op->compat_ioctl(filp, request_number(request), argument);
+		else if (!ak_program_32bit() && filp->f_op->unlocked_ioctl != NULL)
 			result = filp->f_op->unlocked_ioctl(filp, request_number(request), argument);
 	} else if (fp->f_ops != &unused_ops)
 		result = copied_request(fp, request_number(request), argument);

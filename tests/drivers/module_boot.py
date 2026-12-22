@@ -42,7 +42,7 @@ def compile_test(work, name):
     return module
 
 
-def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=(), sleep=None):
+def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=(), sleep=None, bits=64):
     sysroot = work / "sysroot"
     store = sysroot / "System/Drivers/modules"
     store.mkdir(parents=True)
@@ -60,7 +60,7 @@ def build_image(work, build, modules, files, brightness=None, client=None, root=
                     *(["-DLINUX"] if client else []), ROOT / "tests/drivers/idle.S",
                     "-o", console], check=True)
     if client:
-        subprocess.run(["clang", "--target=x86_64-linux-gnu", "-static", "-nostdlib", "-ffreestanding",
+        subprocess.run(["clang", f"--target={'i386' if bits == 32 else 'x86_64'}-linux-gnu", "-static", "-nostdlib", "-ffreestanding",
                         "-fno-stack-protector", "-fno-pic", "-O1", "-Wall", "-Wextra", "-Werror",
                         "-I/usr/include/x86_64-linux-gnu", client, "-o", console.parent / "client"], check=True)
     for item in files:
@@ -112,6 +112,7 @@ def main():
     parser.add_argument("--brightness", type=int, help="Percent that a program in the guest asks for")
     parser.add_argument("--sleep", type=int, metavar="SECONDS",
                         help="suspend to RAM after this time, wake up and run the program again")
+    parser.add_argument("--bits", type=int, choices=(32, 64), default=64, help="Word size of the client")
     parser.add_argument("--client", type=Path, help="C file of a Linux program to run, without a C library")
     parser.add_argument("--root", type=Path, help="Linux root directory for the guest")
     parser.add_argument("--run", action="append", default=[], metavar="COMMAND",
@@ -138,7 +139,7 @@ def main():
         work = Path(work)
         modules = args.module or [compile_test(work, args.test)]
         image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
-                            args.root, args.run, args.sleep)
+                            args.root, args.run, args.sleep, args.bits)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
                    "-m", str(args.memory), "-machine", "q35", "-display", "none", "-vga", "std",
                    "-nic", "none", "-no-reboot", "-serial", f"file:{args.log.resolve()}",

@@ -42,13 +42,14 @@ def stage(args):
 
 def run(guest, commands):
     for i, command in enumerate(commands):
+        time.sleep(1)  # the last window may still have the keyboard
         guest.enter(command)
         try:
             log = guest.wait(guest.done, 8)
         except TimeoutError: # shows a window until it is told to stop
             guest.screenshot(f"run{i}")
-            guest.key("ctrl-c")
-            log = guest.wait(rb"kill_thread\(tid=\d+\): cascade-killed", 10)
+            guest.key("esc")  # its window has the keyboard
+            log = guest.wait(guest.done, 10)
             time.sleep(1)
         print(f"== {command}\n" + log.decode(errors="replace"))
 

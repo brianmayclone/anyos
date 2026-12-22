@@ -39,7 +39,7 @@ exports! {
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
-    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power
+    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -485,6 +485,9 @@ unsafe extern "C" fn ak_file(path: *const c_char, bytes: *mut usize) -> *mut u8 
 }
 unsafe extern "C" fn ak_random(p: *mut u8, bytes: usize) {
     crate::random::fill_random(core::slice::from_raw_parts_mut(p, bytes));
+}
+extern "C" fn ak_program_32bit() -> i32 {
+    (scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::LinuxI386).into()
 }
 unsafe extern "C" fn ak_from_user(to: *mut u8, user: u64, bytes: usize) -> i32 {
     let valid = bytes == 0 || helpers::is_user_range_accessible(user, bytes as u64);

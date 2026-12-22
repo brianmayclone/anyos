@@ -9,6 +9,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __i386__
+/* The sixth argument takes the register that addresses the stack. */
+__asm__("call32: push %ebp; push %ebx; push %esi; push %edi; mov 20(%esp), %eax; mov 24(%esp), %ebx;"
+    "mov 28(%esp), %ecx; mov 32(%esp), %edx; mov 36(%esp), %esi; mov 40(%esp), %edi; mov 44(%esp), %ebp;"
+    "int $0x80; pop %edi; pop %esi; pop %ebx; pop %ebp; ret");
+long call(long n, long a, long b, long c, long d, long e, long f) __asm__("call32");
+#define __NR_FILE_STATUS __NR_stat64
+#define stat stat64
+#else
+#define __NR_FILE_STATUS __NR_stat
 static long call(long n, long a, long b, long c, long d, long e, long f)
 {
 	register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f;
@@ -16,6 +26,7 @@ static long call(long n, long a, long b, long c, long d, long e, long f)
 	    : "rcx", "r11", "memory");
 	return n;
 }
+#endif
 #define SYS(name, a, b, c) call(__NR_##name, (long)(a), (long)(b), (long)(c), 0, 0, 0)
 void *memset(void *p, int c, size_t n)
 {
@@ -29,6 +40,17 @@ void *memcpy(void *to, const void *from, size_t n)
 	for (size_t i = 0; i < n; i++)
 		((volatile char *)to)[i] = ((const char *)from)[i];
 	return to;
+}
+
+/* Addresses of 32-bit programs may look negative. */
+#define FAILED(address) ((unsigned long)(address) > -4096ul)
+static inline long map_file(size_t bytes, int access, int fd, uint64_t offset)
+{
+#ifdef __i386__
+	return call(__NR_mmap2, 0, bytes, access, MAP_SHARED, fd, offset >> 12);
+#else
+	return call(__NR_mmap, 0, bytes, access, MAP_SHARED, fd, offset);
+#endif
 }
 
 static int failures;

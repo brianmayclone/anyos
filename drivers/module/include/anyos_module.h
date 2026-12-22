@@ -89,6 +89,7 @@ void *ak_file(const char *path, size_t *bytes);
 
 void ak_random(void *, size_t);
 /* 1 on success. The current process owns the user address. */
+int ak_program_32bit(void); /* the calling program is an i386 one */
 int ak_from_user(void *, uint64_t user, size_t);
 int ak_to_user(uint64_t user, const void *, size_t);
 
@@ -108,6 +109,7 @@ struct ak_area;
 struct ak_file_ops {
 	void (*hold)(void *file); /* one more reference */
 	void (*close)(void *file); /* one less */
+	/* ak_program_32bit tells which layout the argument has. */
 	int64_t (*ioctl)(void *file, uint32_t request, uint64_t argument, int nonblock);
 	int64_t (*read)(void *file, uint64_t user, size_t bytes, int nonblock);
 	int64_t (*seek)(void *file, int64_t offset, int whence);

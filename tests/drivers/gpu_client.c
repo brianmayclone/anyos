@@ -24,9 +24,9 @@ static uint32_t *map(uint32_t handle, unsigned kind)
 	struct drm_i915_gem_mmap_offset m = {.handle = handle, .flags = kind};
 	if (OK("offset for mapping", request(DRM_IOCTL_I915_GEM_MMAP_OFFSET, &m)) < 0)
 		return NULL;
-	long p = call(__NR_mmap, 0, SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, card, m.offset);
-	check("map", p < 0 ? p : 0, p > 0);
-	return p > 0 ? (uint32_t *)p : NULL;
+	long p = map_file(SIZE, PROT_READ | PROT_WRITE, card, m.offset);
+	check("map", FAILED(p) ? p : 0, !FAILED(p));
+	return FAILED(p) ? NULL : (uint32_t *)p;
 }
 
 /* The path below /sys from which libdrm learns what kind of card this is. */
@@ -48,7 +48,7 @@ static void describe(void)
 {
 	char text[256];
 	struct stat st;
-	OK("card's directory", SYS(stat, CARD "drm", &st, 0));
+	OK("card's directory", SYS(FILE_STATUS, CARD "drm", &st, 0));
 	check("is a directory", st.st_mode, (st.st_mode & 0170000) == 0040000);
 	long n = SYS(readlink, CARD "subsystem", text, sizeof(text));
 	check("subsystem", n, n > 4 && same(text + n - 4, "/pci", 4));
@@ -117,11 +117,11 @@ static void send_and_map(int buffer)
 {
 	int pair[2] = {-1, -1};
 	char byte = 'b';
-	struct { long len; int level, type, fd, pad; } control = {20, 1, 1, buffer, 0}; /* SCM_RIGHTS */
+	struct { long len; int level, type, fd, pad; } control = {sizeof(long) + 12, 1, 1, buffer, 0}; /* SCM_RIGHTS */
 	struct { void *base; long len; } part = {&byte, 1};
 	struct {
-		void *name; int name_len, pad; void *parts; long count; void *control; long control_len; int flags;
-	} message = {.parts = &part, .count = 1, .control = &control, .control_len = sizeof(control)};
+		void *name; long name_len; void *parts; long count; void *control; long control_len; int flags;
+	} message = {.parts = &part, .count = 1, .control = &control, .control_len = sizeof(long) == 8 ? 24 : 16};
 	OK("socket pair", call(__NR_socketpair, 1, 1, 0, (long)pair, 0, 0));
 	OK("send buffer", SYS(sendmsg, pair[0], &message, 0));
 	control.fd = -1;
@@ -132,10 +132,11 @@ static void send_and_map(int buffer)
 	OK("received", fd);
 	struct dma_buf_sync sync = {DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
 	OK("wait for the card", SYS(ioctl, fd, DMA_BUF_IOCTL_SYNC, &sync));
-	check("beyond its end", 0, call(__NR_mmap, 0, 2 * SIZE, PROT_READ, MAP_SHARED, fd, 0) == -22);
-	long p = OK("map received buffer", call(__NR_mmap, 0, SIZE, PROT_READ, MAP_SHARED, fd, 0));
+	check("beyond its end", 0, map_file(2 * SIZE, PROT_READ, fd, 0) == -22);
+	long p = map_file(SIZE, PROT_READ, fd, 0);
+	check("map received buffer", FAILED(p) ? p : 0, !FAILED(p));
 	SYS(close, fd, 0, 0);
-	if (p < 0)
+	if (FAILED(p))
 		return;
 	long r = wrong((uint32_t *)p, 2654435761u);
 	check("wrong words in it", r, r == 0);
@@ -146,7 +147,7 @@ __attribute__((force_align_arg_pointer)) void _start(void)
 {
 	struct stat st;
 	card = open_device("/dev/dri/renderD128");
-	OK("stat", SYS(stat, "/dev/dri/renderD128", &st, 0));
+	OK("stat", SYS(FILE_STATUS, "/dev/dri/renderD128", &st, 0));
 	check("device number", st.st_rdev, st.st_rdev == (226 << 8 | 128));
 
 	char name[16] = "";
@@ -252,12 +253,12 @@ __attribute__((force_align_arg_pointer)) void _start(void)
 		r = request(DRM_IOCTL_I915_GEM_CREATE, &c);
 		m.handle = c.handle;
 		r |= request(DRM_IOCTL_I915_GEM_MMAP_OFFSET, &m);
-		long p = call(__NR_mmap, 0, SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, card, m.offset);
-		if (card < 0 || r < 0 || p < 0 || ((uint32_t *)p)[WORDS - 1] != 0)
+		long p = map_file(SIZE, PROT_READ | PROT_WRITE, card, m.offset);
+		if (card < 0 || r < 0 || FAILED(p) || ((uint32_t *)p)[WORDS - 1] != 0)
 			check("round", i, 0);
 		else
 			((uint32_t *)p)[i] = 1;
-		if (p > 0)
+		if (!FAILED(p))
 			SYS(munmap, p, SIZE, 0);
 		SYS(close, card, 0, 0);
 	}

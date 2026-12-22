@@ -75,7 +75,7 @@ also [built as a module](gpu-initialisierung.md) and is not part of the image.
 On a [register model](../tests/drivers/intel_gpu.py) of Comet Lake (8086:9b41)
 it drives a DisplayPort monitor or a notebook panel, sets the brightness and
 fills and copies memory with the copy engine, also for a Linux program through
-`/dev/dri/renderD128`. Mesa's OpenGL and Vulkan drivers start there, submit
+`/dev/dri/renderD128`. Mesa's OpenGL and Vulkan drivers, 64-bit and 32-bit, start there, submit
 work and present their buffers in windows on the desktop, but the model does not
 draw, so no 3D picture has been checked. Nothing
 of this has run on Intel hardware. Other generations were not started at all.

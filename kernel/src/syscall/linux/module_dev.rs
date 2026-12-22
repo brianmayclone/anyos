@@ -21,16 +21,15 @@ pub(super) fn owns(file: u16) -> bool {
     matches!(file, NODE | FD)
 }
 
-/// The drivers have no translation for 32-bit structures yet.
 fn at(path: &str) -> Option<Arc<Device>> {
-    if !path.starts_with("/dev/") || compat32() {
+    if !path.starts_with("/dev/") {
         return None;
     }
     device::devices().into_iter().find(|d| d.path == path)
 }
 pub(super) fn lookup(path: &str) -> Option<(u16, u32)> {
     if path == FOLDER {
-        return (!compat32() && !entries().is_empty()).then_some((DIR, 0));
+        return (!entries().is_empty()).then_some((DIR, 0));
     }
     at(path).map(|d| (NODE, d.id()))
 }
@@ -115,6 +114,9 @@ fn current(fd: u32) -> Option<(device::Held, bool)> {
     Some((held(entry.kind)?, entry.flags.nonblock))
 }
 
+pub(super) fn is_open(fd: u32) -> bool {
+    current(fd).is_some()
+}
 pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
     let (file, nonblock) = current(fd)?;
     // Generic requests change the descriptor and never reach a driver.
@@ -161,6 +163,8 @@ fn map(
             return Err(result);
         }
         vma::alloc_fixed_region64(pd, addr, size).then_some(addr)
+    } else if compat32() {
+        u32::try_from(size).ok().and_then(|size| vma::alloc_region(pd, size)).map(u64::from)
     } else {
         vma::alloc_region64(pd, size)
     };

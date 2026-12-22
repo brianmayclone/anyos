@@ -300,6 +300,10 @@ Abgebildete Seiten füllt der Treiber erst beim Zugriff. Er kann sie jederzeit i
 allen Prozessen zurücknehmen, danach hat kein Prozessor mehr eine alte
 Übersetzung. Signale beenden das Warten im Treiber.
 
+32-Bit-Programme nutzen dieselben Dateien. Für Anfragen, deren Aufbau sich
+unterscheidet, rufen Modul und Schicht die Übersetzung des Treibers auf
+(`compat_ioctl`). `--bits 32` baut das Testprogramm entsprechend.
+
 Unter `/sys` stehen Hersteller, Gerät und PCI-Adresse der Karte an den Stellen,
 an denen libdrm sie sucht (`/sys/dev/char/226:128/device`,
 [`sysfs.rs`](../kernel/src/fs/vfs/tmpfs/sysfs.rs)).
