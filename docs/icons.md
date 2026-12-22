@@ -29,6 +29,8 @@ so Bluetooth shows an adapter with radio waves.
 - Small drawing: every edge lies on a full unit. Only curves and diagonals may
   fall between pixels. Two or three features are enough. No shadow, no
   highlight, no detail thinner than one unit.
+- Desktop volumes in `drives` and their badges have no small drawing, because
+  the desktop never shows them below 48 px.
 - A small drawing is drawn anew. It is never a scaled copy of the full one.
 
 ## Light and shadow
@@ -38,7 +40,8 @@ so Bluetooth shows an adapter with radio waves.
 - A highlight of about 1 unit sits just inside the upper edge.
 - Objects that stand on something have a flat elliptical contact shadow,
   2 to 3.5 units high. There is no blur and no drop shadow to the side.
-- Perspective is frontal. Tilted or isometric views are not used.
+- Perspective is frontal. Tilted or isometric views are not used. Hand tools
+  such as a pencil, brush, wrench or loupe may be turned within the plane.
 
 ## Materials
 
@@ -65,11 +68,21 @@ Corner radii: 4 to 8 units for housings, 1 to 3 for parts, half the height for
 buttons and lamps. Lines inside a drawing are 1 to 2.4 units wide with round
 ends.
 
+## Applications
+
+An application shows the thing it works with: an envelope, a gauge, a set of
+containers. Related programs share a body and differ in one attribute. All
+terminals are the same window, all storage tools stand on the same drive, all
+server settings on the same rack, all remote displays on the same monitor. The
+attribute sits in the lower right corner and has a white rim when it overlaps
+a dark body.
+
 ## State
 
 Badges for missing or failed drivers are separate drawings
 (`devices/badge-missing`, `devices/badge-failed`) in the lower right corner.
-The program places them over the device icon. Motifs keep their silhouette
+The program places them over the device icon with `Icon::overlay`. The
+desktop marks volumes the same way with `drives/badge-*`. Motifs keep their silhouette
 recognisable without that corner.
 
 ## Working with the catalogue
@@ -88,6 +101,9 @@ To add an icon, draw both SVG files, list the target paths in
 drawing. Each `.ico` holds eleven PNG frames from 16 to 256 px and has to stay
 below 256 KiB, the limit of the icon loaders. Look at the result at every size
 on both `#f6f6f8` and `#202024` before committing.
+
+Applications keep `Icon.ico` in their bundle directory. It is a generated file
+too and must not be edited by hand.
 
 Programs load an icon with `Icon::load_scaled(path, size)`, where `size` is in
 physical pixels. It picks the matching frame and scales only for sizes without

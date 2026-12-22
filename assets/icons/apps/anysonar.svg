@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
+<circle cx="32" cy="32" r="27.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><circle cx="32" cy="32" r="23" fill="#0f2a26"/>
+<path d="M32 32L32 9A23 23 0 0 1 53.300 23.300z" fill="#46c98b" fill-opacity="0.550"/><path d="M32 32L53.300 23.300A23 23 0 0 1 54.500 36.500z" fill="#46c98b" fill-opacity="0.200"/>
+<g fill="none" stroke="#46c98b" stroke-opacity="0.550"><circle cx="32" cy="32" r="8"/><circle cx="32" cy="32" r="15.500"/><path d="M32 9v46M9 32h46"/></g><path d="M32 32V9" stroke="#8df0be" stroke-width="2"/>
+<circle cx="42" cy="21.500" r="2.800" fill="#d6ffe9"/><circle cx="20" cy="39" r="2.200" fill="#8df0be"/><circle cx="38" cy="45" r="1.800" fill="#46c98b"/>
+</svg>

@@ -45,7 +45,12 @@ impl Item {
                 None => drives::style(true, "", 0, false),
                 Some(v) => drives::style(false, &v.fs_type, v.transport, v.removable),
             };
-            return Some(ui::Icon { width: size, height: size, pixels: drives::render(size, body, mark) });
+            let (body, mark) = drives::files(body, mark);
+            let mut icon = ui::Icon::load_scaled(body, size)?;
+            if let Some(badge) = mark.and_then(|path| ui::Icon::load_scaled(path, size)) {
+                icon.overlay(&badge);
+            }
+            return Some(icon);
         } else if self.directory && self.ext() == "app" {
             return ui::Icon::load(icons::app_icon_path(&self.path).as_str(), size);
         } else if self.directory {

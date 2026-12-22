@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="21" ry="2.8" fill="url(#shadow)"/>
+<circle cx="32" cy="32" r="28.500" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="32" cy="32" r="25" fill="url(#paper)" stroke="#c6cdd8" stroke-width="0.800"/>
+<g fill="none" stroke="#2f7bea" stroke-width="5.500"><path d="M14.300 27.300A18.500 18.500 0 0 1 45.500 19"/><path d="M49.700 36.700A18.500 18.500 0 0 1 18.500 45"/></g><path d="M52 11.500v14H38zM12 52.500v-14h14z" fill="#2f7bea" stroke="#2f7bea" stroke-width="1.500" stroke-linejoin="round"/>
+</svg>

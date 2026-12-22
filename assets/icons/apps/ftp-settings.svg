@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="57" rx="27" ry="2.8" fill="url(#shadow)"/>
+<rect x="4.500" y="5.5" width="55" height="15" rx="3.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M9 7H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<path d="M10 13h18" stroke="#171b23" stroke-width="2.600" stroke-linecap="round"/><circle cx="53" cy="13" r="1.800" fill="#5fe39b"/><circle cx="47" cy="13" r="1.800" fill="#63b7ff"/>
+<rect x="4.500" y="22.5" width="55" height="15" rx="3.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M9 24H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<path d="M10 30h18" stroke="#171b23" stroke-width="2.600" stroke-linecap="round"/><circle cx="53" cy="30" r="1.800" fill="#5fe39b"/><circle cx="47" cy="30" r="1.800" fill="#63b7ff"/>
+<rect x="4.500" y="39.5" width="55" height="15" rx="3.500" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M9 41H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<path d="M10 47h18" stroke="#171b23" stroke-width="2.600" stroke-linecap="round"/><circle cx="53" cy="47" r="1.800" fill="#5fe39b"/><circle cx="47" cy="47" r="1.800" fill="#63b7ff"/>
+<circle cx="45" cy="45" r="15.500" fill="#ffffff"/><circle cx="45" cy="45" r="13.500" fill="url(#blue)"/><g fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M40.500 51.500V39M36.500 43l4-4.300 4 4.300M49.500 38.500V51M45.500 47l4 4.300 4-4.300"/></g>
+</svg>

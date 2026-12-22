@@ -1,6 +1,7 @@
 {
   "devices/audio": [
-    "sysroot/System/media/icons/devices/audio.ico"
+    "sysroot/System/media/icons/devices/audio.ico",
+    "sysroot/System/media/icons/apps/audiomon.ico"
   ],
   "devices/badge-failed": [
     "sysroot/System/media/icons/devices/badge-failed.ico"
@@ -25,13 +26,16 @@
     "sysroot/System/media/icons/devices/fans.ico"
   ],
   "devices/graphics": [
-    "sysroot/System/media/icons/devices/graphics.ico"
+    "sysroot/System/media/icons/devices/graphics.ico",
+    "sysroot/System/media/icons/apps/compositor/gpu.ico"
   ],
   "devices/input": [
-    "sysroot/System/media/icons/devices/input.ico"
+    "sysroot/System/media/icons/devices/input.ico",
+    "sysroot/System/media/icons/apps/doom.ico"
   ],
   "devices/keyboard": [
-    "sysroot/System/media/icons/devices/keyboard.ico"
+    "sysroot/System/media/icons/devices/keyboard.ico",
+    "apps/keyboard/Icon.ico"
   ],
   "devices/memory": [
     "sysroot/System/media/icons/devices/memory.ico"
@@ -43,7 +47,8 @@
     "sysroot/System/media/icons/devices/mouse.ico"
   ],
   "devices/network": [
-    "sysroot/System/media/icons/devices/network.ico"
+    "sysroot/System/media/icons/devices/network.ico",
+    "sysroot/System/media/icons/apps/netmon.ico"
   ],
   "devices/other": [
     "sysroot/System/media/icons/devices/other.ico",
@@ -77,10 +82,12 @@
     "sysroot/System/media/icons/devices/storage.ico"
   ],
   "devices/system": [
-    "sysroot/System/media/icons/devices/system.ico"
+    "sysroot/System/media/icons/devices/system.ico",
+    "sysroot/System/media/icons/apps/init.ico"
   ],
   "devices/usb": [
-    "sysroot/System/media/icons/devices/usb.ico"
+    "sysroot/System/media/icons/devices/usb.ico",
+    "sysroot/System/media/icons/apps/usb_poll.ico"
   ],
   "files/default": [
     "sysroot/System/media/icons/default.ico"
@@ -126,5 +133,240 @@
   ],
   "files/package": [
     "sysroot/System/media/icons/package.ico"
+  ],
+  "apps/anybench": [
+    "apps/anybench/Icon.ico"
+  ],
+  "apps/anycode": [
+    "apps/anycode/Icon.ico"
+  ],
+  "apps/anymail": [
+    "apps/anymail/Icon.ico"
+  ],
+  "apps/anysonar": [
+    "apps/anysonar/Icon.ico"
+  ],
+  "apps/anyzilla": [
+    "apps/anyzilla/Icon.ico"
+  ],
+  "apps/assistant": [
+    "apps/assistant/Icon.ico"
+  ],
+  "apps/avmmanager": [
+    "apps/avmmanager/Icon.ico"
+  ],
+  "apps/calc": [
+    "apps/calc/Icon.ico",
+    "sysroot/System/media/icons/apps/calc.ico"
+  ],
+  "apps/calendar": [
+    "apps/calendar/Icon.ico"
+  ],
+  "apps/clipman": [
+    "apps/clipman/Icon.ico"
+  ],
+  "apps/clock": [
+    "apps/clock/Icon.ico",
+    "sysroot/System/media/icons/apps/clock.ico"
+  ],
+  "apps/contacts": [
+    "apps/contacts/Icon.ico"
+  ],
+  "apps/demo_anyui": [
+    "apps/demo_anyui/Icon.ico"
+  ],
+  "apps/devicemanager": [
+    "apps/devicemanager/Icon.ico"
+  ],
+  "apps/diagnostics": [
+    "apps/diagnostics/Icon.ico",
+    "sysroot/System/media/icons/apps/diagnostics.ico"
+  ],
+  "apps/diff": [
+    "apps/diff/Icon.ico"
+  ],
+  "apps/diskusage": [
+    "apps/diskusage/Icon.ico"
+  ],
+  "apps/fontviewer": [
+    "apps/fontviewer/Icon.ico",
+    "sysroot/System/media/icons/apps/fontviewer.ico"
+  ],
+  "apps/forger": [
+    "apps/forger/Icon.ico"
+  ],
+  "apps/ftp-settings": [
+    "apps/ftp-settings/Icon.ico"
+  ],
+  "apps/gldemo": [
+    "apps/gldemo/Icon.ico"
+  ],
+  "apps/iconview": [
+    "apps/iconview/Icon.ico"
+  ],
+  "apps/imgview": [
+    "apps/imgview/Icon.ico",
+    "sysroot/System/media/icons/apps/imgview.ico"
+  ],
+  "apps/installer": [
+    "apps/installer/Icon.ico"
+  ],
+  "apps/updater": [
+    "apps/updater/Icon.ico"
+  ],
+  "apps/backuprestore": [
+    "system/utilities/backuprestore/Icon.ico"
+  ],
+  "apps/diskutil": [
+    "system/utilities/diskutil/Icon.ico"
+  ],
+  "apps/lxemanager": [
+    "apps/lxemanager/Icon.ico"
+  ],
+  "apps/lxeshell": [
+    "apps/lxeshell/Icon.ico"
+  ],
+  "apps/shell": [
+    "system/utilities/shell/Icon.ico"
+  ],
+  "apps/terminal": [
+    "system/utilities/terminal/Icon.ico",
+    "sysroot/System/media/icons/apps/terminal.ico"
+  ],
+  "apps/amiconsole": [
+    "system/utilities/amiconsole/Icon.ico"
+  ],
+  "apps/mdview": [
+    "apps/mdview/Icon.ico"
+  ],
+  "apps/minesweeper": [
+    "apps/minesweeper/Icon.ico"
+  ],
+  "apps/mousetest": [
+    "apps/mousetest/Icon.ico"
+  ],
+  "apps/notepad": [
+    "apps/notepad/Icon.ico",
+    "sysroot/System/media/icons/apps/notepad.ico"
+  ],
+  "apps/notifications": [
+    "apps/notifications/Icon.ico"
+  ],
+  "apps/paint": [
+    "apps/paint/Icon.ico"
+  ],
+  "apps/rdpclient": [
+    "apps/rdpclient/Icon.ico"
+  ],
+  "apps/vnc-settings": [
+    "apps/vnc-settings/Icon.ico"
+  ],
+  "apps/vmmanager": [
+    "apps/vmmanager/Icon.ico"
+  ],
+  "apps/screenshot": [
+    "apps/screenshot/Icon.ico",
+    "sysroot/System/media/icons/apps/screenshot.ico"
+  ],
+  "apps/store": [
+    "apps/store/Icon.ico"
+  ],
+  "apps/surf": [
+    "apps/surf/Icon.ico"
+  ],
+  "apps/videoplayer": [
+    "apps/videoplayer/Icon.ico",
+    "sysroot/System/media/icons/apps/videplayer.ico"
+  ],
+  "apps/webmanager": [
+    "apps/webmanager/Icon.ico"
+  ],
+  "apps/anybout": [
+    "system/compositor/anybout/Icon.ico"
+  ],
+  "apps/finder": [
+    "system/compositor/finder/Icon.ico",
+    "sysroot/System/media/icons/apps/finder.ico"
+  ],
+  "apps/permdialog": [
+    "system/compositor/permdialog/Icon.ico"
+  ],
+  "apps/settings": [
+    "system/compositor/settings/Icon.ico",
+    "sysroot/System/media/icons/apps/settings.ico"
+  ],
+  "apps/servicemanager": [
+    "system/utilities/servicemanager/Icon.ico"
+  ],
+  "apps/anytrace": [
+    "system/utilities/anytrace/Icon.ico"
+  ],
+  "apps/configexplorer": [
+    "system/utilities/configexplorer/Icon.ico"
+  ],
+  "apps/eventviewer": [
+    "system/utilities/eventviewer/Icon.ico"
+  ],
+  "apps/runner": [
+    "system/utilities/runner/Icon.ico"
+  ],
+  "apps/taskmanager": [
+    "system/utilities/taskmanager/Icon.ico",
+    "sysroot/System/media/icons/apps/taskmanager.ico"
+  ],
+  "apps/desktop": [
+    "sysroot/System/media/icons/apps/compositor.ico",
+    "sysroot/System/media/icons/apps/dock.ico"
+  ],
+  "drives/internal": [
+    "sysroot/System/media/icons/drives/internal.ico"
+  ],
+  "drives/external": [
+    "sysroot/System/media/icons/drives/external.ico"
+  ],
+  "drives/card": [
+    "sysroot/System/media/icons/drives/card.ico"
+  ],
+  "drives/network": [
+    "sysroot/System/media/icons/drives/network.ico"
+  ],
+  "drives/badge-anyos": [
+    "sysroot/System/media/icons/drives/badge-anyos.ico"
+  ],
+  "drives/badge-window": [
+    "sysroot/System/media/icons/drives/badge-window.ico"
+  ],
+  "drives/badge-linux": [
+    "sysroot/System/media/icons/drives/badge-linux.ico"
+  ],
+  "drives/badge-usb": [
+    "sysroot/System/media/icons/drives/badge-usb.ico"
+  ],
+  "drives/badge-network": [
+    "sysroot/System/media/icons/drives/badge-network.ico"
+  ],
+  "controls/check": [
+    "sysroot/System/media/icons/controls/check.png"
+  ],
+  "controls/clear": [
+    "sysroot/System/media/icons/controls/clear.png"
+  ],
+  "controls/left": [
+    "sysroot/System/media/icons/controls/left.png"
+  ],
+  "controls/right": [
+    "sysroot/System/media/icons/controls/right.png"
+  ],
+  "controls/refresh": [
+    "sysroot/System/media/icons/controls/refresh.png"
+  ],
+  "controls/help": [
+    "sysroot/System/media/icons/controls/help.png"
+  ],
+  "controls/secure": [
+    "sysroot/System/media/icons/controls/secure.png"
+  ],
+  "controls/insecure": [
+    "sysroot/System/media/icons/controls/insecure.png"
   ]
 }

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="58" rx="27" ry="2.8" fill="url(#shadow)"/>
+<rect x="4.5" y="21.5" width="55" height="35" rx="4" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
+<path d="M9 23H55" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<rect x="8" y="25" width="48" height="28" rx="2" fill="url(#screen)"/><path d="M27 31.500l12 7.500-12 7.500z" fill="#ffffff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+<g transform="rotate(-9 5 20)"><rect x="4.500" y="9.500" width="55" height="11" rx="2" fill="url(#graphite)" stroke="url(#graphiteedge)"/><path d="M12 10h8l-5 10H7zM26 10h8l-5 10h-8zM40 10h8l-5 10h-8zM54 10h5v5l-2.500 5H49z" fill="#f6f8fb"/></g>
+</svg>

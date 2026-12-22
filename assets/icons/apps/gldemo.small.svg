@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
+</defs>
+<path d="M10.500 1L16 14H6z" fill="url(#amber)"/><path d="M10.500 1L16 14h-4z" fill="#c08c33"/><circle cx="5.500" cy="9.500" r="5.500" fill="#2b6fdc"/><circle cx="4" cy="7.500" r="1.500" fill="#ffffff"/>
+</svg>

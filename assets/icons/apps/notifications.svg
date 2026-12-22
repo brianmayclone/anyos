@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="16" ry="2.8" fill="url(#shadow)"/>
+<circle cx="32" cy="52.500" r="6.500" fill="url(#steel)" stroke="#5b6675"/><path d="M28.500 7.500q0-4 3.500-4t3.500 4v3h-7z" fill="url(#gold)" stroke="#8a6220"/>
+<path d="M32 8q17 1 17.500 19 .3 12.500 6 17 3 5.500-3 5.500h-41q-6 0-3-5.500 5.700-4.500 6-17Q15 9 32 8z" fill="url(#gold)" stroke="#8a6220"/>
+<path d="M20.500 28Q21 15 31 12.500" fill="none" stroke="#ffffff" stroke-opacity="0.700" stroke-width="2.600" stroke-linecap="round"/><path d="M12 44.300h40" stroke="#8a6220" stroke-opacity="0.600" stroke-width="1.200"/>
+</svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
+<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<ellipse cx="28" cy="60" rx="22" ry="2.8" fill="url(#shadow)"/>
+<rect x="6.5" y="4.5" width="43" height="55" rx="4.5" fill="url(#paper)" stroke="url(#aluedge)"/>
+<path d="M11.5 6H44.5" stroke="#ffffff" stroke-opacity="0.95" stroke-linecap="round"/>
+<circle cx="15" cy="14.5" r="3.600" fill="url(#blue)"/><path d="M22.500 14.5h20" stroke="#9aa5b5" stroke-width="2.600" stroke-linecap="round"/><circle cx="15" cy="25.5" r="3.600" fill="url(#amber)"/><path d="M22.500 25.5h14" stroke="#9aa5b5" stroke-width="2.600" stroke-linecap="round"/><circle cx="15" cy="36.5" r="3.600" fill="url(#red)"/><path d="M22.500 36.5h20" stroke="#9aa5b5" stroke-width="2.600" stroke-linecap="round"/><circle cx="15" cy="47.5" r="3.600" fill="url(#blue)"/><path d="M22.500 47.5h12" stroke="#9aa5b5" stroke-width="2.600" stroke-linecap="round"/>
+<path d="M48.8 48.8l3.0 3.0" stroke="url(#steel)" stroke-width="4"/><path d="M51.4 51.4l8.4 8.4" stroke="#8792a3" stroke-width="7.600" stroke-linecap="round"/><path d="M51.4 51.4l8.4 8.4" stroke="#3a424f" stroke-width="5.800" stroke-linecap="round"/><circle cx="40" cy="40" r="11" fill="#dceeff" fill-opacity="0.550"/><circle cx="40" cy="40" r="11" fill="none" stroke="#5b6675" stroke-width="5"/><circle cx="40" cy="40" r="11" fill="none" stroke="url(#alu)" stroke-width="3.400"/><path d="M34.0 38.4q1.1-4.4 5.5-5.5" fill="none" stroke="#ffffff" stroke-opacity="0.900" stroke-width="1.800" stroke-linecap="round"/>
+</svg>

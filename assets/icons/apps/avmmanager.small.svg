@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
+<linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
+<linearGradient id="violet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a86f2"/><stop offset="1" stop-color="#6349cf"/></linearGradient>
+</defs>
+<rect x="0" y="1" width="11" height="9" rx="1.500" fill="url(#slate)"/><path d="M1 2h9v7H1z" fill="url(#violet)"/><rect x="3" y="5" width="13" height="10" rx="1.500" fill="url(#graphite)"/><path d="M4 6h11v8H4z" fill="url(#screen)"/><path d="M8 7.500l4 2.500-4 2.500z" fill="#ffffff"/>
+</svg>

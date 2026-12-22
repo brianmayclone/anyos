@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="folder" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc0f8"/><stop offset="1" stop-color="#3f8fe0"/></linearGradient>
+<linearGradient id="folderback" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b86d6"/><stop offset="1" stop-color="#2465b4"/></linearGradient>
+</defs>
+<path d="M0 3q0-1 1-1h5l1 2h8q1 0 1 1v8H0z" fill="url(#folderback)"/><path d="M1 5h14v3H1z" fill="#ffffff"/>
+<path d="M0 6h16v7q0 1-1 1H1q-1 0-1-1z" fill="url(#folder)"/><path d="M0 6h16v1H0z" fill="#b5dcfb"/>
+<path d="M12.1 12.1L15 15" stroke="#5b6675" stroke-width="2.200" stroke-linecap="round"/><circle cx="9.5" cy="9.5" r="3.7" fill="#dceeff" fill-opacity="0.800" stroke="#5b6675" stroke-width="1.500"/>
+</svg>

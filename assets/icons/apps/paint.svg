@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="carton" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3bd8c"/><stop offset="1" stop-color="#b98650"/></linearGradient>
+<linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46c98b"/><stop offset="1" stop-color="#1d8f5f"/></linearGradient>
+<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="58" rx="25" ry="2.8" fill="url(#shadow)"/>
+<path d="M30 8.500q27.500 0 29 20.500 0 11-11 11-8 0-8.500 5.500 0 3 1.500 5.500 1.500 5.500-9 5.500Q3.500 55.500 3.500 33 4.500 9.500 30 8.500z" fill="url(#carton)" stroke="#a37542"/><path d="M8 28Q11 12 30 11" fill="none" stroke="#ffffff" stroke-opacity="0.500" stroke-width="1.400" stroke-linecap="round"/>
+<circle cx="14.500" cy="33" r="5" fill="url(#blue)"/><circle cx="20" cy="20.500" r="5" fill="url(#green)"/><circle cx="33.500" cy="17" r="4.500" fill="url(#amber)"/><circle cx="21" cy="45" r="5" fill="url(#red)"/>
+<g transform="translate(-2 2) rotate(38 46 30)"><path d="M43.500 24h5L47.500 2.500q-1.500-2-3 0z" fill="url(#red)" stroke="#a02328" stroke-width="0.700"/><rect x="42.500" y="24" width="7" height="8" fill="url(#alu)" stroke="#77818f" stroke-width="0.700"/><path d="M42 32h8q2 9-4 16-6-7-4-16z" fill="#3a424f" stroke="#77818f" stroke-width="0.600"/></g>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+</defs>
+<path d="M0 1h7v14H0zM9 1h7v14H9z" fill="url(#aluedge)"/><path d="M1 2h5v12H1zM10 2h5v12h-5z" fill="#ffffff"/><path d="M2 3h3v1H2zM11 3h3v1h-3zM2 12h3v1H2zM11 12h3v1h-3z" fill="#aab3c1"/><path d="M2 7h3v2H2z" fill="#cf3236"/><path d="M12 6h1v1.500h1.500v1H13V10h-1V8.500h-1.500v-1H12z" fill="#1d8f5f"/>
+</svg>

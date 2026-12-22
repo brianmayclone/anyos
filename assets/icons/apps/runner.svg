@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<radialGradient id="lens" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="#8fd0ff"/><stop offset="0.4" stop-color="#2f6fd0"/><stop offset="1" stop-color="#0f1f4a"/></radialGradient>
+<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+</defs>
+<g transform="rotate(42 32 32)"><path d="M26 49q-3 5 6 15 9-10 6-15z" fill="url(#amber)"/><path d="M29 49q-1.500 4 3 9 4.500-5 3-9z" fill="#fff3c9"/>
+<path d="M21.500 31q-9 5-8.500 17l9.500-5zM42.500 31q9 5 8.500 17l-9.500-5z" fill="url(#red)" stroke="#a02328" stroke-width="0.800" stroke-linejoin="round"/><path d="M32-1q12.500 11.500 12.500 29 0 11-4.500 19.500H24Q19.500 39 19.500 28 19.500 10.500 32-1z" fill="url(#alu)" stroke="url(#aluedge)"/><path d="M32-1q5.800 5.300 9 12.500H23Q26.200 4.300 32-1z" fill="url(#red)" stroke="#a02328" stroke-width="0.800"/>
+<circle cx="32" cy="24" r="6.500" fill="url(#steel)"/><circle cx="32" cy="24" r="4.500" fill="url(#lens)"/><rect x="25" y="46" width="14" height="4.500" rx="1.500" fill="url(#graphite)"/></g>
+</svg>

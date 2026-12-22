@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
+<rect x="10.5" y="3.5" width="43" height="56" rx="6" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
+<path d="M17 5H47" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<rect x="14.500" y="8" width="35" height="12.500" rx="2" fill="#cfe3d6"/><path d="M38 11v6.500M43 11h3.500v3h-3.500v3.500H47" fill="none" stroke="#2c323d" stroke-width="1.800"/>
+<rect x="15.0" y="25.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="24.2" y="25.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="33.4" y="25.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="42.6" y="25.0" width="6.600" height="5.600" rx="1.600" fill="url(#amber)"/><rect x="15.0" y="33.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="24.2" y="33.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="33.4" y="33.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="42.6" y="33.0" width="6.600" height="5.600" rx="1.600" fill="url(#amber)"/><rect x="15.0" y="41.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="24.2" y="41.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="33.4" y="41.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="42.6" y="41.0" width="6.600" height="5.600" rx="1.600" fill="url(#amber)"/><rect x="15.0" y="49.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="24.2" y="49.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="33.4" y="49.0" width="6.600" height="5.600" rx="1.600" fill="url(#alu)"/><rect x="42.6" y="49.0" width="6.600" height="5.600" rx="1.600" fill="url(#amber)"/>
+</svg>

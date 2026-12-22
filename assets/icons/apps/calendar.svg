@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
+<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="58" rx="24" ry="2.8" fill="url(#shadow)"/>
+<path d="M10 9.500h44q4.500 0 4.500 4.500v38q0 4.500-4.500 4.500H10q-4.500 0-4.500-4.500V14q0-4.500 4.500-4.500z" fill="url(#paper)" stroke="url(#aluedge)"/>
+<path d="M10 9.500h44q4.500 0 4.500 4.500v8.500h-53V14q0-4.500 4.500-4.500z" fill="url(#red)" stroke="#a02328"/>
+<path d="M11 11.2H53" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<g stroke="#5b6675" stroke-width="0.700" fill="url(#alu)"><rect x="17" y="4.500" width="5" height="11" rx="2.500"/><rect x="42" y="4.500" width="5" height="11" rx="2.500"/></g>
+<rect x="20.6" y="27.0" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="29.2" y="27.0" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="37.8" y="27.0" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="46.4" y="27.0" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="12.0" y="35.4" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="20.6" y="35.4" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="29.2" y="35.4" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="37.8" y="35.4" width="5.600" height="5" rx="1.200" fill="url(#red)"/><rect x="46.4" y="35.4" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="12.0" y="43.8" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="20.6" y="43.8" width="5.600" height="5" rx="1.200" fill="#aab3c1"/><rect x="29.2" y="43.8" width="5.600" height="5" rx="1.200" fill="#aab3c1"/>
+</svg>

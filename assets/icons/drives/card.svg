@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="59" rx="20" ry="2.8" fill="url(#shadow)"/>
+<path d="M24.500 3.500H47q4.500 0 4.500 4.500v46q0 4.500-4.500 4.500H17q-4.500 0-4.500-4.500V17q0-2.500 1.700-4.200l6.600-7.400q1.500-1.900 3.700-1.900z" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
+<path d="M23.500 8h3.500v9h-3.500zM29.500 8h3.500v9h-3.500zM35.500 8h3.500v9h-3.500zM41.500 8h3.500v9h-3.500z" fill="url(#gold)"/><rect x="17" y="22" width="30" height="31" rx="2.500" fill="url(#paper)"/><path d="M19.500 22h25q2.500 0 2.500 2.500V32H17v-7.500q0-2.500 2.500-2.500z" fill="url(#blue)"/><path d="M21 38.500h17M21 44.500h11" stroke="#9aa5b5" stroke-width="2.200" stroke-linecap="round"/>
+</svg>

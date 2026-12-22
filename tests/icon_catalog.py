@@ -26,6 +26,8 @@ def frames(path):
 
 catalog = json.loads((ROOT / "assets/icons/catalog.json").read_text())
 for name, targets in catalog.items():
+    if not targets:
+        errors.append(f"{name}: unused drawing")
     if not (ROOT / f"assets/icons/{name}.svg").is_file():
         errors.append(f"{name}: source missing")
     for target in targets:
@@ -39,6 +41,8 @@ for name, targets in catalog.items():
 
 stdlib = (ROOT / "libs/stdlib/src/icons.rs").read_text()
 paths = set(re.findall(r"/System/media/icons/[\w/-]+\.ico", stdlib))
+drives = (ROOT / "system/daemons/desktopd/src/drives.rs").read_text()
+paths |= set(re.findall(r"/System/media/icons/[\w/-]+\.ico", drives))
 devices = (ROOT / "apps/devicemanager/src/icons.rs").read_text()
 paths |= {f"/System/media/icons/devices/{n}.ico"
           for n in re.findall(r'=> "([\w-]+)"|load\("([\w-]+)"', devices) for n in n if n}

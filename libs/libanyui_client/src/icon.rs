@@ -347,6 +347,23 @@ impl Icon {
         })
     }
 
+    /// Place `above` over this icon, for example a status badge. Both icons
+    /// have the same size.
+    pub fn overlay(&mut self, above: &Icon) {
+        for (below, &src) in self.pixels.iter_mut().zip(&above.pixels) {
+            let (dst, sa) = (*below, src >> 24);
+            let keep = (dst >> 24) * (255 - sa) / 255;
+            let alpha = sa + keep;
+            if alpha == 0 {
+                continue;
+            }
+            let mix = |shift: u32| {
+                ((src >> shift & 255) * sa + (dst >> shift & 255) * keep) / alpha << shift
+            };
+            *below = alpha << 24 | mix(16) | mix(8) | mix(0);
+        }
+    }
+
     /// Create an ImageView control from this icon.
     pub fn into_image_view(self, display_w: u32, display_h: u32) -> ImageView {
         let iv = ImageView::new(display_w, display_h);

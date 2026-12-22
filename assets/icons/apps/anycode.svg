@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
+<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="56" rx="26" ry="2.8" fill="url(#shadow)"/>
+<rect x="4.5" y="7.5" width="55" height="47" rx="6" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
+<path d="M11 9H53" stroke="#ffffff" stroke-opacity="0.35" stroke-linecap="round"/>
+<path d="M8 12.500h11V51h-8q-3 0-3-3z" fill="#20252e"/><path d="M19 12.500h37V48q0 3-3 3H19z" fill="#171b23"/>
+<g fill="none" stroke-width="3" stroke-linecap="round"><path d="M24 19h9M29 26h7M29 40h5" stroke="#63b7ff"/><path d="M38 19h12M34 33h9" stroke="#46c98b"/><path d="M41 26h9M29 33h0M39 40h10" stroke="#ffcb4d"/><path d="M24 46h6" stroke="#63b7ff"/></g>
+<g fill="#929dad"><rect x="11" y="17" width="5" height="4" rx="1"/><rect x="11" y="25" width="5" height="4" rx="1"/><rect x="11" y="33" width="5" height="4" rx="1"/></g>
+</svg>

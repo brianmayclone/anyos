@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
+<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
+<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="32" cy="60" rx="20" ry="2.8" fill="url(#shadow)"/>
+<circle cx="32" cy="32" r="28.500" fill="url(#alu)" stroke="url(#aluedge)"/><circle cx="32" cy="32" r="24.500" fill="url(#blue)" stroke="#1c4db0" stroke-width="0.800"/><path d="M14 23Q19 11 32 10.500T50 23" fill="none" stroke="#ffffff" stroke-opacity="0.350" stroke-width="1.500" stroke-linecap="round"/>
+<circle cx="32" cy="20.500" r="3.800" fill="#ffffff"/><path d="M26.500 28H34q1 0 1 1v14h2.500q1 0 1 1v2.500q0 1-1 1h-11q-1 0-1-1V44q0-1 1-1H29V32.500h-2.500q-1 0-1-1V29q0-1 1-1z" fill="#ffffff"/>
+</svg>

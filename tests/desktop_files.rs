@@ -21,12 +21,23 @@ fn storage_badges_follow_mount_and_transport() {
 }
 
 #[test]
-fn storage_icons_keep_transparent_edges_at_both_scales() {
-    for size in [48, 96] {
-        let pixels = drives::render(size, drives::Case::Metal, drives::Mark::Any);
-        assert_eq!(pixels.len(), (size * size) as usize);
-        assert_eq!(pixels[0], 0);
-        assert!(pixels.iter().any(|p| p >> 24 == 255));
-        assert!(pixels.iter().any(|p| (1..255).contains(&(p >> 24))));
+fn storage_icons_are_shipped() {
+    use drives::{files, Case, Mark};
+    let shipped = |path: &str| {
+        std::path::Path::new(file!())
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("sysroot")
+            .join(&path[1..])
+            .is_file()
+    };
+    for case in [Case::Metal, Case::Portable, Case::Card, Case::Optical, Case::Network] {
+        for mark in [Mark::Any, Mark::Windows, Mark::Linux, Mark::Usb, Mark::Network] {
+            let (body, badge) = files(case, mark);
+            assert!(shipped(body), "{body}");
+            assert!(shipped(badge.unwrap()), "{badge:?}");
+        }
+        assert_eq!(files(case, Mark::None).1, None);
     }
 }

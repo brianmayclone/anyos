@@ -1306,6 +1306,7 @@ Icon::for_application_sized(name: &str, size: u32) -> Option<Self>
 // From files
 Icon::load(path: &str, preferred_size: u32) -> Option<Self>
 Icon::load_scaled(path: &str, size: u32) -> Option<Self>  // exactly size x size
+Icon::overlay(&mut self, above: &Icon)  // e.g. a status badge
 Icon::from_ico_bytes(data: &[u8], preferred_size: u32) -> Option<Self>
 Icon::from_bytes(data: &[u8]) -> Option<Self>
 

@@ -35,36 +35,21 @@ fn name(class: Class) -> &'static str {
     }
 }
 
-fn load(name: &str, size: u32) -> Option<Vec<u32>> {
-    Icon::load_scaled(&format!("{DIR}/{name}.ico"), size).map(|icon| icon.pixels)
+fn load(name: &str, size: u32) -> Option<Icon> {
+    Icon::load_scaled(&format!("{DIR}/{name}.ico"), size)
 }
 
 pub fn pixels(class: Class, state: Binding, size: u32) -> Vec<u32> {
-    let mut pixels = load(name(class), size)
-        .or_else(|| load("other", size))
-        .unwrap_or_else(|| vec![0; (size * size) as usize]);
+    let Some(mut icon) = load(name(class), size).or_else(|| load("other", size)) else {
+        return vec![0; (size * size) as usize];
+    };
     let badge = match state {
         Binding::Missing => load("badge-missing", size),
         Binding::Failed => load("badge-failed", size),
         _ => None,
     };
-    for (below, above) in pixels.iter_mut().zip(badge.unwrap_or_default()) {
-        *below = over(above, *below);
+    if let Some(badge) = badge {
+        icon.overlay(&badge);
     }
-    pixels
-}
-
-/// Straight-alpha source-over.
-fn over(src: u32, dst: u32) -> u32 {
-    let (sa, da) = (src >> 24, dst >> 24);
-    let keep = da * (255 - sa) / 255;
-    let alpha = sa + keep;
-    if alpha == 0 {
-        return 0;
-    }
-    let mix = |shift: u32| {
-        let (s, d) = (src >> shift & 255, dst >> shift & 255);
-        (s * sa + d * keep) / alpha << shift
-    };
-    alpha << 24 | mix(16) | mix(8) | mix(0)
+    icon.pixels
 }
