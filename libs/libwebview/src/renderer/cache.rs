@@ -73,6 +73,8 @@ pub struct ImageEntry {
     pub pixels: Vec<u32>,
     pub width: u32,
     pub height: u32,
+    /// Vector viewport with an intrinsic ratio but no intrinsic CSS size.
+    pub(crate) ratio_only: bool,
     /// Independent of URL, tab, allocator address and LRU touches.
     pub(super) revision: u64,
     pub(super) opaque: bool,
@@ -91,7 +93,7 @@ impl ImageEntry {
         }
         let revision = Self::next_revision();
         let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
-        Some(Self { src, pixels, width, height, revision, opaque, scaled_rows: RefCell::new(None), generation: Cell::new(0) })
+        Some(Self { src, pixels, width, height, ratio_only: false, revision, opaque, scaled_rows: RefCell::new(None), generation: Cell::new(0) })
     }
 
     fn next_revision() -> u64 {

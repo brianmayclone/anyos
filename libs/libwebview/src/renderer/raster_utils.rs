@@ -64,6 +64,14 @@ pub(super) fn blit_image_scaled(
     if dw <= 0 || dh <= 0 || image.pixels.is_empty() || src_w == 0 || src_h == 0 {
         return;
     }
+    // background-size:auto and object-fit:none both use the default
+    // sizing algorithm. Without intrinsic dimensions it contains the
+    // natural aspect ratio in the available area.
+    let fit = if image.ratio_only && matches!(fit, ObjectFit::None | ObjectFit::ScaleDown) {
+        ObjectFit::Contain
+    } else {
+        fit
+    };
     match fit {
         ObjectFit::Fill => {
             blit_image_buf_clipped(
@@ -102,6 +110,21 @@ pub(super) fn blit_image_scaled(
             blit_fitted_image(
                 buf, stride, buf_h, ox, oy, nw, nh, clip, (dx, dy, dw, dh), radii, image,
             );
+        }
+    }
+}
+
+#[test]
+fn automatic_image_size_distinguishes_svg_coordinates_from_pixel_dimensions() {
+    let mut entry = ImageEntry::prepare("icon".into(), alloc::vec![0xff123456; 50*50], 50, 50).unwrap();
+    let mut target = [0u32; 32*64];
+    for (ratio_only, first_y, end_y) in [(false, 7, 57), (true, 16, 48)] {
+        target.fill(0);
+        entry.ratio_only = ratio_only;
+        blit_image_scaled(target.as_mut_ptr(), 32, 64, 0, 0, 32, 64, (0, 0, 32, 64),
+            [0; 4], &entry, crate::style::ObjectFit::None, 5000, true, 5000, true);
+        for (index, &pixel) in target.iter().enumerate() {
+            assert_eq!(pixel, if (first_y..end_y).contains(&(index / 32)) { 0xff123456 } else { 0 });
         }
     }
 }

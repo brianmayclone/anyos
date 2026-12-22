@@ -1078,6 +1078,15 @@ impl WebView {
         let _ = self.add_image_and_get_layout_effect(src, pixels, w, h);
     }
 
+    /// The raster dimensions of a viewBox-only SVG are a decode choice.
+    /// Resolve its natural object size separately at each paint destination.
+    pub fn add_ratio_only_svg(&mut self, src: &str, pixels: Vec<u32>, w: u32, h: u32) {
+        if let Some(mut entry) = ImageEntry::prepare(String::from(src), pixels, w, h) {
+            entry.ratio_only = true;
+            self.store_decoded_image(src, entry);
+        }
+    }
+
     /// Notify script listeners once the host has attempted to decode an image.
     /// Keep completions received during worker execution until DOM reattachment.
     pub fn image_finished(&mut self, src: &str) {
@@ -1108,6 +1117,10 @@ impl WebView {
         let Some(entry) = ImageEntry::prepare(String::from(src), pixels, w, h) else {
             return false;
         };
+        self.store_decoded_image(src, entry)
+    }
+
+    fn store_decoded_image(&mut self, src: &str, entry: ImageEntry) -> bool {
         let renderer = &self.renderer;
         let (width, height) = (self.viewport_width(), self.viewport_height());
         self.images.add_for_view(entry, || renderer.visible_image_sources(width, height));
