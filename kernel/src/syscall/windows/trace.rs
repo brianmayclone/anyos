@@ -3,6 +3,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub(super) const SLOTS: usize = 256;
+const POLL_COUNTERS: usize = 45;
 
 // Keep each socket operation independent, including accept and accept_into.
 // Separate memory and process status queries by their request sizes.
@@ -10,6 +11,13 @@ pub(super) fn poll_index(nr: u32, op: u64, size: u64) -> Option<usize> {
     match (nr, op) {
         (0x0306, 1 | 17 | 18 | 25) => Some(op as usize),
         (0x030d, 2 | 9) => Some(26 + op as usize),
+        // COM class, result, ROT, invocation and progress polls.
+        (0x0312, 3) => Some(39),
+        (0x0312, 6) => Some(40),
+        (0x0312, 12) => Some(41),
+        (0x0312, 14) => Some(42),
+        (0x0312, 16) => Some(43),
+        (0x0312, 17) => Some(44),
         (0x02b0, _) => Some(match size { 40 => 36, 72 => 37, 80 => 38, _ => return None }),
         _ => None,
     }
@@ -21,7 +29,7 @@ pub(super) fn sample(counter: &AtomicU32, interval: u32) -> Option<u32> {
 }
 
 pub(super) fn poll(index: usize) -> Option<u32> {
-    static COUNTS: [AtomicU32; 39] = [const { AtomicU32::new(0) }; 39];
+    static COUNTS: [AtomicU32; POLL_COUNTERS] = [const { AtomicU32::new(0) }; POLL_COUNTERS];
     sample(&COUNTS[index], 4096)
 }
 
@@ -31,11 +39,13 @@ mod tests {
 
     #[test]
     fn socket_polling_cannot_hide_other_events() {
-        let mut seen = [false; 39];
+        let mut seen = [false; POLL_COUNTERS];
         for (nr, arg, size) in [
             (0x306, 1, 0), (0x306, 17, 0), (0x306, 18, 0), (0x306, 25, 0),
             (0x30d, 2, 0), (0x30d, 9, 0), (0x2b0, 0, 40), (0x2b0, 1, 72),
             (0x2b0, 2, 80),
+            (0x312, 3, 0), (0x312, 6, 0), (0x312, 12, 0),
+            (0x312, 14, 0), (0x312, 16, 0), (0x312, 17, 0),
         ] {
             let i = poll_index(nr, arg, size).unwrap();
             assert!(!seen[i]);
@@ -44,6 +54,9 @@ mod tests {
         assert_eq!(poll_index(0x306, 4, 0), None); // connect
         assert_eq!(poll_index(0x306, 23, 0), None); // open
         assert_eq!(poll_index(0x2b0, 0, 0), None);
+        for op in [1, 2, 4, 5, 7, 8, 9, 10, 11, 13, 15] {
+            assert_eq!(poll_index(0x312, op, 0), None);
+        }
     }
 
     #[test]
