@@ -1038,6 +1038,9 @@ pub struct JsArray {
     /// Logical array length (ES2023 §10.4.2).
     pub length: usize,
     pub properties: crate::table::Table<Property>,
+    /// Set for subclasses of Array and for the browser's node lists. All
+    /// others inherit from the VM's `Array.prototype`.
+    pub prototype: Option<Rc<RefCell<JsObject>>>,
 }
 
 /// Maximum valid ES array index (2^32 − 2).  Index 2^32 − 1 is a regular
@@ -1050,10 +1053,18 @@ impl JsArray {
             elements: Elements::default(),
             length: 0,
             properties: crate::table::Table::new(),
+            prototype: None,
         }
     }
 
     /// Create from a dense Vec (e.g. array literal `[1, 2, 3]`).
+    /// Exchange all elements; properties and prototype stay.
+    pub fn replace_all(&mut self, values: Vec<JsValue>) {
+        let new = Self::from_vec(values);
+        self.elements = new.elements;
+        self.length = new.length;
+    }
+
     pub fn from_vec(v: Vec<JsValue>) -> Self {
         let len = v.len();
         let packed = v.iter().position(|v| matches!(v, JsValue::Empty)).unwrap_or(len);
@@ -1067,6 +1078,7 @@ impl JsArray {
             elements: map,
             length: len,
             properties: crate::table::Table::new(),
+            prototype: None,
         }
     }
 

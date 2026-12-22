@@ -70,6 +70,7 @@ macro_rules! push_frame {
 }
 
 pub mod builtins;
+mod modules;
 pub mod call;
 pub mod event_loop;
 mod fast;
@@ -284,6 +285,7 @@ pub struct Vm {
     joining_arrays: Vec<usize>,
     pub generator_proto: Rc<RefCell<JsObject>>,
     pub typed_array_proto: Rc<RefCell<JsObject>>,
+    pub(crate) array_buffer_proto: Rc<RefCell<JsObject>>,
     #[cfg(feature = "host")]
     debug_stack_ops: bool,
     pub step_limit: u64,
@@ -338,7 +340,14 @@ pub struct Vm {
     /// Relative import specifiers (`./x`, `../x`, `/x`) are resolved against
     /// the top entry, mirroring the HTML spec's module-script base URL.
     /// Empty strings mark modules whose absolute URL is unknown.
+    /// Prototypes of the browser's NodeList and HTMLCollection arrays.
+    pub list_prototypes: [Option<Rc<RefCell<JsObject>>>; 2],
+    /// Last resort for a global name, before it counts as undefined. The
+    /// browser finds elements by their id here.
+    pub named_global: Option<fn(&mut Vm, &str) -> Option<JsValue>>,
     pub module_base_stack: Vec<String>,
+    /// `import.meta` of every module that asked for it, by address.
+    pub(crate) module_metas: BTreeMap<String, JsValue>,
     /// Nesting depth of active native constructor invocations entered via `new`.
     /// Needed because native built-ins like `String` are callable both as
     /// functions and constructors, so `current_this` alone is not enough.
@@ -433,6 +442,7 @@ impl Vm {
             random_state: 12345678901234567,
             generator_proto: Rc::new(RefCell::new(JsObject::new())),
             typed_array_proto: Rc::new(RefCell::new(JsObject::new())),
+            array_buffer_proto: Rc::new(RefCell::new(JsObject::new())),
             #[cfg(feature = "host")]
             debug_stack_ops: std::env::var_os("LIBJS_DEBUG_STACK_OPS").is_some(),
             step_limit: u64::MAX,
@@ -455,7 +465,10 @@ impl Vm {
             call_value_depth: 0,
             module_registry: BTreeMap::new(),
             module_sources: BTreeMap::new(),
+            list_prototypes: [None, None],
+            named_global: None,
             module_base_stack: Vec::new(),
+            module_metas: BTreeMap::new(),
             native_constructor_depth: 0,
             async_continuations: BTreeMap::new(),
             next_continuation_id: 0,
@@ -550,7 +563,7 @@ impl Vm {
                 self.run()
             } else {
                 let exc = self.last_exception.take().unwrap_or(JsValue::Undefined);
-                native_promise::make_rejected_promise(exc)
+                native_promise::make_rejected_promise(self, exc)
             }
         } else {
             self.stack.push(value);
@@ -808,18 +821,18 @@ impl Vm {
         let stack_str = self.make_stack_trace("SyntaxError", message);
         let mut obj = JsObject::new();
         obj.prototype = Some(self.error_proto.clone());
-        obj.set(
+        obj.set_hidden(
             String::from("name"),
             JsValue::String(String::from("SyntaxError").into()),
         );
-        obj.set(
+        obj.set_hidden(
             String::from("message"),
             JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
+        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("SyntaxError");
         if !matches!(ctor, JsValue::Undefined) {
-            obj.set(String::from("constructor"), ctor);
+            obj.set_hidden(String::from("constructor"), ctor);
         }
         JsValue::Object(Rc::new(RefCell::new(obj)))
     }
@@ -828,18 +841,18 @@ impl Vm {
         let stack_str = self.make_stack_trace("TypeError", message);
         let mut obj = JsObject::new();
         obj.prototype = Some(self.error_proto.clone());
-        obj.set(
+        obj.set_hidden(
             String::from("name"),
             JsValue::String(String::from("TypeError").into()),
         );
-        obj.set(
+        obj.set_hidden(
             String::from("message"),
             JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
+        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("TypeError");
         if !matches!(ctor, JsValue::Undefined) {
-            obj.set(String::from("constructor"), ctor);
+            obj.set_hidden(String::from("constructor"), ctor);
         }
         JsValue::Object(Rc::new(RefCell::new(obj)))
     }
@@ -849,12 +862,12 @@ impl Vm {
         let stack_str = self.make_stack_trace("Error", message);
         let mut obj = JsObject::new();
         obj.prototype = Some(self.error_proto.clone());
-        obj.set(String::from("name"), JsValue::String(String::from("Error").into()));
-        obj.set(
+        obj.set_hidden(String::from("name"), JsValue::String(String::from("Error").into()));
+        obj.set_hidden(
             String::from("message"),
             JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
+        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
         JsValue::Object(Rc::new(RefCell::new(obj)))
     }
 
@@ -863,18 +876,18 @@ impl Vm {
         let stack_str = self.make_stack_trace("RangeError", message);
         let mut obj = JsObject::new();
         obj.prototype = Some(self.error_proto.clone());
-        obj.set(
+        obj.set_hidden(
             String::from("name"),
             JsValue::String(String::from("RangeError").into()),
         );
-        obj.set(
+        obj.set_hidden(
             String::from("message"),
             JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
+        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("RangeError");
         if !matches!(ctor, JsValue::Undefined) {
-            obj.set(String::from("constructor"), ctor);
+            obj.set_hidden(String::from("constructor"), ctor);
         }
         JsValue::Object(Rc::new(RefCell::new(obj)))
     }
@@ -884,18 +897,18 @@ impl Vm {
         let stack_str = self.make_stack_trace("ReferenceError", message);
         let mut obj = JsObject::new();
         obj.prototype = Some(self.error_proto.clone());
-        obj.set(
+        obj.set_hidden(
             String::from("name"),
             JsValue::String(String::from("ReferenceError").into()),
         );
-        obj.set(
+        obj.set_hidden(
             String::from("message"),
             JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
+        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("ReferenceError");
         if !matches!(ctor, JsValue::Undefined) {
-            obj.set(String::from("constructor"), ctor);
+            obj.set_hidden(String::from("constructor"), ctor);
         }
         JsValue::Object(Rc::new(RefCell::new(obj)))
     }
@@ -1167,6 +1180,10 @@ impl Vm {
         None
     }
 
+    fn find_named_global(&mut self, name: &str) -> Option<JsValue> {
+        self.named_global.and_then(|find| find(self, name))
+    }
+
     /// Plain data on the browser's global object, without a `with` scope.
     /// Everything else takes the complete lookup.
     #[inline]
@@ -1199,7 +1216,8 @@ impl Vm {
     }
 
     fn is_vm_intrinsic_global(name: &str) -> bool {
-        matches!(name, "__import__" | "__dynamic_import__" | "__exports__")
+        name.starts_with("__") && matches!(name, "__import__" | "__dynamic_import__" | "__import_from__"
+            | "__import_meta__" | "__reexport__" | "__exports__")
     }
 
     fn browser_window_global_set(&mut self, name: &str, value: &JsValue) {
@@ -1647,6 +1665,23 @@ impl Vm {
                     }
                     val.push_to(&mut self.stack);
                 }
+                Op::BindImport(slot, name) => {
+                    let name = self.get_const_string(frame_idx, name);
+                    let module = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
+                    let binding = self.import_binding(&module, &name);
+                    let locals = &mut self.frames[frame_idx].locals;
+                    while locals.len() <= slot as usize {
+                        locals.push(LocalSlot::Direct(JsValue::Undefined));
+                    }
+                    locals[slot as usize] = binding;
+                }
+                Op::DefineExport(name) => {
+                    let name = self.get_const_string(frame_idx, name);
+                    let getter = self.stack.pop();
+                    if let Some(JsValue::Object(exports)) = self.stack.last() {
+                        exports.borrow_mut().properties.insert(name.as_str().into(), Property::accessor(getter, None));
+                    }
+                }
                 Op::InitLocal(slot) => {
                     let val = self.assignment_value(frame_idx);
                     let locals = &mut self.frames[frame_idx].locals;
@@ -1756,6 +1791,8 @@ impl Vm {
                     } else if self.globals.borrow().has(&name) {
                         let val = self.globals.borrow().get(&name);
                         val.push_to(&mut self.stack);
+                    } else if let Some(val) = self.find_named_global(&name) {
+                        val.push_to(&mut self.stack);
                     } else {
                         let msg = format!("{} is not defined", name);
                         let err = self.make_reference_error(&msg);
@@ -1786,6 +1823,8 @@ impl Vm {
                         val.push_to(&mut self.stack);
                     } else if self.globals.borrow().has(&name) {
                         let val = self.globals.borrow().get(&name);
+                        val.push_to(&mut self.stack);
+                    } else if let Some(val) = self.find_named_global(&name) {
                         val.push_to(&mut self.stack);
                     } else {
                         if name == "e" {
@@ -1878,7 +1917,9 @@ impl Vm {
                     } else if let Some(val) = self.browser_window_global_get(&name) {
                         val.push_to(&mut self.stack);
                     } else {
-                        let val = self.globals.borrow().get(&name);
+                        let known = self.globals.borrow().has(&name);
+                        let val = if known { None } else { self.find_named_global(&name) };
+                        let val = val.unwrap_or_else(|| self.globals.borrow().get(&name));
                         val.push_to(&mut self.stack);
                     }
                 }
@@ -1896,7 +1937,9 @@ impl Vm {
                     {
                         val.push_to(&mut self.stack);
                     } else {
-                        let val = self.globals.borrow().get(&name);
+                        let known = self.globals.borrow().has(&name);
+                        let val = if known { None } else { self.find_named_global(&name) };
+                        let val = val.unwrap_or_else(|| self.globals.borrow().get(&name));
                         val.push_to(&mut self.stack);
                     }
                 }
@@ -2557,7 +2600,7 @@ impl Vm {
                     // Async functions always return a Promise, even when the
                     // function body returns a plain object.
                     let ret = if is_async_fn {
-                        native_promise::make_resolved_promise(ret)
+                        native_promise::make_resolved_promise(self, ret)
                     } else {
                         ret
                     };
@@ -3660,6 +3703,12 @@ impl Vm {
                     // This snapshot never escapes the operand stack. Unlike
                     // for-of, for-in has no .next() or .return() protocol.
                     let keys = self.collect_for_in_keys(&val);
+                    if let Some(exc) = self.pending_exception.take() {
+                        if !self.handle_exception(exc) {
+                            return JsValue::Undefined;
+                        }
+                        continue;
+                    }
                     self.stack.push(if keys.is_empty() {
                         JsValue::Undefined
                     } else {
@@ -3860,7 +3909,13 @@ impl Vm {
                                 // Use Symbol.iterator protocol
                                 let depth_before = self.frames.len();
                                 let sym_iter_key = native_symbol::WELL_KNOWN_ITERATOR;
-                                let iter_fn = self.get_property_with_proto(&src, sym_iter_key);
+                                let iter_fn = self.get_property_invoking_getter(&src, sym_iter_key);
+                                if let Some(exc) = self.pending_exception.take().or_else(|| self.last_exception.take()) {
+                                    if !self.handle_exception(exc) {
+                                        return JsValue::Undefined;
+                                    }
+                                    continue;
+                                }
                                 let mut spread_exc_handled = false;
                                 if matches!(iter_fn, JsValue::Function(_)) {
                                     let iterator = self.call_value(&iter_fn, &[], src.clone());
@@ -5083,21 +5138,10 @@ impl Vm {
 
     /// Own enumerable keys, symbols last, as CopyDataProperties visits them.
     fn spread_keys(&mut self, source: &JsValue) -> alloc::vec::Vec<JsStr> {
-        match source {
-            JsValue::String(text) if !is_symbol_value(source) => {
-                (0..crate::units::len(text)).map(|i| alloc::format!("{i}").into()).collect()
-            }
-            JsValue::Object(object)
-                if object.borrow().internal_tag.as_deref() != Some(native_proxy::PROXY_TAG) =>
-            {
-                let object = object.borrow();
-                let mut keys = object.keys();
-                keys.extend(object.own_symbol_keys().into_iter()
-                    .filter(|key| object.properties.get(key).is_some_and(|p| p.enumerable)));
-                keys
-            }
-            _ => self.own_property_keys(source),
+        if is_symbol_value(source) {
+            return Vec::new();
         }
+        native_object::enumerable_own(self, source, true)
     }
 
     /// Implements the `?O.[[OwnPropertyKeys]]()` operation, dispatching to
@@ -5501,7 +5545,7 @@ impl Vm {
                     proto.borrow_mut().prototype = Some(self.object_proto.clone());
                     proto
                         .borrow_mut()
-                        .set(String::from("constructor"), JsValue::Function(f.clone()));
+                        .set_hidden(String::from("constructor"), JsValue::Function(f.clone()));
                     f.borrow_mut().prototype = Some(proto.clone());
                     return JsValue::Object(proto);
                 }
@@ -5829,7 +5873,7 @@ impl Vm {
             self.frames.pop();
             self.last_exception = None;
             self.stack.truncate(stack_base);
-            self.stack.push(native_promise::make_rejected_promise(val));
+            self.stack.push(native_promise::make_rejected_promise(self, val));
             return true;
         }
 

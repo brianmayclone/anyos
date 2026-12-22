@@ -275,6 +275,38 @@ pub fn regexp_symbol_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
+/// Run one of the string functions below with the expression as argument.
+fn with_subject(vm: &mut Vm, args: &[JsValue], run: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
+    let regexp = vm.current_this.clone();
+    if get_regex(&regexp).is_none() {
+        let error = vm.make_type_error("The receiver is not a RegExp");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    let input = args.first().map_or_else(|| "undefined".into(), JsValue::to_js_string);
+    let mut call = vec![regexp.clone()];
+    call.extend_from_slice(args.get(1..).unwrap_or(&[]));
+    vm.current_this = JsValue::String(input.into());
+    let result = run(vm, &call);
+    vm.current_this = regexp;
+    result
+}
+
+/// `RegExp.prototype[Symbol.split](string, limit)`.
+pub fn regexp_symbol_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    with_subject(vm, args, string_split_regexp)
+}
+
+/// `RegExp.prototype[Symbol.search](string)`.
+pub fn regexp_symbol_search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    with_subject(vm, args, search)
+}
+
+/// `RegExp.prototype[Symbol.matchAll](string)`.
+pub fn regexp_symbol_match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    with_subject(vm, args, match_all)
+}
+
 // ── RegExp constructor ──
 
 /// `RegExp(pattern, flags)` / `new RegExp(pattern, flags)`
@@ -396,6 +428,10 @@ pub fn string_search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(r) = dispatch_well_known(vm, args, super::native_symbol::WELL_KNOWN_SEARCH) {
         return r;
     }
+    search(vm, args)
+}
+
+fn search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this_str = vm.current_this.to_js_string();
     let arg = args.first().cloned().unwrap_or(JsValue::Undefined);
 
@@ -591,11 +627,15 @@ fn apply_replacement(out: &mut String, replace: &str, m: &crate::regexp::Match, 
     }
 }
 
-/// `String.prototype.matchAll(regexp)` — returns an array of all exec results.
+/// `String.prototype.matchAll(regexp)`: an iterator over all exec results.
 pub fn string_match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(r) = dispatch_well_known(vm, args, super::native_symbol::WELL_KNOWN_MATCH_ALL) {
         return r;
     }
+    match_all(vm, args)
+}
+
+fn match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this_str = vm.current_this.to_js_string();
     let arg = args.first().cloned().unwrap_or(JsValue::Undefined);
 
@@ -610,13 +650,18 @@ pub fn string_match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let regex = match regex {
         Some(r) => r,
-        None => return JsValue::new_array(Vec::new()),
+        None => return vm.make_internal_iterator(Vec::new()),
     };
+    if !regex.flags.global {
+        let error = vm.make_type_error("String.prototype.matchAll called with a non-global RegExp argument");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
 
     let matches = regex.exec_all(&this_str);
     let elements: Vec<JsValue> = matches
         .iter()
         .map(|m| build_exec_result(vm, m, &this_str))
         .collect();
-    JsValue::new_array(elements)
+    vm.make_internal_iterator(elements)
 }

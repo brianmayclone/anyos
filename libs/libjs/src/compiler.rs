@@ -1,6 +1,7 @@
 //! Compiles JavaScript AST into bytecode.
 
 mod chain;
+pub(crate) mod modules;
 
 use alloc::collections::BTreeMap;
 use alloc::boxed::Box;
@@ -296,22 +297,6 @@ impl Compiler {
     }
 
     /// Extract the declared name(s) from a statement (for `export` declarations).
-    fn extract_decl_names(stmt: &Stmt) -> Vec<String> {
-        match stmt {
-            Stmt::FunctionDecl { name, .. } | Stmt::ClassDecl { name, .. } => {
-                vec![name.clone()]
-            }
-            Stmt::VarDecl { decls, .. } => decls
-                .iter()
-                .filter_map(|d| match &d.name {
-                    crate::ast::Pattern::Ident(name) => Some(name.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
     /// Set the continue target for the current loop AND propagate it to
     /// any enclosing label entry that wraps this loop (for `continue label`).
     fn set_continue_target(&mut self, target: usize) {
@@ -380,10 +365,11 @@ impl Compiler {
     }
 
     pub fn compile_module(&mut self, program: &Program) -> Chunk {
-        let prev = self.top_level_bindings_global;
+        let prev = (self.top_level_bindings_global, self.is_strict);
         self.top_level_bindings_global = false;
+        self.is_strict = true;
         let chunk = self.compile_program(program, false);
-        self.top_level_bindings_global = prev;
+        (self.top_level_bindings_global, self.is_strict) = prev;
         chunk
     }
 
@@ -462,14 +448,7 @@ impl Compiler {
         // consts before import declarations; executing those imports in source
         // order leaves later bindings undefined during route bootstrap.
         if !self.top_level_bindings_global {
-            for (i, stmt) in program.body.iter().enumerate() {
-                if let Stmt::Import { .. } = stmt {
-                    if let Some(&line) = program.stmt_lines.get(i) {
-                        self.scope_mut().chunk.current_line = line;
-                    }
-                    self.compile_stmt(stmt);
-                }
-            }
+            self.link_module(program);
         }
 
         // ES2023 §10.2.1 — hoist function declarations: compile all top-level
@@ -498,7 +477,7 @@ impl Compiler {
             if let Stmt::FunctionDecl { .. } = stmt {
                 continue;
             }
-            if !self.top_level_bindings_global && matches!(stmt, Stmt::Import { .. }) {
+            if !self.top_level_bindings_global && matches!(stmt, Stmt::Import { .. } | Stmt::Export(_)) {
                 continue;
             }
 
@@ -554,7 +533,7 @@ impl Compiler {
                             | ImportSpecifier::Namespace(local) => local,
                         };
                         if self.scope().resolve_local(name).is_none() {
-                            self.scope_mut().add_local(name.clone());
+                            self.scope_mut().add_local_with_flags(name.clone(), false, true);
                         }
                     }
                 }
@@ -584,35 +563,6 @@ impl Compiler {
                             .add_local_with_flags(name.clone(), true, true);
                     }
                 }
-                Stmt::Export(ExportDecl::Decl(inner)) => match inner.as_ref() {
-                    Stmt::VarDecl { kind, decls } => {
-                        for decl in decls {
-                            let mut names = Vec::new();
-                            Self::collect_pattern_names(&decl.name, &mut names);
-                            for name in names {
-                                if self.scope().resolve_local(&name).is_none() {
-                                    self.scope_mut().add_local_with_flags(
-                                        name,
-                                        *kind != VarKind::Const,
-                                        *kind != VarKind::Var,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    Stmt::FunctionDecl { name, .. } => {
-                        if self.scope().resolve_local(name).is_none() {
-                            self.scope_mut().add_local(name.clone());
-                        }
-                    }
-                    Stmt::ClassDecl { name, .. } => {
-                        if self.scope().resolve_local(name).is_none() {
-                            self.scope_mut()
-                                .add_local_with_flags(name.clone(), true, true);
-                        }
-                    }
-                    _ => {}
-                },
                 _ => {}
             }
         }
@@ -1034,7 +984,7 @@ impl Compiler {
         }
     }
 
-    fn collect_pattern_names(pattern: &Pattern, out: &mut impl NameSink) {
+    pub(crate) fn collect_pattern_names(pattern: &Pattern, out: &mut impl NameSink) {
         match pattern {
             Pattern::Ident(name) => {
                 out.add(name);
@@ -1722,167 +1672,9 @@ impl Compiler {
                 if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
                     std::eprintln!("[libjs-module] compile import {} {:?}", source, specifiers);
                 }
-                // Import: load module from registry, bind specifiers as globals.
-                // We compile as: __import__('source') → module namespace object,
-                // then extract each specifier and bind to a global.
-                let src_ci = self.add_const(Constant::String(source.clone().into()));
-                let import_ci = self.add_const(Constant::String(String::from("__import__").into()));
-                self.emit(Op::LoadGlobal(import_ci));
-                self.emit(Op::LoadConst(src_ci));
-                self.emit(Op::Call(1));
-                // Stack: [module_ns]
-                for spec in specifiers {
-                    match spec {
-                        ImportSpecifier::Default(local) => {
-                            self.emit(Op::Dup);
-                            let key = self.add_const(Constant::String(String::from("default").into()));
-                            self.emit(Op::GetPropNamed(key));
-                            if self.top_level_bindings_global {
-                                let ci = self.add_const(Constant::String(local.clone().into()));
-                                self.emit(Op::StoreGlobal(ci));
-                            } else {
-                                let slot = self
-                                    .scope()
-                                    .resolve_local(local)
-                                    .unwrap_or_else(|| self.scope_mut().add_local(local.clone()));
-                                self.emit(Op::StoreLocal(slot));
-                            }
-                            self.emit(Op::Pop);
-                        }
-                        ImportSpecifier::Named { imported, local } => {
-                            self.emit(Op::Dup);
-                            let key = self.add_const(Constant::String(imported.clone().into()));
-                            self.emit(Op::GetPropNamed(key));
-                            if self.top_level_bindings_global {
-                                let ci = self.add_const(Constant::String(local.clone().into()));
-                                self.emit(Op::StoreGlobal(ci));
-                            } else {
-                                let slot = self
-                                    .scope()
-                                    .resolve_local(local)
-                                    .unwrap_or_else(|| self.scope_mut().add_local(local.clone()));
-                                self.emit(Op::StoreLocal(slot));
-                            }
-                            self.emit(Op::Pop);
-                        }
-                        ImportSpecifier::Namespace(local) => {
-                            self.emit(Op::Dup);
-                            if self.top_level_bindings_global {
-                                let ci = self.add_const(Constant::String(local.clone().into()));
-                                self.emit(Op::StoreGlobal(ci));
-                            } else {
-                                let slot = self
-                                    .scope()
-                                    .resolve_local(local)
-                                    .unwrap_or_else(|| self.scope_mut().add_local(local.clone()));
-                                self.emit(Op::StoreLocal(slot));
-                            }
-                            self.emit(Op::Pop);
-                        }
-                    }
-                }
-                self.emit(Op::Pop); // pop module_ns
+                self.compile_import(specifiers, source);
             }
-            Stmt::Export(decl) => {
-                match decl {
-                    ExportDecl::Default(expr) => {
-                        // export default expr → __exports__.default = expr
-                        let exports_ci =
-                            self.add_const(Constant::String(String::from("__exports__").into()));
-                        self.emit(Op::LoadGlobal(exports_ci));
-                        self.compile_expr(expr);
-                        let default_ci = self.add_const(Constant::String(String::from("default").into()));
-                        self.emit(Op::SetPropNamed(default_ci));
-                        self.emit(Op::Pop); // pop assigned value
-                        self.emit(Op::Pop); // pop exports obj
-                    }
-                    ExportDecl::Decl(stmt) => {
-                        // export function/class/var — compile the declaration, then
-                        // copy the declared name(s) into __exports__.
-                        let names = Self::extract_decl_names(&stmt);
-                        self.compile_stmt(stmt);
-                        for name in names {
-                            let exports_ci =
-                                self.add_const(Constant::String(String::from("__exports__").into()));
-                            self.emit(Op::LoadGlobal(exports_ci));
-                            self.emit_load_name(&name);
-                            let prop_ci = self.add_const(Constant::String(name.into()));
-                            self.emit(Op::SetPropNamed(prop_ci));
-                            self.emit(Op::Pop);
-                            self.emit(Op::Pop);
-                        }
-                    }
-                    ExportDecl::Named(specifiers) => {
-                        // export { a, b as c } — alias existing globals into __exports__
-                        for spec in specifiers {
-                            let exports_ci =
-                                self.add_const(Constant::String(String::from("__exports__").into()));
-                            self.emit(Op::LoadGlobal(exports_ci));
-                            self.emit_load_name(&spec.local);
-                            let exported_ci =
-                                self.add_const(Constant::String(spec.exported.clone().into()));
-                            self.emit(Op::SetPropNamed(exported_ci));
-                            self.emit(Op::Pop);
-                            self.emit(Op::Pop);
-                        }
-                    }
-                    ExportDecl::ReExport { specifiers, source } => {
-                        // `export { a as b } from "module"` is common in
-                        // bundled ESM chunks. Resolve it eagerly through the
-                        // same synchronous module registry used by static
-                        // imports, then copy the requested properties onto
-                        // this module's export object.
-                        if !specifiers.is_empty() {
-                            let tmp_name = alloc::format!(
-                                "__reexport_ns_{}",
-                                self.scope().chunk.constants.len()
-                            );
-                            let tmp_ci = self.add_const(Constant::String(tmp_name.clone().into()));
-                            let tmp_slot = if self.top_level_bindings_global {
-                                self.emit(Op::DeclareGlobal(tmp_ci));
-                                None
-                            } else {
-                                Some(self.scope_mut().add_local(tmp_name.clone()))
-                            };
-
-                            let src_ci = self.add_const(Constant::String(source.clone().into()));
-                            let import_ci =
-                                self.add_const(Constant::String(String::from("__import__").into()));
-                            self.emit(Op::LoadGlobal(import_ci));
-                            self.emit(Op::LoadConst(src_ci));
-                            self.emit(Op::Call(1));
-                            if let Some(slot) = tmp_slot {
-                                self.emit(Op::StoreLocal(slot));
-                            } else {
-                                self.emit(Op::StoreGlobal(tmp_ci));
-                            }
-                            self.emit(Op::Pop);
-
-                            for spec in specifiers {
-                                let exports_ci =
-                                    self.add_const(Constant::String(String::from("__exports__").into()));
-                                self.emit(Op::LoadGlobal(exports_ci));
-                                if let Some(slot) = tmp_slot {
-                                    self.emit(Op::LoadLocal(slot));
-                                } else {
-                                    self.emit(Op::LoadGlobal(tmp_ci));
-                                }
-                                let local_ci = self.add_const(Constant::String(spec.local.clone().into()));
-                                self.emit(Op::GetPropNamed(local_ci));
-                                let exported_ci =
-                                    self.add_const(Constant::String(spec.exported.clone().into()));
-                                self.emit(Op::SetPropNamed(exported_ci));
-                                self.emit(Op::Pop);
-                            }
-                        } else {
-                            // `export * from "module"` still needs full
-                            // namespace enumeration support; keep it a no-op
-                            // instead of faking partial semantics.
-                            self.emit(Op::Nop);
-                        }
-                    }
-                }
-            }
+            Stmt::Export(decl) => self.compile_export(decl),
         }
     }
 

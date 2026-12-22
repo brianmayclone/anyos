@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use super::native_fn;
+use super::native_proxy;
 use super::native_symbol::WELL_KNOWN_ITERATOR;
 use super::Vm;
 use crate::collection::Slot;
@@ -30,6 +31,8 @@ impl Vm {
                 out.push(JsValue::String(key.into()));
             }
         }
+        // A property hides inherited ones of its name, enumerable or not.
+        seen.extend(borrowed.properties.iter().filter(|(_, p)| !p.enumerable).map(|(key, _)| String::from(key.as_str())));
         if let Some(ref proto) = borrowed.prototype {
             let proto = proto.clone();
             drop(borrowed);
@@ -37,7 +40,72 @@ impl Vm {
         }
     }
 
-    pub(super) fn collect_for_in_keys(&self, val: &JsValue) -> Vec<JsValue> {
+    /// The keys `for (key in val)` visits (ECMAScript, 14.7.5.9).
+    pub(super) fn collect_for_in_keys(&mut self, val: &JsValue) -> Vec<JsValue> {
+        if self.proxies {
+            let mut link = val.clone();
+            while let JsValue::Object(object) = &link {
+                if native_proxy::is_proxy(&link) {
+                    return self.collect_proxied_keys(val);
+                }
+                let Some(proto) = object.borrow().prototype.clone() else { break };
+                link = JsValue::Object(proto);
+            }
+        }
+        self.collect_plain_keys(val)
+    }
+
+    /// The same with a proxy in the prototype chain: its traps decide.
+    fn collect_proxied_keys(&mut self, val: &JsValue) -> Vec<JsValue> {
+        let (mut seen, mut out) = (BTreeSet::new(), Vec::new());
+        let mut link = val.clone();
+        while link.is_object() {
+            if !native_proxy::is_proxy(&link) {
+                let JsValue::Object(object) = &link else {
+                    // Arrays and functions end the chain with their own keys.
+                    for key in self.collect_plain_keys(&link) {
+                        if seen.insert(key.to_js_string()) {
+                            out.push(key);
+                        }
+                    }
+                    break;
+                };
+                let object = object.clone();
+                for key in object.borrow().keys() {
+                    if seen.insert(key.clone().into()) {
+                        out.push(JsValue::String(key.into()));
+                    }
+                }
+                seen.extend(object.borrow().properties.keys().map(|key| String::from(key.as_str())));
+                let Some(proto) = object.borrow().prototype.clone() else { break };
+                link = JsValue::Object(proto);
+                continue;
+            }
+            for key in native_proxy::proxy_own_keys(self, &link).unwrap_or_default() {
+                if key.starts_with("__symbol_") || seen.contains(key.as_str()) {
+                    continue;
+                }
+                let descriptor = native_proxy::proxy_descriptor(self, &link, &key);
+                if self.pending_exception.is_some() {
+                    return out;
+                }
+                if descriptor.is_undefined() {
+                    continue;
+                }
+                seen.insert(String::from(key.as_str()));
+                if descriptor.get_property("enumerable").to_boolean() {
+                    out.push(JsValue::String(key));
+                }
+            }
+            if self.pending_exception.is_some() {
+                break;
+            }
+            link = native_proxy::proxy_get_prototype_of(self, &link).unwrap_or(JsValue::Undefined);
+        }
+        out
+    }
+
+    fn collect_plain_keys(&self, val: &JsValue) -> Vec<JsValue> {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         match val {
@@ -66,6 +134,9 @@ impl Vm {
                     if prop.enumerable && seen.insert(key.clone().into()) {
                         out.push(JsValue::String(key.clone()));
                     }
+                }
+                if let JsValue::Object(proto) = super::native_array::array_effective_proto_value(self, &a) {
+                    self.collect_for_in_keys_from_object(&proto, &mut seen, &mut out);
                 }
             }
             JsValue::Function(func) => {
@@ -100,8 +171,9 @@ impl Vm {
         out
     }
 
-    pub fn create_for_in_iterator(&self, val: &JsValue) -> JsValue {
-        self.make_internal_iterator(self.collect_for_in_keys(val))
+    pub fn create_for_in_iterator(&mut self, val: &JsValue) -> JsValue {
+        let keys = self.collect_for_in_keys(val);
+        self.make_internal_iterator(keys)
     }
 
     /// ES2023 §7.4.1 GetIterator(obj).
@@ -808,4 +880,28 @@ pub fn iterator_flat_map(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
     vm.make_internal_iterator(result)
+}
+
+#[cfg(test)]
+#[test]
+fn for_in_visits_proxies_and_inherited_keys() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"
+        const keys = o => { const all = []; for (const key in o) all.push(key); return all.join() };
+        const target = { a: 1, b: 2, [Symbol('s')]: 3 };
+        Object.defineProperty(target, 'hidden', { value: 1 });
+        const base = { a: 0, base: 1, hidden: 1 };
+        class List extends Array {}
+        List.prototype.extra = 1;
+        console.log([
+            keys(new Proxy(target, {})),
+            keys(new Proxy(target, { ownKeys: t => Reflect.ownKeys(t).reverse() })),
+            keys(Object.create(new Proxy(target, {}), { own: { value: 1, enumerable: true }, b: { value: 1 } })),
+            keys(new Proxy(Object.create(base, { hidden: { value: 1 } }), {})),
+            keys(Object.create(base, { hidden: { value: 1 } })),
+            keys(List.of(5, 6)), keys([7]), keys(new Proxy([8, 9], {})),
+        ].join('|'));
+        try { keys(new Proxy({}, { ownKeys() { throw new Error('trap') } })) } catch (error) { console.log(error.message) }
+    "#);
+    assert_eq!(engine.console_output(), ["a,b|b,a|own,a|a,base|a,base|0,1,extra|0|0,1", "trap"]);
 }

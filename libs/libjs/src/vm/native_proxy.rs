@@ -498,7 +498,16 @@ pub fn reflect_own_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         keys.extend(o.own_symbol_keys().into_iter().map(JsValue::string));
         JsValue::new_array(keys)
     } else {
-        JsValue::new_array(Vec::new())
+        let mut keys = Vec::new();
+        for part in [
+            native_object::object_get_own_property_names(vm, &[target.clone()]),
+            native_object::object_get_own_property_symbols(vm, &[target]),
+        ] {
+            if let JsValue::Array(part) = part {
+                keys.extend(part.borrow().to_dense_vec());
+            }
+        }
+        JsValue::new_array(keys)
     }
 }
 

@@ -127,6 +127,7 @@ fn function_public_own_prop_names(func: &JsFunction) -> Vec<JsStr> {
             }
         }
     }
+    keys.retain(|key| !key.starts_with("__symbol_"));
     keys
 }
 
@@ -320,7 +321,7 @@ pub fn object_is_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // Functions inherit from function_proto, so treat them specially.
     let mut maybe_proto: Option<Rc<RefCell<JsObject>>> = match args.first() {
         Some(JsValue::Object(obj)) => obj.borrow().prototype.clone(),
-        Some(JsValue::Array(_)) => Some(vm.array_proto.clone()),
+        Some(JsValue::Array(arr)) => Some(arr.borrow().prototype.as_ref().unwrap_or(&vm.array_proto).clone()),
         // Functions' implicit [[Prototype]] is Function.prototype.
         Some(JsValue::Function(_)) => Some(vm.function_proto.clone()),
         _ => return JsValue::Bool(false),
@@ -496,181 +497,117 @@ pub fn object_entries_method(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 // Object static methods (Object.keys, Object.values, etc.)
 // ═══════════════════════════════════════════════════════════
 
-pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    match args.first() {
-        Some(proxy) if super::native_proxy::is_proxy(proxy) => {
+/// The own enumerable string keys, on request followed by the symbols, in
+/// the order of EnumerableOwnProperties and CopyDataProperties.
+pub(super) fn enumerable_own(vm: &mut Vm, source: &JsValue, symbols: bool) -> Vec<JsStr> {
+    match source {
+        proxy if super::native_proxy::is_proxy(proxy) => {
             let mut keys = Vec::new();
             for key in super::native_proxy::proxy_own_keys(vm, proxy).unwrap_or_default() {
-                let desc = super::native_proxy::proxy_descriptor(vm, proxy, &key);
-                if vm.pending_exception.is_some() {
-                    return JsValue::Undefined;
+                if !symbols && key.starts_with("__symbol_") {
+                    continue;
                 }
-                let key = JsValue::String(key.into());
-                if !super::is_symbol_value(&key) && desc.get_property("enumerable").to_boolean() {
+                let descriptor = super::native_proxy::proxy_descriptor(vm, proxy, &key);
+                if vm.pending_exception.is_some() {
+                    return Vec::new();
+                }
+                if descriptor.get_property("enumerable").to_boolean() {
                     keys.push(key);
                 }
             }
-            JsValue::new_array(keys)
+            keys
         }
-        Some(JsValue::Object(obj)) => {
-            let keys: Vec<JsValue> = obj
-                .borrow()
-                .keys()
-                .into_iter()
-                .map(JsValue::string)
-                .collect();
-            JsValue::new_array(keys)
+        JsValue::Object(object) => {
+            let object = object.borrow();
+            let mut keys: Vec<JsStr> = Vec::new();
+            if let Some(text) = boxed_string_value(&object) {
+                keys.extend((0..crate::units::len(&text)).map(|i| JsStr::from(format_usize(i))));
+            }
+            keys.extend(object.keys());
+            if symbols {
+                keys.extend(object.own_symbol_keys().into_iter()
+                    .filter(|key| object.properties.get(key).is_some_and(|p| p.enumerable)));
+            }
+            keys
         }
-        Some(JsValue::Array(arr)) => {
-            let a = arr.borrow();
-            let keys: Vec<JsValue> = a
-                .elements
-                .keys()
-                .map(|&i| JsValue::String(format_usize(i).into()))
-                .collect();
-            JsValue::new_array(keys)
+        JsValue::Array(array) => {
+            let array = array.borrow();
+            let mut keys: Vec<JsStr> = array.elements.keys().map(|&i| format_usize(i).into()).collect();
+            if !array.properties.is_empty() {
+                let named = |symbol: bool| array.properties.iter()
+                    .filter(move |(key, p)| p.enumerable && key.starts_with("__symbol_") == symbol)
+                    .filter(|(key, _)| key.parse::<usize>().map_or(true, |i| !array.has(i)))
+                    .map(|(key, _)| key.clone());
+                keys.extend(named(false));
+                if symbols {
+                    keys.extend(named(true));
+                }
+            }
+            keys
         }
-        Some(JsValue::Function(func)) => {
-            let func = func.borrow();
-            let keys: Vec<JsValue> = function_public_own_prop_names(&func)
-                .into_iter()
-                .filter(|key| function_descriptor_flag(&func, key, "enumerable", true))
-                .map(JsValue::string)
-                .filter(|key| !super::is_symbol_value(key))
-                .collect();
-            JsValue::new_array(keys)
+        JsValue::Function(function) => {
+            let function = function.borrow();
+            let mut keys = function_public_own_prop_names(&function);
+            if symbols {
+                keys.extend(function.own_props.keys().filter(|key| key.starts_with("__symbol_")).cloned());
+            }
+            keys.retain(|key| function_descriptor_flag(&function, key, "enumerable", true));
+            keys
         }
-        _ => JsValue::new_array(Vec::new()),
+        JsValue::String(text) if !super::is_symbol_value(source) => {
+            (0..crate::units::len(text)).map(|i| format_usize(i).into()).collect()
+        }
+        _ => Vec::new(),
     }
+}
+
+pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let source = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let keys = enumerable_own(vm, &source, false);
+    JsValue::new_array(keys.into_iter().map(JsValue::String).collect())
 }
 
 pub fn object_values(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    match args.first() {
-        Some(JsValue::Object(obj)) => {
-            let keys = obj.borrow().keys();
-            let vals: Vec<JsValue> = keys
-                .into_iter()
-                .map(|k| vm.get_property_invoking_getter(args.first().unwrap(), &k))
-                .collect();
-            JsValue::new_array(vals)
+    let source = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let mut values = Vec::new();
+    for key in enumerable_own(vm, &source, false) {
+        values.push(vm.get_property_invoking_getter(&source, &key));
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
         }
-        Some(JsValue::Array(arr)) => {
-            let a = arr.borrow();
-            let mut vals = a.values_vec();
-            let prop_keys: Vec<JsStr> = a
-                .properties
-                .keys()
-                .filter(|k| k.parse::<usize>().is_err())
-                .cloned()
-                .collect();
-            drop(a);
-            for key in prop_keys {
-                vals.push(vm.get_property_invoking_getter(args.first().unwrap(), &key));
-            }
-            JsValue::new_array(vals)
-        }
-        Some(JsValue::Function(func)) => {
-            let keys: Vec<JsStr> = func
-                .borrow()
-                .own_props
-                .keys()
-                .filter(|k| !k.starts_with("__get_") && !k.starts_with("__set_"))
-                .cloned()
-                .collect();
-            let vals: Vec<JsValue> = keys
-                .into_iter()
-                .map(|k| vm.get_property_invoking_getter(args.first().unwrap(), &k))
-                .collect();
-            JsValue::new_array(vals)
-        }
-        _ => JsValue::new_array(Vec::new()),
     }
+    JsValue::new_array(values)
 }
 
 pub fn object_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    match args.first() {
-        Some(JsValue::Object(obj)) => {
-            let keys = obj.borrow().keys();
-            let entries: Vec<JsValue> = keys
-                .into_iter()
-                .map(|k| {
-                    let v = vm.get_property_invoking_getter(args.first().unwrap(), &k);
-                    JsValue::new_array(alloc::vec![JsValue::String(k.into()), v])
-                })
-                .collect();
-            JsValue::new_array(entries)
+    let source = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let mut entries = Vec::new();
+    for key in enumerable_own(vm, &source, false) {
+        let value = vm.get_property_invoking_getter(&source, &key);
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
         }
-        Some(JsValue::Array(arr)) => {
-            let a = arr.borrow();
-            let mut entries: Vec<JsValue> = a
-                .elements
-                .iter()
-                .map(|(i, v)| {
-                    JsValue::new_array(alloc::vec![JsValue::String(format_usize(*i).into()), v.clone()])
-                })
-                .collect();
-            let prop_keys: Vec<JsStr> = a
-                .properties
-                .keys()
-                .filter(|k| k.parse::<usize>().is_err())
-                .cloned()
-                .collect();
-            drop(a);
-            for key in prop_keys {
-                let v = vm.get_property_invoking_getter(args.first().unwrap(), &key);
-                entries.push(JsValue::new_array(alloc::vec![JsValue::String(key.into()), v]));
-            }
-            JsValue::new_array(entries)
-        }
-        Some(JsValue::Function(func)) => {
-            let keys: Vec<JsStr> = func
-                .borrow()
-                .own_props
-                .keys()
-                .filter(|k| !k.starts_with("__get_") && !k.starts_with("__set_"))
-                .cloned()
-                .collect();
-            let entries: Vec<JsValue> = keys
-                .into_iter()
-                .map(|k| {
-                    let v = vm.get_property_invoking_getter(args.first().unwrap(), &k);
-                    JsValue::new_array(alloc::vec![JsValue::String(k.into()), v])
-                })
-                .collect();
-            JsValue::new_array(entries)
-        }
-        _ => JsValue::new_array(Vec::new()),
+        entries.push(JsValue::new_array(alloc::vec![JsValue::String(key), value]));
     }
+    JsValue::new_array(entries)
 }
+
 
 pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if target.is_nullish() {
+        vm.throw_native(vm.make_type_error("Cannot convert undefined or null to object"));
+        return JsValue::Undefined;
+    }
     for source in args.iter().skip(1) {
-        let keys: Vec<JsStr> = match source {
-            JsValue::Object(src) => src.borrow().keys(),
-            JsValue::Array(arr) => {
-                let a = arr.borrow();
-                let mut keys: Vec<JsStr> = a.elements.keys().map(|&i| format_usize(i).into()).collect();
-                keys.extend(
-                    a.properties
-                        .keys()
-                        .filter(|k| k.parse::<usize>().is_err())
-                        .cloned(),
-                );
-                keys
-            }
-            JsValue::Function(func) => func
-                .borrow()
-                .own_props
-                .keys()
-                .filter(|k| !k.starts_with("__get_") && !k.starts_with("__set_"))
-                .cloned()
-                .collect(),
-            _ => Vec::new(),
-        };
-        for key in keys {
+        for key in enumerable_own(vm, source, true) {
             let value = vm.get_property_invoking_getter(source, &key);
-            target.set_property(key.into(), value);
+            if vm.pending_exception.is_some() || !vm.set_property_or_throw(&target, &key, value) {
+                return JsValue::Undefined;
+            }
+        }
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
         }
     }
     target
@@ -982,7 +919,7 @@ pub fn object_get_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let a = arr.borrow();
             match a.properties.get("__proto__") {
                 Some(prop) => prop.value.clone(),
-                None => JsValue::Object(vm.array_proto.clone()),
+                None => JsValue::Object(a.prototype.as_ref().unwrap_or(&vm.array_proto).clone()),
             }
         }
         Some(JsValue::Function(func)) => func
@@ -1175,6 +1112,15 @@ pub fn object_set_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             obj
         }
         JsValue::Function(f) => {
+            let mut link = new_proto.clone();
+            while let Some(JsValue::Function(parent)) = &link {
+                if Rc::ptr_eq(parent, f) {
+                    vm.throw_native(vm.make_type_error("Cyclic __proto__ value"));
+                    return JsValue::Undefined;
+                }
+                let next = parent.borrow().object_proto.clone();
+                link = next;
+            }
             match new_proto {
                 Some(proto) => f.borrow_mut().object_proto = Some(proto),
                 None => f.borrow_mut().object_proto = None,
@@ -1215,7 +1161,8 @@ pub fn object_get_own_property_names(_vm: &mut Vm, args: &[JsValue]) -> JsValue 
                 .collect();
             // Also include non-numeric property names
             for key in a.properties.keys() {
-                if key.parse::<usize>().is_err() {
+                let internal = matches!(key.as_str(), "length" | "__proto__" | "__non_extensible__");
+                if key.parse::<usize>().is_err() && !internal && !key.starts_with("__symbol_") {
                     keys.push(JsValue::String(key.clone()));
                 }
             }
@@ -1767,6 +1714,23 @@ pub fn object_get_own_property_symbols(_vm: &mut Vm, args: &[JsValue]) -> JsValu
                 .map(JsValue::string)
                 .collect();
             JsValue::new_array(syms)
+        }
+        Some(JsValue::Array(array)) => {
+            let array = array.borrow();
+            let symbols = array.properties.keys().filter(|key| key.starts_with("__symbol_"));
+            JsValue::new_array(symbols.map(|key| JsValue::String(key.clone())).collect())
+        }
+        Some(JsValue::Function(function)) => {
+            let function = function.borrow();
+            let mut symbols: Vec<JsValue> = Vec::new();
+            for key in function.own_props.keys() {
+                let accessor = key.strip_prefix("__get_").or_else(|| key.strip_prefix("__set_"));
+                let key = JsValue::String(accessor.unwrap_or(key.as_str()).into());
+                if matches!(&key, JsValue::String(key) if key.starts_with("__symbol_")) && !symbols.iter().any(|k| k.strict_eq(&key)) {
+                    symbols.push(key);
+                }
+            }
+            JsValue::new_array(symbols)
         }
         _ => JsValue::new_array(Vec::new()),
     }

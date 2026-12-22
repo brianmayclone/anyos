@@ -46,11 +46,10 @@ pub fn ctor_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
         let mut o = obj_rc.borrow_mut();
-        o.set(String::from("message"), JsValue::String(message.into()));
-        o.set(String::from("name"), JsValue::String(String::from("Error").into()));
-        o.set(String::from("stack"), JsValue::String(stack_str.into()));
+        o.set_hidden(String::from("message"), JsValue::String(message.into()));
+        o.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
         if let Some(cause_val) = cause {
-            o.set(String::from("cause"), cause_val);
+            o.set_hidden(String::from("cause"), cause_val);
         }
         if o.prototype.is_none() {
             o.prototype = Some(vm.error_proto.clone());
@@ -60,11 +59,10 @@ pub fn ctor_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let mut obj = JsObject::new();
     obj.prototype = Some(vm.error_proto.clone());
-    obj.set(String::from("message"), JsValue::String(message.into()));
-    obj.set(String::from("name"), JsValue::String(String::from("Error").into()));
-    obj.set(String::from("stack"), JsValue::String(stack_str.into()));
+    obj.set_hidden(String::from("message"), JsValue::String(message.into()));
+    obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
     if let Some(cause_val) = cause {
-        obj.set(String::from("cause"), cause_val);
+        obj.set_hidden(String::from("cause"), cause_val);
     }
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
@@ -102,14 +100,14 @@ fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsVal
     let ctor = vm.globals.borrow().get(type_name);
     if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
         let mut o = obj_rc.borrow_mut();
-        o.set(String::from("message"), JsValue::String(message.into()));
+        o.set_hidden(String::from("message"), JsValue::String(message.into()));
         o.set(
             String::from("name"),
             JsValue::String(String::from(type_name).into()),
         );
-        o.set(String::from("stack"), JsValue::String(stack_str.into()));
+        o.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
         if let Some(cause_val) = cause {
-            o.set(String::from("cause"), cause_val);
+            o.set_hidden(String::from("cause"), cause_val);
         }
         if o.prototype.is_none() {
             o.prototype = Some(vm.error_proto.clone());
@@ -122,14 +120,14 @@ fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsVal
     }
     let mut obj = JsObject::new();
     obj.prototype = Some(vm.error_proto.clone());
-    obj.set(String::from("message"), JsValue::String(message.into()));
+    obj.set_hidden(String::from("message"), JsValue::String(message.into()));
     obj.set(
         String::from("name"),
         JsValue::String(String::from(type_name).into()),
     );
-    obj.set(String::from("stack"), JsValue::String(stack_str.into()));
+    obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
     if let Some(cause_val) = cause {
-        obj.set(String::from("cause"), cause_val);
+        obj.set_hidden(String::from("cause"), cause_val);
     }
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
@@ -165,7 +163,7 @@ pub fn ctor_aggregate_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
         let mut o = obj_rc.borrow_mut();
-        o.set(String::from("message"), JsValue::String(message.into()));
+        o.set_hidden(String::from("message"), JsValue::String(message.into()));
         o.set(
             String::from("name"),
             JsValue::String(String::from("AggregateError").into()),
@@ -179,7 +177,7 @@ pub fn ctor_aggregate_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let mut obj = JsObject::new();
     obj.prototype = Some(vm.error_proto.clone());
-    obj.set(String::from("message"), JsValue::String(message.into()));
+    obj.set_hidden(String::from("message"), JsValue::String(message.into()));
     obj.set(
         String::from("name"),
         JsValue::String(String::from("AggregateError").into()),

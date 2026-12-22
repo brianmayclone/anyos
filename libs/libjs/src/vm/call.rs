@@ -204,7 +204,7 @@ impl Vm {
 
                 let proto = Rc::new(RefCell::new(JsObject::new()));
                 proto.borrow_mut().prototype = Some(self.object_proto.clone());
-                proto.borrow_mut().set(
+                proto.borrow_mut().set_hidden(
                     String::from("constructor"),
                     JsValue::Function(func_rc.clone()),
                 );
@@ -884,6 +884,10 @@ impl Vm {
                     self.throw_from_call(exc);
                 }
             }
+            // %Function.prototype% accepts anything and returns undefined.
+            JsValue::Object(ref object) if Rc::ptr_eq(object, &self.function_proto) => {
+                self.stack.push(JsValue::Undefined);
+            }
             _other => {
                 // Try to extract the method name from the current call frame's bytecode
                 let mut context = alloc::string::String::new();
@@ -1170,11 +1174,15 @@ impl Vm {
         let saved_receiver = self.current_this.clone();
         let saved_depth = self.frames.len();
         let stack_before = self.stack.len();
+        // Handlers of the script around this call must wait for the native
+        // caller, also when the callee itself is native.
+        let prev_target = core::mem::replace(&mut self.run_target_depth, saved_depth);
         if construct {
             self.construct_with_receiver(callee, args, callee, Some(this_val));
         } else {
             self.invoke_function(callee, args, this_val);
         }
+        self.run_target_depth = prev_target;
 
         // Native function: result already on stack, no new frame pushed.
         if self.frames.len() <= saved_depth {
@@ -1191,7 +1199,6 @@ impl Vm {
         }
 
         // Bytecode function: run until we're back to saved depth.
-        let prev_target = self.run_target_depth;
         self.run_target_depth = saved_depth;
         let result = self.run();
         self.run_target_depth = prev_target;
@@ -1222,7 +1229,10 @@ impl Vm {
         let saved_depth = self.frames.len();
         let stack_before = self.stack.len();
 
-        if !self.construct_with_new_target(ctor, args, new_target) {
+        let prev_target = core::mem::replace(&mut self.run_target_depth, saved_depth);
+        let constructed = self.construct_with_new_target(ctor, args, new_target);
+        self.run_target_depth = prev_target;
+        if !constructed {
             self.current_this = saved_receiver;
             return None;
         }
@@ -1234,7 +1244,6 @@ impl Vm {
             return Some(result);
         }
 
-        let prev_target = self.run_target_depth;
         self.run_target_depth = saved_depth;
         let result = self.run();
         self.run_target_depth = prev_target;
@@ -1312,6 +1321,14 @@ impl Vm {
                         } else {
                             // A constructor that returns an object of its own
                             // provides the receiver of the derived class.
+                            if let JsValue::Array(array) = &result {
+                                let proto = self.constructor_prototype_from_value(&new_target);
+                                array.borrow_mut().prototype = proto;
+                                if let Some(frame) = self.frames.last_mut() {
+                                    frame.this_val = result.clone();
+                                }
+                                self.current_this = result.clone();
+                            }
                             if let JsValue::Object(view) = &result {
                                 if !matches!(&this_val, JsValue::Object(this) if Rc::ptr_eq(this, view)) {
                                     view.borrow_mut().prototype =
@@ -1390,7 +1407,7 @@ impl Vm {
 
     /// `left instanceof right` — walks the left-hand prototype chain and
     /// compares it against `right.prototype`.
-    pub fn instance_of(&self, left: &JsValue, right: &JsValue) -> bool {
+    pub fn instance_of(&mut self, left: &JsValue, right: &JsValue) -> bool {
         if let JsValue::Function(bound) = right {
             if let Some(target) = bound.borrow().bound_target.clone() {
                 return self.instance_of(left, &JsValue::Function(target));
@@ -1417,10 +1434,20 @@ impl Vm {
 
         let mut current_proto = match left {
             JsValue::Object(obj) => obj.borrow().prototype.clone(),
-            JsValue::Array(_) => Some(self.array_proto.clone()),
+            JsValue::Array(arr) => match super::native_array::array_effective_proto_value(self, &arr.borrow()) {
+                JsValue::Object(proto) => Some(proto),
+                _ => None,
+            },
             JsValue::Function(_) => Some(self.function_proto.clone()),
             _ => None,
         };
+
+        if super::native_proxy::is_proxy(left) {
+            current_proto = match super::native_proxy::proxy_get_prototype_of(self, left) {
+                Some(JsValue::Object(proto)) => Some(proto),
+                _ => None,
+            };
+        }
 
         while let Some(proto) = current_proto {
             if Rc::ptr_eq(&proto, &target_proto) {

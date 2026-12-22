@@ -82,6 +82,10 @@ pub enum Op {
     LoadUpdateLocal { slot: u16, increment: bool, postfix: bool },
     /// Initialize a pre-allocated local binding, bypassing TDZ write checks.
     InitLocal(u16),
+    /// Bind a local to an export (constant index) of the module on the stack.
+    BindImport(u16, u16),
+    /// Pop a getter and define it as an export of the object below.
+    DefineExport(u16),
     /// Store top of stack into a local variable slot.
     StoreLocal(u16),
     /// Load a global variable by name (constant pool index).

@@ -104,7 +104,7 @@ pub fn create_arraybuffer(vm: &mut Vm, byte_length: usize) -> JsValue {
     let buf_rc = Rc::new(RefCell::new(buf));
 
     let mut obj = JsObject::with_tag(ARRAYBUFFER_TAG);
-    obj.prototype = Some(vm.object_proto.clone());
+    obj.prototype = Some(vm.array_buffer_proto.clone());
     obj.buffer_data = Some(buf_rc);
     obj.set(
         String::from("byteLength"),
@@ -573,9 +573,8 @@ pub(super) fn typed_array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.throw_native(vm.make_type_error("Invalid arguments to TypedArray.from"));
         return JsValue::Undefined;
     }
-    let source = super::native_array::array_from(vm, args);
-    if vm.pending_exception.is_some() { return JsValue::Undefined; }
-    create_typed_array(vm, kind, &[source])
+    let Some(values) = super::native_array::list_from(vm, args) else { return JsValue::Undefined };
+    create_typed_array(vm, kind, &[JsValue::new_array(values)])
 }
 
 pub(super) fn typed_array_filter(vm:&mut Vm, args:&[JsValue])->JsValue {
@@ -926,48 +925,71 @@ fn view_access(vm: &mut Vm, args: &[JsValue], kind: TypedArrayKind, write: bool)
     }
 }
 
+/// The `ArrayBuffer` constructor with its prototype.
+pub fn install_arraybuffer(vm: &mut Vm) {
+    let ctor = super::native_ctor_fn_with_length("ArrayBuffer", ctor_arraybuffer, 1);
+    let proto = vm.array_buffer_proto.clone();
+    ctor.set_property("prototype".into(), JsValue::Object(proto.clone()));
+    ctor.set_hidden_property("isView".into(), super::native_fn("isView", |_, args| {
+        JsValue::Bool(args.first().is_some_and(|view| match view {
+            JsValue::Object(obj) => {
+                let obj = obj.borrow();
+                obj.buffer_data.is_some() && obj.internal_tag.as_deref() != Some(ARRAYBUFFER_TAG)
+            }
+            _ => false,
+        }))
+    }));
+    {
+        let mut proto = proto.borrow_mut();
+        proto.prototype = Some(vm.object_proto.clone());
+        proto.set_hidden("constructor".into(), ctor.clone());
+        proto.set_hidden("slice".into(), super::native_fn_with_length("slice", arraybuffer_slice, 2));
+        proto.set_hidden(super::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String("ArrayBuffer".into()));
+    }
+    vm.set_global("ArrayBuffer", ctor);
+}
+
 // ── ArrayBuffer.prototype.slice ──
 
 pub fn arraybuffer_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
-    let buf_rc = match get_buffer(&this) {
-        Some(b) => b,
-        None => return JsValue::Undefined,
+    let Some(source) = get_buffer(&this) else {
+        vm.throw_native(vm.make_type_error("ArrayBuffer.prototype.slice requires an ArrayBuffer"));
+        return JsValue::Undefined;
     };
-    let buf = buf_rc.borrow();
-    let len = buf.len();
-    let begin = args
-        .first()
-        .map(|v| {
-            let n = v.to_number() as i64;
-            if n < 0 {
-                (len as i64 + n).max(0) as usize
-            } else {
-                (n as usize).min(len)
-            }
-        })
-        .unwrap_or(0);
-    let end = args
-        .get(1)
-        .map(|v| {
-            let n = v.to_number() as i64;
-            if n < 0 {
-                (len as i64 + n).max(0) as usize
-            } else {
-                (n as usize).min(len)
-            }
-        })
-        .unwrap_or(len);
+    let len = source.borrow().len();
+    let at = |value: f64| if value < 0. { (len as f64 + value).max(0.) as usize } else { (value as usize).min(len) };
+    let begin = args.first().map_or(0, |v| at(v.to_number()));
+    let end = args.get(1).filter(|v| !v.is_undefined()).map_or(len, |v| at(v.to_number()));
+    let new_len = end.saturating_sub(begin);
 
-    let new_len = if end > begin { end - begin } else { 0 };
-    let new_buf = create_arraybuffer(vm, new_len);
-    if let Some(new_rc) = get_buffer(&new_buf) {
-        let mut dst = new_rc.borrow_mut();
-        if new_len > 0 {
-            dst[..new_len].copy_from_slice(&buf[begin..begin + new_len]);
-        }
+    // SpeciesConstructor (ECMAScript, 7.3.22).
+    let ordinary = vm.get_global("ArrayBuffer");
+    let ctor = vm.get_property_invoking_getter(&this, "constructor");
+    let species = if ctor.is_undefined() || ctor.strict_eq(&ordinary) {
+        JsValue::Undefined
+    } else {
+        vm.get_property_invoking_getter(&ctor, super::native_symbol::WELL_KNOWN_SPECIES)
+    };
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
     }
-    new_buf
+    let result = if species.is_nullish() || species.strict_eq(&ordinary) {
+        create_arraybuffer(vm, new_len)
+    } else {
+        let made = vm.construct_value(&species, &[JsValue::Number(new_len as f64)], &species);
+        if vm.pending_exception.is_some() || vm.last_exception.is_some() {
+            return JsValue::Undefined;
+        }
+        made.unwrap_or(JsValue::Undefined)
+    };
+    let target = get_buffer(&result).filter(|target| !Rc::ptr_eq(target, &source) && target.borrow().len() >= new_len);
+    let Some(target) = target else {
+        vm.throw_native(vm.make_type_error("The species constructor returned an unusable ArrayBuffer"));
+        return JsValue::Undefined;
+    };
+    target.borrow_mut()[..new_len].copy_from_slice(&source.borrow()[begin..begin + new_len]);
+    result
 }
 
 /// Handle numeric index access on TypedArrays.

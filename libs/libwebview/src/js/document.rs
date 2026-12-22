@@ -450,7 +450,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("compatMode"),
         JsValue::String(String::from("CSS1Compat").into()),
     );
-    obj.set(String::from("fonts"), make_font_face_set());
+    obj.set(String::from("fonts"), make_font_face_set(vm));
     obj.set(String::from("defaultView"), JsValue::Null);
     obj.set(String::from("currentScript"), JsValue::Null);
 
@@ -548,7 +548,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
 // Document methods
 // ═══════════════════════════════════════════════════════════
 
-fn make_font_face_set() -> JsValue {
+fn make_font_face_set(vm: &Vm) -> JsValue {
     let mut obj = JsObject::new();
     obj.set(
         String::from("status"),
@@ -556,7 +556,7 @@ fn make_font_face_set() -> JsValue {
     );
     obj.set(
         String::from("ready"),
-        native_promise::make_resolved_promise(JsValue::Undefined),
+        native_promise::make_resolved_promise(vm, JsValue::Undefined),
     );
     obj.set(String::from("load"), native_fn("load", font_face_set_load));
     obj.set(
@@ -579,8 +579,8 @@ fn make_font_face_set() -> JsValue {
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
-fn font_face_set_load(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    native_promise::make_resolved_promise(make_array(Vec::new()))
+fn font_face_set_load(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    native_promise::make_resolved_promise(vm, make_array(Vec::new()))
 }
 
 fn font_face_set_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {

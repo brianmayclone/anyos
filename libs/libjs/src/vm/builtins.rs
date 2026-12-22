@@ -6,6 +6,7 @@ use alloc::string::String;
 use core::cell::RefCell;
 
 use super::iter;
+use super::modules;
 use super::native_array;
 use super::native_console;
 use super::native_date;
@@ -584,6 +585,13 @@ impl Vm {
                 String::from(native_symbol::WELL_KNOWN_MATCH),
                 native_fn_with_length("[Symbol.match]", native_regexp::regexp_symbol_match, 1),
             );
+            for (key, name, native, length) in [
+                (native_symbol::WELL_KNOWN_SPLIT, "[Symbol.split]", native_regexp::regexp_symbol_split as fn(&mut Vm, &[JsValue]) -> JsValue, 2),
+                (native_symbol::WELL_KNOWN_SEARCH, "[Symbol.search]", native_regexp::regexp_symbol_search, 1),
+                (native_symbol::WELL_KNOWN_MATCH_ALL, "[Symbol.matchAll]", native_regexp::regexp_symbol_match_all, 1),
+            ] {
+                p.set_hidden(String::from(key), native_fn_with_length(name, native, length));
+            }
         }
 
         // ── Generator.prototype ──
@@ -855,6 +863,7 @@ impl Vm {
                 String::from("finally"),
                 native_fn("finally", native_promise::promise_finally),
             );
+            proto.set_hidden_property(String::from("constructor"), ctor.clone());
             ctor.set_property(String::from("prototype"), proto);
             self.set_global("Promise", ctor);
         }
@@ -1141,10 +1150,8 @@ impl Vm {
         self.set_global("RegExp", regexp_ctor);
 
         // ── ArrayBuffer ──
-        self.set_global(
-            "ArrayBuffer",
-            native_ctor_fn("ArrayBuffer", native_typed_array::ctor_arraybuffer),
-        );
+        native_typed_array::install_arraybuffer(self);
+        self.init_species();
 
         // ── DataView ──
         native_typed_array::install_dataview(self);
@@ -1230,6 +1237,9 @@ impl Vm {
             native_fn("__dynamic_import__", dynamic_module_import_fn),
         );
         self.set_global("__exports__", JsValue::new_object());
+        self.set_global("__import_from__", native_fn("__import_from__", modules::import_from));
+        self.set_global("__import_meta__", native_fn("__import_meta__", modules::import_meta));
+        self.set_global("__reexport__", native_fn("__reexport__", modules::reexport));
 
         // ── BigInt constructor ──
         self.set_global("BigInt", native_fn("BigInt", bigint_constructor));
@@ -1593,6 +1603,17 @@ impl Vm {
         }
     }
 
+    /// `get [Symbol.species]` answers with the constructor it is read from.
+    fn init_species(&mut self) {
+        let getter = native_fn("get [Symbol.species]", |vm, _| vm.current_this.clone());
+        for name in ["Array", "ArrayBuffer", "Map", "Promise", "RegExp", "Set"] {
+            if let JsValue::Function(ctor) = self.globals.borrow().get(name) {
+                ctor.borrow_mut().own_props.insert(
+                    alloc::format!("__get_{}", native_symbol::WELL_KNOWN_SPECIES).into(), getter.clone());
+            }
+        }
+    }
+
     fn init_array_statics(&mut self) {
         if let JsValue::Function(f) = self.globals.borrow().get("Array") {
             let arr_ctor = JsValue::Function(f.clone());
@@ -1697,11 +1718,11 @@ impl Vm {
             let ctor = JsValue::Function(f.clone());
             ctor.set_property(
                 String::from("resolve"),
-                native_fn("resolve", native_promise::promise_resolve),
+                native_fn("resolve", native_promise::static_resolve),
             );
             ctor.set_property(
                 String::from("reject"),
-                native_fn("reject", native_promise::promise_reject),
+                native_fn("reject", native_promise::static_reject),
             );
             ctor.set_property(
                 String::from("all"),
@@ -1945,7 +1966,7 @@ fn bigint_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Resolve a relative module specifier against a base module URL,
 /// processing `./` and `../` path segments (HTML spec module resolution).
-fn resolve_specifier_against_base(base: &str, spec: &str) -> Option<alloc::string::String> {
+pub(super) fn resolve_specifier_against_base(base: &str, spec: &str) -> Option<alloc::string::String> {
     if base.is_empty() {
         return None;
     }
@@ -2015,7 +2036,7 @@ fn module_base_url_for(
     alloc::string::String::new()
 }
 
-fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsValue> {
+pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsValue> {
     // 1. Check cached registry.
     if let Some(ns) = vm.module_registry.get(specifier) {
         #[cfg(feature = "host")]
@@ -2086,10 +2107,11 @@ fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsV
         // Save current __exports__ and install a fresh one for this module.
         let prev_exports = vm.get_global("__exports__");
         let module_exports = JsValue::new_object();
-        vm.set_global("__exports__", module_exports);
+        vm.set_global("__exports__", module_exports.clone());
 
         // Compile the module source.
-        let mut parser = crate::parser::Parser::from_source(source.as_str());
+        let module_base = module_base_url_for(vm, lookup_key, &source);
+        let mut parser = crate::parser::Parser::for_module(source.as_str(), &module_base);
         let program = parser.parse_program();
         if !parser.errors.is_empty() {
             #[cfg(feature = "host")]
@@ -2131,7 +2153,19 @@ fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsV
         // chunks fail during dependency evaluation.
         vm.pending_exception = None;
         vm.last_exception = None;
-        let module_base = module_base_url_for(vm, lookup_key, &source);
+        // A module that imports this one back gets the bindings made so far
+        // instead of evaluating the module again.
+        let mut names: alloc::vec::Vec<String> = vm
+            .module_sources
+            .iter()
+            .filter(|(_, other)| alloc::rc::Rc::ptr_eq(other, &source))
+            .map(|(alias, _)| alias.clone())
+            .collect();
+        names.push(String::from(specifier));
+        names.push(String::from(lookup_key));
+        for name in &names {
+            vm.module_registry.insert(name.clone(), module_exports.clone());
+        }
         vm.module_base_stack.push(module_base);
         vm.call_value(&module_fn, &[], JsValue::Undefined);
         vm.module_base_stack.pop();
@@ -2150,44 +2184,18 @@ fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsV
                 );
             }
             vm.set_global("__exports__", prev_exports);
+            for name in &names {
+                vm.module_registry.remove(name);
+            }
             return Err(exc);
         }
 
-        // Collect exports and restore previous __exports__.
-        let final_exports = vm.get_global("__exports__");
         vm.set_global("__exports__", prev_exports);
-
-        // Cache the module namespace.
-        let alias_keys = vm
-            .module_sources
-            .iter()
-            .filter_map(|(alias, alias_source)| {
-                if alloc::rc::Rc::ptr_eq(alias_source, &source) {
-                    Some(alias.clone())
-                } else {
-                    None
-                }
-            })
-            .collect::<alloc::vec::Vec<_>>();
-        if alias_keys.is_empty() {
-            vm.module_registry
-                .insert(String::from(specifier), final_exports.clone());
-        } else {
-            for alias in alias_keys {
-                vm.module_registry.insert(alias, final_exports.clone());
-            }
-        }
-        // Also cache under the textual specifier and the resolved key so the
-        // next textual occurrence (and the resolved URL) hit the cache.
-        vm.module_registry
-            .insert(String::from(specifier), final_exports.clone());
-        vm.module_registry
-            .insert(String::from(lookup_key), final_exports.clone());
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
             std::eprintln!("[libjs-module] ready {}", specifier);
         }
-        return Ok(final_exports);
+        return Ok(module_exports);
     }
 
     // 3. Module not found.
@@ -2237,12 +2245,12 @@ fn module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
-fn dynamic_module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn dynamic_module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let specifier = match args.first() {
         Some(JsValue::String(s)) => s.clone(),
         _ => {
             let err = vm.make_type_error("import() requires a string specifier");
-            return native_promise::make_rejected_promise(err);
+            return native_promise::make_rejected_promise(vm, err);
         }
     };
 
@@ -2253,7 +2261,7 @@ fn dynamic_module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     match resolve_module_namespace(vm, &specifier) {
         Ok(ns) => native_promise::promise_resolve(vm, &[ns]),
-        Err(err) => native_promise::make_rejected_promise(err),
+        Err(err) => native_promise::make_rejected_promise(vm, err),
     }
 }
 

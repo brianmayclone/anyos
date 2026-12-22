@@ -27,6 +27,9 @@ pub struct Parser {
     depth: usize,
     /// Whether `super` is currently syntactically valid.
     allow_super: usize,
+    /// Address of the module being parsed, for `import.meta` and `import()`.
+    module_url: Option<String>,
+    exports: Vec<ExportSpecifier>,
 }
 
 /// Maximum parser recursion depth before bailing out with a SyntaxError.
@@ -68,6 +71,8 @@ impl Parser {
             no_in: false,
             depth: 0,
             allow_super: 0,
+            module_url: None,
+            exports: Vec::new(),
         }
     }
 
@@ -75,6 +80,13 @@ impl Parser {
     pub fn from_source(source: &str) -> Self {
         let mut parser = Self::new(crate::lexer::Lexer::tokenize(source));
         parser.source = Some(source.into());
+        parser
+    }
+
+    /// Parse a module. An unknown address stands for the document's.
+    pub fn for_module(source: &str, url: &str) -> Self {
+        let mut parser = Self::from_source(source);
+        parser.module_url = Some(url.into());
         parser
     }
 
@@ -134,6 +146,10 @@ impl Parser {
                 body.push(stmt);
                 stmt_lines.push(line);
             }
+        }
+        if !self.exports.is_empty() {
+            body.push(Stmt::Export(ExportDecl::Named(core::mem::take(&mut self.exports))));
+            stmt_lines.push(0);
         }
         Program { body, stmt_lines }
     }
@@ -450,7 +466,10 @@ impl Parser {
                 Some(Stmt::Debugger)
             }
             TokenKind::With => Some(self.parse_with()),
-            TokenKind::Import => Some(self.parse_import()),
+            // `import(...)` and `import.meta` are expressions.
+            TokenKind::Import if !matches!(self.peek2(), TokenKind::LParen | TokenKind::Dot) => {
+                Some(self.parse_import())
+            }
             TokenKind::Export => Some(self.parse_export()),
             TokenKind::Eof => None,
             // Check for labeled statement
@@ -1288,108 +1307,121 @@ impl Parser {
         Stmt::Import { specifiers, source }
     }
 
+    fn parse_module_source(&mut self) -> String {
+        let source = match self.peek() {
+            TokenKind::String(source) => source.clone(),
+            _ => {
+                self.syntax_error("expected a module specifier");
+                String::new()
+            }
+        };
+        self.pos += 1;
+        self.eat_semicolon();
+        source
+    }
+
+    fn export_name(&mut self, local: &str, exported: &str) {
+        self.exports.push(ExportSpecifier { local: local.into(), exported: exported.into() });
+    }
+
+    /// The callee of `import(...)`, or all of `import.meta`. Both depend on
+    /// the module they are written in, not on the one that is running.
+    fn parse_import_expr(&mut self) -> Expr {
+        let of_module = |name: &str, url: &str| Expr::Call {
+            callee: Box::new(Expr::Ident(name.into())),
+            arguments: vec![Expr::String(url.into())],
+        };
+        if self.eat(&TokenKind::Dot) {
+            if self.ident_str() != "meta" || self.module_url.is_none() {
+                self.syntax_error("Cannot use 'import.meta' outside a module");
+            }
+            return of_module("__import_meta__", self.module_url.as_deref().unwrap_or(""));
+        }
+        match self.module_url.as_deref() {
+            Some(url) if !url.is_empty() => of_module("__import_from__", url),
+            _ => Expr::Ident("__dynamic_import__".into()),
+        }
+    }
+
     fn parse_export(&mut self) -> Stmt {
         self.expect(&TokenKind::Export);
-
-        // export default expr
         if self.eat(&TokenKind::Default) {
-            let expr = if matches!(self.peek(), TokenKind::Function) {
-                // export default function name() {} OR export default function() {}
-                // Check if the function is named or anonymous.
-                let has_name = {
-                    // Peek ahead past `function` and optional `*` to see if there's an identifier.
-                    let mut look = self.pos + 1; // past `function`
-                    if look < self.tokens.len() && matches!(self.tokens[look].kind, TokenKind::Star)
-                    {
+            let is_async = matches!(self.peek(), TokenKind::Async) && matches!(self.peek2(), TokenKind::Function);
+            // Skip `async`, `function` or `class`, and `*` to find a name.
+            let mut look = self.pos + is_async as usize;
+            let declared = match self.tokens.get(look).map(|t| &t.kind) {
+                Some(TokenKind::Function) => {
+                    look += 1;
+                    if matches!(self.tokens.get(look).map(|t| &t.kind), Some(TokenKind::Star)) {
                         look += 1;
                     }
-                    look < self.tokens.len()
-                        && matches!(self.tokens[look].kind, TokenKind::Ident(_))
-                };
-                if has_name {
-                    let stmt = self.parse_function_decl(false);
-                    match stmt {
-                        Stmt::FunctionDecl {
-                            name,
-                            params,
-                            body,
-                            is_async,
-                            is_generator,
-                            source,
-                        } => Expr::FunctionExpr {
-                            name: Some(name),
-                            params,
-                            body,
-                            is_async,
-                            is_generator,
-                            source,
-                        },
-                        _ => Expr::Undefined,
-                    }
-                } else {
-                    // Anonymous: parse as function expression.
-                    self.parse_function_expr(false)
+                    !matches!(self.tokens.get(look).map(|t| &t.kind), Some(TokenKind::LParen))
                 }
-            } else if matches!(self.peek(), TokenKind::Class) {
-                let stmt = self.parse_class_decl();
-                match stmt {
-                    Stmt::ClassDecl {
-                        name,
-                        super_class,
-                        body,
-                        source,
-                    } => Expr::ClassExpr {
-                        name: Some(name),
-                        super_class: super_class.map(Box::new),
-                        body,
-                        source,
-                    },
-                    _ => Expr::Undefined,
-                }
-            } else {
-                let expr = self.parse_assignment_expr();
-                self.eat_semicolon();
-                expr
+                Some(TokenKind::Class) => !matches!(
+                    self.tokens.get(look + 1).map(|t| &t.kind),
+                    Some(TokenKind::LBrace | TokenKind::Extends)
+                ),
+                _ => false,
             };
-            return Stmt::Export(ExportDecl::Default(expr));
+            if declared {
+                let decl = self.parse_exported_declaration();
+                if let Stmt::FunctionDecl { name, .. } | Stmt::ClassDecl { name, .. } = &decl {
+                    let name = name.clone();
+                    self.export_name(&name, "default");
+                }
+                return decl;
+            }
+            let init = self.parse_assignment_expr();
+            self.eat_semicolon();
+            self.export_name("default", "default");
+            return Stmt::VarDecl {
+                kind: VarKind::Const,
+                decls: vec![VarDeclarator { name: Pattern::Ident("default".into()), init: Some(init) }],
+            };
         }
-
-        // export { name1, name2 as alias }
-        if matches!(self.peek(), TokenKind::LBrace) {
-            self.pos += 1;
+        if self.eat(&TokenKind::Star) {
+            let exported = if self.eat(&TokenKind::As) { self.ident_str() } else { "*".into() };
+            self.expect(&TokenKind::From);
+            let source = self.parse_module_source();
+            let specifiers = vec![ExportSpecifier { local: "*".into(), exported }];
+            return Stmt::Export(ExportDecl::ReExport { specifiers, source });
+        }
+        if self.eat(&TokenKind::LBrace) {
             let mut specifiers = Vec::new();
             while !matches!(self.peek(), TokenKind::RBrace | TokenKind::Eof) {
                 let local = self.ident_str();
-                let exported = if self.eat(&TokenKind::As) {
-                    self.ident_str()
-                } else {
-                    local.clone()
-                };
+                let exported = if self.eat(&TokenKind::As) { self.ident_str() } else { local.clone() };
                 specifiers.push(ExportSpecifier { local, exported });
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }
             }
             self.expect(&TokenKind::RBrace);
-            // Re-export: export { ... } from 'module'
             if self.eat(&TokenKind::From) {
-                let source = if let TokenKind::String(ref s) = self.peek().clone() {
-                    let src = s.clone();
-                    self.pos += 1;
-                    src
-                } else {
-                    self.pos += 1;
-                    String::from("")
-                };
-                self.eat_semicolon();
+                let source = self.parse_module_source();
                 return Stmt::Export(ExportDecl::ReExport { specifiers, source });
             }
             self.eat_semicolon();
-            return Stmt::Export(ExportDecl::Named(specifiers));
+            self.exports.extend(specifiers);
+            return Stmt::Empty;
         }
+        let decl = self.parse_exported_declaration();
+        let mut names = Vec::new();
+        match &decl {
+            Stmt::FunctionDecl { name, .. } | Stmt::ClassDecl { name, .. } => names.push(name.clone()),
+            Stmt::VarDecl { decls, .. } => decls
+                .iter()
+                .for_each(|decl| crate::compiler::Compiler::collect_pattern_names(&decl.name, &mut names)),
+            _ => {}
+        }
+        for name in names {
+            self.export_name(&name, &name);
+        }
+        decl
+    }
 
-        // export function/class/var/let/const
-        let decl = match self.peek() {
+    fn parse_exported_declaration(&mut self) -> Stmt {
+        match self.peek() {
             TokenKind::Function => self.parse_function_decl(false),
             TokenKind::Async => {
                 self.pos += 1;
@@ -1397,28 +1429,8 @@ impl Parser {
             }
             TokenKind::Class => self.parse_class_decl(),
             TokenKind::Var | TokenKind::Let | TokenKind::Const => self.parse_var_decl(),
-            _ => {
-                // export *
-                if self.eat(&TokenKind::Star) {
-                    self.expect(&TokenKind::From);
-                    let source = if let TokenKind::String(ref s) = self.peek().clone() {
-                        let src = s.clone();
-                        self.pos += 1;
-                        src
-                    } else {
-                        self.pos += 1;
-                        String::from("")
-                    };
-                    self.eat_semicolon();
-                    return Stmt::Export(ExportDecl::ReExport {
-                        specifiers: Vec::new(),
-                        source,
-                    });
-                }
-                self.parse_expr_stmt()
-            }
-        };
-        Stmt::Export(ExportDecl::Decl(Box::new(decl)))
+            _ => self.parse_expr_stmt(),
+        }
     }
 
     fn parse_function_decl(&mut self, is_async: bool) -> Stmt {
@@ -1752,6 +1764,12 @@ impl Parser {
         let left = self.parse_conditional_expr();
 
         if let Some(op) = self.assignment_op() {
+            // `import(…)` and `import.meta` are never assignable.
+            if matches!(&left, Expr::Call { callee, .. } if matches!(&**callee, Expr::Ident(name)
+                if matches!(name.as_str(), "__dynamic_import__" | "__import_from__" | "__import_meta__")))
+            {
+                self.syntax_error("Invalid left-hand side in assignment");
+            }
             if matches!(left, Expr::Undefined) {
                 let token = self
                     .tokens
@@ -2490,7 +2508,7 @@ impl Parser {
                     // In expression position, `import(specifier)` is the
                     // dynamic import operator. Static import declarations are
                     // parsed in statement position before we get here.
-                    Expr::Ident(String::from("__dynamic_import__"))
+                    self.parse_import_expr()
                 } else {
                     Expr::Ident(name)
                 }

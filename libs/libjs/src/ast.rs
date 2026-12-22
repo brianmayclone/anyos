@@ -144,13 +144,12 @@ pub enum ImportSpecifier {
 /// Export declaration.
 #[derive(Debug, Clone)]
 pub enum ExportDecl {
-    /// `export default expr`
-    Default(Expr),
-    /// `export { name1, name2 as alias2 }`
+    /// All exported bindings of this module. The parser keeps exported
+    /// declarations as ordinary statements and collects their names here;
+    /// `export default expr` declares the binding `default`.
     Named(Vec<ExportSpecifier>),
-    /// `export function name() {}`, `export class name {}`, `export const x = ...`
-    Decl(Box<Stmt>),
-    /// `export { ... } from 'module'` (re-export)
+    /// `export { ... } from 'module'`. The local name `*` stands for the
+    /// whole module, exported by name or, as `*`, member by member.
     ReExport {
         specifiers: Vec<ExportSpecifier>,
         source: String,

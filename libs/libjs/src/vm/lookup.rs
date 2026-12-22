@@ -32,7 +32,7 @@ impl Protos<'_> {
     /// changes to the standard prototype chain, use the generic path.
     #[inline]
     pub fn plain_array(&self, array: &JsArray) -> bool {
-        if !array.properties.is_empty() {
+        if !array.properties.is_empty() || array.prototype.is_some() {
             return false;
         }
         let proto = self.array.borrow();
@@ -137,7 +137,7 @@ pub(super) fn find(protos: &Protos, value: &JsValue, name: &str, hash: u32) -> F
                     return Found::Unknown;
                 }
             }
-            walk(protos.array, name, hash, true, MAX_DEPTH)
+            walk(array.prototype.as_ref().unwrap_or(protos.array), name, hash, true, MAX_DEPTH)
         }
         JsValue::String(text) if !text.starts_with("__symbol_") => {
             walk(protos.string, name, hash, false, MAX_DEPTH)

@@ -19,6 +19,11 @@ use crate::value::*;
 /// `new Promise(executor)` — creates a Promise and runs executor synchronously.
 pub fn ctor_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let executor = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if !callable(&executor) {
+        let error = vm.make_type_error("Promise resolver is not a function");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
 
     // Tag `this` (created by `new_object` with the correct prototype chain).
     if let JsValue::Object(obj_rc) = &vm.current_this {
@@ -69,18 +74,80 @@ fn attach_promise_shape(
     obj.set(String::from("__value"), value);
     obj.set(String::from("__then_cbs"), JsValue::new_array(Vec::new()));
     obj.set(String::from("__catch_cbs"), JsValue::new_array(Vec::new()));
-    obj.set(String::from("then"), native_fn("then", promise_then));
-    obj.set(String::from("catch"), native_fn("catch", promise_catch));
-    obj.set(
-        String::from("finally"),
-        native_fn("finally", promise_finally),
-    );
 }
 
 fn make_promise(vm: &Vm, state: &str, value: JsValue) -> JsValue {
     let mut obj = JsObject::new();
     attach_promise_shape(&mut obj, promise_proto(vm), state, value);
     JsValue::Object(Rc::new(RefCell::new(obj)))
+}
+
+/// The constructor to use for promises derived from `promise`, unless it is
+/// the ordinary one (SpeciesConstructor).
+fn species(vm: &mut Vm, promise: &JsValue) -> Option<JsValue> {
+    let ctor = vm.get_property_invoking_getter(promise, "constructor");
+    if ctor.is_undefined() || is_ordinary(vm, &ctor) {
+        return None;
+    }
+    let species = vm.get_property_invoking_getter(&ctor, super::native_symbol::WELL_KNOWN_SPECIES);
+    match species {
+        // A subclass inherits `Promise[Symbol.species]`, which is itself.
+        JsValue::Undefined | JsValue::Null => ctor.is_function().then_some(ctor),
+        species => (!is_ordinary(vm, &species)).then_some(species),
+    }
+}
+
+fn is_ordinary(vm: &Vm, ctor: &JsValue) -> bool {
+    match (promise_proto(vm), ctor) {
+        (Some(proto), JsValue::Function(ctor)) => {
+            ctor.borrow().prototype.as_ref().is_some_and(|own| Rc::ptr_eq(own, &proto))
+        }
+        _ => false,
+    }
+}
+
+/// NewPromiseCapability: the promise to return and what to settle, either
+/// the same promise or the two functions a foreign constructor handed out.
+fn capability(vm: &mut Vm, ctor: Option<JsValue>) -> Option<(JsValue, JsValue)> {
+    let Some(ctor) = ctor else {
+        let promise = make_pending_promise(vm);
+        return Some((promise.clone(), promise));
+    };
+    let functions = JsValue::new_array(Vec::new());
+    let executor = make_bound_native("", |_, args| {
+        if let Some(JsValue::Array(functions)) = args.first() {
+            let mut functions = functions.borrow_mut();
+            for at in 0..2 {
+                functions.set(at, args.get(at + 1).cloned().unwrap_or(JsValue::Undefined));
+            }
+        }
+        JsValue::Undefined
+    }, vec![functions.clone()]);
+    let promise = vm.construct_value(&ctor, &[executor], &ctor);
+    if vm.pending_exception.is_some() {
+        return None;
+    }
+    if let Some(error) = vm.last_exception.take() {
+        vm.throw_native(error);
+        return None;
+    }
+    let promise = promise.unwrap_or(JsValue::Undefined);
+    if is_internal_promise(&promise) {
+        return Some((promise.clone(), promise));
+    }
+    let (resolve, reject) = (functions.get_property("0"), functions.get_property("1"));
+    if !callable(&resolve) || !callable(&reject) {
+        let error = vm.make_type_error("Promise resolve or reject function is not callable");
+        vm.throw_native(error);
+        return None;
+    }
+    Some((promise, functions))
+}
+
+/// `C` of a static method called as `C.resolve(...)`.
+fn static_constructor(vm: &Vm) -> Option<JsValue> {
+    let ctor = vm.current_this.clone();
+    (ctor.is_function() && !is_ordinary(vm, &ctor)).then_some(ctor)
 }
 
 fn is_internal_promise(value: &JsValue) -> bool {
@@ -203,6 +270,10 @@ fn adopt_thenable(vm: &mut Vm, target: &JsValue, thenable: &JsValue) -> bool {
 }
 
 pub(crate) fn settle_chained_result(vm: &mut Vm, target: &JsValue, result: JsValue) {
+    if target.is_array() {
+        settle_promise(vm, target, "fulfilled", &result);
+        return;
+    }
     if same_object(target, &result) {
         let err = vm.make_type_error("A promise cannot resolve to itself");
         settle_promise(vm, target, "rejected", &err);
@@ -238,6 +309,11 @@ fn promise_reject_native(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn settle_promise(vm: &mut Vm, promise: &JsValue, state: &str, value: &JsValue) {
+    if let JsValue::Array(functions) = promise {
+        let function = functions.borrow().get(usize::from(state == "rejected"));
+        vm.call_value(&function, &[value.clone()], JsValue::Undefined);
+        return;
+    }
     if let JsValue::Object(obj) = promise {
         {
             let mut o = obj.borrow_mut();
@@ -303,44 +379,42 @@ pub fn promise_then(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let on_fulfilled = args.first().cloned().unwrap_or(JsValue::Undefined);
     let on_rejected = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let promise = vm.current_this.clone();
+    if !is_internal_promise(&promise) {
+        let error = vm.make_type_error("Method Promise.prototype.then called on incompatible receiver");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    let ctor = species(vm, &promise);
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    let Some((derived, target)) = capability(vm, ctor) else { return JsValue::Undefined };
+    react(vm, &promise, on_fulfilled, on_rejected, target);
+    derived
+}
 
-    if let JsValue::Object(obj) = &promise {
-        let (state, value) = {
+/// Settle `target` with the result of the matching callback.
+fn react(vm: &mut Vm, promise: &JsValue, on_fulfilled: JsValue, on_rejected: JsValue, target: JsValue) {
+    let JsValue::Object(obj) = promise else { return };
+    let (state, value) = {
+        let o = obj.borrow();
+        (o.get("__state").to_js_string(), o.get("__value"))
+    };
+    match state.as_str() {
+        "fulfilled" => enqueue_promise_reaction(vm, on_fulfilled, value, target, true),
+        "rejected" => enqueue_promise_reaction(vm, on_rejected, value, target, false),
+        _ => {
             let o = obj.borrow();
-            (o.get("__state").to_js_string(), o.get("__value"))
-        };
-
-        // Create a new promise for chaining
-        let new_promise = make_pending_promise(vm);
-
-        if state == "fulfilled" {
-            enqueue_promise_reaction(vm, on_fulfilled, value, new_promise.clone(), true);
-        } else if state == "rejected" {
-            enqueue_promise_reaction(vm, on_rejected, value, new_promise.clone(), false);
-        } else {
-            // Still pending — queue callbacks for later settlement
-            let o = obj.borrow();
-            if let JsValue::Array(arr) = o.get("__then_cbs") {
-                // Store (callback, new_promise) pairs
-                let mut entry = JsObject::new();
-                entry.set(String::from("cb"), on_fulfilled);
-                entry.set(String::from("promise"), new_promise.clone());
-                arr.borrow_mut()
-                    .push(JsValue::Object(Rc::new(RefCell::new(entry))));
-            }
-            if let JsValue::Array(arr) = o.get("__catch_cbs") {
-                let mut entry = JsObject::new();
-                entry.set(String::from("cb"), on_rejected);
-                entry.set(String::from("promise"), new_promise.clone());
-                arr.borrow_mut()
-                    .push(JsValue::Object(Rc::new(RefCell::new(entry))));
+            for (key, callback) in [("__then_cbs", on_fulfilled), ("__catch_cbs", on_rejected)] {
+                if let JsValue::Array(callbacks) = o.get(key) {
+                    let mut entry = JsObject::new();
+                    entry.set(String::from("cb"), callback);
+                    entry.set(String::from("promise"), target.clone());
+                    callbacks.borrow_mut().push(JsValue::Object(Rc::new(RefCell::new(entry))));
+                }
             }
         }
-
-        return new_promise;
     }
-
-    JsValue::Undefined
 }
 
 /// Complete a promise allocated by a host API, scheduling reactions on this VM.
@@ -416,10 +490,10 @@ fn promise_reaction_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn finally_restore(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+fn finally_restore(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let [rejected, value, ..] = args else { return JsValue::Undefined };
     if matches!(rejected, JsValue::Bool(true)) {
-        make_rejected_promise(value.clone())
+        make_rejected_promise(vm, value.clone())
     } else {
         value.clone()
     }
@@ -447,42 +521,50 @@ fn finally_cleanup(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub fn promise_catch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let on_rejected = args.first().cloned().unwrap_or(JsValue::Undefined);
-    // .catch(fn) is sugar for .then(undefined, fn)
-    promise_then(vm, &[JsValue::Undefined, on_rejected])
+    call_then(vm, &[JsValue::Undefined, on_rejected])
 }
 
 pub fn promise_finally(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let on_finally = args.first().cloned().unwrap_or(JsValue::Undefined);
     if !on_finally.is_function() {
-        return promise_then(vm, &[]);
+        return call_then(vm, &[on_finally.clone(), on_finally]);
     }
     let cleanup = |rejected| make_bound_native(
         "__promise_finally__",
         finally_cleanup,
         vec![on_finally.clone(), JsValue::Bool(rejected)],
     );
-    promise_then(vm, &[cleanup(false), cleanup(true)])
+    call_then(vm, &[cleanup(false), cleanup(true)])
+}
+
+/// `this.then(...)`, which a subclass or the page may have replaced.
+fn call_then(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let promise = vm.current_this.clone();
+    let then = vm.get_property_invoking_getter(&promise, "then");
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    let result = vm.call_value(&then, args, promise);
+    if let Some(error) = vm.last_exception.take() {
+        vm.throw_native(error);
+    }
+    result
 }
 
 // ═══════════════════════════════════════════════════════════
 // Promise static methods
 // ═══════════════════════════════════════════════════════════
 
-/// Create a resolved Promise wrapping the given value. No VM needed.
-pub fn make_resolved_promise(value: JsValue) -> JsValue {
+/// A promise that is fulfilled with `value`, or `value` if it is a promise.
+pub fn make_resolved_promise(vm: &Vm, value: JsValue) -> JsValue {
     if is_internal_promise(&value) {
         return value;
     }
-    let mut obj = JsObject::new();
-    attach_promise_shape(&mut obj, None, "fulfilled", value);
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    make_promise(vm, "fulfilled", value)
 }
 
-/// Create a rejected Promise with the given reason.
-pub fn make_rejected_promise(reason: JsValue) -> JsValue {
-    let mut obj = JsObject::new();
-    attach_promise_shape(&mut obj, None, "rejected", reason);
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+pub fn make_rejected_promise(vm: &Vm, reason: JsValue) -> JsValue {
+    make_promise(vm, "rejected", reason)
 }
 
 pub fn promise_resolve(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -497,6 +579,27 @@ pub fn promise_resolve(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
     make_promise(vm, "fulfilled", value)
+}
+
+/// `C.resolve(value)`.
+pub(super) fn static_resolve(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(ctor) = static_constructor(vm) else { return promise_resolve(vm, args) };
+    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if is_internal_promise(&value) && vm.get_property_invoking_getter(&value, "constructor").strict_eq(&ctor) {
+        return value;
+    }
+    let Some((promise, target)) = capability(vm, Some(ctor)) else { return JsValue::Undefined };
+    settle_chained_result(vm, &target, value);
+    promise
+}
+
+/// `C.reject(reason)`.
+pub(super) fn static_reject(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(ctor) = static_constructor(vm) else { return promise_reject(vm, args) };
+    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let Some((promise, target)) = capability(vm, Some(ctor)) else { return JsValue::Undefined };
+    settle_promise(vm, &target, "rejected", &value);
+    promise
 }
 
 pub fn promise_reject(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -606,13 +709,14 @@ fn collect_iterable_values(vm: &mut Vm, iterable: &JsValue) -> Result<Vec<JsValu
 }
 
 fn combine(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
+    let ctor = static_constructor(vm);
     let iterable = args.first().cloned().unwrap_or(JsValue::Undefined);
     let inputs = match collect_iterable_values(vm, &iterable) {
         Ok(inputs) => inputs,
-        Err(exc) => return make_rejected_promise(exc),
+        Err(exc) => return make_rejected_promise(vm, exc),
     };
 
-    let target = make_pending_promise(vm);
+    let Some((promise, target)) = capability(vm, ctor) else { return JsValue::Undefined };
     let values = JsValue::new_array(Vec::new());
     if inputs.is_empty() {
         match kind {
@@ -620,7 +724,7 @@ fn combine(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
             "race" => {}
             _ => settle_promise(vm, &target, "fulfilled", &values),
         }
-        return target;
+        return promise;
     }
     let state = JsValue::new_object();
     state.set_property(kind.into(), JsValue::Bool(true));
@@ -636,7 +740,7 @@ fn combine(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
         );
         attach_then(vm, &normalized, reaction(true), reaction(false));
     }
-    target
+    promise
 }
 
 pub fn promise_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -664,5 +768,51 @@ fn call_callback(vm: &mut Vm, callback: &JsValue, args: &[JsValue]) -> JsValue {
         vm.call_value(callback, args, JsValue::Undefined)
     } else {
         JsValue::Undefined
+    }
+}
+
+fn callable(value: &JsValue) -> bool {
+    value.is_function()
+        || super::native_proxy::proxy_target(value).is_some_and(|target| target.is_function())
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use alloc::string::String;
+
+    fn run(source: &str) -> String {
+        let mut engine = crate::JsEngine::new();
+        engine.eval(source);
+        engine.eval("out").to_js_string()
+    }
+
+    #[test]
+    fn derived_promises_use_the_species_constructor() {
+        assert_eq!(run("var out=[]; class P extends Promise{}; const p=P.resolve(1), q=Promise.resolve(2);\
+            out.push(p instanceof P, p.then(()=>{}) instanceof P, P.all([p]) instanceof P, p.finally(()=>{}) instanceof P,\
+                P.reject(1).catch(()=>{}) instanceof P, P.resolve(p)===p, q.then(()=>{}) instanceof P, q.constructor===Promise);\
+            p.then(v=>out.push('r'+v)); P.all([1,p]).then(v=>out.push('a'+v));\
+            const F=function(run){run(v=>out.push('F'+v),e=>out.push('E'+e))}; q.constructor={[Symbol.species]:F};\
+            out.push(q.then(v=>v+1) instanceof F); q.then(()=>{throw 7});\
+            try{new Promise(1)}catch(e){out.push(e.name)}"),
+            "true,true,true,true,true,true,false,true,true,TypeError,r1,F3,E7,a1,1");
+    }
+
+    #[test]
+    fn a_replaced_then_is_called_by_catch_and_finally() {
+        assert_eq!(run("var out=[]; const then=Promise.prototype.then;\
+            Promise.prototype.then=function(...a){out.push('t'+a.length);return then.apply(this,a)};\
+            Promise.resolve(1).finally(()=>out.push('f')).catch(()=>{}); Promise.prototype.then=then;\
+            out.push(Object.keys(Promise.resolve(1)).includes('then'))"), "t2,t2,false,f");
+    }
+
+    #[test]
+    fn natives_have_their_standard_shape() {
+        assert_eq!(run("var out=[]; const b=new ArrayBuffer(4), u=new Uint8Array(b), R=RegExp.prototype;\
+            out.push(b instanceof ArrayBuffer, u.buffer instanceof ArrayBuffer, b.slice(1).byteLength, ArrayBuffer.isView(u), ArrayBuffer.isView(b),\
+                String(b), b.constructor===ArrayBuffer, R[Symbol.split].call(/,/,'a,b',1), R[Symbol.search].call(/b/,'ab'),\
+                [...'a1b2'.matchAll(/\\d/g)].join(''), 'a1'.matchAll(/\\d/g).next().value[0], Function.prototype(1), Function.prototype()===undefined);\
+            try{'a'.matchAll(/a/)}catch(e){out.push(e.name)}"),
+            "true,true,3,true,false,[object ArrayBuffer],true,a,1,12,1,,true,TypeError");
     }
 }

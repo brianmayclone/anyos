@@ -22,7 +22,7 @@ macro_rules! opcodes {
 // The match above also checks that a new opcode is represented here.
 opcodes! {
     LoadConst, LoadEmpty, LoadUndefined, LoadNull, LoadTrue, LoadFalse, Pop, Dup, DupPair,
-    LoadLocal, LoadUpdateLocal, InitLocal, StoreLocal, LoadGlobal, LoadName, LoadGlobalSafe,
+    LoadLocal, LoadUpdateLocal, InitLocal, BindImport, DefineExport, StoreLocal, LoadGlobal, LoadName, LoadGlobalSafe,
     LoadNameSafe, LoadNameThis, StoreGlobal, StoreGlobalDirect, StoreName, LoadUpvalue, LoadMethodUpvalue, LoadMethodLocal,
     StoreUpvalue, Add, Sub, Mul, Div, Mod, Exp, Neg, Pos, BitAnd, BitOr, BitXor, BitNot, Shl,
     Shr, UShr, Eq, Ne, StrictEq, StrictNe, Lt, Le, Gt, Ge, Not, Jump, JumpIfTrue, JumpIfFalse,

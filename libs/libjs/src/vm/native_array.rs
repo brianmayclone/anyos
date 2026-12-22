@@ -158,7 +158,7 @@ fn present_element(vm: &mut Vm, this_obj: &JsValue, idx: usize) -> Option<JsValu
 pub(crate) fn array_effective_proto_value(vm: &Vm, arr: &JsArray) -> JsValue {
     match arr.properties.get("__proto__") {
         Some(prop) => prop.value.clone(),
-        None => JsValue::Object(vm.array_proto.clone()),
+        None => JsValue::Object(arr.prototype.as_ref().unwrap_or(&vm.array_proto).clone()),
     }
 }
 
@@ -356,6 +356,102 @@ pub fn array_pop(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     elem
 }
 
+/// An array without holes, descriptors or anything that watches its slots.
+fn dense_array(vm: &Vm, value: &JsValue) -> Option<Rc<RefCell<JsArray>>> {
+    let JsValue::Array(array) = value else { return None };
+    let plain = {
+        let array = array.borrow();
+        vm.plain_array(&array) && array.elements.len() == array.length
+    };
+    plain.then(|| array.clone())
+}
+
+/// The values of any other receiver, e.g. a proxy or an array-like object.
+/// Holes stay out; `len` is the length they were read with.
+fn read_all(vm: &mut Vm, this: &JsValue, len: usize) -> Option<Vec<(usize, JsValue)>> {
+    let mut values = Vec::new();
+    for index in 0..len {
+        if let Some(value) = present_element(vm, this, index) {
+            values.push((index, value));
+        } else if vm.pending_exception.is_some() {
+            return None;
+        }
+    }
+    Some(values)
+}
+
+/// Store `values` one after the other through the receiver's own setters.
+fn write_from(vm: &mut Vm, this: &JsValue, start: usize, values: &[JsValue]) -> bool {
+    values.iter().enumerate()
+        .all(|(i, value)| vm.set_property_or_throw(this, &alloc::format!("{}", start + i), value.clone()))
+}
+
+fn generic_splice(vm: &mut Vm, args: &[JsValue]) -> Option<JsValue> {
+    let this = coerce_array_like_this(vm)?;
+    let len = array_like_length(vm, &this)?;
+    let start = resolve_index(args.first().map_or(0., |v| to_number_vm(vm, v)), len);
+    let count = match args.get(1) {
+        Some(count) => (to_number_vm(vm, count) as usize).min(len - start),
+        None if args.is_empty() => 0,
+        None => len - start,
+    };
+    if vm.pending_exception.is_some() {
+        return None;
+    }
+    let removed = array_species_create(vm, &this, count)?;
+    for index in 0..count {
+        if let Some(value) = present_element(vm, &this, start + index) {
+            if !concat_define_result_index(vm, &removed, index, value) {
+                return None;
+            }
+        }
+        if vm.pending_exception.is_some() {
+            return None;
+        }
+    }
+    let added = args.get(2..).unwrap_or(&[]);
+    let new_len = len - count + added.len();
+    if added.len() != count {
+        let moved = start + count..len;
+        let order: Vec<usize> = if added.len() < count { moved.collect() } else { moved.rev().collect() };
+        for from in order {
+            let to = alloc::format!("{}", from - count + added.len());
+            let done = match present_element(vm, &this, from) {
+                Some(value) => vm.set_property_or_throw(&this, &to, value),
+                None if vm.pending_exception.is_some() => false,
+                None => vm.delete_property_or_throw(&this, &to),
+            };
+            if !done {
+                return None;
+            }
+        }
+        for index in (new_len..len).rev() {
+            if !vm.delete_property_or_throw(&this, &alloc::format!("{index}")) {
+                return None;
+            }
+        }
+    }
+    (write_from(vm, &this, start, added) && set_array_like_length_or_throw(vm, &this, new_len)).then_some(removed)
+}
+
+/// `reverse` and `sort` of a receiver that is not an array itself.
+fn generic_reorder(vm: &mut Vm, reorder: impl FnOnce(&mut Vm, &mut Vec<JsValue>)) -> Option<JsValue> {
+    let this = coerce_array_like_this(vm)?;
+    let len = array_like_length(vm, &this)?;
+    let mut values: Vec<JsValue> = read_all(vm, &this, len)?.into_iter().map(|(_, value)| value).collect();
+    reorder(vm, &mut values);
+    if vm.pending_exception.is_some() || !write_from(vm, &this, 0, &values) {
+        return None;
+    }
+    // Holes gather behind the values.
+    for index in values.len()..len {
+        if !vm.delete_property_or_throw(&this, &alloc::format!("{index}")) {
+            return None;
+        }
+    }
+    Some(this)
+}
+
 pub fn array_shift(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if !require_object_coercible(vm) {
         return JsValue::Undefined;
@@ -371,6 +467,13 @@ pub fn array_shift(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
         return JsValue::Undefined;
+    }
+    if let Some(array) = dense_array(vm, &this_obj) {
+        let mut array = array.borrow_mut();
+        let first = array.elements.pop_first().map_or(JsValue::Undefined, |(_, value)| value);
+        let rest = core::mem::take(&mut array.elements).into_values().collect();
+        array.replace_all(rest);
+        return first;
     }
     let first = vm.get_property_invoking_getter(&this_obj, "0");
     if let Some(exc) = vm.last_exception.take() {
@@ -431,6 +534,12 @@ pub fn array_unshift(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let arg_count = args.len();
+    if let Some(array) = dense_array(vm, &this_obj) {
+        let mut array = array.borrow_mut();
+        let old = core::mem::take(&mut array.elements);
+        array.replace_all(args.iter().cloned().chain(old.into_values()).collect());
+        return JsValue::Number((len + arg_count) as f64);
+    }
     if arg_count > 0 {
         for k in (0..len).rev() {
             let from_key = alloc::format!("{}", k);
@@ -495,7 +604,7 @@ pub fn array_splice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         };
 
         let this_value = JsValue::Array(arr.clone());
-        let _species = match array_species_create(vm, &this_value, delete_count) {
+        let species = match array_species_create(vm, &this_value, delete_count) {
             Some(v) => v,
             None => return JsValue::Undefined,
         };
@@ -533,9 +642,22 @@ pub fn array_splice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             a.elements.insert(start + i, item.clone());
         }
 
-        JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(removed))))
+        drop(a);
+        if let JsValue::Array(species) = &species {
+            let mut species = species.borrow_mut();
+            let proto = species.prototype.take();
+            *species = JsArray::from_vec(removed);
+            species.prototype = proto;
+        } else {
+            for (index, value) in removed.into_iter().enumerate() {
+                if !concat_define_result_index(vm, &species, index, value) {
+                    return JsValue::Undefined;
+                }
+            }
+        }
+        species
     } else {
-        JsValue::new_array(Vec::new())
+        generic_splice(vm, args).unwrap_or(JsValue::Undefined)
     }
 }
 
@@ -547,7 +669,7 @@ pub fn array_reverse(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         arr.borrow_mut().reverse();
         JsValue::Array(arr)
     } else {
-        JsValue::Undefined
+        generic_reorder(vm, |_, values| values.reverse()).unwrap_or(JsValue::Undefined)
     }
 }
 
@@ -590,7 +712,10 @@ pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         JsValue::Array(arr)
     } else {
-        JsValue::Undefined
+        generic_reorder(vm, |vm, values| match &comparefn {
+            Some(compare) if !compare.is_undefined() => sort_values_with_compare(vm, values, compare),
+            _ => values.sort_by_cached_key(JsValue::to_js_string),
+        }).unwrap_or(JsValue::Undefined)
     }
 }
 
@@ -974,7 +1099,23 @@ fn join_elements(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let _ = len; // silence unused if compiled out
         JsValue::String(out.into())
     } else {
-        JsValue::String(String::new().into())
+        let this = vm.current_this.clone();
+        let Some(len) = array_like_length(vm, &this) else { return JsValue::Undefined };
+        let mut out = String::new();
+        for index in 0..len {
+            if index > 0 {
+                crate::units::append(&mut out, &sep);
+            }
+            let element = vm.get_property_invoking_getter(&this, &alloc::format!("{index}"));
+            if vm.pending_exception.is_some() {
+                return JsValue::Undefined;
+            }
+            if !element.is_nullish() {
+                let Some(text) = to_string_vm(vm, &element) else { return JsValue::Undefined };
+                crate::units::append(&mut out, &text);
+            }
+        }
+        JsValue::String(out.into())
     }
 }
 
@@ -1087,6 +1228,11 @@ pub(crate) fn is_array_value(vm: &mut Vm, value: &JsValue) -> Option<bool> {
     }
 }
 
+fn is_ordinary_array_ctor(vm: &Vm, ctor: &JsValue) -> bool {
+    matches!(ctor, JsValue::Function(ctor)
+        if ctor.borrow().prototype.as_ref().is_some_and(|proto| Rc::ptr_eq(proto, &vm.array_proto)))
+}
+
 fn array_species_create(vm: &mut Vm, original: &JsValue, length: usize) -> Option<JsValue> {
     let is_array = is_array_value(vm, original)?;
     if !is_array {
@@ -1103,6 +1249,7 @@ fn array_species_create(vm: &mut Vm, original: &JsValue, length: usize) -> Optio
         return None;
     }
 
+    let ordinary = is_ordinary_array_ctor(vm, &ctor);
     let species = match ctor {
         JsValue::Undefined => JsValue::Undefined,
         JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => {
@@ -1123,6 +1270,9 @@ fn array_species_create(vm: &mut Vm, original: &JsValue, length: usize) -> Optio
     };
 
     match species {
+        ref species if ordinary && is_ordinary_array_ctor(vm, species) => {
+            Some(JsValue::Array(Rc::new(RefCell::new(JsArray { length, ..JsArray::new() }))))
+        }
         JsValue::Undefined | JsValue::Null => {
             let mut arr = JsArray::new();
             arr.length = length;
@@ -1269,6 +1419,7 @@ fn array_species_create_concat(vm: &mut Vm, original: &JsValue) -> Option<JsValu
     if vm.pending_exception.is_some() {
         return None;
     }
+    let ordinary = is_ordinary_array_ctor(vm, &ctor);
     let species = match ctor {
         JsValue::Undefined => JsValue::Undefined,
         JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => {
@@ -1288,6 +1439,9 @@ fn array_species_create_concat(vm: &mut Vm, original: &JsValue) -> Option<JsValu
         }
     };
     match species {
+        ref species if ordinary && is_ordinary_array_ctor(vm, species) => {
+            Some(JsValue::Array(Rc::new(RefCell::new(JsArray::new()))))
+        }
         JsValue::Undefined | JsValue::Null => {
             Some(JsValue::Array(Rc::new(RefCell::new(JsArray::new()))))
         }
@@ -2211,6 +2365,15 @@ fn collect_iterable_for_array_from(vm: &mut Vm, source: &JsValue) -> Option<Vec<
 }
 
 pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let ctor = vm.current_this.clone();
+    match list_from(vm, args) {
+        Some(elements) => make_through(vm, &ctor, elements),
+        None => JsValue::Undefined,
+    }
+}
+
+/// The values `from` collects, or `None` with an exception pending.
+pub(super) fn list_from(vm: &mut Vm, args: &[JsValue]) -> Option<Vec<JsValue>> {
     let source = args.first().cloned().unwrap_or(JsValue::Undefined);
     let map_fn = args.get(1).filter(|arg| !arg.is_undefined()).cloned();
     let elements: Vec<JsValue> = match &source {
@@ -2234,7 +2397,7 @@ pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 _ => {
                     if let Some(iterated) = collect_iterable_for_array_from(vm, &source) {
                         if vm.pending_exception.is_some() {
-                            return JsValue::Undefined;
+                            return None;
                         }
                         iterated
                     } else {
@@ -2258,15 +2421,73 @@ pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         for (i, el) in elements.iter().enumerate() {
             let this = args.get(2).cloned().unwrap_or(JsValue::Undefined);
             let val = call_callback_with_this(vm, &callback, &this, &[el.clone(), JsValue::Number(i as f64)]);
-            if vm.pending_exception.is_some() { return JsValue::Undefined; }
+            if vm.pending_exception.is_some() { return None; }
             result.push(val);
         }
-        JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(result))))
+        Some(result)
     } else {
-        JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(elements))))
+        Some(elements)
     }
 }
 
-pub fn array_of(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(args.to_vec()))))
+pub fn array_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let ctor = vm.current_this.clone();
+    make_through(vm, &ctor, args.to_vec())
+}
+
+/// `Array.from` and `Array.of` fill an instance of the constructor they are
+/// called on, e.g. a subclass (ECMAScript, 23.1.2).
+fn make_through(vm: &mut Vm, ctor: &JsValue, elements: Vec<JsValue>) -> JsValue {
+    if is_ordinary_array_ctor(vm, ctor) || !vm.is_constructable_value(ctor) {
+        return JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(elements))));
+    }
+    let length = elements.len();
+    let made = vm.construct_value(ctor, &[], ctor).unwrap_or(JsValue::Undefined);
+    if let Some(error) = vm.last_exception.take() {
+        vm.pending_exception = Some(error);
+    }
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    for (index, element) in elements.into_iter().enumerate() {
+        if !concat_define_result_index(vm, &made, index, element) {
+            return JsValue::Undefined;
+        }
+    }
+    if !matches!(made, JsValue::Array(_)) {
+        vm.set_property_or_throw(&made, "length", JsValue::Number(length as f64));
+    }
+    made
+}
+
+#[cfg(test)]
+#[test]
+fn subclasses_and_proxies_keep_their_kind() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"
+        class List extends Array { sum() { return this.reduce((a, b) => a + b, 0) } }
+        const list = List.of(1, 2, 3);
+        console.log(list.sum(), List.from([4, 5], x => x * 2).sum(), list.map(x => x + 1).sum(), list.filter(x => x > 1).sum(),
+            list.slice(1) instanceof List, [].concat(list) instanceof List, Array.of(7).length, [1].map(x => x).constructor === Array);
+        console.log(Array[Symbol.species] === Array, List[Symbol.species] === List, Object.getOwnPropertyNames(Array).includes('species'));
+        const marked = [1]; marked[Symbol.for('m')] = 1; marked.z = 1;
+        console.log(Reflect.ownKeys(marked).length, Object.getOwnPropertySymbols(marked).length, Object.getOwnPropertyNames(marked).sort().join());
+        const view = new Proxy([8, 9], { get: (t, k, r) => Reflect.get(t, k, r) });
+        console.log(Object.keys(view).join(), JSON.stringify(view), [...view].join(), Object.entries(view).join('|'));
+        function A() {} function B() {}
+        Object.setPrototypeOf(A, B);
+        try { Object.setPrototypeOf(B, A) } catch (error) { console.log(error.name, B.missing) }
+        view.push(1); view.sort((a, b) => b - a);
+        const sorted = view.join(), isArray = view instanceof Array, cut = view.splice(1, 1, 5, 6).join(), after = view.join();
+        console.log(sorted, isArray, cut, after, view.reverse().join(), Object.keys({ ...view }).join());
+        const queue = [5, 6, 7]; const first = queue.shift(); queue.unshift(1, 2, 3); const like = { length: 2, 0: 'x', 1: 'y' };
+        console.log(first, queue[3], '|', queue.length - 2, queue[1], '|', Array.prototype.join.call(like));
+        class Shape {} class Own extends Error {} Own.prototype.name = 'Own';
+        let target = { set value(v) { this.seen = v } }; Object.assign(target, { value: 1 });
+        console.log(Object.keys(Shape.prototype).join(), target.seen === 1, Object.keys(new Error('m')).join(), new Own('oops').name, new Own('oops').message);
+    "#);
+    assert_eq!(engine.console_output(), [
+        "6 18 9 5 true false 1 true", "true true false", "4 1 0,length,z", "0,1 [8,9] 8,9 0,8|1,9", "TypeError undefined",
+        "9,8,1 true 8 9,5,6,1 1,6,5,9 0,1,2,3", "5 6 | 3 2 | x,y", " true  Own oops",
+    ]);
 }
