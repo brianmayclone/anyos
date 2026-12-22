@@ -273,7 +273,13 @@ struct Cursor {
     struct Stream data;
     unsigned field, pos;
 };
+#ifdef _M_IX86
+IMPORT unsigned GetCurrentThreadId(void);
+#endif
 struct Slot {
+#ifdef _M_IX86
+    unsigned owner;
+#endif
     struct Cursor *streams;
     struct Session *session;
     struct RecordField *fields;
@@ -303,6 +309,9 @@ static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, uns
             continue;
         if (++s->generation > UINT32_MAX / SLOTS)
             s->generation = 1;
+#ifdef _M_IX86
+        s->owner = GetCurrentThreadId();
+#endif
         s->kind = kind;
         s->db = db;
         s->view = v;
@@ -358,6 +367,25 @@ unsigned API MsiCloseHandle(unsigned h) {
     release_session(session);
     return 0;
 }
+
+#ifdef _M_IX86
+unsigned API MsiCloseAllHandles(void) {
+    // Snapshot generations under the lock. A detach callback can create a
+    // new handle or close another one, and must never run under db_lock.
+    unsigned handles[SLOTS], count = 0;
+    unsigned owner = GetCurrentThreadId();
+    lock_slots();
+    for (unsigned i = 0; i < SLOTS; ++i) {
+        const struct Slot *s = &slots[i];
+        if (s->kind && s->owner == owner)
+            handles[count++] = s->generation * SLOTS + i;
+    }
+    finish(0);
+    for (unsigned i = 0; i < count; ++i)
+        MsiCloseHandle(handles[i]);
+    return count;
+}
+#endif
 
 static unsigned load_storage(const Unit *file, struct Database **out) {
     uintptr_t f = CreateFileW(file, 0x80000000u, 1, NULL, 3, 0, 0);

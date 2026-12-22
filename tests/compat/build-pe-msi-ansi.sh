@@ -3,11 +3,14 @@ set -eu
 out=${1:?output executable}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 CreateThread@24 \
+    WaitForSingleObject@8 CloseHandle@4 >"$work/kernel32.def"
 cat > "$work/msi.def" <<'DEF'
 LIBRARY msi.dll
 EXPORTS
+MsiCloseAllHandles@0 @7 NONAME
 MsiCloseHandle@4 @8 NONAME
+MsiCreateRecord@4 @17 NONAME
 MsiDatabaseOpenViewA@12 @31 NONAME
 MsiGetPropertyA@16 @73 NONAME
 MsiOpenDatabaseA@12 @91 NONAME

@@ -261,6 +261,7 @@ pub fn build() {
                 "/export:MsiQueryProductStateW=_MsiQueryProductStateW@4,@113",
                 "/export:MsiGetPropertyW=_MsiGetPropertyW@16,@74",
                 "/export:MsiGetActiveDatabase=_MsiGetActiveDatabase@4,@49",
+                "/export:MsiCloseAllHandles=_MsiCloseAllHandles@0",
                 "/export:MsiCloseHandle=_MsiCloseHandle@4",
                 "/export:MsiEnumClientsW=_MsiEnumClientsW@12,@37",
                 "/export:MsiEnumComponentQualifiersW=_MsiEnumComponentQualifiersW@24,@39",

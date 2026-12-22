@@ -12,13 +12,57 @@ MSI MsiDatabaseOpenViewA(U, const char *, U *);
 MSI MsiRecordGetStringA(U, U, char *, U *);
 MSI MsiViewExecute(U, U);
 MSI MsiViewFetch(U, U *);
+MSI MsiCloseAllHandles(void);
 MSI MsiCloseHandle(U);
+MSI MsiCreateRecord(U);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(U);
+__declspec(dllimport) U __stdcall CreateThread(void *, U, U (__stdcall *)(void *), void *, U, U *);
+__declspec(dllimport) U __stdcall WaitForSingleObject(U, U);
+__declspec(dllimport) int __stdcall CloseHandle(U);
 
 static int same(const char *a, const char *b) {
     while (*a && *a == *b) { ++a; ++b; }
     return *a == *b;
 }
+static U worker_result = 30;
+static U __stdcall close_records(void *unused) {
+    (void)unused;
+    U first = MsiCreateRecord(1), second = MsiCreateRecord(2);
+    U result = 0;
+    if (!first || !second || first == second) result = 31;
+    else if (MsiCloseAllHandles() != 2 || MsiCloseAllHandles() != 0) result = 32;
+    else if (MsiCloseHandle(first) != 6 || MsiCloseHandle(second) != 6) result = 33;
+    __atomic_store_n(&worker_result, result, __ATOMIC_RELEASE);
+    return result;
+}
+
+// Keep a session, database, view and fetched record alive across a bulk close
+// on a second thread. Count public handles only, including the referenced row.
+static U close_mixed(const char *file, const char *code) {
+    U session = 0, db = 0, view = 0, row = 0;
+    if (MsiCloseAllHandles() != 0) return 34;
+    if (MsiOpenPackageA(file, &session) || !session ||
+        MsiOpenDatabaseA(file, NULL, &db) || !db ||
+        MsiDatabaseOpenViewA(db, "SELECT * FROM `Property`", &view) || !view ||
+        MsiViewExecute(view, 0) || MsiViewFetch(view, &row) || !row)
+        return 35;
+    U thread = CreateThread(NULL, 0, close_records, NULL, 0, NULL);
+    if (!thread) return 36;
+    U wait = WaitForSingleObject(thread, 5000);
+    if (!CloseHandle(thread) || wait) return 37;
+    U result = __atomic_load_n(&worker_result, __ATOMIC_ACQUIRE);
+    if (result) return result;
+    char text[256];
+    U n = sizeof text;
+    if (MsiGetPropertyA(session, "ProductCode", text, &n) || !same(text, code)) return 38;
+    n = sizeof text;
+    if (MsiRecordGetStringA(row, 1, text, &n) || !n) return 39;
+    if (MsiCloseAllHandles() != 4 || MsiCloseAllHandles() != 0) return 40;
+    if (MsiCloseHandle(row) != 6 || MsiCloseHandle(view) != 6 ||
+        MsiCloseHandle(db) != 6 || MsiCloseHandle(session) != 6) return 41;
+    return 0;
+}
+
 static U run(void) {
     const char *file = "C:\\Session.msi";
     U session = 0, db = 0, view = 0, row = 0;
@@ -63,7 +107,7 @@ static U run(void) {
     }
     if (status != 259 || found != 1) return 26;
     if (MsiCloseHandle(view) || MsiCloseHandle(db)) return 27;
-    return 0;
+    return close_mixed(file, code);
 }
 
 void mainCRTStartup(void) { ExitProcess(run()); }

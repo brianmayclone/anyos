@@ -248,6 +248,7 @@ fn link(
                 .copied()
             } else if dll == "msi.dll" {
                 match raw & 0x7fff_ffff {
+                    7 => exports.get("MsiCloseAllHandles"),
                     8 => exports.get("MsiCloseHandle"),
                     17 => exports.get("MsiCreateRecord"),
                     31 => exports.get("MsiDatabaseOpenViewA"),
