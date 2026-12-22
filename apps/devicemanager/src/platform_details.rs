@@ -19,7 +19,7 @@ fn ax201(p: &PciDeviceInfo) -> bool {
 
 /// Model reported by the wireless driver for boards it can operate. AX211
 /// shares its PCI IDs with other modules, so only a match shows details.
-fn wifi_model(p: &PciDeviceInfo) -> Option<u32> {
+fn wifi_model(p: &PciDeviceInfo) -> Option<u16> {
     match (p.vendor, p.product) {
         (0x8086, 0x2723) => Some(200),
         (0x8086, 0x2725) => Some(210),
