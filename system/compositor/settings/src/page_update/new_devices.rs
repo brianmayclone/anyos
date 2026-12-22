@@ -247,6 +247,7 @@ fn open(rows: u32) -> View {
     let tc = ui::theme::colors();
     let flags = ui::WIN_FLAG_BORDERLESS
         | ui::WIN_FLAG_NOT_RESIZABLE
+        | ui::WIN_FLAG_SKIP_TASKBAR
         | ui::WIN_FLAG_SHADOW;
     let win = ui::Window::new_with_flags(t("New devices"), -1, -1, W, height, flags);
     let hero = ui::ImageView::new(W, HERO);

@@ -32,6 +32,8 @@ pub fn build() {
         ui::WIN_FLAG_BORDERLESS
             | ui::WIN_FLAG_NOT_RESIZABLE
             | ui::WIN_FLAG_ALWAYS_ON_TOP
+            // The search belongs to the desktop. It is no program of its own.
+            | ui::WIN_FLAG_SKIP_TASKBAR
             | ui::WIN_FLAG_SHADOW
             | ui::WIN_FLAG_NO_MINIMIZE
             | ui::WIN_FLAG_NO_MAXIMIZE,

@@ -385,7 +385,10 @@ fn main() {
         wy,
         DIALOG_W,
         DIALOG_H_EXPANDED,
-        anyui::WIN_FLAG_ALWAYS_ON_TOP | anyui::WIN_FLAG_SHADOW | anyui::WIN_FLAG_NOT_RESIZABLE,
+        anyui::WIN_FLAG_ALWAYS_ON_TOP
+            | anyui::WIN_FLAG_SKIP_TASKBAR
+            | anyui::WIN_FLAG_SHADOW
+            | anyui::WIN_FLAG_NOT_RESIZABLE,
     );
 
     let root = anyui::View::new();
