@@ -939,5 +939,60 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     return result;
 }
 
+// TextOut takes a byte count in the A entry point and treats '&' literally.
+// DT_NOCLIP measures a line anchored at (x,y) and clips to the DC only.
+int WIN(TextOutW, 20) TextOutW(u32 dc, int x, int y, const u16 *s, int n) {
+    if (!n) return context(dc) != NULL;
+    if (n < 0 || !s) {
+        SetLastError(87);
+        return 0;
+    }
+    Rect line = {x, y, x, y};
+    return DrawTextW(dc, s, n, &line, 0x920) != 0;
+}
+
+static int draw_ansi(u32 dc, const char *s, int n, Rect *r, u32 flags, int text_out) {
+    // At most three UTF-8 bytes per UTF-16 unit. The host request limit
+    // applies to the converted unit count, not the number of ACP bytes.
+    enum { MAX_UNITS = 4096, MAX_BYTES = 3 * MAX_UNITS };
+    if (n == -1 && s && !text_out) {
+        for (n = 0; n <= MAX_BYTES && s[n]; ++n) {}
+    }
+    if (!r || n < 0 || n > MAX_BYTES || (!s && n)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!n) return text_out && context(dc) != NULL;
+    // The mask service cannot return a rewritten ellipsized string.
+    if ((flags & 0x10000) && (flags & 0xc000)) {
+        SetLastError(50);
+        return 0;
+    }
+    u16 local[128];
+    int capacity = min_i(n, MAX_UNITS);
+    u16 *wide = capacity <= 128 ? local : malloc(capacity * sizeof(u16));
+    if (!wide) {
+        SetLastError(8);
+        return 0;
+    }
+    int units = MultiByteToWideChar(0, 0, s, n, wide, capacity);
+    int result = 0;
+    if (units > 0) {
+        result = text_out ? TextOutW(dc, r->left, r->top, wide, units)
+                          : DrawTextW(dc, wide, units, r, flags);
+    }
+    if (wide != local) free(wide);
+    return result;
+}
+
+int WIN(DrawTextA, 20) DrawTextA(u32 dc, const char *s, int n, Rect *r, u32 flags) {
+    return draw_ansi(dc, s, n, r, flags, 0);
+}
+
+int WIN(TextOutA, 20) TextOutA(u32 dc, int x, int y, const char *s, int n) {
+    Rect line = {x, y, x, y};
+    return draw_ansi(dc, s, n, &line, 0, 1);
+}
+
 #define DRAW_EX int WIN(DrawTextExW, 24)
 #include "../gdi_draw_ex.h"
