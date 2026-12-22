@@ -303,11 +303,18 @@ pub(in crate::js) fn query_fragment(vm: &mut Vm, selector: &str, all: bool) -> J
 /// exists, but it does not yet have a DOM identity or native methods.
 pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let target = vm.current_this.clone();
+    let registry = vm.get_global("customElements");
+    let constructing = registry.get_property("__constructing");
     if extract_node_id(&target) != -9999 {
+        // A class passes the upgraded element itself through super().
+        let name = target.get_property("localName").to_js_string();
+        if constructing.get_property(&name).strict_eq(&target) {
+            constructing.set_property(name, JsValue::Undefined);
+        }
         return target;
     }
     let ctor = target.get_property("constructor");
-    let JsValue::Object(entries) = vm.get_global("customElements").get_property("__entries") else {
+    let JsValue::Object(entries) = registry.get_property("__entries") else {
         return target;
     };
     let tag = entries
@@ -317,6 +324,15 @@ pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         .find(|(_, value)| value.value.strict_eq(&ctor))
         .map(|(tag, _)| tag.to_ascii_uppercase());
     let Some(tag) = tag else { return target };
+    // Constructors written as plain functions call Reflect.construct, which
+    // knows nothing of the element being upgraded. It is handed out once;
+    // later constructions of the same definition create new elements.
+    let name = tag.to_ascii_lowercase();
+    let upgrading = constructing.get_property(&name);
+    if upgrading.is_object() {
+        constructing.set_property(name, JsValue::Undefined);
+        return upgrading;
+    }
     let Some(bridge) = get_bridge(vm) else {
         return target;
     };
@@ -440,7 +456,17 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     };
     node.set_hidden_property("__lifecycle".into(), hooks);
     node.set_hidden_property("__upgraded".into(), JsValue::Bool(true));
+    // HTML construction stack: one current element per definition, with the
+    // outer one restored after a nested upgrade.
+    let mut constructing = registry.get_property("__constructing");
+    if !constructing.is_object() {
+        constructing = JsValue::new_object();
+        registry.set_hidden_property("__constructing".into(), constructing.clone());
+    }
+    let outer = constructing.get_property(&name);
+    constructing.set_property(name.clone(), node.clone());
     vm.construct_into(&ctor, &[], node.clone());
+    constructing.set_property(name, outer);
     for (name, value) in initial {
         if vm.pending_exception.is_some() {
             break;
@@ -1097,6 +1123,38 @@ mod tests {
             globalThis.observed = calls;
         "#)]);
         assert_eq!(js.engine.vm().get_global("observed").to_js_string(), "/C+/Cpending/+");
+    }
+
+    #[test]
+    fn function_constructors_receive_the_upgraded_element() {
+        let dom = html::parse("<body><old-card x='1'></old-card></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            var log = '';
+            function Base() { return Reflect.construct(HTMLElement, [], this.constructor); }
+            Base.prototype = Object.create(HTMLElement.prototype);
+            function Card(nested) {
+                var self = Base.call(this) || this;
+                self.state = 'S';
+                // The element is handed out once: this one is a new element.
+                if (nested !== false) self.inner = new Card(false);
+                return self;
+            }
+            Card.prototype = Object.create(Base.prototype);
+            Card.prototype.constructor = Card;
+            Card.observedAttributes = ['x'];
+            Card.prototype.attributeChangedCallback = function(name, old, value) {
+                log += this.state + value;
+            };
+            Card.prototype.connectedCallback = function() { log += '+'; };
+            var parsed = document.querySelector('old-card');
+            customElements.define('old-card', Card);
+            log += parsed.inner !== parsed && parsed.inner.state;
+            var made = document.createElement('old-card');
+            made.setAttribute('x', '2');
+            log += made instanceof Card;
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("log").to_js_string(), "S1+SS2true");
     }
 
     #[test]
