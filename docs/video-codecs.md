@@ -81,7 +81,9 @@ Die Funktionsadressen folgen der x86-64-C-ABI.
 ## Umfang und Prüfung
 
 Der Provider unterstützt MPEG-1 und MPEG-2 in MPG, H.264 und H.265 in
-MP4 und VP8 und VP9 in WebM. Für den Ton unterstützt er AAC und Opus. Die automatisierten
+MP4 und VP8 und VP9 in WebM. Für den Ton unterstützt er AAC, Opus, MP3,
+FLAC, Vorbis und unkomprimiertes PCM, auch als reine Tondatei (MP3, FLAC,
+Ogg, WAV, ADTS). `play DATEI` gibt solche Dateien in der Konsole wieder. Die automatisierten
 [Gasttests](../tests/graphics/video.md) prüfen die vier MPG- und MP4-Fälle
 bei 30 Bildern pro Sekunde, einschließlich B-Frames und fehlendem Modul.
 Der Test vergleicht die Zähler des Players mit der Quelldatei und kontrolliert

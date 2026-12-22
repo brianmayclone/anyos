@@ -849,6 +849,7 @@ Audio output is 48 kHz, 16-bit signed stereo (native AC'97 format).
 | `mixer_set_gain` | `fn mixer_set_gain(pid: u32, percent: u8) -> bool` | Set a process gain from 0 to 100. Returns false if the gain or target is invalid. |
 | `audio_is_available` | `fn audio_is_available() -> bool` | Check if audio hardware is available. |
 | `play_wav` | `fn play_wav(data: &[u8]) -> Result<(), &'static str>` | Parse and play a WAV file from raw bytes. |
+| `play_pcm` | `fn play_pcm(samples: &[i16]) -> Result<(), &'static str>` | Queue interleaved 48 kHz stereo samples. |
 
 ### PCM Format
 

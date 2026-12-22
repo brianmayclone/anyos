@@ -15,9 +15,9 @@ fi
  --disable-autodetect --disable-network --disable-pthreads --disable-w32threads \
  --disable-os2threads --disable-debug --disable-avdevice --disable-avfilter \
  $av1 --enable-swresample --disable-iconv --disable-symver \
- --enable-decoder=mpeg1video,mpeg2video,h264,hevc,vp8,vp9,opus,aac \
- --enable-parser=mpegvideo,h264,hevc,vp8,vp9,opus,aac \
- --enable-demuxer=mpegps,mpegvideo,mov,h264,hevc,matroska \
+ --enable-decoder=mpeg1video,mpeg2video,h264,hevc,vp8,vp9,opus,aac,mp3float,flac,vorbis,pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le \
+ --enable-parser=mpegvideo,h264,hevc,vp8,vp9,opus,aac,mpegaudio,flac,vorbis \
+ --enable-demuxer=mpegps,mpegvideo,mov,h264,hevc,matroska,mp3,wav,flac,ogg,aac \
  --extra-cflags='-DMALLOC_PREFIX=video_ -O3 -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -mno-red-zone -fno-asynchronous-unwind-tables'
 if [ "${3:-}" = av1 ]; then
     # configure probes the host libc. The guest has neither affinity nor

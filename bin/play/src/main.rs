@@ -1,83 +1,82 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! play — WAV audio file player for anyOS.
+//! play — audio file player for anyOS.
 //!
-//! Usage: play <file.wav>
+//! Usage: play FILE
+//!
+//! WAV needs no codec. Other formats use the modules in /Libraries/Codecs.
 
 #![no_std]
 #![no_main]
 
-use anyos_std::Vec;
+use anyos_std::{audio, fs, println, process, sys, vec, Vec};
 
 anyos_std::entry!(main);
 
-fn main() {
-    let mut _help_buf = [0u8; 256];
-    let _help_raw = anyos_std::process::args(&mut _help_buf);
-    if _help_raw.contains("--help") {
-        anyos_std::println!("play - Play WAV audio files\n\nUsage: play FILE.wav");
-        return;
-    }
-
-    let mut args_buf = [0u8; 256];
-    let path = anyos_std::process::args(&mut args_buf).trim();
-
-    if path.is_empty() {
-        anyos_std::println!("Usage: play <file.wav>");
-        return;
-    }
-
-    if !anyos_std::audio::audio_is_available() {
-        anyos_std::println!("play: no audio device available");
-        return;
-    }
-
-    // Read file
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        anyos_std::println!("play: cannot open '{}'", path);
-        return;
-    }
-
+/// Read an uncompressed WAV file. `None` for other formats.
+fn wave(file: &fs::File) -> Option<Vec<u8>> {
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
-        let n = anyos_std::fs::read(fd, &mut buf);
+        let n = fs::read(file.fd(), &mut buf);
         if n == u32::MAX {
-            anyos_std::fs::close(fd);
-            anyos_std::println!("play: read failed");
-            return;
+            return None;
         }
         if n == 0 {
-            break;
+            return Some(data);
         }
         data.extend_from_slice(&buf[..n as usize]);
+        if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"WAVE" {
+            return None;
+        }
     }
-    anyos_std::fs::close(fd);
+}
 
-    if data.is_empty() {
-        anyos_std::println!("play: empty file");
+fn decode(file: fs::File) -> Result<(), &'static str> {
+    let mut decoder =
+        libvideo::AudioDecoder::open(file).ok_or("format not supported by the installed codecs")?;
+    let mut pcm = vec![0i16; 2 * 4096];
+    while let Some((frames, _)) = decoder.next_pcm(&mut pcm).map_err(|_| "decoding failed")? {
+        audio::play_pcm(&pcm[..frames * 2])?;
+    }
+    Ok(())
+}
+
+fn play(path: &str) -> Result<(), &'static str> {
+    if !audio::audio_is_available() {
+        return Err("no audio device available");
+    }
+    let file = fs::File::open(path).map_err(|_| "cannot open the file")?;
+    println!("Playing {}...", path);
+    // Fall back to the codecs for WAV files with other sample formats.
+    match wave(&file).map(|data| audio::play_wav(&data)) {
+        Some(Ok(())) => {}
+        _ => decode(file)?,
+    }
+    // Both native DMA rings hold less than 700 ms of PCM.
+    let start = sys::uptime_ms();
+    while audio::audio_pending_frames() != 0 {
+        if sys::uptime_ms().wrapping_sub(start) >= 2000 {
+            return Err("audio output did not drain");
+        }
+        process::sleep(10);
+    }
+    Ok(())
+}
+
+fn main() {
+    let mut args = [0u8; 256];
+    let path = process::args(&mut args).trim();
+    if path.is_empty() || path == "--help" {
+        println!("play - Play audio files\n\nUsage: play FILE\n\nFormats: WAV, MP3, FLAC, Ogg Vorbis, Opus, AAC");
         return;
     }
-
-    anyos_std::println!("Playing {}...", path);
-
-    match anyos_std::audio::play_wav(&data) {
-        Ok(()) => {
-            // Both native DMA rings hold less than 700 ms of PCM.
-            let start = anyos_std::sys::uptime_ms();
-            while anyos_std::audio::audio_pending_frames() != 0 {
-                if anyos_std::sys::uptime_ms().wrapping_sub(start) >= 2000 {
-                    anyos_std::println!("play: audio output did not drain");
-                    return;
-                }
-                anyos_std::process::sleep(10);
-            }
-            anyos_std::println!("Done.");
-        }
+    match play(path) {
+        Ok(()) => println!("Done."),
         Err(e) => {
-            anyos_std::println!("play: {}", e);
+            println!("play: {}", e);
+            process::exit(1);
         }
     }
 }

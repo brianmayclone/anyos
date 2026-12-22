@@ -112,6 +112,13 @@ pub fn play_wav(data: &[u8]) -> Result<(), &'static str> {
     }
 }
 
+/// Queue interleaved 48 kHz stereo samples. Waits for free output space.
+pub fn play_pcm(samples: &[i16]) -> Result<(), &'static str> {
+    let frames = &samples[..samples.len() & !1];
+    // The output format is little-endian i16, the layout of the slice.
+    write_all(unsafe { core::slice::from_raw_parts(frames.as_ptr().cast(), frames.len() * 2) })
+}
+
 // Never sleep with a kernel or driver lock held. A partial write consumes
 // exactly the accepted prefix, and only a lack of progress times out.
 fn write_all(mut data: &[u8]) -> Result<(), &'static str> {

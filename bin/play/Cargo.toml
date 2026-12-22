@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
+libvideo = { path = "../../libs/libvideo" }
 
 [profile.dev]
 panic = "abort"
