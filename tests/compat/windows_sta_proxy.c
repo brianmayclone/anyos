@@ -5,13 +5,26 @@
 #include <stddef.h>
 
 typedef uint32_t U;
+typedef struct {
+    uint16_t vt, reserved[3];
+    int32_t value;
+    U high;
+} Variant;
+typedef struct {
+    Variant *args;
+    U *named;
+    U count, named_count;
+} Params;
+_Static_assert(sizeof(Variant) == 16 && sizeof(Params) == 16, "PE32 Automation ABI");
 typedef struct Object Object;
 struct Object {
     const struct VTable {
         U (__stdcall *query)(Object *, const uint8_t *, Object **);
         U (__stdcall *add)(Object *);
         U (__stdcall *release)(Object *);
-        void *dispatch[4];
+        void *count, *info;
+        U (__stdcall *names)(Object *, const uint8_t *, const uint16_t **, U, U, U *);
+        U (__stdcall *invoke)(Object *, U, const uint8_t *, U, uint16_t, Params *, Variant *, void *, U *);
         U (__stdcall *read)(Object *, U, U *);
     } *v;
 };
@@ -48,6 +61,9 @@ static const uint8_t other[16] = {0x52, 0x57, 0x58, 0x45, [8]=0xc0, [15]=0x46};
 static const uint8_t provider_iid[16] = {0x53, 0x57, 0x58, 0x45, [8]=0xc0, [15]=0x46};
 static const uint8_t service_id[16] = {0x54, 0x57, 0x58, 0x45, [8]=0xc0, [15]=0x46};
 static const uint8_t unknown[16] = {[8]=0xc0, [15]=0x46};
+static const uint8_t dispatch[16] = {0, 4, 2, [8]=0xc0, [15]=0x46};
+static const uint8_t iid_null[16] = {0};
+static U lookups, invocations, result_releases;
 static U owner, calls, refs = 1;
 static Provider provider;
 static U service_calls, registrations, revoked, client, client_refs = 1, wrong_thread;
@@ -75,13 +91,56 @@ static U __stdcall query(Object *o, const uint8_t *id, Object **out) {
     if (GetCurrentThreadId() != owner) return 0x8001010e;
     if (same_id(id, other)) *out = &second;
     else if (same_id(id, provider_iid)) *out = (Object *)&provider;
-    else if (same_id(id, iid) || same_id(id, unknown)) *out = &instance;
+    else if (same_id(id, iid) || same_id(id, unknown) || same_id(id, dispatch)) *out = &instance;
     else return 0x80004002;
     add(*out);
     return 0;
 }
 static U __stdcall read_on_owner(Object *o, U value, U *out);
-static const struct VTable methods = {query, add, release, {NULL}, read_on_owner};
+static U __stdcall names_on_owner(Object *o, const uint8_t *id, const uint16_t **names,
+                                  U count, U locale, U *out) {
+    if (GetCurrentThreadId() != owner || o != &instance) return 0x8001010e;
+    if (!same_id(id, iid_null) || count != 1 || !names || !names[0] || !out || locale != 0x409)
+        return 0x80070057;
+    ++lookups;
+    const uint16_t *name = names[0];
+    if (name[0] != 'R' || name[1] != 'e' || name[2] != 'a' || name[3] != 'd' || name[4]) {
+        *out = UINT32_MAX;
+        return 0x80020006; // DISP_E_UNKNOWNNAME
+    }
+    *out = 42;
+    return 0;
+}
+static U __stdcall result_release(Object *o) {
+    if (GetCurrentThreadId() != owner) wrong_thread = 1;
+    ++result_releases;
+    return release(o);
+}
+static const struct VTable result_table = {.query = query, .add = add, .release = result_release};
+static Object returned = {&result_table};
+static U __stdcall invoke_on_owner(Object *o, U member, const uint8_t *id, U locale,
+                                    uint16_t flags, Params *params, Variant *out,
+                                    void *exception, U *arg_error) {
+    (void)exception;
+    (void)arg_error;
+    if (GetCurrentThreadId() != owner || o != &instance) return 0x8001010e;
+    ++invocations;
+    if (!same_id(id, iid_null) || member != 42 || locale != 0x409 || flags != 1 ||
+        !params || params->count != 1 || params->named_count || !params->args ||
+        params->args[0].vt != 3 || !out)
+        return 0x80070057;
+    if (params->args[0].value == 1) {
+        add(&returned);
+        *out = (Variant){.vt = 13, .value = (int32_t)(uintptr_t)&returned};
+        return 0;
+    }
+    if (params->args[0].value != -1234567) return 0x80070057;
+    *out = (Variant){.vt = 3, .value = (int32_t)GetCurrentThreadId()};
+    return 0;
+}
+static const struct VTable methods = {
+    query, add, release, NULL, NULL, names_on_owner, invoke_on_owner, read_on_owner
+};
 static Object instance = { &methods }, second = { &methods };
 
 static U __stdcall read_on_owner(Object *o, U value, U *out) {
@@ -108,7 +167,9 @@ static U __stdcall callback_query(Object *o, const uint8_t *id, Object **out) {
     *out = o;
     return 0;
 }
-static const struct VTable callback_table = {callback_query, callback_add, callback_release, {NULL}, NULL};
+static const struct VTable callback_table = {
+    .query = callback_query, .add = callback_add, .release = callback_release
+};
 static Object callback = {&callback_table};
 
 static U __stdcall service(Provider *p, const uint8_t *sid, const uint8_t *id, Object **out) {
@@ -189,6 +250,48 @@ static U check_second(Object *proxy) {
     return status;
 }
 
+static U check_dispatch(Object *proxy) {
+    Object *view = NULL, *first = NULL, *second_id = NULL;
+    if (proxy->v->query(proxy, dispatch, &view) || !view || view == &instance || view == &second)
+        return 60;
+    const uint16_t *name = L"Missing";
+    U status = 0, member = 0;
+    Variant arg = {.vt = 3, .value = -1234567}, result = {0};
+    Params params = {.args = &arg, .count = 1};
+    if (proxy->v->query(proxy, unknown, &first) || !first ||
+        view->v->query(view, unknown, &second_id) || first != second_id) status = 61;
+    else if (view->v->names(view, iid_null, &name, 1, 0x409, &member) != 0x80020006 ||
+             member != UINT32_MAX) status = 62;
+    name = L"Read";
+    if (!status && (view->v->names(view, iid_null, &name, 1, 0x409, &member) || member != 42))
+        status = 63;
+    if (!status && view->v->invoke(view, member, iid_null, 0x409, 1, &params, &result, NULL, NULL))
+        status = 64;
+    if (!status && (result.vt != 3 || (U)result.value != owner)) status = 65;
+    // Neither raw interfaces nor VT_BYREF arguments may reach the owner.
+    int32_t number = 7;
+    Variant unsupported[] = {
+        {.vt = 9, .value = (int32_t)(uintptr_t)view},
+        {.vt = 13, .value = (int32_t)(uintptr_t)&callback},
+        {.vt = 0x4003, .value = (int32_t)(uintptr_t)&number}
+    };
+    for (U i = 0; !status && i < 3; ++i) {
+        params.args = &unsupported[i];
+        if (view->v->invoke(view, member, iid_null, 0x409, 1, &params, NULL, NULL, NULL)
+            != 0x80004001) status = 67 + i;
+    }
+    // A successful owner call returning VT_UNKNOWN must release it locally.
+    arg.value = 1;
+    params.args = &arg;
+    result = (Variant){0};
+    if (!status && (view->v->invoke(view, member, iid_null, 0x409, 1, &params, &result, NULL, NULL)
+        != 0x80004001 || result.vt || result.value || result.high)) status = 70;
+    if (second_id) second_id->v->release(second_id);
+    if (first) first->v->release(first);
+    view->v->release(view);
+    return status;
+}
+
 static U __stdcall receive(void *stream) {
     client = GetCurrentThreadId();
     if (client == owner) return 30;
@@ -209,6 +312,7 @@ static U __stdcall receive(void *stream) {
         }
         if (!status) status = check_second(proxy);
         if (!status) status = check_services(proxy);
+        if (!status) status = check_dispatch(proxy);
         proxy->v->release(proxy);
     }
     CoUninitialize();
@@ -248,6 +352,8 @@ void mainCRTStartup(void) {
     if (__atomic_load_n(&refs, __ATOMIC_RELAXED) != 1) ExitProcess(16);
     if (service_calls != 3 || registrations != 1 || revoked != 1 || registered) ExitProcess(58);
     if (wrong_thread || __atomic_load_n(&client_refs, __ATOMIC_RELAXED) != 1) ExitProcess(59);
+    if (lookups != 2 || invocations != 2) ExitProcess(66);
+    if (result_releases != 1) ExitProcess(71);
     CoUninitialize();
     ExitProcess(0);
 }

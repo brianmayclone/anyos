@@ -3,7 +3,27 @@
 // A client never calls the server vtable. Requests stay on the blocked
 // caller's stack until the owner completes them or rejects a pending call.
 #pragma once
+static const Guid sta_dispatch_iid = {{[1]=4, [2]=2, [8]=0xc0, [15]=0x46}};
+typedef struct { Variant *values; u32 *named; u32 count, named_count; } StaParams;
+typedef struct {
+    u32 code;
+    u16 *source, *description, *help;
+    u32 context;
+    void *reserved;
+    u32 (API *fill)(void *);
+    u32 status;
+} StaException;
+typedef struct {
+    const Guid *iid;
+    u32 locale, count, member, *ids, *bad;
+    u16 **names, flags;
+    StaParams *params;
+    Variant *output;
+    StaException *exception;
+} StaDispatch;
+
 typedef struct StaRequest {
+    StaDispatch *dispatch;
     const WxeMethod *method;
     uintptr_t args[WXE_ABI_MAX_ARGS];
     struct StaProxy *result;
@@ -36,6 +56,67 @@ static u32 API sta_release(StaProxy *p) {
     return n;
 }
 static u32 API sta_query(StaProxy *, const Guid *, void **);
+static u32 sta_send(StaProxy *, StaRequest *);
+static int sta_scalar(u16 vt) {
+    return (vt <= 14 || (vt >= 16 && vt <= 23)) &&
+        vt != VT_DISPATCH && vt != VT_UNKNOWN && vt != VT_VARIANT;
+}
+
+// Local STAs share memory. Borrow the caller's buffers only for the
+// synchronous call. Never return owner interfaces or deferred callbacks.
+static u32 sta_dispatch_owner(Object *obj, StaDispatch *call) {
+    void *const *vt = (void *const *)obj->vt;
+    if (call->names) {
+        typedef u32 (API *Names)(Object *, const Guid *, u16 **, u32, u32, u32 *);
+        if (!vt[5]) return NOT_IMPL;
+        return ((Names)vt[5])(obj, call->iid, call->names, call->count, call->locale, call->ids);
+    }
+    typedef u32 (API *Invoke)(Object *, u32, const Guid *, u32, u16,
+                              StaParams *, Variant *, StaException *, u32 *);
+    if (!vt[6]) return NOT_IMPL;
+    Variant value = {0};
+    StaException ex = {0};
+    u32 hr = ((Invoke)vt[6])(obj, call->member, call->iid, call->locale, call->flags,
+        call->params, call->output ? &value : NULL, call->exception ? &ex : NULL, call->bad);
+    if (hr == 0x80020009 && ex.fill) ex.fill(&ex);
+    ex.fill = NULL;
+    ex.reserved = NULL;
+    if (call->exception) *call->exception = ex;
+    if (hr >> 31 || !sta_scalar(value.type)) {
+        VariantClear(&value);
+        return (hr >> 31) ? hr : NOT_IMPL;
+    }
+    if (call->output) *call->output = value;
+    return hr;
+}
+static u32 sta_dispatch_send(StaProxy *p, StaDispatch *call) {
+    u32 apt, owner;
+    if (caller(&apt, &owner) || apt != p->client || owner != p->owner)
+        return WRONG_THREAD;
+    StaRequest r = {.dispatch = call};
+    sta_add(p);
+    u32 hr = sta_send(p, &r);
+    sta_release(p);
+    return hr;
+}
+static u32 API sta_names(StaProxy *p, const Guid *iid, u16 **names, u32 count,
+                         u32 locale, u32 *ids) {
+    if (!iid || !names || !ids) return BAD_PTR;
+    if (!count) return INVALID_ARG;
+    StaDispatch call = {.iid=iid, .locale=locale, .names=names, .count=count, .ids=ids};
+    return sta_dispatch_send(p, &call);
+}
+static u32 API sta_invoke(StaProxy *p, u32 member, const Guid *iid, u32 locale,
+                          u16 flags, StaParams *params, Variant *output, StaException *ex, u32 *bad) {
+    if (!iid || !params) return BAD_PTR;
+    if (params->named_count > params->count || (params->count && !params->values)
+        || (params->named_count && !params->named)) return INVALID_ARG;
+    for (u32 i = 0; i < params->count; ++i)
+        if (!sta_scalar(params->values[i].type)) return NOT_IMPL;
+    StaDispatch call = {.iid=iid, .locale=locale, .member=member, .flags=flags,
+        .params=params, .output=output, .exception=ex, .bad=bad};
+    return sta_dispatch_send(p, &call);
+}
 static StaProxy *sta_alloc(const Guid *iid) {
     StaProxy *p = malloc(sizeof *p);
     if (!p) return NULL;
@@ -48,12 +129,17 @@ static StaProxy *sta_alloc(const Guid *iid) {
     a->slots[1] = sta_add;
     a->slots[2] = sta_release;
     if (equal_id(iid, &local_unknown)) return p;
-    if (!wxe_abi_lookup_local(&a->shape, iid)) goto unsupported;
-    a->slots[3] = automation_count;
-    a->slots[4] = automation_info;
-    a->slots[5] = automation_names;
-    a->slots[6] = automation_dispatch;
-    for (u32 slot = wxe_abi_first_slot(&a->shape); slot < a->shape.slots; ++slot) {
+    int dispatch = equal_id(iid, &sta_dispatch_iid);
+    if (!dispatch && !wxe_abi_lookup_local(&a->shape, iid)) goto unsupported;
+    u32 first = dispatch ? 7 : wxe_abi_first_slot(&a->shape);
+    if (first == 7) {
+        a->slots[3] = automation_count;
+        a->slots[4] = automation_info;
+        a->slots[5] = sta_names;
+        a->slots[6] = sta_invoke;
+    }
+    if (dispatch) return p;
+    for (u32 slot = first; slot < a->shape.slots; ++slot) {
         const WxeMethod *m = wxe_abi_method_local(&a->shape, slot);
         if (!m) goto unsupported;
         a->slots[slot] = automation_entries[slot][m->words];
@@ -152,7 +238,9 @@ static int sta_pump(void) {
         // variable. The waiting caller only ever receives the prepared proxy.
         Object *result = NULL;
         u32 hr;
-        if (r->method) {
+        if (r->dispatch) {
+            hr = sta_dispatch_owner(p->value, r->dispatch);
+        } else if (r->method) {
             if (r->result) r->args[r->method->count - 1] = U(&result);
             hr = automation_invoke(p->value, r->method, r->args);
             if (r->result && r->method->args[r->method->count - 1].vt == 24 &&
