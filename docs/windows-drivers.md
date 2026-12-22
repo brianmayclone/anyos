@@ -194,6 +194,32 @@ completed.
 Intel's `e1i63x64.sys` served the emulated 82574L in the same way: DHCP and
 repeated 64 MiB downloads. It has not run on a physical card.
 
+## Framework drivers (next step)
+
+Current vendor drivers are written against WDF (KMDF), often with a class
+extension on top. They call it through function tables. Entries that show up in
+the machine code of each driver:
+
+| Driver | KMDF, of 458 | NetAdapterCx | WiFiCx |
+| --- | --- | --- | --- |
+| Realtek 8168 Ethernet `rt640x64.sys` (NDIS with KMDF 1.15) | 27 | | |
+| Realtek RTL8922AE Wi-Fi `rtwlane711.sys` (KMDF 1.33) | 47 | 58 of 122 | 29 of 40 |
+| Intel I225 Ethernet `e2fn.sys` (KMDF 1.31) | 55 | 67 of 124 | |
+| Realtek Bluetooth filter `RtkBtFilter2.sys` (KMDF 1.15) | 107 | | |
+
+The counts come from pattern matching and are lower bounds.
+
+Decision: anyOS implements the entries itself, in Rust, and an entry it lacks
+stops the driver with the name of the function. Microsoft publishes KMDF and
+[NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)
+under the MIT license, but building them needs headers of the Windows Driver
+Kit, which are not free. The sources serve as the reference for behaviour.
+WiFiCx is closed, only its documentation is public.
+
+Order: KMDF core, NetAdapterCx, WiFiCx with the RTL8922AE on the physical card,
+then the Realtek 8168 and Intel I225 drivers. Bluetooth also needs USB targets
+and an anyOS Bluetooth stack above the driver.
+
 ## Drivers that ship with anyOS
 
 Windows packages need a network connection or a USB stick to get onto a
