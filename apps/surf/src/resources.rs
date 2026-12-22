@@ -1195,7 +1195,8 @@ fn css_images(
         let style = view.resolved_style_ref(id)?;
         match &style.background_image {
             libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => {
-                let size = view.node_bounds(id).map(|(_, _, w, h)| (w, h));
+                let clip = view.node_bounds(id).map(|(_, _, w, h)| (w, h));
+                let size = style.background_size.decode_target(clip);
                 Some((id, src.as_str(), size))
             }
             _ => None,

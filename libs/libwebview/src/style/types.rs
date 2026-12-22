@@ -558,6 +558,26 @@ pub enum BackgroundSizeVal {
     Explicit(i32, i32),
 }
 
+impl BackgroundSizeVal {
+    /// The positioning area can be a tiny window into a sprite. In that
+    /// case downsampling to the clip size destroys the sprite coordinates.
+    pub fn decode_target(self, bounds: Option<(i32, i32)>) -> Option<(i32, i32)> {
+        match self {
+            Self::Explicit(w, h) if w > 0 && h > 0 => Some((w, h)),
+            Self::Contain | Self::Cover => bounds.filter(|&(w, h)| w > 0 && h > 0),
+            Self::Auto | Self::Explicit(..) => None,
+        }
+    }
+}
+
+#[test]
+fn background_decode_respects_sprite_size_and_intrinsic_coordinates() {
+    let clip = Some((16, 16));
+    assert_eq!(BackgroundSizeVal::Explicit(224, 16).decode_target(clip), Some((224, 16)));
+    assert_eq!(BackgroundSizeVal::Auto.decode_target(clip), None);
+    assert_eq!(BackgroundSizeVal::Contain.decode_target(clip), clip);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundRepeatVal {
     Repeat,
