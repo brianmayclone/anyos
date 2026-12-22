@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Hardware Direct3D 9 through an application-local PE32 provider. Draws
+// Hardware Direct3D 9 through the PE32 provider in the image. Draws
 // from a vertex buffer, reads the target back, presents to a window and
 // reports the frame rate. Exit 0 on success, the failing line otherwise.
 #include <stdint.h>

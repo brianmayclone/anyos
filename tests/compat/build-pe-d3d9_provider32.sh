@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Build the PE32 hardware Direct3D 9 probe. See docs/wxe/directx.md for the
-# provider files it needs beside it. Expect exit 0.
+# Build the PE32 hardware Direct3D 9 probe. It needs a VirGL device and the
+# provider from the image, see docs/wxe/directx.md. Expect exit 0.
 set -eu
 out=${1:?output executable}
 work=$(mktemp -d)

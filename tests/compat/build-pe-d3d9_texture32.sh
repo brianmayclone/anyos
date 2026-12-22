@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Run the resulting PE32 console probe in WXE. Expect exit 0.
+# Checks the built-in device. Run with WXE_D3D9_PROVIDER=builtin.
 set -eu
 out=${1:?output executable}
 work=$(mktemp -d)
