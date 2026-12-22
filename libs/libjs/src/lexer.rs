@@ -143,21 +143,16 @@ impl<'a> Lexer<'a> {
                         self.line += 1;
                     }
                     self.pos += 1;
-                } else if ch == 0xC2
-                    && self.pos + 1 < self.src.len()
-                    && self.src[self.pos + 1] == 0xA0
-                {
-                    // U+00A0 NBSP (UTF-8: C2 A0)
-                    self.pos += 2;
-                } else if ch == 0xE2 && self.pos + 2 < self.src.len() {
-                    // U+2028 LS (UTF-8: E2 80 A8) and U+2029 PS (UTF-8: E2 80 A9)
-                    if self.src[self.pos + 1] == 0x80
-                        && (self.src[self.pos + 2] == 0xA8 || self.src[self.pos + 2] == 0xA9)
-                    {
-                        self.line += 1;
-                        self.pos += 3;
-                    } else {
-                        break;
+                } else if ch >= 0x80 {
+                    let start = self.pos;
+                    match self.read_utf8_char() {
+                        '\u{2028}' | '\u{2029}' => self.line += 1,
+                        '\u{FEFF}' => {}
+                        c if c.is_whitespace() && c != '\u{85}' => {}
+                        _ => {
+                            self.pos = start;
+                            break;
+                        }
                     }
                 } else {
                     break;
@@ -761,7 +756,14 @@ impl<'a> Lexer<'a> {
                 self.pos += 2;
                 name.push(self.read_unicode_escape());
             } else if ch >= 0x80 {
-                name.push(self.read_utf8_char());
+                let start = self.pos;
+                let c = self.read_utf8_char();
+                // Unicode spaces and line separators end the name.
+                if !name.is_empty() && (c.is_whitespace() || c == '\u{FEFF}') {
+                    self.pos = start;
+                    break;
+                }
+                name.push(c);
             } else {
                 break;
             }

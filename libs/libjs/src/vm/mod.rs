@@ -1299,6 +1299,12 @@ impl Vm {
         true
     }
 
+    /// The compiler knows the slot of a block binding, whose name is no
+    /// longer listed once the block has ended.
+    fn local_behind_with(&self, frame_idx: usize, name: &str, hint: u16) -> Option<u16> {
+        if hint == crate::bytecode::NO_LOCAL { self.resolve_local_name(frame_idx, name) } else { Some(hint) }
+    }
+
     fn resolve_local_name(&self, frame_idx: usize, name: &str) -> Option<u16> {
         let frame = self.frames.get(frame_idx)?;
         for (i, local_name) in frame.chunk.local_names.iter().enumerate().rev() {
@@ -1691,11 +1697,11 @@ impl Vm {
                     let val = self.assignment_value(frame_idx);
                     self.frames[frame_idx].locals[slot as usize].set(val);
                 }
-                Op::LoadName(name_idx) => {
+                Op::LoadName(name_idx, hint) => {
                     let name = self.get_const_string(frame_idx, name_idx);
                     if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
                         val.push_to(&mut self.stack);
-                    } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
+                    } else if let Some(slot) = self.local_behind_with(frame_idx, &name, hint) {
                         let val = self.frames[frame_idx]
                             .locals
                             .get(slot as usize)
@@ -1804,11 +1810,22 @@ impl Vm {
                         self.debug_stack_op(frame_idx, ip, "LoadGlobal");
                     }
                 }
-                Op::LoadNameSafe(name_idx) => {
+                Op::LoadNameThis(name_idx, hint) => {
+                    let name = self.get_const_string(frame_idx, name_idx);
+                    let mut this = self.with_binding(frame_idx, &name, false).ok().flatten();
+                    if this.is_none() && self.pending_exception.is_none()
+                        && self.local_behind_with(frame_idx, &name, hint).is_none()
+                        && self.resolve_upvalue_name(frame_idx, &name).is_none()
+                    {
+                        this = self.with_binding(frame_idx, &name, true).ok().flatten();
+                    }
+                    this.unwrap_or(JsValue::Undefined).push_to(&mut self.stack);
+                }
+                Op::LoadNameSafe(name_idx, hint) => {
                     let name = self.get_const_string(frame_idx, name_idx);
                     if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
                         val.push_to(&mut self.stack);
-                    } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
+                    } else if let Some(slot) = self.local_behind_with(frame_idx, &name, hint) {
                         let val = self.frames[frame_idx]
                             .locals
                             .get(slot as usize)
@@ -1950,12 +1967,12 @@ impl Vm {
                         self.globals.borrow_mut().set(name.into(), val);
                     }
                 }
-                Op::StoreName(name_idx) => {
+                Op::StoreName(name_idx, hint) => {
                     let name = self.get_const_string(frame_idx, name_idx);
                     let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
                     if self.with_scope_set(frame_idx, &name, &val, false) {
                         // stored in active with-scope
-                    } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
+                    } else if let Some(slot) = self.local_behind_with(frame_idx, &name, hint) {
                         let mutable = self.frames[frame_idx]
                             .chunk
                             .local_mutable

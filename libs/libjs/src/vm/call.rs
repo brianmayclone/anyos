@@ -256,7 +256,11 @@ impl Vm {
             return true;
         }
         if !self.is_constructable_value(new_target) {
-            let exc = self.make_type_error("newTarget is not a constructor");
+            let name = match new_target {
+                JsValue::Function(f) => f.borrow().name.clone().unwrap_or_default(),
+                value => value.type_of().into(),
+            };
+            let exc = self.make_type_error(&alloc::format!("{name} is not a constructor"));
             self.throw_from_call(exc);
             return true;
         }

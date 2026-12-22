@@ -48,6 +48,9 @@ impl PropCache {
     }
 }
 
+/// No local variable stands behind a name looked up at run time.
+pub const NO_LOCAL: u16 = u16::MAX;
+
 /// A single bytecode instruction.
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
@@ -86,20 +89,22 @@ pub enum Op {
     LoadGlobal(u16),
     /// Dynamically load a name (with/local/upvalue/global resolution).
     /// Throws ReferenceError if the binding is not defined.
-    LoadName(u16),
+    LoadName(u16, u16), // name, slot of the local behind the object or NO_LOCAL
     /// Load a global variable by name, returning undefined if not defined.
     /// Used by `typeof` to avoid ReferenceError on undeclared variables.
     LoadGlobalSafe(u16),
     /// Dynamically load a name for `typeof` / similar contexts, returning
     /// undefined if no binding exists.
-    LoadNameSafe(u16),
+    LoadNameSafe(u16, u16),
+    /// Push the object of the `with` scope that holds the name, or undefined.
+    LoadNameThis(u16, u16),
     /// Store top of stack into a global variable.
     StoreGlobal(u16),
     /// Store top of stack into a declared global binding without consulting
     /// dynamic `with` environments.
     StoreGlobalDirect(u16),
     /// Dynamically store into a name (with/local/upvalue/global resolution).
-    StoreName(u16),
+    StoreName(u16, u16),
     /// Load from closure (upvalue) — (upvalue_index).
     LoadUpvalue(u16),
     /// A captured receiver followed by Dup/GetPropNamed and a direct call.

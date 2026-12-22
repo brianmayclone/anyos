@@ -137,3 +137,28 @@ fn redefining_an_accessor_keeps_unspecified_fields() {
         "7|function,function,true,true|7|function,function,true,true||undefined,function,true,true"
     );
 }
+
+#[test]
+fn declarations_inside_with_bypass_the_object() {
+    for (body, expected) in [
+        ("const {a:_a}=V; const b=_a+1; return b+y", "7"),
+        ("let q=1; q=q+1; q++; ++q; return [q, typeof q, y].join()", "4,number,5"),
+        ("let y=1; return y", "1"),
+        ("let s=0; for (let i=0;i<3;i++) s+=i+y; return s", "18"),
+        ("let q=2; return (()=>q*y)()", "10"),
+        ("return (function(){ var y=3; y++; return y })()+y", "9"),
+        ("y=8; var z=2; y+=z; return o.y", "10"),
+        ("let f=function(){return this===undefined||this===globalThis}; return f()", "true"),
+        ("return m()===o && (()=>m())()===o", "true"),
+        ("for (;;) { break } return y", "5"),
+        ("let n=0; for (let i=0;i<3;i++) { with({y:i}) { if (i==1) continue; n+=y } } return n+y", "7"),
+        ("a: { with({y:1}) { break a } } return y", "5"),
+        ("a: { with({y:1}) { try { break a } finally { o.f=y } } } return o.f+y", "6"),
+        ("try { with({y:1}) { throw y } } catch (e) { return e+y }", "6"),
+    ] {
+        let source = format!(
+            "(function(V,o){{o.m=function(){{return this}};with(o){{{body}}}}})({{a:1}},{{y:5}})"
+        );
+        check(&source, expected);
+    }
+}

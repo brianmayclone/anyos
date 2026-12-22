@@ -116,7 +116,7 @@ struct Scope {
     scope_depth: u32,
     /// Active exception handlers, innermost last. Catch handlers have
     /// no cleanup body but must still be removed on a jump.
-    pending_finallies: Vec<Vec<Stmt>>,
+    pending_finallies: Vec<Cleanup>,
     /// (try depth, is loop) for break and continue. A switch only owns break.
     jump_scopes: Vec<(usize, bool)>,
     /// Stack of active labels (ES2023 §14.13).  Pushed on entry to a
@@ -129,6 +129,15 @@ struct Scope {
     /// Per-local-slot flag: true when an inner closure captures this local.
     /// Built up during compilation as inner functions are encountered.
     captured: Vec<bool>,
+    /// First slot declared inside the innermost `with` of this function.
+    with_base: Option<usize>,
+}
+
+/// What a jump out of a protected region has to do.
+enum Cleanup {
+    /// Run the finally body, empty for a plain catch.
+    Finally(Vec<Stmt>),
+    LeaveWith,
 }
 
 struct Local {
@@ -162,6 +171,7 @@ impl Scope {
             label_stack: Vec::new(),
             last_for_continue_pos: None,
             captured: Vec::new(),
+            with_base: None,
         }
     }
 
@@ -355,9 +365,12 @@ impl Compiler {
             self.emit(Op::StoreGlobal(ci));
             self.emit(Op::Pop);
         } else {
-            if self.with_depth > 0 {
+            if self.with_depth > 0 && !self.declared_inside_with(name) {
                 let ci = self.add_const(Constant::String(name.to_string().into()));
-                self.emit(Op::StoreName(ci));
+                {
+                    let hint = self.local_hint(name);
+                    self.emit(Op::StoreName(ci, hint));
+                }
                 self.emit(Op::Pop);
                 return;
             }
@@ -852,8 +865,12 @@ impl Compiler {
                 self.compile_expr(object);
                 self.emit(Op::EnterWith);
                 self.with_depth += 1;
+                let inner = self.scope().locals.len();
+                let outer_with = self.scope_mut().with_base.replace(inner);
                 let catch_slot = self.emit(Op::TryCatch(0, 0));
+                self.scope_mut().pending_finallies.push(Cleanup::LeaveWith);
                 self.compile_stmt_completion(body);
+                self.scope_mut().pending_finallies.pop();
                 self.emit(Op::TryEnd);
                 self.emit(Op::LeaveWith);
                 let end_jump = self.emit(Op::Jump(0));
@@ -866,6 +883,7 @@ impl Compiler {
                 self.emit(Op::Throw);
                 self.patch_jump(end_jump);
                 self.with_depth -= 1;
+                self.scope_mut().with_base = outer_with;
             }
             Stmt::Labeled { label, body } => {
                 let _ = label;
@@ -1139,15 +1157,37 @@ impl Compiler {
         NameLookup::Global
     }
 
+    /// Resolve a name for a lookup at run time, so that closures capture it.
+    fn local_hint(&mut self, name: &str) -> u16 {
+        match self.resolve_name(name) {
+            NameLookup::Local(slot) => slot,
+            _ => crate::bytecode::NO_LOCAL,
+        }
+    }
+
+    /// Whether no `with` object stands between this code and the binding.
+    /// Such a name never reads or writes the object.
+    fn declared_inside_with(&self, name: &str) -> bool {
+        for scope in self.scopes.iter().rev() {
+            if let Some(slot) = scope.resolve_local(name) {
+                return slot as usize >= scope.with_base.unwrap_or(0);
+            }
+            if scope.with_base.is_some() {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Emit a load for `name` using the appropriate opcode.
     fn emit_load_name(&mut self, name: &str) {
-        if self.with_depth > 0 {
+        if self.with_depth > 0 && !self.declared_inside_with(name) {
             // Even inside `with`, lexical resolution for locals/upvalues must
             // still be recorded so the runtime LoadName path can see captured
             // bindings after checking the object environment first.
-            let _ = self.resolve_name(name);
+            let hint = self.local_hint(name);
             let ci = self.add_const(Constant::String(name.to_string().into()));
-            self.emit(Op::LoadName(ci));
+            self.emit(Op::LoadName(ci, hint));
             return;
         }
         match self.resolve_name(name) {
@@ -1200,18 +1240,16 @@ impl Compiler {
         for _ in target..depth {
             let frame = self.scope_mut().pending_finallies.pop().unwrap();
             self.emit(Op::TryEnd);
-            if !frame.is_empty() {
-                self.compile_statement_block(&frame);
+            match &frame {
+                Cleanup::Finally(body) if body.is_empty() => {}
+                Cleanup::Finally(body) => self.compile_statement_block(body),
+                Cleanup::LeaveWith => {
+                    self.emit(Op::LeaveWith);
+                }
             }
             removed.push(frame);
         }
         self.scope_mut().pending_finallies.extend(removed.into_iter().rev());
-    }
-
-    fn emit_leave_with_scopes(&mut self) {
-        for _ in 0..self.with_depth {
-            self.emit(Op::LeaveWith);
-        }
     }
 
     /// Store opcodes peek at the operand. The value is already the
@@ -1219,8 +1257,8 @@ impl Compiler {
     fn emit_store_name(&mut self, name: &str) {
         // Resolve even under with: closures must capture the outer binding.
         let binding = self.resolve_name(name);
-        let store = if self.with_depth > 0 {
-            Op::StoreName(self.add_const(Constant::String(name.to_string().into())))
+        let store = if self.with_depth > 0 && !self.declared_inside_with(name) {
+            Op::StoreName(self.add_const(Constant::String(name.to_string().into())), self.local_hint(name))
         } else {
             match binding {
                 NameLookup::Local(slot) => Op::StoreLocal(slot),
@@ -1497,12 +1535,10 @@ impl Compiler {
                 } else {
                     self.emit(Op::LoadUndefined);
                 }
-                self.emit_leave_with_scopes();
                 self.emit_try_cleanup(0);
                 self.emit(Op::Return);
             }
             Stmt::Break(ref label) => {
-                self.emit_leave_with_scopes();
                 self.emit_jump_cleanup(label.as_deref(), false);
                 if let Some(label_name) = label {
                     // ES2023 §14.9.1 — `break label;` targets the LabelledStatement.
@@ -1524,7 +1560,6 @@ impl Compiler {
                 }
             }
             Stmt::Continue(ref label) => {
-                self.emit_leave_with_scopes();
                 self.emit_jump_cleanup(label.as_deref(), true);
                 if let Some(label_name) = label {
                     // ES2023 §14.8.1 — `continue label;` targets the IterationStatement
@@ -1670,8 +1705,12 @@ impl Compiler {
                 self.compile_expr(object);
                 self.emit(Op::EnterWith);
                 self.with_depth += 1;
+                let inner = self.scope().locals.len();
+                let outer_with = self.scope_mut().with_base.replace(inner);
                 let catch_slot = self.emit(Op::TryCatch(0, 0));
+                self.scope_mut().pending_finallies.push(Cleanup::LeaveWith);
                 self.compile_stmt(body);
+                self.scope_mut().pending_finallies.pop();
                 self.emit(Op::TryEnd);
                 self.emit(Op::LeaveWith);
                 let end_jump = self.emit(Op::Jump(0));
@@ -1684,6 +1723,7 @@ impl Compiler {
                 self.emit(Op::Throw);
                 self.patch_jump(end_jump);
                 self.with_depth -= 1;
+                self.scope_mut().with_base = outer_with;
             }
             Stmt::DebugPoint(script, line) => {
                 self.scope_mut().chunk.current_line = *line;
@@ -2756,7 +2796,7 @@ impl Compiler {
     }
 
     fn begin_try_handler(&mut self, cleanup: Vec<Stmt>) -> usize {
-        self.scope_mut().pending_finallies.push(cleanup);
+        self.scope_mut().pending_finallies.push(Cleanup::Finally(cleanup));
         self.emit(Op::TryCatch(0, 0))
     }
 
@@ -4713,6 +4753,24 @@ impl Compiler {
                             self.emit(Op::CallMethod(arguments.len() as u8));
                         }
                     }
+                    Expr::Ident(name)
+                        if self.with_depth > 0 && name != "super" && !self.declared_inside_with(name) =>
+                    {
+                        // A function found on the object is called on it.
+                        let ci = self.add_const(Constant::String(name.to_string().into()));
+                        let hint = self.local_hint(name);
+                        self.emit(Op::LoadNameThis(ci, hint));
+                        self.compile_expr(callee);
+                        if Self::args_have_spread(arguments) {
+                            self.compile_args_as_array(arguments);
+                            self.emit(Op::CallMethodSpread);
+                        } else {
+                            for arg in arguments {
+                                self.compile_expr(arg);
+                            }
+                            self.emit(Op::CallMethod(arguments.len() as u8));
+                        }
+                    }
                     _ => {
                         self.compile_expr(callee);
                         if Self::args_have_spread(arguments) {
@@ -4949,9 +5007,10 @@ impl Compiler {
             Expr::Typeof(inner) => {
                 // typeof on an unresolvable global must return "undefined", not throw.
                 if let Expr::Ident(name) = inner.as_ref() {
-                    if self.with_depth > 0 {
+                    if self.with_depth > 0 && !self.declared_inside_with(name) {
                         let ci = self.add_const(Constant::String(name.to_string().into()));
-                        self.emit(Op::LoadNameSafe(ci));
+                        let hint = self.local_hint(name);
+                        self.emit(Op::LoadNameSafe(ci, hint));
                     } else {
                         match self.resolve_name(name) {
                             NameLookup::Local(slot) => {
@@ -4997,7 +5056,7 @@ impl Compiler {
                             name
                         ));
                     }
-                    Expr::Ident(ref name) if self.with_depth > 0 => {
+                    Expr::Ident(ref name) if self.with_depth > 0 && !self.declared_inside_with(name) => {
                         // Inside `with`: delete from with-scope or global scope.
                         let ci = self.add_const(Constant::String(name.clone().into()));
                         self.emit(Op::DeleteName(ci));
@@ -5798,9 +5857,10 @@ impl Compiler {
                     ));
                     return;
                 }
-                let (load, store) = if self.with_depth > 0 {
+                let (load, store) = if self.with_depth > 0 && !self.declared_inside_with(name) {
                     let ci = self.add_const(Constant::String(name.clone().into()));
-                    (Op::LoadName(ci), Op::StoreName(ci))
+                    let hint = self.local_hint(name);
+                    (Op::LoadName(ci, hint), Op::StoreName(ci, hint))
                 } else {
                     match self.resolve_name(name) {
                         NameLookup::Local(slot) if self.scope().locals[slot as usize].mutable => (

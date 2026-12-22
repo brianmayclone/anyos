@@ -23,7 +23,7 @@ macro_rules! opcodes {
 opcodes! {
     LoadConst, LoadEmpty, LoadUndefined, LoadNull, LoadTrue, LoadFalse, Pop, Dup, DupPair,
     LoadLocal, LoadUpdateLocal, InitLocal, StoreLocal, LoadGlobal, LoadName, LoadGlobalSafe,
-    LoadNameSafe, StoreGlobal, StoreGlobalDirect, StoreName, LoadUpvalue, LoadMethodUpvalue, LoadMethodLocal,
+    LoadNameSafe, LoadNameThis, StoreGlobal, StoreGlobalDirect, StoreName, LoadUpvalue, LoadMethodUpvalue, LoadMethodLocal,
     StoreUpvalue, Add, Sub, Mul, Div, Mod, Exp, Neg, Pos, BitAnd, BitOr, BitXor, BitNot, Shl,
     Shr, UShr, Eq, Ne, StrictEq, StrictNe, Lt, Le, Gt, Ge, Not, Jump, JumpIfTrue, JumpIfFalse,
     JumpIfNullish, Call, CallMethod, Return, Closure, GetProp, SetProp, GetPropNamed,
