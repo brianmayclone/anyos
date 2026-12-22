@@ -16,6 +16,8 @@ Find the **edition** you want to run. The same application can have very differe
 
 A portable program can earn **? / ✓**. A working installer can earn **✓ / ✗**. Links lead to test procedures, results or open issues. The [Store catalog](../apps/store/catalog.tsv) describes availability separately. You may need to supply an installer, license or additional runtime.
 
+A [regression run](lxe/everyday-apps.md#regression-run) on 22 December 2026 opened 67 Linux applications again.
+
 The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test records include launch results and remaining UI issues. [Applications inside AVM](avm/everyday-apps.md) run under a guest OS and are counted separately.
 
 ## Linux apps
@@ -27,7 +29,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [0 A.D. 28](https://github.com/brianmayclone/anyos/issues/1185) | Linux · LXE | ? | ✓ | Played [Acropolis Bay](../assets/screenshots/anyos-0ad-lxe.png) and moved a worker with VirGL. [Edge artifacts](https://github.com/brianmayclone/anyos/issues/1327) were reported. |
 | [AirSim Blocks 1.8.1](lxe/vulkan.md#airsim-blocks-on-lxe) | Linux · LXE | ? | ✓ | Switched drone cameras in UE4. The optional Venus driver reached 48 FPS at 800×600 without audio. |
 | [Atril 1.26.0-2+deb12u4](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Displayed a two-page PDF and navigated to the second page. The page counter and color marker matched. |
-| [Audacity](../tests/compat/audacity.py) | Linux · LXE | ✓ | ✓ | Played, cut and exported PCM WAV. [Recording](lxe/cli.md#audacity) remains unverified. The plug-in helper can fault on exit. |
+| [Audacity](../tests/compat/audacity.py) | Linux · LXE | ✓ | ✓ | Played, cut and exported PCM WAV. [Recording](lxe/cli.md#audacity) remains unverified. The helper that checks plug-ins crashes after the start. |
 | [Blender 3.4.1](../tests/compat/blender.py) | Linux · LXE | ✓ | ✓ | Edited a scene and rendered it with Cycles on the CPU. Saved and reopened a scaled cube using [VirGL](https://github.com/brianmayclone/anyos/issues/1995). |
 | [Caja 1.26.1-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file in place and preserved the extension. |
 | [ChatGPT Desktop](https://github.com/brianmayclone/anyos/issues/20) | Linux · LXE | ✓ | ? | Sign-in screen verified. Account access and chat untested. |

@@ -75,6 +75,25 @@ does not invalidate a verified save or extraction.
 | 49 | gnome-sudoku | 802 | 1:43.1-1 | ✓ | ✓ | ✓ | Started an easy puzzle and entered 7. A duplicate in the column was highlighted in red. After 482123770 all nine rows are clear of the Dock. Retest highlighted a duplicate 2 in a row. |
 | 50 | ghex | 207 | 43.1-1 | ✓ | ✓ | ✓ | XInput2 startup failure fixed in 28d5c90d3. Selected the first byte by mouse, changed 73 to 53 in hex, saved via the toolbar and reopened. Both cat and the editor showed Sample. |
 
+## Regression run
+
+On 22 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
+repeated a short check with 67 applications at `e7578b872`: install through
+LXE APT, open, watch for crashes and close. The guests used four KVM vCPUs,
+standard VGA without 3D and 3 GiB or 8 GiB RAM. This does not repeat the
+workflows above.
+
+| Result | Applications |
+|---|---|
+| Works (66) | Atril, Blender, Caja, DB Browser for SQLite, Diffuse, Engrampa, Evince, Eye of GNOME, FeatherPad, feh, File Roller, FileZilla, Firefox ESR, galculator, Geany, gedit, Geeqie, GHex, GIMP, GNOME 2048, GNOME Character Map, GNOME Mines, GNOME Sudoku, Godot, GPicView, gThumb, Inkscape, KCalc, Kdenlive, KiCad, Krita, LibreOffice Calc, LibreOffice Writer, LXImage-Qt, LXTerminal, MATE Calculator, MATE Terminal, Meld, Minetest, Mousepad, MuPDF, NEdit, PCManFM, Pluma, PuTTY, Qalculate!, qiv, qpdfview, QTerminal, Ristretto, rxvt-unicode, Sakura, SciTE, SpeedCrunch, sxiv, Thunar, Thunderbird, Viewnior, Warzone 2100, Xarchiver, Xfce Terminal, Xfe, xloadimage, Xpdf, xterm, Zathura |
+| Works in part (1) | Audacity: the main window opens and responds. The helper that checks plug-ins crashes after the start. |
+| Broken | None |
+
+QTerminal asked for confirmation before closing. Godot, KiCad, Blender,
+Kdenlive, Minetest and MATE Terminal closed without a crash report, but the
+launcher returned status 1. Not covered: 3D acceleration, sound and
+applications outside this list.
+
 ## Editors and archives
 
 Install the three packages together. APT reported 117 new packages including
