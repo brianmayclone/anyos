@@ -2686,8 +2686,12 @@ impl Vm {
                     } else if let Some(setter) = self.find_setter(&obj, &key_str) {
                         let previous_property_name =
                             core::mem::replace(&mut self.current_property_name, key_str.clone());
-                        let _ = self.call_value(&setter, &[val.clone()], obj.clone());
+                        let result = self.call_value(&setter, &[val.clone()], obj.clone());
                         self.current_property_name = previous_property_name;
+                        // A native throw already installed the catch value on the stack.
+                        if matches!(result, JsValue::Empty) {
+                            continue;
+                        }
                         if let Some(exc) = self.last_exception.take() {
                             self.stack.push(val);
                             if !self.handle_exception(exc) {
@@ -3063,7 +3067,11 @@ impl Vm {
                             }
                             // Check for setter (accessor property)
                             if let Some(setter) = self.find_setter(&obj, &private_name) {
-                                let _ = self.call_value(&setter, &[val.clone()], obj.clone());
+                                let result = self.call_value(&setter, &[val.clone()], obj.clone());
+                                // A native throw already installed the catch value on the stack.
+                                if matches!(result, JsValue::Empty) {
+                                    continue;
+                                }
                                 if let Some(exc) = self.last_exception.take() {
                                     self.stack.push(val);
                                     if !self.handle_exception(exc) {
@@ -3090,7 +3098,11 @@ impl Vm {
                             }
                             // Check for setter on prototype
                             if let Some(setter) = self.find_setter(&obj, &private_name) {
-                                let _ = self.call_value(&setter, &[val.clone()], obj.clone());
+                                let result = self.call_value(&setter, &[val.clone()], obj.clone());
+                                // A native throw already installed the catch value on the stack.
+                                if matches!(result, JsValue::Empty) {
+                                    continue;
+                                }
                                 if let Some(exc) = self.last_exception.take() {
                                     self.stack.push(val);
                                     if !self.handle_exception(exc) {
@@ -3173,8 +3185,12 @@ impl Vm {
                         if let Some(setter) = self.find_setter(&obj, &name) {
                             let previous_property_name =
                                 core::mem::replace(&mut self.current_property_name, name.clone());
-                            let _ = self.call_value(&setter, &[val.clone()], obj.clone());
+                            let result = self.call_value(&setter, &[val.clone()], obj.clone());
                             self.current_property_name = previous_property_name;
+                            // A native throw already installed the catch value on the stack.
+                            if matches!(result, JsValue::Empty) {
+                                continue;
+                            }
                             if let Some(exc) = self.last_exception.take() {
                                 self.stack.push(val);
                                 if !self.handle_exception(exc) {

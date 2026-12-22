@@ -173,3 +173,25 @@ fn short_native_calls_timing() {
     times.sort_unstable();
     eprintln!("150000 native calls median {} us", times[4]);
 }
+
+#[test]
+fn caught_native_setters_preserve_the_exception_in_dot_and_index_assignments() {
+    fn reject(vm: &mut libjs::Vm, args: &[libjs::JsValue]) -> libjs::JsValue {
+        vm.throw_native(vm.make_type_error(&args[0].to_js_string()));
+        libjs::JsValue::Undefined
+    }
+    let mut engine = JsEngine::new();
+    engine.set_global("reject", libjs::vm::native_fn("reject", reject));
+    let result = engine.eval(r#"
+        const object = {};
+        Object.defineProperty(object, 'level', {set:reject});
+        function write(key) { object[key] = 27; }
+        let trace = [];
+        try { object.level = 13; trace.push('miss'); }
+        catch (e) { trace.push(e.name, e.message); }
+        try { write('level'); trace.push('miss'); }
+        catch (e) { trace.push(e.name, e.message); }
+        trace.join('/')
+    "#);
+    assert_eq!(result.to_js_string(), "TypeError/13/TypeError/27");
+}
