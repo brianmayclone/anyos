@@ -3751,6 +3751,7 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
     }
     fn justify_content_name(value: libwebview::style::JustifyContent) -> &'static str {
         match value {
+            libwebview::style::JustifyContent::Stretch => "stretch",
             libwebview::style::JustifyContent::FlexStart => "flex-start",
             libwebview::style::JustifyContent::FlexEnd => "flex-end",
             libwebview::style::JustifyContent::Center => "center",
