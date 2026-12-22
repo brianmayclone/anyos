@@ -346,6 +346,7 @@ struct pci_dev *lkpinew_pci_dev(device_t dev)
 	pdev->dev.bsddev = dev;
 	pdev->dev.parent = &linux_root_device;
 	pdev->dev.release = release_pci_dev;
+	pdev->dev.dma_priv = dev; /* only has to be set, addresses are physical */
 	pdev->dev.irq = LINUX_IRQ_INVALID;
 	pdev->vendor = p->vendor;
 	pdev->device = p->device;
@@ -400,7 +401,30 @@ static const struct pci_device_id *match(const struct pci_driver *driver, const 
 	}
 	return NULL;
 }
+/* Drivers register while other parts of the module still start. They get their
+ * devices after all of them. */
+static struct pci_driver *waiting[8];
+static bool started;
+static void probe_devices(struct pci_driver *driver);
+
 int linux_pci_register_driver(struct pci_driver *driver)
+{
+	for (size_t i = 0; !started && i < nitems(waiting); i++) {
+		if (waiting[i] == NULL) {
+			waiting[i] = driver;
+			return 0;
+		}
+	}
+	probe_devices(driver);
+	return 0;
+}
+void bus_probe(void)
+{
+	started = true;
+	for (size_t i = 0; i < nitems(waiting) && waiting[i] != NULL; i++)
+		probe_devices(waiting[i]);
+}
+static void probe_devices(struct pci_driver *driver)
 {
 	int count = 0;
 	for (device_t dev = functions; dev != NULL; dev = dev->next) {
@@ -425,7 +449,6 @@ int linux_pci_register_driver(struct pci_driver *driver)
 		count++;
 	}
 	printf("%s: %d devices\n", driver->name, count);
-	return 0;
 }
 void linux_pci_unregister_driver(struct pci_driver *driver)
 {

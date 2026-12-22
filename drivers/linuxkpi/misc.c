@@ -258,15 +258,23 @@ void make_dev_args_init_impl(struct make_dev_args *args, size_t bytes)
 	memset(args, 0, bytes);
 	args->mda_size = bytes;
 }
+static struct mtx device_lock;
+MTX_SYSINIT(device_lock, &device_lock, "devices", MTX_DEF);
+void dev_lock(void) { mtx_lock(&device_lock); }
+void dev_unlock(void) { mtx_unlock(&device_lock); }
 int make_dev_s(struct make_dev_args *args, struct cdev **out, const char *fmt, ...)
 {
 	va_list ap;
 	*out = malloc(sizeof(**out), M_TEMP, M_WAITOK | M_ZERO);
+	(*out)->si_devsw = args->mda_devsw;
 	(*out)->si_drv1 = args->mda_si_drv1;
 	(*out)->si_drv2 = args->mda_si_drv2;
 	va_start(ap, fmt);
 	vsnprintf((*out)->si_name, sizeof((*out)->si_name), fmt, ap);
 	va_end(ap);
+	dev_lock();
+	LIST_INSERT_HEAD(&args->mda_devsw->d_devs, *out, si_list);
+	dev_unlock();
 	return 0;
 }
 int make_dev_alias_p(int flags, struct cdev **out, struct cdev *of, const char *fmt, ...)
@@ -274,7 +282,14 @@ int make_dev_alias_p(int flags, struct cdev **out, struct cdev *of, const char *
 	*out = malloc(sizeof(**out), M_TEMP, M_WAITOK | M_ZERO);
 	return 0;
 }
-void destroy_dev(struct cdev *dev) { free(dev, M_TEMP); }
+void destroy_dev(struct cdev *dev)
+{
+	dev_lock();
+	if (dev->si_devsw != NULL)
+		LIST_REMOVE(dev, si_list);
+	dev_unlock();
+	free(dev, M_TEMP);
+}
 const char *devtoname(struct cdev *dev) { return dev->si_name; }
 
 /* ---- tasklets ----
@@ -426,6 +441,7 @@ int anyos_module_init(void)
 		}
 		last = next + 1;
 	}
+	bus_probe();
 	printf("linuxkpi: started\n");
 	return 0;
 }

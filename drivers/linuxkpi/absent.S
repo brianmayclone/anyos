@@ -31,8 +31,8 @@
 	absent bus_generic_print_child, bus_generic_resume_child, bus_generic_resume_intr
 	absent bus_generic_suspend_child, bus_generic_suspend_intr, bus_generic_translate_resource
 	absent bus_generic_unmap_resource, bus_null_rescan, cdev_pager_allocate, cfb_copyarea
-	absent cfb_fillrect, cfb_imageblit, cloneuio, cnputc, cnputs, copyinstr, dev2udev, dev_lock
-	absent dev_unlock, eventfd_signal, falloc_caps, fb_deferred_io_mmap, fb_io_read, fb_io_write
+	absent cfb_fillrect, cfb_imageblit, cloneuio, cnputc, cnputs, copyinstr, dev2udev
+	absent eventfd_signal, falloc_caps, fb_deferred_io_mmap, fb_io_read, fb_io_write
 	absent fdclose, fget, fget_unlocked, fgetown, finit, finstall, fiodgname_buf_get_ptr
 	absent framebuffer_alloc, framebuffer_release, freeuio, fsetown, funsetown, getenv_string
 	absent invfo_chmod, invfo_chown, invfo_kqfilter, invfo_rdwr, invfo_sendfile, invfo_truncate
