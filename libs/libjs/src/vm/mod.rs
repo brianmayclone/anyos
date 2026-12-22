@@ -16,6 +16,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Chunk, Constant, Op};
 use crate::value::*;
+use lookup::{inherited_data, Found};
 
 const MAX_ENGINE_LOG_MESSAGES: usize = 128;
 const STEP_CHECK_MASK: u64 = 0x3ff;
@@ -48,6 +49,7 @@ pub mod builtins;
 pub mod call;
 pub mod event_loop;
 mod fusion;
+mod lookup;
 #[cfg(feature = "dispatch-profile")]
 pub mod profile;
 pub mod iter;
@@ -1076,6 +1078,9 @@ impl Vm {
         let holder_shape = holder.borrow().shape_id;
         let ic_table = self.frames[frame_idx].chunk.inline_caches.clone();
         let mut slots = ic_table.borrow_mut();
+        if slots.is_empty() {
+            slots.resize(self.frames[frame_idx].chunk.code.len(), crate::bytecode::PropCache::empty());
+        }
         if let Some(slot) = slots.get_mut(ip) {
             slot.recv_shape = recv_shape;
             slot.holder_shape = holder_shape;
@@ -1782,9 +1787,7 @@ impl Vm {
                         && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
-                            .declared_globals
-                            .iter()
-                            .any(|g| g == &name)
+                            .declared_globals.contains_key(&name)
                     {
                         if name == "e" {
                             let chunk = &self.frames[frame_idx].chunk;
@@ -1815,9 +1818,7 @@ impl Vm {
                         && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
-                            .declared_globals
-                            .iter()
-                            .any(|g| g == &name)
+                            .declared_globals.contains_key(&name)
                     {
                         if name == "e" {
                             let chunk = &self.frames[frame_idx].chunk;
@@ -1932,9 +1933,7 @@ impl Vm {
                         && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
-                            .declared_globals
-                            .iter()
-                            .any(|g| g == &name)
+                            .declared_globals.contains_key(&name)
                     {
                         if name == "e" {
                             let chunk = &self.frames[frame_idx].chunk;
@@ -2767,21 +2766,22 @@ impl Vm {
                         }
                     }
 
-                    // Borrow both the key and cache entry on a hit. Misses
-                    // still take an owned name before calling into user code.
-                    if let JsValue::Object(ref receiver) = obj {
-                        let chunk = &self.frames[frame_idx].chunk;
-                        if let Constant::String(key) = &chunk.constants[name_idx as usize] {
-                            if !Self::is_private_name(key)
-                                && receiver.borrow().internal_tag.as_deref()
-                                    != Some(native_proxy::PROXY_TAG)
-                            {
-                                if let Some(value) = chunk.inline_caches.borrow().get(ip)
-                                    .and_then(|cache| named_data_property(cache, receiver, key, true))
-                                {
+                    if let Constant::String(key) = &self.frames[frame_idx].chunk.constants[name_idx as usize] {
+                        if !Self::is_private_name(key) {
+                            match self.find_named(&obj, key) {
+                                Found::Value(value) => {
                                     self.stack.push(value);
                                     continue;
                                 }
+                                Found::Getter(getter) => {
+                                    let name = key.clone();
+                                    let previous =
+                                        core::mem::replace(&mut self.current_property_name, name);
+                                    self.invoke_function(&getter, &[], obj);
+                                    self.current_property_name = previous;
+                                    continue;
+                                }
+                                Found::Unknown => {}
                             }
                         }
                     }
@@ -2992,19 +2992,8 @@ impl Vm {
                             self.invoke_function(&getter, &[], obj.clone());
                             self.current_property_name = previous_property_name;
                         } else {
-                            // Slow-path lookup that also walks the prototype
-                            // chain so the IC slot can be repopulated for
-                            // future iterations of the same call site.
-                            let (val, holder_opt) = lookup_property_with_holder(o, name.as_str());
-                            if let Some(holder) = holder_opt {
-                                let recv_shape = o.borrow().shape_id;
-                                let holder_shape = holder.borrow().shape_id;
-                                let ic_table = self.frames[frame_idx].chunk.inline_caches.clone();
-                                if let Some(slot) = ic_table.borrow_mut().get_mut(ip) {
-                                    slot.recv_shape = recv_shape;
-                                    slot.holder_shape = holder_shape;
-                                    slot.holder = Some(Rc::downgrade(&holder));
-                                }
+                            let (val, holder) = lookup_property_with_holder(o, name.as_str());
+                            if holder.is_some() {
                                 self.stack.push(val);
                             } else if name == "_DumpException" {
                                 self.stack
@@ -4574,6 +4563,9 @@ impl Vm {
 
     /// `O.[[Get]](key, receiver)`.
     pub fn get_for_receiver(&mut self, obj: &JsValue, key: &str, receiver: &JsValue) -> JsValue {
+        if let Found::Value(value) = self.find_named(obj, key) {
+            return value;
+        }
         if native_proxy::is_proxy(obj) {
             // A direct access reports the proxy itself to its trap.
             return native_proxy::proxy_get_for(self, obj, key, receiver).unwrap_or(JsValue::Undefined);
@@ -5843,37 +5835,7 @@ pub fn lookup_property_with_holder(
     }
 }
 
-/// The receiver lacks an own descriptor. Read the current descriptors
-/// of a short ordinary prototype chain once, including any shadowing
-/// entries added since the last access. No cached negative result survives
-/// a prototype edit. None defers to the complete interpreter path.
-fn inherited_data(receiver: &JsObject, name: &str) -> Option<JsValue> {
-    if receiver.primitive_value.is_some()
-        || name == "_DumpException"
-        || receiver.properties.contains_key("__proto__")
-    {
-        return None;
-    }
-    // A missing receiver prototype may mean an implicit Object.prototype.
-    // Only the end of an explicit chain is an unambiguous negative lookup.
-    fn walk(proto: &RefCell<JsObject>, name: &str, budget: u8) -> Option<JsValue> {
-        let obj = proto.borrow();
-        if obj.internal_tag.is_some() || obj.primitive_value.is_some() {
-            return None;
-        }
-        if let Some(prop) = obj.properties.get(name) {
-            return (!prop.is_accessor()).then(|| prop.value.clone());
-        }
-        match obj.prototype.as_ref() {
-            None => Some(JsValue::Undefined),
-            Some(parent) if budget > 1 => walk(parent, name, budget - 1),
-            _ => None,
-        }
-    }
-    walk(receiver.prototype.as_deref()?, name, 3)
-}
-
-/// Inline-cache fast-path lookup for `Op::GetPropNamed`.
+/// Inline-cache fast-path lookup for global names.
 ///
 /// Given a previously populated [`crate::bytecode::PropCache`] entry, attempts
 /// to satisfy the property read without walking the prototype chain or
@@ -5911,7 +5873,7 @@ pub fn ic_get_prop_named(
     recv: &Rc<RefCell<JsObject>>,
     name: &str,
 ) -> Option<JsValue> {
-    named_data_property(cache, recv, name, false)
+    named_data_property(cache, recv, name)
 }
 
 #[inline]
@@ -5919,7 +5881,6 @@ fn named_data_property(
     cache: &crate::bytecode::PropCache,
     recv: &Rc<RefCell<JsObject>>,
     name: &str,
-    allow_absent: bool,
 ) -> Option<JsValue> {
     let recv_b = recv.borrow();
     // Own data properties don't depend on a cached shape. Reading the
@@ -5930,12 +5891,6 @@ fn named_data_property(
             return None;
         }
         return Some(prop.value.clone());
-    }
-    // Global resolutions must still try window on a miss.
-    if allow_absent && recv_b.internal_tag.is_none() {
-        if let Some(value) = inherited_data(&recv_b, name) {
-            return Some(value);
-        }
     }
     // Receiver does not own the key — fall through to the cached holder.
     if cache.recv_shape == 0 || recv_b.shape_id != cache.recv_shape {

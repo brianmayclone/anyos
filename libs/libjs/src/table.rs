@@ -38,8 +38,9 @@ impl<V> Default for Table<V> {
     }
 }
 
+/// Reuse one hash along a prototype chain, see `Table::get_hashed`.
 #[inline]
-fn hash(key: &str) -> u32 {
+pub(crate) fn hash(key: &str) -> u32 {
     const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
     let bytes = key.as_bytes();
     let mut state = bytes.len() as u64;
@@ -178,6 +179,14 @@ impl<V> Table<V> {
     #[inline]
     pub fn get(&self, key: &str) -> Option<&V> {
         self.find(key).map(|at| &self.entries[at].value)
+    }
+
+    #[inline]
+    pub(crate) fn get_hashed(&self, key: &str, hash: u32) -> Option<&V> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        self.find_hashed(key, hash).map(|at| &self.entries[at].value)
     }
 
     #[inline]

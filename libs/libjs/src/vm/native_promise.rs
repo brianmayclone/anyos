@@ -254,7 +254,7 @@ fn settle_promise(vm: &mut Vm, promise: &JsValue, state: &str, value: &JsValue) 
         }
 
         #[cfg(feature = "host")]
-        if state == "rejected" && std::env::var_os("LIBJS_DEBUG_PROMISE").is_some() {
+        if state == "rejected" && crate::debug_flag!("LIBJS_DEBUG_PROMISE") {
             std::eprintln!("[libjs-debug] promise rejected: {} {}", vm.describe_exception(value),
                 value.get_property("stack").to_js_string());
         }
@@ -400,7 +400,7 @@ fn promise_reaction_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if callback.is_function() {
         #[cfg(feature = "host")]
-        if std::env::var_os("LIBJS_DEBUG_PROMISE").is_some() {
+        if crate::debug_flag!("LIBJS_DEBUG_PROMISE") {
             std::eprintln!("[libjs-debug] promise reaction: {}", callback.get_property("name").to_js_string());
         }
         let result = call_callback(vm, &callback, &[value]);

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+//! One walk along the prototype chain for a named property.
+//!
+//! The complete `[[Get]]` asks for proxies, getters and values one after the
+//! other. Nearly every access ends at an ordinary descriptor, which a single
+//! walk finds and hashes the name only once. Everything exotic is left to
+//! the complete path.
+
+use super::*;
+use crate::table::hash;
+
+pub(super) enum Found {
+    Value(JsValue),
+    /// To be called with the original receiver.
+    Getter(JsValue),
+    /// Use the complete lookup.
+    Unknown,
+}
+
+/// Longer chains still work through the complete lookup.
+const MAX_DEPTH: u32 = 32;
+
+fn descriptor(property: &Property) -> Found {
+    if !property.is_accessor() {
+        return Found::Value(property.value.clone());
+    }
+    match &property.getter {
+        Some(getter) => Found::Getter(getter.clone()),
+        None => Found::Value(JsValue::Undefined),
+    }
+}
+
+/// `plain` tells that no object so far had internal slots. Only then does the
+/// end of the chain prove that the property does not exist.
+fn walk(object: &RefCell<JsObject>, name: &str, hash: u32, plain: bool, depth: u32) -> Found {
+    let object = object.borrow();
+    if object.internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
+        return Found::Unknown;
+    }
+    if let Some(property) = object.properties.get_hashed(name, hash) {
+        return descriptor(property);
+    }
+    let plain = plain && object.internal_tag.is_none() && object.primitive_value.is_none();
+    match &object.prototype {
+        Some(parent) if depth > 1 => walk(parent, name, hash, plain, depth - 1),
+        None if plain => Found::Value(JsValue::Undefined),
+        _ => Found::Unknown,
+    }
+}
+
+/// The property of `receiver` or its prototypes. The receiver itself is
+/// borrowed by the caller.
+fn find_in(receiver: &JsObject, name: &str) -> Found {
+    // Wrapped strings own a length. The debugging hook exists only on reads.
+    if receiver.primitive_value.is_some()
+        || receiver.internal_tag.as_deref() == Some(native_proxy::PROXY_TAG)
+    {
+        return Found::Unknown;
+    }
+    let hash = hash(name);
+    if let Some(property) = receiver.properties.get_hashed(name, hash) {
+        return descriptor(property);
+    }
+    // A missing prototype may stand for an implicit Object.prototype.
+    let Some(parent) = &receiver.prototype else { return Found::Unknown };
+    let found = walk(parent, name, hash, receiver.internal_tag.is_none(), MAX_DEPTH);
+    match found {
+        Found::Value(JsValue::Undefined)
+            if name == "_DumpException" || receiver.properties.contains_key("__proto__") =>
+        {
+            Found::Unknown
+        }
+        found => found,
+    }
+}
+
+/// Class statics keep their accessors under a prefixed name.
+fn has_static_accessor(function: &JsFunction, name: &str) -> bool {
+    const PREFIX: &[u8] = b"__get_";
+    if function.own_props.is_empty() {
+        return false;
+    }
+    let mut key = [0u8; 80];
+    let end = PREFIX.len() + name.len();
+    if end > key.len() {
+        return true;
+    }
+    key[..PREFIX.len()].copy_from_slice(PREFIX);
+    key[PREFIX.len()..end].copy_from_slice(name.as_bytes());
+    core::str::from_utf8(&key[..end]).map_or(true, |key| function.own_props.contains_key(key))
+}
+
+impl Vm {
+    /// Look up a property that is not a private name.
+    pub(super) fn find_named(&self, value: &JsValue, name: &str) -> Found {
+        // Indices may belong to strings, arrays and typed arrays.
+        if name == "length" && !matches!(value, JsValue::Object(_))
+            || name == "__proto__"
+            || name.as_bytes().first().is_none_or(u8::is_ascii_digit)
+        {
+            return Found::Unknown;
+        }
+        match value {
+            JsValue::Object(object) => find_in(&object.borrow(), name),
+            JsValue::Array(array) => {
+                let array = array.borrow();
+                if !array.properties.is_empty() {
+                    if let Some(property) = array.properties.get(name) {
+                        return descriptor(property);
+                    }
+                    if array.properties.contains_key("__proto__") {
+                        return Found::Unknown;
+                    }
+                }
+                walk(&self.array_proto, name, hash(name), true, MAX_DEPTH)
+            }
+            JsValue::String(text) if !text.starts_with("__symbol_") => {
+                walk(&self.string_proto, name, hash(name), false, MAX_DEPTH)
+            }
+            JsValue::Function(function) => {
+                let function = function.borrow();
+                if has_static_accessor(&function, name) {
+                    return Found::Unknown;
+                }
+                if let Some(value) = function.own_props.get(name) {
+                    return Found::Value(value.clone());
+                }
+                if matches!(name, "name" | "prototype") {
+                    return Found::Unknown;
+                }
+                match &function.object_proto {
+                    None => walk(&self.function_proto, name, hash(name), false, MAX_DEPTH),
+                    Some(parent @ JsValue::Function(_)) => self.find_named(parent, name),
+                    Some(_) => Found::Unknown,
+                }
+            }
+            _ => Found::Unknown,
+        }
+    }
+}
+
+/// An own property is already known to be missing. Return the inherited data
+/// property, if an ordinary chain can decide it.
+pub(super) fn inherited_data(receiver: &JsObject, name: &str) -> Option<JsValue> {
+    if name.as_bytes().first().is_none_or(u8::is_ascii_digit) && receiver.internal_tag.is_some() {
+        return None;
+    }
+    match find_in(receiver, name) {
+        Found::Value(value) => Some(value),
+        _ => None,
+    }
+}

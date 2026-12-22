@@ -31,6 +31,17 @@ extern crate alloc;
 /// on the interpreter thread, never via JavaScript-visible bindings.
 pub type StatementHook = alloc::boxed::Box<dyn FnMut(u32, usize) + Send>;
 
+/// Whether a diagnostic environment variable is set. Calls check several of
+/// them, so the environment is searched only once per site.
+#[cfg(feature = "host")]
+#[macro_export]
+macro_rules! debug_flag {
+    ($name:literal) => {{
+        static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SET.get_or_init(|| std::env::var_os($name).is_some())
+    }};
+}
+
 pub mod ast;
 pub mod bytecode;
 pub mod collection;

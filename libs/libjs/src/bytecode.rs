@@ -392,8 +392,8 @@ pub struct Chunk {
     pub code: Vec<Op>,
     /// Per-instruction inline cache slots, one entry per opcode in `code`.
     ///
-    /// Currently only consulted by `Op::GetPropNamed`; other opcodes leave
-    /// their slot in the default empty state.  Stored behind a `RefCell`
+    /// Only `Op::LoadGlobal` uses it, so the table stays empty until a global
+    /// has been resolved in this chunk.  Stored behind a `RefCell`
     /// because the VM mutates entries during execution while the chunk
     /// itself is borrowed immutably from the call frame.
     pub inline_caches: Rc<RefCell<Vec<PropCache>>>,
@@ -445,7 +445,7 @@ pub struct Chunk {
     /// Names declared at global scope (`var`, `let`, `const`, `function`, `class`).
     /// Used by strict-mode `StoreGlobal` to distinguish declared globals from
     /// implicit global assignments (which are ReferenceErrors in strict mode).
-    pub declared_globals: Vec<String>,
+    pub declared_globals: crate::table::Table<()>,
     /// Source line number for each opcode (parallel to `code`).
     /// Used to generate stack traces with line information.
     pub line_map: Vec<u32>,
@@ -483,7 +483,7 @@ impl Chunk {
             upvalue_names: Vec::new(),
             upvalue_mutable: Vec::new(),
             upvalue_starts_tdz: Vec::new(),
-            declared_globals: Vec::new(),
+            declared_globals: crate::table::Table::new(),
             line_map: Vec::new(),
             current_line: 0,
             source: Default::default(),
@@ -502,7 +502,6 @@ impl Chunk {
         let idx = self.code.len();
         self.code.push(op);
         self.line_map.push(self.current_line);
-        self.inline_caches.borrow_mut().push(PropCache::empty());
         idx
     }
 

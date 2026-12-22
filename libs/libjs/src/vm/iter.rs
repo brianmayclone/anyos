@@ -219,7 +219,7 @@ impl Vm {
         // 2. ES2023 §7.4.1: without a callable @@iterator, the value is not iterable.
         let val_str = val.to_js_string();
         #[cfg(feature = "host")]
-        if std::env::var_os("LIBJS_DEBUG_ITER").is_some() {
+        if crate::debug_flag!("LIBJS_DEBUG_ITER") {
             let detail = match val {
                 JsValue::Object(obj) => {
                     let o = obj.borrow();

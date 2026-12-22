@@ -425,7 +425,7 @@ impl Vm {
             return false;
         }
         #[cfg(feature = "host")]
-        if chunk.code.len() > 1000 && std::env::var_os("LIBJS_DEBUG_CALLS").is_some() {
+        if chunk.code.len() > 1000 && crate::debug_flag!("LIBJS_DEBUG_CALLS") {
             return false;
         }
         if let Some((value, steps)) = self.numeric_leaf(chunk, &self.stack[callee_index + 1..]) {
@@ -484,7 +484,7 @@ impl Vm {
         let frame_stack_base = self.frames.last().map(|f| f.stack_base).unwrap_or(0);
         if self.stack.len().saturating_sub(frame_stack_base) < argc + 1 {
             #[cfg(feature = "host")]
-            if std::env::var_os("LIBJS_DEBUG_CALLFUNCTION").is_some() {
+            if crate::debug_flag!("LIBJS_DEBUG_CALLFUNCTION") {
                 let frame = self.frames.last();
                 let ops = frame
                     .map(|f| {
@@ -520,7 +520,7 @@ impl Vm {
         #[cfg(feature = "host")]
         let callee = &self.stack[callee_idx];
         #[cfg(feature = "host")]
-        if std::env::var_os("LIBJS_DEBUG_CALLFUNCTION").is_some()
+        if crate::debug_flag!("LIBJS_DEBUG_CALLFUNCTION")
             && !matches!(callee, JsValue::Function(_))
         {
             let mut ops = alloc::string::String::new();
@@ -594,7 +594,7 @@ impl Vm {
         let callee = self.stack.pop().unwrap();
         let this_val = self.stack.pop().unwrap();
         #[cfg(feature = "host")]
-        if std::env::var_os("LIBJS_DEBUG_CALLMETHOD").is_some()
+        if crate::debug_flag!("LIBJS_DEBUG_CALLMETHOD")
             && !matches!(callee, JsValue::Function(_))
         {
             let stack_tail = self
@@ -751,7 +751,7 @@ impl Vm {
                         }
                         let saved_current_this = core::mem::replace(&mut self.current_this, effective_this.clone());
                         #[cfg(feature = "host")]
-                        if std::env::var_os("LIBJS_DEBUG_CALLS").is_some()
+                        if crate::debug_flag!("LIBJS_DEBUG_CALLS")
                             && chunk.code.len() > 1000
                         {
                             eprintln!(
@@ -942,7 +942,7 @@ impl Vm {
                     alloc::format!("{} is not a function", context.trim())
                 };
                 #[cfg(feature = "host")]
-                if std::env::var_os("LIBJS_DEBUG_NONCALLABLE").is_some() {
+                if crate::debug_flag!("LIBJS_DEBUG_NONCALLABLE") {
                     let stack_tail = self
                         .stack
                         .iter()

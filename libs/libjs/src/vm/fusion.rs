@@ -34,7 +34,7 @@ impl Vm {
                     return None;
                 }
                 let Some(property) = obj.properties.get(key) else {
-                    return super::inherited_data(&obj, key).map(|value| (value, 1));
+                    return super::lookup::inherited_data(&obj, key).map(|value| (value, 1));
                 };
                 if property.is_accessor() {
                     return None;

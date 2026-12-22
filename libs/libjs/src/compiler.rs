@@ -13,6 +13,29 @@ use crate::ast::*;
 use crate::bytecode::{Chunk, Constant, Op, UpvalueRef};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
+use crate::table::Table;
+
+/// Collects declared names once each, in source order. Bundles declare
+/// thousands of variables in one function and need the indexed form.
+trait NameSink {
+    fn add(&mut self, name: &String);
+}
+
+impl NameSink for Vec<String> {
+    fn add(&mut self, name: &String) {
+        if !self.contains(name) {
+            self.push(name.clone());
+        }
+    }
+}
+
+impl NameSink for Table<()> {
+    fn add(&mut self, name: &String) {
+        if !self.contains_key(name) {
+            self.insert(name.clone(), ());
+        }
+    }
+}
 
 /// How a name was resolved during compilation.
 enum NameLookup {
@@ -375,7 +398,7 @@ impl Compiler {
 
         // Collect all names declared at global scope (for strict-mode checks).
         {
-            let mut globals: Vec<String> = Vec::new();
+            let mut globals: Table<()> = Table::new();
             Self::collect_var_names(&program.body, &mut globals, !self.is_strict, true);
             // Also add import/export names and built-in globals.
             for stmt in &program.body {
@@ -384,19 +407,13 @@ impl Compiler {
                         for spec in specifiers {
                             match spec {
                                 crate::ast::ImportSpecifier::Default(name) => {
-                                    if !globals.contains(name) {
-                                        globals.push(name.clone());
-                                    }
+                                    globals.add(name);
                                 }
                                 crate::ast::ImportSpecifier::Named { local, .. } => {
-                                    if !globals.contains(local) {
-                                        globals.push(local.clone());
-                                    }
+                                    globals.add(local);
                                 }
                                 crate::ast::ImportSpecifier::Namespace(name) => {
-                                    if !globals.contains(name) {
-                                        globals.push(name.clone());
-                                    }
+                                    globals.add(name);
                                 }
                             }
                         }
@@ -410,9 +427,7 @@ impl Compiler {
                         }
                     }
                     Stmt::ClassDecl { name, .. } => {
-                        if !globals.contains(name) {
-                            globals.push(name.clone());
-                        }
+                        globals.add(name);
                     }
                     _ => {}
                 }
@@ -424,9 +439,9 @@ impl Compiler {
         // Classic scripts place top-level vars on the global object. Modules
         // keep them in a private module scope.
         {
-            let mut var_names: Vec<String> = Vec::new();
+            let mut var_names: Table<()> = Table::new();
             Self::collect_var_names(&program.body, &mut var_names, !self.is_strict, true);
-            for name in &var_names {
+            for name in var_names.keys() {
                 if self.top_level_bindings_global {
                     let ci = self.add_const(Constant::String(name.clone()));
                     self.emit(Op::DeclareGlobal(ci));
@@ -911,13 +926,13 @@ impl Compiler {
     /// Collect all `var`-declared names from a statement list (for hoisting).
     /// Recurses into blocks, if/else, for, while, switch, try/catch etc.
     /// Does NOT recurse into nested function bodies (they have their own scope).
-    fn collect_var_names(stmts: &[Stmt], out: &mut Vec<String>, sloppy: bool, outer: bool) {
+    fn collect_var_names(stmts: &[Stmt], out: &mut impl NameSink, sloppy: bool, outer: bool) {
         for stmt in stmts {
             Self::collect_var_names_stmt(stmt, out, sloppy, outer);
         }
     }
 
-    fn collect_var_names_stmt(stmt: &Stmt, out: &mut Vec<String>, sloppy: bool, outer: bool) {
+    fn collect_var_names_stmt(stmt: &Stmt, out: &mut impl NameSink, sloppy: bool, outer: bool) {
         match stmt {
             Stmt::VarDecl { kind, decls } if *kind == VarKind::Var => {
                 for decl in decls {
@@ -931,9 +946,7 @@ impl Compiler {
                 is_generator,
                 ..
             } if outer || (sloppy && !*is_async && !*is_generator) => {
-                if !out.contains(name) {
-                    out.push(name.clone());
-                }
+                out.add(name);
             }
             Stmt::Block(stmts) => {
                 Self::collect_var_names(stmts, out, sloppy, false);
@@ -1000,12 +1013,10 @@ impl Compiler {
         }
     }
 
-    fn collect_pattern_names(pattern: &Pattern, out: &mut Vec<String>) {
+    fn collect_pattern_names(pattern: &Pattern, out: &mut impl NameSink) {
         match pattern {
             Pattern::Ident(name) => {
-                if !out.contains(name) {
-                    out.push(name.clone());
-                }
+                out.add(name);
             }
             Pattern::Array(elements) => {
                 for elem in elements {
@@ -3161,9 +3172,9 @@ impl Compiler {
         // reached) resolve them as upvalues instead of globals.
         // `let`/`const` are NOT hoisted this way (they use TDZ semantics).
         {
-            let mut hoisted: Vec<String> = Vec::new();
+            let mut hoisted: Table<()> = Table::new();
             Self::collect_var_names(body, &mut hoisted, !self.is_strict, true);
-            for name in &hoisted {
+            for name in hoisted.keys() {
                 // Only add if not already a local (e.g. param with the same name).
                 if self.scope().resolve_local(name).is_none() {
                     self.scope_mut().add_local(name.clone());
