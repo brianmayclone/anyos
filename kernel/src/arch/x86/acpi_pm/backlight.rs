@@ -4,7 +4,7 @@
 //! driver, the pulse signal of Intel chipsets, the firmware.
 use super::events;
 use crate::{arch::x86::pad_host::DeviceMapping, drivers::pci, sync::spinlock::Spinlock};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[path = "../../../../../drivers/gpu/intel/backlight.rs"]
 mod intel;
@@ -16,6 +16,9 @@ extern "C" {
 const NONE: u32 = u32::MAX;
 static LEVEL: AtomicU32 = AtomicU32::new(NONE);
 static WANTED: AtomicU32 = AtomicU32::new(NONE);
+/// Lowest level that still shows a picture
+const VISIBLE: u32 = 5;
+static IS_DARK: AtomicBool = AtomicBool::new(false);
 
 /// A native graphics driver takes the brightness over. Percent, 0..=100.
 /// Both run on a normal kernel thread and may sleep.
@@ -66,7 +69,9 @@ fn find_intel() -> Option<(Window, intel::Layout)> {
 }
 
 fn read() -> Option<u32> {
-    if let Some(level) = DRIVER.lock().and_then(|d| (d.get)()) {
+    // The driver may sleep, so not under the lock
+    let driver = *DRIVER.lock();
+    if let Some(level) = driver.and_then(|d| (d.get)()) {
         return Some(level);
     }
     if let Some((window, layout)) = &*INTEL.lock() {
@@ -97,9 +102,10 @@ pub(super) fn start() {
 }
 /// On the power worker: carry out what was asked.
 pub(super) fn work() {
-    if REFRESH.swap(0, Ordering::AcqRel) != 0 {
+    if REFRESH.swap(0, Ordering::AcqRel) != 0 && !IS_DARK.load(Ordering::Acquire) {
         LEVEL.store(read().unwrap_or(NONE), Ordering::Release);
     }
+    follow();
     match DARK.swap(0, Ordering::AcqRel) {
         1 => dark(true),
         2 => dark(false),
@@ -110,9 +116,27 @@ pub(super) fn work() {
         LEVEL.store(read().unwrap_or(NONE), Ordering::Release);
     }
 }
+/// A graphics driver changes the level itself when it turns the display on.
+/// Small differences are rounding.
+fn follow() {
+    if IS_DARK.load(Ordering::Acquire) || WANTED.load(Ordering::Acquire) != NONE {
+        return;
+    }
+    let driver = *DRIVER.lock();
+    if let Some(level) = driver.and_then(|d| (d.get)()).filter(|l| *l <= 100) {
+        if get().map_or(true, |known| known.abs_diff(level) > 2) {
+            LEVEL.store(level, Ordering::Release);
+        }
+    }
+}
 /// On the power worker: no light at all, or back to what it was.
 pub(super) fn dark(on: bool) {
+    if on {
+        follow();
+    }
     let Some(level) = get() else { return };
+    let level = level.max(VISIBLE);
+    IS_DARK.store(on, Ordering::Release);
     if DRIVER.lock().is_none() {
         if let Some((window, layout)) = &*INTEL.lock() {
             if on {
@@ -133,7 +157,7 @@ pub(crate) fn set(percent: u32) -> bool {
     if get().is_none() {
         return false;
     }
-    let percent = percent.clamp(5, 100);
+    let percent = percent.clamp(VISIBLE, 100);
     LEVEL.store(percent, Ordering::Release);
     WANTED.store(percent, Ordering::Release);
     events::wake();
