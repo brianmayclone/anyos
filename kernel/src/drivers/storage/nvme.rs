@@ -317,10 +317,20 @@ unsafe fn io_poll_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion
     Some(cqe)
 }
 
+/// A drive may take seconds after long writes or when it leaves a power state.
+/// Other systems wait just as long.
+const IO_TIMEOUT_MS: u64 = 30_000;
+
 unsafe fn io_wait_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion> {
-    for spin in 0..10_000_000usize {
+    // Runs on with interrupts off, unlike the tick counter.
+    let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
+    let start = now();
+    for spin in 0usize.. {
         if let Some(cqe) = io_poll_completion(ctrl) {
             return Some(cqe);
+        }
+        if spin % 1024 == 1023 && now().wrapping_sub(start) >= IO_TIMEOUT_MS {
+            break;
         }
         if spin % 256 == 0 && crate::task::scheduler::current_tid() > 0 {
             crate::task::scheduler::schedule();
@@ -328,7 +338,12 @@ unsafe fn io_wait_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion
             core::hint::spin_loop();
         }
     }
-    crate::serial_verbose_println!("NVMe: I/O command timeout");
+    // The drive could still write to memory that its command names. Stop it
+    // before the caller uses that memory again.
+    AVAILABLE.store(false, Ordering::Release);
+    let config = mmio_read32(ctrl.mmio_base, REG_CC);
+    mmio_write32(ctrl.mmio_base, REG_CC, config & !1);
+    crate::serial_println!("NVMe: no answer for {} s, drive stopped", IO_TIMEOUT_MS / 1000);
     None
 }
 
@@ -342,12 +357,12 @@ unsafe fn io_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<Nvme
     io_submit_nowait(ctrl, cmd);
     loop {
         let cqe = io_wait_completion(ctrl)?;
-        let sc = cqe_status(&cqe);
-        if sc != 0 {
-            crate::serial_verbose_println!("NVMe: I/O error, status={:#06x}", sc);
-            return None;
-        }
         if cqe.command_id == cmd.command_id {
+            let sc = cqe_status(&cqe);
+            if sc != 0 {
+                crate::serial_verbose_println!("NVMe: I/O error, status={:#06x}", sc);
+                return None;
+            }
             return Some(cqe);
         }
         crate::serial_verbose_println!(
@@ -358,25 +373,23 @@ unsafe fn io_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<Nvme
     }
 }
 
+/// Wait for one of the commands. None if the drive is gone, otherwise whether
+/// the command succeeded.
 unsafe fn wait_for_known_completion(
     ctrl: &mut NvmeController,
     inflight: &mut [NvmeInflight; NVME_IO_QUEUE_DEPTH],
-) -> bool {
+) -> Option<bool> {
     loop {
-        let cqe = match io_wait_completion(ctrl) {
-            Some(cqe) => cqe,
-            None => return false,
-        };
+        let cqe = io_wait_completion(ctrl)?;
         let sc = cqe_status(&cqe);
         if sc != 0 {
             crate::serial_verbose_println!("NVMe: queued I/O error, status={:#06x}", sc);
-            return false;
         }
 
         for slot in inflight.iter_mut() {
             if slot.active && slot.command_id == cqe.command_id {
                 slot.active = false;
-                return true;
+                return Some(sc == 0);
             }
         }
 
@@ -611,8 +624,11 @@ unsafe fn queued_direct_transfer(
     let mut remaining = count;
     let batch_limit = NVME_QUEUED_CMD_SECTORS.min(ctrl.max_transfer_sectors);
 
-    while remaining > 0 || outstanding > 0 {
-        while remaining > 0 && outstanding < depth {
+    // After an error nothing new starts, but every command has to end, because
+    // the drive uses the memory of the caller until then.
+    let mut ok = true;
+    while (ok && remaining > 0) || outstanding > 0 {
+        while ok && remaining > 0 && outstanding < depth {
             let slot = match inflight[..depth].iter().position(|s| !s.active) {
                 Some(slot) => slot,
                 None => break,
@@ -621,7 +637,8 @@ unsafe fn queued_direct_transfer(
             let batch = remaining.min(batch_limit);
             let byte_count = batch as usize * ctrl.sector_size as usize;
             if offset + byte_count > len {
-                return false;
+                ok = false;
+                break;
             }
 
             let mut cmd = NvmeCommand::zeroed();
@@ -632,7 +649,8 @@ unsafe fn queued_direct_transfer(
                 ctrl.io_prp_list_phys[slot],
                 ctrl.io_prp_list_virt[slot],
             ) {
-                return false;
+                ok = false;
+                break;
             }
 
             cmd.opcode = opcode;
@@ -658,13 +676,14 @@ unsafe fn queued_direct_transfer(
         if outstanding == 0 {
             break;
         }
-        if !wait_for_known_completion(ctrl, &mut inflight) {
-            return false;
+        match wait_for_known_completion(ctrl, &mut inflight) {
+            Some(done) => ok &= done,
+            None => return false,
         }
         outstanding -= 1;
     }
 
-    true
+    ok
 }
 
 // ── Public API ──────────────────────────────────────
