@@ -45,6 +45,9 @@ use inline::{layout_inline_content, layout_inline_content_with_pseudo};
 #[derive(Clone, PartialEq)]
 pub struct LayoutBox {
     pub node_id: Option<NodeId>,
+    /// The text node a run of glyphs comes from. It is not a box of its
+    /// own, so it stays apart from `node_id`.
+    pub text_node: Option<NodeId>,
     sibling_order: u32,
     pub box_type: BoxType,
     pub x: i32,
@@ -557,6 +560,7 @@ impl LayoutBox {
     pub(super) fn new(node_id: Option<NodeId>, box_type: BoxType) -> Self {
         LayoutBox {
             node_id,
+            text_node: None,
             sibling_order: 0,
             box_type,
             x: 0,

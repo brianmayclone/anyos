@@ -44,31 +44,11 @@ fn opt_str(v: JsValue, default: &str) -> JsValue {
 }
 
 fn promise_resolve_value(vm: &mut Vm, value: JsValue) -> JsValue {
-    let promise_ctor = vm.get_global("Promise");
-    if let JsValue::Function(_) = &promise_ctor {
-        let resolve_fn = vm.get_property_with_proto(&promise_ctor, "resolve");
-        if let JsValue::Function(f) = resolve_fn {
-            let kind = f.borrow().kind.clone();
-            if let libjs::value::FnKind::Native(native) = kind {
-                return native(vm, &[value]);
-            }
-        }
-    }
-    value
+    libjs::vm::native_promise::promise_resolve(vm, &[value])
 }
 
 fn promise_reject_value(vm: &mut Vm, value: JsValue) -> JsValue {
-    let promise_ctor = vm.get_global("Promise");
-    if let JsValue::Function(_) = &promise_ctor {
-        let reject_fn = vm.get_property_with_proto(&promise_ctor, "reject");
-        if let JsValue::Function(f) = reject_fn {
-            let kind = f.borrow().kind.clone();
-            if let libjs::value::FnKind::Native(native) = kind {
-                return native(vm, &[value]);
-            }
-        }
-    }
-    value
+    libjs::vm::native_promise::make_rejected_promise(vm, value)
 }
 
 pub(super) fn illegal_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -268,6 +248,7 @@ pub fn make_window(
     // Leave navigator.serviceWorker absent until registration and worker
     // execution are available. Sites use its presence to select this path.
     // Surf has no embedded PDF viewer or registered browser plug-ins.
+    nav.set_property("javaEnabled".into(), native_fn("javaEnabled", |_, _| JsValue::Bool(false)));
     nav.set_property("pdfViewerEnabled".into(), JsValue::Bool(false));
     for (name, attribute) in [("PluginArray", "plugins"), ("MimeTypeArray", "mimeTypes")] {
         let ctor = make_native_constructor(vm, name, illegal_constructor, None);
@@ -590,8 +571,9 @@ pub fn make_window(
     obj.set(String::from("history"), history);
 
     // Scroll.
-    obj.set(String::from("scrollTo"), native_fn("scrollTo", win_noop));
-    obj.set(String::from("scrollBy"), native_fn("scrollBy", win_noop));
+    obj.set("scroll".into(), native_fn("scroll", super::page_scroll::to));
+    obj.set("scrollTo".into(), native_fn("scrollTo", super::page_scroll::to));
+    obj.set("scrollBy".into(), native_fn("scrollBy", super::page_scroll::by));
 
     // Dialogs.
     obj.set(
@@ -916,6 +898,9 @@ pub fn make_window(
     }
     let node_list_ctor = make_native_constructor(vm, "NodeList", win_dom_ctor, None);
     let html_collection_ctor = make_native_constructor(vm, "HTMLCollection", win_dom_ctor, None);
+    super::lists::install(vm, super::lists::List::Nodes, &node_list_ctor);
+    super::lists::install(vm, super::lists::List::Collection, &html_collection_ctor);
+    vm.named_global = Some(super::lists::named_global);
     let attr_ctor = make_native_constructor(vm, "Attr", win_attr_ctor, node_proto.clone());
     if let JsValue::Function(func) = &attr_ctor {
         if let Some(proto) = func.borrow().prototype.clone() {
@@ -1107,8 +1092,15 @@ pub fn make_window(
     obj.set("CSSStyleDeclaration".into(), super::element::css_declaration_constructor(vm));
     obj.set("CSSStyleSheet".into(), make_native_constructor(vm, "CSSStyleSheet", win_style_sheet_ctor, None));
 
-    obj.set("onhashchange".into(), JsValue::Null);
-    obj.set("onpopstate".into(), JsValue::Null);
+    // GlobalEventHandlers and WindowEventHandlers (HTML, 8.1.8.2).
+    for name in ["abort", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick", "error", "focus",
+        "input", "invalid", "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove",
+        "mouseout", "mouseover", "mouseup", "pointercancel", "pointerdown", "pointermove", "pointerup", "reset", "resize",
+        "scroll", "select", "submit", "wheel", "afterprint", "beforeprint", "beforeunload", "hashchange", "languagechange",
+        "message", "messageerror", "offline", "online", "pagehide", "pageshow", "popstate", "rejectionhandled", "storage",
+        "unhandledrejection", "unload"] {
+        obj.set(alloc::format!("on{name}"), JsValue::Null);
+    }
 
     // Set document.defaultView = window (after creation).
     let win = JsValue::Object(Rc::new(RefCell::new(obj)));

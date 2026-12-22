@@ -626,3 +626,37 @@ fn smooth_element_scroll_reports_position_once_across_worker_handoff() {
     view.execute_js(&[String::from("globalThis.result=seen.join(',');")]);
     assert_eq!(view.js_runtime.engine().vm().get_global("result").to_js_string(), "true/140");
 }
+
+#[test]
+fn scripts_scroll_the_page_and_hear_about_it() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_url("https://site.test/");
+    page.set_html_no_js("<!DOCTYPE html><body style='margin:0'><div style='position:fixed;top:5px;height:9px' id=pin>x</div>\
+        <div style='height:500px'></div><p id='a b' style='margin:0;height:100px'>x</p><a name=old>y</a><div style='height:900px'></div>");
+    page.relayout();
+    page.execute_js(&["const p=document.getElementById('a b'), top=e=>e.getBoundingClientRect().top;\
+        window.addEventListener('scroll',e=>console.log('W',scrollY,e.target===document));\
+        document.addEventListener('scroll',()=>console.log('D',pageYOffset,document.documentElement.scrollTop));\
+        window.report=n=>console.log(n,scrollY,top(p),top(pin));\
+        report('0'); scrollTo(0,200); report('1'); scrollBy({top:50}); report('2'); scrollTo(0,1e6)".into()]);
+    let limit = page.total_height() - 300;
+    assert_eq!(page.take_page_scroll_request(), Some(limit));
+    assert_eq!(page.take_page_scroll_request(), None);
+    page.render_viewport_at(120);
+    page.tick(16);
+    page.execute_js(&["report('3'); p.scrollIntoView({block:'nearest'})".into()]);
+    assert_eq!(page.take_page_scroll_request(), Some(300));
+    page.execute_js(&["p.scrollIntoView({block:'nearest'})".into()]);
+    assert_eq!(page.take_page_scroll_request(), None);
+    for (script, expected) in [
+        ("p.scrollIntoView()", 500), ("p.scrollIntoView(false)", 300), ("p.scrollIntoView({block:'center'})", 400),
+        ("location.hash='#a%20b'", 500), ("location.hash='old'", 602), ("location.hash='top'", 0),
+        ("document.documentElement.scrollTop=70", 70),
+    ] {
+        page.execute_js(&[script.into()]);
+        assert_eq!(page.take_page_scroll_request(), Some(expected), "{script}");
+    }
+    assert!(page.follow_fragment("#a%20b") && !page.follow_fragment("#none"));
+    assert_eq!(page.take_page_scroll_request(), Some(500));
+    assert_eq!(page.js_console().join("|"), "0 0 500 5|1 200 300 5|2 250 250 5|D 120 120|W 120 true|3 120 380 5");
+}

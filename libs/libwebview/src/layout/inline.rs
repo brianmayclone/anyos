@@ -1085,6 +1085,7 @@ fn collect_inline_fragments(
                 .map_or(style.line_height, |parent| parent.line_height)
                 .max(0);
             for frag in &mut out[start_idx..] {
+                frag.layout_box.text_node = Some(node_id);
                 if frag.height > 0 && frag.layout_box.text.is_some() {
                     frag.layout_box.height = frag.height;
                     frag.layout_box.y += (frag.height - advance) / 2;

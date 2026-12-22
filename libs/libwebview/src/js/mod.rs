@@ -30,6 +30,8 @@ use wrappers::Wrappers;
 mod transport;
 mod errors;
 mod images;
+mod lists;
+mod page_scroll;
 mod ready;
 mod webapi;
 pub mod websocket;
@@ -1429,7 +1431,7 @@ pub fn extract_module_specifiers(source: &str) -> Vec<String> {
                 && (i + 6 >= bytes.len() || !is_ident_byte(bytes[i + 6])) =>
             {
                 let mut j = skip_js_ws(bytes, i + 6);
-                if j < bytes.len() && bytes[j] == b'(' {
+                if j < bytes.len() && matches!(bytes[j], b'(' | b'.') {
                     // Dynamic import: runtime-triggered. Do not eagerly
                     // prefetch here; the page-aware scanner below narrows it
                     // to the current route when possible.
@@ -1699,6 +1701,9 @@ pub struct JsRuntime {
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     pub event_listeners: Vec<EventListener>,
     loading: bool,
+    /// Offset of the page in its view, and whether scripts know it.
+    page_scroll: i32,
+    page_scroll_pending: bool,
     document_ready_pending: bool,
     window_load_pending: bool,
     window_load_fired: bool,
@@ -1832,11 +1837,16 @@ impl core::ops::Deref for Geometry {
 }
 
 impl Geometry {
-    fn measure(&mut self, root: &crate::LayoutBox, node_count: usize) {
-        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry) -> (i32, i32) {
+    fn measure(&mut self, root: &crate::LayoutBox, dom: &Dom) {
+        type Fragments = Vec<(usize, [i32; 4], bool)>;
+        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry, inline: &mut Fragments) -> (i32, i32) {
             let fixed = fixed || b.is_fixed;
             let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
             let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
+            let replaced = matches!(b.box_type, crate::layout::BoxType::Inline | crate::layout::BoxType::InlineBlock);
+            if let Some(id) = b.text_node.or(b.node_id.filter(|_| replaced)) {
+                inline.push((id, [x, y, b.width.max(0), b.height.max(0)], fixed));
+            }
             let first = b.node_id.filter(|&id| id < out.rects.len() && out.rects[id].is_none());
             if let Some(id) = first {
                 out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
@@ -1847,7 +1857,7 @@ impl Geometry {
             let (mut sw, mut sh) = (width, height);
             for child in &b.children {
                 let (right, bottom) = visit(child, x.saturating_sub(b.scroll_left),
-                    y.saturating_sub(b.scroll_top), fixed, out);
+                    y.saturating_sub(b.scroll_top), fixed, out, inline);
                 // Extents are local to the unscrolled padding box. A nested
                 // scroller clips its own contents, and fixed layers escape.
                 if !child.is_fixed {
@@ -1867,17 +1877,50 @@ impl Geometry {
                  b.height.max(sh.saturating_add(b.border_top_width)))
             }
         }
+        let node_count = dom.nodes.len();
         let out = &mut self.rects;
         out.clear();
         out.resize(node_count, None);
         self.fixed.clear();
         self.scroll_sizes.clear();
         self.fixed.resize(node_count, false);
-        let (right, bottom) = visit(root, 0, 0, false, self);
+        let mut inline = Vec::new();
+        let (right, bottom) = visit(root, 0, 0, false, self, &mut inline);
+        self.join_fragments(dom, &inline);
         self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
         // The root element's box is the one the layout starts from.
         if let Some(first @ None) = self.rects.first_mut() {
             *first = Some([root.x, root.y, root.width.max(0), root.height.max(0)]);
+        }
+    }
+}
+
+impl Geometry {
+    /// An inline element has no box of its own. It covers what its text and
+    /// its inline descendants cover (CSSOM View, 6: getBoundingClientRect).
+    fn join_fragments(&mut self, dom: &Dom, fragments: &[(usize, [i32; 4], bool)]) {
+        let mut joined = alloc::collections::BTreeSet::new();
+        for &(id, [x, y, w, h], fixed) in fragments {
+            let mut parent = dom.nodes.get(id).and_then(|node| node.parent);
+            while let Some(id) = parent.filter(|&id| id < self.rects.len()) {
+                parent = dom.nodes[id].parent;
+                if self.displays.get(id) == Some(&crate::style::Display::Contents) {
+                    continue;
+                }
+                match &mut self.rects[id] {
+                    Some([left, top, width, height]) if joined.contains(&id) => {
+                        let (right, bottom) = ((*left + *width).max(x + w), (*top + *height).max(y + h));
+                        (*left, *top) = ((*left).min(x), (*top).min(y));
+                        (*width, *height) = (right - *left, bottom - *top);
+                    }
+                    Some(_) => break,
+                    empty => {
+                        *empty = Some([x, y, w, h]);
+                        self.fixed[id] = fixed;
+                        joined.insert(id);
+                    }
+                }
+            }
         }
     }
 }
@@ -1894,7 +1937,7 @@ impl JsRuntime {
         }
     }
 
-    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize, styles: &[crate::style::ComputedStyle], css: Option<Arc<crate::style::PreparedStylesheets>>) {
+    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
         self.intersections.borrow_mut().invalidate();
         let snapshot = Arc::make_mut(&mut self.geometry);
@@ -1907,7 +1950,7 @@ impl JsRuntime {
             pointer_events_none: style.pointer_events == crate::style::PointerEventsVal::None,
             opacity: style.opacity.clamp(0, 255) as u8,
         }));
-        snapshot.measure(root, node_count);
+        snapshot.measure(root, dom);
         snapshot.unboxed_sizes.clear();
         for (id, (rect, style)) in snapshot.rects.iter().zip(styles).enumerate() {
             if rect.is_none() && (style.width.is_some() || style.height.is_some()) {
@@ -1983,6 +2026,8 @@ impl JsRuntime {
             event_listeners: Vec::new(),
             loading: false,
             document_ready_pending: false,
+            page_scroll: 0,
+            page_scroll_pending: false,
             window_load_pending: false,
             window_load_fired: false,
             video_events: Default::default(),
@@ -4046,7 +4091,7 @@ forced: self.forced_turn(),
     pub fn has_pending_js_work(&self) -> bool {
         self.intersections.borrow().dirty || self.xhr_queue().is_some_and(|queue| queue.pending())
             || !self.scroll_events.is_empty()
-            || self.document_ready_pending || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
+            || self.document_ready_pending || self.page_scroll_pending || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
@@ -4254,6 +4299,9 @@ forced: self.forced_turn(),
                 self.dispatch_event(dom, id, "scroll", &EventData::None);
                 fired += 1;
             }
+        }
+        if fired < event_budget && self.deliver_page_scroll(dom) {
+            fired += 1;
         }
         // Share the detached worker's short burst with image completions.
         // Coalescing their DOM writes saves full style and layout passes.

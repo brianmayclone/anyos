@@ -245,6 +245,8 @@ fn navigate_location(vm: &mut Vm, raw: String, replace: bool) -> JsValue {
         raw
     };
     if url.split('#').next() == Some(base) && (url.contains('#') || current.contains('#')) {
+        let fragment = url.split_once('#').map_or("", |(_, text)| text);
+        super::page_scroll::to_fragment(vm, fragment);
         if current == url {
             return JsValue::Undefined;
         }
@@ -423,6 +425,9 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("images"),
         Property::accessor(Some(native_fn("get images", doc_get_images)), None),
     );
+    for name in ["forms", "links", "scripts", "anchors", "embeds", "plugins"] {
+        obj.properties.insert(name.into(), Property::accessor(Some(native_fn(name, doc_get_collection)), None));
+    }
     // cookie — readable; writes are intercepted by doc_property_hook
     obj.set(
         String::from("cookie"),
@@ -711,6 +716,19 @@ fn doc_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     Query::Id(&arg_string(args, 0)).document(vm, false)
 }
 
+/// The collections of HTML, 3.1.5.
+fn doc_get_collection(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let selector = match vm.current_property_name.as_str() {
+        "forms" => "form",
+        "links" => "a[href],area[href]",
+        "scripts" => "script",
+        "anchors" => "a[name]",
+        _ => "embed",
+    };
+    let nodes = Query::Css(selector::Selector::new(selector)).document(vm, true);
+    super::lists::retag(vm, super::lists::List::Collection, nodes)
+}
+
 fn doc_get_images(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     Query::Tag("img").document(vm, true)
 }
@@ -739,8 +757,8 @@ fn doc_element_from_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !(0.0 <= x && x < width && 0.0 <= y && y < height) {
         return JsValue::Null;
     }
-    let x = (x + win.get_property("scrollX").to_number()) as i32;
-    let y = (y + win.get_property("scrollY").to_number()) as i32;
+    let scroll = win.get_property("scrollY").to_number() as i32;
+    let (x, y) = (x as i32, y as i32);
     let Some(bridge) = get_bridge(vm) else { return JsValue::Null };
     let dom = bridge.dom();
     let mut hit = None;
@@ -749,6 +767,7 @@ fn doc_element_from_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             continue;
         }
         let Some(Some([left,top,w,h])) = bridge.geometry.get(id).copied() else { continue };
+        let top = if bridge.geometry.fixed.get(id) == Some(&true) { top } else { top - scroll };
         if left <= x && x < left.saturating_add(w) && top <= y && y < top.saturating_add(h) {
             hit = Some(id);
         }
@@ -768,9 +787,10 @@ fn doc_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
-    Query::simple(&sel)
+    let nodes = Query::simple(&sel)
         .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
-        .document(vm, true)
+        .document(vm, true);
+    super::lists::retag(vm, super::lists::List::Nodes, nodes)
 }
 
 fn doc_write(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {

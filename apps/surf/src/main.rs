@@ -486,6 +486,14 @@ pub(crate) fn start_anim_timer() {
             }
         }
         let st = state();
+        // A script or a fragment asked for another part of the page.
+        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+            if let Some(y) = tab.webview.take_page_scroll_request() {
+                let (x, _) = tab.webview.scroll_view().scroll_offsets();
+                tab.webview.scroll_view().set_scroll_offsets(x, y);
+                st.scroll_render_pending = true;
+            }
+        }
         // An input frame can finish every visible tile before the grace
         // period ends. Still run one settled pass to grow a truncated page,
         // update hit regions and prefetch the next rows.
@@ -1606,6 +1614,12 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
         runtime.queue_document_ready();
         if complete {
             runtime.queue_window_load();
+            let tab = &mut st.tabs[tab_index];
+            let address = tab.current_url.as_ref().map(ui::format_url).unwrap_or_default();
+            if let Some((_, fragment)) = address.split_once('#') {
+                tab.webview.follow_fragment(fragment);
+                ensure_anim_timer();
+            }
         }
         schedule_js_runtime_timer();
     }

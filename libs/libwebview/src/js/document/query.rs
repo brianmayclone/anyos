@@ -1,5 +1,6 @@
 //! Tree-order lookup against committed DOM nodes and pending script edits.
-use super::{element, get_bridge, make_array, selector, Dom, DomMutation, JsValue, Tag, Vec, Vm};
+use super::super::lists::{self, List};
+use super::{element, get_bridge, selector, Dom, DomMutation, JsValue, Tag, Vec, Vm};
 use alloc::collections::BTreeMap;
 
 pub(super) enum Query<'a> {
@@ -93,12 +94,12 @@ impl<'a> Query<'a> {
             });
         }
         if all {
-            make_array(
-                results
-                    .into_iter()
-                    .map(|n| element::make_element(vm, n))
-                    .collect(),
-            )
+            let nodes = results.into_iter().map(|n| element::make_element(vm, n)).collect();
+            let list = match self {
+                Self::Tag(_) | Self::Classes(_) => List::Collection,
+                _ => List::Nodes,
+            };
+            lists::make(vm, list, nodes)
         } else {
             results
                 .first()

@@ -70,6 +70,7 @@ mod thread_slot;
 mod animation;
 pub mod css;
 pub mod dom;
+mod fragment;
 pub mod html;
 pub mod inline_svg;
 pub mod js;
@@ -594,6 +595,7 @@ pub struct WebView {
     /// Cached layout tree for scroll re-renders (avoids full relayout on scroll).
     layout_root: Option<LayoutBox>,
     /// Scroll Y of the last rendered tile (for hysteresis / re-render threshold).
+    page_scroll_request: Option<i32>,
     last_render_scroll_y: i32,
     /// Cached body background color for scroll re-renders.
     bg_color_cached: u32,
@@ -744,6 +746,7 @@ impl WebView {
             keyframes: Vec::new(),
             layout_root: None,
             last_render_scroll_y: 0,
+            page_scroll_request: None,
             bg_color_cached: 0xFFFFFFFF,
             selection_drag: None,
             last_press: (0, 0, 0, 0),
@@ -1593,7 +1596,7 @@ impl WebView {
             state.runtime.record_scroll(id, top, left);
         }
         self.js_runtime = state.runtime;
-        self.js_runtime.intersection_scroll(self.last_render_scroll_y);
+        self.js_runtime.page_scrolled(self.last_render_scroll_y);
         let mut changed = false;
         if !self.js_runtime.mutations.is_empty() {
             self.flush_pending_mutations(&mut state.dom);
@@ -1940,6 +1943,33 @@ impl WebView {
                 self.bg_color_cached,
             )
         }
+    }
+
+    /// The offset a script or a fragment asked for. The host moves its view
+    /// there and renders; the scroll event follows from that.
+    pub fn take_page_scroll_request(&mut self) -> Option<i32> {
+        let limit = (self.total_height_val - self.viewport_height as i32).max(0);
+        self.page_scroll_request.take().map(|y| y.clamp(0, limit))
+    }
+
+    /// Go to a part of the current document. False while a script owns the
+    /// document, or if it has no such part.
+    pub fn follow_fragment(&mut self, fragment: &str) -> bool {
+        fn top_of(bx: &LayoutBox, y: i32, id: usize) -> Option<i32> {
+            let y = if bx.is_fixed { bx.y } else { y + bx.y };
+            if bx.node_id == Some(id) {
+                return Some(y);
+            }
+            bx.children.iter().find_map(|child| top_of(child, y - bx.scroll_top, id))
+        }
+        let Some(dom) = self.dom_val.as_ref() else { return false };
+        let name = fragment::decode(fragment);
+        let top = match fragment::target(dom, &name) {
+            Some(id) => self.layout_root.as_ref().and_then(|root| top_of(root, 0, id)),
+            None => fragment::is_top(&name).then_some(0),
+        };
+        self.page_scroll_request = top.or(self.page_scroll_request);
+        top.is_some()
     }
 
     pub fn has_pending_tiles(&self) -> bool {
@@ -2316,7 +2346,7 @@ impl WebView {
     /// present.  Cache-miss tiles are rasterized incrementally (max 2 per
     /// call).  Returns `true` if there are still pending tiles.
     fn render_viewport(&mut self, scroll_y: i32, scrolling: bool) -> bool {
-        self.js_runtime.intersection_scroll(scroll_y);
+        self.js_runtime.page_scrolled(scroll_y);
         // The display list is stored in the renderer — no layout_root needed
         // for scroll rendering.  We still pass root for API compatibility but
         // render_scroll ignores it (uses the display list instead).
@@ -4326,7 +4356,7 @@ impl WebView {
     /// Extract scroll offset mutations from the pending mutation list and merge
     /// them into `self.scroll_offsets`, optionally scheduling smooth scrolling.
     /// Must be called *before* `apply_mutations` which consumes the mutation vec.
-    fn extract_scroll_offsets(&mut self) {
+    fn extract_scroll_offsets(&mut self, dom: &dom::Dom) {
         #[derive(Clone, Copy)]
         struct ScrollRequest {
             node_id: usize,
@@ -4381,6 +4411,11 @@ impl WebView {
         }
 
         for req in requests {
+            // The page scrolls in its view, not as a box of its own.
+            if req.node_id < dom.nodes.len() && matches!(dom.tag(req.node_id), Some(dom::Tag::Html | dom::Tag::Body)) {
+                self.page_scroll_request = req.top.or(self.page_scroll_request);
+                continue;
+            }
             let (current_top, current_left) = self.current_scroll_offsets_for_node(req.node_id);
             let target_top = req.top.unwrap_or(current_top).max(0);
             let target_left = req.left.unwrap_or(current_left).max(0);
@@ -5618,7 +5653,7 @@ impl WebView {
         };
 
         // A local subtree replacement may have moved following siblings.
-        self.js_runtime.update_geometry(root, dom.nodes.len(), styles, self.prepared_stylesheets.clone());
+        self.js_runtime.update_geometry(root, dom, styles, self.prepared_stylesheets.clone());
 
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
@@ -6034,7 +6069,7 @@ impl WebView {
         if impact != MutationImpact::Paint {
             self.invalidate_image_usage_cache();
         }
-        self.extract_scroll_offsets();
+        self.extract_scroll_offsets(dom);
         let first_new = dom.nodes.len();
         let id_map = self.js_runtime.apply_mutations(dom);
         let impact = if self.deferred_full_layout_pending && self.inserted_dialog(dom, first_new, &pending_mutations) {
@@ -6526,7 +6561,7 @@ impl WebView {
         if !paint {
             debug_assert!(self.headless);
             self.bg_color_cached = resolve_root_background_color(d, &styles);
-            self.js_runtime.update_geometry(&root, d.nodes.len(), &styles, self.prepared_stylesheets.clone());
+            self.js_runtime.update_geometry(&root, d, &styles, self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
             return;
         }
@@ -6613,7 +6648,7 @@ impl WebView {
             debug_heap_pos()
         );
 
-        self.js_runtime.update_geometry(&root, d.nodes.len(), &styles, self.prepared_stylesheets.clone());
+        self.js_runtime.update_geometry(&root, d, &styles, self.prepared_stylesheets.clone());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
     }

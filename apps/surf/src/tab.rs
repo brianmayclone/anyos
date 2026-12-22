@@ -746,9 +746,34 @@ pub(crate) fn navigate(url_str: &str) {
     navigate_with_history(url_str, false);
 }
 
+/// Stay in the document if only the fragment differs (HTML, 7.4.2.3.3).
+fn follow_fragment(tab: &mut TabState, target: &str) -> bool {
+    let Some((base, fragment)) = target.split_once('#') else { return false };
+    let Some(current) = tab.current_url.as_ref().map(crate::ui::format_url) else { return false };
+    if tab.is_loading || tab.js_worker_busy || current.split('#').next() != Some(base) {
+        return false;
+    }
+    // The script side also updates location and reports the change.
+    let mut script = String::from("location.hash='#");
+    for c in fragment.chars() {
+        match c {
+            '\'' | '\\' | '\n' | '\r' => script.push_str(&alloc::format!("\\x{:02x}", c as u32)),
+            _ => script.push(c),
+        }
+    }
+    script.push('\'');
+    tab.webview.execute_js(&[script]);
+    tab.webview.follow_fragment(fragment);
+    true
+}
+
 pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
+    if follow_fragment(&mut st.tabs[st.active_tab], url_str) {
+        crate::ensure_anim_timer();
+        return;
+    }
     crate::surf_log!("[surf] navigating to: {}", url_str);
     crate::resize_active_webview_now();
 

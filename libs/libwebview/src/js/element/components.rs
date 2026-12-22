@@ -270,7 +270,10 @@ pub(in crate::js) fn query_fragment(vm: &mut Vm, selector: &str, all: bool) -> J
         let id = this_node_id(vm);
         return if all {
             let ids = super::find_descendants_matching(vm, id, selector);
-            make_array(ids.into_iter().map(|id| make_element(vm, id)).collect())
+            {
+                let nodes = ids.into_iter().map(|id| make_element(vm, id)).collect();
+                crate::js::lists::make(vm, crate::js::lists::List::Nodes, nodes)
+            }
         } else {
             super::find_first_descendant_matching(vm, id, selector)
                 .map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)

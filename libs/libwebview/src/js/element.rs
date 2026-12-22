@@ -16,6 +16,7 @@ use libjs::Vm;
 mod dialog;
 pub(super) use dialog::{cancel_dialog, finish_dialog_form};
 use super::classlist;
+use super::lists::List;
 use super::selector;
 use super::{
     arg_string, dataset_property_hook, dom_property_hook, get_bridge, make_array,
@@ -125,7 +126,7 @@ pub fn populate_element_prototype(proto: &JsValue) {
     if let JsValue::Object(o) = proto {
         install_element_views(&mut o.borrow_mut());
     }
-    proto.set_property("scrollIntoView".into(), native_fn("scrollIntoView", el_noop));
+    proto.set_property("scrollIntoView".into(), native_fn("scrollIntoView", super::page_scroll::into_view));
     proto.set_property("setTextContent".into(), native_fn("setTextContent", el_set_text_content));
     proto.set_property("setInnerHTML".into(), native_fn("setInnerHTML", el_set_inner_html));
     proto.set_property("setStyle".into(), native_fn("setStyle", el_set_style));
@@ -462,8 +463,8 @@ pub(super) fn ensure_children(vm: &mut Vm, parent: &JsValue) {
         ("lastChild", nodes.last().cloned().unwrap_or(JsValue::Null)),
         ("firstElementChild", elements.first().cloned().unwrap_or(JsValue::Null)),
         ("lastElementChild", elements.last().cloned().unwrap_or(JsValue::Null)),
-        ("children", make_array(elements)),
-        ("childNodes", make_array(nodes)),
+        ("children", super::lists::make(vm, List::Collection, elements)),
+        ("childNodes", super::lists::make(vm, List::Nodes, nodes)),
     ] {
         obj.properties.insert(name.into(), Property::hidden(value));
     }
@@ -701,7 +702,7 @@ fn install_direct_node_methods(obj: &mut JsObject) {
     obj.set(String::from("click"), native_fn("click", el_click));
     obj.set(
         String::from("scrollIntoView"),
-        native_fn("scrollIntoView", el_noop),
+        native_fn("scrollIntoView", super::page_scroll::into_view),
     );
     obj.set(
         String::from("scrollTo"),
@@ -2225,6 +2226,8 @@ fn make_synthetic_iframe_context(vm: &mut Vm, srcdoc: &str) -> (JsValue, JsValue
         String::from("getComputedStyle"),
         native_fn("getComputedStyle", iframe_get_computed_style),
     );
+    // Nobody listens in the initial document yet.
+    window.set_property("postMessage".into(), native_fn("postMessage", |_, _| JsValue::Undefined));
     for key in [
         "Event",
         "MouseEvent",
@@ -3564,27 +3567,30 @@ fn el_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn el_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
     if sel.is_empty() {
-        return make_array(Vec::new());
+        return super::lists::make(vm, List::Nodes, Vec::new());
     }
     let root_id = this_node_id(vm);
     if root_id != -9999 {
         let ids = find_descendants_matching(vm, root_id, &sel);
         let elements: Vec<JsValue> = ids.iter().map(|&id| make_element(vm, id)).collect();
-        return make_array(elements);
+        return super::lists::make(vm, List::Nodes, elements);
     } else if let Some(bridge) = get_bridge(vm) {
         let dom = bridge.dom();
         let ids = selector::find_all(dom, &sel);
         let elements: Vec<JsValue> = ids.iter().map(|&id| make_element(vm, id as i64)).collect();
-        return make_array(elements);
+        return super::lists::make(vm, List::Nodes, elements);
     }
-    make_array(Vec::new())
+    super::lists::make(vm, List::Nodes, Vec::new())
 }
 
 fn el_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = arg_string(args, 0);
     let root = this_node_id(vm);
     let ids = find_descendants(vm, root, ElementQuery::Tag(&name), false);
-    make_array(ids.into_iter().map(|id| make_element(vm, id)).collect())
+    {
+        let nodes = ids.into_iter().map(|id| make_element(vm, id)).collect();
+        super::lists::make(vm, List::Collection, nodes)
+    }
 }
 
 pub(super) fn find_first_descendant_matching(vm: &mut Vm, root_id: i64, sel: &str) -> Option<i64> {
@@ -3683,7 +3689,8 @@ fn el_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let classes = arg_string(args, 0);
     let root = this_node_id(vm);
     let ids = find_descendants(vm, root, ElementQuery::Classes(&classes), false);
-    make_array(ids.into_iter().map(|id| make_element(vm, id)).collect())
+    let nodes = ids.into_iter().map(|id| make_element(vm, id)).collect();
+    super::lists::make(vm, List::Collection, nodes)
 }
 
 // ── Tree manipulation ──
@@ -4092,8 +4099,11 @@ pub(super) fn install_node_defaults(obj: &mut JsObject, document: JsValue) {
 
 fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let rect = JsValue::new_object();
-    let (top, left, width, height) = if let Some([x, y, w, h]) = committed_rect(vm, this_node_id(vm)) {
-        (y as f64, x as f64, w as f64, h as f64)
+    let id = this_node_id(vm);
+    let (top, left, width, height) = if let Some([x, y, w, h]) = committed_rect(vm, id) {
+        // Client coordinates start at the visible part of the page.
+        let scroll = if super::page_scroll::is_fixed(vm, id) { 0. } else { super::page_scroll::offset(vm) };
+        (y as f64 - scroll, x as f64, w as f64, h as f64)
     } else if let Some((w, h)) = detached_text_size(&vm.current_this) {
         (0.0, 0.0, w, h)
     } else if let Some([w, h]) = {

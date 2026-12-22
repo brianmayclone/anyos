@@ -243,7 +243,7 @@ impl DomBridge {
         let layout =
             crate::layout::layout(&dom, &styles, &mut pseudo, w, h, &crate::ImageCache::new());
         let mut geometry = super::Geometry::default();
-        geometry.measure(&layout, dom.nodes.len());
+        geometry.measure(&layout, &dom);
         let start = map[&root];
         for (original, copy) in map {
             if copy >= start {

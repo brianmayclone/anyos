@@ -2370,8 +2370,8 @@ fn main() {
         if let Some(url) = navigate_to.take() {
             // Handle #anchor links — just scroll to the anchor position.
             if url.starts_with('#') {
-                // TODO: resolve anchor position and set scroll_y
                 eprintln!("[nav] anchor: {}", url);
+                wv.follow_fragment(&url);
             } else {
                 let abs = resolve_url(&current_url, &url);
                 eprintln!("[nav] navigating to: {}", abs);
@@ -2401,6 +2401,10 @@ fn main() {
         }
 
         // ── Scroll ──────────────────────────────────────────────────────
+        if let Some(y) = wv.take_page_scroll_request() {
+            scroll_y = y;
+            needs_redraw = true;
+        }
         if let Some(scroll) = window.get_scroll_wheel() {
             let delta = -(scroll.1 as i32) * 40;
             scroll_y = (scroll_y + delta).max(0);

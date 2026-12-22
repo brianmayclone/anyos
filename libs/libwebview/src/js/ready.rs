@@ -55,10 +55,10 @@ pub(super) fn run_now(vm: &mut Vm, callback: &JsValue, event: &str, on_window: b
     true
 }
 
-fn deliver(vm: &mut Vm, name: &str) {
+pub(super) fn deliver(vm: &mut Vm, name: &str) {
     let document = vm.get_global("document");
     let window = vm.get_global("window");
-    let bubbles = name == "DOMContentLoaded";
+    let bubbles = matches!(name, "DOMContentLoaded" | "scroll");
     let event = build_event_object(vm, name, &EventData::None, document.clone(), bubbles, false);
     if let (JsValue::Object(object), JsValue::Function(constructor)) = (&event, vm.get_global("Event")) {
         object.borrow_mut().prototype = constructor.borrow().prototype.clone();
