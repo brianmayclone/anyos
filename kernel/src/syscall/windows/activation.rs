@@ -1,11 +1,26 @@
-//! Local COM activation and running items. Only keys, tickets and HRESULTs
+//! Local COM activation and running items. Only keys, tickets, status and bounded messages
 //! cross address spaces. All application callbacks stay on the owner STA.
 #[cfg(not(test))]
 use super::{current_process_pd, Spinlock};
 #[cfg(not(test))]
 use crate::task::scheduler::{current_thread_gid, current_thread_uid, current_tid};
 #[cfg(not(test))]
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
+#[cfg(test)]
+use std::sync::Arc;
+
+const MAX_PAYLOAD: usize = 16 * 1024;
+const INVALID_ARG: u32 = 0x80070057;
+const TOO_SMALL: u32 = 0x8007007a;
+
+// One request/reply per acquired item at a time. No address or kernel
+// handle interpretation. At most 256 slots hold a 16 KiB payload each.
+enum Exchange {
+    Idle,
+    Queued(Arc<[u8]>),
+    Processing,
+    Replied(Arc<[u8]>),
+}
 
 const OFFLINE: u32 = 0x80010108;
 const UNREGISTERED: u32 = 0x80040154;
@@ -45,6 +60,7 @@ struct Slot {
     server: Peer,
     client: Option<Peer>,
     phase: Phase,
+    exchange: Exchange,
 }
 impl Slot {
     fn no_owner_reference(&self) -> bool {
@@ -74,6 +90,7 @@ impl Broker {
                     return false;
                 }
                 s.phase = Phase::Dropped;
+                s.exchange = Exchange::Idle;
             }
             true
         });
@@ -91,6 +108,7 @@ impl Broker {
         self.seq += 1;
         self.slots.push(Slot {
             key,
+            exchange: Exchange::Idle,
             ticket: self.seq,
             server: p,
             client,
@@ -142,6 +160,68 @@ impl Broker {
         }
         self.insert(s.server, Key::Lookup(s.ticket), Some(p))
     }
+    fn channel(&mut self, p: Peer, op: u32, ticket: u32) -> Result<&mut Exchange, u32> {
+        self.slots
+            .iter_mut()
+            .find(|s| {
+                s.ticket == ticket
+                    && matches!(s.key, Key::Lookup(_))
+                    && s.phase == Phase::Ready(0)
+                    && match op {
+                        13 | 16 => s.client == Some(p),
+                        14 | 15 => s.server == p,
+                        _ => false,
+                    }
+            })
+            .map(|s| &mut s.exchange)
+            .ok_or(OFFLINE)
+    }
+
+    fn send(&mut self, p: Peer, op: u32, ticket: u32, packet: Arc<[u8]>) -> u32 {
+        if packet.len() <= 4
+            || packet.len() > MAX_PAYLOAD + 4
+            || packet[..4] != ((packet.len() - 4) as u32).to_le_bytes()
+        {
+            return INVALID_ARG;
+        }
+        let Ok(channel) = self.channel(p, op, ticket) else {
+            return OFFLINE;
+        };
+        *channel = match (op, &*channel) {
+            (13, Exchange::Idle) => Exchange::Queued(packet),
+            (15, Exchange::Processing) => Exchange::Replied(packet),
+            _ => return 0x80010001, // RPC_E_CALL_REJECTED
+        };
+        0
+    }
+
+    // Pin the packet across a fallible copyout. Failed reads leave the
+    // packet available to retry. Never touch userspace under the BUS lock.
+    fn peek(&mut self, p: Peer, op: u32, ticket: u32, capacity: usize) -> Result<Arc<[u8]>, u32> {
+        match (op, self.channel(p, op, ticket)?) {
+            (14, Exchange::Queued(packet)) | (16, Exchange::Replied(packet)) => {
+                if packet.len() - 4 > capacity {
+                    Err(TOO_SMALL)
+                } else {
+                    Ok(packet.clone())
+                }
+            }
+            _ => Err(PENDING),
+        }
+    }
+
+    fn consume(&mut self, p: Peer, op: u32, ticket: u32, packet: &Arc<[u8]>) -> u32 {
+        let Ok(channel) = self.channel(p, op, ticket) else {
+            return OFFLINE;
+        };
+        *channel = match (op, &*channel) {
+            (14, Exchange::Queued(current)) if Arc::ptr_eq(current, packet) => Exchange::Processing,
+            (16, Exchange::Replied(current)) if Arc::ptr_eq(current, packet) => Exchange::Idle,
+            _ => return OFFLINE,
+        };
+        0
+    }
+
     fn command(&mut self, p: Peer, op: u32, ticket: u32, hr: u32) -> u32 {
         let Some(i) = self.slots.iter().position(|s| s.ticket == ticket) else {
             return OFFLINE;
@@ -218,6 +298,7 @@ impl Broker {
                         return 0;
                     }
                     s.phase = Phase::Dropped;
+                    s.exchange = Exchange::Idle;
                     return 0;
                 }
                 _ => (),
@@ -243,6 +324,36 @@ pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
         uid: current_thread_uid(),
         gid: current_thread_gid(),
     };
+    // 13 submit, 14 fetch request, 15 reply, 16 fetch reply. The third
+    // argument is the ticket. arg points at a LE u32 byte count (capacity
+    // on fetch) followed by the payload. On timeout, drop via 7 and acquire
+    // a new lease so a late reply cannot reach a subsequent call.
+    if matches!(op, 13..=16) {
+        use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+        const BAD_PTR: u32 = 0x80004003;
+        let Some(header) = copy_user_bytes(arg, 4, 4) else {
+            return BAD_PTR;
+        };
+        let count = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        if count == 0 || count > MAX_PAYLOAD {
+            return INVALID_ARG;
+        }
+        if op == 13 || op == 15 {
+            let Some(data) = copy_user_bytes(arg, count + 4, MAX_PAYLOAD + 4) else {
+                return BAD_PTR;
+            };
+            let packet = Arc::from(data);
+            return BUS.lock().send(p, op, hr, packet);
+        }
+        let packet = match BUS.lock().peek(p, op, hr, count) {
+            Ok(packet) => packet,
+            Err(status) => return status,
+        };
+        if !copy_to_user_bytes(arg, &packet, count + 4) {
+            return BAD_PTR;
+        }
+        return BUS.lock().consume(p, op, hr, &packet);
+    }
     if matches!(op, 9..=11) {
         let Some(name) = crate::syscall::handlers::helpers::copy_user_bytes(arg, hr as usize, 512)
         else {
@@ -400,5 +511,130 @@ mod running_tests {
         assert_eq!(b.command(STA, 4, ticket, 0), OFFLINE);
         b.cleanup(STA.pd);
         assert!(b.slots.is_empty());
+    }
+
+    fn lease(b: &mut Broker) -> u32 {
+        let key = b.item(STA, 9, vec![1, 0]);
+        let ticket = b.item(CLIENT, 10, vec![1, 0]);
+        assert_eq!(b.command(STA, 12, key, 0), ticket);
+        assert_eq!(b.command(STA, 4, ticket, 0), 0);
+        assert_eq!(b.command(STA, 5, key, 0), 0);
+        ticket
+    }
+    fn packet(len: usize) -> Arc<[u8]> {
+        let mut bytes = vec![37; len + 4];
+        bytes[..4].copy_from_slice(&(len as u32).to_le_bytes());
+        bytes.into()
+    }
+
+    #[test]
+    fn bounded_single_call_and_retry_after_failed_copyout() {
+        let mut b = Broker::new();
+        let ticket = lease(&mut b);
+        for bad in [
+            packet(0),
+            packet(MAX_PAYLOAD + 1),
+            Arc::from(vec![2, 0, 0, 0, 1]),
+        ] {
+            assert_eq!(b.send(CLIENT, 13, ticket, bad), INVALID_ARG);
+        }
+        let call = packet(MAX_PAYLOAD);
+        let reply = packet(7);
+        assert_eq!(b.peek(STA, 14, ticket, 4), Err(PENDING));
+        assert_eq!(b.send(CLIENT, 13, ticket, call.clone()), 0);
+        assert_eq!(b.peek(STA, 14, ticket, 8), Err(TOO_SMALL));
+        assert_ne!(b.send(STA, 15, ticket, reply.clone()), 0);
+        let held = b.peek(STA, 14, ticket, MAX_PAYLOAD).unwrap();
+        assert_eq!(held, call);
+        assert_eq!(b.peek(STA, 14, ticket, MAX_PAYLOAD).unwrap(), held);
+        assert_eq!(b.consume(STA, 14, ticket, &held), 0);
+        assert_eq!(b.consume(STA, 14, ticket, &held), OFFLINE);
+        assert_eq!(b.peek(CLIENT, 16, ticket, 8), Err(PENDING));
+        assert_ne!(b.send(CLIENT, 13, ticket, call.clone()), 0);
+        assert_eq!(b.send(STA, 15, ticket, reply.clone()), 0);
+        assert_ne!(b.send(STA, 15, ticket, reply.clone()), 0);
+        assert_ne!(b.send(CLIENT, 13, ticket, call.clone()), 0);
+        let got = b.peek(CLIENT, 16, ticket, 7).unwrap();
+        assert_eq!(got, reply);
+        assert_eq!(b.consume(CLIENT, 16, ticket, &got), 0);
+        assert_eq!(b.send(CLIENT, 13, ticket, packet(MAX_PAYLOAD)), 0);
+        assert_eq!(b.consume(STA, 14, ticket, &held), OFFLINE);
+    }
+
+    #[test]
+    fn exchange_requires_active_rot_lease_and_exact_sta_peers() {
+        let mut b = Broker::new();
+        let ticket = lease(&mut b);
+        let other = b.publish(STA, [5; 16]);
+        assert_eq!(b.send(CLIENT, 13, other, packet(4)), OFFLINE);
+        let pending = b.item(STA, 9, vec![2, 0]);
+        let waiting = b.item(CLIENT, 10, vec![2, 0]);
+        assert_eq!(b.send(CLIENT, 13, waiting, packet(4)), OFFLINE);
+        assert_eq!(b.command(STA, 12, pending, 0), waiting);
+        assert_eq!(b.command(STA, 4, waiting, 0x80004002), 0);
+        assert_eq!(b.send(CLIENT, 13, waiting, packet(4)), OFFLINE);
+        for wrong in [
+            STA,
+            Peer { pd: 0, ..CLIENT },
+            Peer { tid: 0, ..CLIENT },
+            Peer { uid: 0, ..CLIENT },
+            Peer { gid: 0, ..CLIENT },
+        ] {
+            assert_eq!(b.send(wrong, 13, ticket, packet(4)), OFFLINE);
+            assert_eq!(b.peek(wrong, 16, ticket, 4), Err(OFFLINE));
+        }
+        assert_eq!(b.send(CLIENT, 13, ticket, packet(4)), 0);
+        for wrong in [
+            CLIENT,
+            Peer { pd: 0, ..STA },
+            Peer { tid: 0, ..STA },
+            Peer { uid: 0, ..STA },
+            Peer { gid: 0, ..STA },
+        ] {
+            assert_eq!(b.send(wrong, 15, ticket, packet(4)), OFFLINE);
+            assert_eq!(b.peek(wrong, 14, ticket, 4), Err(OFFLINE));
+        }
+    }
+
+    #[test]
+    fn timed_out_lease_cannot_deliver_a_late_reply() {
+        for exited in [false, true] {
+            let mut b = Broker::new();
+            let ticket = lease(&mut b);
+            assert_eq!(b.send(CLIENT, 13, ticket, packet(4)), 0);
+            let held = b.peek(STA, 14, ticket, 4).unwrap();
+            assert_eq!(b.consume(STA, 14, ticket, &held), 0);
+            if exited {
+                b.cleanup(CLIENT.pd);
+            } else {
+                assert_eq!(b.command(CLIENT, 7, ticket, 0), 0);
+            }
+            let next = lease(&mut b);
+            assert_ne!(next, ticket);
+            assert_eq!(b.send(STA, 15, ticket, packet(4)), OFFLINE);
+            assert_eq!(b.peek(CLIENT, 16, next, 4), Err(PENDING));
+            assert_eq!(b.command(STA, 3, ticket, 0), 2);
+            assert_eq!(b.command(STA, 5, ticket, 0), 0);
+        }
+    }
+
+    #[test]
+    fn server_exit_invalidates_requests_and_inflight_fetches() {
+        for stage in 0..3 {
+            let mut b = Broker::new();
+            let ticket = lease(&mut b);
+            assert_eq!(b.send(CLIENT, 13, ticket, packet(4)), 0);
+            let held = b.peek(STA, 14, ticket, 4).unwrap();
+            if stage > 0 {
+                assert_eq!(b.consume(STA, 14, ticket, &held), 0);
+            }
+            if stage > 1 {
+                assert_eq!(b.send(STA, 15, ticket, packet(8)), 0);
+            }
+            b.cleanup(STA.pd);
+            assert!(b.slots.is_empty());
+            assert_eq!(b.consume(STA, 14, ticket, &held), OFFLINE);
+            assert_eq!(b.peek(CLIENT, 16, ticket, 8), Err(OFFLINE));
+        }
     }
 }

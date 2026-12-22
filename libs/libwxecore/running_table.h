@@ -73,7 +73,7 @@ static u32 rot_remote(LocalMoniker *name, Object **out) {
         local_call(7, ticket, 0);
         return 0x8007000e;
     }
-    *p = (LocalProxy){{&vt}, ticket, 1, 0};
+    *p = (LocalProxy){{&vt}, ticket, 1, 0, 1};
     return proxy_wait(p, (void **)out);
 }
 
@@ -130,6 +130,29 @@ static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
     }
 }
 
+// Poll an acquired lease from the owner STA, outside the COM lock.
+// 0 idle, 1 processed, 2 disconnected (including oversized requests).
+static u32 rot_dispatch(RotLease held) {
+    LocalQuery request = {.size = sizeof(LocalQuery) - 4};
+    u32 hr = local_call(14, U(&request), held.ticket);
+    if (hr == 0x8000000a) return 0;
+    if (hr) return 2;
+    LocalResult reply = {sizeof(LocalResult) - 4, INVALID_ARG};
+    if (request.size == sizeof(LocalQuery) - 4 && request.operation == LOCAL_QUERY) {
+        Object *result = NULL;
+        // A callback may disconnect the lease or uninitialize the STA.
+        held.obj->vt->add_ref(held.obj);
+        hr = held.obj->vt->query(held.obj, &request.iid, (void **)&result);
+        if (!(hr >> 31)) {
+            if (result) result->vt->release(result);
+            else hr = 0x80004002;
+        }
+        held.obj->vt->release(held.obj);
+        reply.status = hr;
+    }
+    return local_call(15, U(&reply), held.ticket) ? 2 : 1;
+}
+
 static int rot_release_clients(u32 apt, u32 owner) {
     int handled = 0;
     enter();
@@ -137,9 +160,10 @@ static int rot_release_clients(u32 apt, u32 owner) {
         RotLease held = leases[i];
         if (!held.ticket || held.apt != apt || held.owner != owner) continue;
         leave();
-        u32 action = local_call(3, held.ticket, 0);
+        u32 action = rot_dispatch(held);
+        if (action) handled = 1;
         enter();
-        if (!action || leases[i].ticket != held.ticket) continue;
+        if (action != 2 || leases[i].ticket != held.ticket) continue;
         leases[i] = (RotLease){0};
         __atomic_sub_fetch(&rot_count, 1, __ATOMIC_RELAXED);
         leave();

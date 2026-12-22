@@ -26,6 +26,8 @@ struct Obj {
 static const GUID cls = {
     0x407d2230, 0x432d, 0x48cb, {0xac, 0x1e, 0x65, 0x74, 0x7a, 0x18, 0xed, 0x4c}};
 static const GUID unknown = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
+static const GUID rejected = {0x452a2071, 0x69ea, 0x42c8, {1,2,3,4,5,6,7,8}};
+static const GUID unmarshalable = {0x452a2072, 0x69ea, 0x42c8, {1,2,3,4,5,6,7,8}};
 static const GUID factory = {1, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
 enum { CLSCTX_LOCAL_SERVER = 4, REGCLS_SINGLEUSE = 0, COINIT_APARTMENTTHREADED = 2 };
 // Exercise pure local, INPROC_SERVER | LOCAL_SERVER, CLSCTX_SERVER and CLSCTX_ALL.
@@ -89,6 +91,8 @@ static U inspect_item(void) {
         if (hr || !o) return hr ? hr : 33;
         if (o->v->query(o, &unknown, &identity) || o != identity) return 34;
         identity->v->release(identity);
+        if (o->v->query(o, &rejected, &identity) != 0x80070005 || identity) return 56;
+        if (o->v->query(o, &unmarshalable, &identity) != 0x80004002 || identity) return 57;
         o->v->release(o);
     }
     item->v->release(item);
@@ -144,7 +148,7 @@ API U CoDisconnectObject(Obj *, U);
 static Obj server, object, weak, disconnect;
 static Rot *registry;
 static Obj *alias;
-static U reentered;
+static U reentered, rejected_calls, accepted_calls;
 static U CALL add(Obj *o) { return ++o->refs; }
 static U CALL release(Obj *o) {
     U n = --o->refs;
@@ -164,7 +168,15 @@ static U CALL query(Obj *o, const GUID *id, Obj **out) {
     if (!out)
         return 0x80004003;
     *out = NULL;
-    if (!same(id, &unknown) && !(o == &server && same(id, &factory)))
+    if (o == &object && same(id, &rejected)) {
+        if (GetCurrentThreadId() != owner) return 0x8001010e;
+        ++rejected_calls;
+        return 0x80070005;
+    }
+    if (o == &object && same(id, &unmarshalable)) {
+        if (GetCurrentThreadId() != owner) return 0x8001010e;
+        ++accepted_calls;
+    } else if (!same(id, &unknown) && !(o == &server && same(id, &factory)))
         return 0x80004002;
     *out = o;
     add(o);
@@ -241,6 +253,7 @@ static U run(void) {
         rot->v->publish(rot, 0, &disconnect, disconnect_name, &disconnect_cookie)) return 52;
     U r = pump();
     if (r) return r;
+    if (accepted_calls != 2 || rejected_calls != 2) return 58;
     if (disconnect.refs != 1 || rot->v->running(rot, disconnect_name) != 1) return 53;
     if (rot->v->publish(rot, 0, &disconnect, disconnect_name, &disconnect_cookie) ||
         disconnect.refs != 2) return 54;
