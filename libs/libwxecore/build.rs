@@ -18,6 +18,7 @@ mod root_certificates;
 mod anchors;
 
 fn main() {
+    println!("cargo:rerun-if-changed=win32/private_fonts.h");
     println!("cargo:rerun-if-changed=win32/dpnhpast.h");
     println!("cargo:rerun-if-changed=win32/sta_proxy.h");
     println!("cargo:rerun-if-changed=win32/advpack.h");

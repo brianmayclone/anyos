@@ -1363,3 +1363,4 @@ int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
     wxe_dc_dirty(dst);
     return 1;
 }
+#include "private_fonts.h"
