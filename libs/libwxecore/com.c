@@ -503,11 +503,16 @@ uint32_t WIN(CoRevokeClassObject, 4) CoRevokeClassObject(uint32_t cookie) {
     return hr;
 }
 
+#ifdef _M_IX86
+static void marshal_leave(unsigned apartment);
+#endif
 static void rot_leave(uint32_t apt);
 void wxe_com_leave(int mta) {
     uint32_t apt = mta ? 0 : GetCurrentThreadId();
 #ifdef _WIN64
     context_leave(apt);
+#else
+    marshal_leave(apt);
 #endif
     rot_leave(apt);
     Object *release[MAX_CLASSES];
@@ -680,6 +685,7 @@ typedef struct {
         void *unknown[3];
         uint32_t (API *read)(void *, void *, uint32_t, uint32_t *);
         uint32_t (API *write)(void *, const void *, uint32_t, uint32_t *);
+        uint32_t (API *seek)(void *, int64_t, uint32_t, uint64_t *);
     } *vt;
 } ClassStream;
 typedef struct Persist Persist;
@@ -713,6 +719,10 @@ uint32_t WIN(WriteClassStm, 8) WriteClassStm(ClassStream *stream, const Guid *id
     if ((int32_t)hr < 0) return hr;
     return n == sizeof *id ? 0 : 0x8003001du; // STG_E_WRITEFAULT
 }
+
+#ifdef _M_IX86
+#include "win32/com_stream.h"
+#endif
 
 uint32_t WIN(OleSaveToStream, 8) OleSaveToStream(Persist *obj, ClassStream *stream) {
     if (!obj || !stream) return BAD_PTR;
