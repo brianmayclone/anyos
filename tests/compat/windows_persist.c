@@ -194,6 +194,7 @@ IMPORT SHGetFolderLocation(void *, U, void *, U, uint16_t **);
 IMPORT SHGetSpecialFolderLocation(void *, U, uint16_t **);
 IMPORT SHParseDisplayName(const uint16_t *, void *, uint16_t **, U, U *);
 IMPORT SHGetPathFromIDListEx(const uint16_t *, uint16_t *, U, U);
+IMPORT SHGetMalloc(void ***);
 IMPORT SHGetPathFromIDListA(const uint16_t *, char *);
 IMPORT SHGetPathFromIDListW(const uint16_t *, uint16_t *);
 __declspec(dllimport) uint16_t *API ILCreateFromPathW(const uint16_t *);
@@ -508,7 +509,11 @@ static U test_items(void) {
         SHGetPathFromIDListA(list, NULL)) return 113;
     for (U i = 0; i < sizeof "C:\\Windows"; ++i)
         if (ansi[i] != "C:\\Windows"[i]) return 114;
-    CoTaskMemFree(list);
+    void **allocator = NULL;
+    if (!SHGetMalloc(NULL) || SHGetMalloc(&allocator) || !allocator) return 115;
+    void **allocator_methods = *allocator;
+    ((void (API *)(void *, void *))allocator_methods[5])(allocator, list);
+    ((U (API *)(void *))allocator_methods[2])(allocator);
     U attrs;
     if (SHParseDisplayName(path, NULL, &list, 0x60000000, &attrs) || !list ||
         attrs != 0x40000000 || !SHGetPathFromIDListW(list, text)) return 18;

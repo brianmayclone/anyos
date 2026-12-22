@@ -150,3 +150,8 @@ __declspec(dllexport) void *CoTaskMemRealloc(void *ptr, size_t n) {
     return task_realloc(NULL, ptr, n);
 }
 #endif
+
+u32 WIN(SHGetMalloc, 4) SHGetMalloc(TaskAllocator **out) {
+    // Shell PIDLs use the same task heap as CoTaskMemFree.
+    return CoGetMalloc(1, out);
+}
