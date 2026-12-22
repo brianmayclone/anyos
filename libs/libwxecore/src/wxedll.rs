@@ -334,6 +334,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:symbolic-link-w" => priv_syscall_stub(0x02da),
         "win32:file:hard-link-w" => priv_syscall_stub(0x02d3),
         "win32:file:handle-info-ex" => priv_syscall_stub(0x02d2),
+        "win32:file:set-handle-info" => priv_syscall_stub(0x0313),
         "win32:file:handle-info" => priv_syscall_stub(0x0291),
         "win32:file:attr-ex-w" => priv_syscall_stub(0x0292),
         "win32:file:drive-a" | "win32:file:drive-w" => {

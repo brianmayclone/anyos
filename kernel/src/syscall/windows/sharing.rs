@@ -100,6 +100,7 @@ pub(super) struct Open {
     path: String,
     access: u32,
     write_attributes: bool,
+    delete_pending: bool,
     share: u32,
     fd: Option<u32>,
     aliases: Vec<u32>,
@@ -153,6 +154,7 @@ impl Reservation {
             access,
             // FILE_WRITE_ATTRIBUTES is independent of permission to write data.
             write_attributes: desired & (GENERIC_WRITE | 0x1000_0000 | 0x100) != 0,
+            delete_pending: false,
             share,
             fd: None,
             aliases: Vec::new(),
@@ -233,6 +235,13 @@ impl Reservation {
             return None;
         }
         Some(Self { pd, slot })
+    }
+
+    /// The name to remove together with the last handle.
+    fn doomed(&self) -> Option<String> {
+        let table = WXE_PROCESSES.lock();
+        let file = table.iter().find(|p| p.pd == self.pd)?.open_files.get(self.slot)?.as_ref()?;
+        file.delete_pending.then(|| file.path.clone())
     }
 }
 
@@ -326,6 +335,7 @@ pub(super) fn send_file(
             path: src.path.clone(),
             access: src.access,
             write_attributes: src.write_attributes,
+            delete_pending: false,
             share: src.share,
             fd: None,
             aliases: Vec::new(),
@@ -373,8 +383,36 @@ pub(super) fn send_file(
 pub(super) fn close(fd: u32) -> u32 {
     let state = io(fd);
     let _guard = state.as_ref().map(|s| s.position.lock());
-    let _reservation = Reservation::closing(fd);
-    crate::syscall::handlers::sys_close(fd)
+    let reservation = Reservation::closing(fd);
+    let doomed = reservation.as_ref().and_then(Reservation::doomed);
+    let result = crate::syscall::handlers::sys_close(fd);
+    if let Some(path) = doomed {
+        // CloseHandle has no way to report a failed deletion.
+        let _ = crate::fs::vfs::delete(&path);
+    }
+    result
+}
+
+fn with_open<T>(fd: u32, f: impl FnOnce(&mut Open) -> Result<T, u32>) -> Result<T, u32> {
+    let pd = current_process_pd().ok_or(6u32)?;
+    let mut table = WXE_PROCESSES.lock();
+    let file = table.iter_mut().find(|p| p.pd == pd)
+        .and_then(|p| p.open_files.iter_mut().flatten()
+            .find(|f| f.fd == Some(fd) || f.aliases.contains(&fd)))
+        .ok_or(6u32)?;
+    f(file)
+}
+
+/// The path of a file or link whose handle was opened with DELETE access.
+pub(super) fn deletable(fd: u32) -> Result<String, u32> {
+    with_open(fd, |file| if file.access & DELETE != 0 { Ok(file.path.clone()) } else { Err(5) })
+}
+
+pub(super) fn set_delete_pending(fd: u32, pending: bool) -> Result<(), u32> {
+    with_open(fd, |file| {
+        file.delete_pending = pending;
+        Ok(())
+    })
 }
 
 /// Resolve a Restart Manager file set against this user's live WXE opens.

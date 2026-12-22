@@ -938,6 +938,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
+        0x0313 => return files::set_handle_info(a1, a2 as u32, a3, a4 as u32).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         0x02d7 => return files::set_file_time(a1, a2, a3, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
@@ -2029,7 +2033,17 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
             INVALID_HANDLE_VALUE
         });
     }
-    match open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32, overlapped) {
+    // FILE_FLAG_OPEN_REPARSE_POINT addresses a link instead of its target.
+    let link = if creation == OPEN_EXISTING && stack_arg(regs, 6).unwrap_or(0) & 0x0020_0000 != 0 {
+        files::open_reparse_point(&name, desired_access, regs.r8 as u32)
+    } else {
+        None
+    };
+    let opened = match link {
+        Some(link) => link.map(|handle| (handle, FILE_OPENED)),
+        None => open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32, overlapped),
+    };
+    match opened {
         Ok((handle, info)) => {
             if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
                 write_user_u32(last_error_address(), if info == FILE_CREATED { 0 } else { 183 });

@@ -391,7 +391,101 @@ fn handle_basic(id: u32) -> Option<([u8; 40], u64)> {
     Some((basic, size))
 }
 
+/// The link behind a handle opened with FILE_FLAG_OPEN_REPARSE_POINT.
+fn link_info(handle: u64) -> Option<(crate::fs::vfs::StatResult, String)> {
+    let entry = crate::task::scheduler::current_fd_get(map_fd_handle(handle)?)?;
+    let crate::fs::fd_table::FdKind::LinuxPath { id } = entry.kind else { return None };
+    super::super::linux::symlink_info(id)
+}
+
+/// Open the link itself instead of its target. None means that the name is
+/// not a link and the ordinary open applies. Errors are NTSTATUS values.
+pub(super) fn open_reparse_point(name: &str, access: u64, share: u32) -> Option<Result<u64, u32>> {
+    let native = dos_path_to_native(name)?;
+    let stat = crate::fs::vfs::lstat(&native).ok().filter(|st| st.is_symlink)?;
+    let open = || {
+        let reservation = sharing::Reservation::acquire(&native, access, share)?;
+        let fd = super::super::linux::open_symlink(&native, stat).ok_or(STATUS_NO_MEMORY)?;
+        reservation.attach(fd, false).inspect_err(|_| {
+            crate::syscall::handlers::sys_close(fd);
+        })
+    };
+    Some(open())
+}
+
+/// SetFileInformationByHandle: FileDispositionInfo removes the name with the
+/// last handle, FileDispositionInfoEx with POSIX semantics removes it now.
+pub(super) fn set_handle_info(handle: u64, class: u32, data: u64, bytes: u32) -> Result<u64, u32> {
+    use crate::fs::{file::FileType, vfs};
+    let fd = map_fd_handle(handle).ok_or(6u32)?;
+    let flags = match class {
+        4 if bytes >= 1 => u32::from(helpers::copy_user_bytes(data, 1, 1).ok_or(998u32)?[0] != 0),
+        21 if bytes >= 4 => read_user_u32(data).ok_or(998u32)?,
+        4 | 21 => return Err(24),
+        _ => return Err(50),
+    };
+    // DELETE, POSIX_SEMANTICS, FORCE_IMAGE_SECTION_CHECK, IGNORE_READONLY_ATTRIBUTE
+    if flags & !0x17 != 0 { return Err(87); }
+    let path = sharing::deletable(fd)?;
+    if flags & 1 == 0 {
+        return sharing::set_delete_pending(fd, false).map(|()| 1);
+    }
+    let st = vfs::lstat(&path).map_err(file_error)?;
+    if !st.is_symlink {
+        if flags & 0x10 == 0 && (read_only(st.mode) || st.dos_attrs & 1 != 0) { return Err(5); }
+        if st.file_type == FileType::Directory
+            && vfs::read_dir(&path).map_err(file_error)?.iter().any(|e| e.name != "." && e.name != "..")
+        {
+            return Err(145); // ERROR_DIR_NOT_EMPTY
+        }
+    }
+    if flags & 2 == 0 {
+        return sharing::set_delete_pending(fd, true).map(|()| 1);
+    }
+    vfs::delete(&path).map_err(file_error)?;
+    sharing::set_delete_pending(fd, false).map(|()| 1)
+}
+
+/// FSCTL_GET_REPARSE_POINT: a REPARSE_DATA_BUFFER for a symbolic link.
+fn reparse_data(target: &str) -> Option<Vec<u8>> {
+    let relative = !target.starts_with('/');
+    let print = if relative {
+        target.replace('/', "\\")
+    } else {
+        // symbolic_link() marks a verbatim target with a second slash.
+        let (prefix, path) = target.strip_prefix("//").map_or(("", target), |_| (r"\\?\", &target[1..]));
+        let tail = path.strip_prefix(WXE_DRIVE_C_ROOT).filter(|s| s.starts_with('/'))?;
+        alloc::format!("{prefix}C:{}", tail.replace('/', "\\"))
+    };
+    let substitute = if relative {
+        print.clone()
+    } else {
+        alloc::format!(r"\??\{}", print.strip_prefix(r"\\?\").unwrap_or(&print))
+    };
+    let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let (substitute, print) = (wide(&substitute), wide(&print));
+    let len = |n: usize| u16::try_from(n).ok().filter(|&n| n <= 16 * 1024 - 20);
+    let total = len(12 + substitute.len() + print.len())?;
+    let mut data = Vec::with_capacity(8 + total as usize);
+    data.extend_from_slice(&SYMLINK_TAG.to_le_bytes());
+    for value in [total, 0, 0, substitute.len() as u16, substitute.len() as u16, print.len() as u16] {
+        data.extend_from_slice(&value.to_le_bytes());
+    }
+    data.extend_from_slice(&u32::from(relative).to_le_bytes()); // SYMLINK_FLAG_RELATIVE
+    data.extend_from_slice(&substitute);
+    data.extend_from_slice(&print);
+    Some(data)
+}
+
+const SYMLINK_TAG: u32 = 0xa000_000c; // IO_REPARSE_TAG_SYMLINK
+
 pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
+    if let Some((stat, _)) = link_info(handle) {
+        let mut data = [0u8; 52];
+        data[..28].copy_from_slice(&attributes(&stat)[..28]);
+        data[40..44].copy_from_slice(&1u32.to_le_bytes());
+        return Some(helpers::copy_to_user_bytes(out, &data, data.len()) as u64);
+    }
     let id = regular_file(map_fd_handle(handle)?)?;
     let (basic, size) = handle_basic(id)?;
     let mut data = [0u8; 52]; // BY_HANDLE_FILE_INFORMATION
@@ -414,6 +508,30 @@ pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
 }
 
 pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> Result<u64, u32> {
+    if class == 9 { // FileAttributeTagInfo
+        if bytes < 8 { return Err(24); }
+        let (attrs, tag) = if let Some((stat, _)) = link_info(handle) {
+            (attribute_flags(&stat), SYMLINK_TAG)
+        } else {
+            let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+            let (basic, _) = handle_basic(id).ok_or(6u32)?;
+            (u32::from_le_bytes([basic[32], basic[33], basic[34], basic[35]]), 0)
+        };
+        let mut data = [0u8; 8];
+        data[..4].copy_from_slice(&attrs.to_le_bytes());
+        data[4..].copy_from_slice(&tag.to_le_bytes());
+        if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
+        return Ok(1);
+    }
+    if let (0, Some((stat, _))) = (class, link_info(handle)) {
+        if bytes < 40 { return Err(24); }
+        let source = attributes(&stat);
+        let mut data = [0u8; 40];
+        data[..24].copy_from_slice(&source[4..28]);
+        data[32..36].copy_from_slice(&source[..4]);
+        if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
+        return Ok(1);
+    }
     if class == 0 { // FileBasicInfo
         if bytes < 40 { return Err(24); }
         let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
@@ -500,6 +618,9 @@ fn write_find_data(attrs: &[u8; 36], title: &str, out: u64) -> Option<()> {
     }
     let mut data = [0u8; 592]; // WIN32_FIND_DATAW
     data[..36].copy_from_slice(attrs);
+    if attrs[1] & 4 != 0 { // dwReserved0 holds the tag of a reparse point.
+        data[36..40].copy_from_slice(&SYMLINK_TAG.to_le_bytes());
+    }
     for (dst, src) in data[44..564].chunks_exact_mut(2).zip(title.encode_utf16()) {
         dst.copy_from_slice(&src.to_le_bytes());
     }
@@ -508,7 +629,7 @@ fn write_find_data(attrs: &[u8; 36], title: &str, out: u64) -> Option<()> {
 
 fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
     let mut attrs = [0u8; 36];
-    let flags = flags(entry.file_type, entry.mode, entry.dos_attrs);
+    let flags = if entry.is_symlink { 0x400 } else { flags(entry.file_type, entry.mode, entry.dos_attrs) };
     attrs[..4].copy_from_slice(&flags.to_le_bytes());
     attrs[28..32].copy_from_slice(&((entry.size >> 32) as u32).to_le_bytes());
     attrs[32..36].copy_from_slice(&(entry.size as u32).to_le_bytes());
@@ -862,7 +983,10 @@ pub(super) fn symbolic_link(to: u64, from: u64, flags: u32) -> Result<u64, u32> 
     let (parent, _) = link.rsplit_once('/').ok_or(123u32)?;
     let (stored, resolved) = if target.starts_with('\\') || target.as_bytes().get(1) == Some(&b':') {
         let path = dos_path_to_native(&target).ok_or(123u32)?;
-        (path.clone(), path)
+        // Resolution ignores a doubled slash. It records that the caller
+        // used the verbatim form, which reading the link must return.
+        let mark = if target.starts_with(r"\\?\") { "/" } else { "" };
+        (alloc::format!("{mark}{path}"), path)
     } else {
         let path = target.replace('\\', "/");
         let absolute = crate::fs::path::normalize(&alloc::format!("{parent}/{path}"));
@@ -1188,6 +1312,18 @@ pub(super) fn device_control(regs: &SyscallRegs, handle: u64, code: u32,
     let (out, capacity, returned) = (arg(5)?, arg(6)? as u32, arg(7)?);
     if arg(8)? != 0 { return Err(50); } // no overlapped requests
     if returned == 0 || !write_user_u32(returned, 0) { return Err(87); }
+    if code == 0x0009_00a8 { // FSCTL_GET_REPARSE_POINT
+        let Some((_, target)) = link_info(handle) else {
+            map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+            return Err(4390); // ERROR_NOT_A_REPARSE_POINT
+        };
+        let data = reparse_data(&target).ok_or(4392u32)?; // ERROR_INVALID_REPARSE_DATA
+        if (capacity as usize) < 28 { return Err(122); }
+        let n = data.len().min(capacity as usize);
+        if !helpers::copy_to_user_bytes(out, &data[..n], n) ||
+            !write_user_u32(returned, n as u32) { return Err(998); }
+        return if n < data.len() { Err(234) } else { Ok(1) };
+    }
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let slot = regular_file(fd).ok_or(6u32)?;
     if code != 0x002d1400 { return Err(1); }

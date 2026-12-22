@@ -280,6 +280,7 @@ pub enum FsError {
 }
 
 /// Stat result with permission info.
+#[derive(Clone)]
 pub struct StatResult {
     /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
     pub dos_attrs: u8,

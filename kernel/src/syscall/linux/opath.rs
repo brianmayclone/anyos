@@ -126,6 +126,40 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
     Ok(fd)
 }
 
+/// Hold a symlink named by a native path for a WXE reparse-point handle.
+/// No LXE root translation applies. Return the local descriptor.
+pub(crate) fn open_symlink(path: &str, stat: crate::fs::vfs::StatResult) -> Option<u32> {
+    let target = crate::fs::vfs::readlink(path).ok()?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let times = stat.times;
+    let file = Arc::new(PathFile {
+        ram: tmpfs::Pin::for_path(path),
+        identity: linux_stat_identity(path),
+        stat: PathStat::Vfs(stat),
+        target: Some(target),
+        flags: O_PATH | O_NOFOLLOW,
+    });
+    {
+        let mut files = FILES.lock();
+        if files.len() >= 4096 || files.iter().any(|f| f.id == id) {
+            return None;
+        }
+        files.push(Entry { id, refs: 1, path: String::from(path), linked: true, times, mode: None, file });
+    }
+    let fd = scheduler::current_fd_alloc(FdKind::LinuxPath { id });
+    if fd.is_none() {
+        path_decref(id);
+    }
+    fd
+}
+
+/// Metadata and raw target of a held symlink, or None for other objects.
+pub(crate) fn symlink_info(id: u32) -> Option<(crate::fs::vfs::StatResult, String)> {
+    let file = get(id)?;
+    let PathStat::Vfs(stat) = &file.stat else { return None };
+    Some((stat.clone(), file.target.clone()?))
+}
+
 pub(super) fn flags(id: u32) -> u64 {
     get(id).map_or_else(|| linux_err(EBADF), |f| f.flags)
 }

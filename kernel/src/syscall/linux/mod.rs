@@ -30,7 +30,7 @@ pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod path;
 mod opath;
-pub(crate) use opath::{path_incref, path_decref, try_path_incref};
+pub(crate) use opath::{open_symlink, path_incref, path_decref, symlink_info, try_path_incref};
 mod process;
 mod procfs;
 pub(crate) mod netns;
