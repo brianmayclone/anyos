@@ -199,6 +199,18 @@ impl TextField {
         }
     }
 
+    /// The stored offset may stem from a narrower field, for example from
+    /// before the first layout. Never leave room free that the text needs.
+    pub(crate) fn visible_scroll(&self) -> i32 {
+        if self.scroll_x == 0 {
+            return 0;
+        }
+        let fs = self.text_base.text_style.font_size;
+        let display = self.display_text();
+        let width = crate::draw::text_width_n_at(&display, display.len(), fs) as i32;
+        self.scroll_x.min((width - self.text_area_width()).max(0))
+    }
+
     pub(crate) fn lines(&self) -> (Vec<(usize, usize)>, usize, u32) {
         let font = self.text_base.text_style.font_size;
         let width = (self.text_area_right() - self.text_area_left() - 3).max(1) as u32;
@@ -254,7 +266,7 @@ impl TextField {
         }
         let fs = self.text_base.text_style.font_size;
         let display = self.display_text();
-        let text_local_x = local_x - self.text_area_left() + self.scroll_x;
+        let text_local_x = local_x - self.text_area_left() + self.visible_scroll();
         let hit = crate::draw::text_hit_test(&display, text_local_x, fs);
         let text = &self.text_base.text;
         if self.password_mode {
@@ -431,7 +443,7 @@ impl Control for TextField {
         };
         let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
         let text_y = crate::draw::caption_y(y, h, 0, font_size);
-        let scaled_scroll_x = crate::theme::scale_i32(self.scroll_x);
+        let scaled_scroll_x = crate::theme::scale_i32(self.visible_scroll());
         let text_x = x + text_left - scaled_scroll_x;
 
         if self.wrap_lines > 1 && !self.password_mode && !self.text_base.text.is_empty() {

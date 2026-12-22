@@ -432,6 +432,20 @@ fn switch_press_releases_before_motion_goes_idle() {
     assert!(!toggle.advance_motion(200).changed);
 }
 
+#[test]
+fn text_set_before_the_first_layout_is_visible_afterwards() {
+    let mut f = field("New Folder");
+    f.base_mut().w = 0;
+    f.select_all();
+    f.handle_key_down(control::KEY_END, 0, 0);
+    f.base_mut().w = 300;
+    assert_eq!(f.visible_scroll(), 0);
+    // A long text still scrolls to the cursor.
+    f.base_mut().w = 40;
+    f.handle_key_down(control::KEY_END, 0, 0);
+    assert!(f.visible_scroll() > 0);
+}
+
 fn field(text: &str) -> textfield::TextField {
     textfield::TextField::new(
         TextControlBase::new(ControlBase::new(1, 0, 0, 0, 240, 28)).with_text(text.as_bytes()),

@@ -3,17 +3,17 @@
 //! Each dialog is a standalone compositor window that is set modal to the
 //! calling window. Uses the same blocking mini event loop as MessageBox.
 
+mod browser;
 pub(crate) mod layout;
 
-use crate::control::{Control, ControlId, ControlKind, DockStyle, EVENT_DOUBLE_CLICK};
+use crate::control::{ControlId, ControlKind, DockStyle};
 use crate::controls;
 use crate::{event_loop, state, syscall};
 use alloc::format;
-use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use libconf_schema::{default_string, manifest, RegistryScope, ServiceSchema};
+use libconf_schema::{default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
 // ── Dialog state (module-level statics) ──────────────────────────────
 
@@ -25,6 +25,10 @@ pub(crate) fn cancel_file_dialog(win_id: u32) -> bool {
         if win_id == 0 || DIALOG_CARD_ID != win_id {
             return false;
         }
+        if NEW_FOLDER.open {
+            show_new_folder(false);
+            return true;
+        }
         DIALOG_RESULT_LEN = 0;
         DIALOG_DISMISSED = true;
         true
@@ -35,9 +39,26 @@ static mut DIALOG_RESULT_LEN: usize = 0;
 static mut DIALOG_CURRENT_DIR: [u8; 257] = [0; 257];
 static mut DIALOG_CURRENT_DIR_LEN: usize = 0;
 
-/// Sorted folders form a prefix of the list, including the parent shortcut.
-/// Use its length rather than allocating a second copy of every entry type.
-static mut DIALOG_FIRST_FILE: usize = 0;
+static mut BROWSER: Option<browser::Browser> = None;
+fn browser() -> Option<&'static mut browser::Browser> {
+    unsafe { (*core::ptr::addr_of_mut!(BROWSER)).as_mut() }
+}
+
+/// Row below the toolbar that asks for the name of a new folder.
+struct NewFolder {
+    row: ControlId,
+    field: ControlId,
+    create: ControlId,
+    open: bool,
+}
+static mut NEW_FOLDER: NewFolder = NewFolder { row: 0, field: 0, create: 0, open: false };
+
+/// Toolbar: back, forward, up, icons, list, new folder.
+static mut TOOLS: [ControlId; 6] = [0; 6];
+const TOOL_ICONS: [&str; 6] =
+    ["chevron-left", "chevron-right", "arrow-up", "layout-grid", "list-details", "folder-plus"];
+const TOOL_TIPS: [&str; 6] =
+    ["Back", "Forward", "Parent folder", "Icon view", "List view", "New Folder"];
 static mut DIALOG_READ_FAILED: bool = false;
 
 #[inline(always)]
@@ -46,9 +67,7 @@ unsafe fn dialog_result_ptr() -> *const u8 {
 }
 
 /// IDs of controls used by the dialog (so callbacks can find them).
-static mut DIALOG_TREE_ID: ControlId = 0;
 static mut DIALOG_CARD_ID: ControlId = 0;
-static mut DIALOG_UP_BTN_ID: ControlId = 0;
 static mut DIALOG_PATH_LABEL_ID: ControlId = 0;
 static mut DIALOG_STATUS_LABEL_ID: ControlId = 0;
 static mut DIALOG_NAME_FIELD_ID: ControlId = 0;
@@ -85,7 +104,7 @@ static mut USER_DIRS: [[u8; 257]; 3] = [[0; 257]; 3];
 static mut USER_DIR_LENS: [usize; 3] = [0; 3];
 
 const FILE_DIALOG_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] =
-    &[default_string("config/recent_places", "")];
+    &[default_string("config/recent_places", ""), default_int("config/view_mode", 0)];
 const FILE_DIALOG_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const FILE_DIALOG_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "system/filedialog",
@@ -402,12 +421,9 @@ fn sync_place_buttons() {
     }
 }
 
-fn current_selection_name() -> Option<Vec<u8>> {
-    let raw = get_selected_node_text()?;
-    if raw == b".." {
-        return None;
-    }
-    Some(raw)
+fn selected_entry() -> Option<&'static anyos_std::fs::DirEntry> {
+    let b = browser()?;
+    b.entries.get(b.selected()?)
 }
 
 fn sync_dialog_labels() {
@@ -415,10 +431,8 @@ fn sync_dialog_labels() {
     let path_label_id = unsafe { DIALOG_PATH_LABEL_ID };
     let status_label_id = unsafe { DIALOG_STATUS_LABEL_ID };
     let current_dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
-    set_control_text(path_label_id, current_dir, Some(tc.text));
-    set_control_disabled(unsafe { DIALOG_UP_BTN_ID }, current_dir == b"/");
-
     if unsafe { DIALOG_MODE } == 3 {
+        set_control_text(path_label_id, current_dir, Some(tc.text));
         set_control_text(status_label_id, b"", None);
         return;
     }
@@ -450,17 +464,8 @@ fn sync_name_field_from_selection() {
     if name_field_id == 0 {
         return;
     }
-    if let Some(sel_idx) = get_selected_index() {
-        let is_dir = unsafe { sel_idx < DIALOG_FIRST_FILE };
-        if is_dir {
-            return;
-        }
-    }
-    if let Some(name) = current_selection_name() {
-        let st = state();
-        if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == name_field_id) {
-            ctrl.set_text(&name);
-        }
+    if let Some(entry) = selected_entry().filter(|e| !e.is_dir()) {
+        set_control_text(name_field_id, entry.name.as_bytes(), None);
     }
 }
 
@@ -471,7 +476,7 @@ fn sync_confirm_button() {
     }
 
     let disabled = match unsafe { DIALOG_MODE } {
-        1 => get_selected_index().is_none(),
+        1 => selected_entry().is_none(),
         2 | 3 => {
             let st = state();
             let name_field_id = unsafe { DIALOG_NAME_FIELD_ID };
@@ -514,119 +519,118 @@ fn list_directory(dir_path: &[u8], show_files: bool) -> Option<Vec<anyos_std::fs
     Some(entries)
 }
 
-// ── Populate tree with directory contents ────────────────────────────
+/// Read the current folder and show it, together with the path bar and the
+/// state of the toolbar.
+fn show_folder() {
+    let Some(b) = browser() else { return };
+    let dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
+    let entries = list_directory(dir, unsafe { DIALOG_SHOW_FILES });
+    let failed = entries.is_none();
+    b.entries = entries.unwrap_or_default();
+    let folders = b.entries.iter().filter(|e| e.is_dir()).count();
+    unsafe {
+        DIALOG_READ_FAILED = failed;
+        DIALOG_DIR_COUNT = folders;
+        DIALOG_FILE_COUNT = b.entries.len() - folders;
+    }
+    let path = core::str::from_utf8(dir).unwrap_or("/");
+    b.visit(path);
+    b.fill(path);
+    draw_path();
+    sync_tools();
+    refresh_dialog_state(false);
+}
 
-fn populate_file_list(show_files: bool) {
-    let st = state();
-    let tree_id = unsafe { DIALOG_TREE_ID };
+fn draw_path() {
+    let dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
+    let (mut window, mut h) = (0, 0);
+    crate::anyui_get_size(unsafe { DIALOG_CARD_ID }, &mut window, &mut h);
+    // Three buttons on each side, their gaps and the margins of the header.
+    let width = window.saturating_sub(TOOLBAR_EXTENT);
+    if let (Some(b), Ok(path)) = (browser(), core::str::from_utf8(dir)) {
+        b.draw_path(path, width);
+    }
+}
 
-    let Some(tv) = st
-        .controls
-        .iter_mut()
-        .find(|c| c.id() == tree_id)
-        .and_then(as_tree_view_mut)
-    else {
+const TOOL_W: u32 = 32;
+const TOOLBAR_EXTENT: u32 = 6 * TOOL_W + 2 * 12 + 3 * 8;
+
+fn sync_tools() {
+    let Some(b) = browser() else { return };
+    let tools = unsafe { TOOLS };
+    set_control_disabled(tools[0], !b.can_go(false));
+    set_control_disabled(tools[1], !b.can_go(true));
+    set_control_disabled(tools[2], unsafe { DIALOG_CURRENT_DIR_LEN } <= 1);
+    set_control_disabled(tools[5], unsafe { DIALOG_READ_FAILED });
+    let tc = crate::theme::colors();
+    for (tool, active) in [(3, b.as_icons), (4, !b.as_icons)] {
+        let (image, side) = as_bytes_symbol(TOOL_ICONS[tool], if active { tc.accent } else { tc.text }, 19);
+        crate::anyui_iconbutton_set_pixels(tools[tool], image.as_ptr(), side, side);
+    }
+}
+
+fn open_path(path: &[u8]) {
+    show_new_folder(false);
+    copy_path_to_dialog(path);
+    show_folder();
+}
+
+fn open_parent() {
+    let mut parent = [0u8; 257];
+    let len = unsafe { path_parent(&DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN], &mut parent) };
+    if len != unsafe { DIALOG_CURRENT_DIR_LEN } {
+        open_path(&parent[..len]);
+    }
+}
+
+/// Enter or double-click: open a folder, choose a file.
+fn activate() {
+    let Some(entry) = selected_entry() else { return };
+    let mut full = [0u8; 257];
+    let Some(len) = child_path(entry.name.as_bytes(), &mut full) else {
         return;
     };
-    tv.clear();
-    let dir_path = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
-    let tc = crate::theme::colors();
-    let size = crate::theme::scale(18) as u16;
-    let folder: Rc<[u32]> = symbol("folder", tc.accent, 18).into();
-    let file: Rc<[u32]> = symbol("file-text", tc.text_secondary, 18).into();
-    if dir_path != b"/" {
-        let idx = tv.add_node(None, b"..");
-        tv.set_node_icon(idx, &symbol("arrow-up", tc.text_secondary, 18), size, size);
-    }
-
-    let mut num_dirs = 0;
-    let mut num_files = 0;
-    let entries = list_directory(dir_path, show_files);
-    unsafe {
-        DIALOG_READ_FAILED = entries.is_none();
-    }
-    for entry in entries.unwrap_or_default() {
-        let idx = tv.add_node(None, entry.name.as_bytes());
-        if entry.is_dir() {
-            tv.set_shared_icon(idx, folder.clone(), size, size);
-            tv.set_node_style(idx, 1);
-            num_dirs += 1;
-        } else {
-            tv.set_shared_icon(idx, file.clone(), size, size);
-            num_files += 1;
-        }
-    }
-    unsafe {
-        DIALOG_FIRST_FILE = num_dirs + usize::from(dir_path != b"/");
-        DIALOG_DIR_COUNT = num_dirs;
-        DIALOG_FILE_COUNT = num_files;
+    if entry.is_dir() {
+        open_path(&full[..len]);
+    } else {
+        finish_dialog(&full[..len], false);
     }
 }
 
-fn as_tree_view_mut(
-    ctrl: &mut alloc::boxed::Box<dyn Control>,
-) -> Option<&mut controls::tree_view::TreeView> {
-    crate::control::cast_mut(ctrl, ControlKind::TreeView)
+fn show_new_folder(open: bool) {
+    let (row, field, create) = unsafe { (NEW_FOLDER.row, NEW_FOLDER.field, NEW_FOLDER.create) };
+    if row == 0 || unsafe { NEW_FOLDER.open } == open {
+        return;
+    }
+    unsafe { NEW_FOLDER.open = open };
+    crate::anyui_set_visible(row, open as u32);
+    if open {
+        let wanted = core::str::from_utf8(tr("New Folder")).unwrap_or("New Folder");
+        let name = browser().map(|b| browser::free_name(&b.entries, wanted)).unwrap_or_default();
+        set_control_text(field, name.as_bytes(), None);
+        set_control_disabled(create, false);
+        crate::anyui_set_focus(field);
+        crate::anyui_textfield_select_all(field);
+    } else {
+        focus_view();
+    }
 }
 
-fn as_tree_view_ref(
-    ctrl: &alloc::boxed::Box<dyn Control>,
-) -> Option<&controls::tree_view::TreeView> {
-    crate::control::cast_ref(ctrl, ControlKind::TreeView)
-}
-
-// ── Get selected node's name from tree ───────────────────────────────
-
-fn get_selected_node_text() -> Option<Vec<u8>> {
-    let st = state();
-    let tree_id = unsafe { DIALOG_TREE_ID };
-    if let Some(ctrl) = st.controls.iter().find(|c| c.id() == tree_id) {
-        if let Some(tv) = as_tree_view_ref(ctrl) {
-            if let Some(sel) = tv.selected() {
-                let text = tv.node_text(sel);
-                if !text.is_empty() {
-                    return Some(text.to_vec());
-                }
+/// Give the keyboard back to the file name or the list.
+fn focus_view() {
+    let name = unsafe { DIALOG_NAME_FIELD_ID };
+    if name != 0 {
+        crate::anyui_set_focus(name);
+    } else if let Some(b) = browser() {
+        // The icon view gets its keys through the window.
+        if !b.as_icons {
+            crate::anyui_set_focus(b.list);
+        } else if let Some(old) = state().focused.take() {
+            if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == old) {
+                ctrl.handle_blur();
             }
         }
     }
-    None
-}
-
-fn get_selected_index() -> Option<usize> {
-    let st = state();
-    let tree_id = unsafe { DIALOG_TREE_ID };
-    if let Some(ctrl) = st.controls.iter().find(|c| c.id() == tree_id) {
-        if let Some(tv) = as_tree_view_ref(ctrl) {
-            return tv.selected();
-        }
-    }
-    None
-}
-
-// ── Navigate into a directory ────────────────────────────────────────
-
-fn navigate_to(name: &[u8]) {
-    if name == b".." {
-        // Go to parent
-        let mut parent = [0u8; 257];
-        let parent_len =
-            unsafe { path_parent(&DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN], &mut parent) };
-        unsafe {
-            DIALOG_CURRENT_DIR[..parent_len].copy_from_slice(&parent[..parent_len]);
-            DIALOG_CURRENT_DIR_LEN = parent_len;
-        }
-    } else {
-        // Go into subdirectory
-        let mut joined = [0u8; 257];
-        let Some(len) = child_path(name, &mut joined) else {
-            return;
-        };
-        copy_path_to_dialog(&joined[..len]);
-    }
-    let show_files = unsafe { DIALOG_SHOW_FILES };
-    populate_file_list(show_files);
-    refresh_dialog_state(false);
 }
 
 // ── Callbacks ────────────────────────────────────────────────────────
@@ -651,25 +655,20 @@ fn finish_dialog(path: &[u8], folder: bool) {
     }
 }
 
-extern "C" fn dialog_confirm_clicked(id: u32, _event_type: u32, mode: u64) {
+extern "C" fn dialog_confirm_clicked(_id: u32, _event_type: u32, mode: u64) {
     let mut full = [0u8; 257];
-    if mode == 0 || mode == 1 || (mode == 2 && id == unsafe { DIALOG_TREE_ID }) {
-        let Some(name) = get_selected_node_text() else {
-            if mode == 0 {
-                finish_dialog(
-                    unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] },
-                    true,
-                );
+    if mode < 2 {
+        match selected_entry() {
+            Some(entry) if mode == 0 => {
+                if let Some(len) = child_path(entry.name.as_bytes(), &mut full) {
+                    finish_dialog(&full[..len], true);
+                }
             }
-            return;
-        };
-        let directory = get_selected_index().is_some_and(|i| unsafe { i < DIALOG_FIRST_FILE });
-        if name == b".." || (mode != 0 && directory) {
-            navigate_to(&name);
-            return;
-        }
-        if let Some(len) = child_path(&name, &mut full) {
-            finish_dialog(&full[..len], directory);
+            Some(_) => activate(),
+            None if mode == 0 => {
+                finish_dialog(unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] }, true)
+            }
+            None => {}
         }
         return;
     }
@@ -686,15 +685,115 @@ extern "C" fn dialog_confirm_clicked(id: u32, _event_type: u32, mode: u64) {
         return;
     };
     let create = mode == 3;
-    if create && (syscall::mkdir(&full[..=len]) as i32) < 0 {
+    if create && !browser::make_folder(&full[..=len]) {
         status_error(tr("Could not create folder"));
         return;
     }
     finish_dialog(&full[..len], create);
 }
 
-extern "C" fn dialog_up_clicked(_id: u32, _event_type: u32, _userdata: u64) {
-    navigate_to(b"..");
+extern "C" fn dialog_tool_clicked(_id: u32, _event_type: u32, tool: u64) {
+    match tool {
+        0 | 1 => {
+            if let Some(path) = browser().and_then(|b| b.go(tool == 1)) {
+                open_path(path.as_bytes());
+            }
+        }
+        2 => open_parent(),
+        3 | 4 => {
+            let icons = tool == 3;
+            let dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
+            if let (Some(b), Ok(path)) = (browser(), core::str::from_utf8(dir)) {
+                b.show_as(icons, path);
+                let _ = dialog_schema().write_i64("config/view_mode", icons as i64);
+            }
+            sync_tools();
+            sync_confirm_button();
+            focus_view();
+        }
+        _ => show_new_folder(!unsafe { NEW_FOLDER.open }),
+    }
+}
+
+extern "C" fn new_folder_changed(field: u32, _event_type: u32, _userdata: u64) {
+    let empty = state().controls.iter().find(|c| c.id() == field).map_or(true, |c| c.text().is_empty());
+    set_control_disabled(unsafe { NEW_FOLDER.create }, empty);
+}
+
+extern "C" fn new_folder_cancelled(_id: u32, _event_type: u32, _userdata: u64) {
+    show_new_folder(false);
+}
+
+extern "C" fn new_folder_confirmed(_id: u32, _event_type: u32, _userdata: u64) {
+    let field = unsafe { NEW_FOLDER.field };
+    let Some(name) = state().controls.iter().find(|c| c.id() == field).map(|c| c.text().to_vec()) else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    // A slash would create the folder somewhere else.
+    if name.contains(&b'/') || name == b"." || name == b".." {
+        status_error(tr("Invalid or too long path"));
+        return;
+    }
+    let mut full = [0u8; 257];
+    let Some(len) = child_path(&name, &mut full) else {
+        return;
+    };
+    if browser::make_folder(&full[..=len]) {
+        open_path(&full[..len]);
+    } else {
+        status_error(tr("Could not create folder"));
+    }
+}
+
+pub(super) extern "C" fn cell_clicked(_id: u32, _event_type: u32, index: u64) {
+    if let Some(b) = browser() {
+        b.select(Some(index as usize));
+    }
+    refresh_dialog_state(true);
+}
+
+pub(super) extern "C" fn cell_opened(_id: u32, _event_type: u32, index: u64) {
+    if let Some(b) = browser() {
+        b.select(Some(index as usize));
+    }
+    activate();
+}
+
+pub(super) extern "C" fn crumb_clicked(_id: u32, _event_type: u32, end: u64) {
+    let mut path = [0u8; 257];
+    let end = (end as usize).min(unsafe { DIALOG_CURRENT_DIR_LEN });
+    path[..end].copy_from_slice(unsafe { &DIALOG_CURRENT_DIR[..end] });
+    open_path(&path[..end]);
+}
+
+/// Keys that no control used.
+extern "C" fn dialog_key(_id: u32, _event_type: u32, _userdata: u64) {
+    use crate::control::{KEY_BACKSPACE, KEY_ENTER};
+    let st = state();
+    let kind = st.focused.and_then(|id| st.controls.iter().find(|c| c.id() == id)).map(|c| c.kind());
+    if kind == Some(ControlKind::TextField) {
+        return;
+    }
+    let icons = browser().is_some_and(|b| b.as_icons);
+    match st.last_keycode {
+        KEY_BACKSPACE => open_parent(),
+        KEY_ENTER if icons => activate(),
+        key => {
+            if browser().is_some_and(|b| b.step(key)) {
+                refresh_dialog_state(true);
+            }
+        }
+    }
+}
+
+extern "C" fn dialog_resized(_id: u32, _event_type: u32, _userdata: u64) {
+    if let Some(b) = browser() {
+        b.fit();
+    }
+    draw_path();
 }
 
 extern "C" fn dialog_place_clicked(_id: u32, _event_type: u32, userdata: u64) {
@@ -706,33 +805,14 @@ extern "C" fn dialog_place_clicked(_id: u32, _event_type: u32, userdata: u64) {
     if path.is_empty() {
         return;
     }
-    copy_path_to_dialog(path);
-    populate_file_list(unsafe { DIALOG_SHOW_FILES });
-    refresh_dialog_state(false);
+    open_path(path);
 }
 
-extern "C" fn dialog_tree_double_click(_id: u32, _event_type: u32, _userdata: u64) {
-    if let Some(sel_idx) = get_selected_index() {
-        let is_dir = unsafe { sel_idx < DIALOG_FIRST_FILE };
-        if let Some(raw_name) = get_selected_node_text() {
-            if raw_name == b".." {
-                navigate_to(b"..");
-                return;
-            }
-            let name = &raw_name;
-            if is_dir {
-                navigate_to(name);
-            } else {
-                // Double-click on file in open_file mode → select it
-                if unsafe { DIALOG_SHOW_FILES } {
-                    dialog_confirm_clicked(_id, _event_type, 1);
-                }
-            }
-        }
-    }
+extern "C" fn dialog_list_activated(_id: u32, _event_type: u32, _userdata: u64) {
+    activate();
 }
 
-extern "C" fn dialog_tree_changed(_id: u32, _event_type: u32, _userdata: u64) {
+extern "C" fn dialog_list_changed(_id: u32, _event_type: u32, _userdata: u64) {
     refresh_dialog_state(true);
 }
 
@@ -787,6 +867,47 @@ pub(crate) fn symbol(name: &str, color: u32, logical_size: u32) -> Vec<u32> {
         pixels.clear();
     }
     pixels
+}
+
+/// Symbol together with its side in device pixels.
+fn as_bytes_symbol(name: &str, color: u32, logical_size: u32) -> (Vec<u32>, u32) {
+    (symbol(name, color, logical_size), crate::theme::scale(logical_size))
+}
+
+fn tool(header: ControlId, dock: DockStyle, index: usize, gap: (i32, i32)) {
+    let id = child(header, ControlKind::IconButton, dock, TOOL_W, &[]);
+    crate::anyui_set_margin(id, gap.0, 0, gap.1, 0);
+    crate::anyui_iconbutton_set_flat(id, 1);
+    let (image, side) = as_bytes_symbol(TOOL_ICONS[index], crate::theme::colors().text, 19);
+    crate::anyui_iconbutton_set_pixels(id, image.as_ptr(), side, side);
+    let tip = tr(TOOL_TIPS[index]);
+    crate::anyui_set_tooltip(id, tip.as_ptr(), tip.len() as u32);
+    crate::anyui_on_click(id, dialog_tool_clicked, index as u64);
+    unsafe { TOOLS[index] = id };
+}
+
+/// Hidden until somebody asks for a new folder.
+fn build_new_folder(window: ControlId) {
+    use crate::{anyui_on_click, anyui_set_margin};
+    let tc = crate::theme::colors();
+    let row = child(window, ControlKind::View, DockStyle::Top, 46, &[]);
+    crate::anyui_set_color(row, tc.toolbar_bg);
+    crate::anyui_set_padding(row, 16, 4, 16, 10);
+    let label = child(row, ControlKind::Label, DockStyle::Left, 90, tr("New Folder"));
+    crate::anyui_set_padding(label, 0, 8, 0, 0);
+    crate::anyui_set_text_color(label, tc.text_secondary);
+    let create = child(row, ControlKind::Button, DockStyle::Right, 94, tr("Create"));
+    crate::anyui_set_color(create, tc.accent);
+    anyui_set_margin(create, 10, 0, 0, 0);
+    anyui_on_click(create, new_folder_confirmed, 0);
+    let cancel = child(row, ControlKind::Button, DockStyle::Right, 94, tr("Cancel"));
+    anyui_set_margin(cancel, 10, 0, 0, 0);
+    anyui_on_click(cancel, new_folder_cancelled, 0);
+    let field = child(row, ControlKind::TextField, DockStyle::Fill, 0, &[]);
+    crate::anyui_on_change(field, new_folder_changed, 0);
+    crate::anyui_on_submit(field, new_folder_confirmed, 0);
+    crate::anyui_set_visible(row, 0);
+    unsafe { NEW_FOLDER = NewFolder { row, field, create, open: false } };
 }
 
 fn build_places(window: ControlId, width: u32) {
@@ -929,6 +1050,8 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
         DIALOG_FILE_COUNT = 0;
         DIALOG_PLACE_BUTTON_IDS = [0; PLACE_COUNT];
         DIALOG_CARD_ID = win;
+        BROWSER = None;
+        NEW_FOLDER = NewFolder { row: 0, field: 0, create: 0, open: false };
     }
 
     // The title bar already tells the user which action they are performing.
@@ -943,22 +1066,34 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
         &[],
     );
     anyui_set_color(header, tc.toolbar_bg);
-    anyui_set_padding(header, 16, inset, 16, inset);
-    let up = if !create {
-        let id = child(header, ControlKind::Button, DockStyle::Left, 56, tr("Up"));
-        anyui_set_margin(id, 0, 0, 14, 0);
-        crate::anyui_on_click(id, dialog_up_clicked, 0);
-        id
-    } else {
-        let id = child(header, ControlKind::Label, DockStyle::Left, 82, tr("Location"));
-        anyui_set_padding(id, 0, 8, 0, 0);
+    anyui_set_padding(header, 12, inset, 12, inset);
+    if create {
+        let id = child(header, ControlKind::Label, DockStyle::Left, 86, tr("Location"));
+        anyui_set_padding(id, 4, 8, 0, 0);
         crate::anyui_set_text_color(id, tc.text_secondary);
-        0
-    };
-    let path = child(header, ControlKind::Label, DockStyle::Fill, 0, &[]);
-    anyui_set_padding(path, 0, 8, 0, 0);
-    crate::anyui_set_font(path, 1);
-    crate::anyui_set_font_size(path, 13);
+    } else {
+        for index in 0..3 {
+            tool(header, DockStyle::Left, index, (0, 0));
+        }
+        // The first control of the right side is the outermost one.
+        tool(header, DockStyle::Right, 5, (8, 0));
+        tool(header, DockStyle::Right, 4, (0, 0));
+        tool(header, DockStyle::Right, 3, (8, 0));
+    }
+    let kind = if create { ControlKind::Label } else { ControlKind::View };
+    let path = child(header, kind, DockStyle::Fill, 0, &[]);
+    if create {
+        anyui_set_padding(path, 0, 8, 0, 0);
+        crate::anyui_set_font(path, 1);
+        crate::anyui_set_font_size(path, 13);
+    } else {
+        anyui_set_margin(path, 8, 0, 0, 0);
+        anyui_set_color(path, tc.control_bg);
+        if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == path) {
+            ctrl.base_mut().style.radius = 7;
+        }
+        build_new_folder(win);
+    }
 
     let (pad, row_h, gap, action_h) = if compact {
         (2, 28, 4, 28)
@@ -1005,52 +1140,31 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     anyui_set_padding(status, 0, 9, 8, 0);
     crate::anyui_set_font_size(status, 12);
 
-    let tree = if !create {
-        if w >= 460 {
-            build_places(win, if w >= 620 { 192 } else { 164 });
-        }
-        let id = child(win, ControlKind::TreeView, DockStyle::Fill, 0, &[]);
-        if let Some(tv) = state()
-            .controls
-            .iter_mut()
-            .find(|c| c.id() == id)
-            .and_then(as_tree_view_mut)
-        {
-            tv.row_height = if compact { 26 } else { 30 };
-            tv.indent_width = 0;
-            tv.icon_size = 18;
-            tv.base.style.radius = 6;
-            tv.base.style.active_bg = controls::chrome::blend(tc.card_bg, tc.accent, 52);
-            tv.base.style.active_text = tc.text;
-        }
-        crate::anyui_on_event(id, EVENT_DOUBLE_CLICK, dialog_tree_double_click, 0);
-        crate::anyui_on_change(id, dialog_tree_changed, 0);
-        crate::anyui_on_submit(id, dialog_confirm_clicked, mode);
-        id
-    } else {
-        0
-    };
-
     unsafe {
-        DIALOG_TREE_ID = tree;
         DIALOG_PATH_LABEL_ID = path;
-        DIALOG_UP_BTN_ID = up;
         DIALOG_STATUS_LABEL_ID = status;
         DIALOG_NAME_FIELD_ID = name;
         DIALOG_CONFIRM_BTN_ID = confirm;
     }
     crate::anyui_on_event(win, crate::control::EVENT_CLOSE, dialog_cancel_clicked, 0);
-    if tree != 0 {
-        populate_file_list(show_files);
-    }
-    if name != 0 {
-        if !default_name.is_empty() {
-            crate::anyui_textfield_select_all(name);
+    if !create {
+        if w >= 460 {
+            build_places(win, if w >= 620 { 192 } else { 164 });
         }
-        crate::anyui_set_focus(name);
-    } else {
-        crate::anyui_set_focus(tree);
+        let icons = dialog_schema().read_i64("config/view_mode") == Some(1);
+        let view = browser::Browser::new(win, path, icons, compact);
+        crate::anyui_on_change(view.list, dialog_list_changed, 0);
+        // Enter and double-click
+        crate::anyui_on_submit(view.list, dialog_list_activated, 0);
+        unsafe { BROWSER = Some(view) };
+        crate::anyui_on_event(win, crate::control::EVENT_KEY, dialog_key, 0);
+        crate::anyui_on_event(win, crate::control::EVENT_RESIZE, dialog_resized, 0);
+        show_folder();
     }
+    if name != 0 && !default_name.is_empty() {
+        crate::anyui_textfield_select_all(name);
+    }
+    focus_view();
     refresh_dialog_state(false);
 
     // ── Mini event loop ──────────────────────────────────────────────
@@ -1069,6 +1183,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     close(win, previous_focus);
     unsafe {
         DIALOG_CARD_ID = 0;
+        BROWSER = None;
     }
 
     unsafe { DIALOG_RESULT_LEN }

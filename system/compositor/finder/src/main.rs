@@ -700,27 +700,8 @@ fn get_selected_indices() -> Vec<usize> {
 
 fn resolve_icon_path(s: &AppState, entry_idx: usize) -> String {
     let entry = &s.entries[entry_idx];
-    let name = entry.name_str();
-
-    if entry.entry_type == TYPE_DIR {
-        if name.ends_with(".app") {
-            let full = build_full_path(&s.cwd, name);
-            let p = icons::app_icon_path(&full);
-            return String::from(p.as_str());
-        }
-        return String::from(icons::FOLDER_ICON);
-    }
-
-    // File: check for app icon first, then mimetype
-    let full = build_full_path(&s.cwd, name);
-    let p = icons::app_icon_path(&full);
-    if p.as_str() != icons::DEFAULT_APP_ICON {
-        return String::from(p.as_str());
-    }
-    match get_extension(name) {
-        Some(ext) => String::from(s.mimetypes.icon_for_ext(ext)),
-        None => String::from(icons::DEFAULT_FILE_ICON),
-    }
+    let path = build_full_path(&s.cwd, entry.name_str());
+    icons::entry_icon_path(&path, entry.entry_type == TYPE_DIR, &s.mimetypes)
 }
 
 // ============================================================================

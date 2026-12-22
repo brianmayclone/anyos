@@ -1937,6 +1937,20 @@ impl Control for DataGrid {
                 self.select_visual_row(new_vis);
                 EventResponse::CHANGED
             }
+            KEY_PAGE_UP | KEY_PAGE_DOWN => {
+                if self.row_count == 0 {
+                    return EventResponse::CONSUMED;
+                }
+                let body = self.base.h.saturating_sub(self.header_height);
+                let page = (body / self.row_height.max(1)).saturating_sub(1).max(1) as usize;
+                let vis = self.selected_visual_row().unwrap_or(0);
+                self.select_visual_row(if keycode == KEY_PAGE_UP {
+                    vis.saturating_sub(page)
+                } else {
+                    (vis + page).min(self.row_count - 1)
+                });
+                EventResponse::CHANGED
+            }
             KEY_HOME => {
                 if self.row_count == 0 {
                     return EventResponse::CONSUMED;

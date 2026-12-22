@@ -3,6 +3,7 @@
 //! application's DPI and of where the owner has been dragged.
 
 extern crate alloc;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 // The title bar is added by the compositor outside the client rectangle.
@@ -68,6 +69,75 @@ pub fn active_place<'a>(
         }
     }
     best
+}
+
+/// Cells per row of a wrapping panel, at least one.
+pub fn icon_columns(width: u32, padding: u32, cell: u32) -> usize {
+    (width.saturating_sub(2 * padding) / cell).max(1) as usize
+}
+
+/// End a name that is too wide with an ellipsis.
+pub fn shorten(text: &str, max_width: u32, measure: impl Fn(&str) -> u32) -> String {
+    if measure(text) <= max_width {
+        return String::from(text);
+    }
+    let mut short = String::new();
+    for ch in text.chars() {
+        short.push(ch);
+        short.push('…');
+        let fits = measure(&short) <= max_width;
+        short.pop();
+        if !fits {
+            short.pop();
+            break;
+        }
+    }
+    short.push('…');
+    short
+}
+
+/// Parts of a path bar from left to right: text, width and the length of the
+/// path up to there. Ancestors that do not fit become one ellipsis with
+/// length 0. The current folder always stays.
+pub fn crumbs(
+    path: &str,
+    root: &str,
+    width: u32,
+    gap: u32,
+    measure: impl Fn(&str) -> u32,
+) -> Vec<(String, u32, usize)> {
+    let mut parts = Vec::new();
+    let mut path = path.trim_end_matches('/');
+    let mut left = width;
+    loop {
+        let name = match path.rsplit_once('/') {
+            Some((_, name)) => name,
+            None => root,
+        };
+        let w = measure(name);
+        if parts.is_empty() && w > left {
+            let name = shorten(name, left, &measure);
+            let w = measure(&name);
+            parts.push((name, w, path.len().max(1)));
+            break;
+        }
+        // Leave room for the ellipsis as long as there are more ancestors.
+        let reserve = if path.is_empty() { 0 } else { measure("…") + gap };
+        if !parts.is_empty() && w + gap + reserve > left {
+            if measure("…") + gap <= left {
+                parts.push((String::from("…"), measure("…"), 0));
+            }
+            break;
+        }
+        left = left.saturating_sub(w + if parts.is_empty() { 0 } else { gap });
+        parts.push((String::from(name), w, path.len().max(1)));
+        let Some((parent, _)) = path.rsplit_once('/') else {
+            break;
+        };
+        path = parent;
+    }
+    parts.reverse();
+    parts
 }
 
 /// Wrap at spaces where possible, and only at UTF-8 boundaries for long
@@ -163,6 +233,36 @@ mod tests {
         assert_eq!(active(b"/Applications/Notepad.app/Resources"), Some(0));
         assert_eq!(active(b"/ApplicationsX"), None);
         assert_eq!(active(b"/"), Some(1));
+    }
+
+    #[test]
+    fn path_bar_keeps_the_current_folder() {
+        let width = |s: &str| s.chars().count() as u32;
+        let text = |path: &str, w: u32| -> Vec<(String, usize)> {
+            let parts = crumbs(path, "Computer", w, 2, width);
+            let used: u32 = parts.iter().map(|p| p.1).sum::<u32>() + 2 * (parts.len() as u32 - 1);
+            assert!(used <= w, "{path} {w}: {parts:?}");
+            parts.into_iter().map(|p| (p.0, p.2)).collect()
+        };
+        let all = |v: &[(&str, usize)]| -> Vec<(String, usize)> {
+            v.iter().map(|p| (p.0.into(), p.1)).collect()
+        };
+        assert_eq!(text("/", 40), all(&[("Computer", 1)]));
+        assert_eq!(text("/a/bc", 40), all(&[("Computer", 1), ("a", 2), ("bc", 5)]));
+        assert_eq!(text("/Users/anna/Bilder", 15), all(&[("…", 0), ("anna", 11), ("Bilder", 18)]));
+        assert_eq!(text("/Users/Übersicht", 5), all(&[("Über…", 17)]));
+        for w in 4..60 {
+            text("/Users/anna/Documents/Rechnungen", w);
+        }
+    }
+
+    #[test]
+    fn shortens_names_and_counts_columns() {
+        let width = |s: &str| s.chars().count() as u32;
+        assert_eq!(shorten("abcdef", 6, width), "abcdef");
+        assert_eq!(shorten("äbcdefg", 4, width), "äbc…");
+        assert_eq!(icon_columns(592, 8, 104), 5);
+        assert_eq!(icon_columns(0, 8, 104), 1);
     }
 
     #[test]

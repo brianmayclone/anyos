@@ -1252,10 +1252,13 @@ FileDialog::create_folder() -> Option<String>          // Create new folder
 ```
 
 The picker starts in the process working directory. Its sidebar shows system
-locations and recent folders when the window is wide enough. Directory
-entries use the full-name API, including names longer than 56 bytes.
-Double-click a folder to navigate into it. Home, End, Page Up and Page Down move the
-selection. Enter opens the selection or submits the focused name field.
+locations and recent folders when the window is wide enough. The toolbar has
+back, forward and parent folder, a clickable path, icon and list view and a
+button for a new folder. A new folder is opened right away. The chosen view is
+kept per user. Both views show the same pictures as Finder.
+Double-click or Enter opens a folder or chooses a file. Home, End, Page Up and
+Page Down move the selection, Backspace opens the parent folder. The arrow keys
+work in both views.
 `open_folder` accepts the current directory when no entry is selected.
 Escape and the window close button return `None`. Confirmation returns
 `Some(path)`.

@@ -254,6 +254,23 @@ pub fn app_icon_path(bin_path: &str) -> String {
     }
 }
 
+/// Picture of a file or folder as Finder and the file pickers show it: the
+/// program's own icon, the folder or the icon of the file type.
+pub fn entry_icon_path(path: &str, is_dir: bool, types: &MimeDb) -> String {
+    if is_dir && !path.ends_with(".app") {
+        return String::from(FOLDER_ICON);
+    }
+    let own = app_icon_path(path);
+    if is_dir || own != DEFAULT_APP_ICON {
+        return own;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match name.rsplit_once('.') {
+        Some((_, ext)) => String::from(types.icon_for_ext(ext)),
+        None => String::from(DEFAULT_FILE_ICON),
+    }
+}
+
 /// A parsed mimetype association entry.
 #[derive(Clone)]
 pub struct MimeEntry {
