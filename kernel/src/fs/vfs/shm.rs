@@ -7,6 +7,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 const PAGE: usize = 4096;
 pub(crate) const MAX_SHM_BYTES: u64 = 128 << 20;
+/// Anonymous files may be longer than what they occupy: programs reserve room
+/// that they rarely fill.
+const MAX_SPARSE_BYTES: u64 = 1 << 40;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 // Read-only file snapshots may exceed the writable SHM object limit.
@@ -16,6 +19,7 @@ const LARGE_SNAPSHOT_PAGES: usize = (512 << 20) / PAGE;
 static LARGE_PAGES: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) struct Object {
+    // Bytes past the last frame read as zero, see extend.
     frames: Vec<PhysAddr>,
     charged_pages: usize,
     pub(crate) size: u64,
@@ -70,11 +74,30 @@ impl Object {
 
     /// The caller holds the inode lock and applies its seal or quota policy.
     pub(super) fn resize(&mut self, size: u64) -> Result<(), FsError> {
-        let old = self.size;
         if size > MAX_SHM_BYTES { return Err(FsError::NoSpace); }
+        if size < self.size {
+            self.shrink(size)?;
+        }
+        self.occupy(size)?;
+        self.size = size;
+        Ok(())
+    }
+
+    /// Like resize, but beyond its limit frames follow with their first use.
+    fn extend(&mut self, size: u64) -> Result<(), FsError> {
+        if size <= MAX_SHM_BYTES { return self.resize(size); }
+        if size > MAX_SPARSE_BYTES { return Err(FsError::NoSpace); }
+        if size < self.size {
+            self.shrink(size)?;
+        }
+        self.size = size;
+        Ok(())
+    }
+
+    fn shrink(&mut self, size: u64) -> Result<(), FsError> {
         let count = (size as usize).div_ceil(PAGE);
         let frames = &mut self.frames;
-        if size < old {
+        if size as usize / PAGE < frames.len() {
             // No reverse map yet. Refuse to detach a mapped page rather
             // than letting a stale writable mapping survive truncation.
             if frames[size as usize / PAGE..].iter().copied().any(virtual_mem::shared_frame_mapped) {
@@ -88,7 +111,16 @@ impl Object {
                 let ptr = physmap::phys_to_virt(frames[count-1]).ok_or(FsError::IoError)?;
                 unsafe { core::ptr::write_bytes(ptr.add(tail), 0, PAGE - tail); }
             }
-        } else if count > frames.len() {
+        }
+        Ok(())
+    }
+
+    /// Provide zeroed frames for everything before end.
+    pub(crate) fn occupy(&mut self, end: u64) -> Result<(), FsError> {
+        let count = usize::try_from(end).map_err(|_| FsError::NoSpace)?.div_ceil(PAGE);
+        let frames = &mut self.frames;
+        if count > frames.len() {
+            if end > MAX_SHM_BYTES { return Err(FsError::NoSpace); }
             let previous = frames.len();
             let extra = count - previous;
             // Keep at least 16 MiB for page tables and process exit.
@@ -105,7 +137,6 @@ impl Object {
                 frames.push(frame.unwrap());
             }
         }
-        self.size = size;
         Ok(())
     }
 
@@ -130,7 +161,14 @@ impl Object {
             let pos = start as usize + done;
             let off = pos % PAGE;
             let count = (n - done).min(PAGE - off);
-            let Some(frame) = physmap::phys_to_virt(self.frames[pos / PAGE]) else {
+            let Some(&frame) = self.frames.get(pos / PAGE) else {
+                if write { return Err(FsError::NoSpace); }
+                // SAFETY: the caller supplies len writable bytes.
+                unsafe { core::ptr::write_bytes(ptr.add(done), 0, count); }
+                done += count;
+                continue;
+            };
+            let Some(frame) = physmap::phys_to_virt(frame) else {
                 return Err(FsError::IoError);
             };
             // The object lock pins the frame and the caller supplies len bytes.
@@ -335,13 +373,21 @@ impl Contents {
         self.seals & (SEAL_WRITE | SEAL_FUTURE_WRITE) == 0
     }
 
+    /// Occupy everything before end, which a sealed file may not pass.
+    pub(crate) fn reserve(&mut self, end: u64) -> Result<(), FsError> {
+        if end > self.object.size && self.seals & SEAL_GROW != 0 {
+            return Err(FsError::Sealed);
+        }
+        self.object.occupy(end)
+    }
+
     fn resize(&mut self, file: &Anonymous, size: u64) -> Result<(), FsError> {
         let old = self.object.size;
         if old == size { return Ok(()); }
         if (size > old && self.seals & SEAL_GROW != 0) || (size < old && self.seals & SEAL_SHRINK != 0) {
             return Err(FsError::Sealed);
         }
-        self.object.resize(size)?;
+        self.object.extend(size)?;
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         for f in state.open_files.iter_mut().flatten() {
@@ -473,8 +519,11 @@ pub(super) fn io(id: u32, offset: Option<u64>, ptr: *mut u8, len: usize, write: 
         if !data.may_write() { return Some(Err(FsError::Sealed)); }
         let end = start.saturating_add(len as u64);
         if end > data.object.size {
-            if let Err(e) = data.resize(&file, end) { return Some(Err(e)); }
+            if let Err(e) = data.reserve(end).and_then(|_| data.resize(&file, end)) {
+                return Some(Err(e));
+            }
         }
+        if let Err(e) = data.reserve(end) { return Some(Err(e)); }
     }
     let done = match unsafe { data.object.transfer(start, ptr, len, write) } {
         Ok(done) => done,

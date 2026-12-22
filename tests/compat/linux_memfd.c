@@ -24,7 +24,7 @@ enum { memfd_create_nr = 319, execveat_nr = 322 };
 enum { cloexec = 1, allow_sealing = 2, noexec_seal = 8, seal_exec = 32, getfd = 1, add = 1033, get = 1034,
        seal = 1, shrink = 2, grow = 4, seal_write = 8, future = 16,
        ro = 1, rw = 3, shared = 1, private_map = 2,
-       eperm = 1, efault = 14, eacces = 13, ebusy = 16, einval = 22, enospc = 28 };
+       eperm = 1, efault = 14, eacces = 13, enomem = 12, ebusy = 16, einval = 22, enospc = 28 };
 #define ERRNO (*__errno_location())
 #define CHECK(e) do { if (!(e)) { printf("MEMFD FAIL line=%d errno=%d\n", __LINE__, ERRNO); return 1; } } while (0)
 #define FAILED ((void *)-1)
@@ -68,7 +68,19 @@ static int check(void) {
     snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
     CHECK(readlink(path, target, sizeof(target)-1) > 0 && !strcmp(target, "/memfd:lxe (deleted)"));
     CHECK(fcntl(fd, add, 0x80000000u) == -1 && ERRNO == einval);
-    CHECK(ftruncate(fd, 129L << 20) == -1 && ERRNO == enospc);
+    // Mesa's Vulkan driver reserves 1 GiB and uses the beginning. Only what is
+    // used counts towards the limit.
+    char far = 1;
+    CHECK(!ftruncate(fd, 1L << 30) && lseek(fd, 0, 2) == 1L << 30 && !lseek(fd, 0, 0));
+    CHECK(pread(fd, &far, 1, (1L << 30) - 1) == 1 && !far);
+    CHECK(pwrite(fd, "x", 1, 129L << 20) == -1 && ERRNO == enospc);
+    CHECK(mmap(0, 4096, rw, shared, fd, 129L << 20) == FAILED && ERRNO == enomem);
+    unsigned char *start = mmap(0, 8192, rw, shared, fd, 0);
+    CHECK(start != FAILED && !start[4096]);
+    start[4096] = 'S';
+    CHECK(ftruncate(fd, 4096) == -1 && ERRNO == ebusy);
+    CHECK(pread(fd, &far, 1, 4096) == 1 && far == 'S' && !munmap(start, 8192));
+    CHECK(!ftruncate(fd, 0) && !lseek(fd, 0, 2));
     CHECK(write(fd, "a", 1) == 1 && pwrite(fd, "bc", 2, 4095) == 2);
     CHECK(lseek(fd, 0, 1) == 1 && lseek(fd, 0, 2) == 4097 && lseek(plain, 0, 2) == 0);
     CHECK(!close(plain));

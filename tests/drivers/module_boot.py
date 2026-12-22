@@ -8,6 +8,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ def compile_test(work, name):
     return module
 
 
-def build_image(work, build, modules, files, brightness=None, client=None):
+def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=()):
     sysroot = work / "sysroot"
     store = sysroot / "System/Drivers/modules"
     store.mkdir(parents=True)
@@ -63,6 +64,10 @@ def build_image(work, build, modules, files, brightness=None, client=None):
         target = sysroot / target.lstrip("/")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(Path(source).read_bytes())
+    if root:
+        rootfs = sysroot / "System/var/lxe/rootfs"
+        shutil.copytree(root, rootfs, symlinks=True)
+        (rootfs / "commands").write_text("".join(line + "\n" for line in commands))
     used = sum(p.stat().st_size for p in sysroot.rglob("*") if p.is_file()) >> 20
     image = work / "anyos.img"
     subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader", build / "bootx64.efi",
@@ -86,6 +91,9 @@ def main():
     parser.add_argument("--shared-memory", action="store_true", help="for devices served over vfio-user")
     parser.add_argument("--brightness", type=int, help="Percent that a program in the guest asks for")
     parser.add_argument("--client", type=Path, help="C file of a Linux program to run, without a C library")
+    parser.add_argument("--root", type=Path, help="Linux root directory for the guest")
+    parser.add_argument("--run", action="append", default=[], metavar="COMMAND",
+                        help="Command to run in it, with full paths")
     parser.add_argument("--expect", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
     parser.add_argument("--log", type=Path, required=True)
@@ -93,6 +101,10 @@ def main():
     if not args.module and args.test == "services":
         args.device += ["edu", "pci-testdev,membar=32G"]
         args.client = args.client or ROOT / "tests/drivers/files_client.c"
+    if args.run:
+        if not args.root:
+            parser.error("--run needs --root")
+        args.client = args.client or ROOT / "tests/drivers/run_client.c"
     if not args.expect:
         args.expect = r"MODTEST PASS[\s\S]*CLIENT PASS" if args.client else "MODTEST PASS"
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Kernel module")
@@ -101,7 +113,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
         modules = args.module or [compile_test(work, args.test)]
-        image = build_image(work, args.build, modules, args.file, args.brightness, args.client)
+        image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
+                            args.root, args.run)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
                    "-m", str(args.memory), "-machine", "q35", "-display", "none", "-vga", "std",
                    "-nic", "none", "-no-reboot", "-serial", f"file:{args.log.resolve()}",

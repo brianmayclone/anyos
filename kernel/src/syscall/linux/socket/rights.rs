@@ -322,6 +322,7 @@ pub(super) fn share_buffer(tx: u32, len: u64, output: Option<u64>) -> Result<u64
     // F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW. Writable MAP_SHARED
     // remains available, but a peer cannot change the extent or add seals.
     object.seals(Some(7)).map_err(|_| EINVAL)?;
+    object.data.lock().object.occupy(len).map_err(|_| ENOMEM)?;
     let mut mapped = None;
     let fd = if let Some(ptr) = output {
         let base = map_shm_object(

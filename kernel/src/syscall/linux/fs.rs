@@ -1511,6 +1511,12 @@ pub(super) fn linux_fallocate(fd: u32, mode: u64, offset: u64, len: u64) -> u64 
         Ok((_file_type, size, _position, _mtime)) => size,
         Err(e) => return linux_fs_err(e),
     };
+    #[cfg(target_arch = "x86_64")]
+    if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
+        if let Err(e) = file.data.lock().reserve(end) {
+            return linux_fs_err(e);
+        }
+    }
     if end <= current_size {
         return 0;
     }
@@ -2060,7 +2066,7 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
             #[cfg(target_arch = "x86_64")]
             if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
                 use crate::fs::vfs::shm::{DEVICE, MAX_SHM_BYTES};
-                let free = MAX_SHM_BYTES.saturating_sub(file.data.lock().object.size);
+                let free = MAX_SHM_BYTES.saturating_sub(file.data.lock().object.frames().len() as u64 * 4096);
                 return write_statfs(buf_ptr, 0x0102_1994, DEVICE, MAX_SHM_BYTES, free);
             }
             crate::fs::vfs::get_fd_path(global_id).map_err(fs_errno)

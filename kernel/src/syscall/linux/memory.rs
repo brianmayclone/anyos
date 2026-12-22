@@ -148,9 +148,14 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                 if !mode.read || (prot & LINUX_PROT_WRITE != 0 && !mode.write) {
                     return linux_err(EACCES);
                 }
-                let data = file.data.lock();
+                let mut data = file.data.lock();
                 if prot & LINUX_PROT_WRITE != 0 && !data.may_write() {
                     return linux_err(EPERM);
+                }
+                // A mapping has all its frames, but only up to the file's end.
+                let end = offset.saturating_add(len);
+                if end <= data.object.size.next_multiple_of(4096) && data.object.occupy(end).is_err() {
+                    return linux_err(ENOMEM);
                 }
                 return map_shm_object(&data.object, addr, len, fixed, prot, offset, mode.write && data.may_write(), None);
             }
