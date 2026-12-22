@@ -32,6 +32,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod live;
+
 const SURF_HOST_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36";
 const HOST_SYNC_WEB_FONT_LIMIT: usize = 6;
@@ -73,6 +75,7 @@ struct HostCookie {
     domain: String,
     path: String,
     secure: bool,
+    http_only: bool,
 }
 
 #[derive(Default)]
@@ -117,11 +120,16 @@ impl HostCookieJar {
         let mut domain = request_host.to_ascii_lowercase();
         let mut path = default_cookie_path(request_path);
         let mut secure = false;
+        let mut http_only = false;
 
         for attr in parts {
             let attr = attr.trim();
             if attr.eq_ignore_ascii_case("secure") {
                 secure = true;
+                continue;
+            }
+            if attr.eq_ignore_ascii_case("httponly") {
+                http_only = true;
                 continue;
             }
             if let Some((key, val)) = attr.split_once('=') {
@@ -142,6 +150,7 @@ impl HostCookieJar {
         {
             existing.value = value.trim().to_string();
             existing.secure = secure;
+            existing.http_only = http_only;
             return;
         }
 
@@ -151,15 +160,24 @@ impl HostCookieJar {
             domain,
             path,
             secure,
+            http_only,
         });
     }
 
     fn cookie_header_for_url(&self, url: &str) -> Option<String> {
+        self.header(url, true)
+    }
+
+    /// Script-visible reads pass `network = false` to leave out HttpOnly.
+    fn header(&self, url: &str, network: bool) -> Option<String> {
         let parts = parse_host_url(url)?;
         let is_secure = parts.scheme == "https";
         let mut out = String::new();
         for cookie in &self.cookies {
             if cookie.secure && !is_secure {
+                continue;
+            }
+            if cookie.http_only && !network {
                 continue;
             }
             if !domain_matches(&parts.host, &cookie.domain) {
@@ -2195,6 +2213,11 @@ fn main() {
             }
             render_viewport_bounded(&mut wv, 0, "screenshot delay");
             debug_log_image_bounds(&mut wv);
+            if let Ok(source) = std::env::var("SURF_HOST_EVAL_AFTER") {
+                wv.eval_js_for_devtools(&source);
+                let line = wv.js_console().last().cloned().unwrap_or_default();
+                eprintln!("[surf-host] eval after wait: {line}");
+            }
             // Print a bounded console sample from timer callbacks. Pages with
             // 10ms consent/ad polling loops can otherwise spend more time
             // logging than rendering in screenshot tests.
@@ -4748,6 +4771,9 @@ fn script_request(
     for (name, value) in &request.headers {
         send = send.set(name, value);
     }
+    if let Some(cookie) = request.first_party.as_ref().and_then(|jar| jar.request(&request.url)) {
+        send = send.set("Cookie", &cookie);
+    }
     let result = if request.method == "POST" {
         send.send_bytes(&request.body)
     } else {
@@ -4769,11 +4795,15 @@ fn script_request(
             headers.push((name.clone(), value.to_string()));
         }
     }
+    if let Some(jar) = &request.first_party {
+        let lines: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
+        jar.response(&request.url, &lines);
+    }
     let status = response.status();
-    eprintln!(
+    if !live::enabled() { eprintln!(
         "[js-http] {} {} status={}",
         request.method, request.url, status
-    );
+    ); }
     let status_text = response.status_text().to_string();
     let mut body = Vec::new();
     const MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -4948,7 +4978,11 @@ fn run_javascript(
     limits: libwebview::js::ScriptExecutionLimits,
 ) -> bool {
     // Register synchronous HTTP handler so fetch()/XHR work inside JS.
-    wv.js_runtime().set_script_transport(base_url, script_request);
+    if live::enabled() {
+        live::install(wv, base_url, cookies);
+    } else {
+        wv.js_runtime().set_script_transport(base_url, script_request);
+    }
 
     // Collect script entries (inline + external) in document order.
     let entries = wv.script_entries();

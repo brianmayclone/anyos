@@ -36,6 +36,10 @@ name = "webp-compare"
 path = "src/webp_compare.rs"
 
 [[bin]]
+name = "js-run"
+path = "src/js_run.rs"
+
+[[bin]]
 name = "parse-test"
 path = "src/parse_test.rs"
 
