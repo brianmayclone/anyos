@@ -28,8 +28,13 @@ use crate::style::{
 };
 use crate::ImageCache;
 
+mod children;
+mod reuse;
+
 // Re-export sub-module public items.
 use block::{build_block, build_block_with_forced_outer_width};
+pub use children::Children;
+pub(crate) use reuse::{LayoutReuse, ReuseSlot};
 pub use form::{collect_form_positions, FormFieldPos};
 use inline::{layout_inline_content, layout_inline_content_with_pseudo};
 
@@ -37,6 +42,7 @@ use inline::{layout_inline_content, layout_inline_content_with_pseudo};
 // Public data structures
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, PartialEq)]
 pub struct LayoutBox {
     pub node_id: Option<NodeId>,
     sibling_order: u32,
@@ -53,7 +59,7 @@ pub struct LayoutBox {
     escaping_floats: Box<[PlacedFloat]>,
     pub padding: Edges,
     pub border_width: i32,
-    pub children: Vec<LayoutBox>,
+    pub children: Children,
     /// Text content for text runs.
     pub text: Option<String>,
     pub font_size: i32,
@@ -263,6 +269,9 @@ pub struct LayoutBox {
     pub subtree_has_viewport_positioned: bool,
     /// Skip ordinary text and flow runs while collecting positioned layers.
     subtree_has_positioned: bool,
+    /// Boxes below still have to be placed by `resolve_absolute_alignment`.
+    /// Known only while the children are settled.
+    subtree_needs_alignment: bool,
     /// Unrotated subtree bounds cannot exclude a rotated descendant from a tile.
     pub subtree_has_rotation: bool,
     /// Scroll offset for overflow:auto/scroll containers (set via JS scrollTop).
@@ -368,7 +377,7 @@ fn contains_ignore_ascii_case(value: &str, needle: &str) -> bool {
         .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Edges {
     pub top: i32,
     pub right: i32,
@@ -559,7 +568,7 @@ impl LayoutBox {
             escaping_floats: Box::default(),
             padding: Edges::default(),
             border_width: 0,
-            children: Vec::new(),
+            children: Children::default(),
             text: None,
             font_size: 16,
             bold: false,
@@ -683,6 +692,7 @@ impl LayoutBox {
             subtree_bottom: 0,
             subtree_has_viewport_positioned: false,
             subtree_has_positioned: false,
+            subtree_needs_alignment: false,
             subtree_has_rotation: false,
             clip_rect: None,
             transform_tx_pct: 0,
@@ -1621,6 +1631,8 @@ pub fn layout_with_budget(
         }
     }
 
+    pseudo.check_generated_boxes(dom);
+
     let body_id = dom.find_body().unwrap_or(0);
     let html_style = dom.find_html().and_then(|html_id| styles.get(html_id));
     let style = &styles[body_id];
@@ -1813,7 +1825,7 @@ pub fn layout_with_budget(
     // The document owns fixed layers outside any nested stacking context.
     root.creates_stacking_context = true;
     // Post-pass: compute subtree_bottom for tile rasterizer culling.
-    compute_subtree_bottom(&mut root);
+    compute_subtree_bottom(&mut root, None);
 
     crate::debug_surf!("[layout] layout done: root height={}", root.height);
     #[cfg(feature = "debug_surf")]
@@ -2017,6 +2029,9 @@ fn resolve_absolute_alignment_rec(
     viewport_w: i32,
     viewport_h: i32,
 ) {
+    if bx.children.settled && !bx.subtree_needs_alignment {
+        return;
+    }
     let mut next_cb_abs_x = cb_abs_x;
     let mut next_cb_abs_y = cb_abs_y;
     let mut next_cb_w = cb_w;
@@ -2364,7 +2379,10 @@ fn resolve_absolute_alignment_rec(
 /// (relative to parent, same space as `y`) of the node and all its
 /// descendants. The tile rasterizer uses this to skip entire subtrees that
 /// are fully above or below the visible band.
-pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox) {
+///
+/// Subtrees whose children are settled keep their values. With `pseudo` this
+/// also finds out where out-of-flow boxes have to be placed.
+pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoStyles>) {
     // In renderer space:
     //   absolute subtree top    = abs_y + subtree_top
     //   absolute subtree bottom = abs_y + subtree_bottom
@@ -2373,8 +2391,18 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox) {
     let mut has_viewport_positioned = bx.is_fixed || bx.is_sticky;
     let mut has_positioned = has_viewport_positioned || bx.is_positioned || bx.is_out_of_flow;
     let mut has_rotation = bx.transform_rotate != 0;
-    for child in &mut bx.children {
-        compute_subtree_bottom(child);
+    if !bx.children.settled {
+        for child in &mut bx.children {
+            compute_subtree_bottom(child, pseudo);
+        }
+    }
+    let mut needs_alignment = pseudo.zip(bx.node_id).is_some_and(|(pseudo, id)| {
+        [&pseudo.before, &pseudo.after].iter().any(|styles| {
+            styles.get(id).and_then(Option::as_deref).is_some_and(block::is_positioned_pseudo)
+        })
+    });
+    for child in &bx.children {
+        needs_alignment |= child.is_out_of_flow || child.subtree_needs_alignment;
         let ct = child.y + child.subtree_top;
         let cb = child.y + child.subtree_bottom;
         if ct < min_t {
@@ -2392,6 +2420,8 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox) {
     bx.subtree_has_viewport_positioned = has_viewport_positioned;
     bx.subtree_has_positioned = has_positioned;
     bx.subtree_has_rotation = has_rotation;
+    bx.subtree_needs_alignment = needs_alignment;
+    bx.children.settled = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -3089,7 +3119,7 @@ pub(super) fn layout_children_ex_with_budget(
             }
             can_collapse_top &= line_boxes.is_empty();
             if parent.children.is_empty() {
-                parent.children = line_boxes;
+                parent.children = line_boxes.into();
             } else {
                 parent.children.extend(line_boxes);
             }
@@ -3425,6 +3455,7 @@ pub(crate) fn is_inside_svg(dom: &Dom, node_id: NodeId) -> bool {
 // Float context — tracks placed floats for correct flow-around behaviour.
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, PartialEq)]
 struct PlacedFloat {
     side: FloatVal, // Left or Right
     x: i32,

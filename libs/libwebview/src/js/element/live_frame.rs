@@ -12,7 +12,6 @@ use crate::{
 use alloc::{boxed::Box, collections::BTreeMap, string::String};
 use libjs::{vm::native_fn, JsValue, Vm};
 
-mod history;
 pub(in crate::js) mod messages;
 
 pub(crate) struct LiveFrame {
@@ -34,7 +33,6 @@ pub(crate) struct LiveFrame {
     layout_pending: bool,
     paint_pending: bool,
     projection: Option<LayoutProjection>,
-    history: history::History,
 }
 
 // Keep native methods in the parent realm, shared only by proxies of this
@@ -327,7 +325,6 @@ impl WebView {
             layout_pending: false,
             paint_pending: false,
             projection: None,
-            history: history::History::default(),
         };
         document.set_hidden_property("__frameId".into(), JsValue::Number(id as f64));
         document.set_property(
@@ -468,7 +465,6 @@ impl LiveFrame {
     }
 
     pub(in crate::js) fn run_timers(&mut self, delta_ms: u64, max_callbacks: usize) {
-        self.history.clear();
         self.dirty |= self.page.run_timers_with_budget(delta_ms, max_callbacks);
     }
 
@@ -481,27 +477,16 @@ impl LiveFrame {
     // Events can arrive in a synchronous batch. Keep DOM and selector results
     // current, but run style/layout only at paint or an explicit geometry read.
     fn flush_layout(&mut self, paint: bool) {
-        if paint {
-            self.history.clear();
-        }
         if self.layout_pending {
             self.layout_pending = false;
             self.projection = LayoutProjection::build(self.projection.take(), &mut self.page, paint);
             self.paint_pending = self.projection.is_some() && !paint;
             if self.projection.is_none() {
-                let fonts = crate::font_generation();
-                if !paint && self.history.exchange(&mut self.page) {
-                    self.paint_pending = true;
-                } else if let Some(dom) = self.page.dom_val.take() {
+                if let Some(dom) = self.page.dom_val.take() {
                     self.page.layout_document(&dom, None, paint);
                     self.page.dom_val = Some(dom);
                     self.paint_pending = !paint;
                 }
-                if !paint {
-                    self.history.finish(&self.page, fonts);
-                }
-            } else {
-                self.history.clear();
             }
         }
         if paint {
@@ -730,7 +715,6 @@ impl LiveFrame {
 
     fn commit_changes(&mut self) {
         if self.page.js_runtime.mutations.is_empty() { return; }
-        self.history.begin(&self.page);
         let Some(dom) = self.page.dom_val.as_mut() else { return };
         let runtime = &mut self.page.js_runtime;
         use crate::js::DomMutation::*;
@@ -781,7 +765,6 @@ impl LiveFrame {
                     raw.to_js_string()
                 };
                 if dom.attr(id, "value") != Some(value.as_str()) {
-                    self.history.clear();
                     self.layout_pending = true;
                     dom.set_attr(id, "value", &value);
                 }
@@ -805,7 +788,6 @@ impl LiveFrame {
             }
         };
         if is_checkbox {
-            self.history.clear();
             set_checked(dom, !was_checked);
         }
         let held = hold_microtasks(runtime, true);

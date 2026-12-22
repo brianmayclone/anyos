@@ -272,7 +272,11 @@ implemented step by step without losing context.
 ### Still open / major missing pieces
 
 1. Incremental layout and subtree invalidation
-- Not done yet.
+- Partly done: `layout/reuse.rs` keeps the finished box of every unchanged
+  subtree between passes, and the style pass only visits changed nodes.
+  `LIBWEBVIEW_VERIFY_LAYOUT=1` and `LIBWEBVIEW_VERIFY_STYLES=1` make surf-host
+  compare the results with a complete pass.
+- Still open: comparing the page costs time per node, and painting starts over.
 - Surf/libwebview still often uses broad `webview.relayout()` calls where
   major browsers invalidate only affected subtrees.
 - This is likely the single biggest remaining engine performance gap.

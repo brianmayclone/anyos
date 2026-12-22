@@ -247,7 +247,6 @@ impl WebView {
             layout_pending: false,
             paint_pending: false,
             projection: None,
-            history: history::History::default(),
         };
         self.js_runtime.live_frames.insert(id, frame);
     }

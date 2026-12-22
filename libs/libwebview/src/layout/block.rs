@@ -274,6 +274,48 @@ pub(super) fn build_block_internal(
     forced_outer_height: Option<i32>,
     ordinal: Option<u32>,
 ) -> LayoutBox {
+    let fresh = || {
+        build_block_fresh(
+            dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
+            abs_y, layout_budget_bottom, forced_outer_width, forced_outer_height, ordinal,
+        )
+    };
+    if layout_budget_bottom.is_some() || !pseudo.reuse.accepts(node_id) {
+        return fresh();
+    }
+    let input = super::reuse::Input {
+        available_width, viewport_w, parent_height, forced_outer_width, forced_outer_height, ordinal,
+    };
+    if let Some(known) = pseudo.reuse.find(node_id, &input) {
+        #[cfg(feature = "host")]
+        super::reuse::verify(node_id, &known, || {
+            let mut made = fresh();
+            super::compute_subtree_bottom(&mut made, Some(pseudo));
+            made
+        });
+        return known;
+    }
+    let mut made = fresh();
+    super::compute_subtree_bottom(&mut made, Some(pseudo));
+    pseudo.reuse.store(node_id, input, &made);
+    made
+}
+
+fn build_block_fresh(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    available_width: i32,
+    images: &ImageCache,
+    viewport_w: i32,
+    parent_height: i32,
+    abs_y: i32,
+    layout_budget_bottom: Option<i32>,
+    forced_outer_width: Option<i32>,
+    forced_outer_height: Option<i32>,
+    ordinal: Option<u32>,
+) -> LayoutBox {
     let style = &styles[node_id];
     let tag = dom.tag(node_id);
 

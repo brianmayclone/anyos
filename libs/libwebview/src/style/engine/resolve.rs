@@ -192,13 +192,14 @@ fn resolve_styles_prepared_impl(
     let mut custom_props: Vec<Vec<(String, String)>> = Vec::new();
     let mut pseudo = PseudoStyles::empty(0);
     if let Some(old) = reuse.as_mut().filter(|_| plan.as_ref().is_some_and(|plan| plan.usable)) {
-        styles.reserve_exact(count);
-        styles.extend_from_slice(&old.styles);
+        // Usually nobody else holds the previous styles any more.
+        styles = alloc::sync::Arc::unwrap_or_clone(core::mem::take(&mut old.styles));
         set_flags_by_node = core::mem::take(&mut old.flags);
         custom_props = core::mem::take(&mut old.custom);
         pseudo = old.pseudo.take().unwrap_or(pseudo);
     }
     let known = styles.len();
+    let mut replaced = Vec::new();
     styles.resize(resolved_count, default_style());
     set_flags_by_node.resize(count, 0u32);
     pseudo.before.resize(count, None);
@@ -612,7 +613,10 @@ fn resolve_styles_prepared_impl(
                 });
         }
         set_flags_by_node[id] = set_flags;
-        styles[id] = style;
+        let previous = core::mem::replace(&mut styles[id], style);
+        if id < known && plan.as_ref().is_some_and(|plan| plan.changed[id]) {
+            replaced.push((id, previous));
+        }
     }
 
     if budgeted {
@@ -727,6 +731,7 @@ fn resolve_styles_prepared_impl(
         old.viewport = (viewport_width, viewport_height);
         old.state = *selector_state;
         old.scopes = rule_scopes;
+        old.replaced = plan.usable.then_some(replaced);
         old.prints = plan.prints;
         old.flags = set_flags_by_node;
         old.custom = custom_props;

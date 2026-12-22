@@ -4517,15 +4517,13 @@ impl JsRuntime {
     ///
     /// Call this after re-resolving styles, passing both old and new style
     /// arrays.  Only nodes present in both arrays are compared.
-    pub fn start_transitions(
+    pub fn start_transitions<'a>(
         &mut self,
-        old_styles: &[crate::style::ComputedStyle],
+        old_styles: impl Iterator<Item = (usize, &'a crate::style::ComputedStyle)>,
         new_styles: &[crate::style::ComputedStyle],
     ) {
-        let count = old_styles.len().min(new_styles.len());
-        for node_id in 0..count {
-            let old_s = &old_styles[node_id];
-            let new_s = &new_styles[node_id];
+        for (node_id, old_s) in old_styles {
+            let Some(new_s) = new_styles.get(node_id) else { continue };
             if new_s.transitions.is_empty() {
                 continue;
             }

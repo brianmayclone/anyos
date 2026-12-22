@@ -812,11 +812,14 @@ pub struct PseudoStyles {
     /// entries pointer-sized and share immutable styles between layouts.
     pub before: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
     pub after: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
+    /// Layout consults this next to the styles. Empty outside of a pass.
+    pub(crate) reuse: crate::layout::ReuseSlot,
 }
 
 impl PseudoStyles {
     pub fn empty(count: usize) -> Self {
         Self {
+            reuse: Default::default(),
             before: alloc::vec![None; count],
             after: alloc::vec![None; count],
         }

@@ -18,7 +18,7 @@ fn block(x: i32, y: i32, width: i32, height: i32, degrees: i32) -> LayoutBox {
 }
 
 fn tile(root: &mut LayoutBox, y: i32, partial: bool) -> Vec<u32> {
-    compute_subtree_bottom(root);
+    compute_subtree_bottom(root, None);
     let mut list = DisplayList::new();
     list.rebuild(root, partial.then_some((y, y + 256)));
     let mut pixels = vec![0; 64 * 256];

@@ -615,6 +615,7 @@ pub struct WebView {
     /// Previous resolved styles — kept for CSS transition change detection.
     prev_styles: Arc<Vec<style::ComputedStyle>>,
     style_reuse: style::StyleReuse,
+    layout_reuse: Option<alloc::boxed::Box<layout::LayoutReuse>>,
     /// Last fully resolved styles used for layout. Reused for safe local DOM
     /// mutations that do not require a global restyle pass.
     resolved_styles_cache: Arc<Vec<style::ComputedStyle>>,
@@ -753,6 +754,7 @@ impl WebView {
             system_fonts: Arc::new(Vec::new()),
             prev_styles: Arc::default(),
             style_reuse: Default::default(),
+            layout_reuse: None,
             resolved_styles_cache: Arc::default(),
             image_usage_cache: BTreeMap::new(),
             image_usage_cache_valid: false,
@@ -981,6 +983,7 @@ impl WebView {
         // another page's styles or apply its animation and scroll state.
         self.prev_styles = Arc::default();
         self.style_reuse.clear();
+        self.layout_reuse = None;
         self.anim_overrides.clear();
         self.scroll_offsets.clear();
         self.smooth_scrolls.clear();
@@ -5421,7 +5424,7 @@ impl WebView {
             .last()
             .map(|child| child.y + child.height + child.margin.bottom)
             .unwrap_or(parent_box.border_top_width + parent_box.padding.top);
-        parent_box.children = new_children;
+        parent_box.children = new_children.into();
         parent_box.height = (new_children_bottom + noncontent_tail).max(1);
         true
     }
@@ -5536,7 +5539,7 @@ impl WebView {
             return false;
         }
 
-        layout::compute_subtree_bottom(&mut root);
+        layout::compute_subtree_bottom(&mut root, None);
         let height = document_height(dom, styles, &root, self.viewport_height);
         if self.available_page_width(height) != self.page_width {
             // A gutter change invalidates every line, not just this subtree.
@@ -5574,7 +5577,7 @@ impl WebView {
             return false;
         }
 
-        layout::compute_subtree_bottom(&mut root);
+        layout::compute_subtree_bottom(&mut root, None);
         let height = document_height(dom, styles, &root, self.viewport_height);
         if self.available_page_width(height) != self.page_width {
             // A gutter change invalidates every line, not just this subtree.
@@ -5671,9 +5674,12 @@ impl WebView {
         &mut self,
         styles: &Arc<Vec<style::ComputedStyle>>,
         pseudo_styles: &style::PseudoStyles,
+        old_images: Option<Vec<(usize, String)>>,
     ) {
         if self.image_usage_cache_valid
-            && !self.generated_image_urls().eq(Self::generated_image_sources(styles, pseudo_styles))
+            && !old_images.is_some_and(|old| {
+                old.iter().map(|(id, url)| (*id, url.as_str())).eq(Self::generated_image_sources(styles, pseudo_styles))
+            })
         {
             self.invalidate_image_usage_cache();
         }
@@ -5691,6 +5697,12 @@ impl WebView {
         self.keyframes = self.ordered_sheets(self.viewport_width, self.viewport_height as i32)
             .into_iter().flat_map(|sheet| sheet.keyframes.iter().cloned()).collect();
         self.keyframes_dirty = false;
+    }
+
+    /// Nodes with values that `apply_animation_overrides_to_styles` sets.
+    fn altered_nodes(&self) -> Vec<usize> {
+        let completed = self.js_runtime.completed_animations.iter().map(|(node, _, _)| *node);
+        completed.chain(self.anim_overrides.iter().map(|(node, _)| *node)).collect()
     }
 
     fn apply_animation_overrides_to_styles(
@@ -5842,16 +5854,29 @@ impl WebView {
         }
         let mut pseudo_styles = self.resolved_pseudo_styles.clone();
         if incremental_mutations.is_some() {
-            self.update_resolved_style_cache(&styles, &pseudo_styles);
+            // Only values changed, no generated content.
+            self.resolved_styles_cache = Arc::clone(&styles);
         }
         self.apply_animation_overrides_to_styles(d, &mut styles);
 
         self.layout_root = None;
         let layout_budget = self.layout_budget_for_document(d);
         let style_budget = self.style_budget_for_document(d);
+        if layout_budget.is_none() && style_budget.is_none() {
+            let mut reuse = self.layout_reuse.take().unwrap_or_default();
+            // Unless a mutation was applied to a copy, these are the styles
+            // of the last cascade.
+            let (pass, _) = self.style_reuse.last_pass();
+            let known = if self.style_reuse.holds(&self.resolved_styles_cache) { pass } else { 0 };
+            reuse.begin(d, &self.images, known, known, core::iter::empty(), self.altered_nodes());
+            pseudo_styles.reuse.put(reuse);
+        } else {
+            self.layout_reuse = None;
+        }
         let mut root = self.layout_page(
             d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
+        self.layout_reuse = pseudo_styles.reuse.take();
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
         }
@@ -6309,6 +6334,14 @@ impl WebView {
         }
         let prepared = self.prepared_stylesheets.as_ref().unwrap();
         let style_budget = self.style_budget_for_document(d);
+        let old_images = self.image_usage_cache_valid
+            .then(|| self.generated_image_urls().map(|(id, url)| (id, String::from(url))).collect::<Vec<_>>());
+        // The cascade changes the previous styles in place if it is their
+        // only owner. Otherwise it leaves them in `style_reuse`.
+        if style_budget.is_none() && self.style_reuse.holds(&self.prev_styles) {
+            self.prev_styles = Arc::default();
+            self.resolved_styles_cache = Arc::default();
+        }
         let (styles, mut pseudo_styles) = if let Some(node_budget) = style_budget {
             style::resolve_styles_prepared_budgeted_with_state(
                 d,
@@ -6333,10 +6366,14 @@ impl WebView {
         // The layout pass, transition history, and relayout cache all read
         // the same base cascade. Only mutation/animation overlays need a copy.
         let mut styles = Arc::new(styles);
+        if style_budget.is_none() && self.prev_styles.is_empty() {
+            self.prev_styles = self.style_reuse.previous();
+        }
         if style_budget.is_none() {
             self.style_reuse.keep(&styles);
         } else {
             self.style_reuse.clear();
+            self.layout_reuse = None;
         }
         let _style_elapsed_ms = anyos_std::sys::uptime_ms().wrapping_sub(style_start_ms);
         #[cfg(feature = "host")]
@@ -6356,9 +6393,13 @@ impl WebView {
         self.js_runtime.start_animations(&styles);
 
         // Detect CSS property changes and start transitions.
-        if !self.prev_styles.is_empty() {
-            self.js_runtime
-                .start_transitions(&self.prev_styles, &styles);
+        match self.style_reuse.last_pass() {
+            (_, Some(replaced)) if style_budget.is_none() => self
+                .js_runtime
+                .start_transitions(replaced.iter().map(|(id, style)| (*id, style)), &styles),
+            _ => self
+                .js_runtime
+                .start_transitions(self.prev_styles.iter().enumerate(), &styles),
         }
         // Save a snapshot of resolved styles *before* animation overrides
         // so transition detection compares the base styles next time.
@@ -6367,7 +6408,7 @@ impl WebView {
         // Keep the computed styles that were actually resolved, even for a
         // budgeted first pass. Unresolved slots are display:none placeholders,
         // so cache length by itself does not imply a complete cascade.
-        self.update_resolved_style_cache(&styles, &pseudo_styles);
+        self.update_resolved_style_cache(&styles, &pseudo_styles, old_images);
 
         // Cache the cascade before applying ephemeral animation values.
         // Subsequent frames can now reuse computed styles safely.
@@ -6422,9 +6463,20 @@ impl WebView {
         let layout_start_ms = anyos_std::sys::uptime_ms();
         #[cfg(feature = "host")]
         let layout_start = std::time::Instant::now();
+        if layout_budget.is_none() && style_budget.is_none() {
+            let mut reuse = self.layout_reuse.take().unwrap_or_default();
+            let (pass, replaced) = self.style_reuse.last_pass();
+            let previous = if replaced.is_some() { pass - 1 } else { 0 };
+            let restyled = replaced.unwrap_or_default().iter().map(|(id, _)| *id);
+            reuse.begin(d, &self.images, previous, pass, restyled, self.altered_nodes());
+            pseudo_styles.reuse.put(reuse);
+        } else {
+            self.layout_reuse = None;
+        }
         let mut root = self.layout_page(
             d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
+        self.layout_reuse = pseudo_styles.reuse.take();
         // Apply JS scroll offsets (element.scrollTop/scrollLeft) to layout boxes.
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);

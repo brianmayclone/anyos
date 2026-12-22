@@ -20,6 +20,10 @@ pub struct StyleReuse {
     custom: Vec<Vec<(String, String)>>,
     pseudo: Option<PseudoStyles>,
     root_font: i32,
+    /// Number of the last pass, never zero after one.
+    pass: u64,
+    /// Entries the last pass replaced, unless it started from nothing.
+    replaced: Option<Vec<(NodeId, ComputedStyle)>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -265,7 +269,24 @@ impl<'a> SheetDelta<'a> {
 
 impl StyleReuse {
     pub fn clear(&mut self) {
-        *self = Self::default();
+        // Numbers of earlier passes must not become valid again.
+        *self = Self { pass: self.pass, ..Self::default() };
+    }
+
+    /// Number of the last pass and the previous styles of the nodes it
+    /// changed. None if it did not build on the pass before.
+    pub fn last_pass(&self) -> (u64, Option<&[(NodeId, ComputedStyle)]>) {
+        (self.pass, self.replaced.as_deref())
+    }
+
+    /// Whether these are the styles the next pass wants to build on.
+    pub fn holds(&self, styles: &alloc::sync::Arc<Vec<ComputedStyle>>) -> bool {
+        !styles.is_empty() && alloc::sync::Arc::ptr_eq(&self.styles, styles)
+    }
+
+    /// The complete previous styles, if the pass did not build on them.
+    pub fn previous(&self) -> alloc::sync::Arc<Vec<ComputedStyle>> {
+        alloc::sync::Arc::clone(&self.styles)
     }
 
     /// The caller shares the finished styles with its own caches.
@@ -358,6 +379,7 @@ pub fn resolve_styles_reusing(
         None, selector_state, None, Some(reuse),
     );
     reuse.prepared = Some(alloc::sync::Arc::clone(prepared));
+    reuse.pass += 1;
     #[cfg(feature = "host")]
     if cfg!(test) || std::env::var_os("LIBWEBVIEW_VERIFY_STYLES").is_some() {
         let full = resolve_styles_prepared_impl(

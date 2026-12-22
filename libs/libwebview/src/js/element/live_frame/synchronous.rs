@@ -65,8 +65,8 @@ fn reversible_changes_match_a_full_layout_at_every_read_and_paint() {
                 .live_frames
                 .get_mut(&other)
                 .unwrap()
-                .history
-                .clear();
+                .page
+                .layout_reuse = None;
             let expected = if (batch + step) % 2 == 0 { 90 } else { 40 };
             assert_eq!(toggle(&mut page), expected);
             assert_eq!(toggle(&mut reference), expected);
@@ -93,25 +93,14 @@ fn completed_layout_survives_a_large_detached_node_arena() {
     while dom.nodes.len() < 3000 {
         dom.add_node(NodeType::Comment(String::new()), None);
     }
-    // A concurrent test can clear a document and bump the process-wide
-    // font generation. Layout reuse must be rejected in that case. Measure
-    // one complete cycle with stable fonts, keeping every geometry check.
-    let mut retries = 0;
-    let first = loop {
-        let fonts = crate::font_generation();
-        assert_eq!(toggle(&mut page), 90);
-        let first = page.js_runtime.live_frames[&id].page.resolved_styles_cache.clone();
-        assert_eq!(toggle(&mut page), 40);
-        assert_eq!(toggle(&mut page), 90);
-        if fonts == crate::font_generation() {
-            break first;
-        }
-        retries += 1;
-        assert!(retries < 32, "font generation never stabilized");
-        assert_eq!(toggle(&mut page), 40);
-    };
+    for height in [90, 40, 90] {
+        assert_eq!(toggle(&mut page), height);
+    }
     let frame = page.js_runtime.live_frames.get_mut(&id).unwrap();
-    assert!(alloc::sync::Arc::ptr_eq(&first, &frame.page.resolved_styles_cache));
+    let panel_id = selector::find_first(frame.page.dom().unwrap(), "#panel").unwrap();
+    let (_, replaced) = frame.page.style_reuse.last_pass();
+    let restyled: alloc::vec::Vec<_> = replaced.unwrap().iter().map(|(id, _)| *id).collect();
+    assert_eq!(restyled, [panel_id]);
     let (mut reference, other) = panel();
     assert_eq!(toggle(&mut reference), 90);
     assert!(paint(frame) == paint(reference.js_runtime.live_frames.get_mut(&other).unwrap()));
