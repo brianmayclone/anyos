@@ -46,6 +46,8 @@ struct Track {
 
 pub(in crate::js) mod ranges;
 mod webm;
+mod mp4;
+use mp4::initialized as mp4_initialized;
 use webm::complete as complete_webm;
 
 #[derive(Clone, Copy)]
@@ -57,7 +59,7 @@ pub struct Growing {
 
 impl Source {
     fn growing(&self) -> Option<Growing> {
-        if self.ended || self.tracks.iter().any(|t| !t.webm || t.updating) {
+        if self.ended || self.tracks.iter().any(|t| t.updating) {
             return None;
         }
         let video = self.tracks.iter().find(|t| !t.audio)?;
@@ -73,7 +75,11 @@ impl Source {
     fn ready(&self) -> bool {
         self.ended
             || (self.tracks.iter().any(|t| !t.audio)
-                && self.tracks.iter().all(|t| t.webm && !t.updating && complete_webm(&t.bytes)))
+                && self.tracks.iter().all(|t| !t.updating && if t.webm {
+                    complete_webm(&t.bytes)
+                } else {
+                    t.progress.is_some_and(|(_, ms)| ms == u64::MAX)
+                }))
             || self.growing().is_some()
     }
 
@@ -212,6 +218,18 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             } else {
                 mp4_initialized(&track.bytes, track.audio)
             };
+        }
+        if !track.webm && track.initialized {
+            let committed = mp4::buffered(&track.bytes);
+            track.range_end = committed.map(|(_, ms)| ms as f64 / 1000.);
+            track.progress = committed.and_then(|(size, ms)| {
+                if size == track.bytes.len() {
+                    Some((size, u64::MAX))
+                } else {
+                    // Same probe and decode headroom as growing WebM.
+                    (ms >= 2500).then_some((size, ms))
+                }
+            });
         }
         let activated = !was_initialized && track.initialized;
         object.set_property("updating".into(), JsValue::Bool(false));
@@ -424,33 +442,6 @@ fn list(vm: &mut Vm, source: &Source) {
         drop(obj);
         notify(vm, &list, if count > old { "addsourcebuffer" } else { "removesourcebuffer" });
     }
-}
-
-/// Read complete ISO BMFF children only. A partial moov or payload bytes
-/// resembling a handler must not activate a newly created buffer.
-fn mp4_initialized(bytes: &[u8], audio: bool) -> bool {
-    fn child<'a>(mut data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
-        for _ in 0..128 {
-            let len = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
-            let (start, end) = match len {
-                0 => return None,
-                1 => (16, usize::try_from(u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)).ok()?),
-                _ => (8, len),
-            };
-            let payload = data.get(start..end)?;
-            if data.get(4..8)? == kind {
-                return Some(payload);
-            }
-            data = data.get(end..)?;
-        }
-        None
-    }
-    let mut payload = bytes;
-    for kind in [b"moov", b"trak", b"mdia", b"hdlr"] {
-        let Some(next) = child(payload, kind) else { return false };
-        payload = next;
-    }
-    payload.get(8..12) == Some(if audio { b"soun" } else { b"vide" })
 }
 
 fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1067,5 +1058,88 @@ fn media_source_finite_webm_requires_all_declared_bytes() {
         data[10] = size;
         data[11] = 0xff;
         assert!(!complete_webm(&data));
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod indexed_tests {
+    use super::*;
+
+    fn atom(tag: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
+        let mut out = ((8 + bytes.len()) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(tag);
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    fn clip(version: u8) -> (Vec<u8>, usize) {
+        let handler = atom(b"hdlr", b"\0\0\0\0\0\0\0\0vide");
+        let mut bytes = atom(b"moov", &atom(b"trak", &atom(b"mdia", &handler)));
+        let mut index = vec![version, 0, 0, 0];
+        index.extend_from_slice(&1u32.to_be_bytes());
+        index.extend_from_slice(&1000u32.to_be_bytes());
+        index.extend_from_slice(&[0; 16][..if version == 0 { 8 } else { 16 }]);
+        index.extend_from_slice(&4u32.to_be_bytes());
+        let run = atom(b"trun", &[0, 0, 0, 0, 0, 0, 0, 1]);
+        let mut fragment = atom(b"moof", &atom(b"traf", &run));
+        fragment.extend(atom(b"mdat", &[1, 2, 3]));
+        for _ in 0..4 {
+            index.extend_from_slice(&(fragment.len() as u32).to_be_bytes());
+            index.extend_from_slice(&1000u32.to_be_bytes());
+            index.extend_from_slice(&0x80000000u32.to_be_bytes());
+        }
+        let first = bytes.len() + 8 + index.len() - 48;
+        bytes.extend(atom(b"sidx", &index));
+        bytes.extend(fragment.repeat(4));
+        (bytes, first)
+    }
+
+    #[test]
+    fn indexed_mp4_bounds_partial_fragments_and_rejects_bad_indices() {
+        for version in [0, 1] {
+            let (bytes, entry) = clip(version);
+            let start = entry + 48;
+            let size = (bytes.len() - start) / 4;
+            for cut in 0..=bytes.len() {
+                let whole = cut.saturating_sub(start) / size;
+                assert_eq!(mp4::buffered(&bytes[..cut]),
+                    (whole > 0).then_some((bytes.len(), whole as u64 * 1000)));
+            }
+            for at in [entry, entry - 5, entry - 1, start + 4, start + size - 7] {
+                let mut bad = bytes.clone();
+                bad[at] = 0xff;
+                assert_eq!(mp4::buffered(&bad), None);
+            }
+            let mut bad = bytes.clone();
+            bad[entry + 4..entry + 8].fill(0);
+            assert_eq!(mp4::buffered(&bad), None);
+            bad = bytes;
+            bad.push(0);
+            assert_eq!(mp4::buffered(&bad), None);
+        }
+    }
+
+    #[test]
+    fn indexed_mp4_wakes_playback_while_the_tail_is_pending() {
+        let (bytes, _) = clip(1);
+        let mut page = WebView::new(300, 200);
+        page.set_html_no_js("<video></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[alloc::format!(r#"
+            const v=document.querySelector('video'), s=new MediaSource();
+            s.onsourceopen=()=>{{
+                const b=s.addSourceBuffer('video/mp4; codecs="avc1.42C01E"');
+                b.onupdateend=()=>console.log("range",b.buffered.end(0),v.buffered.end(0),s.readyState);
+                b.appendBuffer(new Uint8Array({:?}));
+                v.play();
+            }};
+            v.src=URL.createObjectURL(s);
+        "#, &bytes[..bytes.len()-1])]);
+        assert_eq!(page.js_console().join(" "), "range 3 3 open");
+        let id = page.take_video_commands()[0].0;
+        let url = page.video_source(id).unwrap().to_string();
+        let MediaInput::Ready { growing: Some(info), .. } = page.media_snapshot(id, &url, false)
+            else { panic!("waiting for the final fragment") };
+        assert_eq!((info.video_size, info.buffered_ms), (bytes.len(), 3000));
     }
 }

@@ -26,7 +26,13 @@ def stage(args):
     command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30",
                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "6",
                "-c:v", "libvpx-vp9", "-threads", "2", "-speed", "6", "-deadline", "realtime"]
-    if args.mse:
+    if args.indexed_mp4:
+        command = command[:command.index("-c:v")] + [
+            "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-g", "30",
+            "-bf", "0", "-movflags", "+empty_moov+default_base_moof+frag_keyframe+global_sidx+skip_trailer",
+            "-an", args.output / "video.mp4", "-t", "6", "-vn", "-cluster_time_limit", "700",
+            "-c:a", "libopus", args.output / "audio.webm"]
+    elif args.mse:
         clusters = ["-cluster_time_limit", "700"] if args.progressive else []
         command += ["-an", *clusters, args.output / "video.webm", "-t", "6", "-vn", *clusters,
                     "-c:a", "libopus", args.output / "audio.webm"]
@@ -89,12 +95,13 @@ def check_audio(path, seek, stall, volume, silent_autoplay, loop=False):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob, loop=False):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob, loop=False, indexed_mp4=False):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
-            target = clip.with_name(name + ".webm")
-            tracks["/" + target.name] = (name + "/webm", target.read_bytes())
+            container = "mp4" if indexed_mp4 and name == "video" else "webm"
+            target = clip.with_name(name + "." + container)
+            tracks["/" + target.name] = (name + "/" + container, target.read_bytes())
 
     # Only the generated clip and its HTML wrapper are served.
     class Handler(BaseHTTPRequestHandler):
@@ -201,6 +208,9 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                         load('audio/webm; codecs="opus"', '/audio.webm');
                     });
                     </script>"""
+                    if indexed_mp4:
+                        body = body.replace(b'video/webm; codecs="vp9"', b'video/mp4; codecs="avc1.42C01E"')
+                        body = body.replace(b"/video.webm", b"/video.mp4")
                     if blob:
                         body = body.replace(b"r => r.arrayBuffer()", b"""r => r.blob().then(file => {
                             if (!(file instanceof Blob) || !file.size) throw Error("missing binary Blob");
@@ -210,12 +220,26 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                     if progressive:
                         body = body.replace(b"r => r.arrayBuffer()", b"""r => {
                             const reader = r.body.getReader();
-                            return reader.read().then(chunk => {
-                                return reader.read().then(tail => {
-                                    console.log("clip-reader", url, r.bodyUsed, tail.done);
-                                    return chunk.value.buffer;
-                                });
-                            });
+                            const chunks = [];
+                            let size = 0;
+                            function collect(chunk) {
+                                if (!chunk.done) {
+                                    chunks.push(chunk.value);
+                                    size += chunk.value.length;
+                                    return reader.read().then(collect);
+                                }
+                                console.log("clip-reader", url, r.bodyUsed, chunk.done);
+                                if (chunks.length === 1 && chunks[0].byteOffset === 0 &&
+                                    chunks[0].buffer.byteLength === size) return chunks[0].buffer;
+                                const joined = new Uint8Array(size);
+                                let pos = 0;
+                                for (const part of chunks) {
+                                    joined.set(part, pos);
+                                    pos += part.length;
+                                }
+                                return joined.buffer;
+                            }
+                            return reader.read().then(collect);
                         }""")
                         release = b"releaseTail();" if not stall else b"""
                                 setTimeout(() => {
@@ -353,7 +377,10 @@ def main():
     parser.add_argument("--page-fullscreen", action="store_true",
                         help="Enter an already playing video through a trusted DOM click")
     parser.add_argument("--loop", action="store_true", help="Repeat once, disable loop in seeked and verify both passes")
+    parser.add_argument("--indexed-mp4", action="store_true",
+                        help="Play indexed fragmented H.264 with a WebM Opus track before fetching the tail")
     args = parser.parse_args()
+    args.progressive |= args.indexed_mp4
     if args.loop:
         if any((args.volume, args.seek, args.silent_autoplay, args.progressive, args.stall, args.blob,
                 args.mse, args.late_end, args.fullscreen, args.page_fullscreen)):
@@ -381,7 +408,7 @@ def main():
         qmp = str(args.output / "qmp") if args.embedded else None
         origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
                              args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay,
-                             args.page_fullscreen, args.blob, args.loop)
+                             args.page_fullscreen, args.blob, args.loop, args.indexed_mp4)
                   if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -466,11 +493,11 @@ def main():
                     ranges = re.findall(rb"clip-range ([0-9.]+) ([0-9.]+) ([0-9.]+)", log)
                     check(len(ranges) == 2 and all(0 < float(end) <= float(track) < 6
                                                   and end == seek for track, end, seek in ranges),
-                          "missing or inconsistent WebM time ranges")
-                    for track in (b"audio", b"video"):
-                        check(b"clip-reader /" + track + b".webm true true" in log,
+                          "missing or inconsistent media time ranges")
+                    for track in (b"audio.webm", b"video.mp4" if args.indexed_mp4 else b"video.webm"):
+                        check(b"clip-reader /" + track + b" true true" in log,
                               "missing readable byte stream or end marker")
-                        prefix = re.search(rb"clip-prefix /?" + track + rb"\.webm (\d+) (\d+)", log)
+                        prefix = re.search(rb"clip-prefix /?" + re.escape(track) + rb" (\d+) (\d+)", log)
                         check(prefix and 0 < int(prefix[1]) < int(prefix[2]), "missing progressive playback")
                 if args.stall:
                     held = re.search(rb"clip-held ([0-9.]+) ([0-9.]+)", log)
