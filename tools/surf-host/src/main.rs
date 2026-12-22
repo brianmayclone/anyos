@@ -34,8 +34,7 @@ use std::time::{Duration, Instant};
 
 mod live;
 
-const SURF_HOST_USER_AGENT: &str =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36";
+const SURF_HOST_USER_AGENT: &str = libwebview::USER_AGENT;
 const HOST_SYNC_WEB_FONT_LIMIT: usize = 6;
 const HOST_VIEWPORT_RENDER_PASS_LIMIT: usize = 128;
 const HOST_SCREENSHOT_TIMER_CALLBACK_BUDGET: usize = 64;
@@ -3299,17 +3298,10 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
         return decode_data_uri(url);
     }
 
-    let user_agent = if url.starts_with("https://fonts.googleapis.com/")
-        || url.starts_with("http://fonts.googleapis.com/")
-    {
-        "curl/8.0"
-    } else {
-        SURF_HOST_USER_AGENT
-    };
 
     // Check disk cache — fresh entries (< 24h) are served directly.
     let dir = disk_cache_dir();
-    let key = url_cache_key(&format!("{}\n{}", url, user_agent));
+    let key = url_cache_key(&format!("{}\n{}", url, SURF_HOST_USER_AGENT));
     let data_path = dir.join(format!("{}.data", key));
 
     if let Ok(meta) = std::fs::metadata(&data_path) {
@@ -3326,7 +3318,7 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
 
     // Network fetch
     match ureq::get(url)
-        .set("User-Agent", user_agent)
+        .set("User-Agent", SURF_HOST_USER_AGENT)
         .set("Accept", "*/*")
         .timeout(std::time::Duration::from_secs(8))
         .call()

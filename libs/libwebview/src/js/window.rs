@@ -144,16 +144,12 @@ pub fn make_window(
     let loc = document.get_property("location");
     obj.set(String::from("location"), loc);
 
-    // navigator. Keep these values aligned with Surf's HTTP User-Agent.  Modern
-    // sites compare the network and JS-visible browser identity during feature
-    // checks; reporting "anyOS Surf" here while the request uses a Chrome-like
-    // UA makes otherwise valid sessions look inconsistent.
+    // navigator. Compatibility constants follow the HTML standard, everything
+    // else names this browser. The HTTP requests send the same identity.
     let nav = JsValue::new_object();
     nav.set_property(
         String::from("userAgent"),
-        JsValue::String(String::from(
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
-        )),
+        JsValue::String(String::from(crate::USER_AGENT)),
     );
     nav.set_property(
         String::from("language"),
@@ -170,7 +166,7 @@ pub fn make_window(
     );
     nav.set_property(
         String::from("platform"),
-        JsValue::String(String::from("Linux x86_64")),
+        JsValue::String(String::from("anyOS x86_64")),
     );
     nav.set_property(
         String::from("product"),
@@ -200,17 +196,18 @@ pub fn make_window(
     nav.set_property(String::from("connection"), connection);
     nav.set_property(
         String::from("vendor"),
-        JsValue::String(String::from("Google Inc.")),
+        JsValue::String(String::new()),
     );
+    for (name, value) in [("appCodeName", "Mozilla"), ("productSub", "20030107"), ("vendorSub", "")] {
+        nav.set_property(String::from(name), JsValue::String(String::from(value)));
+    }
     nav.set_property(
         String::from("appName"),
         JsValue::String(String::from("Netscape")),
     );
     nav.set_property(
         String::from("appVersion"),
-        JsValue::String(String::from(
-            "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
-        )),
+        JsValue::String(String::from(crate::USER_AGENT.trim_start_matches("Mozilla/"))),
     );
     let permissions = JsValue::new_object();
     permissions.set_property(

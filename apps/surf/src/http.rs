@@ -1739,14 +1739,8 @@ fn build_request_with_method(
         req.push(':');
         push_u32(&mut req, url.port as u32);
     }
-    if url.host.eq_ignore_ascii_case("fonts.googleapis.com") {
-        // Google Fonts serves WOFF2 unicode-range shards to modern browser UAs.
-        // Our font stack handles TrueType reliably today, so ask for the
-        // legacy CSS response until WOFF2 is fully covered.
-        req.push_str("\r\nUser-Agent: curl/8.0");
-    } else {
-        req.push_str("\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36");
-    }
+    req.push_str("\r\nUser-Agent: ");
+    req.push_str(libwebview::USER_AGENT);
     let supplied = |name| script.is_some_and(|s| s.headers.iter().any(|(k, _)| k == name));
     if !supplied("accept") {
         req.push_str("\r\nAccept: ");

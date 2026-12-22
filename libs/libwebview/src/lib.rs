@@ -532,6 +532,10 @@ fn normalize_document_height(content_height: i32, viewport_height: u32) -> i32 {
 #[path = "../../libanyui/src/controls/scroll_metrics.rs"]
 mod scroll_metrics;
 
+/// The identity sent with requests and shown to scripts. Surf has its own
+/// engine and names no other browser.
+pub const USER_AGENT: &str = "Mozilla/5.0 (anyOS; x86_64) Surf/0.1";
+
 /// A WebView renders HTML content inside a ScrollView using libanyui controls.
 ///
 /// Uses viewport-based tile rendering: only the visible area (plus a buffer zone)
