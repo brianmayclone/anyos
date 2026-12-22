@@ -2309,6 +2309,20 @@ fn resolve_absolute_alignment_rec(
                     child.margin.top = mt;
                     child.margin.bottom = mb;
 
+                    // Replaced content was initially measured against the
+                    // in-flow parent. Its paint area must follow the final
+                    // positioned content box, just like its hit rectangle.
+                    if child.image_src.is_some() && child.node_id.is_some_and(|id| {
+                        matches!(dom.tag(id), Some(Tag::Video | Tag::Iframe | Tag::Canvas | Tag::Img))
+                    }) {
+                        let dx = child.padding.left + child.padding.right
+                            + child.border_left_width + child.border_right_width;
+                        let dy = child.padding.top + child.padding.bottom
+                            + child.border_top_width + child.border_bottom_width;
+                        child.image_width = Some(width.saturating_sub(dx).max(0));
+                        child.image_height = Some(height.saturating_sub(dy).max(0));
+                    }
+
                     child.x = if is_fixed {
                         desired_abs_x
                     } else {

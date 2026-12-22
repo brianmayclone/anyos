@@ -2471,3 +2471,27 @@ fn logical_selector_lists_keep_combinators_and_argument_specificity() {
         assert_eq!((w,h), (width,height), "{name}");
     }
 }
+
+#[test]
+fn absolute_video_paints_the_final_positioned_content_box() {
+    let mut view = WebView::new_headless(350, 240);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        #stage { position:relative; width:320px; height:180px }
+        #measure { width:72px; height:40px }
+        video { position:absolute; top:0; left:0; display:block; object-fit:contain;
+                width:100%;height:100%; padding:2px; border:2px solid red }
+    </style><div id=stage><div id=measure><video id=film></video></div></div>"#);
+    let dom = view.dom().unwrap();
+    let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("film")).unwrap();
+    assert_eq!(rect(&view, "film"), (0, 0, 328, 188));
+    let mut frame = vec![0xff00ff00; 480 * 270];
+    let mut pixels = vec![0; 350 * 240];
+    view.render_viewport_at(0);
+    view.present_video_frame(node, false, &mut frame, 480, 270);
+    view.snapshot_viewport_pixels(&mut pixels, 350, 240, 0);
+    for (x, y) in [(5, 5), (322, 182), (164, 94)] {
+        assert_eq!(pixels[y * 350 + x], 0xff00ff00, "pixel {x},{y}");
+    }
+    assert_eq!(pixels[326 + 350 * 90], 0xffff0000);
+}
