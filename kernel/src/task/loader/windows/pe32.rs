@@ -269,6 +269,7 @@ fn link(
                     113 => exports.get("MsiQueryProductStateW"),
                     116 => exports.get("MsiRecordGetInteger"),
                     117 => exports.get("MsiRecordGetStringA"),
+                    120 => exports.get("MsiRecordReadStream"),
                     124 => exports.get("MsiRecordSetStringA"),
                     136 => exports.get("MsiSetExternalUIA"),
                     137 => exports.get("MsiSetExternalUIW"),

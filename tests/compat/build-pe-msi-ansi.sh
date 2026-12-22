@@ -16,6 +16,7 @@ MsiGetPropertyA@16 @73 NONAME
 MsiOpenDatabaseA@12 @91 NONAME
 MsiOpenPackageA@8 @93 NONAME
 MsiRecordGetStringA@16 @117 NONAME
+MsiRecordReadStream@16 @120 NONAME
 MsiSetPropertyA@12 @144 NONAME
 MsiViewExecute@8 @159 NONAME
 MsiViewFetch@8 @160 NONAME

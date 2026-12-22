@@ -281,6 +281,7 @@ pub fn build() {
                 "/export:MsiOpenDatabaseA=_MsiOpenDatabaseA@12,@91",
                 "/export:MsiOpenPackageA=_MsiOpenPackageA@8,@93",
                 "/export:MsiRecordGetStringA=_MsiRecordGetStringA@16,@117",
+                "/export:MsiRecordReadStream=_MsiRecordReadStream@16,@120",
                 "/export:MsiSetPropertyA=_MsiSetPropertyA@12,@144",
                 "/export:MsiSetExternalUIW=_MsiSetExternalUIW@12,@137",
                 "/export:MsiGetComponentPathW=_MsiGetComponentPathW@16,@173",

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Read-only PE MSI queries. MSI streams use the CFB sector and mini-sector
 // chains, encoded table names and column-major records. No SQL writes.
-#ifdef _M_X64
 IMPORT int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int,
                                const char *, int *);
-#endif
 IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, Unit *, int);
 typedef unsigned char Byte;
 struct Stream {
@@ -254,6 +252,7 @@ struct Column {
 };
 struct View {
     unsigned refs, rows, fields, position, executed, table_id, physical;
+    Unit *literal;
     unsigned filter, bound; // one-based physical column and string pool ID
     struct Stream data;
     struct Column columns[MAX_FIELDS];
@@ -326,6 +325,7 @@ static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, uns
     return 0;
 }
 static void free_view(struct View *v) {
+    discard(v->literal);
     discard(v->data.p);
     discard(v);
 }
@@ -642,12 +642,32 @@ static int join_rows(struct Database *db, struct View *out, struct View input[2]
     return 1;
 }
 
-static int parameter_tail(const Unit *q) {
+static int predicate_tail(struct View *v, const Unit *q) {
     if (*q++ != '=')
         return 0;
     spaces(&q);
-    if (*q++ != '?')
+    if (*q == '?') {
+        ++q;
+    } else if (*q == '\'') {
+        // The ANSI entry point releases its converted query after OpenView.
+        const Unit *start = ++q;
+        unsigned n = 0;
+        while (*q && *q != '\'') {
+            if (++n > 65535)
+                return 0;
+            ++q;
+        }
+        if (*q++ != '\'')
+            return 0;
+        v->literal = allocate((n + 1) * sizeof(Unit));
+        if (!v->literal)
+            return 0;
+        for (unsigned i = 0; i < n; ++i)
+            v->literal[i] = start[i];
+        v->literal[n] = 0;
+    } else {
         return 0;
+    }
     spaces(&q);
     return !*q;
 }
@@ -677,7 +697,7 @@ static int prepare_join(struct Database *db, struct View *out, const Unit *field
     if (*q) {
         struct JoinField filter;
         if (!keyword(&q, "AND") || !join_field(db, &q, tables, input, &filter) ||
-            !input[filter.side].columns[filter.index].text || !parameter_tail(q))
+            !input[filter.side].columns[filter.index].text || !predicate_tail(out, q))
             goto done;
         // A predicate may refer to a column the caller did not project.
         unsigned i = 0;
@@ -744,7 +764,7 @@ static int prepare(struct Database *db, struct View *v, const Unit *q) {
         unsigned j = 0;
         while (j < total && !matches(db, v->columns[j].name, name))
             ++j;
-        if (j == total || !v->columns[j].text || !parameter_tail(q))
+        if (j == total || !v->columns[j].text || !predicate_tail(v, q))
             return 0;
         v->filter = j + 1;
     }
@@ -800,17 +820,22 @@ unsigned API MsiViewExecute(unsigned h, unsigned params) {
     struct View *v = s->view;
     v->executed = 0;
     if (v->filter) {
-        struct Slot *record = lookup(params, RECORD);
-        if (!record || !record->count)
-            return finish(INVALID);
         Unit *scratch = NULL;
-        struct RecordField value;
-        unsigned result = read_field(record, 1, &value, &scratch);
-        if (!result && value.number != INT32_MIN)
-            result = NOT_SUPPORTED;
+        struct RecordField value = {v->literal, INT32_MIN, 0};
+        unsigned result = 0;
+        if (v->literal) {
+            if (params)
+                return finish(NOT_SUPPORTED);
+        } else {
+            struct Slot *record = lookup(params, RECORD);
+            if (!record || !record->count)
+                return finish(INVALID);
+            result = read_field(record, 1, &value, &scratch);
+            if (!result && value.number != INT32_MIN)
+                result = NOT_SUPPORTED;
+        }
         v->bound = 0;
-        if (!result && value.text) {
-#ifdef _M_X64
+        if (!result && value.text && *value.text) {
             // Compare bytes in the database code page, including non-ASCII
             // values. A substitution during conversion cannot be a match.
             unsigned n = 0;
@@ -840,9 +865,6 @@ unsigned API MsiViewExecute(unsigned h, unsigned params) {
                 }
             }
             discard(encoded);
-#else
-            result = NOT_SUPPORTED;
-#endif
         }
         discard(scratch);
         if (result)

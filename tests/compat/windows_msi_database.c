@@ -252,6 +252,7 @@ void mainCRTStartup(void) {
     bound_query(db);
     key_names(db);
     check(db, L"SELECT * FROM `Property`", PROPERTIES, 1);
+    check(db, L"SELECT * FROM `Property` WHERE `Property` = 'ProductCode'", 1, 1);
     check(db, L"SELECT * FROM `Feature`", FEATURES, 2);
     check(db,
           L"SELECT `FeatureComponents`.`Feature_`, `FeatureComponents`.`Component_` FROM "

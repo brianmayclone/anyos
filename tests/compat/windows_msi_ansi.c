@@ -10,6 +10,7 @@ MSI MsiSetPropertyA(U, const char *, const char *);
 MSI MsiGetPropertyA(U, const char *, char *, U *);
 MSI MsiDatabaseOpenViewA(U, const char *, U *);
 MSI MsiRecordGetStringA(U, U, char *, U *);
+MSI MsiRecordReadStream(U, U, char *, U *);
 MSI MsiViewExecute(U, U);
 MSI MsiViewFetch(U, U *);
 MSI MsiCloseAllHandles(void);
@@ -83,6 +84,23 @@ static U run(void) {
     if (MsiGetPropertyA(session, "WXE_TEST", text, &n) || n || text[0]) return 16;
     if (MsiCloseHandle(session) || MsiSetPropertyA(session, "X", "Y") != 6) return 17;
     if (MsiOpenDatabaseA(file, NULL, &db) || !db) return 18;
+    if (MsiDatabaseOpenViewA(db, "SELECT `Value` FROM `Property` WHERE `Property`= 'ProductCode' ", &view))
+        return 42;
+    for (U pass = 0; pass < 2; ++pass) {
+        n = sizeof text;
+        if (MsiViewExecute(view, 0) || MsiViewFetch(view, &row) ||
+            MsiRecordGetStringA(row, 1, text, &n) || !same(text, code) ||
+            MsiRecordReadStream(row, 1, text, &n) != 87 ||
+            MsiCloseHandle(row) || MsiViewFetch(view, &row) != 259)
+            return 43;
+    }
+    if (MsiCloseHandle(view) ||
+        MsiDatabaseOpenViewA(db, "SELECT * FROM Property WHERE Property='MissingProperty'", &view) ||
+        MsiViewExecute(view, 0) || MsiViewFetch(view, &row) != 259 || MsiCloseHandle(view))
+        return 44;
+    if (MsiDatabaseOpenViewA(db, "SELECT * FROM Property WHERE Property='ProductCode", &view) != 1615 || view ||
+        MsiDatabaseOpenViewA(db, "SELECT * FROM Property WHERE Property='ProductCode' OR 1=1", &view) != 1615 || view)
+        return 45;
     if (MsiDatabaseOpenViewA(db, "SELECT * FROM `Property` WHERE", &view) != 1615 || view)
         return 19;
     if (MsiDatabaseOpenViewA(db, "SELECT * FROM `Property`", &view) ||
