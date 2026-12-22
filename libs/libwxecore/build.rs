@@ -327,6 +327,8 @@ fn build_graphics() {
         "heap_size",
         "rpc",
         "ndr",
+        "nt_string",
+        "nt_avl",
         "crypt",
         "authenticode",
         "wintrust",
@@ -400,7 +402,7 @@ fn build_graphics() {
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
-            | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"
+            | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
             | "xml_parser" | "xmllite" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }

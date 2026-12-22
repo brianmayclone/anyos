@@ -623,22 +623,72 @@ pub(super) fn wxe_expand_env_w(src_ptr: u64, dst_ptr: u64, size_chars: u64) -> u
 
 pub(super) fn path_name(path: u64, size: u32, buf: u64, part: u64, existing: bool) -> Option<u64> {
     let path = read_user_utf16_z(path, MAX_WXE_STRING)?;
+    if let Some(resolved) = share_path(&path) {
+        // No network provider answers for a share.
+        let local = resolved.starts_with(r"\\?\") || resolved.starts_with(r"\\.\");
+        if existing && (!local || crate::fs::vfs::stat(&dos_path_to_native(&path)?).is_err()) {
+            return None;
+        }
+        return write_path_name(&resolved, size, buf, part);
+    }
     let native = dos_path_to_native(&path)?;
     if existing {
         crate::fs::vfs::stat(&native).ok()?;
     }
     // Native pickers return guest-absolute paths. Mapping those onto C:
     // redirects subsequent CreateFileW calls to an unrelated directory.
-    let resolved = if path.starts_with('/') {
-        native
+    let (mut resolved, separator) = if path.starts_with('/') {
+        (native, '/')
     } else {
-        native_to_dos_path(&native)
+        (native_to_dos_path(&native), '\\')
     };
+    // A separator at the end says that the name is a directory.
+    if path.ends_with(['/', '\\']) && !resolved.ends_with(separator) {
+        resolved.push(separator);
+    }
+    write_path_name(&resolved, size, buf, part)
+}
+
+// \\server\share names no drive. The server and the share are its root, for
+// a device it is \\.\ or \\?\.
+fn share_path(path: &str) -> Option<String> {
+    let separator = |c: char| c == '\\' || c == '/';
+    let rest = path.strip_prefix(separator)?.strip_prefix(separator)?;
+    let host = rest.split(separator).next()?;
+    if path.starts_with("//") || host.is_empty() {
+        return None; // a native name
+    }
+    let root = if matches!(host, "?" | ".") { 1 } else { 2 };
+    let mut parts: Vec<&str> = Vec::new();
+    parts.push(host);
+    for part in rest.split(separator).skip(1) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.len() > root {
+                    parts.pop();
+                }
+            }
+            name => parts.push(name),
+        }
+    }
+    let mut resolved = String::from("\\");
+    for part in &parts {
+        resolved.push('\\');
+        resolved.push_str(part);
+    }
+    if rest.ends_with(separator) {
+        resolved.push('\\');
+    }
+    Some(resolved)
+}
+
+fn write_path_name(resolved: &str, size: u32, buf: u64, part: u64) -> Option<u64> {
     let len = resolved.encode_utf16().count();
     if size as usize <= len {
         return Some(len as u64 + 1);
     }
-    if write_user_wide(buf, &resolved, size as usize) != len {
+    if write_user_wide(buf, resolved, size as usize) != len {
         return None;
     }
     if part != 0 {
