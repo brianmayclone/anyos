@@ -363,7 +363,7 @@ python3 tests/drivers/card_window.py --sysroot SYSTEM --client card_window \
     --libraries MESA --output build/fenster --run 'lxe gui /opt/es2gears_x11'
 ```
 
-Es fehlen: `userptr` und 32-Bit-Programme.
+Es fehlt `userptr`, also der direkte Zugriff der Karte auf Programmspeicher.
 Bei geteilten Puffern meldet `poll` immer Bereitschaft. Der alte Aufruf
 `I915_GEM_MMAP` ist abgeschaltet, Programme nutzen `I915_GEM_MMAP_OFFSET`.
 
