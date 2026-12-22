@@ -307,6 +307,16 @@ anyOS Bluetooth stack above the driver.
 
 ## Drivers that ship with anyOS
 
+The [catalog](driver-compatibility.md) lists for every driver whether it is an
+anyOS or a Windows driver, its license, whether anyOS may hand it on, and
+whether the image contains it.
+
+The image contains three Windows packages, netkvm, viostor and vioscsi from
+virtio-win under BSD-3-Clause. They set up virtio disks and network adapters of
+virtual machines. Packages of Intel, Realtek, MediaTek, Qualcomm and Broadcom,
+and the drivers that come with Windows, carry no license that allows this. They
+only get onto a computer through its user.
+
 Windows packages need a network connection or a USB stick to get onto a
 computer. The basic drivers for usual notebook hardware therefore belong into
 the image, network first. They come from anyOS itself or from sources whose

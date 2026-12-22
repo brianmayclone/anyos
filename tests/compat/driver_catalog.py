@@ -8,7 +8,9 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "docs/driver-compatibility.json"
 INDEX = DATA.with_suffix(".md")
-FIELDS = set("id name category bus devices classes models present tested stable scope source evidence".split())
+FIELDS = set("id name category bus devices classes models present tested stable scope source evidence "
+             "basis shipped license redistributable origin firmware".split())
+BASES = {"anyos": "anyOS", "windows": "Windows"}
 TESTS = {"unknown", "host", "vm", "hardware"}
 
 
@@ -34,9 +36,9 @@ def validate(records):
             if not condition:
                 raise ValueError(f"{key}: {message}")
 
-        for field in ("id", "category", "bus", "name", "source", "scope", "tested"):
+        for field in ("id", "category", "bus", "name", "scope", "tested", "license"):
             value = record[field]
-            require(isinstance(value, str) and value.strip() and value.isprintable(), field)
+            require(isinstance(value, str) and value and value == value.strip() and value.isprintable(), field)
         require(re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", key) and key not in ids, "invalid or repeated ID")
         ids.add(key)
         for field in ("models", "devices", "classes", "evidence"):
@@ -55,7 +57,20 @@ def validate(records):
             require(record["present"] and record["evidence"], "tests require implementation and evidence")
         if record["stable"] is not None:
             require(record["tested"] in ("vm", "hardware"), "stability requires runtime evidence")
-        for name in [record["source"], *record["evidence"]]:
+        require(record["basis"] in BASES, "basis must be anyos or windows")
+        require(type(record["shipped"]) is bool, "shipped must be boolean")
+        allowed = record["redistributable"]
+        require(allowed is None or type(allowed) is bool, "invalid redistribution")
+        # The image only holds what exists and may be handed on.
+        require(not record["shipped"] or (record["present"] and allowed), "must not be shipped")
+        for field in ("source", "origin", "firmware"):
+            value = record[field]
+            require(isinstance(value, str) and value == value.strip()
+                    and (not value or value.isprintable()), field)
+        require(not record["origin"] or re.fullmatch(r"https://\S+", record["origin"]), "origin")
+        require(record["source"] or (record["origin"] and not record["present"]), "missing source")
+        files = [record["source"]] if record["source"] else []
+        for name in [*files, *record["evidence"]]:
             path = Path(name)
             require(not path.is_absolute() and ".." not in path.parts
                     and (ROOT / path).resolve().is_relative_to(ROOT)
@@ -86,27 +101,43 @@ def render(records):
         "VM tests exercise a guest. Hardware tests require a physical device. "
         "Evidence applies to the stated scope and may cover only part of a family. "
         "Unknown means no conclusion has been recorded.", "",
+        "**Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported "
+        "from a free source. A Windows driver runs unchanged in the Windows driver host. "
+        "**Redistribution** says whether the license allows anyOS to hand the driver on. "
+        "Unknown counts as not allowed. **In image** marks what the installation medium contains. "
+        "Listed licenses were read in the named source. This is no legal advice.", "",
         " · ".join(f"{key.upper() if key == 'vm' else key.title()} {counts[key]}"
                    for key in ("hardware", "vm", "host", "unknown")), "",
         "Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. "
         "Use `--check` to validate references and detect a stale index.", "",
     ]
+    for basis, title in BASES.items():
+        rows = [r for r in records if r["basis"] == basis]
+        lines.append(f"- {title} based: {len(rows)} entries, {sum(r['shipped'] for r in rows)} in the image, "
+                     f"{sum(r['redistributable'] is True and not r['present'] for r in rows)} free ones not yet present")
+    lines.append("")
     for category in sorted({r["category"] for r in records}):
         rows = sorted((r for r in records if r["category"] == category), key=lambda r: r["name"])
         lines += [f"## {cell(category.title())}", "",
-                  "| Driver | Bus | Present | Tested | Stable |",
-                  "| --- | --- | --- | --- | --- |"]
+                  "| Driver | Basis | Bus | Present | In image | Redistribution | Tested | Stable |",
+                  "| --- | --- | --- | --- | --- | --- | --- | --- |"]
         for r in rows:
             anchor = r["id"].replace(".", "-")
-            lines.append(f"| [{cell(r['name'])}](#driver-{anchor}) | {r['bus'].upper()} | "
-                         f"{flag(r['present'])} | {r['tested']} | {flag(r['stable'])} |")
+            lines.append(f"| [{cell(r['name'])}](#driver-{anchor}) | {BASES[r['basis']]} | "
+                         f"{r['bus'].upper()} | {flag(r['present'])} | {flag(r['shipped'])} | "
+                         f"{flag(r['redistributable'])} | {r['tested']} | {flag(r['stable'])} |")
         for r in rows:
             anchor = r["id"].replace(".", "-")
             lines += ["", f'<a id="driver-{anchor}"></a>', f"### {cell(r['name'])}", "", cell(r["scope"]), ""]
             for field, title in (("models", "Models"), ("devices", "Device IDs"), ("classes", "Class codes")):
                 if r[field]:
                     lines.append(f"- **{title}** " + ", ".join(f"`{cell(v)}`" for v in r[field]))
-            lines.append("- **Source** " + link(r["source"]))
+            firmware = f", firmware: {cell(r['firmware'])}" if r["firmware"] else ""
+            lines.append(f"- **License** {cell(r['license'])}{firmware}")
+            if r["source"]:
+                lines.append("- **Source** " + link(r["source"]))
+            if r["origin"]:
+                lines.append(f"- **Origin** <{r['origin']}>")
             if r["evidence"]:
                 lines.append("- **Evidence** " + ", ".join(map(link, r["evidence"])))
         lines.append("")
@@ -120,6 +151,7 @@ def main():
     mode.add_argument("--check", action="store_true")
     parser.add_argument("query", nargs="?")
     parser.add_argument("--tested", choices=sorted(TESTS))
+    parser.add_argument("--basis", choices=sorted(BASES))
     args = parser.parse_args()
     records = json.loads(DATA.read_text(encoding="utf-8"), object_pairs_hook=unique)
     validate(records)
@@ -128,11 +160,13 @@ def main():
         INDEX.write_text(index, encoding="utf-8")
     if args.check and (not INDEX.is_file() or INDEX.read_text(encoding="utf-8") != index):
         parser.error("stale driver index, run with --write")
-    if args.query or args.tested:
+    if args.query or args.tested or args.basis:
         term = (args.query or "").lower()
         match = re.search(r"(ven|vid)_([a-f0-9]{4})&(?:dev|pid)_([a-f0-9]{4})", term)
         for r in records:
             if args.tested and r["tested"] != args.tested:
+                continue
+            if args.basis and r["basis"] != args.basis:
                 continue
             if match:
                 if r["bus"] != ("pci" if match[1] == "ven" else "usb"):
@@ -141,7 +175,7 @@ def main():
                     continue
             elif not all(w in json.dumps(r, ensure_ascii=False).lower() for w in term.split()):
                 continue
-            print(r["name"], r["tested"], r["scope"], sep=" · ")
+            print(r["name"], BASES[r["basis"]], r["tested"], r["scope"], sep=" · ")
     else:
         print(index.splitlines()[3])
 

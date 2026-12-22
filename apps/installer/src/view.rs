@@ -33,6 +33,8 @@ const LICENSE: &str = concat!(
     include_str!("../../../sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt"),
     "\n\nFirmware for Intel Wi-Fi devices\n\n",
     include_str!("../../../sysroot/System/Drivers/wifi/LICENCE.iwlwifi_firmware.txt"),
+    "\n\nWindows drivers for virtual machines (virtio-win)\n\n",
+    include_str!("../../../third_party/virtio-win/LICENSE"),
     "\n\nWi-Fi security (wpa_core)\n\n",
     include_str!("../../../libs/libwifi/LICENSE.wpa_core"),
     "\n\n",

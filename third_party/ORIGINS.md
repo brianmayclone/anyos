@@ -76,3 +76,12 @@ The x86 kernel builds the include and source directories from
 anyOS adds the opt-in `UACPI_FLAG_AML_LOAD_FATAL` in `uacpi.h` and `uacpi.c`
 so input discovery can stop on an incomplete firmware namespace.
 The [MIT license](uacpi/LICENSE) accompanies the sources.
+
+## virtio-win
+
+`virtio-win` holds the unmodified signed Windows 10 x64 drivers netkvm, viostor
+and vioscsi with their INF and catalog files from the Fedora
+[virtio-win 0.1.302 ISO](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/)
+under its [BSD-3-Clause license](virtio-win/LICENSE). `SHA256SUMS` covers the
+files. Programs for Windows itself and debug symbols are left out. The source
+is [kvm-guest-drivers-windows](https://github.com/virtio-win/kvm-guest-drivers-windows).

@@ -1800,6 +1800,24 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
        DESTINATION "${SYSROOT_DIR}/System/Drivers")
 endif()
 
+# Windows drivers whose license allows redistribution. The kernel starts them
+# by their INF file when a device has no driver of its own.
+if(NOT ANYOS_ARCH STREQUAL "arm64")
+  set(_nt "${CMAKE_SOURCE_DIR}/third_party/virtio-win")
+  file(GLOB _nt_files CONFIGURE_DEPENDS "${_nt}/*/*.inf" "${_nt}/*/*.cat" "${_nt}/*/*.sys")
+  foreach(_file IN LISTS _nt_files "${_nt}/LICENSE")
+    file(RELATIVE_PATH _name "${_nt}" "${_file}")
+    if(_name STREQUAL "LICENSE")
+      set(_name "LICENSE.virtio-win.txt")
+    endif()
+    set(_target "${SYSROOT_DIR}/System/Drivers/nt/${_name}")
+    add_custom_command(OUTPUT "${_target}"
+      COMMAND ${CMAKE_COMMAND} -E copy "${_file}" "${_target}"
+      DEPENDS "${_file}" "${SYSROOT_DIR}/.stamp")
+    list(APPEND NETWORK_FIRMWARE "${_target}")
+  endforeach()
+endif()
+
 # WiFi credential storage directory
 file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/etc/wifi")
 

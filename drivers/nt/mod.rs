@@ -235,9 +235,9 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
 }
 fn launch(package: Package, p: &PciDevice, boot: bool) -> bool {
     let taken = hal::bound_pci_devices().iter().any(|b| place(b) == place(p));
-    // A built-in driver that is known but did not take the device, such as an
-    // idle Wi-Fi driver, only gives way to the user's choice.
-    if (taken || crate::drivers::pci_drivers::has_exact_driver(p)) && !package.replace {
+    // A built-in driver that works keeps its device unless the user decided
+    // otherwise. One that left the device alone gives way.
+    if (taken || crate::drivers::network::iwl_wifi::uses(p)) && !package.replace {
         return false;
     }
     if taken {
