@@ -4,6 +4,28 @@
 unsigned API MsiDoActionW(unsigned, const Unit *);
 static unsigned dispatch_action(unsigned, const Unit *, unsigned);
 
+// The PE32 execution host shares its address space with the interactive
+// installer. Scope the machine temporary directory to this thread and its
+// descendants, leaving UI callbacks and the process environment intact.
+// This TEB word (see windows/crt.rs) does not change the access token.
+static unsigned enter_execution_temp(void) {
+#ifdef _M_IX86
+    unsigned previous;
+    __asm__ volatile ("movl %%fs:0x81c,%0\n\tmovl $0x544d5031,%%fs:0x81c"
+                      : "=r"(previous) : : "memory");
+    return previous;
+#else
+    return 0;
+#endif
+}
+static void leave_execution_temp(unsigned previous) {
+#ifdef _M_IX86
+    __asm__ volatile ("movl %0,%%fs:0x81c" : : "r"(previous) : "memory");
+#else
+    (void)previous;
+#endif
+}
+
 // The first action adopts the original share-read package handle. Do
 // not reopen a supplied path after the upload, or copy a large cabinet
 // into the caller's heap. Sessions and active database handles each own
@@ -80,7 +102,9 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSo
             struct Slot *slot = lookup(session, SESSION);
             if (slot) slot->session->script_mode = base == 1281 ? 17 : base == 1537 ? 18 : 16;
             finish(0);
+            unsigned previous = enter_execution_temp();
             reply[0] = dispatch_action(session, name, kind);
+            leave_execution_temp(previous);
             lock_slots();
             slot = lookup(session, SESSION);
             if (slot) reply[1] = slot->session->invoked;
@@ -105,7 +129,9 @@ static int action_request(unsigned read_fd, unsigned write_fd, struct ActionSour
         if (action_session(source, session) || receive_changes(*session, read_fd, header[1], 0))
             return 0;
     }
+    unsigned previous = enter_execution_temp();
     unsigned status = MsiDoActionW(*session, name);
+    leave_execution_temp(previous);
     struct PropertyBlock props = {0};
     if (!status)
         status = snapshot_changes(*session, &props);

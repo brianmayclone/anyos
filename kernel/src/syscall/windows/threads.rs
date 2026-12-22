@@ -277,6 +277,7 @@ impl Storage {
             (0x30, peb),
             (0x800, entry),
             (0x804, arg),
+            (crt::TEMP_SCOPE, if crt::machine_temp() { crt::MACHINE_TEMP as u64 } else { 0 }),
         ] {
             if !write_user_u32(teb + off, u32::try_from(value).ok()?) {
                 return None;

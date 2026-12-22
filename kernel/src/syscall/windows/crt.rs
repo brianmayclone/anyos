@@ -313,6 +313,24 @@ pub(super) fn wxe_get_startup_info_w(ptr: u64) -> u64 {
     0
 }
 
+// Reserved PE32 TEB word shared with msi_schedule.h. This is only an
+// environment overlay for hosted actions. It must never confer privileges.
+pub(super) const TEMP_SCOPE: u64 = 0x81c;
+pub(super) const MACHINE_TEMP: u32 = 0x544d5031;
+pub(super) fn machine_temp() -> bool {
+    is_pe32() && super::current_process_teb_base().checked_add(TEMP_SCOPE)
+        .and_then(super::read_user_u32) == Some(MACHINE_TEMP)
+}
+
+pub(super) fn environment_value(pd: u64, key: &str) -> Option<String> {
+    if matches!(key, "TMP" | "TEMP") && machine_temp() {
+        let table = WXE_PROCESSES.lock();
+        let scope = &table.iter().find(|p| p.pd == pd)?.execution_temp;
+        return if key == "TMP" { scope.tmp.clone() } else { scope.temp.clone() };
+    }
+    crate::task::env::get(pd, key)
+}
+
 /// GetEnvironmentVariableW. Returns the character count (excluding the NUL) on
 /// success, or 0 if the variable is not set.
 pub(super) fn wxe_get_env_var_w(name_ptr: u64, buf_ptr: u64, size_chars: u64) -> u64 {
@@ -324,7 +342,7 @@ pub(super) fn wxe_get_env_var_w(name_ptr: u64, buf_ptr: u64, size_chars: u64) ->
     };
     // Only the Windows environment store folds ASCII case. The PEB and
     // CRT vectors retain the spelling supplied at process creation.
-    let Some(value) = crate::task::env::get(pd, &name.to_ascii_uppercase()) else {
+    let Some(value) = environment_value(pd, &name.to_ascii_uppercase()) else {
         // GLib distinguishes an unset variable from an empty string via
         // GetLastError, even when both cases return zero.
         write_user_u32(super::last_error_address(), 203); // ERROR_ENVVAR_NOT_FOUND
@@ -351,7 +369,22 @@ pub(super) fn wxe_set_env_var_w(name_ptr: u64, value_ptr: u64) -> u64 {
         return 0;
     };
     let name = name.to_ascii_uppercase();
-    if value_ptr == 0 {
+    if matches!(name.as_str(), "TMP" | "TEMP") && machine_temp() {
+        let value = if value_ptr == 0 {
+            None
+        } else {
+            let Some(text) = read_user_utf16_z(value_ptr, MAX_WXE_STRING) else { return 0 };
+            Some(text)
+        };
+        let mut table = WXE_PROCESSES.lock();
+        let Some(process) = table.iter_mut().find(|p| p.pd == pd) else { return 0 };
+        let scope = &mut process.execution_temp;
+        if name == "TMP" {
+            scope.tmp = value;
+        } else {
+            scope.temp = value;
+        }
+    } else if value_ptr == 0 {
         crate::task::env::unset(pd, &name);
     } else {
         let value = read_user_utf16_z(value_ptr, MAX_WXE_STRING).unwrap_or_default();
@@ -517,7 +550,7 @@ pub(super) fn wxe_expand_env_w(src_ptr: u64, dst_ptr: u64, size_chars: u64) -> u
                 let name: String = chars[i + 1..i + 1 + end].iter().collect();
                 if name.is_empty() {
                     out.push('%');
-                } else if let Some(val) = crate::task::env::get(pd, &name.to_ascii_uppercase()) {
+                } else if let Some(val) = environment_value(pd, &name.to_ascii_uppercase()) {
                     out.push_str(&val);
                 } else {
                     out.push('%');

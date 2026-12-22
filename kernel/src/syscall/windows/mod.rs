@@ -222,6 +222,7 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    execution_temp: crate::task::loader::windows_temp::ExecutionTemp,
     // Import indices belong to one process and reset on process creation.
     stub_counts: Vec<core::sync::atomic::AtomicU32>,
     nt_build: u32,
@@ -282,6 +283,7 @@ pub fn register_process(init: WxeProcessInit) {
         });
     }
 
+    let execution_temp = Default::default();
     let created_filetime = filetime_now();
     let ui = ui::Desktop::new();
     let stub_counts = if crate::drivers::serial::is_verbose() {
@@ -292,6 +294,7 @@ pub fn register_process(init: WxeProcessInit) {
     let mut table = WXE_PROCESSES.lock();
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
+        execution_temp,
         stub_counts,
         nt_build: init.nt_build,
         local_d3d11: init.local_d3d11,
@@ -643,7 +646,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 && write_user_u64(a2, user * WINDOWS_TICK_HZ / hz)) as u64;
         }
         #[cfg(target_arch = "x86_64")]
-        0x029f => return spawn_child(a1, a2, a3 as u32, a4),
+        0x029f => return spawn_child(a1, a2, a3 as u32, a4, false),
         #[cfg(target_arch = "x86_64")]
         0x030c => {
             if a1 > u32::MAX as u64 || !super::syscall_capability_allowed(super::SYS_KILL) {
@@ -2622,7 +2625,7 @@ fn inherited_environment() -> Option<Vec<String>> {
 /// Create a new WXE address space. The regular Windows loader enforces
 /// file access, PE validation, identity and capabilities for the child.
 #[cfg(target_arch = "x86_64")]
-fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
+fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) -> u64 {
     use crate::task::{loader, scheduler};
     // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
     // and a Unicode environment. Bit 3 requests the above-normal class.
@@ -2657,7 +2660,21 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
             else { return 0 };
         Some(entries)
     } else {
-        let Some(entries) = inherited_environment() else { return 0 };
+        let Some(mut entries) = inherited_environment() else { return 0 };
+        if service || crt::machine_temp() {
+            let scope = if service {
+                crate::task::loader::windows_temp::ExecutionTemp::default()
+            } else {
+                let Some(pd) = current_process_pd() else { return 0 };
+                let table = WXE_PROCESSES.lock();
+                let Some(process) = table.iter().find(|p| p.pd == pd) else { return 0 };
+                process.execution_temp.clone()
+            };
+            scope.apply(&mut entries);
+            if entries.len() > 63 || entries.iter().map(|s| s.encode_utf16().count() + 1).sum::<usize>() >= 2048 {
+                return 0;
+            }
+        }
         Some(entries)
     };
     let directory = if mode & 2 != 0 {

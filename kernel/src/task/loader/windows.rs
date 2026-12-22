@@ -1,6 +1,7 @@
 use super::*;
 
 mod args;
+pub(crate) mod temp;
 #[cfg(target_arch = "x86_64")]
 mod image;
 #[cfg(target_arch = "x86_64")]
@@ -894,8 +895,7 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
         let count = crate::arch::hal::cpu_count().clamp(1, 64);
         entries.push(alloc::format!("NUMBER_OF_PROCESSORS={count}"));
     }
-    entries.push(String::from("TEMP=C:\\Windows\\Temp"));
-    entries.push(String::from("TMP=C:\\Windows\\Temp"));
+    temp::defaults(&mut entries, include_profile);
     entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD"));
     entries.push(String::from(
         "PATH=C:\\Windows\\System32;C:\\Windows;C:\\Program Files\\Sysinternals;C:\\Program Files\\Microsoft\\Edit",

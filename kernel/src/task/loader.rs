@@ -26,6 +26,7 @@ pub(crate) use windows::inspection_image as windows_inspection_image;
 pub(crate) use windows::{load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
+pub(crate) use windows::temp as windows_temp;
 pub(crate) use windows::profile_environment as windows_profile_environment;
 pub(crate) use windows::split_command_line as split_windows_command_line;
 

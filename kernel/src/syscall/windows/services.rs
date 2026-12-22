@@ -175,7 +175,7 @@ fn start(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
 
     // Only the existing PE loader may start the process. Do not retain
     // arguments from the parent's address space across the syscall.
-    let pid = spawn_child(image, tail, 1, 0) as u32;
+    let pid = spawn_child(image, tail, 1, 0, true) as u32;
     {
         let mut list = SERVICES.lock();
         let entry = list

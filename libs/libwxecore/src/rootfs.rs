@@ -3604,6 +3604,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
+        && path_exists(&join(&config.drive_c, "Users/Default/AppData/Local/Temp"))
         && path_exists(&join(&config.drive_c, "Windows/Temp"))
 }
 
@@ -3639,6 +3640,7 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu"),
         join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"),
         join(&config.drive_c, "Users/Default/AppData/Local"),
+        join(&config.drive_c, "Users/Default/AppData/Local/Temp"),
         join(&config.drive_c, "Users/Default/AppData/LocalLow"),
         join(&config.drive_c, "ProgramData"),
         join(&config.drive_c, "ProgramData/Microsoft"),

@@ -953,15 +953,16 @@ fn mkdir_mode(ptr: u64, requested: Option<u16>) -> Result<u64, u32> {
 }
 
 pub(super) fn temp_path(capacity: u32, out: u64) -> Result<u64, u32> {
-    // Same directory as the process TEMP and TMP environment variables.
-    let path = "C:\\Windows\\Temp\\";
-    if capacity as usize <= path.len() {
-        return Ok(path.len() as u64 + 1);
+    let pd = current_process_pd().ok_or(87u32)?;
+    let path = crate::task::loader::windows_temp::directory(|key| crt::environment_value(pd, key));
+    let units = path.encode_utf16().count();
+    if capacity as usize <= units {
+        return Ok(units as u64 + 1);
     }
-    if crt::write_user_wide(out, path, capacity as usize) != path.len() {
+    if crt::write_user_wide(out, &path, capacity as usize) != units {
         return Err(87);
     }
-    Ok(path.len() as u64)
+    Ok(units as u64)
 }
 
 pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<u64, u32> {
