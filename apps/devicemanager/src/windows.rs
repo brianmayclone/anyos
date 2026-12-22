@@ -330,7 +330,16 @@ pub fn remove(id: [u16; 2]) -> Result<()> {
     fs::sync();
     Ok(())
 }
-/// Start the installed package now if the device is free.
+/// Hand the device back to its anyOS driver after the package is removed.
+pub fn give_back(at: [u8; 3]) -> &'static str {
+    match anyos_std::sys::start_windows_driver(at) {
+        0 => t("Removed. The device uses its anyOS driver again.",
+               "Entfernt. Das Gerät nutzt wieder seinen anyOS-Treiber."),
+        _ => t("Removed. The change takes effect after a restart.",
+               "Entfernt. Die Änderung wirkt nach einem Neustart."),
+    }
+}
+/// Switch the device to the installed package.
 pub fn activate(at: [u8; 3]) -> &'static str {
     match anyos_std::sys::start_windows_driver(at) {
         0 => t("Installed and started.", "Installiert und gestartet."),

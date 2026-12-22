@@ -25,6 +25,23 @@ pub(crate) fn user_boundary() {
     }
 }
 
+/// Keep the calling worker away from the processor that serves keyboard and
+/// timer. A read from a device that hangs stops a processor for up to 50 ms,
+/// and nothing can interrupt it.
+pub(crate) fn avoid_first_cpu() {
+    let others = online() & !1;
+    if others == 0 {
+        return;
+    }
+    if let Some(s) = SCHEDULER.lock().as_mut() {
+        if let Some(i) = s.current_idx(get_cpu_id()) {
+            s.threads[i].cpu_mask = others;
+        }
+    }
+    // The next wait moves the thread.
+    sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+}
+
 #[derive(Debug)]
 pub(crate) enum Error {
     Missing,

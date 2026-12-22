@@ -13,6 +13,7 @@ pub(crate) fn identity_dma_available(acpi: Option<&AcpiInfo>) -> bool {
 
 // Save validated register locations only. A worker that outlives boot must
 // sample the live translation state again, never cache a successful result.
+#[derive(Clone)]
 pub(crate) struct Remappers<'a> {
     intel: Option<Cow<'a, [u64]>>,
     amd: Option<u64>,

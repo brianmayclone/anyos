@@ -256,6 +256,13 @@ extern "C" fn host_pause(us: u64) {
     if us >= 500 {
         pause((us.div_ceil(1000)).clamp(1, 1000) as u32);
     } else {
+        // A device that does not answer makes the driver poll for seconds.
+        // Give the processor away after a millisecond of that.
+        static SPENT: AtomicU32 = AtomicU32::new(0);
+        if SPENT.fetch_add(us as u32, Ordering::Relaxed) >= 1000 {
+            SPENT.store(0, Ordering::Relaxed);
+            return pause(1);
+        }
         let start = microseconds();
         while microseconds().wrapping_sub(start) < us {
             core::hint::spin_loop();
@@ -478,6 +485,22 @@ pub(crate) fn uses(p: &pci::PciDevice) -> bool {
         (l.bus, l.device, l.function) == (p.bus, p.device, p.function)
     })
 }
+static STOP: AtomicBool = AtomicBool::new(false);
+/// End the built-in driver so that another one can have the device.
+pub(crate) fn stop(p: &pci::PciDevice) -> bool {
+    if !uses(p) {
+        return true;
+    }
+    STOP.store(true, Ordering::Release);
+    for _ in 0..150 {
+        if !uses(p) {
+            break;
+        }
+        pause(100);
+    }
+    STOP.store(false, Ordering::Release);
+    !uses(p)
+}
 /// Serve the device after a Windows driver gave it up.
 pub(crate) fn resume(device: &pci::PciDevice, units: Option<Remappers<'static>>) -> bool {
     let name = unsafe { wlan_supported(&describe(device)) };
@@ -531,6 +554,7 @@ extern "C" fn worker() {
         scheduler::exit_current(0);
         return;
     };
+    scheduler::affinity::avoid_first_cpu();
     let mut faults = 0;
     loop {
         let started = microseconds();
@@ -541,13 +565,30 @@ extern "C" fn worker() {
             faults = 0;
         }
         faults += 1;
-        if faults > 3 || matches!(why, FINAL | "firmware missing") {
+        if STOP.load(Ordering::Acquire) || matches!(why, FINAL | "firmware missing") {
             break;
         }
-        pause(1000);
+        // The device may hang since an earlier system or driver.
+        let device = LOCATION.lock().clone();
+        let reset = device.is_some_and(|p| pci::reset(&p, pause));
+        crate::serial_println!("WLAN: adapter {}", if reset { "was reset" } else { "has no reset" });
+        if faults > 3 {
+            status("adapter does not work");
+            break;
+        }
+        // Longer pauses each time, up to a minute
+        for _ in 0..[1, 10, 60][faults.min(3) as usize - 1] * 10 {
+            if STOP.load(Ordering::Acquire) {
+                break;
+            }
+            pause(100);
+        }
     }
-    if let Some(device) = LOCATION.lock().as_ref() {
-        hal::unregister_pci_binding(device);
+    // The registers belong to the next driver.
+    *REGISTERS.lock() = None;
+    let device = LOCATION.lock().take();
+    if let Some(device) = device {
+        hal::unregister_pci_binding(&device);
     }
     scheduler::exit_current(0);
 }
@@ -607,6 +648,9 @@ fn serve(mac: [u8; 6]) -> &'static str {
         unsafe { wlan_poll() };
         if LOST.swap(false, Ordering::AcqRel) {
             break "driver requested a restart";
+        }
+        if STOP.load(Ordering::Acquire) {
+            break "stopped";
         }
         FRAMES.lock().clear();
         let (scan, join) = {
@@ -775,7 +819,7 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
         if RADIO.0.lock().active != Some(id) {
             break Ok("disconnected");
         }
-        if LOST.swap(false, Ordering::AcqRel) {
+        if LOST.swap(false, Ordering::AcqRel) || STOP.load(Ordering::Acquire) {
             break Ok("access point is gone");
         }
         if !online && now() - start > 15_000 {

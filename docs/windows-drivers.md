@@ -86,6 +86,10 @@ What both need has to exist once:
    starts that did not reach a running system, one start leaves all Windows
    drivers out, so that the package can be removed.
 
+A device that hangs does not hold up the system. Its driver works on another
+processor than the input devices, resets the device after each failure and
+tries again after 1, 10 and 60 seconds.
+
 After login a message names every device that was set up for the first time.
 
 The disk that holds the system keeps its built-in driver until the boot
@@ -98,7 +102,9 @@ loader can load a package itself.
 - **Device Manager** searches a folder and everything below it for the
   selected device. It lists all fitting packages, the closest and newest
   first, copies the chosen one to the store and starts it. A device that has a
-  driver changes over at the next start. The same button removes the package.
+  driver changes over at once: the running driver stops, the device is reset
+  and the new one starts. Only a driver that cannot stop keeps its device until
+  the next start. The same button removes the package.
   Installation needs an administrator.
 - The globe button fetches the driver online. `sysupdate windows-driver` looks
   the device up in the Microsoft Update Catalog, downloads the archive from the

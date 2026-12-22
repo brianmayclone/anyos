@@ -231,10 +231,10 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     *UNITS.lock() = units;
     READY.store(true, core::sync::atomic::Ordering::Release);
     for (p, package) in wanted {
-        launch(package, p, true);
+        launch(package, p);
     }
 }
-fn launch(package: Package, p: &PciDevice, boot: bool) -> bool {
+fn launch(package: Package, p: &PciDevice) -> bool {
     let taken = hal::bound_pci_devices().iter().any(|b| place(b) == place(p));
     // A built-in driver that works keeps its device unless the user decided
     // otherwise. One that left the device alone gives way.
@@ -242,7 +242,7 @@ fn launch(package: Package, p: &PciDevice, boot: bool) -> bool {
         return false;
     }
     if taken {
-        if !boot || !take_over(&package, p) {
+        if !take_over(&package, p) {
             report(p, "the built-in driver of this device cannot be replaced".into());
             return false;
         }
@@ -257,29 +257,63 @@ fn launch(package: Package, p: &PciDevice, boot: bool) -> bool {
     }
     true
 }
-/// Start a package that was installed while the system runs. A device with
-/// a driver keeps it until the next start.
+/// Make the current choice of driver work without a restart: the driver that
+/// runs stops, the device is reset, and the package or the built-in driver
+/// starts. A device whose driver cannot stop changes at the next start.
 pub(crate) fn activate(at: Place) -> u32 {
     const NONE: u32 = (-19i32) as u32;
     const LATER: u32 = (-95i32) as u32;
     let Some(p) = pci::devices().into_iter().find(|p| place(p) == at) else { return NONE };
-    *PACKAGES.lock() = None;
-    let Some(package) = choose(&p) else { return NONE };
-    let busy = hal::bound_pci_devices().iter().any(|b| place(b) == at)
-        || crate::drivers::network::wlan::uses(&p)
-        || crate::drivers::network::iwl_wifi::uses(&p);
-    if busy || !READY.load(core::sync::atomic::Ordering::Acquire) {
+    if !READY.load(core::sync::atomic::Ordering::Acquire) {
         return LATER;
     }
-    if launch(package, &p, false) { 0 } else { LATER }
+    let windows = RUNNING.lock().iter().any(|r| place(&r.device) == at);
+    *PACKAGES.lock() = None;
+    let package = choose(&p);
+    // Without a package only a Windows driver has to go.
+    if package.is_none() && !windows {
+        return NONE;
+    }
+    if crate::drivers::network::iwl_wifi::uses(&p) {
+        return LATER;
+    }
+    if windows {
+        unplugged(&p);
+        // Its threads leave the driver at their next wait.
+        context::pause(100);
+        if !pci::reset(&p, context::pause) {
+            crate::serial_println!("NT driver: device has no reset, driver changes at restart");
+            return LATER;
+        }
+    } else if crate::drivers::network::wlan::uses(&p) {
+        if !package.as_ref().is_some_and(|k| k.replace) {
+            return NONE;
+        }
+        if !crate::drivers::network::wlan::stop(&p) {
+            return LATER;
+        }
+        pci::reset(&p, context::pause);
+    }
+    match package {
+        Some(package) => {
+            if launch(package, &p) { 0 } else { LATER }
+        }
+        None => {
+            RETURNED.lock().push(p.clone());
+            let units = UNITS.lock().clone();
+            if !crate::drivers::network::wlan::resume(&p, units) {
+                scheduler::spawn_worker(restore, 50, "nt_restore");
+            }
+            0
+        }
+    }
 }
-
 /// A device was plugged in. A package without a user's choice will do.
 pub(crate) fn plugged(p: &PciDevice) {
     *PACKAGES.lock() = None;
     if READY.load(core::sync::atomic::Ordering::Acquire) {
         if let Some(package) = choose(p) {
-            launch(package, p, true);
+            launch(package, p);
         }
     }
 }
@@ -453,9 +487,12 @@ fn release() {
         index.map(|i| running.swap_remove(i))
     };
     if let Some(Running { device, replaced, .. }) = device {
-        pci::bus_master(&device, false);
+        // Whatever state the driver left behind, the next one starts afresh.
+        if !pci::reset(&device, context::pause) {
+            pci::bus_master(&device, false);
+        }
         hal::unregister_pci_binding(&device);
-        let units = UNITS.lock().take();
+        let units = UNITS.lock().clone();
         if crate::drivers::network::wlan::resume(&device, units) {
             crate::serial_println!("NT driver: the built-in Wi-Fi driver takes the device");
         }
@@ -469,6 +506,7 @@ fn release() {
 
 extern "C" fn worker() {
     let job = JOBS.lock().pop();
+    scheduler::affinity::avoid_first_cpu();
     if let Some((package, device)) = job {
         RUNNING.lock().push(Running {
             folder: package.path.rsplit_once('/').map_or("", |(f, _)| f).into(),

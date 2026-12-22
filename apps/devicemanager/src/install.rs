@@ -198,8 +198,8 @@ fn remove(state: &State, owner: &ui::Window, target: Target) {
         t("Remove added driver", "Installierten Treiber entfernen"),
         &target.name,
         t(
-            "From the next start the device uses its anyOS driver, if there is one.",
-            "Ab dem nächsten Start nutzt das Gerät den anyOS-Treiber, falls vorhanden.",
+            "The device then uses its anyOS driver, if there is one.",
+            "Das Gerät nutzt danach den anyOS-Treiber, falls vorhanden.",
         ),
         t("Remove", "Entfernen"),
         158,
@@ -207,22 +207,24 @@ fn remove(state: &State, owner: &ui::Window, target: Target) {
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
-        let Hardware::Pci { id, .. } = target.hw else { return };
+        let Hardware::Pci { id, location, .. } = target.hw else { return };
         let result = if !unchanged(&target) {
             Err(changed())
         } else if windows::installed(id) {
-            windows::remove(id)
+            windows::remove(id).map(|_| windows::give_back(location))
         } else {
             drivers::path(target.hw)
                 .ok_or("")
                 .and_then(|p| drivers::Bundle::load(&p, target.hw))
                 .and_then(|b| b.apply(target.hw, true))
+                .map(|_| {
+                    t(
+                        "Removed. The running driver stays until the next start.",
+                        "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv.",
+                    )
+                })
                 .map_err(String::from)
         };
-        let text = t(
-            "Removed. The running driver stays until the next start.",
-            "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv.",
-        );
-        finish(&state, &win, result.map(|_| text));
+        finish(&state, &win, result);
     });
 }

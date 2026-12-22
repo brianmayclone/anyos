@@ -212,6 +212,93 @@ fn probe_function(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
     })
 }
 
+/// Position of a capability of a function
+pub(crate) fn capability(p: &PciDevice, wanted: u8) -> Option<u8> {
+    let read = |o, w| config_access(p.bus, p.device, p.function, o, w, None);
+    if read(6, 2)? & 0x10 == 0 {
+        return None;
+    }
+    let mut at = read(0x34, 1)? as u8 & !3;
+    for _ in 0..48 {
+        if at < 0x40 {
+            return None;
+        }
+        let head = read(at, 2)?;
+        if head as u8 == wanted {
+            return Some(at);
+        }
+        at = (head >> 8) as u8 & !3;
+    }
+    None
+}
+/// Bring a function back to its state after power-on, whatever its driver or
+/// firmware did. Nothing may use the function meanwhile. `wait` sleeps for a
+/// number of milliseconds. False if the function has no way to do that or
+/// does not come back.
+pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
+    let access = |o, w, v| config_access(p.bus, p.device, p.function, o, w, v);
+    let read = |o, w| access(o, w, None).unwrap_or(u32::MAX);
+    let express = capability(p, 0x10);
+    let power = capability(p, 1);
+    let advanced = capability(p, 0x13);
+    // Awake, and without memory access of its own
+    if let Some(at) = power {
+        let state = read(at + 4, 2);
+        if state & 3 != 0 {
+            access(at + 4, 2, Some(state & !0x8003));
+            wait(20);
+        }
+    }
+    let command = read(4, 2);
+    access(4, 2, Some((command | 0x400) & !7));
+    let kept: Vec<(u8, u32)> = [0x0c, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x30, 0x3c]
+        .into_iter()
+        .map(|o| (o, read(o, 4)))
+        .collect();
+    let control = express.map(|at| (at, read(at + 8, 2), read(at + 0x10, 2), read(at + 0x28, 2)));
+    let by_function = express.filter(|at| read(at + 4, 4) & 1 << 28 != 0);
+    let by_feature = advanced.filter(|at| read(at + 3, 1) & 2 != 0);
+    let by_power = power.filter(|at| read(at + 4, 4) & 8 == 0);
+    if let Some(at) = by_function {
+        for _ in 0..10 {
+            if read(at + 0x0a, 2) & 0x20 == 0 {
+                break;
+            }
+            wait(10);
+        }
+        access(at + 8, 2, Some(read(at + 8, 2) | 0x8000));
+        wait(100);
+    } else if let Some(at) = by_feature {
+        access(at + 4, 1, Some(1));
+        wait(100);
+    } else if let Some(at) = by_power {
+        let state = read(at + 4, 2) & !0x8003;
+        access(at + 4, 2, Some(state | 3));
+        wait(20);
+        access(at + 4, 2, Some(state));
+        wait(20);
+    } else {
+        access(4, 2, Some(command));
+        return false;
+    }
+    for _ in 0..50 {
+        if read(0, 2) == u32::from(p.vendor_id) {
+            for (o, v) in &kept {
+                access(*o, 4, Some(*v));
+            }
+            if let Some((at, device, link, more)) = control {
+                access(at + 8, 2, Some(device & 0x7fff));
+                access(at + 0x10, 2, Some(link));
+                access(at + 0x28, 2, Some(more));
+            }
+            access(4, 2, Some((command | 0x402) & !4));
+            return read(0x10, 4) == p.bars[0];
+        }
+        wait(20);
+    }
+    false
+}
+
 /// Take a function that was plugged in into the list.
 pub(crate) fn add(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
     let found = probe_function(bus, device, function)?;
