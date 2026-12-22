@@ -252,10 +252,9 @@ pub fn destinations(
     Some(result)
 }
 
-/// Only plan a fresh staging result, never a caller-provided destination
-/// preview or mutable index. Finish closes the writer and returns a reader
-/// for the same private snapshot. Binary payload streams are not retained
-/// by the metadata decoder, so they cannot authorize custom actions.
+/// Only plan a fresh staging result. Do not query or dispatch actions
+/// before the full cabinet and private scratch have been verified. The
+/// callback runs on the same metadata snapshot as both planning stages.
 #[cfg(not(feature = "host"))]
 pub(super) fn plan_staged<'a>(
     size: usize,
@@ -263,19 +262,13 @@ pub(super) fn plan_staged<'a>(
     budget: usize,
     append: impl FnMut(&[u8]) -> Option<()>,
     finish: impl FnOnce(usize) -> Option<&'a dyn Fn(usize, &mut [u8]) -> bool>,
-    options: &super::options::Options,
-    expected: Option<&compound::Streams>,
-) -> Option<super::Package<super::transaction::Input<'a>>> {
-    let payload = stage(size, read, budget, append)?;
-    let read_at = finish(payload.bytes)?;
+    prepare: impl FnOnce(&compound::Streams) -> Result<super::options::Options, u32>,
+) -> Result<super::Package<super::transaction::Input<'a>>, u32> {
+    let payload = stage(size, read, budget, append).ok_or(1620u32)?;
+    let read_at = finish(payload.bytes).ok_or(1603u32)?;
     let db = &payload.metadata;
-    if expected.is_some_and(|snapshot| snapshot != db)
-        || db.get("!Binary").is_some_and(|t| !t.is_empty())
-    {
-        return None;
-    }
-    // stage() validated the only Media row against this exact metadata.
-    super::plan_with(db, options, |_| {
+    let options = prepare(db)?;
+    super::plan_with(db, &options, |_| {
         Some(
             payload
                 .files
@@ -293,6 +286,7 @@ pub(super) fn plan_staged<'a>(
                 .collect(),
         )
     })
+    .ok_or(1620u32)
 }
 
 #[cfg(all(test, not(feature = "host")))]
@@ -303,13 +297,11 @@ pub(crate) fn plan_default<'a>(
     append: impl FnMut(&[u8]) -> Option<()>,
     finish: impl FnOnce(usize) -> Option<&'a dyn Fn(usize, &mut [u8]) -> bool>,
 ) -> Option<super::Package<super::transaction::Input<'a>>> {
-    plan_staged(
-        size,
-        read,
-        budget,
-        append,
-        finish,
-        &Default::default(),
-        None,
-    )
+    plan_staged(size, read, budget, append, finish, |db| {
+        if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
+            return Err(1620);
+        }
+        Ok(Default::default())
+    })
+    .ok()
 }

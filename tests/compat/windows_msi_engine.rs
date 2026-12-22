@@ -959,12 +959,12 @@ fn worker_large_cache_reopen_and_rollback() {
     std::fs::remove_dir(root).unwrap();
 }
 
-fn worker_pipe(
+fn worker_bytes(
     op: u16,
     size: u32,
     data: impl std::io::Read + 'static,
     properties: &str,
-) -> Vec<u32> {
+) -> Vec<u8> {
     use std::io::{Cursor, Read};
     let mut header = Vec::new();
     header.extend_from_slice(&op.to_le_bytes());
@@ -978,7 +978,16 @@ fn worker_pipe(
     fs::INPUT.with(|pipe| *pipe.borrow_mut() = Some(Box::new(input)));
     msi::worker::run();
     fs::INPUT.with(|pipe| *pipe.borrow_mut() = None);
-    let response = fs::OUTPUT.with(|pipe| std::mem::take(&mut *pipe.borrow_mut()));
+    fs::OUTPUT.with(|pipe| std::mem::take(&mut *pipe.borrow_mut()))
+}
+
+fn worker_pipe(
+    op: u16,
+    size: u32,
+    data: impl std::io::Read + 'static,
+    properties: &str,
+) -> Vec<u32> {
+    let response = worker_bytes(op, size, data, properties);
     assert_eq!(response.len() % 4, 0);
     response
         .chunks_exact(4)
@@ -1009,7 +1018,7 @@ fn run_wix_worker(path: &str, large: bool) {
     }
     for _ in 0..2 {
         let reply = worker_pipe(
-            if large { 8 } else { 1 },
+            if large { 10 } else { 1 },
             size,
             std::fs::File::open(path).unwrap(),
             "ADDLOCAL=ALL",
@@ -1077,6 +1086,131 @@ fn streamed_worker_denies_missing_binary_host() {
     assert_eq!(reply.len(), size.div_ceil(65536) as usize + 1);
     assert!(reply[..reply.len() - 1].iter().all(|n| *n == 0x52564737));
     assert_eq!(reply.last(), Some(&1620));
+    std::fs::remove_dir(temp).unwrap();
+    std::fs::remove_dir(root.join("Windows")).unwrap();
+    std::fs::remove_dir(base).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+#[ignore = "WXE_LARGE_DEMO requires a large wixl package"]
+fn streamed_worker_appsearch_metadata_only() {
+    use std::io::{Read, Seek, SeekFrom};
+    struct Ranges {
+        file: std::fs::File,
+        cursor: usize,
+        remaining: usize,
+    }
+    impl Read for Ranges {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.remaining == 0 {
+                let (at, length) = fs::OUTPUT.with(|pipe| {
+                    let output = pipe.borrow();
+                    let frame = &output[self.cursor..];
+                    assert_eq!(frame.len(), 12);
+                    let field = |i| u32::from_le_bytes(frame[i..i + 4].try_into().unwrap());
+                    assert_eq!(field(0), 0x52564738);
+                    (field(4), field(8))
+                });
+                self.cursor += 12;
+                assert!((1..=65536).contains(&length));
+                self.file.seek(SeekFrom::Start(at as u64))?;
+                self.remaining = length as usize;
+            }
+            let n = self.remaining.min(buf.len());
+            self.file.read_exact(&mut buf[..n])?;
+            self.remaining -= n;
+            Ok(n)
+        }
+    }
+    let file = std::fs::File::open(std::env::var("WXE_LARGE_DEMO").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len() as u32;
+    let props = "TEST\0Ä\0";
+    let overrides: Vec<_> = props.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let input = std::io::Cursor::new(overrides.clone()).chain(Ranges {
+        file,
+        cursor: 0,
+        remaining: 0,
+    });
+    let op = 9u32 | ((overrides.len() as u32 / 2) << 16);
+    let mut header = op.to_le_bytes().to_vec();
+    header.extend_from_slice(&size.to_le_bytes());
+    fs::INPUT.with(|pipe| {
+        *pipe.borrow_mut() = Some(Box::new(std::io::Cursor::new(header).chain(input)))
+    });
+    msi::worker::run();
+    fs::INPUT.with(|pipe| *pipe.borrow_mut() = None);
+    let reply = fs::OUTPUT.with(|pipe| std::mem::take(&mut *pipe.borrow_mut()));
+    let mut result = vec![0u8; 4];
+    result.extend_from_slice(&(overrides.len() as u32 / 2).to_le_bytes());
+    result.extend_from_slice(&overrides);
+    assert!(reply.ends_with(&result));
+    let requests = &reply[..reply.len() - result.len()];
+    let bytes: u32 = requests
+        .chunks_exact(12)
+        .map(|r| u32::from_le_bytes(r[8..].try_into().unwrap()))
+        .sum();
+    assert!(bytes > 0 && bytes < size / 10);
+}
+
+#[test]
+#[ignore = "WXE_STREAM_MSI must be the trial MSI requiring InstallShield actions"]
+fn streamed_worker_rejects_unsupported_async_trial_prefix() {
+    let path = std::env::var("WXE_STREAM_MSI").unwrap();
+    let file = std::fs::File::open(path).unwrap();
+    let size = file.metadata().unwrap().len();
+    assert_eq!(size, 439_024_128);
+    let root = std::env::temp_dir().join(format!("wxe-worker-action-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let temp = root.join("Windows/Temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir(&base).unwrap();
+    fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
+    let reply = worker_pipe(10, size as u32, file, "");
+    // The second row is an asynchronous DLL action (type 193). No
+    // action from a partially supported prefix may be dispatched.
+    assert_eq!(reply.len(), size.div_ceil(65536) as usize + 1);
+    assert!(reply[..reply.len() - 1].iter().all(|n| *n == 0x52564737));
+    assert_eq!(reply.last(), Some(&1620));
+    std::fs::remove_dir(temp).unwrap();
+    std::fs::remove_dir(root.join("Windows")).unwrap();
+    std::fs::remove_dir(base).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+/// Add an embedded DLL to the large WiX demo and schedule its checked,
+/// immediate CancelInstall action as sequence number one. Emulate the
+/// client's cancellation reply; host tests never load third-party DLLs.
+#[test]
+#[ignore = "WXE_LARGE_ACTION requires a large wixl package with CancelInstall"]
+fn streamed_worker_forwards_binary_action_and_cancellation() {
+    use std::io::{Cursor, Read};
+    let file = std::fs::File::open(std::env::var("WXE_LARGE_ACTION").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len();
+    assert!(size > 16 * 1024 * 1024);
+    let root = std::env::temp_dir().join(format!("wxe-binary-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let temp = root.join("Windows/Temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir(&base).unwrap();
+    fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
+    let mut cancelled = 1602u32.to_le_bytes().to_vec();
+    cancelled.extend_from_slice(&0u32.to_le_bytes());
+    let data = file.chain(Cursor::new(cancelled));
+    let reply = worker_bytes(10, size as u32, data, "");
+    let (pulls, callback) = reply.split_at(size.div_ceil(65536) as usize * 4);
+    assert!(pulls
+        .chunks_exact(4)
+        .all(|n| n == 0x52564737u32.to_le_bytes()));
+    let name = "CancelInstall";
+    let mut expected = 0x52564735u32.to_le_bytes().to_vec();
+    expected.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    expected.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+    expected.extend_from_slice(&1602u32.to_le_bytes());
+    assert_eq!(callback, expected);
     std::fs::remove_dir(temp).unwrap();
     std::fs::remove_dir(root.join("Windows")).unwrap();
     std::fs::remove_dir(base).unwrap();

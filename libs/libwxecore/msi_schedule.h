@@ -4,8 +4,59 @@
 unsigned API MsiDoActionW(unsigned, const Unit *);
 static unsigned dispatch_action(unsigned, const Unit *, unsigned);
 
-static int deferred_request(unsigned read_fd, unsigned write_fd, const Byte *package,
-                            unsigned size) {
+// The first action adopts the original share-read package handle. Do
+// not reopen a supplied path after the upload, or copy a large cabinet
+// into the caller's heap. Sessions and active database handles each own
+// their references even if an action retains a database past the call.
+struct ActionSource {
+    const Byte *package;
+    unsigned size;
+    uintptr_t *file;
+    struct Database *db;
+};
+
+static unsigned action_session(struct ActionSource *source, unsigned *session) {
+    if (!source->db) {
+        struct Database *db = allocate(sizeof(*db));
+        if (!db)
+            return NO_MEMORY;
+        db->refs = 1;
+        db->size = source->size;
+        db->bytes = allocate(source->file ? 512 : db->size);
+        if (!db->bytes) {
+            release_db(db);
+            return NO_MEMORY;
+        }
+        if (source->file) {
+            db->backed = 1;
+            db->file = *source->file;
+            *source->file = UINTPTR_MAX;
+            if (!SetFilePointerEx(db->file, 0, NULL, 0)) {
+                release_db(db);
+                return OPEN_FAILED;
+            }
+            for (unsigned at = 0; at < 512;) {
+                unsigned n = 0;
+                if (!ReadFile(db->file, db->bytes + at, 512 - at, &n, NULL) || !n || n > 512 - at) {
+                    release_db(db);
+                    return OPEN_FAILED;
+                }
+                at += n;
+            }
+        } else {
+            for (unsigned i = 0; i < db->size; ++i)
+                db->bytes[i] = source->package[i];
+        }
+        if (!decode_db(db)) {
+            release_db(db);
+            return OPEN_FAILED;
+        }
+        source->db = db;
+    }
+    return open_decoded_session(source->db, session);
+}
+
+static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSource *source) {
     unsigned header[3];
     Unit name[129];
     if (!read_bytes(read_fd, header, sizeof header)) return 0;
@@ -21,18 +72,7 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, const Byte *pac
     }
     data[header[2]] = 0;
     unsigned reply[2] = {NO_MEMORY, 0}, session = 0;
-    struct Database *db = allocate(sizeof(*db));
-    if (db) {
-        db->refs = 1;
-        db->size = size;
-        db->bytes = allocate(size);
-        if (!db->bytes) {
-            release_db(db);
-        } else {
-            for (unsigned i = 0; i < size; ++i) db->bytes[i] = package[i];
-            reply[0] = open_session(db, &session);
-        }
-    }
+    reply[0] = action_session(source, &session);
     if (!reply[0]) {
         reply[0] = MsiSetPropertyW(session, L"CustomActionData", data);
         if (!reply[0]) {
@@ -52,8 +92,8 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, const Byte *pac
     return send_bytes(write_fd, (const Byte *)reply, sizeof reply);
 }
 
-static int action_request(unsigned read_fd, unsigned write_fd, const Byte *package,
-                          unsigned size, unsigned *session) {
+static int action_request(unsigned read_fd, unsigned write_fd, struct ActionSource *source,
+                          unsigned *session) {
     unsigned header[2];
     Unit name[129];
     if (!read_bytes(read_fd, header, sizeof header) || !header[0] || header[0] > 128 ||
@@ -62,19 +102,7 @@ static int action_request(unsigned read_fd, unsigned write_fd, const Byte *packa
         return 0;
     name[header[0]] = 0;
     if (!*session) {
-        struct Database *db = allocate(sizeof(*db));
-        if (!db)
-            return 0;
-        db->refs = 1;
-        db->size = size;
-        db->bytes = allocate(size);
-        if (!db->bytes) {
-            release_db(db);
-            return 0;
-        }
-        for (unsigned i = 0; i < size; ++i)
-            db->bytes[i] = package[i];
-        if (open_session(db, session) || receive_changes(*session, read_fd, header[1], 0))
+        if (action_session(source, session) || receive_changes(*session, read_fd, header[1], 0))
             return 0;
     }
     unsigned status = MsiDoActionW(*session, name);

@@ -261,7 +261,6 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     slot->action_running = 1;
     struct Session *state = slot->session;
     finish(0);
-#ifdef _M_X64
     if (!kind && same_property(name, L"AppSearch")) {
         unsigned status = session_search(session);
         MsiCloseHandle(db);
@@ -269,7 +268,6 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         slot->action_running = 0;
         return finish(status);
     }
-#endif
     unsigned row = 0;
     unsigned result = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
     if (result == NO_MORE)

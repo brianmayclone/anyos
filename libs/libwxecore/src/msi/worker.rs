@@ -322,8 +322,22 @@ fn decode_changes(line: &str) -> Result<super::options::Options, u32> {
     Ok(options)
 }
 
-fn session_search(bytes: &[u8], line: &str, response: &mut Vec<u8>) -> Result<(), u32> {
-    let db = super::compound::decode(bytes).ok_or(BAD_PACKAGE)?;
+// Request only the sectors needed for database metadata. No file names,
+// handles or registry writes cross this read-only session operation.
+fn search_range(mut offset: usize, out: &mut [u8]) -> Option<()> {
+    for chunk in out.chunks_mut(65536) {
+        let mut header = [0; 12];
+        header[..4].copy_from_slice(&0x52564738u32.to_le_bytes());
+        header[4..8].copy_from_slice(&u32::try_from(offset).ok()?.to_le_bytes());
+        header[8..].copy_from_slice(&(chunk.len() as u32).to_le_bytes());
+        send(&header).ok()?;
+        receive(chunk).ok()?;
+        offset = offset.checked_add(chunk.len())?;
+    }
+    Some(())
+}
+
+fn session_search(db: super::Streams, line: &str, response: &mut Vec<u8>) -> Result<(), u32> {
     let mut options = decode_changes(line)?;
     let search = super::appsearch::query(&db, &options, query_registry)?;
     if search.unsupported != 0 {
@@ -357,6 +371,7 @@ fn session_search(bytes: &[u8], line: &str, response: &mut Vec<u8>) -> Result<()
 
 // Resolve through the PE caller's registry view. Only the caller may open
 // the registered file. The server independently sends its mapped TYPELIB.
+
 fn automation(response: &mut Vec<u8>, size: usize, server: bool) -> Result<(), u32> {
     let mut iid = [0u8; 16];
     receive(&mut iid)?;
@@ -434,7 +449,8 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     }
     let drive = crate::config::WxeConfig::defaults().drive_c;
     let mut large = None;
-    if op == 8 {
+    let legacy_stream = op == 8;
+    if matches!(op, 8 | 10) {
         if size <= MAX_PACKAGE || size > super::scratch::MAX {
             return Err(INVALID);
         }
@@ -444,11 +460,15 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             })
             .ok_or(FAILED)?,
         );
+    } else if op == 9 {
+        if size <= MAX_PACKAGE || size > super::scratch::MAX {
+            return Err(INVALID);
+        }
     } else if !matches!((op, size), (1 | 5, 512..=MAX_PACKAGE) | (2 | 3 | 4, 38)) {
         return Err(INVALID);
     }
-    let op = if op == 8 { 1 } else { op };
-    let mut bytes = vec![0; if large.is_some() { 0 } else { size }];
+    let op = if matches!(op, 8 | 10) { 1 } else { op };
+    let mut bytes = vec![0; if large.is_some() || op == 9 { 0 } else { size }];
     receive(&mut bytes)?;
     let mut raw = vec![0; units * 2];
     receive(&mut raw)?;
@@ -461,8 +481,14 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         fs::write(2, b"[wxe-msi] invalid UTF-16 properties\n");
         1639u32
     })?;
-    if op == 5 {
-        return session_search(&bytes, &line, response);
+    if matches!(op, 5 | 9) {
+        let db = if op == 9 {
+            super::compound::decode_metadata(size, search_range)
+        } else {
+            super::compound::decode(&bytes)
+        }
+        .ok_or(BAD_PACKAGE)?;
+        return session_search(db, &line, response);
     }
     let mut options = if op == 4 {
         if !super::sequence::identifier(&line) {
@@ -515,27 +541,76 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     } else {
         None
     };
-    let db = if let Some(file) = &large {
-        let db = super::compound::decode_metadata(file.len().ok_or(FAILED)?, |at, buf| {
-            file.read_at(at, buf).then_some(())
-        })
-        .ok_or(BAD_PACKAGE)?;
-        if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
-            fs::write(
-                2,
-                b"[wxe-msi] streamed Binary actions require an execution host\n",
-            );
+    if let Some(file) = &large {
+        let size = file.len().ok_or(FAILED)?;
+        let spool = Scratch::new(&drive).ok_or(FAILED)?;
+        let read = |at, buf: &mut [u8]| file.read_at(at, buf);
+        let staged = |at, buf: &mut [u8]| spool.read_at(at, buf);
+        let package = super::stream::plan_staged(
+            size,
+            |at, buf| read(at, buf).then_some(()),
+            super::scratch::MAX,
+            |chunk| spool.append(chunk),
+            |n| {
+                spool.seal(n)?;
+                Some(&staged)
+            },
+            |db| {
+                // Older clients cannot host scheduled actions. Recovering a
+                // product for queries/removal never executes an install script.
+                if legacy_stream && db.get("!Binary").is_some_and(|t| !t.is_empty()) {
+                    return Err(BAD_PACKAGE);
+                }
+                prepare(db, options, op, &drive)
+            },
+        )?;
+        if legacy_stream && !package.script.is_empty() {
             return Err(BAD_PACKAGE);
         }
-        db
-    } else {
-        super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?
+        let source = Input::Staged {
+            at: 0,
+            len: size,
+            read_at: &read,
+        };
+        return complete(package, source, op, existing, &drive, line, response);
+    }
+    let db = super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?;
+    let options = prepare(&db, options, op, &drive)?;
+    let rejected = || {
+        if op == 1 && db.contains_key("!CustomAction") {
+            if let Some(preview) = super::sequence::with_options(&db, &options) {
+                let d = preview.deferred;
+                fs::write(2, format!("[wxe-msi] deferred preview execute={} rollback={} commit={} inactive={} unresolved={}\n",
+                    d.execute, d.rollback, d.commit, d.inactive, d.unresolved).as_bytes());
+            }
+        }
+        fs::write(2, b"[wxe-msi] package plan rejected\n");
+        BAD_PACKAGE
     };
+    let package = super::plan(&db, &options).ok_or_else(rejected)?;
+    drop(db);
+    complete(
+        package,
+        Input::Memory(&bytes),
+        op,
+        existing,
+        &drive,
+        line,
+        response,
+    )
+}
+
+fn prepare(
+    db: &super::Streams,
+    mut options: super::options::Options,
+    op: u16,
+    drive: &str,
+) -> Result<super::options::Options, u32> {
     if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
-        options.search = Some(super::appsearch::query(&db, &options, query_registry)?);
+        options.search = Some(super::appsearch::query(db, &options, query_registry)?);
     }
     if op == 1 && !options.values.is_empty() {
-        let selection = super::sequence::with_options(&db, &options).ok_or(BAD_PACKAGE)?;
+        let selection = super::sequence::with_options(db, &options).ok_or(BAD_PACKAGE)?;
         for key in ["ADDLOCAL", "ADVERTISE"] {
             let Some(add) = options.get(key).filter(|s| !s.is_empty()) else {
                 continue;
@@ -550,7 +625,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         }
     }
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
-        run_early(&db, &mut options, op == 1)?;
+        run_early(db, &mut options, op == 1)?;
     }
     options.registry = true;
     options.deferred = true;
@@ -559,14 +634,14 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         .get(super::native_image::TABLE)
         .is_some_and(|t| !t.is_empty())
     {
-        let jobs = super::native_image::requests(&db, &options).ok_or_else(|| {
+        let jobs = super::native_image::requests(db, &options).ok_or_else(|| {
             fs::write(
                 2,
                 b"[wxe-msi] invalid or unsupported native image schedule\n",
             );
             BAD_PACKAGE
         })?;
-        if jobs != [0, 0] && has_generator(&drive, jobs)? {
+        if jobs != [0, 0] && has_generator(drive, jobs)? {
             fs::write(
                 2,
                 b"[wxe-msi] native image execution requires framework support\n",
@@ -583,57 +658,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             .as_bytes(),
         );
     }
-    let rejected = || {
-        if op == 1 && db.contains_key("!CustomAction") {
-            if let Some(preview) = super::sequence::with_options(&db, &options) {
-                let d = preview.deferred;
-                fs::write(2, format!("[wxe-msi] deferred preview execute={} rollback={} commit={} inactive={} unresolved={}\n",
-                    d.execute, d.rollback, d.commit, d.inactive, d.unresolved).as_bytes());
-            }
-        }
-        fs::write(2, b"[wxe-msi] package plan rejected\n");
-        BAD_PACKAGE
-    };
-    if let Some(file) = &large {
-        let size = file.len().ok_or(FAILED)?;
-        let spool = Scratch::new(&drive).ok_or(FAILED)?;
-        let read = |at, buf: &mut [u8]| file.read_at(at, buf);
-        let staged = |at, buf: &mut [u8]| spool.read_at(at, buf);
-        let package = super::stream::plan_staged(
-            size,
-            |at, buf| read(at, buf).then_some(()),
-            super::scratch::MAX,
-            |chunk| spool.append(chunk),
-            |n| {
-                spool.seal(n)?;
-                Some(&staged)
-            },
-            &options,
-            Some(&db),
-        )
-        .ok_or_else(rejected)?;
-        if !package.script.is_empty() {
-            return Err(BAD_PACKAGE);
-        }
-        drop(db);
-        let source = Input::Staged {
-            at: 0,
-            len: size,
-            read_at: &read,
-        };
-        return complete(package, source, op, existing, &drive, line, response);
-    }
-    let package = super::plan(&db, &options).ok_or_else(rejected)?;
-    drop(db);
-    complete(
-        package,
-        Input::Memory(&bytes),
-        op,
-        existing,
-        &drive,
-        line,
-        response,
-    )
+    Ok(options)
 }
 
 fn complete<T: super::staged::Source>(

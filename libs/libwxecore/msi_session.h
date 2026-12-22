@@ -36,18 +36,20 @@ static void release_session(struct Session *session) {
     discard(session);
 }
 
-static unsigned open_session(struct Database *db, unsigned *out) {
+// The caller holds a reference to a decoded database. Immediate and
+// deferred sessions own separate properties and DLL state. Serialize the
+// Property stream read with other users of the same file cursor.
+static unsigned open_decoded_session(struct Database *db, unsigned *out) {
     struct Session *session = allocate(sizeof(*session));
-    if (!session || !decode_db(db) || !stream(db, L"Property", &session->properties) ||
-        !session->properties.n || session->properties.n % 4 || session->properties.n > 65536 * 4) {
-        unsigned error = session ? OPEN_FAILED : NO_MEMORY;
-        release_session(session);
-        release_db(db);
-        return error;
-    }
+    if (!session)
+        return NO_MEMORY;
     lock_slots();
+    if (!stream(db, L"Property", &session->properties) || !session->properties.n ||
+        session->properties.n % 4 || session->properties.n > 65536 * 4) {
+        release_session(session);
+        return finish(OPEN_FAILED);
+    }
     unsigned handle = add_slot(SESSION, db, NULL, 0);
-    release_db(db);
     if (!handle) {
         release_session(session);
         return finish(NO_MEMORY);
@@ -55,6 +57,13 @@ static unsigned open_session(struct Database *db, unsigned *out) {
     slots[handle % SLOTS].session = session;
     *out = handle;
     return finish(0);
+}
+
+static unsigned open_session(struct Database *db, unsigned *out) {
+    unsigned status = decode_db(db) ? open_decoded_session(db, out) : OPEN_FAILED;
+    lock_slots();
+    release_db(db);
+    return finish(status);
 }
 
 unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {

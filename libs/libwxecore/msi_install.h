@@ -124,34 +124,12 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     return ok;
 }
 
-#ifdef _M_X64
 #include "msi_schedule.h"
-#else
-// The PE32 client does not yet host custom actions in a live install session.
-// Read the bounded request and report "not invoked", keeping the channel open
-// so the worker can roll back any files and registry values it published.
-static int reject_action(unsigned input, unsigned output, int deferred) {
-    unsigned header[3], *fields = header + deferred;
-    if (!read_bytes(input, header, (2 + deferred) * sizeof(unsigned)) ||
-        !fields[0] || fields[0] > 128 || fields[1] > (deferred ? 32767 : LIMIT / 2))
-        return 0;
-    Byte buf[512];
-    unsigned remain = 2 * (fields[0] + fields[1]);
-    while (remain) {
-        unsigned n = remain > sizeof buf ? sizeof buf : remain;
-        if (!read_bytes(input, buf, n))
-            return 0;
-        remain -= n;
-    }
-    const unsigned reply[2] = {1603, 0};
-    return send_bytes(output, (const Byte *)reply, sizeof reply);
-}
-#endif
 
-// Operation 8 sends the same package and property bytes as operation 1,
+// Operation 10 (8 plus client-side action support) sends package and property bytes
 // but only on demand. A worker that cannot open its private scratch (or
 // predates this protocol) can reject the header without a blocked writer.
-enum { MSI_PULL = 0x52564737u, MSI_BLOCK = 65536 };
+enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_BLOCK = 65536 };
 static int send_package_block(unsigned out, uintptr_t file, Byte *buf, unsigned *remaining) {
     unsigned count = *remaining < MSI_BLOCK ? *remaining : MSI_BLOCK;
     if (!count)
@@ -168,18 +146,52 @@ static int send_package_block(unsigned out, uintptr_t file, Byte *buf, unsigned 
     return 1;
 }
 
+// The action keeps the session alive. Serialize only the positional
+// database read with other views, never pipe I/O or registry callbacks.
+static int session_range(unsigned input, unsigned output, unsigned session,
+                         unsigned revision, Byte *chunk) {
+    unsigned range[2];
+    if (!read_bytes(input, range, sizeof range))
+        return 0;
+    unsigned at = range[0], size = range[1];
+    if (!size || size > MSI_BLOCK)
+        return 0;
+    lock_slots();
+    struct Slot *slot = lookup(session, SESSION);
+    if (!slot || !slot->action_running || slot->session->revision != revision ||
+        at > slot->db->size || size > slot->db->size - at)
+        return finish(0);
+    const struct Database *db = slot->db;
+    if (db->backed) {
+        if (!SetFilePointerEx(db->file, at, NULL, 0))
+            return finish(0);
+        for (unsigned pos = 0; pos < size;) {
+            unsigned n = 0;
+            if (!ReadFile(db->file, chunk + pos, size - pos, &n, NULL) || !n || n > size - pos)
+                return finish(0);
+            pos += n;
+        }
+    } else {
+        for (unsigned i = 0; i < size; ++i)
+            chunk[i] = db->bytes[at + i];
+    }
+    finish(0);
+    return send_bytes(output, chunk, size);
+}
+
 static unsigned worker_request(unsigned action, const Byte *data, unsigned size, Unit *local,
                                const Unit *properties, unsigned length, unsigned session,
-                               unsigned revision, uintptr_t file) {
+                               unsigned revision, uintptr_t *file) {
     int stream = action == 1 && !data;
-    if (stream && (size <= 16 * LIMIT || size > 1024u * LIMIT || file == UINTPTR_MAX))
+    int ranges = action == 5 && size > 16 * LIMIT;
+    if (stream && (size <= 16 * LIMIT || size > 1024u * LIMIT || !file || *file == UINTPTR_MAX))
         return INVALID;
-    unsigned in[2], out[2], header[2] = {(stream ? 8u : action) | (length << 16), size};
+    unsigned in[2], out[2], header[2] = {(stream ? 10u : ranges ? 9u : action) | (length << 16), size};
 #ifdef _M_IX86
-    if (session || revision ||
+    if (action != 5 && (session || revision ||
         !((action == 3 && size == 38 && local && !properties && !length) ||
           (action == 1 && (stream || (data && size >= 512 && size <= 16 * LIMIT)) && !local &&
-           length <= 8192 && (!length || properties))))
+           length <= 8192 && (!length || properties)))))
         return NOT_SUPPORTED;
 #endif
     if (WxePipe(in, 0x10))
@@ -193,44 +205,42 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     CloseHandle(in[0]);
     CloseHandle(out[1]);
     unsigned remaining = stream ? size : 0;
-    Byte *chunk = stream ? allocate(MSI_BLOCK) : NULL;
-    int ok = tid && (!stream || chunk) && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
-             (stream || (send_bytes(in[1], data, size) &&
+    Byte *chunk = stream || ranges ? allocate(MSI_BLOCK) : NULL;
+    int ok = tid && ((!stream && !ranges) || chunk) && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
+             (stream || ((ranges || send_bytes(in[1], data, size)) &&
                          send_bytes(in[1], (const Byte *)properties, length * 2)));
     unsigned status = 1601;
-#ifdef _M_X64
     unsigned live = 0;
-#endif
+    struct ActionSource source = {data, size, stream ? file : NULL, NULL};
     while (ok) {
         if (!read_bytes(out[0], &status, sizeof status)) {
             ok = 0;
             break;
         }
+        if (status == MSI_RANGE) {
+            ok = ranges && session_range(out[0], in[1], session, revision, chunk);
+            continue;
+        }
         if (status == MSI_PULL) {
-            ok = stream && send_package_block(in[1], file, chunk, &remaining) &&
+            ok = stream && send_package_block(in[1], *file, chunk, &remaining) &&
                  (remaining || send_bytes(in[1], (const Byte *)properties, length * 2));
             continue;
         }
-        if (remaining || (stream && (status == 0x52564735u || status == 0x52564736u))) {
+        if (remaining) {
             if (!status || status >= REG_QUERY)
                 ok = 0;
             break;
         }
-#ifdef _M_X64
-        if (!stream && status == 0x52564736u) {
-            ok = action == 1 && deferred_request(out[0], in[1], data, size);
+        if (status == 0x52564736u) {
+            ok = action == 1 && deferred_request(out[0], in[1], &source);
             continue;
         }
-        if (!stream && status == 0x52564735u) {
-            ok = action == 1 && action_request(out[0], in[1], data, size, &live);
+        if (status == 0x52564735u) {
+            ok = action == 1 && action_request(out[0], in[1], &source, &live);
             continue;
         }
-#else
-        if (status == 0x52564735u || status == 0x52564736u) {
-            ok = action == 1 && reject_action(out[0], in[1], status == 0x52564736u);
-            continue;
-        }
-        if (action != 1 && status >= REG_QUERY && status <= LOCATE) {
+#ifdef _M_IX86
+        if (action != 1 && action != 5 && status >= REG_QUERY && status <= LOCATE) {
             ok = 0;
             break;
         }
@@ -247,7 +257,6 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     CloseHandle(in[1]);
     if (!ok)
         status = 1601;
-#ifdef _M_X64
     if (status == 1639)
         OutputDebugStringA("[wxe-msi] worker rejected property list\n");
     if (!status && session) {
@@ -255,7 +264,6 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         status = read_bytes(out[0], &units, sizeof units)
                      ? receive_changes(session, out[0], units, revision) : 1601;
     }
-#endif
     if (!status && local) {
         Byte path[256];
         if (!read_bytes(out[0], path, sizeof path))
@@ -267,15 +275,18 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
     }
     CloseHandle(out[0]);
-#ifdef _M_X64
     if (live)
         MsiCloseHandle(live);
-#endif
+    if (source.db) {
+        lock_slots();
+        release_db(source.db);
+        finish(0);
+    }
     return status;
 }
 
 static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
-                         const Unit *properties, uintptr_t file) {
+                         const Unit *properties, uintptr_t *file) {
     unsigned length = 0;
     while (properties && properties[length]) {
         if (length == 8192) {
@@ -287,7 +298,6 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
     return worker_request(action, data, size, local, properties, length, 0, 0, file);
 }
 
-#ifdef _M_X64
 // A read-only AppSearch request has no file transaction and is not
 // allowed to publish or remove registry values.
 static unsigned session_search(unsigned session) {
@@ -296,13 +306,11 @@ static unsigned session_search(unsigned session) {
     if (result)
         return result;
     const struct Database *db = slots[session % SLOTS].db;
-    result = db->backed || props.units > 8192 ? NOT_SUPPORTED :
+    result = props.units > 8192 ? NOT_SUPPORTED :
         worker_request(5, db->bytes, db->size, NULL, props.text, props.units, session, props.revision, 0);
     discard(props.text);
     return result;
 }
-
-#endif
 
 unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     if (!file || !*file)
@@ -314,8 +322,9 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     unsigned status = 1620;
     if (GetFileSizeEx(f, &size) && size >= 512 && size <= 1024u * LIMIT) {
         if (size > 16 * LIMIT) {
-            status = transact(1, NULL, (unsigned)size, NULL, properties, f);
-            CloseHandle(f);
+            status = transact(1, NULL, (unsigned)size, NULL, properties, &f);
+            if (f != UINTPTR_MAX)
+                CloseHandle(f);
             return status;
         }
         Byte *data = allocate((unsigned)size);
