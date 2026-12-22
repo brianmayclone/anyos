@@ -167,21 +167,6 @@ pub fn best_symbol_for_word<'a>(
     fallback
 }
 
-pub fn completion_list_text(items: &[CompletionItem]) -> String {
-    let mut out = String::new();
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
-            out.push('|');
-        }
-        out.push_str(&item.label);
-        if !item.detail.is_empty() {
-            out.push_str("    ");
-            out.push_str(&item.detail);
-        }
-    }
-    out
-}
-
 fn push_completion(
     items: &mut Vec<CompletionItem>,
     prefix: &str,

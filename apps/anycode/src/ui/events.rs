@@ -3,7 +3,8 @@ use alloc::string::String;
 use libanyui_client as anyui;
 
 use crate::app;
-use crate::logic::{ai, commands, git, tasks};
+use crate::logic::lsp::Request;
+use crate::logic::{ai, assist, commands, git, tasks};
 use crate::ui::sidebar::SidebarContextKind;
 use crate::ui::toolbar::AppToolbar;
 use crate::util::path;
@@ -106,6 +107,39 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        if s.file_mgr.count() > 0 && !s.command_palette.visible {
+            let handled = match e.keycode {
+                anyui::KEY_SPACE if e.ctrl() => {
+                    commands::show_completion_list();
+                    true
+                }
+                anyui::KEY_F12 if e.shift() => {
+                    find_references();
+                    true
+                }
+                anyui::KEY_F12 => {
+                    commands::go_to_definition_at_cursor();
+                    true
+                }
+                anyui::KEY_F2 => {
+                    assist::request_rename();
+                    true
+                }
+                _ if e.ctrl() && key == b'.' as u32 => {
+                    assist::request_actions();
+                    true
+                }
+                _ if e.ctrl() && key == b'M' as u32 => {
+                    commands::fold_block_at_cursor();
+                    true
+                }
+                _ => false,
+            };
+            if handled {
+                return;
+            }
+        }
+
         // Build: F7
         if e.keycode == anyui::KEY_F7 {
             commands::build();
@@ -164,6 +198,18 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
     });
+}
+
+fn find_references() {
+    if !assist::request(Request::References) {
+        assist::no_server();
+    }
+}
+
+fn format_document() {
+    if !assist::request(Request::Format) {
+        assist::no_server();
+    }
 }
 
 fn active_tab_is_selected_designer() -> bool {
@@ -328,6 +374,12 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         54 => commands::ai_action(ai::CodeAction::Generate),
         55 => commands::ai_action(ai::CodeAction::Test),
         56 => commands::ai_action(ai::CodeAction::Review),
+        60 => commands::show_completion_list(),
+        61 => assist::request_actions(),
+        62 => commands::go_to_definition_at_cursor(),
+        63 => find_references(),
+        64 => assist::request_rename(),
+        65 => format_document(),
         57 => commands::ai_settings(),
         _ => {}
     });
@@ -861,7 +913,9 @@ pub fn wire_editor() {
         let idx = e.index as usize;
         if idx < s.file_mgr.count() {
             s.file_mgr.set_active(idx);
+            assist::hide_offer();
             s.editor_view.set_active(idx);
+            assist::attend(idx);
             commands::update_status();
             commands::refresh_symbols();
         }
@@ -887,9 +941,11 @@ pub fn wire_editor() {
             _ => {}
         });
 
-    app().editor_view.completion_list.on_selection_changed(|e| {
-        commands::update_completion_detail(e.index as usize);
-        commands::accept_completion(e.index as usize);
+    app().editor_view.completion_list.on_node_clicked(|_| {
+        let index = app().editor_view.completion_list.selected();
+        if index != u32::MAX {
+            commands::accept_completion(index as usize);
+        }
     });
 
     app().side_editor_view.tab_bar.on_active_changed(|e| {
@@ -918,18 +974,36 @@ pub fn wire_editor_text_changed(editor_index: usize) {
             if app().editor_view.index_of(editor_id) != Some(app().file_mgr.active) {
                 return;
             }
-            if e.ctrl() && e.keycode == anyui::KEY_SPACE {
-                commands::show_completion_list();
-            } else if e.ctrl() && matches!(e.char_code, 0x4d | 0x6d) {
-                commands::fold_block_at_cursor();
-            } else if e.keycode == anyui::KEY_F12 {
-                commands::go_to_definition_at_cursor();
-            } else if e.keycode == anyui::KEY_ESCAPE {
-                app().editor_view.hide_completions();
+            let view = &app().editor_view;
+            if view.completion_count() == 0 {
+                return;
+            }
+            let marked = view.completion_list.selected();
+            match e.keycode {
+                anyui::KEY_ESCAPE => assist::hide_offer(),
+                anyui::KEY_UP | anyui::KEY_DOWN => {
+                    let next = if e.keycode == anyui::KEY_UP {
+                        marked.saturating_sub(1)
+                    } else {
+                        marked + 1
+                    };
+                    if next < view.completion_count() {
+                        view.completion_list.set_selected(next);
+                        commands::update_completion_detail(next as usize);
+                    }
+                }
+                anyui::KEY_ENTER | anyui::KEY_TAB => commands::accept_completion(marked as usize),
+                // The text is no longer the one the list was made for.
+                anyui::KEY_LEFT | anyui::KEY_RIGHT | anyui::KEY_HOME | anyui::KEY_END => {
+                    assist::hide_offer()
+                }
+                _ => {}
             }
         });
         editor.on_mouse_enter(move |_| {
-            if app().editor_view.index_of(editor_id) == Some(app().file_mgr.active) {
+            if app().editor_view.index_of(editor_id) == Some(app().file_mgr.active)
+                && !app().assist.servers.active()
+            {
                 commands::update_editor_hover();
             }
         });
@@ -954,7 +1028,9 @@ pub fn wire_editor_text_changed(editor_index: usize) {
                 commands::autosave_editor(editor_index);
             }
             commands::schedule_live_check(editor_index);
-            s.editor_view.hide_completions();
+            if !s.assist.servers.active() {
+                s.editor_view.hide_completions();
+            }
             commands::maybe_show_auto_completion(editor_index);
         });
     }
@@ -1040,6 +1116,12 @@ fn execute_palette_command(cmd_id: u32) {
         114 => commands::clean(),
         115 => commands::stop(),
         150 => commands::manage_crates(),
+        170 => assist::request_actions(),
+        171 => commands::go_to_definition_at_cursor(),
+        172 => find_references(),
+        173 => assist::request_rename(),
+        174 => format_document(),
+        175 => assist::restart(),
         141 => commands::set_build_configuration(crate::logic::project::BuildConfiguration::Debug),
         142 => {
             commands::set_build_configuration(crate::logic::project::BuildConfiguration::Release)

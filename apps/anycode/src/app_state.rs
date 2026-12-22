@@ -23,6 +23,7 @@ pub struct AppState {
     pub test_explorer: test_explorer::TestExplorerState,
     pub diagnostics: diagnostics::DiagnosticSet,
     pub symbol_index: symbol_index::SymbolIndex,
+    pub assist: crate::logic::assist::Assist,
     pub active_completions: alloc::vec::Vec<crate::logic::intellisense::CompletionItem>,
     pub active_completion_prefix: String,
     pub debug_backend: debug_backend::DebugBackend,

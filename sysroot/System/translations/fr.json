@@ -1503,5 +1503,22 @@
   "Searching for drivers for your devices…": "Recherche de pilotes pour vos appareils…",
   "Drivers could not be loaded": "Impossible de charger les pilotes",
   "No suitable driver found": "Aucun pilote adapté trouvé",
-  "You can search again in Settings under System updates.": "Relancer la recherche : Réglages, Mises à jour système."
+  "You can search again in Settings under System updates.": "Relancer la recherche : Réglages, Mises à jour système.",
+  "Code": "Code",
+  "Complete Word": "Compléter le mot",
+  "Quick Actions...": "Actions rapides…",
+  "Go to Definition": "Aller à la définition",
+  "Find All References": "Rechercher les références",
+  "Format Document": "Mettre en forme le document",
+  "Restart Language Server": "Redémarrer le serveur de langage",
+  "New name for {}": "Nouveau nom pour {}",
+  "No language server for this file": "Aucun serveur de langage pour ce fichier",
+  "No language server for this place": "Aucun serveur de langage n’est prêt ici",
+  "{} is ready": "{} est prêt",
+  "{} stopped unexpectedly": "{} s’est arrêté de façon inattendue",
+  "Nothing found": "Aucun résultat",
+  "The file changed meanwhile. Please try again.": "Le fichier a changé entre-temps. Veuillez réessayer.",
+  "No quick actions here": "Aucune action rapide ici",
+  "{} cannot be changed": "{} ne peut pas être modifié",
+  "{} files changed": "{} fichiers modifiés"
 }

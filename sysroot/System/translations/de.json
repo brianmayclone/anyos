@@ -3528,5 +3528,22 @@
   "Allow reading": "Lesen erlauben",
   "Allow writing": "Schreiben erlauben",
   "Allow access for {}?": "Zugriff für {} erlauben?",
-  "You can change this later in Settings.": "Du kannst das später in den Einstellungen ändern."
+  "You can change this later in Settings.": "Du kannst das später in den Einstellungen ändern.",
+  "Code": "Code",
+  "Complete Word": "Wort vervollständigen",
+  "Quick Actions...": "Schnellaktionen …",
+  "Go to Definition": "Zur Definition",
+  "Find All References": "Alle Verweise suchen",
+  "Format Document": "Dokument formatieren",
+  "Restart Language Server": "Sprachserver neu starten",
+  "New name for {}": "Neuer Name für {}",
+  "No language server for this file": "Für diese Datei gibt es keinen Sprachserver",
+  "No language server for this place": "Hier ist kein Sprachserver bereit",
+  "{} is ready": "{} ist bereit",
+  "{} stopped unexpectedly": "{} wurde unerwartet beendet",
+  "Nothing found": "Nichts gefunden",
+  "The file changed meanwhile. Please try again.": "Die Datei wurde inzwischen geändert. Bitte noch einmal versuchen.",
+  "No quick actions here": "Hier gibt es keine Schnellaktionen",
+  "{} cannot be changed": "{} kann nicht geändert werden",
+  "{} files changed": "{} Dateien geändert"
 }

@@ -1,0 +1,1133 @@
+//! Language Server Protocol client without any I/O. The host feeds received
+//! bytes in and drains `outgoing`, so the protocol can be tested on its own.
+//!
+//! Columns are UTF-8 bytes, as in the editor. Servers that insist on UTF-16
+//! are converted with the text of the open document.
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use anyos_std::json::Value;
+
+const MAX_MESSAGE: usize = 64 * 1024 * 1024;
+
+/// Splits the byte stream into messages. Launchers may print a line before
+/// the server starts, so everything ahead of a header is skipped.
+#[derive(Default)]
+pub struct Framer {
+    buf: Vec<u8>,
+}
+
+impl Framer {
+    pub fn push(&mut self, data: &[u8]) {
+        self.buf.extend_from_slice(data);
+    }
+
+    pub fn next(&mut self) -> Option<String> {
+        const NAME: &[u8] = b"Content-Length:";
+        loop {
+            let Some(at) = find(&self.buf, NAME) else {
+                // Keep a possibly split header name.
+                let keep = self.buf.len().min(NAME.len() - 1);
+                self.buf.drain(..self.buf.len() - keep);
+                return None;
+            };
+            self.buf.drain(..at);
+            let end = find(&self.buf, b"\r\n\r\n")?;
+            let length = self.buf[NAME.len()..end]
+                .split(|b| *b == b'\r')
+                .next()
+                .and_then(|v| core::str::from_utf8(v).ok())
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|n| *n <= MAX_MESSAGE);
+            let Some(length) = length else {
+                self.buf.drain(..NAME.len());
+                continue;
+            };
+            let body = end + 4;
+            if self.buf.len() < body + length {
+                return None;
+            }
+            let text = String::from_utf8_lossy(&self.buf[body..body + length]).into_owned();
+            self.buf.drain(..body + length);
+            return Some(text);
+        }
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Position {
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Range {
+    pub start: Position,
+    pub end: Position,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Location {
+    pub path: String,
+    pub range: Range,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextEdit {
+    pub range: Range,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileEdit {
+    pub path: String,
+    pub edits: Vec<TextEdit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Completion {
+    pub label: String,
+    /// CompletionItemKind of the protocol
+    pub kind: u32,
+    pub detail: String,
+    pub filter: String,
+    pub sort: String,
+    pub insert: String,
+    /// Replaces this range. Without one the word before the cursor.
+    pub range: Option<Range>,
+    /// Further changes, such as a missing import.
+    pub extra: Vec<TextEdit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Problem {
+    pub range: Range,
+    /// 1 error, 2 warning, 3 information, 4 hint
+    pub severity: u32,
+    pub message: String,
+    pub code: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Symbol {
+    pub name: String,
+    pub kind: u32,
+    pub location: Location,
+}
+
+#[derive(Clone, Debug)]
+pub struct Action {
+    pub title: String,
+    pub edits: Vec<FileEdit>,
+    command: Option<Value>,
+    /// Unresolved actions are completed by the server when chosen.
+    raw: Option<Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    Completion,
+    Hover,
+    Definition,
+    References,
+    Rename,
+    Signature,
+    Format,
+    Actions,
+    ResolveAction,
+    WorkspaceSymbols,
+}
+
+/// The position a request was made for. Late answers are recognised by it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Context {
+    pub path: String,
+    pub version: u32,
+    pub position: Position,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Ready,
+    Problems { path: String, problems: Vec<Problem> },
+    Completions(Context, Vec<Completion>),
+    Hover(Context, String),
+    Signature(Context, String),
+    Locations(Request, Context, Vec<Location>),
+    Edits(Request, Context, Vec<FileEdit>),
+    Actions(Context, Vec<Action>),
+    Symbols(Vec<Symbol>),
+    /// What the server is busy with, empty when done.
+    Progress(String),
+    Failed(Request, String),
+}
+
+struct Document {
+    path: String,
+    version: u32,
+    text: String,
+}
+
+struct Pending {
+    id: i64,
+    request: Option<Request>, // None for initialize
+    context: Context,
+}
+
+pub struct Client {
+    pub outgoing: Vec<u8>,
+    framer: Framer,
+    /// Prefix of server paths in the native file system.
+    mount: String,
+    language: fn(&str) -> &'static str,
+    ready: bool,
+    utf8: bool,
+    lazy_actions: bool,
+    next_id: i64,
+    pending: Vec<Pending>,
+    documents: Vec<Document>,
+    progress: Vec<(String, String)>,
+}
+
+impl Client {
+    /// `root` is a native path below `mount`.
+    pub fn new(
+        mount: &str,
+        root: &str,
+        language: fn(&str) -> &'static str,
+        options: Value,
+    ) -> Self {
+        let mut client = Self {
+            outgoing: Vec::new(),
+            framer: Framer::default(),
+            mount: String::from(mount),
+            language,
+            ready: false,
+            utf8: false,
+            lazy_actions: false,
+            next_id: 1,
+            pending: Vec::new(),
+            documents: Vec::new(),
+            progress: Vec::new(),
+        };
+        let uri = client.uri(root);
+        let mut params = parse(
+            r#"{"processId":null,"clientInfo":{"name":"anyCode"},"capabilities":{
+            "general":{"positionEncodings":["utf-8","utf-16"]},"offsetEncoding":["utf-8","utf-16"],
+            "window":{"workDoneProgress":true},
+            "workspace":{"applyEdit":false,"configuration":true,"workspaceFolders":true,
+              "workspaceEdit":{"documentChanges":true},"symbol":{}},
+            "textDocument":{
+              "synchronization":{"didSave":true},
+              "publishDiagnostics":{"versionSupport":true},
+              "completion":{"completionItem":{"snippetSupport":false,"insertReplaceSupport":false,
+                "documentationFormat":["plaintext"]}},
+              "hover":{"contentFormat":["plaintext"]},
+              "signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"]}},
+              "definition":{"linkSupport":false},"references":{},"formatting":{},
+              "rename":{"prepareSupport":false},
+              "codeAction":{"dataSupport":true,"resolveSupport":{"properties":["edit"]},
+                "codeActionLiteralSupport":{"codeActionKind":{"valueSet":
+                ["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite",
+                 "source","source.organizeImports"]}}}}}}"#,
+        );
+        params.set("rootUri", uri.as_str().into());
+        params.set(
+            "workspaceFolders",
+            array([object(&[("uri", uri.into()), ("name", name(root).into())])]),
+        );
+        if !options.is_null() {
+            params.set("initializationOptions", options);
+        }
+        client.call("initialize", params, None, Context::none());
+        client
+    }
+
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
+    /// Whether an answer is outstanding, so the host can look more often.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn is_open(&self, path: &str) -> bool {
+        self.document(path).is_some()
+    }
+
+    /// The version of an open document the server knows.
+    pub fn version(&self, path: &str) -> Option<u32> {
+        self.document(path).map(|d| d.version)
+    }
+
+    /// Opens the document or sends its new contents.
+    pub fn sync(&mut self, path: &str, version: u32, text: &str) {
+        if !self.ready || !under(path, &self.mount) {
+            return;
+        }
+        let uri = self.uri(path);
+        match self.documents.iter_mut().find(|d| d.path == path) {
+            Some(d) if d.version == version => {}
+            Some(d) => {
+                d.version = version;
+                d.text = String::from(text);
+                let change = object(&[("text", text.into())]);
+                let document = object(&[("uri", uri.into()), ("version", version.into())]);
+                self.notify(
+                    "textDocument/didChange",
+                    object(&[
+                        ("textDocument", document),
+                        ("contentChanges", array([change])),
+                    ]),
+                );
+            }
+            None => {
+                self.documents.push(Document {
+                    path: String::from(path),
+                    version,
+                    text: String::from(text),
+                });
+                let document = object(&[
+                    ("uri", uri.into()),
+                    ("languageId", (self.language)(path).into()),
+                    ("version", version.into()),
+                    ("text", text.into()),
+                ]);
+                self.notify(
+                    "textDocument/didOpen",
+                    object(&[("textDocument", document)]),
+                );
+            }
+        }
+    }
+
+    pub fn saved(&mut self, path: &str) {
+        if self.is_open(path) {
+            let document = self.identifier(path);
+            self.notify(
+                "textDocument/didSave",
+                object(&[("textDocument", document)]),
+            );
+        }
+    }
+
+    /// Closes documents that the editor no longer shows.
+    pub fn retain(&mut self, open: impl Fn(&str) -> bool) {
+        while let Some(i) = self.documents.iter().position(|d| !open(&d.path)) {
+            let document = self.identifier(&self.documents[i].path);
+            self.documents.remove(i);
+            self.notify(
+                "textDocument/didClose",
+                object(&[("textDocument", document)]),
+            );
+        }
+    }
+
+    pub fn request(&mut self, request: Request, path: &str, at: Position) -> bool {
+        let method = match request {
+            Request::Completion => "textDocument/completion",
+            Request::Hover => "textDocument/hover",
+            Request::Definition => "textDocument/definition",
+            Request::References => "textDocument/references",
+            Request::Signature => "textDocument/signatureHelp",
+            Request::Format => "textDocument/formatting",
+            _ => return false,
+        };
+        let mut params = object(&[]);
+        match request {
+            Request::References => params.set(
+                "context",
+                object(&[("includeDeclaration", Value::Bool(true))]),
+            ),
+            Request::Format => params.set(
+                "options",
+                object(&[
+                    ("tabSize", 4u32.into()),
+                    ("insertSpaces", Value::Bool(true)),
+                ]),
+            ),
+            _ => {}
+        }
+        self.ask(method, request, path, at, params)
+    }
+
+    pub fn rename(&mut self, path: &str, at: Position, new_name: &str) -> bool {
+        let params = object(&[("newName", new_name.into())]);
+        self.ask(
+            "textDocument/rename",
+            Request::Rename,
+            path,
+            at,
+            params,
+        )
+    }
+
+    pub fn actions(&mut self, path: &str, range: Range, problems: &[Problem]) -> bool {
+        let list = problems
+            .iter()
+            .map(|p| {
+                let mut v = object(&[
+                    ("range", self.range_value(path, p.range)),
+                    ("severity", p.severity.into()),
+                    ("message", p.message.as_str().into()),
+                    ("source", p.source.as_str().into()),
+                ]);
+                if !p.code.is_empty() {
+                    v.set("code", p.code.as_str().into());
+                }
+                v
+            })
+            .collect::<Vec<_>>();
+        let params = object(&[
+            ("range", self.range_value(path, range)),
+            ("context", object(&[("diagnostics", Value::Array(list))])),
+        ]);
+        self.ask(
+            "textDocument/codeAction",
+            Request::Actions,
+            path,
+            range.start,
+            params,
+        )
+    }
+
+    /// The edits of a chosen action, now or with a later `Edits` event.
+    pub fn choose(&mut self, context: &Context, action: Action) -> Vec<FileEdit> {
+        if action.edits.is_empty() {
+            if let Some(raw) = action.raw.filter(|_| self.lazy_actions) {
+                self.call(
+                    "codeAction/resolve",
+                    raw,
+                    Some(Request::ResolveAction),
+                    context.clone(),
+                );
+            } else if let Some(command) = action.command {
+                let mut params = object(&[("command", command["command"].clone())]);
+                if !command["arguments"].is_null() {
+                    params.set("arguments", command["arguments"].clone());
+                }
+                self.call("workspace/executeCommand", params, None, context.clone());
+            }
+        }
+        action.edits
+    }
+
+    pub fn find_symbols(&mut self, query: &str) -> bool {
+        if !self.ready {
+            return false;
+        }
+        self.call(
+            "workspace/symbol",
+            object(&[("query", query.into())]),
+            Some(Request::WorkspaceSymbols),
+            Context::none(),
+        );
+        true
+    }
+
+    pub fn shutdown(&mut self) {
+        self.call("shutdown", Value::Null, None, Context::none());
+        self.notify("exit", Value::Null);
+    }
+
+    pub fn feed(&mut self, data: &[u8]) -> Vec<Event> {
+        self.framer.push(data);
+        let mut events = Vec::new();
+        while let Some(text) = self.framer.next() {
+            if let Ok(message) = Value::parse(&text) {
+                self.receive(&message, &mut events);
+            }
+        }
+        events
+    }
+
+    fn receive(&mut self, message: &Value, events: &mut Vec<Event>) {
+        match (message["method"].as_str(), message["id"].is_null()) {
+            (Some(method), true) => self.notified(method, &message["params"], events),
+            (Some(method), false) => {
+                let params = &message["params"];
+                let result = match method {
+                    "workspace/configuration" => Value::Array(
+                        items(&params["items"])
+                            .iter()
+                            .map(|_| Value::Null)
+                            .collect(),
+                    ),
+                    "workspace/applyEdit" => {
+                        let edits = self.file_edits(&params["edit"]);
+                        events.push(Event::Edits(
+                            Request::ResolveAction,
+                            Context::none(),
+                            edits,
+                        ));
+                        object(&[("applied", Value::Bool(true))])
+                    }
+                    _ => Value::Null,
+                };
+                self.send(object(&[
+                    ("jsonrpc", "2.0".into()),
+                    ("id", message["id"].clone()),
+                    ("result", result),
+                ]));
+            }
+            (None, _) => {
+                let id = message["id"].as_i64();
+                if let Some(i) = self.pending.iter().position(|p| Some(p.id) == id) {
+                    let pending = self.pending.remove(i);
+                    self.answered(pending, message, events);
+                }
+            }
+        }
+    }
+
+    fn notified(&mut self, method: &str, params: &Value, events: &mut Vec<Event>) {
+        match method {
+            "textDocument/publishDiagnostics" => {
+                let Some(path) = params["uri"].as_str().and_then(|u| self.native(u)) else {
+                    return;
+                };
+                let problems = items(&params["diagnostics"])
+                    .iter()
+                    .map(|d| Problem {
+                        range: self.range(&path, &d["range"]),
+                        severity: d["severity"].as_i64().unwrap_or(1) as u32,
+                        message: string(&d["message"]),
+                        code: match &d["code"] {
+                            Value::Number(_) => {
+                                format!("{}", d["code"].as_i64().unwrap_or(0))
+                            }
+                            other => string(other),
+                        },
+                        source: string(&d["source"]),
+                    })
+                    .collect();
+                events.push(Event::Problems { path, problems });
+            }
+            "$/progress" => {
+                let token = params["token"].to_json_string();
+                let value = &params["value"];
+                let known = self.progress.iter().position(|p| p.0 == token);
+                if value["kind"].as_str() == Some("end") {
+                    if let Some(i) = known {
+                        self.progress.remove(i);
+                    }
+                } else {
+                    let title = match known {
+                        Some(i) => self.progress.remove(i).1,
+                        None => string(&value["title"]),
+                    };
+                    let percent = value["percentage"].as_i64();
+                    self.progress.push((token, title.clone()));
+                    let text = match percent {
+                        Some(p) => format!("{} {}%", title, p),
+                        None => title,
+                    };
+                    events.push(Event::Progress(text));
+                    return;
+                }
+                events.push(Event::Progress(
+                    self.progress
+                        .last()
+                        .map(|p| p.1.clone())
+                        .unwrap_or_default(),
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    fn answered(&mut self, pending: Pending, message: &Value, events: &mut Vec<Event>) {
+        let Some(request) = pending.request else {
+            if !self.ready && !message["result"]["capabilities"].is_null() {
+                self.initialized(&message["result"]);
+                events.push(Event::Ready);
+            }
+            return;
+        };
+        let error = &message["error"];
+        if !error.is_null() {
+            events.push(Event::Failed(request, string(&error["message"])));
+            return;
+        }
+        let result = &message["result"];
+        let context = pending.context;
+        let path = context.path.clone();
+        events.push(match request {
+            Request::Completion => {
+                let list = if result.is_array() {
+                    items(result)
+                } else {
+                    items(&result["items"])
+                };
+                let mut found: Vec<Completion> =
+                    list.iter().map(|i| self.completion(&path, i)).collect();
+                found.sort_by(|a, b| a.sort.cmp(&b.sort));
+                Event::Completions(context, found)
+            }
+            Request::Hover => Event::Hover(context, markup(&result["contents"])),
+            Request::Signature => {
+                let active = result["activeSignature"].as_i64().unwrap_or(0).max(0) as usize;
+                let text = items(&result["signatures"])
+                    .get(active)
+                    .map(|s| string(&s["label"]))
+                    .unwrap_or_default();
+                Event::Signature(context, text)
+            }
+            Request::Definition | Request::References => {
+                let list = match result {
+                    Value::Array(list) => list.iter().filter_map(|l| self.location(l)).collect(),
+                    _ => self.location(result).into_iter().collect(),
+                };
+                Event::Locations(request, context, list)
+            }
+            Request::Rename => Event::Edits(request, context, self.file_edits(result)),
+            Request::ResolveAction => {
+                let edits = self.file_edits(&result["edit"]);
+                Event::Edits(request, context, edits)
+            }
+            Request::Format => {
+                let edits = self.text_edits(&path, result);
+                let files = if edits.is_empty() {
+                    Vec::new()
+                } else {
+                    Vec::from([FileEdit { path, edits }])
+                };
+                Event::Edits(request, context, files)
+            }
+            Request::Actions => {
+                let list = items(result)
+                    .iter()
+                    .filter(|a| a["disabled"].is_null())
+                    .map(|a| {
+                        // A bare command has its name where actions have an object.
+                        let command = if a["command"].as_str().is_some() {
+                            Some(a.clone())
+                        } else {
+                            Some(a["command"].clone()).filter(|c| !c.is_null())
+                        };
+                        Action {
+                            title: string(&a["title"]),
+                            edits: self.file_edits(&a["edit"]),
+                            raw: (!a["data"].is_null()).then(|| a.clone()),
+                            command,
+                        }
+                    })
+                    .collect();
+                Event::Actions(context, list)
+            }
+            Request::WorkspaceSymbols => Event::Symbols(
+                items(result)
+                    .iter()
+                    .filter_map(|s| {
+                        Some(Symbol {
+                            name: string(&s["name"]),
+                            kind: s["kind"].as_i64().unwrap_or(0) as u32,
+                            location: self.location(&s["location"])?,
+                        })
+                    })
+                    .collect(),
+            ),
+        });
+    }
+
+    fn initialized(&mut self, result: &Value) {
+        let capabilities = &result["capabilities"];
+        // clangd announces its choice in an older extension field.
+        self.utf8 = capabilities["positionEncoding"].as_str() == Some("utf-8")
+            || result["offsetEncoding"].as_str() == Some("utf-8");
+        self.lazy_actions =
+            capabilities["codeActionProvider"]["resolveProvider"].as_bool() == Some(true);
+        self.ready = true;
+        self.notify("initialized", object(&[]));
+    }
+
+    fn completion(&self, path: &str, item: &Value) -> Completion {
+        let label = String::from(string(&item["label"]).trim());
+        let or_label = |v: &Value| v.as_str().map_or_else(|| label.clone(), String::from);
+        let edit = &item["textEdit"];
+        let (insert, range) = if edit.is_null() {
+            (or_label(&item["insertText"]), None)
+        } else {
+            let range = if edit["range"].is_null() {
+                &edit["insert"]
+            } else {
+                &edit["range"]
+            };
+            (string(&edit["newText"]), Some(self.range(path, range)))
+        };
+        let mut detail = string(&item["detail"]);
+        if detail.is_empty() {
+            detail = string(&item["labelDetails"]["description"]);
+        }
+        Completion {
+            kind: item["kind"].as_i64().unwrap_or(0) as u32,
+            filter: or_label(&item["filterText"]),
+            sort: or_label(&item["sortText"]),
+            detail,
+            insert,
+            range,
+            extra: self.text_edits(path, &item["additionalTextEdits"]),
+            label,
+        }
+    }
+
+    fn location(&self, value: &Value) -> Option<Location> {
+        // LocationLink and Location
+        let (uri, range) = if value["targetUri"].is_null() {
+            (&value["uri"], &value["range"])
+        } else {
+            (&value["targetUri"], &value["targetSelectionRange"])
+        };
+        let path = self.native(uri.as_str()?)?;
+        let range = self.range(&path, range);
+        Some(Location { path, range })
+    }
+
+    fn text_edits(&self, path: &str, value: &Value) -> Vec<TextEdit> {
+        items(value)
+            .iter()
+            .map(|e| TextEdit {
+                range: self.range(path, &e["range"]),
+                text: string(&e["newText"]),
+            })
+            .collect()
+    }
+
+    fn file_edits(&self, value: &Value) -> Vec<FileEdit> {
+        let mut out = Vec::new();
+        for change in items(&value["documentChanges"]) {
+            let uri = change["textDocument"]["uri"].as_str();
+            if let Some(path) = uri.and_then(|u| self.native(u)) {
+                let edits = self.text_edits(&path, &change["edits"]);
+                out.push(FileEdit { path, edits });
+            }
+        }
+        if let Some(changes) = value["changes"].as_object().filter(|_| out.is_empty()) {
+            for (uri, edits) in changes.iter() {
+                if let Some(path) = self.native(uri) {
+                    let edits = self.text_edits(&path, edits);
+                    out.push(FileEdit { path, edits });
+                }
+            }
+        }
+        out
+    }
+
+    fn ask(
+        &mut self,
+        method: &str,
+        request: Request,
+        path: &str,
+        at: Position,
+        mut params: Value,
+    ) -> bool {
+        let Some(version) = self.document(path).map(|d| d.version) else {
+            return false;
+        };
+        // Only the latest question of a kind matters.
+        while let Some(i) = self
+            .pending
+            .iter()
+            .position(|p| p.request == Some(request))
+        {
+            let old = self.pending.remove(i);
+            self.notify("$/cancelRequest", object(&[("id", old.id.into())]));
+        }
+        params.set("textDocument", self.identifier(path));
+        if !matches!(request, Request::Format | Request::Actions) {
+            params.set("position", self.position_value(path, at));
+        }
+        let context = Context {
+            path: String::from(path),
+            version,
+            position: at,
+        };
+        self.call(method, params, Some(request), context);
+        true
+    }
+
+    fn call(&mut self, method: &str, params: Value, request: Option<Request>, context: Context) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.pending.push(Pending {
+            id,
+            request,
+            context,
+        });
+        let mut message = object(&[
+            ("jsonrpc", "2.0".into()),
+            ("id", id.into()),
+            ("method", method.into()),
+        ]);
+        if !params.is_null() {
+            message.set("params", params);
+        }
+        self.send(message);
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        let mut message = object(&[("jsonrpc", "2.0".into()), ("method", method.into())]);
+        if !params.is_null() {
+            message.set("params", params);
+        }
+        self.send(message);
+    }
+
+    fn send(&mut self, message: Value) {
+        let body = message.to_json_string();
+        self.outgoing
+            .extend_from_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+        self.outgoing.extend_from_slice(body.as_bytes());
+    }
+
+    fn document(&self, path: &str) -> Option<&Document> {
+        self.documents.iter().find(|d| d.path == path)
+    }
+
+    fn identifier(&self, path: &str) -> Value {
+        object(&[("uri", self.uri(path).into())])
+    }
+
+    fn uri(&self, path: &str) -> String {
+        let mut out = String::from("file://");
+        for b in path.strip_prefix(&self.mount).unwrap_or(path).bytes() {
+            if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+        out
+    }
+
+    fn native(&self, uri: &str) -> Option<String> {
+        let path = uri.strip_prefix("file://")?;
+        let mut bytes = Vec::from(self.mount.as_bytes());
+        let mut rest = path.as_bytes();
+        while let Some((&b, tail)) = rest.split_first() {
+            let code = (b == b'%')
+                .then(|| tail.get(..2))
+                .flatten()
+                .and_then(|h| core::str::from_utf8(h).ok())
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
+            bytes.push(code.unwrap_or(b));
+            rest = if code.is_some() { &tail[2..] } else { tail };
+        }
+        String::from_utf8(bytes).ok()
+    }
+
+    fn line<'a>(&'a self, path: &str, line: u32) -> Option<&'a str> {
+        self.document(path)?.text.split('\n').nth(line as usize)
+    }
+
+    fn range(&self, path: &str, value: &Value) -> Range {
+        Range {
+            start: self.position(path, &value["start"]),
+            end: self.position(path, &value["end"]),
+        }
+    }
+
+    fn position(&self, path: &str, value: &Value) -> Position {
+        let number = |v: &Value| v.as_i64().unwrap_or(0).clamp(0, u32::MAX as i64) as u32;
+        let line = number(&value["line"]);
+        let mut column = number(&value["character"]);
+        if !self.utf8 {
+            if let Some(text) = self.line(path, line) {
+                column = from_utf16(text, column);
+            }
+        }
+        Position { line, column }
+    }
+
+    fn position_value(&self, path: &str, at: Position) -> Value {
+        let mut column = at.column;
+        if !self.utf8 {
+            if let Some(text) = self.line(path, at.line) {
+                column = to_utf16(text, column);
+            }
+        }
+        object(&[("line", at.line.into()), ("character", column.into())])
+    }
+
+    fn range_value(&self, path: &str, range: Range) -> Value {
+        object(&[
+            ("start", self.position_value(path, range.start)),
+            ("end", self.position_value(path, range.end)),
+        ])
+    }
+}
+
+impl Context {
+    fn none() -> Self {
+        Self {
+            path: String::new(),
+            version: 0,
+            position: Position::default(),
+        }
+    }
+}
+
+/// Applies edits that all refer to the original text.
+pub fn apply(text: &str, edits: &[TextEdit]) -> String {
+    let mut starts = Vec::from([0usize]);
+    starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+    let offset = |p: Position| {
+        let Some(&start) = starts.get(p.line as usize) else {
+            return text.len();
+        };
+        let end = starts.get(p.line as usize + 1).map_or(text.len(), |e| e - 1);
+        let mut at = (start + p.column as usize).min(end);
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    // The sort is stable, so insertions at one place keep their order.
+    let mut order: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .map(|e| (offset(e.range.start), offset(e.range.end), e.text.as_str()))
+        .collect();
+    order.sort_by_key(|e| (e.0, e.1));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, end, new) in order {
+        if start < at || end < start {
+            continue; // overlapping edits are not allowed
+        }
+        out.push_str(&text[at..start]);
+        out.push_str(new);
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+fn from_utf16(text: &str, column: u32) -> u32 {
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        if units >= column {
+            return i as u32;
+        }
+        units += c.len_utf16() as u32;
+    }
+    text.len() as u32
+}
+
+fn to_utf16(text: &str, column: u32) -> u32 {
+    text.char_indices()
+        .take_while(|(i, _)| *i < column as usize)
+        .map(|(_, c)| c.len_utf16() as u32)
+        .sum()
+}
+
+/// MarkupContent, MarkedString or a list of those, as plain text.
+fn markup(value: &Value) -> String {
+    if let Some(list) = value.as_array() {
+        let parts: Vec<String> = list.iter().map(markup).filter(|p| !p.is_empty()).collect();
+        return parts.join("\n");
+    }
+    let text = value
+        .as_str()
+        .unwrap_or_else(|| value["value"].as_str().unwrap_or(""));
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with("```") && *l != "---")
+        .collect();
+    lines.join("\n").trim().to_string()
+}
+
+fn under(path: &str, mount: &str) -> bool {
+    path.strip_prefix(mount).is_some_and(|p| p.starts_with('/'))
+}
+
+fn name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn string(value: &Value) -> String {
+    value.as_str().map(String::from).unwrap_or_default()
+}
+
+fn items(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], |v| v.as_slice())
+}
+
+fn array<const N: usize>(values: [Value; N]) -> Value {
+    Value::Array(Vec::from(values))
+}
+
+pub fn object(fields: &[(&str, Value)]) -> Value {
+    let mut out = Value::new_object();
+    for (key, value) in fields {
+        out.set(key, value.clone());
+    }
+    out
+}
+
+fn parse(text: &str) -> Value {
+    Value::parse(text).unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MOUNT: &str = "/System/var/lxe/rootfs";
+    const FILE: &str = "/System/var/lxe/rootfs/home/a b/main.c";
+
+    fn frame(body: &str) -> Vec<u8> {
+        format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes()
+    }
+
+    fn sent(client: &mut Client) -> Vec<Value> {
+        let mut framer = Framer::default();
+        framer.push(&core::mem::take(&mut client.outgoing));
+        core::iter::from_fn(|| framer.next()).map(|t| parse(&t)).collect()
+    }
+
+    fn started(encoding: &str) -> Client {
+        let mut c = Client::new(MOUNT, "/System/var/lxe/rootfs/home/a b", |_| "c", Value::Null);
+        assert_eq!(sent(&mut c)[0]["params"]["rootUri"].as_str(), Some("file:///home/a%20b"));
+        let events = c.feed(&frame(&format!(
+            r#"{{"id":1,"result":{{"capabilities":{{"positionEncoding":"{encoding}"}}}}}}"#
+        )));
+        assert!(matches!(events[..], [Event::Ready]));
+        c.sync(FILE, 1, "int ä𝄞x;\nint y;\n");
+        sent(&mut c);
+        c
+    }
+
+    #[test]
+    fn framing_survives_noise_and_any_split() {
+        let mut stream = b"lxe run: PT_INTERP ok\nContent-Length: x\r\n\r\n".to_vec();
+        stream.extend(frame("{\"a\":\"\u{e4}\"}"));
+        stream.extend(b"Content-Type: x\r\nContent-Length: 2\r\nX: y\r\n\r\n{}");
+        for step in 1..stream.len() {
+            let mut f = Framer::default();
+            let mut got = Vec::new();
+            for part in stream.chunks(step) {
+                f.push(part);
+                got.extend(core::iter::from_fn(|| f.next()));
+            }
+            assert_eq!(got, ["{\"a\":\"\u{e4}\"}", "{}"], "step {step}");
+        }
+    }
+
+    #[test]
+    fn columns_are_bytes_for_both_encodings() {
+        for (encoding, wire) in [("utf-16", 7), ("utf-8", 10)] {
+            let mut c = started(encoding);
+            assert!(c.request(Request::Hover, FILE, Position { line: 0, column: 10 }));
+            let asked = &sent(&mut c)[0];
+            assert_eq!(asked["params"]["position"]["character"].as_i64(), Some(wire));
+            let id = asked["id"].as_i64().unwrap();
+            c.request(Request::Definition, FILE, Position::default());
+            let id2 = sent(&mut c)[0]["id"].as_i64().unwrap();
+            let events = c.feed(&frame(&format!(
+                r#"{{"id":{id2},"result":[{{"uri":"file:///home/a%20b/main.c","range":
+                {{"start":{{"line":0,"character":{wire}}},"end":{{"line":0,"character":{}}}}}}}]}}"#,
+                wire + 1
+            )));
+            let [Event::Locations(_, _, list)] = &events[..] else { panic!() };
+            assert_eq!(list[0].path, FILE);
+            assert_eq!((list[0].range.start.column, list[0].range.end.column), (10, 11));
+            let events = c.feed(&frame(&format!(
+                r#"{{"id":{id},"result":{{"contents":{{"kind":"markdown","value":"```c\nint x\n```"}}}}}}"#
+            )));
+            assert!(matches!(&events[..], [Event::Hover(_, t)] if t == "int x"));
+        }
+    }
+
+    #[test]
+    fn newer_question_cancels_the_older() {
+        let mut c = started("utf-8");
+        c.request(Request::Completion, FILE, Position::default());
+        let first = sent(&mut c)[0]["id"].as_i64().unwrap();
+        c.request(Request::Completion, FILE, Position { line: 1, column: 0 });
+        let messages = sent(&mut c);
+        assert_eq!(messages[0]["method"].as_str(), Some("$/cancelRequest"));
+        assert_eq!(messages[0]["params"]["id"].as_i64(), Some(first));
+        let late = c.feed(&frame(&format!(r#"{{"id":{first},"result":[]}}"#)));
+        assert!(late.is_empty());
+        assert!(c.waiting());
+    }
+
+    #[test]
+    fn unopened_files_are_not_asked_about() {
+        let mut c = started("utf-8");
+        assert!(!c.request(Request::Hover, "/Users/x.c", Position::default()));
+        c.sync("/Users/x.c", 1, "");
+        assert!(!c.is_open("/Users/x.c"));
+        c.retain(|_| false);
+        assert_eq!(sent(&mut c)[0]["method"].as_str(), Some("textDocument/didClose"));
+    }
+
+    #[test]
+    fn server_requests_get_answers() {
+        let mut c = started("utf-8");
+        c.feed(&frame(
+            r#"{"id":"cfg","method":"workspace/configuration","params":{"items":[{},{}]}}"#,
+        ));
+        let reply = &sent(&mut c)[0];
+        assert_eq!(reply["id"].as_str(), Some("cfg"));
+        assert_eq!(reply["result"].as_array().map(|a| a.len()), Some(2));
+    }
+
+    #[test]
+    fn rename_reads_both_edit_forms() {
+        let edit = r#"[{"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":5}},"newText":"z"}]"#;
+        for result in [
+            format!(r#"{{"changes":{{"file:///home/a%20b/main.c":{edit}}}}}"#),
+            format!(
+                r#"{{"documentChanges":[{{"textDocument":{{"uri":"file:///home/a%20b/main.c"}},"edits":{edit}}}]}}"#
+            ),
+        ] {
+            let mut c = started("utf-8");
+            c.rename(FILE, Position { line: 1, column: 4 }, "z");
+            let id = sent(&mut c)[0]["id"].as_i64().unwrap();
+            let events = c.feed(&frame(&format!(r#"{{"id":{id},"result":{result}}}"#)));
+            let [Event::Edits(Request::Rename, _, files)] = &events[..] else { panic!() };
+            assert_eq!(files[0].path, FILE);
+            assert_eq!(apply("int x;\nint y;\n", &files[0].edits), "int x;\nint z;\n");
+        }
+    }
+
+    #[test]
+    fn edits_apply_to_the_original_text() {
+        let at = |l, a, b, t: &str| TextEdit {
+            range: Range {
+                start: Position { line: l, column: a },
+                end: Position { line: l, column: b },
+            },
+            text: t.into(),
+        };
+        assert_eq!(apply("ab\ncd", &[at(1, 0, 1, "X"), at(0, 1, 1, "1"), at(0, 1, 1, "2")]), "a12b\nXd");
+        assert_eq!(apply("ab", &[at(9, 0, 0, "!"), at(0, 0, 99, "c")]), "c!");
+        assert_eq!(apply("abc", &[at(0, 0, 2, "x"), at(0, 1, 3, "y")]), "xc");
+    }
+
+    #[test]
+    fn progress_ends_empty() {
+        let mut c = started("utf-8");
+        let mut last = String::new();
+        for value in [
+            r#"{"kind":"begin","title":"Indexing"}"#,
+            r#"{"kind":"report","percentage":40}"#,
+            r#"{"kind":"end"}"#,
+        ] {
+            let events = c.feed(&frame(&format!(
+                r#"{{"method":"$/progress","params":{{"token":"t","value":{value}}}}}"#
+            )));
+            let [Event::Progress(text)] = &events[..] else { panic!() };
+            last.push_str(text);
+            last.push('|');
+        }
+        assert_eq!(last, "Indexing|Indexing 40%||");
+    }
+}

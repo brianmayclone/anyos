@@ -1503,5 +1503,22 @@
   "Searching for drivers for your devices…": "Passendi Triiber wärde gsuecht…",
   "Drivers could not be loaded": "Triiber händ nöd chönne glade wärde",
   "No suitable driver found": "Kei passende Triiber gfunde",
-  "You can search again in Settings under System updates.": "Nomal sueche: Iistellige, System-Updates."
+  "You can search again in Settings under System updates.": "Nomal sueche: Iistellige, System-Updates.",
+  "Code": "Code",
+  "Complete Word": "Wort vervollständige",
+  "Quick Actions...": "Schnällaktione …",
+  "Go to Definition": "Zur Definition",
+  "Find All References": "Alli Verwiis sueche",
+  "Format Document": "Dokumänt formatiere",
+  "Restart Language Server": "Sprachserver neu starte",
+  "New name for {}": "Neue Name für {}",
+  "No language server for this file": "Für die Datei git’s kei Sprachserver",
+  "No language server for this place": "Da isch kei Sprachserver parat",
+  "{} is ready": "{} isch parat",
+  "{} stopped unexpectedly": "{} isch unerwartet beändet worde",
+  "Nothing found": "Nüt gfunde",
+  "The file changed meanwhile. Please try again.": "D’Datei isch underdesse gänderet worde. Bitte nomal probiere.",
+  "No quick actions here": "Da git’s kei Schnällaktione",
+  "{} cannot be changed": "{} cha nöd gänderet wärde",
+  "{} files changed": "{} Dateie gänderet"
 }

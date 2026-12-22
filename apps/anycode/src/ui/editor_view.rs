@@ -9,6 +9,9 @@ use crate::ui::designer_surface::DesignerSurface;
 use crate::ui::storyboard_surface::StoryboardSurface;
 use crate::util::{path, syntax_map};
 
+/// Row height of the suggestion list.
+const ROW_HEIGHT: u32 = 26;
+
 /// UI wrapper for a single open editor tab.
 enum EditorTab {
     Text { editor: ui::TextEditor },
@@ -22,9 +25,11 @@ pub struct EditorView {
     pub tab_bar: ui::TabBar,
     pub panel: ui::View,
     pub context_menu: ui::ContextMenu,
-    pub completion_panel: ui::View,
-    pub completion_list: ui::ListBox,
+    pub completion_panel: ui::Card,
+    pub completion_list: ui::TreeView,
     pub completion_detail: ui::Label,
+    /// Entries of the open suggestion list, 0 while it is closed.
+    completions: core::cell::Cell<u32>,
     breadcrumb_bar: ui::View,
     breadcrumb_label: ui::Label,
     editors: Vec<EditorTab>,
@@ -77,44 +82,26 @@ impl EditorView {
         );
         panel.add(&context_menu);
 
-        let completion_panel = ui::View::new();
-        completion_panel.set_position(54, 62);
-        completion_panel.set_size(380, 252);
+        let completion_panel = ui::Card::new();
+        completion_panel.set_size(400, 252);
         completion_panel.set_color(tc.sidebar_bg);
         completion_panel.set_visible(false);
         panel.add(&completion_panel);
 
-        let completion_accent = ui::View::new();
-        completion_accent.set_dock(ui::DOCK_LEFT);
-        completion_accent.set_size(3, 252);
-        completion_accent.set_color(tc.accent);
-        completion_panel.add(&completion_accent);
-
-        let completion_title = ui::Label::new(anyos_std::i18n::t("Code Intelligence"));
-        completion_title.set_dock(ui::DOCK_TOP);
-        completion_title.set_size(380, 30);
-        completion_title.set_font_size(12);
-        completion_title.set_text_color(tc.text);
-        completion_title.set_margin(12, 7, 0, 0);
-        completion_panel.add(&completion_title);
-
         let completion_detail = ui::Label::new("");
         completion_detail.set_dock(ui::DOCK_BOTTOM);
-        completion_detail.set_size(380, 48);
+        completion_detail.set_size(400, 18);
         completion_detail.set_font_size(11);
         completion_detail.set_text_color(tc.text_secondary);
-        completion_detail.set_margin(14, 5, 12, 7);
+        completion_detail.set_margin(12, 2, 10, 6);
         completion_panel.add(&completion_detail);
 
-        let completion_detail_rule = ui::View::new();
-        completion_detail_rule.set_dock(ui::DOCK_BOTTOM);
-        completion_detail_rule.set_size(380, 1);
-        completion_detail_rule.set_color(tc.separator);
-        completion_panel.add(&completion_detail_rule);
-
-        let completion_list = ui::ListBox::new("");
+        let completion_list = ui::TreeView::new(400, 220);
+        completion_list.set_indent_width(0);
+        completion_list.set_row_height(ROW_HEIGHT);
         completion_list.set_dock(ui::DOCK_FILL);
-        completion_list.set_color(tc.editor_bg);
+        completion_list.set_color(tc.sidebar_bg);
+        completion_list.set_margin(4, 4, 4, 4);
         completion_panel.add(&completion_list);
 
         Self {
@@ -123,6 +110,7 @@ impl EditorView {
             context_menu,
             completion_panel,
             completion_list,
+            completions: core::cell::Cell::new(0),
             completion_detail,
             breadcrumb_bar,
             breadcrumb_label,
@@ -321,15 +309,58 @@ impl EditorView {
         matches!(self.editors.get(index), Some(EditorTab::Text { .. }))
     }
 
-    pub fn show_completions(&self, items: &str, detail: &str) {
-        self.completion_list.set_items(items);
+    /// Opens the list below the caret of the given editor, or above it when
+    /// there is more room.
+    pub fn show_completions(&self, index: usize, items: &[(&str, u32, &str)], detail: &str) {
+        let Some(editor) = self.editor_widget(index) else {
+            return;
+        };
+        let count = items.len() as u32;
+        let rows = count.clamp(1, 9);
+        let detail_height = if detail.is_empty() { 0 } else { 26 };
+        let (w, h) = (400, rows * ROW_HEIGHT + 12 + detail_height);
+        let (ex, ey) = editor.get_position();
+        let (cx, cy) = editor.caret_position();
+        let (pw, ph) = self.panel.get_size();
+        let x = (ex + cx).min(pw as i32 - w as i32 - 8).max(0);
+        let below = ey + cy + 2;
+        let line = 24;
+        let y = if below + h as i32 > ph as i32 && ey + cy > ph as i32 / 2 {
+            (below - line - h as i32 - 4).max(0)
+        } else {
+            below
+        };
+        self.completion_panel.set_position(x, y);
+        self.completion_panel.set_size(w, h);
+        self.completion_list.clear();
+        for (icon, tint, label) in items {
+            let node = self.completion_list.add_root(label);
+            if let Some(icon) = ui::Icon::system(icon, ui::IconType::Outline, *tint, 16) {
+                self.completion_list
+                    .set_node_icon(node, &icon.pixels, icon.width, icon.height);
+            }
+        }
+        self.completion_list.set_selected(0);
+        self.completion_detail.set_visible(!detail.is_empty());
         self.completion_detail.set_text(detail);
         self.completion_panel.set_visible(true);
         self.completion_panel.bring_to_front();
+        self.completions.set(count);
+        editor.set_suggesting(true);
+    }
+
+    pub fn completion_count(&self) -> u32 {
+        self.completions.get()
     }
 
     pub fn hide_completions(&self) {
+        self.completions.set(0);
         self.completion_panel.set_visible(false);
+        for tab in &self.editors {
+            if let EditorTab::Text { editor } = tab {
+                editor.set_suggesting(false);
+            }
+        }
     }
 
     pub fn set_completion_detail(&self, detail: &str) {

@@ -255,6 +255,7 @@ fn build_and_run(
             test_explorer,
             diagnostics: diagnostics::DiagnosticSet::new(),
             symbol_index: symbol_index::SymbolIndex::new(),
+            assist: logic::assist::Assist::new(),
             active_completions: alloc::vec::Vec::new(),
             active_completion_prefix: String::new(),
             debug_backend: debug_backend::DebugBackend::new(),
@@ -360,6 +361,16 @@ fn build_and_run(
         .separator()
         .item(13, t("Select All"), 0)
         .item(14, t("Find in Files..."), 0)
+        .end_menu()
+        .menu(t("Code"))
+        .item(60, t("Complete Word"), 0)
+        .item(61, t("Quick Actions..."), 0)
+        .separator()
+        .item(62, t("Go to Definition"), 0)
+        .item(63, t("Find All References"), 0)
+        .separator()
+        .item(64, t("Rename..."), 0)
+        .item(65, t("Format Document"), 0)
         .separator()
         .item(15, t("New UI Form..."), 0)
         .end_menu()

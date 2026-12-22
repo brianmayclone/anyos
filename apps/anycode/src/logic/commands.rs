@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
-    ai, build, crates, debug_session, designer, diagnostics, file_manager, git, intellisense,
-    language, language_service, live_analysis, node_packages, node_project, project, search,
+    ai, assist, build, crates, debug_session, designer, diagnostics, file_manager, git, intellisense,
+    language, language_service, live_analysis, lsp, suggest, node_packages, node_project, project, search,
     storyboard, symbols, tasks,
 };
 use crate::ui::problems_panel::ProblemFilter;
@@ -763,6 +763,9 @@ pub fn ai_settings() {
 
 pub fn show_completion_list() {
     let s = app();
+    if assist::request(lsp::Request::Completion) {
+        return;
+    }
     let (file_path, text, row, col) = match active_editor_context() {
         Some(ctx) => ctx,
         None => return,
@@ -788,10 +791,17 @@ pub fn show_completion_list() {
             .map(|item| item.detail.as_str())
             .unwrap_or(""),
     );
-    let list_text = intellisense::completion_list_text(&set.items);
     s.active_completions = set.items;
     s.active_completion_prefix = set.prefix;
-    s.editor_view.show_completions(&list_text, &detail);
+    s.assist.offer = assist::Offer::Nothing;
+    let (icon, tint) = suggest::icon(0);
+    let rows: alloc::vec::Vec<_> = s
+        .active_completions
+        .iter()
+        .map(|item| (icon, tint, item.label.as_str()))
+        .collect();
+    s.editor_view
+        .show_completions(s.file_mgr.active, &rows, &detail);
     s.status.set_analysis_status(&format!(
         "IntelliSense: {} suggestions",
         s.active_completions.len()
@@ -800,6 +810,9 @@ pub fn show_completion_list() {
 
 pub fn accept_completion(index: usize) {
     let s = app();
+    if assist::accept(index) {
+        return;
+    }
     if s.file_mgr.count() == 0 || index >= s.active_completions.len() {
         return;
     }
@@ -826,6 +839,10 @@ pub fn accept_completion(index: usize) {
 
 pub fn update_completion_detail(index: usize) {
     let s = app();
+    if let Some(detail) = assist::detail(index) {
+        s.editor_view.set_completion_detail(&detail);
+        return;
+    }
     if let Some(item) = s.active_completions.get(index) {
         s.editor_view.set_completion_detail(&item.detail);
     }
@@ -833,7 +850,7 @@ pub fn update_completion_detail(index: usize) {
 
 pub fn maybe_show_auto_completion(editor_index: usize) {
     let s = app();
-    if editor_index != s.file_mgr.active {
+    if editor_index != s.file_mgr.active || assist::typed() {
         return;
     }
     let (file_path, text, row, col) = match active_editor_context() {
@@ -859,6 +876,9 @@ pub fn update_editor_hover() {
 
 pub fn go_to_definition_at_cursor() {
     let s = app();
+    if assist::request(lsp::Request::Definition) {
+        return;
+    }
     let (file_path, text, row, col) = match active_editor_context() {
         Some(ctx) => ctx,
         None => return,
@@ -2689,6 +2709,9 @@ pub fn schedule_live_check(editor_index: usize) {
         }
         return;
     }
+    if assist::attend(editor_index) {
+        return;
+    }
     run_static_analysis_for_editor(editor_index);
 
     let file = match s.file_mgr.files.get(editor_index) {
@@ -3471,7 +3494,7 @@ fn finish_external_live_check(output: &str) {
     refresh_problem_views();
 }
 
-fn refresh_problem_views() {
+pub fn refresh_problem_views() {
     let s = app();
     let active_path = s.file_mgr.active_file().map(|f| f.path.clone());
     s.problems_panel.set_current_file(active_path.as_deref());
@@ -4035,6 +4058,7 @@ fn ensure_split_visible() {
 }
 
 fn reset_workspace_views() {
+    assist::stop();
     let s = app();
     if let Some(ref mut proc) = s.live_check_process {
         proc.kill();
