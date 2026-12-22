@@ -40,7 +40,7 @@ pub fn verify(path: &str) -> Result<(), &'static str> {
         }
         let mut read = reader(fd);
         let result = super::stream::stage(size, &mut read, usize::MAX, |_| Some(())).map(|payload| {
-            if let Some(plan) = super::stream::destinations(size, &mut read, &payload) {
+            if let Some(plan) = super::stream::destinations(&payload) {
                 println!("MSI default file plan: {} active destinations.", plan.len());
             } else {
                 println!("MSI default file plan unavailable.");

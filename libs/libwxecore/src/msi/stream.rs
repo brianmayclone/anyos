@@ -12,6 +12,9 @@ pub fn verify(
 }
 
 pub struct Payload {
+    // Cost the exact metadata snapshot used for CAB membership and hashes.
+    // The source file can change or disappear after staging completes.
+    metadata: compound::Streams,
     // File table primary keys, never destination paths.
     pub files: BTreeMap<alloc::string::String, core::ops::Range<usize>>,
     pub bytes: usize,
@@ -187,6 +190,7 @@ pub fn stage(
     }
     (pos == cab.len && entries.next().is_none() && cursor == total && index.len() == rows)
         .then_some(Payload {
+            metadata: db,
             files: index,
             bytes: total,
             hashes: checked,
@@ -196,20 +200,18 @@ pub fn stage(
 /// Resolve default File destinations for a private staging tree. This
 /// preview cannot authorize installation or replace the action planner.
 pub fn destinations(
-    size: usize,
-    mut read: impl FnMut(usize, &mut [u8]) -> Option<()>,
     payload: &Payload,
 ) -> Option<BTreeMap<alloc::string::String, core::ops::Range<usize>>> {
-    let db = compound::decode_metadata(size, &mut read)?;
-    let pool = strings(&db)?;
-    let preview = super::sequence::preview(&db)?;
+    let db = &payload.metadata;
+    let pool = strings(db)?;
+    let preview = super::sequence::preview(db)?;
     let selected = preview
         .features
         .into_iter()
         .map(|(id, active)| Some((id, active?)))
         .collect::<Option<BTreeMap<_, _>>>()?;
     let (_, paths, _) = super::targets(
-        &db,
+        db,
         &pool,
         &selected,
         &preview.components,

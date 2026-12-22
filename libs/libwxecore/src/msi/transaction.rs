@@ -3,6 +3,8 @@
 use alloc::{format, vec, vec::Vec};
 use anyos_std::fs;
 
+pub(crate) const ROLLBACK: &str =
+    "WXE could not fully roll back the file changes. Inspect the application folder.";
 pub(crate) const IO: &str =
     "WXE could not update the application folder. Check access and disk space.";
 pub(crate) const UNSUPPORTED:&str="WXE cannot install this MSI yet. This package is invalid or requires unsupported Windows Installer features.";
@@ -216,23 +218,24 @@ impl Input<'_> {
         }
     }
 
-    fn create(self, path: &str) -> bool {
+    fn create(self, path: &str) -> Result<(), &'static str> {
         if let Self::Memory(bytes) = self {
-            return write(path, bytes);
+            return write(path, bytes).then_some(()).ok_or(IO);
         }
         if fs::lstat(path, &mut [0; 7]) == 0 {
-            return false;
+            return Err(IO);
         }
         let fd = fs::open(path, fs::O_CREATE | fs::O_WRITE);
         if fd == u32::MAX {
-            return false;
+            return Err(IO);
         }
         let ok = self.transfer(fd, false);
         if fs::close(fd) == 0 && ok && self.matches(path) {
-            return true;
+            return Ok(());
         }
-        fs::unlink(path);
-        false
+        // This partially written file is not in the caller's completed
+        // prefix yet. Its parent may be shared and survive rollback.
+        Err(if fs::unlink(path) == 0 { IO } else { ROLLBACK })
     }
 }
 
@@ -393,7 +396,8 @@ pub(crate) fn apply_inputs(
                 } else if remove {
                     fs::unlink(&path) == 0
                 } else {
-                    data.create(&path)
+                    data.create(&path)?;
+                    true
                 };
             if !ok {
                 return Err(IO);
@@ -437,7 +441,7 @@ pub(crate) fn apply_inputs(
                     replace(&path, data, builtin)
                 }
             } else if remove {
-                data.create(&path)
+                data.create(&path).is_ok()
             } else {
                 fs::unlink(&path) == 0
             };
@@ -450,6 +454,6 @@ pub(crate) fn apply_inputs(
     if restored {
         result
     } else {
-        Err("WXE could not fully roll back the file changes. Inspect the application folder.")
+        Err(ROLLBACK)
     }
 }

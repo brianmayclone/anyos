@@ -7,8 +7,18 @@ pub mod crypto;
 #[path = "../../libs/stdlib/src/host/fs.rs"]
 mod host;
 mod fs {
-    pub use super::host::{close, lstat, mkdir, open, read, unlink, write, O_CREATE, O_WRITE};
+    pub use super::host::{close, lstat, mkdir, open, read, write, O_CREATE, O_WRITE};
     pub use std::fs::read_dir;
+
+    thread_local! {
+        pub static FAIL_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    pub fn unlink(path: &str) -> u32 {
+        if FAIL_UNLINK.with(|fail| fail.replace(false)) {
+            return u32::MAX;
+        }
+        super::host::unlink(path)
+    }
 }
 #[path = "../../libs/libwxecore/src/msi/mod.rs"]
 mod msi;
@@ -392,7 +402,7 @@ fn stage_payload_to_private_scratch() {
         let mut f = spool.borrow_mut();
         f.seek(SeekFrom::Start(at as u64)).is_ok() && f.read_exact(buf).is_ok()
     };
-    let plan = msi::stream::destinations(size, &mut read, &payload).expect("cost file paths");
+    let plan = msi::stream::destinations(&payload).expect("cost file paths");
     println!("{} active file destinations", plan.len());
     assert!(!plan.is_empty());
     let files: Vec<_> = plan.iter().map(|(name, r)| (name, Input::Staged {
@@ -451,5 +461,33 @@ fn staged_transaction_rollback() {
     std::fs::write(&path, &bytes).unwrap();
     assert_eq!(run(Mode::Remove, true), Err(CHANGED));
     assert!(root.join(&first).is_file() && path.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn staged_cleanup_failure_in_shared_folder_reports_incomplete_rollback() {
+    use msi::transaction::{apply_inputs, Input, Mode, ROLLBACK};
+    let root = std::env::temp_dir().join(format!("wxe-shared-cleanup-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let first = String::from("first.bin");
+    let second = String::from("second.bin");
+    let load = |offset: usize, buf: &mut [u8]| {
+        buf.fill(123);
+        if offset != 0 {
+            fs::FAIL_UNLINK.with(|fail| fail.set(true));
+            return false;
+        }
+        true
+    };
+    let files = [
+        (&first, Input::Memory(b"one")),
+        (&second, Input::Staged { at: 0, len: 32769, read_at: &load }),
+    ];
+    let result = apply_inputs(root.to_str().unwrap(), Some("cache"), &files, &[],
+                              Mode::Install, |_| true, || panic!("cannot publish"));
+    assert_eq!(result, Err(ROLLBACK));
+    assert!(!root.join(first).exists());
+    assert!(!root.join("cache").exists());
+    assert_eq!(std::fs::metadata(root.join(second)).unwrap().len(), 32768);
     std::fs::remove_dir_all(root).unwrap();
 }
