@@ -804,6 +804,8 @@ static const char *msi_export(u32 ordinal) {
     case 91: return "MsiOpenDatabaseA";
     case 93: return "MsiOpenPackageA";
     case 94: return "MsiOpenPackageW";
+    case 95: return "MsiOpenProductA";
+    case 96: return "MsiOpenProductW";
     case 103: return "MsiProcessMessage";
     case 112: return "MsiQueryProductStateA";
     case 113: return "MsiQueryProductStateW";

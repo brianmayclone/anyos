@@ -445,6 +445,32 @@ static unsigned local_package(const Unit *product, Unit *path) {
         code[i] = (Byte)product[i];
     return worker_request(3, code, sizeof code, path, NULL, 0, 0, 0, 0);
 }
+// Resolve through the installer inventory, never an arbitrary source path.
+// A cached MSI opens as an independent session and keeps its database alive.
+unsigned API MsiOpenProductW(const Unit *product, unsigned *out) {
+    if (!out) return INVALID;
+    *out = 0;
+    if (!guid(product)) return INVALID;
+    Unit path[256];
+    unsigned status = local_package(product, path);
+    if (status) return status;
+    unsigned session;
+    status = MsiOpenPackageW(path, &session);
+    if (status) return status;
+    status = MsiSetPropertyW(session, L"Installed", L"1");
+    if (status) MsiCloseHandle(session);
+    else *out = session;
+    return status;
+}
+
+unsigned API MsiOpenProductA(const char *product, unsigned *out) {
+    if (!out) return INVALID;
+    *out = 0;
+    Unit code[39];
+    if (!product || !MultiByteToWideChar(0, 0, product, -1, code, 39)) return INVALID;
+    return MsiOpenProductW(code, out);
+}
+
 static int indexed_product(const Unit *product) {
     struct Index index;
     if (load(&index))

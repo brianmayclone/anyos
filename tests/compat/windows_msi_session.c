@@ -4,6 +4,8 @@
 #include <stddef.h>
 typedef uint16_t W;
 #define API __declspec(dllimport) unsigned __stdcall
+API MsiOpenProductA(const char *, unsigned *);
+API MsiOpenProductW(const W *, unsigned *);
 API MsiOpenPackageW(const W *, unsigned *);
 API MsiGetActiveDatabase(unsigned);
 API MsiGetPropertyW(unsigned, const W *, W *, unsigned *);
@@ -91,6 +93,11 @@ static void product_info(void) {
     unsigned n = 64;
     const W *missing = L"{948A50A0-F8FF-41BE-B512-BB217101D335}";
     char text[64];
+    unsigned session = 123;
+    if (MsiOpenProductA("bad", &session) != 87 || session ||
+        MsiOpenProductW(missing, NULL) != 87 ||
+        MsiOpenProductW(missing, &session) != 1605 || session)
+        ExitProcess(36);
     if (MsiQueryProductStateA(0) != -2 || MsiQueryProductStateA("bad") != -2 ||
         MsiQueryProductStateA("{948A50A0-F8FF-41BE-B512-BB217101D335}") != -1)
         ExitProcess(34);
@@ -115,6 +122,14 @@ static void product_info(void) {
         if (text[i] != "anyOS MSI Demo"[i]) ExitProcess(33);
     const W *product = L"{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
     n = 1;
+    if (MsiOpenProductA(code, &session) || !session) ExitProcess(37);
+    unsigned cap = 64;
+    if (MsiGetPropertyW(session, L"Installed", value, &cap) || cap != 1 || value[0] != '1' ||
+        MsiCloseHandle(session)) ExitProcess(38);
+    cap = 64;
+    if (MsiOpenProductW(product, &session) || !session ||
+        MsiGetPropertyW(session, L"ProductName", value, &cap) || cap != 14 ||
+        MsiCloseHandle(session)) ExitProcess(39);
     if (MsiQueryProductStateA(code) != 5 || MsiQueryProductStateW(product) != 5 ||
         MsiGetProductInfoW(product, L"InstalledProductName", value, &n) != 234 || n != 14)
         ExitProcess(27);

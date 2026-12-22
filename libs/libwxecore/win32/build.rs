@@ -258,6 +258,8 @@ pub fn build() {
                 "/export:MsiSetTargetPathA=_MsiSetTargetPathA@12,@146",
                 // Ordinal 147 in the shared PE32 dispatcher belongs to VariantChangeTypeEx.
                 "/export:MsiSetTargetPathW=_MsiSetTargetPathW@12",
+                "/export:MsiOpenProductA=_MsiOpenProductA@8,@95",
+                "/export:MsiOpenProductW=_MsiOpenProductW@8,@96",
                 "/export:MsiOpenPackageW=_MsiOpenPackageW@8,@94",
                 "/export:MsiGetProductInfoA=_MsiGetProductInfoA@16,@67",
                 "/export:MsiGetProductInfoW=_MsiGetProductInfoW@16,@70",

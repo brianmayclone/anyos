@@ -278,6 +278,8 @@ fn link(
                     91 => exports.get("MsiOpenDatabaseA"),
                     93 => exports.get("MsiOpenPackageA"),
                     94 => exports.get("MsiOpenPackageW"),
+                    95 => exports.get("MsiOpenProductA"),
+                    96 => exports.get("MsiOpenProductW"),
                     103 => exports.get("MsiProcessMessage"),
                     112 => exports.get("MsiQueryProductStateA"),
                     113 => exports.get("MsiQueryProductStateW"),

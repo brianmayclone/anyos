@@ -25,6 +25,8 @@ EXPORTS
     MsiLocateComponentW @90
     MsiOpenDatabaseW @92
     MsiOpenPackageW @94
+    MsiOpenProductA @95
+    MsiOpenProductW @96
     MsiProcessMessage @103
     MsiQueryFeatureStateW @111
     MsiQueryProductStateA @112
