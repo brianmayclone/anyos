@@ -54,6 +54,8 @@ pub struct Player {
     available: usize,
     samples: u64,
     seeking: bool,
+    awaiting_seek_data: bool,
+    seek_ticket: Option<u64>,
     looping: bool,
     audio_floor: u64,
     audio_eof: bool,
@@ -101,6 +103,8 @@ impl Player {
             available: 0,
             samples: 0,
             seeking: false,
+            awaiting_seek_data: false,
+            seek_ticket: None,
             looping: false,
             audio_floor: 0,
             audio_eof: false,
@@ -121,8 +125,8 @@ impl Player {
             canvas.set_visible(visible);
         }
         self.clock
-            .set_playing(uptime_ms(), visible && !self.paused && !self.clock.ended);
-        let running = self.clock.playing || (visible && self.seeking);
+            .set_playing(uptime_ms(), visible && !self.awaiting_seek_data && !self.paused && !self.clock.ended);
+        let running = !self.awaiting_seek_data && (self.clock.playing || (visible && self.seeking));
         if running && self.timer == 0 {
             self.timer = libanyui_client::set_timer(8, tick);
         } else if !running {
@@ -176,13 +180,18 @@ impl Player {
             return Err(());
         }
         if growing.is_none() {
+            if old.video_size == 0 {
+                if let Some(ms) = view.finished_media_duration_ms(node, src) {
+                    self.clock.duration = ms;
+                }
+            }
             self.decoder.finish_prefix();
             if let Some(track) = self.audio.as_mut() {
                 track.finish_prefix();
             }
         }
         self.growing = growing;
-        if !self.clock.playing && !self.paused && self.visible {
+        if !self.awaiting_seek_data && !self.clock.playing && !self.paused && self.visible {
             self.clock.set_playing(uptime_ms(), true);
         }
         Ok(())
@@ -203,10 +212,22 @@ impl Player {
             // Never make a partial indexed file seek into unavailable data.
             Some(_) => return,
         };
-        let Some(ms) = view.take_video_seek_before(node, end) else { return };
+        let next = view.begin_video_seek(node, end);
+        let waiting = end.is_some() && next.is_none() && view.video_seek_waiting(node);
+        if waiting != self.awaiting_seek_data {
+            // Suspend the old frame and PCM pump while the script loads
+            // more fragments. Keep the user's pause state independent.
+            self.awaiting_seek_data = waiting;
+            self.visible(self.visible);
+            if waiting {
+                crate::schedule_js_runtime_timer();
+            }
+        }
+        let Some((ticket, ms)) = next else { return };
         // An explicit seek after playback completed stays paused. A loop
         // rewinds the same video and audio decoders while still playing.
         self.paused |= self.clock.ended;
+        self.seek_ticket = Some(ticket);
         self.seek_to(view, ms);
     }
 
@@ -217,8 +238,9 @@ impl Player {
         {
             self.paused = true;
             self.seeking = false;
+            let failure = self.seek_ticket.take().map_or(VideoEvent::Failed, VideoEvent::SeekFailed);
             self.visible(self.visible);
-            self.notify(view, VideoEvent::Failed);
+            self.notify(view, failure);
             return;
         }
         // Both FFmpeg streams may land on earlier packets. Suppress video
@@ -295,7 +317,7 @@ impl Player {
     }
 
     fn tick(&mut self, view: &mut libwebview::WebView) -> Result<(), ()> {
-        if !self.visible || (self.paused && !self.seeking) || self.clock.ended {
+        if self.awaiting_seek_data || !self.visible || (self.paused && !self.seeking) || self.clock.ended {
             return Ok(());
         }
         let now = uptime_ms();
@@ -354,7 +376,12 @@ impl Player {
                 }
                 if self.seeking {
                     self.seeking = false;
-                    self.notify(view, VideoEvent::Seeked { paused: self.paused });
+                    let paused = self.paused;
+                    let event = match self.seek_ticket.take() {
+                        Some(ticket) => VideoEvent::SeekComplete { ticket, paused },
+                        None => VideoEvent::Seeked { paused },
+                    };
+                    self.notify(view, event);
                     if self.paused {
                         self.visible(self.visible);
                     }
@@ -457,7 +484,8 @@ fn tick() {
     };
     if let Some(p) = tab.media.as_mut() {
         if p.tick(&mut tab.webview).is_err() {
-            p.notify(&mut tab.webview, VideoEvent::Failed);
+            let failure = p.seek_ticket.take().map_or(VideoEvent::Failed, VideoEvent::SeekFailed);
+            p.notify(&mut tab.webview, failure);
             p.seeking = false;
             p.paused = true;
             p.visible(true);
@@ -637,12 +665,15 @@ pub fn drain_commands(index: usize) {
         }
         if player.refresh_prefix(&tab.webview).is_err() {
             player.growing = None;
+            player.awaiting_seek_data = false;
+            player.seeking = false;
+            player.seek_ticket = None;
             player.paused = true;
             player.visible(player.visible);
             player.notify(&mut tab.webview, VideoEvent::Failed);
-            return;
+        } else {
+            player.apply_seek(&mut tab.webview);
         }
-        player.apply_seek(&mut tab.webview);
     }
     if commands.is_empty() {
         return;

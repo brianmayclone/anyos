@@ -80,6 +80,15 @@ fn volume_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum SeekPhase { Requested, Replaced, Waiting, Decoding }
+
+struct SeekTarget {
+    ticket: u64,
+    ms: u64,
+    phase: SeekPhase,
+}
+
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
@@ -89,7 +98,8 @@ pub(super) struct Queue {
     store: alloc::rc::Rc<core::cell::RefCell<source::Store>>,
     requests: Vec<(i64, bool)>,
     resets: Vec<i64>,
-    seeks: BTreeMap<i64, u64>,
+    seeks: BTreeMap<i64, SeekTarget>,
+    next_ticket: u64,
     pub(super) volume_events: alloc::collections::VecDeque<i64>,
     pending: BTreeMap<i64, Vec<JsValue>>,
 }
@@ -108,7 +118,15 @@ impl Queue {
 
     pub(super) fn request_seek(&mut self, node: i64, seconds: f64) {
         if self.enabled && seconds.is_finite() && (self.seeks.len() < 128 || self.seeks.contains_key(&node)) {
-            self.seeks.insert(node, (seconds.max(0.) * 1000.) as u64);
+            let ms = (seconds.max(0.) * 1000.) as u64;
+            if !self.seeks.get(&node).is_some_and(|target| target.ms == ms) {
+                let phase = match self.seeks.get(&node) {
+                    Some(old) if old.phase != SeekPhase::Requested => SeekPhase::Replaced,
+                    _ => SeekPhase::Requested,
+                };
+                self.next_ticket = self.next_ticket.wrapping_add(1);
+                self.seeks.insert(node, SeekTarget { ticket: self.next_ticket, ms, phase });
+            }
         }
     }
 }
@@ -119,6 +137,9 @@ pub enum VideoEvent {
     Paused,
     TimeUpdate,
     LoopSeek,
+    WaitingSeek(u64),
+    SeekComplete { ticket: u64, paused: bool },
+    SeekFailed(u64),
     Seeked { paused: bool },
     Ended,
     Failed,
@@ -450,14 +471,41 @@ impl WebView {
     /// Keep a newer target queued until all of its tracks can decode it.
     /// A later timeline write supersedes it, including a backward seek.
     pub fn take_video_seek_before(&mut self, id: usize, end: Option<u64>) -> Option<u64> {
+        // Legacy decoders reply with an untagged Seeked event.
+        let (ticket, ms) = self.begin_video_seek(id, end)?;
+        self.js_runtime.media.borrow_mut().seeks.retain(|_, s| s.ticket != ticket);
+        Some(ms)
+    }
+
+    /// The ticket distinguishes two seeks to the same millisecond across a
+    /// worker boundary. Only its corresponding decoder reply may complete it.
+    pub fn begin_video_seek(&mut self, id: usize, end: Option<u64>) -> Option<(u64, u64)> {
         let runtime = &self.js_runtime;
         let mut media = runtime.media.borrow_mut();
         let key = media.seeks.keys().copied()
             .find(|&node| runtime.resolve_style_node(node) == Some(id))?;
-        if end.is_some_and(|limit| media.seeks[&key] >= limit) {
+        let target = media.seeks.get_mut(&key)?;
+        if target.phase == SeekPhase::Decoding {
             return None;
         }
-        media.seeks.remove(&key)
+        if end.is_some_and(|limit| target.ms >= limit) {
+            if target.phase != SeekPhase::Waiting {
+                target.phase = SeekPhase::Waiting;
+                let (ticket, position_ms) = (target.ticket, target.ms);
+                drop(media);
+                self.queue_video_update(VideoUpdate {
+                    id, event: VideoEvent::WaitingSeek(ticket), position_ms,
+                    duration_ms: 0, frames: VideoFrames::default(),
+                });
+            }
+            return None;
+        }
+        target.phase = SeekPhase::Decoding;
+        Some((target.ticket, target.ms))
+    }
+
+    pub fn video_seek_waiting(&self, id: usize) -> bool {
+        self.js_runtime.waiting_seek(id).is_some()
     }
 
     pub fn queue_video_update(&mut self, update: VideoUpdate) {
@@ -485,6 +533,12 @@ impl JsRuntime {
         }
     }
 
+    fn waiting_seek(&self, id: usize) -> Option<u64> {
+        self.media.borrow().seeks.iter().find_map(|(&node, target)| {
+            (target.phase == SeekPhase::Waiting && self.resolve_style_node(node) == Some(id)).then_some(target.ticket)
+        })
+    }
+
     pub(super) fn dispatch_video_update(&mut self, dom: &Dom, update: VideoUpdate) {
         let id = update.id;
         let event = update.event;
@@ -496,10 +550,61 @@ impl JsRuntime {
         if self.media.borrow().resets.iter().any(|&key| self.resolve_style_node(key) == Some(id)) {
             return;
         }
+        // Keep ownership through decoder preroll. A callback may replace a
+        // target while an older completion is still in the worker mailbox.
+        let (event, pending_seek) = {
+            let mut media = self.media.borrow_mut();
+            let key = media.seeks.keys().copied().find(|&key| self.resolve_style_node(key) == Some(id));
+            match event {
+                VideoEvent::Failed => {
+                    if let Some(key) = key { media.seeks.remove(&key); }
+                    (event, false)
+                }
+                VideoEvent::SeekComplete { ticket, .. } | VideoEvent::SeekFailed(ticket) => {
+                    let Some(key) = key else { return };
+                    let target = &media.seeks[&key];
+                    if target.ticket != ticket || target.phase != SeekPhase::Decoding {
+                        return;
+                    }
+                    media.seeks.remove(&key);
+                    if let VideoEvent::SeekComplete { paused, .. } = event {
+                        (VideoEvent::Seeked { paused }, false)
+                    } else {
+                        (VideoEvent::Failed, false)
+                    }
+                }
+                _ => (event, key.is_some_and(|k| media.seeks[&k].phase != SeekPhase::Requested)),
+            }
+        };
+        if let VideoEvent::WaitingSeek(ticket) = event {
+            let waiting = self.waiting_seek(id);
+            // A new timeline write may supersede this task before dispatch.
+            if waiting == Some(ticket) {
+                if let Some(video) = self.element_wrappers.get(&(id as i64)) {
+                    let playing = !video.get_property("paused").to_boolean();
+                    video.set_property("seeking".into(), JsValue::Bool(true));
+                    video.set_property("ended".into(), JsValue::Bool(false));
+                    video.set_property("readyState".into(), JsValue::Number(1.));
+                    self.dispatch_event(dom, id, "seeking", &EventData::None);
+                    if playing && self.waiting_seek(id) == waiting {
+                        self.dispatch_event(dom, id, "waiting", &EventData::None);
+                    }
+                }
+            }
+            return;
+        }
+        // Old decoder snapshots can arrive after a detached worker has
+        // requested more media. They must not move the HLS load position.
+        if pending_seek && matches!(event, VideoEvent::Playing | VideoEvent::TimeUpdate | VideoEvent::Seeked { .. }
+            | VideoEvent::Ended | VideoEvent::LoopSeek) {
+            return;
+        }
         // Snapshot before invoking page code. A playing listener can start
         // another playback whose promise belongs to a later decoder update.
         let mut pending = Vec::new();
-        if !matches!(event, VideoEvent::TimeUpdate | VideoEvent::LoopSeek | VideoEvent::Seeked { .. }) {
+        let resumed = matches!(event, VideoEvent::Seeked { paused: false })
+            && update.frames.ready_state(update.position_ms, event) >= 3;
+        if resumed || !matches!(event, VideoEvent::TimeUpdate | VideoEvent::LoopSeek | VideoEvent::Seeked { .. }) {
             let keys: Vec<_> = self
                 .media
                 .borrow()
@@ -516,7 +621,8 @@ impl JsRuntime {
             self.settle_video(pending, VideoEvent::Failed);
             return;
         }
-        let ready = update.frames.ready_state(update.position_ms, event);
+        let preserve_seek = pending_seek;
+        let ready = if preserve_seek { 1 } else { update.frames.ready_state(update.position_ms, event) };
         let mut previous = 0;
         let mut was_paused = true;
         let mut loop_ready = false;
@@ -526,10 +632,12 @@ impl JsRuntime {
             was_paused = !matches!(video.get_property("paused"), JsValue::Bool(false));
             previous = video.get_property("readyState").to_number() as u8;
             update.frames.apply(video);
-            video.set_property(
-                "currentTime".into(),
-                JsValue::Number(update.position_ms as f64 / 1000.),
-            );
+            if !preserve_seek {
+                video.set_property(
+                    "currentTime".into(),
+                    JsValue::Number(update.position_ms as f64 / 1000.),
+                );
+            }
             // A pause command can arrive before any decoder exists. In
             // that case there is no duration or playable frame to expose.
             let duration = if ready > 0 && update.duration_ms > 0 {
@@ -579,7 +687,7 @@ impl JsRuntime {
             }
             VideoEvent::Ended => "ended",
             VideoEvent::Failed => "error",
-            VideoEvent::Fullscreen(_) => return,
+            VideoEvent::Fullscreen(_) | VideoEvent::WaitingSeek(_) | VideoEvent::SeekFailed(_) | VideoEvent::SeekComplete { .. } => return,
         };
         self.dispatch_event(dom, id, name, &EventData::None);
         if loop_ready {
@@ -588,7 +696,7 @@ impl JsRuntime {
                 self.dispatch_event(dom, id, "playing", &EventData::None);
             }
         }
-        self.settle_video(pending, event);
+        self.settle_video(pending, if resumed { VideoEvent::Playing } else { event });
     }
 }
 
@@ -777,13 +885,14 @@ mod tests {
         let dom = page.dom().unwrap();
         let button = (0..dom.nodes.len()).find(|&n| dom.attr(n, "onclick").is_some()).unwrap();
         page.dispatch_click(Some(button), 2, 2, 0);
-        assert_eq!(page.take_video_seek(id), Some(15000), "{:?}", page.js_console());
+        let (ticket15000, ms) = page.begin_video_seek(id, None).unwrap();
+        assert_eq!(ms, 15000);
         page.execute_js(&[String::from(r#"
             getMovie().addEventListener("timeupdate", () => console.log("update", getMovie().currentTime));
             getMovie().addEventListener("seeked", () => console.log("seeked", getMovie().currentTime));
         "#)]);
         for (event, position_ms) in [
-            (VideoEvent::Seeked { paused: false }, 15000),
+            (VideoEvent::SeekComplete { ticket: ticket15000, paused: false }, 15000),
             (VideoEvent::TimeUpdate, 15500),
         ] {
             page.queue_video_update(VideoUpdate {
@@ -795,6 +904,113 @@ mod tests {
         }
         assert_eq!(page.js_console().join(" "), "update 15 seeked 15 update 15.5");
         assert_eq!(page.take_video_seek(id), None);
+    }
+
+    #[test]
+    fn unbuffered_seek_does_not_jump_back_on_an_old_decoder_tick() {
+        let mut page = WebView::new_headless(256, 200);
+        page.set_html_no_js("<video src='clip.mp4'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&["var v=document.querySelector('video'); v.pause()".into()]);
+        let id = page.take_video_commands()[0].0;
+        let update = |event, position_ms| VideoUpdate {
+            id, event, position_ms, duration_ms: 60000,
+            frames: VideoFrames { width: 320, height: 180, displayed: 1,
+                growing_until_ms: Some(8000), ..Default::default() },
+        };
+        page.queue_video_update(update(VideoEvent::Playing, 2000));
+        page.run_timers_with_budget(5, 8);
+        page.execute_js(&[r#"
+            for (const name of ["seeking","waiting","seeked"])
+                v.addEventListener(name, () => console.log(name,v.currentTime,v.seeking,v.paused));
+            v.currentTime=32;
+        "#.into()]);
+        for ms in [2200, 2500] {
+            page.queue_video_update(update(VideoEvent::TimeUpdate, ms));
+            assert_eq!(page.take_video_seek_before(id, Some(7550)), None);
+            page.run_timers_with_budget(5, 8);
+        }
+        page.execute_js(&["console.log('position', v.currentTime, v.readyState)".into()]);
+        assert_eq!(page.js_console().join(" "), "seeking 32 true false waiting 32 true false position 32 1");
+        page.execute_js(&["v.currentTime=4".into()]);
+        let (ticket4000, ms) = page.begin_video_seek(id, Some(7550)).unwrap();
+        assert_eq!(ms, 4000);
+        page.queue_video_update(update(VideoEvent::SeekComplete { ticket: ticket4000, paused: false }, 4000));
+        page.run_timers_with_budget(5, 8);
+        assert!(page.js_console().join(" ").ends_with("seeked 4 false false"));
+    }
+
+    #[test]
+    fn paused_unbuffered_seek_supersedes_stale_events_and_cancels_on_failure() {
+        let mut page = WebView::new_headless(256, 200);
+        page.set_html_no_js("<video src='clip.mp4'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[r#"
+            var v=document.querySelector('video');
+            v.pause();
+            v.addEventListener("seeking", () => console.log("seek",v.currentTime,v.paused));
+            v.addEventListener("waiting", () => console.log("waiting"));
+            v.currentTime=16;
+        "#.into()]);
+        let id = page.take_video_commands()[0].0;
+        assert_eq!(page.take_video_seek_before(id, Some(8000)), None);
+        page.execute_js(&["v.currentTime=25".into()]);
+        assert_eq!(page.take_video_seek_before(id, Some(8000)), None);
+        page.run_timers_with_budget(5, 8);
+        assert!(page.video_seek_waiting(id));
+        assert_eq!(page.js_console().join(" "), "seek 25 true");
+        page.queue_video_update(VideoUpdate {
+            id, event: VideoEvent::Failed, position_ms: 0, duration_ms: 0,
+            frames: VideoFrames::default(),
+        });
+        page.run_timers_with_budget(5, 8);
+        assert!(!page.video_seek_waiting(id));
+        assert_eq!(page.take_video_seek(id), None);
+        page.execute_js(&["console.log(v.seeking,v.paused,v.readyState)".into()]);
+        assert!(page.js_console().join(" ").ends_with("false true 0"));
+    }
+
+    #[test]
+    fn pending_play_survives_old_frames_and_a_replaced_seek_during_preroll() {
+        let mut page = WebView::new_headless(256, 200);
+        page.set_html_no_js("<video src='clip.mp4'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[r#"
+            var v=document.querySelector('video');
+            v.pause();
+            v.addEventListener("seeked", () => console.log("seeked",v.currentTime,v.paused));
+            v.currentTime=16;
+        "#.into()]);
+        let id = page.take_video_commands()[0].0;
+        assert_eq!(page.take_video_seek_before(id, Some(8000)), None);
+        page.run_timers_with_budget(5, 8);
+        page.execute_js(&["v.play().then(()=>console.log('resumed'))".into()]);
+        assert_eq!(page.take_video_commands(), [(id, true)]);
+        let (ticket16000, ms) = page.begin_video_seek(id, Some(20000)).unwrap();
+        assert_eq!(ms, 16000);
+        page.execute_js(&["v.currentTime=5; v.currentTime=16".into()]);
+        let (replacement, _) = page.begin_video_seek(id, Some(20000)).unwrap();
+        assert_ne!(replacement, ticket16000);
+        page.execute_js(&["v.currentTime=5".into()]);
+        let update = |event, position_ms| VideoUpdate {
+            id, event, position_ms, duration_ms: 60000,
+            frames: VideoFrames { width: 320, height: 180, displayed: 1,
+                growing_until_ms: Some(20000), ..Default::default() },
+        };
+        page.queue_video_update(update(VideoEvent::TimeUpdate, 2500));
+        page.run_timers_with_budget(5, 8);
+        let (ticket5000, ms) = page.begin_video_seek(id, Some(20000)).unwrap();
+        assert_eq!(ms, 5000);
+        page.queue_video_update(update(VideoEvent::SeekComplete { ticket: ticket16000, paused: false }, 16000));
+        page.queue_video_update(update(VideoEvent::SeekFailed(ticket16000), 16000));
+        page.queue_video_update(update(VideoEvent::Playing, 16000));
+        page.queue_video_update(update(VideoEvent::TimeUpdate, 16500));
+        page.run_timers_with_budget(5, 8);
+        page.execute_js(&["console.log('target',v.currentTime,v.seeking)".into()]);
+        assert_eq!(page.js_console().join(" "), "target 5 true");
+        page.queue_video_update(update(VideoEvent::SeekComplete { ticket: ticket5000, paused: false }, 5000));
+        page.run_timers_with_budget(5, 8);
+        assert_eq!(page.js_console().join(" "), "target 5 true seeked 5 false resumed");
     }
 
     #[test]
@@ -827,9 +1043,10 @@ mod tests {
             v.addEventListener("seeked", () => console.log("seeked", v.paused, v.currentTime));
         "#)]);
         let id = page.take_video_commands()[0].0;
-        assert_eq!(page.take_video_seek(id), Some(2500));
+        let (ticket2500, ms) = page.begin_video_seek(id, None).unwrap();
+        assert_eq!(ms, 2500);
         page.queue_video_update(VideoUpdate {
-            id, event: VideoEvent::Seeked { paused: true }, position_ms: 2500, duration_ms: 6000,
+            id, event: VideoEvent::SeekComplete { ticket: ticket2500, paused: true }, position_ms: 2500, duration_ms: 6000,
             frames: VideoFrames::default(),
         });
         let mut worker = page.take_js_execution_state().unwrap();

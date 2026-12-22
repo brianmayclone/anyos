@@ -377,6 +377,10 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
     let mut store = store.borrow_mut();
     for source in &mut store.sources {
         if source.node == Some(id) && source.url.as_deref() != Some(url) {
+            if let Some(bridge) = get_bridge(vm) {
+                bridge.media.borrow_mut().seeks.remove(&id);
+            }
+            vm.current_this.set_property("seeking".into(), JsValue::Bool(false));
             close(vm, source);
         }
         if !source.revoked && source.node.is_none() && source.url.as_deref() == Some(url) {
@@ -772,6 +776,22 @@ impl WebView {
 
     pub fn media_input(&self, id: usize, url: &str) -> MediaInput {
         self.media_snapshot(id, url, true)
+    }
+
+    /// Only the final committed samples bound seeks on previously open
+    /// streams. A page-provided MediaSource duration can exceed that range.
+    pub fn finished_media_duration_ms(&self, id: usize, url: &str) -> Option<u64> {
+        let runtime = &self.js_runtime;
+        let queue = runtime.media.borrow();
+        let store = queue.store.borrow();
+        let source = store.sources.iter().find(|s| s.ended
+            && s.url.as_deref() == Some(url)
+            && s.node.and_then(|key| runtime.resolve_style_node(key)) == Some(id))?;
+        let mut end = u64::MAX;
+        for track in &source.tracks {
+            end = end.min((track.range_end? * 1000. + 0.5) as u64);
+        }
+        (end != u64::MAX && end > 0).then_some(end)
     }
 
     pub fn media_snapshot(&self, id: usize, url: &str, wait: bool) -> MediaInput {
@@ -1276,5 +1296,14 @@ mod indexed_tests {
         let MediaInput::Ready { growing: Some(info), .. } = page.media_snapshot(id, &url, false)
             else { panic!("waiting for the final fragment") };
         assert_eq!((info.video_size, info.buffered_ms), (0, 4000));
+        assert_eq!(page.finished_media_duration_ms(id, &url), None);
+        page.execute_js(&["s.duration=800; s.endOfStream()".into()]);
+        assert_eq!(page.finished_media_duration_ms(id, &url), Some(4000));
+        page.execute_js(&["v.currentTime=20".into()]);
+        assert_eq!(page.take_video_seek_before(id, Some(3500)), None);
+        page.run_timers_with_budget(5, 8);
+        page.execute_js(&["v.src=URL.createObjectURL(new MediaSource()); console.log(v.seeking)".into()]);
+        assert_eq!(page.take_video_seek(id), None);
+        assert!(page.js_console().join(" ").ends_with("false"));
     }
 }
