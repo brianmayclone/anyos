@@ -9,6 +9,8 @@ pub mod capabilities;
 pub(crate) mod cleanup;
 pub mod context;
 pub mod cpu_monitor;
+#[cfg(target_arch = "x86_64")]
+pub mod debug;
 pub mod crash_info;
 pub mod dll;
 pub mod env;

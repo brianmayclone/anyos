@@ -564,23 +564,10 @@ pub(crate) fn dispatch_inner(
         SYS_MONITOR_MODES => handlers::sys_monitor_modes(arg1 as u32, arg2, arg3 as u32),
 
         // Debug / trace (anyTrace)
-        SYS_DEBUG_ATTACH => handlers::sys_debug_attach(arg1 as u32),
-        SYS_DEBUG_DETACH => handlers::sys_debug_detach(arg1 as u32),
-        SYS_DEBUG_SUSPEND => handlers::sys_debug_suspend(arg1 as u32),
-        SYS_DEBUG_RESUME => handlers::sys_debug_resume(arg1 as u32),
-        SYS_DEBUG_GET_REGS => handlers::sys_debug_get_regs(arg1 as u32, arg2 as u32, arg3 as u32),
-        SYS_DEBUG_SET_REGS => handlers::sys_debug_set_regs(arg1 as u32, arg2, arg3 as u32),
-        SYS_DEBUG_READ_MEM => {
-            handlers::sys_debug_read_mem(arg1 as u32, arg2 as u32, arg3 as u32, arg4)
+        #[cfg(target_arch = "x86_64")]
+        SYS_DEBUG_ATTACH..=SYS_DEBUG_WAIT_EVENT | SYS_DEBUG_THREADS..=SYS_DEBUG_SET_FPU => {
+            handlers::sys_debug(syscall_num, arg1 as u32, arg2, arg3, arg4)
         }
-        SYS_DEBUG_WRITE_MEM => {
-            handlers::sys_debug_write_mem(arg1 as u32, arg2 as u32, arg3 as u32, arg4)
-        }
-        SYS_DEBUG_SET_BREAKPOINT => handlers::sys_debug_set_breakpoint(arg1 as u32, arg2 as u32),
-        SYS_DEBUG_CLR_BREAKPOINT => handlers::sys_debug_clr_breakpoint(arg1 as u32, arg2 as u32),
-        SYS_DEBUG_SINGLE_STEP => handlers::sys_debug_single_step(arg1 as u32),
-        SYS_DEBUG_GET_MEM_MAP => handlers::sys_debug_get_mem_map(arg1 as u32, arg2, arg3 as u32),
-        SYS_DEBUG_WAIT_EVENT => handlers::sys_debug_wait_event(arg1 as u32, arg2, arg3 as u32),
         SYS_THREAD_INFO_EX => handlers::sys_thread_info_ex(arg1 as u32, arg2, arg3 as u32),
 
         // Hardware virtualization (VT-x / AMD-V)
@@ -746,13 +733,20 @@ pub(crate) fn dispatch_inner(
 pub extern "C" fn syscall_dispatch_64(regs: &mut SyscallRegs) -> u64 {
     #[cfg(target_arch = "x86_64")]
     crate::task::scheduler::stop_retired_user_thread();
+    #[cfg(target_arch = "x86_64")]
+    crate::task::debug::before_syscall(&mut regs.rflags);
     let result = dispatch_user_syscall(regs);
     crate::task::scheduler::affinity::user_boundary();
     #[cfg(target_arch = "x86_64")]
     {
         crate::memory::virtual_mem::finish_cow_writes();
         crate::task::scheduler::stop_retired_user_thread();
+        // Last: signals and restarted calls have set the registers by now.
+        let result = crate::task::debug::after_syscall(regs, result);
+        crate::task::scheduler::stop_retired_user_thread();
+        result
     }
+    #[cfg(not(target_arch = "x86_64"))]
     result
 }
 

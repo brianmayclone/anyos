@@ -62,6 +62,6 @@ impl RegistersView {
 fn regs_to_array(r: &DebugRegs) -> [u64; 19] {
     [
         r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.r8, r.r9, r.r10, r.r11, r.r12, r.r13,
-        r.r14, r.r15, r.rsp, r.rip, r.rflags, r.cr3,
+        r.r14, r.r15, r.rsp, r.rip, r.rflags, r.fs_base,
     ]
 }

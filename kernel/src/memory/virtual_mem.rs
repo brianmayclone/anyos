@@ -1705,6 +1705,7 @@ pub const PTE_COW: u64 = 1 << 10;
 /// private-file index. Never transfer this bit onto a writable copy.
 const PTE_FILE_COW: u64 = 1 << 55;
 pub(crate) mod file_cow;
+pub(crate) mod debug_access;
 /// A genuinely read-only user mapping (for example ELF text). Share and
 /// account it like writable data but never grant it write access on a fault.
 const PTE_COW_READONLY: u64 = 1 << 11;
@@ -2718,6 +2719,7 @@ fn clone_user_page_directory_inner(
         destroy_user_page_directory(child_pd);
         return None;
     }
+    crate::task::debug::forked(parent_pd, child_pd);
     Some(child_pd)
 }
 
@@ -2930,6 +2932,7 @@ pub(crate) fn set_range_flags_in_pd(
 /// bounded frame batches. A teardown never enables IRQs for its caller.
 pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
     debug_assert_ne!(current_cr3() & ADDR_MASK, pml4_phys.as_u64());
+    crate::task::debug::space_released(pml4_phys);
     crate::drivers::gpu::release_process(pml4_phys.as_u64());
     crate::arch::x86::virt::release_process(pml4_phys.as_u64());
     let mut batch = physical::FrameRelease::new();

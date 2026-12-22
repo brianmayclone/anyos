@@ -787,7 +787,11 @@ fn last_syscall_diag(cpu: usize) -> (u32, &'static str, &'static str) {
     }
 }
 
-fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
+fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) -> bool {
+    let rip = frame.rip;
+    if frame.int_no != 3 && crate::task::debug::fault(frame, rip) {
+        return true;
+    }
     let tid = crate::task::scheduler::debug_current_tid();
     // TID 0 = idle context
     if tid == 0 {
@@ -1393,21 +1397,12 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 return;
             }
 
-            // Not a watchpoint — check for debug-attached thread (anyTrace)
+            // Not a watchpoint — check for a debugger
             if is_user_mode {
-                if crate::task::scheduler::is_debug_attached_current() {
-                    // Single-step completed on a debug-attached thread.
-                    // Suspend the thread and notify the debugger.
-                    let tid = crate::task::scheduler::debug_current_tid();
-                    unsafe {
-                        core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
-                    }
-                    crate::task::scheduler::debug_auto_suspend(
-                        tid,
-                        crate::task::scheduler::DEBUG_EVENT_SINGLE_STEP,
-                        frame.rip,
-                    );
-                    crate::task::scheduler::schedule();
+                unsafe {
+                    core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
+                }
+                if crate::task::debug::stepped(frame) {
                     return;
                 }
                 if try_kill_faulting_thread(129, frame) {
@@ -1422,26 +1417,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             return;
         }
         3 => {
-            // #BP Breakpoint (INT3) — check for debug-attached thread (anyTrace)
+            // #BP Breakpoint (INT3) — check for a debugger
             if is_user_mode {
-                if crate::task::scheduler::is_debug_attached_current() {
-                    // INT3 hit on a debug-attached thread.
-                    // RIP points to the byte AFTER INT3 (INT3 = 1 byte opcode 0xCC).
-                    // Adjust RIP back by 1 so the debugger sees the breakpoint address.
-                    let bp_addr = frame.rip - 1;
-                    let tid = crate::task::scheduler::debug_current_tid();
-                    // Adjust the saved RIP in the interrupt frame so the thread resumes
-                    // at the breakpoint address (after the debugger restores the original byte).
-                    let frame_mut = frame as *const InterruptFrame as *mut InterruptFrame;
-                    unsafe {
-                        (*frame_mut).rip = bp_addr;
-                    }
-                    crate::task::scheduler::debug_auto_suspend(
-                        tid,
-                        crate::task::scheduler::DEBUG_EVENT_BREAKPOINT,
-                        bp_addr,
-                    );
-                    crate::task::scheduler::schedule();
+                if crate::task::debug::breakpoint(frame) {
                     return;
                 }
                 // Not debug-attached — kill the thread (unexpected INT3)
@@ -1462,6 +1440,10 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         6 => {
             let dbg_tid = crate::task::scheduler::debug_current_tid();
             if is_user_mode {
+                let rip = frame.rip;
+                if crate::task::debug::fault(frame, rip) {
+                    return;
+                }
                 if crate::syscall::handlers::deliver_linux_invalid_opcode(frame) {
                     return;
                 }
@@ -1948,6 +1930,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                         }
                     }
                 }
+                if crate::task::debug::fault(frame, cr2) {
+                    return;
+                }
                 // Only after demand paging and ATL have declined the fault.
                 if frame.cs == 0x1b && crate::syscall::windows::access32::deliver(frame, cr2).is_some() {
                     return;
@@ -2243,7 +2228,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
 /// handler, since handlers like the scheduler may context-switch and
 /// never return.
 #[no_mangle]
-pub extern "C" fn irq_handler(frame: &InterruptFrame) {
+pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
     let irq = (frame.int_no - 32) as u8;
 
     // Retain the interrupted privilege level through legacy IRQ dispatch,
@@ -2454,5 +2439,6 @@ pub extern "C" fn irq_handler(frame: &InterruptFrame) {
     if frame.cs & 3 == 3 {
         crate::task::scheduler::affinity::user_boundary();
         crate::task::scheduler::stop_retired_user_thread();
+        crate::task::debug::after_interrupt(frame, false);
     }
 }

@@ -1172,14 +1172,24 @@ impl LxeStream {
         }
     }
 
+    /// Wait for Linux programs that descend from this thread.
     pub fn listen(path: &str) -> Result<Self, i32> {
+        Self::listen_for(path, 0)
+    }
+
+    /// Wait for Linux programs that this process or its parent has started.
+    pub fn listen_for_siblings(path: &str) -> Result<Self, i32> {
+        Self::listen_for(path, 1)
+    }
+
+    fn listen_for(path: &str, family: u64) -> Result<Self, i32> {
         if !path.starts_with('/') || path.len() > 107 || path.as_bytes().contains(&0) {
             return Err(-22);
         }
         let mut addr = [0u8; 110];
         addr[0] = 1; // AF_UNIX
         addr[2..2 + path.len()].copy_from_slice(path.as_bytes());
-        let fd = syscall4(SYS_LXE_UNIX, 0, 0, addr.as_ptr() as u64, 3 + path.len() as u64) as i32;
+        let fd = syscall4(SYS_LXE_UNIX, 0, family, addr.as_ptr() as u64, 3 + path.len() as u64) as i32;
         if fd < 0 { Err(fd) } else { Ok(Self(fd as u32)) }
     }
 

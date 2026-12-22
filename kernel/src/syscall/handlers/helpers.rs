@@ -103,6 +103,18 @@ pub(crate) fn is_user_range_accessible(ptr: u64, len: u64) -> bool {
     true
 }
 
+/// Bring the page of `addr` into the current address space, for a debugger.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn fault_in(addr: u64) {
+    if !is_user_range_accessible(addr, 1)
+        && crate::memory::user_vmap::fault_diag::DLL_RANGE.contains(&addr)
+    {
+        let saved = crate::arch::hal::save_and_disable_interrupts();
+        crate::task::dll::handle_dll_demand_page(addr);
+        crate::arch::hal::restore_interrupt_state(saved);
+    }
+}
+
 /// Copy a bounded byte slice from user memory into kernel-owned storage.
 ///
 /// Returns `None` if the pointer is invalid, unmapped, or the requested length

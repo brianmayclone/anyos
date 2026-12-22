@@ -325,6 +325,10 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_DEBUG_SINGLE_STEP
         | syscall::SYS_DEBUG_GET_MEM_MAP
         | syscall::SYS_DEBUG_WAIT_EVENT
+        | syscall::SYS_DEBUG_THREADS
+        | syscall::SYS_DEBUG_GET_FPU
+        | syscall::SYS_DEBUG_AWAIT
+        | syscall::SYS_DEBUG_SET_FPU
         | syscall::SYS_THREAD_INFO_EX => CAP_DEBUG,
 
         // Hardware virtualization — all VM/vCPU syscalls require CAP_HYPERVISOR.

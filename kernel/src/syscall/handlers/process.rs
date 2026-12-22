@@ -894,6 +894,9 @@ pub fn sys_try_waitpid(tid: u32) -> u32 {
 /// Sentinel return value from sys_spawn: the .app needs a permission dialog first.
 const PERM_NEEDED: u32 = u32::MAX - 2;
 
+/// Instead of a pipe: pass on the input and output of the caller.
+const INHERIT_STDIO: u32 = u32::MAX;
+
 fn create_spawn_stdio(
     stdout_pipe: u32,
     stdin_pipe: u32,
@@ -931,7 +934,7 @@ fn destroy_created_spawn_stdio(stdio: crate::task::loader::SpawnStdio, created_p
 }
 
 /// sys_spawn - Spawn a new process from a filesystem path.
-/// arg1=path_ptr, arg2=stdout_pipe_id (0=none), arg3=args_ptr (0=none), arg4=stdin_pipe_id (0=none)
+/// arg1=path_ptr, arg2=stdout_pipe_id (0=none, u32::MAX=input and output of the caller), arg3=args_ptr (0=none), arg4=stdin_pipe_id (0=none)
 /// Returns TID, u32::MAX on error, or PERM_NEEDED if a permission dialog is required.
 pub fn sys_spawn(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32) -> u32 {
     spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, true)
@@ -1073,7 +1076,15 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         None
     };
 
-    let (stdio, created_pty) = if terminal {
+    let (stdio, created_pty) = if terminal && stdout_pipe == INHERIT_STDIO {
+        // The child talks to the same terminal or pipes as its parent.
+        let stdio = crate::task::loader::SpawnStdio {
+            stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
+            stdin_pipe: crate::task::scheduler::current_thread_stdin_pipe(),
+            pty_id: crate::task::scheduler::current_thread_pty_id(),
+        };
+        (stdio, false)
+    } else if terminal {
         create_spawn_stdio(stdout_pipe, stdin_pipe, false)
     } else {
         (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id: 0 }, false)

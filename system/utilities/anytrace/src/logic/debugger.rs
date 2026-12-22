@@ -19,6 +19,8 @@ pub struct DebugSession {
     pub state: SessionState,
     pub regs: DebugRegs,
     pub last_event: Option<DebugEvent>,
+    /// Breakpoint that a step has lifted for a moment.
+    restore: Option<u64>,
 }
 
 impl DebugSession {
@@ -29,6 +31,7 @@ impl DebugSession {
             state: SessionState::Detached,
             regs: DebugRegs::default(),
             last_event: None,
+            restore: None,
         }
     }
 
@@ -37,14 +40,41 @@ impl DebugSession {
         if self.state != SessionState::Detached {
             self.detach();
         }
-        if debug::attach(tid) {
-            self.target_tid = tid;
+        if let Some(leader) = debug::attach(tid) {
+            self.target_tid = leader;
+            let mut event = DebugEvent::default();
+            debug::wait_event(leader, &mut event, 1000);
             self.state = SessionState::Suspended;
             self.refresh_regs();
             true
         } else {
             false
         }
+    }
+
+    /// Put a lifted breakpoint back. True if the event leaves the target stopped.
+    fn settle(&mut self, event: u32) -> bool {
+        let stopped = event != 0 && event != u32::MAX && event != debug::EVENT_EXIT;
+        if stopped {
+            if let Some(addr) = self.restore.take() {
+                debug::set_breakpoint(self.target_tid, addr);
+            }
+        }
+        stopped
+    }
+
+    /// Run the instruction below a breakpoint, or it would hit again at once.
+    fn step_off_breakpoint(&mut self) {
+        let here = self.regs.rip;
+        if !debug::clear_breakpoint(self.target_tid, here) {
+            return;
+        }
+        let mut event = DebugEvent::default();
+        // Alone, so that no other thread passes the breakpoint meanwhile.
+        if debug::single_step(self.target_tid, debug::ONLY) {
+            debug::wait_event(self.target_tid, &mut event, 1000);
+        }
+        debug::set_breakpoint(self.target_tid, here);
     }
 
     /// Detach from the current target.
@@ -63,6 +93,8 @@ impl DebugSession {
             return false;
         }
         if debug::suspend(self.target_tid) {
+            let mut event = DebugEvent::default();
+            debug::wait_event(self.target_tid, &mut event, 1000);
             self.state = SessionState::Suspended;
             self.refresh_regs();
             true
@@ -76,7 +108,8 @@ impl DebugSession {
         if self.state != SessionState::Suspended {
             return false;
         }
-        if debug::resume(self.target_tid) {
+        self.step_off_breakpoint();
+        if debug::resume(self.target_tid, 0) {
             self.state = SessionState::Running;
             true
         } else {
@@ -89,7 +122,11 @@ impl DebugSession {
         if self.state != SessionState::Suspended {
             return false;
         }
-        if debug::single_step(self.target_tid) {
+        let here = self.regs.rip;
+        let set = debug::clear_breakpoint(self.target_tid, here);
+        let stepped = debug::single_step(self.target_tid, 0);
+        self.restore = set.then_some(here);
+        if stepped {
             self.state = SessionState::Running;
             true
         } else {
@@ -118,10 +155,10 @@ impl DebugSession {
             return false;
         }
         let mut event = DebugEvent::default();
-        let etype = debug::wait_event(self.target_tid, &mut event);
-        if etype != 0 {
+        let etype = debug::wait_event(self.target_tid, &mut event, 0);
+        if etype != 0 && etype != u32::MAX {
             self.last_event = Some(event);
-            if etype == debug::EVENT_BREAKPOINT || etype == debug::EVENT_SINGLE_STEP {
+            if self.settle(etype) {
                 self.state = SessionState::Suspended;
                 self.refresh_regs();
             }

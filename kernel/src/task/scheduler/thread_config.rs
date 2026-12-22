@@ -447,7 +447,7 @@ pub(crate) fn linux_parent_process_id() -> u32 {
     leader_tid(sched, parent)
 }
 
-fn leader_tid(sched: &super::Scheduler, idx: usize) -> u32 {
+pub(super) fn leader_tid(sched: &super::Scheduler, idx: usize) -> u32 {
     let me = &sched.threads[idx];
     if me.pd_shared && me.page_directory.is_some() {
         if let Some(leader) = sched.threads.iter().find(|t| {

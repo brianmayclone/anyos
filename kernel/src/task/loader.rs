@@ -1500,6 +1500,7 @@ pub(crate) extern "C" fn user_thread_trampoline() {
     let _ = user_lr;
     #[cfg(target_arch = "x86_64")]
     unsafe {
+        crate::task::debug::program_start(entry);
         jump_to_user_mode(entry, user_stack);
     }
     #[cfg(target_arch = "aarch64")]

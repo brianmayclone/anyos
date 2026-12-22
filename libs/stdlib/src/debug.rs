@@ -1,28 +1,33 @@
-//! Debug / trace API for anyTrace.
+//! Debugging of other processes. Everything here needs `CAP_DEBUG`.
 //!
-//! Provides userspace wrappers for the debug syscalls (300-313).
-//! All functions require `CAP_DEBUG`.
+//! A debugger controls a whole process, named by any of its threads. All
+//! threads stop together. A thread in a system call finishes it first.
 
 use crate::raw::*;
 
-// ---- Debug event types ----
-
-/// Thread hit a software breakpoint (INT3).
+/// A breakpoint of the debugger. `rip` is its address.
 pub const EVENT_BREAKPOINT: u32 = 1;
-/// Thread completed a single-step (#DB with TF).
+/// One instruction, or one system call, is done.
 pub const EVENT_SINGLE_STEP: u32 = 2;
-/// Thread exited while debug-attached.
+/// The process is gone. `code` is its exit status, `u64::MAX` if unknown.
 pub const EVENT_EXIT: u32 = 3;
+/// A new program is about to run its first instruction.
+pub const EVENT_PROGRAM: u32 = 4;
+/// The stop that `suspend` or `attach` asked for.
+pub const EVENT_PAUSED: u32 = 5;
+/// An exception. `code` is the x86 vector, `addr` what it is about.
+pub const EVENT_FAULT: u32 = 6;
+/// A breakpoint instruction in the program itself.
+pub const EVENT_TRAP: u32 = 7;
 
-// ---- Types ----
+/// Resume only the named thread.
+pub const ONLY: u32 = 1;
+/// Retry after a fault instead of handing it to the program.
+pub const DISCARD_FAULT: u32 = 2;
 
-/// CPU register state (160 bytes = 20 x u64).
-///
-/// Layout matches `CpuContext` in the kernel (first 160 bytes):
-///   rax, rbx, rcx, rdx, rsi, rdi, rbp, r8, r9, r10, r11, r12, r13, r14, r15,
-///   rsp, rip, rflags, cr3
+/// Registers of a thread in user mode.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct DebugRegs {
     pub rax: u64,
     pub rbx: u64,
@@ -42,45 +47,27 @@ pub struct DebugRegs {
     pub rsp: u64,
     pub rip: u64,
     pub rflags: u64,
-    pub cr3: u64,
-    _reserved: u64,
+    pub cs: u64,
+    pub ss: u64,
+    pub fs_base: u64,
+    pub gs_base: u64,
 }
 
-impl Default for DebugRegs {
-    fn default() -> Self {
-        Self {
-            rax: 0,
-            rbx: 0,
-            rcx: 0,
-            rdx: 0,
-            rsi: 0,
-            rdi: 0,
-            rbp: 0,
-            r8: 0,
-            r9: 0,
-            r10: 0,
-            r11: 0,
-            r12: 0,
-            r13: 0,
-            r14: 0,
-            r15: 0,
-            rsp: 0,
-            rip: 0,
-            rflags: 0,
-            cr3: 0,
-            _reserved: 0,
-        }
-    }
-}
-
-/// Debug event received from the kernel.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DebugEvent {
-    /// Event type: `EVENT_BREAKPOINT`, `EVENT_SINGLE_STEP`, or `EVENT_EXIT`.
     pub event_type: u32,
-    /// Address associated with the event (RIP at breakpoint/step, exit code for exit).
+    pub tid: u32,
     pub addr: u64,
+    pub code: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ThreadState {
+    Running,
+    Stopped,
+    /// In a system call. Its registers can be read, not changed.
+    Waiting,
 }
 
 /// A contiguous region in the target's virtual address space.
@@ -129,127 +116,114 @@ impl Default for ThreadInfoEx {
 
 // ---- API ----
 
-/// Attach to a running thread as debugger.
-///
-/// The target thread is suspended. Returns `true` on success.
-pub fn attach(tid: u32) -> bool {
-    syscall1(SYS_DEBUG_ATTACH, tid as u64) == 0
+/// Take control of the process of `tid` and ask it to stop. The stop is
+/// reported as `EVENT_PAUSED`. Returns the first thread of the process.
+pub fn attach(tid: u32) -> Option<u32> {
+    let leader = syscall1(SYS_DEBUG_ATTACH, tid as u64);
+    (leader != u32::MAX).then_some(leader)
 }
 
-/// Detach from a previously attached thread.
-///
-/// All breakpoints are removed and the thread resumes.
+/// Take control of the next program that a child of this process starts, or
+/// a child of that one. An empty `name` stands for any program. It stops
+/// before its first instruction and reports `EVENT_PROGRAM`.
+pub fn await_program(name: &str, linux: bool) -> bool {
+    syscall4(SYS_DEBUG_AWAIT, 0, name.as_ptr() as u64, name.len() as u64, linux as u64) == 0
+}
+
+/// The program that `await_program` has caught.
+pub fn awaited() -> Option<u32> {
+    let tid = syscall4(SYS_DEBUG_AWAIT, 1, 0, 0, 0);
+    (tid != 0 && tid != u32::MAX).then_some(tid)
+}
+
+/// Remove all breakpoints and let the process run on its own.
 pub fn detach(tid: u32) -> bool {
     syscall1(SYS_DEBUG_DETACH, tid as u64) == 0
 }
 
-/// Suspend a debug-attached thread.
 pub fn suspend(tid: u32) -> bool {
     syscall1(SYS_DEBUG_SUSPEND, tid as u64) == 0
 }
 
-/// Resume a suspended debug-attached thread.
-pub fn resume(tid: u32) -> bool {
-    syscall1(SYS_DEBUG_RESUME, tid as u64) == 0
+/// Let the process run. `flags`: `ONLY`, `DISCARD_FAULT`.
+pub fn resume(tid: u32, flags: u32) -> bool {
+    syscall2(SYS_DEBUG_RESUME, tid as u64, flags as u64) == 0
 }
 
-/// Read the target thread's register state.
-///
-/// Returns `true` if registers were read successfully.
+/// Like `resume`, but thread `tid` stops after one instruction.
+pub fn single_step(tid: u32, flags: u32) -> bool {
+    syscall2(SYS_DEBUG_SINGLE_STEP, tid as u64, flags as u64) == 0
+}
+
 pub fn get_regs(tid: u32, regs: &mut DebugRegs) -> bool {
-    let buf = regs as *mut DebugRegs as u64;
-    let size = core::mem::size_of::<DebugRegs>() as u32;
-    let ret = syscall3(SYS_DEBUG_GET_REGS, tid as u64, buf, size as u64);
-    ret != u32::MAX
+    syscall2(SYS_DEBUG_GET_REGS, tid as u64, regs as *mut DebugRegs as u64) != u32::MAX
 }
 
-/// Write register state to the target thread.
-///
-/// The kernel validates RIP/RSP (must be in user-space) and masks RFLAGS.
+/// Segments and system flags are left as they are.
 pub fn set_regs(tid: u32, regs: &DebugRegs) -> bool {
-    let buf = regs as *const DebugRegs as u64;
-    let size = core::mem::size_of::<DebugRegs>() as u32;
-    syscall3(SYS_DEBUG_SET_REGS, tid as u64, buf, size as u64) == 0
+    syscall2(SYS_DEBUG_SET_REGS, tid as u64, regs as *const DebugRegs as u64) == 0
 }
 
-/// Read memory from the target thread's address space.
-///
-/// Returns the number of bytes read, or 0 on error.
+/// x87 and SSE registers in the layout of FXSAVE.
+pub fn get_fpu(tid: u32, state: &mut [u8; 512]) -> bool {
+    syscall2(SYS_DEBUG_GET_FPU, tid as u64, state.as_mut_ptr() as u64) != u32::MAX
+}
+
+/// Only for a stopped thread.
+pub fn set_fpu(tid: u32, state: &[u8; 512]) -> bool {
+    syscall2(SYS_DEBUG_SET_FPU, tid as u64, state.as_ptr() as u64) == 0
+}
+
+/// Returns how many bytes could be read, at most 64 KiB in one call.
 pub fn read_mem(tid: u32, addr: u64, buf: &mut [u8]) -> usize {
-    let len = buf.len().min(4096) as u32;
-    let ret = syscall4(
-        SYS_DEBUG_READ_MEM,
-        tid as u64,
-        addr,
-        len as u64,
-        buf.as_mut_ptr() as u64,
-    );
-    if ret == u32::MAX {
-        0
-    } else {
-        ret as usize
+    match syscall4(SYS_DEBUG_READ_MEM, tid as u64, addr, buf.len() as u64, buf.as_mut_ptr() as u64) {
+        u32::MAX => 0,
+        n => n as usize,
     }
 }
 
-/// Write memory into the target thread's address space.
-///
-/// Returns the number of bytes written, or 0 on error.
+/// Also writes to program code. Returns how many bytes were written.
 pub fn write_mem(tid: u32, addr: u64, data: &[u8]) -> usize {
-    let len = data.len().min(256) as u32;
-    let ret = syscall4(
-        SYS_DEBUG_WRITE_MEM,
-        tid as u64,
-        addr,
-        len as u64,
-        data.as_ptr() as u64,
-    );
-    if ret == u32::MAX {
-        0
-    } else {
-        ret as usize
+    match syscall4(SYS_DEBUG_WRITE_MEM, tid as u64, addr, data.len() as u64, data.as_ptr() as u64) {
+        u32::MAX => 0,
+        n => n as usize,
     }
 }
 
-/// Set a software breakpoint (INT3) at the given address.
 pub fn set_breakpoint(tid: u32, addr: u64) -> bool {
     syscall2(SYS_DEBUG_SET_BREAKPOINT, tid as u64, addr) == 0
 }
 
-/// Clear a software breakpoint, restoring the original byte.
 pub fn clear_breakpoint(tid: u32, addr: u64) -> bool {
     syscall2(SYS_DEBUG_CLR_BREAKPOINT, tid as u64, addr) == 0
 }
 
-/// Single-step: execute one instruction and suspend.
-///
-/// This sets RFLAGS.TF and resumes the thread. After one instruction,
-/// the CPU triggers #DB and the thread is auto-suspended with a
-/// `EVENT_SINGLE_STEP` event.
-pub fn single_step(tid: u32) -> bool {
-    syscall1(SYS_DEBUG_SINGLE_STEP, tid as u64) == 0
+/// Wait up to `timeout` ms for something to happen. Returns the event type,
+/// 0 if nothing did, `u32::MAX` if this process is not being debugged.
+pub fn wait_event(tid: u32, event: &mut DebugEvent, timeout: u32) -> u32 {
+    syscall3(SYS_DEBUG_WAIT_EVENT, tid as u64, event as *mut DebugEvent as u64, timeout as u64)
 }
 
-/// Poll for a debug event on the target thread.
-///
-/// Non-blocking. Returns the event type (1=breakpoint, 2=single-step, 3=exit)
-/// or 0 if no event is pending.
-pub fn wait_event(tid: u32, event: &mut DebugEvent) -> u32 {
-    let buf = event as *mut DebugEvent as u64;
-    let size = core::mem::size_of::<DebugEvent>() as u32;
-    syscall3(SYS_DEBUG_WAIT_EVENT, tid as u64, buf, size as u64)
+pub fn threads(tid: u32) -> alloc::vec::Vec<(u32, ThreadState)> {
+    let mut buf = alloc::vec![[0u32; 2]; 256];
+    let n = syscall3(SYS_DEBUG_THREADS, tid as u64, buf.as_mut_ptr() as u64, (buf.len() * 8) as u64);
+    if n == u32::MAX {
+        return alloc::vec::Vec::new();
+    }
+    let state = |s| match s {
+        1 => ThreadState::Stopped,
+        2 => ThreadState::Waiting,
+        _ => ThreadState::Running,
+    };
+    buf[..(n as usize).min(256)].iter().map(|t| (t[0], state(t[1]))).collect()
 }
 
-/// Get the target thread's virtual memory map.
-///
 /// Returns the number of regions written to the buffer.
 pub fn get_memory_map(tid: u32, regions: &mut [MemoryRegion]) -> usize {
-    let buf = regions.as_mut_ptr() as u64;
-    let size = (regions.len() * core::mem::size_of::<MemoryRegion>()) as u32;
-    let ret = syscall3(SYS_DEBUG_GET_MEM_MAP, tid as u64, buf, size as u64);
-    if ret == u32::MAX {
-        0
-    } else {
-        ret as usize
+    let size = core::mem::size_of_val(regions) as u64;
+    match syscall3(SYS_DEBUG_GET_MEM_MAP, tid as u64, regions.as_mut_ptr() as u64, size) {
+        u32::MAX => 0,
+        n => n as usize,
     }
 }
 

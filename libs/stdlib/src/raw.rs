@@ -318,6 +318,10 @@ pub(crate) const SYS_DEBUG_SINGLE_STEP: u32 = 310;
 pub(crate) const SYS_DEBUG_GET_MEM_MAP: u32 = 311;
 pub(crate) const SYS_DEBUG_WAIT_EVENT: u32 = 312;
 pub(crate) const SYS_THREAD_INFO_EX: u32 = 313;
+pub(crate) const SYS_DEBUG_THREADS: u32 = 316;
+pub(crate) const SYS_DEBUG_GET_FPU: u32 = 317;
+pub(crate) const SYS_DEBUG_AWAIT: u32 = 318;
+pub(crate) const SYS_DEBUG_SET_FPU: u32 = 319;
 
 // Anonymous-pipe / fcntl
 pub(crate) const SYS_PIPE_BYTES_AVAILABLE: u32 = 157;

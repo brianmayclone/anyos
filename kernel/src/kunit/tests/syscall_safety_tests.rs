@@ -16,6 +16,14 @@ pub static SUITE: TestSuite = TestSuite {
     name: "syscall::safety",
     cases: &[
         TestCase {
+            name: "debugger_cannot_leave_user_mode",
+            run: test_debugger_registers,
+        },
+        TestCase {
+            name: "debugger_loses_released_memory",
+            run: test_debugger_space,
+        },
+        TestCase {
             name: "required_cap_never_panics_low",
             run: test_no_panic_low,
         },
@@ -290,4 +298,31 @@ fn test_zero_always_passes(ctx: &mut TestContext) {
             "any thread passes when required == 0",
         );
     }
+}
+
+/// A debugger sets registers of another process. Neither segments, nor
+/// system flags, nor addresses of the kernel may get through.
+/// The next process may get the same page directory.
+fn test_debugger_space(ctx: &mut TestContext) {
+    let space = crate::memory::address::PhysAddr::new(0xFFFF_F000);
+    ctx.expect_true(!crate::task::debug::kunit_space_survives(space), "the session gives up the address space");
+}
+
+fn test_debugger_registers(ctx: &mut TestContext) {
+    use crate::task::debug::{kunit_edit, Regs};
+    let start = Regs { cs: 0x2b, ss: 0x23, rflags: 0x202, rip: 0x1000, rsp: 0x2000, ..Default::default() };
+    let mut regs = start;
+    let evil = Regs { cs: 0x08, ss: 0x10, rflags: u64::MAX, rax: 7, fs_base: u64::MAX, ..start };
+    ctx.expect_true(kunit_edit(&mut regs, &evil), "a valid address is accepted");
+    ctx.expect_eq(regs.rax, 7, "general registers change");
+    ctx.expect_eq((regs.cs, regs.ss, regs.fs_base), (0x2b, 0x23, 0), "segments stay");
+    ctx.expect_eq(regs.rflags, 0x202 | 0xCD5, "only status flags change");
+    let before = regs;
+    for bad in [1 << 47, u64::MAX, 0xFFFF_FFFF_8000_0000] {
+        ctx.expect_true(!kunit_edit(&mut regs, &Regs { rip: bad, ..start }), "kernel code is refused");
+        ctx.expect_true(!kunit_edit(&mut regs, &Regs { rsp: bad, ..start }), "a kernel stack is refused");
+    }
+    ctx.expect_true(regs == before, "a refused change leaves everything alone");
+    let mut compat = Regs { cs: 0x1b, ..start };
+    ctx.expect_true(!kunit_edit(&mut compat, &Regs { rip: 1 << 32, ..start }), "32-bit programs stay below 4 GiB");
 }

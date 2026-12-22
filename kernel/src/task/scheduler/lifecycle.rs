@@ -194,6 +194,8 @@ pub(crate) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
 }
 
 pub(super) fn cleanup_thread_resources(tid: u32) {
+    #[cfg(target_arch = "x86_64")]
+    crate::task::debug::debugger_gone(tid);
     crate::ipc::shared_memory::owner_exited(tid);
     crate::ipc::pipe::cancel_wait(tid);
     crate::syscall::linux::cancel_futex_wait(tid);
@@ -574,6 +576,8 @@ pub fn exit_current(mut code: u32) {
     // block on writeback, and a terminated thread cannot be scheduled again.
     let tid = super::accessors::pinned_current_tid();
     if tid == 0 { return; }
+    #[cfg(target_arch = "x86_64")]
+    crate::task::debug::exiting(code);
     cleanup_thread_resources(tid);
     // Drop this task's device group and mount pins before a waiter can observe its exit.
     // The final namespace drop can free tmpfs pages, so run it outside

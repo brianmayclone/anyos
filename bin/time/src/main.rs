@@ -31,7 +31,6 @@ fn main() {
         }
     }
     let cmd = &raw[..split];
-    let cmd_args = raw[split..].trim_start();
 
     // Resolve cwd for relative path lookup.
     let mut cwd_buf = [0u8; 256];
@@ -45,7 +44,7 @@ fn main() {
     let path = shell::resolve_cmd_path(cmd, cwd);
 
     let start = sys::uptime_ms();
-    let tid = process::spawn(&path, cmd_args);
+    let tid = process::spawn_here(&path, raw);
     if tid == u32::MAX {
         println!("time: failed to start '{}'", cmd);
         return;

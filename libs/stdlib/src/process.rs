@@ -231,6 +231,11 @@ pub fn spawn(path: &str, args: &str) -> u32 {
     spawn_piped(path, args, 0)
 }
 
+/// Like `spawn`, but the child uses the terminal or pipes of this program.
+pub fn spawn_here(path: &str, args: &str) -> u32 {
+    spawn_piped(path, args, u32::MAX)
+}
+
 /// Spawn a Linux x86_64 ELF through lxe.
 pub fn lxe_spawn(path: &str, args: &str) -> u32 {
     spawn_elf(SYS_LXE_SPAWN, path, args, 0, 0)

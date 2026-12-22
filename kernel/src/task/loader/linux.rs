@@ -1047,6 +1047,7 @@ pub fn exec_current_linux_process(
 
     #[cfg(target_arch = "x86_64")]
     unsafe {
+        crate::task::debug::program_start(result.entry);
         jump_to_user_mode(result.entry, result.stack_top)
     }
 

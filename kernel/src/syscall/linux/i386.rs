@@ -18,6 +18,7 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     let args = [frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp]
         .map(|r| r as u32 as u64);
     let call = frame.rax as u32;
+    crate::task::debug::before_syscall(&mut frame.rflags);
     frame.rax = seccomp::check(frame.rax as u32, frame.rip, args, None).unwrap_or_else(|| match frame.rax as u32 {
         119 => handlers::linux_sigreturn32(frame, false),
         173 => handlers::linux_sigreturn32(frame, true),
@@ -26,6 +27,7 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     handlers::deliver_pending_signal_linux32(frame, call);
     crate::memory::virtual_mem::finish_cow_writes();
     scheduler::stop_retired_user_thread();
+    crate::task::debug::after_interrupt(frame, true);
     unsafe { core::arch::asm!("cli", options(nostack)) };
 }
 
