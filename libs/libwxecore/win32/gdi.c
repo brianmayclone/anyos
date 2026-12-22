@@ -40,6 +40,11 @@ u32 WIN(GetSysColor, 4) GetSysColor(int index) {
 // Each GetDC has independent selection and colour state. A serial in the
 // handle prevents a released context from referring to the next occupant.
 enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000, DEFAULT_BITMAP = STOCK + 20 };
+// Save drawing attributes and selections, never the surface or paint lifetime.
+typedef struct {
+    u32 font, brush, pen, bitmap, text, background, dc_brush, dc_pen;
+    int opaque;
+} SavedDC;
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
@@ -47,6 +52,8 @@ typedef struct {
     u32 *local_pixels;
     u32 bitmap, stock_pixel;
     u32 width, height;
+    unsigned depth;
+    SavedDC saved[32];
 } Context;
 static Context contexts[32];
 static u32 dc_serial, dc_lock;
@@ -166,6 +173,11 @@ static int stock_brush(u32 h) {
 static int in_use(u32 h) {
     for (unsigned i = 0; i < 32; ++i) {
         Context *d = contexts + i;
+        for (unsigned j = 0; j < d->depth; j++) {
+            SavedDC *s = &d->saved[j];
+            if (s->font == h || s->brush == h || s->pen == h)
+                return 1;
+        }
         if (d->handle && (d->font == h || d->brush == h || d->pen == h))
             return 1;
     }

@@ -7,6 +7,14 @@
 u32 wxe_create_bitmap(u32 w, u32 h);
 int wxe_bind_bitmap(u32 dc, u32 old, u32 next, u32 **pixels, u32 *width, u32 *height);
 
+// A saved selection still belongs to this DC. Keep its binding until
+// the last referencing level and active selection have both gone away.
+static int saved_bitmap(Context *d, u32 h) {
+    for (unsigned i = 0; i < d->depth; ++i)
+        if (d->saved[i].bitmap == h) return 1;
+    return 0;
+}
+
 static u32 select_bitmap(Context *d, u32 bitmap) {
     u32 old = d->bitmap;
     if (!old) {
@@ -14,7 +22,7 @@ static u32 select_bitmap(Context *d, u32 bitmap) {
         return 0;
     }
     if (old == bitmap) return old;
-    if (!wxe_bind_bitmap(d->handle, old == DEFAULT_BITMAP ? 0 : old,
+    if (!wxe_bind_bitmap(d->handle, old == DEFAULT_BITMAP || saved_bitmap(d, old) ? 0 : old,
                          bitmap == DEFAULT_BITMAP ? 0 : bitmap,
                          &d->local_pixels, &d->width, &d->height)) return 0;
     if (bitmap == DEFAULT_BITMAP) {
@@ -23,6 +31,52 @@ static u32 select_bitmap(Context *d, u32 bitmap) {
     }
     d->bitmap = bitmap;
     return old;
+}
+
+static void discard_levels(Context *d, unsigned depth) {
+    while (d->depth > depth) {
+        u32 h = d->saved[--d->depth].bitmap;
+        if (h && h != DEFAULT_BITMAP && h != d->bitmap && !saved_bitmap(d, h))
+            wxe_bind_bitmap(d->handle, h, 0, NULL, NULL, NULL);
+    }
+}
+
+int WIN(SaveDC, 4) SaveDC(u32 dc) {
+    Context *d = context(dc);
+    if (!d) return 0;
+    if (d->depth == sizeof d->saved / sizeof d->saved[0]) {
+        SetLastError(8);
+        return 0;
+    }
+    enter_dc();
+    d->saved[d->depth++] = (SavedDC){d->font, d->brush, d->pen, d->bitmap, d->text,
+                                    d->background, d->dc_brush, d->dc_pen, d->opaque};
+    leave_dc();
+    return d->depth;
+}
+
+int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
+    Context *d = context(dc);
+    if (!d) return 0;
+    unsigned index = level < 0 ? d->depth + (unsigned)level : (unsigned)level - 1;
+    if (index >= d->depth) {
+        SetLastError(87);
+        return 0;
+    }
+    SavedDC s = d->saved[index];
+    if (s.bitmap && !select_bitmap(d, s.bitmap)) return 0;
+    enter_dc();
+    d->font = s.font;
+    d->brush = s.brush;
+    d->pen = s.pen;
+    d->text = s.text;
+    d->background = s.background;
+    d->dc_brush = s.dc_brush;
+    d->dc_pen = s.dc_pen;
+    d->opaque = s.opaque;
+    discard_levels(d, index);
+    leave_dc();
+    return 1;
 }
 
 u32 WIN(CreateCompatibleDC, 4) CreateCompatibleDC(u32 source) {
@@ -50,20 +104,25 @@ int WIN(DeleteDC, 4) DeleteDC(u32 handle) {
     Context *d = context(handle);
     if (!d || !select_bitmap(d, DEFAULT_BITMAP)) return 0;
     enter_dc();
+    discard_levels(d, 0);
     *d = (Context){0};
     leave_dc();
     return 1;
 }
 
 void wxe_release_thread_dcs(void) {
-    // Collect only this exiting thread's memory DCs. DeleteDC unbinds
-    // application-owned bitmaps outside the DC table lock.
+    // Drop display selections (including saved levels) on thread exit.
+    // Memory DCs also need DeleteDC to release their bitmap bindings.
     u32 handles[sizeof contexts / sizeof contexts[0]], tid = current_tid();
     unsigned n = 0;
     enter_dc();
-    for (unsigned i = 0; i < sizeof contexts / sizeof contexts[0]; ++i)
-        if (contexts[i].tid == tid && contexts[i].bitmap)
+    for (unsigned i = 0; i < sizeof contexts / sizeof contexts[0]; ++i) {
+        if (contexts[i].tid != tid) continue;
+        if (contexts[i].bitmap)
             handles[n++] = contexts[i].handle;
+        else
+            contexts[i] = (Context){0};
+    }
     leave_dc();
     while (n) DeleteDC(handles[--n]);
 }
