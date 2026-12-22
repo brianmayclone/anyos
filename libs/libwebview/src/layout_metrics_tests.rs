@@ -1112,6 +1112,46 @@ fn explicit_transparent_fields_leave_parent_visible() {
 }
 
 #[test]
+fn percentage_insets_on_empty_navigation_anchor_resolve_after_layout() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body{margin:0}nav{position:relative;margin-top:80px}
+       a{position:absolute;width:40px;height:40px;left:0;bottom:100%;margin-bottom:8px}
+       </style><body><nav><a id=up href="/up"></a></nav><section id=feed>News</section></body>"#);
+    assert_eq!(rect(&view, "feed").1, 80);
+    assert_eq!(rect(&view, "up"), (0, 32, 40, 40));
+    assert!(view.hit_test_link_viewport(10, 52, 0).is_some());
+    assert!(view.hit_test_link_viewport(10, 84, 0).is_none());
+}
+
+#[test]
+fn news_labels_clamp_before_flex_centering_and_keep_full_dom_text() {
+    fn ellipses(b: &LayoutBox) -> usize {
+        usize::from(b.text.as_deref().is_some_and(|s| s.ends_with('…')))
+            + b.children.iter().map(ellipses).sum::<usize>()
+    }
+    for (css, lines) in [
+        ("display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2", 2),
+        ("display:block;line-clamp:1", 1),
+        ("display:block;-webkit-line-clamp:2", 0),
+        ("display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:none", 0),
+    ] {
+        let mut view = WebView::new_headless(320, 180);
+        view.set_html_no_js(&format!(r#"<style>body{{margin:0}}
+        div{{display:flex;width:110px;height:48px;align-items:center}}
+        span{{font-size:14px;line-height:20px;overflow:hidden;white-space:normal;{css}}}
+        </style><body><div><span id=title>Heute über München und Köln weitere Nachrichten aus der Region</span></div></body>"#));
+        let (_, y, _, h) = rect(&view, "title");
+        if lines > 0 {
+            assert_eq!((y, h), ((48 - lines * 20) / 2, lines * 20), "{css}");
+        } else {
+            assert!(h > 40, "{css} height {h}");
+        }
+        assert_eq!(ellipses(view.layout_root_ref().unwrap()), usize::from(lines > 0), "{css}");
+        assert!(view.dom().unwrap().text_content(0).ends_with("Region"));
+    }
+}
+
+#[test]
 fn narrow_flex_labels_keep_their_anonymous_text_runs() {
     let mut view = WebView::new_headless(300, 180);
     view.set_html_no_js(

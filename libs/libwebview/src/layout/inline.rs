@@ -749,6 +749,22 @@ pub fn layout_inline_content_with_pseudo(
         lines.push(line);
     }
 
+    // Clamp before alignment and flex measurement, so hidden lines do not
+    // displace centered labels or leave interactive fragments behind.
+    if let Some(limit) = child_ids.first()
+        .and_then(|&id| dom.get(id).parent)
+        .and_then(|p| styles.get(p))
+        .filter(|s| !s.legacy_clamp || (s.legacy_box && s.legacy_vertical))
+        .and_then(|s| s.line_clamp)
+    {
+        if lines.len() > limit && lines.iter().all(|l| matches!(l.box_type, BoxType::LineBox)) {
+            lines.truncate(limit);
+            if let Some(last) = lines.last_mut() {
+                ellipsize_line(last, available_width, &mut text_measure_cache);
+            }
+        }
+    }
+
     // 3. Apply text-align: shift children within each line box.
     let line_count = lines.len();
     if text_align != TextAlignVal::Left {
@@ -845,6 +861,40 @@ pub fn layout_inline_content_with_pseudo(
     annotate_text_clip_gradient_runs(&mut lines);
 
     lines
+}
+
+fn ellipsize_line(line: &mut LayoutBox, width: i32, cache: &mut TextMeasureCache) {
+    trim_trailing_collapsible_spaces(line);
+    while let Some(run) = line.children.last_mut() {
+        let Some(text) = &mut run.text else { break };
+        let available = width.saturating_sub(run.x);
+        let mut measure = |s: &str| cache.measure(s, run.font_size, run.custom_font_id,
+            run.bold, run.italic).0;
+        let mark = measure("…");
+        if mark > available {
+            line.children.pop();
+            trim_trailing_collapsible_spaces(line);
+            continue;
+        }
+        // Binary search UTF-8 boundaries, including for a single long word.
+        let s = text.trim_end();
+        let mut left = 0;
+        let mut right = s.len();
+        while left < right {
+            let mut end = left + (right - left).div_ceil(2);
+            while !s.is_char_boundary(end) { end += 1; }
+            if measure(&s[..end]) + mark <= available {
+                left = end;
+            } else {
+                right = end - 1;
+                while !s.is_char_boundary(right) { right -= 1; }
+            }
+        }
+        text.truncate(left);
+        text.push('…');
+        run.width = measure(text);
+        break;
+    }
 }
 
 fn is_text_clip_linear_gradient(bx: &LayoutBox) -> bool {

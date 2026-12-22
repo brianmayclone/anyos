@@ -258,6 +258,9 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "word-break" => Some(Property::WordBreak),
         "overflow-wrap" | "word-wrap" => Some(Property::OverflowWrap),
         "text-overflow" => Some(Property::TextOverflow),
+        "line-clamp" => Some(Property::LineClamp),
+        "-webkit-line-clamp" => Some(Property::WebkitLineClamp),
+        "-webkit-box-orient" => Some(Property::WebkitBoxOrient),
         // Outline
         "outline" => Some(Property::Outline),
         "outline-color" => Some(Property::OutlineColor),

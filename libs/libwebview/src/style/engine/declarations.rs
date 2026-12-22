@@ -90,13 +90,18 @@ pub fn apply_declaration(
     };
     match *property {
         Property::Display => {
+            style.legacy_box = matches!(&decl.value, CssValue::Keyword(k)
+                if matches!(k.as_str(), "-webkit-box" | "-webkit-inline-box"));
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.display = parent.display;
+                    style.legacy_box = parent.legacy_box;
                 }
             } else if let CssValue::Keyword(ref kw) = decl.value {
                 style.display = match kw.as_str() {
                     "block" => Display::Block,
+                    "-webkit-box" => Display::Block,
+                    "-webkit-inline-box" => Display::InlineBlock,
                     "inline" => Display::Inline,
                     "inline-block" => Display::InlineBlock,
                     "list-item" => Display::ListItem,
@@ -1380,6 +1385,22 @@ pub fn apply_declaration(
                     _ => OverflowWrapVal::Normal,
                 };
             }
+        }
+        Property::WebkitBoxOrient => match &decl.value {
+            CssValue::Keyword(k) if k == "vertical" => style.legacy_vertical = true,
+            CssValue::Keyword(k) if k == "horizontal" => style.legacy_vertical = false,
+            CssValue::Inherit => style.legacy_vertical = parent_style.is_some_and(|s| s.legacy_vertical),
+            _ => {}
+        },
+        Property::LineClamp | Property::WebkitLineClamp => {
+            let count = match decl.value {
+                CssValue::Number(n) if n >= 100 && n % 100 == 0 => Some((n / 100) as usize),
+                CssValue::None => None,
+                CssValue::Inherit => parent_style.and_then(|s| s.line_clamp),
+                _ => return,
+            };
+            style.line_clamp = count;
+            style.legacy_clamp = matches!(property, Property::WebkitLineClamp);
         }
         Property::TextOverflow => {
             if let CssValue::Keyword(ref kw) = decl.value {

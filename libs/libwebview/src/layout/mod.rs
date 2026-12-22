@@ -2175,17 +2175,20 @@ fn resolve_absolute_alignment_rec(
                         horizontal_cb_size,
                         true,
                     );
+                    // This is the post-layout pass. Even an empty positioned
+                    // wrapper has a known used height. A percentage of zero
+                    // resolves to zero, which is not the same as auto.
                     let top = resolve_inset(
                         style.top,
                         style.top_calc,
                         vertical_cb_size,
-                        vertical_cb_size > 0,
+                        true,
                     );
                     let bottom = resolve_inset(
                         style.bottom_offset,
                         style.bottom_calc,
                         vertical_cb_size,
-                        vertical_cb_size > 0,
+                        true,
                     );
 
                     // A static wrapper can be empty in normal flow. Its width
