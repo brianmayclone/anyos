@@ -31,6 +31,24 @@ TESTS = {"services": ["tests/drivers/module_services.c"],
          "nvidia-port": ["tests/drivers/nvidia_port.c", "drivers/gpu/nvidia/rm/port.c"]}
 
 
+# Variants of module_live.c, see its FAULT, and the kernel they name
+LIVE = {"live": 0, "keeps-irq": 1, "keeps-thread": 2, "keeps-dma": 3, "keeps-memory": 4, "bad-init": 5, "bad-exit": 6,
+        "other-kernel": 0, "unnamed": 0}
+
+
+def compile_live(work):
+    source = subprocess.run([sys.executable, ROOT / "scripts/with_source.py"], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    modules = []
+    for name, fault in LIVE.items():
+        kernel = {"other-kernel": "0123", "unnamed": None}.get(name, source)
+        modules.append(work / f"{name}.mod")
+        subprocess.run(["clang", *FLAGS, "-I", ROOT / "drivers/module/include", f"-DFAULT={fault}",
+                        f'-DANYOS_MODULE="{name}"', *([f'-DANYOS_KERNEL="{kernel}"'] if kernel else []),
+                        "-c", ROOT / "tests/drivers/module_live.c", "-o", modules[-1]], check=True)
+    return modules
+
+
 def compile_test(work, name):
     objects = []
     for i, source in enumerate(TESTS[name]):
@@ -42,7 +60,8 @@ def compile_test(work, name):
     return module
 
 
-def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=(), sleep=None, bits=64):
+def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=(), sleep=None, bits=64,
+                live=None):
     sysroot = work / "sysroot"
     store = sysroot / "System/Drivers/modules"
     store.mkdir(parents=True)
@@ -50,14 +69,16 @@ def build_image(work, build, modules, files, brightness=None, client=None, root=
     for module in modules:
         (store / (module.stem + ".mod")).write_bytes(module.read_bytes())
     names = "".join(module.stem + "\n" for module in modules)
-    (sysroot / "System/etc/modules.conf").write_text("# test\n" + names)
+    (sysroot / "System/etc/modules.conf").write_text("# test\n" + ("" if live else names))
     console = sysroot / "System/bin/textmode_console"
     console.parent.mkdir()
     subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
                     "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none",
+                    *(["-ffreestanding", "-fno-stack-protector", "-fno-pic", "-mgeneral-regs-only", "-O1"] if live else []),
+                    *(["-DCLOSED"] if live == "closed" else []),
                     *([f"-DBRIGHTNESS={brightness}"] if brightness else []),
                     *([f"-DSLEEP={sleep}"] if sleep else []),
-                    *(["-DLINUX"] if client else []), ROOT / "tests/drivers/idle.S",
+                    *(["-DLINUX"] if client else []), ROOT / "tests/drivers" / ("live_console.c" if live else "idle.S"),
                     "-o", console], check=True)
     if client:
         subprocess.run(["clang", f"--target={'i386' if bits == 32 else 'x86_64'}-linux-gnu", "-static", "-nostdlib", "-ffreestanding",
@@ -103,7 +124,8 @@ def main():
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--module", type=Path, action="append", default=[])
-    parser.add_argument("--test", choices=TESTS, default="services")
+    parser.add_argument("--test", choices=[*TESTS, "live", "closed"], default="services",
+                        help="live loads and unloads at run time, closed tries that without the host's consent")
     parser.add_argument("--file", action="append", default=[], metavar="SOURCE=TARGET")
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
     parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
@@ -124,6 +146,11 @@ def main():
     if not args.module and args.test == "services":
         args.device += ["edu", "pci-testdev,membar=32G"]
         args.client = args.client or ROOT / "tests/drivers/files_client.c"
+    live = args.test if not args.module and args.test in ("live", "closed") else None
+    if live:
+        args.device += ["edu"] * 7
+        args.client = ROOT / "tests/drivers/live_client.c"
+        args.expect = "LIVE-PASS" if live == "closed" else r"CLIENT PASS[\s\S]*LIVE-PASS"
     if args.run:
         if not args.root:
             parser.error("--run needs --root")
@@ -137,9 +164,9 @@ def main():
     args.log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
-        modules = args.module or [compile_test(work, args.test)]
+        modules = args.module or (compile_live(work) if live else [compile_test(work, args.test)])
         image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
-                            args.root, args.run, args.sleep, args.bits)
+                            args.root, args.run, args.sleep, args.bits, live)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
                    "-m", str(args.memory), "-machine", "q35", "-display", "none", "-vga", "std",
                    "-nic", "none", "-no-reboot", "-serial", f"file:{args.log.resolve()}",
@@ -149,6 +176,8 @@ def main():
         if args.shared_memory:
             command[command.index("q35")] = "q35,memory-backend=ram"
             command += ["-object", f"memory-backend-memfd,id=ram,size={args.memory}M,share=on"]
+        if live == "live":
+            command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1"]
         for device in args.device:
             command += ["-device", device]
         for table in args.acpi:
@@ -167,7 +196,7 @@ def main():
                 text = args.log.read_text(errors="replace")
                 if re.search(args.expect, text):
                     result = "PASS"
-                elif re.search("KERNEL PANIC|MODTEST FAIL|CLIENT FAIL|Module [a-z0-9-]+: ", text):
+                elif re.search("KERNEL PANIC|MODTEST FAIL|CLIENT FAIL|LIVE-FAIL" + ("" if live else "|Module [a-z0-9-]+: "), text):
                     result = "FAIL"
                 elif vm.poll() is not None:
                     result = "guest stopped"

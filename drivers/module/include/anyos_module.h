@@ -4,7 +4,7 @@
  * A module is one `ld -r -d` object. It defines `int anyos_module_init(void)`,
  * which runs in its own kernel thread, returns 0 on success and must have
  * released everything it registered before it returns an error. Modules stay
- * loaded until power-off. Functions marked [irq] are safe in interrupts and
+ * loaded until power-off, unless they define anyos_module_exit. Functions marked [irq] are safe in interrupts and
  * with interrupts disabled, all others need a thread that may block. */
 #pragma once
 #include <stddef.h>
@@ -12,8 +12,27 @@
 
 int anyos_module_init(void);
 
+/* Optional. The kernel calls it in a thread to unload the module, when no
+ * program uses its files. It returns 0 after it has stopped its devices, closed
+ * its interrupts, ended its threads and released everything else. Otherwise, or
+ * if something is left, the module stays in memory and cannot be used again. */
+int anyos_module_exit(void);
+
+/* The interface may change with every kernel. ANYOS_KERNEL is the commit that
+ * this file belongs to, as printed by /System/bin/uname -v. A module without
+ * it, or with another one, can only be loaded at start. */
+#ifdef ANYOS_KERNEL
+extern const char anyos_module_kernel[];
+__attribute__((weak, used)) const char anyos_module_kernel[] = ANYOS_KERNEL;
+#endif
+
 /* One line of text without format characters. [irq] */
 void ak_log(const char *text);
+/* With ANYOS_MODULE, the module's name, every line begins with it. [irq] */
+void ak_log_from(const char *module, const char *text);
+#ifdef ANYOS_MODULE
+#define ak_log(text) ak_log_from(ANYOS_MODULE, text)
+#endif
 
 /* Cleared heap memory, aligned to 16 bytes. NULL on failure. [irq] */
 void *ak_alloc(size_t bytes);
@@ -73,7 +92,7 @@ void ak_pci_bars(struct ak_pci *);
 int ak_pci_read(const struct ak_pci *, unsigned offset, unsigned width, uint32_t *);
 int ak_pci_write(const struct ak_pci *, unsigned offset, unsigned width, uint32_t);
 /* One message signalled interrupt, 0 on failure. The handler runs with
- * interrupts disabled. */
+ * interrupts disabled. After ak_irq_close it does not run any more. */
 int ak_irq_open(const struct ak_pci *, void (*handler)(void *), void *arg);
 void ak_irq_close(const struct ak_pci *, int irq);
 

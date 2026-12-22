@@ -1,6 +1,9 @@
 //! Device files of kernel modules: names, open descriptions and mappings.
 //! The Linux system calls on top are in `syscall/linux/module_dev.rs`.
-use super::services::{self, Entry};
+use super::{
+    live::{Kind, Use},
+    services::{self, Entry},
+};
 use crate::{
     fs::fd_table::{FdFlags, FdKind},
     memory::{
@@ -49,6 +52,7 @@ pub struct Device {
     open: Open,
     context: usize,
     ops: &'static Ops,
+    _code: Use,
 }
 static DEVICES: Spinlock<Vec<Arc<Device>>> = Spinlock::new(Vec::new());
 static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -73,6 +77,7 @@ pub(super) unsafe extern "C" fn ak_device_new(
     if !start_late() {
         return 0;
     }
+    let code = Use::of(open as u64, Kind::Device);
     let mut list = DEVICES.lock();
     if list.iter().any(|d| d.path == path) || list.try_reserve(1).is_err() {
         return 0;
@@ -80,7 +85,7 @@ pub(super) unsafe extern "C" fn ak_device_new(
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let path = String::from(path);
     let pci = pci.as_ref().cloned();
-    let device = Arc::new(Device { path, major, minor, mode, pci, id, open, context: context as usize, ops });
+    let device = Arc::new(Device { path, major, minor, mode, pci, id, open, context: context as usize, ops, _code: code });
     list.push(device.clone());
     drop(list);
     crate::fs::vfs::tmpfs::sysfs::appeared(&device);
@@ -101,6 +106,7 @@ struct File {
     ops: &'static Ops,
     file: usize,
     device: Option<Arc<Device>>,
+    code: Use,
 }
 static FILES: Spinlock<Vec<File>> = Spinlock::new(Vec::new());
 
@@ -121,7 +127,7 @@ pub fn release(id: u32) {
     if crate::arch::hal::interrupts_enabled() {
         (gone.ops.close)(gone.file as *mut c_void);
     } else {
-        late(gone.ops.close, gone.file);
+        late(gone.ops.close, gone.file, gone.code);
     }
 }
 
@@ -167,7 +173,7 @@ impl Held {
         let mut context = null_mut();
         match (self.ops.mmap)(self.file(), Arc::as_ptr(&area), offset, bytes, prot, &mut context) {
             0 => {
-                let pair = Box::new((self.ops, context as usize));
+                let pair = Box::new((self.ops, context as usize, Use::of(self.ops as *const Ops as u64, Kind::Mapping)));
                 area.set_context(Box::into_raw(pair) as usize);
                 Ok(area)
             }
@@ -175,18 +181,19 @@ impl Held {
         }
     }
 }
+type Mapped = (&'static Ops, usize, Use);
 fn fault(context: usize, offset: u64) -> bool {
     // SAFETY: set in `area`, freed only after the last mapping is gone.
-    let (ops, context) = unsafe { &*(context as *const (&'static Ops, usize)) };
+    let (ops, context, _) = unsafe { &*(context as *const Mapped) };
     (ops.fault)(*context as *mut c_void, offset) == 0
 }
 fn unmap(context: usize) {
-    let pair = unsafe { Box::from_raw(context as *mut (&'static Ops, usize)) };
-    late(pair.0.unmap, pair.1);
+    let (ops, context, code) = *unsafe { Box::from_raw(context as *mut Mapped) };
+    late(ops.unmap, context, code);
 }
 
 /// A new descriptor of the current process, takes over one reference.
-fn install(ops: &'static Ops, file: usize, device: Option<Arc<Device>>, flags: FdFlags) -> i64 {
+fn install(ops: &'static Ops, file: usize, device: Option<Arc<Device>>, flags: FdFlags, code: Use) -> i64 {
     let id = {
         let mut list = FILES.lock();
         if list.try_reserve(1).is_err() {
@@ -195,7 +202,7 @@ fn install(ops: &'static Ops, file: usize, device: Option<Arc<Device>>, flags: F
             return EMFILE;
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        list.push(File { id, refs: 1, ops, file, device });
+        list.push(File { id, refs: 1, ops, file, device, code });
         id
     };
     let kind = FdKind::LinuxProc { file: MODULE_FD, pid: id, position: 0, mount: 0 };
@@ -208,9 +215,13 @@ fn install(ops: &'static Ops, file: usize, device: Option<Arc<Device>>, flags: F
     }
 }
 pub fn open(device: Arc<Device>, linux_flags: i32, flags: FdFlags) -> i64 {
+    let code = Use::of(device.open as u64, Kind::File);
+    if code.closing() {
+        return ENODEV;
+    }
     let mut file = null_mut();
     match (device.open)(device.context as *mut c_void, linux_flags, &mut file) {
-        0 if !file.is_null() => install(device.ops, file as usize, Some(device), flags),
+        0 if !file.is_null() => install(device.ops, file as usize, Some(device), flags, code),
         0 => ENODEV,
         error => error,
     }
@@ -221,7 +232,8 @@ pub(super) extern "C" fn ak_fd_new(ops: &'static Ops, file: *mut c_void, cloexec
         (ops.close)(file);
         return EMFILE as i32;
     }
-    install(ops, file as usize, None, FdFlags { cloexec: cloexec != 0, nonblock: false }) as i32
+    let code = Use::of(ops as *const Ops as u64, Kind::File);
+    install(ops, file as usize, None, FdFlags { cloexec: cloexec != 0, nonblock: false }, code) as i32
 }
 pub(super) extern "C" fn ak_fd_file(ops: &'static Ops, fd: i32) -> *mut c_void {
     let Some(entry) = scheduler::current_fd_get(fd as u32) else { return null_mut() };
@@ -256,11 +268,11 @@ pub(super) extern "C" fn ak_area_revoke(area: *const Area) {
 // ---- work for a thread that may sleep ----
 
 type Close = extern "C" fn(*mut c_void);
-static LATE: Spinlock<Vec<(Close, usize)>> = Spinlock::new(Vec::new());
+static LATE: Spinlock<Vec<(Close, usize, Use)>> = Spinlock::new(Vec::new());
 static WAKE: AtomicUsize = AtomicUsize::new(0);
 
-fn late(f: Close, arg: usize) {
-    LATE.lock().push((f, arg));
+fn late(f: Close, arg: usize, code: Use) {
+    LATE.lock().push((f, arg, code));
     unsafe { services::ak_up(WAKE.load(Ordering::Acquire) as *const _) };
 }
 /// The first device or descriptor starts the thread, so `late` finds it.
@@ -268,7 +280,7 @@ fn start_late() -> bool {
     static START: Spinlock<()> = Spinlock::new(());
     let _guard = START.lock();
     if WAKE.load(Ordering::Acquire) == 0 {
-        WAKE.store(services::ak_semaphore_new(0) as usize, Ordering::Release);
+        WAKE.store(services::semaphore(0) as usize, Ordering::Release);
         return services::ak_thread(run_late as Entry, null_mut()) != 0;
     }
     true
@@ -277,8 +289,9 @@ extern "C" fn run_late(_: *mut c_void) {
     loop {
         unsafe { services::ak_down(WAKE.load(Ordering::Acquire) as *const _, u64::MAX) };
         let work = core::mem::take(&mut *LATE.lock());
-        for (f, arg) in work {
+        for (f, arg, code) in work {
             f(arg as *mut c_void);
+            drop(code);
         }
     }
 }

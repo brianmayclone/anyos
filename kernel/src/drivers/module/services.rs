@@ -1,5 +1,5 @@
 //! Kernel services for modules, see `drivers/module/include/anyos_module.h`.
-use super::{device::*, window};
+use super::{device::*, live::{Kind, Use}, window};
 use crate::{
     arch::x86::{pit, smp},
     drivers::{
@@ -19,7 +19,7 @@ use core::{
     alloc::Layout,
     ffi::{c_char, c_void, CStr},
     ptr::null_mut,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicI64, AtomicU32, AtomicUsize, Ordering},
 };
 
 struct Export(&'static str, *const ());
@@ -31,7 +31,7 @@ macro_rules! exports {
     };
 }
 exports! {
-    ak_log ak_alloc ak_free ak_pages_alloc ak_pages_free ak_ram ak_physical
+    ak_log ak_log_from ak_alloc ak_free ak_pages_alloc ak_pages_free ak_ram ak_physical
     ak_map_pages ak_map_range ak_unmap ak_time_ns ak_calendar_us ak_spin_us
     ak_relax ak_screen
     ak_sleep_us ak_thread ak_thread_id ak_cpu ak_cpus ak_cpu_hz
@@ -46,11 +46,30 @@ pub fn lookup(name: &str) -> Option<u64> {
     EXPORTS.iter().find(|e| e.0 == name).map(|e| e.1 as u64)
 }
 
+/// What modules hold at the moment, all together.
+pub(super) const HELD: [&str; 4] = ["memory blocks", "pages", "mappings", "semaphores"];
+const BLOCKS: usize = 0;
+const PAGES: usize = 1;
+const MAPPINGS: usize = 2;
+const SEMAPHORES: usize = 3;
+static COUNTS: [AtomicI64; HELD.len()] = [const { AtomicI64::new(0) }; HELD.len()];
+fn count(what: usize, n: i64) {
+    COUNTS[what].fetch_add(n, Ordering::Relaxed);
+}
+pub(super) fn held() -> [i64; HELD.len()] {
+    core::array::from_fn(|i| COUNTS[i].load(Ordering::Relaxed))
+}
+
 // ---- text and memory ----
 
-unsafe extern "C" fn ak_log(text: *const c_char) {
-    let text = CStr::from_ptr(text).to_bytes();
-    crate::serial_println!("{}", core::str::from_utf8(text).unwrap_or("(invalid text)"));
+unsafe fn text<'a>(p: *const c_char) -> &'a str {
+    CStr::from_ptr(p).to_str().unwrap_or("(invalid text)")
+}
+unsafe extern "C" fn ak_log(line: *const c_char) {
+    crate::serial_println!("{}", text(line));
+}
+unsafe extern "C" fn ak_log_from(module: *const c_char, line: *const c_char) {
+    crate::serial_println!("[module {}] {}", text(module), text(line));
 }
 
 const HEADER: usize = 16;
@@ -63,11 +82,13 @@ extern "C" fn ak_alloc(bytes: usize) -> *mut u8 {
             return p;
         }
         p.cast::<usize>().write(layout.size());
+        count(BLOCKS, 1);
         p.add(HEADER)
     }
 }
 unsafe extern "C" fn ak_free(p: *mut u8) {
     if !p.is_null() {
+        count(BLOCKS, -1);
         let base = p.sub(HEADER);
         let size = base.cast::<usize>().read();
         alloc::alloc::dealloc(base, Layout::from_size_align_unchecked(size, 16));
@@ -101,6 +122,7 @@ unsafe extern "C" fn ak_pages_alloc(pages: usize, flags: u32, out: *mut u64) -> 
             return 0;
         }
         out.write(base.as_u64());
+        count(PAGES, pages as i64);
         return 1;
     }
     for i in 0..pages {
@@ -110,12 +132,15 @@ unsafe extern "C" fn ak_pages_alloc(pages: usize, flags: u32, out: *mut u64) -> 
             continue;
         }
         frame.map(physical::free_frame);
+        count(PAGES, i as i64);
         ak_pages_free(i, 0, out);
         return 0;
     }
+    count(PAGES, pages as i64);
     1
 }
 unsafe extern "C" fn ak_pages_free(pages: usize, flags: u32, list: *const u64) {
+    count(PAGES, -(pages as i64));
     if flags & 1 != 0 {
         return free_run(list.read(), pages);
     }
@@ -135,7 +160,9 @@ extern "C" fn ak_physical(p: *const u8) -> u64 {
 }
 
 unsafe extern "C" fn ak_map_pages(list: *const u64, pages: usize, caching: i32) -> *mut u8 {
-    window::map(pages, caching, |i| list.add(i).read()).unwrap_or(0) as *mut u8
+    let at = window::map(pages, caching, |i| list.add(i).read());
+    count(MAPPINGS, at.is_some().into());
+    at.unwrap_or(0) as *mut u8
 }
 extern "C" fn ak_map_range(address: u64, bytes: u64, caching: i32) -> *mut u8 {
     let page = FRAME_SIZE as u64;
@@ -143,11 +170,15 @@ extern "C" fn ak_map_range(address: u64, bytes: u64, caching: i32) -> *mut u8 {
     let Some(end) = address.checked_add(bytes).filter(|_| bytes != 0) else { return null_mut() };
     let pages = (end - start).div_ceil(page) as usize;
     match window::map(pages, caching, |i| start + i as u64 * page) {
-        Some(at) => (at + address - start) as *mut u8,
+        Some(at) => {
+            count(MAPPINGS, 1);
+            (at + address - start) as *mut u8
+        }
         None => null_mut(),
     }
 }
 extern "C" fn ak_unmap(p: *mut u8, bytes: u64) {
+    count(MAPPINGS, -i64::from(!p.is_null()));
     window::unmap(p as u64, bytes);
 }
 
@@ -175,7 +206,7 @@ extern "C" fn ak_spin_us(us: u32) {
     // The first unit has partly passed already.
     spin_until(pit::elapsed_100ns() + u64::from(us) * 10 + 1);
 }
-extern "C" fn ak_sleep_us(us: u64) {
+pub(super) extern "C" fn ak_sleep_us(us: u64) {
     if us == 0 {
         return scheduler::schedule();
     }
@@ -190,24 +221,27 @@ extern "C" fn ak_sleep_us(us: u64) {
 }
 
 pub(super) type Entry = extern "C" fn(*mut c_void);
-static STARTS: Spinlock<VecDeque<(Entry, usize)>> = Spinlock::new(VecDeque::new());
+static STARTS: Spinlock<VecDeque<(Entry, usize, Use)>> = Spinlock::new(VecDeque::new());
 
 /// All module threads are alike, so any new one may take any entry.
 extern "C" fn thread_main() {
     // The context switch starts kernel threads with interrupts off.
     crate::arch::hal::enable_interrupts();
     let next = STARTS.lock().pop_front();
-    if let Some((entry, arg)) = next {
+    if let Some((entry, arg, code)) = next {
         entry(arg as *mut c_void);
+        // Only now is the thread out of the module's code.
+        drop(code);
     }
     scheduler::exit_current(0);
 }
 pub(super) extern "C" fn ak_thread(entry: Entry, arg: *mut c_void) -> i32 {
+    let code = Use::of(entry as u64, Kind::Thread);
     let mut starts = STARTS.lock();
     if starts.try_reserve(1).is_err() {
         return 0;
     }
-    starts.push_back((entry, arg as usize));
+    starts.push_back((entry, arg as usize, code));
     drop(starts);
     if scheduler::spawn(thread_main, 100, "driver-module") != 0 {
         return 1;
@@ -215,15 +249,18 @@ pub(super) extern "C" fn ak_thread(entry: Entry, arg: *mut c_void) -> i32 {
     STARTS.lock().retain(|s| s.1 != arg as usize || s.0 as usize != entry as usize);
     0
 }
-/// Run the module's entry point in a thread of its own.
-pub fn run(entry: u64) {
-    extern "C" fn first(entry: *mut c_void) {
-        let init: extern "C" fn() -> i32 = unsafe { core::mem::transmute(entry) };
-        crate::serial_println!("Module: started, result {}", init());
+/// Run a function of the kernel in such a thread.
+pub(super) fn thread<T: Sync>(entry: fn(usize), arg: &'static T) -> bool {
+    extern "C" fn first(job: *mut c_void) {
+        let (entry, arg) = *unsafe { Box::from_raw(job as *mut (fn(usize), usize)) };
+        entry(arg);
     }
-    if ak_thread(first, entry as *mut c_void) == 0 {
-        crate::serial_println!("Module: no thread");
+    let job = Box::into_raw(Box::new((entry, arg as *const T as usize)));
+    let started = ak_thread(first, job as *mut c_void) != 0;
+    if !started {
+        drop(unsafe { Box::from_raw(job) });
     }
+    started
 }
 /// Process and its name, 0 for a kernel thread.
 unsafe extern "C" fn ak_process(name: *mut [u8; 32]) -> u32 {
@@ -257,11 +294,16 @@ pub(super) struct Count {
 }
 pub(super) type Semaphore = Spinlock<Count>;
 
-pub(super) extern "C" fn ak_semaphore_new(free: u32) -> *mut Semaphore {
+extern "C" fn ak_semaphore_new(free: u32) -> *mut Semaphore {
+    count(SEMAPHORES, 1);
+    semaphore(free)
+}
+pub(super) fn semaphore(free: u32) -> *mut Semaphore {
     Box::into_raw(Box::new(Spinlock::new(Count { free, waiting: Vec::new() })))
 }
 unsafe extern "C" fn ak_semaphore_free(s: *mut Semaphore) {
     if !s.is_null() {
+        count(SEMAPHORES, -1);
         drop(Box::from_raw(s));
     }
 }
@@ -423,19 +465,30 @@ unsafe extern "C" fn ak_pci_write(p: *const Pci, offset: u32, width: u32, value:
 }
 
 struct Line {
+    /// Processors that run the handler now.
+    busy: AtomicU32,
     handler: AtomicUsize,
     arg: AtomicUsize,
 }
 static LINES: [Line; 256] =
-    [const { Line { handler: AtomicUsize::new(0), arg: AtomicUsize::new(0) } }; 256];
+    [const { Line { busy: AtomicU32::new(0), handler: AtomicUsize::new(0), arg: AtomicUsize::new(0) } }; 256];
 
 fn interrupt(vector: u8) {
     let line = &LINES[vector as usize];
-    let handler = line.handler.load(Ordering::Acquire);
+    line.busy.fetch_add(1, Ordering::SeqCst);
+    let handler = line.handler.load(Ordering::SeqCst);
     if handler != 0 {
         let handler: Entry = unsafe { core::mem::transmute(handler) };
         handler(line.arg.load(Ordering::Relaxed) as *mut c_void);
     }
+    line.busy.fetch_sub(1, Ordering::SeqCst);
+}
+/// Interrupts whose handler lies in this range or that are being handled.
+pub(super) fn lines_in(range: core::ops::Range<u64>) -> u64 {
+    let used = |l: &&Line| {
+        range.contains(&(l.handler.load(Ordering::SeqCst) as u64)) || l.busy.load(Ordering::SeqCst) != 0
+    };
+    LINES.iter().filter(used).count() as u64
 }
 unsafe extern "C" fn ak_irq_open(p: *const Pci, handler: Entry, arg: *mut c_void) -> i32 {
     let Some(vector) = (*p).find().and_then(|d| pci_msi::enable_msi(&d)) else { return 0 };
@@ -447,10 +500,14 @@ unsafe extern "C" fn ak_irq_open(p: *const Pci, handler: Entry, arg: *mut c_void
 }
 unsafe extern "C" fn ak_irq_close(p: *const Pci, irq: i32) {
     let Some(line) = usize::try_from(irq).ok().and_then(|i| LINES.get(i)) else { return };
+    line.handler.store(0, Ordering::SeqCst);
+    // Afterwards the caller may free what the handler uses.
+    while crate::arch::hal::interrupts_enabled() && line.busy.load(Ordering::SeqCst) != 0 {
+        ak_relax();
+    }
     if let Some(d) = (*p).find() {
         pci_msi::disable_msi(&d, irq as u8);
     }
-    line.handler.store(0, Ordering::Release);
 }
 
 #[repr(C)]
@@ -534,12 +591,13 @@ pub(crate) mod power {
 
     type Suspend = extern "C" fn(*mut c_void) -> i32;
     type Resume = extern "C" fn(*mut c_void);
-    #[derive(Clone, Copy)]
+    #[derive(Clone)]
     struct Card {
         at: (u8, u8, u8),
         suspend: Suspend,
         resume: Resume,
         context: usize,
+        _code: Use,
     }
     static CARDS: Spinlock<Vec<Card>> = Spinlock::new(Vec::new());
     /// Those that were told to suspend, and whether all of them did
@@ -549,13 +607,14 @@ pub(crate) mod power {
         p: *const Pci, suspend: Option<Suspend>, resume: Option<Resume>, context: *mut c_void,
     ) -> i32 {
         let at = ((*p).bus, (*p).slot, (*p).function);
+        let code = Use::of(suspend.map_or(0, |f| f as u64), Kind::Power);
         let mut cards = CARDS.lock();
         cards.retain(|c| c.at != at);
         if let Some((suspend, resume)) = suspend.zip(resume) {
             if cards.try_reserve(1).is_err() {
                 return 0;
             }
-            cards.push(Card { at, suspend, resume, context: context as usize });
+            cards.push(Card { at, suspend, resume, context: context as usize, _code: code });
         }
         1
     }
@@ -582,9 +641,9 @@ pub(crate) mod power {
         let mut ready = true;
         for card in cards {
             let code = (card.suspend)(card.context as *mut c_void);
+            let (bus, slot, function) = card.at;
             told.push(card);
             if code != 0 {
-                let (bus, slot, function) = card.at;
                 crate::serial_println!("[sleep] {:02x}:{:02x}.{} did not suspend: {}", bus, slot, function, code);
                 ready = false;
                 break;
@@ -611,20 +670,21 @@ use power::ak_power;
 
 type GetLevel = extern "C" fn() -> u32;
 type SetLevel = extern "C" fn(u32) -> i32;
-static LEVEL: Spinlock<Option<(GetLevel, SetLevel)>> = Spinlock::new(None);
+static LEVEL: Spinlock<Option<(GetLevel, SetLevel, Use)>> = Spinlock::new(None);
 
 /// Tell the power management who sets the brightness of the built-in display.
 extern "C" fn ak_backlight(get: Option<GetLevel>, set: Option<SetLevel>) {
     use crate::arch::x86::acpi_pm::backlight::{register, Driver};
     fn read() -> Option<u32> {
-        let get = LEVEL.lock().map(|l| l.0)?;
+        let (get, _, _code) = LEVEL.lock().clone()?;
         Some(get()).filter(|l| *l <= 100)
     }
     fn write(percent: u32) -> bool {
-        let set = LEVEL.lock().map(|l| l.1);
-        set.is_some_and(|set| set(percent) != 0)
+        let level = LEVEL.lock().clone();
+        level.is_some_and(|(_, set, _code)| set(percent) != 0)
     }
-    let level = get.zip(set);
+    let level = get.zip(set).map(|(get, set)| (get, set, Use::of(get as u64, Kind::Backlight)));
+    let present = level.is_some();
     *LEVEL.lock() = level;
-    register(level.map(|_| Driver { get: read, set: write }));
+    register(present.then_some(Driver { get: read, set: write }));
 }

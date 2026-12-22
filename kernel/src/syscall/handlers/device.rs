@@ -119,6 +119,26 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 if n > 0 && !copy_to_user_bytes(out, &text.as_bytes()[..n], n) { return (-14i32) as u32; }
                 n as u32
             }
+            // Driver development: load, unload and query a module by name.
+            0x0714..=0x0716 => {
+                use crate::drivers::module::live;
+                if crate::task::scheduler::current_thread_uid() != 0 { return (-13i32) as u32; }
+                let Some(req) = copy_user_bytes(arg, 24, 24) else { return (-14i32) as u32; };
+                let word = |at: usize| u32::from_le_bytes(req[at..at + 4].try_into().unwrap()) as usize;
+                let pointer = |at: usize| u64::from_le_bytes(req[at..at + 8].try_into().unwrap());
+                let Some(name) = copy_user_bytes(pointer(8), word(0), 64) else { return (-14i32) as u32; };
+                let Ok(name) = core::str::from_utf8(&name) else { return (-22i32) as u32; };
+                match cmd {
+                    0x0714 => live::load(name) as u32,
+                    0x0715 => live::unload(name) as u32,
+                    _ => {
+                        let Some(text) = live::status(name) else { return 0; };
+                        let n = text.len().min(word(4)).min(1024);
+                        if n > 0 && !copy_to_user_bytes(pointer(16), &text.as_bytes()[..n], n) { return (-14i32) as u32; }
+                        n as u32
+                    }
+                }
+            }
             0x0713 if arg == 0 => crate::drivers::nt::revision(),
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },

@@ -69,8 +69,9 @@ stable between builds: a driver is compiled for one kernel. Modules have no
 package or signature yet, so the template is for development only.
 
 - **Closed by default.** A system call loads and unloads by name from
-  `/System/Drivers/modules`. It needs UID 0, `CAP_DEVICE` and a boot parameter
-  that only the test VM sets. Without the parameter it does nothing.
+  `/System/Drivers/modules`. It needs UID 0, `CAP_DEVICE` and a fw_cfg entry
+  that only the host of a virtual machine can set. Without it, and so on every
+  real computer, it does nothing.
 - **Matching kernel.** The header puts the commit into the module. The kernel
   reads the file once, checks and loads the same bytes, and refuses another
   commit. Modules from `modules.conf` stay as they are.
@@ -85,11 +86,12 @@ package or signature yet, so the template is for development only.
   semaphores that were not released are reported as leaks.
 - **Memory.** Unmap, flush all processors, then free the frames. Addresses are
   never reused.
-- **Start.** `window::prepare()` has to run with the boot parameter as well.
+- **Start.** `window::prepare()` has to run when only this is switched on.
   Unloading waits for `anyos_module_init`; a failed init can be unloaded.
 - **Output.** Log lines carry the module name, without a lock, because
   interrupts log too.
 
-Tests use the QEMU device `edu`: load and unload in a loop under interrupt load,
-refusal with an open file, thread or interrupt, a wrong commit, and no boot
-parameter.
+The kernel part is done. `tests/drivers/module_boot.py --test live` uses the QEMU
+device `edu`: 30 rounds under interrupt load, an open file, a mapping, a left
+thread, interrupt or DMA, leaks, failed init and exit, and a wrong or missing
+commit. `--test closed` checks a system without the host's consent.

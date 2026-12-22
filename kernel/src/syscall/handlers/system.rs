@@ -646,7 +646,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         }
         // Commit of the kernel sources, with "+" when they were changed.
         22 => {
-            let source = option_env!("ANYOS_SOURCE").unwrap_or("").as_bytes();
+            let source = crate::boot::SOURCE.as_bytes();
             if buf_size == 0 || source.is_empty() {
                 return source.len() as u32;
             }

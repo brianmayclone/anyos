@@ -1194,6 +1194,35 @@ pub fn activate_pci_driver(id: [u16; 2], proof: Option<(&[u8], &[u8])>) -> i32 {
     syscall3(SYS_DEVIOCTL, 9, 0x0710, request.as_ptr() as u64) as i32
 }
 
+/// Driver development, only in a virtual machine whose host allows it, else
+/// -38. These need UID 0 and CAP_DEVICE.
+fn driver_module(command: u32, name: &str, text: &mut [u8]) -> i32 {
+    let mut request = [0u8; 24];
+    request[..4].copy_from_slice(&(name.len() as u32).to_le_bytes());
+    request[4..8].copy_from_slice(&(text.len() as u32).to_le_bytes());
+    request[8..16].copy_from_slice(&(name.as_ptr() as u64).to_le_bytes());
+    request[16..].copy_from_slice(&(text.as_mut_ptr() as u64).to_le_bytes());
+    syscall3(SYS_DEVIOCTL, 9, command, request.as_ptr() as u64) as i32
+}
+/// Load `/System/Drivers/modules/NAME.mod`. It starts in the background.
+pub fn load_driver_module(name: &str) -> i32 {
+    driver_module(0x0714, name, &mut [])
+}
+/// Begin to unload it. -16 while programs use its files.
+pub fn unload_driver_module(name: &str) -> i32 {
+    driver_module(0x0715, name, &mut [])
+}
+/// State and details: starting, running, failed, stopping, defective, rejected
+/// or unloaded.
+pub fn driver_module_status(name: &str) -> Option<[alloc::string::String; 2]> {
+    let mut text = [0u8; 1024];
+    let n = driver_module(0x0716, name, &mut text);
+    let text = text.get(..usize::try_from(n).ok()?).filter(|t| !t.is_empty())?;
+    let text = alloc::string::String::from_utf8_lossy(text);
+    let (state, detail) = text.split_once('\n')?;
+    Some([state.into(), detail.into()])
+}
+
 /// Start the Windows driver package that was installed for a PCI function.
 /// Requires UID 0 and CAP_DEVICE. Zero: started. -95: the device keeps its
 /// driver until the next start. -19: no package or device.

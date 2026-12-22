@@ -418,6 +418,26 @@ These `devioctl(9, …)` commands require `CAP_DEVICE`.
 | `0x0712` | Pointer to 16 bytes: bus, device, function, 0, u32 size, u64 buffer | Length of the text: device name, line break, state. 0 without a package |
 | `0x0713` | 0 | Number that changes with every state change |
 
+### Driver development on x86-64
+
+These `devioctl(9, …)` commands load and unload modules from
+`/System/Drivers/modules/NAME.mod` while the system runs. They need UID 0 and
+`CAP_DEVICE`, and return -38 unless the system runs in a virtual machine whose
+host passes the fw_cfg file `opt/org.anyos/driver-development` with `1`
+(QEMU: `-fw_cfg name=opt/org.anyos/driver-development,string=1`). The argument
+points to 24 bytes: u32 length of the name, u32 size of the text buffer, u64
+name, u64 text buffer.
+
+| Command | Result |
+| --- | --- |
+| `0x0714` | Loads. 0 started, -2 no file, -17 loaded already, -22 rejected, also when it was built for another kernel |
+| `0x0715` | Unloads. 0 begun, -16 programs use its files or it is defective, -95 the module has no `anyos_module_exit` |
+| `0x0716` | Length of the text: state, line break, details. 0 for an unknown name |
+
+A module that leaves threads, interrupts, devices, DMA or callbacks behind
+stays in memory as `defective`. Memory and semaphores that were not released
+are named after unloading, if no other module was loaded meanwhile.
+
 ### Bluetooth on x86-64
 
 `devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command

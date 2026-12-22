@@ -28,6 +28,13 @@ pub static GPU_ACCEL: AtomicBool = AtomicBool::new(false);
 /// GPU hardware cursor available (queried by SYS_GPU_HAS_HW_CURSOR).
 pub static GPU_HW_CURSOR: AtomicBool = AtomicBool::new(false);
 
+/// Commit of the kernel sources, with "+" when they were changed. Empty when
+/// the kernel was not built from a Git checkout.
+pub const SOURCE: &str = match option_env!("ANYOS_SOURCE") {
+    Some(source) => source,
+    None => "",
+};
+
 /// Set when the kernel is booted with "nogui" parameter.
 /// Skips compositor and init; starts textmode_console instead.
 pub static NOGUI: AtomicBool = AtomicBool::new(false);

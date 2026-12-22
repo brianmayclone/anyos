@@ -2,11 +2,13 @@
 //!
 //! Modules run with full kernel rights. `/System/etc/modules.conf` names one
 //! module per line, each stored as `/System/Drivers/modules/NAME.mod`. Without
-//! that file nothing is loaded, and the text mode boot entry ignores it.
+//! that file nothing is loaded, and the text mode boot entry ignores it. For
+//! driver development `live` can also do that later and unload them again.
 //! The C side of the interface is `drivers/module/include/anyos_module.h`.
 #[path = "../../../drivers/module/image.rs"]
 mod image;
 pub(crate) mod device;
+pub(crate) mod live;
 mod services;
 pub(crate) use services::power;
 mod window;
@@ -18,6 +20,7 @@ use crate::memory::{
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 use image::{Module, PAGE};
+use live::Image;
 
 const WRITE: u64 = 1 << 1;
 
@@ -32,6 +35,7 @@ pub fn contains(rip: u64) -> bool {
 
 /// Runs before the first process exists, see `window::prepare`.
 pub fn start(params: &str) {
+    let prepared = live::prepare();
     if params.split_whitespace().any(|p| p == "nogui") {
         return;
     }
@@ -39,26 +43,39 @@ pub fn start(params: &str) {
     let list = String::from_utf8_lossy(&list);
     let mut names = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
     let Some(first) = names.next() else { return };
-    if !window::prepare() {
+    if !prepared && !window::prepare() {
         crate::serial_println!("Module: no address space for mappings");
         return;
     }
     for name in core::iter::once(first).chain(names) {
-        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        if !live::valid(name) {
             crate::serial_println!("Module: invalid name in modules.conf");
             continue;
         }
-        let path = format!("/System/Drivers/modules/{name}.mod");
-        let file = crate::fs::vfs::read_file_to_vec(&path).map_err(|_| "file not found".into());
-        match file.and_then(|file| load(&file)) {
+        match read(name).and_then(|file| link(&file, |_| Ok(()))) {
             Err(why) => crate::serial_println!("Module {}: {}", name, why),
-            Ok(entry) => services::run(entry),
+            Ok(image) => live::start(name, image),
         }
     }
 }
 
-/// Map, link and protect the image. Returns its entry point.
-fn load(file: &[u8]) -> Result<u64, String> {
+fn read(name: &str) -> Result<Vec<u8>, String> {
+    let path = format!("/System/Drivers/modules/{name}.mod");
+    crate::fs::vfs::read_file_to_vec(&path).map_err(|_| "file not found".into())
+}
+
+/// No processor can reach the pages any more when their frames are freed. The
+/// addresses are not used again, so a forgotten pointer hits an empty page.
+fn unmap(base: u64, frames: &[PhysAddr]) {
+    for i in 0..frames.len() {
+        virtual_mem::unmap_page(VirtAddr::new(base + (i * PAGE) as u64));
+    }
+    crate::arch::x86::smp::flush_shared_kernel_mappings();
+    frames.iter().for_each(|&f| physical::free_frame(f));
+}
+
+/// Map, link and protect the image. `check` can still refuse it.
+fn link(file: &[u8], check: impl FnOnce(&Image) -> Result<(), String>) -> Result<Image, String> {
     let module = Module::parse(file)?;
     let layout = module.layout;
     // Calls into the kernel have a range of 2 GiB, so the image shares the
@@ -67,34 +84,38 @@ fn load(file: &[u8]) -> Result<u64, String> {
     let nx = virtual_mem::page_nx_flag();
     let mut frames: Vec<PhysAddr> = Vec::new();
     frames.try_reserve_exact(layout.pages()).map_err(|_| "out of memory")?;
-    let undo = |frames: &[PhysAddr]| {
-        for i in 0..frames.len() {
-            virtual_mem::unmap_page(VirtAddr::new(base + (i * PAGE) as u64));
-        }
-        crate::arch::x86::smp::flush_shared_kernel_mappings();
-        frames.iter().for_each(|&f| physical::free_frame(f));
-    };
     for i in 0..layout.pages() {
         let Some(frame) = physical::alloc_frame() else {
-            undo(&frames);
+            unmap(base, &frames);
             return Err("out of memory".into());
         };
         if !virtual_mem::map_page(VirtAddr::new(base + (i * PAGE) as u64), frame, WRITE | nx) {
             physical::free_frame(frame);
-            undo(&frames);
+            unmap(base, &frames);
             return Err("page mapping failed".into());
         }
         frames.push(frame);
     }
     let bytes = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, layout.pages() * PAGE) };
     bytes.fill(0);
-    let entry = module.link(bytes, base, &services::lookup).and_then(|()| {
-        module.export("anyos_module_init", base).ok_or("no anyos_module_init".into())
+    let image = module.link(bytes, base, &services::lookup).and_then(|()| {
+        let text = |at: u64| {
+            let text = bytes.get((at - base) as usize..).unwrap_or(&[]).split(|&b| b == 0).next();
+            String::from_utf8_lossy(text.unwrap_or(&[])).into_owned()
+        };
+        let image = Image {
+            base,
+            frames: Vec::new(),
+            init: module.export("anyos_module_init", base).ok_or("no anyos_module_init")?,
+            exit: module.export("anyos_module_exit", base),
+            kernel: module.export("anyos_module_kernel", base).map_or(String::new(), text),
+        };
+        check(&image).map(|()| image)
     });
-    let entry = match entry {
-        Ok(entry) => entry,
+    let mut image = match image {
+        Ok(image) => image,
         Err(why) => {
-            undo(&frames);
+            unmap(base, &frames);
             return Err(why);
         }
     };
@@ -102,7 +123,7 @@ fn load(file: &[u8]) -> Result<u64, String> {
     for (i, &frame) in frames.iter().take(layout.code + layout.constants).enumerate() {
         let flags = if i < layout.code { 0 } else { nx };
         if !virtual_mem::map_page(VirtAddr::new(base + (i * PAGE) as u64), frame, flags) {
-            undo(&frames);
+            unmap(base, &frames);
             return Err("page protection failed".into());
         }
     }
@@ -116,5 +137,6 @@ fn load(file: &[u8]) -> Result<u64, String> {
     );
     FIRST.fetch_min(base, Ordering::Relaxed);
     LAST.fetch_max(base + (layout.code * PAGE) as u64, Ordering::Relaxed);
-    Ok(entry)
+    image.frames = frames;
+    Ok(image)
 }
