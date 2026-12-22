@@ -104,6 +104,8 @@ mod msi;
 mod typelib;
 #[path = "../../libs/libwxecore/src/sltg.rs"]
 mod sltg;
+#[path = "../../libs/libwxecore/src/msft.rs"]
+mod msft;
 #[path = "../../libs/libwxecore/src/automation_abi.rs"]
 mod automation_abi;
 

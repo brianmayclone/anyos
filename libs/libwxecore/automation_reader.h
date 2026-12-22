@@ -41,20 +41,9 @@ static int automation_file(unsigned input, unsigned output) {
 }
 #endif
 
-int wxe_automation_read(const void *iid, int server, void *target, unsigned capacity) {
-    if (!iid || !target || !capacity) return 0;
-    unsigned in[2], out[2], len = 0;
-    const Byte *resource = NULL;
-#ifdef _M_X64
-    // The PE64 server reads only its own embedded type library. Keep the
-    // resource address pointer-sized until its bytes enter the worker pipe.
-    if (!server) return 0;
-    resource = (const Byte *)WxeFindResource(0, (uintptr_t)L"TYPELIB", 1, &len);
-#else
-    if (server) {
-        resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
-    }
-#endif
+static int read_automation_metadata(const void *iid, int server, void *target, unsigned capacity,
+                                    const Byte *resource, unsigned len) {
+    unsigned in[2], out[2];
     if (server && (!resource || len < 32 || len > 1024 * 1024)) return 0;
     if (WxePipe(in, 0x10)) return 0;
     if (WxePipe(out, 0x10)) {
@@ -102,4 +91,29 @@ int wxe_automation_read(const void *iid, int server, void *target, unsigned capa
     CloseHandle(in[1]);
     CloseHandle(out[0]);
     return (int)size;
+}
+
+int wxe_automation_read(const void *iid, int server, void *target, unsigned capacity) {
+    if (!iid || !target || !capacity) return 0;
+    unsigned len = 0;
+    const Byte *resource = NULL;
+#ifdef _M_X64
+    // The PE64 server prefers its embedded library to a sibling file. Keep the
+    // resource address pointer-sized until its bytes enter the worker pipe.
+    if (!server) return 0;
+    resource = (const Byte *)WxeFindResource(0, (uintptr_t)L"TYPELIB", 1, &len);
+#else
+    if (server) {
+        resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
+    }
+#endif
+#ifdef _M_X64
+    Byte *owned = NULL;
+    if (!resource) resource = owned = server_library(&len);
+#endif
+    int result = read_automation_metadata(iid, server, target, capacity, resource, len);
+#ifdef _M_X64
+    free(owned);
+#endif
+    return result;
 }

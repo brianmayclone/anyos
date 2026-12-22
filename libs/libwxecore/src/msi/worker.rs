@@ -370,7 +370,7 @@ fn session_search(db: super::Streams, line: &str, response: &mut Vec<u8>) -> Res
 }
 
 // Resolve through the PE caller's registry view. Only the caller may open
-// the registered file. The server independently sends its mapped TYPELIB.
+// the registered file. The server independently supplies its local type library.
 
 fn automation(response: &mut Vec<u8>, size: usize, server: bool) -> Result<(), u32> {
     let mut iid = [0u8; 16];
@@ -423,12 +423,16 @@ fn automation(response: &mut Vec<u8>, size: usize, server: bool) -> Result<(), u
     };
     let mut data = vec![0; len];
     receive(&mut data)?;
-    let lib = if server || data.starts_with(b"SLTG") {
+    let lib = if server || data.starts_with(b"SLTG") || data.starts_with(b"MSFT") {
         data.as_slice()
     } else {
         crate::typelib::resource(&data).ok_or(INVALID)?
     };
-    let info = crate::sltg::lookup(lib, &iid).ok_or(INVALID)?;
+    let info = if lib.starts_with(b"MSFT") {
+        crate::msft::lookup(lib, &iid)
+    } else {
+        crate::sltg::lookup(lib, &iid)
+    }.ok_or(INVALID)?;
     let abi = crate::automation_abi::encode(&iid, &info).ok_or(INVALID)?;
     response.extend_from_slice(&(abi.len() as u32).to_le_bytes());
     response.extend_from_slice(&abi);
