@@ -184,6 +184,22 @@ fn expand_grid_template_areas(value_str: &str) -> Vec<Declaration> {
 
 fn expand_font_shorthand(value_str: &str) -> Vec<Declaration> {
     let mut decls = Vec::new();
+    // Every supported font longhand is inherited. A CSS-wide keyword resets
+    // earlier explicit values, including the UA rules on form controls.
+    let value = value_str.trim();
+    if value.eq_ignore_ascii_case("inherit") || value.eq_ignore_ascii_case("unset") {
+        for property in [
+            Property::FontSize,
+            Property::FontFamily,
+            Property::FontWeight,
+            Property::FontStyle,
+            Property::FontVariant,
+            Property::LineHeight,
+        ] {
+            decls.push(Declaration { property, value: CssValue::Inherit, important: false });
+        }
+        return decls;
+    }
     let parts: Vec<&str> = value_str.split_whitespace().collect();
     if parts.is_empty() {
         return decls;

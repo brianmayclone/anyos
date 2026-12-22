@@ -21,6 +21,9 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     if set & SET_FONT_STYLE == 0 {
         child.font_style = parent.font_style;
     }
+    if set & SET_FONT_VARIANT == 0 {
+        child.font_variant = parent.font_variant;
+    }
     if set & SET_FONT_FAMILY == 0 {
         child.font_family = parent.font_family.clone();
     }
@@ -119,6 +122,7 @@ fn decl_set_flag(prop: &Property) -> u32 {
         Property::FontSize => SET_FONT_SIZE,
         Property::FontWeight => SET_FONT_WEIGHT,
         Property::FontStyle => SET_FONT_STYLE,
+        Property::FontVariant => SET_FONT_VARIANT,
         Property::FontFamily => SET_FONT_FAMILY,
         Property::Direction => SET_DIRECTION,
         Property::WritingMode => SET_WRITING_MODE,

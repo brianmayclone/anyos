@@ -463,6 +463,28 @@ mod layout_regression_tests {
     }
 
     #[test]
+    fn font_shorthand_inherits_all_supported_components_after_explicit_styles() {
+        let dom = crate::html::parse(r#"<form><input type="search" id="query"></form>"#);
+        for value in ["inherit", "unset"] {
+            let stylesheet = crate::css::parse_stylesheet(&format!(
+                "form {{font-size:16px; font-family:Arial; font-weight:bold; font-style:italic;
+                        font-variant:small-caps; line-height:1.5}}
+                 input {{font-size:1.125rem; font-family:serif; font-weight:normal;
+                         font-style:normal; font-variant:normal; line-height:36px; font:{value}}}"
+            ));
+            let (styles, _) = resolve_styles(&dom, &[&stylesheet], 900, 547, &mut Vec::new());
+            let query = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("query")).unwrap();
+            let input = &styles[query];
+            assert_eq!(input.font_size, 16);
+            assert_eq!(input.line_height, 24);
+            assert_eq!(input.font_family.as_deref(), Some("Arial"));
+            assert!(input.font_weight == FontWeight::Bold);
+            assert!(input.font_style == FontStyleVal::Italic);
+            assert!(input.font_variant == FontVariantVal::SmallCaps);
+        }
+    }
+
+    #[test]
     fn font_family_inherit_copies_parent_family() {
         let dom = crate::html::parse(
             r#"

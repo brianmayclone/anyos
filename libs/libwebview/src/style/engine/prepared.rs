@@ -589,15 +589,22 @@ fn apply_decl_with_vars(
     } else {
         decl
     };
-    // A later inherited value cancels an earlier explicit visibility.
-    // The DOM-order inheritance pass handles children created before parents.
-    if matches!(decl.property, Property::Visibility)
+    // A later inherited value cancels any earlier explicit value. Update
+    // immediately for em units and pseudo-elements, and repeat in DOM order
+    // for children created before their parents.
+    let flag = decl_set_flag(&decl.property);
+    if flag & (SET_VISIBILITY | SET_FONT_SIZE | SET_FONT_FAMILY | SET_FONT_WEIGHT
+        | SET_FONT_STYLE | SET_FONT_VARIANT | SET_LINE_HEIGHT) != 0
         && (matches!(decl.value, CssValue::Inherit)
             || matches!(&decl.value, CssValue::Keyword(k) if k == "unset"))
     {
-        *set_flags &= !SET_VISIBILITY;
+        *set_flags &= !flag;
+        if let Some(parent) = parent_style {
+            inherit_unset(style, parent, !flag);
+            return;
+        }
     } else {
-        *set_flags |= decl_set_flag(&decl.property);
+        *set_flags |= flag;
     }
     apply_declaration(style, decl, parent_style, parent_fs, root_fs);
 }
