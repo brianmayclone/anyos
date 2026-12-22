@@ -217,6 +217,8 @@ fn resolve_styles_prepared_impl(
     // pages (~54 MiB for chip.de's 6228 nodes).
     custom_props.resize(resolved_count, Vec::new());
     let mut active_containers: Vec<ActiveContainer> = Vec::new();
+    // A pass without `reuse` serves as the reference for the others.
+    let mut shared = reuse.is_some().then(SharedRules::default);
 
     for &id in &order {
         #[cfg(feature = "debug_surf")]
@@ -461,6 +463,7 @@ fn resolve_styles_prepared_impl(
                 ancestors_cp,
                 &selector_context,
                 &active_containers,
+                shared.as_mut().map(|shared| (shared, &styles[..])),
             );
 
             // Phase 3: Apply inline styles (highest specificity).
@@ -807,6 +810,7 @@ fn apply_author_rules(
     ancestors_cp: &[Vec<(String, String)>],
     selector_state: &SelectorContext,
     active_containers: &[ActiveContainer],
+    mut shared: Option<(&mut SharedRules, &[ComputedStyle])>,
 ) -> u32 {
     // Reuse the caller's matches buffer (avoids alloc/free per node).
     matches.clear();
@@ -834,6 +838,36 @@ fn apply_author_rules(
             record_match(matches, match_slots, item);
         }
     }
+
+    // Lists repeat elements that match the same rules under equal parents.
+    // Scoped rules also compare distances, so their order may differ.
+    let parent = node.parent.filter(|_| parent_style.is_some());
+    if matches.is_empty() || !selector_state.scopes.is_empty() {
+        shared = None;
+    }
+    let environment = custom_property_environment(dom, node.parent, ancestors_cp);
+    let mut key = 0;
+    if let Some((known, styles)) = &shared {
+        key = matches.iter().fold(environment as u64, |hash, &(rank, rule)| {
+            mix(mix(hash, rule as u64), u64::from(rank.1) << 32 | u64::from(rank.2))
+        });
+        if let Some(entry) = known.0.get(&key) {
+            if entry.matches == *matches
+                && entry.environment == environment
+                && entry.font_sizes == (parent_fs, root_fs)
+                && match (entry.parent, parent) {
+                    (Some(a), Some(b)) => a == b || styles[a] == styles[b],
+                    (a, b) => a == b,
+                }
+                && entry.before == *style
+            {
+                style.clone_from(&entry.after);
+                node_cp.clone_from(&entry.custom);
+                return entry.set_flags;
+            }
+        }
+    }
+    let before = shared.is_some().then(|| (matches.clone(), style.clone()));
 
     let mut set_flags: u32 = 0;
 
@@ -875,7 +909,48 @@ fn apply_author_rules(
             }
         }
     }
+    // Generated content can read attributes of this very element.
+    if let (Some((known, _)), Some((matches, before))) = (shared, before) {
+        if style.content.is_none() && style.content_url.is_none() {
+            known.0.insert(key, SharedRule {
+                matches, environment, parent, font_sizes: (parent_fs, root_fs),
+                before, after: style.clone(), custom: node_cp.clone(), set_flags,
+            });
+        }
+    }
     set_flags
+}
+
+/// Results of applying author rules, for reuse within one pass.
+#[derive(Default)]
+struct SharedRules(BTreeMap<u64, SharedRule>);
+
+/// Everything the application of matched rules reads, and what came out.
+struct SharedRule {
+    matches: Vec<((u32, u32, u32), usize)>,
+    environment: usize,
+    parent: Option<NodeId>,
+    font_sizes: (i32, i32),
+    before: ComputedStyle,
+    after: ComputedStyle,
+    custom: Vec<(String, String)>,
+    set_flags: u32,
+}
+
+/// The nearest ancestor that defines custom properties. All of its
+/// descendants up to the next such element see the same values.
+fn custom_property_environment(
+    dom: &Dom,
+    mut node: Option<NodeId>,
+    ancestors_cp: &[Vec<(String, String)>],
+) -> usize {
+    while let Some(id) = node {
+        if ancestors_cp.get(id).is_some_and(|own| !own.is_empty()) {
+            return id;
+        }
+        node = dom.nodes[id].parent;
+    }
+    usize::MAX
 }
 
 fn apply_tailwind_display_fallback(

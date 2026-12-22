@@ -505,7 +505,7 @@ fn sparse_panel() -> (WebView, usize) {
     // Disconnected nodes keep their JavaScript IDs. The live subtree and
     // computed appearance must remain identical to those of panel().
     let dom = frame.page.dom_val.as_mut().unwrap();
-    for _ in 0..4096 {
+    for _ in 0..PROJECTION_THRESHOLD {
         dom.add_node(NodeType::Comment(String::new()), None);
     }
     (page, id)

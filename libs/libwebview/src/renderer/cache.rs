@@ -106,7 +106,7 @@ impl ImageEntry {
         self.pixels.len() * 4
     }
 
-    pub(super) fn has_pixels(&self) -> bool {
+    pub(crate) fn has_pixels(&self) -> bool {
         !self.pixels.is_empty() && self.width > 0 && self.height > 0
     }
 }

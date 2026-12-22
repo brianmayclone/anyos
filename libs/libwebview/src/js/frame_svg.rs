@@ -52,6 +52,9 @@ impl WebView {
         };
         let mut next = BTreeMap::new();
         let mut changed = false;
+        // Lists repeat one icon many times.
+        let mut by_markup: BTreeMap<u64, usize> =
+            handler.hashes.iter().map(|(&id, &hash)| (hash, id)).collect();
         for id in super::selector::tree_order(dom, 0, true) {
             if let Some(decode) = handler.data_image {
                 fn background(style: &crate::style::ComputedStyle) -> Option<&str> {
@@ -97,7 +100,13 @@ impl WebView {
                 next.insert(id, hash);
                 continue;
             }
-            if let Some((pixels, w, h)) = (handler.decode)(source.as_bytes()) {
+            let known = by_markup
+                .get(&hash)
+                .and_then(|&other| self.images.peek(&layout::svg_inline_key(other)))
+                .filter(|image| image.has_pixels())
+                .map(|image| (image.pixels.clone(), image.width, image.height));
+            if let Some((pixels, w, h)) = known.or_else(|| (handler.decode)(source.as_bytes())) {
+                by_markup.insert(hash, id);
                 self.images.add(key, pixels, w, h);
                 next.insert(id, hash);
                 changed = true;

@@ -74,7 +74,10 @@ struct LayoutProjection {
     sheets: alloc::sync::Arc<crate::style::PreparedStylesheets>,
 }
 
-const PROJECTION_THRESHOLD: usize = 4096;
+const PROJECTION_THRESHOLD: usize = 8192;
+/// Copies of removed nodes to keep before starting over. An unchanged node
+/// costs little in each pass, but a new copy needs every style again.
+const PROJECTION_GARBAGE: usize = 4096;
 
 fn same_node(a: &NodeType, b: &NodeType) -> bool {
     match (a, b) {
@@ -109,13 +112,14 @@ impl LayoutProjection {
                 && old.view.viewport_height == page.viewport_height
                 && old.view.current_url == page.current_url
                 // Copies of removed nodes accumulate just like the originals.
-                && old.view.dom().is_some_and(|dom| dom.nodes.len() < order.len() * 2 + 512)
+                && old.view.dom().is_some_and(|dom| dom.nodes.len() < order.len() * 2 + PROJECTION_GARBAGE)
         });
         let (mut view, known) = match previous {
             Some(old) => (old.view, old.ids),
             None => {
                 let mut view = Box::new(WebView::new_headless(width as u32, page.viewport_height));
                 view.current_url = page.current_url.clone();
+                view.skip_progressive_layout = true;
                 view.external_sheets = page.external_sheets.clone();
                 (view, BTreeMap::new())
             }
@@ -163,18 +167,12 @@ impl LayoutProjection {
         view.js_runtime.completed_animations.clear();
         // A synchronous geometry read needs bounds now, but can leave
         // rasterization to the next snapshot, just as a regular child does.
-        // Keep SVG sizing and progressive layout upgrades in this pass.
+        // Keep SVG sizing in this pass.
         view.layout_document(&dom, None, paint);
         view.dom_val = Some(dom);
         core::mem::swap(&mut view.frame_svg, &mut page.frame_svg);
         view.refresh_frame_svgs();
         core::mem::swap(&mut view.frame_svg, &mut page.frame_svg);
-        for _ in 0..24 {
-            if !view.deferred_layout_upgrade_needed(view.total_height()) {
-                break;
-            }
-            view.upgrade_deferred_layout();
-        }
         core::mem::swap(&mut view.images, &mut page.images);
         Some(Self { view, ids, sheets })
     }
@@ -310,6 +308,7 @@ impl WebView {
         };
         let mut child = child;
         child.js_runtime.own_document_realm();
+        let unfinished = child.deferred_full_layout_pending;
         let mut frame = LiveFrame {
             page: child,
             isolated: false,
@@ -319,10 +318,11 @@ impl WebView {
             target: target.clone(),
             nodes: BTreeMap::new(),
             element_prototype: proxy_prototype(),
-            dirty: false,
+            // Finish a long page once its first picture is shown.
+            dirty: unfinished,
             source: src.into(),
             prepared: None,
-            layout_pending: false,
+            layout_pending: unfinished,
             paint_pending: false,
             projection: None,
         };
@@ -482,6 +482,11 @@ impl LiveFrame {
             self.projection = LayoutProjection::build(self.projection.take(), &mut self.page, paint);
             self.paint_pending = self.projection.is_some() && !paint;
             if self.projection.is_none() {
+                // The budget brings the first picture of a long page forward.
+                // Later passes only visit what changed, and need all styles.
+                if self.page.layout_root.is_some() {
+                    self.page.clear_deferred_layout_state();
+                }
                 if let Some(dom) = self.page.dom_val.take() {
                     self.page.layout_document(&dom, None, paint);
                     self.page.dom_val = Some(dom);

@@ -603,6 +603,8 @@ pub struct WebView {
     /// and should be upgraded to a full layout once the user scrolls near the
     /// current bottom edge.
     deferred_full_layout_pending: bool,
+    /// Lay out long documents completely from the start.
+    skip_progressive_layout: bool,
     /// Current progressive layout budget in pixels for staged first render.
     deferred_layout_budget_px: i32,
     /// Current progressive style budget in node count for staged first render.
@@ -747,6 +749,7 @@ impl WebView {
             last_press: (0, 0, 0, 0),
             pending_tiles: false,
             deferred_full_layout_pending: false,
+            skip_progressive_layout: false,
             deferred_layout_budget_px: 0,
             deferred_style_node_budget: 0,
             deferred_budget_last_expand_ms: 0,
@@ -2008,7 +2011,7 @@ impl WebView {
     }
 
     fn ensure_initial_progressive_budget(&mut self, dom: &dom::Dom) {
-        let large_doc = dom.nodes.len() > 1800;
+        let large_doc = dom.nodes.len() > 1800 && !self.skip_progressive_layout;
         let initial_large_document_layout =
             self.layout_root.is_none() && self.total_height_val == 0 && large_doc;
         if !initial_large_document_layout {

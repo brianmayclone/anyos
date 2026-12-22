@@ -427,6 +427,7 @@ fn pre_wrap_has_soft_breaks_and_pre_preserves_unbroken_lines() {
 #[test]
 fn vertical_gutter_reflows_the_page_and_releases_on_navigation() {
     let mut view = WebView::new(900, 547);
+    let bar = crate::scroll_metrics::BAR_EXTENT as i32;
     let long = "<style>body{margin:0}div{width:100%;height:900px}</style><div id='wide'></div>";
     view.set_html_no_js(long);
     let check = |v: &WebView, width| {
@@ -435,14 +436,14 @@ fn vertical_gutter_reflows_the_page_and_releases_on_navigation() {
         assert_eq!(v.node_bounds(id).unwrap().2, width);
         assert_eq!(v.page_width, width);
     };
-    check(&view, 886);
+    check(&view, 900 - bar);
     assert_eq!(view.viewport_width(), 900);
     view.resize(600, 547);
-    check(&view, 586);
+    check(&view, 600 - bar);
     view.resize(600, 901);
     check(&view, 600);
     view.resize(900, 547);
-    check(&view, 886);
+    check(&view, 900 - bar);
     view.set_html_no_js("<body style='margin:0'><div id='wide' style='height:20px'></div></body>");
     check(&view, 900);
     let mut offscreen = WebView::new_headless(900, 547);

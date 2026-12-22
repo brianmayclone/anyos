@@ -11,7 +11,7 @@ use crate::{
     style::{ComputedStyle, PseudoStyles},
     ImageCache,
 };
-use alloc::{boxed::Box, sync::Arc, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, sync::Arc, vec::Vec};
 use core::cell::RefCell;
 
 /// Everything a caller hands to `build_block_internal` for one node.
@@ -95,11 +95,24 @@ impl LayoutReuse {
     ) {
         let count = dom.nodes.len();
         let mut surroundings = mix(0x51, crate::font_generation());
+        // An inline SVG only concerns its own element. Anything may refer to
+        // other images.
+        let mut drawings = BTreeMap::new();
         for image in &images.entries {
             let size = u64::from(image.width) << 32 | u64::from(image.height);
+            if image.src.starts_with("__svg_") {
+                drawings.insert(image.src.as_str(), size);
+                continue;
+            }
             surroundings = mix(mix_text(surroundings, &image.src), size);
         }
-        let prints: Vec<u64> = (0..count).map(|id| print(dom, id)).collect();
+        let mut prints: Vec<u64> = (0..count).map(|id| print(dom, id)).collect();
+        if !drawings.is_empty() {
+            for id in (0..count).filter(|&id| dom.tag(id) == Some(Tag::Svg)) {
+                let size = drawings.get(super::svg_inline_key(id).as_str());
+                prints[id] = mix(prints[id], size.copied().unwrap_or(0));
+            }
+        }
         // Descendants show the target of a link around them.
         for id in 0..count {
             if dom.tag(id) == Some(Tag::A) {
