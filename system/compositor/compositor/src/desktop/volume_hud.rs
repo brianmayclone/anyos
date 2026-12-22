@@ -1,4 +1,4 @@
-//! Volume HUD — macOS-style centered-bottom overlay for volume changes.
+//! Volume HUD — overlay at the top right, below the menu bar, for volume changes.
 //!
 //! Displays a compact rounded rect with a speaker icon, volume bar, and
 //! percentage text.  Appears on multimedia key presses, auto-dismisses
@@ -6,14 +6,21 @@
 
 use crate::compositor::{Compositor, Rect};
 
-use super::drawing::{draw_rounded_rect_outline, fill_rect, fill_rounded_rect};
 use super::theme;
 // ── Layout Constants ──────────────────────────────────────────────────────
 
-const HUD_W: u32 = 200;
-const HUD_H: u32 = 48;
-const RADIUS: u32 = 16;
-const MARGIN_BOTTOM: i32 = 40;
+/// In units that the scale of the display multiplies
+const HUD_W: u32 = 224;
+const HUD_H: u32 = 44;
+const RADIUS: u32 = 14;
+const ICON_X: i32 = 16;
+/// Distance to the menu bar and to the right edge
+const MARGIN: i32 = 12;
+/// Hidden above the screen. It slides out from behind the menu bar.
+const HIDDEN_Y: i32 = -(HUD_H as i32) - 24;
+fn hidden() -> i32 {
+    theme::scale_i32(HIDDEN_Y)
+}
 
 /// Auto-dismiss timeout in ticks (converted from ms at runtime).
 const DISMISS_MS: u32 = 2000;
@@ -23,14 +30,14 @@ const SLIDE_IN_MS: u32 = 150;
 const SLIDE_OUT_MS: u32 = 150;
 
 /// Volume bar dimensions.
-const BAR_X: i32 = 40;
-const BAR_Y: i32 = 21;
-const BAR_W: u32 = 108;
+const BAR_X: i32 = 46;
+const BAR_Y: i32 = 19;
+const BAR_W: u32 = 122;
 const BAR_H: u32 = 6;
 
 /// Font settings.
 const FONT_ID: u16 = 0;
-const FONT_SIZE: u16 = 11;
+const FONT_SIZE: u16 = 12;
 
 /// Animation ID constants (unique, won't collide with notification/button anims).
 const ANIM_ID_Y: u32 = 0xFFFE_0000;
@@ -76,15 +83,24 @@ impl VolumeHud {
         &mut self,
         compositor: &mut Compositor,
         screen_width: u32,
-        screen_height: u32,
         volume: u8,
         muted: bool,
         menubar_layer_id: u32,
     ) {
-        let cx = (screen_width as i32 - HUD_W as i32) / 2;
-        let target_y = screen_height as i32 - HUD_H as i32 - MARGIN_BOTTOM;
-        let off_screen_y = screen_height as i32 + 10;
+        let (width, height) = (theme::scale(HUD_W), theme::scale(HUD_H));
+        let margin = theme::scale_i32(MARGIN);
+        let left = screen_width as i32 - width as i32 - margin;
+        let target_y = super::window::menubar_height() as i32 + margin;
+        let off_screen_y = hidden();
 
+        // The scale of the display may have changed since the last time.
+        if let Some(id) = self.layer_id {
+            if compositor.get_layer(id).is_none_or(|l| (l.width, l.height) != (width, height)) {
+                compositor.remove_layer(id);
+                self.layer_id = None;
+                self.visible = false;
+            }
+        }
         let layer_id = match self.layer_id {
             Some(id) => {
                 // Reuse existing layer — reposition and make visible
@@ -93,7 +109,7 @@ impl VolumeHud {
             }
             None => {
                 // First show: create layer off-screen (will slide in)
-                let id = compositor.add_layer(cx, off_screen_y, HUD_W, HUD_H, false);
+                let id = compositor.add_layer(left, off_screen_y, width, height, false);
                 if let Some(layer) = compositor.get_layer_mut(id) {
                     layer.has_shadow = true;
                 }
@@ -104,12 +120,12 @@ impl VolumeHud {
 
         // Render content
         if let Some(pixels) = compositor.layer_pixels(layer_id) {
-            render_hud(pixels, HUD_W, HUD_H, volume, muted);
+            render_hud(pixels, width, height, volume, muted);
         }
         compositor.mark_layer_dirty(layer_id);
 
-        // Position (X is always centered, Y animates)
-        compositor.move_layer(layer_id, cx, off_screen_y);
+        // Only Y is animated
+        compositor.move_layer(layer_id, left, off_screen_y);
 
         // Raise above windows, menubar above HUD
         compositor.raise_layer(layer_id);
@@ -126,7 +142,7 @@ impl VolumeHud {
             );
         } else {
             // Already visible: snap to position, reset timer
-            compositor.move_layer(layer_id, cx, target_y);
+            compositor.move_layer(layer_id, left, target_y);
             self.anims.remove(ANIM_ID_Y);
         }
 
@@ -136,10 +152,10 @@ impl VolumeHud {
 
         // Damage region
         compositor.add_damage(Rect::new(
-            cx - 12,
-            target_y - 12,
-            HUD_W + 24,
-            HUD_H + 24 + MARGIN_BOTTOM as u32,
+            left - margin,
+            0,
+            width + 2 * margin as u32,
+            target_y as u32 + height + 2 * margin as u32,
         ));
     }
 
@@ -160,10 +176,10 @@ impl VolumeHud {
         // Update slide animation
         if let Some(val) = self.anims.value(ANIM_ID_Y, now) {
             let py = val / 1000;
-            // Recover cx from layer position (keep X stable)
+            // Keep X stable
             if let Some(layer) = compositor.get_layer(layer_id) {
-                let cx = layer.x;
-                compositor.move_layer(layer_id, cx, py);
+                let x = layer.x;
+                compositor.move_layer(layer_id, x, py);
             }
         }
 
@@ -202,18 +218,12 @@ impl VolumeHud {
         };
 
         // Get current Y position from layer
-        let (current_y, screen_h) = if let Some(layer) = compositor.get_layer(layer_id) {
-            (layer.y, 0i32) // we need screen height, estimate from position
-        } else {
-            return;
-        };
+        let Some(current_y) = compositor.get_layer(layer_id).map(|l| l.y) else { return };
 
-        // Slide down off-screen
-        let off_screen_y = current_y + HUD_H as i32 + MARGIN_BOTTOM + 10;
         self.anims.start(
             ANIM_ID_Y,
             current_y * 1000,
-            off_screen_y * 1000,
+            hidden() * 1000,
             SLIDE_OUT_MS,
             anyos_std::anim::Easing::EaseIn,
         );
@@ -222,132 +232,101 @@ impl VolumeHud {
 
 // ── Rendering ─────────────────────────────────────────────────────────────
 
-/// Render the volume HUD content into a pixel buffer.
-fn render_hud(pixels: &mut [u32], w: u32, h: u32, volume: u8, muted: bool) {
-    // Clear to transparent
-    for p in pixels.iter_mut() {
-        *p = 0;
+/// Samples per axis inside a pixel, for smooth edges at every scale
+const GRID: u32 = 4;
+
+/// Rectangle with round corners, in the units of the layout constants
+fn inside(x: f32, y: f32, [left, top, width, height]: [f32; 4], radius: f32) -> bool {
+    let beyond = |at: f32, from: f32, size: f32| (from + radius - at).max(at - (from + size - radius));
+    let (dx, dy) = (beyond(x, left, width), beyond(y, top, height));
+    if dx <= 0.0 || dy <= 0.0 {
+        return dx <= radius && dy <= radius;
     }
-
-    // Background: rounded rect
-    fill_rounded_rect(pixels, w, h, 0, 0, w, h, RADIUS, theme::color_hud_bg());
-
-    // 1px border outline
-    draw_rounded_rect_outline(pixels, w, h, 0, 0, w, h, RADIUS, 0x30FFFFFF);
-
-    // Speaker icon (simplified 10x10, left side)
-    let icon_x: i32 = 14;
-    let icon_y: i32 = 14;
-    let icon_color = if muted {
-        0xFF666666
-    } else {
-        theme::color_hud_text()
+    dx * dx + dy * dy <= radius * radius
+}
+/// Speaker with one or two waves, or a cross when it is silent. The origin is
+/// its left edge at half its height.
+fn speaker(x: f32, y: f32, level: u8) -> bool {
+    let far = y.abs();
+    if (0.0..4.0).contains(&x) {
+        return far <= 2.8;
+    }
+    if (4.0..9.0).contains(&x) {
+        return far <= 2.8 + (x - 4.0);
+    }
+    if level == 0 {
+        let (dx, dy) = (x - 15.0, y);
+        return dx.abs() <= 3.2 && ((dx - dy).abs() <= 1.0 || (dx + dy).abs() <= 1.0);
+    }
+    let dx = x - 8.0;
+    let square = dx * dx + y * y;
+    let wave = |radius: f32| square >= radius * radius && square <= (radius + 1.6) * (radius + 1.6);
+    dx > 0.0 && far <= dx * 0.9 && (wave(4.2) || level > 50 && wave(7.6))
+}
+fn mix(under: u32, over: u32, share: u32, whole: u32) -> u32 {
+    let part = |shift: u32| {
+        let (a, b) = (under >> shift & 255, over >> shift & 255);
+        (a * (whole - share) + b * share) / whole << shift
     };
-    draw_speaker_mini(pixels, w, h, icon_x, icon_y, icon_color, volume, muted);
-
-    // Volume bar background (full width)
-    fill_rect(
-        pixels,
-        w,
-        h,
-        BAR_X,
-        BAR_Y,
-        BAR_W,
-        BAR_H,
-        theme::color_hud_bar_bg(),
-    );
-
-    // Volume bar filled portion
-    if !muted && volume > 0 {
-        let filled_w = (BAR_W as u32 * volume as u32 / 100).max(1);
-        fill_rect(
-            pixels,
-            w,
-            h,
-            BAR_X,
-            BAR_Y,
-            filled_w,
-            BAR_H,
-            theme::color_hud_bar(),
-        );
-    }
-
-    // Percentage text (right side)
-    let mut buf = [0u8; 5];
-    let text = fmt_percent(&mut buf, volume, muted);
-    let text_x = BAR_X + BAR_W as i32 + 8;
-    let text_y = (h as i32 - 11) / 2;
-    anyos_std::ui::window::font_render_buf(
-        FONT_ID,
-        FONT_SIZE,
-        pixels,
-        w,
-        h,
-        text_x,
-        text_y,
-        theme::color_hud_text(),
-        text,
-    );
+    under & 0xff00_0000 | part(16) | part(8) | part(0)
 }
 
-/// Draw a minimal speaker icon at (x, y), approximately 10x10 pixels.
-fn draw_speaker_mini(
-    pixels: &mut [u32],
-    stride: u32,
-    buf_h: u32,
-    x: i32,
-    y: i32,
-    color: u32,
-    volume: u8,
-    muted: bool,
-) {
-    let s = stride as i32;
-    let bh = buf_h as i32;
-
-    // Helper to set a pixel with bounds checking
-    let mut px = |px: i32, py: i32, c: u32| {
-        if px >= 0 && py >= 0 && px < s && py < bh {
-            let idx = (py * s + px) as usize;
-            if idx < pixels.len() {
-                pixels[idx] = c;
+/// Render the volume HUD content into a pixel buffer.
+fn render_hud(pixels: &mut [u32], w: u32, h: u32, volume: u8, muted: bool) {
+    let level = if muted { 0 } else { volume.min(100) };
+    let unit = HUD_W as f32 / w as f32;
+    let all = [0.0, 0.0, HUD_W as f32, HUD_H as f32];
+    let inner = [1.0, 1.0, HUD_W as f32 - 2.0, HUD_H as f32 - 2.0];
+    let bar = [BAR_X as f32, BAR_Y as f32, BAR_W as f32, BAR_H as f32];
+    let round = BAR_H as f32 / 2.0;
+    let filled = [bar[0], bar[1], (bar[2] * level as f32 / 100.0).max(bar[3]), bar[3]];
+    let text = theme::color_hud_text();
+    let whole = GRID * GRID;
+    for y in 0..h {
+        for x in 0..w {
+            let mut hits = [0u32; 5];
+            for i in 0..whole {
+                let sx = (x as f32 + ((i % GRID) as f32 + 0.5) / GRID as f32) * unit;
+                let sy = (y as f32 + ((i / GRID) as f32 + 0.5) / GRID as f32) * unit;
+                let shapes = [
+                    inside(sx, sy, all, RADIUS as f32),
+                    inside(sx, sy, inner, RADIUS as f32 - 1.0),
+                    inside(sx, sy, bar, round),
+                    level > 0 && inside(sx, sy, filled, round),
+                    speaker(sx - ICON_X as f32, sy - HUD_H as f32 / 2.0, level),
+                ];
+                for (n, hit) in hits.iter_mut().zip(shapes) {
+                    *n += u32::from(hit);
+                }
             }
-        }
-    };
-
-    // Speaker body (rect 0..3 x 3..7)
-    for dy in 3..7 {
-        for dx in 0..3 {
-            px(x + dx, y + dy, color);
-        }
-    }
-    // Speaker cone (triangle 3..6)
-    for dy in 1..9 {
-        let half = if dy < 5 { 5 - dy } else { dy - 4 };
-        let xend = (3 + half).min(7);
-        for dx in 3..xend {
-            px(x + dx, y + dy, color);
-        }
-    }
-
-    if muted {
-        // X mark
-        for i in 0..4 {
-            px(x + 8 + i, y + 2 + i, 0xFFFF3B30);
-            px(x + 8 + i, y + 7 - i, 0xFFFF3B30);
-        }
-    } else {
-        // Sound waves based on volume
-        if volume > 0 {
-            for dy in 3..7 {
-                px(x + 8, y + dy, color);
-            }
-        }
-        if volume > 50 {
-            for dy in 2..8 {
-                px(x + 10, y + dy, color);
+            let back = theme::color_hud_bg();
+            // A quiet edge: the text color at one part in eight
+            let edge = (hits[0] - hits[1]) * 2;
+            let mut color = mix(back, text, edge, whole * 16);
+            color = mix(color, theme::color_hud_bar_bg(), hits[2], whole);
+            color = mix(color, theme::color_hud_bar(), hits[3], whole);
+            color = mix(color, text, hits[4], whole);
+            let alpha = (back >> 24) * hits[0] / whole;
+            if let Some(p) = pixels.get_mut((y * w + x) as usize) {
+                *p = color & 0x00ff_ffff | alpha << 24;
             }
         }
     }
+
+    let mut buf = [0u8; 5];
+    let label = fmt_percent(&mut buf, volume, muted);
+    let size = theme::scale(FONT_SIZE as u32) as u16;
+    anyos_std::ui::window::font_render_buf(
+        FONT_ID,
+        size,
+        pixels,
+        w,
+        h,
+        theme::scale_i32(BAR_X + BAR_W as i32 + 10),
+        (h as i32 - theme::scale_i32(FONT_SIZE as i32 + 2)) / 2,
+        text,
+        label,
+    );
 }
 
 /// Format volume as "XX%" or "Mute" string.

@@ -1619,20 +1619,18 @@ impl Desktop {
                     let vol = anyos_std::audio::audio_get_volume();
                     let new_vol = (vol as u32 + 5).min(100) as u8;
                     anyos_std::audio::audio_set_volume(new_vol);
-                    let (sw, sh, mb) =
-                        (self.screen_width, self.screen_height, self.menubar_layer_id);
+                    let (sw, mb) = (self.screen_width, self.menubar_layer_id);
                     self.volume_hud
-                        .show(&mut self.compositor, sw, sh, new_vol, false, mb);
+                        .show(&mut self.compositor, sw, new_vol, false, mb);
                     return;
                 }
                 KEY_VOLUME_DOWN => {
                     let vol = anyos_std::audio::audio_get_volume();
                     let new_vol = vol.saturating_sub(5);
                     anyos_std::audio::audio_set_volume(new_vol);
-                    let (sw, sh, mb) =
-                        (self.screen_width, self.screen_height, self.menubar_layer_id);
+                    let (sw, mb) = (self.screen_width, self.menubar_layer_id);
                     self.volume_hud
-                        .show(&mut self.compositor, sw, sh, new_vol, false, mb);
+                        .show(&mut self.compositor, sw, new_vol, false, mb);
                     return;
                 }
                 KEY_VOLUME_MUTE => {
@@ -1640,10 +1638,9 @@ impl Desktop {
                     if vol > 0 {
                         self.volume_hud.saved_volume = vol;
                         anyos_std::audio::audio_set_volume(0);
-                        let (sw, sh, mb) =
-                            (self.screen_width, self.screen_height, self.menubar_layer_id);
+                        let (sw, mb) = (self.screen_width, self.menubar_layer_id);
                         self.volume_hud
-                            .show(&mut self.compositor, sw, sh, 0, true, mb);
+                            .show(&mut self.compositor, sw, 0, true, mb);
                     } else {
                         let restore = if self.volume_hud.saved_volume > 0 {
                             self.volume_hud.saved_volume
@@ -1651,10 +1648,9 @@ impl Desktop {
                             50
                         };
                         anyos_std::audio::audio_set_volume(restore);
-                        let (sw, sh, mb) =
-                            (self.screen_width, self.screen_height, self.menubar_layer_id);
+                        let (sw, mb) = (self.screen_width, self.menubar_layer_id);
                         self.volume_hud
-                            .show(&mut self.compositor, sw, sh, restore, false, mb);
+                            .show(&mut self.compositor, sw, restore, false, mb);
                     }
                     return;
                 }
