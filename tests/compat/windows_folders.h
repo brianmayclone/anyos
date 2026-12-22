@@ -332,8 +332,48 @@ static int shell_directory_test(void) {
     return remove(leaf) && remove(L"C:\\Windows\\Temp\\wxe-folder-test") && exists == 183;
 }
 
+// Packages store the canonical folder names, which differ from the names of
+// the FOLDERID constants.
+static int folder_names_test(void) {
+    typedef struct Com { void *const *vt; } Com;
+    typedef uintptr_t (__stdcall *Load)(const char *);
+    uintptr_t ole = ((Load)GetProcAddress(GetModuleHandleA("kernel32.dll"), "LoadLibraryA"))("ole32.dll");
+    unsigned (__stdcall *start)(void *, unsigned) = GetProcAddress(ole, "CoInitializeEx");
+    void (__stdcall *stop)(void) = GetProcAddress(ole, "CoUninitialize");
+    unsigned (__stdcall *make)(const void *, void *, unsigned, const void *, void **) =
+        GetProcAddress(ole, "CoCreateInstance");
+    static const uint32_t class[] = {0x4df0c730, 0x4ae3df9d, 0x6baa5391, 0x5a79e982};
+    static const uint32_t type[] = {0x8be2d872, 0x4d4786aa, 0xcc3276b7, 0x18700ca4};
+    static const struct {
+        const uint16_t *name;
+        uint32_t id;
+    } names[] = {
+        {L"Common AppData", 0x62ab5d82}, {L"AppData", 0x3eb685db}, {L"Local AppData", 0xf1b32785},
+        {L"Personal", 0xfdd39ad0}, {L"Common Desktop", 0xc4aa340d}, {L"start menu", 0x625b53c3},
+    };
+    Com *manager = 0, *folder = 0;
+    if (!start || !stop || !make)
+        return 0;
+    int started = start(0, 0) < 2, ok = !make(class, 0, 1, type, (void **)&manager) && manager;
+    for (unsigned i = 0; ok && i < sizeof names / sizeof *names; ++i) {
+        uint32_t id[4];
+        id[0] = 0;
+        ok = !((unsigned (__stdcall *)(Com *, const uint16_t *, Com **))manager->vt[7])(manager, names[i].name, &folder) &&
+             !((unsigned (__stdcall *)(Com *, uint32_t *))folder->vt[3])(folder, id) && id[0] == names[i].id;
+        if (folder)
+            ((unsigned (__stdcall *)(Com *))folder->vt[2])(folder);
+        folder = 0;
+    }
+    ok = ok && ((unsigned (__stdcall *)(Com *, const uint16_t *, Com **))manager->vt[7])(manager, L"ProgramData", &folder) >> 31;
+    if (manager)
+        ((unsigned (__stdcall *)(Com *))manager->vt[2])(manager);
+    if (started)
+        stop();
+    return ok;
+}
+
 static int known_folder_test(void) {
-    if (!shell_directory_test() || !file_attributes_test() || !user_environment_test())
+    if (!folder_names_test() || !shell_directory_test() || !file_attributes_test() || !user_environment_test())
         return 0;
     static const uint32_t programs[] = {0x905e63b6, 0x494ec1bf, 0xb7659cb2, 0x1ad2d332};
     static const uint32_t unknown[4] = {0};
