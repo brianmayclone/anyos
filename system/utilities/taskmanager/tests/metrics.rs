@@ -7,6 +7,12 @@ extern crate self as anyos_std;
 pub mod sys {
     pub const MAX_CPU_FREQ_CORES: usize = 64;
 }
+pub mod i18n {
+    /// English keys are the English texts.
+    pub fn t(key: &str) -> &str {
+        key
+    }
+}
 #[path = "../src/format.rs"]
 mod format;
 #[path = "../src/model.rs"]
