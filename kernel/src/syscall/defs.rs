@@ -360,6 +360,7 @@ pub const SYS_MUNMAP64: u32 = 632;
 pub const SYS_SWAPON: u32 = 633;
 pub const SYS_SWAPOFF: u32 = 634;
 pub const SYS_MMAP_PAGEABLE: u32 = 635;
+pub const SYS_PROTECT_CODE: u32 = 636;
 
 // lxe - Linux Experience Extension
 pub const SYS_LXE_SPAWN: u32 = 710;

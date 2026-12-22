@@ -103,6 +103,7 @@ resources.
 |---|------|------|--------|-------------|
 | 14 | `mmap` | size | vaddr or 0xFFFFFFFF | Allocate anonymous pages (returns address from `0x20000000`) |
 | 15 | `munmap` | addr, size | 0 or error | Free mapped pages; addr must be page-aligned |
+| 636 | `protect_code` | addr, size, execute | 0 or error | Switch pages from `mmap` between writable (0) and executable (1), never both. x86-64 only |
 
 ## File I/O
 

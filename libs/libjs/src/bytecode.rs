@@ -467,6 +467,9 @@ pub struct Chunk {
     pub current_line: u32,
     /// Text of the function, reported by Function.prototype.toString.
     pub source: crate::ast::SourceText,
+    /// Machine code, once the function has run often enough.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) native: crate::native::Slot,
 }
 
 impl Chunk {
@@ -502,6 +505,8 @@ impl Chunk {
             line_map: Vec::new(),
             current_line: 0,
             source: Default::default(),
+            #[cfg(target_arch = "x86_64")]
+            native: Default::default(),
         }
     }
 

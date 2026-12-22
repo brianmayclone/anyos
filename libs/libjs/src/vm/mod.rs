@@ -19,7 +19,8 @@ use crate::value::*;
 use lookup::{inherited_data, Found};
 
 const MAX_ENGINE_LOG_MESSAGES: usize = 128;
-const STEP_CHECK_MASK: u64 = 0x3ff;
+/// Steps between two looks at cancellation and the step limit.
+const STEP_CHECK_INTERVAL: u64 = 1024;
 
 fn dump_exception_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Undefined
@@ -73,9 +74,9 @@ pub mod builtins;
 pub mod modules;
 pub mod call;
 pub mod event_loop;
-mod fast;
-mod fusion;
-mod lookup;
+pub(crate) mod fast;
+pub(crate) mod fusion;
+pub(crate) mod lookup;
 #[cfg(feature = "dispatch-profile")]
 pub mod profile;
 pub mod iter;
@@ -240,7 +241,21 @@ impl<T> RealmAllocationList<T> {
     }
 }
 
-struct RealmAllocations {
+/// The answers of `typeof`, shared by all uses.
+pub(crate) struct TypeNames([JsStr; 8]);
+
+impl TypeNames {
+    fn new() -> Self {
+        Self(["undefined", "object", "boolean", "number", "string", "function", "symbol", "bigint"].map(JsStr::from))
+    }
+
+    pub(crate) fn of(&self, value: &JsValue) -> JsStr {
+        let name = value.type_of();
+        self.0.iter().find(|known| known.as_str() == name).cloned().unwrap_or_else(|| name.into())
+    }
+}
+
+pub(crate) struct RealmAllocations {
     objects: RealmAllocationList<JsObject>,
     arrays: RealmAllocationList<JsArray>,
     functions: RealmAllocationList<JsFunction>,
@@ -256,8 +271,14 @@ pub struct Vm {
     pub frames: Vec<CallFrame>,
     /// Reuse storage across nested calls, never live cells or JS references.
     spare_locals: Vec<Vec<LocalSlot>>,
+    /// Room for machine code, and the runs of a function before it gets some.
+    #[cfg(target_arch = "x86_64")]
+    native_code: crate::native::Arena,
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) native_after: u32,
     /// Shared by all functions without captured variables.
     no_captures: Captures,
+    type_names: TypeNames,
     pub globals: Rc<RefCell<JsObject>>,
     /// Compiled regular expressions by source text.
     patterns: RefCell<native_regexp::Patterns>,
@@ -296,6 +317,8 @@ pub struct Vm {
     pub(crate) debug_hook: Option<(u32, crate::StatementHook)>,
     cancellation: Option<Arc<AtomicBool>>,
     pub steps: u64,
+    /// Number of steps at which to look at cancellation and the limit again.
+    next_check: u64,
     pub userdata: *mut u8,
     /// Current `this` binding for the active native call.
     pub current_this: JsValue,
@@ -434,7 +457,14 @@ impl Vm {
             stack: Vec::with_capacity(256),
             frames: Vec::new(),
             spare_locals: Vec::new(),
+            #[cfg(target_arch = "x86_64")]
+            native_code: Default::default(),
+            #[cfg(all(target_arch = "x86_64", not(feature = "host")))]
+            native_after: crate::native::WARM,
+            #[cfg(all(target_arch = "x86_64", feature = "host"))]
+            native_after: std::env::var("LIBJS_NATIVE_AFTER").ok().and_then(|n| n.parse().ok()).unwrap_or(crate::native::WARM),
             no_captures: Captures::default(),
+            type_names: TypeNames::new(),
             patterns: Default::default(),
             globals: Rc::new(RefCell::new(JsObject::new())),
             try_handlers: Vec::new(),
@@ -468,6 +498,7 @@ impl Vm {
             debug_hook: None,
             cancellation: None,
             steps: 0,
+            next_check: STEP_CHECK_INTERVAL,
             userdata: core::ptr::null_mut(),
             current_this: JsValue::Undefined,
             current_property_name: String::new().into(),
@@ -738,7 +769,16 @@ impl Vm {
     /// The numeric key must stringify to the same canonical array index.
     /// This admits -0 as 0, excluding fractions, NaN and 2^32 - 1.
     #[inline]
-    fn numeric_array_index(key: &JsValue) -> Option<usize> {
+    /// The value of an object literal without properties.
+    pub(crate) fn plain_object(prototype: &Rc<RefCell<JsObject>>, realm: &mut Option<RealmAllocations>) -> JsValue {
+        let object = JsObject::allocate(Some(prototype.clone()));
+        if let Some(realm) = realm {
+            realm.objects.remember(&object);
+        }
+        JsValue::Object(object)
+    }
+
+    pub(crate) fn numeric_array_index(key: &JsValue) -> Option<usize> {
         let JsValue::Number(n) = key else { return None };
         let index = *n as usize;
         (index <= MAX_ARRAY_INDEX && index as f64 == *n).then_some(index)
@@ -996,6 +1036,7 @@ impl Vm {
 
     pub fn execute(&mut self, chunk: Chunk) -> JsValue {
         self.steps = 0;
+        self.next_check = STEP_CHECK_INTERVAL;
         self.last_exception = None;
         self.pending_exception = None;
         let chunk = Rc::new(chunk);
@@ -1224,7 +1265,7 @@ impl Vm {
     }
 
     #[inline]
-    fn window_data(globals: &Rc<RefCell<JsObject>>, name: &JsStr) -> Option<JsValue> {
+    pub(crate) fn window_data(globals: &Rc<RefCell<JsObject>>, name: &JsStr) -> Option<JsValue> {
         let globals = globals.borrow();
         let JsValue::Object(window) = &globals.properties.get("window")?.value else {
             return None;
@@ -1405,7 +1446,7 @@ impl Vm {
         if self.debug_stack_ops {
             return false;
         }
-        (self.steps & STEP_CHECK_MASK) + count as u64 <= STEP_CHECK_MASK
+        self.steps + (count as u64) < self.next_check
     }
 
     /// The compiler emits Store/Init followed by Pop when a binding update
@@ -1465,10 +1506,14 @@ impl Vm {
             self.steps += 1;
             // Fused operations already stop at each 1024-step boundary.
             // Avoid an atomic load on every bytecode instruction.
-            if (self.steps & STEP_CHECK_MASK) == 0 && self.cancelled() {
+            let check = self.steps >= self.next_check;
+            if check {
+                self.next_check = self.steps + STEP_CHECK_INTERVAL;
+            }
+            if check && self.cancelled() {
                 return JsValue::Undefined;
             }
-            if self.steps > self.step_limit && (self.steps & STEP_CHECK_MASK) == 0 {
+            if check && self.steps > self.step_limit {
                 self.log_engine("[libjs] WARN: step limit reached — aborting execution");
                 #[cfg(feature = "host")]
                 if std::env::var_os("LIBJS_PROFILE_STEPS").is_some() {
@@ -3479,11 +3524,7 @@ impl Vm {
                     val.push_to(&mut self.stack);
                 }
                 Op::NewObject => {
-                    let object = JsObject::allocate(Some(self.object_proto.clone()));
-                    if let Some(realm) = &mut self.realm_allocations {
-                        realm.objects.remember(&object);
-                    }
-                    JsValue::Object(object).push_to(&mut self.stack);
+                    Self::plain_object(&self.object_proto, &mut self.realm_allocations).push_to(&mut self.stack);
                 }
                 Op::NewArray(count) => {
                     let start = self.stack.len().saturating_sub(count as usize);
@@ -3592,8 +3633,7 @@ impl Vm {
                 // ── Special operators ──
                 Op::Typeof => {
                     let val = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.stack
-                        .push(JsValue::String(String::from(val.type_of()).into()));
+                    JsValue::String(self.type_names.of(&val)).push_to(&mut self.stack);
                 }
                 Op::Void => {
                     self.stack.pop();
@@ -6071,7 +6111,7 @@ impl Vm {
 // ── Free functions ──
 
 /// Returns true if the value is a JavaScript Symbol (stored as a special prefixed string).
-pub fn is_symbol_value(val: &JsValue) -> bool {
+pub(crate) fn is_symbol_value(val: &JsValue) -> bool {
     matches!(val, JsValue::String(s) if s.starts_with("__symbol__") || s.starts_with("__symbol_global__"))
 }
 

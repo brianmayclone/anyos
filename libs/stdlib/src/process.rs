@@ -124,6 +124,13 @@ pub fn munmap(addr: *mut u8, size: usize) -> bool {
     syscall2_u64(SYS_MUNMAP, addr as u64, size as u64) == 0
 }
 
+/// Switch pages from [`mmap`] between writable and executable. They are never
+/// both. Returns false if the range is not valid or the kernel is older.
+#[cfg(target_arch = "x86_64")]
+pub fn protect_code(addr: *mut u8, size: usize, execute: bool) -> bool {
+    syscall3(SYS_PROTECT_CODE, addr as u64, size as u64, u64::from(execute)) == 0
+}
+
 /// Reserve private, demand-zero memory that can be swapped under pressure.
 /// Returns null on failure. Use for application data, never for DMA, pinned
 /// buffers or shared device memory. Release with [`munmap_large`].

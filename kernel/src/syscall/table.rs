@@ -243,6 +243,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_MMAP64, "mmap64"),
     (SYS_MMAP_PAGEABLE, "mmap_pageable"),
     (SYS_MUNMAP64, "munmap64"),
+    (SYS_PROTECT_CODE, "protect_code"),
     (SYS_SWAPON, "swapon"),
     (SYS_SWAPOFF, "swapoff"),
 ];

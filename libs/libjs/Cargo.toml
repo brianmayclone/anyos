@@ -6,6 +6,8 @@ edition = "2021"
 [features]
 # Optional per-VM counters for instruction dispatch pairs.
 dispatch-profile = []
+# Count where machine code hands over to the interpreter (host only).
+exit-profile = ["host"]
 host = ["anyos_std/host"]
 
 [dependencies]

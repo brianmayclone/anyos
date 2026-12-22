@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: MIT
+//! Machine code for functions that run often.
+//!
+//! `compile` translates the bytecode of a whole function ahead of its next
+//! run. The code works on the same operand stack and local variables as the
+//! interpreter. Whatever it does not handle, from calls to exceptions, ends
+//! it before that instruction with everything in place, so the interpreter
+//! can continue there and return to machine code at the next block.
+
+mod asm;
+mod compile;
+mod memory;
+
+use crate::bytecode::Chunk;
+use crate::text::JsStr;
+use crate::value::{CapturedCell, JsObject, JsValue};
+use crate::vm::fast::{computed_member, member};
+use crate::vm::lookup::Protos;
+use crate::vm::{fusion, is_symbol_value, LocalSlot, RealmAllocations, TypeNames, Vm};
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::cell::{Cell, OnceCell, RefCell};
+pub use memory::Arena;
+
+/// Runs of a function, or of one of its loops, before it is translated.
+pub(crate) const WARM: u32 = 40;
+
+/// Kept with the bytecode of a function.
+#[derive(Default)]
+pub struct Slot {
+    heat: Cell<u32>,
+    code: OnceCell<Option<Box<Native>>>,
+}
+
+impl Clone for Slot {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl core::fmt::Debug for Slot {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Slot({})", self.heat.get())
+    }
+}
+
+impl Slot {
+    #[inline(always)]
+    pub(crate) fn ready(&self) -> Option<&Native> {
+        self.code.get()?.as_deref()
+    }
+
+    /// Count one run. True if it is time to translate.
+    #[inline(always)]
+    pub(crate) fn warm_up(&self, enough: u32) -> bool {
+        let heat = self.heat.get();
+        self.heat.set(heat.saturating_add(1));
+        heat >= enough && self.code.get().is_none()
+    }
+}
+
+/// Report now and then which instructions end machine code.
+#[cfg(feature = "exit-profile")]
+pub(crate) fn count_exit(op: Option<&crate::bytecode::Op>) {
+    use alloc::{collections::BTreeMap, string::String};
+    static EXITS: std::sync::Mutex<(u64, BTreeMap<String, u64>)> = std::sync::Mutex::new((0, BTreeMap::new()));
+    let name = alloc::format!("{op:?}");
+    let name = String::from(name.trim_start_matches("Some(").split(['(', ' ', ')']).next().unwrap_or(""));
+    let mut exits = EXITS.lock().unwrap();
+    exits.0 += 1;
+    *exits.1.entry(name).or_insert(0) += 1;
+    if exits.0 % 1_000_000 == 0 {
+        let mut all: Vec<_> = exits.1.iter().collect();
+        all.sort_by_key(|(_, count)| core::cmp::Reverse(**count));
+        for (name, count) in all.into_iter().take(30) {
+            std::eprintln!("exit {count:>9} {name}");
+        }
+        std::eprintln!("exit ---");
+    }
+}
+
+/// Translate now. Without a result the function stays interpreted.
+#[cold]
+pub(crate) fn prepare(chunk: &Chunk, arena: &mut Arena) {
+    chunk.native.code.get_or_init(|| {
+        let layout = Layout::probe()?;
+        compile::compile(chunk, &layout, arena).map(Box::new)
+    });
+}
+
+/// What the machine code reads from its caller and leaves there.
+#[repr(C)]
+pub(crate) struct Context<'a> {
+    /// End of the operand stack.
+    pub sp: *mut JsValue,
+    pub locals: *mut LocalSlot,
+    /// Instructions until the engine wants to look for cancellation.
+    pub left: u64,
+    pub cells: *const Rc<CapturedCell>,
+    /// Where the operands of this function begin.
+    pub base: *mut JsValue,
+    /// No loop starts another round above this.
+    pub limit: *mut JsValue,
+    /// Null if `this` stands for the global object.
+    pub this: *const JsValue,
+    pub protos: &'a Protos<'a>,
+    pub globals: &'a Rc<RefCell<JsObject>>,
+    /// A replaced value until it is released.
+    pub old: [u64; 2],
+    pub type_names: &'a TypeNames,
+    pub realm: &'a mut Option<RealmAllocations>,
+}
+
+pub(crate) struct Native {
+    code: memory::Code,
+    /// Offset of each instruction that can be entered, or zero.
+    entries: Vec<u32>,
+    /// Operands one pass may add.
+    pub depth: usize,
+    _sites: Vec<Site>,
+}
+
+impl Native {
+    #[inline(always)]
+    pub fn entry(&self, pc: usize) -> Option<u32> {
+        self.entries.get(pc).copied().filter(|&at| at != 0)
+    }
+
+    /// Run from the entry and return the instruction to continue with.
+    ///
+    /// # Safety
+    /// The context must describe a frame of the function this belongs to,
+    /// with room for `depth` operands between `limit` and the capacity.
+    #[inline(always)]
+    pub unsafe fn run(&self, entry: u32, context: &mut Context) -> usize {
+        let start = self.code.start;
+        let enter: unsafe extern "sysv64" fn(*mut Context, *const u8) -> u32 = core::mem::transmute(start);
+        enter(context, start.add(entry as usize)) as usize
+    }
+}
+
+/// A named property or global variable in the code.
+pub(super) struct Site {
+    key: JsStr,
+}
+
+/// Facts about the representation that Rust does not promise. They are
+/// checked once per function. A surprise only means that nothing is compiled.
+pub(super) struct Layout {
+    /// Tag of a local variable that is shared with inner functions.
+    cell_tag: i8,
+    /// From the start of a shared variable's allocation to its value.
+    cell_value: i32,
+    /// From the address in an owner to the number of owners.
+    owners: i32,
+}
+
+pub(super) const UNDEFINED: i32 = 1;
+pub(super) const NULL: i32 = 2;
+pub(super) const BOOL: i32 = 3;
+pub(super) const NUMBER: i32 = 4;
+pub(super) const STRING: i32 = 5;
+pub(super) const OBJECT: i32 = 6;
+pub(super) const FUNCTION: i32 = 8;
+pub(super) const BIGINT: i32 = 9;
+
+fn words<T>(value: &T) -> [u64; 2] {
+    assert!(size_of::<T>() == 16 && align_of::<T>() == 8);
+    // SAFETY: callers pass values whose sixteen bytes are initialized.
+    unsafe { core::ptr::read(value as *const T as *const [u64; 2]) }
+}
+
+impl Layout {
+    fn probe() -> Option<Self> {
+        if size_of::<LocalSlot>() != 16 || size_of::<JsStr>() != 8 || size_of::<Rc<CapturedCell>>() != 8 {
+            return None;
+        }
+        let number = JsValue::Number(1.5);
+        let text = JsValue::String(JsStr::new(alloc::string::String::from("layout probe")));
+        let direct = LocalSlot::Direct(JsValue::Number(1.5));
+        if words(&number) != [NUMBER as u64, 1.5f64.to_bits()] || words(&direct) != words(&number) {
+            return None;
+        }
+        // An owner points to the shared value or to the counters in front of
+        // it, depending on the version of the standard library.
+        let JsValue::Object(shared) = JsValue::new_object() else { return None };
+        let behind = shared.as_ptr() as usize;
+        let object = JsValue::Object(shared);
+        let start = words(&object)[1] as usize;
+        let candidates: &[i32] = if start < behind { &[0] } else { &[-16, -8] };
+        let count = |value: &JsValue, at: i32| {
+            // SAFETY: both counters belong to the live allocation.
+            unsafe { (words(value)[1] as *const u8).offset(at as isize).cast::<usize>().read() }
+        };
+        let counts = |value: &JsValue, at: i32| {
+            let one = count(value, at);
+            let second = value.clone();
+            let two = count(value, at);
+            drop(second);
+            (one, two, count(value, at)) == (1, 2, 1)
+        };
+        let owners = *candidates.iter().find(|&&at| counts(&object, at) && counts(&text, at))?;
+        if words(&text)[0] != STRING as u64 || words(&object)[0] != OBJECT as u64 {
+            return None;
+        }
+        let cell = Rc::new(CapturedCell::new(JsValue::Number(2.5)));
+        let value = {
+            let value = cell.borrow();
+            &*value as *const JsValue as usize
+        };
+        let slot = LocalSlot::Cell(cell);
+        let [cell_tag, start] = words(&slot);
+        let cell_value = i32::try_from(value.checked_sub(start as usize)?).ok()?;
+        let cell_tag = i8::try_from(cell_tag as i64).ok().filter(|&tag| tag < 0 || i32::from(tag) > BIGINT)?;
+        (cell_value < 256).then_some(Self { cell_tag, cell_value, owners })
+    }
+}
+
+// Called by machine code. All pointers come from `Context` and are valid for
+// the call. None of these functions runs script or moves the operand stack.
+
+unsafe extern "sysv64" fn drop_value(value: *mut JsValue) {
+    core::ptr::drop_in_place(value);
+}
+
+unsafe extern "sysv64" fn truthy(value: *const JsValue) -> u32 {
+    (*value).to_boolean() as u32
+}
+
+unsafe extern "sysv64" fn truthy_take(value: *mut JsValue) -> u32 {
+    value.read().to_boolean() as u32
+}
+
+/// Write the property to `out`, which holds no value yet.
+unsafe extern "sysv64" fn get_named(context: *const Context, receiver: *const JsValue, site: *const Site, out: *mut JsValue) -> u32 {
+    match member((*context).protos, &*receiver, &(*site).key) {
+        Some(value) => {
+            out.write(value);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Replace the receiver by its property.
+unsafe extern "sysv64" fn get_named_top(context: *const Context, receiver: *mut JsValue, site: *const Site) -> u32 {
+    match member((*context).protos, &*receiver, &(*site).key) {
+        Some(value) => {
+            *receiver = value;
+            1
+        }
+        None => 0,
+    }
+}
+
+unsafe extern "sysv64" fn get_index(context: *const Context, receiver: *const JsValue, key: *const JsValue, out: *mut JsValue) -> u32 {
+    match computed_member((*context).protos, &*receiver, &*key) {
+        Some(value) => {
+            out.write(value);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Replace receiver and key by the element.
+unsafe extern "sysv64" fn get_index_top(context: *const Context, operands: *mut JsValue) -> u32 {
+    match computed_member((*context).protos, &*operands, &*operands.add(1)) {
+        Some(value) => {
+            core::ptr::drop_in_place(operands.add(1));
+            *operands = value;
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Operands are receiver and value. Only the value stays, if `keep` is set.
+unsafe extern "sysv64" fn set_named(operands: *mut JsValue, site: *const Site, keep: u32) -> u32 {
+    let JsValue::Object(object) = &*operands else { return 0 };
+    let value = &mut *operands.add(1);
+    let done = if keep != 0 {
+        object.borrow_mut().update_own_data(&(*site).key, value)
+    } else {
+        fusion::store(object, &(*site).key, value)
+    };
+    if done {
+        let value = operands.add(1).read();
+        *operands = value;
+        if keep == 0 {
+            core::ptr::drop_in_place(operands);
+        }
+    }
+    done as u32
+}
+
+/// Operands are receiver, key and value.
+unsafe extern "sysv64" fn set_index(context: *const Context, operands: *mut JsValue, keep: u32) -> u32 {
+    let JsValue::Array(array) = &*operands else { return 0 };
+    let Some(index) = Vm::numeric_array_index(&*operands.add(1)) else { return 0 };
+    let old;
+    {
+        let mut array = array.borrow_mut();
+        if !(*context).protos.plain_array(&array) {
+            return 0;
+        }
+        let value = operands.add(2).read();
+        old = keep != 0;
+        if old {
+            array.set(index, value.clone());
+            operands.add(2).write(value);
+        } else {
+            array.set(index, value);
+        }
+    }
+    if old {
+        *operands = operands.add(2).read();
+    } else {
+        core::ptr::drop_in_place(operands);
+    }
+    1
+}
+
+unsafe extern "sysv64" fn load_global(context: *const Context, site: *const Site, out: *mut JsValue) -> u32 {
+    match Vm::window_data((*context).globals, &(*site).key) {
+        Some(value) => {
+            out.write(value);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// `mode`: 1 keeps the value on the stack, 2 permits an uninitialized target.
+unsafe extern "sysv64" fn store_cell(cell: *const Rc<CapturedCell>, value: *mut JsValue, mode: u32) -> u32 {
+    let cell = &*cell;
+    if mode & 2 == 0 && matches!(*cell.borrow(), JsValue::Empty) {
+        return 0;
+    }
+    let value = if mode & 1 != 0 { (*value).clone() } else { value.read() };
+    *cell.borrow_mut() = value;
+    1
+}
+
+/// Give a block-scoped variable a cell of its own if a closure still holds
+/// the previous one. `reset` leaves it uninitialized.
+unsafe extern "sysv64" fn renew_cell(cell: *mut Rc<CapturedCell>, reset: u32) {
+    let cell = &mut *cell;
+    if Rc::strong_count(cell) > 1 {
+        let value = if reset != 0 { JsValue::Empty } else { cell.borrow().clone() };
+        *cell = Rc::new(CapturedCell::new(value));
+    } else if reset != 0 {
+        *cell.borrow_mut() = JsValue::Empty;
+    }
+}
+
+/// Add to a number and write the old or the new one to `out`.
+unsafe extern "sysv64" fn update_cell(cell: *const Rc<CapturedCell>, out: *mut JsValue, increment: u32, postfix: u32) -> u32 {
+    let old = match &*(*cell).borrow() {
+        JsValue::Number(old) => *old,
+        _ => return 0,
+    };
+    let new = if increment != 0 { old + 1.0 } else { old - 1.0 };
+    *(*cell).borrow_mut() = JsValue::Number(new);
+    out.write(JsValue::Number(if postfix != 0 { old } else { new }));
+    1
+}
+
+unsafe extern "sysv64" fn new_object(context: *mut Context, out: *mut JsValue) {
+    out.write(Vm::plain_object((*context).protos.object, (*context).realm));
+}
+
+/// Replace a value by the name of its type.
+unsafe extern "sysv64" fn type_name(context: *const Context, value: *mut JsValue) {
+    let name = (*context).type_names.of(&*value);
+    *value = JsValue::String(name);
+}
+
+/// Join two operands if one is text and no conversion can run script.
+unsafe extern "sysv64" fn join(operands: *mut JsValue) -> u32 {
+    let (a, b) = (&*operands, &*operands.add(1));
+    let simple = |value: &JsValue| !matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) | JsValue::Empty);
+    if !simple(a) || !simple(b) || is_symbol_value(a) || is_symbol_value(b) {
+        return 0;
+    }
+    let ((JsValue::String(_), _) | (_, JsValue::String(_))) = (a, b) else { return 0 };
+    let result = match (operands.read(), operands.add(1).read()) {
+        (JsValue::String(mut text), JsValue::String(tail)) => {
+            crate::units::append(text.make_mut(), &tail);
+            JsValue::String(text)
+        }
+        (JsValue::String(mut text), tail) => {
+            text.make_mut().push_str(&tail.to_js_string());
+            JsValue::String(text)
+        }
+        (head, tail) => {
+            let mut text = head.to_js_string();
+            text.push_str(&tail.to_js_string());
+            JsValue::String(text.into())
+        }
+    };
+    operands.write(result);
+    1
+}
+
+/// Compare and release two operands. Answers 2 if that needs conversions.
+unsafe extern "sysv64" fn equal(operands: *mut JsValue, strict: u32) -> u32 {
+    let (a, b) = (&*operands, &*operands.add(1));
+    let result = if strict != 0 {
+        a.strict_eq(b)
+    } else {
+        match crate::vm::fast::plain_equality(a, b) {
+            Some(equal) => equal,
+            None => return 2,
+        }
+    };
+    core::ptr::drop_in_place(operands);
+    core::ptr::drop_in_place(operands.add(1));
+    result as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn functions_are_translated_and_agree_with_the_interpreter() {
+        let number = JsValue::Number(1.5);
+        assert_eq!(words(&number), [NUMBER as u64, 1.5f64.to_bits()]);
+        assert_eq!(words(&LocalSlot::Direct(JsValue::Number(1.5))), words(&number));
+        let layout = Layout::probe().expect("representation");
+        let mut chunk = Chunk::new();
+        chunk.constants.push(crate::bytecode::Constant::Number(2.0));
+        for _ in 0..3 {
+            chunk.code.extend([crate::bytecode::Op::LoadConst(0), crate::bytecode::Op::LoadConst(0), crate::bytecode::Op::Mul, crate::bytecode::Op::Pop]);
+        }
+        assert!(compile::compile(&chunk, &layout, &mut Arena::default()).is_some());
+    }
+
+    #[test]
+    fn unusual_values_give_the_same_results() {
+        let source = r#"
+            function run(f, args) {
+                var out = [];
+                for (var k = 0; k < 3; k++) for (var i = 0; i < args.length; i++) for (var j = 0; j < args.length; j++) {
+                    try { var r = f(args[i], args[j]); out.push(Object.is(r, -0) ? "-0" : typeof r + ":" + String(r)); }
+                    catch (e) { out.push(e.name); }
+                }
+                return out.join();
+            }
+            var values = [0, -0, 1, -1.5, NaN, Infinity, -Infinity, 4294967296.5, -2147483649, 1e300, "7", "", "x", true, null, undefined];
+            var all = [
+                (a, b) => a + b, (a, b) => a - b, (a, b) => a * b, (a, b) => a / b, (a, b) => a % b,
+                (a, b) => a | b, (a, b) => a & b, (a, b) => a ^ b, (a, b) => a << b, (a, b) => a >> b, (a, b) => a >>> b,
+                (a, b) => a < b, (a, b) => a <= b, (a, b) => a > b, (a, b) => a >= b,
+                (a, b) => a == b, (a, b) => a != b, (a, b) => a === b, (a, b) => a !== b,
+                (a, b) => a && b, (a, b) => a || b, (a, b) => a ?? b, (a, b) => -a, (a, b) => ~a, (a, b) => !a,
+                (a, b) => { if (a < b) return 1; else if (!(a >= b)) return 2; return 3; },
+                (a, b) => { var n = a; n++; return n; }, (a, b) => { var n = a; return n-- + typeof b; },
+                (a, b) => { var s = 0; for (var i = 0; i < 50; i++) { s += a; s = s * 0.5; } return s; },
+                (a, b) => { var l = [a, b, 3], s = ""; for (var i = -1; i < 5; i++) s += l[i]; return s; },
+                (a, b) => { var o = { a, b }; o.a = o.b; o.c = a; return "" + o.a + o.b + o.c + o.d; },
+                (a, b) => { var fs = []; for (let i = 0; i < 3; i++) { let k = i; fs.push(() => k++ + i); } return fs.map(f => f() + f()).join("/"); },
+                (a, b) => { var r = 0; for (var i = 0; i < 9; i++) { if (i == 4) r += later; let later = i; } return r; },
+                (a, b) => a.length, (a, b) => { a.x = 1; return a.x; },
+            ];
+            all.map(f => run(f, values)).join(";")
+        "#;
+        let run = |after: u32| {
+            let mut engine = crate::JsEngine::new();
+            engine.vm().native_after = after;
+            engine.eval(source).to_js_string()
+        };
+        let expected = run(u32::MAX);
+        assert!(expected.len() > 10_000);
+        for after in [0, 1, 40] {
+            let actual = run(after);
+            for (function, (a, b)) in expected.split(';').zip(actual.split(';')).enumerate() {
+                assert_eq!(a, b, "function {function} after {after}");
+            }
+            assert_eq!(expected, actual);
+        }
+    }
+
+    #[test]
+    fn endless_loops_reach_the_step_limit() {
+        let mut engine = crate::JsEngine::new();
+        engine.vm().native_after = 0;
+        engine.set_step_limit(100_000);
+        engine.eval("var i = 0; while (true) { i++; }");
+        assert!(engine.vm().steps < 200_000);
+    }
+}

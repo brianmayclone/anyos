@@ -13,7 +13,7 @@ use super::*;
 /// A property that is plain data. Getters, proxies, private names and
 /// special receivers need the complete lookup.
 #[inline]
-fn member(protos: &Protos, receiver: &JsValue, key: &JsStr) -> Option<JsValue> {
+pub(crate) fn member(protos: &Protos, receiver: &JsValue, key: &JsStr) -> Option<JsValue> {
     if key.as_bytes().first() == Some(&b'#') {
         return None;
     }
@@ -31,7 +31,7 @@ fn member(protos: &Protos, receiver: &JsValue, key: &JsStr) -> Option<JsValue> {
 
 /// Element of an ordinary array or named data of an ordinary object.
 #[inline]
-fn computed_member(protos: &Protos, receiver: &JsValue, key: &JsValue) -> Option<JsValue> {
+pub(crate) fn computed_member(protos: &Protos, receiver: &JsValue, key: &JsValue) -> Option<JsValue> {
     match (receiver, key) {
         (JsValue::Array(array), JsValue::Number(_)) => {
             let index = Vm::numeric_array_index(key)?;
@@ -45,7 +45,7 @@ fn computed_member(protos: &Protos, receiver: &JsValue, key: &JsValue) -> Option
 
 /// `==` for operands that are compared without conversion.
 #[inline]
-fn plain_equality(a: &JsValue, b: &JsValue) -> Option<bool> {
+pub(crate) fn plain_equality(a: &JsValue, b: &JsValue) -> Option<bool> {
     match (a, b) {
         (JsValue::Empty, _) | (_, JsValue::Empty) => None,
         (JsValue::Null | JsValue::Undefined, _) | (_, JsValue::Null | JsValue::Undefined) => {
@@ -107,7 +107,7 @@ impl Vm {
         let locals = frame.locals.as_mut_slice();
         let cells = frame.upvalue_cells.as_slice();
         let mut pc = frame.ip;
-        let mut left = (STEP_CHECK_MASK - (self.steps & STEP_CHECK_MASK)) as usize;
+        let mut left = (self.next_check.saturating_sub(self.steps + 1)).min(STEP_CHECK_INTERVAL) as usize;
         let budget = left;
 
         macro_rules! name {
@@ -197,8 +197,53 @@ impl Vm {
             }};
         }
 
+        #[cfg(target_arch = "x86_64")]
+        let machine_code = {
+            if chunk.native.warm_up(self.native_after) {
+                crate::native::prepare(chunk, &mut self.native_code);
+            }
+            chunk.native.ready().filter(|_| frame.with_scopes.is_empty())
+        };
+
         // Merged instructions count up to three steps.
         while left > 3 {
+            #[cfg(target_arch = "x86_64")]
+            if let Some(native) = machine_code {
+                if let Some(entry) = native.entry(pc) {
+                    stack.reserve(native.depth + 64);
+                    // SAFETY: The context describes this frame. The stack
+                    // has room for one pass above the limit.
+                    unsafe {
+                        let start = stack.as_mut_ptr();
+                        let mut context = crate::native::Context {
+                            sp: start.add(stack.len()),
+                            locals: locals.as_mut_ptr(),
+                            left: left as u64,
+                            cells: cells.as_ptr(),
+                            base: start.add(base),
+                            limit: start.add(stack.capacity() - native.depth),
+                            this: if frame.global_this { core::ptr::null() } else { &frame.this_val },
+                            protos: &protos,
+                            globals: &self.globals,
+                            old: [0; 2],
+                            type_names: &self.type_names,
+                            realm: &mut self.realm_allocations,
+                        };
+                        pc = native.run(entry, &mut context);
+                        // A block may finish although the steps ran out.
+                        let rest = context.left as u32 as i32;
+                        self.steps += u64::from(rest.min(0).unsigned_abs());
+                        left = rest.max(0) as usize;
+                        stack.set_len(context.sp.offset_from(start) as usize);
+                    }
+                    #[cfg(feature = "exit-profile")]
+                    crate::native::count_exit(code.get(pc));
+                    // One step of the interpreter before the next attempt.
+                    if left <= 3 {
+                        break;
+                    }
+                }
+            }
             let Some(op) = code.get(pc) else { break };
             match *op {
                 Op::LoadLocal(slot) => match locals.get(slot as usize) {
@@ -364,6 +409,14 @@ impl Vm {
                 Op::Jump(offset) => {
                     pc = (pc as i64 + 1 + offset as i64) as usize;
                     left -= 1;
+                    #[cfg(target_arch = "x86_64")]
+                    if offset < 0 && machine_code.is_none() && chunk.native.warm_up(self.native_after) {
+                        // Start over at the loop, now with machine code.
+                        crate::native::prepare(chunk, &mut self.native_code);
+                        frame.ip = pc;
+                        self.steps += (budget - left) as u64;
+                        return true;
+                    }
                 }
                 Op::JumpIfTrue(offset) => {
                     if stack.len() <= base {

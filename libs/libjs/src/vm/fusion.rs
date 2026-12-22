@@ -8,7 +8,7 @@ use alloc::rc::Rc;
 use core::cell::RefCell;
 
 /// See `Vm::store_discarded`. Leaves the value in place if it returns false.
-pub(super) fn store(
+pub(crate) fn store(
     receiver: &Rc<RefCell<JsObject>>,
     key: &JsStr,
     value: &mut JsValue,

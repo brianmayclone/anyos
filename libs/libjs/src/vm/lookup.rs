@@ -18,7 +18,7 @@ pub(super) enum Found {
 }
 
 /// Prototypes of values that are not ordinary objects.
-pub(super) struct Protos<'a> {
+pub(crate) struct Protos<'a> {
     pub array: &'a Rc<RefCell<JsObject>>,
     pub object: &'a Rc<RefCell<JsObject>>,
     pub string: &'a Rc<RefCell<JsObject>>,
