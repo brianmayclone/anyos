@@ -11,57 +11,8 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             s.margin_bottom = 8;
             s.margin_left = 8;
         }
-        Tag::H1 => {
-            s.font_size = 32;
-            s.font_weight = FontWeight::Bold;
-            s.margin_top = 21;
-            s.margin_bottom = 21;
-            flags |= SET_FONT_SIZE | SET_FONT_WEIGHT;
-        }
-        Tag::H2 => {
-            s.font_size = 24;
-            s.font_weight = FontWeight::Bold;
-            s.margin_top = 19;
-            s.margin_bottom = 19;
-            flags |= SET_FONT_SIZE | SET_FONT_WEIGHT;
-        }
-        Tag::H3 => {
-            s.font_size = 19;
-            s.font_weight = FontWeight::Bold;
-            s.margin_top = 18;
-            s.margin_bottom = 18;
-            flags |= SET_FONT_SIZE | SET_FONT_WEIGHT;
-        }
-        Tag::H4 => {
-            s.font_size = 16;
-            s.font_weight = FontWeight::Bold;
-            s.margin_top = 21;
-            s.margin_bottom = 21;
-            flags |= SET_FONT_SIZE | SET_FONT_WEIGHT;
-        }
-        Tag::H5 => {
-            s.font_size = 13;
-            s.font_weight = FontWeight::Bold;
-            s.margin_top = 22;
-            s.margin_bottom = 22;
-            flags |= SET_FONT_SIZE | SET_FONT_WEIGHT;
-        }
-        Tag::H6 => {
-            s.font_size = 11;
-            s.font_weight = FontWeight::Bold;
-            s.margin_top = 24;
-            s.margin_bottom = 24;
-            flags |= SET_FONT_SIZE | SET_FONT_WEIGHT;
-        }
-        Tag::P => {
-            s.margin_top = 16;
-            s.margin_bottom = 16;
-        }
         Tag::A => {
             s.display = Display::Inline;
-            s.color = 0xFF007AFF;
-            s.text_decoration = TextDeco::Underline;
-            flags |= SET_COLOR | SET_TEXT_DECO;
         }
         Tag::Em | Tag::I => {
             s.display = Display::Inline;
@@ -85,13 +36,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             s.white_space = WhiteSpace::Pre;
             flags |= SET_WHITE_SPACE;
         }
-        Tag::Blockquote => {
-            s.margin_left = 40;
-        }
         Tag::Ul => {
-            s.margin_top = 16;
-            s.margin_bottom = 16;
-            s.padding_left = 40;
             // UA list-style: disc is inherited by <li> children.
             // Setting the flag here prevents <ul> from inheriting list-style from its
             // ancestors; <li> children inherit from <ul> because <li> has no flag.
@@ -99,9 +44,6 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             flags |= SET_LIST_STYLE;
         }
         Tag::Ol => {
-            s.margin_top = 16;
-            s.margin_bottom = 16;
-            s.padding_left = 40;
             s.list_style = ListStyle::Decimal;
             flags |= SET_LIST_STYLE;
         }
@@ -110,11 +52,6 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             // No SET_LIST_STYLE flag: <li> inherits list-style from its parent (<ul>/<ol>).
             // This allows `list-style: none` on the parent to propagate via CSS inheritance.
             s.list_style = ListStyle::Disc; // fallback if orphan (no <ul>/<ol> parent)
-        }
-        Tag::Hr => {
-            s.border_width = 1;
-            s.margin_top = 8;
-            s.margin_bottom = 8;
         }
         Tag::Img | Tag::Svg | Tag::Picture | Tag::Br | Tag::Span | Tag::Label => {
             s.display = Display::Inline;
@@ -205,34 +142,14 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             s.display = Display::Inline;
         }
         // Definition list
-        Tag::Dl => {
-            s.margin_top = 16;
-            s.margin_bottom = 16;
-        }
-        Tag::Dt => {
-            s.font_weight = FontWeight::Bold;
-            flags |= SET_FONT_WEIGHT;
-        }
         Tag::Dd => {
             s.margin_left = 40;
         }
         // Figure
-        Tag::Figure => {
-            s.margin_top = 16;
-            s.margin_bottom = 16;
-            s.margin_left = 40;
-            s.margin_right = 40;
-        }
-        Tag::Figcaption => {
-            s.text_align = TextAlignVal::Center;
-            flags |= SET_TEXT_ALIGN;
-        }
         // Details/Summary
         Tag::Details => {}
         Tag::Summary => {
             s.display = Display::Block;
-            s.font_weight = FontWeight::Bold;
-            flags |= SET_FONT_WEIGHT;
         }
         // Dialog
         Tag::Dialog => {

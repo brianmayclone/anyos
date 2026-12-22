@@ -257,7 +257,7 @@ mod layout_regression_tests {
 
     #[test]
     fn early_inheritance_seed_preserves_explicit_ua_styles() {
-        let dom = crate::html::parse(r#"<center><div id="child">x</div></center><h1>Title</h1>"#);
+        let dom = crate::html::parse(r#"<center><div id="child">x</div></center><small>Title</small>"#);
         let stylesheet = crate::css::parse_stylesheet("center { background: #eee; }");
         let mut inline_style_cache = Vec::new();
         let (styles, _) = resolve_styles(&dom, &[&stylesheet], 800, 600, &mut inline_style_cache);
@@ -273,15 +273,14 @@ mod layout_regression_tests {
                 )
             })
             .expect("child div");
-        let h1_id = dom
+        let small_id = dom
             .nodes
             .iter()
-            .position(|node| matches!(node.node_type, NodeType::Element { tag: Tag::H1, .. }))
-            .expect("h1");
+            .position(|node| matches!(node.node_type, NodeType::Element { tag: Tag::Small, .. }))
+            .expect("small");
 
         assert!(matches!(styles[child_id].text_align, TextAlignVal::Center));
-        assert_eq!(styles[h1_id].font_size, 32);
-        assert!(matches!(styles[h1_id].font_weight, FontWeight::Bold));
+        assert_eq!(styles[small_id].font_size, 13);
     }
 
     #[test]

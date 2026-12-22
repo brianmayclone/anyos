@@ -98,6 +98,9 @@ pub fn apply_declaration(
         Property::BlockSize if style.writing_mode.is_vertical() => &Property::Width,
         _ => &decl.property,
     };
+    // Relative to the parent's font size for font-size itself, and to the
+    // element's own for everything else (CSS Values §6.1.1).
+    let parent_fs = if matches!(property, Property::FontSize) { parent_fs } else { style.font_size };
     match *property {
         Property::Display => {
             style.legacy_box = matches!(&decl.value, CssValue::Keyword(k)

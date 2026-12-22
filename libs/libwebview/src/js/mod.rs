@@ -1815,6 +1815,8 @@ pub(super) struct Geometry {
     /// [client width, client height, scroll width, scroll height] in CSS px.
     /// Boxes where all sizes match their border box need no extra storage.
     scroll_sizes: BTreeMap<usize, [i32; 4]>,
+    /// How far the contents of the document reach, right and down.
+    extent: [i32; 2],
 }
 
 impl core::ops::Deref for Geometry {
@@ -1864,7 +1866,12 @@ impl Geometry {
         self.fixed.clear();
         self.scroll_sizes.clear();
         self.fixed.resize(node_count, false);
-        visit(root, 0, 0, false, self);
+        let (right, bottom) = visit(root, 0, 0, false, self);
+        self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
+        // The root element's box is the one the layout starts from.
+        if let Some(first @ None) = self.rects.first_mut() {
+            *first = Some([root.x, root.y, root.width.max(0), root.height.max(0)]);
+        }
     }
 }
 
@@ -2110,6 +2117,14 @@ impl JsRuntime {
                 attrs,
             } = &dom.nodes[i].node_type
             {
+                // The contents of a template belong to an inert document.
+                let mut parent = dom.nodes[i].parent;
+                while let Some(id) = parent.filter(|&id| dom.tag(id) != Some(Tag::Template)) {
+                    parent = dom.nodes[id].parent;
+                }
+                if parent.is_some() {
+                    continue;
+                }
                 // Check type attribute — skip non-JS types.
                 let kind = attrs.iter().find(|a| a.name == "type")
                     .map(|t| t.value.trim_ascii()).unwrap_or("");
@@ -2691,7 +2706,7 @@ impl JsRuntime {
         // accessible as global variables (e.g. `MutationObserver` === `window.MutationObserver`).
         // Explicitly mirror all window constructors/functions as top-level globals so that
         // modern bundlers (Vite/React) that reference them without the `window.` prefix work.
-        for key in &[
+        let names = [
             "Node",
             "Window",
             "Document",
@@ -2846,7 +2861,8 @@ impl JsRuntime {
             "getRequestUUID",
             "Crypto",
             "crypto",
-        ] {
+        ];
+        for key in names.iter().chain(&window::SVG_SHAPES) {
             js_trace!("[js] setup native api: mirror {} begin", key);
             let val = win.get_property(key);
             if !val.is_undefined() {
@@ -5045,7 +5061,7 @@ fn read_inner_html(vm: &mut Vm, node_id: i64) -> String {
         if nid < dom.nodes.len() {
             let mut html = String::new();
             for &cid in &dom.get(nid).children {
-                serialize_node(dom, cid, &mut html);
+                element::markup::serialize(dom, cid, &mut html);
             }
             return html;
         }
@@ -5061,46 +5077,11 @@ fn read_outer_html(vm: &mut Vm, node_id: i64) -> String {
         let dom = bridge.dom();
         if nid < dom.nodes.len() {
             let mut html = String::new();
-            serialize_node(dom, nid, &mut html);
+            element::markup::serialize(dom, nid, &mut html);
             return html;
         }
     }
     String::new()
-}
-
-/// Serialize a DOM node to HTML string.
-fn serialize_node(dom: &Dom, node_id: usize, out: &mut String) {
-    match &dom.nodes[node_id].node_type {
-        NodeType::Comment(t) => {
-            out.push_str("<!--");
-            out.push_str(t);
-            out.push_str("-->");
-        }
-        NodeType::Text(t) => out.push_str(t),
-        NodeType::Element { tag, attrs } => {
-            out.push('<');
-            let tn = tag.tag_name();
-            for b in tn.as_bytes() {
-                out.push((*b | 32) as char);
-            }
-            for a in attrs {
-                out.push(' ');
-                out.push_str(&a.name);
-                out.push_str("=\"");
-                out.push_str(&a.value);
-                out.push('"');
-            }
-            out.push('>');
-            for &cid in &dom.get(node_id).children {
-                serialize_node(dom, cid, out);
-            }
-            out.push_str("</");
-            for b in tn.as_bytes() {
-                out.push((*b | 32) as char);
-            }
-            out.push('>');
-        }
-    }
 }
 
 #[allow(dead_code)]

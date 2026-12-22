@@ -3,6 +3,7 @@ use super::{
     extract_node_id, get_bridge, node_attributes, read_all_child_ids, read_tag_name,
     read_text_content,
 };
+use crate::dom::{Dom, NodeType};
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use libjs::{JsValue, Vm};
 
@@ -12,8 +13,8 @@ fn escaped(out: &mut String, text: &str, attribute: bool) {
             '&' => out.push_str("&amp;"),
             '\u{a0}' => out.push_str("&nbsp;"),
             '"' if attribute => out.push_str("&quot;"),
-            '<' if !attribute => out.push_str("&lt;"),
-            '>' if !attribute => out.push_str("&gt;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
             _ => out.push(ch),
         }
     }
@@ -24,26 +25,86 @@ enum Item {
     End(String),
 }
 
-pub(super) fn detached_inner_html(vm: &mut Vm) -> Option<String> {
+/// Content whose characters are not escaped.
+fn is_raw(name: &str) -> bool {
+    matches!(name, "style" | "script" | "xmp" | "iframe" | "noembed" | "noframes" | "plaintext")
+}
+
+/// Serialize a node of the committed document (HTML spec §13.3).
+pub(in crate::js) fn serialize(dom: &Dom, id: usize, out: &mut String) {
+    let node = &dom.nodes[id];
+    match &node.node_type {
+        NodeType::Comment(text) => {
+            out.push_str("<!--");
+            out.push_str(text);
+            out.push_str("-->");
+        }
+        NodeType::Text(text) => {
+            let parent = node.parent.and_then(|id| dom.tag(id));
+            if parent.is_some_and(|tag| is_raw(&tag.tag_name().to_ascii_lowercase())) {
+                out.push_str(text);
+            } else {
+                escaped(out, text, false);
+            }
+        }
+        NodeType::Element { tag, attrs } => {
+            let name = dom.raw_tag_name(id).unwrap_or(tag.tag_name());
+            let name = spelling(name);
+            out.push('<');
+            out.push_str(&name);
+            let svg = crate::inline_svg::element_name(&name).is_some();
+            for attr in attrs.iter().filter(|attr| !attr.name.starts_with('\0')) {
+                out.push(' ');
+                out.push_str(if svg { crate::inline_svg::attribute_name(&attr.name) } else { &attr.name });
+                out.push_str("=\"");
+                escaped(out, &attr.value, true);
+                out.push('"');
+            }
+            out.push('>');
+            if tag.is_void() {
+                return;
+            }
+            for &child in &node.children {
+                serialize(dom, child, out);
+            }
+            out.push_str("</");
+            out.push_str(&name);
+            out.push('>');
+        }
+    }
+}
+
+fn spelling(name: &str) -> String {
+    crate::inline_svg::element_name(name).map_or_else(|| name.to_ascii_lowercase(), String::from)
+}
+
+/// innerHTML or outerHTML of a node that is not part of the committed
+/// document yet, or while changes to that document are still queued.
+pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
     let root = extract_node_id(&vm.current_this);
-    if root >= 0 {
-        return None;
-    }
     let bridge = get_bridge(vm)?;
-    if bridge.resolve_node_id(root).is_some() {
+    let real = bridge.resolve_node_id(root);
+    if real.is_some() && bridge.mutations.is_empty() {
         return None;
     }
-    match bridge.get_virtual(root)?.tag.as_str() {
-        "TEMPLATE" | "STYLE" | "SCRIPT" | "TITLE" | "TEXTAREA" => return None,
-        _ => {}
+    if real.is_none() {
+        bridge.get_virtual(root)?;
+    }
+    let tag = read_tag_name(vm, root);
+    if !outer && matches!(tag.as_str(), "TEMPLATE" | "STYLE" | "SCRIPT" | "TITLE" | "TEXTAREA") {
+        return None;
     }
     let mut out = String::new();
     let mut seen = BTreeSet::new();
-    let mut stack: Vec<_> = read_all_child_ids(vm, root)
-        .into_iter()
-        .rev()
-        .map(|id| Item::Node(id, false))
-        .collect();
+    let mut stack: Vec<_> = if outer {
+        alloc::vec![Item::Node(root, false)]
+    } else {
+        read_all_child_ids(vm, root)
+            .into_iter()
+            .rev()
+            .map(|id| Item::Node(id, false))
+            .collect()
+    };
     while let Some(item) = stack.pop() {
         let (id, raw) = match item {
             Item::End(name) => {
@@ -57,7 +118,7 @@ pub(super) fn detached_inner_html(vm: &mut Vm) -> Option<String> {
         if !seen.insert(id) {
             continue;
         }
-        let name = read_tag_name(vm, id).to_ascii_lowercase();
+        let name = spelling(&read_tag_name(vm, id));
         if name == "#text" || name == "#comment" {
             let live = get_bridge(vm)?
                 .element_wrappers
@@ -80,19 +141,17 @@ pub(super) fn detached_inner_html(vm: &mut Vm) -> Option<String> {
         }
         out.push('<');
         out.push_str(&name);
+        let svg = crate::inline_svg::element_name(&name).is_some();
         for (key, value) in node_attributes(vm, id) {
             out.push(' ');
-            out.push_str(&key);
+            out.push_str(if svg { crate::inline_svg::attribute_name(&key) } else { &key });
             out.push_str("=\"");
             escaped(&mut out, &value, true);
             out.push('"');
         }
         out.push('>');
         if !crate::dom::Tag::from_str(&name).is_void() {
-            let raw = matches!(
-                name.as_str(),
-                "style" | "script" | "xmp" | "iframe" | "noembed" | "noframes" | "plaintext"
-            );
+            let raw = is_raw(&name);
             stack.push(Item::End(name));
             stack.extend(
                 read_all_child_ids(vm, id)

@@ -121,6 +121,71 @@ pub(super) fn create_range(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     r
 }
 
+/// The characters between the boundaries (DOM §5.5, stringification).
+fn range_text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let (start, from, end, to) = endpoints(&vm.current_this);
+    let mut out = String::new();
+    // Walk the tree below the nearest ancestor that holds both boundaries.
+    let mut ancestors = alloc::vec![end.clone()];
+    while let Some(node) = ancestors.last().cloned() {
+        let parent = element::live_parent(vm, &node);
+        if !parent.is_object() || ancestors.len() > 4096 {
+            break;
+        }
+        ancestors.push(parent);
+    }
+    let mut root = start.clone();
+    while !ancestors.iter().any(|node| node.strict_eq(&root)) {
+        root = element::live_parent(vm, &root);
+        if !root.is_object() {
+            return JsValue::String(out.into());
+        }
+    }
+    let mut active = false;
+    let mut stack: Vec<(JsValue, Vec<JsValue>, usize)> = Vec::new();
+    let mut next = Some(root);
+    loop {
+        if let Some(node) = next.take() {
+            if let Some(text) = text_content(vm, &node) {
+                let first = node.strict_eq(&start);
+                let last = node.strict_eq(&end);
+                active |= first;
+                if active && node.get_property("nodeType").to_number() == 3. {
+                    let units: Vec<u16> = text.encode_utf16().collect();
+                    let hi = if last { to.min(units.len()) } else { units.len() };
+                    let lo = if first { from.min(hi) } else { 0 };
+                    out.push_str(&String::from_utf16_lossy(&units[lo..hi]));
+                }
+                if last {
+                    break;
+                }
+            } else {
+                element::ensure_children(vm, &node);
+                let children = match node.get_property("childNodes") {
+                    JsValue::Array(list) => list.borrow().values_vec(),
+                    _ => Vec::new(),
+                };
+                stack.push((node, children, 0));
+            }
+        }
+        let Some((node, children, index)) = stack.last_mut() else { break };
+        active |= node.strict_eq(&start) && *index == from;
+        if node.strict_eq(&end) && *index == to {
+            break;
+        }
+        match children.get(*index).cloned() {
+            Some(child) => {
+                *index += 1;
+                next = Some(child);
+            }
+            None => {
+                stack.pop();
+            }
+        }
+    }
+    JsValue::String(out.into())
+}
+
 pub(super) fn range_constructor(vm: &Vm) -> JsValue {
     let ctor = super::window::make_native_constructor(vm, "Range", create_range, None);
     let r = vm.get_property_with_proto(&ctor, "prototype");
@@ -211,6 +276,7 @@ pub(super) fn range_constructor(vm: &Vm) -> JsValue {
             JsValue::Undefined
         }),
     );
+    r.set_property("toString".into(), native_fn("toString", range_text));
     r.set_property(
         "getBoundingClientRect".into(),
         native_fn("getBoundingClientRect", range_rect),

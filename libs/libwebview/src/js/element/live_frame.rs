@@ -977,6 +977,19 @@ fn event_data(name: &str, e: &JsValue) -> EventData {
             alt_key: flag("altKey"),
             meta_key: flag("metaKey"),
         }
+    } else if name == "wheel" {
+        EventData::Wheel {
+            delta_x: number("deltaX"),
+            delta_y: number("deltaY"),
+            delta_z: number("deltaZ"),
+            delta_mode: number("deltaMode") as u32,
+            client_x: number("clientX"),
+            client_y: number("clientY"),
+            ctrl_key: flag("ctrlKey"),
+            shift_key: flag("shiftKey"),
+            alt_key: flag("altKey"),
+            meta_key: flag("metaKey"),
+        }
     } else {
         EventData::None
     }

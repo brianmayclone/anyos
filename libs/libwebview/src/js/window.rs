@@ -86,6 +86,10 @@ pub(super) fn make_native_constructor(
     if let JsValue::Function(func) = &ctor {
         let mut proto = JsObject::new();
         proto.prototype = Some(parent_proto.unwrap_or_else(|| vm.object_proto.clone()));
+        proto.properties.insert(
+            libjs::vm::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(),
+            Property::readonly(JsValue::String(name.into())),
+        );
         let proto = Rc::new(RefCell::new(proto));
         proto
             .borrow_mut()
@@ -1073,8 +1077,17 @@ pub fn make_window(
         html_element_proto.clone(),
     );
     install_html_element_constructor(vm, &mut obj, "SVGElement", element_proto.clone());
-    install_html_element_constructor(vm, &mut obj, "SVGSVGElement", element_proto.clone());
-    install_html_element_constructor(vm, &mut obj, "SVGGraphicsElement", element_proto.clone());
+    let prototype_of = |obj: &JsObject, name: &str| match obj.get(name) {
+        JsValue::Function(constructor) => constructor.borrow().prototype.clone(),
+        _ => None,
+    };
+    let svg_proto = prototype_of(&obj, "SVGElement");
+    install_html_element_constructor(vm, &mut obj, "SVGGraphicsElement", svg_proto);
+    let graphics_proto = prototype_of(&obj, "SVGGraphicsElement");
+    install_html_element_constructor(vm, &mut obj, "SVGSVGElement", graphics_proto.clone());
+    for name in SVG_SHAPES {
+        install_html_element_constructor(vm, &mut obj, name, graphics_proto.clone());
+    }
     obj.set(String::from("Attr"), attr_ctor);
     obj.set(
         String::from("CustomElementRegistry"),
@@ -3991,3 +4004,9 @@ mod stream_tests {
         "#, "error:779true");
     }
 }
+
+pub(super) const SVG_SHAPES: [&str; 13] = [
+    "SVGCircleElement", "SVGDefsElement", "SVGEllipseElement", "SVGGElement", "SVGLineElement",
+    "SVGPathElement", "SVGPolygonElement", "SVGPolylineElement", "SVGRectElement",
+    "SVGSymbolElement", "SVGTSpanElement", "SVGTextElement", "SVGUseElement",
+];

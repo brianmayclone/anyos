@@ -281,11 +281,11 @@ pub(super) fn click(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 pub(super) fn adopt(vm: &mut Vm, args: &[JsValue]) {
     use super::{extract_node_id, get_bridge, DomMutation};
     let owner = vm.get_global("document");
-    let Some(bridge) = get_bridge(vm) else { return };
     for arg in args {
-        if extract_node_id(arg) != -9999 || super::parsed::adopt(bridge, arg, &owner) {
+        if extract_node_id(arg) != -9999 || super::parsed::adopt(vm, arg) {
             continue;
         }
+        let Some(bridge) = get_bridge(vm) else { return };
         let mut pending = alloc::vec![(arg.clone(), None)];
         while let Some((node, parent)) = pending.pop() {
             if extract_node_id(&node) != -9999 {

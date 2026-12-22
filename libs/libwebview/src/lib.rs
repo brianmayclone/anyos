@@ -8190,29 +8190,28 @@ fn default_stylesheet() -> css::Stylesheet {
     sheet
 }
 
-/// Browser default CSS (minimal reset + sensible defaults).
+/// Browser default CSS, following "Rendering" in the HTML standard (§15.3).
 const DEFAULT_CSS: &str = "
 head, script, style, link, meta, title { display: none; }
 html, body { display: block; }
 body { margin: 8px; }
-h1 { font-size: 32px; font-weight: bold; margin: 21px 0; }
-h2 { font-size: 24px; font-weight: bold; margin: 19px 0; }
-h3 { font-size: 19px; font-weight: bold; margin: 18px 0; }
-h4 { font-size: 16px; font-weight: bold; margin: 21px 0; }
-h5 { font-size: 13px; font-weight: bold; margin: 22px 0; }
-h6 { font-size: 11px; font-weight: bold; margin: 24px 0; }
-p { margin: 16px 0; }
-ul, ol { margin: 16px 0; padding-left: 40px; }
-li { margin: 4px 0; }
-a { color: #0066cc; text-decoration: underline; }
-pre, code { font-family: monospace; }
-pre { margin: 0; }
-blockquote { margin: 16px 0; padding-left: 16px; border-left: 4px solid #ddd; }
-hr { margin: 16px 0; border: none; border-top: 1px solid #ccc; }
-td, th { padding: 4px 8px; }
-img { max-width: 100%; }
-strong, b { font-weight: bold; }
-em, i { font-style: italic; }
+h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0; }
+h2 { font-size: 1.5em; font-weight: bold; margin: 0.83em 0; }
+h3 { font-size: 1.17em; font-weight: bold; margin: 1em 0; }
+h4 { font-weight: bold; margin: 1.33em 0; }
+h5 { font-size: 0.83em; font-weight: bold; margin: 1.67em 0; }
+h6 { font-size: 0.67em; font-weight: bold; margin: 2.33em 0; }
+p, dl { margin: 1em 0; }
+ul, ol { margin: 1em 0; padding-left: 40px; }
+ul ul, ul ol, ol ul, ol ol, dl ul, dl ol { margin: 0; }
+a[href] { color: #0000ee; text-decoration: underline; }
+pre, code, kbd, samp, tt { font-family: monospace; }
+pre { margin: 1em 0; }
+blockquote, figure { margin: 1em 40px; }
+hr { margin: 0.5em auto; border: 1px inset gray; }
+td, th { padding: 1px; }
+strong, b, th { font-weight: bold; }
+em, i, cite, dfn, var, address { font-style: italic; }
 marquee { display: inline-block; overflow: hidden; white-space: nowrap; }
 ";
 

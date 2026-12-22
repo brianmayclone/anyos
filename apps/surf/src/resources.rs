@@ -1784,7 +1784,7 @@ pub(crate) fn queue_inline_svgs(
         } = &node.node_type
         {
             total += 1;
-            let inner = match inline_svg_inner_markup(dom, node_id) {
+            let inner = match libwebview::inline_svg::inner_markup(dom, node_id) {
                 Some(s) => s,
                 None => {
                     skipped_no_markup += 1;
@@ -1865,7 +1865,7 @@ fn frame_svg_markup(dom: &libwebview::dom::Dom, id: usize, color: Option<u32>) -
     let libwebview::dom::NodeType::Element { attrs, .. } = &dom.get(id).node_type else {
         return None;
     };
-    let inner = inline_svg_inner_markup(dom, id)?;
+    let inner = libwebview::inline_svg::inner_markup(dom, id)?;
     Some(apply_svg_inherited_color(reconstruct_inline_svg(attrs, &inner), color))
 }
 
@@ -1889,7 +1889,7 @@ fn reconstruct_inline_svg(attrs: &[libwebview::dom::Attr], inner: &str) -> Strin
                 | "preserveAspectRatio"
         ) {
             svg.push(' ');
-            svg.push_str(canonical_svg_attr_name(n));
+            svg.push_str(libwebview::inline_svg::attribute_name(n));
             svg.push_str("=\"");
             svg.push_str(&escape_xml_attr(&attr.value));
             svg.push('"');
@@ -1902,71 +1902,6 @@ fn reconstruct_inline_svg(attrs: &[libwebview::dom::Attr], inner: &str) -> Strin
     svg.push_str(inner);
     svg.push_str("</svg>");
     svg
-}
-
-fn inline_svg_inner_markup(dom: &libwebview::dom::Dom, node_id: usize) -> Option<String> {
-    let node = dom.nodes.get(node_id)?;
-
-    for &child_id in &node.children {
-        if let libwebview::dom::NodeType::Text(ref text) = dom.nodes[child_id].node_type {
-            if !text.trim().is_empty() {
-                return Some(text.clone());
-            }
-        }
-    }
-
-    let mut out = String::new();
-    for &child_id in &node.children {
-        serialize_svg_dom_node(dom, child_id, &mut out, 0);
-    }
-    (!out.trim().is_empty()).then_some(out)
-}
-
-fn serialize_svg_dom_node(dom: &libwebview::dom::Dom, node_id: usize, out: &mut String, depth: usize) {
-    if depth >= 128 { return; }
-    let Some(node) = dom.nodes.get(node_id) else {
-        return;
-    };
-    match &node.node_type {
-        libwebview::dom::NodeType::Comment(_) => {}
-        libwebview::dom::NodeType::Text(text) => escape_xml_text_into(text, out),
-        libwebview::dom::NodeType::Element { tag, attrs } => {
-            let name = dom
-                .raw_tag_name(node_id)
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| tag.tag_name());
-            out.push('<');
-            out.push_str(name);
-            for attr in attrs {
-                if attr.name == "\0" {
-                    continue;
-                }
-                out.push(' ');
-                out.push_str(canonical_svg_attr_name(&attr.name));
-                out.push_str("=\"");
-                out.push_str(&escape_xml_attr(&attr.value));
-                out.push('"');
-            }
-            out.push('>');
-            for &child_id in &node.children {
-                serialize_svg_dom_node(dom, child_id, out, depth + 1);
-            }
-            out.push_str("</");
-            out.push_str(name);
-            out.push('>');
-        }
-    }
-}
-
-fn escape_xml_text_into(value: &str, out: &mut String) {
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
 }
 
 fn collect_external_svg_use_urls(svg: &str, base_url: &crate::http::Url, out: &mut Vec<String>) {
@@ -2169,66 +2104,6 @@ fn svg_tag_name(open_tag: &str) -> Option<&str> {
         .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
         .unwrap_or(body.len());
     (end > 0).then_some(&body[..end])
-}
-
-fn canonical_svg_attr_name(name: &str) -> &str {
-    match name {
-        "attributename" => "attributeName",
-        "attributetype" => "attributeType",
-        "basefrequency" => "baseFrequency",
-        "calcmode" => "calcMode",
-        "clippathunits" => "clipPathUnits",
-        "diffuseconstant" => "diffuseConstant",
-        "edgemode" => "edgeMode",
-        "filterunits" => "filterUnits",
-        "gradienttransform" => "gradientTransform",
-        "gradientunits" => "gradientUnits",
-        "kernelmatrix" => "kernelMatrix",
-        "kernelunitlength" => "kernelUnitLength",
-        "keypoints" => "keyPoints",
-        "keysplines" => "keySplines",
-        "keytimes" => "keyTimes",
-        "lengthadjust" => "lengthAdjust",
-        "limitingconeangle" => "limitingConeAngle",
-        "markerheight" => "markerHeight",
-        "markerunits" => "markerUnits",
-        "markerwidth" => "markerWidth",
-        "maskcontentunits" => "maskContentUnits",
-        "maskunits" => "maskUnits",
-        "numoctaves" => "numOctaves",
-        "pathlength" => "pathLength",
-        "patterncontentunits" => "patternContentUnits",
-        "patterntransform" => "patternTransform",
-        "patternunits" => "patternUnits",
-        "pointsatx" => "pointsAtX",
-        "pointsaty" => "pointsAtY",
-        "pointsatz" => "pointsAtZ",
-        "preservealpha" => "preserveAlpha",
-        "preserveaspectratio" => "preserveAspectRatio",
-        "primitiveunits" => "primitiveUnits",
-        "refx" => "refX",
-        "refy" => "refY",
-        "repeatcount" => "repeatCount",
-        "repeatdur" => "repeatDur",
-        "requiredextensions" => "requiredExtensions",
-        "requiredfeatures" => "requiredFeatures",
-        "specularconstant" => "specularConstant",
-        "specularexponent" => "specularExponent",
-        "spreadmethod" => "spreadMethod",
-        "startoffset" => "startOffset",
-        "stddeviation" => "stdDeviation",
-        "surfacescale" => "surfaceScale",
-        "systemlanguage" => "systemLanguage",
-        "tablevalues" => "tableValues",
-        "targetx" => "targetX",
-        "targety" => "targetY",
-        "textlength" => "textLength",
-        "viewbox" => "viewBox",
-        "viewtarget" => "viewTarget",
-        "xchannelselector" => "xChannelSelector",
-        "ychannelselector" => "yChannelSelector",
-        _ => name,
-    }
 }
 
 fn escape_xml_attr(value: &str) -> String {

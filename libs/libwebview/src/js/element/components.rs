@@ -155,9 +155,14 @@ fn attach_template_contents(vm: &mut Vm, templates: Vec<(i64, Vec<i64>)>) {
 /// Keep template nodes inert. A deep import obtains fresh IDs, listeners and
 /// component instances without executing any scripts contained in the markup.
 pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
+    parse_within(vm, source, crate::dom::Tag::Template)
+}
+
+/// Markup means different things inside a table or SVG than elsewhere.
+pub(in crate::js) fn parse_within(vm: &mut Vm, source: &str, context: crate::dom::Tag) -> JsValue {
     let fragment = document::doc_create_document_fragment(vm, &[]);
     let mut comments = alloc::collections::BTreeMap::new();
-    let dom = crate::html::parse_template_fragment(source, &mut comments);
+    let dom = crate::html::parse_template_fragment(source, context, &mut comments);
     let body = 0;
     let Some(bridge) = get_bridge(vm) else {
         return fragment;
@@ -357,7 +362,6 @@ pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         dst.set_hook = src.set_hook;
         dst.set_hook_data = src.set_hook_data;
         dst.set_hidden("__upgraded".into(), JsValue::Bool(true));
-        dst.set("isConnected".into(), JsValue::Bool(false));
         if let Some(bridge) = get_bridge(vm) {
             bridge.element_wrappers.insert(id, target.clone());
         }
@@ -510,7 +514,6 @@ pub(super) fn connected(vm: &mut Vm, id: i64) {
                 && !node.get_property("__connected").to_boolean()
             {
                 node.set_hidden_property("__connected".into(), JsValue::Bool(true));
-                node.set_property("isConnected".into(), JsValue::Bool(true));
                 #[cfg(feature = "host")]
                 if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
                     eprintln!(

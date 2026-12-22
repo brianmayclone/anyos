@@ -120,7 +120,6 @@ pub fn populate_element_prototype(proto: &JsValue) {
         install_tree_getters(&mut obj.borrow_mut(), true, true);
     }
     use libjs::vm::native_fn;
-    proto.set_property(String::from("isConnected"), JsValue::Bool(true));
     install_event_handler_accessors_value(proto);
     install_reflected_accessors_value(proto, INSTANCE_REFLECTED_PROPERTIES);
     if let JsValue::Object(o) = proto {
@@ -381,8 +380,26 @@ fn install_tree_getters(obj: &mut JsObject, element: bool, parent: bool) {
         getter!("parentElement", el_tree_link);
         getter!("previousSibling", el_tree_link);
         getter!("nextSibling", el_tree_link);
+        install_connection(obj);
     }
     obj.invalidate_shape();
+}
+
+/// Connected nodes have the document as their shadow-including root.
+fn install_connection(obj: &mut JsObject) {
+    let get = native_fn("get isConnected", |vm, _| {
+        let mut node = vm.current_this.clone();
+        for _ in 0..4096 {
+            let host = node.get_property("__shadowHost");
+            let above = if host.is_object() { host } else { live_parent(vm, &node) };
+            if !above.is_object() {
+                break;
+            }
+            node = above;
+        }
+        JsValue::Bool(node.get_property("nodeType").to_number() == 9.)
+    });
+    obj.properties.insert("isConnected".into(), Property::accessor(Some(get), None));
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -776,9 +793,13 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         _ => tag_name.clone(),
     };
     obj.set(String::from("nodeName"), JsValue::String(node_name.into()));
+    let svg_name = crate::inline_svg::element_name(&tag_name).filter(|_| node_type == 1.0);
     obj.set(
         String::from("localName"),
-        JsValue::String(tag_name.to_ascii_lowercase().into()),
+        match svg_name {
+            Some(name) => JsValue::String(name.into()),
+            None => JsValue::String(tag_name.to_ascii_lowercase().into()),
+        },
     );
     // Reflected getters read the current DOM on demand. In particular,
     // creating a collection must not serialize every descendant's subtree.
@@ -840,10 +861,14 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     }
 
     // Node properties (W3C DOM §4.4).
-    obj.set(String::from("isConnected"), JsValue::Bool(node_id != -9999));
     if !shared_methods {
+        install_connection(&mut obj);
         let document = vm.get_global("document");
         install_node_defaults(&mut obj, document);
+    }
+
+    if svg_name.is_some() {
+        obj.set_hidden("namespaceURI".into(), JsValue::String("http://www.w3.org/2000/svg".into()));
     }
 
     // outerHTML (W3C DOM Parsing §3) is a reflected property — see
@@ -1138,6 +1163,20 @@ fn html_constructor_for_tag_name(tag_name: &str) -> &'static str {
         "TEXTAREA" => "HTMLTextAreaElement",
         "UL" => "HTMLUListElement",
         "SVG" => "SVGSVGElement",
+        "CIRCLE" => "SVGCircleElement",
+        "DEFS" => "SVGDefsElement",
+        "ELLIPSE" => "SVGEllipseElement",
+        "G" => "SVGGElement",
+        "LINE" => "SVGLineElement",
+        "PATH" => "SVGPathElement",
+        "POLYGON" => "SVGPolygonElement",
+        "POLYLINE" => "SVGPolylineElement",
+        "RECT" => "SVGRectElement",
+        "SYMBOL" => "SVGSymbolElement",
+        "TEXT" => "SVGTextElement",
+        "TSPAN" => "SVGTSpanElement",
+        "USE" => "SVGUseElement",
+        _ if crate::inline_svg::element_name(tag_name).is_some() => "SVGElement",
         _ => "HTMLElement",
     }
 }
@@ -1400,9 +1439,19 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
     if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
         return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()).into());
     }
-    if name == "innerHTML" {
-        if let Some(html) = markup::detached_inner_html(vm) {
+    if name == "innerHTML" || name == "outerHTML" {
+        if let Some(html) = markup::live_html(vm, name == "outerHTML") {
             return JsValue::String(html.into());
+        }
+        // The committed document is current, unlike a value assigned earlier.
+        let id = this_node_id(vm);
+        let settled = get_bridge(vm).is_some_and(|b| b.mutations.is_empty() && b.resolve_node_id(id).is_some());
+        if settled && !read_tag_name(vm, id).eq_ignore_ascii_case("template") {
+            return JsValue::String(if name == "innerHTML" {
+                read_inner_html(vm, id)
+            } else {
+                crate::js::read_outer_html(vm, id)
+            }.into());
         }
     }
     let stored = if matches!(name.as_str(), "data" | "nodeValue" | "innerText")
@@ -1520,7 +1569,8 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         // Document queries and child collections must see the replacement
         // during this JS turn. Commit the same nodes that those queries return.
         if !matches!(tag.as_str(), "SCRIPT" | "STYLE" | "TITLE" | "TEXTAREA") {
-            let fragment = components::parse_template(vm, &value.to_js_string());
+            let context = crate::dom::Tag::from_str(&tag.to_ascii_lowercase());
+            let fragment = components::parse_within(vm, &value.to_js_string(), context);
             return el_replace_children(vm, &[fragment]);
         }
     }
@@ -1977,7 +2027,9 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 pub(super) mod components;
-mod markup;
+pub(super) mod markup;
+#[cfg(all(test, feature = "host"))]
+mod live_tests;
 mod position;
 mod frame_dom;
 pub(super) mod live_frame;
@@ -3946,11 +3998,36 @@ pub(super) fn measure_element_text(el:&JsValue, text:&str) -> (f64,f64) {
     (w as f64, h as f64)
 }
 
+/// The root element stands for the viewport (CSSOM View §6): its client
+/// size is that of the viewport, its scroll size covers at least that.
+fn root_dimension(vm: &mut Vm, node: i64, name: &str) -> Option<i32> {
+    let bridge = get_bridge(vm)?;
+    let id = bridge.resolve_node_id(node)?;
+    if bridge.dom().tag(id) != Some(crate::dom::Tag::Html) || bridge.dom().nodes[id].parent.is_some() {
+        return None;
+    }
+    let [_, _, width, _] = bridge.geometry.get(id).copied().flatten()?;
+    let extent = bridge.geometry.extent;
+    let window = vm.get_global("window");
+    let horizontal = name.ends_with("Width");
+    let view = window.get_property(if horizontal { "innerWidth" } else { "innerHeight" }).to_number() as i32;
+    // The layout viewport excludes a classic scrollbar.
+    let view = if horizontal && view - width <= crate::scroll_metrics::BAR_EXTENT as i32 { view.min(width) } else { view };
+    if name.starts_with("client") {
+        return Some(view);
+    }
+    let content = extent[usize::from(!horizontal)];
+    Some(view.max(content))
+}
+
 fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
     let width = name.ends_with("Width");
     if !name.starts_with("offset") {
         let node = this_node_id(vm);
+        if let Some(size) = root_dimension(vm, node, &name) {
+            return JsValue::Number(size as f64);
+        }
         if let Some(sizes) = get_bridge(vm).and_then(|b| b.geometry.scroll_sizes.get(&b.resolve_node_id(node)?)) {
             let axis = usize::from(!width) + 2 * usize::from(name.starts_with("scroll"));
             return JsValue::Number(sizes[axis] as f64);
@@ -4058,6 +4135,7 @@ fn el_to_string(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 // ── ParentNode: prepend / append / replaceChildren (W3C DOM §4.2.6) ──
 
 fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let args = &text_nodes(vm, args)[..];
     ensure_children(vm, &vm.current_this.clone());
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -4135,7 +4213,18 @@ fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// ParentNode and ChildNode methods accept strings in place of text nodes.
+fn text_nodes(vm: &mut Vm, args: &[JsValue]) -> Vec<JsValue> {
+    args.iter()
+        .map(|arg| match arg {
+            JsValue::Object(_) => arg.clone(),
+            text => super::document::doc_create_text_node(vm, &[JsValue::String(text.to_js_string().into())]),
+        })
+        .collect()
+}
+
 fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let args = &text_nodes(vm, args)[..];
     ensure_children(vm, &vm.current_this.clone());
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -4179,6 +4268,7 @@ fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let args = &text_nodes(vm, args)[..];
     ensure_children(vm, &vm.current_this.clone());
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -4242,6 +4332,7 @@ fn el_replace_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// The reference node may have moved earlier in this turn. Use the same
 /// parent and sibling for the live operation and its later layout commit.
 fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) -> JsValue {
+    let args = &text_nodes(vm, args)[..];
     let source = vm.current_this.clone();
     let parent = live_parent(vm, &source);
     let parent_id = extract_node_id(&parent);
@@ -4254,7 +4345,7 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
     }).collect();
     let keep_source = children.iter().any(|child| child.strict_eq(&source));
     let mut reference = if after || replace {
-        source.get_property("nextSibling")
+        vm.get_property_invoking_getter(&source, "nextSibling")
     } else {
         source.clone()
     };
@@ -4263,7 +4354,7 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
         if !reference.is_object() || !children.iter().any(|c| c.strict_eq(&reference)) {
             break;
         }
-        reference = reference.get_property("nextSibling");
+        reference = vm.get_property_invoking_getter(&reference, "nextSibling");
     }
     let ref_child_id = extract_node_id(&reference);
     for child in &children {
@@ -4297,107 +4388,22 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
 // ── insertAdjacentHTML / Element / Text (W3C DOM Parsing §4) ──
 
 fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
     let position = arg_string(args, 0).to_ascii_lowercase();
-    let html = arg_string(args, 1);
-    if let Some(bridge) = get_bridge(vm) {
-        // Create a virtual fragment to hold the parsed HTML.
-        let frag_id = bridge.alloc_virtual_id();
-        bridge.mutations.push(DomMutation::CreateElement {
-            virtual_id: frag_id,
-            tag: String::from("div"),
-        });
-        bridge.mutations.push(DomMutation::SetInnerHTML {
-            node_id: frag_id,
-            html,
-        });
-
-        let parent_id = if nid >= 0 {
-            bridge
-                .dom()
-                .nodes
-                .get(nid as usize)
-                .and_then(|n| n.parent)
-                .map(|p| p as i64)
-        } else {
-            bridge.get_virtual(nid).and_then(|vn| vn.parent_id)
-        };
-
-        match position.as_str() {
-            "beforebegin" => {
-                // Before the element itself.
-                if let Some(pid) = parent_id {
-                    bridge.mutations.push(DomMutation::InsertBefore {
-                        parent_id: pid,
-                        new_child_id: frag_id,
-                        ref_child_id: nid,
-                    });
-                }
-            }
-            "afterbegin" => {
-                // Inside the element, before its first child.
-                let first_child_id = if nid >= 0 {
-                    bridge
-                        .dom()
-                        .nodes
-                        .get(nid as usize)
-                        .and_then(|n| n.children.first().copied())
-                        .map(|id| id as i64)
-                } else {
-                    None
-                };
-                if let Some(ref_id) = first_child_id {
-                    bridge.mutations.push(DomMutation::InsertBefore {
-                        parent_id: nid,
-                        new_child_id: frag_id,
-                        ref_child_id: ref_id,
-                    });
-                } else {
-                    bridge.mutations.push(DomMutation::AppendChild {
-                        parent_id: nid,
-                        child_id: frag_id,
-                    });
-                }
-            }
-            "beforeend" => {
-                // Inside the element, after its last child.
-                bridge.mutations.push(DomMutation::AppendChild {
-                    parent_id: nid,
-                    child_id: frag_id,
-                });
-            }
-            "afterend" => {
-                // After the element itself.
-                if let Some(pid) = parent_id {
-                    let next_sib_id = if nid >= 0 {
-                        let dom = bridge.dom();
-                        if let Some(parent) = dom.nodes.get(pid as usize) {
-                            let pos = parent.children.iter().position(|&c| c == nid as usize);
-                            pos.and_then(|p| parent.children.get(p + 1).map(|&c| c as i64))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(ref_id) = next_sib_id {
-                        bridge.mutations.push(DomMutation::InsertBefore {
-                            parent_id: pid,
-                            new_child_id: frag_id,
-                            ref_child_id: ref_id,
-                        });
-                    } else {
-                        bridge.mutations.push(DomMutation::AppendChild {
-                            parent_id: pid,
-                            child_id: frag_id,
-                        });
-                    }
-                }
-            }
-            _ => {}
-        }
+    let node = vm.current_this.clone();
+    let parent = if matches!(position.as_str(), "beforebegin" | "afterend") {
+        live_parent(vm, &node)
+    } else {
+        node
+    };
+    let context = crate::dom::Tag::from_str(&read_tag_name(vm, extract_node_id(&parent)).to_ascii_lowercase());
+    let fragment = [components::parse_within(vm, &arg_string(args, 1), context)];
+    match position.as_str() {
+        "beforebegin" => insert_siblings(vm, &fragment, false, false),
+        "afterbegin" => el_prepend(vm, &fragment),
+        "beforeend" => el_append(vm, &fragment),
+        "afterend" => insert_siblings(vm, &fragment, true, false),
+        _ => JsValue::Undefined,
     }
-    JsValue::Undefined
 }
 
 fn el_insert_adjacent_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {

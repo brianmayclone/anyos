@@ -611,6 +611,17 @@ pub fn tokenize(html: &str) -> Vec<Token> {
                 continue;
             }
 
+            // Character data in SVG, where it holds plain text.
+            if html[pos..].starts_with("![CDATA[") {
+                let start = pos + "![CDATA[".len();
+                let end = html[start..].find("]]>").map_or(html.len(), |at| start + at);
+                if end > start {
+                    tokens.push(Token::Text(String::from(&html[start..end])));
+                }
+                pos = (end + 3).min(html.len());
+                continue;
+            }
+
             // Doctype or other <!...> declaration
             if bytes[pos] == b'!' {
                 pos += 1; // skip '!'
@@ -671,9 +682,7 @@ pub fn tokenize(html: &str) -> Vec<Token> {
             let (attrs, self_closing) = parse_attrs(bytes, &mut pos);
 
             // For raw text elements, collect content now.
-            // SVG is treated as raw text so that its child markup (path, circle,
-            // rect, etc.) is preserved verbatim for rasterisation by libsvg.
-            let is_raw = name == "script" || name == "style" || name == "svg" || name == "noscript";
+            let is_raw = name == "script" || name == "style" || name == "noscript";
             tokens.push(Token::StartTag {
                 name: name.clone(),
                 attrs,
@@ -681,7 +690,11 @@ pub fn tokenize(html: &str) -> Vec<Token> {
             });
 
             if is_raw && !self_closing {
-                let raw = collect_raw_text(bytes, &mut pos, &name);
+                let mut raw = collect_raw_text(bytes, &mut pos, &name);
+                // Stylesheets inside SVG are commonly wrapped for XML.
+                if let Some(data) = raw.trim().strip_prefix("<![CDATA[").and_then(|s| s.strip_suffix("]]>")) {
+                    raw = String::from(data);
+                }
                 if !raw.is_empty() {
                     tokens.push(Token::Text(raw));
                 }
@@ -813,6 +826,115 @@ fn pop_to(dom: &Dom, stack: &mut Vec<NodeId>, tag: Tag) {
     }
 }
 
+/// Close the parts of a table that end where a new one starts, and create
+/// the row and row group an author may leave out (HTML spec §13.2.6.4.9-15).
+fn open_table_part(dom: &mut Dom, stack: &mut Vec<NodeId>, tag: Tag) {
+    let level = match tag {
+        Tag::Tbody | Tag::Thead | Tag::Tfoot => 1,
+        Tag::Tr => 2,
+        Tag::Td | Tag::Th => 3,
+        _ => return,
+    };
+    let depth = |dom: &Dom, id| match node_tag(dom, id) {
+        Some(Tag::Table) => 0,
+        Some(Tag::Tbody | Tag::Thead | Tag::Tfoot) => 1,
+        Some(Tag::Tr) => 2,
+        Some(Tag::Td | Tag::Th) => 3,
+        _ => 4,
+    };
+    // Look no further than the innermost table or template.
+    let mut open = 4;
+    for at in (0..stack.len()).rev() {
+        if node_tag(dom, stack[at]) == Some(Tag::Template) {
+            break;
+        }
+        let found = depth(dom, stack[at]);
+        if found < level {
+            stack.truncate(at + 1);
+            open = found;
+            break;
+        }
+        if found == level {
+            // Without a table around it, only the sibling is closed.
+            stack.truncate(at.max(1));
+        }
+    }
+    for (at, implied) in [(1, Tag::Tbody), (2, Tag::Tr)] {
+        if open < at && at < level {
+            let node = NodeType::Element { tag: implied, attrs: Vec::new() };
+            let id = dom.add_node(node, stack.last().copied());
+            stack.push(id);
+        }
+    }
+}
+
+/// Is the insertion point inside SVG, where HTML's nesting rules do not hold?
+fn in_svg(dom: &Dom, stack: &[NodeId]) -> bool {
+    for &id in stack.iter().rev() {
+        match node_tag(dom, id) {
+            Some(Tag::Svg) => return true,
+            Some(Tag::Title) => return false,
+            Some(Tag::Unknown) if matches!(dom.raw_tag_name(id), Some("foreignobject" | "desc")) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The slash of a start tag only counts in SVG. Fragments for an SVG parent
+/// arrive without their context, so accept it on names HTML does not know.
+fn closes_itself(tag: Tag) -> bool {
+    matches!(tag, Tag::Unknown | Tag::Svg)
+}
+
+/// HTML elements that end an unclosed SVG (HTML spec §13.2.6.5).
+fn leaves_svg(tag: Tag) -> bool {
+    closes_p(tag)
+        || matches!(
+            tag,
+            Tag::B | Tag::Body | Tag::Br | Tag::Code | Tag::Em | Tag::Head | Tag::I | Tag::Img
+                | Tag::Meta | Tag::S | Tag::Small | Tag::Span | Tag::Strong | Tag::Sub | Tag::Sup
+                | Tag::U
+        )
+}
+
+/// Insert a start tag that belongs to SVG content. False for all others.
+fn insert_svg_child(
+    dom: &mut Dom,
+    stack: &mut Vec<NodeId>,
+    tag: Tag,
+    attrs: &mut Vec<Attr>,
+    self_closing: bool,
+) -> bool {
+    if !in_svg(dom, stack) {
+        return false;
+    }
+    if leaves_svg(tag) {
+        while in_svg(dom, stack) {
+            stack.pop();
+        }
+        return false;
+    }
+    let attrs = core::mem::take(attrs);
+    let id = dom.add_node(NodeType::Element { tag, attrs }, stack.last().copied());
+    if !self_closing && stack.len() < 256 {
+        stack.push(id);
+    }
+    true
+}
+
+/// Pop the stack through the element an end tag closes, if there is one.
+/// Elements without a tag of their own are told apart by name.
+fn close_element(dom: &Dom, stack: &mut Vec<NodeId>, name: &str) {
+    let tag = Tag::from_str(name);
+    let open = stack.iter().rposition(|&id| {
+        node_tag(dom, id) == Some(tag) && (tag != Tag::Unknown || dom.raw_tag_name(id) == Some(name))
+    });
+    if let Some(open) = open {
+        stack.truncate(open);
+    }
+}
+
 // Keep original text for the DOM, including line breaks and runs of spaces.
 // External stylesheets and scripts can change white-space after parsing.
 // Inline layout handles collapsing once the cascaded style is known.
@@ -936,6 +1058,10 @@ pub fn parse(html: &str) -> Dom {
                     });
                 }
 
+                if insert_svg_child(&mut dom, &mut stack, tag, &mut dom_attrs, self_closing) {
+                    continue;
+                }
+
                 // Handle structural tags
                 match tag {
                     Tag::Html => {
@@ -1021,7 +1147,7 @@ pub fn parse(html: &str) -> Dom {
                             },
                             Some(parent),
                         );
-                        if !tag.is_void() && !self_closing && stack.len() < 256 {
+                        if !tag.is_void() && !(self_closing && closes_itself(tag)) && stack.len() < 256 {
                             stack.push(id);
                         }
                         continue;
@@ -1085,24 +1211,7 @@ pub fn parse(html: &str) -> Dom {
                     }
                 }
 
-                // Auto-close <td>/<th> when another opens
-                if tag == Tag::Td || tag == Tag::Th {
-                    if let Some(&top) = stack.last() {
-                        let top_tag = node_tag(&dom, top);
-                        if top_tag == Some(Tag::Td) || top_tag == Some(Tag::Th) {
-                            stack.pop();
-                        }
-                    }
-                }
-
-                // Auto-close <tr> when another <tr> opens
-                if tag == Tag::Tr {
-                    if let Some(&top) = stack.last() {
-                        if node_tag(&dom, top) == Some(Tag::Tr) {
-                            stack.pop();
-                        }
-                    }
-                }
+                open_table_part(&mut dom, &mut stack, tag);
 
                 // Determine parent
                 let parent = stack.last().copied().unwrap_or(root);
@@ -1118,7 +1227,7 @@ pub fn parse(html: &str) -> Dom {
                 // Push to stack unless void or self-closing.
                 // Cap nesting depth at 256 to prevent stack overflow in
                 // downstream recursive layout/rendering passes.
-                if !tag.is_void() && !self_closing && stack.len() < 256 {
+                if !tag.is_void() && !(self_closing && closes_itself(tag)) && stack.len() < 256 {
                     stack.push(id);
                 }
             }
@@ -1148,9 +1257,7 @@ pub fn parse(html: &str) -> Dom {
                 }
 
                 // Pop stack to matching open tag
-                if stack_has(&dom, &stack, tag) {
-                    pop_to(&dom, &mut stack, tag);
-                }
+                close_element(&dom, &mut stack, &name);
                 // If not found, just ignore the end tag (error recovery)
             }
 
@@ -1226,23 +1333,23 @@ pub fn parse(html: &str) -> Dom {
 /// Parse an HTML fragment (for innerHTML). No implicit html/head/body wrapping.
 /// Returns a DOM whose root is a synthetic container; the useful nodes are root's children.
 pub fn parse_fragment(html: &str) -> Dom {
-    parse_fragment_inner(html, None)
+    parse_fragment_inner(html, Tag::Div, None)
 }
 
 /// Template clones need stable comment anchors for JS traversal. Carry their
 /// data separately so ordinary page layout can continue to skip comments.
-pub(crate) fn parse_template_fragment(html: &str, comments: &mut alloc::collections::BTreeMap<usize, String>) -> Dom {
-    parse_fragment_inner(html, Some(comments))
+pub(crate) fn parse_template_fragment(html: &str, context: Tag, comments: &mut alloc::collections::BTreeMap<usize, String>) -> Dom {
+    parse_fragment_inner(html, context, Some(comments))
 }
 
-fn parse_fragment_inner(html: &str, mut comments: Option<&mut alloc::collections::BTreeMap<usize, String>>) -> Dom {
+fn parse_fragment_inner(html: &str, context: Tag, mut comments: Option<&mut alloc::collections::BTreeMap<usize, String>>) -> Dom {
     let tokens = tokenize(html);
     let mut dom = Dom::new();
 
     // Create a synthetic root container (not html/head/body).
     let root = dom.add_node(
         NodeType::Element {
-            tag: Tag::Div,
+            tag: context,
             attrs: Vec::new(),
         },
         None,
@@ -1280,6 +1387,10 @@ fn parse_fragment_inner(html: &str, mut comments: Option<&mut alloc::collections
                     });
                 }
 
+                if insert_svg_child(&mut dom, &mut stack, tag, &mut dom_attrs, self_closing) {
+                    continue;
+                }
+
                 // Skip structural tags in fragments — flatten content.
                 if matches!(tag, Tag::Html | Tag::Head | Tag::Body) {
                     continue;
@@ -1298,21 +1409,7 @@ fn parse_fragment_inner(html: &str, mut comments: Option<&mut alloc::collections
                         }
                     }
                 }
-                if tag == Tag::Td || tag == Tag::Th {
-                    if let Some(&top) = stack.last() {
-                        let t = node_tag(&dom, top);
-                        if t == Some(Tag::Td) || t == Some(Tag::Th) {
-                            stack.pop();
-                        }
-                    }
-                }
-                if tag == Tag::Tr {
-                    if let Some(&top) = stack.last() {
-                        if node_tag(&dom, top) == Some(Tag::Tr) {
-                            stack.pop();
-                        }
-                    }
-                }
+                open_table_part(&mut dom, &mut stack, tag);
 
                 let parent = stack.last().copied().unwrap_or(root);
                 let id = dom.add_node(
@@ -1322,7 +1419,7 @@ fn parse_fragment_inner(html: &str, mut comments: Option<&mut alloc::collections
                     },
                     Some(parent),
                 );
-                if !tag.is_void() && !self_closing && stack.len() < 256 {
+                if !tag.is_void() && !(self_closing && closes_itself(tag)) && stack.len() < 256 {
                     stack.push(id);
                 }
             }
@@ -1332,9 +1429,7 @@ fn parse_fragment_inner(html: &str, mut comments: Option<&mut alloc::collections
                 if matches!(tag, Tag::Html | Tag::Head | Tag::Body) {
                     continue;
                 }
-                if stack_has(&dom, &stack, tag) {
-                    pop_to(&dom, &mut stack, tag);
-                }
+                close_element(&dom, &mut stack, &name);
             }
 
             Token::Text(text) => {

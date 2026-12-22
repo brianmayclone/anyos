@@ -11,6 +11,14 @@ const NORMAL: u8 = 1;
 const IMPORTANT: u8 = 2;
 const CUSTOM_NORMAL: u8 = 4;
 const CUSTOM_IMPORTANT: u8 = 8;
+/// Values that other declarations of the same element refer to.
+const BASIS_NORMAL: u8 = 16;
+const BASIS_IMPORTANT: u8 = 32;
+
+/// Relative lengths need the final font size, logical sizes the final axes.
+fn is_basis(property: &Property) -> bool {
+    matches!(property, Property::FontSize | Property::WritingMode)
+}
 
 /// A selector list can match different targets with different specificities.
 /// Index each branch once instead of rescanning the list for every candidate.
@@ -417,6 +425,9 @@ impl RuleIndex {
                         CUSTOM_NORMAL
                     };
                 }
+                if is_basis(&decl.property) {
+                    phases |= if decl.important { BASIS_IMPORTANT } else { BASIS_NORMAL };
+                }
             }
             for (branch, selector) in rule.selectors.iter().enumerate() {
                 if !wanted(selector) {
@@ -583,17 +594,13 @@ fn resolve_pseudo_matches(
         &custom_props[node_id]
     };
     let mut flags = 0;
-    for important in [false, true] {
+    for (basis, important) in [(true, false), (true, true), (false, false), (false, true)] {
         sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, node_id);
         for &(_, idx) in matches.iter() {
-            for decl in all_rules[idx].0.declarations.iter() {
-                if decl.important == important {
-                    apply_decl_with_vars(
-                        &mut ps, decl, Some(base), dom, node_id,
-                        vars, custom_props, base.font_size, root_fs, &mut flags,
-                    );
-                }
-            }
+            apply_decls(
+                &mut ps, &all_rules[idx].0.declarations, important, basis, Some(base), dom,
+                node_id, vars, custom_props, base.font_size, root_fs, &mut flags,
+            );
         }
     }
     if ps.display == Display::None || ps.content.is_none() {
@@ -666,63 +673,27 @@ fn apply_custom_props_from_decls(
     }
 }
 
-fn apply_decls_two_pass(
+/// Apply the declarations of one importance: first those that determine the
+/// basis of relative values, in a later call all others. Custom properties
+/// have been cascaded before.
+fn apply_decls(
     style: &mut ComputedStyle,
     declarations: &[Declaration],
     important: bool,
+    basis: bool,
     parent_style: Option<&ComputedStyle>,
     dom: &Dom,
     node_id: usize,
-    node_cp: &mut Vec<(String, String)>,
+    node_cp: &[(String, String)],
     ancestors_cp: &[Vec<(String, String)>],
     parent_fs: i32,
     root_fs: i32,
     set_flags: &mut u32,
 ) {
-    // Both callers have already cascaded all custom properties, including
-    // !important ones. Replaying a normal custom property here would
-    // overwrite the winning value before resolving a var() reference.
-    if let [decl] = declarations {
-        if decl.important == important && !matches!(decl.property, Property::CustomProperty(_)) {
-            apply_decl_with_vars(
-                style,
-                decl,
-                parent_style,
-                dom,
-                node_id,
-                node_cp,
-                ancestors_cp,
-                parent_fs,
-                root_fs,
-                set_flags,
-            );
-        }
-        return;
-    }
     for decl in declarations {
         if decl.important == important
-            && matches!(decl.property, Property::FontSize | Property::WritingMode)
-        {
-            apply_decl_with_vars(
-                style,
-                decl,
-                parent_style,
-                dom,
-                node_id,
-                node_cp,
-                ancestors_cp,
-                parent_fs,
-                root_fs,
-                set_flags,
-            );
-        }
-    }
-    for decl in declarations {
-        if decl.important == important
-            && !matches!(
-                decl.property,
-                Property::FontSize | Property::WritingMode | Property::CustomProperty(_)
-            )
+            && is_basis(&decl.property) == basis
+            && !matches!(decl.property, Property::CustomProperty(_))
         {
             apply_decl_with_vars(
                 style,

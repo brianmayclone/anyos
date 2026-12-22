@@ -988,12 +988,7 @@ impl Dom {
         match &self.nodes[id].node_type {
             NodeType::Comment(_) => {}
             NodeType::Text(s) => out.push_str(s),
-            NodeType::Element { tag, .. } => {
-                // SVG inner markup is stored as raw text by the HTML parser
-                // and must not be collected as visible text content.
-                if *tag == Tag::Svg {
-                    return;
-                }
+            NodeType::Element { .. } => {
                 // Must collect children indices first to avoid holding an
                 // immutable borrow on self.nodes while recursing.
                 let len = self.nodes[id].children.len();

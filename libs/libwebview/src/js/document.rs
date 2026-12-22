@@ -403,6 +403,13 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         ),
     );
     obj.properties.insert(
+        String::from("scrollingElement"),
+        Property::accessor(
+            Some(native_fn("get scrollingElement", doc_get_document_element)),
+            None,
+        ),
+    );
+    obj.properties.insert(
         String::from("body"),
         Property::accessor(Some(native_fn("get body", doc_get_body)), None),
     );
@@ -796,6 +803,9 @@ fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         // scripts and inert markup from innerHTML never enter this path.
         node.set_hidden_property("__freshScript".into(), JsValue::Bool(true));
         node.set_hidden_property("__forceAsync".into(), JsValue::Bool(true));
+    }
+    if crate::inline_svg::element_name(&tag).is_some() {
+        node.set_hidden_property("namespaceURI".into(), JsValue::String("http://www.w3.org/1999/xhtml".into()));
     }
     element::components::upgrade(vm,&node,&tag);
     node

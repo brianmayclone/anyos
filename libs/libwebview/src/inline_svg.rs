@@ -34,6 +34,144 @@ impl RasterBatch {
     }
 }
 
+/// Attribute names of SVG as they are spelled in XML.
+pub fn attribute_name(name: &str) -> &str {
+    match name {
+        "attributename" => "attributeName",
+        "attributetype" => "attributeType",
+        "basefrequency" => "baseFrequency",
+        "calcmode" => "calcMode",
+        "clippathunits" => "clipPathUnits",
+        "diffuseconstant" => "diffuseConstant",
+        "edgemode" => "edgeMode",
+        "filterunits" => "filterUnits",
+        "gradienttransform" => "gradientTransform",
+        "gradientunits" => "gradientUnits",
+        "kernelmatrix" => "kernelMatrix",
+        "kernelunitlength" => "kernelUnitLength",
+        "keypoints" => "keyPoints",
+        "keysplines" => "keySplines",
+        "keytimes" => "keyTimes",
+        "lengthadjust" => "lengthAdjust",
+        "limitingconeangle" => "limitingConeAngle",
+        "markerheight" => "markerHeight",
+        "markerunits" => "markerUnits",
+        "markerwidth" => "markerWidth",
+        "maskcontentunits" => "maskContentUnits",
+        "maskunits" => "maskUnits",
+        "numoctaves" => "numOctaves",
+        "pathlength" => "pathLength",
+        "patterncontentunits" => "patternContentUnits",
+        "patterntransform" => "patternTransform",
+        "patternunits" => "patternUnits",
+        "pointsatx" => "pointsAtX",
+        "pointsaty" => "pointsAtY",
+        "pointsatz" => "pointsAtZ",
+        "preservealpha" => "preserveAlpha",
+        "preserveaspectratio" => "preserveAspectRatio",
+        "primitiveunits" => "primitiveUnits",
+        "refx" => "refX",
+        "refy" => "refY",
+        "repeatcount" => "repeatCount",
+        "repeatdur" => "repeatDur",
+        "requiredextensions" => "requiredExtensions",
+        "requiredfeatures" => "requiredFeatures",
+        "specularconstant" => "specularConstant",
+        "specularexponent" => "specularExponent",
+        "spreadmethod" => "spreadMethod",
+        "startoffset" => "startOffset",
+        "stddeviation" => "stdDeviation",
+        "surfacescale" => "surfaceScale",
+        "systemlanguage" => "systemLanguage",
+        "tablevalues" => "tableValues",
+        "targetx" => "targetX",
+        "targety" => "targetY",
+        "textlength" => "textLength",
+        "viewbox" => "viewBox",
+        "viewtarget" => "viewTarget",
+        "xchannelselector" => "xChannelSelector",
+        "ychannelselector" => "yChannelSelector",
+        _ => name,
+    }
+}
+
+/// Element names that only occur in SVG, as they are spelled in XML.
+pub fn element_name(name: &str) -> Option<&'static str> {
+    const NAMES: [&str; 58] = [
+        "animate", "animateMotion", "animateTransform", "circle", "clipPath", "defs", "desc",
+        "ellipse", "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite",
+        "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap", "feDistantLight",
+        "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR", "feGaussianBlur",
+        "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight",
+        "feSpecularLighting", "feSpotLight", "feTile", "feTurbulence", "filter", "foreignObject",
+        "g", "image", "line", "linearGradient", "marker", "mask", "metadata", "mpath", "path",
+        "pattern", "polygon", "polyline", "radialGradient", "rect", "set", "stop", "svg", "switch",
+        "symbol", "text", "textPath", "tspan", "use",
+    ];
+    NAMES.into_iter().find(|known| known.eq_ignore_ascii_case(name))
+}
+
+/// The content of an SVG element as XML.
+pub fn inner_markup(dom: &crate::dom::Dom, id: usize) -> Option<String> {
+    let mut out = String::new();
+    for &child in &dom.nodes.get(id)?.children {
+        write_xml(dom, child, &mut out, 0);
+    }
+    (!out.trim().is_empty()).then_some(out)
+}
+
+fn write_xml(dom: &crate::dom::Dom, id: usize, out: &mut String, depth: usize) {
+    use crate::dom::NodeType;
+    let Some(node) = dom.nodes.get(id).filter(|_| depth < 128) else { return };
+    match &node.node_type {
+        NodeType::Comment(_) => {}
+        NodeType::Text(text) => escape_xml(text, out),
+        NodeType::Element { tag, attrs } => {
+            let raw = dom.raw_tag_name(id).filter(|name| !name.is_empty()).unwrap_or(tag.tag_name());
+            let lower;
+            let name = match element_name(raw) {
+                Some(name) => name,
+                None => {
+                    lower = raw.to_ascii_lowercase();
+                    &lower
+                }
+            };
+            out.push('<');
+            out.push_str(name);
+            for attr in attrs.iter().filter(|attr| !attr.name.starts_with('\0')) {
+                out.push(' ');
+                out.push_str(attribute_name(&attr.name));
+                out.push_str("=\"");
+                escape_xml(&attr.value, out);
+                out.push('"');
+            }
+            if node.children.is_empty() {
+                out.push_str("/>");
+                return;
+            }
+            out.push('>');
+            for &child in &node.children {
+                write_xml(dom, child, out, depth + 1);
+            }
+            out.push_str("</");
+            out.push_str(name);
+            out.push('>');
+        }
+    }
+}
+
+fn escape_xml(value: &str, out: &mut String) {
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
 /// Inputs to the isolated SVG selector tree. A new prepared stylesheet
 /// snapshot invalidates previous matches, even if its rules have the same
 /// length. A weak reference prevents address reuse without retaining rules.
@@ -389,7 +527,7 @@ impl<'a> LocalSvgRoots<'a> {
     }
 
     pub fn prepare(&mut self, node: usize, mut inner: String) -> String {
-        use crate::dom::{NodeType, Tag};
+        use crate::dom::Tag;
         if !inner.contains("<use") {
             return inner;
         }
@@ -425,10 +563,8 @@ impl<'a> LocalSvgRoots<'a> {
             if node == target || !imported.insert(target) {
                 continue;
             }
-            // Only import the original raw SVG body. Do not follow a second
-            // reference or assemble recursive definitions.
-            let [child] = dom.get(target).children.as_slice() else { continue };
-            let NodeType::Text(body) = &dom.get(*child).node_type else { continue };
+            // Do not follow a second reference or assemble recursive definitions.
+            let Some(body) = inner_markup(dom, target) else { continue };
             let start = defs.len();
             let base = "<symbol></symbol>".len().saturating_add(body.len());
             if base > LIMIT - start || body.contains("<use") {
@@ -467,7 +603,7 @@ impl<'a> LocalSvgRoots<'a> {
                 }
             }
             defs.push('>');
-            defs.push_str(body);
+            defs.push_str(&body);
             defs.push_str("</symbol>");
         }
         if !defs.is_empty() {
@@ -598,7 +734,7 @@ mod tests {
             <svg id="icon"><use href="#source"/><use href="icons.svg#more"/></svg>"##);
         let dom = view.dom().unwrap();
         let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
-        let body = LocalSvgRoots::new(dom).prepare(id, dom.text_content(dom.get(id).children[0]));
+        let body = LocalSvgRoots::new(dom).prepare(id, inner_markup(dom, id).unwrap());
         assert!(body.contains("red"));
         let key = |markup: &str, rev| PaintKey::prepared(&view, id, markup, None, None, rev).unwrap();
         let first = key(&body, 0);
@@ -615,7 +751,7 @@ mod tests {
             <svg id="icon"><use href="#source"/></svg>"##);
         let dom = view.dom().unwrap();
         let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
-        let inner = LocalSvgRoots::new(dom).prepare(id, dom.text_content(dom.get(id).children[0]));
+        let inner = LocalSvgRoots::new(dom).prepare(id, inner_markup(dom, id).unwrap());
         let xml = apply_svg_paints(&view, id, alloc::format!("<svg>{inner}</svg>"));
         for color in [0x112233, 0xeeeeee] {
             let result = apply_svg_inherited_color(xml.clone(), Some(color));

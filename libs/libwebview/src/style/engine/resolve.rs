@@ -445,7 +445,19 @@ fn resolve_styles_prepared_impl(
                 }
             }
 
-            set_flags |= apply_author_rules(
+            // Uses a cache to avoid re-parsing style="..." on every relayout.
+            let inline_source = match &node.node_type {
+                NodeType::Element { attrs, .. } => {
+                    attrs.iter().find(|a| eq_ignore_ascii_case(&a.name, "style"))
+                }
+                _ => None,
+            };
+            let inline_decls: &[Declaration] = match inline_source {
+                Some(a) => inline_style_cache[id].get_or_insert_with(|| crate::css::parse_inline_style(&a.value)),
+                None => &[],
+            };
+
+            let (author_flags, inline_applied) = apply_author_rules(
                 &mut style,
                 parent_style,
                 dom,
@@ -463,49 +475,28 @@ fn resolve_styles_prepared_impl(
                 ancestors_cp,
                 &selector_context,
                 &active_containers,
+                inline_decls,
                 shared.as_mut().map(|shared| (shared, &styles[..])),
             );
+            set_flags |= author_flags;
 
-            // Phase 3: Apply inline styles (highest specificity).
-            // Uses a cache to avoid re-parsing style="..." on every relayout.
-            if let NodeType::Element { attrs, .. } = &node.node_type {
-                for a in attrs {
-                    if eq_ignore_ascii_case(&a.name, "style") {
-                        // Look up cached declarations for this node, or parse and cache.
-                        if inline_style_cache[id].is_none() {
-                            inline_style_cache[id] = Some(crate::css::parse_inline_style(&a.value));
-                        }
-                        let inline_decls = inline_style_cache[id].as_ref().unwrap();
-                        apply_custom_props_from_decls(inline_decls, false, node_cp);
-                        apply_custom_props_from_decls(inline_decls, true, node_cp);
-                        apply_decls_two_pass(
-                            &mut style,
-                            inline_decls,
-                            false,
-                            parent_style,
-                            dom,
-                            id,
-                            node_cp,
-                            ancestors_cp,
-                            parent_fs,
-                            root_font_size,
-                            &mut set_flags,
-                        );
-                        apply_decls_two_pass(
-                            &mut style,
-                            inline_decls,
-                            true,
-                            parent_style,
-                            dom,
-                            id,
-                            node_cp,
-                            ancestors_cp,
-                            parent_fs,
-                            root_font_size,
-                            &mut set_flags,
-                        );
-                        break;
-                    }
+            // Phase 3: Inline styles that depend on nothing in the rules.
+            if !inline_applied {
+                for important in [false, true] {
+                    apply_decls(
+                        &mut style,
+                        inline_decls,
+                        important,
+                        false,
+                        parent_style,
+                        dom,
+                        id,
+                        node_cp,
+                        ancestors_cp,
+                        parent_fs,
+                        root_font_size,
+                        &mut set_flags,
+                    );
                 }
             }
             custom_props[id] = own_props;
@@ -810,8 +801,9 @@ fn apply_author_rules(
     ancestors_cp: &[Vec<(String, String)>],
     selector_state: &SelectorContext,
     active_containers: &[ActiveContainer],
+    inline: &[Declaration],
     mut shared: Option<(&mut SharedRules, &[ComputedStyle])>,
-) -> u32 {
+) -> (u32, bool) {
     // Reuse the caller's matches buffer (avoids alloc/free per node).
     matches.clear();
 
@@ -819,7 +811,7 @@ fn apply_author_rules(
     let node = &dom.nodes[node_id];
     let (tag, attrs) = match &node.node_type {
         NodeType::Element { tag, attrs } => (tag, attrs),
-        _ => return 0,
+        _ => return (0, true),
     };
     rule_index.candidates(*tag, attrs, candidates);
     let mut phases = 0;
@@ -842,7 +834,15 @@ fn apply_author_rules(
     // Lists repeat elements that match the same rules under equal parents.
     // Scoped rules also compare distances, so their order may differ.
     let parent = node.parent.filter(|_| parent_style.is_some());
-    if matches.is_empty() || !selector_state.scopes.is_empty() {
+    // Inline declarations usually follow the rules. They take part in the
+    // cascade when they change what the rules refer to, or can lose to them.
+    let mixed = !inline.is_empty()
+        && (phases & (IMPORTANT | CUSTOM_IMPORTANT) != 0
+            || inline.iter().any(|decl| {
+                is_basis(&decl.property) || matches!(decl.property, Property::CustomProperty(_))
+            }));
+    let inline = if mixed { inline } else { &[] };
+    if matches.is_empty() || mixed || !selector_state.scopes.is_empty() {
         shared = None;
     }
     let environment = custom_property_environment(dom, node.parent, ancestors_cp);
@@ -863,7 +863,7 @@ fn apply_author_rules(
             {
                 style.clone_from(&entry.after);
                 node_cp.clone_from(&entry.custom);
-                return entry.set_flags;
+                return (entry.set_flags, false);
             }
         }
     }
@@ -877,10 +877,12 @@ fn apply_author_rules(
     for (phase, important) in [
         (CUSTOM_NORMAL, false),
         (CUSTOM_IMPORTANT, true),
+        (BASIS_NORMAL, false),
+        (BASIS_IMPORTANT, true),
         (NORMAL, false),
         (IMPORTANT, true),
     ] {
-        if phases & phase == 0 {
+        if phases & phase == 0 && !mixed {
             continue;
         }
         let reversed = important && (layer_count != 0 || !selector_state.scopes.is_empty());
@@ -888,15 +890,16 @@ fn apply_author_rules(
             sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_state, node_id);
             sorted = Some(reversed);
         }
-        for &(_, idx) in matches.iter() {
-            let declarations = &all_rules[idx].0.declarations;
+        let rules = matches.iter().map(|&(_, idx)| &all_rules[idx].0.declarations[..]);
+        for declarations in rules.chain(core::iter::once(inline)) {
             if phase == CUSTOM_NORMAL || phase == CUSTOM_IMPORTANT {
                 apply_custom_props_from_decls(declarations, important, node_cp);
             } else {
-                apply_decls_two_pass(
+                apply_decls(
                     style,
                     declarations,
                     important,
+                    phase == BASIS_NORMAL || phase == BASIS_IMPORTANT,
                     parent_style,
                     dom,
                     node_id,
@@ -918,7 +921,7 @@ fn apply_author_rules(
             });
         }
     }
-    set_flags
+    (set_flags, mixed)
 }
 
 /// Results of applying author rules, for reuse within one pass.

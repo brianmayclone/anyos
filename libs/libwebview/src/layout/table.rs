@@ -88,7 +88,7 @@ pub fn layout_table(
     } else {
         parse_int_attr(dom, node_id, "cellspacing").unwrap_or(2)
     };
-    let cellpadding = parse_int_attr(dom, node_id, "cellpadding").unwrap_or(1);
+    let cellpadding = parse_int_attr(dom, node_id, "cellpadding").unwrap_or(0);
     let table_border = parse_int_attr(dom, node_id, "border").unwrap_or(0);
 
     // Resolve table width.
@@ -283,11 +283,17 @@ pub fn layout_table(
         } else {
             cell_style.border_width * 2
         };
-        let cell_overhead = cell_padding_h + cell_border_h;
+        // Measuring a cell already covers the edges its own style asks for.
+        let own_edges = cell_style.padding_left + cell_style.padding_right
+            + cell_style.border_width * 2
+            + cell_style.border_left.width + cell_style.border_right.width;
+        let cell_edges = cell_padding_h + cell_border_h;
+        let cell_overhead = (cell_edges - own_edges).max(0);
 
         // Check for explicit CSS or HTML width on cell.
+        let content_box = matches!(cell_style.box_sizing, crate::style::BoxSizing::ContentBox);
         let explicit_w = if let Some(w) = cell_style.width {
-            Some(w)
+            Some(if content_box { w + cell_edges } else { w })
         } else if let Some(pct) = cell_style.width_pct {
             Some((content_width as i64 * pct as i64 / 10000) as i32)
         } else {
@@ -319,7 +325,7 @@ pub fn layout_table(
                 flex::measure_max_content(dom, styles, pseudo, cell_id, images, viewport_w)
                     + cell_overhead
             } else {
-                cell_overhead
+                cell_edges
             };
 
             if colspan == 1 {
@@ -332,9 +338,9 @@ pub fn layout_table(
                     super::intrinsic_min_width(dom, styles, pseudo, cell_id, images, viewport_w)
                         + cell_overhead
                 } else {
-                    cell_overhead
+                    cell_edges
                 };
-                col_min_widths[col_idx] = col_min_widths[col_idx].max(min_w.max(10));
+                col_min_widths[col_idx] = col_min_widths[col_idx].max(min_w);
                 col_pref_widths[col_idx] =
                     col_pref_widths[col_idx].max(pref_w.max(col_min_widths[col_idx]));
             } else {
@@ -361,9 +367,9 @@ pub fn layout_table(
     let mut growth = 0i64;
     for i in 0..max_cols {
         if col_has_fixed[i] {
-            col_widths[i] = col_fixed_widths[i].max(10);
+            col_widths[i] = col_fixed_widths[i];
         } else {
-            col_widths[i] = col_min_widths[i].max(10);
+            col_widths[i] = col_min_widths[i];
             col_pref_widths[i] = col_pref_widths[i].max(col_widths[i]);
             preferred += i64::from(col_pref_widths[i]);
             growth += i64::from(col_pref_widths[i] - col_widths[i]);
