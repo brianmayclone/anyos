@@ -72,6 +72,8 @@ mod syscall {
 }
 #[path = "../libs/libanyui/src/controls/scroll_view.rs"]
 mod scroll_view;
+#[path = "../libs/libanyui/src/controls/slider.rs"]
+mod slider;
 mod controls {
     pub use crate::{chrome, textfield};
     pub use crate::{expander,groupbox};
@@ -444,6 +446,16 @@ fn text_set_before_the_first_layout_is_visible_afterwards() {
     f.base_mut().w = 40;
     f.handle_key_down(control::KEY_END, 0, 0);
     assert!(f.visible_scroll() > 0);
+}
+
+#[test]
+fn slider_reaches_both_ends_under_the_thumb() {
+    let s = slider::Slider::new(ControlBase::new(1, 0, 0, 0, 216, 24));
+    assert_eq!(s.value_from_x(-5), 0);
+    assert_eq!(s.value_from_x(8), 0);
+    assert_eq!(s.value_from_x(108), 50);
+    assert_eq!(s.value_from_x(208), 100);
+    assert_eq!(s.value_from_x(215), 100);
 }
 
 fn field(text: &str) -> textfield::TextField {

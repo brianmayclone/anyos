@@ -37,6 +37,8 @@ impl IconButton {
     /// btn.set_system_icon("device-floppy", IconType::Outline, 0xFFCCCCCC, 18);
     /// ```
     pub fn set_system_icon(&self, name: &str, icon_type: IconType, color: u32, size: u32) {
+        // The button draws the pixels as they are, so they have to be physical.
+        let size = crate::dpi::scale_size(size, crate::theme::get_scale_factor());
         if let Some(icon) = crate::icon::Icon::system(name, icon_type, color, size) {
             (lib().iconbutton_set_pixels)(
                 self.ctrl.id,

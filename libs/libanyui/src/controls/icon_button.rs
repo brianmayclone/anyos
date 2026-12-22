@@ -54,12 +54,12 @@ impl IconButton {
 
         if has_icon && has_text {
             let iw = if !self.icon_pixels.is_empty() {
-                self.icon_w as i32
+                crate::theme::unscale_u32(self.icon_w) as i32
             } else {
                 16
             };
             let ih = if !self.icon_pixels.is_empty() {
-                self.icon_h as i32
+                crate::theme::unscale_u32(self.icon_h) as i32
             } else {
                 16
             };
@@ -110,7 +110,7 @@ impl Control for IconButton {
 
             if has_icon && has_text {
                 let iw = if !self.icon_pixels.is_empty() {
-                    self.icon_w as i32
+                    crate::theme::unscale_u32(self.icon_w) as i32
                 } else {
                     16
                 };
@@ -118,7 +118,7 @@ impl Control for IconButton {
                 let (tw, _) = crate::draw::text_size_at(&self.text_base.text, font_size);
                 let needed_w = Self::H_PAD + iw + Self::ICON_TEXT_GAP + tw as i32 + Self::H_PAD;
                 let needed_h = if !self.icon_pixels.is_empty() {
-                    (self.icon_h as i32 + 8).max(b.h as i32)
+                    (crate::theme::unscale_u32(self.icon_h) as i32 + 8).max(b.h as i32)
                 } else {
                     (16 + 8).max(b.h as i32)
                 };

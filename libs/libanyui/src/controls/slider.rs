@@ -1,5 +1,7 @@
 use crate::control::{prepare_render, Control, ControlBase, ControlKind, EventResponse};
 
+const THUMB: u32 = 16;
+
 pub struct Slider {
     pub(crate) base: ControlBase,
     motion: crate::motion::Interaction,
@@ -15,13 +17,14 @@ impl Slider {
         }
     }
 
-    fn value_from_x(&self, local_x: i32) -> u32 {
-        let w = self.base.w as i32;
-        if w <= 0 {
+    pub(crate) fn value_from_x(&self, local_x: i32) -> u32 {
+        // The centre of the thumb travels from one end to the other.
+        let usable = self.base.w as i32 - THUMB as i32;
+        if usable <= 0 {
             return 0;
         }
-        let clamped = local_x.max(0).min(w);
-        ((clamped as u32) * 100) / (w as u32)
+        let along = (local_x - THUMB as i32 / 2).clamp(0, usable);
+        ((along * 100 + usable / 2) / usable) as u32
     }
 }
 
@@ -45,47 +48,30 @@ impl Control for Slider {
         let ctx = prepare_render(b, ax, ay);
         let (x, y, w, h) = (ctx.x, ctx.y, ctx.w, ctx.h);
         let tc = crate::theme::colors();
-        let track_h = crate::theme::scale(6);
-        let track_r = crate::theme::scale(3);
+        let track_h = crate::theme::scale(4);
+        let track_r = track_h / 2;
         let track_y = y + (h as i32 - track_h as i32) / 2;
-
-        crate::controls::chrome::draw_surface(
-            surface,
-            x,
-            track_y,
-            w,
-            track_h,
-            track_r,
-            crate::controls::chrome::field_palette(0, ctx.hovered, false, ctx.disabled),
-        );
-
+        // Round, and as white as the switches, so it stands out in both designs.
+        let thumb = crate::theme::scale(THUMB);
+        let (thumb_w, thumb_h, thumb_r) = (thumb, thumb, thumb / 2);
         let val = b.state.min(100);
-        let fill_w = (w.saturating_sub(4) as u64 * val as u64 / 100) as u32;
-        if fill_w > 0 {
-            let accent = if ctx.disabled {
-                tc.toggle_off
-            } else {
-                tc.accent
-            };
-            crate::controls::chrome::draw_surface(
-                surface,
-                x + 2,
-                track_y + 2,
-                fill_w,
-                track_h.saturating_sub(4),
-                track_r.saturating_sub(2),
-                crate::controls::chrome::accent_palette(accent, false, false, ctx.disabled),
-            );
-        }
-
-        let thumb_w = crate::theme::scale(14);
-        let thumb_h = crate::theme::scale(14);
-        let thumb_r = crate::theme::scale(5);
         let usable = w.saturating_sub(thumb_w);
         let thumb_x = x + (usable as u64 * val as u64 / 100) as i32;
         let thumb_y = y + (h as i32 - thumb_h as i32) / 2;
+
+        let fade = |color| {
+            if ctx.disabled {
+                crate::controls::chrome::blend(color, tc.window_bg, 128)
+            } else {
+                color
+            }
+        };
+        crate::draw::fill_rounded_rect(surface, x, track_y, w, track_h, track_r, fade(tc.toggle_off));
+        let fill_w = (thumb_x - x) as u32 + thumb_r;
+        crate::draw::fill_rounded_rect(surface, x, track_y, fill_w, track_h, track_r, fade(tc.accent));
+
         let thumb_palette = crate::controls::chrome::button_palette(
-            0,
+            tc.toggle_thumb,
             self.motion.hover.value(ctx.hovered || self.dragging),
             self.motion.press.value(self.dragging),
             ctx.disabled,
