@@ -793,6 +793,7 @@ static const char *msi_export(u32 ordinal) {
     case 46: return "MsiEvaluateConditionA";
     case 47: return "MsiEvaluateConditionW";
     case 49: return "MsiGetActiveDatabase";
+    case 64: return "MsiGetMode";
     case 66: return "MsiGetProductCodeW";
     case 67: return "MsiGetProductInfoA";
     case 70: return "MsiGetProductInfoW";

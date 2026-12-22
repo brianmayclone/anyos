@@ -274,6 +274,7 @@ pub fn build() {
                 "/export:MsiGetTargetPathA=_MsiGetTargetPathA@16,@79",
                 "/export:MsiGetTargetPathW=_MsiGetTargetPathW@16,@80",
                 "/export:MsiGetActiveDatabase=_MsiGetActiveDatabase@4,@49",
+                "/export:MsiGetMode=_MsiGetMode@8,@64",
                 "/export:MsiCloseAllHandles=_MsiCloseAllHandles@0",
                 "/export:MsiCloseHandle=_MsiCloseHandle@4",
                 "/export:MsiEnumClientsW=_MsiEnumClientsW@12,@37",

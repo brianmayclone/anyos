@@ -267,6 +267,7 @@ fn link(
                     46 => exports.get("MsiEvaluateConditionA"),
                     47 => exports.get("MsiEvaluateConditionW"),
                     49 => exports.get("MsiGetActiveDatabase"),
+                    64 => exports.get("MsiGetMode"),
                     66 => exports.get("MsiGetProductCodeW"),
                     67 => exports.get("MsiGetProductInfoA"),
                     70 => exports.get("MsiGetProductInfoW"),

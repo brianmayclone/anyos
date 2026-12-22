@@ -9,6 +9,7 @@ API int SetEnvironmentVariableW(const W *, const W *);
 API void OutputDebugStringA(const char *);
 
 #ifdef ACTION_DLL
+API int MsiGetMode(unsigned, int);
 API unsigned MsiGetPropertyW(unsigned, const W *, W *, unsigned *);
 API unsigned MsiGetTargetPathW(unsigned, const W *, W *, unsigned *);
 
@@ -27,7 +28,7 @@ static int matches(unsigned session, const W *name, const W *want, int target) {
 }
 
 unsigned __stdcall Begin(unsigned session) {
-    if (!session || client || !matches(session, L"ProductName", L"anyOS MSI Cost Probe", 0) ||
+    if (!session || client || MsiGetMode(session, 16) || !matches(session, L"ProductName", L"anyOS MSI Cost Probe", 0) ||
         !matches(session, L"ARPINSTALLLOCATION", L"", 0)) {
         OutputDebugStringA("cost32: invalid initial session or properties\n");
         return 1603;
@@ -37,7 +38,18 @@ unsigned __stdcall Begin(unsigned session) {
     return 0;
 }
 
+unsigned __stdcall Mode(unsigned session) {
+    if (!MsiGetMode(session, 16) || MsiGetMode(session, 17) ||
+        MsiGetMode(session, 18) || MsiGetMode(0, 16)) return 1603;
+    OutputDebugStringA("cost32: scheduled mode passed\n");
+    return SetEnvironmentVariableW(RESULT, L"D") ? 0 : 1603;
+}
+
+API unsigned GetEnvironmentVariableW(const W *, W *, unsigned);
 unsigned __stdcall Finish(unsigned session) {
+    W phase[2];
+    if (MsiGetMode(session, 16) || GetEnvironmentVariableW(RESULT, phase, 2) != 1 ||
+        phase[0] != 'D') return 1603;
     if (!client || session != client ||
         !matches(session, L"ProductName", L"anyOS MSI Cost Probe", 0)) {
         OutputDebugStringA("cost32: terminal session or product mismatch\n");
