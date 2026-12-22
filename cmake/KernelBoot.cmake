@@ -138,6 +138,13 @@ set(ANYOS_BUILD_STD_ARGS
 set(ANYOS_WITH_SOURCE "")
 if(PYTHON_EXECUTABLE)
   set(ANYOS_WITH_SOURCE "${PYTHON_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/with_source.py")
+  # Looked at in every build; the kernel follows only when the commit changes.
+  set(KERNEL_SOURCE_STAMP ${CMAKE_BINARY_DIR}/kernel-source.commit)
+  add_custom_target(kernel-source
+    COMMAND ${ANYOS_WITH_SOURCE} --stamp ${KERNEL_SOURCE_STAMP}
+    BYPRODUCTS ${KERNEL_SOURCE_STAMP}
+    COMMENT "Checking the commit of the kernel sources"
+  )
 endif()
 
 # ── x86_64 kernel build ──────────────────────────────────────────────
@@ -162,6 +169,7 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/kernel/link.ld
     ${CMAKE_SOURCE_DIR}/x86_64-anyos.json
     ${KERNEL_RS_SOURCES}
+    ${KERNEL_SOURCE_STAMP}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building kernel with Cargo (x86_64)"
 )
@@ -213,6 +221,7 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/kernel/link_arm64.ld
     ${CMAKE_SOURCE_DIR}/aarch64-anyos.json
     ${KERNEL_RS_SOURCES}
+    ${KERNEL_SOURCE_STAMP}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building kernel with Cargo (AArch64)"
 )
