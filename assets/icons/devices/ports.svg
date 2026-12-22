@@ -1,17 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
-<linearGradient id="well" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#171b23"/><stop offset="1" stop-color="#2b313c"/></linearGradient>
+<linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dde3eb"/><stop offset="1" stop-color="#a3aebd"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="49" rx="28" ry="3" fill="url(#shadow)"/>
-<rect x="2.500" y="16.500" width="59" height="31" rx="5" fill="url(#alu)" stroke="url(#aluedge)"/>
-<path d="M7 18h50" stroke="#ffffff" stroke-width="1.200" stroke-linecap="round"/>
-<path d="M17.500 21.500h29q4.500 0 3.700 4.200l-2.500 13q-.8 3.800-4.700 3.800H21q-3.900 0-4.700-3.800l-2.500-13q-.8-4.200 3.700-4.200z" fill="url(#steel)" stroke="#5b6675" stroke-width="0.800"/>
-<path d="M18.500 24h27q2.500 0 2 2.500L45.300 37.500q-.5 2.500-3 2.500H21.700q-2.500 0-3-2.500L16.500 26.500q-.5-2.500 2-2.500z" fill="url(#well)"/>
-<g fill="url(#gold)"><circle cx="22" cy="29" r="1.900"/><circle cx="27" cy="29" r="1.900"/><circle cx="32" cy="29" r="1.900"/><circle cx="37" cy="29" r="1.900"/><circle cx="42" cy="29" r="1.900"/><circle cx="24.500" cy="35" r="1.900"/><circle cx="29.500" cy="35" r="1.900"/><circle cx="34.500" cy="35" r="1.900"/><circle cx="39.500" cy="35" r="1.900"/></g>
-<g fill="url(#steel)" stroke="#5b6675" stroke-width="0.800"><path d="M5.500 32l2-3.500h4l2 3.500-2 3.500h-4zM50.500 32l2-3.500h4l2 3.500-2 3.500h-4z"/></g><circle cx="9.500" cy="32" r="1.300" fill="#2c323d"/><circle cx="54.500" cy="32" r="1.300" fill="#2c323d"/>
+<rect x="3" y="17" width="58" height="30" rx="8" fill="url(#shell)"/><path d="M16 21.500h32q5 0 4 5l-2.500 11q-1 5-6 5h-23q-5 0-6-5L12 26.500q-1-5 4-5z" fill="#2f3743"/><circle cx="18" cy="28" r="2.1" fill="#ffb52e"/><circle cx="25" cy="28" r="2.1" fill="#ffb52e"/><circle cx="32" cy="28" r="2.1" fill="#ffb52e"/><circle cx="39" cy="28" r="2.1" fill="#ffb52e"/><circle cx="46" cy="28" r="2.1" fill="#ffb52e"/><circle cx="21.5" cy="36" r="2.1" fill="#ffb52e"/><circle cx="28.5" cy="36" r="2.1" fill="#ffb52e"/><circle cx="35.5" cy="36" r="2.1" fill="#ffb52e"/><circle cx="42.5" cy="36" r="2.1" fill="#ffb52e"/>
 </svg>

@@ -1,15 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f8a9b"/><stop offset="1" stop-color="#465060"/></linearGradient>
+<linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2f7"/><stop offset="1" stop-color="#cbd3df"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="56" rx="26" ry="3" fill="url(#shadow)"/>
-<rect x="4.500" y="8.500" width="55" height="46" rx="6" fill="url(#paper)" stroke="url(#aluedge)"/>
-<path d="M10.500 8.500h43q6 0 6 6V20h-55v-5.500q0-6 6-6z" fill="url(#graphite)"/><path d="M10 10h44" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
-<circle cx="11.500" cy="14.500" r="1.900" fill="#dfe4eb"/><circle cx="17.500" cy="14.500" r="1.900" fill="#929dad"/><circle cx="23.500" cy="14.500" r="1.900" fill="#929dad"/>
-<rect x="10" y="25" width="17" height="24" rx="2.500" fill="url(#blue)"/><path d="M32 28h21M32 34.500h21M32 41h13" stroke="#9aa5b5" stroke-width="2.200" stroke-linecap="round"/><rect x="42" y="45" width="11" height="5" rx="2.500" fill="url(#steel)"/>
+<rect x="3" y="8" width="58" height="48" rx="8" fill="url(#sheet)"/><path d="M11 8h42q8 0 8 8v5H3v-5q0-8 8-8z" fill="url(#case)"/><rect x="10" y="28" width="20" height="20" rx="4" fill="url(#accent)"/><path d="M38 32h15M38 43h9" fill="none" stroke="#8f9bab" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

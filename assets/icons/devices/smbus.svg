@@ -1,18 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
-<linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9c7a"/><stop offset="1" stop-color="#176352"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f8a9b"/><stop offset="1" stop-color="#465060"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="58" rx="26" ry="2.500" fill="url(#shadow)"/>
-<rect x="4.500" y="6.500" width="55" height="51" rx="4" fill="url(#pcb)" stroke="#12493d"/>
-<path d="M8 8h48" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
-<path d="M10 29.500h44M10 34.500h44M18 26v3.500M24 26v8.500M40 38v-3.500M46 38v-8.500" fill="none" stroke="#f3d283" stroke-width="2" stroke-linecap="round"/>
-<g fill="#dfe4eb"><path d="M10.500 14h3v2.500h-3zM10.500 19.500h3V22h-3zM29.500 14h3v2.500h-3zM29.500 19.500h3V22h-3zM31.500 41.500h3V44h-3zM31.500 47h3v2.500h-3zM50.500 41.500h3V44h-3zM50.500 47h3v2.500h-3z"/></g>
-<g fill="url(#graphite)" stroke="url(#graphiteedge)" stroke-width="0.800"><rect x="13" y="11.500" width="17" height="14" rx="1.500"/><rect x="34" y="38.500" width="17" height="14" rx="1.500"/></g>
-<circle cx="16.500" cy="15" r="1.200" fill="#929dad"/><circle cx="37.500" cy="42" r="1.200" fill="#929dad"/>
-<rect x="41" y="14" width="11" height="6" rx="1" fill="url(#alu)"/><rect x="11" y="44" width="11" height="6" rx="1" fill="url(#gold)"/>
+<path d="M32 22v10M14 42V32h36v10" fill="none" stroke="#aeb7c4" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/><rect x="22" y="5" width="20" height="20" rx="5" fill="url(#accent)"/><rect x="4" y="39" width="20" height="20" rx="5" fill="url(#case)"/><rect x="40" y="39" width="20" height="20" rx="5" fill="url(#case)"/>
 </svg>

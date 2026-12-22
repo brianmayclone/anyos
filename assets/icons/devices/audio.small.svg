@@ -1,9 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8792a3"/><stop offset="1" stop-color="#525d6c"/></linearGradient>
-</defs>
-<rect x="3" y="0" width="10" height="16" rx="2" fill="url(#slate)"/>
-<circle cx="8" cy="4" r="2" fill="url(#alu)"/>
-<circle cx="8" cy="10.500" r="3.500" fill="url(#alu)"/><circle cx="8" cy="10.500" r="1.700" fill="#2c323d"/>
+<rect x="3" y="0" width="10" height="16" rx="2" fill="#64707f"/><rect x="7" y="2" width="2" height="2" rx="0" fill="#ffffff"/><circle cx="8" cy="10" r="4" fill="#2f3743"/><rect x="7" y="9" width="2" height="2" rx="0" fill="#58adff"/>
 </svg>

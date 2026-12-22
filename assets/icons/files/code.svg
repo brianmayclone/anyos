@@ -1,12 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2f7"/><stop offset="1" stop-color="#cbd3df"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="21" ry="2.500" fill="url(#shadow)"/>
-<path d="M14 3.500h23.500l14 14V56q0 3.500-3.500 3.500H14q-3.500 0-3.500-3.500V7q0-3.500 3.500-3.500z" fill="url(#paper)" stroke="url(#aluedge)"/>
-<path d="M37.500 3.500l14 14H41q-3.500 0-3.500-3.500z" fill="#cfd6e0" stroke="#929dad" stroke-width="0.800" stroke-linejoin="round"/>
-<path d="M25 27l-8.500 8.500L25 44M39 27l8.500 8.500L39 44" fill="none" stroke="url(#blue)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M34.500 25l-5 21" stroke="#77818f" stroke-width="3.200" stroke-linecap="round"/>
+<path d="M18 3h21l15 15v36q0 7-7 7H18q-7 0-7-7V10q0-7 7-7z" fill="url(#sheet)"/><path d="M39 3l15 15H45q-6 0-6-6z" fill="#a3aebd"/><path d="M26 29l-8 9 8 9M39 29l8 9-8 9" fill="none" stroke="#2f86ee" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

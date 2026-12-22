@@ -1,20 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46c98b"/><stop offset="1" stop-color="#1d8f5f"/></linearGradient>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f8a9b"/><stop offset="1" stop-color="#465060"/></linearGradient>
+<linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dde3eb"/><stop offset="1" stop-color="#a3aebd"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="58" rx="27" ry="3" fill="url(#shadow)"/>
-<path d="M17 5h30v18H17z" fill="url(#paper)" stroke="url(#aluedge)" stroke-width="0.800"/>
-<path d="M4.500 25q0-5 5-5h45q5 0 5 5v20q0 4-4 4h-47q-4 0-4-4z" fill="url(#alu)" stroke="url(#aluedge)"/>
-<path d="M10 21.500h44" stroke="#ffffff" stroke-width="1.200" stroke-linecap="round"/>
-<path d="M4.500 34h55v11q0 4-4 4h-47q-4 0-4-4z" fill="url(#graphite)"/>
-<rect x="12" y="36" width="40" height="5" rx="2" fill="#12161d"/>
-<path d="M15.500 38.500h33v16q0 2-2 2h-29q-2 0-2-2z" fill="url(#paper)" stroke="url(#aluedge)" stroke-width="0.800"/>
-<path d="M15.500 38.500h33v3h-33z" fill="#0a1020" fill-opacity="0.180"/>
-<path d="M20.500 45.500h16M20.500 49.500h23" stroke="#9aa5b5" stroke-width="1.600" stroke-linecap="round"/>
-<circle cx="52.500" cy="27" r="1.700" fill="url(#green)"/><rect x="42" y="25.800" width="7" height="2.400" rx="1.200" fill="#8a94a4"/>
+<rect x="17" y="4" width="30" height="22" rx="4" fill="url(#shell)"/><rect x="4" y="19" width="56" height="31" rx="7" fill="url(#case)"/><circle cx="51" cy="28" r="2.8" fill="#58adff"/><rect x="14" y="36" width="36" height="24" rx="4" fill="#f4f7fb"/><path d="M21.500 45h21M21.500 52h13" fill="none" stroke="#8f9bab" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

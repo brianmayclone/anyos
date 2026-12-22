@@ -1,18 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="well" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#171b23"/><stop offset="1" stop-color="#2b313c"/></linearGradient>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f8a9b"/><stop offset="1" stop-color="#465060"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="56" rx="26" ry="3" fill="url(#shadow)"/>
-<path d="M11 21L16 9.500q1-2 3.500-2h25q2.500 0 3.500 2L53 21z" fill="url(#alu)" stroke="url(#aluedge)"/>
-<rect x="5.500" y="20.500" width="53" height="34" rx="5" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
-<path d="M11 22h42" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
-<rect x="12" y="29" width="14" height="8" rx="1.500" fill="url(#well)" stroke="#77818f" stroke-width="0.800"/><path d="M15 33h8" stroke="#dfe4eb" stroke-width="1.800"/>
-<circle cx="35" cy="33" r="3.800" fill="url(#well)" stroke="#77818f" stroke-width="0.800"/><circle cx="35" cy="33" r="1.300" fill="#f3d283"/>
-<circle cx="47" cy="33" r="3.800" fill="url(#well)" stroke="#77818f" stroke-width="0.800"/><circle cx="47" cy="33" r="1.300" fill="#f3d283"/>
-<path d="M13 46h22" stroke="#171b23" stroke-width="2.400" stroke-linecap="round"/><circle cx="50" cy="46.500" r="1.700" fill="#5fe39b"/><circle cx="44" cy="46.500" r="1.700" fill="#63b7ff"/>
+<rect x="5" y="12" width="54" height="40" rx="9" fill="url(#case)"/><circle cx="19" cy="32" r="4.2" fill="#ffffff" fill-opacity="0.95"/><circle cx="32" cy="32" r="4.2" fill="#ffffff" fill-opacity="0.95"/><circle cx="45" cy="32" r="4.2" fill="#ffffff" fill-opacity="0.95"/>
 </svg>

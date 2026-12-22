@@ -1,12 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2f7"/><stop offset="1" stop-color="#cbd3df"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="21" ry="2.500" fill="url(#shadow)"/>
-<path d="M14 3.500h23.500l14 14V56q0 3.500-3.500 3.500H14q-3.500 0-3.500-3.500V7q0-3.500 3.500-3.500z" fill="url(#paper)" stroke="url(#aluedge)"/>
-<path d="M37.500 3.500l14 14H41q-3.500 0-3.500-3.500z" fill="#cfd6e0" stroke="#929dad" stroke-width="0.800" stroke-linejoin="round"/>
-<path d="M27 4h4v3h-4zM31 7h4v3h-4zM27 10h4v3h-4zM31 13h4v3h-4zM27 16h4v3h-4zM31 19h4v3h-4zM27 22h4v3h-4zM31 25h4v3h-4z" fill="#77818f"/><path d="M27 29.500h8l2 13q.3 4.500-3.500 4.500h-5q-3.800 0-3.500-4.500z" fill="url(#gold)" stroke="#8a6220" stroke-width="0.800"/><rect x="28.500" y="38" width="5" height="5" rx="1.500" fill="#8a6220"/>
+<path d="M18 3h21l15 15v36q0 7-7 7H18q-7 0-7-7V10q0-7 7-7z" fill="url(#sheet)"/><path d="M39 3l15 15H45q-6 0-6-6z" fill="#a3aebd"/><rect x="32" y="5" width="5" height="5" rx="1.2" fill="#7f8a9b"/><rect x="27" y="11" width="5" height="5" rx="1.2" fill="#7f8a9b"/><rect x="32" y="17" width="5" height="5" rx="1.2" fill="#7f8a9b"/><rect x="27" y="23" width="5" height="5" rx="1.2" fill="#7f8a9b"/><rect x="32" y="29" width="5" height="5" rx="1.2" fill="#7f8a9b"/><rect x="25.5" y="36" width="13" height="16" rx="4.5" fill="#ffb52e"/><rect x="30" y="43" width="4" height="5" rx="1.5" fill="#8a5a10"/>
 </svg>

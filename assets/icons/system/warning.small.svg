@@ -1,7 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<defs>
-<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
-</defs>
-<path d="M8 .5q.9 0 1.400.9l6.300 11.800q.8 1.800-1.200 1.800h-13q-2 0-1.200-1.800L6.600 1.400Q7.100.5 8 .5z" fill="url(#amber)"/>
-<path d="M7 5h2v5H7zM7 11h2v2H7z" fill="#3d2705"/>
+<path d="M6.700 1.300q1.300-2 2.600 0L15.600 13q.9 2-1.200 2H1.600Q-.5 15 .4 13z" fill="#f5a81f"/><path d="M7 5h2v5H7zM7 11h2v2H7z" fill="#4a3006"/>
 </svg>

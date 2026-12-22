@@ -1,13 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6ebf2"/></linearGradient>
-<linearGradient id="screen" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#63b7ff"/><stop offset="0.55" stop-color="#2b78e4"/><stop offset="1" stop-color="#1c4db0"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+<linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2f7"/><stop offset="1" stop-color="#cbd3df"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="21" ry="2.500" fill="url(#shadow)"/>
-<path d="M14 3.500h23.500l14 14V56q0 3.500-3.500 3.500H14q-3.500 0-3.500-3.500V7q0-3.500 3.500-3.500z" fill="url(#paper)" stroke="url(#aluedge)"/>
-<path d="M37.500 3.500l14 14H41q-3.500 0-3.500-3.500z" fill="#cfd6e0" stroke="#929dad" stroke-width="0.800" stroke-linejoin="round"/>
-<rect x="15" y="24" width="32" height="26" rx="2.500" fill="url(#graphite)"/><path d="M17.500 26.500h3v3h-3zM17.500 32.500h3v3h-3zM17.500 38.500h3v3h-3zM17.500 44.500h3v3h-3zM41.500 26.500h3v3h-3zM41.500 32.500h3v3h-3zM41.500 38.500h3v3h-3zM41.500 44.500h3v3h-3z" fill="#f6f8fb"/><rect x="23" y="27" width="16" height="20" rx="1" fill="url(#screen)"/><path d="M28.500 32.500l7 4.500-7 4.500z" fill="#ffffff"/>
+<path d="M18 3h21l15 15v36q0 7-7 7H18q-7 0-7-7V10q0-7 7-7z" fill="url(#sheet)"/><path d="M39 3l15 15H45q-6 0-6-6z" fill="#a3aebd"/><path d="M24 29q0-3 2.700-1.500l17 9.500q2.400 1.500 0 3l-17 9.500Q24 51 24 48z" fill="url(#accent)"/>
 </svg>

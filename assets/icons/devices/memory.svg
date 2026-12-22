@@ -1,16 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3d283"/><stop offset="1" stop-color="#c08c33"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
-<linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f9c7a"/><stop offset="1" stop-color="#176352"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+<linearGradient id="board" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#35b981"/><stop offset="1" stop-color="#16825a"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="50" rx="28" ry="3" fill="url(#shadow)"/>
-<path d="M5 42h54v6H35.500v-3h-4v3H5z" fill="url(#gold)"/>
-<path d="M8 42v6M11 42v6M14 42v6M17 42v6M20 42v6M23 42v6M26 42v6M29 42v6M38 42v6M41 42v6M44 42v6M47 42v6M50 42v6M53 42v6M56 42v6" stroke="#8a6220" stroke-width="0.900"/>
-<path d="M5 16.500h54q2.500 0 2.500 2.500v6q-2 0-2 2.500t2 2.500v13h-59V30q2 0 2-2.500T2.500 25v-6q0-2.500 2.500-2.500z" fill="url(#pcb)" stroke="#12493d"/>
-<path d="M6 18h52" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
-<g fill="url(#graphite)" stroke="url(#graphiteedge)" stroke-width="0.800"><rect x="7.400" y="22.400" width="9.200" height="14.200" rx="1.200"/><rect x="18.900" y="22.400" width="9.200" height="14.200" rx="1.200"/><rect x="35.900" y="22.400" width="9.200" height="14.200" rx="1.200"/><rect x="47.400" y="22.400" width="9.200" height="14.200" rx="1.200"/></g>
-<path d="M30 25h4M30 28.500h4M30 32h4M9 40h12M43 40h12" stroke="#8fd9bf" stroke-opacity="0.700" stroke-width="1.200"/>
+<rect x="2" y="16" width="60" height="27" rx="5" fill="url(#board)"/><rect x="6.5" y="21" width="10.8" height="15" rx="2.5" fill="#2f3743"/><rect x="19.9" y="21" width="10.8" height="15" rx="2.5" fill="#2f3743"/><rect x="33.3" y="21" width="10.8" height="15" rx="2.5" fill="#2f3743"/><rect x="46.7" y="21" width="10.8" height="15" rx="2.5" fill="#2f3743"/><rect x="6" y="43" width="22" height="6.5" rx="1.5" fill="#ffb52e"/><rect x="32" y="43" width="26" height="6.5" rx="1.5" fill="#ffb52e"/>
 </svg>

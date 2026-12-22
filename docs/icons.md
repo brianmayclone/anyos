@@ -9,13 +9,11 @@ from `ico.pak` and are described in [libimage-api.md](libimage-api.md).
 
 ## Character
 
-An icon shows a real object from the front, slightly lit from above, made of a
-few recurring materials. The silhouette has to identify the object without
-colour or label. There are no faces, no emoji, no letters as decoration and no
-coloured tile behind a glyph just to make icons look alike. Application icons
-are the exception, see below. Trademarks and
-logos of other vendors are not drawn. That includes connector and radio logos,
-so Bluetooth shows an adapter with radio waves.
+An icon shows a real object from the front, reduced to a few flat shapes. The
+silhouette has to identify the object without colour or label. There are no
+faces, no emoji and no letters as decoration. Only applications sit on a tile,
+see below. Trademarks and logos of other vendors are not drawn. That includes
+connector and radio logos, so Bluetooth shows an adapter with radio waves.
 
 ## Grid
 
@@ -34,40 +32,34 @@ so Bluetooth shows an adapter with radio waves.
   the desktop never shows them below 48 px.
 - A small drawing is drawn anew. It is never a scaled copy of the full one.
 
-## Light and shadow
+## Shape and light
 
-- Light falls from above. Surfaces run from light at the top to dark at the
-  bottom. Recesses run the other way.
-- A highlight of about 1 unit sits just inside the upper edge.
-- Objects that stand on something have a flat elliptical contact shadow,
-  2 to 3.5 units high. There is no blur and no drop shadow to the side.
-- Perspective is frontal. Tilted or isometric views are not used. Hand tools
-  such as a pencil, brush, wrench or loupe may be turned within the plane.
+- Every shape has a fill and no outline. Neighbouring parts differ clearly in
+  brightness instead.
+- Large surfaces run slightly from light at the top to dark at the bottom.
+  There are no highlights, bevels, reflections or contact shadows.
+- Lines inside a drawing are at least 3.4 units wide with round ends.
+- Corner radii are 6 to 10 units for housings and 2 to 5 for parts.
+- Perspective is frontal.
 
-## Materials
+## Colours
 
-Colours come from `assets/icons/palette.svg`. Sources refer to them by name.
+Gradients come from `assets/icons/palette.svg`. Sources refer to them by name.
 
 | Name | Use |
 |---|---|
-| `alu`, `aluedge` | light housings and their outline |
-| `steel` | darker metal, stands, connectors |
-| `graphite`, `graphiteedge` | dark housings and their outline |
-| `slate` | dark housings in small drawings, light enough for the dark theme |
-| `well` | openings and recesses |
-| `screen`, `lens`, `cone` | displays, glass, loudspeaker cones |
-| `pcb`, `gold` | circuit boards and contacts |
-| `paper` | sheets and documents |
-| `blue` | the accent. At most one element per device |
-| `green`, `amber`, `red` | state and signal, not decoration |
+| `case` | dark housings, light enough for the dark theme |
+| `shell` | light housings, dark enough for the light theme |
+| `accent` | displays and the one accent of an object |
+| `board` | circuit boards |
+| `sheet` | documents |
+| `front`, `box` | folders and packages |
+| `ink` | badges and symbols on application tiles |
+| `tile...`, `rim` | application tiles |
+| `scene...` | banner backdrops |
 
-Every body has an outline from its material. It keeps light bodies visible on
-the light theme and dark bodies visible on the dark theme. The same file is
-used for both themes.
-
-Corner radii: 4 to 8 units for housings, 1 to 3 for parts, half the height for
-buttons and lamps. Lines inside a drawing are 1 to 2.4 units wide with round
-ends.
+Amber marks contacts and warnings, red marks errors and heat, green marks a
+ready state. The same file is used for both themes, so check it on both.
 
 ## Applications
 

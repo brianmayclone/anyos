@@ -1,8 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
-</defs>
-<rect x="0" y="3" width="16" height="10" rx="1.500" fill="url(#steel)"/><rect x="1" y="4" width="14" height="8" rx="0.500" fill="url(#alu)"/>
-<path d="M2 5h2v1H2zM5 5h2v1H5zM8 5h2v1H8zM11 5h3v1h-3zM2 7h3v1H2zM6 7h2v1H6zM9 7h2v1H9zM12 7h2v1h-2zM2 9h2v2H2zM5 9h6v2H5zM12 9h2v2h-2z" fill="#3a424f"/>
+<rect x="0" y="3" width="16" height="10" rx="1.5" fill="#64707f"/><path d="M2 5h2v2H2zM5 5h2v2H5zM9 5h2v2H9zM12 5h2v2h-2zM2 8h2v2H2zM5 8h2v2H5zM9 8h2v2H9zM12 8h2v2h-2z" fill="#ffffff"/><rect x="4" y="11" width="8" height="1" rx="0" fill="#58adff"/>
 </svg>

@@ -1,20 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcb4d"/><stop offset="1" stop-color="#f0a019"/></linearGradient>
-<linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9dfb"/><stop offset="1" stop-color="#1f63d6"/></linearGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
-<linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46c98b"/><stop offset="1" stop-color="#1d8f5f"/></linearGradient>
-<linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4695f"/><stop offset="1" stop-color="#cf3236"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f8a9b"/><stop offset="1" stop-color="#465060"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="54" rx="26" ry="3" fill="url(#shadow)"/>
-<path d="M20 13.500h24q10 0 12.500 9.500l4 19q2 10-6 10q-4.500 0-7.500-4.500L42.500 41h-21L17 47.500Q14 52 9.500 52q-8 0-6-10l4-19Q10 13.500 20 13.500z" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
-<path d="M19 15.200h26" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
-<path d="M16 20h4v4h4v4h-4v4h-4v-4h-4v-4h4z" fill="url(#alu)"/>
-<g><circle cx="46" cy="20.500" r="2.700" fill="url(#amber)"/><circle cx="46" cy="31.500" r="2.700" fill="url(#green)"/><circle cx="40.500" cy="26" r="2.700" fill="url(#blue)"/><circle cx="51.500" cy="26" r="2.700" fill="url(#red)"/></g>
-<circle cx="25.500" cy="35" r="4.800" fill="#171b23"/><circle cx="25.500" cy="34.300" r="3.500" fill="url(#steel)"/><circle cx="38.500" cy="35" r="4.800" fill="#171b23"/><circle cx="38.500" cy="34.300" r="3.500" fill="url(#steel)"/>
-<rect x="29" y="22" width="6" height="2.500" rx="1.200" fill="#8a94a4"/>
+<path d="M18 15h28q8 0 10.500 9l4 17q1.500 9-6 9-4 0-7-4l-4.500-6h-22L16.500 46q-3 4-7 4-7.500 0-6-9l4-17Q10 15 18 15z" fill="url(#case)"/><path d="M20 22v11M14.500 27.500h11" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="41" cy="31.5" r="3.1" fill="#58adff"/><circle cx="47.5" cy="24.5" r="3.1" fill="#58adff"/>
 </svg>

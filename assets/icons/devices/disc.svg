@@ -1,15 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<linearGradient id="aluedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aab3c1"/><stop offset="1" stop-color="#77818f"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dde3eb"/><stop offset="1" stop-color="#a3aebd"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="60" rx="20" ry="2.500" fill="url(#shadow)"/>
-<circle cx="32" cy="31.500" r="27.500" fill="url(#alu)" stroke="url(#aluedge)"/>
-<circle cx="32" cy="31.500" r="25" fill="url(#steel)"/>
-<path d="M32 31.500L10.300 19A25 25 0 0 1 26 7.200z" fill="#63b7ff" fill-opacity="0.550"/><path d="M32 31.500L26 7.200A25 25 0 0 1 35 6.700z" fill="#ffffff" fill-opacity="0.700"/><path d="M32 31.500L35 6.700A25 25 0 0 1 45 10z" fill="#f3d283" fill-opacity="0.550"/>
-<path d="M32 31.500L53.700 44A25 25 0 0 1 38 55.800z" fill="#63b7ff" fill-opacity="0.450"/><path d="M32 31.500L38 55.800A25 25 0 0 1 29 56.300z" fill="#ffffff" fill-opacity="0.600"/><path d="M32 31.500L29 56.300A25 25 0 0 1 19 53z" fill="#f3d283" fill-opacity="0.450"/>
-<circle cx="32" cy="31.500" r="18" fill="none" stroke="#ffffff" stroke-opacity="0.250" stroke-width="0.800"/>
-<circle cx="32" cy="31.500" r="9.500" fill="url(#alu)" stroke="url(#aluedge)" stroke-width="0.800"/><circle cx="32" cy="31.500" r="4" fill="#3a424f" stroke="#77818f" stroke-width="0.800"/>
+<circle cx="32" cy="32" r="28" fill="url(#shell)"/><path d="M32 32L20 6.700A28 28 0 0 1 44 6.700z" fill="#58adff" fill-opacity="0.55"/><path d="M32 32L44 57.300A28 28 0 0 1 20 57.300z" fill="#58adff" fill-opacity="0.55"/><circle cx="32" cy="32" r="10" fill="#ffffff" fill-opacity="0.75"/><circle cx="32" cy="32" r="4.5" fill="#5b6675"/>
 </svg>

@@ -1,18 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
-<linearGradient id="alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f8fb"/><stop offset="0.5" stop-color="#dfe4eb"/><stop offset="1" stop-color="#b9c1ce"/></linearGradient>
-<radialGradient id="cone" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#4a5361"/><stop offset="0.45" stop-color="#1b2029"/><stop offset="1" stop-color="#3a424f"/></radialGradient>
-<linearGradient id="graphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6473"/><stop offset="1" stop-color="#2c323d"/></linearGradient>
-<linearGradient id="graphiteedge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#929dad"/><stop offset="1" stop-color="#5b6675"/></linearGradient>
-<radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#0a1020" stop-opacity="0.42"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
-<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9b3c2"/><stop offset="1" stop-color="#707b8c"/></linearGradient>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7f8a9b"/><stop offset="1" stop-color="#465060"/></linearGradient>
 </defs>
-<ellipse cx="32" cy="59" rx="20" ry="3" fill="url(#shadow)"/>
-<rect x="15.500" y="4.500" width="33" height="54" rx="6" fill="url(#graphite)" stroke="url(#graphiteedge)"/>
-<path d="M21 6h22" stroke="#ffffff" stroke-opacity="0.350" stroke-linecap="round"/>
-<circle cx="32" cy="17" r="6.500" fill="url(#alu)"/><circle cx="32" cy="17" r="4.500" fill="url(#cone)"/><circle cx="32" cy="17" r="1.800" fill="url(#steel)"/>
-<circle cx="32" cy="39" r="13.500" fill="url(#alu)"/><circle cx="32" cy="39" r="11" fill="#20252e"/><circle cx="32" cy="39" r="10" fill="url(#cone)"/>
-<circle cx="32" cy="39" r="4.300" fill="url(#graphite)" stroke="url(#graphiteedge)" stroke-width="0.800"/>
-<path d="M24.500 33q3-3.800 7.500-4" fill="none" stroke="#ffffff" stroke-opacity="0.300" stroke-width="1.200" stroke-linecap="round"/>
-<circle cx="43.500" cy="54.500" r="1.200" fill="#5fe39b"/>
+<rect x="13" y="4" width="38" height="56" rx="9" fill="url(#case)"/><circle cx="32" cy="17.5" r="6" fill="#ffffff" fill-opacity="0.45"/><circle cx="32" cy="40" r="13.5" fill="#2f3743" fill-opacity="0.6"/><circle cx="32" cy="40" r="6.5" fill="#58adff"/>
 </svg>
