@@ -507,12 +507,15 @@ use core::sync::atomic::{AtomicU32, Ordering};
 static SESSIONHOST_TID: AtomicU32 = AtomicU32::new(0);
 
 /// SYS_REGISTER_SESSIONHOST (255): Register calling process as the session host.
-/// First caller wins. Returns 0 on success, u32::MAX if already registered.
+/// The first caller wins until it exits: a logout ends the session host and
+/// the next login starts a new one. Returns 0 on success, u32::MAX otherwise.
 pub fn sys_register_sessionhost() -> u32 {
     let tid = crate::task::scheduler::current_tid();
-    if SESSIONHOST_TID
-        .compare_exchange(0, tid, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
+    let previous = SESSIONHOST_TID.load(Ordering::SeqCst);
+    if (previous == 0 || !crate::task::scheduler::thread_exists(previous))
+        && SESSIONHOST_TID
+            .compare_exchange(previous, tid, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     {
         crate::serial_verbose_println!("[OK] Sessionhost registered (TID={})", tid);
         0
