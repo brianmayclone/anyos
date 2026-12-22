@@ -250,6 +250,28 @@ void mainCRTStartup(void) {
     streams(db);
 #endif
     bound_query(db);
+#ifdef CHECK_SEQUENCE
+    // The WiX fixture stores ValidateProductID (700) after CostFinalize (1000).
+    if (MsiDatabaseOpenViewW(db, L"SELECT Sequence, Action FROM InstallExecuteSequence ORDER By Sequence", &v))
+        ExitProcess(94);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        int previous = INT32_MIN;
+        unsigned count = 0, row, status;
+        if (MsiViewExecute(v, 0)) ExitProcess(95);
+        while (!(status = MsiViewFetch(v, &row))) {
+            int current = MsiRecordGetInteger(row, 1);
+            if (current < previous || MsiRecordIsNull(row, 2) || MsiCloseHandle(row))
+                ExitProcess(96);
+            previous = current;
+            ++count;
+        }
+        if (status != 259 || count < 2) ExitProcess(97);
+    }
+    if (MsiCloseHandle(v) ||
+        !MsiDatabaseOpenViewW(db, L"SELECT * FROM InstallExecuteSequence ORDER BY Action", &v) ||
+        !MsiDatabaseOpenViewW(db, L"SELECT * FROM InstallExecuteSequence ORDER BY Sequence DESC", &v))
+        ExitProcess(98);
+#endif
     key_names(db);
     check(db, L"SELECT * FROM `Property`", PROPERTIES, 1);
     check(db, L"SELECT * FROM `Property` WHERE `Property` = 'ProductCode'", 1, 1);

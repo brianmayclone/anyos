@@ -253,6 +253,7 @@ struct Column {
 struct View {
     unsigned refs, rows, fields, position, executed, table_id, physical;
     Unit *literal;
+    unsigned *order;
     unsigned filter, bound; // one-based physical column and string pool ID
     struct Stream data;
     struct Column columns[MAX_FIELDS];
@@ -325,6 +326,7 @@ static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, uns
     return 0;
 }
 static void free_view(struct View *v) {
+    discard(v->order);
     discard(v->literal);
     discard(v->data.p);
     discard(v);
@@ -723,6 +725,49 @@ done:
     return ok;
 }
 
+// MSI stores signed integers biased by their sign bit, with zero
+// reserved for NULL. Unsigned comparison thus sorts NULL first, then
+// negative and positive sequence numbers. Keep physical record IDs intact.
+static int order_by_number(struct Database *db, struct View *v, const Unit *q) {
+    Unit name[64];
+    if (!keyword(&q, "ORDER") || !keyword(&q, "BY") || !identifier(&q, name) || *q)
+        return 0;
+    unsigned col = 0;
+    while (col < v->physical && !matches(db, v->columns[col].name, name))
+        ++col;
+    if (col == v->physical || v->columns[col].text || v->rows > LIMIT)
+        return 0;
+    if (v->rows < 2)
+        return 1;
+    unsigned *rows = allocate(v->rows * sizeof(unsigned));
+    unsigned *tmp = allocate(v->rows * sizeof(unsigned));
+    if (!rows || !tmp) {
+        discard(rows);
+        discard(tmp);
+        return 0;
+    }
+    for (unsigned i = 0; i < v->rows; ++i)
+        rows[i] = i;
+    for (unsigned span = 1; span < v->rows; span *= 2) {
+        for (unsigned start = 0; start < v->rows; start += span * 2) {
+            unsigned mid = start + span, end = mid + span;
+            if (mid > v->rows) mid = v->rows;
+            if (end > v->rows) end = v->rows;
+            unsigned a = start, b = mid;
+            for (unsigned i = start; i < end; ++i) {
+                int left = b == end || (a < mid && key_at(v, col, rows[a]) <= key_at(v, col, rows[b]));
+                tmp[i] = left ? rows[a++] : rows[b++];
+            }
+        }
+        unsigned *swap = rows;
+        rows = tmp;
+        tmp = swap;
+    }
+    discard(tmp);
+    v->order = rows;
+    return 1;
+}
+
 static int prepare(struct Database *db, struct View *v, const Unit *q) {
     if (!keyword(&q, "SELECT"))
         return 0;
@@ -753,7 +798,10 @@ static int prepare(struct Database *db, struct View *v, const Unit *q) {
     if (!open_table(db, v, table))
         return 0;
     unsigned total = v->fields;
-    if (*q) {
+    if (upper(*q) == 'O') {
+        if (!order_by_number(db, v, q))
+            return 0;
+    } else if (*q) {
         if (!keyword(&q, "WHERE") || !identifier(&q, name))
             return 0;
         if (*q == '.') {
@@ -894,7 +942,8 @@ unsigned API MsiViewFetch(unsigned h, unsigned *out) {
     }
     if (v->position == v->rows)
         return finish(NO_MORE);
-    *out = add_slot(RECORD, s->db, v, v->position);
+    unsigned row = v->order ? v->order[v->position] : v->position;
+    *out = add_slot(RECORD, s->db, v, row);
     if (*out)
         ++v->position;
     return finish(*out ? 0 : NO_MEMORY);
