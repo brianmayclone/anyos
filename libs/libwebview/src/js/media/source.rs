@@ -22,6 +22,7 @@ pub(super) struct Store {
 }
 
 struct Source {
+    opening: Option<opening::Pending>,
     metadata_pending: bool,
     object: JsValue,
     url: Option<String>,
@@ -49,6 +50,8 @@ struct Track {
 
 pub(in crate::js) mod ranges;
 mod metadata;
+mod opening;
+pub(super) use opening::{request_play, request_pause};
 mod webm;
 mod mp4;
 mod eviction;
@@ -323,6 +326,7 @@ fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         }
     }
     store.sources.push(Source {
+        opening: None,
         metadata_pending: false,
         object: object.clone(),
         url: None,
@@ -378,7 +382,11 @@ fn close(vm: &mut Vm, source: &mut Source) {
     source
         .object
         .set_property("readyState".into(), JsValue::String("closed".into()));
-    notify(vm, &source.object, "sourceclose");
+    if let Some(pending) = source.opening.take() {
+        pending.cancel(vm);
+    } else {
+        notify(vm, &source.object, "sourceclose");
+    }
 }
 
 pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
@@ -395,20 +403,23 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
     for source in &mut store.sources {
         if source.node == Some(id) && source.url.as_deref() != Some(url) {
             if let Some(bridge) = get_bridge(vm) {
-                bridge.media.borrow_mut().seeks.remove(&id);
+                let mut queue = bridge.media.borrow_mut();
+                queue.seeks.remove(&id);
+                queue.requests.retain(|(node, _)| *node != id);
+                let promises = queue.pending.remove(&id).unwrap_or_default();
+                drop(queue);
+                opening::abort(vm, promises);
             }
             vm.current_this.set_property("seeking".into(), JsValue::Bool(false));
+            vm.current_this.set_property("paused".into(), JsValue::Bool(true));
             close(vm, source);
         }
         if !source.revoked && source.node.is_none() && source.url.as_deref() == Some(url) {
             source.node = Some(id);
-            vm.current_this.set_hidden_property("__videoCurrentSrc".into(), JsValue::String(url.into()));
+            source.opening = Some(opening::Pending::new(vm.current_this.clone()));
+            vm.current_this.set_hidden_property("__videoCurrentSrc".into(), JsValue::String(String::new()));
             vm.current_this.set_property("error".into(), JsValue::Null);
-            vm.current_this.set_property("networkState".into(), JsValue::Number(2.));
-            source
-                .object
-                .set_property("readyState".into(), JsValue::String("open".into()));
-            notify(vm, &source.object, "sourceopen");
+            vm.current_this.set_property("networkState".into(), JsValue::Number(3.));
         }
     }
     store.sources.retain(|s| !s.revoked || s.node.is_some());
@@ -506,7 +517,7 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(source) = store
         .sources
         .iter_mut()
-        .find(|s| s.object.strict_eq(&vm.current_this) && s.node.is_some() && !s.ended)
+        .find(|s| s.object.strict_eq(&vm.current_this) && s.node.is_some() && s.opening.is_none() && !s.ended)
     else {
         return fail(vm, "InvalidStateError");
     };
@@ -733,6 +744,7 @@ fn end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(source) = store.sources.iter_mut().find(|s| {
         s.object.strict_eq(&vm.current_this)
             && s.node.is_some()
+            && s.opening.is_none()
             && !s.ended
             && s.tracks.iter().all(|t| !t.updating)
     }) else {
@@ -859,6 +871,7 @@ fn media_source_cancels_only_the_interrupted_append() {
         };
         v.src=URL.createObjectURL(s);
     "#)]);
+    page.run_timers_with_budget(5, 8);
     page.eval_js_for_devtools("console.log(seq.join(','));s.endOfStream();v.play()");
     let output = page.js_console().join(" ");
     assert!(output.contains("start,abort,end,start,update,end"), "{output}");
@@ -885,6 +898,7 @@ fn media_source_abort_preserves_decoder_snapshot_and_committed_prefix() {
         v.src=URL.createObjectURL(s);
         v.play();
     "#)]);
+    page.run_timers_with_budget(5, 8);
     let id = page.take_video_commands()[0].0;
     let snapshot = |page: &WebView| {
         let url = page.video_source(id).unwrap();
@@ -929,6 +943,7 @@ fn media_source_removal_finishes_interrupted_append() {
         };
         v.src=URL.createObjectURL(s);
     "#)]);
+    page.run_timers_with_budget(5, 8);
     page.eval_js_for_devtools("console.log(seq.join(','))");
     let output = page.js_console().join(" ");
     assert!(output.contains("false,0,InvalidStateError,abort,end,removed"), "{output}");
@@ -957,6 +972,7 @@ fn media_source_early_failures_do_not_wake_the_decoder() {
             };
             v.src=URL.createObjectURL(s);
         "#).replace("REASON", reason)]);
+        page.run_timers_with_budget(5, 8);
         page.eval_js_for_devtools("console.log(seq.join(','),s.readyState,v.error.code,v.error instanceof MediaError,v.readyState,v.networkState,v.paused,s.sourceBuffers.length,window.rejection)");
         let output = page.js_console().join(" ");
         assert!(output.contains("TypeError,open,InvalidStateError,ended,sourceended,error,sourceclose closed 4 true 0 3 true 0 NotSupportedError"), "{output}");
@@ -1012,6 +1028,7 @@ fn source_buffer_lists_keep_identity_and_deliver_membership_events() {
         };
         v.src=URL.createObjectURL(s);
     "#)]);
+    page.run_timers_with_budget(5, 8);
     page.eval_js_for_devtools("console.log(seq.join(','))");
     let output = page.js_console().join(" ");
     assert!(output.contains("undefined,true,true,0,0,true,true,2,true,true,0,1,true,true,add,add,remove"), "{output}");
@@ -1053,6 +1070,7 @@ fn media_source_preserves_order_and_view_offsets() {
         v.src=URL.createObjectURL(s);
     "#,
     )]);
+    page.run_timers_with_budget(5, 8);
     let cmds = page.take_video_commands();
     assert_eq!(cmds.len(), 1, "{:?}", page.js_console());
     let id = cmds[0].0;
@@ -1081,6 +1099,7 @@ fn media_source_pause_before_end_cancels_pending_start() {
         v.play();
         "#,
     )]);
+    page.run_timers_with_budget(5, 8);
     let commands = page.take_video_commands();
     assert_eq!(commands.len(), 1);
     let id = commands[0].0;
@@ -1231,6 +1250,7 @@ mod indexed_tests {
             }};
             v.src=URL.createObjectURL(s);
         "#, &bytes[..bytes.len()-1])]);
+        page.run_timers_with_budget(5, 8);
         assert_eq!(page.js_console().join(" "), "range 3 3 open");
         let id = page.take_video_commands()[0].0;
         let url = page.video_source(id).unwrap().to_string();
@@ -1315,6 +1335,7 @@ mod indexed_tests {
             }};
             v.src=URL.createObjectURL(s);
         "#)]);
+        page.run_timers_with_budget(5, 8);
         page.execute_js(&["s.endOfStream(); v.play();".into()]);
         let id = page.take_video_commands()[0].0;
         let url = page.video_source(id).unwrap().to_string();
@@ -1356,6 +1377,7 @@ mod indexed_tests {
             }};
             v.src=URL.createObjectURL(s);
         "#)]);
+        page.run_timers_with_budget(5, 8);
         assert_eq!(page.js_console().join(" "), "range 4 4 open");
         let id = page.take_video_commands()[0].0;
         let url = page.video_source(id).unwrap().to_string();
@@ -1369,6 +1391,7 @@ mod indexed_tests {
         assert_eq!(page.take_video_seek_before(id, Some(3500)), None);
         page.run_timers_with_budget(5, 8);
         page.execute_js(&["v.src=URL.createObjectURL(new MediaSource()); console.log(v.seeking)".into()]);
+        page.run_timers_with_budget(5, 8);
         assert_eq!(page.take_video_seek(id), None);
         assert!(page.js_console().join(" ").ends_with("false"));
     }
@@ -1403,6 +1426,7 @@ fn media_source_checks_codec_fields_and_accepts_bounded_stream_hints() {
         };
         v.src=URL.createObjectURL(m);
     "#.into()]);
+    page.run_timers_with_budget(5, 8);
     assert_eq!(page.js_console().join(" "), "111000000000 2");
 }
 

@@ -114,6 +114,7 @@ fn media_source_ranges_are_snapshots_of_committed_tracks() {
         v.src=URL.createObjectURL(s);
         "#,
     )]);
+    page.run_timers_with_budget(5, 8);
     let log = page.js_console().join(" ");
     assert!(
         log.contains("IndexSizeError true 0 0 3 0 2.6 2.6 2.6 3 IndexSizeError"),
@@ -146,6 +147,7 @@ fn short_stream_prefix_is_buffered_even_while_decoder_is_waiting() {
         v.src=URL.createObjectURL(s);
         "#,
     )]);
+    page.run_timers_with_budget(5, 8);
     let commands = page.take_video_commands();
     assert_eq!(commands.len(), 1);
     let id = commands[0].0;

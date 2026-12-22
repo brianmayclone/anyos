@@ -235,14 +235,21 @@ pub(super) fn play(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let Some(queue) = get_bridge(vm).map(|b| b.media.clone()) else {
         return native_promise::promise_reject(vm, &[JsValue::String("InvalidStateError".into())]);
     };
-    let mut queue = queue.borrow_mut();
-    if !queue.enabled
+    let guard = queue.borrow();
+    if !guard.enabled
         || id == -9999
-        || queue.requests.len() >= 128
+        || guard.requests.len() >= 128
         || vm.current_this.get_property("tagName").to_js_string() != "VIDEO"
     {
         return native_promise::promise_reject(vm, &[JsValue::String("NotSupportedError".into())]);
     }
+    drop(guard);
+    if !source::request_play(vm, id) {
+        let error = vm.make_error("Too many pending media events");
+        error.set_property("name".into(), JsValue::String("QuotaExceededError".into()));
+        return native_promise::promise_reject(vm, &[error]);
+    }
+    let mut queue = queue.borrow_mut();
     let promise = native_promise::make_pending_promise(vm);
     queue.pending.entry(id).or_default().push(promise.clone());
     queue.requests.push((id, true));
@@ -315,6 +322,9 @@ fn empty_video(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub(super) fn pause(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let id = this_node_id(vm);
+    if source::request_pause(vm, id) {
+        return JsValue::Undefined;
+    }
     if let Some(bridge) = get_bridge(vm) {
         let mut queue = bridge.media.borrow_mut();
         if queue.enabled && id != -9999 && queue.requests.len() < 128 {
@@ -727,6 +737,7 @@ mod tests {
             });
             v.src=u;
         "#.into()]);
+        page.run_timers_with_budget(5, 8);
         assert_eq!(page.js_console().join(" "), "true,true,true,true");
     }
 

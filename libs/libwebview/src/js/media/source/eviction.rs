@@ -81,6 +81,7 @@ mod tests {
             v.src=URL.createObjectURL(s);
         "#,
         )]);
+        page.run_timers_with_budget(5, 8);
         assert_eq!(
             page.js_console().join(" "),
             "TypeError,false,TypeError,TypeError,TypeError,true,InvalidStateError,start,update,end"
@@ -107,6 +108,7 @@ mod tests {
             v.src=URL.createObjectURL(s);
         "#
         )]);
+        page.run_timers_with_budget(5, 8);
         let id = page.take_video_commands()[0].0;
         let url = page.video_source(id).unwrap().to_string();
         let MediaInput::Ready {
@@ -155,6 +157,7 @@ mod tests {
             v.src=URL.createObjectURL(s);
         "#
         )]);
+        page.run_timers_with_budget(5, 8);
         let id = page.take_video_commands()[0].0;
         let url = page.video_source(id).unwrap().to_string();
         let MediaInput::Ready {
