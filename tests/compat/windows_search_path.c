@@ -6,6 +6,9 @@ typedef uint16_t W;
 IMPORT unsigned __stdcall SearchPathW(const W *, const W *, const W *, unsigned, W *, W **);
 IMPORT unsigned __stdcall SearchPathA(const char *, const char *, const char *, unsigned, char *, char **);
 IMPORT int __stdcall GetVolumePathNameW(const W *, W *, unsigned);
+IMPORT unsigned __stdcall QueryDosDeviceW(const W *, W *, unsigned);
+IMPORT unsigned __stdcall K32GetMappedFileNameW(uintptr_t, const void *, W *, unsigned);
+IMPORT unsigned __stdcall GetModuleFileNameW(uintptr_t, W *, unsigned);
 IMPORT unsigned __stdcall GetACP(void);
 IMPORT unsigned __stdcall GetLastError(void);
 IMPORT __declspec(noreturn) void __stdcall ExitProcess(unsigned);
@@ -43,6 +46,27 @@ static void volumes(void) {
         ExitProcess(32);
     if (GetVolumePathNameW(L"", out, 8) || GetVolumePathNameW(0, out, 8))
         ExitProcess(33);
+}
+
+// The device path of an image names the same file as its DOS path.
+static void mapped_names(void) {
+    static W dos[300], nt[400], cut[8];
+    W device[64], local = 0;
+    unsigned n = GetModuleFileNameW(0, dos, 300), d, skip = 0;
+    if (!QueryDosDeviceW(L"C:", device, 64) || QueryDosDeviceW(L"Q:", device + 32, 32) || GetLastError() != 2)
+        ExitProcess(40);
+    unsigned m = K32GetMappedFileNameW(~(uintptr_t)0, (const char *)&mapped_names + 1, nt, 400);
+    const W *prefix = dos[0] == '/' ? L"\\Device\\AnyOSRoot" : (skip = 2, device);
+    for (d = 0; prefix[d]; ++d)
+        if (nt[d] != prefix[d]) ExitProcess(41);
+    if (m != d + n - skip || nt[m])
+        ExitProcess(42);
+    for (unsigned i = skip; i < n; ++i)
+        if (nt[d + i - skip] != (dos[i] == '/' ? '\\' : dos[i])) ExitProcess(43);
+    if (K32GetMappedFileNameW(~(uintptr_t)0, &mapped_names, cut, 8) != 8 || GetLastError() != 122 ||
+        K32GetMappedFileNameW(~(uintptr_t)0, &local, nt, 400) || K32GetMappedFileNameW(0, &mapped_names, nt, 400) ||
+        GetLastError() != 6)
+        ExitProcess(44);
 }
 
 static void check_ansi(const char *list, const char *full, unsigned required, unsigned base) {
@@ -108,5 +132,6 @@ void mainCRTStartup(void) {
         ExitProcess(7);
     ansi();
     volumes();
+    mapped_names();
     ExitProcess(0);
 }

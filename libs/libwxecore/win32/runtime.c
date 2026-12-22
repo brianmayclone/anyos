@@ -1897,26 +1897,6 @@ int WIN(GetFileSizeEx, 8) GetFileSizeEx(u32 h, int64_t *size) { return wxe_call(
 u32 WIN(GetDriveTypeW, 4) GetDriveTypeW(const u16 *root) { return wxe_call(0x2b1, U(root), 1, 0, 0); }
 u32 WIN(GetDriveTypeA, 4) GetDriveTypeA(const char *root) { return wxe_call(0x2b1, U(root), 0, 0, 0); }
 
-// WXE currently maps only C: (dos_path_to_native). Keep its NT name
-// consistent with device_path() in process.c. The last NUL is implicit.
-u32 WIN(QueryDosDeviceW, 12) QueryDosDeviceW(const u16 *name, u16 *out, u32 cap) {
-    static const u16 aliases[] = L"C:\0";
-    static const u16 target[] = L"\\Device\\HarddiskVolume1\0";
-    if ((name && ((name[0] != 'C' && name[0] != 'c') || name[1] != ':' || name[2])) ||
-        GetDriveTypeA("C:\\") == 1) {
-        SetLastError(2);
-        return 0;
-    }
-    const u16 *src = name ? target : aliases;
-    u32 count = (name ? sizeof target : sizeof aliases) / sizeof *src;
-    if (!out || cap < count) {
-        SetLastError(cap < count ? 122 : 87);
-        return 0;
-    }
-    for (u32 i = 0; i < count; ++i)
-        out[i] = src[i];
-    return count;
-}
 u32 WIN(GetLogicalDrives, 0) GetLogicalDrives(void) {
     char root[] = "A:\\";
     u32 mask = 0;

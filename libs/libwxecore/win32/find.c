@@ -47,6 +47,11 @@ DISPATCH_IMPORT int FindClose(uintptr_t);
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT u32 __stdcall GetLogicalDrives(void);
+DISPATCH_IMPORT u32 __stdcall GetModuleFileNameW(uintptr_t, u16 *, u32);
+DISPATCH_IMPORT size_t __stdcall VirtualQuery(const void *, void *, size_t);
+extern void *malloc(size_t);
+extern void free(void *);
 
 typedef struct { u32 fields[11]; u16 name[260], alternate[14]; } FindDataW;
 typedef struct { u32 fields[11]; char name[260], alternate[14]; } FindDataA;
@@ -857,4 +862,77 @@ __declspec(dllexport) int remove(const char *path) {
     u32 error = GetLastError();
     *_errno() = error == 2 || error == 3 ? 2 : error == 87 ? 22 : 13;
     return -1;
+}
+
+// WXE currently maps only C: (dos_path_to_native). Keep its NT name
+// consistent with device_path() in process.c. The last NUL is implicit.
+static const u16 volume_device[] = L"\\Device\\HarddiskVolume1\0";
+u32 WIN(QueryDosDeviceW, 12) QueryDosDeviceW(const u16 *name, u16 *out, u32 cap) {
+    static const u16 aliases[] = L"C:\0";
+    if ((name && ((name[0] != 'C' && name[0] != 'c') || name[1] != ':' || name[2])) ||
+        !(GetLogicalDrives() & 4)) {
+        SetLastError(2);
+        return 0;
+    }
+    const u16 *src = name ? volume_device : aliases;
+    u32 count = (name ? sizeof volume_device : sizeof aliases) / sizeof *src;
+    if (!out || cap < count) {
+        SetLastError(cap < count ? 122 : 87);
+        return 0;
+    }
+    for (u32 i = 0; i < count; ++i)
+        out[i] = src[i];
+    return count;
+}
+
+// The device path of the image mapped at an address. A cut name fills the
+// buffer and reports its size, so callers retry with a larger one.
+typedef struct {
+    uintptr_t base, allocation;
+    u32 initial;
+    size_t size;
+    u32 state, protect, type;
+} MappedRegion;
+_Static_assert(sizeof(MappedRegion) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MEMORY_BASIC_INFORMATION ABI");
+u32 WIN(K32GetMappedFileNameW, 16)
+    K32GetMappedFileNameW(uintptr_t process, const void *address, u16 *out, u32 cap) {
+    enum { IMAGE = 0x1000000, PATH = 1024 };
+    MappedRegion region;
+    if (process != UINTPTR_MAX) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out || !cap) {
+        SetLastError(!out ? 87 : 122);
+        return 0;
+    }
+    if (VirtualQuery(address, (void *)&region, sizeof region) != sizeof region || region.type != IMAGE) {
+        // Views of data files do not keep their name yet.
+        SetLastError(487);
+        return 0;
+    }
+    u16 *path = malloc(PATH * sizeof *path);
+    if (!path) {
+        SetLastError(8);
+        return 0;
+    }
+    static const u16 outside[] = L"\\Device\\AnyOSRoot";
+    u32 n = GetModuleFileNameW(region.allocation, path, PATH), count = 0;
+    if (n && n < PATH) {
+        int drive = path[0] != '/' && path[1] == ':';
+        const u16 *prefix = drive ? volume_device : outside;
+        while (*prefix && count < cap)
+            out[count++] = *prefix++;
+        for (u32 i = drive ? 2 : 0; !*prefix && i < n && count < cap; ++i)
+            out[count++] = path[i] == '/' ? '\\' : path[i];
+        if (count < cap)
+            out[count] = 0;
+        else {
+            out[cap - 1] = 0;
+            SetLastError(122);
+        }
+    } else
+        SetLastError(487);
+    free(path);
+    return count;
 }

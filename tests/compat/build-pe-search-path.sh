@@ -5,7 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 arch=$3 out=$4
-    local kernel=(ExitProcess@4 GetLastError@0 GetACP@0 SearchPathW@24 SearchPathA@24 GetVolumePathNameW@12)
+    local kernel=(ExitProcess@4 GetLastError@0 GetACP@0 SearchPathW@24 SearchPathA@24 GetVolumePathNameW@12
+        QueryDosDeviceW@12 K32GetMappedFileNameW@16 GetModuleFileNameW@12)
     if [[ $machine == x64 ]]; then
         kernel=("${kernel[@]%@*}")
     fi
