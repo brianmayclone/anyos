@@ -223,6 +223,15 @@ impl Broker {
     }
 
     fn command(&mut self, p: Peer, op: u32, ticket: u32, hr: u32) -> u32 {
+        // A synchronous client can distinguish an unanswered queue from
+        // a method already dispatched to its server, without consuming data.
+        if op == 17 {
+            return match self.channel(p, 16, ticket) {
+                Ok(Exchange::Processing | Exchange::Replied(_)) => 0,
+                Ok(Exchange::Queued(_)) => PENDING,
+                _ => OFFLINE,
+            };
+        }
         let Some(i) = self.slots.iter().position(|s| s.ticket == ticket) else {
             return OFFLINE;
         };
@@ -525,6 +534,24 @@ mod running_tests {
         let mut bytes = vec![37; len + 4];
         bytes[..4].copy_from_slice(&(len as u32).to_le_bytes());
         bytes.into()
+    }
+
+    #[test]
+    fn only_client_can_check_dispatch_without_consuming_reply() {
+        let mut b = Broker::new();
+        let ticket = lease(&mut b);
+        assert_eq!(b.command(CLIENT, 17, ticket, 0), OFFLINE);
+        assert_eq!(b.send(CLIENT, 13, ticket, packet(8)), 0);
+        assert_eq!(b.command(CLIENT, 17, ticket, 0), PENDING);
+        let request = b.peek(STA, 14, ticket, 8).unwrap();
+        assert_eq!(b.consume(STA, 14, ticket, &request), 0);
+        assert_eq!(b.command(STA, 17, ticket, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 17, ticket, 0), 0);
+        assert_eq!(b.send(STA, 15, ticket, packet(4)), 0);
+        assert_eq!(b.command(CLIENT, 17, ticket, 0), 0);
+        let reply = b.peek(CLIENT, 16, ticket, 4).unwrap();
+        assert_eq!(b.consume(CLIENT, 16, ticket, &reply), 0);
+        assert_eq!(b.command(CLIENT, 17, ticket, 0), OFFLINE);
     }
 
     #[test]

@@ -30,15 +30,24 @@ static u32 automation_exchange(LocalProxy *p, LocalQuery *req, LocalResult *repl
     u32 ticket = p->ticket;
     u32 hr = local_call(13, U(req), ticket);
     if (hr) return hr;
-    u32 start = GetTickCount();
+    u32 start = GetTickCount(), limit = 30000;
     do {
         reply->size = capacity;
         hr = local_call(16, U(reply), ticket);
         if (!hr) return reply->size >= 4 ? reply->status : 0x8001000f;
         if (hr != 0x8000000a) break;
         wxe_pump_activation();
-        Sleep(1);
-    } while (GetTickCount() - start < 30000);
+        // Interactive methods can outlive the dispatch timeout. Extend
+        // only after the server has actually taken this invocation.
+        u32 elapsed = GetTickCount() - start;
+        if (elapsed >= limit) {
+            if (limit != 30000 || req->operation != LOCAL_INVOKE ||
+                local_call(17, ticket, 0) != 0)
+                break;
+            limit = 30u * 60u * 1000u;
+        }
+        Sleep(elapsed < 1000 ? 1 : 10);
+    } while (1);
     // A timed-out call may have run. Never reissue it or reuse the channel.
     local_call(7, ticket, 0);
     return hr == 0x8000000a ? 0x8001011f : hr;
