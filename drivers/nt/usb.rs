@@ -57,10 +57,12 @@ fn suitable(dev: &UsbDevice) -> bool {
     dev.controller == ControllerType::Xhci && dev.interfaces.first().is_some_and(radio)
 }
 /// Identifiers from the most exact one, as Windows lists them
-pub(super) fn ids(p: &PciDevice) -> [String; 2] {
+pub(super) fn ids(p: &PciDevice) -> [String; 4] {
     let own = alloc::format!("USB\\VID_{:04X}&PID_{:04X}", p.vendor_id, p.device_id);
     let revision = p.subsystem.map_or(0, |s| s[0]);
-    [alloc::format!("{own}&REV_{revision:04X}"), own]
+    // The radio is the first function of devices with several.
+    let exact = alloc::format!("{own}&REV_{revision:04X}");
+    [alloc::format!("{exact}&MI_00"), alloc::format!("{own}&MI_00"), exact, own]
 }
 
 // ---- requests in the format of Windows --------------------------------------------------
@@ -83,6 +85,9 @@ pub(super) struct Op {
     pub(super) data: u64,
     pub(super) len: usize,
 }
+/// Memory for output, and the longest transfer in several pieces of it
+const PIECE: usize = 65536;
+const MOST: usize = 1 << 20;
 /// Handle of a pipe, as the driver compares it
 pub(super) fn pipe_handle(endpoint: u8) -> u64 {
     0xffff_f0f0_0000_0000 | u64::from(endpoint)
@@ -97,7 +102,7 @@ unsafe fn buffer(urb: *const u8) -> (u64, usize) {
 pub(super) unsafe fn parse(engine: &Engine, urb: *mut u8, id: u64) -> Option<Op> {
     let function: u16 = field(urb, 2);
     let (data, len) = match function {
-        8 | 9 | 0x0b | 0x32 | 0x17..=0x1c | 0x1f | 0x20..=0x22 => buffer(urb),
+        8 | 9 | 0x0b | 0x32 | 0x13..=0x15 | 0x17..=0x1c | 0x1f | 0x20..=0x22 => buffer(urb),
         _ => (0, 0),
     };
     let length = (len as u16).to_le_bytes();
@@ -105,6 +110,12 @@ pub(super) unsafe fn parse(engine: &Engine, urb: *mut u8, id: u64) -> Option<Op>
         SELECT => {
             select(engine, urb);
             What::Nothing
+        }
+        // Another setting of one interface, such as for sound
+        1 => {
+            fill(engine, urb, 0x20);
+            let (number, alternate): (u8, u8) = (field(urb, 0x22), field(urb, 0x23));
+            What::Control([1, 0x0b, alternate, 0, number, 0, 0, 0])
         }
         2 => {
             engine.abort(field::<u64>(urb, 0x18) as u8);
@@ -123,6 +134,12 @@ pub(super) unsafe fn parse(engine: &Engine, urb: *mut u8, id: u64) -> Option<Op>
             let (index, kind): (u8, u8) = (field(urb, 0x82), field(urb, 0x83));
             let language: [u8; 2] = field(urb, 0x84);
             What::Control([0x80, 6, index, kind, language[0], language[1], length[0], length[1]])
+        }
+        // Status of the device, an interface or an endpoint
+        0x13..=0x15 => {
+            let index: [u8; 2] = field(urb, 0x88);
+            let kind = 0x80 | (function - 0x13) as u8;
+            What::Control([kind, 0, 0, 0, index[0], index[1], length[0], length[1]])
         }
         // Vendor and class requests to device, interface, endpoint and others
         0x17..=0x1c | 0x1f | 0x20..=0x22 => {
@@ -153,9 +170,12 @@ pub(super) unsafe fn parse(engine: &Engine, urb: *mut u8, id: u64) -> Option<Op>
 }
 /// The bus is configured already. Fill in the handles and properties.
 pub(super) unsafe fn select(engine: &Engine, urb: *mut u8) {
-    let end = usize::from(field::<u16>(urb, 0));
     set(urb, 0x20, 0xffff_f0f0_0000_1000u64);
-    let mut at = 0x28;
+    fill(engine, urb, 0x28);
+}
+/// Describe the interfaces that a request lists from `at` on.
+unsafe fn fill(engine: &Engine, urb: *mut u8, mut at: usize) {
+    let end = usize::from(field::<u16>(urb, 0));
     while at + 0x18 <= end {
         let info = urb.add(at);
         let (bytes, number, alternate): (u16, u8, u8) = (field(info, 0), field(info, 2), field(info, 3));
@@ -184,7 +204,7 @@ pub(super) unsafe fn select(engine: &Engine, urb: *mut u8) {
 /// Result in the request itself
 pub(super) unsafe fn finish(urb: *mut u8, status: u32, len: usize) {
     set(urb, 4, if status == 0 { 0 } else { 0xc000_0004u32 });
-    if matches!(field::<u16>(urb, 2), 8 | 9 | 0x0b | 0x32 | 0x17..=0x1c | 0x1f | 0x20) {
+    if matches!(field::<u16>(urb, 2), 8 | 9 | 0x0b | 0x32 | 0x13..=0x15 | 0x17..=0x1c | 0x1f | 0x20) {
         set(urb, 0x24, len as u32);
     }
 }
@@ -210,6 +230,10 @@ pub(super) struct Engine {
 static ENGINES: Spinlock<Vec<&'static Engine>> = Spinlock::new(Vec::new());
 static STARTS: Spinlock<Vec<&'static Engine>> = Spinlock::new(Vec::new());
 static NUMBER: AtomicU64 = AtomicU64::new(1);
+/// A number for a request that somebody waits for
+pub(super) fn number() -> u64 {
+    NUMBER.fetch_add(1, Ordering::Relaxed)
+}
 /// Devices whose driver is being started
 static CLAIMED: Spinlock<Vec<u8>> = Spinlock::new(Vec::new());
 
@@ -252,7 +276,17 @@ impl Engine {
     pub(super) fn answer(&self, id: u64, status: u32) {
         self.results.lock().push((id, status));
     }
-    fn result(&self, id: u64) -> Option<u32> {
+    pub(super) fn cancel(&self, id: u64) {
+        let queued = {
+            let mut ops = self.ops.lock();
+            let index = ops.iter().position(|op| op.id == id);
+            index.and_then(|i| ops.remove(i)).is_some()
+        };
+        if queued {
+            self.end(id, CANCELLED, 0);
+        }
+    }
+    pub(super) fn result(&self, id: u64) -> Option<u32> {
         let mut all = self.results.lock();
         let index = all.iter().position(|r| r.0 == id)?;
         Some(all.swap_remove(index).1)
@@ -288,7 +322,7 @@ extern "C" fn engine() {
     if let Some(e) = own {
         // What a longer transfer brought in excess of the request
         let mut rest: Vec<(u8, Vec<u8>)> = Vec::new();
-        let page = Run::new(65536);
+        let page = Run::new(PIECE);
         while !e.domain.dead() {
             let mut busy = false;
             let next = {
@@ -362,15 +396,24 @@ unsafe fn output(e: &Engine, op: &Op, page: Option<&Run>) -> Result<usize, &'sta
     match op.what {
         What::Nothing => Ok(0),
         What::Control(setup) if op.len <= 4096 => e.control(setup, op.data, op.len),
-        What::Transfer(ep) if op.len <= 65536 => {
+        What::Transfer(ep) if op.len <= MOST => {
             let page = page.ok_or("not enough memory")?;
-            page.ptr.copy_from_nonoverlapping(op.data as *const u8, op.len);
             let all = e.device.interfaces.iter().flat_map(|i| &i.endpoints);
             let size = all.filter(|x| x.address == ep).map(|x| x.max_packet_size).max();
             let size = size.ok_or("unknown endpoint")?;
-            xhci::bulk_transfer(
-                e.device.address, e.device.speed, ep, size, &mut 0, page.physical(), op.len,
-            )
+            // Full pieces end with a full packet, so the device sees one transfer.
+            let mut sent = 0;
+            loop {
+                let len = (op.len - sent).min(PIECE);
+                page.ptr.copy_from_nonoverlapping((op.data as *const u8).add(sent), len);
+                let done = xhci::bulk_transfer(
+                    e.device.address, e.device.speed, ep, size, &mut 0, page.physical(), len,
+                )?;
+                sent += done;
+                if done < len || sent == op.len {
+                    return Ok(sent);
+                }
+            }
         }
         _ => Err("transfer is too long"),
     }
@@ -476,7 +519,7 @@ pub(super) fn bring_up(h: &'static Host, e: &'static Engine) -> Result<(), Strin
 // ---- for the Bluetooth stack ----------------------------------------------------------------------
 impl Engine {
     fn send(&self, urb: u64) -> u64 {
-        let id = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let id = number();
         self.jobs.lock().push_back((id, urb));
         self.domain.line.wake();
         id

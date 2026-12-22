@@ -22,6 +22,7 @@ mod wdf;
 mod wdfio;
 mod wdfusb;
 mod wdi;
+mod wdm;
 mod wdinic;
 
 pub(crate) use context::{intercept, uses_fpu};
@@ -566,7 +567,7 @@ extern "C" fn worker() {
 /// Every device gets its own copy of the driver. A fault in one leaves the
 /// data of the others alone.
 fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
-    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf") {
+    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm") {
         return Err(alloc::format!("class {} is not supported yet", package.class));
     }
     let file = vfs::read_file_to_vec(&package.path).map_err(|_| "driver file missing")?;
@@ -579,7 +580,12 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     crate::crypto::random::fill_from_rng(&mut seed);
     let wifi = core::cell::Cell::new(false);
     let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| match module {
+        "ntoskrnl.exe" | "hal.dll" if package.class == "wdm" => {
+            wdm::find(name).or_else(|| kernel::find(name))
+        }
         "ntoskrnl.exe" | "hal.dll" => kernel::find(name),
+        "usbd.sys" => wdm::find_usb(name),
+        "hidparse.sys" => wdm::find_reports(name),
         "storport.sys" => storport::find(name),
         "ndis.sys" => {
             wifi.set(wifi.get() || name == "NdisMRegisterWdiMiniportDriver");
@@ -633,6 +639,9 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         storport::set(object, 0x20, image.bytes.len() as u32);
         storport::set(object, 0x30, extension as u64);
         storport::set(extension, 0, object as u64);
+        if package.class == "wdm" {
+            wdm::prepare(object);
+        }
         let text = string.add(16);
         let mut n = 0;
         for c in registry.encode_utf16().take(1024) {
@@ -647,6 +656,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         entry(object, string)
     };
     drop(image);
+    let object = if package.class == "wdm" { page.ptr } else { core::ptr::null_mut() };
     core::mem::forget(page);
     if status < 0 {
         if let Some(domain) = domain {
@@ -656,7 +666,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         return Err(alloc::format!("DriverEntry failed with {:#x}", status));
     }
     if let Some(host) = host.filter(|_| nic.is_none()) {
-        let why = wdf::control(host);
+        let why = wdf::control(host, object);
         host.domain.exit();
         wdf::quarantine(host.domain);
         return Ok(why);

@@ -44,15 +44,17 @@ unsafe fn store(name: *const u8, text: String) -> u32 {
 }
 /// Type and bytes of a setting: number, bytes or text
 unsafe fn raw(name: *const u8) -> Option<(u32, Vec<u8>)> {
-    let text = value(name)?;
+    Some(setting(&value(name)?))
+}
+pub(super) fn setting(text: &str) -> (u32, Vec<u8>) {
     if let Ok(n) = text.trim().parse::<u32>() {
-        return Some((4, n.to_le_bytes().to_vec()));
+        return (4, n.to_le_bytes().to_vec());
     }
     if let Some(hex) = text.strip_prefix("hex:") {
         let digits: Vec<u32> = hex.chars().filter_map(|c| c.to_digit(16)).collect();
-        return Some((3, digits.chunks_exact(2).map(|p| (p[0] << 4 | p[1]) as u8).collect()));
+        return (3, digits.chunks_exact(2).map(|p| (p[0] << 4 | p[1]) as u8).collect());
     }
-    Some((1, text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()))
+    (1, text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect())
 }
 unsafe extern "win64" fn key_of_device(
     _: u64, _device: u64, _kind: u32, _access: u32, attributes: *const u8, out: *mut u64,

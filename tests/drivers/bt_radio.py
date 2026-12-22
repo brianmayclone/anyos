@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Emulated Bluetooth radio for vendor drivers, attached to QEMU over usbredir.
 
-    bt_radio.py [--port 18090] [--operational] intel
+    bt_radio.py [--port 18090] [--operational] intel|mediatek|qualcomm|broadcom
     qemu ... -device qemu-xhci,id=xh -chardev socket,id=red,host=127.0.0.1,port=18090 \\
              -device usb-redir,chardev=red,bus=xh.0
 
@@ -27,6 +27,8 @@ def log(*a):
 
 class Intel:
     """Wireless-AC 201: HCI commands in operation, sealed firmware before"""
+    # Tells on its own that the last piece has arrived
+    CONFIRMS = True
     vendor, product, release = 0x8087, 0x0026, 0x0002
     ADDRESS = bytes.fromhex("0605040302a0")
 
@@ -62,6 +64,142 @@ class Intel:
             # Started: free commands, source of the start, kind, reason, settings
             return [("event", bytes([0xFF, 7, 0x02, 0, 1, 1, 0, 0, 0]))]
         return None
+
+
+class MediaTek:
+    """MT7921: registers over vendor requests, firmware in WMT packets whose
+    answers the driver fetches itself"""
+    CONFIRMS = False
+    vendor, product, release = 0x0E8D, 0x7961, 0x0100
+    ADDRESS = bytes.fromhex("0605040302b0")
+    # The last one says that the reset is done.
+    REGISTERS = {0x70002510: 0x100, 0x70010200: 0x7961, 0x80021004: 0x8A00, 0x70010204: 0x8A10,
+                 0x70010208: 1}
+
+    def __init__(self, operational):
+        self.running = True
+        self.received = 0
+        self.kinds = {}
+        self.loaded = operational
+        self.sections = 0
+        self.answers = []
+
+    def control(self, kind, request, value, index, data, length):
+        if kind & 0x80 and request == 0x01 and value == 0x30:
+            return self.answers.pop(0)[:length] if self.answers else b""
+        if kind & 0x80 and length == 4:
+            register = value << 16 | index
+            found = self.REGISTERS.get(register, 0)
+            log("read", hex(kind), hex(request), hex(register), "->", hex(found))
+            return struct.pack("<I", found)
+        log("vendor", hex(kind), hex(request), hex(value), hex(index), data[:16].hex(" "), length)
+        return bytes(length) if kind & 0x80 else b""
+
+    def command(self, op, data, bulk):
+        if op != 0xFC6F:
+            return None
+        # Direction, operation and length, then the content
+        _, code, size = struct.unpack_from("<BBH", data)
+        body = data[4:4 + size]
+        self.kinds[code] = self.kinds.get(code, 0) + 1
+        status = 0
+        if code == 1:
+            # A section: 0 asks for its state. Then come 1 first, 2 more, 3 last.
+            self.sections += body[0] == 3
+            self.received += len(body) - 1 if body[0] else 0
+        elif code == 6:
+            # Switch the radio on. The question afterwards says that it is.
+            self.loaded |= self.sections > 0
+            log("firmware complete", self.received, "bytes,", self.sections, "sections")
+        self.answers.append(bytes([0xE4, 5, 2, code, 1, 0, status]))
+        return []
+
+    def packet(self, data):
+        """Firmware on the data pipe: a command with 16 bits for its length"""
+        # Only the first piece of a section has a head, the others are plain.
+        if data[:2] == b"\x6f\xfc":
+            self.command(0xFC6F, data[4:], True)
+        elif self.kinds.get(1):
+            self.received += len(data)
+        else:
+            return False
+        return True
+
+
+class Qualcomm:
+    """QCA6174: takes a patch and a table with settings on the data pipe"""
+    CONFIRMS = False
+    vendor, product, release = 0x0CF3, 0xE360, 0x0001
+    ADDRESS = bytes.fromhex("060504030201")
+    ROM = 0x00000302
+    CLOCK = 7  # 48 MHz
+
+    def __init__(self, operational):
+        self.running = True
+        self.received = 0
+        self.kinds = {}
+        self.state = 0xC0 if operational else 0
+        self.left = 0
+
+    def control(self, kind, request, value, index, data, length):
+        log("vendor", hex(kind), hex(request), hex(value), hex(index), data[:24].hex(" "), length)
+        if kind & 0x80 and request == 5:
+            return bytes([self.state])[:length]
+        if kind & 0x80 and request == 9:
+            # Versions of the chip, the patch and the running code, then the clock
+            patch = 0x0111 if self.state & 0x80 else 0
+            return (struct.pack("<IIIB", self.ROM, patch, 0, self.CLOCK) + bytes(16))[:length]
+        if request == 1 and data:
+            # The head of a file. The first one is the patch.
+            self.kind = 0x40 if self.state & 0x80 else 0x80
+            self.left = -1
+            self.kinds[self.kind] = len(data)
+        return bytes(length) if kind & 0x80 else b""
+
+    def command(self, op, data, bulk):
+        return None
+
+    def packet(self, data):
+        if not self.left:
+            return False
+        self.received += len(data)
+        self.kinds[self.kind] += len(data)
+        self.state |= self.kind
+        return True
+
+
+class Broadcom:
+    """BCM20702A1: a small loader takes records of a hex file as commands"""
+    CONFIRMS = False
+    vendor, product, release = 0x0B05, 0x17CB, 0x0112
+    ADDRESS = bytes.fromhex("0605040302c0")
+
+    def __init__(self, operational):
+        self.running = True
+        self.received = 0
+        self.kinds = {}
+        self.build = 0x1000 if not operational else 0x16D7
+
+    def command(self, op, data, bulk):
+        self.kinds[op] = self.kinds.get(op, 0) + 1
+        if op == 0x1001:
+            # Version 4.0, the build of the firmware, Broadcom, sub version
+            return [(struct.pack("<BBHBHH", 0, 6, self.build, 6, 15, 0x220E), False)]
+        if op == 0xFC2E:  # wait for firmware
+            self.running = False
+        elif op == 0xFC4C:  # write memory
+            self.received += len(data) - 4
+        elif op == 0xFC4E:  # start what was written
+            log("firmware complete", self.received, "bytes")
+            self.build = 0x16D7
+            self.running = True
+            # The firmware reports itself after the answer.
+            return [(b"\0", False), ("event", bytes([0xFF, 2, 0x1E, 0]))]
+        elif op == 0xFC79:  # type of the chip
+            return [(bytes([0, 63, 0, 0, 0, 0, 0]), False)]
+        else:
+            return None
+        return [(b"\0", False)]
 
 
 class Radio:
@@ -114,7 +252,7 @@ class Radio:
         log("radio attached")
 
     def event(self, packet):
-        log("event", packet.hex(" "))
+        log("event", packet[:40].hex(" "))
         for i in range(0, len(packet), 64):
             self.events.append(packet[i:i + 64])
         if len(packet) % 64 == 0:
@@ -134,9 +272,11 @@ class Radio:
     def command(self, packet, bulk=False):
         op, size = struct.unpack_from("<HB", packet)
         data = packet[3:3 + size]
-        if op != 0xFC09 or self.chip.received % 65536 < 252:
+        if op not in (0xFC09, 0xFC4C) or self.chip.received % 65536 < 252:
             log("command", hex(op), data[:24].hex(" "), "over bulk" if bulk else "")
-        answers = self.chip.command(op, data, bulk) or [(self.standard(op, data), False)]
+        answers = self.chip.command(op, data, bulk)
+        if answers is None:
+            answers = [(self.standard(op, data), False)]
         for body, over in answers:
             if body == "event":
                 self.event(over)
@@ -164,12 +304,19 @@ class Radio:
         if kind & 0x80:
             if request == 6:
                 answer = {1: device, 2: config}.get(value >> 8, b"")[:length]
+            elif kind & 0x60 == 0x40 and hasattr(self.chip, "control"):
+                answer = self.chip.control(kind, request, value, index, b"", length)
             elif request in (0, 8, 10):
                 answer = bytes(length)
+        elif kind & 0x60 == 0x40 and hasattr(self.chip, "control"):
+            self.chip.control(kind, request, value, index, data, len(data))
         size = len(answer) if kind & 0x80 else len(data)
         self.send(CONTROL, struct.pack("<BBBBHHH", ep, request, kind, 0, value, index, size) + answer, number)
-        if kind & 0x60 == 0x20 and request == 0 and data:
+        # MediaTek's own commands have the request number 1, Qualcomm's 0xe0.
+        if kind & 0x60 == 0x20 and data and (request in (0, 0xE0) or (request, value) == (1, 0x30)):
             self.command(data)
+        elif kind & 0x60 == 0x20:
+            log("class", hex(kind), hex(request), hex(value), hex(index), data[:16].hex(" "), length)
 
     def message(self, kind, number, body):
         if kind == HELLO and not self.announced:
@@ -194,17 +341,17 @@ class Radio:
         elif kind == CONTROL:
             self.control(number, body)
         elif kind == BULK:
-            ep, _, size, _, _ = struct.unpack_from("<BBHIH", body)
+            ep, _, size, _, high = struct.unpack_from("<BBHIH", body)
             if ep & 0x80:
                 self.waiting.append((number, size))
                 self.flush()
             else:
-                self.send(BULK, struct.pack("<BBHIH", ep, 0, size, 0, 0), number)
+                self.send(BULK, struct.pack("<BBHIH", ep, 0, size, 0, high), number)
                 data = body[10:]
                 # Before the firmware runs, commands arrive here.
-                if not self.chip.running and data[:2] == b"\x09\xfc":
+                if not self.chip.running and data[1:2] == b"\xfc" and len(data) == 3 + data[2]:
                     self.command(data, True)
-                else:
+                elif not (hasattr(self.chip, "packet") and self.chip.packet(data)):
                     log("data", data[:32].hex(" "))
         elif kind == RESET:
             log("port reset")
@@ -213,7 +360,7 @@ class Radio:
         self.hello()
         buf = b""
         while True:
-            self.sock.settimeout(0.3 if self.chip.received else None)
+            self.sock.settimeout(0.3 if self.chip.received and self.chip.CONFIRMS else None)
             try:
                 part = self.sock.recv(65536)
             except TimeoutError:
@@ -235,9 +382,12 @@ class Radio:
                 self.message(kind, number, body)
 
 
+CHIPS = {"intel": Intel, "mediatek": MediaTek, "qualcomm": Qualcomm, "broadcom": Broadcom}
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    cli.add_argument("chip", choices=["intel"])
+    cli.add_argument("chip", choices=CHIPS)
     cli.add_argument("--port", type=int, default=18090)
     cli.add_argument("--operational", action="store_true", help="firmware runs already")
     args = cli.parse_args()
@@ -246,7 +396,7 @@ def main():
             sock, _ = server.accept()
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             try:
-                Radio(Intel(args.operational), sock).serve()
+                Radio(CHIPS[args.chip](args.operational), sock).serve()
             except ConnectionError:
                 pass
             log("radio detached")

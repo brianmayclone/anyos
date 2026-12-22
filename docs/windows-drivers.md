@@ -3,7 +3,8 @@
 Status: disk and Ethernet drivers work in a VM, with the unmodified
 `viostor.sys`, `vioscsi.sys` and `netkvm.sys` from virtio-win 0.1.302 and
 Intel's `e1i63x64.sys`. The Windows Wi-Fi driver of the RTL8922AE runs on the
-physical card. There is no installation in anyOS yet, and no Bluetooth driver.
+physical card, and so does its Bluetooth driver. Settings finds, installs and
+updates these drivers.
 Progress is tracked in [#2034](https://github.com/brianmayclone/anyos/issues/2034).
 
 anyOS starts with its own drivers. Once the system volume is mounted it may
@@ -327,8 +328,7 @@ and decoder are shared. Nothing in these layers may depend on a chip or vendor.
 
 Next: WDI and WiFiCx drivers on their own hardware, the older NDIS model, the Realtek 8168 and the Intel I225. Only the RTL8922AE is at hand
 as a physical card. Other chips can be checked for loading, and need a computer
-that has them for everything else. Bluetooth also needs USB targets and an
-anyOS Bluetooth stack above the driver.
+that has them for everything else.
 
 ## Drivers that ship with anyOS
 
@@ -398,10 +398,34 @@ after 3.5 seconds, search for devices runs to its end. Pairing through a driver
 is not verified yet. The setup card after login also found, installed and
 started this driver by itself.
 
-The unmodified Intel driver 24.80 for the AX201 (8087:0026) runs against an
-emulated radio, `tests/drivers/bt_radio.py`: it sends its firmware of 800 KB,
-starts it, sets the radio up and passes the commands of the Bluetooth stack on.
-The emulation accepts any firmware, so this is no proof for a physical AX201.
+Drivers of the other vendors run against an emulated radio,
+`tests/drivers/bt_radio.py`. All of them are unmodified and start with an empty
+chip:
 
-Adapters need an xHCI controller. The drivers of MediaTek, Qualcomm and Broadcom
-use the older driver model (WDM) and are not supported yet.
+| Vendor | Driver | Emulated chip | Firmware sent | Ready after start |
+|---|---|---|---:|---:|
+| Intel | `ibtusb.sys` 24.80 (KMDF) | AX201, 8087:0026 | 801,424 bytes | 7.7 s |
+| MediaTek | `mtkbtfilterx.sys` 1.1147 (WDM) | MT7961, 0E8D:7961 | 534,272 bytes | 4.0 s |
+| MediaTek | `mtkbtfilterx.sys` 1.3.17 (WDM) | MT7961, 0E8D:7961 | 529,792 bytes | 1.4 s |
+| Qualcomm | `BtFilter.sys` 10.0.0.1272 (WDM) | QCA6174, 0CF3:E360 | patch and settings | 1.0 s |
+| Broadcom | `bcbtums.sys` 12.0.1.960 (WDM and KMDF) | BCM20702A1, 0B05:17CB | 33,845 bytes | 0.9 s |
+
+The time counts from the start of the system. The emulation accepts any
+firmware, so this is no proof for a physical chip of these vendors.
+
+### Drivers of the older model (WDM)
+
+`drivers/nt/wdm.rs` is the stack of device objects that these drivers expect.
+
+- The driver puts its device on the one of the bus. Request packets walk down,
+  completion routines run on the way up and can stop there.
+- After `AddDevice` come the start of the device and the request to power up.
+- The result of a selected configuration is delivered at passive level. The
+  MediaTek driver reads registers of the chip and waits inside its completion
+  routine; at a higher level it would skip the firmware.
+- Registry keys show the settings of the package, including the ones in the
+  hardware section of the INF. Broadcom names its firmware file there.
+- Isochronous transfers are missing, so there is no sound over the headset
+  profile. All devices stay powered on.
+
+Adapters need an xHCI controller.

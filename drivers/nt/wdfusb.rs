@@ -81,6 +81,8 @@ pub(super) struct State {
     /// Queue for requests without another one
     pub(super) default: u64,
     interfaces: Vec<u64>,
+    /// The driver takes request packets instead of framework objects.
+    pub(super) packets: bool,
     /// Attributes for the objects of requests from above
     attributes: Option<[u64; 7]>,
     /// The device object of the bus
@@ -186,10 +188,14 @@ pub(super) unsafe fn serve(h: &'static Host, context: &Context) -> bool {
     let Some(e) = h.state().usb.engine else { return false };
     let mut busy = false;
     while let Some((id, status, len)) = e.finished() {
-        completed(context, id, status, len);
+        if h.state().usb.packets {
+            super::wdm::done(context, id, status, len);
+        } else {
+            completed(context, id, status, len);
+        }
         busy = true;
     }
-    busy
+    busy | super::wdm::run_timers(h)
 }
 /// Hands requests to the driver. It may wait inside its routine, so this has
 /// a thread of its own.
@@ -768,6 +774,9 @@ unsafe extern "win64" fn target_stop(_: u64, handle: u64, _action: u32) {
 unsafe extern "win64" fn init_property(
     _: u64, _init: u64, kind: u32, room: u32, out: *mut u8, used: *mut u32,
 ) -> u32 {
+    device_property(kind, room, out, used)
+}
+pub(super) unsafe fn device_property(kind: u32, room: u32, out: *mut u8, used: *mut u32) -> u32 {
     let text = match kind {
         // Hardware identifiers, compatible ones, and a description
         1 => usb::ids(&host().device).join("\0") + "\0\0",

@@ -92,7 +92,7 @@ pub fn model(file: &[u8]) -> Option<&'static str> {
         })
     };
     let mut at = place(u32_at(file, opt + 120).ok()?)?;
-    let (mut network, mut frameworks) = (false, false);
+    let (mut network, mut frameworks, mut stacked) = (false, false, false);
     for _ in 0..256 {
         let name = u32_at(file, at + 12).ok()?;
         if name == 0 {
@@ -103,7 +103,8 @@ pub fn model(file: &[u8]) -> Option<&'static str> {
             return Some("storport");
         }
         frameworks |= library.eq_ignore_ascii_case("wdfldr.sys");
-        if library.eq_ignore_ascii_case("ndis.sys") {
+        let kernel = library.eq_ignore_ascii_case("ntoskrnl.exe");
+        if kernel || library.eq_ignore_ascii_case("ndis.sys") {
             let names = match u32_at(file, at).ok()? {
                 0 => u32_at(file, at + 16).ok()?,
                 n => n,
@@ -115,6 +116,8 @@ pub fn model(file: &[u8]) -> Option<&'static str> {
                 }
                 if entry >> 63 == 0 {
                     let function = text(file, place(entry as usize + 2)?).ok()?;
+                    // A driver that puts its device on another one by itself
+                    stacked |= function == "IoAttachDeviceToDeviceStack";
                     network |= matches!(
                         function,
                         "NdisMRegisterMiniportDriver" | "NdisMRegisterWdiMiniportDriver"
@@ -124,9 +127,10 @@ pub fn model(file: &[u8]) -> Option<&'static str> {
         }
         at += 20;
     }
-    match (network, frameworks) {
-        (true, _) => Some("ndis"),
-        (_, true) => Some("wdf"),
+    match (network, stacked, frameworks) {
+        (true, ..) => Some("ndis"),
+        (_, true, _) => Some("wdm"),
+        (.., true) => Some("wdf"),
         _ => None,
     }
 }

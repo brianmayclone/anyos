@@ -28,7 +28,9 @@ impl Hardware {
     fn ids(&self) -> Vec<String> {
         if self.usb {
             let own = format!("USB\\VID_{:04X}&PID_{:04X}", self.vendor, self.device);
-            return [format!("{}&REV_{:04X}", own, self.revision), own].into();
+            let exact = format!("{}&REV_{:04X}", own, self.revision);
+            // The radio is the first function of devices with several.
+            return [format!("{}&MI_00", exact), exact, format!("{}&MI_00", own), own].into();
         }
         let own = format!("PCI\\VEN_{:04X}&DEV_{:04X}", self.vendor, self.device);
         let mut all = Vec::new();
@@ -341,11 +343,22 @@ impl Inf {
                 }
             }
         }
+        // Settings of the device itself. The list of filters is none of them.
+        let hardware = format!("{}.hw", main);
+        for (key, value) in self.lines(&hardware).filter_map(pair) {
+            if key.eq_ignore_ascii_case("addreg") {
+                for list in self.fields(value) {
+                    self.registry(&list, &mut defaults, &mut direct);
+                }
+            }
+        }
         for (key, value) in defaults.into_iter().chain(direct) {
-            store(&mut setup.values, key, value);
+            if !matches!(key.to_lowercase().as_str(), "lowerfilters" | "upperfilters") {
+                store(&mut setup.values, key, value);
+            }
         }
         // The service that belongs to the device, a filter, or the only one
-        let filters = self.filters(&format!("{}.hw", main));
+        let filters = self.filters(&hardware);
         let services = format!("{}.services", main);
         let mut chosen: Option<(bool, String, String)> = None;
         for (key, value) in self.lines(&services).filter_map(pair) {

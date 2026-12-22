@@ -211,7 +211,7 @@ fn checks_vendor_catalogs() {
 
 #[test]
 fn finds_a_filter_for_a_usb_device() {
-    let text = "[Version]\nSignature=\"$WINDOWS NT$\"\n[Manufacturer]\n%M%=R,NTamd64\n[R.NTamd64]\n\"Radio\"=I, USB\\VID_13D3&PID_3617\n[I.NT]\nCopyFiles=C\n[C]\na.sys\nfw.dat\n[I.NT.HW]\nAddReg=F\n[F]\nHKR,,LowerFilters,0x00010000,flt\n[I.NT.Services]\nAddService=tool,0x800,T\nAddService=flt,,S\n[T]\nServiceBinary=%13%\\t.exe\n[S]\nServiceBinary=%13%\\a.sys\nAddReg=P\n[P]\nHKR,Parameters,Power,0x00010001,1\n[Strings]\nM=\"R\"\n";
+    let text = "[Version]\nSignature=\"$WINDOWS NT$\"\n[Manufacturer]\n%M%=R,NTamd64\n[R.NTamd64]\n\"Radio\"=I, USB\\VID_13D3&PID_3617\n[I.NT]\nCopyFiles=C\n[C]\na.sys\nfw.dat\n[I.NT.HW]\nAddReg=F\n[F]\nHKR,,LowerFilters,0x00010000,flt\nHKR,,%P%,0x00000,\"a.hex\"\n[I.NT.Services]\nAddService=tool,0x800,T\nAddService=flt,,S\n[T]\nServiceBinary=%13%\\t.exe\n[S]\nServiceBinary=%13%\\a.sys\nAddReg=P\n[P]\nHKR,Parameters,Power,0x00010001,1\n[Strings]\nM=\"R\"\nP=\"Patch\"\n";
     let radio = Hardware { usb: true, vendor: 0x13d3, device: 0x3617, subsystem: None, revision: 0 };
     let card = Hardware { usb: false, ..radio };
     assert!(mentions(text.as_bytes(), &[radio]) && !mentions(text.as_bytes(), &[card]));
@@ -220,5 +220,5 @@ fn finds_a_filter_for_a_usb_device() {
     let setup = inf.setup(&inf.find(&radio).unwrap()).unwrap();
     assert_eq!((setup.service.as_str(), setup.image.as_str()), ("flt", "a.sys"));
     assert_eq!(setup.files, ["a.sys", "fw.dat"]);
-    assert_eq!(setup.values, [("Power".into(), "1".into())]);
+    assert_eq!(setup.values, [("Patch".into(), "a.hex".into()), ("Power".into(), "1".into())]);
 }

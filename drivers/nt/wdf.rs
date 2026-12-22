@@ -5,6 +5,7 @@
 //!
 //! The behaviour follows Microsoft's published framework source (MIT). The
 //! class extensions for network adapters and Wi-Fi are in `cx.rs`.
+pub(super) use super::wdfio::setting;
 use super::{
     context::{self, Context, Domain},
     cx,
@@ -66,6 +67,7 @@ pub(super) struct State {
     pub(super) cx: cx::State,
     pub(super) wdi: super::wdinic::State,
     pub(super) usb: wdfusb::State,
+    pub(super) wdm: super::wdm::State,
 }
 pub(super) struct Host {
     pub(super) domain: &'static Domain,
@@ -991,9 +993,11 @@ fn failed(what: &str, status: u64) -> Result<(), String> {
     }
 }
 /// Runs on the control thread after DriverEntry, inside the gate.
-pub(super) fn control(h: &'static Host) -> String {
+/// `driver` is the object of a driver without the framework, or null.
+pub(super) fn control(h: &'static Host, driver: *mut u8) -> String {
     let started = unsafe {
-        start(h).and_then(|_| match h.state().usb.engine {
+        let started = if driver.is_null() { start(h) } else { super::wdm::start(h, driver) };
+        started.and_then(|_| match h.state().usb.engine {
             Some(engine) => usb::bring_up(h, engine).map(|_| super::running()),
             None => cx::start(h),
         })
@@ -1009,6 +1013,15 @@ pub(super) fn control(h: &'static Host) -> String {
         context::outside(|| context::pause(5));
     }
     "device stopped".into()
+}
+/// Start the thread for calls, timers and results of the device.
+pub(super) fn serve_with(h: &'static Host) -> Result<(), String> {
+    SERVICE.lock().push(h);
+    if scheduler::spawn_worker(service, 60, "nt_wdf") == 0 {
+        SERVICE.lock().retain(|s| !core::ptr::eq(*s, h));
+        return Err("no thread for the device".into());
+    }
+    Ok(())
 }
 /// No resources and no interrupts: the bus does the work.
 unsafe fn start_usb(h: &'static Host, pnp: &[u64; 18]) -> Result<(), String> {
@@ -1031,11 +1044,7 @@ unsafe fn start(h: &'static Host) -> Result<(), String> {
     } else {
         pci::bus_master(p, true);
     }
-    SERVICE.lock().push(h);
-    if scheduler::spawn_worker(service, 60, "nt_wdf") == 0 {
-        SERVICE.lock().retain(|s| !core::ptr::eq(*s, h));
-        return Err("no thread for the device".into());
-    }
+    serve_with(h)?;
     let nothing = core::ptr::null();
     let init = create(Kind::Init { pnp: [0; 18], control: false }, nothing, 0)
         .map_err(|_| "not enough memory")?;
