@@ -141,6 +141,19 @@ For the optional host regression, build
 and run `WXE_IDRIVER_EXE=/path/to/IDriver.exe build/automation-test --include-ignored`
 with the InstallShield 11 driver from the trial.
 
+PE32 [structured storage](https://github.com/brianmayclone/anyos/issues/2040)
+supports creating a named, direct-mode compound document with exclusive
+read/write access. The writer stores up to 64 root streams with a combined
+payload of 4 MiB. It writes CFB version 3 and uses the mini stream for
+entries smaller than 4096 bytes. Call `IStorage::Commit` to check for
+write errors before releasing the document. Reopening documents, nested
+storages and transactions are still unsupported.
+
+Run `python3 tests/compat/test_cfb_writer.py -v` with the Python
+`olefile` package installed for independent readback. Build the guest
+test with `tests/compat/build-pe-storage32.sh build/storage32.exe`.
+Run it in a disposable overlay because it replaces `C:\test.stg`.
+
 PE32 supports single-use local COM factories on a pumping STA for an
 explicit `CLSCTX_LOCAL_SERVER` request from a second process under the
 same UID and GID. The client can request one `IUnknown` instance. Only
