@@ -967,6 +967,51 @@ __declspec(dllimport)
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 #include "ansi_queries.h"
 
+// An ANSI call uses the process code page, including WXE's UTF-8 PE32
+// default. Neither entry point receives a capacity, so preserve malformed
+// bytes and characters whose mapping would expand the in-place buffer.
+static unsigned map_ansi_char(u8 *out, const u8 *src, unsigned n, int utf8, int upper) {
+    if (*src < 128) {
+        *out = (u8)map_unit(*src, upper);
+        return 1;
+    }
+    if (n != 4 && (!utf8 || n > 1)) {
+        u16 c;
+        u32 page = utf8 ? 65001 : 1252;
+        if (MultiByteToWideChar(page, 0, (const char *)src, n, &c, 1) == 1) {
+            u16 mapped = map_unit(c, upper);
+            char bytes[4];
+            int len = WideCharToMultiByte(page, 0, &mapped, 1, bytes, 4, NULL, NULL);
+            if (len > 0 && (unsigned)len <= n && bytes[0] != '?') {
+                for (int i = 0; i < len; ++i) out[i] = (u8)bytes[i];
+                return (unsigned)len;
+            }
+        }
+    }
+    for (unsigned i = 0; i < n; ++i) out[i] = src[i];
+    return n;
+}
+
+static char *map_user_ansi(char *s, int upper) {
+    int utf8 = utf8_page(0);
+    if ((uintptr_t)s <= UINT16_MAX) {
+        u8 src[3] = {(u8)(uintptr_t)s, (u8)((uintptr_t)s >> 8), 0};
+        u8 out[2] = {0, 0};
+        map_ansi_char(out, src, utf8 ? char_bytes(src) : 1, utf8, upper);
+        return (char *)(uintptr_t)(out[0] | (out[1] << 8));
+    }
+    u8 *out = (u8 *)s;
+    for (const u8 *p = out; *p;) {
+        unsigned n = utf8 ? char_bytes(p) : 1;
+        out += map_ansi_char(out, p, n, utf8, upper);
+        p += n;
+    }
+    *out = 0;
+    return s;
+}
+WIN(CharUpperA, 4) char *CharUpperA(char *s) { return map_user_ansi(s, 1); }
+WIN(CharLowerA, 4) char *CharLowerA(char *s) { return map_user_ansi(s, 0); }
+
 // Both ANSI entry points take an LCID. Use the locale's ANSI page even on
 // PE32, whose process default is UTF-8. Only Western locales in the table
 // have a legacy page implemented by WXE (1252).
