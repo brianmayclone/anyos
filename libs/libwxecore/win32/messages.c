@@ -54,6 +54,7 @@ static u32 me(void) { return DWORD(teb() + 0x24); }
 #else
 DISPATCH_IMPORT u32 WxeWindowOwner(uintptr_t);
 DISPATCH_IMPORT int WxeTryMessage(uint64_t *);
+DISPATCH_IMPORT u32 WxePollIdle(u32, u32 *);
 DISPATCH_IMPORT void WxePostQuit(int);
 DISPATCH_IMPORT u32 GetCurrentThreadId(void);
 DISPATCH_IMPORT u32 GetCurrentProcessId(void);
@@ -1936,6 +1937,18 @@ int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
 int WIN(PeekMessageA, 20) PeekMessageA(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     return PeekMessageW(out, h, low, high, flags);
 }
+// A windowless GUI process can block in its message loop without ever
+// reaching a native surface poll. Latch readiness once per process.
+static void report_input_idle(void) {
+    static u32 reported;
+    if (__atomic_load_n(&reported, __ATOMIC_RELAXED)) return;
+#ifdef _M_IX86
+    u32 state = wxe_call(0x2db, 0, 0, 0, 0);
+#else
+    u32 state = WxePollIdle(0, NULL);
+#endif
+    if (state == 3) __atomic_store_n(&reported, 1, __ATOMIC_RELAXED);
+}
 int WIN(GetMessageW, 16) GetMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high) {
     if (!out || (h && h != UINTPTR_MAX && GetWindowThreadProcessId(h, NULL) != me())) {
         SetLastError(!out ? 87 : 1400);
@@ -1943,8 +1956,10 @@ int WIN(GetMessageW, 16) GetMessageW(WinMessage *out, uintptr_t h, u32 low, u32 
     }
     if (!ensure_queue())
         return -1;
-    while (!PeekMessageW(out, h, low, high, 1))
+    while (!PeekMessageW(out, h, low, high, 1)) {
+        report_input_idle();
         Sleep(1);
+    }
     return out->msg != 0x12;
 }
 extern u32 __stdcall WaitForMultipleObjectsEx(u32, const uintptr_t *, int, u32, int);
@@ -1984,6 +1999,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         }
         if (ms != UINT32_MAX && GetTickCount() - start >= ms)
             return 258;
+        if (mask) report_input_idle();
         Sleep(1);
     }
 }

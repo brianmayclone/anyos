@@ -657,6 +657,17 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a0 if a1 == 0 && a3 == 2 => {
             return if priority_boost(current_process_pd()) != 0 { 0x8000 } else { 0x20 };
         }
+        // WxePollIdle(0, NULL) reports the caller's first empty message
+        // wait. Windowless GUI threads never poll a native surface.
+        #[cfg(target_arch = "x86_64")]
+        0x02db if a1 == 0 && a2 == 0 => {
+            let Some(pd) = current_process_pd() else { return 0 };
+            if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+                process.ui.input_idle = true;
+                return 3;
+            }
+            return 0;
+        }
         #[cfg(target_arch = "x86_64")]
         0x02a0 | 0x02db => {
             // Validate parentage before consulting UI state. Never hold the
