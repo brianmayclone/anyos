@@ -485,3 +485,19 @@ tests, length, point at length, `Simplify` and `Stream` work on these edges.
 `Simplify` reports lines only. `CompareWithGeometry`, `CombineWithGeometry`,
 `Outline`, `Tessellate`, `ComputeArea`, `Widen` and stroke styles still
 return an error. The runtime test (`build-pe.sh`) covers the geometries.
+
+## Network List Manager and interface names (PE32 and PE32+)
+
+`CLSID_NetworkListManager` provides `INetworkListManager`,
+`INetworkCostManager` and their connection points (`win32/netlist.c`). The
+adapter counts as connected to the Internet when it has a link, an address, a
+gateway and a name server. WXE contacts no external host to find out, so a
+router without an uplink still counts as connected. Subscriptions are
+accepted, but `ConnectivityChanged` is not raised yet, and network objects are
+not available. `InternetGetConnectedState` uses the same state.
+
+The adapter has a GUID that is derived from its index. IP Helper converts
+between GUID, LUID and index, and `GetIfEntry2` describes the adapter without
+traffic counters. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
+test, exit code 0. It needs a guest with a gateway and a name server; QEMU user
+networking with `restrict=on` hands out neither.

@@ -2,6 +2,7 @@
 // anyOS currently publishes one active IPv4 adapter. Loopback and stale
 // configurations are not separate entries in GetAdaptersInfo.
 #include "dispatcher.h"
+#include <stddef.h>
 #ifdef _M_IX86
 #define WxeNetworkInfo(cmd, out) wxe_call(0x2ae, cmd, U(out), 0, 0)
 #else
@@ -91,12 +92,120 @@ static u32 adapter_info(Adapter *out, u32 *bytes, unsigned char live[24]) {
     return 0;
 }
 
+// An interface has three names: its index, a LUID (type and number) and a
+// GUID. WXE derives the GUID from the index, so that it stays the same.
+typedef struct { u32 a; uint16_t b, c; uint8_t d[8]; } InterfaceGuid;
+typedef struct {
+    uint64_t luid;
+    u32 index;
+    InterfaceGuid guid;
+    uint16_t alias[257], description[257];
+    u32 address_length;
+    uint8_t address[32], permanent[32];
+    u32 mtu, type, tunnel, media, physical_medium, access, direction;
+    uint8_t flags;
+    u32 status, admin, connected;
+    InterfaceGuid network;
+    u32 connection;
+    uint64_t send_speed, receive_speed, counters[18];
+} InterfaceRow;
+_Static_assert(sizeof(InterfaceRow) == 1352 && offsetof(InterfaceRow, media) == 1136, "MIB_IF_ROW2");
+
+static InterfaceGuid interface_guid(u32 index) {
+    return (InterfaceGuid){0x57584500u + index, 0x6e65, 0x4c01, {0x9a, 0x6f, 'a', 'n', 'y', 'O', 'S', 0}};
+}
+static uint64_t interface_luid(const Adapter *a) {
+    return ((uint64_t)a->type << 48) | ((uint64_t)a->index << 24);
+}
+static u32 interface_info(Adapter *info, unsigned char live[24]) {
+    u32 bytes = sizeof *info, error = adapter_info(info, &bytes, live);
+    return error == 232 ? 2 : error; // no adapter: ERROR_FILE_NOT_FOUND
+}
+int wxe_network_guid(void *out) {
+    Adapter info;
+    unsigned char live[24];
+    if (interface_info(&info, live)) return 0;
+    *(InterfaceGuid *)out = interface_guid(info.index);
+    return 1;
+}
+u32 WIN(ConvertInterfaceGuidToLuid, 8) ConvertInterfaceGuidToLuid(const InterfaceGuid *guid, uint64_t *luid) {
+    Adapter info;
+    unsigned char live[24];
+    if (!guid || !luid) return 87;
+    *luid = 0;
+    u32 error = interface_info(&info, live);
+    if (error) return error == 2 ? 87 : error;
+    InterfaceGuid own = interface_guid(info.index);
+    if (__builtin_memcmp(guid, &own, sizeof own)) return 87;
+    *luid = interface_luid(&info);
+    return 0;
+}
+u32 WIN(ConvertInterfaceLuidToGuid, 8) ConvertInterfaceLuidToGuid(const uint64_t *luid, InterfaceGuid *guid) {
+    Adapter info;
+    unsigned char live[24];
+    if (!guid || !luid) return 87;
+    u32 error = interface_info(&info, live);
+    if (error) return error == 2 ? 87 : error;
+    if (*luid != interface_luid(&info)) return 87;
+    *guid = interface_guid(info.index);
+    return 0;
+}
+u32 WIN(ConvertInterfaceIndexToLuid, 8) ConvertInterfaceIndexToLuid(u32 index, uint64_t *luid) {
+    Adapter info;
+    unsigned char live[24];
+    if (!luid) return 87;
+    *luid = 0;
+    u32 error = interface_info(&info, live);
+    if (error || index != info.index) return error ? error : 2;
+    *luid = interface_luid(&info);
+    return 0;
+}
+u32 WIN(ConvertInterfaceLuidToIndex, 8) ConvertInterfaceLuidToIndex(const uint64_t *luid, u32 *index) {
+    Adapter info;
+    unsigned char live[24];
+    if (!luid || !index) return 87;
+    *index = 0;
+    u32 error = interface_info(&info, live);
+    if (error || *luid != interface_luid(&info)) return error == 2 || !error ? 87 : error;
+    *index = info.index;
+    return 0;
+}
+// The caller names the interface by LUID or, with a zero LUID, by index.
+// Traffic counters stay zero.
+u32 WIN(GetIfEntry2, 4) GetIfEntry2(InterfaceRow *row) {
+    Adapter info;
+    unsigned char live[24];
+    if (!row || (!row->luid && !row->index)) return 87;
+    u32 error = interface_info(&info, live);
+    if (error) return error;
+    if (row->luid ? row->luid != interface_luid(&info) : row->index != info.index) return 2;
+    for (unsigned i = 0; i < sizeof *row; ++i) ((volatile uint8_t *)row)[i] = 0;
+    row->luid = interface_luid(&info);
+    row->index = info.index;
+    row->guid = row->network = interface_guid(info.index);
+    for (unsigned i = 0; i < 256 && info.name[i]; ++i) row->alias[i] = (uint8_t)info.name[i];
+    for (unsigned i = 0; i < 131 && info.description[i]; ++i) row->description[i] = (uint8_t)info.description[i];
+    row->address_length = info.address_length;
+    for (unsigned i = 0; i < info.address_length && i < 8; ++i) row->address[i] = row->permanent[i] = info.mac[i];
+    row->mtu = 1500;
+    row->type = info.type;
+    row->physical_medium = 14; // NdisPhysicalMedium802_3, media type 802.3
+    row->access = 2;           // broadcast
+    row->flags = 0x05;         // hardware interface with a connector
+    row->status = row->connected = live[22] ? 1 : 2;
+    row->admin = 1;
+    row->connection = 1; // dedicated
+    row->send_speed = row->receive_speed = UINT64_MAX; // unknown
+    return 0;
+}
+
 // WinRT uses the same capability-checked interface inventory as IP Helper.
 // Changes in link, IPv4 address or gateway are observable without probing
 // external hosts. A configured route does not establish Internet access.
-u32 wxe_network_state(u32 values[3], uint16_t *name) {
+// values: address, gateway, link, name server.
+u32 wxe_network_state(u32 values[4], uint16_t *name) {
     unsigned char live[24];
-    values[0] = values[1] = values[2] = 0;
+    values[0] = values[1] = values[2] = values[3] = 0;
     if (name) {
         Adapter info;
         u32 bytes = sizeof info;
@@ -108,6 +217,7 @@ u32 wxe_network_state(u32 values[3], uint16_t *name) {
     for (unsigned i = 0; i < 4; ++i) {
         values[0] |= (u32)live[i] << (8 * i);
         values[1] |= (u32)live[i + 8] << (8 * i);
+        values[3] |= (u32)live[i + 12] << (8 * i);
     }
     values[2] = live[22];
     return 0;

@@ -6,7 +6,7 @@ static u32 __stdcall network_preferred(Object *o, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     u16 name[17] = {0};
-    u32 state[3], err = wxe_network_state(state, name);
+    u32 state[4], err = wxe_network_state(state, name);
     if (err) return 0x80070000u | err;
     if (!state[2] || !state[0] || !state[1] || !name[0]) return 0;
     PreferredNetwork *p = malloc(sizeof *p);
@@ -26,7 +26,7 @@ static u32 __stdcall network_level(PreferredNetwork *p, u32 *out) {
     if (!out) return POINTER;
     *out = 0; // None
     u16 name[17] = {0};
-    u32 state[3], err = wxe_network_state(state, name);
+    u32 state[4], err = wxe_network_state(state, name);
     if (err) return 0x80070000u | err;
     for (unsigned i = 0; i < 17; ++i)
         if (p->name[i] != name[i]) return 0;

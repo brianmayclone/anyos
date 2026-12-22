@@ -612,6 +612,8 @@ static u32 inproc_class(const Guid *, const Guid *, void **, u32);
 int wxe_graph_class(const void *id);
 u32 wxe_graph_factory(const void *iid, void **out);
 #endif
+int wxe_netlist_class(const void *id);
+uint32_t wxe_netlist_factory(const void *iid, void **out);
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -698,6 +700,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return task_make(task_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &kf_class))
         return kf_make(kf_factory_vt, NULL, iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_netlist_class(id))
+        return wxe_netlist_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
 #ifdef _M_IX86
