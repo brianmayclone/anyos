@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // PE32 local-server smoke test. Put both programs at C:\ and run localtest.exe.
-// Both class and item moniker activation. No registry entries or remote machine.
+// Class activation and item/file moniker lookup. No registry entries or remote machine.
 #include <stddef.h>
 #include <stdint.h>
 typedef uint32_t U;
@@ -48,6 +48,7 @@ struct Rot {
     } *v;
 };
 API U GetRunningObjectTable(U, Rot **);
+API U CreateFileMoniker(const uint16_t *, Obj **);
 API U CreateItemMoniker(const uint16_t *, const uint16_t *, Obj **);
 #ifdef CLIENT
 static const U contexts[COUNT] = {CLSCTX_LOCAL_SERVER, 5, 0x15, 0x17};
@@ -85,6 +86,15 @@ static U inspect_item(void) {
     Obj *item, *o = NULL, *identity = NULL;
     if (GetRunningObjectTable(0, &rot) || CreateItemMoniker(NULL, L"WXE-RUNNING", &item))
         return 31;
+    // The weak file and strong item share their text but name different objects.
+    // Only the item returns E_ACCESSDENIED for the rejected interface.
+    Obj *file;
+    if (CreateFileMoniker(L"WXE-RUNNING", &file) || rot->v->running(rot, file))
+        return 60;
+    if (rot->v->get(rot, file, &o) || !o) return 61;
+    if (o->v->query(o, &rejected, &identity) != 0x80004002 || identity) return 62;
+    o->v->release(o);
+    file->v->release(file);
     if (rot->v->running(rot, item)) return 32;
     for (U i = 0; i < 2; ++i) {
         U hr = rot->v->get(rot, item, &o);
@@ -240,6 +250,12 @@ static U run(void) {
     U key;
     if (GetRunningObjectTable(0, &rot) || CreateItemMoniker(L"!", L"wxe-running", &name) ||
         rot->v->publish(rot, 1, &object, name, &key)) return 30;
+    static Obj document = {&uv, 1};
+    Obj *file;
+    U file_cookie;
+    if (CreateFileMoniker(L"wxe-running", &file) ||
+        rot->v->publish(rot, 0, &document, file, &file_cookie) ||
+        !file_cookie || document.refs != 2) return 63;
     registry = rot;
     Obj *weak_name;
     U weak_cookie, other;
@@ -253,6 +269,15 @@ static U run(void) {
         rot->v->publish(rot, 0, &disconnect, disconnect_name, &disconnect_cookie)) return 52;
     U r = pump();
     if (r) return r;
+    // The client released the weak file proxy, leaving the item intact.
+    if (document.refs != 1 || rot->v->running(rot, file) != 1 ||
+        rot->v->running(rot, name)) return 64;
+    if (rot->v->publish(rot, 0, &document, file, &file_cookie) ||
+        rot->v->revoke(rot, file_cookie) || document.refs != 1) return 65;
+    Obj *missing = &document;
+    if (rot->v->get(rot, file, &missing) != 0x800401e3 || missing ||
+        rot->v->running(rot, name)) return 66;
+    file->v->release(file);
     if (accepted_calls != 2 || rejected_calls != 2) return 58;
     if (disconnect.refs != 1 || rot->v->running(rot, disconnect_name) != 1) return 53;
     if (rot->v->publish(rot, 0, &disconnect, disconnect_name, &disconnect_cookie) ||

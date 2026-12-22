@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Apartment-local COM objects and cross-process STA item-moniker lookups.
+// Apartment-local COM objects and cross-process STA item/file moniker lookups.
 // The owner executes all callbacks. Only canonical names, tickets and
 // status codes cross the broker boundary.
 #ifdef _M_IX86
@@ -58,14 +58,20 @@ static RunningEntry *rot_find(uint32_t apt, uint32_t owner, LocalMoniker *name, 
 }
 // Use the same comparison key as mk_equal. Never truncate a name or
 // identify an object by a hash. Unsupported names stay apartment-local.
+static int rot_shareable(LocalMoniker *name) {
+    if (name->vt != mk_methods || name->len <= name->prefix) return 0;
+    u32 n = name->len - name->prefix;
+    return (name->kind == MK_ITEM && n <= 256) || (name->kind == MK_FILE && n <= 255);
+}
 static u32 rot_key(LocalMoniker *name, u32 op) {
-    u32 n;
-    if (name->vt != mk_methods || name->kind != MK_ITEM ||
-        !(n = name->len - name->prefix) || n > 256)
-        return op == 11 ? 1 : 0x800401e3;
+    if (!rot_shareable(name)) return op == 11 ? 1 : 0x800401e3;
+    // The broker compares counted bytes. A NUL cannot occur in a moniker
+    // string, so prefix file keys with it and keep existing item keys intact.
     uint16_t key[256];
-    for (u32 i = 0; i < n; ++i)
-        key[i] = mk_unit(name, name->prefix + i);
+    u32 n = 0;
+    if (name->kind == MK_FILE) key[n++] = 0;
+    for (u32 i = name->prefix; i < name->len; ++i)
+        key[n++] = mk_unit(name, i);
     return local_call(op, (uintptr_t)key, n * 2);
 }
 
@@ -399,8 +405,7 @@ static uint32_t API rot_register(RunningTable *t, uint32_t flags, Object *obj,
     int64_t now;
     GetSystemTimeAsFileTime(&now);
     int publish = 0;
-    if (apt && name->kind == MK_ITEM && name->len > name->prefix &&
-        name->len - name->prefix <= 256) {
+    if (apt && rot_shareable(name)) {
         Object *identity = NULL;
         hr = obj->vt->query(obj, &local_unknown, (void **)&identity);
         if (!hr && identity) {

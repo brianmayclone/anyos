@@ -11,7 +11,7 @@ def() {
 }
 def kernel32 ExitProcess@4 GetCurrentThreadId@0 GetTickCount@0 CreateProcessA@40 WaitForSingleObject@8 GetExitCodeProcess@8 CloseHandle@4
 def user32 PeekMessageW@20 TranslateMessage@4 DispatchMessageW@4
-def ole32 CoInitializeEx@8 CoUninitialize@0 CoGetClassObject@20 CoRegisterClassObject@20 CoRevokeClassObject@4 GetRunningObjectTable@8 CreateItemMoniker@12 CoDisconnectObject@8
+def ole32 CoInitializeEx@8 CoUninitialize@0 CoGetClassObject@20 CoRegisterClassObject@20 CoRevokeClassObject@4 GetRunningObjectTable@8 CreateItemMoniker@12 CreateFileMoniker@8 CoDisconnectObject@8
 for file in localtest localclient;do
  opts=
  if [ "$file" = localclient ]; then opts=-DCLIENT;fi
