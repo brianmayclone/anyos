@@ -77,6 +77,36 @@ fn fixture() -> Vec<u8> {
 }
 
 #[test]
+fn library_identity_follows_variable_strings() {
+    let mut b = fixture();
+    assert_eq!(sltg::library_id(&b), None); // null LIBID
+    let id = core::array::from_fn::<_, 16, _>(|i| i as u8);
+    let attrs = LIB + 12;
+    w(&mut b, attrs + 14, 0x1234);
+    w(&mut b, attrs + 16, 0x5678);
+    b[attrs + 18..attrs + 34].copy_from_slice(&id);
+    let expected = Some((id, 0x1234, 0x5678));
+    assert_eq!(sltg::library_id(&b), expected);
+    assert_eq!(sltg::library_summary(&b), Some((id, 0x1234, 0x5678, 1)));
+
+    // Vary all three strings, leaving the fixed attributes unaligned.
+    let strings = b"\x01\0x\x03\0doc\x05\0a.hlp";
+    let extra = strings.len() - 6;
+    b.splice(LIB + 6..attrs, strings.iter().copied());
+    let length = b.len() - LIB;
+    d(&mut b, 36, length as u32);
+    let jump = LIB + 112 + 46 + extra;
+    d(&mut b, jump, (jump + 4 - LIB) as u32);
+    assert_eq!(sltg::library_id(&b), expected);
+    assert_eq!(sltg::lookup(&b, &IID).unwrap().name, "ITest");
+    for len in 0..b.len() {
+        assert!(sltg::library_id(&b[..len]).is_none());
+    }
+    w(&mut b, LIB + 6, 0xfffe);
+    assert_eq!(sltg::library_id(&b), None);
+}
+
+#[test]
 fn dual_interface_preserves_abi() {
     let b = fixture();
     let t = sltg::lookup(&b, &IID).unwrap();

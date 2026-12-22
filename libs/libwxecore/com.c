@@ -722,6 +722,7 @@ uint32_t WIN(WriteClassStm, 8) WriteClassStm(ClassStream *stream, const Guid *id
 
 #ifdef _M_IX86
 #include "win32/com_stream.h"
+#include "win32/typeinfo.h"
 #endif
 
 uint32_t WIN(OleSaveToStream, 8) OleSaveToStream(Persist *obj, ClassStream *stream) {

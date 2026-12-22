@@ -90,6 +90,20 @@ struct Entry<'a> {
 struct Library<'a> {
     entries: Vec<Entry<'a>>,
     names: &'a [u8],
+    identity: ([u8; 16], u16, u16),
+}
+
+/// Return the library GUID in Windows byte order and its major/minor
+/// version. A null GUID cannot identify a registered type library.
+pub fn library_id(image: &[u8]) -> Option<([u8; 16], u16, u16)> {
+    let (id, major, minor, _) = library_summary(image)?;
+    Some((id, major, minor))
+}
+
+pub(crate) fn library_summary(image: &[u8]) -> Option<([u8; 16], u16, u16, u32)> {
+    let library = directory(image)?;
+    let (id, major, minor) = library.identity;
+    (id != [0; 16]).then_some((id, major, minor, library.entries.len() as u32))
 }
 
 impl<'a> Library<'a> {
@@ -149,9 +163,10 @@ fn directory(image: &[u8]) -> Option<Library<'_>> {
     for _ in 0..3 {
         string(&mut meta)?;
     }
-    if word(take(&mut meta, 34 + 64)?, 4)? != 1
-        || word(take(&mut meta, 2)?, 0)? as usize != blocks.len()
-    {
+    // The fixed library attributes follow three variable-length strings.
+    // The version words precede the GUID, followed by 64 reserved bytes.
+    let attrs = take(&mut meta, 34 + 64)?;
+    if word(attrs, 4)? != 1 || word(take(&mut meta, 2)?, 0)? as usize != blocks.len() {
         return None;
     }
     let mut entries = Vec::with_capacity(blocks.len());
@@ -184,7 +199,15 @@ fn directory(image: &[u8]) -> Option<Library<'_>> {
             _ => return None,
         }..,
     )?;
-    Some(Library { entries, names })
+    Some(Library {
+        entries,
+        names,
+        identity: (
+            attrs[18..34].try_into().ok()?,
+            word(attrs, 14)?,
+            word(attrs, 16)?,
+        ),
+    })
 }
 
 fn decode<'a>(

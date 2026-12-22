@@ -122,6 +122,12 @@ int wxe_automation_read(const void *iid, int server, void *target, unsigned capa
 #ifdef _M_IX86
 // Use only the currently loaded PE's TYPELIB resource. No registry lookup,
 // sibling files or peer-supplied metadata are allowed for direct STA calls.
+int wxe_type_metadata(const void *iid, void *target, unsigned capacity) {
+    unsigned len = 0;
+    const Byte *resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
+    return read_automation_metadata(iid, 12u, target, capacity, resource, len);
+}
+
 int wxe_automation_read_local(const void *iid, void *target, unsigned capacity) {
     if (!iid || !target || !capacity) return 0;
     unsigned len = 0;

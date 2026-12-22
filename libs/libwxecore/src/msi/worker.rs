@@ -372,8 +372,45 @@ fn session_search(db: super::Streams, line: &str, response: &mut Vec<u8>) -> Res
 // Resolve through the PE caller's registry view. Only the caller may open
 // the registered file. The server independently supplies its local type library.
 
+// Operation 12 consumes only the loaded PE's embedded SLTG resource. The
+// outer length is shared with operations 6/7/11. All sizes exclude framing.
+fn local_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
+    let (id, major, minor, count) = crate::sltg::library_summary(lib)?;
+    let mut payload = id.to_vec();
+    payload.extend_from_slice(&major.to_le_bytes());
+    payload.extend_from_slice(&minor.to_le_bytes());
+    if *iid == [0; 16] {
+        payload.extend_from_slice(&count.to_le_bytes());
+    } else {
+        let abi = crate::automation_abi::encode_sltg_local(iid, lib)?;
+        let shape = crate::sltg::lookup_local(lib, iid)?;
+        payload.extend_from_slice(&(abi.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&abi);
+        // lookup_local flattens inherited members and sorts them by slot.
+        // The ABI encoder has already verified a complete, contiguous table.
+        for (i, method) in shape.info.methods.iter().enumerate() {
+            if method.slot? as usize != shape.first as usize + i {
+                return None;
+            }
+            append_method_name(&mut payload, method.name)?;
+        }
+    }
+    Some(payload)
+}
+
+fn append_method_name(payload: &mut Vec<u8>, name: &str) -> Option<()> {
+    if name.is_empty() || !name.as_bytes().iter().all(u8::is_ascii_graphic)
+        || payload.len().checked_add(name.len())? >= 8192
+    {
+        return None;
+    }
+    payload.extend_from_slice(name.as_bytes());
+    payload.push(0);
+    Some(())
+}
+
 fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
-    // Operations 6 and 11 read a library directly. Operation 7 alone may
+    // Operations 6, 11 and 12 read a library directly. Operation 7 alone may
     // request a registered client file. No interface pointers cross this pipe.
     let server = op != 7;
     let mut iid = [0u8; 16];
@@ -431,7 +468,9 @@ fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
     } else {
         crate::typelib::resource(&data).ok_or(INVALID)?
     };
-    let abi = if op == 11 && lib.starts_with(b"SLTG") {
+    let abi = if op == 12 {
+        local_type_info(lib, &iid)
+    } else if op == 11 && lib.starts_with(b"SLTG") {
         crate::automation_abi::encode_sltg_local(&iid, lib)
     } else {
         let info = if lib.starts_with(b"MSFT") {
@@ -455,11 +494,11 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     receive(&mut header)?;
     let op = u16::from_le_bytes(header[..2].try_into().unwrap());
     let units = u16::from_le_bytes(header[2..4].try_into().unwrap()) as usize;
-    if units > 8192 || (op == 3 && units != 0) {
+    if units > 8192 || (matches!(op, 3 | 12) && units != 0) {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if matches!(op, 6 | 7 | 11) && units == 0 {
+    if matches!(op, 6 | 7 | 11 | 12) && units == 0 {
         return automation(response, size, op);
     }
     let drive = crate::config::WxeConfig::defaults().drive_c;
@@ -797,4 +836,17 @@ pub(crate) fn run() {
     if send(&status.to_le_bytes()).is_ok() && status == 0 {
         let _ = send(&response);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn type_info_names_fit_payload_with_terminators() {
+    let mut payload = vec![0; 8187];
+    for bad in ["", "A\0B", "A B", "é", "ABCDE"] {
+        assert!(append_method_name(&mut payload, bad).is_none());
+        assert_eq!(payload.len(), 8187);
+    }
+    assert_eq!(append_method_name(&mut payload, "Read"), Some(()));
+    assert_eq!(&payload[8187..], b"Read\0");
+    assert!(append_method_name(&mut payload, "x").is_none());
 }

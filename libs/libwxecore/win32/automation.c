@@ -6,8 +6,7 @@
 extern void *malloc(size_t);
 extern void free(void *);
 
-// Internal proxy metadata does not provide a public ITypeLib object.
-// Both ABIs report a failed lookup until that interface is available.
+// The PE32 loader can resolve the current image’s embedded library.
 u32 __stdcall LoadRegTypeLib(const void *id, u16 major, u16 minor, u32 locale, void **out) {
     (void)major;
     (void)minor;
@@ -15,7 +14,12 @@ u32 __stdcall LoadRegTypeLib(const void *id, u16 major, u16 minor, u32 locale, v
     if (!out) return 0x80070057u; // E_INVALIDARG
     *out = NULL;
     if (!id) return 0x80070057u;
+#ifdef _M_IX86
+    extern u32 wxe_load_type_library(const void *, u16, u16, void **);
+    return wxe_load_type_library(id, major, minor, out);
+#else
     return 0x8002801du; // TYPE_E_LIBNOTREGISTERED
+#endif
 }
 
 #ifdef _WIN64
