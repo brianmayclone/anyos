@@ -360,33 +360,9 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
             }
         }
         key if key.starts_with("__reactProps$") => {
-            let class_value = value.get_property("className");
-            let cls = match class_value {
-                JsValue::Undefined | JsValue::Null => String::new(),
-                _ => class_value.to_js_string(),
-            };
-            if !cls.is_empty() && cls != "undefined" {
-                mutations.push(DomMutation::SetAttribute {
-                    node_id,
-                    name: String::from("class"),
-                    value: cls.clone(),
-                });
-            }
-            if !cls.is_empty()
-                && cls != "undefined"
-                && debug_class_mutations_enabled()
-                && (debug_all_class_mutations_enabled()
-                    || cls.contains("max-w-7xl")
-                    || cls.contains("text-center")
-                    || cls.contains("relative mx-auto")
-                    || cls.contains("max-w-4xl"))
-            {
-                #[cfg(feature = "host")]
-                eprintln!(
-                    "[js-dom-debug] react props class nid={} value={}",
-                    node_id, cls
-                );
-            }
+            // React also stores unchanged props on every render. Replaying
+            // className here would discard classList updates from a child
+            // widget. Only actual attribute and className writes set classes.
             for (prop_name, attr_name) in [
                 ("src", "src"),
                 ("srcSet", "srcset"),
@@ -7303,6 +7279,19 @@ mod tests {
         for key in ["classes", "changed", "selectors", "collections", "methods", "scope", "isolated", "emptied"] {
             assert!(win.get_property(key).to_boolean(), "{key}");
         }
+    }
+
+    #[test]
+    fn component_metadata_does_not_replace_dynamic_classes() {
+        let mut dom = html::parse("<body><div class='container'></div></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const node = document.querySelector(".container");
+            node.classList.add("ready", "paused");
+            node.__reactProps$test = {className:"container"};
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        assert!(super::selector::find_first(&dom, "div.container.ready.paused").is_some());
     }
 
     #[test]
