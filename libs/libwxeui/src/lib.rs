@@ -717,18 +717,22 @@ impl Surface {
 }
 
 /// Some games show a monitor-sized WS_POPUP directly without a later
-/// SetWindowPos transition. Exclude tools, overlays and owned popups.
+/// SetWindowPos transition. Exclude tools, overlays, owned popups and
+/// windows requesting a border, dialog frame or system menu.
 pub fn desktop_popup(style: u32, extended: u32, owned: bool, position: u64,
                      size: (u32, u32), screen: (u32, u32)) -> bool {
     const WS_POPUP: u32 = 0x80000000;
     const WS_CHILD: u32 = 0x40000000;
+    const WS_BORDER: u32 = 0x00800000;
+    const WS_DLGFRAME: u32 = 0x00400000;
+    const WS_SYSMENU: u32 = 0x00080000;
     const WS_EX_NOACTIVATE: u32 = 0x08000000;
     const WS_EX_LAYERED: u32 = 0x80000;
     !owned && position == 0 && size == screen
         && style & (WS_POPUP | WS_CHILD) == WS_POPUP
+        && style & (WS_BORDER | WS_DLGFRAME | WS_SYSMENU) == 0
         && extended & (WS_EX_NOACTIVATE | WS_EX_LAYERED) == 0
         && task_visible(style, extended, owned)
-        && borderless_window(style, extended)
 }
 
 #[test]
@@ -737,6 +741,11 @@ fn desktop_popup_requires_exact_visible_root() {
     let popup = 0x80000000 | WS_VISIBLE;
     let check = |style, ex, owner, pos, size| desktop_popup(style, ex, owner, pos, size, full);
     assert!(check(popup, 0, false, 0, full));
+    // A monitor-sized WS_POPUPWINDOW is still a normal window after ShowWindow.
+    assert!(!check(0x90880000, 0, false, 0, full));
+    for frame in [0x800000, 0x400000, 0x80000] {
+        assert!(!check(popup | frame, 0, false, 0, full));
+    }
     assert!(!check(popup, 0, false, 1, full));
     assert!(!check(popup, 0, false, 0, (1024, 767)));
     assert!(!check(popup, 0x40000, true, 0, full));
