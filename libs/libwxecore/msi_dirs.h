@@ -297,7 +297,7 @@ static unsigned dir_walk(struct Database *db, const struct View *v, const struct
 // aliases. Descendants stay derived, so a later costing pass can move them.
 static unsigned dir_targets(struct Session *state, const Unit *name, const Unit *value,
                             struct Override **targets, unsigned *storage) {
-    struct Override *target = *find_override(&state->directories, name);
+    struct Override *target = *find_override(&state->props->directories, name);
     if (!target) return 267;
     const Unit *previous = target->text;
     while (*previous++)
@@ -306,8 +306,8 @@ static unsigned dir_targets(struct Session *state, const Unit *name, const Unit 
     if (!dir_absolute(value, &n)) return 267;
     unsigned slash = value[n - 1] != '\\';
     if (n + slash >= DIR_PATH) return 267;
-    *storage = state->storage;
-    for (struct Override *dir = state->directories; dir; dir = dir->next) {
+    *storage = state->props->storage;
+    for (struct Override *dir = state->props->directories; dir; dir = dir->next) {
         unsigned key = 0;
         while (dir->text[key]) ++key;
         if (compare(previous, dir->text + key + 1)) continue;
@@ -360,7 +360,7 @@ static unsigned resolve_cost_directories(unsigned session, unsigned db, struct D
         result = finish(0);
         goto done;
     }
-    struct Stream properties = s->session->properties;
+    struct Stream properties = s->session->props->defaults;
     if (!open_table(package, view, L"Directory") || view->fields != 3 ||
         !view->rows || view->rows > DIR_MAX ||
         !cost_column(package, view, 0, L"Directory", 2, 1) ||
@@ -384,12 +384,12 @@ static unsigned resolve_cost_directories(unsigned session, unsigned db, struct D
     if (!result) {
         lock_slots();
         s = lookup(session, SESSION);
-        if (!s || !s->action_running || s->session->revision != props.revision) {
+        if (!s || !s->action_running || s->session->props->revision != props.revision) {
             result = 170;
         } else {
             // All validation and allocation has succeeded. Publish properties
             // and the complete resolved hierarchy under the same lock.
-            if (targets) s->session->storage = storage;
+            if (targets) s->session->props->storage = storage;
             while (targets) {
                 struct Override *p = targets;
                 targets = p->next;
@@ -399,10 +399,10 @@ static unsigned resolve_cost_directories(unsigned session, unsigned db, struct D
                 *link = p;
                 discard(replaced);
             }
-            struct Override *old = s->session->directories;
-            s->session->directories = pending;
+            struct Override *old = s->session->props->directories;
+            s->session->props->directories = pending;
             pending = old;
-            ++s->session->revision;
+            ++s->session->props->revision;
         }
         finish(0);
     }

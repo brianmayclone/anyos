@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Package-backed MSI sessions. Property changes never alter the source
-// database and remain private to one live installation handle.
+// database. Immediate actions share changes within one installation.
 struct Override {
     struct Override *next;
     unsigned units;
@@ -13,14 +13,35 @@ struct ActionModule {
     unsigned refs;
     Unit source[128];
 };
-struct Session {
-    struct ActionModule *modules;
-    struct Stream properties;
+// Every independently opened package and deferred action has its own map.
+// Immediate actions can exchange properties through distinct session handles.
+// The slot lock protects reads, edits and snapshot revisions. The last handle
+// can be released on either thread after leaving that lock.
+struct PropertyMap {
+    unsigned refs, storage, revision;
+    struct Stream defaults;
     struct Override *changes, *directories;
-    struct CostPlan *cost;
     Unit *source_file;
-    unsigned storage, revision, script_mode, invoked;
 };
+struct Session {
+    struct PropertyMap *props;
+    struct ActionModule *modules;
+    struct CostPlan *cost;
+    unsigned script_mode, invoked;
+};
+
+static struct Session *new_session(void) {
+    struct Session *session = allocate(sizeof(*session));
+    if (session) {
+        session->props = allocate(sizeof(*session->props));
+        if (!session->props) {
+            discard(session);
+            return NULL;
+        }
+        session->props->refs = 1;
+    }
+    return session;
+}
 static void free_overrides(struct Override *head) {
     while (head) {
         struct Override *next = head->next;
@@ -44,31 +65,21 @@ static void release_session(struct Session *session) {
         session->modules = module->next;
         release_module(module);
     }
-    free_overrides(session->changes);
-    free_overrides(session->directories);
+    struct PropertyMap *map = session->props;
+    if (map && !__atomic_sub_fetch(&map->refs, 1, __ATOMIC_ACQ_REL)) {
+        free_overrides(map->changes);
+        free_overrides(map->directories);
+        discard(map->source_file);
+        discard(map->defaults.p);
+        discard(map);
+    }
     discard(session->cost);
-    discard(session->source_file);
-    discard(session->properties.p);
     discard(session);
 }
 
 #ifdef _M_IX86
-static int clone_overrides(struct Override **out, const struct Override *node) {
-    for (; node; node = node->next) {
-        struct Override *copy = allocate(sizeof(*copy) + node->units * sizeof(Unit));
-        if (!copy) return 0;
-        copy->units = node->units;
-        for (unsigned i = 0; i < node->units; ++i)
-            copy->text[i] = node->text[i];
-        *out = copy;
-        out = &copy->next;
-    }
-    return 1;
-}
-
-// Publish a busy child handle under the same lock as the property snapshot.
-// Share the decoded database (including any file cursor), never mutable
-// session state. The action holds its own reference to the selected DLL.
+// The originating action pins the database and property map until the
+// child owns both references. Only the child handle remains busy after launch.
 static unsigned async_session(unsigned parent) {
     struct Session *child = allocate(sizeof(*child));
     if (!child) return 0;
@@ -76,26 +87,11 @@ static unsigned async_session(unsigned parent) {
     lock_slots();
     struct Slot *slot = lookup(parent, SESSION);
     if (!slot || !slot->action_running || slot->session->script_mode) goto done;
-    const struct Session *src = slot->session;
-    child->properties.n = src->properties.n;
-    child->properties.p = allocate(src->properties.n);
-    if (!child->properties.p) goto done;
-    for (unsigned i = 0; i < src->properties.n; ++i)
-        child->properties.p[i] = src->properties.p[i];
-    if (!clone_overrides(&child->changes, src->changes) ||
-        !clone_overrides(&child->directories, src->directories)) goto done;
-    child->storage = src->storage;
-    if (src->source_file) {
-        unsigned n = 0;
-        while (src->source_file[n]) ++n;
-        child->source_file = allocate((n + 1) * sizeof(Unit));
-        if (!child->source_file) goto done;
-        for (unsigned i = 0; i <= n; ++i)
-            child->source_file[i] = src->source_file[i];
-    }
     handle = add_slot(SESSION, slot->db, NULL, 0);
     if (handle) {
         struct Slot *s = lookup(handle, SESSION);
+        child->props = slot->session->props;
+        __atomic_add_fetch(&child->props->refs, 1, __ATOMIC_RELAXED);
         s->session = child;
         s->action_running = 1;
         s->owner = 0; // Claimed by the new thread before entering the DLL.
@@ -111,12 +107,12 @@ done:
 // deferred sessions own separate properties and DLL state. Serialize the
 // Property stream read with other users of the same file cursor.
 static unsigned open_decoded_session(struct Database *db, unsigned *out) {
-    struct Session *session = allocate(sizeof(*session));
+    struct Session *session = new_session();
     if (!session)
         return NO_MEMORY;
     lock_slots();
-    if (!stream(db, L"Property", &session->properties) || !session->properties.n ||
-        session->properties.n % 4 || session->properties.n > 65536 * 4) {
+    if (!stream(db, L"Property", &session->props->defaults) || !session->props->defaults.n ||
+        session->props->defaults.n % 4 || session->props->defaults.n > 65536 * 4) {
         release_session(session);
         return finish(OPEN_FAILED);
     }
@@ -163,7 +159,7 @@ unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     if (!s || !n || n >= 32768)
         discard(path);
     else
-        s->session->source_file = path;
+        s->session->props->source_file = path;
     *out = handle;
     return finish(s ? 0 : BAD_HANDLE);
 }
@@ -193,7 +189,7 @@ static struct Override **find_override(struct Override **node, const Unit *name)
 }
 
 static struct Override **find_change(struct Session *session, const Unit *name) {
-    return find_override(&session->changes, name);
+    return find_override(&session->props->changes, name);
 }
 
 unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *value) {
@@ -215,7 +211,7 @@ unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *valu
     struct Override **link = find_change(session, name);
     struct Override *old = *link;
     unsigned units = key + len + 2;
-    unsigned total = session->storage + units - (old ? old->units : 0);
+    unsigned total = session->props->storage + units - (old ? old->units : 0);
     if (total > LIMIT / 2)
         return finish(NO_MEMORY);
     struct Override *change = allocate(sizeof(*change) + units * sizeof(Unit));
@@ -229,8 +225,8 @@ unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *valu
     // An empty override hides any default supplied by the Property table.
     change->next = old ? old->next : NULL;
     *link = change;
-    session->storage = total;
-    ++session->revision;
+    session->props->storage = total;
+    ++session->props->revision;
     discard(old);
     return finish(0);
 }
@@ -318,7 +314,7 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
         return finish(copy(session_admin() ? L"1" : L"", out, size) ? 0 : MORE_DATA);
     struct Override *change = *find_change(session, name);
     if (!change)
-        change = *find_override(&session->directories, name);
+        change = *find_override(&session->props->directories, name);
     const Unit *value = L"";
     Unit *buffer = NULL;
     Unit directory[260];
@@ -327,13 +323,13 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
         value = change->text;
         while (*value++)
             ;
-    } else if (session->source_file && same_property(name, L"OriginalDatabase")) {
-        value = session->source_file;
+    } else if (session->props->source_file && same_property(name, L"OriginalDatabase")) {
+        value = session->props->source_file;
     } else if (standard) {
         value = standard;
     } else {
         struct Database *db = s->db;
-        struct Stream table = session->properties;
+        struct Stream table = session->props->defaults;
         for (unsigned i = 0; i < table.n / 2; i += 2) {
             if (!matches(db, u16(table.p + i), name))
                 continue;
@@ -387,7 +383,7 @@ unsigned API MsiGetTargetPathW(unsigned handle, const Unit *name, Unit *out, uns
         return finish(BAD_HANDLE);
     if (s->session->script_mode)
         return finish(1627);
-    struct Override *dir = *find_override(&s->session->directories, name);
+    struct Override *dir = *find_override(&s->session->props->directories, name);
     if (!dir)
         return finish(267); // ERROR_DIRECTORY
     const Unit *path = dir->text;

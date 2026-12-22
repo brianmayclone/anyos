@@ -250,7 +250,7 @@ int API MsiEvaluateConditionW(unsigned session, const Unit *text) {
     struct Slot *s = lookup(session, SESSION);
     if (!s || s->session->script_mode)
         return (int)finish(COND_ERROR);
-    unsigned revision = s->session->revision;
+    unsigned revision = s->session->props->revision;
     finish(0);
     if (!text)
         return COND_NONE;
@@ -266,7 +266,7 @@ int API MsiEvaluateConditionW(unsigned session, const Unit *text) {
         return COND_ERROR;
     lock_slots();
     s = lookup(session, SESSION);
-    return (int)finish(s && s->session->revision == revision ? result : COND_ERROR);
+    return (int)finish(s && s->session->props->revision == revision ? result : COND_ERROR);
 }
 
 int API MsiEvaluateConditionA(unsigned session, const char *text) {

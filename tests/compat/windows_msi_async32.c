@@ -41,19 +41,19 @@ static int flag(unsigned session, W expected) {
 
 unsigned __stdcall Server(unsigned session) {
     if (!flag(session, '1') || MsiSetPropertyW(session, L"PUBLIC_FLAG", L"S"))
-        return fail("async32: server snapshot failed\n");
+        return fail("async32: initial server property failed\n");
     server_tid = GetCurrentThreadId();
     server_handle = session;
     __atomic_store_n(&phase, READY, __ATOMIC_RELEASE);
-    if (!wait_for(ACK) || !flag(session, 'S'))
-        return fail("async32: no client acknowledgement or property collision\n");
+    if (!wait_for(ACK) || !flag(session, 'C'))
+        return fail("async32: client property not visible to server\n");
     __atomic_store_n(&phase, DONE, __ATOMIC_RELEASE);
     return 1603; // Type 193 must ignore this return value.
 }
 
 unsigned __stdcall Client(unsigned session) {
     if (!wait_for(READY) || !server_tid || server_tid == GetCurrentThreadId() ||
-        session == server_handle || !flag(session, '1') ||
+        session == server_handle || !flag(session, 'S') ||
         MsiSetPropertyW(session, L"PUBLIC_FLAG", L"C"))
         return fail("async32: client handshake failed\n");
     client_handle = session;

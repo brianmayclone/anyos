@@ -397,7 +397,7 @@ static unsigned resolve_source(unsigned session, const Unit *file) {
 static unsigned validate_ui_action(unsigned session, unsigned db, struct Database *package,
                                    struct Session *state, const Unit *name) {
     if (same_property(name, L"ResolveSource"))
-        return resolve_source(session, state->source_file);
+        return resolve_source(session, state->props->source_file);
     if (same_property(name, L"CostInitialize"))
         return cost_initialize(session, package, state);
     if (same_property(name, L"FileCost") || same_property(name, L"CostFinalize")) {

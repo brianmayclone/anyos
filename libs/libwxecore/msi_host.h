@@ -13,13 +13,13 @@ static unsigned snapshot_changes(unsigned h, struct PropertyBlock *block) {
     if (!slot)
         return finish(BAD_HANDLE);
     const struct Session *session = slot->session;
-    block->revision = session->revision;
-    block->units = session->storage;
+    block->revision = session->props->revision;
+    block->units = session->props->storage;
     block->text = allocate((block->units + 1) * sizeof(Unit));
     if (!block->text)
         return finish(NO_MEMORY);
     unsigned offset = 0;
-    for (struct Override *p = session->changes; p; p = p->next)
+    for (struct Override *p = session->props->changes; p; p = p->next)
         for (unsigned j = 0; j < p->units; ++j)
             block->text[offset++] = p->text[j];
     return finish(0);
@@ -67,14 +67,14 @@ static unsigned receive_changes(unsigned h, unsigned fd, unsigned units, unsigne
     if (!error) {
         lock_slots();
         struct Slot *slot = lookup(h, SESSION);
-        if (!slot || slot->session->revision != revision)
+        if (!slot || slot->session->props->revision != revision)
             error = 170;
         else {
-            struct Override *old = slot->session->changes;
-            slot->session->changes = head;
+            struct Override *old = slot->session->props->changes;
+            slot->session->props->changes = head;
             head = old;
-            slot->session->storage = units;
-            ++slot->session->revision;
+            slot->session->props->storage = units;
+            ++slot->session->props->revision;
         }
         finish(0);
     }

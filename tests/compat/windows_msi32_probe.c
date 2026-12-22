@@ -121,14 +121,14 @@ static void reset(const unsigned *response, unsigned size) {
     made = offset = reads = length = pipes = closed = 0;
 }
 
-#define CHECK(c) do { if (!(c)) return __LINE__; } while (0)
+#define CHECK(c) do { if (!(c)) return 1 + (__LINE__ - 1) % 255; } while (0)
 #define PACKAGE "C:\\test\x80.msi"
 static unsigned API server(unsigned handle) {
     unsigned n = 8;
     Unit value[8];
     CHECK(current == 2 && !unloaded && FlsGetValue(action_slot) == (void *)handle);
     CHECK(lookup(handle, SESSION)->owner == 2 && MsiCloseHandle(handle) == 170);
-    CHECK(!MsiGetPropertyW(handle, L"Flag", value, &n) && !compare(value, L"before"));
+    CHECK(!MsiGetPropertyW(handle, L"Flag", value, &n) && !compare(value, L"client"));
     CHECK(!MsiSetPropertyW(handle, L"Flag", L"server"));
     CHECK(MsiGetActiveDatabase(handle)); // Thread cleanup must reclaim this handle.
     return 1603; // Continue ignores the result.
@@ -138,14 +138,14 @@ static int async_test(int parent_first) {
     reset(NULL, 0);
     unloaded = 0;
     struct Database *db = allocate(sizeof(*db));
-    struct Session *state = allocate(sizeof(*state));
+    struct Session *state = new_session();
     struct ActionModule *module = allocate(sizeof(*module));
     CHECK(db && state && module);
     module->module = 42;
     module->refs = 1;
     state->modules = module;
-    state->properties.n = 4;
-    state->properties.p = allocate(4);
+    state->props->defaults.n = 4;
+    state->props->defaults.p = allocate(4);
     unsigned parent = add_slot(SESSION, db, NULL, 0);
     struct Slot *slot = lookup(parent, SESSION);
     slot->session = state;
@@ -155,16 +155,25 @@ static int async_test(int parent_first) {
     fail_start = 1;
     CHECK(start_async(parent, module, server) == ACTION_FAILED);
     fail_start = 0;
-    CHECK(!pending && module->refs == 1 && db->refs == 1 && live == baseline);
-    fail_alloc = made + 4; // Fail while copying the override list.
+    CHECK(!pending && module->refs == 1 && db->refs == 1 && state->props->refs == 1 && live == baseline);
+    fail_alloc = made + 2; // Fail while allocating the child session.
     CHECK(start_async(parent, module, server) == NO_MEMORY);
     fail_alloc = 0;
-    CHECK(!pending && module->refs == 1 && db->refs == 1 && live == baseline);
+    CHECK(!pending && module->refs == 1 && db->refs == 1 && state->props->refs == 1 && live == baseline);
     CHECK(!start_async(parent, module, server));
     slot->action_running = 0;
     CHECK(pending && module->refs == 2 && db->refs == 2 && closed == (1u << 7));
+    CHECK(state->props->refs == 2);
     CHECK(!MsiSetPropertyW(parent, L"Flag", L"client"));
     if (parent_first) CHECK(!MsiCloseHandle(parent) && !unloaded);
+    // A separate installation, even on the same decoded database and
+    // potentially reusing the parent's slot, must not share overrides.
+    unsigned other = add_slot(SESSION, db, NULL, 0);
+    CHECK(other && other != parent);
+    struct Session *independent = new_session();
+    CHECK(independent);
+    lookup(other, SESSION)->session = independent;
+    CHECK(!MsiSetPropertyW(other, L"Flag", L"private"));
     current = 2;
     CHECK(pending(pending_arg) == 1603);
     pending = NULL;
@@ -176,11 +185,16 @@ static int async_test(int parent_first) {
     }
     current = 1;
     CHECK(fls_used == (1u << action_slot));
+    unsigned size = 8;
+    Unit text[8];
+    CHECK(!MsiGetPropertyW(other, L"Flag", text, &size) && !compare(text, L"private"));
+    CHECK(!MsiCloseHandle(other));
     if (!parent_first) {
         unsigned n = 8;
         Unit value[8];
         CHECK(!unloaded && module->refs == 1 && db->refs == 1);
-        CHECK(!MsiGetPropertyW(parent, L"Flag", value, &n) && !compare(value, L"client"));
+        CHECK(state->props->refs == 1 && state->props->revision == 3);
+        CHECK(!MsiGetPropertyW(parent, L"Flag", value, &n) && !compare(value, L"server"));
         CHECK(!MsiCloseHandle(parent));
     }
     CHECK(unloaded == 1 && !live);

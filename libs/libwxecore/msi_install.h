@@ -158,7 +158,7 @@ static int session_range(unsigned input, unsigned output, unsigned session,
         return 0;
     lock_slots();
     struct Slot *slot = lookup(session, SESSION);
-    if (!slot || !slot->action_running || slot->session->revision != revision ||
+    if (!slot || !slot->action_running || slot->session->props->revision != revision ||
         at > slot->db->size || size > slot->db->size - at)
         return finish(0);
     const struct Database *db = slot->db;

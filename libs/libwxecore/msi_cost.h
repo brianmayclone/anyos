@@ -81,8 +81,8 @@ static unsigned cost_initialize(unsigned handle, struct Database *db, struct Ses
     lock_slots();
     discard(state->cost);
     state->cost = plan;
-    free_overrides(state->directories);
-    state->directories = NULL;
+    free_overrides(state->props->directories);
+    state->props->directories = NULL;
     return finish(0);
 }
 
