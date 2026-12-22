@@ -2513,7 +2513,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let needs_mode = if nr == DISPLAY_CAPS {
             matches!(arg as u32, 4 | 6 | 8 | 10 | 117 | 118)
         } else {
-            matches!(arg as u32, 0 | 1 | 78..=80)
+            matches!(arg as u32, 0 | 1 | 16 | 17 | 78..=80)
         };
         let screen = if needs_mode { screen_size().unwrap_or_default() } else { (0, 0) };
         let display = s.metrics(screen);

@@ -36,6 +36,10 @@ impl DisplayMetrics {
             return 0;
         }
         let base = match index {
+            // Maximized client area on our single display. The outer resize
+            // frame extends beyond the desktop, the caption occupies client space.
+            16 => return self.screen.0, // SM_CXFULLSCREEN
+            17 => return self.screen.1.saturating_sub(self.metric(4, dpi)), // SM_CYFULLSCREEN
             0 | 78 => return self.screen.0, // SM_CXSCREEN, SM_CXVIRTUALSCREEN
             1 | 79 => return self.screen.1,
             80 => return (self.screen.0 != 0 && self.screen.1 != 0) as u32,
@@ -171,6 +175,16 @@ mod tests {
             None
         );
     }
+    #[test]
+    fn maximized_client_uses_virtual_screen_and_scaled_caption() {
+        let d = DisplayMetrics::new((1024, 768), 100, 100);
+        assert_eq!((d.metric(16, 96), d.metric(17, 96)), (1024, 745));
+        let d = DisplayMetrics::new((2048, 1536), 200, 100);
+        assert_eq!((d.metric(16, 96), d.metric(17, 96)), (1024, 745));
+        assert_eq!(d.metric(17, 192), 722);
+        assert_eq!(DisplayMetrics::new((0, 0), 100, 100).metric(17, 96), 0);
+    }
+
     #[test]
     fn one_scale_for_the_window_and_the_display_context() {
         for percent in (100..=300).step_by(25) {
