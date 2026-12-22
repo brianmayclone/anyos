@@ -25,7 +25,7 @@ fn now() -> u64 {
     pit::elapsed_100ns() / 10_000
 }
 
-const NAME: &str = "Intel AX201";
+const NAME: &str = "Intel Wi-Fi 6";
 const MAX: usize = 64;
 // Consecutive unacknowledged frames, each already retried by the radio.
 const UNANSWERED: u32 = 48;
@@ -131,7 +131,7 @@ fn run(
     rings.rescan(bus, Some(bss.bssid))?;
     super::drain(bus, rings, None)?;
     if DATA.lock().active != Some(id) {
-        return ended("AX201 connection cancelled");
+        return ended("Intel WLAN connection cancelled");
     }
     if !rings.selected_profile(
         bss.bssid,
@@ -139,7 +139,7 @@ fn run(
         &bss.ssid[..bss.ssid_len],
         bss.security,
     ) {
-        return ended("AX201 selected AP or security changed");
+        return ended("Intel WLAN selected AP or security changed");
     }
     rings.prepare_station(
         bus,
@@ -157,12 +157,12 @@ fn run(
         &bss,
         &rings
             .advertisement()
-            .ok_or("AX201 selected beacon unavailable")?,
+            .ok_or("Intel WLAN selected beacon unavailable")?,
         &credential,
         nonce,
         now(),
     ) else {
-        return ended("AX201 station profile rejected");
+        return ended("Intel WLAN station profile rejected");
     };
     drop(credential);
     let mut confirm = false;
@@ -174,10 +174,10 @@ fn run(
     let mut submitted = clock;
     loop {
         if DATA.lock().active != Some(id) {
-            return ended("AX201 connection ended");
+            return ended("Intel WLAN connection ended");
         }
         if !online && elapsed(clock, 15000) {
-            return ended("AX201 association timeout");
+            return ended("Intel WLAN association timeout");
         }
         let mut lost = false;
         rings.pump(bus, |frame, _, ch| {
@@ -204,11 +204,11 @@ fn run(
             }
         })?;
         if lost || !station.tick(now()) {
-            return ended("AX201 AP disconnected or changed");
+            return ended("Intel WLAN AP disconnected or changed");
         }
         if rings.busy() {
             if elapsed(submitted, 1500) {
-                return Err("AX201 TX timeout");
+                return Err("Intel WLAN TX timeout");
             }
             pause(1);
             continue;
@@ -219,16 +219,16 @@ fn run(
         if let Some(delivered) = rings.delivered() {
             unanswered = if delivered { 0 } else { unanswered + 1 };
             if unanswered >= UNANSWERED {
-                return ended("AX201 AP no longer answers");
+                return ended("Intel WLAN AP no longer answers");
             }
             match handshake.take() {
                 Some((_, 0)) if !delivered => {
-                    return ended("AX201 AP did not acknowledge the handshake")
+                    return ended("Intel WLAN AP did not acknowledge the handshake")
                 }
                 Some((frame, left)) if !delivered => {
                     let q = DATA.lock();
                     if q.active != Some(id) {
-                        return ended("AX201 connection cancelled");
+                        return ended("Intel WLAN connection cancelled");
                     }
                     rings.transmit(bus, &frame)?;
                     drop(q);
@@ -247,7 +247,7 @@ fn run(
             {
                 let mut q = DATA.lock();
                 if q.active != Some(id) {
-                    return ended("AX201 cancelled before link");
+                    return ended("Intel WLAN cancelled before link");
                 }
                 q.online = true;
             }
@@ -257,13 +257,13 @@ fn run(
             }
             wifi::port_authorized(id, bss.bssid, bss.security);
             if !wifi::is_connected() {
-                return ended("AX201 connection superseded");
+                return ended("Intel WLAN connection superseded");
             }
             online = true;
         }
         let mut q = DATA.lock();
         if q.active != Some(id) {
-            return ended("AX201 connection cancelled");
+            return ended("Intel WLAN connection cancelled");
         }
         match station.next() {
             Some(Event::Associate(frame)) => {
@@ -283,10 +283,10 @@ fn run(
                 drop(q);
                 let frame = station
                     .transmit(&packet)
-                    .ok_or("AX201 invalid Ethernet packet")?;
+                    .ok_or("Intel WLAN invalid Ethernet packet")?;
                 let _guard = DATA.lock();
                 if _guard.active != Some(id) {
-                    return ended("AX201 connection cancelled");
+                    return ended("Intel WLAN connection cancelled");
                 }
                 rings.transmit(bus, &frame)?;
             }
@@ -307,7 +307,7 @@ pub(super) fn connect(
 ) -> Result<()> {
     if !network::try_register_wifi(Box::new(Card(local))) {
         cancel(id);
-        return Err("AX201 Wi-Fi data slot occupied");
+        return Err("Intel WLAN Wi-Fi data slot occupied");
     }
     let result = run(bus, rings, id, bss, local, info, board, credential);
     cancel(id);
@@ -324,7 +324,7 @@ pub(super) fn connect(
     q.rx.clear();
     q.tx.clear();
     if pending && result.is_ok() {
-        return Err("AX201 interface switch pending");
+        return Err("Intel WLAN interface switch pending");
     }
     result
 }

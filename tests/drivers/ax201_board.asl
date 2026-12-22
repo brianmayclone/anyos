@@ -24,6 +24,14 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "QUZTEST", 1) {
                 Name (PPAG, Package () { One, Package () { 7, One } })
                 Name (WTAS, Package () { Zero, Package () { 7, One } })
             }
+            Device (RP01) {
+                Name (_ADR, 0x001C0000)
+                Device (PXSX) {
+                    Name (_ADR, Zero)
+                    Name (WRDS, Package () { Zero, Package () { 7, One,
+                        60,61,62,63,64,65,66,67,68,69 } })
+                }
+            }
             Device (OFFD) {
                 Name (_ADR, 0x00140005)
                 Name (WRDS, Package () { Zero, Package () { 7, Zero, 10,11,12,13,14,15,16,17,18,19 } })

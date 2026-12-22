@@ -53,7 +53,7 @@ pub(crate) fn ax201_reason() -> Option<&'static str> {
     if let Some(reason) = *AX201_REASON.lock() {
         return Some(reason);
     }
-    let radio = RADIOS.lock().iter().find(|r| r.candidate.quz_0074() && r.phase == 6).copied()?;
+    let radio = RADIOS.lock().iter().find(|r| r.candidate.station() && r.phase == 6).copied()?;
     ax200_pci::board(&radio).err()
 }
 fn failure(why: &'static str) {
@@ -111,7 +111,7 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
         Family::Ax210 => 210,
         Family::Ax211 => 211,
     };
-    let received = if model == 201 && radio.phase == 6 {
+    let received = if radio.candidate.station() && radio.phase == 6 {
         BOOT_BEACONS.load(Ordering::Acquire).min(511)
     } else {
         0
@@ -147,7 +147,7 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     match identify(p) {
         Ok(radio) => RADIOS.lock().push(radio),
         Err(why) => {
-            if p.device_id == 0x02f0 {
+            if matches!(p.device_id, 0x02f0 | 0x06f0 | 0x2723) {
                 failure(why)
             }
             crate::serial_verbose_println!(
@@ -172,7 +172,7 @@ fn load_image(family: Family) -> preflight::Result<Vec<u8>> {
 
 fn check_image(
     radio: &Radio,
-    ax201: bool,
+    station: bool,
     client: bool,
     acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
 ) -> preflight::Result<()> {
@@ -187,7 +187,7 @@ fn check_image(
 
     let newer = matches!(family, Family::Ax210 | Family::Ax211)
         && option_env!("ANYOS_IWL_GEN3_DIAGNOSTIC") == Some("1");
-    if ax200 || ax201 || newer {
+    if ax200 || station || newer {
         let sections = plan
             .sections
             .as_ref()
@@ -203,16 +203,16 @@ fn check_image(
         } else {
             None
         };
-        if ax201 {
+        if station {
             if let Err(why) = ax200_pci::start_scan(radio, acpi, sections, client) {
                 failure(why);
-                crate::serial_println!("Intel AX201: scan worker unavailable: {}", why);
+                crate::serial_println!("Intel WLAN: scan worker unavailable: {}", why);
             }
             return Ok(());
         }
         match ax200_pci::run(radio, acpi, sections, extra) {
             Ok(Some(info))=>crate::serial_println!(
-                "Intel AX201: firmware ALIVE, INIT_COMPLETE, NVM {} channels {} chains {}/{}, diagnostic stopped",
+                "Intel WLAN: firmware ALIVE, INIT_COMPLETE, NVM {} channels {} chains {}/{}, diagnostic stopped",
                 info.version,info.channels,info.tx,info.rx
             ),
             Ok(None) => crate::serial_println!(
@@ -258,17 +258,14 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
     for (i, radio) in snapshot.iter().enumerate() {
         let family = radio.family;
         let filename = family.file().0;
-        let scan = radio.candidate.quz_0074() && requested;
-        if family == Family::Ax201 && requested {
+        let scan = radio.candidate.station() && requested;
+        if scan {
             phase(radio.location, 1);
-            if !scan {
-                failure("AX201 requires QuZ-HR board 0074")
-            }
         }
         match check_image(radio, scan, client, acpi) {
             Ok(()) => RADIOS.lock()[i].checked = true,
             Err(why) => {
-                if family == Family::Ax201 {
+                if radio.candidate.station() {
                     failure(why)
                 }
                 crate::serial_println!(

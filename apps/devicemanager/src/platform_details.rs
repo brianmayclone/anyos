@@ -4,13 +4,20 @@ use alloc::format;
 use anyos_std::{fs, sys::PciDeviceInfo};
 use libgpu::adapters;
 
+/// Boards that pair the integrated Comet Lake controller with an AX201.
+fn ax201(p: &PciDeviceInfo) -> bool {
+    matches!((p.product, p.subsystem), (0x02f0 | 0x06f0, Some([0x8086,
+        0x0070 | 0x0074 | 0x6074 | 0x0078 | 0x007c | 0x0310 | 0x2074 | 0x4070])))
+}
+
 pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
     Some(match (p.vendor, p.product) {
         (0x8086, 0x9b41) => "Intel UHD Graphics",
         (0x10de, 0x1d34) => "NVIDIA Quadro P520",
         (0x10ec, 0x522a) => "Realtek RTS522A SD",
         (0x8086, 0x15bf) => "Intel JHL6240 Thunderbolt 3",
-        (0x8086, 0x02f0) if p.subsystem == Some([0x8086, 0x0074]) => "Intel Wi-Fi 6 AX201",
+        (0x8086, 0x2723) => "Intel Wi-Fi 6 AX200",
+        (0x8086, 0x02f0 | 0x06f0) if ax201(p) => "Intel Wi-Fi 6 AX201",
         (0x8086, 0x0d4f) => "Intel Ethernet I219-V",
         (0x8086, 0x02ef | 0x51ef) => "Intel PCH Shared SRAM",
         (0x8086, 0x02e0 | 0x51e0) => "Intel Management Engine Interface",
@@ -24,14 +31,15 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
 }
 
 pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
-    if (p.vendor, p.product, p.subsystem) == (0x8086, 0x02f0, Some([0x8086, 0x0074])) {
+    if p.vendor == 0x8086 && (p.product == 0x2723 || ax201(p)) {
+        let model = if p.product == 0x2723 { 200 } else { 201 };
         use anyos_std::net;
         let mut buf = [0; 192];
         if let Some(reason) = net::wifi_ax201_reason(&mut buf) {
             d.add(t("Last error", "Letzter Fehler"), reason);
         }
         if let Some((_, checked, blocked, phase, beacons)) = (0..8)
-            .map_while(net::wifi_intel_status).find(|s| s.0 == 201)
+            .map_while(net::wifi_intel_status).find(|s| s.0 == model)
         {
             d.add(t("Firmware file", "Firmwaredatei"), if checked {
                 t("Verified", "Geprüft")
@@ -48,14 +56,14 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
             if phase == 6 {
                 d.add(t("Initial beacons", "Erste Beacons"), format!("{}{}", beacons, if beacons == 511 { "+" } else { "" }));
             }
-            d.add(t("AX201 test", "AX201-Test"), match phase {
+            d.add(t("Radio startup", "Funkstart"), match phase {
                 0 => t("Off", "Aus"),
                 1 => t("Hardware checks", "Hardwareprüfung"),
                 2 => t("Firmware startup", "Firmwarestart"),
                 3 => t("Read NVM", "NVM lesen"),
                 4 => t("Scan pending", "Suche ausstehend"),
                 5 => t("Scan failed", "Suche fehlgeschlagen"),
-                6 => t("Scan only", "Nur Netzsuche"),
+                6 => t("Running", "Läuft"),
                 _ => t("Unknown", "Unbekannt"),
             });
         }

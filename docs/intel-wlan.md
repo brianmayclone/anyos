@@ -8,7 +8,7 @@ client test below requires explicit selection and physical validation.
 | PCI vendor and device | MAC family | RF family | Packaged file | CPU sections | Paging data |
 | --- | --- | --- | --- | --- | --- |
 | 8086:2723 AX200 | 0x34 | 0x10a | iwlwifi-cc-a0-77.ucode | 14 + 15 | 585728 bytes |
-| 8086:02f0 AX201 candidates | 0x35 | 0x10a | iwlwifi-QuZ-a0-hr-b0-77.ucode | 14 + 15 | 618496 bytes |
+| 8086:02f0 and 06f0 AX201 candidates | 0x35 | 0x10a | iwlwifi-QuZ-a0-hr-b0-77.ucode | 14 + 15 | 618496 bytes |
 | 8086:2526 AC 9260 | 0x32 | 0x105 | iwlwifi-9260-th-b0-jf-b0-46.ucode | 4 + 4 | 241664 bytes |
 | 8086:2725 AX210 | 0x42 | 0x10d | iwlwifi-ty-a0-gf-a0-77.ucode | 15 + 16 | 720896 bytes |
 | AX211 candidates on 51f0, 51f1, 54f0, 7a70 and 7af0 | 0x37 | 0x10d | iwlwifi-so-a0-gf-a0-77.ucode | 15 + 16 | 749568 bytes |
@@ -24,17 +24,17 @@ the PCI function, BAR and D0 state. A transition or unavailable register
 reports unknown. An unblocked switch does not imply a functioning radio.
 Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
 
-## AX201 installer test
+## Intel Wi-Fi installer test
 
 Use an anyOS test ISO from revision ef82c4971 or later. Press Esc during
 UEFI startup. Entry 12 requests receive-only scanning (`ax201=scan`).
-Entry 13, **Intel AX201 Wi-Fi client test**, requests `ax201=client`.
+Entry 13, **Intel Wi-Fi client test**, requests `ax201=client`.
 Earlier installers could silently drop the client flag. The selection
 applies to the current boot.
 
-On the welcome screen, wait for the diagnostics. Only a compatible
-QuZ-HR radio with subsystem 8086:0074 that passes the firmware and
-board checks can enable the Wi-Fi button. Choose a visible 2.4 GHz
+On the welcome screen, wait for the diagnostics. A discrete AX200 or an
+AX201 on a listed Comet Lake board that passes the firmware and board
+checks can enable the Wi-Fi button. Choose a visible 2.4 GHz
 network on channels 1 through 11. The dialog offers WPA2-Personal
 and open networks and does not save a profile. Open networks have
 no link encryption. Use Scan again if the initial list is empty.
@@ -45,9 +45,13 @@ exercised scanning, WPA2 selection, masked input, joining and
 disconnecting. The connected label reflects link state. Verify an IP
 lease and actual network traffic separately on physical hardware.
 
-### Station sequence on AX201
+### Station sequence on AX200 and AX201
 
-The command versions and capability bits come from the packaged API 77
+Both adapters use the same station code. The packaged images list identical
+command versions. The discrete AX200 is reset without the CNVi power path,
+takes its LTR value through a CSR and announces itself in the SoC
+configuration. Its ACPI tables are looked up at the slot device below the
+root port. The command versions and capability bits come from the packaged API 77
 image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 
 - Startup configures Bluetooth coexistence and the crystal latency of the

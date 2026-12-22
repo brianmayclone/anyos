@@ -311,7 +311,7 @@ fn show_diagnostics(welcome: &ui::View) {
         update_label(
             &wifi,
             &mut last_wifi,
-            format!("AX201 · {} · {}", phase, message),
+            format!("Intel WLAN · {} · {}", phase, message),
         );
         if let Some(label) = &intel {
             let mut gpu = [0; 192];

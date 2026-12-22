@@ -16,23 +16,49 @@ use crate::{
 #[path = "quz_mac.rs"]
 mod quz_mac;
 extern "C" {
-    fn anyos_quz_request(slot: u8, function: u8);
-    fn anyos_quz_limits(slot: u8, function: u8, out: *mut u8, n: usize) -> u8;
+    fn anyos_quz_request(path: *const u32, depth: usize);
+    fn anyos_quz_limits(path: *const u32, depth: usize, out: *mut u8, n: usize) -> u8;
 }
 
-// Only the integrated device directly below segment 0, bus 0 can use
-// this profile. The AML worker publishes a copy once during late boot.
-pub(super) fn board(radio: &Radio) -> Result<ax200::client::Board> {
-    let (b, d, f) = radio.location;
-    if b != 0 || !radio.candidate.quz_0074() {
-        return Err("AX201 TX requires matching integrated board");
+/// ACPI addresses (_ADR) from the host bridge down to the radio. A plug-in
+/// card hangs below its root port and any switch in between.
+fn acpi_path(radio: &Radio) -> Option<([u32; 4], usize)> {
+    let (mut bus, device, function) = radio.location;
+    let mut path = [0; 4];
+    path[3] = u32::from(device) << 16 | u32::from(function);
+    let mut first = 3;
+    let bridges = pci::devices();
+    while bus != 0 {
+        first = usize::checked_sub(first, 1)?;
+        let mut above = bridges.iter().filter(|p| {
+            p.class_code == 6
+                && p.subclass == 4
+                && pci::pci_config_read8(p.bus, p.device, p.function, 0x19) == bus
+        });
+        let bridge = above.next()?;
+        if above.next().is_some() || bridge.bus >= bus {
+            return None;
+        }
+        path[first] = u32::from(bridge.device) << 16 | u32::from(bridge.function);
+        bus = bridge.bus;
     }
+    path.rotate_left(first);
+    Some((path, 4 - first))
+}
+
+// Only a device below segment 0 can use this profile. The AML worker
+// publishes a copy once during late boot.
+pub(super) fn board(radio: &Radio) -> Result<ax200::client::Board> {
+    if !radio.candidate.station() {
+        return Err("Intel WLAN TX requires a supported board");
+    }
+    let (path, depth) = acpi_path(radio).ok_or("Intel WLAN TX board topology not resolved")?;
     let mut limits = [0; 59];
-    match unsafe { anyos_quz_limits(d, f, limits.as_mut_ptr(), limits.len()) } {
+    match unsafe { anyos_quz_limits(path.as_ptr(), depth, limits.as_mut_ptr(), limits.len()) } {
         3 => Ok(ax200::client::Board::from_acpi(&limits)),
         4 => Ok(ax200::client::Board::default()),
-        0 => Err("AX201 TX board policy not available"),
-        _ => Err("AX201 TX found malformed ACPI WRDS limits"),
+        0 => Err("Intel WLAN TX board policy not available"),
+        _ => Err("Intel WLAN TX found malformed ACPI WRDS limits"),
     }
 }
 
@@ -94,7 +120,7 @@ fn prepare(
     domain: &Remappers<'_>,
     sections: &Sections<'_>,
     extra: Option<(&[u8], &[u8])>,
-    client: bool,
+    mode: ax200::Mode,
 ) -> Result<Work> {
     use ax200::Bus;
     let (b, d, f) = radio.location;
@@ -117,7 +143,7 @@ fn prepare(
         regs,
         radio: *radio,
         command,
-        client,
+        client: mode == ax200::Mode::Client,
     };
     preflight::identify(radio.candidate, |reg| bus.read(reg))?;
     if preflight::radio_blocked(|reg| bus.read(reg)) != Some(false) {
@@ -129,10 +155,7 @@ fn prepare(
     }
     let context = match extra {
         Some(boot) => ax200::Context::prepare(revision, sections, Some(boot), Pages::allocate)?,
-        None if client => {
-            ax200::Context::stage_mode(revision, sections, None, true, Pages::allocate)?
-        }
-        None => ax200::Context::build(revision, sections, Pages::allocate)?,
+        None => ax200::Context::stage_mode(revision, sections, None, mode, Pages::allocate)?,
     };
     crate::serial_verbose_println!("Intel WLAN: {} pinned DMA blocks", context.blocks());
     if preflight::loader_candidate(radio.device, config)? != radio.candidate
@@ -164,10 +187,10 @@ pub(super) fn run(
     extra: Option<(&[u8], &[u8])>,
 ) -> Result<Option<ax200::Info>> {
     if radio.family == preflight::Family::Ax201 {
-        return Err("AX201 requires dedicated worker");
+        return Err("Intel WLAN requires dedicated worker");
     }
     let domain = Remappers::new(acpi).ok_or("Intel WLAN DMA topology unavailable")?;
-    execute(prepare(radio, &domain, sections, extra, false)?)
+    execute(prepare(radio, &domain, sections, extra, ax200::Mode::Boot)?)
 }
 
 pub(super) fn start_scan(
@@ -176,21 +199,22 @@ pub(super) fn start_scan(
     sections: &Sections<'_>,
     client: bool,
 ) -> Result<()> {
-    if !radio.candidate.quz_0074() || crate::net::wifi::available() {
-        return Err("AX201 radio unavailable");
+    if !radio.candidate.station() || crate::net::wifi::available() {
+        return Err("Intel WLAN radio unavailable");
     }
     let domain = Remappers::new(acpi)
-        .ok_or("AX201 DMA topology unavailable")?
+        .ok_or("Intel WLAN DMA topology unavailable")?
         .into_owned();
-    let work = prepare(radio, &domain, sections, None, client)?;
+    let mode = if client { ax200::Mode::Client } else { ax200::Mode::Scan };
+    let work = prepare(radio, &domain, sections, None, mode)?;
     let mut slot = WORK.lock();
     if slot.is_some() {
-        return Err("AX201 worker queued");
+        return Err("Intel WLAN worker queued");
     }
     // Boot queues discovery only after storage initialization. No worker
     // calls into the AML interpreter once the namespace has been released.
-    if radio.location.0 == 0 {
-        unsafe { anyos_quz_request(radio.location.1, radio.location.2) };
+    if let Some((path, depth)) = acpi_path(radio) {
+        unsafe { anyos_quz_request(path.as_ptr(), depth) };
         super::REQUEST_BOARD.store(true, core::sync::atomic::Ordering::Release);
     }
     *slot = Some((work, domain));
@@ -198,7 +222,7 @@ pub(super) fn start_scan(
     if crate::task::scheduler::spawn_worker(worker, 50, "ax201_scan") == 0 {
         let unused = WORK.lock().take();
         drop(unused);
-        return Err("AX201 worker allocation failed");
+        return Err("Intel WLAN worker allocation failed");
     }
     Ok(())
 }
@@ -208,7 +232,7 @@ extern "C" fn worker() {
     if let Some((work, domain)) = work {
         if let Err(why) = sessions(work, &domain) {
             super::failure(why);
-            crate::serial_println!("Intel AX201: worker stopped: {}", why);
+            crate::serial_println!("Intel WLAN: worker stopped: {}", why);
         }
     }
     crate::task::scheduler::exit_current(0);
@@ -223,7 +247,7 @@ fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
     let mut faults = 0;
     loop {
         if !domain.idle() {
-            return Err("AX201 DMA remapping enabled before startup");
+            return Err("Intel WLAN DMA remapping enabled before startup");
         }
         let started = pit::elapsed_100ns();
         match execute(work) {
@@ -238,7 +262,7 @@ fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
                 }
                 faults += 1;
                 super::failure(why);
-                crate::serial_println!("Intel AX201: firmware session ended: {}", why);
+                crate::serial_println!("Intel WLAN: firmware session ended: {}", why);
                 if faults > 3 {
                     return Err(why);
                 }
@@ -247,15 +271,15 @@ fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
         }
         super::phase(radio.location, 1);
         if crate::net::wifi::available() {
-            return Err("AX201 radio slot no longer available");
+            return Err("Intel WLAN radio slot no longer available");
         }
         let bytes = super::load_image(radio.family)?;
         let plan = preflight::verify(radio.family, &bytes)?;
         let sections = plan
             .sections
             .as_ref()
-            .ok_or("AX201 missing restart image")?;
-        work = prepare(&radio, domain, sections, None, true)?;
+            .ok_or("Intel WLAN missing restart image")?;
+        work = prepare(&radio, domain, sections, None, ax200::Mode::Client)?;
     }
 }
 
@@ -266,7 +290,7 @@ fn execute(work: Work) -> Result<Option<ax200::Info>> {
     let command = bus.command;
     let (b, d, f) = radio.location;
     let config = |off| pci::pci_config_read32(b, d, f, off);
-    if (radio.family == preflight::Family::Ax201 && crate::net::wifi::available())
+    if (context.is_station() && crate::net::wifi::available())
         || preflight::loader_candidate(radio.device, config)? != radio.candidate
         || config(4) as u16 != command
         || preflight::identify(radio.candidate, |reg| bus.read(reg))? != radio.family

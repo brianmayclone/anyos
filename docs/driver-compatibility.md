@@ -646,12 +646,12 @@ Embedded PHY only. Excludes A and B variants. USB redirection fixture, physical 
 <a id="driver-net-ax200"></a>
 ### Intel AX200
 
-Firmware startup diagnostics. No working client connection verified.
+Opt-in client test shared with AX201: firmware start, scan, channels 1–11, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection.
 
 - **Models** `AX200`
 - **Device IDs** `8086:2723`
-- **Source** [drivers/network/iwl_wifi/preflight.rs](../drivers/network/iwl_wifi/preflight.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs)
+- **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
 
 <a id="driver-net-ax210"></a>
 ### Intel AX210
@@ -708,7 +708,7 @@ Generations 6 through 11. Host tests cover ownership checks, DMA ring validation
 Inventory only. Registered PCI IDs are declined by the firmware preflight. No radio driver attached.
 
 - **Models** `Intel WLAN PCI candidates`
-- **Device IDs** `8086:06F0`, `8086:A0F0`, `8086:272B`, `8086:9DF0`, `8086:A370`, `8086:24FD`
+- **Device IDs** `8086:A0F0`, `8086:272B`, `8086:9DF0`, `8086:A370`, `8086:24FD`
 - **Source** [kernel/src/drivers/pci_drivers.rs](../kernel/src/drivers/pci_drivers.rs)
 - **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs)
 
@@ -725,10 +725,10 @@ PCI candidates and simulated DMA checks only. Physical link and board compatibil
 <a id="driver-net-ax201"></a>
 ### Intel Wi-Fi 6 AX201
 
-Opt-in client test for subsystem 8086:0074 with board and firmware checks. Channels 1–11, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.
+Opt-in client test for Comet Lake boards with Intel subsystem 0070, 0074, 0078, 007C, 0310, 2074, 4070 or 6074. Channels 1–11, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.
 
 - **Models** `AX201`, `QuZ HR2`, `8086:0074`
-- **Device IDs** `8086:02F0`
+- **Device IDs** `8086:02F0`, `8086:06F0`
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
 - **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
 

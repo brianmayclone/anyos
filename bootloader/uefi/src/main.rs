@@ -251,11 +251,11 @@ const BOOT_ENTRIES: [BootEntry; 14] = [
         params: b"bootlog nopad",
     },
     BootEntry {
-        title: "anyOS (Intel AX201 passive scan test)",
+        title: "anyOS (Intel Wi-Fi passive scan test)",
         params: b"bootlog ax201=scan",
     },
     BootEntry {
-        title: "anyOS (Intel AX201 Wi-Fi client test)",
+        title: "anyOS (Intel Wi-Fi client test)",
         params: b"bootlog ax201=client",
     },
     BootEntry {

@@ -3,31 +3,43 @@
 // per iwlwifi fw/acpi.h. EWRD holds alternatives to the WRDS profile that
 // only a platform proximity event selects. PPAG raises antenna gain and
 // WTAS relaxes the static limit, so leaving both unused never exceeds WRDS.
-// Boot requests only the preflighted integrated PCI function. Reuse the
+// Boot requests only the preflighted PCI function by its path of _ADR
+// values below the host bridge. A plug-in card sits below its root port,
+// where the platform attaches the tables to the slot device. Reuse the
 // existing AML worker and copy scalar values before it drops the namespace.
 #define QUZ_BOARD_BYTES 59
+#define QUZ_PATH 4
 static struct {
-    uacpi_u32 address;
+    uacpi_u32 path[QUZ_PATH];
+    uacpi_size depth;
     // Ten chain limits, the regional table state, then eight profiles of
     // two bands with maximum power, chain A and chain B offsets.
     uacpi_u8 limits[QUZ_BOARD_BYTES], requested, published;
 } quz_board;
 
-void anyos_quz_request(uacpi_u8 slot, uacpi_u8 function)
+static uacpi_bool quz_path_matches(const uacpi_u32 *path, uacpi_size depth)
 {
-    if (slot >= 32 || function >= 8 || quz_board.requested) return;
-    quz_board.address = ((uacpi_u32)slot << 16) | function;
+    if (!path || !depth || depth != quz_board.depth) return UACPI_FALSE;
+    for (uacpi_size i = 0; i < depth; ++i)
+        if (path[i] != quz_board.path[i]) return UACPI_FALSE;
+    return UACPI_TRUE;
+}
+
+void anyos_quz_request(const uacpi_u32 *path, uacpi_size depth)
+{
+    if (!path || !depth || depth > QUZ_PATH || quz_board.requested) return;
+    for (uacpi_size i = 0; i < depth; ++i) quz_board.path[i] = path[i];
+    quz_board.depth = depth;
     quz_board.requested = 1;
 }
 
 // 0 = unavailable, 1 = malformed, 3 = static per-chain profile, 4 = the
 // platform sets no limit and the radio keeps its own NVM limits.
 // Never use a partial profile.
-uacpi_u8 anyos_quz_limits(uacpi_u8 slot, uacpi_u8 function, uacpi_u8 *out, uacpi_size n)
+uacpi_u8 anyos_quz_limits(const uacpi_u32 *path, uacpi_size depth, uacpi_u8 *out, uacpi_size n)
 {
     uacpi_u8 status = __atomic_load_n(&quz_board.published, __ATOMIC_ACQUIRE);
-    if (!status || !out || n != QUZ_BOARD_BYTES || slot >= 32 || function >= 8 ||
-        quz_board.address != (((uacpi_u32)slot << 16) | function)) return 0;
+    if (!status || !out || n != QUZ_BOARD_BYTES || !quz_path_matches(path, depth)) return 0;
     if (status == 3)
         for (unsigned i = 0; i < QUZ_BOARD_BYTES; ++i) out[i] = quz_board.limits[i];
     return status;
@@ -112,13 +124,16 @@ static uacpi_iteration_decision quz_candidate(void *ctx, uacpi_namespace_node *n
     (void)depth;
     struct quz_match *match = ctx;
     static const char *ids[] = {"PNP0A08", "PNP0A03", UACPI_NULL};
-    uacpi_namespace_node *bridge, *method;
-    uacpi_u64 adr;
-    if (uacpi_namespace_node_find(node, "WRDS", &method) == UACPI_STATUS_OK &&
-        (bridge = uacpi_namespace_node_parent(node)) &&
-        uacpi_device_matches_pnp_id(bridge, ids) &&
-        optional_zero(bridge, "_BBN") && optional_zero(bridge, "_SEG") &&
-        uacpi_eval_adr(node, &adr) == UACPI_STATUS_OK && adr == quz_board.address) {
+    uacpi_namespace_node *bridge = node, *method;
+    if (uacpi_namespace_node_find(node, "WRDS", &method) != UACPI_STATUS_OK)
+        return UACPI_ITERATION_DECISION_CONTINUE;
+    for (uacpi_size i = quz_board.depth; i--; bridge = uacpi_namespace_node_parent(bridge)) {
+        uacpi_u64 adr;
+        if (!bridge || uacpi_eval_adr(bridge, &adr) != UACPI_STATUS_OK ||
+            adr != quz_board.path[i]) return UACPI_ITERATION_DECISION_CONTINUE;
+    }
+    if (bridge && uacpi_device_matches_pnp_id(bridge, ids) &&
+        optional_zero(bridge, "_BBN") && optional_zero(bridge, "_SEG")) {
         if (match->node) match->duplicate = UACPI_TRUE;
         match->node = node;
     }

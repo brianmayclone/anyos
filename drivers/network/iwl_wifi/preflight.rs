@@ -61,7 +61,7 @@ impl Family {
 
 pub(super) fn pci_family(device: u16) -> Option<Family> {
     Some(match device {
-        0x02f0 => Family::Ax201,
+        0x02f0 | 0x06f0 => Family::Ax201,
         0x2723 => Family::Ax200,
         0x2725 => Family::Ax210,
         0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0 => Family::Ax211,
@@ -80,9 +80,7 @@ pub(super) fn candidate(device: u16, config: impl FnMut(u8) -> u32) -> Result<Ca
 /// diagnostic requires a quiescent function throughout staging and power-up.
 pub(super) fn loader_candidate(device: u16, config: impl FnMut(u8) -> u32) -> Result<Candidate> {
     let id = inspect(device, config, true)?;
-    if id.family == Family::Ac9260
-        || (id.family == Family::Ax201 && id.subsystem != 0x00748086)
-        || id.base & 0x3fff != 0
+    if id.family == Family::Ac9260 || id.base & 0x3fff != 0
     {
         return Err("unsupported Intel WLAN loader or board");
     }
@@ -104,7 +102,7 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
     {
         return Err("ambiguous subsystem");
     }
-    // 02f0 describes the integrated MAC, not the board. Only Intel AX201
+    // 02f0 and 06f0 describe the integrated MAC, not the board. Only Intel AX201
     // SKUs explicitly paired with QuZ/HR in Linux v6.8 iwlwifi/pcie/drv.c.
     // In particular, do not report the Killer 1651/1652 or the JF radios.
     if family == Family::Ax201
@@ -321,7 +319,9 @@ fn requested(params: &str, token: &str) -> bool {
     flags.next() == Some(token) && flags.next().is_none()
 }
 impl Candidate {
-    pub fn quz_0074(&self) -> bool {
-        self.family == Family::Ax201 && self.subsystem == 0x00748086
+    /// Families whose packaged API 77 image offers the command versions
+    /// implemented by the station. The subsystem was checked on inspection.
+    pub fn station(&self) -> bool {
+        matches!(self.family, Family::Ax200 | Family::Ax201)
     }
 }

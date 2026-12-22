@@ -4,6 +4,8 @@
 //! A one-shot diagnostic, without RF transmission, scans or NVM writes.
 use super::{poll, set, Bus, Result, CLOCK, GP, OWN, RESET, RF_ON, SLEEP};
 
+/// CSR_HW_REV of the integrated QuZ B-step MAC.
+pub(super) const QUZ: u32 = 0x351;
 const DEBUG: u32 = 0xa03440;
 const HIPM: u32 = 0xa03458;
 const FORCE_ACTIVE: u32 = 1 << 10;
@@ -21,7 +23,7 @@ fn read(bus: &mut impl Bus, reg: u32) -> Result<u32> {
     bus.write(PRPH_READ, selector(reg));
     let val = bus.read(PRPH_RESULT);
     if val == u32::MAX || matches!(val & !15, 0xa5a5a5a0 | 0x5a5a5a50) {
-        return Err("AX201 inaccessible peripheral");
+        return Err("Intel WLAN inaccessible peripheral");
     }
     Ok(val)
 }
@@ -30,12 +32,12 @@ fn write(bus: &mut impl Bus, reg: u32, value: u32) {
     bus.write(PRPH_VALUE, value);
 }
 
-fn reset(bus: &mut impl Bus) -> Result<()> {
+pub(super) fn reset(bus: &mut impl Bus) -> Result<()> {
     set(bus, RESET, 0x80)?;
     bus.delay(5500);
     set(bus, 0, OWN)?;
     if !poll(bus, 0, OWN, OWN, 5) {
-        return Err("AX201 ownership lost after reset");
+        return Err("Intel WLAN ownership lost after reset");
     }
     set(bus, 0x88, 1 << 5)?;
     Ok(())
@@ -48,18 +50,18 @@ pub(super) fn available(bus: &mut impl Bus) -> Result<()> {
     let status = if poll(bus, GP, RF_ON | CLOCK | SLEEP | 8, RF_ON | CLOCK | 8, 1500) {
         read(bus, DEBUG)
     } else {
-        Err("AX201 persistence clock timeout")
+        Err("Intel WLAN persistence clock timeout")
     };
     let gp = bus.read(GP);
     if gp == u32::MAX {
-        return Err("AX201 inaccessible GP");
+        return Err("Intel WLAN inaccessible GP");
     }
     bus.write(GP, gp & !8);
     if !poll(bus, GP, 8, 0, 10) {
-        return Err("AX201 cannot release GP");
+        return Err("Intel WLAN cannot release GP");
     }
     if status? & (1 << 12) != 0 {
-        return Err("AX201 firmware persistence active");
+        return Err("Intel WLAN firmware persistence active");
     }
     Ok(())
 }
@@ -69,11 +71,11 @@ pub(super) fn power(bus: &mut impl Bus) -> Result<()> {
     set(bus, GP, 4 | 8)?;
     bus.delay(2);
     if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
-        return Err("AX201 HIPM clock timeout");
+        return Err("Intel WLAN HIPM clock timeout");
     }
     let idle = read(bus, HIPM)?;
     if idle & FORCE_ACTIVE != 0 {
-        return Err("AX201 HIPM in use");
+        return Err("Intel WLAN HIPM in use");
     }
     write(bus, HIPM, idle | FORCE_ACTIVE);
     bus.delay(20);
@@ -81,28 +83,35 @@ pub(super) fn power(bus: &mut impl Bus) -> Result<()> {
     bus.delay(20);
     write(bus, HIPM, idle | 3);
     if read(bus, HIPM)? & (FORCE_ACTIVE | 3) != 3 {
-        return Err("AX201 power gating failed");
+        return Err("Intel WLAN power gating failed");
     }
     reset(bus)
 }
 
-pub(super) fn configure(bus: &mut impl Bus) -> Result<()> {
+pub(super) fn configure(bus: &mut impl Bus, revision: u32) -> Result<()> {
     let cfg = bus.read(0);
-    if cfg == u32::MAX || cfg & OWN == 0 || bus.read(0x28) != 0x351 {
-        return Err("AX201 identity changed after reset");
+    if cfg == u32::MAX || cfg & OWN == 0 || bus.read(0x28) != revision {
+        return Err("Intel WLAN identity changed after reset");
     }
-    // Pinned QuZ-HR API 77 TLV 23 = 0x00330018. Radio type 0,
-    // dash 1, step 2. Clear ADC sampling, serial and D3 debug fields.
-    bus.write(0, (cfg & !0xff8f) | 0x9001);
-    if bus.read(0) & (OWN | 0xff8f) != OWN | 0x9001 {
-        return Err("AX201 PHY configuration rejected");
+    // The pinned API 77 images for AX200 and AX201 share TLV 23 =
+    // 0x00330018. Radio type 0, dash 1, step 2, MAC step and dash from the
+    // revision. Clear ADC sampling, serial and D3 debug fields.
+    let sku = 0x9000 | (revision & 15);
+    bus.write(0, (cfg & !0xff8f) | sku);
+    if bus.read(0) & (OWN | 0xff8f) != OWN | sku {
+        return Err("Intel WLAN PHY configuration rejected");
     }
-    // HPM (not discrete CSR) LTR, request 250 us for snoop and no-snoop.
+    // Request 250 us for snoop and no-snoop. The discrete adapter has a
+    // CSR for it, the integrated one uses the HPM block.
     let timing = 0x88fa88fa;
+    if revision != QUZ {
+        bus.write(0xd4, timing);
+        return Ok(());
+    }
     write(bus, LTR_ENABLE, 0xf);
     write(bus, LTR, timing);
     if read(bus, LTR)? != timing {
-        return Err("AX201 LTR configuration rejected");
+        return Err("Intel WLAN LTR configuration rejected");
     }
     Ok(())
 }
@@ -142,11 +151,11 @@ pub(super) struct Init {
 impl Init {
     pub(super) fn timeout(&self) -> &'static str {
         match (self.submitted, self.completed) {
-            (0, _) => "AX201 ALIVE timeout",
-            (1, _) => "AX201 INIT_EXTENDED_CFG timeout",
-            (2, 1) => "AX201 NVM_ACCESS_COMPLETE timeout",
-            (2, _) => "AX201 INIT_COMPLETE timeout",
-            _ => "AX201 NVM_GET_INFO timeout",
+            (0, _) => "Intel WLAN ALIVE timeout",
+            (1, _) => "Intel WLAN INIT_EXTENDED_CFG timeout",
+            (2, 1) => "Intel WLAN NVM_ACCESS_COMPLETE timeout",
+            (2, _) => "Intel WLAN INIT_COMPLETE timeout",
+            _ => "Intel WLAN NVM_GET_INFO timeout",
         }
     }
 
@@ -165,14 +174,14 @@ impl Init {
             match id {
                 (1, 0 | 1) => {
                     if self.alive || size != 148 || hdr[8..10] != [0xfe, 0xca] || hdr[10] & 1 != 0 {
-                        return Err("AX201 invalid ALIVE v6");
+                        return Err("Intel WLAN invalid ALIVE v6");
                     }
                     self.alive = true;
                     return Ok(true);
                 }
                 (4, 0 | 1) => {
                     if size != 4 || self.submitted != 2 || self.notified {
-                        return Err("AX201 unexpected INIT_COMPLETE");
+                        return Err("Intel WLAN unexpected INIT_COMPLETE");
                     }
                     self.notified = true;
                 }
@@ -180,16 +189,16 @@ impl Init {
             }
         } else {
             if self.completed >= self.submitted || seq as usize != self.completed {
-                return Err("AX201 unmatched command sequence");
+                return Err("Intel WLAN unmatched command sequence");
             }
             let (opcode, group, _) = COMMANDS[self.completed];
             if id != (opcode, group) {
-                return Err("AX201 unexpected command response");
+                return Err("Intel WLAN unexpected command response");
             }
             if self.completed == 2 {
                 // NVM_GET_INFO v4: 28 bytes followed by 110 channel slots.
                 if size != 4 + 28 + 110 * 4 {
-                    return Err("AX201 invalid NVM length");
+                    return Err("Intel WLAN invalid NVM length");
                 }
                 let prefix = nvm();
                 let word = |i: usize| u32::from_le_bytes(prefix[i..i + 4].try_into().unwrap());
@@ -206,11 +215,11 @@ impl Init {
                     || !(1..=3).contains(&info.tx)
                     || !(1..=3).contains(&info.rx)
                 {
-                    return Err("AX201 invalid NVM capability data");
+                    return Err("Intel WLAN invalid NVM capability data");
                 }
                 self.info = Some(info);
             } else if size != 4 && !(size == 8 && hdr[8..12] == [0; 4]) {
-                return Err("AX201 init command rejected");
+                return Err("Intel WLAN init command rejected");
             }
             self.completed += 1;
         }
@@ -225,7 +234,7 @@ impl Init {
             || gp == u32::MAX
             || gp & (RF_ON | CLOCK | SLEEP) != RF_ON | CLOCK
         {
-            return Err("AX201 cannot advance command queue");
+            return Err("Intel WLAN cannot advance command queue");
         }
         if self.submitted == 0 {
             bus.phase(3)

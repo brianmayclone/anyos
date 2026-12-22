@@ -133,7 +133,7 @@ impl Target {
             || local == self.peer
             || aid.is_some_and(|n| !(1..=2007).contains(&n))
         {
-            return Err("AX201 invalid station identity");
+            return Err("Intel WLAN invalid station identity");
         }
         let mut b = [0; 148];
         le32(&mut b, 4, if aid.is_some() { 2 } else { 1 });
@@ -208,7 +208,7 @@ pub(super) struct Config {
 impl Config {
     pub fn new(info: Info, board: Board, local: [u8; 6], bss: &Target) -> Result<Self> {
         if !(1..=3).contains(&info.tx) || !(1..=3).contains(&info.rx) {
-            return Err("AX201 invalid chain limits");
+            return Err("Intel WLAN invalid chain limits");
         }
         let mut cmd = Self {
             antenna: info.tx.to_le_bytes(),

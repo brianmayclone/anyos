@@ -63,7 +63,7 @@ pub(super) fn open() {
         return;
     }
     let win = ui::Window::new_with_flags(
-        "Intel AX201",
+        "Intel Wi-Fi 6",
         -1,
         -1,
         460,

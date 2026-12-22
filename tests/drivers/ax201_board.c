@@ -5,19 +5,28 @@
 #include "touchpad_aml.c"
 #undef main
 
-static unsigned probe(unsigned function, unsigned mode, uint8_t out[QUZ_BOARD_BYTES])
+static unsigned probe_path(const uint32_t *path, size_t depth, unsigned mode,
+                           uint8_t out[QUZ_BOARD_BYTES])
 {
+    const uint32_t other = 19 << 16;
     memset(&quz_board, 0, sizeof quz_board);
-    assert(anyos_quz_limits(20, function, out, QUZ_BOARD_BYTES) == 0);
-    anyos_quz_request(20, function);
+    assert(anyos_quz_limits(path, depth, out, QUZ_BOARD_BYTES) == 0);
+    anyos_quz_request(path, depth);
+    anyos_quz_request(&other, 1); // only the first radio is served
     tables(mode, 0);
     uacpi_bool found = false;
     assert(anyos_firmware_discover(NULL, &found, NULL) == UACPI_STATUS_OK);
     assert(!found && !powered);
-    assert(!anyos_quz_limits(20, function, NULL, QUZ_BOARD_BYTES));
-    assert(!anyos_quz_limits(20, function, out, 10));
-    assert(!anyos_quz_limits(19, function, out, QUZ_BOARD_BYTES));
-    return anyos_quz_limits(20, function, out, QUZ_BOARD_BYTES);
+    assert(!anyos_quz_limits(path, depth, NULL, QUZ_BOARD_BYTES));
+    assert(!anyos_quz_limits(path, depth, out, 10));
+    assert(!anyos_quz_limits(&other, 1, out, QUZ_BOARD_BYTES));
+    return anyos_quz_limits(path, depth, out, QUZ_BOARD_BYTES);
+}
+
+static unsigned probe(unsigned function, unsigned mode, uint8_t out[QUZ_BOARD_BYTES])
+{
+    const uint32_t path = 20 << 16 | function;
+    return probe_path(&path, 1, mode, out);
 }
 
 int main(int argc, char **argv)
@@ -45,6 +54,14 @@ int main(int argc, char **argv)
         assert(data[11 + 6 * p + i] == 1 + 9 * p + i);
     // A malformed regional table never weakens the chain limits.
     assert(probe(7, 1, data) == 3 && data[0] == 10 && !data[10]);
+    // A plug-in card finds its tables at the slot below the root port, and
+    // never those of another port or of the integrated controller.
+    const uint32_t slot[] = {0x001c0000, 0}, wrong[] = {0x001c0001, 0}, deep[] = {0x001c0000, 0, 0};
+    assert(probe_path(slot, 2, 1, data) == 3 && data[0] == 60 && data[9] == 69);
+    memset(data, 0, sizeof data);
+    assert(probe_path(wrong, 2, 1, data) == 4 && !data[0]);
+    assert(probe_path(deep, 3, 1, data) == 4 && !data[0]);
+    assert(probe_path(slot + 1, 1, 1, data) == 4 && !data[0]);
     memset(&quz_board, 0, sizeof quz_board);
     puts("AX201 WRDS fixture passed");
     return pad_suite(argc-1, argv+1);

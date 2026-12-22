@@ -33,7 +33,7 @@ fn main() -> u32 {
     if args.positional[0] == "status" {
         print_realtek_status();
         if let Some(reason) = net::wifi_ax201_reason(&mut [0; 192]) {
-            anyos_std::println!("AX201: {}", reason);
+            anyos_std::println!("Intel WLAN: {}", reason);
         }
         for index in 0..8 {
             let Some((model, checked, blocked, phase, beacons)) = net::wifi_intel_status(index) else { break; };
@@ -41,19 +41,19 @@ fn main() -> u32 {
                 if model == 9260 { "AC " } else { "AX" }, model,
                 if checked { "package verified" } else { "not verified" },
                 match blocked { Some(true) => "blocked", Some(false) => "unblocked", None => "unknown" });
-            if model == 201 {
+            if matches!(model, 200 | 201) {
                 let reason = match phase {
                     0 if !checked => "firmware unavailable or validation failed",
-                    0 => "off (UEFI menu: Intel AX201 passive scan test)",
+                    0 => "off (UEFI menu: Intel Wi-Fi client test)",
                     1 => "hardware preflight blocked",
                     2 => "firmware ALIVE failed",
                     3 => "initialization or NVM failed",
                     4 => "NVM read, scan pending",
                     5 => "passive scan failed",
-                    6 => "passive scan complete (no association or data transfer)",
+                    6 => "firmware running, first scan complete",
                     _ => "unknown phase",
                 };
-                anyos_std::println!("AX201 test {}: {}", phase, reason);
+                anyos_std::println!("Radio startup {}: {}", phase, reason);
                 if phase == 6 {
                     anyos_std::println!("Initial beacons: {}{}", beacons, if beacons == 511 { "+" } else { "" });
                 }

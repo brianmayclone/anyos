@@ -7,7 +7,7 @@ use super::{
 };
 use core::sync::atomic::{fence, Ordering};
 
-pub(super) const LOST: &str = "AX201 ownership lost";
+pub(super) const LOST: &str = "Intel WLAN ownership lost";
 pub(super) fn owned(bus: &impl Bus) -> Result<()> {
     let hw = bus.read(0);
     if hw == u32::MAX || hw & super::OWN == 0 {
@@ -111,11 +111,11 @@ impl Channels {
 
     fn current(&mut self, reply: &[u8]) -> Result<()> {
         if reply.len() < 20 {
-            return Err("AX201 current regulatory profile unavailable");
+            return Err("Intel WLAN current regulatory profile unavailable");
         }
         let n = word(reply, 16) as usize;
         if !(1..=110).contains(&n) || reply.len() != 20 + 4 * n {
-            return Err("AX201 malformed regulatory profile");
+            return Err("Intel WLAN malformed regulatory profile");
         }
         self.eligible = 0;
         self.current_active = 0;
@@ -142,7 +142,7 @@ impl Channels {
 
     fn request(&self, out: &mut [u8; SIZE]) -> Result<()> {
         if self.eligible == 0 {
-            return Err("AX201 no permitted scan channels");
+            return Err("Intel WLAN no permitted scan channels");
         }
         out.fill(0);
         put(out, 0, UID);
@@ -282,6 +282,8 @@ pub(crate) struct Transport<'a> {
     bound: Option<u8>,
     queues: super::traffic::Queues,
     chain: u32,
+    // Plug-in card with its own crystal, as opposed to the CNVi module.
+    discrete: bool,
     associated: bool,
     scanning: bool,
     done: bool,
@@ -295,7 +297,7 @@ impl<'a> Transport<'a> {
         let mut t = Self {
             receiver,
             station: None,
-            channels: ctx.quz.as_ref().ok_or("AX201 missing profile")?.channels,
+            channels: ctx.quz.as_ref().ok_or("Intel WLAN missing profile")?.channels,
             next: ctx.next,
             tail: POSTED,
             state: ctx.seen,
@@ -316,6 +318,7 @@ impl<'a> Transport<'a> {
             bound: None,
             queues: Default::default(),
             chain: 0,
+            discrete: ctx.revision != super::ax201::QUZ,
             associated: false,
             scanning: false,
             done: false,
@@ -370,7 +373,7 @@ impl<'a> Transport<'a> {
         if self.outstanding.is_some()
             || !matches!((id, payload.len()), (MCC, 28) | (CFG, 12) | (REQUEST, SIZE))
         {
-            return Err("AX201 unexpected scan command");
+            return Err("Intel WLAN unexpected scan command");
         }
         self.submit(bus, id, 1, 0, payload)
     }
@@ -384,12 +387,12 @@ impl<'a> Transport<'a> {
         payload: &[u8],
     ) -> Result<()> {
         if self.outstanding.is_some() || payload.len() > SIZE {
-            return Err("AX201 command rejected before submission");
+            return Err("Intel WLAN command rejected before submission");
         }
         owned(bus)?;
         let gp = bus.read(GP);
         if gp == u32::MAX || gp & (RF_ON | CLOCK | SLEEP) != RF_ON | CLOCK {
-            return Err("AX201 radio unavailable");
+            return Err("Intel WLAN radio unavailable");
         }
         let sequence = self.cmd;
         let mut desc = [0u8; 256];
@@ -444,6 +447,8 @@ impl<'a> Transport<'a> {
             0 => self.submit(bus, 0x9b, 1, 0, &[1, 0, 0, 0, 0x15, 0, 0, 0]),
             // SOC_CONFIGURATION v2 for iwl_qu_trans_cfg: integrated,
             // 200 us LTR delay, 500 us crystal latency.
+            // The discrete adapter only reports itself as such.
+            1 if self.discrete => self.submit(bus, 1, 2, 0, &[1, 0, 0, 0, 0, 0, 0, 0]),
             1 => self.submit(bus, 1, 2, 0, &[4, 0, 0, 0, 0xf4, 1, 0, 0]),
             2 => self.send(bus, CFG, &config),
             _ => {
@@ -458,7 +463,7 @@ impl<'a> Transport<'a> {
 
     pub(crate) fn rescan(&mut self, bus: &mut impl Bus, selected: Option<[u8; 6]>) -> Result<()> {
         if self.busy() || self.bound.is_some() {
-            return Err("AX201 scan busy");
+            return Err("Intel WLAN scan busy");
         }
         self.selected = selected;
         self.candidate = None;
@@ -500,12 +505,12 @@ impl<'a> Transport<'a> {
         owned(bus)?;
         let gp = bus.read(GP);
         if bus.read(INTA) & 0x22000000 != 0 || gp == u32::MAX || gp & RF_ON == 0 {
-            return Err("AX201 firmware fault or blocked during scan");
+            return Err("Intel WLAN firmware fault or blocked during scan");
         }
         let producer =
             unsafe { self.receiver.status.cast::<u16>().read_volatile() } as usize & 0xfff;
         if producer >= 256 {
-            return Err("AX201 invalid scan producer");
+            return Err("Intel WLAN invalid scan producer");
         }
         fence(Ordering::Acquire);
         let mut start = false;
@@ -520,14 +525,14 @@ impl<'a> Transport<'a> {
             } as usize
                 & 0xfff;
             if id == 0 || id > POSTED || core::mem::replace(&mut self.state[id - 1], true) {
-                return Err("AX201 invalid scan buffer");
+                return Err("Intel WLAN invalid scan buffer");
             }
             self.next = (self.next + 1) % 256;
             let ptr = self.receiver.buffers[id - 1];
             let header: [u8; 8] = core::array::from_fn(|i| unsafe { ptr.add(i).read_volatile() });
             let len = word(&header, 0) as usize & 0x3fff;
             if !(4..=PAGE - 4).contains(&len) {
-                return Err("AX201 malformed scan packet");
+                return Err("Intel WLAN malformed scan packet");
             }
             let mut data = [0u8; PAGE];
             let data = &mut data[..len - 4];
@@ -562,7 +567,7 @@ impl<'a> Transport<'a> {
                     (MISSED, 0 | 1) if data.len() >= 12 && word(data, 0) == 0 => {
                         self.missed = word(data, 8)
                     }
-                    (0xfe, 4) => return Err("AX201 thermal shutdown"),
+                    (0xfe, 4) => return Err("Intel WLAN thermal shutdown"),
                     (MPDU, 0) if self.bound.is_some() => {
                         if let Some(ch) = self.bound.filter(|ch| data.get(34) == Some(ch)) {
                             if let Some(frame) = downlink(data) {
@@ -601,25 +606,25 @@ impl<'a> Transport<'a> {
                             || word(data, 0) != UID
                             || data[6] != 1
                         {
-                            return Err("AX201 scan incomplete");
+                            return Err("Intel WLAN scan incomplete");
                         }
                         self.done = true;
                     }
-                    (1, 0 | 1) => return Err("AX201 unexpected firmware restart"),
+                    (1, 0 | 1) => return Err("Intel WLAN unexpected firmware restart"),
                     _ => {}
                 }
             } else {
                 let Some((command, group, index)) = self.outstanding.take() else {
-                    return Err("AX201 unexpected scan reply");
+                    return Err("Intel WLAN unexpected scan reply");
                 };
                 // Legacy commands may be answered in either legacy group.
                 let group_ok = header[5] == group || group == 1 && header[5] == 0;
                 if seq != u16::from(index) || header[4] != command || !group_ok {
-                    return Err("AX201 unmatched scan reply");
+                    return Err("Intel WLAN unmatched scan reply");
                 }
                 if let Some((step, _)) = &mut self.startup {
                     if !data.is_empty() && data != [0; 4] {
-                        return Err("AX201 startup command rejected");
+                        return Err("Intel WLAN startup command rejected");
                     }
                     *step += 1;
                     advance = true;
@@ -637,13 +642,13 @@ impl<'a> Transport<'a> {
                         _ => data.is_empty() || data == [0; 4],
                     };
                     if !ok {
-                        return Err("AX201 station context rejected");
+                        return Err("Intel WLAN station context rejected");
                     }
                     *step += 1;
                     advance = true;
                 } else if self.bound.is_some() && command == 0x28 {
                     if !data.is_empty() && data != [0; 4] {
-                        return Err("AX201 association rejected");
+                        return Err("Intel WLAN association rejected");
                     }
                     self.associated = true;
                 } else if command == MCC {
@@ -658,7 +663,7 @@ impl<'a> Transport<'a> {
                         }
                     }
                 } else if !data.is_empty() && data != [0; 4] {
-                    return Err("AX201 scan command rejected");
+                    return Err("Intel WLAN scan command rejected");
                 }
             }
             self.recycle(bus, id - 1)?;
@@ -734,21 +739,21 @@ impl Transport<'_> {
                 libwifi::WifiSecurity::Open | libwifi::WifiSecurity::Wpa2Personal
             )
         {
-            return Err("AX201 unsupported profile or channel");
+            return Err("Intel WLAN unsupported profile or channel");
         }
         let target = self
             .candidate
             .as_ref()
             .filter(|b| b.matches(peer, ch, name, security))
-            .ok_or("AX201 selected AP no longer matches")?;
-        let local = self.station.ok_or("AX201 missing station address")?;
+            .ok_or("Intel WLAN selected AP no longer matches")?;
+        let local = self.station.ok_or("Intel WLAN missing station address")?;
         self.chain = info.tx & info.tx.wrapping_neg();
         self.setup = Some((Config::new(info, board, local, target)?, 0));
         self.advance_station(bus)
     }
 
     fn advance_station(&mut self, bus: &mut impl Bus) -> Result<()> {
-        let (cfg, step) = self.setup.as_mut().ok_or("AX201 no pending setup")?;
+        let (cfg, step) = self.setup.as_mut().ok_or("Intel WLAN no pending setup")?;
         if *step == 1 && cfg.power.is_none() {
             *step = REGIONAL
         }
@@ -757,8 +762,8 @@ impl Transport<'_> {
         }
         let (id, group, version, data): (u8, u8, u8, &[u8]) = match *step {
             0 => (0x98, 1, 0, &cfg.antenna),
-            1 => (0x9f, 1, 0, cfg.power.as_ref().ok_or("AX201 missing limits")?),
-            REGIONAL => (5, 4, 0, cfg.regional.as_ref().ok_or("AX201 missing offsets")?),
+            1 => (0x9f, 1, 0, cfg.power.as_ref().ok_or("Intel WLAN missing limits")?),
+            REGIONAL => (5, 4, 0, cfg.regional.as_ref().ok_or("Intel WLAN missing offsets")?),
             3 => (0x08, 1, 0, &cfg.phy),
             4 => (0x08, 5, 2, &cfg.rlc),
             5 => (0x28, 1, 0, &cfg.mac),
@@ -772,7 +777,7 @@ impl Transport<'_> {
                     .receiver
                     .tx
                     .as_ref()
-                    .ok_or("AX201 no queue memory")?
+                    .ok_or("Intel WLAN no queue memory")?
                     .request(*step == QUEUE_DATA);
                 return self.submit(bus, 0x1d, 1, 0, &queue);
             }
@@ -790,19 +795,19 @@ impl Transport<'_> {
                 match self.window {
                     Window::Requested => return Ok(()),
                     Window::Open => {}
-                    _ => return Err("AX201 no airtime for association"),
+                    _ => return Err("Intel WLAN no airtime for association"),
                 }
                 self.missed = 0;
                 self.bound = Some(
                     self.candidate
                         .as_ref()
-                        .ok_or("AX201 missing selected AP")?
+                        .ok_or("Intel WLAN missing selected AP")?
                         .channel,
                 );
                 self.setup = None;
                 return Ok(());
             }
-            _ => return Err("AX201 invalid station setup stage"),
+            _ => return Err("Intel WLAN invalid station setup stage"),
         };
         let mut copy = [0u8; 148];
         let n = data.len();
@@ -814,13 +819,13 @@ impl Transport<'_> {
 impl Transport<'_> {
     pub(crate) fn associate(&mut self, bus: &mut impl Bus, aid: u16) -> Result<()> {
         if self.bound.is_none() || self.associated || self.busy() {
-            return Err("AX201 unexpected association");
+            return Err("Intel WLAN unexpected association");
         }
         let cfg = self
             .candidate
             .as_ref()
-            .ok_or("AX201 missing AP")?
-            .mac(self.station.ok_or("AX201 missing MAC")?, Some(aid))?;
+            .ok_or("Intel WLAN missing AP")?
+            .mac(self.station.ok_or("Intel WLAN missing MAC")?, Some(aid))?;
         self.submit(bus, 0x28, 1, 0, &cfg)
     }
     /// Outcome of the last submitted frame, reported once.
@@ -834,17 +839,17 @@ impl Transport<'_> {
         let joining = matches!(self.outstanding, Some((0x28, _, _)));
         if !self.associated {
             return (!joining && self.window != Window::Open)
-                .then_some("AX201 association window expired");
+                .then_some("Intel WLAN association window expired");
         }
         if self.missed > MISSED_LIMIT {
-            return Some("AX201 beacons lost");
+            return Some("Intel WLAN beacons lost");
         }
         (self.channels.current_active & (1 << (channel - 1)) == 0)
-            .then_some("AX201 channel no longer permitted")
+            .then_some("Intel WLAN channel no longer permitted")
     }
     pub(crate) fn transmit(&mut self, bus: &mut impl Bus, mpdu: &[u8]) -> Result<()> {
-        let channel = self.bound.ok_or("AX201 unbound")?;
-        let target = self.candidate.as_ref().ok_or("AX201 missing AP")?;
+        let channel = self.bound.ok_or("Intel WLAN unbound")?;
+        let target = self.candidate.as_ref().ok_or("Intel WLAN missing AP")?;
         if !permitted(target.security, mpdu)
             || !self.active_candidate(channel)
             || mpdu.len() < 24
@@ -854,14 +859,14 @@ impl Transport<'_> {
             })
             || (mpdu[0] == 8) != self.associated
         {
-            return Err("AX201 station frame outside association");
+            return Err("Intel WLAN station frame outside association");
         }
         self.queues.post(
             bus,
             self.receiver
                 .tx
                 .as_ref()
-                .ok_or("AX201 TX buffers missing")?,
+                .ok_or("Intel WLAN TX buffers missing")?,
             self.chain,
             target,
             mpdu,

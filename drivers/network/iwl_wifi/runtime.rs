@@ -82,7 +82,7 @@ fn drain(bus: &mut impl Bus, rings: &mut Transport<'_>, generation: Option<u64>)
     let start = pit::elapsed_100ns();
     while rings.busy() {
         if pit::elapsed_100ns().wrapping_sub(start) > 40_000_000 {
-            return Err("AX201 scan timeout");
+            return Err("Intel WLAN scan timeout");
         }
         rings.pump(bus, |frame, rssi, ch| {
             received = received.saturating_add(1);
@@ -108,7 +108,7 @@ fn serve(bus: &mut impl Bus, rings: &mut Transport<'_>, info: Info) -> Result<()
             *super::AX201_REASON.lock() = None;
             let Some((radio, Some(local))) = profile else {
                 link::cancel(generation);
-                return Err("AX201 missing client board");
+                return Err("Intel WLAN missing client board");
             };
             let board = super::ax200_pci::board(&radio).map_err(|why| {
                 link::cancel(generation);
@@ -150,7 +150,7 @@ pub(super) fn run(
         super::BOOT_BEACONS.store(received, core::sync::atomic::Ordering::Release);
         bus.phase(6);
         crate::serial_println!(
-            "Intel AX201: passive sweep complete, client requested {}",
+            "Intel WLAN: passive sweep complete, client requested {}",
             profile.is_some()
         );
         let result = serve(bus, rings, info);

@@ -39,8 +39,17 @@ pub(super) struct Context<B> {
     image: Staged<B>,
     gen3: Option<super::gen3::Boot<B>>,
     quz: Option<ax201::Init>,
+    revision: u32,
     next: usize,
     seen: [bool; POSTED],
+}
+
+/// How far a started adapter goes. Only `Client` owns transmit queues.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Boot,
+    Scan,
+    Client,
 }
 
 fn interval(address: u64, pages: usize) -> Result<core::ops::Range<u64>> {
@@ -69,21 +78,25 @@ impl<B: Block> Context<B> {
         extra: Option<(&[u8], &[u8])>,
         allocate: impl FnMut(usize) -> Option<B>,
     ) -> Result<Self> {
-        Self::stage_mode(revision, sections, extra, false, allocate)
+        Self::stage_mode(revision, sections, extra, Mode::Boot, allocate)
     }
     pub(super) fn stage_mode(
         revision: u32,
         sections: &Sections<'_>,
         extra: Option<(&[u8], &[u8])>,
-        client: bool,
+        mode: Mode,
         mut allocate: impl FnMut(usize) -> Option<B>,
     ) -> Result<Self> {
-        let integrated = revision == 0x351 && extra.is_none();
-        if client && !integrated {
-            return Err("AX201 client requires integrated QuZ");
+        let client = mode == Mode::Client;
+        // The station protocol runs on the integrated QuZ MAC and on the
+        // discrete AX200. The latter also keeps its plain boot diagnostic.
+        let discrete = (revision >> 4) & 0xfff == 0x34;
+        let station = extra.is_none() && (revision == ax201::QUZ || discrete && mode != Mode::Boot);
+        if client && !station {
+            return Err("Intel WLAN client requires a supported MAC");
         }
         let tx_count = if client { traffic::PAGES.len() } else { 0 };
-        if !integrated
+        if !station
             && !matches!(
                 ((revision >> 4) & 0xfff, extra.is_some()),
                 (0x34, false) | (0x42 | 0x37, true)
@@ -111,7 +124,7 @@ impl<B: Block> Context<B> {
         };
         let image = staging::stage(sections, &mut pin)?;
         let mut pins = Vec::new();
-        pins.try_reserve_exact(DATA + POSTED + usize::from(integrated) + tx_count)
+        pins.try_reserve_exact(DATA + POSTED + usize::from(station) + tx_count)
             .map_err(|_| "Intel WLAN ring metadata")?;
         for i in 0..DATA + POSTED {
             let pages = match (i, extra.is_some()) {
@@ -151,14 +164,14 @@ impl<B: Block> Context<B> {
             }
             None
         };
-        let quz = if integrated {
-            let mut payload = pin(1).ok_or("AX201 command payload allocation failed")?;
+        let quz = if station {
+            let mut payload = pin(1).ok_or("Intel WLAN command payload allocation failed")?;
             let base = payload.address();
             ax201::stage(pins[CMD].bytes(), payload.bytes(), base);
             pins.push(payload);
             if client {
                 for n in traffic::PAGES {
-                    pins.push(pin(n).ok_or("AX201 TX queue allocation")?);
+                    pins.push(pin(n).ok_or("Intel WLAN TX queue allocation")?);
                 }
             }
             Some(ax201::Init::default())
@@ -167,12 +180,17 @@ impl<B: Block> Context<B> {
         };
         Ok(Self {
             quz,
+            revision,
             pins,
             image,
             gen3,
             next: 0,
             seen: [false; POSTED],
         })
+    }
+    /// Runs the NVM, scan and station protocol after ALIVE.
+    pub(super) fn is_station(&self) -> bool {
+        self.quz.is_some()
     }
     pub(super) fn address(&self) -> u64 {
         self.pins[CTX].address()
@@ -204,7 +222,7 @@ impl<B: Block> Context<B> {
         if self.quz.is_some() {
             free = self.pins[FREE].bytes().as_mut_ptr().cast::<u64>();
             if !free.is_aligned() {
-                return Err("AX201 unaligned free ring");
+                return Err("Intel WLAN unaligned free ring");
             }
             commands = self.pins[CMD].bytes().as_mut_ptr();
             payload_address = self.pins[DATA + POSTED].address();
@@ -306,7 +324,7 @@ impl Receiver {
             if header[4] != 1 || header[5] > 1 {
                 continue;
             }
-            if !matches!(size, 72 | 120 | 132) || header[7] & 0x80 == 0 {
+            if !matches!(size, 72 | 120 | 132 | 148) || header[7] & 0x80 == 0 {
                 return Err("Intel WLAN malformed ALIVE");
             }
             if header[8..10] != [0xfe, 0xca] || header[10] & 1 != 0 {
@@ -337,7 +355,7 @@ impl Receiver {
             context
                 .quz
                 .as_mut()
-                .ok_or("AX201 command state missing")?
+                .ok_or("Intel WLAN command state missing")?
                 .advance(bus)?;
         }
         Ok(false)
@@ -387,8 +405,8 @@ pub(super) fn restartable(why: &str) -> bool {
         && !matches!(
             why,
             scan::LOST
-                | "AX201 thermal shutdown"
-                | "AX201 firmware persistence active"
+                | "Intel WLAN thermal shutdown"
+                | "Intel WLAN firmware persistence active"
                 | "Intel WLAN device changed before worker start"
                 | "Intel WLAN INTx masking failed"
                 | "Intel WLAN already in use or RF blocked"
@@ -417,7 +435,8 @@ pub(super) fn diagnose<B: Block>(
     if !poll(bus, 0, OWN, OWN, 5) {
         return Err("Intel WLAN ownership unavailable");
     }
-    let integrated = context.quz.is_some();
+    let station = context.quz.is_some();
+    let integrated = station && context.revision == ax201::QUZ;
     if integrated {
         if let Err(why) = ax201::available(bus) {
             let ctl = bus.read(0);
@@ -432,6 +451,8 @@ pub(super) fn diagnose<B: Block>(
         set(bus, 0x88, 1 << 5)?;
         if integrated {
             ax201::power(bus)?;
+        } else if station {
+            ax201::reset(bus)?;
         }
         bus.write(INTA, u32::MAX);
         bus.write(0x5c, 2);
@@ -439,6 +460,10 @@ pub(super) fn diagnose<B: Block>(
         set(bus, 0x100, 1 << 23)?;
         set(bus, 0x240, 0xffff0000)?;
         set(bus, 0, 1 << 19)?;
+        if station && !integrated {
+            // The clock state machine may still be leaving the last reset.
+            bus.delay(2000);
+        }
         set(bus, GP, 4 | 8)?;
         if integrated {
             bus.delay(2);
@@ -446,13 +471,16 @@ pub(super) fn diagnose<B: Block>(
         if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
             return Err("Intel WLAN clock timeout");
         }
-        if integrated {
-            ax201::configure(bus)?;
+        if station {
+            if !integrated {
+                bus.delay(200);
+            }
+            ax201::configure(bus, context.revision)?;
         }
         set(bus, 0xa8, 0x800fffff)?;
         let base = context.address();
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-        if integrated {
+        if station {
             scan::owned(bus)?;
             bus.phase(2);
         }
@@ -460,7 +488,7 @@ pub(super) fn diagnose<B: Block>(
         if !bus.master(true) {
             return Err("Intel WLAN bus master unavailable");
         }
-        if integrated {
+        if station {
             scan::owned(bus)?;
         }
         bus.write(MASK, 0x80000001);
@@ -481,8 +509,8 @@ pub(super) fn diagnose<B: Block>(
         }
         bus.write(0x44c, 1);
         let mut posted = false;
-        for _ in 0..if integrated { 80_000 } else { 10_000 } {
-            if integrated {
+        for _ in 0..if station { 80_000 } else { 10_000 } {
+            if station {
                 scan::owned(bus)?;
             }
             let irq = bus.read(INTA);
@@ -492,7 +520,7 @@ pub(super) fn diagnose<B: Block>(
             }
             if !posted && irq & 1 != 0 {
                 bus.write(INTA, 1);
-                if integrated {
+                if station {
                     scan::owned(bus)?;
                 }
                 bus.write(0x1c80, POSTED as u32);
@@ -518,7 +546,7 @@ pub(super) fn diagnose<B: Block>(
             Err("Intel WLAN firmware ALIVE timeout")
         }
     })();
-    if integrated {
+    if station {
         let control = bus.read(0);
         if result == Err(scan::LOST) || control == u32::MAX || control & OWN == 0 {
             // Do not touch shared CSRs after losing ownership. PCI master
@@ -526,7 +554,7 @@ pub(super) fn diagnose<B: Block>(
             if submitted {
                 let _ = bus.master(false);
                 core::mem::forget(context);
-                return Err("AX201 lost ownership, DMA pages quarantined");
+                return Err("Intel WLAN lost ownership, DMA pages quarantined");
             }
             return result;
         }
@@ -540,7 +568,7 @@ pub(super) fn diagnose<B: Block>(
     }
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
     bus.write(RESET, 0x80);
-    bus.delay(if integrated { 5500 } else { 100 });
+    bus.delay(if station { 5500 } else { 100 });
     let ctl = bus.read(0);
     if ctl != u32::MAX {
         bus.write(0, ctl & !OWN);

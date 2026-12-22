@@ -95,7 +95,7 @@ fn system() -> String {
         let _ = writeln!(report, "Intel 2D   {}", why);
     }
     if let Some(why) = net::wifi_ax201_reason(&mut reason) {
-        let _ = writeln!(report, "\nIntel AX201   {}", why);
+        let _ = writeln!(report, "\nIntel WLAN   {}", why);
     }
     report
 }

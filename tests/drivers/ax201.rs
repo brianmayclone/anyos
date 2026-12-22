@@ -15,6 +15,7 @@ struct Device {
     hipm: Vec<u32>,
     commands: Vec<u32>,
     scenario: usize,
+    revision: u32,
 }
 impl Bus for Device {
     fn read(&self, reg: u32) -> u32 {
@@ -30,10 +31,18 @@ impl Bus for Device {
                 let address = self.csr[&0x444];
                 if address == 0x03005c44 {
                     assert!(self.master);
-                    assert_eq!(self.prph[&0x0300348c], 15);
-                    assert_eq!(self.prph[&0x03003480], 0x88fa88fa);
-                    assert_eq!(self.csr[&0] & 0xff8f, 0x9001);
-                    assert_eq!(self.reset, 2);
+                    if self.revision == 0x351 {
+                        assert_eq!(self.prph[&0x0300348c], 15);
+                        assert_eq!(self.prph[&0x03003480], 0x88fa88fa);
+                        assert_eq!(self.csr[&0] & 0xff8f, 0x9001);
+                        assert_eq!(self.reset, 2);
+                    } else {
+                        // No CNVi power gating and no HPM on a card.
+                        assert!(self.prph.is_empty() && self.hipm.is_empty());
+                        assert_eq!(self.csr[&0xd4], 0x88fa88fa);
+                        assert_eq!(self.csr[&0] & 0xff8f, 0x9000);
+                        assert_eq!(self.reset, 1);
+                    }
                     self.started = true;
                     self.csr.insert(INTA, 1);
                 } else {
@@ -97,7 +106,10 @@ impl Bus for Device {
 }
 
 fn init<'a>(sections: &Sections<'_>, live: &'a Cell<usize>) -> Context<Run<'a>> {
-    Context::build(0x351, sections, |n| {
+    init_mac(sections, live, 0x351)
+}
+fn init_mac<'a>(sections: &Sections<'_>, live: &'a Cell<usize>, rev: u32) -> Context<Run<'a>> {
+    Context::stage_mode(rev, sections, None, Mode::Scan, |n| {
         let base = 0x140000000 + live.get() as u64 * 32768;
         live.set(live.get() + 1);
         Some(Run {
@@ -109,9 +121,13 @@ fn init<'a>(sections: &Sections<'_>, live: &'a Cell<usize>) -> Context<Run<'a>> 
     .unwrap()
 }
 
-fn run(sections: &Sections<'_>, scenario: usize) -> (Result<Option<Info>>, Vec<u32>) {
+fn run(
+    sections: &Sections<'_>,
+    scenario: usize,
+    revision: u32,
+) -> (Result<Option<Info>>, Vec<u32>) {
     let live = Cell::new(0);
-    let mut c = init(sections, &live);
+    let mut c = init_mac(sections, &live, revision);
     let payload = &c.pins[DATA + POSTED];
     for (i, (cmd, group, flags)) in [(3, 2, 2), (0, 12, 0), (2, 12, 0)].into_iter().enumerate() {
         let tfd = &c.pins[CMD].data[i * 256..][..256];
@@ -159,7 +175,7 @@ fn run(sections: &Sections<'_>, scenario: usize) -> (Result<Option<Info>>, Vec<u
         _ => {}
     }
     let mut dev = Device {
-        csr: BTreeMap::from([(GP, RF_ON), (0x28, 0x351)]),
+        csr: BTreeMap::from([(GP, RF_ON), (0x28, revision)]),
         prph,
         status: c.pins[STATUS].data.as_mut_ptr(),
         master: false,
@@ -168,12 +184,22 @@ fn run(sections: &Sections<'_>, scenario: usize) -> (Result<Option<Info>>, Vec<u
         hipm: Vec::new(),
         commands: Vec::new(),
         scenario,
+        revision,
     };
     let blocks = c.blocks();
     let result = diagnose(&mut dev, c);
     assert!(!dev.master);
+    if revision != 0x351 {
+        // Firmware and queue protocol are shared, only the reset count and
+        // the power path differ.
+        assert!(dev.started && dev.hipm.is_empty() && dev.prph.is_empty());
+        if scenario != 16 {
+            assert_eq!((dev.reset, live.get(), dev.read(0) & OWN), (2, 0, 0));
+        }
+        return (result, dev.commands);
+    }
     if scenario == 16 {
-        assert_eq!(result, Err("AX201 lost ownership, DMA pages quarantined"));
+        assert_eq!(result, Err("Intel WLAN lost ownership, DMA pages quarantined"));
         assert_eq!(dev.reset, 2);
         assert!(dev.commands.is_empty());
         assert_eq!(live.get(), blocks);
@@ -212,8 +238,9 @@ fn reject_repeated_alive_and_rf_kill_before_command() {
         hipm: Vec::new(),
         commands: Vec::new(),
         scenario: 0,
+        revision: 0x351,
     };
-    assert_eq!(state.timeout(), "AX201 ALIVE timeout");
+    assert_eq!(state.timeout(), "Intel WLAN ALIVE timeout");
     let alive = [148, 0, 0, 0, 1, 0, 0, 128, 0xfe, 0xca, 0, 0];
     assert!(state.consume(alive, 148, || panic!()).unwrap());
     assert!(state.consume(alive, 148, || panic!()).is_err());
@@ -229,7 +256,7 @@ fn quz_hr_dqa_boot_and_failure_paths() {
     let bytes = std::fs::read(dir.join(Family::Ax201.file().0)).unwrap();
     let parts = verify(Family::Ax201, &bytes).unwrap().sections.unwrap();
     for scenario in 0..=16 {
-        let (result, sent) = run(&parts, scenario);
+        let (result, sent) = run(&parts, scenario, 0x351);
         if matches!(scenario, 0 | 9) {
             assert_eq!(
                 result,
@@ -247,11 +274,57 @@ fn quz_hr_dqa_boot_and_failure_paths() {
                 assert!(sent.is_empty())
             }
             if scenario == 8 {
-                assert_eq!(result, Err("AX201 INIT_COMPLETE timeout"));
+                assert_eq!(result, Err("Intel WLAN INIT_COMPLETE timeout"));
                 assert_eq!(sent, [1, 2]);
             }
         }
     }
+}
+
+#[test]
+fn discrete_ax200_shares_boot_protocol_without_cnvi_power_path() {
+    let name = Family::Ax200.file().0;
+    let bytes = std::fs::read(format!("sysroot/System/Drivers/wifi/{name}")).unwrap();
+    let parts = verify(Family::Ax200, &bytes).unwrap().sections.unwrap();
+    for scenario in [0, 3, 5, 6, 8, 10, 11, 16] {
+        let (result, sent) = run(&parts, scenario, 0x340);
+        assert_eq!(result.is_ok(), scenario == 0, "case {scenario}");
+        if scenario == 0 {
+            assert_eq!(sent, [1, 2, 3]);
+            assert_eq!(result.unwrap().unwrap().channels, 51);
+        }
+    }
+    // The plain boot diagnostic keeps its own notification path.
+    let live = Cell::new(0);
+    let plain = Context::build(0x340, &parts, |n| {
+        live.set(live.get() + 1);
+        Some(Run {
+            base: 0x140000000 + live.get() as u64 * 32768,
+            live: &live,
+            data: vec![0; n * 4096],
+        })
+    });
+    assert!(!plain.unwrap().is_station());
+}
+
+#[test]
+fn discrete_card_reports_itself_in_soc_configuration() {
+    let live = Cell::new(0);
+    let mut ctx = scanner_context(&live, true);
+    ctx.revision = 0x340;
+    let rx = ctx.receiver().unwrap();
+    let mut bus = Scanner::default();
+    let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+    let info = Info {
+        channels: 51,
+        tx: 3,
+        rx: 3,
+        version: 1,
+    };
+    rings.configure(&mut bus, info).unwrap();
+    bus.ack(&rx, 0x9b, &[]);
+    rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+    assert_eq!(bus.wire(&rx, 1, 8, 2, 0), [1, 0, 0, 0, 0, 0, 0, 0]);
 }
 
 // A synthetic completion is only visible after the device publishes the
@@ -617,13 +690,13 @@ fn radio_without_location_awareness_uses_factory_channels() {
 
 #[test]
 fn only_clean_stops_are_restarted() {
-    assert!(restartable("AX201 TX timeout"));
-    assert!(restartable("AX201 firmware fault or blocked during scan"));
+    assert!(restartable("Intel WLAN TX timeout"));
+    assert!(restartable("Intel WLAN firmware fault or blocked during scan"));
     for fatal in [
         scan::LOST,
-        "AX201 lost ownership, DMA pages quarantined",
+        "Intel WLAN lost ownership, DMA pages quarantined",
         "Intel WLAN DMA stop unconfirmed, pages quarantined",
-        "AX201 thermal shutdown",
+        "Intel WLAN thermal shutdown",
     ] {
         assert!(!restartable(fatal));
     }
@@ -658,7 +731,7 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             umac: vec![&[2; 4]],
             paging: vec![&[3; 4]],
         };
-        let mut ctx = Context::stage_mode(0x351, &parts, None, true, |n| {
+        let mut ctx = Context::stage_mode(0x351, &parts, None, Mode::Client, |n| {
             let base = 0x140000000 + live.get() as u64 * 65536;
             live.set(live.get() + 1);
             Some(Run {
@@ -844,7 +917,7 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             bus.reply(&rx, 0xfb, 3, 0x8000, &event);
             let opened = rings.pump(&mut bus, |_, _, _| panic!());
             if case == 20 {
-                assert_eq!(opened, Err("AX201 no airtime for association"));
+                assert_eq!(opened, Err("Intel WLAN no airtime for association"));
                 continue;
             }
             opened.unwrap();
@@ -856,7 +929,7 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
                 rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
                 assert_eq!(
                     rings.link_lost(),
-                    Some("AX201 association window expired")
+                    Some("Intel WLAN association window expired")
                 );
                 continue;
             }
@@ -999,7 +1072,7 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
                 gap[8] = 17;
                 bus.reply(&rx, 0xa2, 0, 0x8000, &gap);
                 rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
-                assert_eq!(rings.link_lost(), Some("AX201 beacons lost"));
+                assert_eq!(rings.link_lost(), Some("Intel WLAN beacons lost"));
                 continue;
             }
             // Neither a neighbour on our channel nor another BSSID
@@ -1054,7 +1127,7 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             bus.reply(&rx, 0xfe, 4, 0x8000, &[]);
             assert_eq!(
                 rings.pump(&mut bus, |_, _, _| panic!()),
-                Err("AX201 thermal shutdown")
+                Err("Intel WLAN thermal shutdown")
             );
             drop(rings);
             drop(rx);

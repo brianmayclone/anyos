@@ -386,13 +386,12 @@ fn ax201_exact_quz_hr_runtime_and_paging() {
 }
 
 #[test]
-fn active_quz_loader_requires_idle_0074_board_even_after_staging() {
+fn active_loader_requires_idle_function_even_after_staging() {
     let mut pci = config(0x02f0);
     pci[11] = 0x00748086;
     let check = |c: &[u32; 64]| preflight::loader_candidate(0x02f0, |addr| c[addr as usize / 4]);
     assert!(check(&pci).is_ok());
     for (index, value) in [
-        (11, 0x00708086),
         (1, pci[1] | 4),
         (48, 0x14005),
         (48, 0x80004011),
@@ -418,15 +417,17 @@ fn ax201_requires_explicit_unambiguous_scan_request() {
         assert!(!preflight::scan_requested(arg));
     }
     assert!(preflight::scan_requested("iso_disk\tax201=scan verbose"));
-    let mut pci = config(0x02f0);
-    for sku in [0x0074, 0x0070] {
-        pci[11] = (sku << 16) | 0x8086;
-        assert_eq!(
-            candidate(0x02f0, |addr| pci[addr as usize / 4])
-                .unwrap()
-                .quz_0074(),
-            sku == 0x0074
-        );
+    for (device, station) in [
+        (0x02f0, true),
+        (0x06f0, true),
+        (0x2723, true),
+        (0x2725, false),
+        (0x2526, false),
+    ] {
+        let mut pci = config(device);
+        pci[11] = 0x00748086;
+        let found = candidate(device, |addr| pci[addr as usize / 4]).unwrap();
+        assert_eq!(found.station(), station);
     }
 }
 

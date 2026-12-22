@@ -23,14 +23,14 @@ pub(super) struct Buffers {
 impl Buffers {
     pub(super) fn from<B: Block>(blocks: &mut [B]) -> Result<Self> {
         if blocks.len() != PAGES.len() {
-            return Err("AX201 missing TX buffers");
+            return Err("Intel WLAN missing TX buffers");
         }
         let mut region = |index: usize| -> Result<Region> {
             let b = &mut blocks[index];
             let address = b.address();
             let bytes = b.bytes();
             if bytes.len() != 4096 * PAGES[index] {
-                return Err("AX201 short TX allocation");
+                return Err("Intel WLAN short TX allocation");
             }
             Ok(Region {
                 address,
@@ -75,7 +75,7 @@ impl Queues {
             || self.id[1 - i] == short(reply, 0)
             || data && self.id[0] == 0
         {
-            return Err("AX201 invalid firmware TX queue");
+            return Err("Intel WLAN invalid firmware TX queue");
         }
         self.id[i] = short(reply, 0);
         self.producer[i] = reply[4];
@@ -89,13 +89,13 @@ impl Queues {
     // slot is reclaimed whether or not the peer acknowledged the frame:
     // a lost packet is ordinary radio weather, not a firmware failure.
     pub(super) fn complete(&mut self, reply: &[u8]) -> Result<bool> {
-        let i = self.pending.ok_or("AX201 unsolicited TX completion")?;
+        let i = self.pending.ok_or("Intel WLAN unsolicited TX completion")?;
         if reply.len() != 48
             || reply[0] != 1
             || short(reply, 36) != self.id[i]
             || reply[44] != self.producer[i]
         {
-            return Err("AX201 mismatched TX completion");
+            return Err("Intel WLAN mismatched TX completion");
         }
         fence(Ordering::Acquire);
         self.pending = None;
@@ -114,16 +114,16 @@ impl Queues {
         frame: &[u8],
     ) -> Result<()> {
         if self.busy() || !(25..=1548).contains(&frame.len()) || !matches!(chain, 1 | 2) {
-            return Err("AX201 invalid TX submission");
+            return Err("Intel WLAN invalid TX submission");
         }
         let i = match (frame[0], frame[1]) {
             (0xb0, 0) | (0, 0) => 0, // open authentication or association
             (8, 1 | 0x41) => 1,      // associated non-QoS ToDS
-            _ => return Err("AX201 unsupported station frame"),
+            _ => return Err("Intel WLAN unsupported station frame"),
         };
         let queue = self.id[i];
         if queue == 0 {
-            return Err("AX201 no TX queue");
+            return Err("Intel WLAN no TX queue");
         }
         let slot = if i == 0 {
             self.producer[i] & 15
@@ -155,7 +155,7 @@ impl Queues {
             gp != u32::MAX && gp & (CLOCK | RF_ON | SLEEP) == CLOCK | RF_ON
         };
         if !radio(bus) {
-            return Err("AX201 radio unavailable before TX");
+            return Err("Intel WLAN radio unavailable before TX");
         }
         owned(bus)?;
         // Pages belong to the same pinned boot context as the command ring.
@@ -178,7 +178,7 @@ impl Queues {
         }
         fence(Ordering::Release);
         if !radio(bus) {
-            return Err("AX201 radio unavailable before TX doorbell");
+            return Err("Intel WLAN radio unavailable before TX doorbell");
         }
         owned(bus)?;
         self.producer[i] = self.producer[i].wrapping_add(1);
