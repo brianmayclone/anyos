@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 1 · VM 28 · Host 69 · Unknown 149
+Hardware 1 · VM 29 · Host 68 · Unknown 149
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -621,7 +621,7 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 | [Elan I2C touchpads](#driver-free-ietp) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [Elan I2C touchpads](#driver-win-touchpad-elan) | Windows | ACPI | No | No | Yes | unknown | Unknown |
 | [HID over I2C](#driver-free-ihidev) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
-| [HID over I²C](#driver-input-i2c_hid) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
+| [HID over I²C](#driver-input-i2c_hid) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
 | [Intel Bay Trail GPIO controller](#driver-free-bytgpio) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [Intel Cannon Lake LP GPIO](#driver-input-intel-gpio) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
 | [Intel Cherry Trail GPIO controller](#driver-free-chvgpio) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
@@ -752,12 +752,12 @@ Notebook input. Reference for the anyOS driver. Free source that may be ported. 
 <a id="driver-input-i2c_hid"></a>
 ### HID over I²C
 
-Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. Suspend to RAM: implemented, not run on a device yet.
+Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. Suspend to RAM: implemented, not run on a device yet.
 
 - **Models** `PNP0C50`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/i2c_hid.rs](../kernel/src/drivers/input/i2c_hid.rs)
-- **Evidence** [kernel/src/drivers/pci_ecam.rs](../kernel/src/drivers/pci_ecam.rs), [tests/drivers/aml_pci.rs](../tests/drivers/aml_pci.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/drivers/touchpad_dynamic_ssdt.asl](../tests/drivers/touchpad_dynamic_ssdt.asl)
+- **Evidence** [tests/drivers/i2c_pad.py](../tests/drivers/i2c_pad.py), [tests/drivers/lpss.rs](../tests/drivers/lpss.rs), [kernel/src/drivers/pci_ecam.rs](../kernel/src/drivers/pci_ecam.rs), [tests/drivers/aml_pci.rs](../tests/drivers/aml_pci.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/drivers/touchpad_dynamic_ssdt.asl](../tests/drivers/touchpad_dynamic_ssdt.asl)
 
 <a id="driver-free-bytgpio"></a>
 ### Intel Bay Trail GPIO controller

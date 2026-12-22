@@ -322,6 +322,7 @@ pub fn is_initialized() -> bool {
 pub fn timer_irq_handler(_irq: u8) {
     if super::smp::is_bsp() {
         crate::drivers::input::legacy::watchdog();
+        super::pit::backup();
     }
     crate::task::scheduler::schedule_tick();
 }

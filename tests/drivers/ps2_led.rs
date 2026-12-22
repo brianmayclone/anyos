@@ -127,6 +127,15 @@ mod arch {
             0
         }
     }
+    pub mod x86 {
+        pub mod acpi_pm {
+            pub mod sleep {
+                pub fn wake() -> bool {
+                    false
+                }
+            }
+        }
+    }
 }
 mod syscall {
     pub mod handlers {

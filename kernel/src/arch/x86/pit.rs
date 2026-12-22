@@ -188,20 +188,25 @@ unsafe fn calibrate_tsc_pit() -> u64 {
 }
 
 /// Update the PIT IRQ tick counter. Called from the PIT IRQ handler.
-/// Also updates the cached millisecond counter from TSC (avoids per-syscall division).
 pub fn tick() {
     TICK_COUNT.fetch_add(1, Ordering::Relaxed);
     #[cfg(not(test))]
     crate::drivers::nt::tick();
+}
 
-    // Update cached ms from TSC (only after calibration)
-    let tsc_hz = TSC_HZ.load(Ordering::Relaxed);
-    if tsc_hz > 0 {
-        let boot = TSC_BOOT.load(Ordering::Relaxed);
-        let now = rdtsc();
-        let delta = now.wrapping_sub(boot);
-        let ms = delta * 1000 / tsc_hz;
-        CACHED_MS.store(ms, Ordering::Relaxed);
+/// Called by the local timer of the first processor. Notebooks can switch the
+/// old timer off or lose its interrupt. Its periodic work then runs here.
+pub fn backup() {
+    // Written by the first processor only
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    static SINCE: AtomicU32 = AtomicU32::new(0);
+    let (count, now) = (TICK_COUNT.load(Ordering::Relaxed), get_ticks());
+    if SEEN.swap(count, Ordering::Relaxed) != count {
+        SINCE.store(now, Ordering::Relaxed);
+    } else if now.wrapping_sub(SINCE.load(Ordering::Relaxed)) > 100 {
+        #[cfg(not(test))]
+        crate::drivers::nt::tick();
+        crate::drivers::input::keyboard::tick();
     }
 }
 
@@ -281,28 +286,17 @@ pub fn irq_handler_with_schedule(_irq: u8) {
     crate::task::scheduler::schedule_tick();
 }
 
-/// Cached millisecond value, updated every timer tick (1000 Hz).
-/// Avoids expensive TSC read + division on every uptime_ms() syscall.
-/// The timer IRQ handler calls `tick()` which increments this atomically.
-static CACHED_MS: AtomicU64 = AtomicU64::new(0);
-
-/// Return real elapsed milliseconds since boot, computed from TSC.
-/// Uses cached value when TSC is calibrated (updated every tick = 1ms precision).
-/// Falls back to TSC computation for sub-ms precision when needed.
+/// Milliseconds since boot. Comes from the TSC, so it goes on when the old
+/// timer stops, and never runs backwards between processors.
 #[inline]
 pub fn real_ms_since_boot() -> u64 {
-    let cached = CACHED_MS.load(Ordering::Relaxed);
-    if cached > 0 {
-        return cached;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let hz = TSC_HZ.load(Ordering::Acquire);
+    if hz == 0 {
+        return TICK_COUNT.load(Ordering::Relaxed) as u64;
     }
-    // Fallback for before tick counter is running
-    let tsc_hz = TSC_HZ.load(Ordering::Acquire);
-    if tsc_hz > 0 {
-        let boot = TSC_BOOT.load(Ordering::Relaxed);
-        let now = rdtsc();
-        let delta = now.wrapping_sub(boot);
-        delta * 1000 / tsc_hz
-    } else {
-        TICK_COUNT.load(Ordering::Relaxed) as u64
-    }
+    let delta = rdtsc().wrapping_sub(TSC_BOOT.load(Ordering::Relaxed));
+    let ms = delta / hz * 1000 + delta % hz * 1000 / hz;
+    let last = LAST.load(Ordering::Relaxed);
+    if ms <= last { last } else { LAST.fetch_max(ms, Ordering::Relaxed).max(ms) }
 }

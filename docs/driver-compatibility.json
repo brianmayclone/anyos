@@ -3345,11 +3345,13 @@
       "PNP0C50"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "vm",
     "stable": null,
-    "scope": "Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. Suspend to RAM: implemented, not run on a device yet.",
     "source": "kernel/src/drivers/input/i2c_hid.rs",
     "evidence": [
+      "tests/drivers/i2c_pad.py",
+      "tests/drivers/lpss.rs",
       "kernel/src/drivers/pci_ecam.rs",
       "tests/drivers/aml_pci.rs",
       "tests/drivers/touchpad_aml.c",
