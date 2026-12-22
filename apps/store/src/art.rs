@@ -6,7 +6,7 @@ use ui::Widget;
 
 // Debian AppStream (bookworm main) supplies per-package PNGs. The optional
 // release cache and the first-launch download use the same pinned archive.
-const ICONS: &str = "/System/etc/apkg/dep11-bookworm-64.tar.gz";
+const ICONS: &str = "dep11-bookworm-64.tar.gz";
 const ICON_URL: &str = "https://deb.debian.org/debian/dists/bookworm/main/dep11/icons-64x64.tar.gz";
 const ICON_SHA: &str = "7c4f3b5d1dc6a49c10df54032c4f640cca1906ea6fbcadedbd52b8a9eb540390";
 const COVER: &[u8] = include_bytes!("../../../assets/screenshots/anyos-blender-cycles.png");
@@ -43,8 +43,10 @@ impl Artwork {
         if !libzip_client::init() {
             return art;
         }
-        if !art.load(ICONS) {
-            let path = format!("/System/etc/apkg/.icons-{}.part", process::getpid());
+        let folder = crate::feed::store();
+        let shared = format!("/System/etc/apkg/{ICONS}");
+        if !art.load(&shared) && !art.load(&format!("{folder}/{ICONS}")) {
+            let path = format!("{folder}/.icons-{}.part", process::getpid());
             let _ = fs::unlink(&path);
             let pid = process::spawn("/System/bin/wget", &format!("wget -q -O {path} {ICON_URL}"));
             if pid != u32::MAX {
@@ -86,8 +88,9 @@ impl Artwork {
             return false;
         }
         if self.load(&path) {
-            let _ = fs::unlink(ICONS);
-            let _ = fs::rename(&path, ICONS);
+            let icons = format!("{}/{ICONS}", crate::feed::store());
+            let _ = fs::unlink(&icons);
+            let _ = fs::rename(&path, &icons);
             return true;
         }
         let _ = fs::unlink(&path);

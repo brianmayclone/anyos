@@ -8,6 +8,8 @@ const SAMPLE: &str = r#"
 Signature = "$Windows NT$"
 Provider  = %Maker%
 DriverVer = 05/06/2021,1.2.3.4
+CatalogFile = card.cat
+CatalogFile.NTamd64 = card64.cat
 [Manufacturer]
 %Maker% = Models, NTx86, NTamd64.6.1, NTamd64.10.0...17763, NTamd64.10.0...22000, NTamd64.10.0.3
 [Models.NTx86]
@@ -69,6 +71,7 @@ fn chooses_the_section_for_the_device() {
     assert!(later.newer && later.section == "Later" && plain < later);
     assert_eq!(inf.find(&hw(0x1111, None, 0)), None);
     assert_eq!(inf.provider(), "Test \"Maker\" Inc.");
+    assert_eq!(inf.catalog(), "card64.cat");
     assert_eq!(inf.version(), ("05/06/2021".into(), "1.2.3.4".into()));
 }
 #[test]
@@ -140,5 +143,68 @@ fn finds_devices_in_vendor_packages() {
         );
         assert!(Path::new(&folder).join(f[0]).parent().unwrap().join(&setup.image).exists()
             || setup.files.iter().any(|x| x.eq_ignore_ascii_case(&setup.image)));
+    }
+}
+
+struct Host;
+impl signature::Crypto for Host {
+    fn sha1(data: &[u8]) -> [u8; 20] {
+        libtls::crypto::sha1::sha1(data)
+    }
+    fn sha256(data: &[u8]) -> [u8; 32] {
+        libtls::crypto::sha256::sha256(data)
+    }
+    fn rsa(modulus: &[u8], exponent: &[u8], signature: &[u8], hash: &[u8; 32]) -> bool {
+        use libtls::crypto::{bignum::BigUint, rsa};
+        let key = rsa::RsaPublicKey {
+            n: BigUint::from_be_bytes(modulus),
+            e: BigUint::from_be_bytes(exponent),
+        };
+        rsa::verify_pkcs1_v15(&key, signature, hash, rsa::HashAlgorithm::Sha256)
+    }
+}
+#[test]
+fn checks_signature_catalogs() {
+    use signature::Catalog;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/virtio-win/viostor");
+    let read = |name: &str| fs::read(root.join(name)).unwrap();
+    let list = read("viostor.cat");
+    let catalog = Catalog::verify::<Host>(&list).expect("trusted");
+    let (driver, inf) = (read("viostor.sys"), read("viostor.inf"));
+    assert!(catalog.covers::<Host>(&driver) && catalog.covers::<Host>(&inf));
+    // One changed bit in a file
+    for at in [0x400, driver.len() / 2] {
+        let mut bad = driver.clone();
+        bad[at] ^= 1;
+        assert!(!catalog.covers::<Host>(&bad));
+    }
+    let mut bad = inf.clone();
+    bad[100] ^= 1;
+    assert!(!catalog.covers::<Host>(&bad));
+    // One changed bit anywhere before the time stamp
+    for at in (0..list.len() * 3 / 5).step_by(97) {
+        let mut bad = list.clone();
+        bad[at] ^= 0x10;
+        if let Some(c) = Catalog::verify::<Host>(&bad) {
+            assert!(c.covers::<Host>(&driver), "accepted a change at {at}");
+        }
+        Catalog::verify::<Host>(&list[..at]);
+    }
+}
+/// Catalogs of vendor packages in the folder INF_FILES
+#[test]
+fn checks_vendor_catalogs() {
+    let Ok(folder) = std::env::var("INF_FILES") else { return };
+    let list = fs::read_to_string(Path::new(&folder).join("devices.txt")).unwrap();
+    let mut files: Vec<&str> = list.lines().filter_map(|l| l.split_whitespace().next()).collect();
+    files.dedup();
+    for name in files {
+        let inf = Path::new(&folder).join(name);
+        let all: Vec<_> = fs::read_dir(inf.parent().unwrap()).unwrap().map(|e| e.unwrap().path()).collect();
+        let cats = all.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cat")));
+        let good: Vec<_> = cats.filter_map(|p| signature::Catalog::verify::<Host>(&fs::read(p).unwrap())).collect();
+        let covered = |p: &Path| good.iter().any(|c| c.covers::<Host>(&fs::read(p).unwrap()));
+        let drivers = all.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sys")));
+        println!("{name}: {} catalogs, inf {}, drivers {:?}", good.len(), covered(&inf), drivers.map(|p| covered(p)).collect::<Vec<_>>());
     }
 }

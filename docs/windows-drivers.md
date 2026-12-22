@@ -105,8 +105,13 @@ loader can load a package itself.
 - Matching follows Windows: exact board IDs before general ones, sections for
   the reported Windows version before those for later ones. Sections for other
   processors and for servers are left out.
-- **Not done:** the catalog signature is copied but not checked. A kernel
-  driver has full control of the computer, so use trusted packages only.
+- `libs/libinf/src/signature.rs` checks the signature list (CAT) that the INF
+  names. It accepts the certificates that Microsoft issues for tested and
+  attested drivers and compares the hash of the INF and of every file that is
+  installed. Device Manager shows the result. A package that differs from its
+  signature is refused, one without a valid signature needs a decision after a
+  warning. Dates and withdrawn certificates are not checked.
+- The store lies in a system folder that only administrators can change.
 
 ## Milestones
 
@@ -116,7 +121,7 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | --- | --- | --- |
 | 1 | Loader, imports, memory, spinlocks, threads, DPCs, interrupts, storport | `viostor.sys` reads and writes a second disk in a VM. Contents are compared from Linux. |
 | 2 | NDIS 6 miniport | `netkvm.sys`, then the Intel driver for an emulated 82574L: DHCP, sustained load, unload |
-| 3 | Driver store, INF, Device Manager, automatic start and messages (done); signature check, handover, recovery | Installation, restart, faulty driver, way back to the built-in driver |
+| 3 | Driver store, INF, Device Manager, automatic start and messages, signature check (done); handover, recovery | Installation, restart, faulty driver, way back to the built-in driver |
 | 4 | WDM device stack, Plug and Play, power, KMDF from the MIT licensed [Microsoft source](https://github.com/microsoft/Windows-Driver-Frameworks) | `vioinput.sys`, `vioser.sys`, then a USB driver |
 | 5 | Wireless: WDI message interface, connected to anyOS Wi-Fi | The Windows driver of the RTL8922AE on the physical card |
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |

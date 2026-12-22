@@ -5,3 +5,6 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
+
+[dev-dependencies]
+libtls = { path = "../libtls" }

@@ -4,6 +4,7 @@
 //! The kernel and Device Manager use the same code and so agree on a match.
 #![no_std]
 extern crate alloc;
+pub mod signature;
 use alloc::{format, string::String, vec::Vec};
 
 /// Windows version whose drivers are preferred: major, minor, build. It is
@@ -237,6 +238,13 @@ impl Inf {
     }
     pub fn provider(&self) -> String {
         self.value("version", "provider").unwrap_or_default()
+    }
+    /// File name of the signature list
+    pub fn catalog(&self) -> String {
+        ["catalogfile.ntamd64", "catalogfile.nt", "catalogfile"]
+            .iter()
+            .find_map(|key| self.value("version", key))
+            .unwrap_or_default()
     }
     /// Date and number of the version
     pub fn version(&self) -> (String, String) {

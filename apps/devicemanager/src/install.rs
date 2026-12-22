@@ -122,14 +122,11 @@ fn changed() -> String {
 fn choose(state: &State, search: Search) {
     let owner = state.borrow().win;
     let first = search.found[0].device().unwrap_or(&search.target.name);
-    let (win, ok) = question(
+    let (win, info, ok) = question(
         &owner,
         t("Install driver", "Treiber installieren"),
         first,
-        t(
-            "Drivers run inside the system. Use only packages you trust.",
-            "Treiber laufen im Systemkern. Nur vertrauenswürdige Pakete verwenden.",
-        ),
+        "",
         t("Install", "Installieren"),
         206,
     );
@@ -141,6 +138,14 @@ fn choose(state: &State, search: Search) {
     let list = ui::DropDown::new(&items);
     place(&list, 20, 92, 480, 32);
     win.add(&list);
+    let notes: Vec<_> = search.found.iter().map(|c| (c.note(), c.allowed())).collect();
+    let show = move |index: usize| {
+        let Some((text, allowed)) = notes.get(index) else { return };
+        info.set_text(text);
+        ok.set_enabled(*allowed);
+    };
+    show(0);
+    list.on_selection_changed(move |_| show(list.selected_index() as usize));
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
@@ -175,7 +180,7 @@ fn finish(state: &State, win: &ui::Window, result: Result<&'static str, String>)
 }
 
 fn remove(state: &State, owner: &ui::Window, target: Target) {
-    let (win, ok) = question(
+    let (win, _, ok) = question(
         owner,
         t("Remove added driver", "Installierten Treiber entfernen"),
         &target.name,

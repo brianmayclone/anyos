@@ -59,32 +59,23 @@ fn classify(path: &str) -> Option<u32> {
         }
         return None;
     }
+    // The boot volume and shared libraries run in every process.
+    if system.eq_ignore_ascii_case("boot") || system.eq_ignore_ascii_case("Libraries") {
+        return Some(SYSTEM_PARENT);
+    }
     if !system.eq_ignore_ascii_case("System") {
         return None;
     }
     let Some(var) = parts.next() else {
         return Some(SYSTEM_PARENT);
     };
-    if var.eq_ignore_ascii_case("axe") || var.eq_ignore_ascii_case("Accounts.app") { return Some(SYSTEM_PARENT); }
-    if var.eq_ignore_ascii_case("etc") {
-        // Changing the destination could redirect the next user's print job.
-        return parts.next().is_none_or(|name| name.eq_ignore_ascii_case("printer.conf"))
-            .then_some(SYSTEM_PARENT);
-    }
-    if var.eq_ignore_ascii_case("bin") {
-        return match parts.next() {
-            None => Some(SYSTEM_PARENT),
-            Some(name) if name.eq_ignore_ascii_case("lxe") || name.eq_ignore_ascii_case("wxe")
-                || name.eq_ignore_ascii_case("ai") || name.eq_ignore_ascii_case("keyringd")
-                || name.eq_ignore_ascii_case("spoold")
-                || name.as_bytes().last_chunk::<4>().is_some_and(|s| s.eq_ignore_ascii_case(b"mcpd")) => {
-                Some(SYSTEM_PARENT)
-            }
-            _ => None,
-        };
+    // Programs, drivers, settings of the machine and their folders belong to
+    // administrators. Only shared data of users is open.
+    if ["shared", "user_mimetypes.json"].iter().any(|d| d.eq_ignore_ascii_case(var)) {
+        return None;
     }
     if !var.eq_ignore_ascii_case("var") {
-        return None;
+        return Some(SYSTEM_PARENT);
     }
     let Some(env) = parts.next() else {
         return Some(SYSTEM_PARENT);
@@ -207,6 +198,13 @@ fn cache_builder(path: &str) -> &'static [&'static str] {
     &[]
 }
 
+/// Everyone keeps the list of permissions given to their own apps.
+fn own_grants(path: &str, uid: u16) -> bool {
+    let Some(rest) = path.strip_prefix("/System/users/perm/") else { return false };
+    let mut parts = rest.split('/');
+    parts.next().is_some_and(|dir| dir == alloc::format!("{}", uid)) && parts.all(|p| p != "..")
+}
+
 fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
     if let Some(action) = action {
         if !authorization::allowed(action)
@@ -219,12 +217,16 @@ fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
 }
 
 pub(super) fn change(path: &str) -> Result<(), FsError> {
+    if own_grants(path, crate::task::scheduler::current_thread_uid()) {
+        return Ok(());
+    }
     enforce(scope(path), cache_builder(path))
 }
 
 pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
     // Re-check at write time. An open description can survive a grant,
     // a rename or transfer to a different process.
+    let uid = crate::task::scheduler::current_thread_uid();
     let (action, tools) = {
         let guard = vfs_lock();
         let file = guard
@@ -232,9 +234,17 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
             .and_then(|fs| fs.open_files.get(slot as usize))
             .and_then(Option::as_ref)
             .ok_or(FsError::BadFd)?;
+        if own_grants(&file.path, uid) {
+            return Ok(());
+        }
         (scope(&file.path), cache_builder(&file.path))
     };
     enforce(action, tools)
+}
+
+/// Nobody may cover a system folder with another volume, or uncover it.
+pub(super) fn mount(path: &str) -> Result<(), FsError> {
+    enforce(scope(path).filter(|s| *s == SYSTEM_PARENT), &[])
 }
 
 /// A writer must not keep an unprotected descriptor alias for a protected
@@ -259,9 +269,26 @@ pub(super) fn alias(source: &str, target: &str, leaf: &str) -> Result<(), FsErro
 mod tests {
     use super::*;
     #[test]
+    fn own_permission_lists() {
+        assert!(own_grants("/System/users/perm/1000", 1000));
+        assert!(own_grants("/System/users/perm/1000/com.anyos.store", 1000));
+        for p in ["/System/users/perm", "/System/users/perm/1001/a", "/System/users/perm/1000/../0/a", "/System/users/passwd"] {
+            assert!(!own_grants(p, 1000), "{p}");
+        }
+    }
+    #[test]
     fn mixed_case_and_directory_boundaries() {
         assert_eq!(scope("/System/etc/PrINter.conf"), Some(SYSTEM_PARENT));
-        assert_eq!(scope("/System/etc/printer.conf-other"), None);
+        for p in [
+            "/System", "/system/init", "/System/Drivers/nt/a/b.sys", "/System/bin/ls",
+            "/System/etc/svc/logd", "/System/users/passwd", "/boot/kernel.bin", "/Libraries/libfont.so",
+            "/System/shared/../lib/x",
+        ] {
+            assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
+        }
+        for p in ["/System/shared/vmmanager/layout.conf", "/System/user_mimetypes.json", "/Users/a/System/x", "/tmp/x", "/Systems"] {
+            assert_eq!(scope(p), None, "{p}");
+        }
         for p in [
             "/System/var/LXE/db/entry",
             "/system/var/lxe/rootfs/etc/profile",

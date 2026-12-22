@@ -4,7 +4,11 @@
 use super::{drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
-use libinf::{Inf, Match, Setup};
+use libinf::{
+    signature::{Catalog, Crypto},
+    Inf, Match, Setup,
+};
+use libtls::crypto::{bignum::BigUint, rsa, sha1, sha256};
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
@@ -17,10 +21,39 @@ const FILE_LIMIT: u32 = 64 << 20;
 const ENTRIES: usize = 20_000;
 type Result<T> = core::result::Result<T, String>;
 
+struct Tls;
+impl Crypto for Tls {
+    fn sha1(data: &[u8]) -> [u8; 20] {
+        sha1::sha1(data)
+    }
+    fn sha256(data: &[u8]) -> [u8; 32] {
+        sha256::sha256(data)
+    }
+    fn rsa(modulus: &[u8], exponent: &[u8], signature: &[u8], hash: &[u8; 32]) -> bool {
+        let key = rsa::RsaPublicKey {
+            n: BigUint::from_be_bytes(modulus),
+            e: BigUint::from_be_bytes(exponent),
+        };
+        rsa::verify_pkcs1_v15(&key, signature, hash, rsa::HashAlgorithm::Sha256)
+    }
+}
+/// What the signature list of a package says about its files
+#[derive(Clone, Copy, PartialEq)]
+pub enum Trust {
+    /// Signed by Microsoft and unchanged
+    Signed,
+    /// Without a list that a known authority signed
+    Unknown,
+    /// Differs from what was signed
+    Changed,
+}
+
 pub struct Package {
+    pub trust: Trust,
     fit: Match,
     setup: Setup,
     inf: String,
+    catalog: String,
     /// Folder of the INF file with everything below it
     files: Vec<String>,
     provider: String,
@@ -32,6 +65,25 @@ pub enum Candidate {
     Windows(Package),
 }
 impl Candidate {
+    pub fn note(&self) -> &'static str {
+        match self {
+            Self::Native(_) => t("Driver for anyOS.", "Treiber für anyOS."),
+            Self::Windows(p) => match p.trust {
+                Trust::Signed => t(
+                    "Signature verified: signed by Microsoft, unchanged.",
+                    "Signatur geprüft: von Microsoft signiert, unverändert.",
+                ),
+                Trust::Unknown => t(
+                    "Warning: no valid signature. Install only if you trust the source.",
+                    "Warnung: keine gültige Signatur. Nur aus vertrauter Quelle installieren.",
+                ),
+                Trust::Changed => changed(),
+            },
+        }
+    }
+    pub fn allowed(&self) -> bool {
+        !matches!(self, Self::Windows(p) if p.trust == Trust::Changed)
+    }
     pub fn title(&self) -> String {
         match self {
             Self::Native(b) => format!("anyOS · {}", b.name()),
@@ -56,6 +108,29 @@ fn day(date: &str) -> u32 {
     let (m, d, y): (u32, u32, u32) =
         (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0));
     y.saturating_mul(10_000).saturating_add(m * 100).saturating_add(d)
+}
+
+/// Files that belong to the package. Parts for the Windows user interface
+/// have no use here.
+fn needed(setup: &Setup) -> impl Iterator<Item = &String> {
+    setup.files.iter().filter(|name| {
+        let lower = name.to_ascii_lowercase();
+        !lower.ends_with(".dll") && !lower.ends_with(".exe")
+    })
+}
+/// Check the INF and all needed files against the list named in the INF.
+fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
+    let bytes = |path: &String| fs::read_to_vec(path).ok();
+    let Some(catalog) = locate(files, list)
+        .and_then(bytes)
+        .and_then(|b| Catalog::verify::<Tls>(&b))
+    else {
+        return Trust::Unknown;
+    };
+    let good = |path: &String| bytes(path).is_some_and(|b| catalog.covers::<Tls>(&b));
+    let whole = good(&String::from(inf))
+        && needed(setup).all(|name| locate(files, name).is_none_or(good));
+    if whole { Trust::Signed } else { Trust::Changed }
 }
 
 /// All files below a folder, without links
@@ -120,18 +195,21 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             continue;
         }
         let (date, version) = inf.version();
+        let trust = check(path, &setup, &package, &inf.catalog());
         windows.push(Package {
+            trust,
             fit,
             setup,
             inf: path.clone(),
+            catalog: inf.catalog(),
             files: package,
             provider: inf.provider(),
             date,
             version,
         });
     }
-    // The closest match first, then the newest
-    windows.sort_by(|a, b| a.fit.cmp(&b.fit).then(day(&b.date).cmp(&day(&a.date))));
+    // Signed ones first, then the closest match, then the newest
+    windows.sort_by(|a, b| (a.trust as u8, &a.fit).cmp(&(b.trust as u8, &b.fit)).then(day(&b.date).cmp(&day(&a.date))));
     let native = native.into_iter().map(Candidate::Native);
     native.chain(windows.into_iter().map(Candidate::Windows)).collect()
 }
@@ -167,6 +245,12 @@ fn failed() -> String {
     )
     .into()
 }
+pub fn changed() -> &'static str {
+    t(
+        "This package was changed after it was signed. It is not installed.",
+        "Dieses Paket wurde nach dem Signieren verändert und wird nicht installiert.",
+    )
+}
 fn administrator() -> Result<()> {
     if process::getuid() == 0 {
         return Ok(());
@@ -177,6 +261,11 @@ fn administrator() -> Result<()> {
 impl Package {
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         administrator()?;
+        // Read again: the files may lie on a removable disk.
+        let trust = check(&self.inf, &self.setup, &self.files, &self.catalog);
+        if trust != self.trust || trust == Trust::Changed {
+            return Err(changed().into());
+        }
         if installed(id) || !clear(STAGE) {
             return Err(failed());
         }
@@ -201,16 +290,10 @@ impl Package {
         let take = |from: &str, name: &str| put(name, &fs::read_to_vec(from).map_err(|_| failed())?);
         take(&self.inf, file_name(&self.inf))?;
         // The signature list that belongs to the INF
-        let catalog = format!("{}.cat", file_name(&self.inf).rsplit_once('.').map_or("", |p| p.0));
-        if let Some(path) = locate(&self.files, &catalog) {
+        if let Some(path) = locate(&self.files, &self.catalog) {
             take(path, file_name(path))?;
         }
-        for name in &self.setup.files {
-            // Parts for the Windows user interface have no use here.
-            let lower = name.to_ascii_lowercase();
-            if lower.ends_with(".dll") || lower.ends_with(".exe") {
-                continue;
-            }
+        for name in needed(&self.setup) {
             let Some(path) = locate(&self.files, name) else {
                 return Err(format!(
                     "{} {name}",

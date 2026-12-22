@@ -1118,6 +1118,7 @@ dependencies = [
  "libgpu",
  "libinf",
  "libsvg_client",
+ "libtls",
 ]
 
 [[package]]
@@ -1991,6 +1992,9 @@ version = "0.1.0"
 [[package]]
 name = "libinf"
 version = "0.1.0"
+dependencies = [
+ "libtls",
+]
 
 [[package]]
 name = "libinfer"

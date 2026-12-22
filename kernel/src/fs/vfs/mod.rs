@@ -7034,6 +7034,7 @@ pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
 ///
 /// Returns Ok(()) on success.
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
+    protected::mount(mount_path)?;
     mount_fs_inner(mount_path, device, fs_type_id)?;
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
     Ok(())
@@ -7513,6 +7514,7 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
 }
 
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
+    protected::mount(mount_path)?;
     umount_fs_inner(mount_path)?;
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
     Ok(())

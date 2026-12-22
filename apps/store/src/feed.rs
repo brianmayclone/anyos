@@ -3,7 +3,18 @@ use crate::{catalog, source};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, ipc, process};
 
-const STORE: &str = "/System/etc/apkg";
+/// Folder for downloaded lists and icons. System folders belong to
+/// administrators, so everyone else gets an own copy.
+pub(crate) fn store() -> String {
+    let mut home = [0; 256];
+    let n = anyos_std::env::get("HOME", &mut home) as usize;
+    match core::str::from_utf8(home.get(..n).unwrap_or(&[])) {
+        Ok(home) if process::getuid() != 0 && home.starts_with("/Users/") => {
+            format!("{}/.cache/store", home.trim_end_matches('/'))
+        }
+        _ => "/System/etc/apkg".into(),
+    }
+}
 const CONFIG: &str = "/System/etc/apkg/store-mirror.conf";
 const VERSION: &str = env!("ANYOS_VERSION");
 
@@ -37,7 +48,7 @@ impl List {
             Self::Tested => "lxe",
             Self::Debian => "debian",
         };
-        format!("{STORE}/{key}-v{VERSION}.tsv")
+        format!("{}/{key}-v{VERSION}.tsv", store())
     }
     fn valid(self, text: &str) -> bool {
         match self {
@@ -117,7 +128,11 @@ pub struct Fetch {
 }
 
 pub fn start() -> Vec<Fetch> {
-    let _ = fs::mkdir(STORE);
+    let folder = store();
+    if let Some((parent, _)) = folder.rsplit_once('/') {
+        let _ = fs::mkdir(parent);
+    }
+    let _ = fs::mkdir(&folder);
     let config = if fs::lstat(CONFIG, &mut [0; 7]) == 0 {
         let Some(config) = read(CONFIG, 4096) else {
             return Vec::new();

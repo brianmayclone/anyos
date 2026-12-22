@@ -622,8 +622,8 @@ fn message(text: &str) {
     ui::MessageBox::show(ui::MessageBoxType::Warning, text, None);
 }
 
-/// A question with a cancel button. Returns the window, its place for more
-/// controls below the note, and the button that goes ahead.
+/// A question with a cancel button. Returns the window, the note below the
+/// name, and the button that goes ahead.
 fn question(
     owner: &ui::Window,
     title: &str,
@@ -631,7 +631,7 @@ fn question(
     note: &str,
     action: &str,
     height: u32,
-) -> (ui::Window, ui::Button) {
+) -> (ui::Window, ui::Label, ui::Button) {
     let win = ui::Window::new(title, -1, -1, 520, height);
     win.set_modal(owner);
     let device = label(16, true);
@@ -650,7 +650,7 @@ fn question(
     win.add(&cancel);
     win.add(&ok);
     cancel.on_click(move |_| win.destroy());
-    (win, ok)
+    (win, info, ok)
 }
 
 fn remove_disk(state: &Rc<RefCell<Manager>>) {
@@ -663,7 +663,7 @@ fn remove_disk(state: &Rc<RefCell<Manager>>) {
         let Some(id) = d.eject else { return };
         (m.win, d.key.clone(), d.name.clone(), id)
     };
-    let (win, ok) = question(
+    let (win, _, ok) = question(
         &owner,
         t("Safely remove drive", "Laufwerk sicher entfernen"),
         &name,

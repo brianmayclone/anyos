@@ -9,3 +9,4 @@ libanyui_client = { path = "../../libs/libanyui_client" }
 libsvg_client = { path = "../../libs/libsvg_client" }
 libgpu = { path = "../../libs/libgpu" }
 libinf = { path = "../../libs/libinf" }
+libtls = { path = "../../libs/libtls" }
