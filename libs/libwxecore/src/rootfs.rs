@@ -307,6 +307,7 @@ kernel32.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentAppli
 ole32.dll!IIDFromString=forward:wxegdi.dll!IIDFromString
 ole32.dll!CLSIDFromString=forward:wxegdi.dll!CLSIDFromString
 ole32.dll!CLSIDFromProgID=forward:wxegdi.dll!CLSIDFromProgID
+ole32.dll!ProgIDFromCLSID=forward:wxegdi.dll!ProgIDFromCLSID
 ole32.dll!CoInitializeSecurity=forward:wxegdi.dll!CoInitializeSecurity
 ole32.dll!CoQueryAuthenticationServices=forward:wxegdi.dll!CoQueryAuthenticationServices
 ole32.dll!CoRegisterClassObject=forward:wxegdi.dll!CoRegisterClassObject

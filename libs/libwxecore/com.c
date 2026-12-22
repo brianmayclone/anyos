@@ -803,6 +803,73 @@ static void null_class(Guid *out) {
         out->bytes[i] = 0;
 }
 
+static const struct {
+    const uint16_t *name;
+    const Guid *id;
+} builtin_progids[] = {
+    {L"Microsoft.XMLDOM", &dom_document},
+    {L"Msxml2.DOMDocument.3.0", &dom_document30},
+    {L"Msxml2.DOMDocument.6.0", &dom_document60},
+    {L"Msxml2.FreeThreadedDOMDocument.6.0", &free_document60},
+    {L"Msxml2.XMLSchemaCache.6.0", &schema_cache60},
+    {L"Msxml2.XSLTemplate.6.0", &xsl_template60}
+};
+static const uint32_t class_roots[] = {0x80000001u, 0x80000000u, 0x80000002u};
+
+static int progid_char(uint16_t c, unsigned at) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (at && ((c >= '0' && c <= '9') || c == '.'));
+}
+
+int API StringFromGUID2(const uint8_t *, uint16_t *, int);
+uint32_t API SHStrDupW(const uint16_t *, uint16_t **);
+
+// Look up the class's versioned ProgID, without activating a server,
+// scanning the registry or inventing a version-independent registration.
+uint32_t WIN(ProgIDFromCLSID, 8) ProgIDFromCLSID(const Guid *id, uint16_t **out) {
+    if (!out)
+        return INVALID_ARG;
+    *out = NULL;
+    if (!id)
+        return INVALID_ARG;
+    static const uint16_t prefix[] = L"Software\\Classes\\CLSID\\";
+    static const uint16_t suffix[] = L"\\ProgID";
+    enum { PREFIX = sizeof(prefix) / 2 - 1, HKCR_SKIP = sizeof(L"Software\\Classes\\") / 2 - 1,
+           READ_REGDB = 0x80040150u };
+    uint16_t path[PREFIX + 38 + sizeof(suffix) / 2];
+    for (unsigned i = 0; i < PREFIX; ++i)
+        path[i] = prefix[i];
+    if (StringFromGUID2(id->bytes, path + PREFIX, 39) != 39)
+        return INVALID_ARG;
+    for (unsigned i = 0; i < sizeof(suffix) / 2; ++i)
+        path[PREFIX + 38 + i] = suffix[i];
+
+    for (unsigned i = 0; i < sizeof class_roots / sizeof class_roots[0]; ++i) {
+        uint16_t text[PROGID_LIMIT + 1];
+        unsigned bytes = sizeof text;
+        const uint16_t *subkey = path + (class_roots[i] == 0x80000000u ? HKCR_SKIP : 0);
+        long err = RegGetValueW(class_roots[i], subkey, NULL, 2, NULL, text, &bytes);
+        if (err == 2 || err == 3)
+            continue;
+        if (err || (bytes & 1) || !bytes || bytes > sizeof text)
+            return READ_REGDB;
+        unsigned n = bytes / 2;
+        if (!text[n - 1])
+            --n;
+        if (!n || n > PROGID_LIMIT || text[n - 1] == '.')
+            return READ_REGDB;
+        for (unsigned j = 0; j < n; ++j)
+            if (!progid_char(text[j], j))
+                return READ_REGDB;
+        text[n] = 0;
+        return SHStrDupW(text, out);
+    }
+    for (unsigned i = 0; i < sizeof builtin_progids / sizeof builtin_progids[0]; ++i)
+        if (equal_id(id, builtin_progids[i].id))
+            return SHStrDupW(builtin_progids[i].name, out);
+    return CLASS_NOT_REG;
+}
+
 uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out) {
     if (!out)
         return INVALID_ARG;
@@ -818,8 +885,7 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
     unsigned n = 0;
     while (*name) {
         uint16_t c = *name++;
-        if (n == PROGID_LIMIT || !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                                    (n && ((c >= '0' && c <= '9') || c == '.'))))
+        if (n == PROGID_LIMIT || !progid_char(c, n))
             return BAD_CLASS;
         path[PREFIX + n++] = c;
     }
@@ -830,12 +896,11 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
 
     // HKCU takes precedence over machine defaults. WXE can also hold
     // registrations written directly to its classes root.
-    static const uint32_t roots[] = {0x80000001u, 0x80000000u, 0x80000002u};
-    for (unsigned i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
+    for (unsigned i = 0; i < sizeof(class_roots) / sizeof(class_roots[0]); ++i) {
         uint16_t text[39];
         unsigned bytes = sizeof(text);
-        const uint16_t *subkey = path + (roots[i] == 0x80000000u ? PREFIX : 0);
-        long err = RegGetValueW(roots[i], subkey, NULL, 2, NULL, text, &bytes); // REG_SZ only
+        const uint16_t *subkey = path + (class_roots[i] == 0x80000000u ? PREFIX : 0);
+        long err = RegGetValueW(class_roots[i], subkey, NULL, 2, NULL, text, &bytes); // REG_SZ only
         if (err == 2 || err == 3)
             continue;
         if (err == 234 || err == 1630)
@@ -847,27 +912,16 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
         text[38] = 0;
         return parse_class(text, out);
     }
-    static const struct {
-        const char *name;
-        const Guid *id;
-    } builtins[] = {
-        {"microsoft.xmldom", &dom_document},
-        {"msxml2.domdocument.3.0", &dom_document30},
-        {"msxml2.domdocument.6.0", &dom_document60},
-        {"msxml2.freethreadeddomdocument.6.0", &free_document60},
-        {"msxml2.xmlschemacache.6.0", &schema_cache60},
-        {"msxml2.xsltemplate.6.0", &xsl_template60}
-    };
-    for (unsigned j = 0; j < sizeof builtins / sizeof builtins[0]; ++j) {
-        const char *key = builtins[j].name;
+    for (unsigned j = 0; j < sizeof builtin_progids / sizeof builtin_progids[0]; ++j) {
+        const uint16_t *key = builtin_progids[j].name;
         unsigned i = 0;
         for (; i < n && key[i]; ++i) {
-            uint16_t c = path[PREFIX + i];
-            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != key[i])
+            uint16_t c = path[PREFIX + i], d = key[i];
+            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (d >= 'A' && d <= 'Z' ? d + 32 : d))
                 break;
         }
         if (i == n && !key[i]) {
-            *out = *builtins[j].id;
+            *out = *builtin_progids[j].id;
             return 0;
         }
     }
