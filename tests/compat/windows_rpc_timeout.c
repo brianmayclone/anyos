@@ -2,6 +2,11 @@
 // A request nested inside the dispatch callback must not monopolize the listener.
 #include "../../libs/libwxecore/win32/rpc.h"
 #define API __declspec(dllimport) unsigned __stdcall
+API RpcServerUseProtseqEpA(const char *, unsigned, const char *, const void *);
+API RpcServerRegisterIf(RPC_SERVER_INTERFACE *, const void *, void *);
+API RpcStringBindingComposeA(const char *, const char *, const char *, const char *, const char *, char **);
+API RpcBindingFromStringBindingA(const char *, uintptr_t *);
+API RpcStringFreeA(char **);
 API RpcServerUseProtseqEpW(const uint16_t *, unsigned, const uint16_t *, const void *);
 API RpcServerRegisterIf2(RPC_SERVER_INTERFACE *, const void *, void *, unsigned, unsigned, unsigned,
                          void *);
@@ -61,11 +66,38 @@ static void __stdcall dispatch(RPC_MESSAGE *m) {
 }
 void mainCRTStartup(void) {
     uintptr_t timeout = 99;
-    if (RpcServerUseProtseqEpW(L"ncalrpc", 2, L"WXE_deadline", NULL) ||
-        RpcServerRegisterIf2(&spec, NULL, NULL, 0, 2, 16, NULL) || RpcServerListen(1, 2, 1))
+    if (RpcServerUseProtseqEpA("ncacn_ip_tcp", 2, "1234", NULL) != 1703 ||
+        RpcServerUseProtseqEpA("ncalrpc", 2, NULL, NULL) != 1706 ||
+        RpcServerUseProtseqEpA("ncalrpc", 2, "bad/name", NULL) != 1706)
+        ExitProcess(9);
+    if (RpcServerUseProtseqEpA("NCALRPC", 2, "WXE_deadline", NULL) ||
+        RpcServerUseProtseqEpW(L"ncalrpc", 2, L"WXE_deadline", NULL) != 1740)
+        ExitProcess(10);
+    if (RpcServerRegisterIf(NULL, NULL, NULL) != 87 ||
+        RpcServerRegisterIf(&spec, &spec.InterfaceId, NULL) != 1764 ||
+        RpcServerRegisterIf(&spec, NULL, NULL) ||
+        RpcServerRegisterIf2(&spec, NULL, NULL, 0, 2, 16, NULL) != 1711)
+        ExitProcess(11);
+    if (RpcServerListen(1, 2, 1))
         ExitProcess(1);
-    if (RpcBindingFromStringBindingW(L"ncalrpc:[WXE_deadline]", &binding))
+    if (RpcBindingFromStringBindingW(L"ncalrpc:[WXE_deadline]", &binding) || RpcBindingFree(&binding))
         ExitProcess(2);
+    char *text = (char *)1;
+    if (RpcStringBindingComposeA(NULL, "ncalrpc", "remote", "ep", NULL, &text) != 1707 || text ||
+        RpcStringBindingComposeA(NULL, "ncalrpc", NULL, "bad]", NULL, &text) != 1706 ||
+        RpcStringBindingComposeA(NULL, "ncalrpc", NULL, "ep", "option", &text) != 1764 ||
+        RpcBindingFromStringBindingA("ncacn_ip_tcp:[1234]", &binding) != 1700 || binding ||
+        RpcBindingFromStringBindingA("ncalrpc:[bad", &binding) != 1706 || binding)
+        ExitProcess(12);
+    if (RpcStringBindingComposeA(NULL, "NCALRPC", NULL, "WXE_deadline", NULL, &text) || !text)
+        ExitProcess(13);
+    static const char expected[] = "ncalrpc:[WXE_deadline]";
+    for (unsigned i = 0; i < sizeof expected; ++i)
+        if (text[i] != expected[i])
+            ExitProcess(14);
+    if (RpcBindingFromStringBindingA(text, &binding) || RpcStringFreeA(&text) || text ||
+        RpcStringFreeA(&text) || RpcStringFreeA(NULL) != 87)
+        ExitProcess(15);
     if (RpcBindingInqOption(binding, 12, &timeout) || timeout ||
         RpcBindingSetOption(binding, 12, 1000) || RpcBindingInqOption(binding, 12, &timeout) ||
         timeout != 1000 || RpcBindingSetOption(binding, 123, 1) != 1764)

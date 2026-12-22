@@ -8,6 +8,8 @@ typedef u32 (__stdcall *ThreadProc)(void *);
 DISPATCH_IMPORT Handle __stdcall CreateThread(const u32 *, uintptr_t, ThreadProc, void *, u32, u32 *);
 DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int,
+                                                 const char *, int *);
 DISPATCH_IMPORT u32 __stdcall CoCreateGuid(void *);
 int __stdcall StringFromGUID2(const uint8_t *, u16 *, int);
 #ifdef _M_IX86
@@ -163,6 +165,17 @@ u32 WIN(RpcStringFreeW, 4) RpcStringFreeW(u16 **text) {
     *text = NULL;
     return 0;
 }
+u32 WIN(RpcStringFreeA, 4) RpcStringFreeA(char **text) {
+    if (!text)
+        return INVALID;
+    wxe_rpc_free(*text);
+    *text = NULL;
+    return 0;
+}
+static int local_ansi(const char *protseq) {
+    u16 protocol[8];
+    return protseq && MultiByteToWideChar(0, 0, protseq, -1, protocol, 8) == 8 && local(protocol);
+}
 u32 WIN(RpcStringBindingComposeW, 24)
     RpcStringBindingComposeW(const u16 *object, const u16 *protseq, const u16 *network,
                              const u16 *ep, const u16 *options, u16 **out) {
@@ -176,6 +189,36 @@ u32 WIN(RpcStringBindingComposeW, 24)
     if ((object && *object) || (options && *options))
         return UNSUPPORTED;
     return compose(ep, out);
+}
+u32 WIN(RpcStringBindingComposeA, 24)
+    RpcStringBindingComposeA(const char *object, const char *protseq, const char *network,
+                             const char *ep, const char *options, char **out) {
+    if (!out)
+        return INVALID;
+    *out = NULL;
+    if (!local_ansi(protseq))
+        return BAD_PROTOCOL;
+    if (network && *network)
+        return BAD_ADDRESS;
+    if ((object && *object) || (options && *options))
+        return UNSUPPORTED;
+    u16 endpoint[MAX_NAME + 1], *wide;
+    if (!ep || !MultiByteToWideChar(0, 0, ep, -1, endpoint, MAX_NAME + 1))
+        return BAD_ENDPOINT;
+    u32 status = compose(endpoint, &wide);
+    if (status)
+        return status;
+    int n = WideCharToMultiByte(0, 0, wide, -1, NULL, 0, NULL, NULL);
+    if (!n)
+        status = BAD_ENDPOINT;
+    else if (!(*out = wxe_rpc_alloc(n)))
+        status = NOMEM;
+    else if (!WideCharToMultiByte(0, 0, wide, -1, *out, n, NULL, NULL)) {
+        RpcStringFreeA(out);
+        status = BAD_ENDPOINT;
+    }
+    RpcStringFreeW(&wide);
+    return status;
 }
 static Binding *lookup(Handle id) {
     Binding *b = bindings + id % MAX_BINDINGS;
@@ -213,6 +256,15 @@ u32 WIN(RpcBindingFromStringBindingW, 8) RpcBindingFromStringBindingW(const u16 
     }
     leave();
     return NOMEM;
+}
+u32 WIN(RpcBindingFromStringBindingA, 8) RpcBindingFromStringBindingA(const char *text, Handle *out) {
+    if (!out)
+        return INVALID;
+    *out = 0;
+    u16 wide[MAX_NAME + 11];
+    if (!text || !MultiByteToWideChar(0, 0, text, -1, wide, MAX_NAME + 11))
+        return INVALID_STRING;
+    return RpcBindingFromStringBindingW(wide, out);
 }
 u32 WIN(RpcBindingToStringBindingW, 8) RpcBindingToStringBindingW(Handle id, u16 **out) {
     if (!out)
@@ -634,6 +686,15 @@ u32 WIN(RpcServerUseProtseqEpW, 16)
     leave();
     return result;
 }
+u32 WIN(RpcServerUseProtseqEpA, 16)
+    RpcServerUseProtseqEpA(const char *protseq, u32 max_calls, const char *ep, const void *sd) {
+    u16 endpoint[MAX_NAME + 1];
+    if (!local_ansi(protseq))
+        return BAD_PROTOCOL;
+    if (!ep || !MultiByteToWideChar(0, 0, ep, -1, endpoint, MAX_NAME + 1))
+        return BAD_ENDPOINT;
+    return RpcServerUseProtseqEpW(L"ncalrpc", max_calls, endpoint, sd);
+}
 u32 WIN(RpcServerRegisterAuthInfoW, 16)
     RpcServerRegisterAuthInfoW(const u16 *principal, u32 service, void *key_fn, void *key_arg) {
     if (service != WINNT && service != NEGOTIATE && service != GSS_KERBEROS)
@@ -686,6 +747,10 @@ u32 WIN(RpcServerRegisterIf2, 28)
     RpcServerRegisterIf2(RPC_SERVER_INTERFACE *spec, const void *type, void *epv, u32 flags,
                          u32 max_calls, u32 max_size, Check check) {
     return RpcServerRegisterIf3(spec, type, epv, flags, max_calls, max_size, check, NULL);
+}
+u32 WIN(RpcServerRegisterIf, 12)
+    RpcServerRegisterIf(RPC_SERVER_INTERFACE *spec, const void *type, void *epv) {
+    return RpcServerRegisterIf2(spec, type, epv, 0, 0, 0, NULL);
 }
 u32 WIN(RpcServerUnregisterIf, 12) RpcServerUnregisterIf(void *spec, const void *type, int wait) {
     if (type)
