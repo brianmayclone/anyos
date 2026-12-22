@@ -134,6 +134,12 @@ set(ANYOS_BUILD_STD_ARGS
   "-Zbuild-std-features=compiler-builtins-mem"
 )
 
+# The kernel names the commit it was built from.
+set(ANYOS_WITH_SOURCE "")
+if(PYTHON_EXECUTABLE)
+  set(ANYOS_WITH_SOURCE "${PYTHON_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/with_source.py")
+endif()
+
 # ── x86_64 kernel build ──────────────────────────────────────────────
 add_custom_command(
   OUTPUT ${CMAKE_BINARY_DIR}/kernel/x86_64-anyos/release/anyos_kernel.elf
@@ -142,7 +148,7 @@ add_custom_command(
     "ANYOS_AP_TRAMPOLINE=${AP_TRAMPOLINE_BIN}"
     "ANYOS_VERSION=${ANYOS_VERSION}"
     "RUSTFLAGS=-C force-frame-pointers=yes -Awarnings"
-    ${CARGO_EXECUTABLE} build --release --quiet
+    ${ANYOS_WITH_SOURCE} ${CARGO_EXECUTABLE} build --release --quiet
     --manifest-path ${CMAKE_SOURCE_DIR}/kernel/Cargo.toml
     --target ${CMAKE_SOURCE_DIR}/x86_64-anyos.json
     --target-dir ${CMAKE_BINARY_DIR}/kernel
@@ -194,7 +200,7 @@ add_custom_command(
     "ANYOS_ASM_OBJECTS=${KERNEL_ARM64_ASM_OBJECTS_STR}"
     "ANYOS_VERSION=${ANYOS_VERSION}"
     "RUSTFLAGS=-Awarnings"
-    ${CARGO_EXECUTABLE} build --release --quiet
+    ${ANYOS_WITH_SOURCE} ${CARGO_EXECUTABLE} build --release --quiet
     --manifest-path ${CMAKE_SOURCE_DIR}/kernel/Cargo.toml
     --target ${CMAKE_SOURCE_DIR}/aarch64-anyos.json
     --target-dir ${CMAKE_BINARY_DIR}/kernel

@@ -644,6 +644,18 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             }
             bytes.len() as u32
         }
+        // Commit of the kernel sources, with "+" when they were changed.
+        22 => {
+            let source = option_env!("ANYOS_SOURCE").unwrap_or("").as_bytes();
+            if buf_size == 0 || source.is_empty() {
+                return source.len() as u32;
+            }
+            if buf_ptr == 0 || (buf_size as usize) < source.len()
+                || !copy_to_user_bytes(buf_ptr, source, source.len()) {
+                return u32::MAX;
+            }
+            source.len() as u32
+        }
         _ => u32::MAX,
     }
 }

@@ -1347,6 +1347,25 @@ pub fn usb_c_connectors() -> Option<alloc::vec::Vec<UsbCConnector>> {
     }).collect())
 }
 
+/// Commit the running kernel was built from.
+pub struct KernelSource {
+    pub commit: alloc::string::String,
+    /// The sources differed from the commit. They cannot be obtained.
+    pub changed: bool,
+}
+
+/// None when the kernel was not built from a Git checkout.
+pub fn kernel_source() -> Option<KernelSource> {
+    let mut data = [0; 65];
+    let count = sysinfo(22, &mut data) as usize;
+    let text = core::str::from_utf8(data.get(..count)?).ok()?;
+    let commit = text.strip_suffix('+').unwrap_or(text);
+    (commit.len() >= 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())).then(|| KernelSource {
+        commit: commit.into(),
+        changed: commit.len() != text.len(),
+    })
+}
+
 /// Present ACPI fans. An unreadable speed is distinct from a stopped fan.
 pub fn acpi_fans() -> Option<alloc::vec::Vec<Option<u32>>> {
     let mut data = [0; 16 * 4];
