@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: MIT
+//! Compact loop for the plain cases of the most frequent instructions.
+//!
+//! `Vm::run` implements every instruction completely, but reaches code,
+//! locals and operands through the frame list each time. This loop holds on
+//! to one frame and handles only what cannot throw, call back into script or
+//! suspend. Anything else is left untouched at its instruction, where the
+//! complete loop continues.
+
+use super::lookup::{find, Found, Protos};
+use super::*;
+
+/// A property that is plain data. Getters, proxies, private names and
+/// special receivers need the complete lookup.
+#[inline]
+fn member(protos: &Protos, receiver: &JsValue, key: &JsStr) -> Option<JsValue> {
+    if key.as_bytes().first() == Some(&b'#') {
+        return None;
+    }
+    if let JsValue::Array(array) = receiver {
+        if key.as_str() == "length" {
+            let array = array.borrow();
+            return protos.plain_array(&array).then(|| JsValue::Number(array.len() as f64));
+        }
+    }
+    match find(protos, receiver, key, key.key_hash()) {
+        Found::Value(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// Element of an ordinary array or named data of an ordinary object.
+#[inline]
+fn computed_member(protos: &Protos, receiver: &JsValue, key: &JsValue) -> Option<JsValue> {
+    match (receiver, key) {
+        (JsValue::Array(array), JsValue::Number(_)) => {
+            let index = Vm::numeric_array_index(key)?;
+            let array = array.borrow();
+            protos.plain_array(&array).then(|| array.get(index))
+        }
+        (JsValue::Object(_), JsValue::String(name)) if !name.is_empty() => member(protos, receiver, name),
+        _ => None,
+    }
+}
+
+/// `==` for operands that are compared without conversion.
+#[inline]
+fn plain_equality(a: &JsValue, b: &JsValue) -> Option<bool> {
+    match (a, b) {
+        (JsValue::Empty, _) | (_, JsValue::Empty) => None,
+        (JsValue::Null | JsValue::Undefined, _) | (_, JsValue::Null | JsValue::Undefined) => {
+            Some(a.abstract_eq(b))
+        }
+        (JsValue::Number(_), JsValue::Number(_)) | (JsValue::Bool(_), JsValue::Bool(_)) => {
+            Some(a.strict_eq(b))
+        }
+        _ => None,
+    }
+}
+
+/// Drop the top value. Most are plain and need no destructor.
+#[inline(always)]
+fn discard(stack: &mut Vec<JsValue>) {
+    match stack.last() {
+        // SAFETY: The value is initialized and owns nothing.
+        Some(value) if value.is_plain() => unsafe { stack.set_len(stack.len() - 1) },
+        Some(_) => stack.truncate(stack.len() - 1),
+        None => {}
+    }
+}
+
+impl Vm {
+    /// Execute until an instruction needs the complete loop. The caller has
+    /// no exception pending. Never crosses the boundary at which the complete
+    /// loop checks for cancellation and the step limit.
+    pub(super) fn run_fast(&mut self) {
+        #[cfg(feature = "host")]
+        if self.debug_stack_ops {
+            return;
+        }
+        #[cfg(feature = "dispatch-profile")]
+        if self.profile.is_some() {
+            return;
+        }
+        while self.frames.len() > self.run_target_depth && self.run_frame() {}
+    }
+
+    /// Execute within the current frame. Returns true after entering or
+    /// leaving a function.
+    fn run_frame(&mut self) -> bool {
+        let depth = self.frames.len();
+        let Some(frame) = self.frames.last_mut() else { return false };
+        let stack = &mut self.stack;
+        let protos = Protos {
+            array: &self.array_proto,
+            object: &self.object_proto,
+            string: &self.string_proto,
+            function: &self.function_proto,
+            array_shapes: self.initial_array_shapes,
+        };
+        let chunk = &*frame.chunk;
+        let code = chunk.code.as_slice();
+        let base = frame.stack_base;
+        if stack.len() < base {
+            return false;
+        }
+        let locals = frame.locals.as_mut_slice();
+        let cells = frame.upvalue_cells.as_slice();
+        let mut pc = frame.ip;
+        let mut left = (STEP_CHECK_MASK - (self.steps & STEP_CHECK_MASK)) as usize;
+        let budget = left;
+
+        macro_rules! name {
+            ($index:expr) => {
+                match chunk.constants.get($index as usize) {
+                    Some(Constant::String(name)) => name,
+                    _ => break,
+                }
+            };
+        }
+        // Continue after an instruction and the given number of merged ones.
+        macro_rules! next {
+            ($count:expr) => {{
+                pc += $count;
+                left = left.saturating_sub($count);
+                continue;
+            }};
+        }
+        // Push a value, or directly the property read by the next instruction.
+        macro_rules! push_or_read {
+            ($value:expr) => {{
+                let value: &JsValue = $value;
+                match value {
+                    JsValue::Empty => break,
+                    JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => {
+                        if let Some(Op::GetPropNamed(key)) = code.get(pc + 1) {
+                            let Some(found) = member(&protos, value, name!(*key)) else {
+                                value.push_copy(stack);
+                                pc += 1;
+                                left -= 1;
+                                break;
+                            };
+                            found.push_to(stack);
+                            next!(2);
+                        }
+                    }
+                    _ => {}
+                }
+                value.push_copy(stack);
+                next!(1);
+            }};
+        }
+        // Take the operand if the next instruction would only discard it.
+        macro_rules! assigned {
+            () => {
+                if matches!(code.get(pc + 1), Some(Op::Pop)) {
+                    (stack.pop().unwrap(), 2)
+                } else {
+                    (stack.last().unwrap().clone(), 1)
+                }
+            };
+        }
+        macro_rules! numbers {
+            (|$a:ident, $b:ident| $result:expr) => {{
+                let [.., JsValue::Number(a), JsValue::Number(b)] = stack.as_slice() else { break };
+                let ($a, $b) = (*a, *b);
+                let result: f64 = $result;
+                discard(stack);
+                if let Some(JsValue::Number(slot)) = stack.last_mut() {
+                    *slot = result;
+                }
+                next!(1);
+            }};
+        }
+        // Finish a comparison, together with a jump that consumes it.
+        macro_rules! decide {
+            ($result:expr) => {{
+                let result: bool = $result;
+                discard(stack);
+                match code.get(pc + 1) {
+                    Some(&Op::JumpIfFalse(offset)) => {
+                        discard(stack);
+                        pc = if result { pc + 2 } else { (pc as i64 + 2 + offset as i64) as usize };
+                        left = left.saturating_sub(2);
+                        continue;
+                    }
+                    Some(&Op::JumpIfTrue(offset)) => {
+                        discard(stack);
+                        pc = if result { (pc as i64 + 2 + offset as i64) as usize } else { pc + 2 };
+                        left = left.saturating_sub(2);
+                        continue;
+                    }
+                    _ => {}
+                }
+                *stack.last_mut().unwrap() = JsValue::Bool(result);
+                next!(1);
+            }};
+        }
+
+        // Merged instructions count up to three steps.
+        while left > 3 {
+            let Some(op) = code.get(pc) else { break };
+            match *op {
+                Op::LoadLocal(slot) => match locals.get(slot as usize) {
+                    Some(LocalSlot::Direct(value)) => push_or_read!(value),
+                    Some(LocalSlot::Cell(cell)) => {
+                        let value = cell.borrow();
+                        if matches!(*value, JsValue::String(_)) && matches!(code.get(pc + 1), Some(Op::GetPropNamed(_))) {
+                            break;
+                        }
+                        push_or_read!(&value)
+                    }
+                    None => break,
+                },
+                Op::LoadMethodLocal { slot, .. } => {
+                    let Some(LocalSlot::Direct(value)) = locals.get(slot as usize) else { break };
+                    if matches!(value, JsValue::Empty)
+                        || matches!(value, JsValue::String(text) if text.len() >= 256)
+                    {
+                        break;
+                    }
+                    value.push_copy(stack);
+                    next!(1);
+                }
+                Op::LoadUpvalue(slot) => {
+                    let Some(cell) = cells.get(slot as usize) else { break };
+                    let value = cell.borrow();
+                    push_or_read!(&value)
+                }
+                Op::LoadMethodUpvalue { slot, .. } => {
+                    let Some(cell) = cells.get(slot as usize) else { break };
+                    let value = cell.borrow();
+                    if matches!(*value, JsValue::Empty | JsValue::String(_)) {
+                        break;
+                    }
+                    value.push_copy(stack);
+                    next!(1);
+                }
+                Op::LoadThis if !frame.global_this => push_or_read!(&frame.this_val),
+                Op::LoadConst(index) => {
+                    let value = match chunk.constants.get(index as usize) {
+                        Some(Constant::Number(n)) => JsValue::Number(*n),
+                        Some(Constant::String(text)) => JsValue::String(text.clone()),
+                        _ => break,
+                    };
+                    value.push_to(stack);
+                    next!(1);
+                }
+                Op::LoadUndefined => {
+                    JsValue::Undefined.push_to(stack);
+                    next!(1);
+                }
+                Op::LoadNull => {
+                    JsValue::Null.push_to(stack);
+                    next!(1);
+                }
+                Op::LoadTrue => {
+                    JsValue::Bool(true).push_to(stack);
+                    next!(1);
+                }
+                Op::LoadFalse => {
+                    JsValue::Bool(false).push_to(stack);
+                    next!(1);
+                }
+                Op::LoadGlobal(index) => {
+                    if !frame.with_scopes.is_empty() {
+                        break;
+                    }
+                    let Some(value) = Vm::window_data(&self.globals, name!(index)) else { break };
+                    value.push_to(stack);
+                    next!(1);
+                }
+                Op::InitLocal(slot) => {
+                    if stack.len() <= base {
+                        break;
+                    }
+                    let Some(local) = locals.get_mut(slot as usize) else { break };
+                    let (value, count) = assigned!();
+                    local.set(value);
+                    next!(count);
+                }
+                Op::StoreLocal(slot) => {
+                    if stack.len() <= base || chunk.local_mutable.get(slot as usize) == Some(&false) {
+                        break;
+                    }
+                    let Some(local) = locals.get_mut(slot as usize) else { break };
+                    if local.is_empty() {
+                        break;
+                    }
+                    let (value, count) = assigned!();
+                    local.set(value);
+                    next!(count);
+                }
+                Op::StoreUpvalue(slot) => {
+                    if stack.len() <= base || chunk.upvalue_mutable.get(slot as usize) == Some(&false) {
+                        break;
+                    }
+                    let Some(cell) = cells.get(slot as usize) else { break };
+                    if matches!(*cell.borrow(), JsValue::Empty) {
+                        break;
+                    }
+                    let (value, count) = assigned!();
+                    *cell.borrow_mut() = value;
+                    next!(count);
+                }
+                Op::LoadUpdateLocal { slot, increment, postfix } => {
+                    if chunk.local_mutable.get(slot as usize) == Some(&false) {
+                        break;
+                    }
+                    let Some(LocalSlot::Direct(JsValue::Number(n))) = locals.get_mut(slot as usize) else {
+                        break;
+                    };
+                    let old = *n;
+                    *n = if increment { old + 1.0 } else { old - 1.0 };
+                    let tail = 3 + usize::from(postfix);
+                    if matches!(code.get(pc + tail), Some(Op::Pop)) {
+                        next!(tail + 1);
+                    }
+                    let value = if postfix { old } else { *n };
+                    JsValue::Number(value).push_to(stack);
+                    next!(tail);
+                }
+                Op::Pop => {
+                    if stack.len() > base {
+                        discard(stack);
+                    }
+                    next!(1);
+                }
+                Op::Dup => {
+                    if stack.len() <= base {
+                        break;
+                    }
+                    let top = stack.last().unwrap();
+                    match code.get(pc + 1) {
+                        // `a && b` and `a || b` keep the operand only if they jump.
+                        Some(&(Op::JumpIfFalse(offset) | Op::JumpIfTrue(offset))) => {
+                            let when = matches!(code[pc + 1], Op::JumpIfTrue(_));
+                            if top.to_boolean() == when {
+                                pc = (pc as i64 + 2 + offset as i64) as usize;
+                                left -= 2;
+                                continue;
+                            }
+                            next!(2);
+                        }
+                        Some(&Op::GetPropNamed(key)) => {
+                            let Some(value) = member(&protos, top, name!(key)) else { break };
+                            value.push_to(stack);
+                            next!(2);
+                        }
+                        _ => {}
+                    }
+                    let top = top.clone();
+                    top.push_to(stack);
+                    next!(1);
+                }
+                Op::DupPair => {
+                    let len = stack.len();
+                    if len < base + 2 {
+                        break;
+                    }
+                    stack.extend_from_within(len - 2..);
+                    next!(1);
+                }
+                Op::Jump(offset) => {
+                    pc = (pc as i64 + 1 + offset as i64) as usize;
+                    left -= 1;
+                }
+                Op::JumpIfTrue(offset) => {
+                    if stack.len() <= base {
+                        break;
+                    }
+                    let holds = stack.last().unwrap().to_boolean();
+                    discard(stack);
+                    left -= 1;
+                    pc = (pc as i64 + 1 + if holds { offset as i64 } else { 0 }) as usize;
+                }
+                Op::JumpIfFalse(offset) => {
+                    if stack.len() <= base {
+                        break;
+                    }
+                    let holds = stack.last().unwrap().to_boolean();
+                    discard(stack);
+                    left -= 1;
+                    pc = (pc as i64 + 1 + if holds { 0 } else { offset as i64 }) as usize;
+                }
+                Op::JumpIfNullish(offset) => {
+                    let Some(value) = stack.last() else { break };
+                    left -= 1;
+                    pc = (pc as i64 + 1 + if value.is_nullish() { offset as i64 } else { 0 }) as usize;
+                }
+                Op::Add => numbers!(|a, b| a + b),
+                Op::Sub => numbers!(|a, b| a - b),
+                Op::Mul => numbers!(|a, b| a * b),
+                Op::Div => numbers!(|a, b| a / b),
+                Op::BitAnd => numbers!(|a, b| {
+                    let (x, y) = (a as i32, b as i32);
+                    if x as f64 != a || y as f64 != b {
+                        break;
+                    }
+                    (x & y) as f64
+                }),
+                Op::BitOr => numbers!(|a, b| {
+                    let (x, y) = (a as i32, b as i32);
+                    if x as f64 != a || y as f64 != b {
+                        break;
+                    }
+                    (x | y) as f64
+                }),
+                Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let [.., JsValue::Number(a), JsValue::Number(b)] = stack.as_slice() else { break };
+                    decide!(match op {
+                        Op::Lt => a < b,
+                        Op::Le => a <= b,
+                        Op::Gt => a > b,
+                        _ => a >= b,
+                    })
+                }
+                Op::StrictEq | Op::StrictNe => {
+                    let [.., a, b] = &stack[base..] else { break };
+                    decide!(a.strict_eq(b) == matches!(op, Op::StrictEq))
+                }
+                Op::Eq | Op::Ne => {
+                    let [.., a, b] = &stack[base..] else { break };
+                    let Some(equal) = plain_equality(a, b) else { break };
+                    decide!(equal == matches!(op, Op::Eq))
+                }
+                Op::Not => {
+                    let Some(value) = stack.last_mut() else { break };
+                    *value = JsValue::Bool(!value.to_boolean());
+                    next!(1);
+                }
+                Op::GetPropNamed(key) => {
+                    let Some(receiver) = stack.last_mut() else { break };
+                    let Some(value) = member(&protos, receiver, name!(key)) else { break };
+                    *receiver = value;
+                    next!(1);
+                }
+                Op::GetProp => {
+                    let [.., receiver, key] = &stack[base..] else { break };
+                    let Some(value) = computed_member(&protos, receiver, key) else { break };
+                    discard(stack);
+                    *stack.last_mut().unwrap() = value;
+                    next!(1);
+                }
+                Op::SetPropNamed(key) => {
+                    let key = name!(key);
+                    if key.as_bytes().first() == Some(&b'#') || key.as_str() == "__proto__" {
+                        break;
+                    }
+                    let [.., JsValue::Object(receiver), value] = &mut stack[base..] else { break };
+                    if matches!(code.get(pc + 1), Some(Op::Pop)) {
+                        if !fusion::store(receiver, key, value, &self.object_proto) {
+                            break;
+                        }
+                        discard(stack);
+                        discard(stack);
+                        next!(2);
+                    }
+                    if !receiver.borrow_mut().update_own_data(key, value) {
+                        break;
+                    }
+                    let value = stack.pop().unwrap();
+                    *stack.last_mut().unwrap() = value;
+                    next!(1);
+                }
+                Op::SetProp => {
+                    let [.., JsValue::Array(array), key, value] = &stack[base..] else { break };
+                    let Some(index) = Vm::numeric_array_index(key) else { break };
+                    {
+                        let mut array = array.borrow_mut();
+                        if !protos.plain_array(&array) {
+                            break;
+                        }
+                        array.set(index, value.clone());
+                    }
+                    let value = stack.pop().unwrap();
+                    discard(stack);
+                    *stack.last_mut().unwrap() = value;
+                    next!(1);
+                }
+                Op::Call(count) | Op::CallMethod(count) => {
+                    let method = matches!(op, Op::CallMethod(_));
+                    let needed = count as usize + 1 + usize::from(method);
+                    if stack.len() < base + needed {
+                        break;
+                    }
+                    let callee = stack.len() - count as usize - 1;
+                    frame.ip = pc + 1;
+                    self.steps += (budget - left) as u64 + 1;
+                    if self.enter_stack_call(callee, method) {
+                        return true;
+                    }
+                    self.steps -= 1;
+                    self.frames[depth - 1].ip = pc;
+                    return false;
+                }
+                Op::Return => {
+                    if stack.len() != base + 1
+                        || matches!(stack[base], JsValue::Empty)
+                        || frame.is_constructor
+                        || frame.bind_super_receiver
+                        || chunk.is_async
+                        || depth <= self.run_target_depth + 1
+                        || self.try_handlers.last().is_some_and(|handler| handler.frame_depth >= depth)
+                    {
+                        break;
+                    }
+                    self.steps += (budget - left) as u64 + 1;
+                    let mut locals = core::mem::take(&mut frame.locals);
+                    self.frames.pop();
+                    if self.spare_locals.len() < 16 && (1..=128).contains(&locals.capacity()) {
+                        locals.clear();
+                        self.spare_locals.push(locals);
+                    }
+                    return true;
+                }
+                _ => break,
+            }
+        }
+        frame.ip = pc;
+        self.steps += (budget - left) as u64;
+        false
+    }
+}

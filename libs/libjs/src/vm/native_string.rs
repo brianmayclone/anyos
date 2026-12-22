@@ -55,7 +55,7 @@ pub(crate) fn dispatch_string_well_known(
         return None;
     }
     let this_str = match this_string_checked(vm) {
-        Some(s) => JsValue::String(s),
+        Some(s) => JsValue::String(s.into()),
         None => return Some(JsValue::Undefined),
     };
     // Forward all original args after the search value (e.g. replacement,
@@ -93,11 +93,11 @@ fn reject_regexp_search(vm: &mut Vm, args: &[JsValue]) -> bool {
 
 fn this_string(vm: &Vm) -> String {
     match &vm.current_this {
-        JsValue::String(s) => s.clone(),
+        JsValue::String(s) => s.clone().into(),
         JsValue::Object(obj) => {
             let o = obj.borrow();
             match o.primitive_value.as_deref() {
-                Some(JsValue::String(s)) => s.clone(),
+                Some(JsValue::String(s)) => s.clone().into(),
                 _ => vm.current_this.to_js_string(),
             }
         }
@@ -122,7 +122,7 @@ pub fn this_string_checked(vm: &mut Vm) -> Option<String> {
                 vm.throw_native(err);
                 None
             } else {
-                Some(s.clone())
+                Some(s.clone().into())
             }
         }
         JsValue::Number(_) | JsValue::Bool(_) | JsValue::BigInt(_) => Some(this.to_js_string()),
@@ -165,7 +165,7 @@ pub fn this_string_checked(vm: &mut Vm) -> Option<String> {
 fn this_string_value(vm: &mut Vm) -> Option<String> {
     let this = vm.current_this.clone();
     match this {
-        JsValue::String(s) => Some(s),
+        JsValue::String(s) => Some(s.into()),
         JsValue::Object(obj) => {
             let primitive = {
                 let borrowed = obj.borrow();
@@ -173,7 +173,7 @@ fn this_string_value(vm: &mut Vm) -> Option<String> {
             };
             match primitive {
                 Some(prim) => match *prim {
-                    JsValue::String(s) => Some(s),
+                    JsValue::String(s) => Some(s.into()),
                     _ => {
                         let err = vm.make_type_error(
                             "String.prototype method called on incompatible receiver",
@@ -293,15 +293,15 @@ pub fn string_char_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => return JsValue::Undefined,
     };
     if idx.is_nan() || idx < 0.0 || !idx.is_finite() {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     let idx = idx as usize;
     if idx < chars.len() {
         let mut buf = String::new();
         buf.push(chars[idx]);
-        JsValue::String(buf)
+        JsValue::String(buf.into())
     } else {
-        JsValue::String(String::new())
+        JsValue::String(String::new().into())
     }
 }
 
@@ -353,7 +353,8 @@ pub fn string_char_code_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // afterwards, once no further calls into user code are needed.
     let snapshot;
     let text = match (&converted, &vm.current_this) {
-        (Some(text), _) | (_, JsValue::String(text)) => text,
+        (Some(text), _) => text,
+        (_, JsValue::String(text)) => text,
         (_, JsValue::Object(receiver)) if scanned.is_some() => {
             snapshot = receiver.borrow();
             let Some(JsValue::String(text)) = snapshot.primitive_value.as_deref() else {
@@ -611,7 +612,8 @@ pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // afterwards, once no further calls into user code are needed.
     let snapshot;
     let text = match (&converted, &vm.current_this) {
-        (Some(text), _) | (_, JsValue::String(text)) => text,
+        (Some(text), _) => text,
+        (_, JsValue::String(text)) => text,
         (_, JsValue::Object(receiver)) if scanned.is_some() => {
             snapshot = receiver.borrow();
             let Some(JsValue::String(text)) = snapshot.primitive_value.as_deref() else {
@@ -626,12 +628,12 @@ pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let start = resolve_index(start, len);
     let end = resolve_index(end, len);
     if start >= end {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     if ascii {
-        return JsValue::String(String::from(&text[start..end]));
+        return JsValue::String(String::from(&text[start..end]).into());
     }
-    JsValue::String(units::slice(text, start, end))
+    JsValue::String(units::slice(text, start, end).into())
 }
 
 pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -670,7 +672,7 @@ pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let (start, end) = if s1 <= s2 { (s1, s2) } else { (s2, s1) };
     let result = units::collect(&chars[start..end]);
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 pub fn string_substr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -712,7 +714,7 @@ pub fn string_substr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let end = start.saturating_add(count).min(len);
     let result = units::collect(&chars[start..end]);
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 pub fn string_to_lower_case(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -726,7 +728,7 @@ pub fn string_to_lower_case(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             out.push(lc);
         }
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 pub fn string_to_upper_case(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -740,7 +742,7 @@ pub fn string_to_upper_case(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             out.push(uc);
         }
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 pub fn string_trim(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -748,7 +750,7 @@ pub fn string_trim(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(String::from(s.trim()))
+    JsValue::String(String::from(s.trim()).into())
 }
 
 pub fn string_trim_start(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -756,7 +758,7 @@ pub fn string_trim_start(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(String::from(s.trim_start()))
+    JsValue::String(String::from(s.trim_start()).into())
 }
 
 pub fn string_trim_end(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -764,7 +766,7 @@ pub fn string_trim_end(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(String::from(s.trim_end()))
+    JsValue::String(String::from(s.trim_end()).into())
 }
 
 pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -815,7 +817,7 @@ pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let parts: Vec<JsValue> = match &sep_val {
         None | Some(JsValue::Undefined) => {
-            vec![JsValue::String(s)]
+            vec![JsValue::String(s.into())]
         }
         Some(sep_jv) => {
             let sep_str = match arg_to_string_checked(vm, sep_jv) {
@@ -830,7 +832,7 @@ pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     .map(|c| {
                         let mut buf = String::new();
                         buf.push(c);
-                        JsValue::String(buf)
+                        JsValue::String(buf.into())
                     })
                     .collect()
             } else {
@@ -839,7 +841,7 @@ pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 let mut count = 0;
                 while count + 1 < limit {
                     if let Some(idx) = remaining.find(sep_str.as_str()) {
-                        result.push(JsValue::String(String::from(&remaining[..idx])));
+                        result.push(JsValue::String(String::from(&remaining[..idx]).into()));
                         remaining = &remaining[idx + sep_str.len()..];
                         count += 1;
                     } else {
@@ -847,7 +849,7 @@ pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     }
                 }
                 if result.len() < limit {
-                    result.push(JsValue::String(String::from(remaining)));
+                    result.push(JsValue::String(String::from(remaining).into()));
                 }
                 result
             }
@@ -897,9 +899,9 @@ pub fn string_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(idx) = s.find(&search) {
         if replace_arg.is_function() {
             let args = [
-                JsValue::String(search.clone()),
+                JsValue::String(search.clone().into()),
                 JsValue::Number(units::len(&s[..idx]) as f64),
-                JsValue::String(s.clone()),
+                JsValue::String(s.clone().into()),
             ];
             let result = vm.call_value(&replace_arg, &args, JsValue::Undefined);
             if let Some(exc) = vm.last_exception.take() {
@@ -913,9 +915,9 @@ pub fn string_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         result.push_str(&s[..idx]);
         result.push_str(&replacement);
         result.push_str(&s[idx + search.len()..]);
-        JsValue::String(result)
+        JsValue::String(result.into())
     } else {
-        JsValue::String(s)
+        JsValue::String(s.into())
     }
 }
 
@@ -967,9 +969,9 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return Some(static_replacement.clone());
         }
         let call_args = [
-            JsValue::String(search.clone()),
+            JsValue::String(search.clone().into()),
             JsValue::Number(units::len(&s[..pos]) as f64),
-            JsValue::String(s.clone()),
+            JsValue::String(s.clone().into()),
         ];
         let result = vm.call_value(&replace_arg, &call_args, JsValue::Undefined);
         if let Some(exc) = vm.last_exception.take() {
@@ -1000,7 +1002,7 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             };
             result.push_str(&r);
         }
-        return JsValue::String(result);
+        return JsValue::String(result.into());
     }
 
     let mut result = String::new();
@@ -1021,7 +1023,7 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             break;
         }
     }
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 pub fn string_repeat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1038,7 +1040,7 @@ pub fn string_repeat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let count = n as usize;
     if s.is_empty() || count == 0 {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     // Limit allocation to prevent OOM (16 MiB)
     let total = s.len().saturating_mul(count);
@@ -1047,7 +1049,7 @@ pub fn string_repeat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.throw_native(err);
         return JsValue::Undefined;
     }
-    JsValue::String(s.repeat(count))
+    JsValue::String(s.repeat(count).into())
 }
 
 pub fn string_pad_start(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1072,7 +1074,7 @@ pub fn string_pad_start(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let chars = chars_vec(&s);
     if chars.len() >= target_len || pad_str.is_empty() {
-        return JsValue::String(s);
+        return JsValue::String(s.into());
     }
 
     let pad_chars = chars_vec(&pad_str);
@@ -1084,7 +1086,7 @@ pub fn string_pad_start(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         i += 1;
     }
     result.push_str(&s);
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 pub fn string_pad_end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1109,7 +1111,7 @@ pub fn string_pad_end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let chars = chars_vec(&s);
     if chars.len() >= target_len || pad_str.is_empty() {
-        return JsValue::String(s);
+        return JsValue::String(s.into());
     }
 
     let pad_chars = chars_vec(&pad_str);
@@ -1120,7 +1122,7 @@ pub fn string_pad_end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         units::push(&mut result, pad_chars[i % pad_chars.len()]);
         i += 1;
     }
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 pub fn string_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1141,7 +1143,7 @@ pub fn string_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if actual >= 0 && actual < len {
         let mut buf = String::new();
         buf.push(chars[actual as usize]);
-        JsValue::String(buf)
+        JsValue::String(buf.into())
     } else {
         JsValue::Undefined
     }
@@ -1158,7 +1160,7 @@ pub fn string_concat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         };
         units::append(&mut s, &arg_s);
     }
-    JsValue::String(s)
+    JsValue::String(s.into())
 }
 
 pub fn string_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -1166,7 +1168,7 @@ pub fn string_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(s)
+    JsValue::String(s.into())
 }
 
 /// Convert internal symbol representation to "Symbol(description)" display format.
@@ -1197,7 +1199,7 @@ pub fn string_from_char_code(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let Some(number) = arg_to_number_checked(vm, arg) else { return JsValue::Undefined };
         units::push(&mut result, units::unit_char(super::native_math::to_uint32(number) as u16));
     }
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 /// `String.fromCodePoint(...codePoints)` — create string from Unicode code points.
@@ -1214,7 +1216,7 @@ pub fn string_from_code_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
     }
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 /// `String.raw(template, ...substitutions)` — raw template literal tag.
@@ -1226,7 +1228,7 @@ pub fn string_raw(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let raw_arr = match &raw {
         JsValue::Array(arr) => arr.borrow().to_dense_vec(),
-        _ => return JsValue::String(String::new()),
+        _ => return JsValue::String(String::new().into()),
     };
 
     let mut result = String::new();
@@ -1238,7 +1240,7 @@ pub fn string_raw(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
     }
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 /// `String.prototype.normalize([form])` — ES2023 §22.1.3.14.
@@ -1265,7 +1267,7 @@ pub fn string_normalize(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.throw_native(err);
         return JsValue::Undefined;
     }
-    JsValue::String(s)
+    JsValue::String(s.into())
 }
 
 /// `String.prototype.localeCompare(that [, locales [, options]])` — ES2023 §22.1.3.10.

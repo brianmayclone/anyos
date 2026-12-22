@@ -55,8 +55,8 @@ pub(super) fn invoke(vm: &mut Vm, text: &str, target: &JsValue, event: &JsValue)
     let callback = libjs::vm::native_globals::ctor_function(
         vm,
         &[
-            JsValue::String(String::from("event")),
-            JsValue::String(String::from(text)),
+            JsValue::String(String::from("event").into()),
+            JsValue::String(String::from(text).into()),
         ],
     );
     if matches!(callback, JsValue::Function(_))

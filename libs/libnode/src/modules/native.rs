@@ -30,7 +30,7 @@ pub fn anyui_module(_policy: &NativeModulePolicy) -> JsValue {
     let mut module = JsObject::new();
     module.set(
         String::from("library"),
-        JsValue::String(String::from("libanyui.so")),
+        JsValue::String(String::from("libanyui.so").into()),
     );
     module.set(
         String::from("createApp"),
@@ -258,7 +258,7 @@ pub fn image_module(_policy: &NativeModulePolicy) -> JsValue {
     let mut module = JsObject::new();
     module.set(
         String::from("library"),
-        JsValue::String(String::from("libimage.so")),
+        JsValue::String(String::from("libimage.so").into()),
     );
     module.set(String::from("load"), native_fn("load", native_pending));
     object(module)
@@ -304,7 +304,7 @@ fn anyui_window_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("title"),
         args.first()
             .cloned()
-            .unwrap_or(JsValue::String(String::new())),
+            .unwrap_or(JsValue::String(String::new().into())),
     );
     obj
 }
@@ -392,7 +392,7 @@ fn make_ui_object(kind: &str, native_id: Option<u32>) -> JsValue {
     let mut obj = JsObject::new();
     obj.set(
         String::from("__anyuiKind"),
-        JsValue::String(String::from(kind)),
+        JsValue::String(String::from(kind).into()),
     );
     if let Some(id) = native_id {
         obj.set(String::from("__anyuiId"), JsValue::Number(id as f64));
@@ -766,9 +766,9 @@ fn anyui_get_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         let mut buf = [0u8; 4096];
         let len = anyui::Control::from_id(id).get_text(&mut buf) as usize;
         let text = core::str::from_utf8(&buf[..len.min(buf.len())]).unwrap_or("");
-        return JsValue::String(String::from(text));
+        return JsValue::String(String::from(text).into());
     }
-    JsValue::String(String::new())
+    JsValue::String(String::new().into())
 }
 
 fn anyui_get_position(vm: &mut Vm, _args: &[JsValue]) -> JsValue {

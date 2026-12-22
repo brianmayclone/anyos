@@ -471,7 +471,7 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
         if vm.pending_exception.is_some() {
             break;
         }
-        notify_attribute(vm, node.clone(), &name, JsValue::Null, JsValue::String(value));
+        notify_attribute(vm, node.clone(), &name, JsValue::Null, JsValue::String(value.into()));
     }
 }
 
@@ -638,7 +638,7 @@ pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         native_fn("getElementById", document::frag_get_element_by_id),
     );
     shadow.set_property("host".into(), host.clone());
-    shadow.set_property("mode".into(), JsValue::String(mode.clone()));
+    shadow.set_property("mode".into(), JsValue::String(mode.clone().into()));
     shadow.set_property("nodeType".into(), JsValue::Number(11.0));
     shadow.set_property("adoptedStyleSheets".into(), make_array(Vec::new()));
     host.set_hidden_property("__hasShadow".into(), JsValue::Bool(true));

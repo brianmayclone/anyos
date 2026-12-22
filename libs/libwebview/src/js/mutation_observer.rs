@@ -163,7 +163,7 @@ pub(super) fn changing(vm: &mut Vm, id: i64) {
         record.set_property("target".into(), target.clone());
         let previous = if old {
             match target.get_property("__dom_prop_textContent") {
-                JsValue::Undefined => JsValue::String(super::read_text_content(vm, id)),
+                JsValue::Undefined => JsValue::String(super::read_text_content(vm, id).into()),
                 value => value,
             }
         } else {

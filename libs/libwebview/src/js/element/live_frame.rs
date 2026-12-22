@@ -52,7 +52,7 @@ fn proxy_prototype() -> JsValue {
                 }
                 _ => return JsValue::Undefined,
             };
-            vm.current_this.set_hidden_property(vm.current_property_name.clone(), view.clone());
+            vm.current_this.set_hidden_property(vm.current_property_name.clone().into(), view.clone());
             view
         });
         for key in ["style", "classList"] {
@@ -284,7 +284,7 @@ impl WebView {
         document.set_hidden_property("__frameId".into(), JsValue::Number(id as f64));
         document.set_property(
             "URL".into(),
-            JsValue::String(frame.page.current_url.clone()),
+            JsValue::String(frame.page.current_url.clone().into()),
         );
         let vm = self.js_runtime.engine.vm();
         document.set_property("body".into(), frame.proxy(vm, body));
@@ -511,7 +511,7 @@ impl LiveFrame {
             iframe_set_attribute_on(&node, &attr.name, &attr.value);
         }
         node.set_hidden_property("__childNode".into(), JsValue::Number(id as f64));
-        node.set_property("textContent".into(), JsValue::String(dom.text_content(id)));
+        node.set_property("textContent".into(), JsValue::String(dom.text_content(id).into()));
         node.set_property(
             "checked".into(),
             JsValue::Bool(dom.attr(id, "checked").is_some()),
@@ -590,7 +590,7 @@ impl LiveFrame {
                 func.this_binding = Some(self.document.clone());
                 func.bound_args.push(JsValue::String(name.clone()));
             }
-            window.set_property(name.clone(), handle);
+            window.set_property(name.clone().into(), handle);
         }
     }
 
@@ -740,7 +740,7 @@ impl LiveFrame {
                 if let Some(node) = &control {
                     node.set_hidden_property(
                         super::reflected_storage_name("value"),
-                        JsValue::String(value),
+                        JsValue::String(value.into()),
                     );
                 }
             }
@@ -908,13 +908,13 @@ fn event_data(name: &str, e: &JsValue) -> EventData {
         if let JsValue::String(s) = e.get_property(key) {
             s
         } else {
-            String::new()
+            String::new().into()
         }
     };
     if name.starts_with("key") {
         EventData::Keyboard {
-            key: string("key"),
-            code: string("code"),
+            key: string("key").into(),
+            code: string("code").into(),
             key_code: number("keyCode") as u32,
             which: number("which") as u32,
             char_code: number("charCode") as u32,

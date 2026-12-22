@@ -10,6 +10,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::text::JsStr;
+
 const SMALL: usize = 8;
 /// Larger tables fill a gap with the last entry instead of moving the rest.
 /// Objects enumerate by creation order and do not depend on this.
@@ -17,7 +19,7 @@ const ORDERED: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct Entry<V> {
-    key: String,
+    key: JsStr,
     hash: u32,
     value: V,
 }
@@ -87,6 +89,8 @@ impl<V> Table<V> {
 
     #[inline]
     fn find_hashed(&self, key: &str, hash: u32) -> Option<usize> {
+        // Names of one script share their text, so the address often decides.
+        let same_name = |entry: &Entry<V>| core::ptr::eq(entry.key.as_str(), key) || entry.key == key;
         if self.index.is_empty() {
             // Compare all tags at once: a zero byte marks an equal tag. A
             // borrow can mark a further byte, which the key check rejects.
@@ -95,7 +99,7 @@ impl<V> Table<V> {
             while hits != 0 {
                 let at = hits.trailing_zeros() as usize / 8;
                 match self.entries.get(at) {
-                    Some(entry) if entry.key == key => return Some(at),
+                    Some(entry) if same_name(entry) => return Some(at),
                     Some(_) => hits &= hits - 1,
                     None => return None,
                 }
@@ -107,7 +111,7 @@ impl<V> Table<V> {
         loop {
             let at = (self.index[slot] as usize).checked_sub(1)?;
             let entry = &self.entries[at];
-            if entry.hash == hash && entry.key == key {
+            if entry.hash == hash && same_name(entry) {
                 return Some(at);
             }
             slot = (slot + 1) & mask;
@@ -143,7 +147,7 @@ impl<V> Table<V> {
         self.index[slot] = at as u32 + 1;
     }
 
-    fn push(&mut self, key: String, hash: u32, value: V) -> usize {
+    fn push(&mut self, key: JsStr, hash: u32, value: V) -> usize {
         let at = self.entries.len();
         self.entries.push(Entry { key, hash, value });
         if at < SMALL && self.index.is_empty() {
@@ -194,7 +198,21 @@ impl<V> Table<V> {
         self.find(key).map(|at| &mut self.entries[at].value)
     }
 
-    pub fn get_key_value(&self, key: &str) -> Option<(&String, &V)> {
+    /// Look up a name whose hash may already be known.
+    #[inline]
+    pub fn get_key(&self, key: &JsStr) -> Option<&V> {
+        self.get_hashed(key, key.key_hash())
+    }
+
+    #[inline]
+    pub fn get_key_mut(&mut self, key: &JsStr) -> Option<&mut V> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        self.find_hashed(key, key.key_hash()).map(|at| &mut self.entries[at].value)
+    }
+
+    pub fn get_key_value(&self, key: &str) -> Option<(&JsStr, &V)> {
         self.find(key).map(|at| (&self.entries[at].key, &self.entries[at].value))
     }
 
@@ -204,7 +222,12 @@ impl<V> Table<V> {
     }
 
     pub fn insert(&mut self, key: String, value: V) -> Option<V> {
-        let hash = hash(&key);
+        self.insert_key(key.into(), value)
+    }
+
+    /// Insert under a name whose hash may already be known.
+    pub fn insert_key(&mut self, key: JsStr, value: V) -> Option<V> {
+        let hash = key.key_hash();
         if let Some(at) = self.find_hashed(&key, hash) {
             return Some(core::mem::replace(&mut self.entries[at].value, value));
         }
@@ -216,7 +239,7 @@ impl<V> Table<V> {
         let hash = hash(&key);
         let at = match self.find_hashed(&key, hash) {
             Some(at) => at,
-            None => self.push(key, hash, value()),
+            None => self.push(key.into(), hash, value()),
         };
         &mut self.entries[at].value
     }
@@ -240,7 +263,7 @@ impl<V> Table<V> {
         Some(entry.value)
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut V) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(&JsStr, &mut V) -> bool) {
         let before = self.entries.len();
         self.entries.retain_mut(|entry| keep(&entry.key, &mut entry.value));
         if self.entries.len() != before {
@@ -267,11 +290,11 @@ impl<V> Table<V> {
         Iter(self.entries.iter())
     }
 
-    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = (&String, &mut V)> {
+    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = (&JsStr, &mut V)> {
         self.entries.iter_mut().map(|entry| (&entry.key, &mut entry.value))
     }
 
-    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &String> + Clone {
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &JsStr> + Clone {
         self.entries.iter().map(|entry| &entry.key)
     }
 
@@ -291,7 +314,7 @@ impl<V> Table<V> {
 pub struct Iter<'a, V>(core::slice::Iter<'a, Entry<V>>);
 
 impl<'a, V> Iterator for Iter<'a, V> {
-    type Item = (&'a String, &'a V);
+    type Item = (&'a JsStr, &'a V);
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
@@ -310,7 +333,7 @@ impl<V> DoubleEndedIterator for Iter<'_, V> {
 }
 
 impl<'a, V> IntoIterator for &'a Table<V> {
-    type Item = (&'a String, &'a V);
+    type Item = (&'a JsStr, &'a V);
     type IntoIter = Iter<'a, V>;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -319,8 +342,8 @@ impl<'a, V> IntoIterator for &'a Table<V> {
 }
 
 impl<V> IntoIterator for Table<V> {
-    type Item = (String, V);
-    type IntoIter = core::iter::Map<alloc::vec::IntoIter<Entry<V>>, fn(Entry<V>) -> (String, V)>;
+    type Item = (JsStr, V);
+    type IntoIter = core::iter::Map<alloc::vec::IntoIter<Entry<V>>, fn(Entry<V>) -> (JsStr, V)>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter().map(|entry| (entry.key, entry.value))
@@ -367,7 +390,7 @@ mod tests {
             }
             let mut all: Vec<_> = table.iter().collect();
             all.sort();
-            assert!(all.into_iter().eq(model.iter()));
+            assert!(all.into_iter().map(|(key, value)| (&**key, value)).eq(model.iter()));
             assert!(model.iter().all(|(key, value)| table.get(key) == Some(value)));
             table.retain(|_, value| *value % 2 == 0);
             model.retain(|_, value| *value % 2 == 0);

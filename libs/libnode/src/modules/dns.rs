@@ -33,7 +33,7 @@ fn lookup(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     callback,
                     &[
                         JsValue::Null,
-                        JsValue::String(address),
+                        JsValue::String(address.into()),
                         JsValue::Number(4.0),
                     ],
                     JsValue::Undefined,
@@ -49,7 +49,7 @@ fn lookup(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         return JsValue::Undefined;
     }
-    ip.map(JsValue::String).unwrap_or(JsValue::Undefined)
+    ip.map(JsValue::string).unwrap_or(JsValue::Undefined)
 }
 
 fn lookup_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -60,7 +60,7 @@ fn lookup_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     match resolve_host(&host) {
         Some(address) => {
             let out = JsValue::new_object();
-            out.set_property(String::from("address"), JsValue::String(address));
+            out.set_property(String::from("address"), JsValue::String(address.into()));
             out.set_property(String::from("family"), JsValue::Number(4.0));
             native_promise::promise_resolve(vm, &[out])
         }
@@ -85,7 +85,7 @@ fn resolve_common(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .iter()
         .find(|value| matches!(value, JsValue::Function(_)));
     let result = resolve_host(&host)
-        .map(|address| JsValue::new_array(Vec::from([JsValue::String(address)])))
+        .map(|address| JsValue::new_array(Vec::from([JsValue::String(address.into())])))
         .unwrap_or_else(|| JsValue::new_array(Vec::new()));
     if let Some(callback) = callback {
         let err = if array_len(&result) == 0 {
@@ -123,7 +123,7 @@ fn resolve_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|value| value.to_js_string())
         .unwrap_or_default();
     let result = resolve_host(&host)
-        .map(|address| JsValue::new_array(Vec::from([JsValue::String(address)])))
+        .map(|address| JsValue::new_array(Vec::from([JsValue::String(address.into())])))
         .unwrap_or_else(|| JsValue::new_array(Vec::new()));
     native_promise::promise_resolve(vm, &[result])
 }
@@ -150,11 +150,11 @@ fn dns_error(host: &str) -> JsValue {
     let error = JsValue::new_object();
     error.set_property(
         String::from("code"),
-        JsValue::String(String::from("ENOTFOUND")),
+        JsValue::String(String::from("ENOTFOUND").into()),
     );
     error.set_property(
         String::from("message"),
-        JsValue::String(alloc::format!("getaddrinfo ENOTFOUND {}", host)),
+        JsValue::String(alloc::format!("getaddrinfo ENOTFOUND {}", host).into()),
     );
     error
 }

@@ -17,6 +17,32 @@ pub(super) enum Found {
     Unknown,
 }
 
+/// Prototypes of values that are not ordinary objects.
+pub(super) struct Protos<'a> {
+    pub array: &'a Rc<RefCell<JsObject>>,
+    pub object: &'a Rc<RefCell<JsObject>>,
+    pub string: &'a Rc<RefCell<JsObject>>,
+    pub function: &'a Rc<RefCell<JsObject>>,
+    pub array_shapes: (u32, u32),
+}
+
+impl Protos<'_> {
+    /// Arrays with custom properties may have indexed descriptors, a
+    /// custom prototype or integrity constraints. All of these, and any
+    /// changes to the standard prototype chain, use the generic path.
+    #[inline]
+    pub fn plain_array(&self, array: &JsArray) -> bool {
+        if !array.properties.is_empty() {
+            return false;
+        }
+        let proto = self.array.borrow();
+        let base = self.object.borrow();
+        (proto.shape_id, base.shape_id) == self.array_shapes
+            && proto.prototype.as_ref().is_some_and(|p| Rc::ptr_eq(p, self.object))
+            && base.prototype.is_none()
+    }
+}
+
 /// Longer chains still work through the complete lookup.
 const MAX_DEPTH: u32 = 32;
 
@@ -50,14 +76,13 @@ fn walk(object: &RefCell<JsObject>, name: &str, hash: u32, plain: bool, depth: u
 
 /// The property of `receiver` or its prototypes. The receiver itself is
 /// borrowed by the caller.
-fn find_in(receiver: &JsObject, name: &str) -> Found {
+fn find_in(receiver: &JsObject, name: &str, hash: u32) -> Found {
     // Wrapped strings own a length. The debugging hook exists only on reads.
     if receiver.primitive_value.is_some()
         || receiver.internal_tag.as_deref() == Some(native_proxy::PROXY_TAG)
     {
         return Found::Unknown;
     }
-    let hash = hash(name);
     if let Some(property) = receiver.properties.get_hashed(name, hash) {
         return descriptor(property);
     }
@@ -90,62 +115,88 @@ fn has_static_accessor(function: &JsFunction, name: &str) -> bool {
     core::str::from_utf8(&key[..end]).map_or(true, |key| function.own_props.contains_key(key))
 }
 
+/// The property of any value, see `Vm::find_named`.
+pub(super) fn find(protos: &Protos, value: &JsValue, name: &str, hash: u32) -> Found {
+    // Indices may belong to strings, arrays and typed arrays.
+    if name == "length" && !matches!(value, JsValue::Object(_))
+        || name == "__proto__"
+        || name.as_bytes().first().is_none_or(u8::is_ascii_digit)
+    {
+        return Found::Unknown;
+    }
+    match value {
+        JsValue::Object(object) => find_in(&object.borrow(), name, hash),
+        JsValue::Array(array) => {
+            let array = array.borrow();
+            if !array.properties.is_empty() {
+                if let Some(property) = array.properties.get_hashed(name, hash) {
+                    return descriptor(property);
+                }
+                if array.properties.contains_key("__proto__") {
+                    return Found::Unknown;
+                }
+            }
+            walk(protos.array, name, hash, true, MAX_DEPTH)
+        }
+        JsValue::String(text) if !text.starts_with("__symbol_") => {
+            walk(protos.string, name, hash, false, MAX_DEPTH)
+        }
+        JsValue::Function(function) => {
+            let function = function.borrow();
+            if has_static_accessor(&function, name) {
+                return Found::Unknown;
+            }
+            if let Some(value) = function.own_props.get_hashed(name, hash) {
+                return Found::Value(value.clone());
+            }
+            if matches!(name, "name" | "prototype") {
+                return Found::Unknown;
+            }
+            match &function.object_proto {
+                None => walk(protos.function, name, hash, false, MAX_DEPTH),
+                Some(parent @ JsValue::Function(_)) => find(protos, parent, name, hash),
+                Some(_) => Found::Unknown,
+            }
+        }
+        _ => Found::Unknown,
+    }
+}
+
 impl Vm {
     /// Look up a property that is not a private name.
     pub(super) fn find_named(&self, value: &JsValue, name: &str) -> Found {
-        // Indices may belong to strings, arrays and typed arrays.
-        if name == "length" && !matches!(value, JsValue::Object(_))
-            || name == "__proto__"
-            || name.as_bytes().first().is_none_or(u8::is_ascii_digit)
-        {
-            return Found::Unknown;
-        }
-        match value {
-            JsValue::Object(object) => find_in(&object.borrow(), name),
-            JsValue::Array(array) => {
-                let array = array.borrow();
-                if !array.properties.is_empty() {
-                    if let Some(property) = array.properties.get(name) {
-                        return descriptor(property);
-                    }
-                    if array.properties.contains_key("__proto__") {
-                        return Found::Unknown;
-                    }
-                }
-                walk(&self.array_proto, name, hash(name), true, MAX_DEPTH)
-            }
-            JsValue::String(text) if !text.starts_with("__symbol_") => {
-                walk(&self.string_proto, name, hash(name), false, MAX_DEPTH)
-            }
-            JsValue::Function(function) => {
-                let function = function.borrow();
-                if has_static_accessor(&function, name) {
-                    return Found::Unknown;
-                }
-                if let Some(value) = function.own_props.get(name) {
-                    return Found::Value(value.clone());
-                }
-                if matches!(name, "name" | "prototype") {
-                    return Found::Unknown;
-                }
-                match &function.object_proto {
-                    None => walk(&self.function_proto, name, hash(name), false, MAX_DEPTH),
-                    Some(parent @ JsValue::Function(_)) => self.find_named(parent, name),
-                    Some(_) => Found::Unknown,
-                }
-            }
-            _ => Found::Unknown,
+        self.find_hashed(value, name, hash(name))
+    }
+
+    #[inline]
+    pub(super) fn find_key(&self, value: &JsValue, name: &JsStr) -> Found {
+        self.find_hashed(value, name, name.key_hash())
+    }
+
+    #[inline]
+    fn find_hashed(&self, value: &JsValue, name: &str, hash: u32) -> Found {
+        find(&self.protos(), value, name, hash)
+    }
+
+    #[inline]
+    pub(super) fn protos(&self) -> Protos<'_> {
+        Protos {
+            array: &self.array_proto,
+            object: &self.object_proto,
+            string: &self.string_proto,
+            function: &self.function_proto,
+            array_shapes: self.initial_array_shapes,
         }
     }
 }
 
 /// An own property is already known to be missing. Return the inherited data
 /// property, if an ordinary chain can decide it.
-pub(super) fn inherited_data(receiver: &JsObject, name: &str) -> Option<JsValue> {
+pub(super) fn inherited_data(receiver: &JsObject, name: &str, hash: u32) -> Option<JsValue> {
     if name.as_bytes().first().is_none_or(u8::is_ascii_digit) && receiver.internal_tag.is_some() {
         return None;
     }
-    match find_in(receiver, name) {
+    match find_in(receiver, name, hash) {
         Found::Value(value) => Some(value),
         _ => None,
     }

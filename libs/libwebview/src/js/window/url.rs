@@ -43,14 +43,14 @@ fn replace(url: &JsValue, href: &str) {
     } else {
         String::from(prefix)
     };
-    url.set_hidden_property("__urlPrefix".into(), JsValue::String(prefix));
+    url.set_hidden_property("__urlPrefix".into(), JsValue::String(prefix.into()));
     store_query(url, &search);
-    url.set_property("protocol".into(), JsValue::String(protocol));
-    url.set_property("host".into(), JsValue::String(host.clone()));
-    url.set_property("hostname".into(), JsValue::String(host));
-    url.set_property("pathname".into(), JsValue::String(pathname));
-    url.set_property("hash".into(), JsValue::String(hash));
-    url.set_property("origin".into(), JsValue::String(origin));
+    url.set_property("protocol".into(), JsValue::String(protocol.into()));
+    url.set_property("host".into(), JsValue::String(host.clone().into()));
+    url.set_property("hostname".into(), JsValue::String(host.into()));
+    url.set_property("pathname".into(), JsValue::String(pathname.into()));
+    url.set_property("hash".into(), JsValue::String(hash.into()));
+    url.set_property("origin".into(), JsValue::String(origin.into()));
 }
 
 pub(super) fn pairs(query: &str) -> Vec<(String, String)> {
@@ -76,7 +76,7 @@ fn query(url: &JsValue) -> String {
     let params = url.get_property("searchParams");
     if let JsValue::String(raw) = params.get_property("__urlSearch") {
         if raw.is_empty() || raw.starts_with('?') {
-            return raw;
+            return raw.into();
         }
     }
     let mut query = serialize_search_params(&params).unwrap_or_default();
@@ -88,7 +88,7 @@ fn query(url: &JsValue) -> String {
 
 fn get_search(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let search = query(&vm.current_this);
-    JsValue::String(if search == "?" { String::new() } else { search })
+    JsValue::String(if search == "?" { String::new().into() } else { search.into() })
 }
 
 fn stringify(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -96,13 +96,13 @@ fn stringify(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let JsValue::String(mut href) = url.get_property("__urlPrefix") else {
         return JsValue::Undefined;
     };
-    href.push_str(&query(url));
+    href.make_mut().push_str(&query(url));
     if let JsValue::String(hash) = url.get_property("hash") {
         if !hash.is_empty() {
             if !hash.starts_with('#') {
-                href.push('#');
+                href.make_mut().push('#');
             }
-            href.push_str(&hash);
+            href.make_mut().push_str(&hash);
         }
     }
     JsValue::String(href)

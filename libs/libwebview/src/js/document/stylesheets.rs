@@ -133,7 +133,7 @@ fn associated_sheet(vm: &mut Vm, owner: &JsValue, id: i64) -> JsValue {
         );
         let href = if super::super::read_tag_name(vm, id).eq_ignore_ascii_case("link") {
             let raw = super::super::read_attribute(vm, id, "href").to_js_string();
-            JsValue::String(super::super::http::resolve_request_url(vm, &raw))
+            JsValue::String(super::super::http::resolve_request_url(vm, &raw).into())
         } else {
             JsValue::Null
         };

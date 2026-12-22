@@ -40,7 +40,7 @@ fn spawn(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     );
     child.set_hidden(
         String::from(ERROR_KEY),
-        error.map(JsValue::String).unwrap_or(JsValue::Undefined),
+        error.map(JsValue::string).unwrap_or(JsValue::Undefined),
     );
     child.set_hidden(String::from(KILLED_KEY), JsValue::Bool(false));
     object(child)

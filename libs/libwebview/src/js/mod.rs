@@ -1761,16 +1761,16 @@ fn javascript_mime_essence(value: &str) -> bool {
 
 fn js_exception_summary(exc: &JsValue) -> String {
     match exc {
-        JsValue::String(s) => s.clone(),
+        JsValue::String(s) => s.clone().into(),
         JsValue::Object(obj) => {
             let o = obj.borrow();
             let name = match o.get("name") {
                 JsValue::String(s) => s,
-                _ => String::from("Error"),
+                _ => String::from("Error").into(),
             };
             let msg = match o.get("message") {
                 JsValue::String(s) => s,
-                _ => String::from("(no message)"),
+                _ => String::from("(no message)").into(),
             };
             if let JsValue::String(stack) = o.get("stack") {
                 let mut frames = Vec::new();
@@ -2047,7 +2047,7 @@ impl JsRuntime {
             id,
             callback: native_fn("stylesheetEvent", deliver),
             this_arg: link,
-            args: alloc::vec![JsValue::String(String::from(href)), JsValue::String(String::from(event))],
+            args: alloc::vec![JsValue::String(String::from(href).into()), JsValue::String(String::from(event).into())],
             delay_ms: 0,
             repeat: false,
             elapsed_ms: 0,
@@ -2065,7 +2065,7 @@ impl JsRuntime {
             if !doc.is_undefined() && self.http_get.as_ref().is_none_or(|h| h.first_party.is_none()) {
                 doc.set_property(
                     String::from("cookie"),
-                    JsValue::String(self.cookies.clone()),
+                    JsValue::String(self.cookies.clone().into()),
                 );
             }
         }
@@ -2295,7 +2295,7 @@ impl JsRuntime {
             if !doc.is_undefined() && self.http_get.as_ref().is_none_or(|h| h.first_party.is_none()) {
                 doc.set_property(
                     String::from("cookie"),
-                    JsValue::String(self.cookies.clone()),
+                    JsValue::String(self.cookies.clone().into()),
                 );
             }
         }
@@ -3203,7 +3203,7 @@ impl JsRuntime {
             ws_obj.set_property(String::from("readyState"), JsValue::Number(1.0));
             ws_obj.set_property(
                 String::from("protocol"),
-                JsValue::String(String::from(negotiated_protocol)),
+                JsValue::String(String::from(negotiated_protocol).into()),
             );
             let cb = ws_obj.get_property("onopen");
             self.fire_ws_callback(cb, &ws_obj, &[]);
@@ -3215,7 +3215,7 @@ impl JsRuntime {
     pub fn ws_message(&mut self, id: u64, data: &str) {
         if let Some(ws_obj) = self.find_ws(id) {
             let evt = window::browser_message(
-                self.engine.vm(), ws_obj.clone(), JsValue::String(String::from(data)),
+                self.engine.vm(), ws_obj.clone(), JsValue::String(String::from(data).into()),
             );
             let cb = ws_obj.get_property("onmessage");
             self.fire_ws_callback(cb, &ws_obj, &[evt]);
@@ -4878,7 +4878,7 @@ fn live_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
                         if key.eq_ignore_ascii_case(name)
                             && bridge.resolve_node_id(*node_id) == Some(nid) =>
                     {
-                        return JsValue::String(value.clone());
+                        return JsValue::String(value.clone().into());
                     }
                     DomMutation::RemoveAttribute { node_id, name: key }
                         if key.eq_ignore_ascii_case(name)
@@ -4901,14 +4901,14 @@ fn read_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
             let dom = bridge.dom();
             if nid < dom.nodes.len() {
                 return match dom.attr(nid, name) {
-                    Some(val) => JsValue::String(String::from(val)),
+                    Some(val) => JsValue::String(String::from(val).into()),
                     None => JsValue::Null,
                 };
             }
         } else if let Some(vn) = bridge.get_virtual(node_id) {
             for (k, v) in &vn.attrs {
                 if k == name {
-                    return JsValue::String(v.clone());
+                    return JsValue::String(v.clone().into());
                 }
             }
             return JsValue::Null;
@@ -5176,11 +5176,11 @@ fn detached_node_is_visual_root(node: &crate::dom::DomNode) -> bool {
 /// Build a CloseEvent-like JS object for `onclose` callbacks.
 fn make_close_event(code: u16, reason: &str, was_clean: bool) -> JsValue {
     let evt = JsValue::new_object();
-    evt.set_property(String::from("type"), JsValue::String(String::from("close")));
+    evt.set_property(String::from("type"), JsValue::String(String::from("close").into()));
     evt.set_property(String::from("code"), JsValue::Number(code as f64));
     evt.set_property(
         String::from("reason"),
-        JsValue::String(String::from(reason)),
+        JsValue::String(String::from(reason).into()),
     );
     evt.set_property(String::from("wasClean"), JsValue::Bool(was_clean));
     evt
@@ -5237,7 +5237,7 @@ pub(super) fn build_event_object(
     // ── W3C Event interface (common to all events) ───────────────────────
     evt.set_property(
         String::from("type"),
-        JsValue::String(String::from(event_name)),
+        JsValue::String(String::from(event_name).into()),
     );
     evt.set_property(String::from("target"), target.clone());
     evt.set_property(String::from("currentTarget"), target);
@@ -5333,8 +5333,8 @@ pub(super) fn build_event_object(
             repeat,
             is_composing,
         } => {
-            evt.set_property(String::from("key"), JsValue::String(key.clone()));
-            evt.set_property(String::from("code"), JsValue::String(code.clone()));
+            evt.set_property(String::from("key"), JsValue::String(key.clone().into()));
+            evt.set_property(String::from("code"), JsValue::String(code.clone().into()));
             evt.set_property(String::from("keyCode"), JsValue::Number(*key_code as f64));
             evt.set_property(String::from("which"), JsValue::Number(*which as f64));
             evt.set_property(String::from("charCode"), JsValue::Number(*char_code as f64));
@@ -5370,13 +5370,13 @@ pub(super) fn build_event_object(
             evt.set_property(
                 String::from("data"),
                 match input_data {
-                    Some(s) => JsValue::String(s.clone()),
+                    Some(s) => JsValue::String(s.clone().into()),
                     None => JsValue::Null,
                 },
             );
             evt.set_property(
                 String::from("inputType"),
-                JsValue::String(input_type.clone()),
+                JsValue::String(input_type.clone().into()),
             );
             evt.set_property(String::from("isComposing"), JsValue::Bool(*is_composing));
             // dataTransfer is null for plain text input.
@@ -5462,7 +5462,7 @@ pub(super) fn build_event_object(
             );
             evt.set_property(
                 String::from("pointerType"),
-                JsValue::String(pointer_type.clone()),
+                JsValue::String(pointer_type.clone().into()),
             );
             evt.set_property(String::from("pressure"), JsValue::Number(*pressure));
             evt.set_property(String::from("tangentialPressure"), JsValue::Number(0.0));
@@ -8498,8 +8498,8 @@ fn formdata_write_entries(vm: &Vm, entries: &[(String, String)]) {
             .iter()
             .map(|(n, v)| {
                 JsValue::new_array(alloc::vec![
-                    JsValue::String(n.clone()),
-                    JsValue::String(v.clone()),
+                    JsValue::String(n.clone().into()),
+                    JsValue::String(v.clone().into()),
                 ])
             })
             .collect();
@@ -8545,7 +8545,7 @@ fn formdata_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let entries = formdata_read_entries(vm);
     for (n, v) in &entries {
         if n == &name {
-            return JsValue::String(v.clone());
+            return JsValue::String(v.clone().into());
         }
     }
     JsValue::Null
@@ -8557,7 +8557,7 @@ fn formdata_get_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let vals: Vec<JsValue> = entries
         .iter()
         .filter(|(n, _)| n == &name)
-        .map(|(_, v)| JsValue::String(v.clone()))
+        .map(|(_, v)| JsValue::String(v.clone().into()))
         .collect();
     JsValue::new_array(vals)
 }
@@ -8638,7 +8638,7 @@ fn formdata_foreach(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     for (n, v) in entries {
         vm.call_value(
             &cb,
-            &[JsValue::String(v), JsValue::String(n)],
+            &[JsValue::String(v.into()), JsValue::String(n.into())],
             JsValue::Undefined,
         );
     }

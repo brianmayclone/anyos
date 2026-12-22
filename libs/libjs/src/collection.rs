@@ -69,7 +69,7 @@ fn other_key(value: &JsValue) -> Key {
         JsValue::Function(function) => Key::Other(6, address(Rc::as_ptr(function).cast())),
         // The prefix separates 1n from "1".
         JsValue::BigInt(_) => Key::Text(alloc::format!("\0bigint {}", value.to_js_string())),
-        JsValue::String(text) => Key::Text(text.clone()),
+        JsValue::String(text) => Key::Text(text.clone().into()),
     }
 }
 

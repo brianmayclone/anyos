@@ -35,7 +35,7 @@ pub struct GeneratorFrame {
     pub chunk: Rc<Chunk>,
     pub ip: usize,
     pub locals: Vec<LocalSlot>,
-    pub upvalue_cells: Vec<Rc<CapturedCell>>,
+    pub upvalue_cells: Captures,
     pub this_val: JsValue,
     pub stack_snapshot: Vec<JsValue>,
     pub state: GeneratorState,
@@ -55,7 +55,7 @@ pub fn create_generator_object(
     chunk: Rc<Chunk>,
     start_ip: usize,
     locals: Vec<LocalSlot>,
-    upvalue_cells: Vec<Rc<CapturedCell>>,
+    upvalue_cells: Captures,
     this_val: JsValue,
     stack_snapshot: Vec<JsValue>,
 ) -> JsValue {

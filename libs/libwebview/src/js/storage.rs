@@ -47,7 +47,7 @@ pub fn make_storage(origin: &str, persistent: bool) -> JsValue {
         if let Ok(contents) = anyos_std::fs::read_to_string(&path) {
             load_entries_into(&mut obj, &contents);
         }
-        obj.set_hidden(String::from("__path"), JsValue::String(path));
+        obj.set_hidden(String::from("__path"), JsValue::String(path.into()));
     }
 
     obj.set_hidden(
@@ -144,7 +144,7 @@ fn load_entries_into(obj: &mut JsObject, contents: &str) {
         if let Some(tab_pos) = line.find('\t') {
             let key = unescape(&line[..tab_pos]);
             let val = unescape(&line[tab_pos + 1..]);
-            let value = JsValue::String(val);
+            let value = JsValue::String(val.into());
             data.set_property(key.clone(), value.clone());
             if !is_reserved_storage_key(&key) {
                 if let Some(existing) = obj.properties.get(&key) {
@@ -209,7 +209,7 @@ fn get_path(vm: &Vm) -> String {
         let o = obj.borrow();
         if let Some(p) = o.properties.get("__path") {
             if let JsValue::String(s) = &p.value {
-                return s.clone();
+                return s.clone().into();
             }
         }
     }
@@ -264,7 +264,7 @@ fn storage_set_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let key = arg_string(args, 0);
     let val = arg_string(args, 1);
     if let Some(data) = get_data(vm) {
-        let value = JsValue::String(val);
+        let value = JsValue::String(val.into());
         data.set_property(key.clone(), value.clone());
         if !is_reserved_storage_key(&key) {
             vm.current_this.set_property(key, value);
@@ -313,9 +313,9 @@ fn storage_key(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(data) = get_data(vm) {
         if let JsValue::Object(obj) = &data {
             let o = obj.borrow();
-            let keys: Vec<&String> = o.properties.keys().collect();
-            if let Some(k) = keys.get(idx) {
-                return JsValue::String((*k).clone());
+            let key = o.properties.keys().nth(idx).cloned();
+            if let Some(key) = key {
+                return JsValue::String(key);
             }
         }
     }

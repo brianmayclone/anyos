@@ -417,7 +417,7 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
         if !source.revoked && source.node.is_none() && source.url.as_deref() == Some(url) {
             source.node = Some(id);
             source.opening = Some(opening::Pending::new(vm.current_this.clone()));
-            vm.current_this.set_hidden_property("__videoCurrentSrc".into(), JsValue::String(String::new()));
+            vm.current_this.set_hidden_property("__videoCurrentSrc".into(), JsValue::String(String::new().into()));
             vm.current_this.set_property("error".into(), JsValue::Null);
             vm.current_this.set_property("networkState".into(), JsValue::Number(3.));
         }

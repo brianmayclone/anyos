@@ -119,12 +119,12 @@ fn xhr_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     // State.
     obj.set(String::from("readyState"), JsValue::Number(0.0));
     obj.set(String::from("status"), JsValue::Number(0.0));
-    obj.set(String::from("statusText"), JsValue::String(String::new()));
-    obj.set(String::from("responseText"), JsValue::String(String::new()));
+    obj.set(String::from("statusText"), JsValue::String(String::new().into()));
+    obj.set(String::from("responseText"), JsValue::String(String::new().into()));
     obj.set(String::from("responseXML"), JsValue::Null);
-    obj.set(String::from("responseType"), JsValue::String(String::new()));
-    obj.set(String::from("response"), JsValue::String(String::new()));
-    obj.set(String::from("responseURL"), JsValue::String(String::new()));
+    obj.set(String::from("responseType"), JsValue::String(String::new().into()));
+    obj.set(String::from("response"), JsValue::String(String::new().into()));
+    obj.set(String::from("responseURL"), JsValue::String(String::new().into()));
     obj.set(String::from("timeout"), JsValue::Number(0.0));
     obj.set(String::from("withCredentials"), JsValue::Bool(false));
     obj.set(
@@ -135,9 +135,9 @@ fn xhr_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     // Internal state.
     obj.set(
         String::from("_method"),
-        JsValue::String(String::from("GET")),
+        JsValue::String(String::from("GET").into()),
     );
-    obj.set(String::from("_url"), JsValue::String(String::new()));
+    obj.set(String::from("_url"), JsValue::String(String::new().into()));
     obj.set(String::from("_async"), JsValue::Bool(true));
     obj.set(String::from("_headers"), JsValue::new_object());
     obj.set(String::from("_sent"), JsValue::Bool(false));
@@ -161,22 +161,22 @@ fn xhr_open(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm,
         "_method",
         JsValue::String(if method.is_empty() {
-            String::from("GET")
+            String::from("GET").into()
         } else {
-            method
+            method.into()
         }),
     );
-    set_this_prop(vm, "_url", JsValue::String(url));
+    set_this_prop(vm, "_url", JsValue::String(url.into()));
     set_this_prop(vm, "_async", JsValue::Bool(is_async));
     set_this_prop(vm, "_headers", JsValue::new_object());
     set_this_prop(vm, "_responseHeaders", JsValue::new_object());
-    set_this_prop(vm, "responseURL", JsValue::String(String::new()));
+    set_this_prop(vm, "responseURL", JsValue::String(String::new().into()));
     set_this_prop(vm, "_sent", JsValue::Bool(false));
     set_this_prop(vm, "readyState", JsValue::Number(1.0));
     set_this_prop(vm, "status", JsValue::Number(0.0));
-    set_this_prop(vm, "statusText", JsValue::String(String::new()));
-    set_this_prop(vm, "responseText", JsValue::String(String::new()));
-    set_this_prop(vm, "response", JsValue::String(String::new()));
+    set_this_prop(vm, "statusText", JsValue::String(String::new().into()));
+    set_this_prop(vm, "responseText", JsValue::String(String::new().into()));
+    set_this_prop(vm, "response", JsValue::String(String::new().into()));
 
     fire_event(vm, "readystatechange");
     JsValue::Undefined
@@ -254,8 +254,8 @@ fn complete(vm: &mut Vm, reply: Option<http::Reply>) -> JsValue {
         }
         set_this_prop(vm, "_responseHeaders", fields);
         set_this_prop(vm, "status", JsValue::Number(response.status as f64));
-        set_this_prop(vm, "statusText", JsValue::String(response.status_text));
-        set_this_prop(vm, "responseURL", JsValue::String(reply.url));
+        set_this_prop(vm, "statusText", JsValue::String(response.status_text.into()));
+        set_this_prop(vm, "responseURL", JsValue::String(reply.url.into()));
         set_this_prop(vm, "readyState", JsValue::Number(2.0));
         fire_event(vm, "readystatechange");
         if get_this_prop(vm, "readyState").to_number() != 2.0 {
@@ -269,10 +269,10 @@ fn complete(vm: &mut Vm, reply: Option<http::Reply>) -> JsValue {
                     JsValue::String(s) if s.contains('/') => s,
                     _ => "text/xml".into(),
                 };
-                super::window::make_blob_object(vm, response.body, typ)
+                super::window::make_blob_object(vm, response.body, typ.into())
             }
             _ => {
-                let text = JsValue::String(String::from_utf8_lossy(&response.body).into_owned());
+                let text = JsValue::String(String::from_utf8_lossy(&response.body).into_owned().into());
                 set_this_prop(vm, "responseText", text.clone());
                 text
             }
@@ -329,7 +329,7 @@ fn xhr_get_all_response_headers(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     for (name, value) in super::fetch::header_pairs(&get_this_prop(vm, "_responseHeaders")) {
         text.push_str(&alloc::format!("{name}: {value}\r\n"));
     }
-    JsValue::String(text)
+    JsValue::String(text.into())
 }
 
 fn xhr_reflected_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -360,6 +360,6 @@ fn set_this_prop(vm: &Vm, name: &str, val: JsValue) {
 
 fn fire_event(vm: &mut Vm, event: &str) {
     let mut evt = JsObject::new();
-    evt.set(String::from("type"), JsValue::String(String::from(event)));
+    evt.set(String::from("type"), JsValue::String(String::from(event).into()));
     super::event_target::dispatch_event(vm, event, JsValue::Object(Rc::new(RefCell::new(evt))));
 }

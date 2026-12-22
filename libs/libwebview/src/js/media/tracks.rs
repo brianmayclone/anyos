@@ -113,7 +113,7 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     ] {
         object
             .properties
-            .insert(name.into(), Property::readonly(JsValue::String(value)));
+            .insert(name.into(), Property::readonly(JsValue::String(value.into())));
     }
     object.set("mode".into(), JsValue::String("hidden".into()));
     object.set("oncuechange".into(), JsValue::Null);

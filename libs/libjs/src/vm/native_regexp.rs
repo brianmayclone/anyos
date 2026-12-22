@@ -42,11 +42,11 @@ pub fn create_regexp_object(vm: &Vm, pattern: &str, flags: &str) -> JsValue {
     obj.prototype = Some(vm.regexp_proto.clone());
     obj.set(
         String::from(REGEX_SRC_KEY),
-        JsValue::String(String::from(pattern)),
+        JsValue::String(String::from(pattern).into()),
     );
     obj.set(
         String::from(REGEX_FLAGS_KEY),
-        JsValue::String(String::from(flags)),
+        JsValue::String(String::from(flags).into()),
     );
     obj.set(String::from(LAST_INDEX_KEY), JsValue::Number(0.0));
 
@@ -84,7 +84,7 @@ pub fn get_regex(val: &JsValue) -> Option<Regex> {
         };
         let flags = match o.get(REGEX_FLAGS_KEY) {
             JsValue::String(s) => s,
-            _ => String::new(),
+            _ => String::new().into(),
         };
         Regex::new(&source, &flags).ok()
     } else {
@@ -126,11 +126,11 @@ fn is_global_or_sticky(val: &JsValue) -> bool {
 fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &str) -> JsValue {
     let mut elems = Vec::new();
     // Index 0 = full match
-    elems.push(JsValue::String(m.full_match(input)));
+    elems.push(JsValue::String(m.full_match(input).into()));
     // Groups 1..n
     for i in 1..m.groups.len() {
         if let Some(s) = m.group(i, input) {
-            elems.push(JsValue::String(s));
+            elems.push(JsValue::String(s.into()));
         } else {
             elems.push(JsValue::Undefined);
         }
@@ -138,7 +138,7 @@ fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &str) -> JsValue
     let arr = JsArray::from_vec(elems);
     let arr_val = JsValue::Array(Rc::new(RefCell::new(arr)));
     arr_val.set_property(String::from("index"), JsValue::Number(m.start as f64));
-    arr_val.set_property(String::from("input"), JsValue::String(String::from(input)));
+    arr_val.set_property(String::from("input"), JsValue::String(String::from(input).into()));
 
     // ES2018: named groups as .groups property
     if !m.named_groups.is_empty() {
@@ -146,7 +146,7 @@ fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &str) -> JsValue
         for (name, idx) in &m.named_groups {
             let val = m
                 .group(*idx as usize, input)
-                .map(JsValue::String)
+                .map(JsValue::string)
                 .unwrap_or(JsValue::Undefined);
             groups_obj.set_property(name.clone(), val);
         }
@@ -226,15 +226,15 @@ pub fn regexp_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         let o = obj.borrow();
         let source = match o.get(REGEX_SRC_KEY) {
             JsValue::String(s) => s,
-            _ => String::from("(?:)"),
+            _ => String::from("(?:)").into(),
         };
         let flags = match o.get(REGEX_FLAGS_KEY) {
             JsValue::String(s) => s,
-            _ => String::new(),
+            _ => String::new().into(),
         };
-        JsValue::String(format!("/{}/{}", source, flags))
+        JsValue::String(format!("/{}/{}", source, flags).into())
     } else {
-        JsValue::String(String::from("/(?:)/"))
+        JsValue::String(String::from("/(?:)/").into())
     }
 }
 
@@ -244,7 +244,7 @@ pub fn regexp_symbol_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     let replacement = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let saved_this = vm.current_this.clone();
-    vm.current_this = JsValue::String(input);
+    vm.current_this = JsValue::String(input.into());
     let result = string_replace_regexp(vm, &[regexp, replacement]);
     vm.current_this = saved_this;
     result
@@ -266,7 +266,7 @@ pub fn regexp_symbol_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         let elements: Vec<JsValue> = matches
             .iter()
-            .map(|m| JsValue::String(m.full_match(&input)))
+            .map(|m| JsValue::String(m.full_match(&input).into()))
             .collect();
         JsValue::new_array(elements)
     } else {
@@ -288,14 +288,14 @@ pub fn regexp_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             if o.internal_tag.as_deref() == Some(REGEXP_TAG) {
                 match o.get(REGEX_SRC_KEY) {
                     JsValue::String(s) => s,
-                    _ => String::new(),
+                    _ => String::new().into(),
                 }
             } else {
-                args.first().map(|a| a.to_js_string()).unwrap_or_default()
+                args.first().map(|a| a.to_js_string()).unwrap_or_default().into()
             }
         }
-        Some(v) => v.to_js_string(),
-        None => String::new(),
+        Some(v) => v.to_js_string().into(),
+        None => String::new().into(),
     };
     let flags = match args.get(1) {
         Some(JsValue::String(s)) => s.clone(),
@@ -306,16 +306,16 @@ pub fn regexp_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 if o.internal_tag.as_deref() == Some(REGEXP_TAG) {
                     match o.get(REGEX_FLAGS_KEY) {
                         JsValue::String(s) => s,
-                        _ => String::new(),
+                        _ => String::new().into(),
                     }
                 } else {
-                    String::new()
+                    String::new().into()
                 }
             } else {
-                String::new()
+                String::new().into()
             }
         }
-        Some(v) => v.to_js_string(),
+        Some(v) => v.to_js_string().into(),
     };
     create_regexp_object(vm, &pattern, &flags)
 }
@@ -343,7 +343,7 @@ fn dispatch_well_known(vm: &mut Vm, args: &[JsValue], sym_key: &str) -> Option<J
     }
     // ToString(this) — propagate exceptions from the receiver coercion.
     let this_str = match super::native_string::this_string_checked(vm) {
-        Some(s) => JsValue::String(s),
+        Some(s) => JsValue::String(s.into()),
         None => return Some(JsValue::Undefined),
     };
     let result = vm.call_value(&method, &[this_str], arg_clone);
@@ -399,7 +399,7 @@ pub fn string_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         let elements: Vec<JsValue> = matches
             .iter()
-            .map(|m| JsValue::String(m.full_match(&this_str)))
+            .map(|m| JsValue::String(m.full_match(&this_str).into()))
             .collect();
         JsValue::new_array(elements)
     } else {
@@ -458,7 +458,7 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let regex = match get_regex(&search) {
         Some(r) => r,
-        None => return JsValue::String(this_str),
+        None => return JsValue::String(this_str.into()),
     };
 
     let functional = replace_arg.is_function();
@@ -472,7 +472,7 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         regex.exec(&this_str, 0).into_iter().collect()
     };
     if matches.is_empty() {
-        return JsValue::String(this_str);
+        return JsValue::String(this_str.into());
     }
     let chars = units::unit_vec(&this_str);
     let mut result = String::with_capacity(this_str.len());
@@ -483,10 +483,10 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let mut args = Vec::with_capacity(m.groups.len() + 3);
             for group in &m.groups {
                 args.push(group.map_or(JsValue::Undefined, |(start,end)|
-                    JsValue::String(units::collect(&chars[start..end]))));
+                    JsValue::String(units::collect(&chars[start..end]).into())));
             }
             args.push(JsValue::Number(m.start as f64));
-            args.push(JsValue::String(this_str.clone()));
+            args.push(JsValue::String(this_str.clone().into()));
             if !m.named_groups.is_empty() {
                 let groups = JsValue::new_object();
                 for (name, index) in &m.named_groups {
@@ -508,7 +508,7 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         last_end = m.end;
     }
     chars[last_end..].iter().for_each(|&c| units::push(&mut result, c));
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 /// Implements `String.prototype.split(separator)` with RegExp support.
@@ -530,7 +530,7 @@ pub fn string_split_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let regex = match get_regex(&sep) {
         Some(r) => r,
-        None => return JsValue::new_array(vec![JsValue::String(this_str)]),
+        None => return JsValue::new_array(vec![JsValue::String(this_str.into())]),
     };
 
     if limit == 0 || (this_str.is_empty() && regex.test("",0)) {
@@ -540,11 +540,11 @@ pub fn string_split_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut result = Vec::new();
     let mut last_end = 0usize;
     regex.split_matches(&chars, |start, end, captures| {
-        result.push(JsValue::String(units::collect(&chars[last_end..start])));
+        result.push(JsValue::String(units::collect(&chars[last_end..start]).into()));
         for &capture in captures {
             if result.len() >= limit { return false; }
             result.push(match capture {
-                Some((a,b)) => JsValue::String(units::collect(&chars[a..b])),
+                Some((a,b)) => JsValue::String(units::collect(&chars[a..b]).into()),
                 None => JsValue::Undefined,
             });
         }
@@ -552,7 +552,7 @@ pub fn string_split_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         result.len() < limit
     });
     if result.len() < limit {
-        result.push(JsValue::String(units::collect(&chars[last_end..])));
+        result.push(JsValue::String(units::collect(&chars[last_end..]).into()));
     }
 
     JsValue::new_array(result)

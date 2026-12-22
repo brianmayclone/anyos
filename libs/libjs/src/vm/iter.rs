@@ -26,8 +26,8 @@ impl Vm {
     ) {
         let borrowed = obj.borrow();
         for key in borrowed.keys() {
-            if seen.insert(key.clone()) {
-                out.push(JsValue::String(key));
+            if seen.insert(key.clone().into()) {
+                out.push(JsValue::String(key.into()));
             }
         }
         if let Some(ref proto) = borrowed.prototype {
@@ -49,7 +49,7 @@ impl Vm {
                     let p = parent.borrow();
                     p.prototype.is_none() && p.properties.values().all(|v| !v.enumerable)
                 }) {
-                    return o.keys().into_iter().map(JsValue::String).collect();
+                    return o.keys().into_iter().map(JsValue::string).collect();
                 }
                 drop(o);
                 self.collect_for_in_keys_from_object(obj, &mut seen, &mut out);
@@ -59,11 +59,11 @@ impl Vm {
                 for idx in a.elements.keys() {
                     let key = idx.to_string();
                     if seen.insert(key.clone()) {
-                        out.push(JsValue::String(key));
+                        out.push(JsValue::String(key.into()));
                     }
                 }
                 for (key, prop) in &a.properties {
-                    if prop.enumerable && seen.insert(key.clone()) {
+                    if prop.enumerable && seen.insert(key.clone().into()) {
                         out.push(JsValue::String(key.clone()));
                     }
                 }
@@ -84,7 +84,7 @@ impl Vm {
                         Some(JsValue::Bool(v)) => *v,
                         _ => true,
                     };
-                    if enumerable && seen.insert(key.clone()) {
+                    if enumerable && seen.insert(key.clone().into()) {
                         out.push(JsValue::String(key.clone()));
                     }
                     let _ = val;
@@ -92,7 +92,7 @@ impl Vm {
             }
             JsValue::String(s) => {
                 for idx in 0..crate::units::len(s) {
-                    out.push(JsValue::String(idx.to_string()));
+                    out.push(JsValue::String(idx.to_string().into()));
                 }
             }
             _ => {}

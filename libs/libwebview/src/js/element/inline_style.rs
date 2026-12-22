@@ -56,7 +56,7 @@ fn set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     el_set_attribute(
         vm,
-        &[JsValue::String("style".into()), JsValue::String(value)],
+        &[JsValue::String("style".into()), JsValue::String(value.into())],
     )
 }
 
@@ -76,7 +76,7 @@ fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let raw = super::super::live_attribute(vm, id, "style");
     let mut css = match raw {
         JsValue::String(s) => s,
-        _ => String::new(),
+        _ => String::new().into(),
     };
     if let Some(b) = get_bridge(vm) {
         if let Some(real) = b.resolve_node_id(id) {
@@ -95,7 +95,7 @@ fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
                 } = change
                 {
                     if b.resolve_node_id(*node_id) == Some(real) {
-                        css = crate::css::update_inline_style(&css, property, value);
+                        css = crate::css::update_inline_style(&css, property, value).into();
                     }
                 }
             }
@@ -113,7 +113,7 @@ fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             result.push(';');
         }
     });
-    JsValue::String(result)
+    JsValue::String(result.into())
 }
 
 fn supported(name: &str) -> bool {
@@ -129,7 +129,7 @@ pub(super) fn refresh(owner: &JsValue, source: &str) {
     let hook = view.set_hook.take();
     for (name, property) in view.properties.iter_mut() {
         if supported(&css_prop_from_camel(name)) && !property.is_accessor() {
-            property.value = JsValue::String(String::new());
+            property.value = JsValue::String(String::new().into());
         }
     }
     let mut count = 0;

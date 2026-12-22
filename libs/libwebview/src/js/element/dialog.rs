@@ -8,7 +8,7 @@ pub(super) fn install(obj: &mut JsObject) {
         native_fn("showModal", |vm, _| show(vm, true)),
     );
     obj.set("close".into(), native_fn("close", close));
-    obj.set("returnValue".into(), JsValue::String(String::new()));
+    obj.set("returnValue".into(), JsValue::String(String::new().into()));
     obj.properties.insert(
         "open".into(),
         Property::accessor(
@@ -29,7 +29,7 @@ fn open(vm: &mut Vm) -> bool {
 fn set_open(vm: &mut Vm, value: bool) {
     let name = JsValue::String("open".into());
     if value {
-        el_set_attribute(vm, &[name, JsValue::String(String::new())]);
+        el_set_attribute(vm, &[name, JsValue::String(String::new().into())]);
     } else {
         el_remove_attribute(vm, &[name]);
     }
@@ -61,7 +61,7 @@ fn close(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = vm.current_this.clone();
     let id = this_node_id(vm);
     if let Some(value) = args.first().filter(|v| !v.is_undefined()) {
-        target.set_property("returnValue".into(), JsValue::String(value.to_js_string()));
+        target.set_property("returnValue".into(), JsValue::String(value.to_js_string().into()));
     }
     set_open(vm, false);
     let previous = target.get_property("__dialogPreviousFocus");
@@ -102,7 +102,7 @@ pub(in crate::js) fn finish_dialog_form(vm: &mut Vm, form: i64, submitter: Optio
             if let Some(id) = submitter {
                 let value = super::super::live_attribute(vm, id, "value");
                 let value = if value.is_null() {
-                    JsValue::String(String::new())
+                    JsValue::String(String::new().into())
                 } else {
                     value
                 };

@@ -200,7 +200,7 @@ fn construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut obj = instance.borrow_mut();
     obj.internal_tag = Some("EventSource".into());
     obj.set("readyState".into(), JsValue::Number(0.0));
-    obj.set("url".into(), JsValue::String(url.clone()));
+    obj.set("url".into(), JsValue::String(url.clone().into()));
     obj.set("withCredentials".into(), JsValue::Bool(with_credentials));
     for name in ["onopen", "onmessage", "onerror"] {
         obj.set(name.into(), JsValue::Null);
@@ -341,12 +341,12 @@ impl JsRuntime {
                 let event = super::window::browser_message(
                     vm,
                     target.clone(),
-                    JsValue::String(message.data),
+                    JsValue::String(message.data.into()),
                 );
                 event.set_property("type".into(), JsValue::String(name.into()));
                 event.set_property(
                     "lastEventId".into(),
-                    JsValue::String(String::from(message.last_id.as_ref())),
+                    JsValue::String(String::from(message.last_id.as_ref()).into()),
                 );
                 event.set_property("origin".into(), JsValue::String(origin.into()));
                 event

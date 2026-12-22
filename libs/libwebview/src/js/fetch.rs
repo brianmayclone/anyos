@@ -18,7 +18,7 @@ use super::window::readable;
 /// objects) use Web IDL string conversion, which calls the JS stringifier.
 fn input_url(vm: &mut Vm, input: &JsValue) -> String {
     if let JsValue::String(url) = input.get_property("url") {
-        return url;
+        return url.into();
     }
     vm.to_primitive_for_op(input.clone(), "string").to_js_string()
 }
@@ -338,8 +338,8 @@ fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) ->
         |key, fallback| request_option(init, key, &request_property_string(input, key, fallback));
 
     let mut obj = JsObject::new();
-    obj.set(String::from("method"), JsValue::String(method));
-    obj.set(String::from("url"), JsValue::String(base_url));
+    obj.set(String::from("method"), JsValue::String(method.into()));
+    obj.set(String::from("url"), JsValue::String(base_url.into()));
     let stream = if body.is_nullish() {
         JsValue::Null
     } else {
@@ -351,15 +351,15 @@ fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) ->
     obj.set(String::from("cache"), option("cache", "default"));
     obj.set(
         String::from("credentials"),
-        JsValue::String(credentials),
+        JsValue::String(credentials.into()),
     );
-    obj.set(String::from("destination"), JsValue::String(String::new()));
+    obj.set(String::from("destination"), JsValue::String(String::new().into()));
     obj.set(String::from("integrity"), option("integrity", ""));
     obj.set(String::from("keepalive"), JsValue::Bool(false));
     obj.set(String::from("mode"), option("mode", "cors"));
     obj.set(String::from("redirect"), option("redirect", "follow"));
-    obj.set(String::from("referrer"), JsValue::String(referrer));
-    obj.set(String::from("referrerPolicy"), JsValue::String(policy));
+    obj.set(String::from("referrer"), JsValue::String(referrer.into()));
+    obj.set(String::from("referrerPolicy"), JsValue::String(policy.into()));
     let source = request_signal(input, init);
     let sources = if source.is_nullish() { &[][..] } else { core::slice::from_ref(&source) };
     let signal = super::window::abort::dependent(vm, sources);
@@ -381,10 +381,10 @@ fn request_option(init: &JsValue, key: &str, default: &str) -> JsValue {
     if matches!(init, JsValue::Object(_)) {
         let v = init.get_property(key);
         if !v.is_undefined() && !v.is_null() {
-            return JsValue::String(v.to_js_string());
+            return JsValue::String(v.to_js_string().into());
         }
     }
-    JsValue::String(String::from(default))
+    JsValue::String(String::from(default).into())
 }
 
 fn request_signal(input: &JsValue, init: &JsValue) -> JsValue {
@@ -427,9 +427,9 @@ fn body_blob(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let mime = vm.current_this.get_property("headers").get_property("_headers").get_property("content-type");
     let typ = match mime {
         JsValue::String(s) if s.contains('/') => s,
-        _ => String::new(),
+        _ => String::new().into(),
     };
-    let blob = super::window::make_blob_object(vm, bytes, typ);
+    let blob = super::window::make_blob_object(vm, bytes, typ.into());
     wrap_promise_resolve(vm, blob)
 }
 
@@ -481,12 +481,12 @@ pub fn native_response_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn response_static_json(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args.get(0).cloned().unwrap_or(JsValue::Null);
-    native_response_ctor(vm, &[JsValue::String(value.to_js_string())])
+    native_response_ctor(vm, &[JsValue::String(value.to_js_string().into())])
 }
 
 fn response_static_error(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let resp = make_response(_vm, 0.0, "", "", None);
-    resp.set_property(String::from("type"), JsValue::String(String::from("error")));
+    resp.set_property(String::from("type"), JsValue::String(String::from("error").into()));
     resp
 }
 
@@ -509,11 +509,11 @@ fn make_response(vm: &mut Vm, status: f64, status_text: &str, url: &str, body: O
     obj.set(String::from("status"), JsValue::Number(status));
     obj.set(
         String::from("statusText"),
-        JsValue::String(String::from(status_text)),
+        JsValue::String(String::from(status_text).into()),
     );
-    obj.set(String::from("url"), JsValue::String(String::from(url)));
+    obj.set(String::from("url"), JsValue::String(String::from(url).into()));
     obj.set(String::from("redirected"), JsValue::Bool(false));
-    obj.set(String::from("type"), JsValue::String(String::from("basic")));
+    obj.set(String::from("type"), JsValue::String(String::from("basic").into()));
     if let JsValue::Function(ctor) = vm.get_global("Response") {
         obj.prototype = ctor.borrow().prototype.clone();
     }
@@ -571,7 +571,7 @@ fn resp_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, resp_text)) {
         return pending;
     }
-    wrap_promise_resolve(vm, JsValue::String(body_text(vm)))
+    wrap_promise_resolve(vm, JsValue::String(body_text(vm).into()))
 }
 
 fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -588,7 +588,7 @@ fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let parsed = if let JsValue::Function(f) = parse_fn {
         let kind = f.borrow().kind.clone();
         if let libjs::value::FnKind::Native(native) = kind {
-            native(vm, &[JsValue::String(body_str)])
+            native(vm, &[JsValue::String(body_str.into())])
         } else {
             JsValue::Undefined
         }
@@ -677,7 +677,7 @@ pub(super) fn append_header(data: &JsValue, name: String, value: String) {
     } else {
         alloc::format!("{}, {}", existing.to_js_string(), value)
     };
-    data.set_property(name, JsValue::String(value));
+    data.set_property(name, JsValue::String(value.into()));
 }
 
 /// `new Headers(init)` constructor.
@@ -718,8 +718,8 @@ pub fn native_headers_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 vm.call_value(
                     callback,
                     &[
-                        JsValue::String(value),
-                        JsValue::String(name),
+                        JsValue::String(value.into()),
+                        JsValue::String(name.into()),
                         headers.clone(),
                     ],
                     receiver.clone(),

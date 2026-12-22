@@ -71,17 +71,17 @@ pub fn number_to_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
 
     if radix == 10 {
-        return JsValue::String(format_number(n));
+        return JsValue::String(format_number(n).into());
     }
 
     if n.is_nan() {
-        return JsValue::String(String::from("NaN"));
+        return JsValue::String(String::from("NaN").into());
     }
     if n.is_infinite() {
         return JsValue::String(if n > 0.0 {
-            String::from("Infinity")
+            String::from("Infinity").into()
         } else {
-            String::from("-Infinity")
+            String::from("-Infinity").into()
         });
     }
 
@@ -90,7 +90,7 @@ pub fn number_to_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut value = if negative { -n } else { n } as u64;
 
     if value == 0 {
-        return JsValue::String(String::from("0"));
+        return JsValue::String(String::from("0").into());
     }
 
     let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
@@ -104,7 +104,7 @@ pub fn number_to_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     buf.reverse();
     // SAFETY: buf contains only ASCII
-    JsValue::String(unsafe { String::from_utf8_unchecked(buf) })
+    JsValue::String(unsafe { String::from_utf8_unchecked(buf).into() })
 }
 
 pub fn number_value_of(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -139,7 +139,7 @@ fn format_decimal(vm: &mut Vm, args: &[JsValue], method: DecimalMethod) -> JsVal
     if (!n.is_finite() && !matches!(method, Fixed))
         || (digits.is_none() && matches!(method, Precision))
     {
-        return JsValue::String(format_number(n));
+        return JsValue::String(format_number(n).into());
     }
     let minimum = if matches!(method, Precision) {
         1.0
@@ -158,10 +158,10 @@ fn format_decimal(vm: &mut Vm, args: &[JsValue], method: DecimalMethod) -> JsVal
     }
     let digits = digits.map(|d| d as usize);
     JsValue::String(match method {
-        Fixed if !n.is_finite() || n.abs() >= 1e21 => format_number(n),
-        Fixed => decimal::fixed(n, digits.unwrap_or(0)),
-        Precision => decimal::scientific(n, digits.map(|d| d - 1), true),
-        Exponential => decimal::scientific(n, digits, false),
+        Fixed if !n.is_finite() || n.abs() >= 1e21 => format_number(n).into(),
+        Fixed => decimal::fixed(n, digits.unwrap_or(0)).into(),
+        Precision => decimal::scientific(n, digits.map(|d| d - 1), true).into(),
+        Exponential => decimal::scientific(n, digits, false).into(),
     })
 }
 

@@ -73,7 +73,7 @@ pub(in crate::js) fn create_html_document(vm: &mut Vm, args: &[JsValue]) -> JsVa
             }
         }
     }
-    owner.set_property("title".into(), JsValue::String(title));
+    owner.set_property("title".into(), JsValue::String(title.into()));
     owner
 }
 
@@ -175,8 +175,8 @@ impl ParsedDocument {
                     .unwrap_or(tag.tag_name())
                     .to_ascii_uppercase();
                 obj.set("nodeType".into(), JsValue::Number(1.));
-                obj.set("tagName".into(), JsValue::String(name.clone()));
-                obj.set("nodeName".into(), JsValue::String(name));
+                obj.set("tagName".into(), JsValue::String(name.clone().into()));
+                obj.set("nodeName".into(), JsValue::String(name.into()));
                 for (property, attr) in [("id", "id"), ("className", "class")] {
                     obj.set(
                         property.into(),
@@ -225,14 +225,14 @@ impl ParsedDocument {
             NodeType::Comment(text) => {
                 obj.set("nodeType".into(), JsValue::Number(8.));
                 obj.set("nodeName".into(), JsValue::String("#comment".into()));
-                obj.set("data".into(), JsValue::String(text.clone()));
-                obj.set("nodeValue".into(), JsValue::String(text.clone()));
+                obj.set("data".into(), JsValue::String(text.clone().into()));
+                obj.set("nodeValue".into(), JsValue::String(text.clone().into()));
             }
             NodeType::Text(text) => {
                 obj.set("nodeType".into(), JsValue::Number(3.));
                 obj.set("nodeName".into(), JsValue::String("#text".into()));
-                obj.set("data".into(), JsValue::String(text.clone()));
-                obj.set("nodeValue".into(), JsValue::String(text.clone()));
+                obj.set("data".into(), JsValue::String(text.clone().into()));
+                obj.set("nodeValue".into(), JsValue::String(text.clone().into()));
             }
         }
         let handle = Rc::new(RefCell::new(obj));
@@ -375,10 +375,10 @@ fn remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn attr_node(a: &crate::dom::Attr, owner: &JsValue) -> JsValue {
     let attr = JsValue::new_object();
     for name in ["name", "nodeName", "localName"] {
-        attr.set_property(name.into(), JsValue::String(a.name.clone()));
+        attr.set_property(name.into(), JsValue::String(a.name.clone().into()));
     }
     for name in ["value", "nodeValue", "textContent"] {
-        attr.set_property(name.into(), JsValue::String(a.value.clone()));
+        attr.set_property(name.into(), JsValue::String(a.value.clone().into()));
     }
     attr.set_property("nodeType".into(), JsValue::Number(2.));
     attr.set_property("namespaceURI".into(), JsValue::Null);
@@ -440,7 +440,7 @@ fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     };
     match name.as_str() {
         "parentNode" | "parentElement" => node.parent.map_or(JsValue::Null, |p| doc.node(p)),
-        "textContent" => JsValue::String(doc.dom.text_content(id)),
+        "textContent" => JsValue::String(doc.dom.text_content(id).into()),
         "attributes" => {
             let NodeType::Element { attrs, .. } = &node.node_type else {
                 return JsValue::Null;
@@ -452,7 +452,7 @@ fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             for &child in &node.children {
                 super::super::serialize_node(&doc.dom, child, &mut html);
             }
-            JsValue::String(html)
+            JsValue::String(html.into())
         }
         _ => {
             let mut ids = node.children.clone();

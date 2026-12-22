@@ -46,7 +46,7 @@ fn create_hash(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .unwrap_or_default(),
     );
     let mut hash = JsObject::new();
-    hash.set_hidden(String::from(HASH_ALG_KEY), JsValue::String(alg));
+    hash.set_hidden(String::from(HASH_ALG_KEY), JsValue::String(alg.into()));
     hash.set_hidden(String::from(HASH_DATA_KEY), JsValue::new_array(Vec::new()));
     hash.set(String::from("update"), native_fn("update", hash_update));
     hash.set(String::from("digest"), native_fn("digest", hash_digest));
@@ -71,10 +71,10 @@ fn hash_digest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|value| normalize_encoding(&value.to_js_string()))
         .as_deref()
     {
-        Some("hex") => JsValue::String(hex_encode(&digest)),
-        Some("base64") => JsValue::String(base64_encode(&digest)),
+        Some("hex") => JsValue::String(hex_encode(&digest).into()),
+        Some("base64") => JsValue::String(base64_encode(&digest).into()),
         Some("latin1") | Some("binary") => {
-            JsValue::String(digest.into_iter().map(|byte| byte as char).collect())
+            JsValue::string(digest.into_iter().map(|byte| byte as char).collect::<String>())
         }
         _ => buffer_from_bytes(digest),
     }
@@ -84,7 +84,7 @@ fn get_hashes(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::new_array(
         ["md5", "sha1", "sha256", "sha384", "sha512"]
             .iter()
-            .map(|name| JsValue::String(String::from(*name)))
+            .map(|name| JsValue::String(String::from(*name).into()))
             .collect(),
     )
 }
@@ -128,7 +128,7 @@ fn random_uuid(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     anyos_std::sys::random(&mut bytes);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    JsValue::String(format_uuid(&bytes))
+    JsValue::String(format_uuid(&bytes).into())
 }
 
 fn timing_safe_equal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {

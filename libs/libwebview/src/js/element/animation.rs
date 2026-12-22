@@ -176,7 +176,7 @@ pub(in crate::js) fn event_task(id: u32, handle: JsValue, kind: &str) -> Pending
     fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let kind = arg_string(args, 0);
         let event = JsValue::new_object();
-        event.set_property("type".into(), JsValue::String(kind.clone()));
+        event.set_property("type".into(), JsValue::String(kind.clone().into()));
         event_target::dispatch_event(vm, &kind, event);
         JsValue::Undefined
     }
@@ -225,7 +225,7 @@ fn start_effect(
         original_opacity: current_opacity
             .map(|n| alloc::format!("{n}"))
             .unwrap_or_default(),
-        original_transform: current_transform.clone().unwrap_or_default(),
+        original_transform: current_transform.clone().unwrap_or_default().into(),
         duration_ms,
         delay_ms,
         elapsed_ms: 0,
@@ -237,9 +237,9 @@ fn start_effect(
         to_opacity: to_opacity.or(from_opacity).or(current_opacity),
         from_transform: from_transform
             .clone()
-            .or_else(|| current_transform.clone().filter(|_| transform))
+            .or_else(|| current_transform.clone().filter(|_| transform).map(String::from))
             .or_else(|| to_transform.clone()),
-        to_transform: to_transform.or(from_transform).or(current_transform),
+        to_transform: to_transform.or(from_transform).or(current_transform.map(String::from)),
     };
 
     if let Some(bridge) = get_bridge(vm) {

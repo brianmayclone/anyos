@@ -329,9 +329,9 @@ impl NodeRuntime {
         self.engine.set_global("module", module);
         self.engine.set_global("exports", exports);
         self.engine
-            .set_global("__filename", JsValue::String(String::from(filename)));
+            .set_global("__filename", JsValue::String(String::from(filename).into()));
         self.engine
-            .set_global("__dirname", JsValue::String(String::from(dirname)));
+            .set_global("__dirname", JsValue::String(String::from(dirname).into()));
     }
 
     fn install_import_meta(&mut self, filename: &str) {
@@ -339,7 +339,7 @@ impl NodeRuntime {
         let meta = JsValue::new_object();
         meta.set_property(
             String::from("url"),
-            JsValue::String(file_url_from_path(filename)),
+            JsValue::String(file_url_from_path(filename).into()),
         );
         import.set_property(String::from("meta"), meta);
         self.engine.set_global("import", import);
@@ -474,7 +474,7 @@ impl NodeRuntime {
         let resolved = self.engine.get_global("__node_resolved__");
         resolved.set_property(
             String::from(specifier),
-            JsValue::String(String::from(filename)),
+            JsValue::String(String::from(filename).into()),
         );
     }
 
@@ -682,7 +682,7 @@ fn call_site_object() -> JsValue {
 }
 
 fn call_site_file_name(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::from("<anonymous>"))
+    JsValue::String(String::from("<anonymous>").into())
 }
 
 fn call_site_line_number(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValue {
@@ -694,7 +694,7 @@ fn call_site_column_number(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValu
 }
 
 fn call_site_function_name(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::new())
+    JsValue::String(String::new().into())
 }
 
 fn call_site_is_eval(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValue {
@@ -702,11 +702,11 @@ fn call_site_is_eval(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn call_site_eval_origin(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::new())
+    JsValue::String(String::new().into())
 }
 
 fn call_site_to_string(_vm: &mut libjs::vm::Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::from("<anonymous>:1:1"))
+    JsValue::String(String::from("<anonymous>:1:1").into())
 }
 
 #[cfg(test)]

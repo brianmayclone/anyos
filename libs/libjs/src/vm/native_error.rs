@@ -46,9 +46,9 @@ pub fn ctor_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
         let mut o = obj_rc.borrow_mut();
-        o.set(String::from("message"), JsValue::String(message));
-        o.set(String::from("name"), JsValue::String(String::from("Error")));
-        o.set(String::from("stack"), JsValue::String(stack_str));
+        o.set(String::from("message"), JsValue::String(message.into()));
+        o.set(String::from("name"), JsValue::String(String::from("Error").into()));
+        o.set(String::from("stack"), JsValue::String(stack_str.into()));
         if let Some(cause_val) = cause {
             o.set(String::from("cause"), cause_val);
         }
@@ -60,9 +60,9 @@ pub fn ctor_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let mut obj = JsObject::new();
     obj.prototype = Some(vm.error_proto.clone());
-    obj.set(String::from("message"), JsValue::String(message));
-    obj.set(String::from("name"), JsValue::String(String::from("Error")));
-    obj.set(String::from("stack"), JsValue::String(stack_str));
+    obj.set(String::from("message"), JsValue::String(message.into()));
+    obj.set(String::from("name"), JsValue::String(String::from("Error").into()));
+    obj.set(String::from("stack"), JsValue::String(stack_str.into()));
     if let Some(cause_val) = cause {
         obj.set(String::from("cause"), cause_val);
     }
@@ -102,12 +102,12 @@ fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsVal
     let ctor = vm.globals.borrow().get(type_name);
     if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
         let mut o = obj_rc.borrow_mut();
-        o.set(String::from("message"), JsValue::String(message));
+        o.set(String::from("message"), JsValue::String(message.into()));
         o.set(
             String::from("name"),
-            JsValue::String(String::from(type_name)),
+            JsValue::String(String::from(type_name).into()),
         );
-        o.set(String::from("stack"), JsValue::String(stack_str));
+        o.set(String::from("stack"), JsValue::String(stack_str.into()));
         if let Some(cause_val) = cause {
             o.set(String::from("cause"), cause_val);
         }
@@ -122,12 +122,12 @@ fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsVal
     }
     let mut obj = JsObject::new();
     obj.prototype = Some(vm.error_proto.clone());
-    obj.set(String::from("message"), JsValue::String(message));
+    obj.set(String::from("message"), JsValue::String(message.into()));
     obj.set(
         String::from("name"),
-        JsValue::String(String::from(type_name)),
+        JsValue::String(String::from(type_name).into()),
     );
-    obj.set(String::from("stack"), JsValue::String(stack_str));
+    obj.set(String::from("stack"), JsValue::String(stack_str.into()));
     if let Some(cause_val) = cause {
         obj.set(String::from("cause"), cause_val);
     }
@@ -165,10 +165,10 @@ pub fn ctor_aggregate_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
         let mut o = obj_rc.borrow_mut();
-        o.set(String::from("message"), JsValue::String(message));
+        o.set(String::from("message"), JsValue::String(message.into()));
         o.set(
             String::from("name"),
-            JsValue::String(String::from("AggregateError")),
+            JsValue::String(String::from("AggregateError").into()),
         );
         o.set(String::from("errors"), errors_arr);
         if o.prototype.is_none() {
@@ -179,10 +179,10 @@ pub fn ctor_aggregate_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let mut obj = JsObject::new();
     obj.prototype = Some(vm.error_proto.clone());
-    obj.set(String::from("message"), JsValue::String(message));
+    obj.set(String::from("message"), JsValue::String(message.into()));
     obj.set(
         String::from("name"),
-        JsValue::String(String::from("AggregateError")),
+        JsValue::String(String::from("AggregateError").into()),
     );
     obj.set(String::from("errors"), errors_arr);
     JsValue::Object(Rc::new(RefCell::new(obj)))
@@ -201,14 +201,14 @@ pub fn error_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
                 None => String::new(),
             };
             if message.is_empty() {
-                JsValue::String(name)
+                JsValue::String(name.into())
             } else {
                 let mut s = name;
                 s.push_str(": ");
                 s.push_str(&message);
-                JsValue::String(s)
+                JsValue::String(s.into())
             }
         }
-        _ => JsValue::String(String::from("Error")),
+        _ => JsValue::String(String::from("Error").into()),
     }
 }

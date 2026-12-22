@@ -143,7 +143,7 @@ fn headers_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         format!("{}, {}", previous, value)
     };
-    vm.current_this.set_property(key, JsValue::String(joined));
+    vm.current_this.set_property(key, JsValue::String(joined.into()));
     JsValue::Undefined
 }
 
@@ -175,7 +175,7 @@ fn headers_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn headers_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let key = header_key(args.first());
     let value = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
-    vm.current_this.set_property(key, JsValue::String(value));
+    vm.current_this.set_property(key, JsValue::String(value.into()));
     JsValue::Undefined
 }
 
@@ -193,7 +193,7 @@ fn ctor_request(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args
         .first()
         .cloned()
-        .unwrap_or(JsValue::String(String::new()));
+        .unwrap_or(JsValue::String(String::new().into()));
     let init = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let url = match &input {
         JsValue::Object(_) => input.get_property("url").to_js_string(),
@@ -202,8 +202,8 @@ fn ctor_request(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let method = clean_option_string(init.get_property("method"), "GET").to_ascii_uppercase();
     let headers = init.get_property("headers");
     let body = init.get_property("body");
-    this.set_property(String::from("url"), JsValue::String(url));
-    this.set_property(String::from("method"), JsValue::String(method));
+    this.set_property(String::from("url"), JsValue::String(url.into()));
+    this.set_property(String::from("method"), JsValue::String(method.into()));
     this.set_property(String::from("headers"), make_headers_from(headers));
     this.set_property(String::from("bodyUsed"), JsValue::Bool(false));
     this.set_property(String::from(BODY_KEY), body);
@@ -228,7 +228,7 @@ fn ctor_response(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         &this,
         args.first()
             .cloned()
-            .unwrap_or(JsValue::String(String::new())),
+            .unwrap_or(JsValue::String(String::new().into())),
         args.get(1).cloned().unwrap_or(JsValue::Undefined),
     );
     JsValue::Undefined
@@ -244,14 +244,14 @@ fn response_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn response_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let body = vm.current_this.get_property(BODY_KEY);
-    native_promise::promise_resolve(vm, &[JsValue::String(body.to_js_string())])
+    native_promise::promise_resolve(vm, &[JsValue::String(body.to_js_string().into())])
 }
 
 fn response_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let body = vm.current_this.get_property(BODY_KEY).to_js_string();
     let json = vm.get_global("JSON");
     let parse = json.get_property("parse");
-    let parsed = vm.call_value(&parse, &[JsValue::String(body)], json);
+    let parsed = vm.call_value(&parse, &[JsValue::String(body.into())], json);
     native_promise::promise_resolve(vm, &[parsed])
 }
 
@@ -271,7 +271,7 @@ fn abort_controller_abort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("reason"),
         args.first()
             .cloned()
-            .unwrap_or(JsValue::String(String::from("AbortError"))),
+            .unwrap_or(JsValue::String(String::from("AbortError").into())),
     );
     JsValue::Undefined
 }
@@ -292,7 +292,7 @@ fn abort_signal_abort(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("reason"),
         args.first()
             .cloned()
-            .unwrap_or(JsValue::String(String::from("AbortError"))),
+            .unwrap_or(JsValue::String(String::from("AbortError").into())),
     );
     signal
 }
@@ -324,7 +324,7 @@ fn ctor_file(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let body = collect_blob_parts(args.first());
     let name = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
     initialize_blob(&this, body, String::new());
-    this.set_property(String::from("name"), JsValue::String(name));
+    this.set_property(String::from("name"), JsValue::String(name.into()));
     this.set_property(String::from("lastModified"), JsValue::Number(0.0));
     JsValue::Undefined
 }
@@ -385,7 +385,7 @@ fn fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         make_request_object(
             args.first()
                 .cloned()
-                .unwrap_or(JsValue::String(String::new())),
+                .unwrap_or(JsValue::String(String::new().into())),
             args.get(1)
                 .map(|init| init.get_property("method"))
                 .unwrap_or(JsValue::Undefined),
@@ -425,11 +425,11 @@ fn fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let status = libhttp_client::last_status();
     let response_headers = headers_from_http_header_block(&libhttp_client::last_headers());
     let response = make_response_object(
-        JsValue::String(String::from_utf8_lossy(&data).into_owned()),
+        JsValue::String(String::from_utf8_lossy(&data).into_owned().into()),
         JsValue::Number(status as f64),
         response_headers,
     );
-    response.set_property(String::from("url"), JsValue::String(url));
+    response.set_property(String::from("url"), JsValue::String(url.into()));
     native_promise::promise_resolve(vm, &[response])
 }
 
@@ -469,11 +469,11 @@ fn copy_headers_init(target: &JsValue, init: &JsValue) {
                 continue;
             }
             if key.starts_with(HEADER_PREFIX) {
-                target.set_property(key, JsValue::String(prop.value.to_js_string()));
+                target.set_property(key.into(), JsValue::String(prop.value.to_js_string().into()));
             } else if !key.starts_with("__") {
                 target.set_property(
                     header_key_from_name(&key),
-                    JsValue::String(prop.value.to_js_string()),
+                    JsValue::String(prop.value.to_js_string().into()),
                 );
             }
         }
@@ -523,7 +523,7 @@ fn headers_from_http_header_block(block: &str) -> JsValue {
         if !name.is_empty() {
             headers.set_property(
                 header_key_from_name(name),
-                JsValue::String(String::from(value)),
+                JsValue::String(String::from(value).into()),
             );
         }
     }
@@ -559,9 +559,9 @@ fn body_to_string(body: &JsValue) -> String {
 
 fn make_request_object(url: JsValue, method: JsValue, headers: JsValue, body: JsValue) -> JsValue {
     let obj = JsValue::Object(Rc::new(RefCell::new(JsObject::with_tag(REQUEST_TAG))));
-    obj.set_property(String::from("url"), JsValue::String(url.to_js_string()));
+    obj.set_property(String::from("url"), JsValue::String(url.to_js_string().into()));
     let method = clean_option_string(method, "GET").to_ascii_uppercase();
-    obj.set_property(String::from("method"), JsValue::String(method));
+    obj.set_property(String::from("method"), JsValue::String(method.into()));
     obj.set_property(String::from("headers"), make_headers_from(headers));
     obj.set_property(String::from("bodyUsed"), JsValue::Bool(false));
     obj.set_property(String::from(BODY_KEY), body);
@@ -595,7 +595,7 @@ fn initialize_response(this: &JsValue, body: JsValue, init: JsValue) {
     );
     this.set_property(
         String::from("statusText"),
-        JsValue::String(clean_option_string(init.get_property("statusText"), "")),
+        JsValue::String(clean_option_string(init.get_property("statusText"), "").into()),
     );
     this.set_property(
         String::from("headers"),
@@ -614,8 +614,8 @@ fn make_abort_signal(aborted: bool) -> JsValue {
 
 fn initialize_blob(this: &JsValue, body: String, type_: String) {
     this.set_property(String::from("size"), JsValue::Number(body.len() as f64));
-    this.set_property(String::from("type"), JsValue::String(type_));
-    this.set_property(String::from(BODY_KEY), JsValue::String(body));
+    this.set_property(String::from("type"), JsValue::String(type_.into()));
+    this.set_property(String::from(BODY_KEY), JsValue::String(body.into()));
 }
 
 fn collect_blob_parts(value: Option<&JsValue>) -> String {

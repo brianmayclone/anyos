@@ -27,7 +27,7 @@ fn encode(vm: &mut Vm, args: &[JsValue]) -> Option<(String, String)> {
     let JsValue::String(data) = json_stringify(vm, &args[..1]) else {
         return None;
     };
-    (data.len() <= MAX_BYTES).then_some((destination, data))
+    (data.len() <= MAX_BYTES).then_some((destination.into(), data.into()))
 }
 
 fn post_parent(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -81,7 +81,7 @@ fn enqueue(rt: &mut JsRuntime, source: JsValue, sender: String, data: String, no
     }
     let id = rt.next_timer_id;
     rt.next_timer_id += 1;
-    let mut args = alloc::vec![JsValue::String(sender), JsValue::String(data)];
+    let mut args = alloc::vec![JsValue::String(sender.into()), JsValue::String(data.into())];
     if let Some(n) = node {
         args.push(JsValue::Number(n as f64));
     }

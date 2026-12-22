@@ -29,7 +29,7 @@ pub fn module() -> JsValue {
 
     if let JsValue::Function(func) = &stream {
         for (key, value) in func.borrow().own_props.iter() {
-            module.set(key.clone(), value.clone());
+            module.set(key.clone().into(), value.clone());
         }
     }
 
@@ -358,7 +358,7 @@ fn finished_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn consumer_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let data = stream_data(args.first().unwrap_or(&JsValue::Undefined));
-    native_promise::promise_resolve(vm, &[JsValue::String(data)])
+    native_promise::promise_resolve(vm, &[JsValue::String(data.into())])
 }
 
 fn consumer_buffer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -368,7 +368,7 @@ fn consumer_buffer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn consumer_json(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let data = stream_data(args.first().unwrap_or(&JsValue::Undefined));
-    native_promise::promise_resolve(vm, &[JsValue::String(data)])
+    native_promise::promise_resolve(vm, &[JsValue::String(data.into())])
 }
 
 fn this_value(vm: &mut Vm, _args: &[JsValue]) -> JsValue {

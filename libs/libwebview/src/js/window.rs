@@ -37,9 +37,9 @@ fn opt_num(v: JsValue, default: f64) -> JsValue {
 #[inline]
 fn opt_str(v: JsValue, default: &str) -> JsValue {
     if v.is_undefined() || v.is_null() {
-        JsValue::String(String::from(default))
+        JsValue::String(String::from(default).into())
     } else {
-        JsValue::String(v.to_js_string())
+        JsValue::String(v.to_js_string().into())
     }
 }
 
@@ -149,28 +149,28 @@ pub fn make_window(
     let nav = JsValue::new_object();
     nav.set_property(
         String::from("userAgent"),
-        JsValue::String(String::from(crate::USER_AGENT)),
+        JsValue::String(String::from(crate::USER_AGENT).into()),
     );
     nav.set_property(
         String::from("language"),
-        JsValue::String(String::from("de-DE")),
+        JsValue::String(String::from("de-DE").into()),
     );
     nav.set_property(
         String::from("languages"),
         make_array(vec![
-            JsValue::String(String::from("de-DE")),
-            JsValue::String(String::from("de")),
-            JsValue::String(String::from("en-US")),
-            JsValue::String(String::from("en")),
+            JsValue::String(String::from("de-DE").into()),
+            JsValue::String(String::from("de").into()),
+            JsValue::String(String::from("en-US").into()),
+            JsValue::String(String::from("en").into()),
         ]),
     );
     nav.set_property(
         String::from("platform"),
-        JsValue::String(String::from("anyOS x86_64")),
+        JsValue::String(String::from("anyOS x86_64").into()),
     );
     nav.set_property(
         String::from("product"),
-        JsValue::String(String::from("Gecko")),
+        JsValue::String(String::from("Gecko").into()),
     );
     nav.set_property(String::from("webdriver"), JsValue::Bool(false));
     nav.set_property(String::from("hardwareConcurrency"), JsValue::Number(8.0));
@@ -180,7 +180,7 @@ pub fn make_window(
     let connection = JsValue::new_object();
     connection.set_property(
         String::from("effectiveType"),
-        JsValue::String(String::from("4g")),
+        JsValue::String(String::from("4g").into()),
     );
     connection.set_property(String::from("downlink"), JsValue::Number(10.0));
     connection.set_property(String::from("rtt"), JsValue::Number(50.0));
@@ -196,18 +196,18 @@ pub fn make_window(
     nav.set_property(String::from("connection"), connection);
     nav.set_property(
         String::from("vendor"),
-        JsValue::String(String::new()),
+        JsValue::String(String::new().into()),
     );
     for (name, value) in [("appCodeName", "Mozilla"), ("productSub", "20030107"), ("vendorSub", "")] {
-        nav.set_property(String::from(name), JsValue::String(String::from(value)));
+        nav.set_property(String::from(name), JsValue::String(String::from(value).into()));
     }
     nav.set_property(
         String::from("appName"),
-        JsValue::String(String::from("Netscape")),
+        JsValue::String(String::from("Netscape").into()),
     );
     nav.set_property(
         String::from("appVersion"),
-        JsValue::String(String::from(crate::USER_AGENT.trim_start_matches("Mozilla/"))),
+        JsValue::String(String::from(crate::USER_AGENT.trim_start_matches("Mozilla/")).into()),
     );
     let permissions = JsValue::new_object();
     permissions.set_property(
@@ -303,7 +303,7 @@ pub fn make_window(
         let mut proto = proto.borrow_mut();
         for (name, attr) in core::mem::take(&mut instance.properties) {
             if attr.value.is_function() {
-                proto.set(name, attr.value);
+                proto.set(name.into(), attr.value);
                 continue;
             }
             let getter = native_fn(&alloc::format!("get {name}"), |vm, args| {
@@ -320,7 +320,7 @@ pub fn make_window(
             }
             proto
                 .properties
-                .insert(name, Property::accessor(Some(getter), None));
+                .insert(name.into(), Property::accessor(Some(getter), None));
         }
     }
     obj.set(String::from("Navigator"), navigator_ctor);
@@ -347,7 +347,7 @@ pub fn make_window(
     let orient = JsValue::new_object();
     orient.set_property(
         String::from("type"),
-        JsValue::String(String::from("landscape-primary")),
+        JsValue::String(String::from("landscape-primary").into()),
     );
     orient.set_property(String::from("angle"), JsValue::Number(0.0));
     screen.set_property(String::from("orientation"), orient);
@@ -1094,7 +1094,7 @@ pub fn make_window(
     win.set_property(String::from("frames"), frames);
     win.set_property(String::from("frameElement"), JsValue::Null);
     win.set_property(String::from("opener"), JsValue::Null);
-    win.set_property(String::from("name"), JsValue::String(String::new()));
+    win.set_property(String::from("name"), JsValue::String(String::new().into()));
     win.set_property(String::from("length"), JsValue::Number(0.0));
     // Consent management is supplied by the page. A preinstalled stub would
     // intercept its initialization and report an invented consent state.
@@ -1216,7 +1216,7 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
     update_location_object(&location, &href);
     let document = vm.get_global("document");
     if !document.is_undefined() {
-        document.set_property(String::from("URL"), JsValue::String(href));
+        document.set_property(String::from("URL"), JsValue::String(href.into()));
     }
     JsValue::Undefined
 }
@@ -1224,15 +1224,15 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
 pub(super) fn update_location_object(location: &JsValue, href: &str) {
     let (protocol, hostname, host, port, pathname, search, hash, origin) =
         super::document::parse_location_fields(href);
-    set_location_data(location, "href", JsValue::String(String::from(href)));
-    set_location_data(location, "hostname", JsValue::String(hostname));
-    set_location_data(location, "host", JsValue::String(host));
-    set_location_data(location, "port", JsValue::String(port));
-    set_location_data(location, "pathname", JsValue::String(pathname));
-    set_location_data(location, "protocol", JsValue::String(protocol));
-    set_location_data(location, "search", JsValue::String(search));
-    set_location_data(location, "hash", JsValue::String(hash));
-    set_location_data(location, "origin", JsValue::String(origin));
+    set_location_data(location, "href", JsValue::String(String::from(href).into()));
+    set_location_data(location, "hostname", JsValue::String(hostname.into()));
+    set_location_data(location, "host", JsValue::String(host.into()));
+    set_location_data(location, "port", JsValue::String(port.into()));
+    set_location_data(location, "pathname", JsValue::String(pathname.into()));
+    set_location_data(location, "protocol", JsValue::String(protocol.into()));
+    set_location_data(location, "search", JsValue::String(search.into()));
+    set_location_data(location, "hash", JsValue::String(hash.into()));
+    set_location_data(location, "origin", JsValue::String(origin.into()));
 }
 
 fn set_location_data(location: &JsValue, key: &str, value: JsValue) {
@@ -1418,13 +1418,13 @@ fn install_html_element_constructor(
                 _ => {}
             }
             if name == "HTMLAnchorElement" || name == "HTMLAreaElement" {
-                proto_val.set_property(String::from("href"), JsValue::String(String::new()));
-                proto_val.set_property(String::from("protocol"), JsValue::String(String::new()));
-                proto_val.set_property(String::from("host"), JsValue::String(String::new()));
-                proto_val.set_property(String::from("hostname"), JsValue::String(String::new()));
-                proto_val.set_property(String::from("pathname"), JsValue::String(String::new()));
-                proto_val.set_property(String::from("search"), JsValue::String(String::new()));
-                proto_val.set_property(String::from("hash"), JsValue::String(String::new()));
+                proto_val.set_property(String::from("href"), JsValue::String(String::new().into()));
+                proto_val.set_property(String::from("protocol"), JsValue::String(String::new().into()));
+                proto_val.set_property(String::from("host"), JsValue::String(String::new().into()));
+                proto_val.set_property(String::from("hostname"), JsValue::String(String::new().into()));
+                proto_val.set_property(String::from("pathname"), JsValue::String(String::new().into()));
+                proto_val.set_property(String::from("search"), JsValue::String(String::new().into()));
+                proto_val.set_property(String::from("hash"), JsValue::String(String::new().into()));
             }
             if name == "HTMLImageElement" {
                 proto_val.set_property(String::from("complete"), JsValue::Bool(false));
@@ -1462,10 +1462,10 @@ fn win_attr_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|v| v.to_js_string())
         .unwrap_or_else(String::new);
     let attr = JsValue::new_object();
-    attr.set_property(String::from("name"), JsValue::String(name.clone()));
-    attr.set_property(String::from("nodeName"), JsValue::String(name));
-    attr.set_property(String::from("value"), JsValue::String(value.clone()));
-    attr.set_property(String::from("nodeValue"), JsValue::String(value));
+    attr.set_property(String::from("name"), JsValue::String(name.clone().into()));
+    attr.set_property(String::from("nodeName"), JsValue::String(name.into()));
+    attr.set_property(String::from("value"), JsValue::String(value.clone().into()));
+    attr.set_property(String::from("nodeValue"), JsValue::String(value.into()));
     attr.set_property(String::from("specified"), JsValue::Bool(true));
     attr.set_property(String::from("ownerElement"), JsValue::Null);
     attr
@@ -1483,7 +1483,7 @@ fn attr_value_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args
         .first()
         .cloned()
-        .unwrap_or(JsValue::String(String::new()));
+        .unwrap_or(JsValue::String(String::new().into()));
     vm.current_this
         .set_property(String::from("__attr_value"), value.clone());
     vm.current_this
@@ -1493,9 +1493,9 @@ fn attr_value_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn win_style_sheet_ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let sheet = vm.current_this.clone();
-    sheet.set_hidden_property("__sheetText".into(),JsValue::String(String::new()));
+    sheet.set_hidden_property("__sheetText".into(),JsValue::String(String::new().into()));
     sheet.set_property("replaceSync".into(),native_fn("replaceSync", |vm,args| {
-        vm.current_this.set_hidden_property("__sheetText".into(),JsValue::String(arg_string(args,0)));
+        vm.current_this.set_hidden_property("__sheetText".into(),JsValue::String(arg_string(args,0).into()));
         JsValue::Undefined
     }));
     sheet
@@ -1605,7 +1605,7 @@ fn custom_element_when_defined_waits_for_matching_constructor() {
 fn win_passthrough(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     args.first()
         .cloned()
-        .unwrap_or(JsValue::String(String::new()))
+        .unwrap_or(JsValue::String(String::new().into()))
 }
 
 fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1626,7 +1626,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             // These must not hide values resolved from the DOM or defaults.
             if let JsValue::String(value) = &prop.value {
                 if !value.is_empty() {
-                    obj.set(key.clone(), prop.value.clone());
+                    obj.set(key.clone().into(), prop.value.clone());
                 }
             }
         }
@@ -1654,7 +1654,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                                         // Don't overwrite properties already set from style object.
                                         let existing = obj.get(&camel);
                                         if existing.is_undefined() || existing.is_null() {
-                                            obj.set(camel, JsValue::String(String::from(val)));
+                                            obj.set(camel, JsValue::String(String::from(val).into()));
                                         }
                                     }
                                 }
@@ -1729,7 +1729,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 n if n % 10 == 0 => alloc::format!("0.{}", n / 10),
                 n => alloc::format!("0.{n:02}"),
             };
-            obj.set("opacity".into(), JsValue::String(value));
+            obj.set("opacity".into(), JsValue::String(value.into()));
         }
     }
 
@@ -1738,7 +1738,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some([_, _, w, h]) = super::element::committed_rect(vm, node_id) {
         for (name, value) in [("width", w), ("height", h)] {
             if !obj.get(name).to_js_string().ends_with("px") {
-                obj.set(String::from(name), JsValue::String(alloc::format!("{}px", value)));
+                obj.set(String::from(name), JsValue::String(alloc::format!("{}px", value).into()));
             }
         }
     }
@@ -1752,7 +1752,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         for (name, value) in [("width", width), ("height", height)] {
             if let Some(px) = value {
                 if obj.get(name).is_undefined() {
-                    obj.set(name.into(), JsValue::String(alloc::format!("{px}px")));
+                    obj.set(name.into(), JsValue::String(alloc::format!("{px}px").into()));
                 }
             }
         }
@@ -1776,7 +1776,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         let width=width.unwrap_or_else(||vm.get_global("window").get_property("innerWidth").to_number());
         if width.is_finite() {
-            obj.set("width".into(),JsValue::String(alloc::format!("{width}px")));
+            obj.set("width".into(),JsValue::String(alloc::format!("{width}px").into()));
         }
     }
 
@@ -1839,7 +1839,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     for &(prop, default) in defaults {
         let existing = obj.get(prop);
         if existing.is_undefined() || existing.is_null() {
-            obj.set(String::from(prop), JsValue::String(String::from(default)));
+            obj.set(String::from(prop), JsValue::String(String::from(default).into()));
         }
     }
 
@@ -1880,7 +1880,7 @@ fn win_match_media(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let matches = eval_media_query(&q, vw, vh);
     let mql = JsValue::new_object();
     mql.set_property(String::from("matches"), JsValue::Bool(matches));
-    mql.set_property(String::from("media"), JsValue::String(q));
+    mql.set_property(String::from("media"), JsValue::String(q.into()));
     mql.set_property(String::from("onchange"), JsValue::Null);
     mql.set_property(
         String::from("addListener"),
@@ -1942,7 +1942,7 @@ fn win_css_supports(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn win_css_escape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     if input.is_empty() {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     let mut out = String::new();
     for (idx, ch) in input.chars().enumerate() {
@@ -1957,7 +1957,7 @@ fn win_css_escape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             out.push(ch);
         }
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 fn current_viewport(vm: &mut Vm) -> (u32, u32) {
@@ -2151,7 +2151,7 @@ fn navigator_permissions_query(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let result = JsValue::new_object();
     result.set_property(
         String::from("state"),
-        JsValue::String(String::from("denied")),
+        JsValue::String(String::from("denied").into()),
     );
     result.set_property(String::from("onchange"), JsValue::Null);
     promise_resolve_value(vm, result)
@@ -2173,7 +2173,7 @@ fn navigator_storage_persisted(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn navigator_clipboard_read_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, JsValue::String(String::new()))
+    promise_resolve_value(vm, JsValue::String(String::new().into()))
 }
 
 fn navigator_clipboard_write_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -2278,8 +2278,8 @@ pub(super) fn browser_message(vm: &mut Vm, target: JsValue, data: JsValue) -> Js
     let event = super::build_event_object(vm, "message", &super::EventData::None, target, false, false);
     event.set_property("composed".into(), JsValue::Bool(false));
     event.set_property("data".into(), data);
-    event.set_property("origin".into(), JsValue::String(String::new()));
-    event.set_property("lastEventId".into(), JsValue::String(String::new()));
+    event.set_property("origin".into(), JsValue::String(String::new().into()));
+    event.set_property("lastEventId".into(), JsValue::String(String::new().into()));
     event.set_property("source".into(), JsValue::Null);
     event.set_property("ports".into(), JsValue::new_array(Vec::new()));
     event
@@ -2687,7 +2687,7 @@ fn make_base_event(typ: &str, opts: &JsValue) -> JsValue {
     let cancelable = opts.get_property("cancelable").to_boolean();
     let composed = opts.get_property("composed").to_boolean();
     let evt = JsValue::new_object();
-    evt.set_property(String::from("type"), JsValue::String(String::from(typ)));
+    evt.set_property(String::from("type"), JsValue::String(String::from(typ).into()));
     evt.set_property(String::from("bubbles"), JsValue::Bool(bubbles));
     evt.set_property(String::from("cancelable"), JsValue::Bool(cancelable));
     evt.set_property(String::from("composed"), JsValue::Bool(composed));
@@ -2970,7 +2970,7 @@ fn make_text_codec_stream(encoding: &str) -> JsValue {
     stream.set_property(String::from("writable"), make_writable_stream_object());
     stream.set_property(
         String::from("encoding"),
-        JsValue::String(String::from(encoding)),
+        JsValue::String(String::from(encoding).into()),
     );
     stream
 }
@@ -3027,7 +3027,7 @@ pub(super) fn make_blob_object(vm: &mut Vm, bytes: Vec<u8>, mut typ: String) -> 
         obj.prototype = ctor.borrow().prototype.clone();
     }
     obj.set("size".into(), JsValue::Number(size as f64));
-    obj.set("type".into(), JsValue::String(typ));
+    obj.set("type".into(), JsValue::String(typ.into()));
     obj.set("text".into(), native_fn("text", win_blob_text));
     obj.set("arrayBuffer".into(), native_fn("arrayBuffer", win_blob_array_buffer));
     obj.set("slice".into(), native_fn("slice", win_blob_slice));
@@ -3038,7 +3038,7 @@ fn win_blob_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let data = blob_data(&vm.current_this).unwrap_or_default();
     let bytes = data.borrow();
     let text = String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes));
-    promise_resolve_value(vm, JsValue::String(text.into_owned()))
+    promise_resolve_value(vm, JsValue::String(text.into_owned().into()))
 }
 
 fn win_blob_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -3080,7 +3080,7 @@ fn win_url_create_object_url(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !super::media::register_blob(_vm, &blob, &url) {
         super::media::source::register(_vm, &blob, &url);
     }
-    JsValue::String(url)
+    JsValue::String(url.into())
 }
 
 fn win_url_revoke_object_url(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -3164,7 +3164,7 @@ fn win_atob(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     for byte in out {
         text.push(byte as char);
     }
-    JsValue::String(text)
+    JsValue::String(text.into())
 }
 
 /// `btoa(data)` — encode a binary string to Base64 ASCII.
@@ -3199,7 +3199,7 @@ fn win_btoa(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             out.push('=');
         }
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -3248,10 +3248,10 @@ fn performance_entries(perf: &JsValue) -> JsValue {
 
 fn performance_entry(name: String, entry_type: &str, start_time: f64, duration: f64) -> JsValue {
     let entry = JsValue::new_object();
-    entry.set_property(String::from("name"), JsValue::String(name));
+    entry.set_property(String::from("name"), JsValue::String(name.into()));
     entry.set_property(
         String::from("entryType"),
-        JsValue::String(String::from(entry_type)),
+        JsValue::String(String::from(entry_type).into()),
     );
     entry.set_property(String::from("startTime"), JsValue::Number(start_time));
     entry.set_property(String::from("duration"), JsValue::Number(duration.max(0.0)));
@@ -3265,7 +3265,7 @@ fn make_navigation_timing_entry(url: String) -> JsValue {
     entry.set_property("initiatorType".into(), JsValue::String("navigation".into()));
     entry.set_property(
         String::from("type"),
-        JsValue::String(String::from("navigate")),
+        JsValue::String(String::from("navigate").into()),
     );
     entry.set_property(String::from("redirectCount"), JsValue::Number(0.0));
     entry.set_property(String::from("workerStart"), JsValue::Number(0.0));
@@ -3295,11 +3295,11 @@ fn make_navigation_timing_entry(url: String) -> JsValue {
     entry.set_property(String::from("decodedBodySize"), JsValue::Number(0.0));
     entry.set_property(
         String::from("nextHopProtocol"),
-        JsValue::String(String::new()),
+        JsValue::String(String::new().into()),
     );
     entry.set_property(
         String::from("renderBlockingStatus"),
-        JsValue::String(String::from("blocking")),
+        JsValue::String(String::from("blocking").into()),
     );
     entry
 }
@@ -3482,7 +3482,7 @@ fn win_get_cookie(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Null;
     }
     parse_cookie_value(&document_cookie_string(vm), &name)
-        .map(JsValue::String)
+        .map(JsValue::string)
         .unwrap_or(JsValue::Null)
 }
 
@@ -3518,7 +3518,7 @@ fn win_get_parameter_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let mut parts = pair.splitn(2, '=');
         let key = url_decode(parts.next().unwrap_or(""));
         if key == name {
-            return JsValue::String(url_decode(parts.next().unwrap_or("")));
+            return JsValue::String(url_decode(parts.next().unwrap_or("")).into());
         }
     }
     JsValue::Null
@@ -3582,7 +3582,7 @@ fn win_get_request_uuid(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         uuid.push(HEX[(b >> 4) as usize] as char);
         uuid.push(HEX[(b & 15) as usize] as char);
     }
-    JsValue::String(uuid)
+    JsValue::String(uuid.into())
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -3613,7 +3613,7 @@ fn search_param_pairs(params: &JsValue) -> Option<Vec<(String, String)>> {
 fn set_search_param_pairs(params: &JsValue, entries: Vec<(String, String)>) {
     let entries = entries
         .into_iter()
-        .map(|(key, value)| JsValue::new_array(vec![JsValue::String(key), JsValue::String(value)]))
+        .map(|(key, value)| JsValue::new_array(vec![JsValue::String(key.into()), JsValue::String(value.into())]))
         .collect::<Vec<_>>();
     params.set_hidden_property("__urlSearch".into(), JsValue::Undefined);
     params.set_hidden_property("size".into(), JsValue::Number(entries.len() as f64));
@@ -3671,7 +3671,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             obj.borrow()
                 .keys()
                 .into_iter()
-                .map(|name| (name.clone(), value.get_property(&name).to_js_string()))
+                .map(|name| (String::from(name.clone()), value.get_property(&name).to_js_string()))
                 .collect()
         }),
         Some(value) => url::pairs(&value.to_js_string()),
@@ -3737,7 +3737,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     params.set_hidden_property(
         String::from("toString"),
         native_fn("toString", |vm, _| {
-            JsValue::String(serialize_search_params(&vm.current_this).unwrap_or_default())
+            JsValue::String(serialize_search_params(&vm.current_this).unwrap_or_default().into())
         }),
     );
 

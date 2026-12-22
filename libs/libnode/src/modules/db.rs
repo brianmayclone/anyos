@@ -149,7 +149,7 @@ fn last_error(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let Some(database) = current_database(vm) else {
         return JsValue::Undefined;
     };
-    JsValue::String(database.last_error())
+    JsValue::String(database.last_error().into())
 }
 
 fn query_result_to_js(result: &libdb_client::QueryResult) -> JsValue {
@@ -174,7 +174,7 @@ fn query_result_to_js(result: &libdb_client::QueryResult) -> JsValue {
     let mut out = JsObject::new();
     out.set(
         String::from("columns"),
-        JsValue::new_array(columns.into_iter().map(JsValue::String).collect()),
+        JsValue::new_array(columns.into_iter().map(JsValue::string).collect()),
     );
     out.set(String::from("rows"), JsValue::new_array(rows));
     out.set(String::from("rowCount"), JsValue::Number(row_count as f64));
@@ -188,7 +188,7 @@ fn cell_to_js(result: &libdb_client::QueryResult, row: u32, col: u32) -> JsValue
     }
     if let Some(text) = result.get_text(row, col) {
         if !text.is_empty() {
-            return JsValue::String(text);
+            return JsValue::String(text.into());
         }
     }
     if let Some(value) = result.get_int(row, col) {
@@ -197,7 +197,7 @@ fn cell_to_js(result: &libdb_client::QueryResult, row: u32, col: u32) -> JsValue
     if let Some(blob) = result.get_blob(row, col) {
         return buffer_from_bytes(blob);
     }
-    JsValue::String(String::new())
+    JsValue::String(String::new().into())
 }
 
 fn current_database(vm: &mut Vm) -> Option<&'static Database> {

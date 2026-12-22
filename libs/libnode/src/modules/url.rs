@@ -29,9 +29,9 @@ fn file_url_to_path(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|value| value.to_js_string())
         .unwrap_or_default();
     if let Some(path) = input.strip_prefix("file://") {
-        return JsValue::String(percent_decode_path(path));
+        return JsValue::String(percent_decode_path(path).into());
     }
-    JsValue::String(input)
+    JsValue::String(input.into())
 }
 
 fn parse(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -45,10 +45,10 @@ fn parse(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn format_url(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(input) = args.first() else {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     };
     if !matches!(input, JsValue::Object(_)) {
-        return JsValue::String(input.to_js_string());
+        return JsValue::String(input.to_js_string().into());
     }
     let protocol = clean_undefined(input.get_property("protocol").to_js_string());
     let slashes = input.get_property("slashes").to_boolean();
@@ -100,7 +100,7 @@ fn format_url(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             out.push_str(&hash);
         }
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 fn resolve(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -113,16 +113,16 @@ fn resolve(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|value| value.to_js_string())
         .unwrap_or_default();
     if has_scheme(&to) {
-        return JsValue::String(to);
+        return JsValue::String(to.into());
     }
     let base = split_url(&from);
     if to.starts_with('/') {
-        return JsValue::String(format!(
+        return JsValue::String((format!(
             "{}{}{}",
             base.protocol,
             if base.slashes { "//" } else { "" },
             base.host + &to
-        ));
+        )).into());
     }
     let dir = match base.pathname.rfind('/') {
         Some(idx) => String::from(&base.pathname[..idx + 1]),
@@ -135,7 +135,7 @@ fn resolve(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         base.host,
         dir,
         to
-    ))
+    ).into())
 }
 
 fn url_constructor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -158,7 +158,7 @@ fn search_params_constructor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     );
     params.set_property(
         String::from("__query"),
-        JsValue::String(raw.trim_start_matches('?').to_string()),
+        JsValue::String(raw.trim_start_matches('?').to_string().into()),
     );
     params
 }
@@ -184,7 +184,7 @@ fn parsed_url_object(input: &str, parse_query: bool) -> JsValue {
         maybe_string(parts.pathname.clone()),
     );
     out.set_property(String::from("path"), maybe_string(parts.path));
-    out.set_property(String::from("href"), JsValue::String(String::from(input)));
+    out.set_property(String::from("href"), JsValue::String(String::from(input).into()));
     out.set_property(String::from("search"), maybe_string(parts.search.clone()));
     out.set_property(
         String::from("query"),
@@ -205,7 +205,7 @@ fn query_object(query: &str) -> JsValue {
             continue;
         }
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        out.set_property(String::from(key), JsValue::String(String::from(value)));
+        out.set_property(String::from(key), JsValue::String(String::from(value).into()));
     }
     out
 }
@@ -214,7 +214,7 @@ fn maybe_string(value: String) -> JsValue {
     if value.is_empty() {
         JsValue::Null
     } else {
-        JsValue::String(value)
+        JsValue::String(value.into())
     }
 }
 

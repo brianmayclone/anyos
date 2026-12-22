@@ -71,7 +71,7 @@ impl Vm {
                         .insert(alloc::format!("{}", idx), Property::data(val.clone()));
                 }
                 for (key, prop) in &arr.properties {
-                    obj.properties.insert(key.clone(), prop.clone());
+                    obj.properties.insert(key.clone().into(), prop.clone());
                 }
                 Some(Rc::new(RefCell::new(obj)))
             }
@@ -81,7 +81,7 @@ impl Vm {
                 obj.prototype = Some(self.function_proto.clone());
                 for (key, val) in &func.own_props {
                     obj.properties
-                        .insert(key.clone(), Property::data(val.clone()));
+                        .insert(key.clone().into(), Property::data(val.clone()));
                 }
                 Some(Rc::new(RefCell::new(obj)))
             }
@@ -376,6 +376,7 @@ impl Vm {
                                 with_scopes: captured_with_scopes,
                                 captured_with_scope_len: func_rc.borrow().with_scopes.len(),
                                 this_val: new_obj,
+                                global_this: false,
                                 is_constructor: true,
                                 bind_super_receiver: false,
                                 all_args,
@@ -408,7 +409,7 @@ impl Vm {
     /// Transfer arguments from the operand stack straight into ordinary
     /// bytecode frames. Native, bound-argument, generator and constructor
     /// calls still need the complete invocation protocol below.
-    fn enter_stack_call(&mut self, callee_index: usize, method: bool) -> bool {
+    pub(super) fn enter_stack_call(&mut self, callee_index: usize, method: bool) -> bool {
         if self.frames.len() >= Self::MAX_CALL_DEPTH {
             return false;
         }
@@ -442,8 +443,8 @@ impl Vm {
         }
         let chunk = chunk.clone();
         let bound_this = function.this_binding.clone();
-        let (mut locals, mut upvalue_cells) = self.spare_frames.pop().unwrap_or_default();
-        upvalue_cells.extend(function.upvalues.iter().cloned());
+        let mut locals = self.spare_locals.pop().unwrap_or_default();
+        let upvalue_cells = function.upvalues.clone();
         let with_scopes = function.with_scopes.clone();
         drop(function);
 
@@ -455,10 +456,8 @@ impl Vm {
             self.current_this = JsValue::Undefined;
             JsValue::Undefined
         };
-        let mut this_val = bound_this.unwrap_or(receiver);
-        if !chunk.is_arrow && !chunk.strict && this_val.is_nullish() {
-            this_val = self.global_this_value();
-        }
+        let this_val = bound_this.unwrap_or(receiver);
+        let global_this = !chunk.is_arrow && !chunk.strict && this_val.is_nullish();
         self.frames.push(CallFrame {
             ip: chunk.call_entry,
             chunk,
@@ -468,6 +467,7 @@ impl Vm {
             captured_with_scope_len: with_scopes.len(),
             with_scopes,
             this_val,
+            global_this,
             is_constructor: false,
             bind_super_receiver: false,
             all_args: Vec::new(),
@@ -813,6 +813,7 @@ impl Vm {
                                 _ => 0,
                             },
                             this_val: effective_this,
+                            global_this: false,
                             is_constructor: false,
                             bind_super_receiver: false,
                             all_args,
@@ -995,7 +996,7 @@ impl Vm {
                                 if let Some(crate::bytecode::Constant::String(s)) =
                                     consts.get(*ci as usize)
                                 {
-                                    fallback_prop = Some(s.clone());
+                                    fallback_prop = Some(s.clone().into());
                                     break;
                                 }
                             }
@@ -1040,7 +1041,7 @@ impl Vm {
                                     consts.get(*ci as usize)
                                 {
                                     context = alloc::format!(" prop={}", s);
-                                    fallback_prop = Some(s.clone());
+                                    fallback_prop = Some(s.clone().into());
                                     break;
                                 }
                             }
@@ -1069,7 +1070,7 @@ impl Vm {
                     let b = obj.borrow();
                     let mut keys = b.keys();
                     keys.sort();
-                    let preview: alloc::vec::Vec<alloc::string::String> =
+                    let preview: alloc::vec::Vec<JsStr> =
                         keys.into_iter().take(6).collect();
                     self.log_engine(&alloc::format!(
                         "[libjs] WARN: constructor target object keys={:?}{}",
@@ -1304,6 +1305,7 @@ impl Vm {
                             with_scopes: captured_with_scopes,
                             captured_with_scope_len: func_rc.borrow().with_scopes.len(),
                             this_val,
+                            global_this: false,
                             is_constructor: true,
                             bind_super_receiver: true,
                             all_args,

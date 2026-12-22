@@ -127,13 +127,13 @@ pub fn function_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             let func = f.borrow();
             if let (FnKind::Bytecode(chunk), None) = (&func.kind, &func.bound_target) {
                 if let Some(text) = chunk.source.text() {
-                    return JsValue::String(String::from(text));
+                    return JsValue::String(String::from(text).into());
                 }
             }
             let name = func.name.as_deref().unwrap_or("");
-            JsValue::String(format!("function {}() {{ [native code] }}", name))
+            JsValue::String(format!("function {}() {{ [native code] }}", name).into())
         }
-        _ => JsValue::String(String::from("function() { [native code] }")),
+        _ => JsValue::String(String::from("function() { [native code] }").into()),
     }
 }
 
@@ -217,6 +217,7 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
                             _ => 0,
                         },
                         this_val: effective_this,
+                        global_this: false,
                         is_constructor: false,
                         bind_super_receiver: false,
                         all_args,

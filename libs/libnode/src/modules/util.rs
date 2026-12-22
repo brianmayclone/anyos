@@ -37,14 +37,14 @@ pub fn string_array(values: &[String]) -> JsValue {
     JsValue::new_array(
         values
             .iter()
-            .map(|value| JsValue::String(value.clone()))
+            .map(|value| JsValue::String(value.clone().into()))
             .collect(),
     )
 }
 
 fn format(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(first) = args.first() else {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     };
     let fmt = first.to_js_string();
     if !fmt.contains('%') {
@@ -52,7 +52,7 @@ fn format(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             args.iter()
                 .map(inspect_value)
                 .collect::<Vec<String>>()
-                .join(" "),
+                .join(" ").into(),
         );
     }
     let mut out = String::new();
@@ -89,11 +89,11 @@ fn format(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         out.push(' ');
         out.push_str(&inspect_value(value));
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 fn inspect(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    JsValue::String(inspect_value(args.first().unwrap_or(&JsValue::Undefined)))
+    JsValue::String(inspect_value(args.first().unwrap_or(&JsValue::Undefined)).into())
 }
 
 fn inherits(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -176,7 +176,7 @@ fn inspect_value(value: &JsValue) -> String {
         JsValue::Null => String::from("null"),
         JsValue::Bool(value) => value.to_string(),
         JsValue::Number(value) => value.to_string(),
-        JsValue::String(value) => value.clone(),
+        JsValue::String(value) => value.clone().into(),
         JsValue::Array(array) => {
             let parts = array
                 .borrow()

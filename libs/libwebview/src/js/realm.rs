@@ -86,7 +86,7 @@ impl JsRuntime {
                             .into_values()
                             .filter(|v| !is_scalar(v)),
                     );
-                    for cell in take(&mut f.upvalues) {
+                    for cell in take(&mut f.upvalues).iter() {
                         if let Ok(mut value) = cell.try_borrow_mut() {
                             pending.push(replace(&mut *value, JsValue::Undefined));
                         }

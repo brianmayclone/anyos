@@ -290,7 +290,7 @@ impl Vm {
             let mut p = self.string_proto.borrow_mut();
             p.prototype = Some(self.object_proto.clone());
             p.internal_tag = Some(String::from("__string__"));
-            p.primitive_value = Some(Box::new(JsValue::String(String::new())));
+            p.primitive_value = Some(Box::new(JsValue::String(String::new().into())));
             p.set_hidden(
                 String::from("charAt"),
                 native_fn_with_length("charAt", native_string::string_char_at, 1),
@@ -552,8 +552,8 @@ impl Vm {
         {
             let mut p = self.error_proto.borrow_mut();
             p.prototype = Some(self.object_proto.clone());
-            p.set_hidden(String::from("name"), JsValue::String(String::from("Error")));
-            p.set_hidden(String::from("message"), JsValue::String(String::new()));
+            p.set_hidden(String::from("name"), JsValue::String(String::from("Error").into()));
+            p.set_hidden(String::from("message"), JsValue::String(String::new().into()));
             p.set_hidden(
                 String::from("toString"),
                 native_fn("toString", native_error::error_to_string),
@@ -1881,7 +1881,7 @@ fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> J
                 this_binding: None,
                 bound_args: alloc::vec::Vec::new(),
                 bound_target: None,
-                upvalues: alloc::vec::Vec::new(),
+                upvalues: Captures::default(),
                 with_scopes: alloc::vec::Vec::new(),
                 prototype: None,
                 own_props: crate::table::Table::new(),
@@ -1918,18 +1918,18 @@ fn bigint_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 vm.throw_native(err);
                 return JsValue::Undefined;
             }
-            JsValue::BigInt(JsBigInt::from_i64(n as i64))
+            JsValue::BigInt((JsBigInt::from_i64(n as i64)).into())
         }
         JsValue::String(s) => match JsBigInt::from_str(s) {
-            Some(bi) => JsValue::BigInt(bi),
+            Some(bi) => JsValue::BigInt(bi.into()),
             None => {
                 let err = vm.make_syntax_error("Cannot convert string to BigInt");
                 vm.throw_native(err);
                 JsValue::Undefined
             }
         },
-        JsValue::Bool(true) => JsValue::BigInt(JsBigInt::from_i64(1)),
-        JsValue::Bool(false) => JsValue::BigInt(JsBigInt::from_i64(0)),
+        JsValue::Bool(true) => JsValue::BigInt(JsBigInt::from_i64(1).into()),
+        JsValue::Bool(false) => JsValue::BigInt(JsBigInt::from_i64(0).into()),
         _ => {
             let err = vm.make_type_error("Cannot convert value to BigInt");
             vm.throw_native(err);
@@ -2111,7 +2111,7 @@ fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsV
                 this_binding: None,
                 bound_args: alloc::vec::Vec::new(),
                 bound_target: None,
-                upvalues: alloc::vec::Vec::new(),
+                upvalues: Captures::default(),
                 with_scopes: alloc::vec::Vec::new(),
                 prototype: None,
                 own_props: crate::table::Table::new(),
@@ -2302,7 +2302,7 @@ fn string_symbol_iterator(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         .map(|c| {
             let mut buf = alloc::string::String::new();
             buf.push(c);
-            JsValue::String(buf)
+            JsValue::String(buf.into())
         })
         .collect();
     make_value_iterator(vm, items)

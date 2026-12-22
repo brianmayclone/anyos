@@ -94,7 +94,7 @@ fn chunk(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let done = item.get_property("done").to_boolean();
     let input = item.get_property("value");
     match super::super::codec::decode_chunk(&decoder, Some(&input), !done) {
-        Ok(text) if !text.is_empty() => deliver(vm, ctrl, JsValue::String(text)),
+        Ok(text) if !text.is_empty() => deliver(vm, ctrl, JsValue::String(text.into())),
         Ok(_) => {}
         Err(message) => {
             let reason = vm.make_type_error(message);

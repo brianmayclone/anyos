@@ -38,11 +38,11 @@ fn module_with_flavor(win32: bool) -> JsValue {
     module.set(String::from("format"), native_fn("format", format_path));
     module.set(
         String::from("sep"),
-        JsValue::String(String::from(if win32 { "\\" } else { "/" })),
+        JsValue::String(String::from(if win32 { "\\" } else { "/" }).into()),
     );
     module.set(
         String::from("delimiter"),
-        JsValue::String(String::from(if win32 { ";" } else { ":" })),
+        JsValue::String(String::from(if win32 { ";" } else { ":" }).into()),
     );
     object(module)
 }
@@ -59,7 +59,7 @@ fn join(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     for part in parts {
         out = resolver::join_path(&out, &part);
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 fn resolve(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -67,7 +67,7 @@ fn resolve(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     for arg in args {
         out = resolver::join_path(&out, &arg.to_js_string());
     }
-    JsValue::String(resolver::normalize_path(&out))
+    JsValue::String(resolver::normalize_path(&out).into())
 }
 
 fn normalize(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -76,7 +76,7 @@ fn normalize(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .first()
             .map(|value| value.to_js_string())
             .unwrap_or_else(|| String::from(".")),
-    ))
+    ).into())
 }
 
 fn is_absolute(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -101,7 +101,7 @@ fn relative(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .unwrap_or_default(),
     );
     if from == to {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     let from_parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
     let to_parts: Vec<&str> = to.split('/').filter(|part| !part.is_empty()).collect();
@@ -120,9 +120,9 @@ fn relative(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         out.push((*part).to_string());
     }
     if out.is_empty() {
-        JsValue::String(String::new())
+        JsValue::String(String::new().into())
     } else {
-        JsValue::String(out.join("/"))
+        JsValue::String(out.join("/").into())
     }
 }
 
@@ -132,7 +132,7 @@ fn dirname(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .first()
             .map(|value| value.to_js_string())
             .unwrap_or_default(),
-    ))
+    ).into())
 }
 
 fn basename(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -141,7 +141,7 @@ fn basename(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .first()
             .map(|value| value.to_js_string())
             .unwrap_or_default(),
-    ))
+    ).into())
 }
 
 fn extname(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -150,7 +150,7 @@ fn extname(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .first()
             .map(|value| value.to_js_string())
             .unwrap_or_default(),
-    ))
+    ).into())
 }
 
 fn parse(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -168,17 +168,17 @@ fn parse(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let root = if path.starts_with('/') { "/" } else { "" };
     let out = JsValue::new_object();
-    out.set_property(String::from("root"), JsValue::String(String::from(root)));
-    out.set_property(String::from("dir"), JsValue::String(dir));
-    out.set_property(String::from("base"), JsValue::String(base));
-    out.set_property(String::from("ext"), JsValue::String(ext));
-    out.set_property(String::from("name"), JsValue::String(name));
+    out.set_property(String::from("root"), JsValue::String(String::from(root).into()));
+    out.set_property(String::from("dir"), JsValue::String(dir.into()));
+    out.set_property(String::from("base"), JsValue::String(base.into()));
+    out.set_property(String::from("ext"), JsValue::String(ext.into()));
+    out.set_property(String::from("name"), JsValue::String(name.into()));
     out
 }
 
 fn format_path(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(input) = args.first() else {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     };
     let dir = input.get_property("dir").to_js_string();
     let root = input.get_property("root").to_js_string();
@@ -193,10 +193,10 @@ fn format_path(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         s
     };
     if !dir.is_empty() {
-        JsValue::String(resolver::join_path(&dir, &file))
+        JsValue::String(resolver::join_path(&dir, &file).into())
     } else if !root.is_empty() {
-        JsValue::String(resolver::join_path(&root, &file))
+        JsValue::String(resolver::join_path(&root, &file).into())
     } else {
-        JsValue::String(file)
+        JsValue::String(file.into())
     }
 }

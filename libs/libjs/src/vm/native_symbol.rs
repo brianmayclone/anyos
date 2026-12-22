@@ -39,7 +39,7 @@ static NEXT_SYMBOL_ID: AtomicU64 = AtomicU64::new(1);
 pub fn ctor_symbol(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let desc = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     let id = NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed);
-    JsValue::String(format!("__symbol__{}_{}", id, desc))
+    JsValue::String(format!("__symbol__{}_{}", id, desc).into())
 }
 
 /// `Symbol.prototype.description`.
@@ -54,14 +54,14 @@ pub fn symbol_description_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 pub fn symbol_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     symbol_raw_value(&vm.current_this)
         .as_deref()
-        .map(|s| JsValue::String(super::native_string::symbol_display_name(s)))
+        .map(|s| JsValue::String(super::native_string::symbol_display_name(s).into()))
         .unwrap_or(JsValue::Undefined)
 }
 
 /// `Symbol.prototype.valueOf()`.
 pub fn symbol_value_of(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     symbol_raw_value(&vm.current_this)
-        .map(JsValue::String)
+        .map(JsValue::string)
         .unwrap_or(JsValue::Undefined)
 }
 
@@ -71,24 +71,24 @@ pub(crate) fn symbol_description_from_raw(s: &str) -> JsValue {
             if idx + 1 == rest.len() {
                 return JsValue::Undefined;
             }
-            return JsValue::String(String::from(&rest[idx + 1..]));
+            return JsValue::String((String::from(&rest[idx + 1..])).into());
         }
     }
     if let Some(rest) = s.strip_prefix("__symbol_global__") {
-        return JsValue::String(String::from(rest));
+        return JsValue::String(String::from(rest).into());
     }
     JsValue::Undefined
 }
 
 fn symbol_raw_value(value: &JsValue) -> Option<String> {
     match value {
-        JsValue::String(s) if super::is_symbol_value(value) => Some(s.clone()),
+        JsValue::String(s) if super::is_symbol_value(value) => Some(s.clone().into()),
         JsValue::Object(obj) => {
             let obj = obj.borrow();
             match obj.primitive_value.as_deref() {
                 Some(JsValue::String(s)) => {
                     let candidate = JsValue::String(s.clone());
-                    super::is_symbol_value(&candidate).then(|| s.clone())
+                    super::is_symbol_value(&candidate).then(|| s.clone().into())
                 }
                 _ => None,
             }
@@ -105,14 +105,14 @@ fn symbol_raw_value(value: &JsValue) -> Option<String> {
 /// We implement a simple global registry via a naming convention.
 pub fn symbol_for(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let key = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::String(format!("__symbol_global__{}", key))
+    JsValue::String(format!("__symbol_global__{}", key).into())
 }
 
 /// `Symbol.keyFor(sym)` — reverse lookup of Symbol.for.
 pub fn symbol_key_for(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(JsValue::String(s)) = args.first() {
         if let Some(rest) = s.strip_prefix("__symbol_global__") {
-            return JsValue::String(String::from(rest));
+            return JsValue::String(String::from(rest).into());
         }
     }
     JsValue::Undefined
@@ -122,55 +122,55 @@ pub fn symbol_key_for(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub fn install_well_known_symbols(symbol_ctor: &JsValue) {
     symbol_ctor.set_property(
         String::from("iterator"),
-        JsValue::String(String::from(WELL_KNOWN_ITERATOR)),
+        JsValue::String(String::from(WELL_KNOWN_ITERATOR).into()),
     );
     symbol_ctor.set_property(
         String::from("toPrimitive"),
-        JsValue::String(String::from(WELL_KNOWN_TO_PRIMITIVE)),
+        JsValue::String(String::from(WELL_KNOWN_TO_PRIMITIVE).into()),
     );
     symbol_ctor.set_property(
         String::from("toStringTag"),
-        JsValue::String(String::from(WELL_KNOWN_TO_STRING_TAG)),
+        JsValue::String(String::from(WELL_KNOWN_TO_STRING_TAG).into()),
     );
     symbol_ctor.set_property(
         String::from("hasInstance"),
-        JsValue::String(String::from(WELL_KNOWN_HAS_INSTANCE)),
+        JsValue::String(String::from(WELL_KNOWN_HAS_INSTANCE).into()),
     );
     symbol_ctor.set_property(
         String::from("isConcatSpreadable"),
-        JsValue::String(String::from(WELL_KNOWN_IS_CONCAT_SPREADABLE)),
+        JsValue::String(String::from(WELL_KNOWN_IS_CONCAT_SPREADABLE).into()),
     );
     symbol_ctor.set_property(
         String::from("species"),
-        JsValue::String(String::from(WELL_KNOWN_SPECIES)),
+        JsValue::String(String::from(WELL_KNOWN_SPECIES).into()),
     );
     symbol_ctor.set_property(
         String::from("match"),
-        JsValue::String(String::from(WELL_KNOWN_MATCH)),
+        JsValue::String(String::from(WELL_KNOWN_MATCH).into()),
     );
     symbol_ctor.set_property(
         String::from("matchAll"),
-        JsValue::String(String::from(WELL_KNOWN_MATCH_ALL)),
+        JsValue::String(String::from(WELL_KNOWN_MATCH_ALL).into()),
     );
     symbol_ctor.set_property(
         String::from("replace"),
-        JsValue::String(String::from(WELL_KNOWN_REPLACE)),
+        JsValue::String(String::from(WELL_KNOWN_REPLACE).into()),
     );
     symbol_ctor.set_property(
         String::from("search"),
-        JsValue::String(String::from(WELL_KNOWN_SEARCH)),
+        JsValue::String(String::from(WELL_KNOWN_SEARCH).into()),
     );
     symbol_ctor.set_property(
         String::from("split"),
-        JsValue::String(String::from(WELL_KNOWN_SPLIT)),
+        JsValue::String(String::from(WELL_KNOWN_SPLIT).into()),
     );
     symbol_ctor.set_property(
         String::from("unscopables"),
-        JsValue::String(String::from(WELL_KNOWN_UNSCOPABLES)),
+        JsValue::String(String::from(WELL_KNOWN_UNSCOPABLES).into()),
     );
     symbol_ctor.set_property(
         String::from("asyncIterator"),
-        JsValue::String(String::from("__symbol__0_Symbol.asyncIterator")),
+        JsValue::String(String::from("__symbol__0_Symbol.asyncIterator").into()),
     );
 
     // Static methods

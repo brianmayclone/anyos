@@ -21,11 +21,11 @@ pub fn module() -> JsValue {
     );
     module.set(
         String::from("DEFAULT_MIN_VERSION"),
-        JsValue::String(String::from("TLSv1.2")),
+        JsValue::String(String::from("TLSv1.2").into()),
     );
     module.set(
         String::from("DEFAULT_MAX_VERSION"),
-        JsValue::String(String::from("TLSv1.3")),
+        JsValue::String(String::from("TLSv1.3").into()),
     );
     object(module)
 }
@@ -73,7 +73,7 @@ fn make_tls_socket(handle: u32, socket: u32, servername: String) -> JsValue {
     let mut out = JsObject::new();
     out.set(String::from("authorized"), JsValue::Bool(true));
     out.set(String::from("encrypted"), JsValue::Bool(true));
-    out.set(String::from("servername"), JsValue::String(servername));
+    out.set(String::from("servername"), JsValue::String(servername.into()));
     out.set(String::from("write"), native_fn("write", write));
     out.set(String::from("end"), native_fn("end", end));
     out.set(String::from("destroy"), native_fn("destroy", destroy));
@@ -147,7 +147,7 @@ fn this_value(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn get_protocol(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::from("TLSv1.3"))
+    JsValue::String(String::from("TLSv1.3").into())
 }
 
 fn close_current(vm: &mut Vm) {

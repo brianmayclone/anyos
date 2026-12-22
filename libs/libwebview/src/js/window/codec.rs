@@ -54,7 +54,7 @@ pub(super) fn win_text_encoder(_: &mut Vm, _: &[JsValue]) -> JsValue {
     let enc = JsValue::new_object();
     enc.set_property(
         String::from("encoding"),
-        JsValue::String(String::from("utf-8")),
+        JsValue::String(String::from("utf-8").into()),
     );
     enc.set_property(String::from("encode"), native_fn("encode", encode));
     enc.set_property(
@@ -70,7 +70,7 @@ fn decode(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .get(1)
         .is_some_and(|v| v.get_property("stream").to_boolean());
     match decode_chunk(&dec, args.first(), stream) {
-        Ok(text) => JsValue::String(text),
+        Ok(text) => JsValue::String(text.into()),
         Err(message) => error(vm, message),
     }
 }
@@ -143,7 +143,7 @@ pub(super) fn win_text_decoder(_: &mut Vm, args: &[JsValue]) -> JsValue {
     let dec = JsValue::new_object();
     dec.set_property(
         String::from("encoding"),
-        JsValue::String(String::from("utf-8")),
+        JsValue::String(String::from("utf-8").into()),
     );
     for name in ["fatal", "ignoreBOM"] {
         let enabled = args

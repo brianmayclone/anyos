@@ -58,7 +58,7 @@ fn is_buffer(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let bytes = read_buffer_bytes(&vm.current_this);
-    JsValue::String(String::from_utf8_lossy(&bytes).into_owned())
+    JsValue::String(String::from_utf8_lossy(&bytes).into_owned().into())
 }
 
 fn to_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -72,7 +72,7 @@ fn to_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let out = JsValue::new_object();
     out.set_property(
         String::from("type"),
-        JsValue::String(String::from("Buffer")),
+        JsValue::String(String::from("Buffer").into()),
     );
     out.set_property(String::from("data"), data);
     out

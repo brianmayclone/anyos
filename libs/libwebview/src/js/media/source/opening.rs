@@ -134,7 +134,7 @@ impl JsRuntime {
                 if let Some(url) = source.url.as_ref() {
                     video.set_hidden_property(
                         "__videoCurrentSrc".into(),
-                        JsValue::String(url.clone()),
+                        JsValue::String(url.clone().into()),
                     );
                 }
                 if matches!(stage, Stage::LoadStart) {
@@ -154,7 +154,7 @@ impl JsRuntime {
         self.run_with_dom(dom, |engine| {
             let vm = engine.vm();
             if matches!(stage, Stage::Open) {
-                super::dispatch(vm, &[object, JsValue::String(String::from("sourceopen"))]);
+                super::dispatch(vm, &[object, JsValue::String(String::from("sourceopen").into())]);
             } else {
                 let name = match stage {
                     Stage::Play => "play",

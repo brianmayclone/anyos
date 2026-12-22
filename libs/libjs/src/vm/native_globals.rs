@@ -168,7 +168,7 @@ pub(super) fn global_escape(vm:&mut Vm, args:&[JsValue])->JsValue {
             let _ = write!(out,"%u{unit:04X}");
         }
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 pub(super) fn global_unescape(vm:&mut Vm, args:&[JsValue])->JsValue {
@@ -190,17 +190,17 @@ pub(super) fn global_unescape(vm:&mut Vm, args:&[JsValue])->JsValue {
         }
         units.extend(crate::units::units(c.encode_utf8(&mut [0; 4])));
     }
-    JsValue::String(crate::units::from_units(units.into_iter()))
+    JsValue::String(crate::units::from_units(units.into_iter()).into())
 }
 
 pub fn global_encode_uri_component(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::String(percent_encode_uri(&s, true))
+    JsValue::String(percent_encode_uri(&s, true).into())
 }
 
 pub fn global_encode_uri(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::String(percent_encode_uri(&s, false))
+    JsValue::String(percent_encode_uri(&s, false).into())
 }
 
 fn percent_encode_uri(s: &str, component: bool) -> String {
@@ -238,12 +238,12 @@ fn percent_encode_uri(s: &str, component: bool) -> String {
 
 pub fn global_decode_uri_component(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::String(percent_decode_uri(&s, false))
+    JsValue::String(percent_decode_uri(&s, false).into())
 }
 
 pub fn global_decode_uri(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::String(percent_decode_uri(&s, true))
+    JsValue::String(percent_decode_uri(&s, true).into())
 }
 
 fn percent_decode_uri(s: &str, preserve_reserved: bool) -> String {
@@ -347,13 +347,13 @@ pub fn ctor_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         if let JsValue::Object(obj) = vm.current_this.clone() {
             let mut o = obj.borrow_mut();
             o.internal_tag = Some(String::from("__string__"));
-            o.primitive_value = Some(Box::new(JsValue::String(s)));
+            o.primitive_value = Some(Box::new(JsValue::String(s.into())));
             drop(o);
             return JsValue::Object(obj);
         }
     }
     // Called as plain function: return primitive
-    JsValue::String(s)
+    JsValue::String(s.into())
 }
 
 /// `Number(value)` — converts to number.
@@ -600,7 +600,7 @@ fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
             this_binding: None,
             bound_args: alloc::vec::Vec::new(),
             bound_target: None,
-            upvalues: alloc::vec::Vec::new(),
+            upvalues: Captures::default(),
             with_scopes: alloc::vec::Vec::new(),
             prototype: None,
             own_props: crate::table::Table::new(),
@@ -652,9 +652,9 @@ pub fn boolean_value_of(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 /// Throws TypeError when called on a non-Boolean `this`.
 pub fn boolean_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     match extract_bool_this(vm) {
-        Some(JsValue::Bool(true)) => JsValue::String(String::from("true")),
-        Some(JsValue::Bool(false)) => JsValue::String(String::from("false")),
-        Some(_) => JsValue::String(String::from("false")),
+        Some(JsValue::Bool(true)) => JsValue::String(String::from("true").into()),
+        Some(JsValue::Bool(false)) => JsValue::String(String::from("false").into()),
+        Some(_) => JsValue::String(String::from("false").into()),
         None => {
             let err = vm.make_type_error("Boolean.prototype.toString called on non-Boolean");
             vm.throw_native(err);

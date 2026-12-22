@@ -900,7 +900,7 @@ pub fn array_join(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(array) = this_array(vm) else { return join_elements(vm, args) };
     let id = Rc::as_ptr(&array) as usize;
     if vm.joining_arrays.contains(&id) {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     vm.joining_arrays.push(id);
     let result = join_elements(vm, args);
@@ -949,9 +949,9 @@ fn join_elements(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
         let _ = len; // silence unused if compiled out
-        JsValue::String(out)
+        JsValue::String(out.into())
     } else {
-        JsValue::String(String::new())
+        JsValue::String(String::new().into())
     }
 }
 
@@ -2246,7 +2246,7 @@ pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .map(|c| {
                 let mut buf = String::new();
                 buf.push(c);
-                JsValue::String(buf)
+                JsValue::String(buf.into())
             })
             .collect(),
         JsValue::Object(obj) => {

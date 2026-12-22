@@ -722,7 +722,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     // Helper to read a string attribute or empty string.
     let attr_or_empty = |vm: &mut Vm, name: &str| -> String {
         match read_attribute(vm, node_id, name) {
-            JsValue::String(s) => s,
+            JsValue::String(s) => s.into(),
             _ => String::new(),
         }
     };
@@ -752,7 +752,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
 
     // Properties.
     obj.set(String::from("nodeType"), JsValue::Number(node_type));
-    obj.set(String::from("tagName"), JsValue::String(tag_name.clone()));
+    obj.set(String::from("tagName"), JsValue::String(tag_name.clone().into()));
     let shared_methods = matches!(node_type as u32, 1 | 3 | 8) && obj.prototype.is_some();
     if node_type == 1.0 {
         if !shared_methods {
@@ -770,10 +770,10 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         11 => String::from("#document-fragment"), // DocumentFragment
         _ => tag_name.clone(),
     };
-    obj.set(String::from("nodeName"), JsValue::String(node_name));
+    obj.set(String::from("nodeName"), JsValue::String(node_name.into()));
     obj.set(
         String::from("localName"),
-        JsValue::String(tag_name.to_ascii_lowercase()),
+        JsValue::String(tag_name.to_ascii_lowercase().into()),
     );
     // Reflected getters read the current DOM on demand. In particular,
     // creating a collection must not serialize every descendant's subtree.
@@ -795,7 +795,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
             install_reflected_accessors(&mut obj, &["placeholder"]);
         }
         for name in ["min", "max", "step", "pattern", "accept", "autocomplete"] {
-            obj.set(name.into(), JsValue::String(attr_or_empty(vm, name)));
+            obj.set(name.into(), JsValue::String(attr_or_empty(vm, name).into()));
         }
         for (name, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
             let value = attr_or_empty(vm, attr).parse::<f64>().unwrap_or(-1.0);
@@ -865,7 +865,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         );
         obj.set(
             String::from("toDataURL"),
-            native_fn("toDataURL", |_, _| JsValue::String(String::from("data:,"))),
+            native_fn("toDataURL", |_, _| JsValue::String(String::from("data:,").into())),
         );
         obj.set(
             String::from("toBlob"),
@@ -962,7 +962,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         );
         obj.set(
             String::from("validationMessage"),
-            JsValue::String(String::new()),
+            JsValue::String(String::new().into()),
         );
         obj.set(String::from("willValidate"), JsValue::Bool(true));
     }
@@ -1133,7 +1133,7 @@ fn el_view(vm: &mut Vm, _: &[JsValue]) -> JsValue {
                 JsValue::String(s) => s,
                 _ => match read_attribute(vm, node_id, "class") {
                     JsValue::String(s) => s,
-                    _ => String::new(),
+                    _ => String::new().into(),
                 },
             };
             classlist::make_class_list(vm, node_id, &class)
@@ -1141,7 +1141,7 @@ fn el_view(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         "dataset" => make_dataset(vm, node_id),
         _ => return JsValue::Undefined,
     };
-    vm.current_this.set_hidden_property(vm.current_property_name.clone(), view.clone());
+    vm.current_this.set_hidden_property(vm.current_property_name.clone().into(), view.clone());
     view
 }
 
@@ -1286,52 +1286,52 @@ fn hyperlink_origin(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         href = read_attribute(vm, this_node_id(vm), "href");
     }
     if href.is_null() || href.is_undefined() {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     let url = super::http::resolve_request_url(vm, href.to_js_string().trim());
-    JsValue::String(super::http::serialized_origin(&url).unwrap_or_else(|| "null".into()))
+    JsValue::String(super::http::serialized_origin(&url).unwrap_or_else(|| "null".into()).into())
 }
 
 fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    reflected_get(vm, vm.current_property_name.clone())
+    reflected_get(vm, vm.current_property_name.clone().into())
 }
 
 fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
     if name == "placeholder" {
         return match super::live_attribute(vm, this_node_id(vm), "placeholder") {
             JsValue::String(text) => JsValue::String(text),
-            _ => JsValue::String(String::new()),
+            _ => JsValue::String(String::new().into()),
         };
     }
     if name == "dir" {
         // Reflect the enumerated attribute, not the inherited CSS direction.
-        let raw = el_get_attribute(vm, &[JsValue::String(name)]);
+        let raw = el_get_attribute(vm, &[JsValue::String(name.into())]);
         if let JsValue::String(value) = raw {
             let lower = value.to_ascii_lowercase();
             if matches!(lower.as_str(), "ltr" | "rtl" | "auto") {
-                return JsValue::String(lower);
+                return JsValue::String(lower.into());
             }
         }
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     }
     if name == "loop" {
-        return el_has_attribute(vm, &[JsValue::String(name)]);
+        return el_has_attribute(vm, &[JsValue::String(name.into())]);
     }
     if name == "async" {
         if vm.current_this.get_property("__forceAsync").to_boolean() {
             return JsValue::Bool(true);
         }
-        return el_has_attribute(vm, &[JsValue::String(name)]);
+        return el_has_attribute(vm, &[JsValue::String(name.into())]);
     }
     if name == "noModule" {
         return el_has_attribute(vm, &[JsValue::String("nomodule".into())]);
     }
     if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
-        return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()));
+        return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()).into());
     }
     if name == "innerHTML" {
         if let Some(html) = markup::detached_inner_html(vm) {
-            return JsValue::String(html);
+            return JsValue::String(html.into());
         }
     }
     let stored = if matches!(name.as_str(), "data" | "nodeValue" | "innerText")
@@ -1350,8 +1350,8 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
             stored
         };
         return match raw {
-            JsValue::String(value) => JsValue::String(super::http::resolve_request_url(vm, &value)),
-            _ => JsValue::String(String::new()),
+            JsValue::String(value) => JsValue::String(super::http::resolve_request_url(vm, &value).into()),
+            _ => JsValue::String(String::new().into()),
         };
     }
     if !stored.is_undefined() {
@@ -1360,21 +1360,21 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
 
     match name.as_str() {
         "textContent" | "innerText" | "nodeValue" | "data" | "text" => {
-            JsValue::String(read_text_content(vm, this_node_id(vm)))
+            JsValue::String(read_text_content(vm, this_node_id(vm)).into())
         }
-        "innerHTML" => JsValue::String(read_inner_html(vm, this_node_id(vm))),
-        "outerHTML" => JsValue::String(crate::js::read_outer_html(vm, this_node_id(vm))),
+        "innerHTML" => JsValue::String(read_inner_html(vm, this_node_id(vm)).into()),
+        "outerHTML" => JsValue::String(crate::js::read_outer_html(vm, this_node_id(vm)).into()),
         "contentWindow" => vm.get_global("window"),
         "contentDocument" => vm.get_global("document"),
         _ => match read_attribute(vm, this_node_id(vm), reflected_attribute_name(&name)) {
             JsValue::String(s) => JsValue::String(s),
-            _ => JsValue::String(String::new()),
+            _ => JsValue::String(String::new().into()),
         },
     }
 }
 
 fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    reflected_set(vm, args, vm.current_property_name.clone())
+    reflected_set(vm, args, vm.current_property_name.clone().into())
 }
 
 pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
@@ -1386,9 +1386,9 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         if name == "async" {
             vm.current_this.delete_property("__forceAsync");
         }
-        let attr = JsValue::String(name.to_ascii_lowercase());
+        let attr = JsValue::String(name.to_ascii_lowercase().into());
         return if value.to_boolean() {
-            el_set_attribute(vm, &[attr, JsValue::String(String::new())])
+            el_set_attribute(vm, &[attr, JsValue::String(String::new().into())])
         } else {
             el_remove_attribute(vm, &[attr])
         };
@@ -1397,7 +1397,7 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         return el_set_attribute(vm, &[JsValue::String("class".into()), value]);
     }
     if matches!(name.as_str(), "id" | "dir" | "placeholder") {
-        return el_set_attribute(vm, &[JsValue::String(name), value]);
+        return el_set_attribute(vm, &[JsValue::String(name.into()), value]);
     }
     if matches!(name.as_str(), "data" | "nodeValue" | "textContent" | "innerText")
         && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 3 | 8)
@@ -1410,7 +1410,7 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         let node_id = this_node_id(vm);
         super::mutation_observer::changing(vm, node_id);
         vm.current_this.set_property("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
-        vm.current_this.set_hidden_property("__dom_prop_textContent".into(), JsValue::String(text.clone()));
+        vm.current_this.set_hidden_property("__dom_prop_textContent".into(), JsValue::String(text.clone().into()));
         if let Some(bridge) = get_bridge(vm) {
             bridge.mutations.push(DomMutation::SetTextContent { node_id, text });
         }
@@ -1426,7 +1426,7 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         };
         let mut children = Vec::new();
         if !text.is_empty() {
-            children.push(super::document::doc_create_text_node(vm, &[JsValue::String(text)]));
+            children.push(super::document::doc_create_text_node(vm, &[JsValue::String(text.into())]));
         }
         if parent.get_property("__nodeId").is_undefined() {
             js_replace_children(vm, &parent, &children);
@@ -1559,7 +1559,7 @@ fn make_template_content(vm: &mut Vm, template_node_id: i64) -> JsValue {
     frag.set(String::from("nodeType"), JsValue::Number(11.0)); // DOCUMENT_FRAGMENT_NODE
     frag.set(
         String::from("nodeName"),
-        JsValue::String(String::from("#document-fragment")),
+        JsValue::String(String::from("#document-fragment").into()),
     );
     frag.set(String::from("ownerDocument"), vm.get_global("document"));
     frag.set(
@@ -1688,7 +1688,7 @@ fn lookup_attribute_ns(vm: &mut Vm, ns: &str, local: &str) -> Option<(String, St
 
 fn el_get_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     lookup_attribute_ns(vm, &attr_namespace(args), &arg_string(args, 1))
-        .map_or(JsValue::Null, |(_, value)| JsValue::String(value))
+        .map_or(JsValue::Null, |(_, value)| JsValue::String(value.into()))
 }
 
 fn el_has_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1698,7 +1698,7 @@ fn el_has_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn el_remove_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some((name, _)) = lookup_attribute_ns(vm, &attr_namespace(args), &arg_string(args, 1)) {
         vm.current_this.set_hidden_property(alloc::format!("\0attr-ns:{}", name), JsValue::Undefined);
-        el_remove_attribute(vm, &[JsValue::String(name)]);
+        el_remove_attribute(vm, &[JsValue::String(name.into())]);
     }
     JsValue::Undefined
 }
@@ -1711,12 +1711,12 @@ fn el_set_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let local = name.rsplit(':').next().unwrap_or(&name);
         if let Some((old, _)) = lookup_attribute_ns(vm, &ns, local) {
             if old != name {
-                el_remove_attribute(vm, &[JsValue::String(old)]);
+                el_remove_attribute(vm, &[JsValue::String(old.into())]);
             }
         }
     }
-    vm.current_this.set_hidden_property(alloc::format!("\0attr-ns:{}", name), JsValue::String(ns));
-    el_set_attribute(vm, &[JsValue::String(name), JsValue::String(value)])
+    vm.current_this.set_hidden_property(alloc::format!("\0attr-ns:{}", name), JsValue::String(ns.into()));
+    el_set_attribute(vm, &[JsValue::String(name.into()), JsValue::String(value.into())])
 }
 
 pub(super) fn hidden_get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -1775,7 +1775,7 @@ fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // Keep the same DOMTokenList object when script writes className or class.
 // Both must reflect the change synchronously, before the next DOM commit.
 pub(super) fn cache_class(element: &JsValue, value: &JsValue) {
-    let class = if value.is_null() { JsValue::String(String::new()) } else { value.clone() };
+    let class = if value.is_null() { JsValue::String(String::new().into()) } else { value.clone() };
     element.set_hidden_property("__classAttribute".into(), value.clone());
     element.set_hidden_property(reflected_storage_name("className"), class.clone());
     element.get_property("classList").set_property("__value".into(), class);
@@ -1785,7 +1785,7 @@ pub(super) fn cache_class(element: &JsValue, value: &JsValue) {
 // The IDL getter returns the empty string for a missing ID, the content
 // attribute itself must still be absent.
 fn cache_id(element: &JsValue, value: JsValue) {
-    let id = if value.is_null() { JsValue::String(String::new()) } else { value.clone() };
+    let id = if value.is_null() { JsValue::String(String::new().into()) } else { value.clone() };
     element.set_hidden_property("__idAttribute".into(), value);
     element.set_hidden_property(reflected_storage_name("id"), id);
 }
@@ -1829,19 +1829,19 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if name.eq_ignore_ascii_case("id") {
         name.make_ascii_lowercase();
-        cache_id(&vm.current_this, JsValue::String(value.clone()));
+        cache_id(&vm.current_this, JsValue::String(value.clone().into()));
     }
     if name.eq_ignore_ascii_case("dir") {
         name.make_ascii_lowercase();
-        vm.current_this.set_hidden_property("__dirAttribute".into(), JsValue::String(value.clone()));
+        vm.current_this.set_hidden_property("__dirAttribute".into(), JsValue::String(value.clone().into()));
     }
     if name.eq_ignore_ascii_case("hidden") {
         name.make_ascii_lowercase();
-        vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::String(value.clone()));
+        vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::String(value.clone().into()));
     }
     if name.eq_ignore_ascii_case("nomodule") {
         name.make_ascii_lowercase();
-        vm.current_this.set_hidden_property("__noModuleAttribute".into(), JsValue::String(value.clone()));
+        vm.current_this.set_hidden_property("__noModuleAttribute".into(), JsValue::String(value.clone().into()));
     }
 
     if name.eq_ignore_ascii_case("async") {
@@ -1860,12 +1860,12 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         inline_style::refresh(&vm.current_this, &value);
     }
     if name.eq_ignore_ascii_case("class") {
-        cache_class(&vm.current_this, &JsValue::String(value.clone()));
+        cache_class(&vm.current_this, &JsValue::String(value.clone().into()));
     }
     if let JsValue::Object(obj) = &vm.current_this {
         let mut o = obj.borrow_mut();
         if name == "value" {
-            o.set(String::from("value"), JsValue::String(value.clone()));
+            o.set(String::from("value"), JsValue::String(value.clone().into()));
         }
     }
     if (name.eq_ignore_ascii_case("src") || name.eq_ignore_ascii_case("srcdoc"))
@@ -1873,9 +1873,9 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     {
         let frame = vm.current_this.clone();
         if name.eq_ignore_ascii_case("src") {
-            frame.set_hidden_property(String::from("_src"), JsValue::String(value.clone()));
+            frame.set_hidden_property(String::from("_src"), JsValue::String(value.clone().into()));
         } else {
-            frame.set_hidden_property(String::from("_srcdoc"), JsValue::String(value.clone()));
+            frame.set_hidden_property(String::from("_srcdoc"), JsValue::String(value.clone().into()));
         }
         ensure_iframe_browsing_context(vm, &frame);
         iframe_queue_load_event(vm, frame);
@@ -1883,7 +1883,7 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("src") {
         prepare_connected_script(vm);
     }
-    components::attribute_changed(vm,&name,old,JsValue::String(value));
+    components::attribute_changed(vm,&name,old,JsValue::String(value.into()));
     JsValue::Undefined
 }
 
@@ -1897,7 +1897,7 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Null;
     }
     let value = attr.get_property("value").to_js_string();
-    el_set_attribute(vm, &[JsValue::String(name), JsValue::String(value)]);
+    el_set_attribute(vm, &[JsValue::String(name.into()), JsValue::String(value.into())]);
     attr
 }
 
@@ -1918,10 +1918,10 @@ pub(super) fn parse_detached_document(vm: &mut Vm, args: &[JsValue]) -> JsValue 
 
 fn install_iframe_shim(vm: &mut Vm, obj: &mut JsObject, src: &str, srcdoc: &str) {
     let (document, window) = make_synthetic_iframe_context(vm, srcdoc);
-    obj.set_hidden(String::from("_src"), JsValue::String(String::from(src)));
+    obj.set_hidden(String::from("_src"), JsValue::String(String::from(src).into()));
     obj.set_hidden(
         String::from("_srcdoc"),
-        JsValue::String(String::from(srcdoc)),
+        JsValue::String(String::from(srcdoc).into()),
     );
     obj.properties
         .insert(String::from("contentDocument"), Property::data(document));
@@ -1953,7 +1953,7 @@ fn iframe_src_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if option_env!("SURF_TRACE_FRAMES").is_some() {
         anyos_std::println!("[js-frame] source changed");
     }
-    frame.set_hidden_property(String::from("_src"), JsValue::String(value.clone()));
+    frame.set_hidden_property(String::from("_src"), JsValue::String(value.clone().into()));
 
     let nid = this_node_id(vm);
     if let Some(bridge) = get_bridge(vm) {
@@ -1976,7 +1976,7 @@ fn iframe_srcdoc_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn iframe_srcdoc_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = arg_string(args, 0);
     let frame = vm.current_this.clone();
-    frame.set_hidden_property(String::from("_srcdoc"), JsValue::String(value.clone()));
+    frame.set_hidden_property(String::from("_srcdoc"), JsValue::String(value.clone().into()));
 
     let nid = this_node_id(vm);
     if let Some(bridge) = get_bridge(vm) {
@@ -2061,7 +2061,7 @@ fn make_synthetic_iframe_context(vm: &mut Vm, srcdoc: &str) -> (JsValue, JsValue
     document.set_property(String::from("nodeType"), JsValue::Number(9.0));
     document.set_property(
         String::from("nodeName"),
-        JsValue::String(String::from("#document")),
+        JsValue::String(String::from("#document").into()),
     );
     frame_dom::populate(vm, &document, srcdoc);
     document.set_property(String::from("defaultView"), window.clone());
@@ -2176,10 +2176,10 @@ fn iframe_doc_create_text_node(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set_property(String::from("nodeType"), JsValue::Number(3.0));
     obj.set_property(
         String::from("nodeName"),
-        JsValue::String(String::from("#text")),
+        JsValue::String(String::from("#text").into()),
     );
-    obj.set_property(String::from("data"), JsValue::String(text.clone()));
-    obj.set_property(String::from("textContent"), JsValue::String(text));
+    obj.set_property(String::from("data"), JsValue::String(text.clone().into()));
+    obj.set_property(String::from("textContent"), JsValue::String(text.into()));
     obj.set_property(String::from("parentNode"), JsValue::Null);
     obj
 }
@@ -2189,11 +2189,11 @@ fn iframe_doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> JsValu
     obj.set_property(String::from("nodeType"), JsValue::Number(11.0));
     obj.set_property(
         String::from("nodeName"),
-        JsValue::String(String::from("#document-fragment")),
+        JsValue::String(String::from("#document-fragment").into()),
     );
     obj.set_property(
         String::from("tagName"),
-        JsValue::String(String::from("#document-fragment")),
+        JsValue::String(String::from("#document-fragment").into()),
     );
     obj
 }
@@ -2319,13 +2319,13 @@ fn iframe_element_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     match name.as_str() {
         "class" => {
             vm.current_this
-                .set_property(String::from("className"), JsValue::String(String::new()));
+                .set_property(String::from("className"), JsValue::String(String::new().into()));
             let class_list = vm.current_this.get_property("classList");
-            class_list.set_property(String::from("__value"), JsValue::String(String::new()));
+            class_list.set_property(String::from("__value"), JsValue::String(String::new().into()));
         }
         "id" => vm
             .current_this
-            .set_property(String::from("id"), JsValue::String(String::new())),
+            .set_property(String::from("id"), JsValue::String(String::new().into())),
         _ => {}
     }
     JsValue::Undefined
@@ -2440,21 +2440,21 @@ fn same_js_reference(a: &JsValue, b: &JsValue) -> bool {
 }
 
 fn iframe_set_attribute_on(target: &JsValue, name: &str, value: &str) {
-    target.get_property("__frameAttrs").set_property(String::from(name), JsValue::String(String::from(value)));
+    target.get_property("__frameAttrs").set_property(String::from(name), JsValue::String(String::from(value).into()));
     match name {
         "class" => {
             target.set_property(
                 String::from("className"),
-                JsValue::String(String::from(value)),
+                JsValue::String(String::from(value).into()),
             );
             let class_list = target.get_property("classList");
             class_list.set_property(
                 String::from("__value"),
-                JsValue::String(String::from(value)),
+                JsValue::String(String::from(value).into()),
             );
         }
-        "id" => target.set_property(String::from("id"), JsValue::String(String::from(value))),
-        "value" => target.set_property(String::from("value"), JsValue::String(String::from(value))),
+        "id" => target.set_property(String::from("id"), JsValue::String(String::from(value).into())),
+        "value" => target.set_property(String::from("value"), JsValue::String(String::from(value).into())),
         _ => {}
     }
 }
@@ -2510,8 +2510,8 @@ fn make_synthetic_frame_element_with_tag(
     } else {
         raw.to_ascii_uppercase()
     };
-    el.set_property(String::from("nodeName"), JsValue::String(tag.clone()));
-    el.set_property(String::from("tagName"), JsValue::String(tag));
+    el.set_property(String::from("nodeName"), JsValue::String(tag.clone().into()));
+    el.set_property(String::from("tagName"), JsValue::String(tag.into()));
     el
 }
 
@@ -2533,17 +2533,17 @@ fn frame_element_fields(owner_document: JsValue, tag: String) -> JsValue {
     obj.set_property(String::from("nodeType"), JsValue::Number(1.0));
     obj.set_property(
         String::from("nodeName"),
-        JsValue::String(tag.clone()),
+        JsValue::String(tag.clone().into()),
     );
     obj.set_property(
         String::from("tagName"),
-        JsValue::String(tag),
+        JsValue::String(tag.into()),
     );
     obj.set_property(String::from("ownerDocument"), owner_document);
-    obj.set_property(String::from("value"), JsValue::String(String::new()));
-    obj.set_property(String::from("textContent"), JsValue::String(String::new()));
-    obj.set_property(String::from("className"), JsValue::String(String::new()));
-    obj.set_property(String::from("id"), JsValue::String(String::new()));
+    obj.set_property(String::from("value"), JsValue::String(String::new().into()));
+    obj.set_property(String::from("textContent"), JsValue::String(String::new().into()));
+    obj.set_property(String::from("className"), JsValue::String(String::new().into()));
+    obj.set_property(String::from("id"), JsValue::String(String::new().into()));
     obj.set_property(String::from("shadowRoot"), JsValue::Null);
     obj.set_property(String::from("children"), make_array(Vec::new()));
     obj.set_property(String::from("childNodes"), make_array(Vec::new()));
@@ -2644,11 +2644,11 @@ fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.throw_native(vm.make_error("InvalidCharacterError"));
         return JsValue::Undefined;
     }
-    let key = JsValue::String(name);
+    let key = JsValue::String(name.into());
     let exists = !el_get_attribute(vm, core::slice::from_ref(&key)).is_null();
     let enable = args.get(1).map_or(!exists, JsValue::to_boolean);
     if enable && !exists {
-        el_set_attribute(vm, &[key, JsValue::String(String::new())]);
+        el_set_attribute(vm, &[key, JsValue::String(String::new().into())]);
     } else if !enable && exists {
         el_remove_attribute(vm, &[key]);
     }
@@ -2733,10 +2733,10 @@ fn node_attributes(vm: &mut Vm, id: i64) -> Vec<(String, String)> {
 fn attribute_node(owner: &JsValue, name: String, value: String) -> JsValue {
     let attr = JsValue::new_object();
     attr.set_property("nodeType".into(), JsValue::Number(2.));
-    attr.set_property("nodeName".into(), JsValue::String(name.clone()));
-    attr.set_property("name".into(), JsValue::String(name));
-    attr.set_property("nodeValue".into(), JsValue::String(value.clone()));
-    attr.set_property("value".into(), JsValue::String(value));
+    attr.set_property("nodeName".into(), JsValue::String(name.clone().into()));
+    attr.set_property("name".into(), JsValue::String(name.into()));
+    attr.set_property("nodeValue".into(), JsValue::String(value.clone().into()));
+    attr.set_property("value".into(), JsValue::String(value.into()));
     attr.set_property("ownerElement".into(), owner.clone());
     attr
 }
@@ -2788,8 +2788,8 @@ fn lookup_attribute(vm: &mut Vm, matches: impl Fn(usize, &str) -> bool) -> JsVal
         if existing.get_property("name").to_js_string() == name
             && existing.get_property("ownerElement").strict_eq(&owner)
         {
-            existing.set_property("value".into(), JsValue::String(value.clone()));
-            existing.set_property("nodeValue".into(), JsValue::String(value));
+            existing.set_property("value".into(), JsValue::String(value.clone().into()));
+            existing.set_property("nodeValue".into(), JsValue::String(value.into()));
             return existing;
         }
     }
@@ -2866,7 +2866,7 @@ fn el_is_equal_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn attribute_names(vm: &mut Vm) -> Vec<JsValue> {
     let id = this_node_id(vm);
-    node_attributes(vm, id).into_iter().map(|(key, _)| JsValue::String(key)).collect()
+    node_attributes(vm, id).into_iter().map(|(key, _)| JsValue::String(key.into())).collect()
 }
 
 fn el_has_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -3323,7 +3323,7 @@ fn queue_click_default_action(vm: &mut Vm, node_id: usize) {
                     bridge
                         .pending_navigation_requests
                         .push(super::PendingNavigationRequest {
-                            url: href,
+                            url: href.into(),
                             replace: false,
                         });
                 }
@@ -3772,8 +3772,8 @@ fn el_set_text_content(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if let JsValue::Object(obj) = &vm.current_this {
         let mut o = obj.borrow_mut();
-        o.set(String::from("textContent"), JsValue::String(text.clone()));
-        o.set(String::from("innerText"), JsValue::String(text));
+        o.set(String::from("textContent"), JsValue::String(text.clone().into()));
+        o.set(String::from("innerText"), JsValue::String(text.into()));
     }
     JsValue::Undefined
 }
@@ -3791,7 +3791,7 @@ fn el_set_inner_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if let JsValue::Object(obj) = &vm.current_this {
         obj.borrow_mut()
-            .set(String::from("innerHTML"), JsValue::String(html));
+            .set(String::from("innerHTML"), JsValue::String(html.into()));
     }
     JsValue::Undefined
 }
@@ -3811,7 +3811,7 @@ fn el_set_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // Updating the view must not queue the mutation a second time.
     let view = inline_style::get(vm, &[]);
-    view.set_hidden_property(prop, JsValue::String(val));
+    view.set_hidden_property(prop, JsValue::String(val.into()));
     JsValue::Undefined
 }
 
@@ -3849,7 +3849,7 @@ pub(super) fn measure_element_text(el:&JsValue, text:&str) -> (f64,f64) {
         }
         if family.is_empty() {
             if let JsValue::String(value) = style.get_property("fontFamily") {
-                family = value;
+                family = value.into();
             }
         }
         if size.is_some() && !family.is_empty() {
@@ -3895,7 +3895,7 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         return fallback;
     }
     let tag = read_tag_name(vm, node_id);
-    let text = |value| if let JsValue::String(s) = value { s } else { String::new() };
+    let text = |value| if let JsValue::String(s) = value { s } else { String::new().into() };
     let class = text(read_attribute(vm, node_id, "class"));
     let kind = text(read_attribute(vm, node_id, "type"));
     let children = read_child_ids(vm, node_id).len();
@@ -3973,7 +3973,7 @@ fn el_get_client_rects(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_to_string(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::from("[object HTMLElement]"))
+    JsValue::String(String::from("[object HTMLElement]").into())
 }
 
 // ── ParentNode: prepend / append / replaceChildren (W3C DOM §4.2.6) ──
@@ -4372,7 +4372,7 @@ fn el_insert_adjacent_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         });
         // Re-call with the created text node.
         let text_el = make_element(vm, text_id);
-        let pos_val = JsValue::String(position);
+        let pos_val = JsValue::String(position.into());
         return el_insert_adjacent_element(vm, &[pos_val, text_el]);
     }
     JsValue::Undefined
@@ -4642,7 +4642,7 @@ fn read_keyframe_number(keyframes: &JsValue, name: &str, last: bool) -> Option<f
 
 fn read_keyframe_string(keyframes: &JsValue, name: &str, last: bool) -> Option<String> {
     match read_keyframe_value(keyframes, name, last)? {
-        JsValue::String(s) if !s.is_empty() => Some(s),
+        JsValue::String(s) if !s.is_empty() => Some(s.into()),
         JsValue::Number(n) => Some(alloc::format!("{}", n)),
         _ => None,
     }
@@ -4746,11 +4746,11 @@ pub(super) fn css_declaration_constructor(vm: &mut Vm) -> JsValue {
     );
     prototype.set_property(
         "getPropertyPriority".into(),
-        native_fn("getPropertyPriority", |_, _| JsValue::String(String::new())),
+        native_fn("getPropertyPriority", |_, _| JsValue::String(String::new().into())),
     );
     prototype.set_property(
         "item".into(),
-        native_fn("item", |_, _| JsValue::String(String::new())),
+        native_fn("item", |_, _| JsValue::String(String::new().into())),
     );
     ctor
 }
@@ -4822,7 +4822,7 @@ fn make_css_style_declaration(vm: &mut Vm, node_id: i64) -> JsValue {
         "willChange",
         "display",
     ] {
-        sobj.set(String::from(prop), JsValue::String(String::new()));
+        sobj.set(String::from(prop), JsValue::String(String::new().into()));
     }
     // set_hook: intercepts `style.color = "red"` and generates SetStyleProperty mutations.
     sobj.set_hook = Some(style_property_hook);
@@ -4842,7 +4842,7 @@ fn style_set_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // JsObject::set invokes style_property_hook exactly once.
     if let JsValue::Object(obj) = &vm.current_this {
         obj.borrow_mut()
-            .set(camel_case(&prop), JsValue::String(val));
+            .set(camel_case(&prop), JsValue::String(val.into()));
     }
     JsValue::Undefined
 }
@@ -4866,7 +4866,7 @@ fn style_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
     }
-    JsValue::String(String::new())
+    JsValue::String(String::new().into())
 }
 
 /// removeProperty(name) — removes a CSS property, returns old value.
@@ -4881,17 +4881,17 @@ fn style_remove_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         obj.borrow_mut().delete(&camel);
         old_val
     } else {
-        JsValue::String(String::new())
+        JsValue::String(String::new().into())
     };
 
     let nid = super::this_node_id(vm);
     style_property_hook(
         nid as usize as *mut u8,
         &prop,
-        &JsValue::String(String::new()),
+        &JsValue::String(String::new().into()),
     );
     if old.is_undefined() {
-        JsValue::String(String::new())
+        JsValue::String(String::new().into())
     } else {
         old
     }
@@ -5365,7 +5365,7 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
     let attrs = node_attributes(vm, id);
     let attr = |name: &str| {
         attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| JsValue::String(v.clone()))
+            .map(|(_, v)| JsValue::String(v.clone().into()))
             .unwrap_or(JsValue::Null)
     };
     if !attr("nomodule").is_null() || script.get_property("noModule").to_boolean() {
@@ -5431,7 +5431,7 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
     let mut text = String::new();
     for key in ["text", "textContent", "innerText", "innerHTML"] {
         if let JsValue::String(source) = script.get_property(&reflected_storage_name(key)) {
-            text = source;
+            text = source.into();
             break;
         }
     }
@@ -5623,55 +5623,55 @@ fn make_canvas_2d_context(canvas: JsValue) -> JsValue {
     // ── State ──
     ctx.set_property(
         String::from("fillStyle"),
-        JsValue::String(String::from("#000000")),
+        JsValue::String(String::from("#000000").into()),
     );
     ctx.set_property(
         String::from("strokeStyle"),
-        JsValue::String(String::from("#000000")),
+        JsValue::String(String::from("#000000").into()),
     );
     ctx.set_property(String::from("lineWidth"), JsValue::Number(1.0));
     ctx.set_property(
         String::from("lineCap"),
-        JsValue::String(String::from("butt")),
+        JsValue::String(String::from("butt").into()),
     );
     ctx.set_property(
         String::from("lineJoin"),
-        JsValue::String(String::from("miter")),
+        JsValue::String(String::from("miter").into()),
     );
     ctx.set_property(String::from("miterLimit"), JsValue::Number(10.0));
     ctx.set_property(String::from("lineDashOffset"), JsValue::Number(0.0));
     ctx.set_property(
         String::from("font"),
-        JsValue::String(String::from("10px sans-serif")),
+        JsValue::String(String::from("10px sans-serif").into()),
     );
     ctx.set_property(
         String::from("textAlign"),
-        JsValue::String(String::from("start")),
+        JsValue::String(String::from("start").into()),
     );
     ctx.set_property(
         String::from("textBaseline"),
-        JsValue::String(String::from("alphabetic")),
+        JsValue::String(String::from("alphabetic").into()),
     );
     ctx.set_property(
         String::from("direction"),
-        JsValue::String(String::from("ltr")),
+        JsValue::String(String::from("ltr").into()),
     );
     ctx.set_property(String::from("globalAlpha"), JsValue::Number(1.0));
     ctx.set_property(
         String::from("globalCompositeOperation"),
-        JsValue::String(String::from("source-over")),
+        JsValue::String(String::from("source-over").into()),
     );
     ctx.set_property(String::from("imageSmoothingEnabled"), JsValue::Bool(true));
     ctx.set_property(String::from("shadowBlur"), JsValue::Number(0.0));
     ctx.set_property(
         String::from("shadowColor"),
-        JsValue::String(String::from("rgba(0,0,0,0)")),
+        JsValue::String(String::from("rgba(0,0,0,0)").into()),
     );
     ctx.set_property(String::from("shadowOffsetX"), JsValue::Number(0.0));
     ctx.set_property(String::from("shadowOffsetY"), JsValue::Number(0.0));
     ctx.set_property(
         String::from("filter"),
-        JsValue::String(String::from("none")),
+        JsValue::String(String::from("none").into()),
     );
 
     super::canvas::install(&ctx);

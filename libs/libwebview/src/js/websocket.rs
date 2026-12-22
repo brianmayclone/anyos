@@ -54,7 +54,7 @@ fn ws_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let protocols: Vec<String> = match args.get(1) {
         Some(JsValue::String(s)) => {
             let s = s.clone();
-            vec![s]
+            vec![s.into()]
         }
         Some(JsValue::Array(arr)) => arr
             .borrow()
@@ -77,13 +77,13 @@ fn ws_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // State.
     obj.set(String::from("readyState"), JsValue::Number(0.0)); // CONNECTING
-    obj.set(String::from("url"), JsValue::String(url.clone()));
-    obj.set(String::from("protocol"), JsValue::String(String::new()));
-    obj.set(String::from("extensions"), JsValue::String(String::new()));
+    obj.set(String::from("url"), JsValue::String(url.clone().into()));
+    obj.set(String::from("protocol"), JsValue::String(String::new().into()));
+    obj.set(String::from("extensions"), JsValue::String(String::new().into()));
     obj.set(String::from("bufferedAmount"), JsValue::Number(0.0));
     obj.set(
         String::from("binaryType"),
-        JsValue::String(String::from("blob")),
+        JsValue::String(String::from("blob").into()),
     );
 
     // Internal: unique socket ID used to route callbacks back to this object.

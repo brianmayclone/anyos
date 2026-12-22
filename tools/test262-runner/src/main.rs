@@ -208,7 +208,7 @@ fn main() {
                                     msg.to_js_string()
                                 }
                             }
-                            libjs::JsValue::String(s) => s.clone(),
+                            libjs::JsValue::String(s) => s.to_string(),
                             other => other.to_js_string(),
                         }
                     });

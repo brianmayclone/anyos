@@ -47,7 +47,7 @@ fn text_content(vm: &mut Vm, node: &JsValue) -> Option<String> {
         return None;
     }
     match vm.get_property_invoking_getter(node, "nodeValue") {
-        JsValue::String(value) => Some(value),
+        JsValue::String(value) => Some(value.into()),
         _ => None,
     }
 }
@@ -62,10 +62,10 @@ fn selected_text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
                 .skip(x)
                 .take(y.saturating_sub(x))
                 .collect();
-            return JsValue::String(String::from_utf16_lossy(&units));
+            return JsValue::String(String::from_utf16_lossy(&units).into());
         }
     }
-    JsValue::String(String::new())
+    JsValue::String(String::new().into())
 }
 
 fn range_rect(vm: &mut Vm, _: &[JsValue]) -> JsValue {

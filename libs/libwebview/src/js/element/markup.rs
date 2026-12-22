@@ -65,7 +65,7 @@ pub(super) fn detached_inner_html(vm: &mut Vm) -> Option<String> {
                 .map(|node| node.get_property("__dom_prop_textContent"));
             let text = match live {
                 Some(JsValue::String(value)) => value,
-                _ => read_text_content(vm, id),
+                _ => read_text_content(vm, id).into(),
             };
             if name == "#comment" {
                 out.push_str("<!--");

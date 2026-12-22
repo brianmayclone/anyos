@@ -15,11 +15,11 @@ pub fn module(options: &NodeOptions) -> JsValue {
     process.set(String::from("versions"), versions_object());
     process.set(
         String::from("platform"),
-        JsValue::String(String::from(node_platform())),
+        JsValue::String(String::from(node_platform()).into()),
     );
     process.set(
         String::from("arch"),
-        JsValue::String(String::from(node_arch())),
+        JsValue::String(String::from(node_arch()).into()),
     );
     process.set(
         String::from("pid"),
@@ -41,7 +41,7 @@ pub fn module(options: &NodeOptions) -> JsValue {
                 .argv
                 .first()
                 .cloned()
-                .unwrap_or_else(|| String::from("node")),
+                .unwrap_or_else(|| String::from("node")).into(),
         ),
     );
     JsValue::Object(Rc::new(RefCell::new(process)))
@@ -71,7 +71,7 @@ fn on(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn cwd(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(current_dir())
+    JsValue::String(current_dir().into())
 }
 
 fn binding(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -106,22 +106,22 @@ fn binding(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn guess_handle_type(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     match args.first().map(|value| value.to_number() as i32) {
-        Some(0) => JsValue::String(String::from("TTY")),
-        Some(1) | Some(2) => JsValue::String(String::from("TTY")),
-        _ => JsValue::String(String::from("FILE")),
+        Some(0) => JsValue::String(String::from("TTY").into()),
+        Some(1) | Some(2) => JsValue::String(String::from("TTY").into()),
+        _ => JsValue::String(String::from("FILE").into()),
     }
 }
 
 fn versions_object() -> JsValue {
     let mut versions = JsObject::new();
-    versions.set(String::from("node"), JsValue::String(String::from(VERSION)));
+    versions.set(String::from("node"), JsValue::String(String::from(VERSION).into()));
     versions.set(
         String::from("libnode"),
-        JsValue::String(String::from(VERSION)),
+        JsValue::String(String::from(VERSION).into()),
     );
     versions.set(
         String::from("libjs"),
-        JsValue::String(String::from("anyos")),
+        JsValue::String(String::from("anyos").into()),
     );
     JsValue::Object(Rc::new(RefCell::new(versions)))
 }
@@ -130,7 +130,7 @@ fn env_object() -> JsValue {
     let env = JsValue::new_object();
     env.set_property(
         String::from("NODE_ENV"),
-        JsValue::String(String::from("development")),
+        JsValue::String(String::from("development").into()),
     );
     env
 }

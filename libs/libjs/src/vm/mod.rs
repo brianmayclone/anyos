@@ -48,6 +48,7 @@ fn async_await_reject_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub mod builtins;
 pub mod call;
 pub mod event_loop;
+mod fast;
 mod fusion;
 mod lookup;
 #[cfg(feature = "dispatch-profile")]
@@ -150,13 +151,16 @@ pub struct CallFrame {
     /// Non-captured locals avoid Rc<RefCell> overhead entirely.
     pub locals: Vec<LocalSlot>,
     /// Upvalue cells captured by this function's closure.
-    pub upvalue_cells: Vec<Rc<CapturedCell>>,
+    pub upvalue_cells: Captures,
     /// Active `with`-scope chain for this lexical execution context.
     pub with_scopes: Vec<Rc<RefCell<JsObject>>>,
     /// Prefix length of `with_scopes` captured lexically when the function was
     /// created. Dynamic `EnterWith` scopes are appended after this prefix.
     pub captured_with_scope_len: usize,
     pub this_val: JsValue,
+    /// `this` stands for the global object. Few functions called without a
+    /// receiver use it, so it is looked up on the first use.
+    global_this: bool,
     /// True when this frame was entered via `new Constructor()`.
     /// On Return, if the constructor returned a non-object, `this_val` is used instead.
     pub is_constructor: bool,
@@ -225,7 +229,9 @@ pub struct Vm {
     pub stack: Vec<JsValue>,
     pub frames: Vec<CallFrame>,
     /// Reuse storage across nested calls, never live cells or JS references.
-    spare_frames: Vec<(Vec<LocalSlot>, Vec<Rc<CapturedCell>>)>,
+    spare_locals: Vec<Vec<LocalSlot>>,
+    /// Shared by all functions without captured variables.
+    no_captures: Captures,
     pub globals: Rc<RefCell<JsObject>>,
     pub try_handlers: Vec<TryHandler>,
     pub console_output: Vec<String>,
@@ -262,7 +268,7 @@ pub struct Vm {
     /// Current `this` binding for the active native call.
     pub current_this: JsValue,
     /// Property name currently being resolved through a native accessor.
-    pub current_property_name: String,
+    pub current_property_name: JsStr,
     /// Target frame depth for re-entrant run() calls (0 = run to completion).
     pub run_target_depth: usize,
     /// Script of an outer realm is running: this realm's microtasks wait.
@@ -373,7 +379,8 @@ impl Vm {
             realm_allocations: None,
             stack: Vec::with_capacity(256),
             frames: Vec::new(),
-            spare_frames: Vec::new(),
+            spare_locals: Vec::new(),
+            no_captures: Captures::default(),
             globals: Rc::new(RefCell::new(JsObject::new())),
             try_handlers: Vec::new(),
             console_output: Vec::new(),
@@ -405,7 +412,7 @@ impl Vm {
             steps: 0,
             userdata: core::ptr::null_mut(),
             current_this: JsValue::Undefined,
-            current_property_name: String::new(),
+            current_property_name: String::new().into(),
             run_target_depth: 0,
             microtasks_held: false,
             microtask_checkpoint: None,
@@ -465,7 +472,7 @@ impl Vm {
             this_binding: None,
             bound_args,
             bound_target: None,
-            upvalues: Vec::new(),
+            upvalues: Captures::default(),
             with_scopes: Vec::new(),
             prototype: None,
             own_props: crate::table::Table::new(),
@@ -527,7 +534,7 @@ impl Vm {
         self.run_target_depth = saved_target;
     }
 
-    fn coerce_property_key(&mut self, val: JsValue) -> Option<String> {
+    fn coerce_property_key(&mut self, val: JsValue) -> Option<JsStr> {
         let key_val = match &val {
             JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => {
                 self.to_primitive_for_op(val, "string")
@@ -539,7 +546,7 @@ impl Vm {
         }
         Some(match key_val {
             JsValue::String(s) => s,
-            other => other.to_js_string(),
+            other => other.to_js_string().into(),
         })
     }
 
@@ -551,7 +558,7 @@ impl Vm {
             JsValue::Bool(true) => String::from("true"),
             JsValue::Bool(false) => String::from("false"),
             JsValue::Number(n) => format_number(*n),
-            JsValue::String(s) => s.clone(),
+            JsValue::String(s) => s.clone().into(),
             JsValue::BigInt(bi) => {
                 let mut s = bi.to_string_radix(10);
                 s.push('n');
@@ -654,19 +661,10 @@ impl Vm {
         }
     }
 
-    /// Arrays with custom properties may have indexed descriptors, a
-    /// custom prototype or integrity constraints. All of these, and any
-    /// changes to the standard prototype chain, use the generic path.
+    /// See `Protos::plain_array`.
     #[inline]
     fn plain_array(&self, array: &JsArray) -> bool {
-        if !array.properties.is_empty() {
-            return false;
-        }
-        let proto = self.array_proto.borrow();
-        let base = self.object_proto.borrow();
-        (proto.shape_id, base.shape_id) == self.initial_array_shapes
-            && proto.prototype.as_ref().is_some_and(|p| Rc::ptr_eq(p, &self.object_proto))
-            && base.prototype.is_none()
+        self.protos().plain_array(array)
     }
 
     /// The numeric key must stringify to the same canonical array index.
@@ -775,13 +773,13 @@ impl Vm {
         obj.prototype = Some(self.error_proto.clone());
         obj.set(
             String::from("name"),
-            JsValue::String(String::from("SyntaxError")),
+            JsValue::String(String::from("SyntaxError").into()),
         );
         obj.set(
             String::from("message"),
-            JsValue::String(String::from(message)),
+            JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str));
+        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("SyntaxError");
         if !matches!(ctor, JsValue::Undefined) {
             obj.set(String::from("constructor"), ctor);
@@ -795,13 +793,13 @@ impl Vm {
         obj.prototype = Some(self.error_proto.clone());
         obj.set(
             String::from("name"),
-            JsValue::String(String::from("TypeError")),
+            JsValue::String(String::from("TypeError").into()),
         );
         obj.set(
             String::from("message"),
-            JsValue::String(String::from(message)),
+            JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str));
+        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("TypeError");
         if !matches!(ctor, JsValue::Undefined) {
             obj.set(String::from("constructor"), ctor);
@@ -814,12 +812,12 @@ impl Vm {
         let stack_str = self.make_stack_trace("Error", message);
         let mut obj = JsObject::new();
         obj.prototype = Some(self.error_proto.clone());
-        obj.set(String::from("name"), JsValue::String(String::from("Error")));
+        obj.set(String::from("name"), JsValue::String(String::from("Error").into()));
         obj.set(
             String::from("message"),
-            JsValue::String(String::from(message)),
+            JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str));
+        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
         JsValue::Object(Rc::new(RefCell::new(obj)))
     }
 
@@ -830,13 +828,13 @@ impl Vm {
         obj.prototype = Some(self.error_proto.clone());
         obj.set(
             String::from("name"),
-            JsValue::String(String::from("RangeError")),
+            JsValue::String(String::from("RangeError").into()),
         );
         obj.set(
             String::from("message"),
-            JsValue::String(String::from(message)),
+            JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str));
+        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("RangeError");
         if !matches!(ctor, JsValue::Undefined) {
             obj.set(String::from("constructor"), ctor);
@@ -851,13 +849,13 @@ impl Vm {
         obj.prototype = Some(self.error_proto.clone());
         obj.set(
             String::from("name"),
-            JsValue::String(String::from("ReferenceError")),
+            JsValue::String(String::from("ReferenceError").into()),
         );
         obj.set(
             String::from("message"),
-            JsValue::String(String::from(message)),
+            JsValue::String(String::from(message).into()),
         );
-        obj.set(String::from("stack"), JsValue::String(stack_str));
+        obj.set(String::from("stack"), JsValue::String(stack_str.into()));
         let ctor = self.globals.borrow().get("ReferenceError");
         if !matches!(ctor, JsValue::Undefined) {
             obj.set(String::from("constructor"), ctor);
@@ -901,11 +899,11 @@ impl Vm {
                 let o = obj.borrow();
                 let name = match o.get("name") {
                     JsValue::String(s) => s,
-                    _ => String::from("Error"),
+                    _ => String::from("Error").into(),
                 };
                 let msg = match o.get("message") {
                     JsValue::String(s) => s,
-                    _ => String::from("(no message)"),
+                    _ => String::from("(no message)").into(),
                 };
                 if let JsValue::String(stack) = o.get("stack") {
                     let first_stack_line = stack.lines().nth(1).unwrap_or("");
@@ -933,10 +931,11 @@ impl Vm {
             ip: 0,
             stack_base: self.stack.len(),
             locals,
-            upvalue_cells: Vec::new(),
+            upvalue_cells: self.no_captures.clone(),
             with_scopes: Vec::new(),
             captured_with_scope_len: 0,
             this_val: global_this,
+            global_this: false,
             is_constructor: false,
             bind_super_receiver: false,
             all_args: Vec::new(),
@@ -1131,6 +1130,37 @@ impl Vm {
         None
     }
 
+    /// Plain data on the browser's global object, without a `with` scope.
+    /// Everything else takes the complete lookup.
+    #[inline]
+    fn window_global(&self, frame_idx: usize, name_idx: u16) -> Option<JsValue> {
+        let frame = &self.frames[frame_idx];
+        if !frame.with_scopes.is_empty() {
+            return None;
+        }
+        let Constant::String(name) = &frame.chunk.constants[name_idx as usize] else {
+            return None;
+        };
+        Self::window_data(&self.globals, name)
+    }
+
+    #[inline]
+    fn window_data(globals: &Rc<RefCell<JsObject>>, name: &JsStr) -> Option<JsValue> {
+        let globals = globals.borrow();
+        let JsValue::Object(window) = &globals.properties.get("window")?.value else {
+            return None;
+        };
+        let window = window.borrow();
+        let property = window.properties.get_key(name)?;
+        if property.is_accessor()
+            || matches!(name.as_str(), "window" | "self" | "globalThis")
+            || Self::is_vm_intrinsic_global(name)
+        {
+            return None;
+        }
+        Some(property.value.clone())
+    }
+
     fn is_vm_intrinsic_global(name: &str) -> bool {
         matches!(name, "__import__" | "__dynamic_import__" | "__exports__")
     }
@@ -1145,6 +1175,17 @@ impl Vm {
                 .borrow_mut()
                 .set(String::from(name), value.clone());
         }
+    }
+
+    /// `this` of a frame, see `CallFrame::global_this`.
+    fn frame_this(&mut self, frame_idx: usize) -> JsValue {
+        if self.frames[frame_idx].global_this {
+            let global = self.global_this_value();
+            let frame = &mut self.frames[frame_idx];
+            frame.this_val = global;
+            frame.global_this = false;
+        }
+        self.frames[frame_idx].this_val.clone()
     }
 
     fn global_this_value(&self) -> JsValue {
@@ -1243,7 +1284,7 @@ impl Vm {
             this_binding: None,
             bound_args: Vec::new(),
             bound_target: None,
-            upvalues: Vec::new(),
+            upvalues: Captures::default(),
             with_scopes: Vec::new(),
             prototype: None,
             own_props: crate::table::Table::new(),
@@ -1358,6 +1399,7 @@ impl Vm {
                 continue;
             }
 
+            self.run_fast();
             let frame_idx = self.frames.len() - 1;
             let ip = self.frames[frame_idx].ip;
             if ip >= self.frames[frame_idx].chunk.code.len() {
@@ -1673,6 +1715,10 @@ impl Vm {
                     }
                 }
                 Op::LoadGlobal(name_idx) => {
+                    if let Some(value) = self.window_global(frame_idx, name_idx) {
+                        self.stack.push(value);
+                        continue;
+                    }
                     let name = self.get_const_string(frame_idx, name_idx);
                     if name == "globalThis" {
                         // ES2020: globalThis — return the configured browser global
@@ -1826,7 +1872,7 @@ impl Vm {
                         }
                     } else {
                         self.browser_window_global_set(&name, &val);
-                        self.globals.borrow_mut().set(name, val);
+                        self.globals.borrow_mut().set(name.into(), val);
                     }
                 }
                 Op::StoreGlobalDirect(name_idx) => {
@@ -1857,7 +1903,7 @@ impl Vm {
                         }
                     } else {
                         self.browser_window_global_set(&name, &val);
-                        self.globals.borrow_mut().set(name, val);
+                        self.globals.borrow_mut().set(name.into(), val);
                     }
                 }
                 Op::StoreName(name_idx) => {
@@ -1972,7 +2018,7 @@ impl Vm {
                         }
                     } else {
                         self.browser_window_global_set(&name, &val);
-                        self.globals.borrow_mut().set(name, val);
+                        self.globals.borrow_mut().set(name.into(), val);
                     }
                 }
                 Op::EnterWith => {
@@ -2036,7 +2082,7 @@ impl Vm {
                     if !self.globals.borrow().has(&name) {
                         self.globals
                             .borrow_mut()
-                            .set(name.clone(), JsValue::Undefined);
+                            .set(name.clone().into(), JsValue::Undefined);
                     }
                     if !self.browser_window_global_has(&name) {
                         self.browser_window_global_set(&name, &JsValue::Undefined);
@@ -2210,7 +2256,7 @@ impl Vm {
                     // Perform addition
                     let result = match (a_prim, b_prim) {
                         // BigInt + BigInt
-                        (JsValue::BigInt(a), JsValue::BigInt(b)) => JsValue::BigInt(a.add(&b)),
+                        (JsValue::BigInt(a), JsValue::BigInt(b)) => JsValue::BigInt(a.add(&b).into()),
                         // BigInt + Number or Number + BigInt → TypeError
                         (JsValue::BigInt(_), JsValue::Number(_))
                         | (JsValue::Number(_), JsValue::BigInt(_)) => {
@@ -2223,17 +2269,17 @@ impl Vm {
                             continue;
                         }
                         (JsValue::String(mut text), JsValue::String(tail)) => {
-                            crate::units::append(&mut text, &tail);
+                            crate::units::append(text.make_mut(), &tail);
                             JsValue::String(text)
                         }
                         (JsValue::String(mut text), tail) => {
-                            text.push_str(&tail.to_js_string());
+                            text.make_mut().push_str(&tail.to_js_string());
                             JsValue::String(text)
                         }
                         (head, JsValue::String(tail)) => {
                             let mut text = head.to_js_string();
                             text.push_str(&tail);
-                            JsValue::String(text)
+                            JsValue::String(text.into())
                         }
                         (a, b) => JsValue::Number(a.to_number() + b.to_number()),
                     };
@@ -2260,7 +2306,7 @@ impl Vm {
                 Op::Neg | Op::Pos | Op::BitNot => {
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
                     if let (Op::Neg, JsValue::BigInt(bi)) = (&op, &a) {
-                        self.stack.push(JsValue::BigInt(bi.neg()));
+                        self.stack.push(JsValue::BigInt(bi.neg().into()));
                         continue;
                     }
                     let n = native_array::to_number_vm(self, &a);
@@ -2455,15 +2501,10 @@ impl Vm {
                     // A chain of callbacks used to discard the child's
                     // spare allocation when the parent returned. Keep only
                     // small frames and release every cell before pooling.
-                    if self.spare_frames.len() < 16
-                        && frame.locals.capacity() <= 128
-                        && frame.upvalue_cells.capacity() <= 64
-                        && (frame.locals.capacity() != 0 || frame.upvalue_cells.capacity() != 0)
-                    {
-                        let (mut locals, mut captures) = (frame.locals, frame.upvalue_cells);
+                    if self.spare_locals.len() < 16 && (1..=128).contains(&frame.locals.capacity()) {
+                        let mut locals = frame.locals;
                         locals.clear();
-                        captures.clear();
-                        self.spare_frames.push((locals, captures));
+                        self.spare_locals.push(locals);
                     }
                     self.stack.push(ret);
                 }
@@ -2507,7 +2548,7 @@ impl Vm {
                     // as None so that the caller determines `this` at call time.
                     let is_arrow = chunk.is_arrow;
                     let this_binding = if is_arrow {
-                        Some(self.frames[frame_idx].this_val.clone())
+                        Some(self.frame_this(frame_idx))
                     } else {
                         None
                     };
@@ -2523,7 +2564,11 @@ impl Vm {
                         this_binding,
                         bound_args: Vec::new(),
                         bound_target: None,
-                        upvalues: upvalue_cells,
+                        upvalues: if upvalue_cells.is_empty() {
+                            self.no_captures.clone()
+                        } else {
+                            Rc::new(upvalue_cells)
+                        },
                         with_scopes: self.frames[frame_idx].with_scopes.clone(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
@@ -2581,12 +2626,12 @@ impl Vm {
                         if let JsValue::Object(receiver) = &obj {
                             let o = receiver.borrow();
                             if o.internal_tag.is_none() {
-                                if let Some(prop) = o.properties.get(&key_str) {
+                                if let Some(prop) = o.properties.get_key(&key_str) {
                                     if !prop.is_accessor() {
                                         self.stack.push(prop.value.clone());
                                         continue;
                                     }
-                                } else if let Some(value) = inherited_data(&o, &key_str) {
+                                } else if let Some(value) = inherited_data(&o, &key_str, key_str.key_hash()) {
                                     self.stack.push(value);
                                     continue;
                                 }
@@ -2604,9 +2649,9 @@ impl Vm {
                             self.stack.push(val);
                         } else if let Some(getter) = self.find_getter(&obj, &key_str) {
                             let previous_property_name =
-                                core::mem::replace(&mut self.current_property_name, key_str);
+                                core::mem::replace(&mut self.current_property_name, key_str.into());
                             let receiver = if matches!(op, Op::GetSuperProp) {
-                                self.frames[frame_idx].this_val.clone()
+                                self.frame_this(frame_idx)
                             } else {
                                 obj
                             };
@@ -2741,7 +2786,7 @@ impl Vm {
                         }
                     } else if let Some(setter) = self.find_setter(&obj, &key_str) {
                         let previous_property_name =
-                            core::mem::replace(&mut self.current_property_name, key_str.clone());
+                            core::mem::replace(&mut self.current_property_name, key_str.clone().into());
                         let result = self.call_value(&setter, &[val.clone()], obj.clone());
                         self.current_property_name = previous_property_name;
                         // A native throw already installed the catch value on the stack.
@@ -2767,7 +2812,7 @@ impl Vm {
                             continue;
                         }
                     } else {
-                        obj.set_property(key_str, val.clone());
+                        obj.set_property(key_str.into(), val.clone());
                     }
                     self.stack.push(val);
                 }
@@ -2787,7 +2832,7 @@ impl Vm {
 
                     if let Constant::String(key) = &self.frames[frame_idx].chunk.constants[name_idx as usize] {
                         if !Self::is_private_name(key) {
-                            match self.find_named(&obj, key) {
+                            match self.find_key(&obj, key) {
                                 Found::Value(value) => {
                                     self.stack.push(value);
                                     continue;
@@ -2795,7 +2840,7 @@ impl Vm {
                                 Found::Getter(getter) => {
                                     let name = key.clone();
                                     let previous =
-                                        core::mem::replace(&mut self.current_property_name, name);
+                                        core::mem::replace(&mut self.current_property_name, name.into());
                                     self.invoke_function(&getter, &[], obj);
                                     self.current_property_name = previous;
                                     continue;
@@ -2962,7 +3007,7 @@ impl Vm {
                             if let Some(getter) = self.find_getter(&obj, &private_name) {
                                 let previous_property_name = core::mem::replace(
                                     &mut self.current_property_name,
-                                    private_name.clone(),
+                                    private_name.clone().into(),
                                 );
                                 self.invoke_function(&getter, &[], obj.clone());
                                 self.current_property_name = previous_property_name;
@@ -2978,7 +3023,7 @@ impl Vm {
                                 if let Some(getter) = self.find_getter(&obj, &private_name) {
                                     let previous_property_name = core::mem::replace(
                                         &mut self.current_property_name,
-                                        private_name.clone(),
+                                        private_name.clone().into(),
                                     );
                                     self.invoke_function(&getter, &[], obj.clone());
                                     self.current_property_name = previous_property_name;
@@ -3265,7 +3310,7 @@ impl Vm {
                                 continue;
                             }
                         } else {
-                            obj.set_property(name, val.clone());
+                            obj.set_property(name.into(), val.clone());
                         }
                     }
                     self.stack.push(val);
@@ -3378,7 +3423,7 @@ impl Vm {
                 Op::Typeof => {
                     let val = self.stack.pop().unwrap_or(JsValue::Undefined);
                     self.stack
-                        .push(JsValue::String(String::from(val.type_of())));
+                        .push(JsValue::String(String::from(val.type_of()).into()));
                 }
                 Op::Void => {
                     self.stack.pop();
@@ -3492,9 +3537,9 @@ impl Vm {
                             if self.pending_exception.is_some() {
                                 return JsValue::Undefined;
                             }
-                            JsValue::String(prim.to_js_string())
+                            JsValue::String(prim.to_js_string().into())
                         }
-                        _ => JsValue::String(val.to_js_string()),
+                        _ => JsValue::String(val.to_js_string().into()),
                     };
                     self.stack.push(key);
                 }
@@ -3660,7 +3705,7 @@ impl Vm {
                     let (old, next) = if let JsValue::BigInt(n) = prim {
                         let delta = JsBigInt::from_i64(if increment {1} else {-1});
                         let next = n.add(&delta);
-                        (JsValue::BigInt(n), JsValue::BigInt(next))
+                        (JsValue::BigInt(n), JsValue::BigInt(next.into()))
                     } else {
                         let n = native_array::to_number_vm(self, &prim);
                         if self.pending_exception.is_some() {
@@ -3677,7 +3722,7 @@ impl Vm {
 
                 // ── This ──
                 Op::LoadThis => {
-                    let this_val = self.frames[frame_idx].this_val.clone();
+                    let this_val = self.frame_this(frame_idx);
                     self.stack.push(this_val);
                 }
 
@@ -3700,7 +3745,7 @@ impl Vm {
                                 for ch in s.chars() {
                                     let mut cs = String::new();
                                     cs.push(ch);
-                                    tgt_rc.borrow_mut().push(JsValue::String(cs));
+                                    tgt_rc.borrow_mut().push(JsValue::String(cs.into()));
                                 }
                             }
                             JsValue::Object(src_rc) => {
@@ -3820,7 +3865,7 @@ impl Vm {
                                 copied = Err(error);
                                 break;
                             }
-                            tgt_rc.borrow_mut().set(key, value);
+                            tgt_rc.borrow_mut().set(key.into(), value);
                         }
                         if let Some(error) = self.pending_exception.take().or(copied.err()) {
                             if !self.handle_exception(error) {
@@ -4073,7 +4118,7 @@ impl Vm {
                                     if self.pending_exception.is_some() {
                                         return JsValue::Undefined;
                                     }
-                                    result.set_property(key, val);
+                                    result.set_property(key.into(), val);
                                 }
                             }
                         }
@@ -4084,7 +4129,7 @@ impl Vm {
                                 if !excluded.contains(&key) {
                                     let mut cs = String::new();
                                     cs.push(ch);
-                                    result.set_property(key, JsValue::String(cs));
+                                    result.set_property(key, JsValue::String(cs.into()));
                                 }
                             }
                         }
@@ -4094,7 +4139,7 @@ impl Vm {
                                 a.elements.keys().map(|i| format!("{}", i)).collect();
                             for (key, prop) in a.properties.iter() {
                                 if prop.enumerable && !keys.contains(key) {
-                                    keys.push(key.clone());
+                                    keys.push(key.clone().into());
                                 }
                             }
                             drop(a);
@@ -4146,11 +4191,11 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_setter =
                             o.properties.get(&name).and_then(|p| p.setter.clone());
-                        o.define_descriptor(name, Property::accessor(Some(getter_fn), existing_setter));
+                        o.define_descriptor(name.into(), Property::accessor(Some(getter_fn), existing_setter));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         // Static getters on class constructors (which are Functions).
                         let mut f = fn_rc.borrow_mut();
-                        f.own_props.insert(name.clone(), JsValue::Undefined); // placeholder
+                        f.own_props.insert(name.clone().into(), JsValue::Undefined); // placeholder
                         drop(f);
                         // Store getter in the accessor system via a wrapper object.
                         // For now, use own_props with a special accessor-aware lookup.
@@ -4182,7 +4227,7 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_setter =
                             o.properties.get(&name).and_then(|p| p.setter.clone());
-                        o.define_descriptor(name, Property::accessor(Some(getter_fn), existing_setter));
+                        o.define_descriptor(name.into(), Property::accessor(Some(getter_fn), existing_setter));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
                         f.own_props.remove(&name);
@@ -4206,7 +4251,7 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_getter =
                             o.properties.get(&name).and_then(|p| p.getter.clone());
-                        o.define_descriptor(name, Property::accessor(existing_getter, Some(setter_fn)));
+                        o.define_descriptor(name.into(), Property::accessor(existing_getter, Some(setter_fn)));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
                         f.own_props
@@ -4232,7 +4277,7 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         let existing_getter =
                             o.properties.get(&name).and_then(|p| p.getter.clone());
-                        o.define_descriptor(name, Property::accessor(existing_getter, Some(setter_fn)));
+                        o.define_descriptor(name.into(), Property::accessor(existing_getter, Some(setter_fn)));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
                         f.own_props
@@ -4255,7 +4300,7 @@ impl Vm {
                     if let JsValue::Object(obj_rc) = &obj {
                         let mut o = obj_rc.borrow_mut();
                         o.properties.insert(
-                            name,
+                            name.into(),
                             Property {
                                 order: 0,
                                 value: val.clone(),
@@ -4269,7 +4314,7 @@ impl Vm {
                     } else if let JsValue::Function(fn_rc) = &obj {
                         // Static methods on class constructors.
                         let mut f = fn_rc.borrow_mut();
-                        f.own_props.insert(name.clone(), val.clone());
+                        f.own_props.insert(name.clone().into(), val.clone());
                         f.own_props.insert(
                             alloc::format!("__desc_writable_{}", name),
                             JsValue::Bool(true),
@@ -4541,7 +4586,7 @@ impl Vm {
             Constant::Template(object) => object.clone(),
             Constant::String(s) => JsValue::String(s.clone()),
             Constant::BigInt(s) => {
-                JsValue::BigInt(JsBigInt::from_str(s).unwrap_or_else(JsBigInt::zero))
+                JsValue::BigInt(JsBigInt::from_str(s).unwrap_or_else(JsBigInt::zero).into())
             }
             Constant::Function(chunk) => {
                 let func = JsFunction {
@@ -4552,7 +4597,7 @@ impl Vm {
                     this_binding: None,
                     bound_args: Vec::new(),
                     bound_target: None,
-                    upvalues: Vec::new(),
+                    upvalues: self.no_captures.clone(),
                     with_scopes: Vec::new(),
                     prototype: None,
                     own_props: crate::table::Table::new(),
@@ -4564,11 +4609,11 @@ impl Vm {
         }
     }
 
-    pub fn get_const_string(&self, frame_idx: usize, idx: u16) -> String {
+    pub fn get_const_string(&self, frame_idx: usize, idx: u16) -> JsStr {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::String(s) => s.clone(),
-            Constant::Number(n) => format_number(*n),
-            _ => String::new(),
+            Constant::Number(n) => format_number(*n).into(),
+            _ => JsStr::default(),
         }
     }
 
@@ -4594,7 +4639,7 @@ impl Vm {
         }
         if let Some(getter) = self.find_getter(obj, key) {
             let previous_property_name =
-                core::mem::replace(&mut self.current_property_name, String::from(key));
+                core::mem::replace(&mut self.current_property_name, String::from(key).into());
             let result = self.call_value(&getter, &[], receiver.clone());
             self.current_property_name = previous_property_name;
             // Propagate unhandled exceptions from getter call
@@ -4622,7 +4667,7 @@ impl Vm {
             return native_proxy::proxy_set_for(self, &proxy, key, value, receiver);
         }
         if let Some(setter) = self.find_setter(obj, key) {
-            let previous = core::mem::replace(&mut self.current_property_name, String::from(key));
+            let previous = core::mem::replace(&mut self.current_property_name, String::from(key).into());
             self.call_value(&setter, &[value.clone()], receiver.clone());
             self.current_property_name = previous;
             if let Some(exc) = self.last_exception.take() {
@@ -4798,7 +4843,7 @@ impl Vm {
         }
         if let Some(setter) = self.find_setter(obj, key) {
             let previous_property_name =
-                core::mem::replace(&mut self.current_property_name, String::from(key));
+                core::mem::replace(&mut self.current_property_name, String::from(key).into());
             let _ = self.call_value(&setter, &[value], obj.clone());
             self.current_property_name = previous_property_name;
             if let Some(exc) = self.last_exception.take() {
@@ -4935,10 +4980,10 @@ impl Vm {
     }
 
     /// Own enumerable keys, symbols last, as CopyDataProperties visits them.
-    fn spread_keys(&mut self, source: &JsValue) -> alloc::vec::Vec<alloc::string::String> {
+    fn spread_keys(&mut self, source: &JsValue) -> alloc::vec::Vec<JsStr> {
         match source {
             JsValue::String(text) if !is_symbol_value(source) => {
-                (0..crate::units::len(text)).map(|i| alloc::format!("{i}")).collect()
+                (0..crate::units::len(text)).map(|i| alloc::format!("{i}").into()).collect()
             }
             JsValue::Object(object)
                 if object.borrow().internal_tag.as_deref() != Some(native_proxy::PROXY_TAG) =>
@@ -4955,7 +5000,7 @@ impl Vm {
 
     /// Implements the `?O.[[OwnPropertyKeys]]()` operation, dispatching to
     /// the `ownKeys` proxy trap when applicable. Propagates trap exceptions.
-    pub fn own_property_keys(&mut self, obj: &JsValue) -> alloc::vec::Vec<alloc::string::String> {
+    pub fn own_property_keys(&mut self, obj: &JsValue) -> alloc::vec::Vec<JsStr> {
         if let JsValue::Object(o) = obj {
             if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
                 return native_proxy::proxy_own_keys(self, obj).unwrap_or_default();
@@ -4964,8 +5009,8 @@ impl Vm {
         }
         if let JsValue::Array(arr) = obj {
             let a = arr.borrow();
-            let mut keys: alloc::vec::Vec<alloc::string::String> =
-                (0..a.length).map(|i| alloc::format!("{}", i)).collect();
+            let mut keys: alloc::vec::Vec<JsStr> =
+                (0..a.length).map(|i| alloc::format!("{}", i).into()).collect();
             for k in a.properties.keys() {
                 if !keys.contains(k) {
                     keys.push(k.clone());
@@ -5217,7 +5262,7 @@ impl Vm {
                         }
                         if let Some(idx) = try_parse_index(key) {
                             if let Some(unit) = crate::units::char_at(s, idx) {
-                                return JsValue::String(unit);
+                                return JsValue::String(unit.into());
                             }
                             return JsValue::Undefined;
                         }
@@ -5292,7 +5337,7 @@ impl Vm {
                 }
                 if let Some(idx) = try_parse_index(key) {
                     if let Some(unit) = crate::units::char_at(s, idx) {
-                                return JsValue::String(unit);
+                                return JsValue::String(unit.into());
                             }
                 }
                 get_proto_prop_rc(&self.string_proto, key)
@@ -5323,8 +5368,8 @@ impl Vm {
                     return func
                         .name
                         .as_ref()
-                        .map(|n| JsValue::String(n.clone()))
-                        .unwrap_or(JsValue::String(String::new()));
+                        .map(|n| JsValue::String(n.clone().into()))
+                        .unwrap_or(JsValue::String(String::new().into()));
                 }
                 if key == "length" && !builtin_deleted("length") {
                     let len = func.arity.unwrap_or(func.params.len());
@@ -5432,7 +5477,7 @@ impl Vm {
             raw_prop
         };
         if matches!(to_prim_fn, JsValue::Function(_)) {
-            let hint_val = JsValue::String(alloc::string::String::from(effective_hint));
+            let hint_val = JsValue::String(alloc::string::String::from(effective_hint).into());
             let result = self.call_value(&to_prim_fn, &[hint_val], val.clone());
             if self.pending_exception.is_some() {
                 return JsValue::Undefined;
@@ -5500,13 +5545,13 @@ impl Vm {
         match (a, b) {
             (JsValue::String(sa), _) => {
                 let mut result = sa.clone();
-                crate::units::append(&mut result, &b.to_js_string());
+                crate::units::append(result.make_mut(), &b.to_js_string());
                 JsValue::String(result)
             }
             (_, JsValue::String(sb)) => {
                 let mut result = a.to_js_string();
                 crate::units::append(&mut result, sb);
-                JsValue::String(result)
+                JsValue::String(result.into())
             }
             _ => JsValue::Number(a.to_number() + b.to_number()),
         }
@@ -5540,23 +5585,23 @@ impl Vm {
             (JsValue::BigInt(a), JsValue::BigInt(b)) => {
                 let zero = b.digits.is_empty();
                 Ok(JsValue::BigInt(match op {
-                    Op::Sub => a.sub(b),
-                    Op::Mul => a.mul(b),
+                    Op::Sub => a.sub(b).into(),
+                    Op::Mul => a.mul(b).into(),
                     Op::Div | Op::Mod if zero => return Err(self.make_range_error("Division by zero")),
-                    Op::Div => a.div(b),
-                    Op::Mod => a.rem(b),
+                    Op::Div => a.div(b).into(),
+                    Op::Mod => a.rem(b).into(),
                     Op::Exp if b.negative => {
                         return Err(self.make_range_error("Exponent must be non-negative"))
                     }
                     Op::Exp => match a.pow(b) {
-                        Some(power) => power,
+                        Some(power) => power.into(),
                         None => return Err(self.make_range_error("Maximum BigInt size exceeded")),
                     },
-                    Op::BitAnd => a.bitwise(b, |a, b| a & b),
-                    Op::BitOr => a.bitwise(b, |a, b| a | b),
-                    Op::BitXor => a.bitwise(b, |a, b| a ^ b),
+                    Op::BitAnd => a.bitwise(b, |a, b| a & b).into(),
+                    Op::BitOr => a.bitwise(b, |a, b| a | b).into(),
+                    Op::BitXor => a.bitwise(b, |a, b| a ^ b).into(),
                     Op::Shl | Op::Shr => match a.shift(b, matches!(op, Op::Shl)) {
-                        Some(shifted) => shifted,
+                        Some(shifted) => shifted.into(),
                         None => return Err(self.make_range_error("Maximum BigInt size exceeded")),
                     },
                     _ => {
@@ -5703,7 +5748,7 @@ impl Vm {
         chunk: Rc<Chunk>,
         start_ip: usize,
         locals: Vec<LocalSlot>,
-        upvalue_cells: Vec<Rc<CapturedCell>>,
+        upvalue_cells: Captures,
         this_val: JsValue,
         stack_snapshot: Vec<JsValue>,
         send_value: JsValue,
@@ -5728,6 +5773,7 @@ impl Vm {
             with_scopes: Vec::new(),
             captured_with_scope_len: 0,
             this_val,
+            global_this: false,
             is_constructor: false,
             bind_super_receiver: false,
             all_args: Vec::new(),
@@ -5775,7 +5821,7 @@ impl Vm {
         &mut self,
         chunk: Rc<Chunk>,
         locals: Vec<LocalSlot>,
-        upvalue_cells: Vec<Rc<CapturedCell>>,
+        upvalue_cells: Captures,
         this_val: JsValue,
     ) -> Result<(usize, Vec<LocalSlot>, Vec<JsValue>), JsValue> {
         let stack_base = self.stack.len();
@@ -5788,6 +5834,7 @@ impl Vm {
             with_scopes: Vec::new(),
             captured_with_scope_len: 0,
             this_val,
+            global_this: false,
             is_constructor: false,
             bind_super_receiver: false,
             all_args: Vec::new(),
@@ -5977,7 +6024,7 @@ pub fn native_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
         this_binding: None,
         bound_args: Vec::new(),
         bound_target: None,
-        upvalues: Vec::new(),
+        upvalues: Captures::default(),
         with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),
@@ -6038,7 +6085,7 @@ pub fn native_fn_with_length(
         this_binding: None,
         bound_args: Vec::new(),
         bound_target: None,
-        upvalues: Vec::new(),
+        upvalues: Captures::default(),
         with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),

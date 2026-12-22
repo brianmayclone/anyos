@@ -399,7 +399,7 @@ pub fn string_to_well_formed(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(crate::units::well_formed(&s).into_owned())
+    JsValue::String(crate::units::well_formed(&s).into_owned().into())
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -469,7 +469,7 @@ fn deep_clone(value: &JsValue, seen: &mut BTreeMap<usize, JsValue>) -> Option<Js
                 }
                 let mut copy = property.clone();
                 copy.value = deep_clone(&property.value, seen)?;
-                clone.borrow_mut().define_descriptor(name.clone(), copy);
+                clone.borrow_mut().define_descriptor(name.clone().into(), copy);
             }
             Some(JsValue::Object(clone))
         }

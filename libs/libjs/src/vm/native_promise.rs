@@ -26,7 +26,7 @@ pub fn ctor_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         o.internal_tag = Some(String::from("__promise__"));
         o.set(
             String::from("__state"),
-            JsValue::String(String::from("pending")),
+            JsValue::String(String::from("pending").into()),
         );
         o.set(String::from("__value"), JsValue::Undefined);
         o.set(String::from("__then_cbs"), JsValue::new_array(Vec::new()));
@@ -64,7 +64,7 @@ fn attach_promise_shape(
     obj.prototype = proto;
     obj.set(
         String::from("__state"),
-        JsValue::String(String::from(state)),
+        JsValue::String(String::from(state).into()),
     );
     obj.set(String::from("__value"), value);
     obj.set(String::from("__then_cbs"), JsValue::new_array(Vec::new()));
@@ -110,7 +110,7 @@ fn make_bound_native(
         this_binding: None,
         bound_args,
         bound_target: None,
-        upvalues: Vec::new(),
+        upvalues: Captures::default(),
         with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),
@@ -248,7 +248,7 @@ fn settle_promise(vm: &mut Vm, promise: &JsValue, state: &str, value: &JsValue) 
             }
             o.set(
                 String::from("__state"),
-                JsValue::String(String::from(state)),
+                JsValue::String(String::from(state).into()),
             );
             o.set(String::from("__value"), value.clone());
         }
@@ -375,7 +375,7 @@ fn enqueue_promise_reaction(
         this_binding: None,
         bound_args: Vec::new(),
         bound_target: None,
-        upvalues: Vec::new(),
+        upvalues: Captures::default(),
         with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),

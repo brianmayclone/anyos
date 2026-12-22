@@ -69,7 +69,7 @@ fn volume_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::Number(level)
     };
     if !vm.current_this.get_property(&name).strict_eq(&next) {
-        vm.current_this.set_property(name, next);
+        vm.current_this.set_property(name.into(), next);
         let id = this_node_id(vm);
         if let Some(bridge) = get_bridge(vm) {
             let mut queue = bridge.media.borrow_mut();
@@ -224,7 +224,7 @@ pub(super) fn height(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 pub(super) fn current_src(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     match vm.current_this.get_property("__videoCurrentSrc") {
         selected @ JsValue::String(_) => selected,
-        _ => JsValue::String(String::new()),
+        _ => JsValue::String(String::new().into()),
     }
 }
 
@@ -422,7 +422,7 @@ impl WebView {
     /// value stays associated with this selection if the document URL changes.
     pub fn select_video_source(&mut self, id: usize, url: String) {
         if let Some(video) = self.js_runtime.element_wrappers.get(&(id as i64)) {
-            video.set_hidden_property("__videoCurrentSrc".into(), JsValue::String(url));
+            video.set_hidden_property("__videoCurrentSrc".into(), JsValue::String(url.into()));
         }
     }
 

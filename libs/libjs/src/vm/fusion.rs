@@ -3,9 +3,46 @@
 //! intact for jumps, tracing and the ordinary interpreter fallback.
 use super::{LocalSlot, Vm};
 use crate::bytecode::{Constant, Op};
-use crate::value::{JsObject, JsValue};
-use alloc::{rc::Rc, string::String};
+use crate::value::{JsObject, JsStr, JsValue};
+use alloc::rc::Rc;
 use core::cell::RefCell;
+
+/// See `Vm::store_discarded`. Leaves the value in place if it returns false.
+pub(super) fn store(
+    receiver: &Rc<RefCell<JsObject>>,
+    key: &JsStr,
+    value: &mut JsValue,
+    object_proto: &Rc<RefCell<JsObject>>,
+) -> bool {
+    let mut obj = receiver.borrow_mut();
+    if obj.set_hook.is_some() || obj.internal_tag.is_some() {
+        return false;
+}
+    if let Some(prop) = obj.properties.get_key_mut(key) {
+        if !prop.writable || prop.is_accessor() {
+            return false;
+        }
+        prop.value = core::mem::replace(value, JsValue::Undefined);
+        return true;
+}
+    if obj.properties.contains_key("__non_extensible__") {
+        return false;
+}
+    if let Some(proto) = obj.prototype.as_ref() {
+        if !Rc::ptr_eq(proto, object_proto) {
+            return false;
+        }
+        let base = proto.borrow();
+        if base.prototype.is_some() || base.properties.get_key(key).is_some() {
+            return false;
+        }
+}
+    obj.set_key(
+        key.clone(),
+        core::mem::replace(value, JsValue::Undefined),
+    );
+    true
+}
 
 impl Vm {
     /// Resolve common reads directly from a local without moving a receiver
@@ -33,8 +70,8 @@ impl Vm {
                 if obj.internal_tag.is_some() {
                     return None;
                 }
-                let Some(property) = obj.properties.get(key) else {
-                    return super::lookup::inherited_data(&obj, key).map(|value| (value, 1));
+                let Some(property) = obj.properties.get_key(key) else {
+                    return super::lookup::inherited_data(&obj, key, key.key_hash()).map(|value| (value, 1));
                 };
                 if property.is_accessor() {
                     return None;
@@ -51,7 +88,7 @@ impl Vm {
                                 && !Self::is_private_name(name)
                                 && child.internal_tag.is_none()
                             {
-                                if let Some(data) = child.properties.get(name) {
+                                if let Some(data) = child.properties.get_key(name) {
                                     if !data.is_accessor() {
                                         return Some((data.value.clone(), 2));
                                     }
@@ -104,37 +141,10 @@ impl Vm {
     pub(super) fn store_discarded(
         &self,
         receiver: &Rc<RefCell<JsObject>>,
-        key: &str,
+        key: &JsStr,
         value: &mut JsValue,
     ) -> bool {
-        let mut obj = receiver.borrow_mut();
-        if obj.set_hook.is_some() || obj.internal_tag.is_some() {
-            return false;
-        }
-        if let Some(prop) = obj.properties.get_mut(key) {
-            if !prop.writable || prop.is_accessor() {
-                return false;
-            }
-            prop.value = core::mem::replace(value, JsValue::Undefined);
-            return true;
-        }
-        if obj.properties.contains_key("__non_extensible__") {
-            return false;
-        }
-        if let Some(proto) = obj.prototype.as_ref() {
-            if !Rc::ptr_eq(proto, &self.object_proto) {
-                return false;
-            }
-            let base = proto.borrow();
-            if base.prototype.is_some() || base.properties.contains_key(key) {
-                return false;
-            }
-        }
-        obj.set(
-            String::from(key),
-            core::mem::replace(value, JsValue::Undefined),
-        );
-        true
+        store(receiver, key, value, &self.object_proto)
     }
 
     /// Predictable numeric loop/branch tests do not need temporary values.

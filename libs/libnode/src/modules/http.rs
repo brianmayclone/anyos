@@ -217,7 +217,7 @@ fn make_client_request(url: &str, callback: Option<JsValue>) -> JsValue {
     request.set(String::from("write"), native_fn("write", client_write));
     request.set_hidden(
         String::from("__node_http_client_url__"),
-        JsValue::String(String::from(url)),
+        JsValue::String(String::from(url).into()),
     );
     request.set_hidden(
         String::from("__node_http_client_callback__"),
@@ -225,7 +225,7 @@ fn make_client_request(url: &str, callback: Option<JsValue>) -> JsValue {
     );
     request.set_hidden(
         String::from("__node_http_client_body__"),
-        JsValue::String(String::new()),
+        JsValue::String(String::new().into()),
     );
     object(request)
 }
@@ -240,7 +240,7 @@ fn client_write(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     vm.current_this.set_property(
         String::from("__node_http_client_body__"),
-        JsValue::String(body),
+        JsValue::String(body.into()),
     );
     JsValue::Bool(true)
 }
@@ -284,7 +284,7 @@ fn make_client_response(body: Vec<u8>) -> JsValue {
     response.set(String::from("on"), native_fn("on", client_response_on));
     response.set_hidden(
         String::from("__node_http_client_body__"),
-        JsValue::String(String::from_utf8_lossy(&body).into_owned()),
+        JsValue::String(String::from_utf8_lossy(&body).into_owned().into()),
     );
     object(response)
 }
@@ -359,11 +359,11 @@ fn address(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let out = JsValue::new_object();
     out.set_property(
         String::from("address"),
-        JsValue::String(String::from("127.0.0.1")),
+        JsValue::String(String::from("127.0.0.1").into()),
     );
     out.set_property(
         String::from("family"),
-        JsValue::String(String::from("IPv4")),
+        JsValue::String(String::from("IPv4").into()),
     );
     out.set_property(
         String::from("port"),
@@ -489,12 +489,12 @@ fn make_request(request: &HttpRequest) -> JsValue {
     let req = JsValue::new_object();
     req.set_property(
         String::from("method"),
-        JsValue::String(request.method.clone()),
+        JsValue::String(request.method.clone().into()),
     );
-    req.set_property(String::from("url"), JsValue::String(request.url.clone()));
+    req.set_property(String::from("url"), JsValue::String(request.url.clone().into()));
     req.set_property(
         String::from("originalUrl"),
-        JsValue::String(request.url.clone()),
+        JsValue::String(request.url.clone().into()),
     );
     req.set_property(String::from("headers"), headers_object(&request.headers));
     req
@@ -503,7 +503,7 @@ fn make_request(request: &HttpRequest) -> JsValue {
 fn headers_object(headers: &[(String, String)]) -> JsValue {
     let out = JsValue::new_object();
     for (name, value) in headers {
-        out.set_property(name.clone(), JsValue::String(value.clone()));
+        out.set_property(name.clone(), JsValue::String(value.clone().into()));
     }
     out
 }
@@ -543,7 +543,7 @@ fn set_header(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|value| value.to_js_string())
         .unwrap_or_default();
     let headers = vm.current_this.get_property(RESPONSE_HEADERS_KEY);
-    headers.set_property(name, JsValue::String(value));
+    headers.set_property(name, JsValue::String(value.into()));
     vm.current_this.clone()
 }
 
@@ -589,7 +589,7 @@ fn write(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     text.push_str(&chunk);
     vm.current_this
-        .set_property(String::from("__node_http_body__"), JsValue::String(text));
+        .set_property(String::from("__node_http_body__"), JsValue::String(text.into()));
     JsValue::Bool(true)
 }
 
@@ -617,13 +617,13 @@ fn response_end_with_value(res: JsValue, body_value: JsValue) {
     if matches!(headers.get_property("content-length"), JsValue::Undefined) {
         headers.set_property(
             String::from("content-length"),
-            JsValue::String(body.as_bytes().len().to_string()),
+            JsValue::String(body.as_bytes().len().to_string().into()),
         );
     }
     if matches!(headers.get_property("connection"), JsValue::Undefined) {
         headers.set_property(
             String::from("connection"),
-            JsValue::String(String::from("close")),
+            JsValue::String(String::from("close").into()),
         );
     }
     let response = format!(

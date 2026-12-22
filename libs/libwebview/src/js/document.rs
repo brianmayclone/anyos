@@ -208,7 +208,7 @@ pub(super) fn install_session_cookie(doc: &JsValue) {
                 .and_then(|b| b.http_get.as_ref()?.first_party.as_ref())
                 .map(|session| session.document(None))
                 .unwrap_or_default();
-            JsValue::String(value)
+            JsValue::String(value.into())
         })),
         Some(native_fn("set cookie", |vm, args| {
             let value = arg_string(args, 0);
@@ -249,7 +249,7 @@ fn navigate_location(vm: &mut Vm, raw: String, replace: bool) -> JsValue {
             return JsValue::Undefined;
         }
         super::window::update_location_object(&location, &url);
-        vm.get_global("document").set_property("URL".into(), JsValue::String(url.clone()));
+        vm.get_global("document").set_property("URL".into(), JsValue::String(url.clone().into()));
         if let Some(bridge) = get_bridge(vm) {
             let id = bridge.next_timer_id;
             bridge.next_timer_id += 1;
@@ -257,7 +257,7 @@ fn navigate_location(vm: &mut Vm, raw: String, replace: bool) -> JsValue {
                 id,
                 callback: native_fn("hashchange", deliver_hashchange),
                 this_arg: JsValue::Undefined,
-                args: alloc::vec![JsValue::String(current), JsValue::String(url)],
+                args: alloc::vec![JsValue::String(current.into()), JsValue::String(url.into())],
                 delay_ms: 0,
                 elapsed_ms: 0,
                 repeat: false,
@@ -346,7 +346,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     obj.set(String::from("nodeType"), JsValue::Number(9.0));
     obj.set(
         String::from("nodeName"),
-        JsValue::String(String::from("#document")),
+        JsValue::String(String::from("#document").into()),
     );
     obj.set(String::from("nodeValue"), JsValue::Null);
     obj.set(String::from("ownerDocument"), JsValue::Null);
@@ -419,29 +419,29 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     // cookie — readable; writes are intercepted by doc_property_hook
     obj.set(
         String::from("cookie"),
-        JsValue::String(String::from(cookies)),
+        JsValue::String(String::from(cookies).into()),
     );
     obj.set(
         String::from("readyState"),
-        JsValue::String(String::from("complete")),
+        JsValue::String(String::from("complete").into()),
     );
-    obj.set(String::from("referrer"), JsValue::String(String::new()));
-    obj.set(String::from("domain"), JsValue::String(hostname.clone()));
-    obj.set(String::from("URL"), JsValue::String(href.clone()));
+    obj.set(String::from("referrer"), JsValue::String(String::new().into()));
+    obj.set(String::from("domain"), JsValue::String(hostname.clone().into()));
+    obj.set(String::from("URL"), JsValue::String(href.clone().into()));
     obj.properties.insert("documentURI".into(), Property::accessor(
         Some(native_fn("get documentURI", |vm, _| vm.current_this.get_property("URL"))), None,
     ));
     obj.set(
         String::from("characterSet"),
-        JsValue::String(String::from("UTF-8")),
+        JsValue::String(String::from("UTF-8").into()),
     );
     obj.set(
         String::from("contentType"),
-        JsValue::String(String::from("text/html")),
+        JsValue::String(String::from("text/html").into()),
     );
     obj.set(
         String::from("compatMode"),
-        JsValue::String(String::from("CSS1Compat")),
+        JsValue::String(String::from("CSS1Compat").into()),
     );
     obj.set(String::from("fonts"), make_font_face_set());
     obj.set(String::from("defaultView"), JsValue::Null);
@@ -449,13 +449,13 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
 
     // location sub-object — all fields populated from the current URL.
     let loc = JsValue::new_object();
-    loc.set_property(String::from("hostname"), JsValue::String(hostname));
-    loc.set_property(String::from("host"), JsValue::String(host));
-    loc.set_property(String::from("port"), JsValue::String(port));
-    loc.set_property(String::from("pathname"), JsValue::String(pathname));
-    loc.set_property(String::from("protocol"), JsValue::String(protocol));
-    loc.set_property(String::from("search"), JsValue::String(search));
-    loc.set_property(String::from("origin"), JsValue::String(origin));
+    loc.set_property(String::from("hostname"), JsValue::String(hostname.into()));
+    loc.set_property(String::from("host"), JsValue::String(host.into()));
+    loc.set_property(String::from("port"), JsValue::String(port.into()));
+    loc.set_property(String::from("pathname"), JsValue::String(pathname.into()));
+    loc.set_property(String::from("protocol"), JsValue::String(protocol.into()));
+    loc.set_property(String::from("search"), JsValue::String(search.into()));
+    loc.set_property(String::from("origin"), JsValue::String(origin.into()));
     loc.set_property(String::from("assign"), native_fn("assign", location_assign));
     loc.set_property(
         String::from("replace"),
@@ -470,13 +470,13 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
             Some(native_fn("get href", |vm, _| vm.current_this.get_property("href"))),
             Some(native_fn("set href", location_assign)),
         );
-        href_prop.value = JsValue::String(href);
+        href_prop.value = JsValue::String(href.into());
         borrowed.properties.insert("href".into(), href_prop);
         let mut hash_prop = Property::accessor(
             Some(native_fn("get hash", |vm, _| vm.current_this.get_property("hash"))),
             Some(native_fn("set hash", location_set_hash)),
         );
-        hash_prop.value = JsValue::String(hash);
+        hash_prop.value = JsValue::String(hash.into());
         borrowed.properties.insert("hash".into(), hash_prop);
     }
     obj.set(String::from("location"), loc);
@@ -521,7 +521,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     obj.set(String::from("hidden"), JsValue::Bool(false));
     obj.set(
         String::from("visibilityState"),
-        JsValue::String(String::from("visible")),
+        JsValue::String(String::from("visible").into()),
     );
 
     // Install property-write hook to intercept `document.cookie = "..."`.
@@ -541,7 +541,7 @@ fn make_font_face_set() -> JsValue {
     let mut obj = JsObject::new();
     obj.set(
         String::from("status"),
-        JsValue::String(String::from("loaded")),
+        JsValue::String(String::from("loaded").into()),
     );
     obj.set(
         String::from("ready"),
@@ -614,7 +614,7 @@ fn doc_get_title(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let value = title_element(vm, &head)
         .map(|el| element::live_descendant_text(vm, &el))
         .unwrap_or_default();
-    JsValue::String(crate::dom::normalize_title(&value))
+    JsValue::String(crate::dom::normalize_title(&value).into())
 }
 
 fn doc_set_title(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -630,7 +630,7 @@ fn doc_set_title(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         title
     });
     vm.current_this = title;
-    element::reflected_set(vm, &[JsValue::String(arg_string(args, 0))], "textContent".into());
+    element::reflected_set(vm, &[JsValue::String(arg_string(args, 0).into())], "textContent".into());
     vm.current_this = previous;
     JsValue::Undefined
 }
@@ -684,7 +684,7 @@ pub(super) fn base_uri(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     };
     if let Some((_, href, url)) = &history.frozen_base {
         if same && href == &raw {
-            return JsValue::String(url.clone());
+            return JsValue::String(url.clone().into());
         }
     }
     let url = super::http::resolve_from_base(&fallback.to_js_string(), raw.trim());
@@ -692,8 +692,8 @@ pub(super) fn base_uri(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         history.frozen_base = None;
         return fallback;
     }
-    history.frozen_base = Some((id, raw, url.clone()));
-    JsValue::String(url)
+    history.frozen_base = Some((id, raw.into(), url.clone()));
+    JsValue::String(url.into())
 }
 
 fn doc_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -828,7 +828,7 @@ fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let el = element::make_element(vm, virtual_id);
     // Override namespace with the requested one.
     if !ns.is_empty() {
-        el.set_property(String::from("namespaceURI"), JsValue::String(ns));
+        el.set_property(String::from("namespaceURI"), JsValue::String(ns.into()));
     }
     el
 }
@@ -861,10 +861,10 @@ pub(super) fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set(String::from("nodeType"), JsValue::Number(3.0));
     obj.set(
         String::from("nodeName"),
-        JsValue::String(String::from("#text")),
+        JsValue::String(String::from("#text").into()),
     );
     obj.set("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
-    obj.set("__dom_prop_textContent".into(), JsValue::String(text));
+    obj.set("__dom_prop_textContent".into(), JsValue::String(text.into()));
     obj.set(String::from("ownerDocument"), vm.get_global("document"));
     obj.set(String::from("parentNode"), JsValue::Null);
     obj.set(String::from("nextSibling"), JsValue::Null);
@@ -903,7 +903,7 @@ fn init_fragment(vm: &mut Vm, obj: &mut JsObject) {
     obj.set(String::from("nodeType"), JsValue::Number(11.0));
     obj.set(
         String::from("nodeName"),
-        JsValue::String(String::from("#document-fragment")),
+        JsValue::String(String::from("#document-fragment").into()),
     );
     obj.set(String::from("ownerDocument"), vm.get_global("document"));
     obj.set(
@@ -984,10 +984,10 @@ pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set(String::from("nodeType"), JsValue::Number(8.0));
     obj.set(
         String::from("nodeName"),
-        JsValue::String(String::from("#comment")),
+        JsValue::String(String::from("#comment").into()),
     );
     obj.set("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
-    obj.set("__dom_prop_textContent".into(), JsValue::String(text));
+    obj.set("__dom_prop_textContent".into(), JsValue::String(text.into()));
     obj.set(String::from("ownerDocument"), vm.get_global("document"));
     obj.set(String::from("parentNode"), JsValue::Null);
     obj.set(String::from("nextSibling"), JsValue::Null);
@@ -1015,7 +1015,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         _ => "Event",
     };
     let evt = super::window::event_instance(vm, class);
-    evt.set_property(String::from("type"), JsValue::String(typ));
+    evt.set_property(String::from("type"), JsValue::String(typ.into()));
     evt.set_property(String::from("bubbles"), JsValue::Bool(false));
     evt.set_property(String::from("cancelable"), JsValue::Bool(false));
     evt.set_property(String::from("composed"), JsValue::Bool(false));
@@ -1048,7 +1048,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let bubbles = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
             let cancelable = args.get(2).map(|v| v.to_boolean()).unwrap_or(false);
             vm.current_this
-                .set_property(String::from("type"), JsValue::String(typ));
+                .set_property(String::from("type"), JsValue::String(typ.into()));
             vm.current_this
                 .set_property(String::from("bubbles"), JsValue::Bool(bubbles));
             vm.current_this
@@ -1064,7 +1064,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let cancelable = args.get(2).map(|v| v.to_boolean()).unwrap_or(false);
             let detail = args.get(3).cloned().unwrap_or(JsValue::Null);
             vm.current_this
-                .set_property(String::from("type"), JsValue::String(typ));
+                .set_property(String::from("type"), JsValue::String(typ.into()));
             vm.current_this
                 .set_property(String::from("bubbles"), JsValue::Bool(bubbles));
             vm.current_this
@@ -1335,7 +1335,7 @@ pub(super) fn frag_matches_selector(el: &JsValue, sel: &str) -> bool {
 
 /// Image constructor: `new Image()` → `document.createElement('img')`.
 pub fn native_image_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    doc_create_element(vm, &[JsValue::String(String::from("img"))])
+    doc_create_element(vm, &[JsValue::String(String::from("img").into())])
 }
 
 #[cfg(all(test, feature = "host"))]

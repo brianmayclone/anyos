@@ -22,7 +22,7 @@ fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|value| value.to_js_string())
         .unwrap_or_else(|| String::from("utf8"));
     vm.current_this
-        .set_property(String::from(ENCODING_KEY), JsValue::String(encoding));
+        .set_property(String::from(ENCODING_KEY), JsValue::String(encoding.into()));
     vm.current_this
         .set_property(String::from("write"), native_fn("write", write));
     vm.current_this
@@ -31,16 +31,16 @@ fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn write(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    JsValue::String(decode(args.first().unwrap_or(&JsValue::Undefined)))
+    JsValue::String(decode(args.first().unwrap_or(&JsValue::Undefined)).into())
 }
 
 fn end(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    JsValue::String(decode(args.first().unwrap_or(&JsValue::Undefined)))
+    JsValue::String(decode(args.first().unwrap_or(&JsValue::Undefined)).into())
 }
 
 fn decode(value: &JsValue) -> String {
     match value {
-        JsValue::String(text) => text.clone(),
+        JsValue::String(text) => text.clone().into(),
         value if super::buffer::is_buffer_like(value) => {
             String::from_utf8_lossy(&buffer_to_bytes(value)).into_owned()
         }

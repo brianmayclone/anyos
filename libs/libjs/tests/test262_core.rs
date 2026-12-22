@@ -3095,7 +3095,7 @@ fn module_native_object() {
     let ns = JsValue::new_object();
     ns.set_property(
         alloc::string::String::from("version"),
-        JsValue::String(alloc::string::String::from("1.0")),
+        JsValue::string("1.0"),
     );
     engine.register_module_object("config", ns);
     let result = engine.eval(

@@ -268,6 +268,8 @@ pub struct Compiler {
     static_super: bool,
     /// Source of the function or class compiled next.
     pending_source: SourceText,
+    /// Names used so far. All functions share one copy of each.
+    names: Table<()>,
 }
 
 impl Compiler {
@@ -288,6 +290,7 @@ impl Compiler {
             with_depth: 0,
             static_super: false,
             pending_source: SourceText::default(),
+            names: Table::new(),
         }
     }
 
@@ -332,7 +335,7 @@ impl Compiler {
     /// is popped from the stack afterwards.
     fn bind_ident(&mut self, name: &str) {
         if self.binding_is_global {
-            let ci = self.add_const(Constant::String(name.to_string()));
+            let ci = self.add_const(Constant::String(name.to_string().into()));
             self.emit(Op::StoreGlobal(ci));
             self.emit(Op::Pop);
         } else {
@@ -348,12 +351,12 @@ impl Compiler {
     /// for block scoping and TDZ).
     fn bind_ident_var(&mut self, name: &str) {
         if self.binding_is_global {
-            let ci = self.add_const(Constant::String(name.to_string()));
+            let ci = self.add_const(Constant::String(name.to_string().into()));
             self.emit(Op::StoreGlobal(ci));
             self.emit(Op::Pop);
         } else {
             if self.with_depth > 0 {
-                let ci = self.add_const(Constant::String(name.to_string()));
+                let ci = self.add_const(Constant::String(name.to_string().into()));
                 self.emit(Op::StoreName(ci));
                 self.emit(Op::Pop);
                 return;
@@ -446,7 +449,7 @@ impl Compiler {
                     let ci = self.add_const(Constant::String(name.clone()));
                     self.emit(Op::DeclareGlobal(ci));
                 } else if self.scope().resolve_local(name).is_none() {
-                    self.scope_mut().add_local(name.clone());
+                    self.scope_mut().add_local(name.clone().into());
                 }
             }
         }
@@ -887,11 +890,26 @@ impl Compiler {
         self.scope_mut().chunk.emit(op)
     }
 
-    fn add_const(&mut self, c: Constant) -> u16 {
-        let scope = self.scope_mut();
+    /// One shared copy of a name, so that lookups can compare addresses.
+    fn intern(&mut self, name: crate::text::JsStr) -> crate::text::JsStr {
+        if name.len() > 64 {
+            return name;
+        }
+        if let Some((known, _)) = self.names.get_key_value(&name) {
+            return known.clone();
+        }
+        self.names.insert_key(name.clone(), ());
+        name
+    }
+
+    fn add_const(&mut self, mut c: Constant) -> u16 {
         let Some(hash) = c.pool_hash() else {
-            return scope.chunk.add_const(c);
+            return self.scope_mut().chunk.add_const(c);
         };
+        if let Constant::String(name) = &mut c {
+            *name = self.intern(core::mem::take(name));
+        }
+        let scope = self.scope_mut();
         match scope.constants.get(&hash) {
             Some(&index) if scope.chunk.constants[index as usize].eq_value(&c) => index,
             // Different constants with one hash only miss deduplication.
@@ -1128,7 +1146,7 @@ impl Compiler {
             // still be recorded so the runtime LoadName path can see captured
             // bindings after checking the object environment first.
             let _ = self.resolve_name(name);
-            let ci = self.add_const(Constant::String(name.to_string()));
+            let ci = self.add_const(Constant::String(name.to_string().into()));
             self.emit(Op::LoadName(ci));
             return;
         }
@@ -1140,7 +1158,7 @@ impl Compiler {
                 self.emit(Op::LoadUpvalue(idx));
             }
             NameLookup::Global => {
-                let ci = self.add_const(Constant::String(name.to_string()));
+                let ci = self.add_const(Constant::String(name.to_string().into()));
                 self.emit(Op::LoadGlobal(ci));
             }
         }
@@ -1202,13 +1220,13 @@ impl Compiler {
         // Resolve even under with: closures must capture the outer binding.
         let binding = self.resolve_name(name);
         let store = if self.with_depth > 0 {
-            Op::StoreName(self.add_const(Constant::String(name.to_string())))
+            Op::StoreName(self.add_const(Constant::String(name.to_string().into())))
         } else {
             match binding {
                 NameLookup::Local(slot) => Op::StoreLocal(slot),
                 NameLookup::Upvalue(idx) => Op::StoreUpvalue(idx),
                 NameLookup::Global => {
-                    Op::StoreGlobal(self.add_const(Constant::String(name.to_string())))
+                    Op::StoreGlobal(self.add_const(Constant::String(name.to_string().into())))
                 }
             }
         };
@@ -1583,7 +1601,7 @@ impl Compiler {
                     // also updates its outer var when the declaration is reached.
                     if !self.is_strict && !*is_async && !*is_generator {
                         if self.is_global_scope() && self.top_level_bindings_global {
-                            let ci = self.add_const(Constant::String(name.clone()));
+                            let ci = self.add_const(Constant::String(name.clone().into()));
                             self.emit(Op::LoadLocal(slot));
                             self.emit(Op::StoreGlobal(ci));
                             self.emit(Op::Pop);
@@ -1599,7 +1617,7 @@ impl Compiler {
                     // At the global scope function declarations are global bindings.
                     self.pending_source = source.clone();
                     self.compile_function_gen(Some(name), params, body, *is_async, *is_generator);
-                    let ci = self.add_const(Constant::String(name.clone()));
+                    let ci = self.add_const(Constant::String(name.clone().into()));
                     self.emit(Op::StoreGlobal(ci));
                     self.emit(Op::Pop);
                 } else if self.is_global_scope() {
@@ -1627,7 +1645,7 @@ impl Compiler {
                 self.pending_source = source.clone();
                 self.compile_class(Some(name), super_class, body, true);
                 if self.is_global_scope() && self.top_level_bindings_global {
-                    let ci = self.add_const(Constant::String(name.clone()));
+                    let ci = self.add_const(Constant::String(name.clone().into()));
                     self.emit(Op::StoreGlobal(ci));
                     self.emit(Op::Pop);
                 } else {
@@ -1682,8 +1700,8 @@ impl Compiler {
                 // Import: load module from registry, bind specifiers as globals.
                 // We compile as: __import__('source') → module namespace object,
                 // then extract each specifier and bind to a global.
-                let src_ci = self.add_const(Constant::String(source.clone()));
-                let import_ci = self.add_const(Constant::String(String::from("__import__")));
+                let src_ci = self.add_const(Constant::String(source.clone().into()));
+                let import_ci = self.add_const(Constant::String(String::from("__import__").into()));
                 self.emit(Op::LoadGlobal(import_ci));
                 self.emit(Op::LoadConst(src_ci));
                 self.emit(Op::Call(1));
@@ -1692,10 +1710,10 @@ impl Compiler {
                     match spec {
                         ImportSpecifier::Default(local) => {
                             self.emit(Op::Dup);
-                            let key = self.add_const(Constant::String(String::from("default")));
+                            let key = self.add_const(Constant::String(String::from("default").into()));
                             self.emit(Op::GetPropNamed(key));
                             if self.top_level_bindings_global {
-                                let ci = self.add_const(Constant::String(local.clone()));
+                                let ci = self.add_const(Constant::String(local.clone().into()));
                                 self.emit(Op::StoreGlobal(ci));
                             } else {
                                 let slot = self
@@ -1708,10 +1726,10 @@ impl Compiler {
                         }
                         ImportSpecifier::Named { imported, local } => {
                             self.emit(Op::Dup);
-                            let key = self.add_const(Constant::String(imported.clone()));
+                            let key = self.add_const(Constant::String(imported.clone().into()));
                             self.emit(Op::GetPropNamed(key));
                             if self.top_level_bindings_global {
-                                let ci = self.add_const(Constant::String(local.clone()));
+                                let ci = self.add_const(Constant::String(local.clone().into()));
                                 self.emit(Op::StoreGlobal(ci));
                             } else {
                                 let slot = self
@@ -1725,7 +1743,7 @@ impl Compiler {
                         ImportSpecifier::Namespace(local) => {
                             self.emit(Op::Dup);
                             if self.top_level_bindings_global {
-                                let ci = self.add_const(Constant::String(local.clone()));
+                                let ci = self.add_const(Constant::String(local.clone().into()));
                                 self.emit(Op::StoreGlobal(ci));
                             } else {
                                 let slot = self
@@ -1745,10 +1763,10 @@ impl Compiler {
                     ExportDecl::Default(expr) => {
                         // export default expr → __exports__.default = expr
                         let exports_ci =
-                            self.add_const(Constant::String(String::from("__exports__")));
+                            self.add_const(Constant::String(String::from("__exports__").into()));
                         self.emit(Op::LoadGlobal(exports_ci));
                         self.compile_expr(expr);
-                        let default_ci = self.add_const(Constant::String(String::from("default")));
+                        let default_ci = self.add_const(Constant::String(String::from("default").into()));
                         self.emit(Op::SetPropNamed(default_ci));
                         self.emit(Op::Pop); // pop assigned value
                         self.emit(Op::Pop); // pop exports obj
@@ -1760,10 +1778,10 @@ impl Compiler {
                         self.compile_stmt(stmt);
                         for name in names {
                             let exports_ci =
-                                self.add_const(Constant::String(String::from("__exports__")));
+                                self.add_const(Constant::String(String::from("__exports__").into()));
                             self.emit(Op::LoadGlobal(exports_ci));
                             self.emit_load_name(&name);
-                            let prop_ci = self.add_const(Constant::String(name));
+                            let prop_ci = self.add_const(Constant::String(name.into()));
                             self.emit(Op::SetPropNamed(prop_ci));
                             self.emit(Op::Pop);
                             self.emit(Op::Pop);
@@ -1773,11 +1791,11 @@ impl Compiler {
                         // export { a, b as c } — alias existing globals into __exports__
                         for spec in specifiers {
                             let exports_ci =
-                                self.add_const(Constant::String(String::from("__exports__")));
+                                self.add_const(Constant::String(String::from("__exports__").into()));
                             self.emit(Op::LoadGlobal(exports_ci));
                             self.emit_load_name(&spec.local);
                             let exported_ci =
-                                self.add_const(Constant::String(spec.exported.clone()));
+                                self.add_const(Constant::String(spec.exported.clone().into()));
                             self.emit(Op::SetPropNamed(exported_ci));
                             self.emit(Op::Pop);
                             self.emit(Op::Pop);
@@ -1794,7 +1812,7 @@ impl Compiler {
                                 "__reexport_ns_{}",
                                 self.scope().chunk.constants.len()
                             );
-                            let tmp_ci = self.add_const(Constant::String(tmp_name.clone()));
+                            let tmp_ci = self.add_const(Constant::String(tmp_name.clone().into()));
                             let tmp_slot = if self.top_level_bindings_global {
                                 self.emit(Op::DeclareGlobal(tmp_ci));
                                 None
@@ -1802,9 +1820,9 @@ impl Compiler {
                                 Some(self.scope_mut().add_local(tmp_name.clone()))
                             };
 
-                            let src_ci = self.add_const(Constant::String(source.clone()));
+                            let src_ci = self.add_const(Constant::String(source.clone().into()));
                             let import_ci =
-                                self.add_const(Constant::String(String::from("__import__")));
+                                self.add_const(Constant::String(String::from("__import__").into()));
                             self.emit(Op::LoadGlobal(import_ci));
                             self.emit(Op::LoadConst(src_ci));
                             self.emit(Op::Call(1));
@@ -1817,17 +1835,17 @@ impl Compiler {
 
                             for spec in specifiers {
                                 let exports_ci =
-                                    self.add_const(Constant::String(String::from("__exports__")));
+                                    self.add_const(Constant::String(String::from("__exports__").into()));
                                 self.emit(Op::LoadGlobal(exports_ci));
                                 if let Some(slot) = tmp_slot {
                                     self.emit(Op::LoadLocal(slot));
                                 } else {
                                     self.emit(Op::LoadGlobal(tmp_ci));
                                 }
-                                let local_ci = self.add_const(Constant::String(spec.local.clone()));
+                                let local_ci = self.add_const(Constant::String(spec.local.clone().into()));
                                 self.emit(Op::GetPropNamed(local_ci));
                                 let exported_ci =
-                                    self.add_const(Constant::String(spec.exported.clone()));
+                                    self.add_const(Constant::String(spec.exported.clone().into()));
                                 self.emit(Op::SetPropNamed(exported_ci));
                                 self.emit(Op::Pop);
                             }
@@ -2040,7 +2058,7 @@ impl Compiler {
             self.compile_expr(key_expr);
             self.emit(Op::GetProp);
         } else {
-            let key = self.add_const(Constant::String(prop.key.clone()));
+            let key = self.add_const(Constant::String(prop.key.clone().into()));
             // The named opcode reserves #names for class-private access.
             // Destructuring always reads a public key.
             if prop.key.starts_with('#') {
@@ -2085,7 +2103,7 @@ impl Compiler {
                     // Stack: [..., src_obj] — Dup it, push excluded keys, emit ObjectRest.
                     self.emit(Op::Dup);
                     for key in &excluded_keys {
-                        let ki = self.add_const(Constant::String(key.clone()));
+                        let ki = self.add_const(Constant::String(key.clone().into()));
                         self.emit(Op::LoadConst(ki));
                     }
                     let n = excluded_keys.len() as u8;
@@ -2257,7 +2275,7 @@ impl Compiler {
                 if let Pattern::Rest(inner) = &prop.value {
                     self.emit(Op::Dup);
                     for key in &excluded_keys {
-                        let ki = self.add_const(Constant::String(key.clone()));
+                        let ki = self.add_const(Constant::String(key.clone().into()));
                         self.emit(Op::LoadConst(ki));
                     }
                     let n = excluded_keys.len() as u8;
@@ -2379,7 +2397,7 @@ impl Compiler {
                     self.emit(Op::StoreLocal(slot));
                     self.emit(Op::Pop);
                 } else {
-                    let ci = self.add_const(Constant::String(name.clone()));
+                    let ci = self.add_const(Constant::String(name.clone().into()));
                     self.emit(Op::StoreGlobal(ci));
                     self.emit(Op::Pop);
                 }
@@ -2527,7 +2545,7 @@ impl Compiler {
                     self.emit(Op::StoreLocal(local_slot));
                     self.emit(Op::Pop);
                 } else {
-                    let ci = self.add_const(Constant::String(name.clone()));
+                    let ci = self.add_const(Constant::String(name.clone().into()));
                     self.emit(Op::StoreGlobal(ci));
                     self.emit(Op::Pop);
                 }
@@ -3177,7 +3195,7 @@ impl Compiler {
             for name in hoisted.keys() {
                 // Only add if not already a local (e.g. param with the same name).
                 if self.scope().resolve_local(name).is_none() {
-                    self.scope_mut().add_local(name.clone());
+                    self.scope_mut().add_local(name.clone().into());
                 }
             }
         }
@@ -3508,13 +3526,13 @@ impl Compiler {
 
             // Set up prototype chain
             self.emit(Op::Dup);
-            let proto_idx = self.add_const(Constant::String(String::from("prototype")));
+            let proto_idx = self.add_const(Constant::String(String::from("prototype").into()));
             self.emit(Op::GetPropNamed(proto_idx)); // [..., Constructor, Constructor.prototype]
             self.emit(Op::LoadLocal(super_slot)); // [..., Constructor, Constructor.prototype, SuperClass]
-            let proto_idx2 = self.add_const(Constant::String(String::from("prototype")));
+            let proto_idx2 = self.add_const(Constant::String(String::from("prototype").into()));
             self.emit(Op::GetPropNamed(proto_idx2)); // [..., Constructor, Constructor.prototype, SuperClass.prototype]
                                                      // Set Constructor.prototype.__proto__ = SuperClass.prototype
-            let proto_key_idx = self.add_const(Constant::String(String::from("__proto__")));
+            let proto_key_idx = self.add_const(Constant::String(String::from("__proto__").into()));
             self.emit(Op::SetPropNamed(proto_key_idx)); // [..., Constructor, SuperClass.prototype]
             self.emit(Op::Pop); // [..., Constructor]
         }
@@ -3598,7 +3616,7 @@ impl Compiler {
                         if is_computed {
                             self.emit(Op::SetProp);
                         } else {
-                            let ki = self.add_const(Constant::String(fn_name.clone()));
+                            let ki = self.add_const(Constant::String(fn_name.clone().into()));
                             self.emit(Op::DefineMethod(ki));
                         }
                         self.emit(Op::Pop);
@@ -3619,7 +3637,7 @@ impl Compiler {
                         if is_computed {
                             self.emit(Op::SetProp);
                         } else {
-                            let ki = self.add_const(Constant::String(fn_name.clone()));
+                            let ki = self.add_const(Constant::String(fn_name.clone().into()));
                             self.emit(Op::SetPropNamed(ki));
                         }
                         self.emit(Op::Pop);
@@ -3637,7 +3655,7 @@ impl Compiler {
                         if is_computed {
                             self.emit(Op::DefineGetterComputed);
                         } else if let Some(ref kn) = key_name {
-                            let ki = self.add_const(Constant::String(kn.clone()));
+                            let ki = self.add_const(Constant::String(kn.clone().into()));
                             self.emit(Op::DefineGetter(ki));
                         }
                     }
@@ -3659,7 +3677,7 @@ impl Compiler {
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
-                            let ki = self.add_const(Constant::String(kn.clone()));
+                            let ki = self.add_const(Constant::String(kn.clone().into()));
                             self.emit(Op::DefineSetter(ki));
                         }
                     }
@@ -3675,7 +3693,7 @@ impl Compiler {
                         is_async,
                     } => {
                         self.emit(Op::Dup);
-                        let proto_idx = self.add_const(Constant::String(String::from("prototype")));
+                        let proto_idx = self.add_const(Constant::String(String::from("prototype").into()));
                         self.emit(Op::GetPropNamed(proto_idx));
                         // Stack: [..., Constructor, Constructor.prototype]
                         if is_computed {
@@ -3694,14 +3712,14 @@ impl Compiler {
                         if is_computed {
                             self.emit(Op::SetProp); // TODO: non-enum for computed methods
                         } else {
-                            let ki = self.add_const(Constant::String(fn_name.clone()));
+                            let ki = self.add_const(Constant::String(fn_name.clone().into()));
                             self.emit(Op::DefineMethod(ki));
                         }
                         self.emit(Op::Pop);
                     }
                     ClassMemberKind::Getter { body } => {
                         self.emit(Op::Dup);
-                        let proto_idx = self.add_const(Constant::String(String::from("prototype")));
+                        let proto_idx = self.add_const(Constant::String(String::from("prototype").into()));
                         self.emit(Op::GetPropNamed(proto_idx));
                         if is_computed {
                             let slot_name = computed_key_locals[member_idx]
@@ -3714,14 +3732,14 @@ impl Compiler {
                         if is_computed {
                             self.emit(Op::DefineGetterComputed);
                         } else if let Some(ref kn) = key_name {
-                            let ki = self.add_const(Constant::String(kn.clone()));
+                            let ki = self.add_const(Constant::String(kn.clone().into()));
                             self.emit(Op::DefineGetter(ki));
                         }
                         self.emit(Op::Pop);
                     }
                     ClassMemberKind::Setter { param, body } => {
                         self.emit(Op::Dup);
-                        let proto_idx = self.add_const(Constant::String(String::from("prototype")));
+                        let proto_idx = self.add_const(Constant::String(String::from("prototype").into()));
                         self.emit(Op::GetPropNamed(proto_idx));
                         if is_computed {
                             let slot_name = computed_key_locals[member_idx]
@@ -3739,7 +3757,7 @@ impl Compiler {
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
-                            let ki = self.add_const(Constant::String(kn.clone()));
+                            let ki = self.add_const(Constant::String(kn.clone().into()));
                             self.emit(Op::DefineSetter(ki));
                         }
                         self.emit(Op::Pop);
@@ -3765,7 +3783,7 @@ impl Compiler {
     fn emit_super_base(&mut self) {
         self.emit_load_name("$$super$$");
         if !self.static_super {
-            let prototype = self.add_const(Constant::String(String::from("prototype")));
+            let prototype = self.add_const(Constant::String(String::from("prototype").into()));
             self.emit(Op::GetPropNamed(prototype));
         }
     }
@@ -3955,14 +3973,14 @@ impl Compiler {
         parts.push(Ok(current));
 
         // Emit code: start with empty string, then + each part
-        let empty_ci = self.add_const(Constant::String(String::new()));
+        let empty_ci = self.add_const(Constant::String(String::new().into()));
         self.emit(Op::LoadConst(empty_ci));
 
         for part in &parts {
             match part {
                 Ok(text) => {
                     if !text.is_empty() {
-                        let ci = self.add_const(Constant::String(text.clone()));
+                        let ci = self.add_const(Constant::String(text.clone().into()));
                         self.emit(Op::LoadConst(ci));
                         self.emit(Op::Add);
                     }
@@ -4012,12 +4030,12 @@ impl Compiler {
         continuation: Option<(String, &[Expr])>,
     ) {
         for property in properties {
-            let key = self.add_const(Constant::String(property));
+            let key = self.add_const(Constant::String(property.into()));
             self.emit(Op::GetPropNamed(key));
         }
         if let Some((name, args)) = continuation {
             self.emit(Op::Dup);
-            let key = self.add_const(Constant::String(name));
+            let key = self.add_const(Constant::String(name.into()));
             self.emit(Op::GetPropNamed(key));
             if Self::args_have_spread(args) {
                 self.compile_args_as_array(args);
@@ -4050,7 +4068,7 @@ impl Compiler {
                 if matches!(callee, Expr::OptionalChain { .. }) {
                     skip_base = Some(self.emit(Op::JumpIfNullish(0)));
                 }
-                let key = self.add_const(Constant::String(property.clone()));
+                let key = self.add_const(Constant::String(property.clone().into()));
                 self.emit(Op::GetPropNamed(key));
                 true
             }
@@ -4112,7 +4130,7 @@ impl Compiler {
                 self.compile_expr(object);
                 self.emit(Op::Dup);
                 let skip = self.emit(Op::JumpIfNullish(0));
-                let ci = self.add_const(Constant::String(property.clone()));
+                let ci = self.add_const(Constant::String(property.clone().into()));
                 self.emit(Op::GetPropNamed(ci));
                 if Self::args_have_spread(arguments) {
                     self.compile_args_as_array(arguments);
@@ -4124,7 +4142,7 @@ impl Compiler {
                     self.emit(Op::CallMethod(arguments.len() as u8));
                 }
                 for property in properties {
-                    let ci = self.add_const(Constant::String(property));
+                    let ci = self.add_const(Constant::String(property.into()));
                     self.emit(Op::GetPropNamed(ci));
                 }
                 let end = self.emit(Op::Jump(0));
@@ -4154,7 +4172,7 @@ impl Compiler {
                     self.emit(Op::CallMethod(arguments.len() as u8));
                 }
                 for property in properties {
-                    let ci = self.add_const(Constant::String(property));
+                    let ci = self.add_const(Constant::String(property.into()));
                     self.emit(Op::GetPropNamed(ci));
                 }
                 let end = self.emit(Op::Jump(0));
@@ -4204,7 +4222,7 @@ impl Compiler {
                 self.compile_expr(object);
                 self.emit(Op::Dup);
                 let skip = self.emit(Op::JumpIfNullish(0));
-                let ci = self.add_const(Constant::String(property.clone()));
+                let ci = self.add_const(Constant::String(property.clone().into()));
                 self.emit(Op::GetPropNamed(ci));
                 if Self::args_have_spread(arguments) {
                     self.compile_args_as_array(arguments);
@@ -4216,11 +4234,11 @@ impl Compiler {
                     self.emit(Op::CallMethod(arguments.len() as u8));
                 }
                 for property in properties {
-                    let ci = self.add_const(Constant::String(property));
+                    let ci = self.add_const(Constant::String(property.into()));
                     self.emit(Op::GetPropNamed(ci));
                 }
                 self.emit(Op::Dup);
-                let ci = self.add_const(Constant::String(method.clone()));
+                let ci = self.add_const(Constant::String(method.clone().into()));
                 self.emit(Op::GetPropNamed(ci));
                 if Self::args_have_spread(method_arguments) {
                     self.compile_args_as_array(method_arguments);
@@ -4258,11 +4276,11 @@ impl Compiler {
                     self.emit(Op::CallMethod(arguments.len() as u8));
                 }
                 for property in properties {
-                    let ci = self.add_const(Constant::String(property));
+                    let ci = self.add_const(Constant::String(property.into()));
                     self.emit(Op::GetPropNamed(ci));
                 }
                 self.emit(Op::Dup);
-                let ci = self.add_const(Constant::String(method.clone()));
+                let ci = self.add_const(Constant::String(method.clone().into()));
                 self.emit(Op::GetPropNamed(ci));
                 if Self::args_have_spread(method_arguments) {
                     self.compile_args_as_array(method_arguments);
@@ -4364,7 +4382,7 @@ impl Compiler {
                 self.emit(Op::LoadConst(ci));
             }
             Expr::String(s) => {
-                let ci = self.add_const(Constant::String(s.clone()));
+                let ci = self.add_const(Constant::String(s.clone().into()));
                 self.emit(Op::LoadConst(ci));
             }
             Expr::Template(s) => {
@@ -4441,7 +4459,7 @@ impl Compiler {
                                     alloc::format!("set {}", name)
                                 };
                                 self.compile_expr_with_name(&prop.value, &accessor_name); // [obj, obj, fn]
-                                let ci = self.add_const(Constant::String(name.clone()));
+                                let ci = self.add_const(Constant::String(name.clone().into()));
                                 if prop.kind == PropKind::Get {
                                     self.emit(Op::DefineGetter(ci));
                                 } else {
@@ -4497,7 +4515,7 @@ impl Compiler {
                         // string. Use the same public write as a computed key.
                         PropKey::String(name) if name.starts_with('#') => {
                             self.emit(Op::Dup);
-                            let key = self.add_const(Constant::String(name.clone()));
+                            let key = self.add_const(Constant::String(name.clone().into()));
                             self.emit(Op::LoadConst(key));
                             self.compile_expr_with_name(&prop.value, name);
                             self.emit(Op::SetProp);
@@ -4506,7 +4524,7 @@ impl Compiler {
                         PropKey::Ident(name) | PropKey::String(name) => {
                             self.emit(Op::Dup); // [obj, obj]
                             self.compile_expr_with_name(&prop.value, name); // [obj, obj, val]
-                            let ci = self.add_const(Constant::String(name.clone()));
+                            let ci = self.add_const(Constant::String(name.clone().into()));
                             self.emit(Op::SetPropNamed(ci)); // [obj, val]
                             self.emit(Op::Pop); // [obj]
                         }
@@ -4536,12 +4554,12 @@ impl Compiler {
             } => {
                 if matches!(object.as_ref(), Expr::Ident(n) if n == "super") {
                     self.emit_super_base();
-                    let ci = self.add_const(Constant::String(property.clone()));
+                    let ci = self.add_const(Constant::String(property.clone().into()));
                     self.emit(Op::LoadConst(ci));
                     self.emit(Op::GetSuperProp);
                 } else {
                     self.compile_expr(object);
-                    let ci = self.add_const(Constant::String(property.clone()));
+                    let ci = self.add_const(Constant::String(property.clone().into()));
                     self.emit(Op::GetPropNamed(ci));
                 }
             }
@@ -4607,7 +4625,7 @@ impl Compiler {
                         self.compile_expr(object);
                         self.emit(Op::Dup);
                         let skip = self.emit(Op::JumpIfNullish(0));
-                        let ci = self.add_const(Constant::String(property.clone()));
+                        let ci = self.add_const(Constant::String(property.clone().into()));
                         self.emit(Op::GetPropNamed(ci));
                         if Self::args_have_spread(arguments) {
                             self.compile_args_as_array(arguments);
@@ -4653,7 +4671,7 @@ impl Compiler {
                         // Stack: [..., this_obj, method_fn, arg1, ..., argN]
                         let receiver = self.scope().chunk.code.len();
                         self.compile_expr(object); // push this
-                        let ci = self.add_const(Constant::String(property.clone()));
+                        let ci = self.add_const(Constant::String(property.clone().into()));
                         if matches!(property.as_str(), "charCodeAt" | "slice")
                             && self.scope().chunk.code.len() == receiver + 1
                             && !Self::args_have_spread(arguments)
@@ -4930,7 +4948,7 @@ impl Compiler {
                 // typeof on an unresolvable global must return "undefined", not throw.
                 if let Expr::Ident(name) = inner.as_ref() {
                     if self.with_depth > 0 {
-                        let ci = self.add_const(Constant::String(name.to_string()));
+                        let ci = self.add_const(Constant::String(name.to_string().into()));
                         self.emit(Op::LoadNameSafe(ci));
                     } else {
                         match self.resolve_name(name) {
@@ -4941,7 +4959,7 @@ impl Compiler {
                                 self.emit(Op::LoadUpvalue(idx));
                             }
                             NameLookup::Global => {
-                                let ci = self.add_const(Constant::String(name.to_string()));
+                                let ci = self.add_const(Constant::String(name.to_string().into()));
                                 self.emit(Op::LoadGlobalSafe(ci));
                             }
                         }
@@ -4961,7 +4979,7 @@ impl Compiler {
                         object, property, ..
                     } => {
                         self.compile_expr(object);
-                        let ci = self.add_const(Constant::String(property.clone()));
+                        let ci = self.add_const(Constant::String(property.clone().into()));
                         self.emit(Op::LoadConst(ci));
                         self.emit(Op::Delete);
                     }
@@ -4979,7 +4997,7 @@ impl Compiler {
                     }
                     Expr::Ident(ref name) if self.with_depth > 0 => {
                         // Inside `with`: delete from with-scope or global scope.
-                        let ci = self.add_const(Constant::String(name.clone()));
+                        let ci = self.add_const(Constant::String(name.clone().into()));
                         self.emit(Op::DeleteName(ci));
                     }
                     _ => {
@@ -5016,7 +5034,7 @@ impl Compiler {
             Expr::OptionalChain { object, property } => {
                 self.compile_expr(object);
                 let skip = self.emit(Op::JumpIfNullish(0));
-                let ci = self.add_const(Constant::String(property.clone()));
+                let ci = self.add_const(Constant::String(property.clone().into()));
                 self.emit(Op::GetPropNamed(ci));
                 let end = self.emit(Op::Jump(0));
                 self.patch_jump(skip);
@@ -5101,7 +5119,7 @@ impl Compiler {
                     Expr::Member { object, property, .. } => {
                         self.compile_expr(object);
                         self.emit(Op::Dup);
-                        let key = self.add_const(Constant::String(property.clone()));
+                        let key = self.add_const(Constant::String(property.clone().into()));
                         self.emit(Op::GetPropNamed(key));
                         true
                     }
@@ -5124,12 +5142,12 @@ impl Compiler {
                 let cooked = static_parts.iter().map(|part| {
                     let source = format!("`{}`", part);
                     match Lexer::new(&source).next_token().kind {
-                        crate::token::TokenKind::Template(s, _) => JsValue::String(s),
+                        crate::token::TokenKind::Template(s, _) => JsValue::String(s.into()),
                         _ => JsValue::Undefined,
                     }
                 }).collect();
                 let strings = JsValue::new_array(cooked);
-                let raw = JsValue::new_array(static_parts.into_iter().map(JsValue::String).collect());
+                let raw = JsValue::new_array(static_parts.into_iter().map(JsValue::string).collect());
                 crate::vm::native_object::freeze_value(Some(&raw));
                 if let JsValue::Array(a) = &strings {
                     let mut prop = Property::hidden(raw);
@@ -5156,8 +5174,8 @@ impl Compiler {
                 self.emit(if method { Op::CallMethod(argc as u8) } else { Op::Call(argc as u8) });
             }
             Expr::RegExp { pattern, flags } => {
-                let pi = self.add_const(Constant::String(pattern.clone()));
-                let fi = self.add_const(Constant::String(flags.clone()));
+                let pi = self.add_const(Constant::String(pattern.clone().into()));
+                let fi = self.add_const(Constant::String(flags.clone().into()));
                 self.emit(Op::NewRegExp(pi, fi));
             }
             Expr::NewTarget => {
@@ -5245,7 +5263,7 @@ impl Compiler {
                     self.emit(Op::StoreLocal(obj_slot));
                     self.emit(Op::Pop);
                     self.emit(Op::LoadLocal(obj_slot));
-                    let ci = self.add_const(Constant::String(property.clone()));
+                    let ci = self.add_const(Constant::String(property.clone().into()));
                     self.emit(Op::GetPropNamed(ci)); // [old_val]
                     if matches!(op, AssignOp::AndAssign | AssignOp::OrAssign) {
                         self.emit(Op::Dup); // preserve old_val for the short-circuit result
@@ -5254,7 +5272,7 @@ impl Compiler {
                     self.emit(Op::Pop); // discard old_val before evaluating RHS
                     self.emit(Op::LoadLocal(obj_slot));
                     self.compile_expr(right); // [obj, new_val]
-                    let ci2 = self.add_const(Constant::String(property.clone()));
+                    let ci2 = self.add_const(Constant::String(property.clone().into()));
                     self.emit(Op::SetPropNamed(ci2)); // [new_val]
                     let done = self.emit(Op::Jump(0));
                     self.patch_jump(skip);
@@ -5263,16 +5281,16 @@ impl Compiler {
                 } else if *op != AssignOp::Assign {
                     self.compile_expr(object);
                     self.emit(Op::Dup);
-                    let ci = self.add_const(Constant::String(property.clone()));
+                    let ci = self.add_const(Constant::String(property.clone().into()));
                     self.emit(Op::GetPropNamed(ci));
                     self.compile_expr(right);
                     self.emit_compound_op(op);
-                    let ci2 = self.add_const(Constant::String(property.clone()));
+                    let ci2 = self.add_const(Constant::String(property.clone().into()));
                     self.emit(Op::SetPropNamed(ci2));
                 } else {
                     self.compile_expr(object);
                     self.compile_expr(right);
-                    let ci = self.add_const(Constant::String(property.clone()));
+                    let ci = self.add_const(Constant::String(property.clone().into()));
                     self.emit(Op::SetPropNamed(ci));
                 }
             }
@@ -5476,7 +5494,7 @@ impl Compiler {
                         continue;
                     }
                     self.emit(Op::Dup);
-                    let ci = self.add_const(Constant::String(key_name));
+                    let ci = self.add_const(Constant::String(key_name.into()));
                     self.emit(Op::GetPropNamed(ci));
                     // Check if value has a default (prop.value is Assign expr)
                     if let Expr::Assign {
@@ -5507,7 +5525,7 @@ impl Compiler {
                     if let Some(target) = rest_target {
                         self.emit(Op::Dup);
                         for key in &excluded_keys {
-                            let ki = self.add_const(Constant::String(key.clone()));
+                            let ki = self.add_const(Constant::String(key.clone().into()));
                             self.emit(Op::LoadConst(ki));
                         }
                         let n = excluded_keys.len() as u8;
@@ -5546,7 +5564,7 @@ impl Compiler {
                 self.emit(Op::Pop); // StoreLocal peeks, pop value
                 self.compile_expr(object); // [obj]
                 self.emit(Op::LoadLocal(tmp)); // [obj, value]
-                let ci = self.add_const(Constant::String(property.clone()));
+                let ci = self.add_const(Constant::String(property.clone().into()));
                 self.emit(Op::SetPropNamed(ci)); // [value]
                 self.emit(Op::Pop); // pop result
             }
@@ -5681,7 +5699,7 @@ impl Compiler {
                         continue;
                     }
                     self.emit(Op::Dup);
-                    let ci = self.add_const(Constant::String(key_name));
+                    let ci = self.add_const(Constant::String(key_name.into()));
                     self.emit(Op::GetPropNamed(ci));
                     if let Expr::Assign {
                         op: AssignOp::Assign,
@@ -5709,7 +5727,7 @@ impl Compiler {
                     if let Some(prop) = props.get(rest_idx) {
                         self.emit(Op::Dup);
                         for key in &excluded_keys {
-                            let ki = self.add_const(Constant::String(key.clone()));
+                            let ki = self.add_const(Constant::String(key.clone().into()));
                             self.emit(Op::LoadConst(ki));
                         }
                         let n = excluded_keys.len() as u8;
@@ -5779,7 +5797,7 @@ impl Compiler {
                     return;
                 }
                 let (load, store) = if self.with_depth > 0 {
-                    let ci = self.add_const(Constant::String(name.clone()));
+                    let ci = self.add_const(Constant::String(name.clone().into()));
                     (Op::LoadName(ci), Op::StoreName(ci))
                 } else {
                     match self.resolve_name(name) {
@@ -5794,7 +5812,7 @@ impl Compiler {
                         NameLookup::Local(slot) => (Op::LoadLocal(slot), Op::StoreLocal(slot)),
                         NameLookup::Upvalue(slot) => (Op::LoadUpvalue(slot), Op::StoreUpvalue(slot)),
                         NameLookup::Global => {
-                            let ci = self.add_const(Constant::String(name.clone()));
+                            let ci = self.add_const(Constant::String(name.clone().into()));
                             (Op::LoadGlobal(ci), Op::StoreGlobal(ci))
                         }
                     }
@@ -5805,7 +5823,7 @@ impl Compiler {
             Expr::Member { object, property, .. } => {
                 self.compile_expr(object);
                 self.emit(Op::Dup);
-                let ci = self.add_const(Constant::String(property.clone()));
+                let ci = self.add_const(Constant::String(property.clone().into()));
                 self.emit(Op::GetPropNamed(ci));
                 (Op::SetPropNamed(ci), 1)
             }
@@ -5890,9 +5908,9 @@ impl Compiler {
     /// Emit bytecode that creates and throws a SyntaxError.
     fn emit_throw_syntax_error(&mut self, msg: &str) {
         // Build: throw new SyntaxError("<msg>")
-        let se_idx = self.add_const(Constant::String(String::from("SyntaxError")));
+        let se_idx = self.add_const(Constant::String(String::from("SyntaxError").into()));
         self.emit(Op::LoadGlobal(se_idx));
-        let msg_idx = self.add_const(Constant::String(String::from(msg)));
+        let msg_idx = self.add_const(Constant::String(String::from(msg).into()));
         self.emit(Op::LoadConst(msg_idx));
         self.emit(Op::New(1));
         self.emit(Op::Throw);

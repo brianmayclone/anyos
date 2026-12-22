@@ -144,7 +144,7 @@ fn read_file_sync(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     };
     match anyos_std::fs::read_to_string(&path) {
-        Ok(data) => JsValue::String(data),
+        Ok(data) => JsValue::String(data.into()),
         Err(_) => {
             vm.pending_exception = Some(vm.make_type_error(&format!("ENOENT: {}", path)));
             JsValue::Undefined
@@ -218,7 +218,7 @@ fn readdir_sync(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             if with_file_types {
                 entries.push(make_dirent(String::from(name), entry_type));
             } else {
-                entries.push(JsValue::String(String::from(name)));
+                entries.push(JsValue::String(String::from(name).into()));
             }
         }
     }
@@ -314,7 +314,7 @@ fn stat_is_symlink(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn make_dirent(name: String, entry_type: u32) -> JsValue {
     let mut out = JsObject::new();
-    out.set(String::from("name"), JsValue::String(name));
+    out.set(String::from("name"), JsValue::String(name.into()));
     out.set(String::from("isFile"), native_fn("isFile", dirent_is_file));
     out.set(
         String::from("isDirectory"),

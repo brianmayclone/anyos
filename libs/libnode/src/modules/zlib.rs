@@ -241,7 +241,7 @@ fn create_transform(op: &str) -> JsValue {
     let stream = super::stream::make_passthrough_stream();
     stream.set_property(
         String::from(STREAM_OP_KEY),
-        JsValue::String(String::from(op)),
+        JsValue::String(String::from(op).into()),
     );
     stream.set_property(
         String::from(STREAM_CHUNKS_KEY),
@@ -326,7 +326,7 @@ fn emit(vm: &mut Vm, event: &str, args: &[JsValue]) {
     let emit = vm.current_this.get_property("emit");
     if matches!(emit, JsValue::Function(_)) {
         let mut call_args = Vec::with_capacity(args.len() + 1);
-        call_args.push(JsValue::String(String::from(event)));
+        call_args.push(JsValue::String(String::from(event).into()));
         call_args.extend_from_slice(args);
         vm.call_value(&emit, &call_args, vm.current_this.clone());
     }
@@ -350,14 +350,14 @@ fn result_value(result: Option<Vec<u8>>) -> JsValue {
 
 fn zlib_error() -> JsValue {
     let error = JsValue::new_object();
-    error.set_property(String::from("name"), JsValue::String(String::from("Error")));
+    error.set_property(String::from("name"), JsValue::String(String::from("Error").into()));
     error.set_property(
         String::from("message"),
-        JsValue::String(String::from("incorrect header check")),
+        JsValue::String(String::from("incorrect header check").into()),
     );
     error.set_property(
         String::from("code"),
-        JsValue::String(String::from("Z_DATA_ERROR")),
+        JsValue::String(String::from("Z_DATA_ERROR").into()),
     );
     error
 }

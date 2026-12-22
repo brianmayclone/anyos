@@ -22,11 +22,11 @@ pub fn module() -> JsValue {
     module.set(String::from("client"), native_fn("client", create_client));
     module.set(
         String::from("SCOPE_SYSTEM"),
-        JsValue::String(String::from("system")),
+        JsValue::String(String::from("system").into()),
     );
     module.set(
         String::from("SCOPE_USER"),
-        JsValue::String(String::from("user")),
+        JsValue::String(String::from("user").into()),
     );
     object(module)
 }
@@ -79,13 +79,13 @@ fn create_client(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     install_methods(&mut client);
     client.set_hidden(
         String::from(CLIENT_NAME_KEY),
-        JsValue::String(config.client_name),
+        JsValue::String(config.client_name.into()),
     );
     client.set_hidden(
         String::from(TARGET_SCOPE_KEY),
         JsValue::String(match config.target {
-            ConfTarget::Scope(RegistryScope::System) => String::from("system"),
-            ConfTarget::Scope(RegistryScope::User) | ConfTarget::User(_) => String::from("user"),
+            ConfTarget::Scope(RegistryScope::System) => String::from("system").into(),
+            ConfTarget::Scope(RegistryScope::User) | ConfTarget::User(_) => String::from("user").into(),
         }),
     );
     if let ConfTarget::User(uid) = config.target {
@@ -198,7 +198,7 @@ fn get_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn get_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     get_item_value(vm, args, |value| {
-        JsValue::String(conf_value_to_string(&value))
+        JsValue::String(conf_value_to_string(&value).into())
     })
 }
 
@@ -393,7 +393,7 @@ impl ClientConfig {
 
 fn js_to_conf_value(value: &JsValue) -> Option<ConfValue> {
     match value {
-        JsValue::String(value) => Some(ConfValue::String(value.clone())),
+        JsValue::String(value) => Some(ConfValue::String(value.clone().into())),
         JsValue::Bool(value) => Some(ConfValue::Bool(*value)),
         JsValue::Number(value) if is_i64_number(*value) => Some(ConfValue::Int(*value as i64)),
         JsValue::BigInt(value) => Some(ConfValue::Int(value.to_f64() as i64)),
@@ -410,16 +410,16 @@ fn item_to_js(item: ConfItem) -> JsValue {
     out.set(
         String::from("scope"),
         JsValue::String(match item.scope {
-            RegistryScope::System => String::from("system"),
-            RegistryScope::User => String::from("user"),
+            RegistryScope::System => String::from("system").into(),
+            RegistryScope::User => String::from("user").into(),
         }),
     );
-    out.set(String::from("path"), JsValue::String(item.path));
+    out.set(String::from("path"), JsValue::String(item.path.into()));
     out.set(
         String::from("kind"),
         JsValue::String(match item.kind {
-            NodeKind::Directory => String::from("dir"),
-            NodeKind::Value => String::from("value"),
+            NodeKind::Directory => String::from("dir").into(),
+            NodeKind::Value => String::from("value").into(),
         }),
     );
     let value_type = item
@@ -428,7 +428,7 @@ fn item_to_js(item: ConfItem) -> JsValue {
         .map(conf_value_type)
         .unwrap_or("none")
         .to_string();
-    out.set(String::from("type"), JsValue::String(value_type));
+    out.set(String::from("type"), JsValue::String(value_type.into()));
     out.set(
         String::from("value"),
         item.value
@@ -457,19 +457,19 @@ fn audit_entry_to_js(entry: ConfAuditEntry) -> JsValue {
         String::from("ownerUid"),
         JsValue::Number(entry.owner_uid as f64),
     );
-    out.set(String::from("actorName"), JsValue::String(entry.actor_name));
+    out.set(String::from("actorName"), JsValue::String(entry.actor_name.into()));
     out.set(String::from("tid"), JsValue::Number(entry.tid as f64));
-    out.set(String::from("action"), JsValue::String(entry.action));
+    out.set(String::from("action"), JsValue::String(entry.action.into()));
     out.set(
         String::from("scope"),
         JsValue::String(match entry.scope {
-            RegistryScope::System => String::from("system"),
-            RegistryScope::User => String::from("user"),
+            RegistryScope::System => String::from("system").into(),
+            RegistryScope::User => String::from("user").into(),
         }),
     );
-    out.set(String::from("path"), JsValue::String(entry.path));
-    out.set(String::from("status"), JsValue::String(entry.status));
-    out.set(String::from("detail"), JsValue::String(entry.detail));
+    out.set(String::from("path"), JsValue::String(entry.path.into()));
+    out.set(String::from("status"), JsValue::String(entry.status.into()));
+    out.set(String::from("detail"), JsValue::String(entry.detail.into()));
     out.set(
         String::from("version"),
         JsValue::Number(entry.version as f64),
@@ -480,7 +480,7 @@ fn audit_entry_to_js(entry: ConfAuditEntry) -> JsValue {
 
 fn value_to_js(value: &ConfValue) -> JsValue {
     match value {
-        ConfValue::String(value) | ConfValue::ExternalRef(value) => JsValue::String(value.clone()),
+        ConfValue::String(value) | ConfValue::ExternalRef(value) => JsValue::String(value.clone().into()),
         ConfValue::Int(value) => JsValue::Number(*value as f64),
         ConfValue::Bool(value) => JsValue::Bool(*value),
     }

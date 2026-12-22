@@ -66,7 +66,7 @@ fn supported_locales(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
         if matches!(lang, "en" | "fr" | "es" | "de") && seen.insert(canonical.clone()) {
-            out.push(JsValue::String(canonical));
+            out.push(JsValue::String(canonical.into()));
         }
     }
     JsValue::new_array(out)
@@ -75,8 +75,8 @@ fn supported_locales(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn locale_name(args: &[JsValue]) -> &'static str {
     let locale = match args.first() {
         Some(JsValue::String(value)) => value.clone(),
-        Some(JsValue::Array(list)) => list.borrow().get(0).to_js_string(),
-        _ => String::new(),
+        Some(JsValue::Array(list)) => list.borrow().get(0).to_js_string().into(),
+        _ => String::new().into(),
     };
     match locale
         .split('-')
@@ -101,7 +101,7 @@ fn number_settings(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let style = match options.get_property("style") {
         JsValue::String(value) => value,
-        _ => String::from("decimal"),
+        _ => String::from("decimal").into(),
     };
     if !matches!(style.as_str(), "decimal" | "percent") {
         vm.throw_native(vm.make_range_error("Unsupported NumberFormat style"));
@@ -238,7 +238,7 @@ fn render_number(options: &JsValue, mut value: f64) -> JsValue {
         }
         out.push('%');
     }
-    JsValue::String(out)
+    JsValue::String(out.into())
 }
 
 #[cfg(test)]
@@ -323,7 +323,7 @@ fn date_time_format(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
         has_fields = true;
-        settings.set_property(key.into(), JsValue::String(format));
+        settings.set_property(key.into(), JsValue::String(format.into()));
     }
     if !has_fields {
         for key in ["year", "month", "day"] {
@@ -365,7 +365,7 @@ fn date_time_format(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 let copy = JsValue::new_object();
                 if let JsValue::Object(settings) = &vm.current_this {
                     for (key, attr) in &settings.borrow().properties {
-                        copy.set_property(key.clone(), attr.value.clone());
+                        copy.set_property(key.clone().into(), attr.value.clone());
                     }
                 }
                 copy
@@ -460,7 +460,7 @@ fn format_date(vm: &mut Vm, args: &[JsValue], as_parts: bool) -> JsValue {
     if as_parts {
         JsValue::new_array(parts)
     } else {
-        JsValue::String(text)
+        JsValue::String(text.into())
     }
 }
 

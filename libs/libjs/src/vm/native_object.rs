@@ -45,7 +45,7 @@ fn string_exotic_own_property_descriptor(s: &str, key: &str) -> Option<Property>
             buf.push(ch);
             return Some(Property {
                 order: 0,
-                value: JsValue::String(buf),
+                value: JsValue::String(buf.into()),
                 writable: false,
                 enumerable: true,
                 configurable: false,
@@ -59,7 +59,7 @@ fn string_exotic_own_property_descriptor(s: &str, key: &str) -> Option<Property>
 
 fn boxed_string_value(obj: &JsObject) -> Option<String> {
     match obj.primitive_value.as_deref() {
-        Some(JsValue::String(s)) => Some(s.clone()),
+        Some(JsValue::String(s)) => Some(s.clone().into()),
         _ => None,
     }
 }
@@ -110,8 +110,8 @@ pub(super) fn function_has_own(func: &JsFunction, key: &str) -> bool {
     builtin && !function_builtin_deleted(func, key)
 }
 
-fn function_public_own_prop_names(func: &JsFunction) -> Vec<String> {
-    let mut keys: Vec<String> = func
+fn function_public_own_prop_names(func: &JsFunction) -> Vec<JsStr> {
+    let mut keys: Vec<JsStr> = func
         .own_props
         .keys()
         .filter(|k| !is_function_hidden_prop_key(k))
@@ -123,7 +123,7 @@ fn function_public_own_prop_names(func: &JsFunction) -> Vec<String> {
             .or_else(|| raw.strip_prefix("__set_"))
         {
             if !keys.iter().any(|k| k == name) {
-                keys.push(String::from(name));
+                keys.push(String::from(name).into());
             }
         }
     }
@@ -200,8 +200,8 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                     value: func
                         .name
                         .as_ref()
-                        .map(|n| JsValue::String(n.clone()))
-                        .unwrap_or(JsValue::String(String::new())),
+                        .map(|n| JsValue::String(n.clone().into()))
+                        .unwrap_or(JsValue::String(String::new().into())),
                     writable: false,
                     enumerable: false,
                     configurable: true,
@@ -248,7 +248,7 @@ fn to_property_key(vm: &mut Vm, val: &JsValue) -> Option<String> {
         return None;
     }
     Some(match key_val {
-        JsValue::String(s) => s,
+        JsValue::String(s) => s.into(),
         other => other.to_js_string(),
     })
 }
@@ -339,10 +339,10 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     // §20.1.3.6 step 1–2: Null/Undefined receivers have fixed strings.
     let this = vm.current_this.clone();
     if matches!(this, JsValue::Null) {
-        return JsValue::String(String::from("[object Null]"));
+        return JsValue::String(String::from("[object Null]").into());
     }
     if matches!(this, JsValue::Undefined) {
-        return JsValue::String(String::from("[object Undefined]"));
+        return JsValue::String(String::from("[object Undefined]").into());
     }
     // Determine the builtin tag (step 4–14) before consulting @@toStringTag,
     // so that an accessor on @@toStringTag still overrides it (step 16–17).
@@ -388,9 +388,9 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let kind = if let JsValue::String(tag) = tag_value {
         tag
     } else {
-        String::from(builtin_tag)
+        String::from(builtin_tag).into()
     };
-    JsValue::String(alloc::format!("[object {}]", kind))
+    JsValue::String(alloc::format!("[object {}]", kind).into())
 }
 
 pub fn object_value_of(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -476,7 +476,7 @@ pub fn object_keys_method(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
                 .borrow()
                 .keys()
                 .into_iter()
-                .map(JsValue::String)
+                .map(JsValue::string)
                 .collect();
             JsValue::new_array(keys)
         }
@@ -505,7 +505,7 @@ pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 if vm.pending_exception.is_some() {
                     return JsValue::Undefined;
                 }
-                let key = JsValue::String(key);
+                let key = JsValue::String(key.into());
                 if !super::is_symbol_value(&key) && desc.get_property("enumerable").to_boolean() {
                     keys.push(key);
                 }
@@ -517,7 +517,7 @@ pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .borrow()
                 .keys()
                 .into_iter()
-                .map(JsValue::String)
+                .map(JsValue::string)
                 .collect();
             JsValue::new_array(keys)
         }
@@ -526,7 +526,7 @@ pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let keys: Vec<JsValue> = a
                 .elements
                 .keys()
-                .map(|&i| JsValue::String(format_usize(i)))
+                .map(|&i| JsValue::String(format_usize(i).into()))
                 .collect();
             JsValue::new_array(keys)
         }
@@ -535,7 +535,7 @@ pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let keys: Vec<JsValue> = function_public_own_prop_names(&func)
                 .into_iter()
                 .filter(|key| function_descriptor_flag(&func, key, "enumerable", true))
-                .map(JsValue::String)
+                .map(JsValue::string)
                 .filter(|key| !super::is_symbol_value(key))
                 .collect();
             JsValue::new_array(keys)
@@ -557,7 +557,7 @@ pub fn object_values(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(JsValue::Array(arr)) => {
             let a = arr.borrow();
             let mut vals = a.values_vec();
-            let prop_keys: Vec<String> = a
+            let prop_keys: Vec<JsStr> = a
                 .properties
                 .keys()
                 .filter(|k| k.parse::<usize>().is_err())
@@ -570,7 +570,7 @@ pub fn object_values(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::new_array(vals)
         }
         Some(JsValue::Function(func)) => {
-            let keys: Vec<String> = func
+            let keys: Vec<JsStr> = func
                 .borrow()
                 .own_props
                 .keys()
@@ -595,7 +595,7 @@ pub fn object_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .into_iter()
                 .map(|k| {
                     let v = vm.get_property_invoking_getter(args.first().unwrap(), &k);
-                    JsValue::new_array(alloc::vec![JsValue::String(k), v])
+                    JsValue::new_array(alloc::vec![JsValue::String(k.into()), v])
                 })
                 .collect();
             JsValue::new_array(entries)
@@ -606,10 +606,10 @@ pub fn object_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .elements
                 .iter()
                 .map(|(i, v)| {
-                    JsValue::new_array(alloc::vec![JsValue::String(format_usize(*i)), v.clone()])
+                    JsValue::new_array(alloc::vec![JsValue::String(format_usize(*i).into()), v.clone()])
                 })
                 .collect();
-            let prop_keys: Vec<String> = a
+            let prop_keys: Vec<JsStr> = a
                 .properties
                 .keys()
                 .filter(|k| k.parse::<usize>().is_err())
@@ -618,12 +618,12 @@ pub fn object_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             drop(a);
             for key in prop_keys {
                 let v = vm.get_property_invoking_getter(args.first().unwrap(), &key);
-                entries.push(JsValue::new_array(alloc::vec![JsValue::String(key), v]));
+                entries.push(JsValue::new_array(alloc::vec![JsValue::String(key.into()), v]));
             }
             JsValue::new_array(entries)
         }
         Some(JsValue::Function(func)) => {
-            let keys: Vec<String> = func
+            let keys: Vec<JsStr> = func
                 .borrow()
                 .own_props
                 .keys()
@@ -634,7 +634,7 @@ pub fn object_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .into_iter()
                 .map(|k| {
                     let v = vm.get_property_invoking_getter(args.first().unwrap(), &k);
-                    JsValue::new_array(alloc::vec![JsValue::String(k), v])
+                    JsValue::new_array(alloc::vec![JsValue::String(k.into()), v])
                 })
                 .collect();
             JsValue::new_array(entries)
@@ -646,11 +646,11 @@ pub fn object_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     for source in args.iter().skip(1) {
-        let keys: Vec<String> = match source {
+        let keys: Vec<JsStr> = match source {
             JsValue::Object(src) => src.borrow().keys(),
             JsValue::Array(arr) => {
                 let a = arr.borrow();
-                let mut keys: Vec<String> = a.elements.keys().map(|&i| format_usize(i)).collect();
+                let mut keys: Vec<JsStr> = a.elements.keys().map(|&i| format_usize(i).into()).collect();
                 keys.extend(
                     a.properties
                         .keys()
@@ -670,7 +670,7 @@ pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         };
         for key in keys {
             let value = vm.get_property_invoking_getter(source, &key);
-            target.set_property(key, value);
+            target.set_property(key.into(), value);
         }
     }
     target
@@ -685,7 +685,7 @@ pub(crate) fn freeze_value(value: Option<&JsValue>) {
     match value {
         Some(JsValue::Object(obj)) => {
             let mut o = obj.borrow_mut();
-            let keys: Vec<String> = o.properties.keys().cloned().collect();
+            let keys: Vec<JsStr> = o.properties.keys().cloned().collect();
             for key in keys {
                 if let Some(prop) = o.properties.get_mut(&key) {
                     if !prop.is_accessor() {
@@ -1194,15 +1194,15 @@ pub fn object_get_own_property_names(_vm: &mut Vm, args: &[JsValue]) -> JsValue 
             let mut keys: Vec<JsValue> = Vec::new();
             if let Some(s) = boxed_string_value(&o) {
                 for i in 0..s.chars().count() {
-                    keys.push(JsValue::String(format_usize(i)));
+                    keys.push(JsValue::String(format_usize(i).into()));
                 }
-                keys.push(JsValue::String(String::from("length")));
+                keys.push(JsValue::String(String::from("length").into()));
             }
             keys.extend(
                 o.own_property_names()
                     .into_iter()
                     .filter(|k| !(k == "length" && boxed_string_value(&o).is_some()))
-                    .map(JsValue::String),
+                    .map(JsValue::string),
             );
             JsValue::new_array(keys)
         }
@@ -1211,7 +1211,7 @@ pub fn object_get_own_property_names(_vm: &mut Vm, args: &[JsValue]) -> JsValue 
             let mut keys: Vec<JsValue> = a
                 .elements
                 .keys()
-                .map(|&i| JsValue::String(format_usize(i)))
+                .map(|&i| JsValue::String(format_usize(i).into()))
                 .collect();
             // Also include non-numeric property names
             for key in a.properties.keys() {
@@ -1219,33 +1219,33 @@ pub fn object_get_own_property_names(_vm: &mut Vm, args: &[JsValue]) -> JsValue 
                     keys.push(JsValue::String(key.clone()));
                 }
             }
-            keys.push(JsValue::String(String::from("length")));
+            keys.push(JsValue::String(String::from("length").into()));
             JsValue::new_array(keys)
         }
         Some(JsValue::Function(f)) => {
             let func = f.borrow();
             let mut keys: Vec<JsValue> = Vec::new();
             if !function_builtin_deleted(&func, "length") {
-                keys.push(JsValue::String(String::from("length")));
+                keys.push(JsValue::String(String::from("length").into()));
             }
             if !function_builtin_deleted(&func, "name") {
-                keys.push(JsValue::String(String::from("name")));
+                keys.push(JsValue::String(String::from("name").into()));
             }
             if !func.kind.is_arrow() && !function_builtin_deleted(&func, "prototype") {
-                keys.push(JsValue::String(String::from("prototype")));
+                keys.push(JsValue::String(String::from("prototype").into()));
             }
             for k in function_public_own_prop_names(&func) {
                 if k != "length" && k != "name" && k != "prototype" {
-                    keys.push(JsValue::String(k));
+                    keys.push(JsValue::String(k.into()));
                 }
             }
             JsValue::new_array(keys)
         }
         Some(JsValue::String(s)) => {
             let mut keys: Vec<JsValue> = (0..s.chars().count())
-                .map(|i| JsValue::String(format_usize(i)))
+                .map(|i| JsValue::String(format_usize(i).into()))
                 .collect();
-            keys.push(JsValue::String(String::from("length")));
+            keys.push(JsValue::String(String::from("length").into()));
             JsValue::new_array(keys)
         }
         _ => JsValue::new_array(Vec::new()),
@@ -1357,8 +1357,8 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
             let name_val = func
                 .name
                 .as_ref()
-                .map(|n| JsValue::String(n.clone()))
-                .unwrap_or(JsValue::String(String::new()));
+                .map(|n| JsValue::String(n.clone().into()))
+                .unwrap_or(JsValue::String(String::new().into()));
             prop_to_descriptor(&Property {
                 order: 0,
                 value: name_val,
@@ -1432,7 +1432,7 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
             }
             for (key, prop) in &o.properties {
                 let desc = prop_to_descriptor(prop);
-                result.set_property(key.clone(), desc);
+                result.set_property(key.clone().into(), desc);
             }
         }
         Some(JsValue::Array(arr)) => {
@@ -1443,7 +1443,7 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
             }
             for (key, prop) in &a.properties {
                 let desc = prop_to_descriptor(prop);
-                result.set_property(key.clone(), desc);
+                result.set_property(key.clone().into(), desc);
             }
             result.set_property(
                 String::from("length"),
@@ -1477,7 +1477,7 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
             }
             for key in function_public_own_prop_names(&f) {
                 let desc = fn_get_own_property_descriptor(func, &key);
-                result.set_property(key, desc);
+                result.set_property(key.into(), desc);
             }
         }
         Some(JsValue::String(s)) => {
@@ -1574,7 +1574,7 @@ pub fn object_seal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     match args.first() {
         Some(JsValue::Object(obj)) => {
             let mut o = obj.borrow_mut();
-            let keys: Vec<String> = o.properties.keys().cloned().collect();
+            let keys: Vec<JsStr> = o.properties.keys().cloned().collect();
             for key in keys {
                 if let Some(prop) = o.properties.get_mut(&key) {
                     prop.configurable = false;
@@ -1746,11 +1746,11 @@ pub fn object_define_properties(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     if let Some(JsValue::Object(descs)) = args.get(1) {
         let d = descs.borrow();
-        let keys: Vec<String> = d.keys();
+        let keys: Vec<JsStr> = d.keys();
         drop(d);
         for key in keys {
             let desc = descs.borrow().get(&key);
-            object_define_property(vm, &[target.clone(), JsValue::String(key), desc]);
+            object_define_property(vm, &[target.clone(), JsValue::String(key.into()), desc]);
         }
     }
     target
@@ -1764,7 +1764,7 @@ pub fn object_get_own_property_symbols(_vm: &mut Vm, args: &[JsValue]) -> JsValu
             let syms: Vec<JsValue> = o
                 .own_symbol_keys()
                 .into_iter()
-                .map(JsValue::String)
+                .map(JsValue::string)
                 .collect();
             JsValue::new_array(syms)
         }

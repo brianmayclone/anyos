@@ -18,24 +18,117 @@ use core::cell::RefCell;
 use core::fmt;
 
 use crate::bytecode::Chunk;
+pub use crate::text::JsStr;
 
 /// A JavaScript value.
 ///
 /// Objects, Arrays, and Functions use Rc for reference semantics:
 /// cloning a JsValue only bumps the reference count, so mutations
 /// through one handle are visible through all others.
-#[derive(Clone)]
+///
+/// The tag has the size of the payload. Values are copied constantly, and a
+/// processor can hand a value just stored to the next read only if the parts
+/// read match the parts stored.
+#[repr(u64)]
 pub enum JsValue {
     Empty,
     Undefined,
     Null,
     Bool(bool),
     Number(f64),
-    String(String),
+    String(JsStr),
     Object(Rc<RefCell<JsObject>>),
     Array(Rc<RefCell<JsArray>>),
     Function(Rc<RefCell<JsFunction>>),
-    BigInt(JsBigInt),
+    BigInt(Box<JsBigInt>),
+}
+
+type Halves = [core::mem::MaybeUninit<u64>; 2];
+const _: () = assert!(size_of::<JsValue>() == size_of::<Halves>());
+
+impl JsValue {
+    /// Numbers, booleans and the like own nothing.
+    #[inline(always)]
+    pub(crate) fn is_plain(&self) -> bool {
+        matches!(
+            self,
+            JsValue::Empty | JsValue::Undefined | JsValue::Null | JsValue::Bool(_) | JsValue::Number(_)
+        )
+    }
+
+    /// The representation, read as tag and payload.
+    #[inline(always)]
+    fn halves(&self) -> Halves {
+        let parts = self as *const Self as *const core::mem::MaybeUninit<u64>;
+        // SAFETY: `JsValue` has the size and alignment of both halves, and
+        // `MaybeUninit` permits the unused bytes of a payload. The volatile
+        // reads keep the compiler from joining them, see `JsValue`.
+        unsafe { [parts.read_volatile(), parts.add(1).read_volatile()] }
+    }
+
+    /// Append to an operand stack, storing tag and payload in place.
+    #[inline(always)]
+    pub(crate) fn push_to(self, stack: &mut Vec<JsValue>) {
+        if stack.len() == stack.capacity() {
+            stack.reserve(16);
+        }
+        let len = stack.len();
+        // SAFETY: There is room for one more value. The stack becomes the
+        // owner of what `self` owned.
+        unsafe {
+            let [tag, payload] = core::mem::transmute::<JsValue, Halves>(self);
+            let slot = stack.as_mut_ptr().add(len) as *mut core::mem::MaybeUninit<u64>;
+            slot.write_volatile(tag);
+            slot.add(1).write_volatile(payload);
+            stack.set_len(len + 1);
+        }
+    }
+
+    /// Append a copy, see `push_to`.
+    #[inline(always)]
+    pub(crate) fn push_copy(&self, stack: &mut Vec<JsValue>) {
+        if let JsValue::BigInt(_) = self {
+            stack.push(self.clone());
+            return;
+        }
+        self.retain();
+        if stack.len() == stack.capacity() {
+            stack.reserve(16);
+        }
+        let len = stack.len();
+        // SAFETY: As in `push_to`; `retain` counted the new reference.
+        unsafe {
+            let [tag, payload] = self.halves();
+            let slot = stack.as_mut_ptr().add(len) as *mut core::mem::MaybeUninit<u64>;
+            slot.write_volatile(tag);
+            slot.add(1).write_volatile(payload);
+            stack.set_len(len + 1);
+        }
+    }
+
+    /// Count one more owner of shared data.
+    #[inline(always)]
+    fn retain(&self) {
+        match self {
+            JsValue::String(text) => core::mem::forget(text.clone()),
+            JsValue::Object(object) => core::mem::forget(object.clone()),
+            JsValue::Array(array) => core::mem::forget(array.clone()),
+            JsValue::Function(function) => core::mem::forget(function.clone()),
+            _ => {}
+        }
+    }
+}
+
+impl Clone for JsValue {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        if let JsValue::BigInt(number) = self {
+            return JsValue::BigInt(number.clone());
+        }
+        self.retain();
+        // SAFETY: The copy owns the reference counted above, if there is one.
+        unsafe { core::mem::transmute::<Halves, JsValue>(self.halves()) }
+    }
 }
 
 /// Arbitrary-precision integer (ES2020 BigInt).
@@ -775,12 +868,17 @@ impl JsObject {
     }
 
     pub fn set(&mut self, key: String, value: JsValue) {
+        self.set_key(key.into(), value);
+    }
+
+    /// `set` with a name whose hash may already be known.
+    pub fn set_key(&mut self, key: JsStr, value: JsValue) {
         if let Some(hook) = self.set_hook {
             hook(self.set_hook_data, &key, &value);
         }
         // If the property already exists and is non-writable, reject the write
         // (ES2023 §10.1.2.1 OrdinarySet step 3).  Skip for accessor properties.
-        if let Some(existing) = self.properties.get_mut(&key) {
+        if let Some(existing) = self.properties.get_key_mut(&key) {
             if !existing.writable && existing.getter.is_none() {
                 return;
             }
@@ -796,7 +894,7 @@ impl JsObject {
         let mut property = Property::data(value);
         property.order = self.next_property_order;
         self.next_property_order = self.next_property_order.saturating_add(1);
-        self.properties.insert(key, property);
+        self.properties.insert_key(key, property);
         self.shape_id = next_shape_id();
     }
 
@@ -857,7 +955,7 @@ impl JsObject {
 
     /// ECMAScript OrdinaryOwnPropertyKeys enumerates integer indices in
     /// numeric order before the remaining strings in creation order.
-    fn ordered_keys(&self, enumerable: bool, symbols: bool) -> Vec<String> {
+    fn ordered_keys(&self, enumerable: bool, symbols: bool) -> Vec<JsStr> {
         let mut keys: Vec<_> = self.properties.iter()
             .filter(|(k, p)| (!enumerable || p.enumerable) && k.starts_with("__symbol_") == symbols)
             .map(|(key, property)| {
@@ -872,15 +970,15 @@ impl JsObject {
         keys.into_iter().map(|(_,_,key)| key.clone()).collect()
     }
 
-    pub fn keys(&self) -> Vec<String> {
+    pub fn keys(&self) -> Vec<JsStr> {
         self.ordered_keys(true, false)
     }
 
-    pub fn own_property_names(&self) -> Vec<String> {
+    pub fn own_property_names(&self) -> Vec<JsStr> {
         self.ordered_keys(false, false)
     }
 
-    pub fn own_symbol_keys(&self) -> Vec<String> {
+    pub fn own_symbol_keys(&self) -> Vec<JsStr> {
         self.ordered_keys(false, true)
     }
 }
@@ -997,7 +1095,7 @@ impl JsArray {
 
             self.elements.truncate(effective_new_len);
 
-            let prop_keys_to_remove: Vec<String> = self
+            let prop_keys_to_remove: Vec<JsStr> = self
                 .properties
                 .iter()
                 .filter_map(|(k, prop)| {
@@ -1217,6 +1315,9 @@ impl CapturedCell {
     }
 }
 
+/// Variables a function captured. All of its calls share the list.
+pub type Captures = Rc<Vec<Rc<CapturedCell>>>;
+
 /// Compiled or native JavaScript function.
 #[derive(Clone)]
 pub struct JsFunction {
@@ -1233,7 +1334,7 @@ pub struct JsFunction {
     /// Original constructor for [[Construct]]. Nested binds flatten their argument prefix.
     pub bound_target: Option<Rc<RefCell<JsFunction>>>,
     /// Captured upvalue cells — shared `Rc<CapturedCell>` for each closed-over variable.
-    pub upvalues: Vec<Rc<CapturedCell>>,
+    pub upvalues: Captures,
     /// Captured `with`-scope chain at function creation time.
     pub with_scopes: Vec<Rc<RefCell<JsObject>>>,
     /// The function's `.prototype` object (instance methods for classes, shared across `new` calls).
@@ -1272,6 +1373,20 @@ impl FnKind {
 // ── Constructors ──
 
 impl JsValue {
+    /// A string value from owned, borrowed or already shared text.
+    #[inline]
+    pub fn string(text: impl Into<JsStr>) -> Self {
+        JsValue::String(text.into())
+    }
+
+    /// Like `to_js_string`, sharing the text of a string value.
+    pub fn to_js_text(&self) -> JsStr {
+        match self {
+            JsValue::String(text) => text.clone(),
+            other => other.to_js_string().into(),
+        }
+    }
+
     /// Create a new empty JS object wrapped in Rc<RefCell>.
     pub fn new_object() -> JsValue {
         JsValue::Object(Rc::new(RefCell::new(JsObject::new())))
@@ -1374,7 +1489,7 @@ impl JsValue {
             JsValue::Bool(true) => String::from("true"),
             JsValue::Bool(false) => String::from("false"),
             JsValue::Number(n) => format_number(*n),
-            JsValue::String(s) => s.clone(),
+            JsValue::String(s) => s.clone().into(),
             JsValue::Object(obj) => {
                 if let Some(prim) = &obj.borrow().primitive_value {
                     return prim.to_js_string();
@@ -1521,7 +1636,7 @@ impl JsValue {
                         }
                         if let Some(idx) = parse_index(key) {
                             if let Some(unit) = crate::units::char_at(s, idx) {
-                                return JsValue::String(unit);
+                                return JsValue::String(unit.into());
                             }
                         }
                     }
@@ -1557,7 +1672,7 @@ impl JsValue {
                 }
                 if let Some(idx) = parse_index(key) {
                     if let Some(unit) = crate::units::char_at(s, idx) {
-                                return JsValue::String(unit);
+                                return JsValue::String(unit.into());
                             }
                 }
                 JsValue::Undefined
@@ -1572,7 +1687,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
                         bound_target: None,
-                        upvalues: Vec::new(),
+                        upvalues: Captures::default(),
                         with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
@@ -1589,7 +1704,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
                         bound_target: None,
-                        upvalues: Vec::new(),
+                        upvalues: Captures::default(),
                         with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
@@ -1610,7 +1725,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
                         bound_target: None,
-                        upvalues: Vec::new(),
+                        upvalues: Captures::default(),
                         with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
@@ -1627,7 +1742,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
                         bound_target: None,
-                        upvalues: Vec::new(),
+                        upvalues: Captures::default(),
                         with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
@@ -1886,9 +2001,9 @@ fn bigint_to_string_native(vm: &mut crate::vm::Vm, args: &[JsValue]) -> JsValue 
     let this = vm.current_this.clone();
     let radix = args.first().map(|v| v.to_number() as u32).unwrap_or(10);
     if let JsValue::BigInt(bi) = &this {
-        JsValue::String(bi.to_string_radix(if radix >= 2 && radix <= 36 { radix } else { 10 }))
+        JsValue::String(bi.to_string_radix(if radix >= 2 && radix <= 36 { radix } else { 10 }).into())
     } else {
-        JsValue::String(String::from("0"))
+        JsValue::String(String::from("0").into())
     }
 }
 

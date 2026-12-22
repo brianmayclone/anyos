@@ -73,7 +73,7 @@ pub(super) fn snapshot(value: &JsValue) -> Option<JsValue> {
                 for (key, prop) in &o.borrow().properties {
                     if prop.enumerable {
                         *budget = budget.checked_sub(key.len())?;
-                        result.set_property(key.clone(), copy(&prop.value, depth - 1, budget)?);
+                        result.set_property(key.clone().into(), copy(&prop.value, depth - 1, budget)?);
                     }
                 }
                 Some(result)

@@ -24,7 +24,7 @@ const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /// `new Date(...)`. A plain call returns the current time as text.
 pub fn ctor_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !vm.is_in_constructor_call() {
-        return JsValue::String(format_date_string(date_now_ms(vm)));
+        return JsValue::String(format_date_string(date_now_ms(vm)).into());
     }
     let ms = match args {
         [] => date_now_ms(vm),
@@ -348,7 +348,7 @@ pub fn date_to_iso_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         0..=9999 => format!("{y:04}"),
         _ => format!("{}{:06}", if y < 0 { '-' } else { '+' }, y.abs()),
     };
-    JsValue::String(format!("{year}-{:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{ms:03}Z", mo + 1))
+    JsValue::String((format!("{year}-{:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{ms:03}Z", mo + 1)).into())
 }
 
 /// Generic: calls toISOString of the receiver, invalid dates become null.
@@ -376,8 +376,8 @@ pub fn date_to_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn text(vm: &mut Vm, write: fn(f64) -> String) -> JsValue {
     match this_time(vm) {
-        Some(ms) if ms.is_nan() => JsValue::String(String::from("Invalid Date")),
-        Some(ms) => JsValue::String(write(ms)),
+        Some(ms) if ms.is_nan() => JsValue::String(String::from("Invalid Date").into()),
+        Some(ms) => JsValue::String(write(ms).into()),
         None => JsValue::Undefined,
     }
 }
@@ -423,7 +423,7 @@ pub fn date_to_utc_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn localize(vm: &mut Vm, args: &[JsValue], date: bool, time: bool) -> JsValue {
     let Some(ms) = this_time(vm) else { return JsValue::Undefined };
     if ms.is_nan() {
-        return JsValue::String(String::from("Invalid Date"));
+        return JsValue::String(String::from("Invalid Date").into());
     }
     let options = JsValue::new_object();
     let given = args.get(1).cloned().unwrap_or(JsValue::Undefined);
@@ -437,13 +437,13 @@ fn localize(vm: &mut Vm, args: &[JsValue], date: bool, time: bool) -> JsValue {
         let is_time = matches!(key.as_str(), "hour" | "minute" | "second" | "timeStyle"
             | "dayPeriod" | "fractionalSecondDigits");
         has_fields |= !value.is_undefined() && (is_date && date || is_time && time);
-        options.set_property(key, value);
+        options.set_property(key.into(), value);
     }
     if !has_fields {
         let fields = [("year", date), ("month", date), ("day", date),
             ("hour", time), ("minute", time), ("second", time)];
         for (name, _) in fields.into_iter().filter(|(_, wanted)| *wanted) {
-            options.set_property(String::from(name), JsValue::String(String::from("numeric")));
+            options.set_property(String::from(name), JsValue::String(String::from("numeric").into()));
         }
     }
     let formatter = vm.get_global("Intl").get_property("DateTimeFormat");

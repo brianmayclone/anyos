@@ -382,7 +382,7 @@ fn get_shader_info_log(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !ensure_loaded(vm) {
         return JsValue::Undefined;
     }
-    JsValue::String(libgl_client::get_shader_info_log(arg_u32(args, 0, 0)))
+    JsValue::String(libgl_client::get_shader_info_log(arg_u32(args, 0, 0)).into())
 }
 
 fn create_program(vm: &mut Vm, _args: &[JsValue]) -> JsValue {

@@ -147,7 +147,7 @@ fn make_socket_with_peer(socket_id: u32, peer_ip: [u8; 4], peer_port: u16) -> Js
         JsValue::String(format!(
             "{}.{}.{}.{}",
             peer_ip[0], peer_ip[1], peer_ip[2], peer_ip[3]
-        )),
+        ).into()),
     );
     socket.set(
         String::from("remotePort"),
@@ -205,11 +205,11 @@ fn address(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let out = JsValue::new_object();
     out.set_property(
         String::from("address"),
-        JsValue::String(String::from("127.0.0.1")),
+        JsValue::String(String::from("127.0.0.1").into()),
     );
     out.set_property(
         String::from("family"),
-        JsValue::String(String::from("IPv4")),
+        JsValue::String(String::from("IPv4").into()),
     );
     out.set_property(
         String::from("port"),
@@ -272,7 +272,7 @@ fn read(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         return JsValue::Null;
     }
     data.truncate(n as usize);
-    JsValue::String(String::from_utf8_lossy(&data).into_owned())
+    JsValue::String(String::from_utf8_lossy(&data).into_owned().into())
 }
 
 fn socket_on(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -371,7 +371,7 @@ fn emit_pending_socket_data(vm: &mut Vm, socket: JsValue) {
     let n = libuv::tcp_read(&mut handle, &mut data);
     if n > 0 {
         data.truncate(n as usize);
-        let chunk = JsValue::String(String::from_utf8_lossy(&data).into_owned());
+        let chunk = JsValue::String(String::from_utf8_lossy(&data).into_owned().into());
         emit_socket_event(vm, &socket, "data", &[chunk]);
     } else if n == libuv::UV_EOF {
         emit_socket_event(vm, &socket, "end", &[]);

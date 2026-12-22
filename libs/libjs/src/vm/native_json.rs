@@ -20,7 +20,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // completions from accessor reads on a Proxy/array replacer surface here
     // before any value serialization runs.
     let mut replacer_fn: Option<JsValue> = None;
-    let mut property_list: Option<alloc::vec::Vec<String>> = None;
+    let mut property_list: Option<alloc::vec::Vec<JsStr>> = None;
     if matches!(
         replacer,
         JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)
@@ -44,7 +44,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             } else {
                 len_n as usize
             };
-            let mut list: alloc::vec::Vec<String> = alloc::vec::Vec::new();
+            let mut list: alloc::vec::Vec<JsStr> = alloc::vec::Vec::new();
             for i in 0..len {
                 let key = alloc::format!("{}", i);
                 let v = vm.get_property_invoking_getter(&replacer, &key);
@@ -53,14 +53,14 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 }
                 let item = match v {
                     JsValue::String(s) => Some(s),
-                    JsValue::Number(n) => Some(alloc::format!("{}", n)),
+                    JsValue::Number(n) => Some(alloc::format!("{}", n).into()),
                     JsValue::Object(_) | JsValue::Array(_) => {
                         // ToString via to_primitive (string hint).
                         let p = vm.to_primitive_for_op(v.clone(), "string");
                         if vm.pending_exception.is_some() {
                             return JsValue::Undefined;
                         }
-                        Some(p.to_js_string())
+                        Some(p.to_js_string().into())
                     }
                     _ => None,
                 };
@@ -109,7 +109,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         indent,
     };
     match serialize_json_property(vm, &mut state, "", &wrapper, 0) {
-        Some(Some(s)) => JsValue::String(s),
+        Some(Some(s)) => JsValue::String(s.into()),
         Some(None) => JsValue::Undefined,
         None => JsValue::Undefined,
     }
@@ -118,7 +118,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 struct StringifyState {
     ancestors: Vec<JsValue>,
     replacer_fn: Option<JsValue>,
-    property_list: Option<alloc::vec::Vec<String>>,
+    property_list: Option<alloc::vec::Vec<JsStr>>,
     indent: String,
 }
 
@@ -151,7 +151,7 @@ fn serialize_json_property(
         if matches!(to_json, JsValue::Function(_)) {
             let result = vm.call_value(
                 &to_json,
-                &[JsValue::String(String::from(key))],
+                &[JsValue::String(String::from(key).into())],
                 value.clone(),
             );
             if let Some(exc) = vm.last_exception.take() {
@@ -168,7 +168,7 @@ fn serialize_json_property(
     if let Some(replacer) = state.replacer_fn.clone() {
         let result = vm.call_value(
             &replacer,
-            &[JsValue::String(String::from(key)), value.clone()],
+            &[JsValue::String(String::from(key).into()), value.clone()],
             holder.clone(),
         );
         if let Some(exc) = vm.last_exception.take() {
@@ -288,7 +288,7 @@ fn serialize_json_object(
     value: &JsValue,
     depth: usize,
 ) -> Option<Option<String>> {
-    let keys: alloc::vec::Vec<String> = if let Some(list) = &state.property_list {
+    let keys: alloc::vec::Vec<JsStr> = if let Some(list) = &state.property_list {
         list.clone()
     } else if let JsValue::Object(o) = value {
         o.borrow().keys()
@@ -584,7 +584,7 @@ fn internalize_json_property(
     }
     let result = vm.call_value(
         reviver,
-        &[JsValue::String(String::from(name)), val],
+        &[JsValue::String(String::from(name).into()), val],
         holder.clone(),
     );
     if let Some(exc) = vm.last_exception.take() {
@@ -630,7 +630,7 @@ fn parse_literal(bytes: &[u8], pos: &mut usize, expected: &[u8], val: JsValue) -
 }
 
 fn parse_string_val(bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
-    parse_string_raw(bytes, pos).map(JsValue::String)
+    parse_string_raw(bytes, pos).map(JsValue::string)
 }
 
 fn parse_string_raw(bytes: &[u8], pos: &mut usize) -> Option<String> {

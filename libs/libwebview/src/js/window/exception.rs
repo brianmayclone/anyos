@@ -82,8 +82,8 @@ fn init(vm: &Vm, receiver: JsValue, name: String, message: String) -> JsValue {
         let mut obj = obj.borrow_mut();
         obj.set_hidden("stack".into(), stack);
         for (key, value) in [
-            ("name", JsValue::String(name)),
-            ("message", JsValue::String(message)),
+            ("name", JsValue::String(name.into())),
+            ("message", JsValue::String(message.into())),
             ("code", JsValue::Number(code as f64)),
         ] {
             let mut field = Property::readonly(value);

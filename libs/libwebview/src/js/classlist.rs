@@ -74,7 +74,7 @@ pub fn make_class_list(vm: &mut Vm, node_id: i64, initial_class: &str) -> JsValu
     obj.set(String::from("__nodeId"), JsValue::Number(node_id as f64));
     obj.set(
         String::from("__value"),
-        JsValue::String(String::from(initial_class)),
+        JsValue::String(String::from(initial_class).into()),
     );
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
@@ -95,7 +95,7 @@ fn set_class_value(vm: &mut Vm, new_val: &str) {
     if let JsValue::Object(obj) = &vm.current_this {
         obj.borrow_mut().set(
             String::from("__value"),
-            JsValue::String(String::from(new_val)),
+            JsValue::String(String::from(new_val).into()),
         );
     }
     if let Some(bridge) = get_bridge(vm) {
@@ -106,7 +106,7 @@ fn set_class_value(vm: &mut Vm, new_val: &str) {
         }
         let owner_id = bridge.resolve_node_id(nid).map_or(nid, |id| id as i64);
         if let Some(element) = bridge.element_wrappers.get(&owner_id) {
-            super::element::cache_class(element, &JsValue::String(String::from(new_val)));
+            super::element::cache_class(element, &JsValue::String(String::from(new_val).into()));
         }
         if nid < 0 {
             if let Some(node) = bridge.get_virtual_mut(nid) {
@@ -248,13 +248,13 @@ fn cl_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let current = get_class_value(vm);
     let parts = tokens(&current);
     match parts.get(idx) {
-        Some(s) => JsValue::String(String::from(*s)),
+        Some(s) => JsValue::String(String::from(*s).into()),
         None => JsValue::Null,
     }
 }
 
 fn cl_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(get_class_value(vm))
+    JsValue::String(get_class_value(vm).into())
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ fn element(vm: &mut Vm, document: &JsValue, tag: &str) -> JsValue {
     make_synthetic_frame_element_with_tag(
         vm,
         document.clone(),
-        &[JsValue::String(String::from(tag))],
+        &[JsValue::String(String::from(tag).into())],
         0,
     )
 }
@@ -46,14 +46,14 @@ pub(super) fn populate(vm: &mut Vm, document: &JsValue, source: &str) {
                 el
             }
             NodeType::Comment(text) => {
-                let el = iframe_doc_create_text_node(vm, &[JsValue::String(text.clone())]);
+                let el = iframe_doc_create_text_node(vm, &[JsValue::String(text.clone().into())]);
                 el.set_property("nodeType".into(), JsValue::Number(8.0));
                 el.set_property("nodeName".into(), JsValue::String("#comment".into()));
                 el.set_property("ownerDocument".into(), document.clone());
                 el
             }
             NodeType::Text(text) => {
-                let el = iframe_doc_create_text_node(vm, &[JsValue::String(text.clone())]);
+                let el = iframe_doc_create_text_node(vm, &[JsValue::String(text.clone().into())]);
                 el.set_property("ownerDocument".into(), document.clone());
                 el
             }
@@ -97,7 +97,7 @@ fn tree(root: &JsValue) -> (Dom, Vec<JsValue>) {
             for (name, value) in &values.borrow().properties {
                 if name != "id" && name != "class" {
                     attrs.push(Attr {
-                        name: name.clone(),
+                        name: name.clone().into(),
                         value: value.value.to_js_string(),
                     });
                 }
@@ -108,7 +108,7 @@ fn tree(root: &JsValue) -> (Dom, Vec<JsValue>) {
                 if !value.is_empty() {
                     attrs.push(Attr {
                         name: name.into(),
-                        value,
+                        value: value.into(),
                     });
                 }
             }
@@ -298,7 +298,7 @@ pub(super) fn adopt(vm: &mut Vm, args: &[JsValue]) {
                 for (name, value) in &attrs.borrow().properties {
                     bridge.mutations.push(DomMutation::SetAttribute {
                         node_id: virtual_id,
-                        name: name.clone(),
+                        name: name.clone().into(),
                         value: value.value.to_js_string(),
                     });
                 }

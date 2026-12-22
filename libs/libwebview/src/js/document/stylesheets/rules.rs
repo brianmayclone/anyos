@@ -95,7 +95,7 @@ fn list(vm: &mut Vm) -> JsValue {
             }),
         );
     }
-    sheet.set_hidden_property("\0source".into(), JsValue::String(source));
+    sheet.set_hidden_property("\0source".into(), JsValue::String(source.into()));
     sheet.set_hidden_property("\0rules".into(), result.clone());
     result
 }

@@ -42,7 +42,7 @@ fn parse(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .unwrap_or((pair, ""));
         out.set_property(
             percent_decode(key.replace('+', " ").as_str()),
-            JsValue::String(percent_decode(value.replace('+', " ").as_str())),
+            JsValue::String(percent_decode(value.replace('+', " ").as_str()).into()),
         );
     }
     out
@@ -50,7 +50,7 @@ fn parse(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn stringify(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(input) = args.first() else {
-        return JsValue::String(String::new());
+        return JsValue::String(String::new().into());
     };
     let sep = args
         .get(1)
@@ -72,7 +72,7 @@ fn stringify(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             pairs.push(format_pair(&key, &value.to_js_string(), &eq));
         }
     }
-    JsValue::String(pairs.join(&sep))
+    JsValue::String(pairs.join(&sep).into())
 }
 
 fn escape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -81,7 +81,7 @@ fn escape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .first()
             .map(|value| value.to_js_string())
             .unwrap_or_default(),
-    ))
+    ).into())
 }
 
 fn unescape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -90,7 +90,7 @@ fn unescape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .first()
             .map(|value| value.to_js_string())
             .unwrap_or_default(),
-    ))
+    ).into())
 }
 
 fn format_pair(key: &str, value: &str, eq: &str) -> String {

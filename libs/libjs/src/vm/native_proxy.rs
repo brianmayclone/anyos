@@ -113,7 +113,7 @@ pub fn proxy_get(vm: &mut Vm, proxy: &JsValue, key: &str) -> Option<JsValue> {
 /// `[[Get]]` reached with another receiver, as from an inheriting object.
 pub fn proxy_get_for(vm: &mut Vm, proxy: &JsValue, key: &str, receiver: &JsValue) -> Option<JsValue> {
     let (target, handler) = get_target_handler(proxy)?;
-    let args = [target.clone(), JsValue::String(String::from(key)), receiver.clone()];
+    let args = [target.clone(), JsValue::String(String::from(key).into()), receiver.clone()];
     match invoke_trap(vm, &handler, "get", &args) {
         Ok(Some(val)) => Some(val),
         Ok(None) => Some(vm.get_for_receiver(&target, key, receiver)),
@@ -134,7 +134,7 @@ pub fn proxy_set_for(
     receiver: &JsValue,
 ) -> Option<bool> {
     let (target, handler) = get_target_handler(proxy)?;
-    let args = [target.clone(), JsValue::String(String::from(key)), value.clone(), receiver.clone()];
+    let args = [target.clone(), JsValue::String(String::from(key).into()), value.clone(), receiver.clone()];
     match invoke_trap(vm, &handler, "set", &args) {
         Ok(Some(result)) => Some(result.to_boolean()),
         Ok(None) => vm.set_for_receiver(&target, key, value, receiver),
@@ -145,7 +145,7 @@ pub fn proxy_set_for(
 /// `handler.has(target, property)` trap.
 pub fn proxy_has(vm: &mut Vm, proxy: &JsValue, key: &str) -> Option<bool> {
     let (target, handler) = get_target_handler(proxy)?;
-    match invoke_trap(vm, &handler, "has", &[target.clone(), JsValue::String(String::from(key))]) {
+    match invoke_trap(vm, &handler, "has", &[target.clone(), JsValue::String(String::from(key).into())]) {
         Ok(Some(result)) => Some(result.to_boolean()),
         Ok(None) => vm.has_property(&target, key),
         Err(()) => None,
@@ -168,7 +168,7 @@ pub fn proxy_define_property(
         "defineProperty",
         &[
             target.clone(),
-            JsValue::String(String::from(key)),
+            JsValue::String(String::from(key).into()),
             descriptor.clone(),
         ],
     ) {
@@ -238,7 +238,7 @@ pub fn proxy_delete(vm: &mut Vm, proxy: &JsValue, key: &str) -> Option<bool> {
         vm,
         &handler,
         "deleteProperty",
-        &[target.clone(), JsValue::String(String::from(key))],
+        &[target.clone(), JsValue::String(String::from(key).into())],
     ) {
         Ok(Some(result)) => Some(result.to_boolean()),
         Ok(None) => Some(target.delete_property(key)),
@@ -256,7 +256,7 @@ pub fn proxy_descriptor(vm: &mut Vm, proxy: &JsValue, key: &str) -> JsValue {
             vm.throw_native(error);
             return JsValue::Undefined;
         };
-        let args = [target.clone(), JsValue::String(String::from(key))];
+        let args = [target.clone(), JsValue::String(String::from(key).into())];
         match invoke_trap(vm, &handler, "getOwnPropertyDescriptor", &args) {
             Ok(Some(value @ (JsValue::Object(_) | JsValue::Undefined))) => return value,
             Ok(Some(_)) => {
@@ -276,17 +276,17 @@ pub fn is_proxy(value: &JsValue) -> bool {
 }
 
 /// `handler.ownKeys(target)` trap.
-pub fn proxy_own_keys(vm: &mut Vm, proxy: &JsValue) -> Option<Vec<String>> {
+pub fn proxy_own_keys(vm: &mut Vm, proxy: &JsValue) -> Option<Vec<JsStr>> {
     let (target, handler) = get_target_handler(proxy)?;
     match invoke_trap(vm, &handler, "ownKeys", &[target.clone()]) {
         Ok(Some(JsValue::Array(arr))) => {
             let a = arr.borrow();
-            Some(a.elements.values().map(|v| v.to_js_string()).collect())
+            Some(a.elements.values().map(JsValue::to_js_text).collect())
         }
         Ok(Some(_)) => None,
         Ok(None) => {
             if let JsValue::Array(keys) = reflect_own_keys(vm, &[target]) {
-                Some(keys.borrow().elements.values().map(JsValue::to_js_string).collect())
+                Some(keys.borrow().elements.values().map(JsValue::to_js_text).collect())
             } else {None}
         }
         Err(()) => None,
@@ -485,7 +485,7 @@ pub fn reflect_own_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     if is_proxy(&target) {
         let keys = proxy_own_keys(vm,&target).unwrap_or_default();
-        return JsValue::new_array(keys.into_iter().map(JsValue::String).collect());
+        return JsValue::new_array(keys.into_iter().map(JsValue::string).collect());
     }
     if let JsValue::Object(obj) = &target {
         // Reflect.ownKeys returns ALL own keys: string + symbol (ES2023 §26.1.11)
@@ -493,9 +493,9 @@ pub fn reflect_own_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let mut keys: Vec<JsValue> = o
             .own_property_names()
             .into_iter()
-            .map(JsValue::String)
+            .map(JsValue::string)
             .collect();
-        keys.extend(o.own_symbol_keys().into_iter().map(JsValue::String));
+        keys.extend(o.own_symbol_keys().into_iter().map(JsValue::string));
         JsValue::new_array(keys)
     } else {
         JsValue::new_array(Vec::new())
@@ -736,7 +736,7 @@ pub fn reflect_metadata(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         this_binding: None,
         bound_args,
         bound_target: None,
-        upvalues: Vec::new(),
+        upvalues: Captures::default(),
         with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),

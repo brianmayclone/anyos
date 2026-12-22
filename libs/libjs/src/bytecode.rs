@@ -532,7 +532,7 @@ impl Chunk {
 #[derive(Debug, Clone)]
 pub enum Constant {
     Number(f64),
-    String(String),
+    String(crate::text::JsStr),
     /// A nested function prototype.
     Function(Rc<Chunk>),
     /// Frozen strings object, unique to this tagged-template call site.

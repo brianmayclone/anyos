@@ -50,6 +50,7 @@ pub mod lexer;
 pub mod parser;
 pub mod regexp;
 pub mod table;
+pub mod text;
 pub mod token;
 pub mod units;
 pub mod value;
