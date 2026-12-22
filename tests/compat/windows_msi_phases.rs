@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT
+//! Host-side observation of the deferred-action pipe at each install phase.
+use super::{fs, worker_exchange};
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+
+const KEY: &str = r"Software\anyOSPhaseProbe";
+
+fn package(root: &Path) -> Vec<u8> {
+    let run = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{program}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    let source = include_str!("windows_msi_payload.wxs")
+        .replace("<Media ", r#"<Binary Id="Probe" SourceFile="probe.dll"/><Media "#)
+        .replace("</Component>", &format!(
+            r#"<RegistryValue Root="HKCU" Key="{KEY}" Name="Phase" Type="integer" Value="7"/></Component>"#
+        ));
+    for (name, data) in [
+        ("probe.wxs", source.as_str()),
+        ("hello.txt", "first"),
+        ("second.txt", "second"),
+        // The simulated PE host answers the worker. No DLL is executed.
+        ("probe.dll", "host callback"),
+    ] {
+        std::fs::write(root.join(name), data).unwrap();
+    }
+    run("wixl", &["-o", "probe.msi", "probe.wxs"]);
+    let mut sequence = run(
+        "msiinfo",
+        &["export", "probe.msi", "InstallExecuteSequence"],
+    );
+    if !sequence
+        .split(|&b| b == b'\n')
+        .any(|row| row.starts_with(b"CreateFolders\t"))
+    {
+        sequence.extend_from_slice(b"CreateFolders\t\t3700\r\n");
+    }
+    let mut actions = String::from(
+        "Action\tType\tSource\tTarget\tExtendedType\r\ns72\ti2\tS72\tS255\tI4\r\nCustomAction\tAction\r\n",
+    );
+    for (name, order) in [
+        ("BeforeFolders", 1502),
+        ("BeforeFiles", 3999),
+        ("AfterFiles", 4001),
+        ("AfterRegistry", 5001),
+    ] {
+        sequence.extend_from_slice(format!("{name}\t\t{order}\r\n").as_bytes());
+        actions.push_str(&format!("{name}\t3073\tProbe\t{name}\t\r\n"));
+    }
+    std::fs::write(root.join("InstallExecuteSequence.idt"), sequence).unwrap();
+    std::fs::write(root.join("CustomAction.idt"), actions).unwrap();
+    run(
+        "msibuild",
+        &[
+            "probe.msi",
+            "-i",
+            "CustomAction.idt",
+            "-i",
+            "InstallExecuteSequence.idt",
+        ],
+    );
+    std::fs::read(root.join("probe.msi")).unwrap()
+}
+
+fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn action(name: &str) -> Vec<u8> {
+    let mut packet = words(&[0x52564736, 3073, name.len() as u32, 0]);
+    packet.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+    packet
+}
+
+fn publish() -> Vec<u8> {
+    let mut packet = words(&[0x52564732, 1, KEY.len() as u32, 5]);
+    packet.extend(
+        KEY.encode_utf16()
+            .chain("Phase".encode_utf16())
+            .flat_map(u16::to_le_bytes),
+    );
+    packet.extend(words(&[4, 4, 7])); // REG_DWORD, four bytes
+    packet
+}
+
+// The worker reads these replies only after consuming the entire MSI. Observe
+// files before each reply so a script run entirely after staging cannot pass.
+struct Host {
+    dir: PathBuf,
+    cancel: bool,
+    step: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl Read for Host {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let i = self.step.get();
+        let (expected, reply) = match i {
+            0 => (action("BeforeFolders"), words(&[0, 1])),
+            1 => (action("BeforeFiles"), words(&[0, 1])),
+            2 => (
+                action("AfterFiles"),
+                words(&[if self.cancel { 1602 } else { 0 }, 1]),
+            ),
+            3 if !self.cancel => (publish(), words(&[0, 0, 0])),
+            4 if !self.cancel => (action("AfterRegistry"), words(&[0, 1])),
+            _ => panic!("unexpected worker request at step {i}"),
+        };
+        assert_eq!(fs::OUTPUT.take(), expected, "worker request {i}");
+        assert_eq!(self.dir.is_dir(), i > 0);
+        for (file, contents) in [("hello.txt", "first"), ("second.txt", "second")] {
+            let path = self.dir.join(file);
+            if i < 2 {
+                assert!(!path.try_exists()?);
+            } else {
+                assert_eq!(std::fs::read_to_string(path)?, contents);
+            }
+        }
+        buf.copy_from_slice(&reply);
+        self.step.set(i + 1);
+        Ok(reply.len())
+    }
+}
+
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn deferred_actions_observe_file_and_registry_phases() {
+    let root = std::env::temp_dir().join(format!("wxe-worker-phases-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let data = package(&root);
+    let drive = root.join("drive");
+    let base = drive.join("Program Files (x86)");
+    let dir = base.join("MsiDemo");
+    std::fs::create_dir_all(&base).unwrap();
+    let previous = fs::DRIVE.replace(drive.to_str().unwrap().into());
+    for cancel in [true, false] {
+        let step = std::rc::Rc::new(std::cell::Cell::new(0));
+        let host = Host {
+            dir: dir.clone(),
+            cancel,
+            step: step.clone(),
+        };
+        let input = Cursor::new(data.clone()).chain(host);
+        let status = worker_exchange(1, data.len() as u32, input, "", Vec::new());
+        assert_eq!(status, words(&[if cancel { 1602 } else { 0 }]));
+        assert_eq!(step.get(), if cancel { 3 } else { 5 });
+        if cancel {
+            assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
+        } else {
+            assert!(dir.join(".wxe-msi").is_file());
+            assert_eq!(
+                std::fs::read_to_string(dir.join("hello.txt")).unwrap(),
+                "first"
+            );
+        }
+    }
+    fs::DRIVE.set(previous);
+    std::fs::remove_dir_all(root).unwrap();
+}

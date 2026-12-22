@@ -1,10 +1,19 @@
-//! Run only the late, synchronous DLL portion of the MSI transaction.
+//! Run synchronous DLL portions of the MSI transaction.
 //! The program counter determines which rollback rows are armed. All code
 //! stays in the installing PE caller with the caller's existing permissions.
 use alloc::{string::String, vec::Vec};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Phase {
+    BeforeFolders,
+    BeforeFiles,
+    BeforeRegistry,
+    Late,
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) struct Action {
+    pub phase: Phase,
     pub name: String,
     pub kind: usize,
     pub data: String,
@@ -20,6 +29,7 @@ impl Action {
             return None;
         }
         Some(Self {
+            phase: Phase::Late,
             name: name.into(),
             kind,
             data: data.into(),
@@ -34,7 +44,17 @@ pub(super) fn supported(kind: usize) -> bool {
     matches!(kind & !(64 | 2048 | 8192), 1025 | 1281 | 1537)
 }
 
-pub(super) fn execute(
+pub(super) fn execute_phase(
+    actions: &[Action],
+    phase: Phase,
+    call: impl FnMut(&Action) -> Result<u32, u32>,
+) -> Result<(), u32> {
+    let first = actions.partition_point(|a| a.phase < phase);
+    let last = actions.partition_point(|a| a.phase <= phase);
+    execute(&actions[first..last], call)
+}
+
+fn execute(
     actions: &[Action],
     mut call: impl FnMut(&Action) -> Result<u32, u32>,
 ) -> Result<(), u32> {

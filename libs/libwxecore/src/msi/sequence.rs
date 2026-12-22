@@ -738,6 +738,7 @@ fn cost_for_user<'a>(
         }
         let mut initialized = false;
         let mut paths_in_use = false;
+        let mut folders_created = false;
         let mut installed = false;
         let mut finished = false;
         for step in actions
@@ -757,6 +758,7 @@ fn cost_for_user<'a>(
             );
             match step.name {
                 "InstallInitialize" => initialized = true,
+                "CreateFolders" => folders_created = true,
                 "InstallFiles" => installed = true,
                 "InstallFinalize" => finished = true,
                 _ => (),
@@ -845,20 +847,47 @@ fn cost_for_user<'a>(
                     }
                     result.handled_actions.push(step.name);
                     if !options.replay && active? {
-                        // Only handle the late phase. Earlier DLLs must not
-                        // observe files or registry writes from later rows.
-                        if !installed
-                            || result.script.len() >= 128
-                            || actions.iter().any(|a| {
-                                a.order > step.order
-                                    && matches!(
-                                        a.name,
-                                        "WriteRegistryValues"
-                                            | "RegisterClassInfo"
-                                            | "RegisterProgIdInfo"
-                                            | "MsiPublishAssemblies"
-                                    )
-                            })
+                        use super::deferred::Phase;
+                        // Registry and class writes form one atomic publication.
+                        // Never let a callback observe only part of that batch.
+                        let publication = |a: &&Step<'_>| {
+                            matches!(
+                                a.name,
+                                "WriteRegistryValues"
+                                    | "RegisterClassInfo"
+                                    | "RegisterProgIdInfo"
+                                    | "MsiPublishAssemblies"
+                            ) || (a.name == "InstallServices"
+                                && db.get("!ServiceInstall").is_some_and(|t| !t.is_empty()))
+                        };
+                        let mut writes = actions.iter().filter(publication);
+                        let phase = if !installed {
+                            if folders_created {
+                                Phase::BeforeFiles
+                            } else {
+                                Phase::BeforeFolders
+                            }
+                        } else if let Some(first) = writes.next() {
+                            if first.order > step.order {
+                                Phase::BeforeRegistry
+                            } else if writes.any(|a| a.order > step.order) {
+                                return None;
+                            } else {
+                                Phase::Late
+                            }
+                        } else {
+                            Phase::Late
+                        };
+                        // Rollback/commit handlers are only armed in the late
+                        // batch. DuplicateFile rows share the file write batch.
+                        if result.script.len() >= 128
+                            || result.script.last().is_some_and(|prev| prev.phase > phase)
+                            || (phase != Phase::Late && ty & 768 != 0)
+                            || (installed
+                                && db.get("!DuplicateFile").is_some_and(|t| !t.is_empty())
+                                && actions
+                                    .iter()
+                                    .any(|a| a.name == "DuplicateFiles" && a.order > step.order))
                         {
                             return None;
                         }
@@ -866,9 +895,9 @@ fn cost_for_user<'a>(
                             return None;
                         }
                         let data = after.get(step.name).copied().unwrap_or("");
-                        result
-                            .script
-                            .push(super::deferred::Action::new(step.name, ty, data)?);
+                        let mut action = super::deferred::Action::new(step.name, ty, data)?;
+                        action.phase = phase;
+                        result.script.push(action);
                     }
                 }
             } else if active != Some(false) {
@@ -880,7 +909,9 @@ fn cost_for_user<'a>(
     }
     if strict && options.immediate {
         let terminal = super::schedule::terminals(db, &pool, &actions)?;
-        result.handled_actions.extend(terminal.into_iter().flatten());
+        result
+            .handled_actions
+            .extend(terminal.into_iter().flatten());
     }
     if strict
         && (result.handled_actions.len()

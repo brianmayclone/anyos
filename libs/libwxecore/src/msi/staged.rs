@@ -3,7 +3,8 @@
 //! stream for the entire transaction, including any rollback.
 #[cfg(test)]
 use super::sha256;
-use super::transaction::{apply_inputs, Input, Mode, RECEIPT};
+pub(crate) use super::transaction::Phase;
+use super::transaction::{apply_inputs_phased, publish_only, Input, Mode, RECEIPT};
 use super::{Content, Package};
 use alloc::{format, string::String, vec, vec::Vec};
 #[cfg(not(test))]
@@ -104,6 +105,26 @@ pub(crate) fn apply<T: Source>(
     mode: Mode,
     publish: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
+    apply_phased(
+        package,
+        drive,
+        selection,
+        source,
+        mode,
+        publish_only(publish),
+    )
+}
+
+/// Hooks run inside the file transaction. A false return rolls back its
+/// filesystem changes. The caller owns rollback of external action effects.
+pub(crate) fn apply_phased<T: Source>(
+    package: &Package<T>,
+    drive: &str,
+    selection: &str,
+    source: Input<'_>,
+    mode: Mode,
+    hook: impl FnMut(Phase) -> bool,
+) -> Result<(), &'static str> {
     let dir = format!("Program Files (x86)/{}", package.directory);
     let root = format!("{drive}/{dir}");
     let cache = package.multi_root.then_some(dir.as_str());
@@ -121,13 +142,106 @@ pub(crate) fn apply<T: Source>(
         .collect();
     files.push((&record, Input::Memory(&receipt)));
     files.push((&cached, source));
-    apply_inputs(
+    apply_inputs_phased(
         if package.multi_root { drive } else { &root },
         cache,
         &files,
         &package.folders,
         mode,
         |_| true,
-        publish,
+        hook,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn install_boundaries_rollback_verify_and_remove() {
+        use Phase::*;
+        let drive = std::env::temp_dir().join(format!("wxe-phases-{}", std::process::id()));
+        fs::create_dir(&drive).unwrap();
+        let base = drive.join("Program Files (x86)");
+        fs::create_dir(&base).unwrap();
+        let root = base.join("Demo");
+        let file = root.join("sub/data");
+        let package = Package {
+            multi_root: false,
+            script: vec![],
+            registry: vec![],
+            name: "Demo".into(),
+            code: "{11111111-2222-3333-4444-555555555555}".into(),
+            features: vec![],
+            advertised: vec![],
+            directory: "Demo".into(),
+            folders: vec!["Empty".into()],
+            files: vec![("sub/data".into(), b"payload".to_vec())],
+        };
+        let run = |mode, hook: &mut dyn FnMut(Phase) -> bool| {
+            apply_phased(
+                &package,
+                drive.to_str().unwrap(),
+                "",
+                Input::Memory(b"source"),
+                mode,
+                hook,
+            )
+        };
+        // Filesystem collisions must fail before any callback can run.
+        fs::write(&root, b"existing").unwrap();
+        assert!(run(Mode::Install, &mut |_| panic!()).is_err());
+        assert_eq!(fs::read(&root).unwrap(), b"existing");
+        fs::remove_file(&root).unwrap();
+
+        let phases = [BeforeFolders, BeforeFiles, AfterFiles];
+        for (i, &abort) in phases.iter().enumerate() {
+            let mut observed = Vec::new();
+            assert_eq!(
+                run(Mode::Install, &mut |phase| {
+                    observed.push(phase);
+                    assert_eq!(root.join("Empty").is_dir(), phase != BeforeFolders);
+                    assert_eq!(root.join("sub").is_dir(), phase != BeforeFolders);
+                    assert_eq!(file.exists(), phase == AfterFiles);
+                    assert_eq!(root.join(RECEIPT).exists(), phase == AfterFiles);
+                    assert_eq!(
+                        root.join(cache_name(&package.code)).exists(),
+                        phase == AfterFiles
+                    );
+                    phase != abort
+                }),
+                Err(super::super::transaction::IO)
+            );
+            assert_eq!(observed, phases[..=i]);
+            assert!(!root.exists());
+        }
+        let mut observed = Vec::new();
+        run(Mode::Install, &mut |phase| {
+            observed.push(phase);
+            true
+        })
+        .unwrap();
+        assert_eq!(observed, phases);
+        run(Mode::Verify, &mut |_| panic!()).unwrap();
+        observed.clear();
+        assert!(run(Mode::Remove, &mut |phase| {
+            observed.push(phase);
+            assert!(!root.exists());
+            false
+        })
+        .is_err());
+        assert_eq!(observed, [AfterFiles]);
+        assert_eq!(fs::read(file).unwrap(), b"payload");
+        run(Mode::Verify, &mut |_| panic!()).unwrap();
+        observed.clear();
+        run(Mode::Remove, &mut |phase| {
+            observed.push(phase);
+            true
+        })
+        .unwrap();
+        assert_eq!(observed, [AfterFiles]);
+        fs::remove_dir(base).unwrap();
+        fs::remove_dir(drive).unwrap();
+    }
 }

@@ -78,6 +78,19 @@ pub(crate) fn transaction_at(
     apply_at(dir, cache, files, explicit, mode, progress, publish)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Phase {
+    BeforeFolders,
+    BeforeFiles,
+    AfterFiles,
+}
+
+// Keep the existing FnOnce publication contract for both input paths.
+pub(super) fn publish_only(publish: impl FnOnce() -> bool) -> impl FnMut(Phase) -> bool {
+    let mut publish = Some(publish);
+    move |phase| phase != Phase::AfterFiles || publish.take().is_some_and(|run| run())
+}
+
 pub(crate) enum Mode {
     Install,
     Remove,
@@ -229,8 +242,20 @@ pub(crate) fn apply_inputs(
     files: &[(&alloc::string::String, Input<'_>)],
     explicit: &[alloc::string::String],
     mode: Mode,
-    mut progress: impl FnMut(usize) -> bool,
+    progress: impl FnMut(usize) -> bool,
     publish: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    apply_inputs_phased(dir, cache, files, explicit, mode, progress, publish_only(publish))
+}
+
+pub(super) fn apply_inputs_phased(
+    dir: &str,
+    cache: Option<&str>,
+    files: &[(&alloc::string::String, Input<'_>)],
+    explicit: &[alloc::string::String],
+    mode: Mode,
+    mut progress: impl FnMut(usize) -> bool,
+    mut hook: impl FnMut(Phase) -> bool,
 ) -> Result<(), &'static str> {
     let existing = !matches!(mode, Mode::Install);
     // Build the entire tree before touching disk. Prefix conflicts and
@@ -341,7 +366,7 @@ pub(crate) fn apply_inputs(
                 return Err(CHANGED);
             }
         }
-    } else if check(dir, 1).is_some() {
+    } else if fs::lstat(dir, &mut [0; 7]) == 0 {
         return Err("Choose a package with a new, writable application directory.");
     }
     if matches!(mode, Mode::Verify) {
@@ -351,6 +376,9 @@ pub(crate) fn apply_inputs(
     let mut done = 0;
     let result = (|| {
         if !remove {
+            if !hook(Phase::BeforeFolders) {
+                return Err(IO);
+            }
             // Ordered paths put each parent before its descendants.
             for (path, &owned) in folders.keys().zip(&ownership) {
                 if owned == 0 {
@@ -363,6 +391,9 @@ pub(crate) fn apply_inputs(
                 if check(path, 1).is_none() {
                     return Err(IO);
                 }
+            }
+            if !hook(Phase::BeforeFiles) {
+                return Err(IO);
             }
         }
         for &(name, data) in &files {
@@ -398,7 +429,7 @@ pub(crate) fn apply_inputs(
                 changed_dirs.push(path);
             }
         }
-        if !publish() {
+        if !hook(Phase::AfterFiles) {
             return Err(IO);
         }
         Ok(())

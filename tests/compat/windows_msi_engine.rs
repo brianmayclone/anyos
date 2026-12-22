@@ -1256,3 +1256,6 @@ fn streamed_worker_forwards_binary_action_and_cancellation() {
     std::fs::remove_dir(base).unwrap();
     std::fs::remove_dir(root).unwrap();
 }
+
+#[path = "windows_msi_phases.rs"]
+mod windows_msi_phases;

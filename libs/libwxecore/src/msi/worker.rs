@@ -869,13 +869,28 @@ fn complete<T: super::staged::Source>(
         return Ok(());
     }
     let mut failure = FAILED;
-    super::staged::apply(
+    use super::{deferred, staged};
+    staged::apply_phased(
         &package,
         &drive,
         &selected,
         source,
         if op == 2 { Mode::Remove } else { Mode::Install },
-        || {
+        |boundary| {
+            if op == 1 {
+                let phase = match boundary {
+                    staged::Phase::BeforeFolders => deferred::Phase::BeforeFolders,
+                    staged::Phase::BeforeFiles => deferred::Phase::BeforeFiles,
+                    staged::Phase::AfterFiles => deferred::Phase::BeforeRegistry,
+                };
+                if let Err(status) = deferred::execute_phase(&package.script, phase, run_deferred) {
+                    failure = status;
+                    return false;
+                }
+                if boundary != staged::Phase::AfterFiles {
+                    return true;
+                }
+            }
             let update = |v: &super::registry::Value, remove| {
                 // A "+" row creates a persistent key, never a value. Even
                 // rollback cannot delete a key that may already have existed.
@@ -888,7 +903,9 @@ fn complete<T: super::staged::Source>(
                 return false;
             }
             if op == 1 {
-                if let Err(status) = super::deferred::execute(&package.script, run_deferred) {
+                if let Err(status) =
+                    deferred::execute_phase(&package.script, deferred::Phase::Late, run_deferred)
+                {
                     failure = status;
                     for v in package.registry.iter().rev() {
                         update(v, true);
