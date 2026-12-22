@@ -6653,6 +6653,11 @@ impl WebView {
         self.layout_root = Some(root);
     }
 
+    /// The address the page's import map gives a module specifier.
+    pub fn mapped_module(&mut self, page_url: &str, specifier: &str) -> Option<String> {
+        self.js_runtime.mapped_module(self.dom_val.as_ref()?, page_url, specifier)
+    }
+
     /// Access the JS runtime (e.g. for evaluating additional scripts or reading console).
     pub fn js_runtime(&mut self) -> &mut js::JsRuntime {
         &mut self.js_runtime

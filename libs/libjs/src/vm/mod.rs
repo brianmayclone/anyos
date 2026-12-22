@@ -70,7 +70,7 @@ macro_rules! push_frame {
 }
 
 pub mod builtins;
-mod modules;
+pub mod modules;
 pub mod call;
 pub mod event_loop;
 mod fast;
@@ -346,6 +346,9 @@ pub struct Vm {
     /// browser finds elements by their id here.
     pub named_global: Option<fn(&mut Vm, &str) -> Option<JsValue>>,
     pub module_base_stack: Vec<String>,
+    /// The page's import map: specifiers (or prefixes ending in `/`) and
+    /// the absolute addresses they stand for. `None` until it was read.
+    pub import_map: Option<Vec<(String, String)>>,
     /// `import.meta` of every module that asked for it, by address.
     pub(crate) module_metas: BTreeMap<String, JsValue>,
     /// Nesting depth of active native constructor invocations entered via `new`.
@@ -468,6 +471,7 @@ impl Vm {
             list_prototypes: [None, None],
             named_global: None,
             module_base_stack: Vec::new(),
+            import_map: None,
             module_metas: BTreeMap::new(),
             native_constructor_depth: 0,
             async_continuations: BTreeMap::new(),

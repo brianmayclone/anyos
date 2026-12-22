@@ -3348,7 +3348,8 @@ fn queue_module_dependencies(
 
     let mut queued = 0usize;
     for specifier in specs {
-        let url = http::resolve_url(referrer_url, &specifier);
+        let mapped = st.tabs[tab_index].webview.mapped_module(&page_url, &specifier);
+        let url = http::resolve_url(referrer_url, mapped.as_deref().unwrap_or(&specifier));
         let key = module_url_key(&url);
         if st.tabs[tab_index]
             .requested_module_urls

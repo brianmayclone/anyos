@@ -336,6 +336,17 @@ pub fn object_is_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(false)
 }
 
+fn inherits(object: &JsObject, base: &Rc<RefCell<JsObject>>) -> bool {
+    let mut link = object.prototype.clone();
+    while let Some(proto) = link {
+        if Rc::ptr_eq(&proto, base) {
+            return true;
+        }
+        link = proto.borrow().prototype.clone();
+    }
+    false
+}
+
 pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     // §20.1.3.6 step 1–2: Null/Undefined receivers have fixed strings.
     let this = vm.current_this.clone();
@@ -355,6 +366,17 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         JsValue::Bool(_) => "Boolean",
         JsValue::Array(_) => "Array",
         JsValue::Function(_) => "Function",
+        proxy if super::native_proxy::is_proxy(proxy) => {
+            let mut target = this.clone();
+            while let Some(inner) = super::native_proxy::proxy_target(&target) {
+                target = inner;
+            }
+            match target {
+                JsValue::Array(_) => "Array",
+                JsValue::Function(_) => "Function",
+                _ => "Object",
+            }
+        }
         JsValue::Object(obj) => {
             let o = obj.borrow();
             match o.internal_tag.as_deref() {
@@ -367,6 +389,8 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
                 Some("__math__") => "Math",
                 Some("__json__") => "JSON",
                 Some("__error__") => "Error",
+                Some("__arguments__") => "Arguments",
+                None if o.properties.contains_key("stack") && inherits(&o, &vm.error_proto) => "Error",
                 Some(super::native_typed_array::TYPED_ARRAY_TAG) => {
                     super::native_typed_array::get_typed_array_info(&this)
                         .map_or("Object", |(_, _, _, kind)| kind.name())
@@ -1741,4 +1765,21 @@ pub fn object_get_own_property_symbols(_vm: &mut Vm, args: &[JsValue]) -> JsValu
 fn format_usize(n: usize) -> String {
     use alloc::format;
     format!("{}", n)
+}
+
+#[cfg(test)]
+#[test]
+fn builtins_name_their_type() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"
+        const name = value => Object.prototype.toString.call(value).slice(8, -1);
+        console.log([new Set, new Map, new WeakSet, new WeakMap, Promise.resolve(), new Error('x'), new TypeError('y'), new Date, /a/].map(name).join());
+        console.log([new Proxy([], {}), new Proxy(function () {}, {}), new Proxy({}, {}), (function* () {})(), Reflect, 1n, Symbol()].map(name).join());
+        console.log((function () { return name(arguments) })(), name(Object.create(new Error('z'))), name({ stack: 1 }),
+            new WeakMap().constructor === WeakMap, Object.keys(WeakMap.prototype).length);
+    "#);
+    assert_eq!(engine.console_output(), [
+        "Set,Map,WeakSet,WeakMap,Promise,Error,Error,Date,RegExp", "Array,Function,Object,Generator,Reflect,BigInt,Symbol",
+        "Arguments Object Object true 0",
+    ]);
 }

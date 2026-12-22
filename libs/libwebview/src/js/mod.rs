@@ -2147,6 +2147,25 @@ impl JsRuntime {
         }
     }
 
+    /// The address the page's import map gives a module specifier. Hosts ask
+    /// before they resolve a specifier against the importing module.
+    pub fn mapped_module(&mut self, dom: &Dom, page_url: &str, specifier: &str) -> Option<String> {
+        use libjs::vm::modules;
+        let vm = self.engine.vm();
+        if vm.import_map.is_none() {
+            let mut map = Vec::new();
+            for id in 0..dom.nodes.len() {
+                if dom.tag(id) == Some(Tag::Script)
+                    && dom.attr(id, "type").is_some_and(|kind| kind.trim().eq_ignore_ascii_case("importmap"))
+                {
+                    map.extend(modules::read_import_map(vm, &dom.text_content(id), page_url));
+                }
+            }
+            vm.import_map = Some(map);
+        }
+        modules::map_specifier(vm.import_map.as_deref()?, specifier)
+    }
+
     pub fn register_module_source(&mut self, specifier: &str, source: &str) {
         self.engine.register_module_source(specifier, source);
     }

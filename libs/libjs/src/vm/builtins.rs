@@ -1152,6 +1152,7 @@ impl Vm {
         // ── ArrayBuffer ──
         native_typed_array::install_arraybuffer(self);
         self.init_species();
+        self.init_type_names();
 
         // ── DataView ──
         native_typed_array::install_dataview(self);
@@ -1603,6 +1604,33 @@ impl Vm {
         }
     }
 
+    /// `Symbol.toStringTag` and `constructor` of the built-in prototypes, by
+    /// which scripts tell collections and promises from other objects.
+    fn init_type_names(&mut self) {
+        let tag = |object: &Rc<RefCell<JsObject>>, name: &str| {
+            object.borrow_mut().properties.insert(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), Property {
+                writable: false, configurable: true, ..Property::hidden(JsValue::String(name.into()))
+            });
+        };
+        for name in ["BigInt", "DataView", "Map", "Promise", "Set", "Symbol", "WeakMap", "WeakRef", "WeakSet"] {
+            let ctor = self.globals.borrow().get(name);
+            if let JsValue::Object(proto) = self.get_property_with_proto(&ctor, "prototype") {
+                tag(&proto, name);
+                let mut proto = proto.borrow_mut();
+                for property in proto.properties.values_mut() {
+                    property.enumerable = false;
+                }
+                proto.set_hidden("constructor".into(), ctor);
+            }
+        }
+        for name in ["Intl", "Reflect"] {
+            if let JsValue::Object(object) = self.globals.borrow().get(name) {
+                tag(&object, name);
+            }
+        }
+        tag(&self.generator_proto, "Generator");
+    }
+
     /// `get [Symbol.species]` answers with the constructor it is read from.
     fn init_species(&mut self) {
         let getter = native_fn("get [Symbol.species]", |vm, _| vm.current_this.clone());
@@ -1988,7 +2016,7 @@ pub(super) fn resolve_specifier_against_base(base: &str, spec: &str) -> Option<a
         return Some(alloc::format!("{}{}", origin, spec));
     }
     if !(spec.starts_with("./") || spec.starts_with("../")) {
-        // Bare specifiers (import maps) are not supported here.
+        // Bare specifiers went through the import map already.
         return None;
     }
 
@@ -2037,6 +2065,8 @@ fn module_base_url_for(
 }
 
 pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsValue> {
+    let mapped = modules::map_specifier(vm.import_map.as_deref().unwrap_or(&[]), specifier);
+    let specifier = mapped.as_deref().unwrap_or(specifier);
     // 1. Check cached registry.
     if let Some(ns) = vm.module_registry.get(specifier) {
         #[cfg(feature = "host")]

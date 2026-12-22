@@ -4883,7 +4883,8 @@ fn prefetch_module_sources(
         page_url,
         current_page_id.as_deref(),
     ) {
-        let full_url = resolve_url(referrer_url, &specifier);
+        let mapped = wv.mapped_module(page_url, &specifier);
+        let full_url = resolve_url(referrer_url, mapped.as_deref().unwrap_or(&specifier));
         if !seen.insert(full_url.clone()) {
             continue;
         }
