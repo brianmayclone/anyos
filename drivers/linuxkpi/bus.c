@@ -463,6 +463,12 @@ void linux_pci_unregister_driver(struct pci_driver *driver)
 	}
 }
 
+void bus_remove(void)
+{
+	for (size_t i = 0; i < nitems(waiting) && waiting[i] != NULL; i++)
+		linux_pci_unregister_driver(waiting[i]);
+}
+
 /* ---- interrupts ----
  * The real handler only wakes a thread, which calls the driver. */
 

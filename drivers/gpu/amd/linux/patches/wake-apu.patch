@@ -1,0 +1,83 @@
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
+index 3fa7f8f..db88bee 100644
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
+@@ -4479,6 +4479,16 @@ int amdgpu_device_init(struct amdgpu_device *adev,
+ 		}
+ 	}
+ 
++	/* Without power every register reads as ones, addresses made from them
++	 * are wrong. */
++	if (amdgpu_passthrough(adev) && adev->gfxhub.funcs &&
++	    adev->gfxhub.funcs->get_mc_fb_offset &&
++	    adev->gfxhub.funcs->get_mc_fb_offset(adev) == 0xffffffffULL << 24) {
++		dev_err(adev->dev, "graphics core has no power, restart the computer\n");
++		r = -EIO;
++		goto failed;
++	}
++
+ 	/* Post card if necessary */
+ 	if (amdgpu_device_need_post(adev)) {
+ 		if (!adev->bios) {
+diff --git a/drivers/gpu/drm/amd/amdgpu/nv.c b/drivers/gpu/drm/amd/amdgpu/nv.c
+index 95c6093..7b1af89 100644
+--- a/drivers/gpu/drm/amd/amdgpu/nv.c
++++ b/drivers/gpu/drm/amd/amdgpu/nv.c
+@@ -28,6 +28,7 @@
+ #include <drm/amdgpu_drm.h>
+ 
+ #include "amdgpu.h"
++#include "amdgpu_smu.h"
+ #include "amdgpu_atombios.h"
+ #include "amdgpu_ih.h"
+ #include "amdgpu_uvd.h"
+@@ -538,12 +539,48 @@ static bool nv_need_full_reset(struct amdgpu_device *adev)
+ 	return true;
+ }
+ 
++/* A virtual machine that was switched off can leave the graphics core asleep.
++ * All its registers read as ones then, until the power controller wakes it. */
++static void nv_wake_graphics(struct amdgpu_device *adev)
++{
++	struct smu_context *smu = adev->powerplay.pp_handle;
++	u32 state;
++	int i, r;
++
++	if (!amdgpu_passthrough(adev) ||
++	    adev->gfxhub.funcs->get_mc_fb_offset(adev) != 0xffffffffULL << 24)
++		return;
++	state = RREG32(smu->resp_reg);
++	dev_info(adev->dev, "graphics core asleep, power controller state 0x%x, last message %u\n",
++		 state, RREG32(smu->msg_reg));
++	if (state == 0) {
++		/* An unanswered message. See if it takes new ones. */
++		WREG32(smu->param_reg, 0x41);
++		WREG32(smu->msg_reg, 1);	/* TestMessage, adds one */
++		for (i = 0; i < 2000 && (state = RREG32(smu->resp_reg)) == 0; i++)
++			msleep(1);
++		dev_info(adev->dev, "test message: state 0x%x, value 0x%x after %d ms\n",
++			 state, RREG32(smu->param_reg), i);
++	}
++	if (state == 0 || state == 0xffffffff) {
++		dev_err(adev->dev, "power controller does not answer\n");
++		return;
++	}
++	r = smu->ppt_funcs->gfx_off_control(smu, false);
++	for (i = 0; i < 100 && adev->gfxhub.funcs->get_mc_fb_offset(adev) == 0xffffffffULL << 24; i++)
++		msleep(1);
++	dev_info(adev->dev, "wake result %d, graphics core %s after %d ms\n", r,
++		 i < 100 ? "awake" : "still asleep", i);
++}
++
+ static bool nv_need_reset_on_init(struct amdgpu_device *adev)
+ {
+ 	u32 sol_reg;
+ 
+-	if (adev->flags & AMD_IS_APU)
++	if (adev->flags & AMD_IS_APU) {
++		nv_wake_graphics(adev);
+ 		return false;
++	}
+ 
+ 	/* Check sOS sign of life register to confirm sys driver and sOS
+ 	 * are already been loaded.

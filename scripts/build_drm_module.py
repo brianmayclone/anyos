@@ -55,7 +55,10 @@ def run(*command, **options):
 
 
 def fetch(folder, url, commit, paths=None):
-    if (folder / ".complete").exists() and (folder / ".complete").read_text() == commit:
+    state = commit
+    if folder.name == "drm-kmod":
+        state += "".join("\n" + p.read_text() for p in sorted((AMD / "patches").glob("*.patch")))
+    if (folder / ".complete").exists() and (folder / ".complete").read_text() == state:
         return
     folder.mkdir(parents=True, exist_ok=True)
     git = ["git", "-C", folder]
@@ -68,7 +71,9 @@ def fetch(folder, url, commit, paths=None):
     if folder.name == "drm-kmod":
         for path in GPL_ONLY:
             (folder / path).unlink()
-    (folder / ".complete").write_text(commit)
+        for patch in sorted((AMD / "patches").glob("*.patch")):
+            run(*git, "apply", patch)
+    (folder / ".complete").write_text(state)
 
 
 class Build:
@@ -183,7 +188,7 @@ class Build:
                 flags += quiet + [f'-DKBUILD_MODNAME="{part}"', f"-DLINUXKPI_PARAM_PREFIX={part}_",
                                   f"-DDRM_SYSCTL_PARAM_PREFIX=_{sysctl}"]
                 if part == "amdgpu":
-                    sources.append(AMD / "left_out.c")
+                    sources += sorted(AMD.glob("*.c"))
                 for s in sources:
                     # Only these files calculate with floating point.
                     fpu = "/dml" in str(s) or "_fpu" in s.name

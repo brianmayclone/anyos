@@ -229,8 +229,6 @@ int aperture_remove_conflicting_pci_devices(struct pci_dev *dev, const char *nam
 void vt_freeze_main_vd(unsigned long base, unsigned long bytes) {}
 void vt_unfreeze_main_vd(void) {}
 struct drm_device;
-struct drm_format_info;
-void drm_client_setup(struct drm_device *dev, const struct drm_format_info *format) {}
 bool drm_panic_is_enabled(struct drm_device *dev) { return false; }
 void drm_panic_register(struct drm_device *dev) {}
 void drm_panic_unregister(struct drm_device *dev) {}
@@ -443,5 +441,14 @@ int anyos_module_init(void)
 	}
 	bus_probe();
 	printf("linuxkpi: started\n");
+	/* Tests hand a card back before their machine is switched off. */
+	size_t bytes;
+	char *wait = ak_file("/System/etc/linuxkpi-unload", &bytes);
+	if (wait != NULL && bytes != 0) {
+		ak_sleep_us((wait[0] - '0') * 1000000);
+		bus_remove();
+		printf("linuxkpi: devices released\n");
+	}
+	ak_free(wait);
 	return 0;
 }

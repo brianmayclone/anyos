@@ -41,3 +41,4 @@ void memory_start(void);
 /* bus.c */
 void bus_start(void);
 void bus_probe(void);
+void bus_remove(void);

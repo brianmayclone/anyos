@@ -218,6 +218,19 @@ Geprüft sind die Schicht selbst und das Laden aller Teile des Treibers in einer
 VM ohne AMD-Karte. Auf einer echten Karte ist das Modul noch nicht gelaufen. Es
 liegt nicht im Abbild. Firmware sucht es unter `/System/Drivers/firmware/amdgpu/`.
 
+**Stand auf echter Hardware (22.12.2026):** In einer VM mit der durchgereichten
+Grafik eines Ryzen (1002:13c0, GC 10.3.6, DCN 3.1.5) lief der Treiber einmal
+vollständig hoch: Firmware geladen, Speicher, Anzeigekern und alle Ringe
+eingerichtet. Noch nicht geprüft sind Bildausgabe (`picture.c`), Rechenbefehle
+und 3D.
+
+Wird eine solche VM hart beendet, kann der Grafikkern ohne Strom zurückbleiben,
+alle Register lesen sich dann als Einsen. Ein MODE2-Reset in diesem Zustand hat
+die Energiesteuerung blockiert, sie nahm danach keine Nachrichten mehr an. Der
+Treiber setzt deshalb nicht zurück. Er versucht, den Kern zu wecken (Erfolg noch
+nicht belegt), und bricht sonst mit einer Meldung ab. Tests geben die Karte mit
+`/System/etc/linuxkpi-unload` (Wartezeit in Sekunden, eine Ziffer) vor dem
+Ausschalten zurück.
 
 ## Reproduzieren
 
