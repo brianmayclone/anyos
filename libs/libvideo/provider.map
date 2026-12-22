@@ -1,1 +1,1 @@
-{ global: anyos_video_api; local: *; };
+{ global: anyos_video_api; anyos_video_supports_av1; local: *; };

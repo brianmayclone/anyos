@@ -33,3 +33,5 @@ typedef struct {
     int (*next_pcm)(void *, int16_t *samples, int frames, uint64_t *pts_ms);
 } VideoApi;
 const VideoApi *anyos_video_api(void);
+/* Optional query. Its absence means AV1 is unavailable. */
+int anyos_video_supports_av1(void);

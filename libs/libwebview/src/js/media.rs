@@ -93,6 +93,7 @@ struct SeekTarget {
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
+    av1: Option<fn() -> bool>,
     // These are document resources even when video playback is disabled.
     blobs: BTreeMap<String, (alloc::rc::Rc<core::cell::RefCell<Vec<u8>>>, bool)>,
     fullscreen: fullscreen::State,
@@ -324,13 +325,17 @@ pub(super) fn pause(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn can_play_type(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let enabled = get_bridge(vm).is_some_and(|b| b.media.borrow().enabled);
     let mime = args.first().map(JsValue::to_js_string).unwrap_or_default();
-    JsValue::String(if enabled { support(&mime) } else { "" }.into())
+    let supported = get_bridge(vm).is_some_and(|bridge| {
+        let queue = bridge.media.borrow();
+        queue.enabled && formats::supported(&mime, false, queue.av1)
+    });
+    JsValue::String(if supported { "maybe" } else { "" }.into())
 }
 
+#[cfg(all(test, feature = "host"))]
 fn support(mime: &str) -> &'static str {
-    if formats::supported(mime, false) { "maybe" } else { "" }
+    if formats::supported(mime, false, None) { "maybe" } else { "" }
 }
 
 pub(super) fn register_blob(vm: &mut Vm, blob: &JsValue, url: &str) -> bool {
@@ -371,6 +376,11 @@ impl JsRuntime {
 }
 
 impl WebView {
+    /// Optional AV1 capability checked only for matching codec strings.
+    pub fn set_av1_decoder_probe(&mut self, probe: fn() -> bool) {
+        self.js_runtime.media.borrow_mut().av1 = Some(probe);
+    }
+
     pub fn enable_video_playback(&mut self, enabled: bool) {
         self.js_runtime.media.borrow_mut().enabled = enabled;
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Finite, contiguous MSE tracks. Remove whole data ranges or exact indexed
 //! suffixes. Disjoint ranges require a sample queue rather than a byte prefix.
-use super::{fail, mp4, notify, schedule_update, store, webm, JsValue, Vm};
+use super::{fail, mp4, schedule_update, store, webm, JsValue, Vm};
 
 pub(super) fn remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let [start, end, ..] = args else {
@@ -25,7 +25,7 @@ pub(super) fn remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return fail(vm, "InvalidStateError");
     };
     let track = &mut source.tracks[index];
-    if source.node.is_none() || track.updating {
+    if source.node.is_none() || source.failed || track.updating {
         return fail(vm, "InvalidStateError");
     }
     let duration = source.object.get_property("duration").to_number();
@@ -50,15 +50,9 @@ pub(super) fn remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(keep) = keep else {
         return fail(vm, "NotSupportedError");
     };
-    if source.ended {
-        source.ended = false;
-        source
-            .object
-            .set_property("readyState".into(), JsValue::String("open".into()));
-        notify(vm, &source.object, "sourceopen");
-    }
-    track.remove_to = Some(keep);
-    schedule_update(vm, track)
+    source.reopen(vm);
+    source.tracks[index].remove_to = Some(keep);
+    schedule_update(vm, &mut source.tracks[index])
 }
 
 #[cfg(all(test, feature = "host"))]

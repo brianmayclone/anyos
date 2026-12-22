@@ -99,14 +99,41 @@ mod tests {
     }
 
     fn init() -> Vec<u8> {
+        visual_init(b"avc1", b"avcC", &[1, 66, 0, 30, 255, 224, 0])
+    }
+
+    fn visual_init(codec: &[u8; 4], config: &[u8; 4], data: &[u8]) -> Vec<u8> {
         let mut entry = vec![0; 78];
         entry[24..28].copy_from_slice(&[1, 224, 1, 14]);
-        entry.extend(atom(b"avcC", &[1, 66, 0, 30, 255, 224, 0]));
+        entry.extend(atom(config, data));
         let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
-        stsd.extend(atom(b"avc1", &entry));
+        stsd.extend(atom(codec, &entry));
         let mut media = atom(b"hdlr", b"\0\0\0\0\0\0\0\0vide");
         media.extend(atom(b"minf", &atom(b"stbl", &atom(b"stsd", &stsd))));
         atom(b"moov", &atom(b"trak", &atom(b"mdia", &media)))
+    }
+
+    #[test]
+    fn av1_metadata_requires_a_valid_decoder_configuration_record() {
+        let mut view = WebView::new(300, 240);
+        view.set_html_no_js("<video></video>");
+        view.enable_video_playback(true);
+        view.set_av1_decoder_probe(|| true);
+        view.execute_js(&[alloc::format!(r#"
+            const s=new MediaSource(), v=document.querySelector('video');
+            v.onloadedmetadata=()=>{{ console.log(v.readyState,v.videoWidth,v.videoHeight); v.play(); }};
+            s.onsourceopen=()=>{{
+                const b=s.addSourceBuffer('video/mp4; codecs="av01.0.01M.08"');
+                b.appendBuffer(new Uint8Array({:?}));
+            }};
+            v.src=URL.createObjectURL(s);
+        "#, visual_init(b"av01", b"av1C", &[0x81, 1, 12, 0]))]);
+        view.run_timers_with_budget(5, 8);
+        assert_eq!(view.js_console().join(" "), "1 480 270");
+        assert_eq!(view.take_video_commands().len(), 1);
+        for bad in [&[][..], &[0x81, 1, 12], &[1, 1, 12, 0], &[0x81, 1, 12, 1]] {
+            assert!(mp4::dimensions(&visual_init(b"av01", b"av1C", bad)).is_none());
+        }
     }
 
     fn page(remove: bool) -> WebView {

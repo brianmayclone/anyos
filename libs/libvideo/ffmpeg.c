@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "codec.h"
+#include "config_components.h"
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/cpu.h>
@@ -264,4 +265,12 @@ static int movie_seek(void *ctx, uint64_t time) {
 const VideoApi *anyos_video_api(void) {
     static const VideoApi api = {1, sizeof(VideoApi), movie_open, movie_next, movie_seek, movie_close, audio_open, next_pcm};
     return &api;
+}
+
+int anyos_video_supports_av1(void) {
+#if CONFIG_LIBAOM_AV1_DECODER
+    return avcodec_find_decoder(AV_CODEC_ID_AV1) != NULL;
+#else
+    return 0;
+#endif
 }

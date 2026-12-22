@@ -27,6 +27,32 @@ eine vorher installierte Datei enthalten. Ein neues Modul kann unabhängig
 vom Kernel und vom Player in das Codec-Verzeichnis kopiert werden.
 Die nächste Öffnung in einem frischen Prozess verwendet die neue Version.
 
+### Optionaler AV1-Decoder
+
+Für den AV1-Decoder wird das [Quellarchiv von libaom 3.14.1 bei Debian](https://deb.debian.org/debian/pool/main/a/aom/aom_3.14.1.orig.tar.xz)
+lokal benötigt. Ein frisches Build-Verzeichnis verhindert, dass ein früheres
+Modul im Image verbleibt. Zusätzlich müssen `pkg-config` und Perl vorhanden sein.
+
+```sh
+cmake -S . -B build-av1 -G Ninja \
+  -DANYOS_VIDEO_AOM_ARCHIVE=/absoluter/pfad/aom_3.14.1.orig.tar.xz
+cmake --build build-av1
+```
+
+CMake prüft SHA-256 vor dem Entpacken. Es baut den Decoder mit SSE2 und
+einem Thread und installiert die Lizenz- und Patenthinweise unter
+`/System/share/licenses/aom/`. Ohne Angabe des Archivs bleibt der
+Standard-Build unverändert. Surf fragt beim ersten passenden Codec die
+Funktion `anyos_video_supports_av1` des installierten FFmpeg-Moduls ab.
+Bei älteren Modulen ohne dieses Symbol meldet Surf keine AV1-Unterstützung.
+
+In Surf ist der Testumfang auf unverschlüsselte AV1-Spuren in MP4 mit kurzem
+Codec-String für Main Profile, 8 Bit und Main Tier bis 4096 × 2304 begrenzt.
+Getestet wurde eine lokale fragmentierte MP4-Datei mit 320 × 180 Pixeln und
+20 Bildern pro Sekunde zusammen mit einer separaten Opus-Spur in WebM.
+Die maximalen Abmessungen beschreiben die Decodergrenze. Die erreichbare
+Bildrate hängt von CPU, Auflösung und Inhalt ab.
+
 ## Schnittstelle
 
 Die verbindliche C-Deklaration steht in [codec.h](../libs/libvideo/codec.h).

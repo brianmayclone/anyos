@@ -8,7 +8,7 @@ use anyos_std::fs;
 use core::{
     ffi::c_void,
     ptr::NonNull,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
 #[repr(C)]
@@ -192,6 +192,27 @@ impl Drop for ProviderGuard {
     fn drop(&mut self) {
         BUSY.store(false, Ordering::Release);
     }
+}
+
+/// Query the installed FFmpeg provider lazily. Modules stay mapped for this
+/// process, so repeated MIME probes need no filesystem or loader calls.
+pub fn supports_av1() -> bool {
+    static STATE: AtomicU8 = AtomicU8::new(0);
+    if STATE.load(Ordering::Acquire) == 0 {
+        let _guard = ProviderGuard::lock();
+        if STATE.load(Ordering::Relaxed) == 0 {
+            let Some(module) = dynlink::dl_open("/Libraries/Codecs/ffmpeg.so") else {
+                return false;
+            };
+            let available = dynlink::dl_sym(&module, "anyos_video_supports_av1")
+                .is_some_and(|entry| {
+                    let query: extern "C" fn() -> i32 = unsafe { core::mem::transmute(entry) };
+                    query() == 1
+                });
+            STATE.store(if available { 2 } else { 1 }, Ordering::Release);
+        }
+    }
+    STATE.load(Ordering::Acquire) == 2
 }
 
 pub struct Decoder {

@@ -3,7 +3,13 @@
 //! alone is enough for canPlayType("...") to return "maybe", but streaming
 //! needs an explicit codec before we can create the correct SourceBuffer.
 
-pub(super) fn supported(mime: &str, streaming: bool) -> bool {
+pub(super) fn supported(mime: &str, streaming: bool, av1: Option<fn() -> bool>) -> bool {
+    supports_height(mime, streaming, av1, 0.)
+}
+
+/// decodingInfo supplies a height outside the MIME string. Check both
+/// independently, including portrait streams within the overall pixel budget.
+pub(super) fn supports_height(mime: &str, streaming: bool, av1: Option<fn() -> bool>, frame_height: f64) -> bool {
     if mime.len() > 1024 {
         return false;
     }
@@ -73,8 +79,12 @@ pub(super) fn supported(mime: &str, streaming: bool) -> bool {
     for codec in codecs.split(',').map(str::trim) {
         let family = codec.split('.').next().unwrap_or("");
         match (media, family) {
-            ("video/webm", _) if webm_video(codec) => has_video = true,
-            ("video/mp4", "avc1" | "avc3" | "hvc1" | "hev1") => has_video = true,
+            ("video/webm", _) if !has_video && webm_video(codec) => has_video = true,
+            ("video/mp4", "av01") if !has_video && height <= 2304 && frame_height <= 2304.
+                && av1_main(codec) && av1.is_some_and(|f| f()) => {
+                has_video = true;
+            }
+            ("video/mp4", "avc1" | "avc3" | "hvc1" | "hev1") if !has_video => has_video = true,
             ("video/webm", _) if codec == "opus" => (),
             ("video/mp4", "mp4a") if codec.starts_with("mp4a.40.") => (),
             _ => return false,
@@ -121,4 +131,14 @@ fn webm_video(codec: &str) -> bool {
             && matches!(matrix, 0..=2 | 4..=14)
             && (matrix != 0 || chroma == 3)
             && full <= 1)
+}
+
+// AV1 in ISO BMFF. Only advertise the tested Main profile, 8-bit, 4:2:0
+// short codec string. Keep level and tier within this decoder's 4K limit.
+fn av1_main(codec: &str) -> bool {
+    let Some(level) = codec.strip_prefix("av01.0.").and_then(|s| s.strip_suffix("m.08")) else {
+        return false;
+    };
+    level.len() == 2 && level.bytes().all(|b| b.is_ascii_digit())
+        && level.parse::<u8>().is_ok_and(|v| v <= 15)
 }

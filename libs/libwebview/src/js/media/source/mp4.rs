@@ -226,7 +226,7 @@ pub(super) fn sequential(mut bytes: &[u8]) -> Option<u64> {
     None
 }
 
-/// Width and height in a single AVC visual sample entry. Track display
+/// Width and height in a single AVC or AV1 visual sample entry. Track display
 /// dimensions can include a transform and are not the coded frame size.
 pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let moov = child(bytes, b"moov")?;
@@ -237,12 +237,32 @@ pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if word(descriptions)? != 0 || word(descriptions.get(4..)?)? != 1 {
         return None;
     }
-    let (b"avc1" | b"avc3", entry, []) = atom(descriptions.get(8..)?)? else { return None };
-    let config = unique(entry.get(78..)?, b"avcC")?;
-    if config.len() < 7 || config[0] != 1 {
-        return None;
+    let (codec, entry, []) = atom(descriptions.get(8..)?)? else { return None };
+    let extensions = entry.get(78..)?;
+    match codec {
+        b"avc1" | b"avc3" => {
+            let config = unique(extensions, b"avcC")?;
+            if config.len() < 7 || config[0] != 1 {
+                return None;
+            }
+        }
+        b"av01" => {
+            // AV1CodecConfigurationRecord v1, Main 8-bit 4:2:0. No early
+            // metadata for incomplete initialization segments or empty av1C.
+            let config = unique(extensions, b"av1C")?;
+            if config.len() < 4 || config[0] != 0x81 || config[1] > 15
+                || !matches!(config[2], 12..=14)
+                || !matches!(config[3], 0 | 16..=31)
+            {
+                return None;
+            }
+        }
+        _ => return None,
     }
     let size = word(&entry[24..])?;
     let (w, h) = (size >> 16, size & 65535);
+    if codec == b"av01" && (w > 4096 || h > 2304) {
+        return None;
+    }
     (w > 0 && h > 0 && w * h <= 4096 * 2304).then_some((w, h))
 }

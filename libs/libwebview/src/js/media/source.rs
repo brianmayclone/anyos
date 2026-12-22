@@ -28,6 +28,7 @@ struct Source {
     node: Option<i64>,
     revoked: bool,
     ended: bool,
+    failed: bool,
     waiting: bool,
     tracks: Vec<Track>,
 }
@@ -63,6 +64,16 @@ pub struct Growing {
 }
 
 impl Source {
+    // MSE prepare-append and range removal can both extend a cleanly
+    // ended source. The state changes synchronously, the event is queued.
+    fn reopen(&mut self, vm: &mut Vm) {
+        if self.ended {
+            self.ended = false;
+            self.object.set_property("readyState".into(), JsValue::String("open".into()));
+            notify(vm, &self.object, "sourceopen");
+        }
+    }
+
     fn growing(&self) -> Option<Growing> {
         if self.ended || self.tracks.iter().any(|t| t.updating) {
             return None;
@@ -318,6 +329,7 @@ fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         node: None,
         revoked: false,
         ended: false,
+        failed: false,
         waiting: false,
         tracks: Vec::new(),
     });
@@ -356,6 +368,7 @@ fn close(vm: &mut Vm, source: &mut Source) {
     source.metadata_pending = false;
     source.node = None;
     source.ended = false;
+    source.failed = false;
     source.waiting = false;
     for track in &mut source.tracks {
         cancel_append(vm, track);
@@ -401,8 +414,9 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
     store.sources.retain(|s| !s.revoked || s.node.is_some());
 }
 
-fn accepts(mime: &str) -> bool {
-    super::formats::supported(mime, true)
+fn accepts(vm: &mut Vm, mime: &str) -> bool {
+    let av1 = get_bridge(vm).and_then(|bridge| bridge.media.borrow().av1);
+    super::formats::supported(mime, true, av1)
 }
 
 /// Report the same clear video formats as the playback path. The current
@@ -422,8 +436,9 @@ pub(in crate::js) fn decoding_supported(vm: &mut Vm, config: &JsValue) -> bool {
     let w = video.get_property("width").to_number();
     let h = video.get_property("height").to_number();
     let fps = video.get_property("framerate").to_number();
+    let av1 = get_bridge(vm).and_then(|bridge| bridge.media.borrow().av1);
     if !mime.trim().to_ascii_lowercase().starts_with("video/")
-        || !accepts(&mime)
+        || !super::formats::supports_height(&mime, true, av1, h)
         || !(w >= 1. && w <= 4096. && h >= 1. && h <= 4096. && w * h <= 4096. * 2304.)
         || !fps.is_finite()
         || fps <= 0.
@@ -439,13 +454,13 @@ pub(in crate::js) fn decoding_supported(vm: &mut Vm, config: &JsValue) -> bool {
     let channels = audio.get_property("channels");
     let rate = audio.get_property("samplerate");
     mime.trim().to_ascii_lowercase().starts_with("audio/")
-        && accepts(&mime)
+        && accepts(vm, &mime)
         && (channels.is_undefined() || matches!(channels.to_js_string().parse::<u8>(), Ok(1..=8)))
         && (rate.is_undefined() || (8000.0..=192000.0).contains(&rate.to_number()))
 }
 
 fn supported(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    JsValue::Bool(store(vm).is_some() && args.first().is_some_and(|v| accepts(&v.to_js_string())))
+    JsValue::Bool(store(vm).is_some() && args.first().is_some_and(|v| accepts(vm, &v.to_js_string())))
 }
 
 /// SourceBufferList is live. Keep the two instances and any listeners
@@ -481,7 +496,7 @@ fn list(vm: &mut Vm, source: &Source) {
 
 fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mime = args.first().map(JsValue::to_js_string).unwrap_or_default();
-    if !accepts(&mime) {
+    if !accepts(vm, &mime) {
         return fail(vm, "NotSupportedError");
     }
     let Some(store) = store(vm) else {
@@ -578,15 +593,16 @@ fn append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if length > LIMIT.saturating_sub(total) {
         return fail(vm, "QuotaExceededError");
     }
-    let Some(track) = store
-        .sources
-        .iter_mut()
-        .filter(|s| !s.ended)
-        .flat_map(|s| s.tracks.iter_mut())
-        .find(|t| t.object.strict_eq(&vm.current_this) && !t.updating)
-    else {
+    let Some((source, index)) = store.sources.iter_mut().find_map(|s| {
+        let i = s.tracks.iter().position(|t| t.object.strict_eq(&vm.current_this))?;
+        Some((s, i))
+    }) else {
         return fail(vm, "InvalidStateError");
     };
+    if source.node.is_none() || source.failed || source.tracks[index].updating {
+        return fail(vm, "InvalidStateError");
+    }
+    let track = &mut source.tracks[index];
     // A decoder may hold a snapshot while the open source accepts more data.
     let bytes = Arc::make_mut(&mut track.bytes);
     if bytes.try_reserve(length).is_err() {
@@ -594,7 +610,8 @@ fn append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     track.checkpoint = bytes.len();
     bytes.extend_from_slice(&data.borrow()[offset..offset + length]);
-    schedule_update(vm, track)
+    source.reopen(vm);
+    schedule_update(vm, &mut source.tracks[index])
 }
 
 fn schedule_update(vm: &mut Vm, track: &mut Track) -> JsValue {
@@ -722,6 +739,7 @@ fn end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return fail(vm, "InvalidStateError");
     };
     source.ended = true;
+    source.failed = reason.is_some();
     source
         .object
         .set_property("readyState".into(), JsValue::String("ended".into()));
@@ -930,17 +948,18 @@ fn media_source_early_failures_do_not_wake_the_decoder() {
             s.addEventListener("sourceclose",()=>seq.push("sourceclose"));
             v.addEventListener("error",()=>seq.push("error"));
             s.onsourceopen=()=>{
-                s.addSourceBuffer('video/webm; codecs="vp9"');
+                const b=s.addSourceBuffer('video/webm; codecs="vp9"');
                 try { s.endOfStream("invalid"); } catch (e) { seq.push(e.name,s.readyState); }
                 v.play().catch(e=>window.rejection=e.name);
                 s.endOfStream("REASON");
+                try { b.appendBuffer(new Uint8Array([0])); } catch (e) { seq.push(e.name); }
                 seq.push(s.readyState);
             };
             v.src=URL.createObjectURL(s);
         "#).replace("REASON", reason)]);
         page.eval_js_for_devtools("console.log(seq.join(','),s.readyState,v.error.code,v.error instanceof MediaError,v.readyState,v.networkState,v.paused,s.sourceBuffers.length,window.rejection)");
         let output = page.js_console().join(" ");
-        assert!(output.contains("TypeError,open,ended,sourceended,error,sourceclose closed 4 true 0 3 true 0 NotSupportedError"), "{output}");
+        assert!(output.contains("TypeError,open,InvalidStateError,ended,sourceended,error,sourceclose closed 4 true 0 3 true 0 NotSupportedError"), "{output}");
         assert!(page.take_video_commands().is_empty());
     }
 }
@@ -1277,6 +1296,49 @@ mod indexed_tests {
     }
 
     #[test]
+    fn appending_after_a_clean_end_reopens_before_the_next_update() {
+        let mut bytes = sequential_init();
+        bytes.extend(sequential_fragment(0));
+        let mut page = WebView::new(300, 200);
+        page.set_html_no_js("<video></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[alloc::format!(r#"
+            const v=document.querySelector('video'), s=new MediaSource(), seq=[];
+            s.onsourceended=()=>seq.push('ended');
+            s.onsourceopen=()=>{{
+                seq.push('open');
+                if (s.sourceBuffers.length) return;
+                const b=s.addSourceBuffer('video/mp4; codecs="avc1.42C01E"');
+                b.onupdatestart=()=>seq.push('start');
+                b.onupdateend=()=>seq.push('end');
+                b.appendBuffer(new Uint8Array({bytes:?}));
+            }};
+            v.src=URL.createObjectURL(s);
+        "#)]);
+        page.execute_js(&["s.endOfStream(); v.play();".into()]);
+        let id = page.take_video_commands()[0].0;
+        let url = page.video_source(id).unwrap().to_string();
+        let MediaInput::Ready { video: old, .. } = page.media_snapshot(id, &url, false)
+            else { panic!("first snapshot missing") };
+        let tail = sequential_fragment(180_000);
+        page.execute_js(&[alloc::format!(r#"
+            const b=s.sourceBuffers[0];
+            b.appendBuffer(new Uint8Array({tail:?}));
+            seq.push(s.readyState);
+            try {{ b.appendBuffer(new Uint8Array(0)); }} catch (e) {{ seq.push(e.name); }}
+        "#)]);
+        page.execute_js(&["console.log(seq.join(','),b.buffered.end(0));".into()]);
+        assert_eq!(page.js_console().join(" "), "open,start,end,ended,open,InvalidStateError,open,start,end 4");
+        assert_eq!(&old[..], &bytes[..]);
+        bytes.extend(tail);
+        assert_eq!(page.finished_media_duration_ms(id, &url), None);
+        let MediaInput::Ready { video, growing: Some(info), .. } = page.media_snapshot(id, &url, false)
+            else { panic!("new snapshot missing") };
+        assert_eq!(&video[..], &bytes[..]);
+        assert_eq!(info.buffered_ms, 4000);
+    }
+
+    #[test]
     fn sequential_mp4_offers_a_growing_snapshot_without_a_file_size() {
         let mut bytes = sequential_init();
         bytes.extend(sequential_fragment(0));
@@ -1342,4 +1404,39 @@ fn media_source_checks_codec_fields_and_accepts_bounded_stream_hints() {
         v.src=URL.createObjectURL(m);
     "#.into()]);
     assert_eq!(page.js_console().join(" "), "111000000000 2");
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn av1_requires_both_media_and_the_installed_decoder() {
+    for (enabled, installed) in [(true, None), (false, Some(true)), (true, Some(false)), (true, Some(true))] {
+        let mut page = WebView::new(300, 200);
+        page.set_html_no_js("<video></video>");
+        page.enable_video_playback(enabled);
+        if let Some(available) = installed {
+            page.set_av1_decoder_probe(if available { || true } else { || false });
+        }
+        page.execute_js(&[String::from(
+            r#"
+            const mime = 'video/mp4; codecs="av01.0.01M.08"';
+            const video = document.querySelector("video");
+            console.log(video.canPlayType(mime) !== "", MediaSource.isTypeSupported(mime));
+            console.log(MediaSource.isTypeSupported("video/mp4; codecs=av01.1.01M.08"),
+                        MediaSource.isTypeSupported("video/mp4; codecs=av01.0.01M.10"),
+                        MediaSource.isTypeSupported("video/mp4; codecs=av01.0.0M.08"),
+                        MediaSource.isTypeSupported("video/mp4; codecs=av01.0.99M.08"));
+            console.log(MediaSource.isTypeSupported(mime + "; width=2160; height=3840"),
+                        MediaSource.isTypeSupported('video/mp4; codecs="av01.0.01M.08,avc1.42001e"'),
+                        MediaSource.isTypeSupported('video/mp4; codecs="avc1.42001e,av01.0.01M.08"'));
+            navigator.mediaCapabilities.decodingInfo({type:"media-source",
+                video:{contentType:mime,width:2160,height:3840,framerate:20,bitrate:250000}
+            }).then(v=>console.log(v.supported));
+            navigator.mediaCapabilities.decodingInfo({type:"media-source",
+                video:{contentType:mime,width:320,height:180,framerate:20,bitrate:250000}
+            }).then(v=>console.log(v.supported));
+            "#,
+        )]);
+        let ok = enabled && installed == Some(true);
+        assert_eq!(page.js_console().join(" "), alloc::format!("{ok} {ok} false false false false false false false false {ok}"));
+    }
 }

@@ -45,6 +45,9 @@ pub struct Player {
     overlay: Option<Canvas>,
     page_scroll: Option<(i32, i32)>,
     growing: Option<Growing>,
+    mse_sizes: Option<(usize, usize)>,
+    resuming_prefix: bool,
+    resume_pts: Option<u64>,
     decoder: Decoder,
     audio: Option<AudioDecoder>,
     pending: Vec<i16>,
@@ -92,6 +95,9 @@ impl Player {
             overlay: None,
             page_scroll: None,
             growing: None,
+            mse_sizes: None,
+            resuming_prefix: false,
+            resume_pts: None,
             clock: Playback::new(decoder.fps_milli(), decoder.duration_ms()),
             decoder,
             audio,
@@ -157,12 +163,64 @@ impl Player {
     // Refresh only between JS runs. Neither decoder can observe a partially
     // appended chunk, and no seek can reach an unavailable cue at the tail.
     fn refresh_prefix(&mut self, view: &WebView) -> Result<(), ()> {
-        let Some(old) = self.growing else { return Ok(()) };
+        let Some(previous) = self.mse_sizes else { return Ok(()) };
+        if self.clock.ended { return Ok(()); }
         let Target::Embedded(node, ref src, _) = self.target else { return Err(()) };
         let (video, audio, growing) = match view.media_snapshot(node, src, false) {
             MediaInput::Ready { video, audio, growing } => (video, audio, growing),
             MediaInput::Pending => return Ok(()),
             MediaInput::Missing => return Err(()),
+        };
+        let sizes = (video.len(), audio.as_ref().map_or(video.len(), |a| a.len()));
+        let Some(old) = self.growing else {
+            // A clean endOfStream may have been reopened and closed again in
+            // one JS turn. FFmpeg has already cached the old finite length;
+            // it cannot see an extended buffer via extend_prefix alone.
+            if sizes == previous { return Ok(()); }
+            if sizes.0 < previous.0 || sizes.1 < previous.1 { return Err(()); }
+            let target = self.clock.position;
+            // Separate SourceBuffers can append in different JS turns. Once
+            // growing, both decoders must accept the next extension, even
+            // if only the other track has received new bytes so far.
+            if self.audio.is_some() && (growing.is_some() || sizes.1 != previous.1) {
+                let body = audio.unwrap_or_else(|| video.clone());
+                let size = growing.map_or(body.len(), |p| p.audio_size);
+                let mut next = AudioDecoder::from_prefix(body, size).ok_or(())?;
+                // Never replay PCM already delivered to the sound device.
+                let floor = target.max(self.pcm_start.saturating_add((self.consumed / 48) as u64));
+                if !next.seek_ms(floor) { return Err(()); }
+                self.audio = Some(next);
+                self.available = 0;
+                self.consumed = 0;
+                self.audio_floor = floor;
+                self.audio_eof = false;
+            }
+            if growing.is_some() || sizes.0 != previous.0 {
+                let size = growing.map_or(video.len(), |p| p.video_size);
+                let mut next = Decoder::from_prefix(video, size).ok_or(())?;
+                if next.width() != self.decoder.width() || next.height() != self.decoder.height()
+                    || !next.seek_ms(target)
+                {
+                    return Err(());
+                }
+                self.clock.duration = view.finished_media_duration_ms(node, src)
+                    .unwrap_or_else(|| next.duration_ms());
+                self.decoder = next;
+                // Reuse bounded keyframe preroll, without inventing a DOM seek
+                // or presenting the same picture again at the handoff.
+                if !self.seeking {
+                    self.resuming_prefix = true;
+                    self.resume_pts = self.clock.pts;
+                }
+                self.clock.seek(target);
+                self.seeking = true;
+                let last = self.last_present;
+                self.visible(self.visible);
+                self.last_present = last;
+            }
+            self.mse_sizes = Some(sizes);
+            self.growing = growing;
+            return Ok(());
         };
         if let Some(next) = growing {
             if next.video_size != old.video_size || next.audio_size != old.audio_size {
@@ -191,6 +249,7 @@ impl Player {
                 track.finish_prefix();
             }
         }
+        self.mse_sizes = Some(sizes);
         self.growing = growing;
         if !self.seeking && !self.awaiting_seek_data && !self.clock.playing && !self.paused && self.visible {
             self.clock.set_playing(uptime_ms(), true);
@@ -233,6 +292,7 @@ impl Player {
     }
 
     fn seek_to(&mut self, view: &mut WebView, ms: u64) {
+        self.resuming_prefix = false;
         let target = self.clock.seek_target(ms);
         if !self.decoder.seek_ms(target)
             || self.audio.as_mut().is_some_and(|track| !track.seek_ms(target))
@@ -363,6 +423,15 @@ impl Player {
                 return Ok(());
             }
             self.clock.set_playing(uptime_ms(), !self.paused);
+            if self.resuming_prefix && self.resume_pts.is_some() && self.resume_pts == self.clock.pts {
+                self.clock.displayed = self.clock.displayed.saturating_sub(1);
+                self.resuming_prefix = false;
+                self.seeking = false;
+                if self.paused {
+                    self.visible(self.visible);
+                }
+                return Ok(());
+            }
             Update::Present
         } else {
             self.clock.tick(now, |i| self.decoder.next_frame(&mut self.frame[i]))?
@@ -410,9 +479,13 @@ impl Player {
                 if self.seeking {
                     self.seeking = false;
                     let paused = self.paused;
-                    let event = match self.seek_ticket.take() {
-                        Some(ticket) => VideoEvent::SeekComplete { ticket, paused },
-                        None => VideoEvent::Seeked { paused },
+                    let event = if core::mem::take(&mut self.resuming_prefix) {
+                        VideoEvent::TimeUpdate
+                    } else {
+                        match self.seek_ticket.take() {
+                            Some(ticket) => VideoEvent::SeekComplete { ticket, paused },
+                            None => VideoEvent::Seeked { paused },
+                        }
                     };
                     self.notify(view, event);
                     if self.paused {
@@ -698,6 +771,7 @@ pub fn drain_commands(index: usize) {
         }
         if player.refresh_prefix(&tab.webview).is_err() {
             player.growing = None;
+            player.mse_sizes = None;
             player.awaiting_seek_data = false;
             player.seeking = false;
             player.seek_ticket = None;
@@ -883,9 +957,10 @@ fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>, au
     let tab = &mut st.tabs[index];
     let controls = tab.webview.video_controls_source(node_id).is_some();
     let volume = tab.webview.video_volume(node_id);
-    let growing = match &source {
-        Some(Source::Tracks(_, _, progress)) => *progress,
-        _ => None,
+    let (growing, sizes) = match &source {
+        Some(Source::Tracks(video, audio, progress)) =>
+            (*progress, Some((video.len(), audio.as_ref().map_or(video.len(), |a| a.len())))),
+        _ => (None, None),
     };
     if let Some((decoder, audio, frame)) = source.and_then(Source::decode) {
         if let Some(player) = tab.media.as_ref() {
@@ -904,6 +979,7 @@ fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>, au
         player.gain = if player.audio_authorized { volume } else { 0. };
         player.looping = st.tabs[index].webview.video_loops(node_id);
         player.growing = growing;
+        player.mse_sizes = sizes;
         player.visible(index == st.active_tab);
         st.tabs[index].media = Some(player);
         st.tabs[index].status_text = String::from(if controls {
