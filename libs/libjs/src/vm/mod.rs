@@ -2484,7 +2484,7 @@ impl Vm {
                 }
 
                 // ── Objects and Properties ──
-                Op::GetProp => {
+                Op::GetProp | Op::GetSuperProp => {
                     let key = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let obj = self.stack.pop().unwrap_or(JsValue::Undefined);
                     if let JsValue::Array(array) = &obj {
@@ -2536,28 +2536,21 @@ impl Vm {
                                 }
                             }
                         }
-                        if let JsValue::Object(ref o) = obj {
-                            if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
-                                let val = native_proxy::proxy_get(self, &obj, &key_str)
-                                    .unwrap_or(JsValue::Undefined);
-                                self.stack.push(val);
-                            } else if let Some(getter) = self.find_getter(&obj, &key_str) {
-                                let previous_property_name = core::mem::replace(
-                                    &mut self.current_property_name,
-                                    key_str.clone(),
-                                );
-                                self.invoke_function(&getter, &[], obj.clone());
-                                self.current_property_name = previous_property_name;
-                            } else {
-                                let val = self.get_property_with_proto(&obj, &key_str);
-                                self.stack.push(val);
-                            }
+                        if matches!(&obj, JsValue::Object(o)
+                            if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG))
+                        {
+                            let val = native_proxy::proxy_get(self, &obj, &key_str)
+                                .unwrap_or(JsValue::Undefined);
+                            self.stack.push(val);
                         } else if let Some(getter) = self.find_getter(&obj, &key_str) {
-                            let previous_property_name = core::mem::replace(
-                                &mut self.current_property_name,
-                                key_str.clone(),
-                            );
-                            self.invoke_function(&getter, &[], obj.clone());
+                            let previous_property_name =
+                                core::mem::replace(&mut self.current_property_name, key_str);
+                            let receiver = if matches!(op, Op::GetSuperProp) {
+                                self.frames[frame_idx].this_val.clone()
+                            } else {
+                                obj
+                            };
+                            self.invoke_function(&getter, &[], receiver);
                             self.current_property_name = previous_property_name;
                         } else {
                             let val = self.get_property_with_proto(&obj, &key_str);

@@ -4444,7 +4444,8 @@ impl Compiler {
                 if matches!(object.as_ref(), Expr::Ident(n) if n == "super") {
                     self.emit_super_base();
                     let ci = self.add_const(Constant::String(property.clone()));
-                    self.emit(Op::GetPropNamed(ci));
+                    self.emit(Op::LoadConst(ci));
+                    self.emit(Op::GetSuperProp);
                 } else {
                     self.compile_expr(object);
                     let ci = self.add_const(Constant::String(property.clone()));
@@ -4455,7 +4456,7 @@ impl Compiler {
                 if matches!(object.as_ref(), Expr::Ident(n) if n == "super") {
                     self.emit_super_base();
                     self.compile_expr(index);
-                    self.emit(Op::GetProp);
+                    self.emit(Op::GetSuperProp);
                 } else {
                     self.compile_expr(object);
                     self.compile_expr(index);

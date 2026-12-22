@@ -167,6 +167,9 @@ pub enum Op {
     // ── Objects and Properties ──
     /// Get property: stack = [..., object, key] → [..., value]
     GetProp,
+    /// Lookup on the superclass, passing the current frame's this to accessors.
+    /// Stack: [..., base, key] → [..., value]
+    GetSuperProp,
     /// Set property: stack = [..., object, key, value] → [..., value]
     SetProp,
     /// Get property by name (constant pool index): stack = [..., object] → [..., value]

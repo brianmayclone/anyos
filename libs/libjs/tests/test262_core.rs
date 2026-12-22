@@ -3869,3 +3869,27 @@ fn nested_classes_restore_static_super_for_enclosing_arrow() {
         Parent.run();
     "#), "instance/static");
 }
+
+#[test]
+fn super_getter_uses_the_derived_receiver_and_not_the_lookup_base() {
+    assert_eq!(eval_str(r#"
+        class Size {
+            get scaled() { return this.settings.scale * this.height; }
+            get reader() { const n = this.height; return function() {return n+this.height}; }
+            static get label() { return this.name; }
+            get broken() { throw this.height; }
+        }
+        class View extends Size {
+            get scaled() { return super.scaled + 1; }
+            computed(key) { return super[key()]; }
+            read() { return super.reader(); }
+            static labelFor() { return super.label; }
+            catchIt() { try { return super.broken } catch (e) { return e; } }
+        }
+        let v = new View(), calls = 0;
+        v.settings = {scale: 2};
+        v.height = 9;
+        [v.scaled, v.computed(() => { calls++; return "scaled"; }), calls,
+         v.read(), View.labelFor(), v.catchIt()].join('/');
+    "#), "19/18/1/18/View/9");
+}
