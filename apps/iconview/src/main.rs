@@ -545,9 +545,19 @@ fn main() {
         refresh_display();
     });
 
-    color_well.on_color_selected(|e| {
-        app().current_color = e.color;
-        refresh_display();
+    let well = color_well.clone();
+    color_well.on_color_selected(move |_| {
+        let well = well.clone();
+        let current = anyos_std::format!("#{:08X}", app().current_color);
+        anyui::ColorPickerDialog::show(&current, move |value| {
+            let Ok(color) = u32::from_str_radix(value.trim_start_matches('#'), 16) else {
+                return false;
+            };
+            app().current_color = color;
+            well.set_selected_color(color);
+            refresh_display();
+            true
+        });
     });
 
     btn_copy.on_click(|_| {

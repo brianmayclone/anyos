@@ -1652,7 +1652,7 @@ fn main() {
 
     // ── FPS counter label (top-right area) ──────────────────────────────
     let fps_label = libanyui_client::Label::new("-- FPS");
-    fps_label.set_position(306, 6);
+    fps_label.set_position(16, 56);
     fps_label.set_text_color(0xFF00FF88);
     fps_label.set_font_size(13);
     window.add(&fps_label);

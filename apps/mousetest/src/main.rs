@@ -265,7 +265,11 @@ fn refresh_button_labels() {
     let s = app();
     let btn = button_label(s.click.button);
     let count = click_count_word(s.click.consecutive);
-    s.lbl_button.set_text(&anyos_std::i18n::tf("Last: {} ({}, x{})", &[&(btn), &(count), &(s.click.consecutive)]));
+    if s.click.button == 0 {
+        s.lbl_button.set_text(anyos_std::i18n::t("Last: (no click)"));
+    } else {
+        s.lbl_button.set_text(&anyos_std::i18n::tf("Last: {} ({}, x{})", &[&(btn), &(count), &(s.click.consecutive)]));
+    }
     s.lbl_wheel.set_text(&anyos_std::i18n::tf("Wheel up: {}  down: {}", &[&(s.wheel_up_events), &(s.wheel_down_events)]));
 }
 

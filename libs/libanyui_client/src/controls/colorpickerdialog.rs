@@ -18,7 +18,7 @@ impl ColorPickerDialog {
     /// open so clients can surface validation errors elsewhere.
     pub fn show(initial: &str, mut on_accept: impl FnMut(String) -> bool + 'static) {
         let tc = theme::colors();
-        let win = Window::new("Color", -1, -1, DLG_W, DLG_H);
+        let win = Window::new(anyos_std::i18n::t("Color"), -1, -1, DLG_W, DLG_H);
         let win_id = win.id();
 
         let header = View::new();
@@ -27,14 +27,14 @@ impl ColorPickerDialog {
         header.set_color(tc.sidebar_bg);
         win.add(&header);
 
-        let title = Label::new("Color");
+        let title = Label::new(anyos_std::i18n::t("Color"));
         title.set_position(22, 14);
         title.set_size(220, 22);
         title.set_font_size(17);
         title.set_text_color(tc.text);
         header.add(&title);
 
-        let subtitle = Label::new("anyOS colors use #AARRGGBB.");
+        let subtitle = Label::new(anyos_std::i18n::t("anyOS colors use #AARRGGBB."));
         subtitle.set_position(22, 38);
         subtitle.set_size(360, 18);
         subtitle.set_font_size(10);
@@ -52,7 +52,7 @@ impl ColorPickerDialog {
         preview.set_color(parse_argb(initial).unwrap_or(tc.control_bg));
         content.add(&preview);
 
-        let label = Label::new("Value");
+        let label = Label::new(anyos_std::i18n::t("Value"));
         label.set_position(112, 24);
         label.set_size(90, 18);
         label.set_text_color(tc.text);
@@ -72,7 +72,7 @@ impl ColorPickerDialog {
         field.select_all();
         content.add(&field);
 
-        let hint = Label::new("Example: #FF007ACC");
+        let hint = Label::new(anyos_std::i18n::t("Example: #FF007ACC"));
         hint.set_position(112, 82);
         hint.set_size(280, 18);
         hint.set_font_size(10);
@@ -115,13 +115,13 @@ impl ColorPickerDialog {
         footer.set_color(tc.sidebar_bg);
         win.add(&footer);
 
-        let btn_ok = Button::new("OK");
+        let btn_ok = Button::new(anyos_std::i18n::t("OK"));
         btn_ok.set_size(88, 30);
         btn_ok.set_position((DLG_W as i32) - 196, 12);
         btn_ok.set_color(tc.success);
         footer.add(&btn_ok);
 
-        let btn_cancel = Button::new("Cancel");
+        let btn_cancel = Button::new(anyos_std::i18n::t("Cancel"));
         btn_cancel.set_size(88, 30);
         btn_cancel.set_position((DLG_W as i32) - 100, 12);
         btn_cancel.set_color(tc.control_bg);

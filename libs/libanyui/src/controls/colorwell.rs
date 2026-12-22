@@ -25,7 +25,12 @@ impl Control for ColorWell {
         let b = self.base();
         let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
         let corner = crate::theme::scale(6);
-        let color = if b.color != 0 { b.color } else { 0xFFFF0000 };
+        // Programs set the chosen colour as the state of the control.
+        let color = match (b.state, b.color) {
+            (0, 0) => 0xFFFF0000,
+            (0, color) => color,
+            (chosen, _) => chosen,
+        };
         let palette = crate::controls::chrome::neutral_palette(b.hovered, false, b.disabled);
         crate::controls::chrome::draw_surface(surface, p.x, p.y, p.w, p.h, corner, palette);
         if p.w > 6 && p.h > 6 {

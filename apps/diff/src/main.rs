@@ -1252,6 +1252,9 @@ fn write_num(buf: &mut Vec<u8>, n: usize) {
 }
 
 fn make_title(left_path: &str, right_path: &str) -> String {
+    if left_path.is_empty() && right_path.is_empty() {
+        return String::from(i18n::t("Diff"));
+    }
     let left = if left_path.is_empty() {
         i18n::t("(none)")
     } else {
@@ -1804,6 +1807,10 @@ fn update_labels(s: &AppState) {
     } else {
         s.right_path.rsplit('/').next().unwrap_or(&s.right_path)
     };
+    if s.left_path.is_empty() && s.right_path.is_empty() {
+        s.status_label.set_text(i18n::t("Open two files to compare them."));
+        return;
+    }
     let lmod = if s.left_modified { "*" } else { "" };
     let rmod = if s.right_modified { "*" } else { "" };
 

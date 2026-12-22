@@ -143,7 +143,7 @@ fn main() {
     let btn = ui::Button::new(i18n::t("Primary"));
     btn.set_size(100, 32);
     btn.set_margin(0, 0, 6, 0);
-    btn.set_color(0xFF167CFF);
+    btn.set_color(ui::theme::colors().accent);
     btn.set_tooltip(i18n::t("Show MessageBox"));
     btn.on_click(|_e| {
         ui::MessageBox::show(ui::MessageBoxType::Info, i18n::t("Button clicked!"), None);
@@ -159,19 +159,19 @@ fn main() {
     row_btns.add(&icon_btn);
 
     let tag1 = ui::Tag::new("Rust");
-    tag1.set_color(0xFF167CFF);
+    tag1.set_color(ui::theme::colors().accent);
     tag1.set_margin(0, 4, 4, 0);
     row_btns.add(&tag1);
 
     let tag2 = ui::Tag::new("anyOS");
-    tag2.set_color(0xFF167CFF);
+    tag2.set_color(ui::theme::colors().accent);
     tag2.set_margin(0, 4, 4, 0);
     row_btns.add(&tag2);
 
     let badge = ui::Badge::new("3");
     badge.set_size(22, 22);
     badge.set_font_size(12);
-    badge.set_color(0xFFE53935);
+    badge.set_color(ui::theme::colors().destructive);
     badge.set_margin(0, 4, 8, 0);
     row_btns.add(&badge);
 
@@ -457,7 +457,7 @@ fn main() {
     let card_title = ui::Label::new(i18n::t("Glass Card"));
     card_title.set_position(12, 8);
     card_title.set_size(196, 16);
-    card_title.set_text_color(0xFF7FB7FF);
+    card_title.set_text_color(ui::theme::colors().accent);
     card.add(&card_title);
 
     let card_text = ui::Label::new(i18n::t(
@@ -469,7 +469,7 @@ fn main() {
 
     let card_tag = ui::Tag::new("New");
     card_tag.set_position(12, 72);
-    card_tag.set_color(0xFF24B04A);
+    card_tag.set_color(ui::theme::colors().success);
     card.add(&card_tag);
 
     let gb = ui::GroupBox::new(i18n::t("Settings Group"));
@@ -516,7 +516,7 @@ fn main() {
 
     let swatches = [
         0xFFFF3B30u32,
-        0xFF167CFFu32,
+        ui::theme::colors().accent,
         0xFF59C135u32,
         0xFF8E44D9u32,
         0xFF4B5260u32,
@@ -766,11 +766,11 @@ fn main() {
 
     let canvas = ui::Canvas::new(440, 100);
     canvas.set_position(10, 10);
-    canvas.clear(0xFF1F242D);
-    canvas.fill_rect(10, 10, 80, 40, 0xFF167CFF);
-    canvas.fill_rect(100, 10, 80, 40, 0xFF24B04A);
-    canvas.fill_rect(190, 10, 80, 40, 0xFFD92C36);
-    canvas.draw_line(10, 70, 300, 70, 0xFFD8DEE8);
+    canvas.clear(ui::theme::colors().control_bg);
+    canvas.fill_rect(10, 10, 80, 40, ui::theme::colors().accent);
+    canvas.fill_rect(100, 10, 80, 40, ui::theme::colors().success);
+    canvas.fill_rect(190, 10, 80, 40, ui::theme::colors().destructive);
+    canvas.draw_line(10, 70, 300, 70, ui::theme::colors().text);
     canvas.fill_circle(350, 50, 22, 0xFF7A35D8);
     exp_canvas.add(&canvas);
 
@@ -784,7 +784,7 @@ fn main() {
     misc_content.add(&div2);
 
     let footer = ui::Label::new(i18n::t("End of showcase - built with anyui"));
-    footer.set_text_color(0xFF92929A);
+    footer.set_text_color(ui::theme::colors().text_secondary);
     footer.set_size(460, 22);
     misc_content.add(&footer);
 
@@ -846,7 +846,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     exp_text.add(&text_row);
 
     let text_src = ui::Label::new("Drag me!");
-    text_src.set_color(0xFF167CFF);
+    text_src.set_color(ui::theme::colors().accent);
     text_src.set_text_color(0xFFFFFFFF);
     text_src.set_text_align(ui::TEXT_ALIGN_CENTER);
     text_src.set_size(140, 60);
@@ -855,8 +855,8 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     text_row.add(&text_src);
 
     let text_sink = ui::Label::new("Drop zone");
-    text_sink.set_color(0xFF252C38);
-    text_sink.set_text_color(0xFF9AA4B8);
+    text_sink.set_color(ui::theme::colors().control_bg);
+    text_sink.set_text_color(ui::theme::colors().text_secondary);
     text_sink.set_text_align(ui::TEXT_ALIGN_CENTER);
     text_sink.set_size(260, 100);
     text_sink.set_drop_target(true);
@@ -865,7 +865,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
 
     let text_status = ui::Label::new("Tip: hold Ctrl to copy, Shift to move.");
     text_status.set_margin(0, 2, 0, 8);
-    text_status.set_text_color(0xFF9AA4B8);
+    text_status.set_text_color(ui::theme::colors().text_secondary);
     text_status.set_size(460, 20);
     dnd_content.add(&text_status);
 
@@ -881,7 +881,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     reorder_stack.set_padding(10, 10, 10, 10);
     exp_reorder.add(&reorder_stack);
 
-    let palette = [0xFFE53935u32, 0xFF24B04A, 0xFF167CFF, 0xFF7A35D8];
+    let palette = [ui::theme::colors().destructive, ui::theme::colors().success, ui::theme::colors().accent, 0xFF7A35D8];
     let labels = ["Alpha", "Beta", "Gamma", "Delta"];
     let mut cards: [core::mem::MaybeUninit<ui::Card>; 4] =
         unsafe { core::mem::MaybeUninit::uninit().assume_init() };
@@ -920,7 +920,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     exp_files.add(&files_row);
 
     let files_src = ui::Label::new("readme.md\nnotes.txt\nicon.png");
-    files_src.set_color(0xFF24B04A);
+    files_src.set_color(ui::theme::colors().success);
     files_src.set_text_color(0xFFFFFFFF);
     files_src.set_text_align(ui::TEXT_ALIGN_CENTER);
     files_src.set_size(160, 100);
@@ -929,8 +929,8 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     files_row.add(&files_src);
 
     let file_sink = ui::Label::new("Drop URI list here");
-    file_sink.set_color(0xFF252C38);
-    file_sink.set_text_color(0xFF9AA4B8);
+    file_sink.set_color(ui::theme::colors().control_bg);
+    file_sink.set_text_color(ui::theme::colors().text_secondary);
     file_sink.set_text_align(ui::TEXT_ALIGN_CENTER);
     file_sink.set_size(250, 100);
     file_sink.set_drop_target(true);
@@ -961,8 +961,8 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     let custom_sink = ui::Label::new(
         "Drop with:\n  plain = Move\n  Ctrl  = Copy\n  Shift = Move\n  Ctrl+Shift = Link",
     );
-    custom_sink.set_color(0xFF252C38);
-    custom_sink.set_text_color(0xFFD8DEE8);
+    custom_sink.set_color(ui::theme::colors().control_bg);
+    custom_sink.set_text_color(ui::theme::colors().text);
     custom_sink.set_text_align(ui::TEXT_ALIGN_CENTER);
     custom_sink.set_size(270, 100);
     custom_sink.set_drop_target(true);
@@ -1036,7 +1036,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
             ui::drag_set_payload(ui::DND_FORMAT_CUSTOM, &bytes, ui::DND_EFFECT_MOVE);
             // Simple ghost: a 200×30 semi-transparent rect in the card's
             // colour, with the label text drawn (compositor expects ARGB).
-            let palette = [0xFFE53935u32, 0xFF24B04Au32, 0xFF167CFFu32, 0xFF7A35D8u32];
+            let palette = [ui::theme::colors().destructive, ui::theme::colors().success, ui::theme::colors().accent, 0xFF7A35D8u32];
             let w = 200u32;
             let h = 30u32;
             let mut pixels = alloc::vec![0u32; (w * h) as usize];
@@ -1153,8 +1153,8 @@ fn open_xwin_receiver() {
     let win = ui::Window::new("Drop Receiver", -1, -1, 360, 200);
     let sink = ui::Label::new("Drop anything here\n(from this app or another)");
     sink.set_dock(ui::DOCK_FILL);
-    sink.set_color(0xFF252C38);
-    sink.set_text_color(0xFFD8DEE8);
+    sink.set_color(ui::theme::colors().control_bg);
+    sink.set_text_color(ui::theme::colors().text);
     sink.set_text_align(ui::TEXT_ALIGN_CENTER);
     sink.set_drop_target(true);
     sink.set_drop_formats(ui::DND_FORMAT_ACCEPT_ANY);

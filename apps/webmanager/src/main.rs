@@ -557,7 +557,7 @@ fn main() {
     // ── Site Configuration Card ──
     let props_card = ui::Card::new();
     props_card.set_dock(ui::DOCK_TOP);
-    props_card.set_size(0, 340);
+    props_card.set_size(0, 262);
     props_card.set_padding(16, 12, 16, 12);
     right_panel.add(&props_card);
 

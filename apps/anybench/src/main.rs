@@ -862,7 +862,7 @@ fn build_ui() {
         i18n::t("GPU OnScreen"),
         i18n::t("GPU OffScreen"),
         "3D",
-        "Disk I/O",
+        i18n::t("Disk I/O"),
     ];
     let card_x: [i32; 6] = [8, 112, 216, 320, 424, 528];
     let _lbl_summary_titles: Vec<anyui::Label> = (0..6)
@@ -885,7 +885,7 @@ fn build_ui() {
             l.set_size(100, 28);
             l.set_font_size(22);
             l.set_font(1);
-            l.set_text_color(colors.warning);
+            l.set_text_color(colors.text);
             l.set_state(TEXT_ALIGN_CENTER);
             panel_overview.add(&l);
             l
@@ -908,7 +908,7 @@ fn build_ui() {
     panel_overview.add(&lbl_info);
 
     let lbl_info2 = anyui::Label::new(i18n::t(
-        i18n::t("Higher scores indicate better performance. Baseline: 1000 pts."),
+        "Higher scores indicate better performance. Baseline: 1000 pts.",
     ));
     lbl_info2.set_position(0, 390);
     lbl_info2.set_size(640, 16);
@@ -940,7 +940,7 @@ fn build_ui() {
     lbl_cpu_single_score.set_size(220, 24);
     lbl_cpu_single_score.set_font_size(16);
     lbl_cpu_single_score.set_font(1);
-    lbl_cpu_single_score.set_text_color(colors.warning);
+    lbl_cpu_single_score.set_text_color(colors.text);
     lbl_cpu_single_score.set_state(TEXT_ALIGN_RIGHT);
     panel_cpu.add(&lbl_cpu_single_score);
 
@@ -982,7 +982,7 @@ fn build_ui() {
     lbl_cpu_multi_score.set_size(220, 24);
     lbl_cpu_multi_score.set_font_size(16);
     lbl_cpu_multi_score.set_font(1);
-    lbl_cpu_multi_score.set_text_color(colors.warning);
+    lbl_cpu_multi_score.set_text_color(colors.text);
     lbl_cpu_multi_score.set_state(TEXT_ALIGN_RIGHT);
     panel_cpu.add(&lbl_cpu_multi_score);
 
@@ -1036,7 +1036,7 @@ fn build_ui() {
     lbl_gpu_onscreen_score.set_size(160, 24);
     lbl_gpu_onscreen_score.set_font_size(16);
     lbl_gpu_onscreen_score.set_font(1);
-    lbl_gpu_onscreen_score.set_text_color(colors.warning);
+    lbl_gpu_onscreen_score.set_text_color(colors.text);
     lbl_gpu_onscreen_score.set_state(TEXT_ALIGN_RIGHT);
     panel_gpu.add(&lbl_gpu_onscreen_score);
 
@@ -1062,7 +1062,7 @@ fn build_ui() {
     lbl_gpu_offscreen_score.set_size(160, 24);
     lbl_gpu_offscreen_score.set_font_size(16);
     lbl_gpu_offscreen_score.set_font(1);
-    lbl_gpu_offscreen_score.set_text_color(colors.warning);
+    lbl_gpu_offscreen_score.set_text_color(colors.text);
     lbl_gpu_offscreen_score.set_state(TEXT_ALIGN_RIGHT);
     panel_gpu.add(&lbl_gpu_offscreen_score);
 
@@ -1112,7 +1112,7 @@ fn build_ui() {
     lbl_gl3d_score.set_size(160, 24);
     lbl_gl3d_score.set_font_size(16);
     lbl_gl3d_score.set_font(1);
-    lbl_gl3d_score.set_text_color(colors.warning);
+    lbl_gl3d_score.set_text_color(colors.text);
     lbl_gl3d_score.set_state(TEXT_ALIGN_RIGHT);
     panel_3d.add(&lbl_gl3d_score);
 
@@ -1170,7 +1170,7 @@ fn build_ui() {
     lbl_disk_score.set_size(200, 24);
     lbl_disk_score.set_font_size(18);
     lbl_disk_score.set_font(1);
-    lbl_disk_score.set_text_color(colors.warning);
+    lbl_disk_score.set_text_color(colors.text);
     lbl_disk_score.set_state(TEXT_ALIGN_RIGHT);
     panel_io.add(&lbl_disk_score);
 

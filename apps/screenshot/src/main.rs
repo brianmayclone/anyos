@@ -284,6 +284,7 @@ fn show_picture() {
     let a = app();
     a.save.set_enabled(a.picture.is_some());
     a.hint.set_visible(a.picture.is_none());
+    a.preview.set_visible(a.picture.is_some());
     if let Some(p) = &a.picture {
         a.preview.set_pixels(&p.pixels, p.width, p.height);
         a.status
