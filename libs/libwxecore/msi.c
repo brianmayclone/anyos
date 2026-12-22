@@ -543,6 +543,7 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #include "msi_host.h"
 #include "msi_message.h"
 #include "msi_install.h"
+#include "automation_reader.h"
 #ifdef _M_X64
 #include "msi_assembly.h"
 #include "msi_action.h"

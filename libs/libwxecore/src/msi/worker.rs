@@ -337,6 +337,71 @@ fn session_search(bytes: &[u8], line: &str, response: &mut Vec<u8>) -> Result<()
     Ok(())
 }
 
+// Resolve through the PE caller's registry view. Only the caller may open
+// the registered file. The server independently sends its mapped TYPELIB.
+fn automation(response: &mut Vec<u8>, size: usize, server: bool) -> Result<(), u32> {
+    let mut iid = [0u8; 16];
+    receive(&mut iid)?;
+    let len = if server {
+        if !(32..=1024 * 1024).contains(&size) {
+            return Err(INVALID);
+        }
+        size
+    } else {
+        if size != 0 {
+            return Err(INVALID);
+        }
+        let guid = crate::typelib::iid_text(&iid);
+        let path = crate::typelib::registered_path(&guid, |key, name| {
+            let full = format!(r"Software\Classes\{key}");
+            for (root, path) in [(1, full.as_str()), (0, key), (2, full.as_str())] {
+                let Some((kind, data)) = query_registry(root, path, name).ok()? else {
+                    continue;
+                };
+                if kind != 1 || data.len() % 2 != 0 {
+                    return None;
+                }
+                let units: Vec<_> = data
+                    .chunks_exact(2)
+                    .map(|w| u16::from_le_bytes([w[0], w[1]]))
+                    .collect();
+                return String::from_utf16(units.strip_suffix(&[0])?).ok();
+            }
+            None
+        })
+        .ok_or(FAILED)?;
+        let units: Vec<_> = path.encode_utf16().collect();
+        if units.len() >= 260 {
+            return Err(INVALID);
+        }
+        let mut query = 0x544c4201u32.to_le_bytes().to_vec();
+        query.extend_from_slice(&(units.len() as u32).to_le_bytes());
+        for u in units {
+            query.extend_from_slice(&u.to_le_bytes());
+        }
+        send(&query)?;
+        let mut n = [0; 4];
+        receive(&mut n)?;
+        let len = u32::from_le_bytes(n) as usize;
+        if !(32..=16 * 1024 * 1024).contains(&len) {
+            return Err(INVALID);
+        }
+        len
+    };
+    let mut data = vec![0; len];
+    receive(&mut data)?;
+    let lib = if server || data.starts_with(b"SLTG") {
+        data.as_slice()
+    } else {
+        crate::typelib::resource(&data).ok_or(INVALID)?
+    };
+    let info = crate::sltg::lookup(lib, &iid).ok_or(INVALID)?;
+    let abi = crate::automation_abi::encode(&iid, &info).ok_or(INVALID)?;
+    response.extend_from_slice(&(abi.len() as u32).to_le_bytes());
+    response.extend_from_slice(&abi);
+    Ok(())
+}
+
 fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     let mut header = [0; 8];
     receive(&mut header)?;
@@ -346,6 +411,9 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+    if matches!(op, 6 | 7) && units == 0 {
+        return automation(response, size, op == 6);
+    }
     if !matches!((op, size), (1 | 5, 512..=MAX_PACKAGE) | (2 | 3 | 4, 38)) {
         return Err(INVALID);
     }

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+// Read-only operations on the existing WXE worker pipes. The worker can ask
+// the client to read the registered PE but cannot load it or run an entrypoint.
+#ifdef _M_IX86
+#define WXE_TLB_FILE 0x544c4201u
+// A zero length is a rejected file. The worker replies with its normal error
+// status, so the caller must keep the response pipe open until it arrives.
+static int automation_no_file(unsigned output) {
+    const unsigned empty = 0;
+    return send_bytes(output, (const Byte *)&empty, sizeof empty);
+}
+static int automation_file(unsigned input, unsigned output) {
+    unsigned count;
+    Unit path[260];
+    if (!read_bytes(input, &count, sizeof count) || count >= 260 ||
+        !read_bytes(input, path, count * 2))
+        return 0;
+    if (count < 4 || (path[0] != 'C' && path[0] != 'c') || path[1] != ':' || path[2] != '\\')
+        return automation_no_file(output);
+    for (unsigned i = 3; i < count; ++i)
+        if (!path[i] || path[i] == ':' || path[i] == '/') return automation_no_file(output);
+    path[count] = 0;
+    uintptr_t f = CreateFileW(path, 0x80000000u, 7, NULL, 3, 0, 0);
+    if (f == UINTPTR_MAX) return automation_no_file(output);
+    uint64_t len;
+    int ok = GetFileSizeEx(f, &len) && len >= 32 && len <= 16 * 1024 * 1024;
+    if (ok) {
+        unsigned left = (unsigned)len;
+        ok = send_bytes(output, (const Byte *)&left, sizeof left);
+        Byte buf[2048];
+        while (ok && left) {
+            unsigned n = left < sizeof buf ? left : sizeof buf;
+            ok = read_bytes(f, buf, n) && send_bytes(output, buf, n);
+            left -= n;
+        }
+    } else ok = automation_no_file(output);
+    CloseHandle(f);
+    return ok;
+}
+
+int wxe_automation_read(const void *iid, int server, void *target, unsigned capacity) {
+    unsigned in[2], out[2], len = 0;
+    const Byte *resource = NULL;
+    if (server) {
+        resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
+        if (!resource || len < 32 || len > 1024 * 1024) return 0;
+    }
+    if (WxePipe(in, 0x10)) return 0;
+    if (WxePipe(out, 0x10)) {
+        CloseHandle(in[0]);
+        CloseHandle(in[1]);
+        return 0;
+    }
+    unsigned tid = WxeMsiStart(in[0], out[1]);
+    CloseHandle(in[0]);
+    CloseHandle(out[1]);
+    const unsigned header[2] = {server ? 6u : 7u, len};
+    int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof header) &&
+        send_bytes(in[1], iid, 16) && send_bytes(in[1], resource, len);
+    unsigned size = 0, requested = 0;
+    for (unsigned step = 0; ok && step < 16; ++step) {
+        unsigned status;
+        if (!read_bytes(out[0], &status, sizeof status)) break;
+        if (!server && !requested && status == REG_QUERY) {
+            ok = registry_request(out[0], in[1], status);
+        } else if (!server && !requested && status == WXE_TLB_FILE) {
+            requested = 1;
+            ok = automation_file(out[0], in[1]);
+            if (!ok) {
+                // A short read after the length was sent cannot be reframed.
+                // Signal EOF to receive(), then consume its failure status.
+                CloseHandle(in[1]);
+                read_bytes(out[0], &status, sizeof status);
+                CloseHandle(out[0]);
+                return 0;
+            }
+        } else {
+            if (!status && (server || requested) && read_bytes(out[0], &size, sizeof size) &&
+                size && size <= capacity && read_bytes(out[0], target, size)) break;
+            size = 0;
+            break;
+        }
+    }
+    CloseHandle(in[1]);
+    CloseHandle(out[0]);
+    return (int)size;
+}
+#endif

@@ -25,6 +25,9 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/nt_registry.h");
     println!("cargo:rerun-if-changed=win32/process_heap.h");
     println!("cargo:rerun-if-changed=running_table.h");
+    for header in ["automation_abi.h", "automation_lookup.h", "automation_wire.h", "automation_proxy.h", "automation_reader.h"] {
+        println!("cargo:rerun-if-changed={header}");
+    }
     println!("cargo:rerun-if-changed=local_activation.h");
     println!("cargo:rerun-if-changed=bind_context.h");
     println!("cargo:rerun-if-changed=keyboard.h");

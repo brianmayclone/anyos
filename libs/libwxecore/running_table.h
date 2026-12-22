@@ -73,7 +73,7 @@ static u32 rot_remote(LocalMoniker *name, Object **out) {
         local_call(7, ticket, 0);
         return 0x8007000e;
     }
-    *p = (LocalProxy){{&vt}, ticket, 1, 0, 1};
+    *p = (LocalProxy){{&vt}, ticket, 1, 0, 1, NULL};
     return proxy_wait(p, (void **)out);
 }
 
@@ -82,6 +82,7 @@ static u32 rot_remote(LocalMoniker *name, Object **out) {
 typedef struct {
     u32 ticket, apt, owner;
     Object *obj;
+    AutomationServer *automation;
 } RotLease;
 static RotLease leases[MAX_CLASSES];
 
@@ -90,7 +91,10 @@ static RotLease leases[MAX_CLASSES];
 // Release calls are not observable; without a client the server must
 // Revoke, disconnect or leave its apartment. See IRunningObjectTable::Register.
 enum RotReason { ROT_LAST_CLIENT, ROT_DISCONNECT, ROT_SHUTDOWN };
+static void rot_unbind(AutomationServer *server);
 static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
+    AutomationServer *unbind[MAX_CLASSES];
+    unsigned nu = 0;
     Object *release[2 * MAX_CLASSES];
     LocalMoniker *names[MAX_CLASSES];
     u32 tickets[2 * MAX_CLASSES];
@@ -103,6 +107,7 @@ static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
             leave();
             return;
         }
+        if (l->automation) unbind[nu++] = l->automation;
         release[nr++] = l->obj;
         tickets[nt++] = l->ticket;
         *l = (RotLease){0};
@@ -123,6 +128,7 @@ static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
     leave();
     // Invalidate all names before the first Release can call back into COM.
     while (nt) local_call(5, tickets[--nt], 0);
+    while (nu) rot_unbind(unbind[--nu]);
     while (nn) mk_release(names[--nn]);
     while (nr) {
         Object *o = release[--nr];
@@ -130,27 +136,100 @@ static void rot_cleanup(u32 apt, u32 owner, Object *id, enum RotReason reason) {
     }
 }
 
-// Poll an acquired lease from the owner STA, outside the COM lock.
-// 0 idle, 1 processed, 2 disconnected (including oversized requests).
-static u32 rot_dispatch(RotLease held) {
-    LocalQuery request = {.size = sizeof(LocalQuery) - 4};
-    u32 hr = local_call(14, U(&request), held.ticket);
-    if (hr == 0x8000000a) return 0;
-    if (hr) return 2;
-    LocalResult reply = {sizeof(LocalResult) - 4, INVALID_ARG};
-    if (request.size == sizeof(LocalQuery) - 4 && request.operation == LOCAL_QUERY) {
+// The ROT lease owns the queried interface until the last proxy release.
+// Hold an extra object reference around calls that can re-enter COM.
+static void rot_unbind(AutomationServer *server) {
+    if (!server) return;
+    Object *obj = server->obj;
+    free(server);
+    obj->vt->release(obj);
+}
+static u32 rot_query_interface(RotLease held, const Guid *iid, LocalResult *reply) {
+    AutomationServer *server = held.automation;
+    if (server && !equal_id(iid, &server->iid)) return LOCAL_NO_IID;
+    if (!server) {
         Object *result = NULL;
-        // A callback may disconnect the lease or uninitialize the STA.
         held.obj->vt->add_ref(held.obj);
-        hr = held.obj->vt->query(held.obj, &request.iid, (void **)&result);
-        if (!(hr >> 31)) {
-            if (result) result->vt->release(result);
-            else hr = 0x80004002;
-        }
+        u32 hr = held.obj->vt->query(held.obj, iid, (void **)&result);
         held.obj->vt->release(held.obj);
-        reply.status = hr;
+        if (hr >> 31) return hr;
+        if (!result) return LOCAL_NO_IID;
+        server = malloc(sizeof(*server));
+        if (!server || !wxe_abi_lookup(&server->shape, iid, 1)) {
+            hr = server ? LOCAL_NO_IID : 0x8007000e;
+            free(server);
+            result->vt->release(result);
+            return hr;
+        }
+        server->iid = *iid;
+        server->obj = result;
+        int bound = 0;
+        enter();
+        for (RotLease *l = leases; l < leases + MAX_CLASSES; ++l) {
+            if (l->ticket != held.ticket || l->automation) continue;
+            l->automation = server;
+            bound = 1;
+            break;
+        }
+        leave();
+        if (!bound) {
+            rot_unbind(server);
+            return 0x80010108;
+        }
     }
-    return local_call(15, U(&reply), held.ticket) ? 2 : 1;
+    u32 bytes = shape_bytes(&server->shape);
+    for (u32 i = 0; i < bytes; ++i)
+        reply->payload[i] = ((const u8 *)&server->shape)[i];
+    reply->size += bytes;
+    return 0;
+}
+static u32 rot_invoke(AutomationServer *server, LocalQuery *req, LocalResult *reply) {
+    if (!server || !equal_id(&req->iid, &server->iid)) return LOCAL_NO_IID;
+    u32 bytes = req->size + 4 - sizeof(*req);
+    if (bytes < 8) return INVALID_ARG;
+    const WxeMethod *method = wxe_abi_method(&server->shape, req->payload[0]);
+    if (!method) return INVALID_ARG;
+    WxeMethod signature = *method;
+    WxeDecodedArgs args;
+    u32 hr = wxe_wire_decode_request(&signature, req->payload, bytes, &args);
+    if (hr) return hr;
+    Object *obj = server->obj;
+    obj->vt->add_ref(obj);
+    u32 status = automation_invoke(obj, &signature, args.args);
+    obj->vt->release(obj);
+    bytes = LOCAL_CAP - 4;
+    hr = wxe_wire_encode_reply(&signature, &args, status, reply->payload, &bytes);
+    wxe_wire_free(&args);
+    if (!hr) reply->size += bytes;
+    return hr;
+}
+
+// Poll with a small buffer on the owner STA, outside the COM lock. A short
+// buffer leaves the request queued. Allocate only when a call is waiting.
+static u32 rot_dispatch(RotLease held) {
+    LocalQuery small = {.size = sizeof(LocalQuery)-4};
+    LocalQuery *req = &small;
+    u32 hr = local_call(14, U(req), held.ticket);
+    if (hr == 0x8000000a) return 0;
+    if (hr == 0x8007007a) {
+        req = malloc(LOCAL_CAP + 4);
+        if (!req) return 2;
+        req->size = LOCAL_CAP;
+        hr = local_call(14, U(req), held.ticket);
+    }
+    LocalResult *reply = hr ? NULL : malloc(LOCAL_CAP + 4);
+    if (reply) {
+        reply->size = 4;
+        reply->status = INVALID_ARG;
+        if (req->size == sizeof(LocalQuery)-4 && req->operation == LOCAL_QUERY)
+            reply->status = rot_query_interface(held, &req->iid, reply);
+        else if (req->size > sizeof(LocalQuery)-4 && req->operation == LOCAL_INVOKE)
+            reply->status = rot_invoke(held.automation, req, reply);
+        hr = local_call(15, U(reply), held.ticket);
+        free(reply);
+    } else hr = 0x8007000e;
+    if (req != &small) free(req);
+    return hr ? 2 : 1;
 }
 
 static int rot_release_clients(u32 apt, u32 owner) {
@@ -169,6 +248,7 @@ static int rot_release_clients(u32 apt, u32 owner) {
         leave();
         local_call(5, held.ticket, 0);
         rot_cleanup(apt, owner, held.obj, ROT_LAST_CLIENT);
+        rot_unbind(held.automation);
         held.obj->vt->release(held.obj);
         handled = 1;
         enter();
@@ -202,7 +282,7 @@ static int rot_pump(u32 apt, u32 owner) {
             while (slot != leases + MAX_CLASSES && slot->ticket) ++slot;
             if (slot == leases + MAX_CLASSES) hr = 0x8007000e;
             else {
-                *slot = (RotLease){ticket, apt, owner, identity};
+                *slot = (RotLease){ticket, apt, owner, identity, NULL};
                 __atomic_add_fetch(&rot_count, 1, __ATOMIC_RELAXED);
                 identity = NULL;
             }
