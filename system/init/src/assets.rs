@@ -36,14 +36,9 @@ pub fn load_png(path: &str) -> Option<(Vec<u32>, u32, u32)> {
     Some((pixels, w, h))
 }
 
-/// Pre-scaled logo: (pixels, display_w, display_h).
+/// Pre-scaled logo for the picture: (pixels, display_w, display_h).
 pub fn load_and_scale_logo(target_h: u32) -> Option<(Vec<u32>, u32, u32)> {
-    let path = if libanyui_client::theme::is_light() {
-        "/System/media/anyos_b.png"
-    } else {
-        "/System/media/anyos_w.png"
-    };
-    let (pixels, img_w, img_h) = load_png(path)?;
+    let (pixels, img_w, img_h) = load_png("/System/media/anyos_w.png")?;
     if img_h == 0 {
         return None;
     }

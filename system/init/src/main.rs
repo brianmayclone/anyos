@@ -3,6 +3,7 @@
 
 use anyos_std::format;
 use anyos_std::fs;
+use anyos_std::i18n::{self, t};
 use anyos_std::println;
 use anyos_std::process;
 use anyos_std::{Box, String};
@@ -61,10 +62,12 @@ const KERNEL_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
 );
 const KERNEL_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("init", &KERNEL_MANIFEST);
 
-const DIALOG_W: u32 = 340;
-const DIALOG_H: u32 = 280;
-const FIELD_W: u32 = 280;
-const PAD: i32 = 30;
+/// The same proportions as the introduction in Settings
+const DIALOG_W: u32 = 440;
+const HERO_H: u32 = 220;
+const DIALOG_H: u32 = HERO_H + 150;
+/// Generated at twice the size, see `assets/icons/scenes`.
+const HERO: &str = "/System/media/start.png";
 
 // ── Shared state between worker thread and UI ───────────────────────────────
 
@@ -134,7 +137,7 @@ fn run_service_manager() {
 }
 
 fn wait_for_confd_ready() -> bool {
-    set_status("Waiting for confd...");
+    set_status("Loading settings…");
     PROGRESS.store(8, Ordering::Release);
 
     for attempt in 0..200 {
@@ -240,7 +243,7 @@ fn apply_kernel_config() {
 }
 
 fn apply_swap_config() {
-    set_status("Configuring swap...");
+    set_status("Preparing memory…");
     PROGRESS.store(12, Ordering::Release);
 
     let _ = KERNEL_SCHEMA.register();
@@ -293,7 +296,7 @@ fn worker_entry() {
         apply_power_config();
         apply_kernel_config();
     }
-    set_status("Starting services...");
+    set_status("Starting services…");
     PROGRESS.store(15, Ordering::Release);
     run_service_manager();
 
@@ -327,7 +330,7 @@ fn worker_entry() {
 }
 
 fn recover_pending_upgrade() {
-    set_status("Recovering interrupted upgrade...");
+    set_status("Finishing an interrupted update…");
     PROGRESS.store(2, Ordering::Release);
     println!("init: detected interrupted system upgrade, starting recovery");
 
@@ -349,7 +352,7 @@ fn recover_pending_upgrade() {
         }
         Err(err) => {
             println!("init: FAILED to recover interrupted upgrade: {}", err);
-            set_status("Upgrade recovery failed");
+            set_status("The update could not be finished.");
         }
     }
 }
@@ -364,6 +367,7 @@ fn main() {
         return;
     }
 
+    i18n::init();
     let (sw, sh) = ui::screen_size();
     let wx = ((sw as i32 - DIALOG_W as i32) / 2).max(0);
     let wy = ((sh as i32 - DIALOG_H as i32) / 2).max(0);
@@ -376,45 +380,38 @@ fn main() {
         | ui::WIN_FLAG_NO_MAXIMIZE;
     let win = ui::Window::new_with_flags("System", wx, wy, DIALOG_W, DIALOG_H, flags);
 
-    // ── Logo ──
-    let mut y_cursor: i32 = 30;
-    if let Some((pixels, dw, dh)) = assets::load_and_scale_logo(48) {
-        let logo = ui::ImageView::new(dw, dh);
-        logo.set_pixels(&pixels, dw, dh);
-        logo.set_position(((DIALOG_W as i32 - dw as i32) / 2).max(0), y_cursor);
-        win.add(&logo);
-        y_cursor += dh as i32 + 40;
+    let tc = ui::theme::colors();
+    let hero = ui::ImageView::new(DIALOG_W, HERO_H);
+    if let Some((pixels, w, h)) = assets::load_png(HERO) {
+        hero.set_pixels(&pixels, w, h);
     }
-
-    // ── Welcome label ──
-    let welcome = ui::Label::new("Welcome to anyOS");
-    welcome.set_font_size(20);
-    welcome.set_position(PAD, y_cursor);
-    welcome.set_size(FIELD_W, 30);
-    welcome.set_text_align(ui::TEXT_ALIGN_CENTER);
-    win.add(&welcome);
-    y_cursor += 46;
-
-    // ── Spinner ──
-    let spinner_size: u32 = 28;
-    let spinner = ui::Spinner::new();
-    spinner.set_size(spinner_size, spinner_size);
-    spinner.set_position(
-        ((DIALOG_W as i32 - spinner_size as i32) / 2).max(0),
-        y_cursor,
-    );
-    win.add(&spinner);
-    let _spinner_timer = spinner.start();
-    y_cursor += spinner_size as i32 + 14;
-
-    // ── Status label (shows current service) ──
-    let status_label = ui::Label::new("Initializing...");
-    status_label.set_font_size(11);
-    status_label.set_position(PAD, y_cursor);
-    status_label.set_size(FIELD_W, 18);
-    status_label.set_text_align(ui::TEXT_ALIGN_CENTER);
-    status_label.set_text_color(0xFF888888);
-    win.add(&status_label);
+    hero.set_scale_mode(ui::SCALE_STRETCH);
+    hero.set_position(0, 0);
+    hero.set_size(DIALOG_W, HERO_H);
+    win.add(&hero);
+    if let Some((pixels, w, h)) = assets::load_and_scale_logo(56) {
+        let logo = ui::ImageView::new(w, h);
+        logo.set_pixels(&pixels, w, h);
+        logo.set_position((DIALOG_W as i32 - w as i32) / 2, (HERO_H as i32 - h as i32) / 2);
+        win.add(&logo);
+    }
+    let label = |text: &str, y: u32, h: u32, size: u32, color: u32| {
+        let label = ui::Label::new(text);
+        label.set_position(24, (HERO_H + y) as i32);
+        label.set_size(DIALOG_W - 48, h);
+        label.set_font_size(size);
+        label.set_text_align(ui::TEXT_ALIGN_CENTER);
+        label.set_text_color(color);
+        win.add(&label);
+        label
+    };
+    label(t("anyOS is starting"), 20, 34, 24, tc.text).set_font(1);
+    let status_label = label("", 58, 22, 14, tc.text_secondary);
+    let ring = ui::Spinner::new();
+    ring.set_size(24, 24);
+    ring.set_position((DIALOG_W as i32 - 24) / 2, HERO_H as i32 + 98);
+    ring.set_progress(None);
+    win.add(&ring);
 
     // ── Spawn worker thread ──
     let stack_size: usize = 128 * 1024;
@@ -438,7 +435,7 @@ fn main() {
         let mut buf = [0u8; 128];
         let len = get_status(&mut buf);
         if let Ok(msg) = core::str::from_utf8(&buf[..len]) {
-            ui::Control::from_id(status_id).set_text(msg);
+            ui::Control::from_id(status_id).set_text(t(msg));
         }
 
         if WORKER_DONE.load(Ordering::Acquire) {

@@ -379,6 +379,19 @@
   "scenes/guest-kernel": [
     "apps/avmmanager/art/kernel.png"
   ],
+  "scenes/welcome": [
+    "system/compositor/settings/src/introduction/welcome.png",
+    "sysroot/System/media/start.png"
+  ],
+  "scenes/wifi": [
+    "system/compositor/settings/src/introduction/wifi.png"
+  ],
+  "scenes/look-light": [
+    "system/compositor/settings/src/introduction/look-light.png"
+  ],
+  "scenes/look-dark": [
+    "system/compositor/settings/src/introduction/look-dark.png"
+  ],
   "scenes/new-devices": [
     "system/compositor/settings/src/page_update/new_devices.png"
   ],
