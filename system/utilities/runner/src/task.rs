@@ -50,16 +50,16 @@ fn mark(stage: u32) {
 fn history() -> String {
     let mut result = String::new();
     let labels = [
-        "Auftrag ausgewählt",
-        "Auswahl übernommen",
-        "Adresse geprüft",
-        "Lokal ausgewertet",
-        "Einrichtung bestätigt",
-        "Konto gespeichert",
-        "Anwendung geöffnet",
-        "Nachrichten geladen",
-        "Zusammenfassung erstellt",
-        "Auftrag abgeschlossen",
+        anyos_std::i18n::t("Task selected"),
+        anyos_std::i18n::t("Selection accepted"),
+        anyos_std::i18n::t("Address checked"),
+        anyos_std::i18n::t("Evaluated locally"),
+        anyos_std::i18n::t("Setup confirmed"),
+        anyos_std::i18n::t("Account saved"),
+        anyos_std::i18n::t("Application opened"),
+        anyos_std::i18n::t("Messages loaded"),
+        anyos_std::i18n::t("Summary created"),
+        anyos_std::i18n::t("Task finished"),
     ];
     for event in &HISTORY {
         let index = event.load(Ordering::Acquire);
@@ -93,8 +93,8 @@ fn submit_address(field: ui::TextField) {
         field.set_text("");
     } else {
         show(
-            "E-Mail-Adresse",
-            "Bitte eine gültige Adresse eingeben.",
+            anyos_std::i18n::t("Email Address"),
+            anyos_std::i18n::t("Please enter a valid address."),
             false,
             false,
         );
@@ -104,14 +104,14 @@ fn submit_address(field: ui::TextField) {
 fn ask(kind: u32) -> Result<String> {
     QUESTION.store(kind, Ordering::Release);
     let title = if kind == ADDRESS {
-        "E-Mail-Adresse"
+        anyos_std::i18n::t("Email Address")
     } else {
-        "Welche Aktion?"
+        anyos_std::i18n::t("Which action?")
     };
     show(title, "", false, false);
     loop {
         if cancelled() {
-            return Err("Abgebrochen");
+            return Err(anyos_std::i18n::t("Cancelled"));
         }
         if let Some(reply) = take(&REPLY) {
             mark(if kind == OPERATION { 1 } else { 2 });
@@ -160,22 +160,22 @@ pub fn cancel() {
 }
 fn call(peer: &mut Client, tool: &str, args: Value) -> Result<String> {
     if cancelled() {
-        return Err("Abgebrochen");
+        return Err(anyos_std::i18n::t("Cancelled"));
     }
     let result = peer
         .call(tool, args)
-        .map_err(|_| "Die angeforderte Funktion ist nicht verfügbar.")?;
+        .map_err(|_| anyos_std::i18n::t("The requested function is not available."))?;
     if result["isError"].as_bool() != Some(false) {
         return Err(if tool == "complete_offline" {
-            "Lokales Modell nicht verfügbar. Einstellungen und freien Speicher prüfen."
+            anyos_std::i18n::t("Local model not available. Check the settings and free memory.")
         } else {
-            "Die Anwendung konnte den Schritt nicht ausführen."
+            anyos_std::i18n::t("The application could not carry out the step.")
         });
     }
     result["content"][0]["text"]
         .as_str()
         .map(String::from)
-        .ok_or("Ungültige Antwort")
+        .ok_or(anyos_std::i18n::t("Invalid response"))
 }
 fn infer(peer: &mut Client, prompt: &str, n: i64) -> Result<String> {
     call(
@@ -186,7 +186,7 @@ fn infer(peer: &mut Client, prompt: &str, n: i64) -> Result<String> {
 }
 fn run(req: &Request) -> Result<()> {
     if req.query.chars().count() > 1024 {
-        return Err("Bitte auf 1024 Zeichen kürzen.");
+        return Err(anyos_std::i18n::t("Please shorten to 1024 characters."));
     }
     let mut query = req.query.clone();
     if matches!(
@@ -197,13 +197,13 @@ fn run(req: &Request) -> Result<()> {
     }
     let steps = intent::clauses(&query);
     if steps.is_empty() || steps.len() > 5 {
-        return Err("Bitte eine bis fünf Aufgaben eingeben.");
+        return Err(anyos_std::i18n::t("Please enter one to five tasks."));
     }
     if steps.iter().any(|s| s.to_lowercase().contains("konto"))
         && intent::email(&req.query).is_none()
     {
         if query.contains('@') {
-            return Err("Bitte genau eine gültige Adresse angeben.");
+            return Err(anyos_std::i18n::t("Please give exactly one valid address."));
         }
         let address = ask(ADDRESS)?;
         query = format!("{} für {address}", query.trim_end_matches(['.', '!']));
@@ -222,23 +222,23 @@ fn run(req: &Request) -> Result<()> {
         }
     }
     let mut peer = Client::spawn_cancellable("/System/bin/ai", "mcp --tasks", cancelled)
-        .map_err(|_| "System-MCP konnte nicht starten.")?;
+        .map_err(|_| anyos_std::i18n::t("System MCP could not start."))?;
     let mut plan = Vec::new();
 
     for (i, s) in steps.iter().enumerate() {
-        let title = format!("Verstehen  ·  {} / {}", i + 1, steps.len());
+        let title = anyos_std::i18n::tf("Understanding  ·  {} / {}", &[&(i + 1), &steps.len()]);
         show(&title, s, false, false);
         let prompt=format!("Translate the following German command into English. Respond with the translation alone: {s}");
         let response = infer(&mut peer, &prompt, 24)?;
         let action = intent::action(s, &response, &names)
-            .ok_or("Auftrag nicht eindeutig. Bitte anders formulieren.")?;
+            .ok_or(anyos_std::i18n::t("The task is not clear. Please rephrase it."))?;
         // Only the normalized verb enters planning. The original, explicit
         // arguments remain authoritative. Never log the user text or addresses.
         let verb = match action {
             Action::Open(_) => "Öffnen",
-            Action::Create => "Einrichten",
-            Action::Show => "Anzeigen",
-            Action::Summary => "Zusammenfassen",
+            Action::Create => anyos_std::i18n::t("Set Up"),
+            Action::Show => anyos_std::i18n::t("Show"),
+            Action::Summary => anyos_std::i18n::t("Summarize"),
             Action::Answer => "Antworten",
         };
         anyos_std::println!("runner: LibInfer step {} -> {}", i + 1, verb);
@@ -249,7 +249,7 @@ fn run(req: &Request) -> Result<()> {
     let creates = plan.contains(&Action::Create);
     if plan.contains(&Action::Show) || creates {
         if address.is_none() || plan.iter().filter(|a| **a == Action::Create).count() > 1 {
-            return Err("Bitte genau eine E-Mail-Adresse angeben.");
+            return Err(anyos_std::i18n::t("Please give exactly one email address."));
         }
     }
     let email = address.as_deref().unwrap_or("");
@@ -271,25 +271,28 @@ fn run(req: &Request) -> Result<()> {
     let labels: Vec<String> = plan
         .iter()
         .map(|a| match *a {
-            Action::Create => "Lokales Konto einrichten".into(),
-            Action::Show => "Konto in anyMail anzeigen".into(),
-            Action::Summary => "Posteingang zusammenfassen".into(),
-            Action::Answer => "Frage beantworten".into(),
-            Action::Open(i) => format!("{} öffnen", names[i]),
+            Action::Create => anyos_std::i18n::t("Set up local account").into(),
+            Action::Show => anyos_std::i18n::t("Show account in anyMail").into(),
+            Action::Summary => anyos_std::i18n::t("Summarize inbox").into(),
+            Action::Answer => anyos_std::i18n::t("Answer question").into(),
+            Action::Open(i) => anyos_std::i18n::tf("Open {}", &[&names[i]]),
         })
         .collect();
     if creates {
         progress(
-            "Konto einrichten?",
+            anyos_std::i18n::t("Set Up Account?"),
             &labels,
             0,
-            &format!("{email}\nNur lokal. Kein Server, kein Versand."),
+            &format!(
+                "{email}\n{}",
+                anyos_std::i18n::t("Local only. No server, nothing is sent.")
+            ),
             true,
             false,
         );
         while !APPROVED.load(Ordering::Acquire) {
             if cancelled() {
-                return Err("Abgebrochen");
+                return Err(anyos_std::i18n::t("Cancelled"));
             }
             process::sleep(40);
         }
@@ -301,9 +304,9 @@ fn run(req: &Request) -> Result<()> {
 
     for (i, a) in plan.iter().enumerate() {
         if cancelled() {
-            return Err("Abgebrochen");
+            return Err(anyos_std::i18n::t("Cancelled"));
         }
-        progress("In Arbeit", &labels, i, email, false, false);
+        progress(anyos_std::i18n::t("In Progress"), &labels, i, email, false, false);
         let result = match *a {
             Action::Open(idx) => {
                 call(
@@ -324,12 +327,12 @@ fn run(req: &Request) -> Result<()> {
                     },
                     object([("email", string(email))]),
                 )?;
-                let reply = libmcp::parse(&response).ok_or("Ungültige Kontoantwort")?;
+                let reply = libmcp::parse(&response).ok_or(anyos_std::i18n::t("Invalid account response"))?;
                 if reply["local"].as_bool() != Some(true)
                     || reply["email"].as_str() != Some(email)
                     || (!create && reply["opened"].as_bool() != Some(true))
                 {
-                    return Err("Das Konto konnte nicht bestätigt werden.");
+                    return Err(anyos_std::i18n::t("The account could not be confirmed."));
                 }
                 String::new()
             }
@@ -356,14 +359,14 @@ fn run(req: &Request) -> Result<()> {
         summary.push_str(email);
     }
     mark(9);
-    progress("Erledigt", &labels, labels.len(), &summary, false, true);
+    progress(anyos_std::i18n::t("Finished"), &labels, labels.len(), &summary, false, true);
     Ok(())
 }
 fn worker() {
     let Some(input) = take(&INPUT) else { return };
     match run(&input) {
         Ok(()) => (),
-        Err(error) => show("Aufgabe angehalten", error, false, true),
+        Err(error) => show(anyos_std::i18n::t("Task Stopped"), error, false, true),
     }
 }
 pub fn begin(s: &mut RunnerState, query: String) {
@@ -385,12 +388,12 @@ pub fn begin(s: &mut RunnerState, query: String) {
     let canvas = ui::Canvas::new(width, limit);
     canvas.set_position(0, 0);
     win.add(&canvas);
-    let stop = ui::Button::new("Abbrechen");
+    let stop = ui::Button::new(anyos_std::i18n::t("Cancel"));
     stop.set_size(88, 26);
     stop.set_font_size(13);
     win.add(&stop);
     stop.on_click(|_| cancel());
-    let accept = ui::Button::new("Einrichten");
+    let accept = ui::Button::new(anyos_std::i18n::t("Set Up"));
     accept.set_size(91, 26);
     accept.set_font_size(13);
     accept.set_color(0xff1965c7);
@@ -401,7 +404,7 @@ pub fn begin(s: &mut RunnerState, query: String) {
         accept.set_visible(false);
         APPROVED.store(true, Ordering::Release);
     });
-    let more = ui::Button::new("Weiter");
+    let more = ui::Button::new(anyos_std::i18n::t("Continue"));
     more.set_size(70, 26);
     more.set_font_size(13);
     win.add(&more);
@@ -426,17 +429,17 @@ pub fn begin(s: &mut RunnerState, query: String) {
         win.add(&b);
         b
     };
-    let send = button("Weiter", width as i32 - 77, 62);
+    let send = button(anyos_std::i18n::t("Continue"), width as i32 - 77, 62);
     send.on_click(move |_| submit_address(address));
-    let create = button("Einrichten", 15, (width - 38) / 2);
-    let view = button("Anzeigen", (width / 2 + 4) as i32, (width - 38) / 2);
+    let create = button(anyos_std::i18n::t("Set Up"), 15, (width - 38) / 2);
+    let view = button(anyos_std::i18n::t("Show"), (width / 2 + 4) as i32, (width - 38) / 2);
     create.on_click(|_| answer(OPERATION, "Mailkonto einrichten".into()));
     view.on_click(|_| answer(OPERATION, "Zeige mir das Konto".into()));
-    let trail = button("Verlauf", 15, 72);
+    let trail = button(anyos_std::i18n::t("History"), 15, 72);
     trail.on_click(|_| {
         EXPANDED.fetch_xor(true, Ordering::AcqRel);
     });
-    let back = button("Bearbeiten", 94, 92);
+    let back = button(anyos_std::i18n::t("Edit"), 94, 92);
     let inbox_timer = inbox::attach(win, canvas, stop, more, trail);
     back.on_click(move |_| {
         // Only offered after the worker has finished with an error.
@@ -453,7 +456,7 @@ pub fn begin(s: &mut RunnerState, query: String) {
         crate::ui::resume_search();
     });
     let mut current = Box::new(Update {
-        title: "Vorbereiten".into(),
+        title: anyos_std::i18n::t("Preparing").into(),
         rows: Vec::new(),
         body: query.clone(),
         confirm: false,
@@ -521,8 +524,8 @@ pub fn begin(s: &mut RunnerState, query: String) {
             CANCELLED.store(true, Ordering::Release);
             accept.set_visible(false);
             show(
-                "Angehalten",
-                "Der Auftrag ist zu lang. Bitte kürzer formulieren.",
+                anyos_std::i18n::t("Stopped"),
+                anyos_std::i18n::t("The task is too long. Please use fewer words."),
                 false,
                 true,
             );
@@ -539,7 +542,7 @@ pub fn begin(s: &mut RunnerState, query: String) {
         let h = (y + visible.len() as u32 * 17 + 51).min(limit);
         win.resize(width, h);
         crate::render::card(&canvas, width, h, &markers);
-        canvas.draw_text(17, 14, accent, 1, 13, "Lokale KI");
+        canvas.draw_text(17, 14, accent, 1, 13, anyos_std::i18n::t("Local AI"));
         let titlew = ui::measure_text(&u.title, 1, 14).0;
         canvas.draw_text(
             width.saturating_sub(17 + titlew) as i32,
@@ -557,13 +560,13 @@ pub fn begin(s: &mut RunnerState, query: String) {
         }
         let by = h as i32 - 39;
         stop.set_position((width - if u.confirm { 210 } else { 103 }) as i32, by);
-        stop.set_text(if u.done { "Schließen" } else { "Abbrechen" });
+        stop.set_text(if u.done { anyos_std::i18n::t("Close") } else { anyos_std::i18n::t("Cancel") });
         accept.set_position((width - 106) as i32, by);
         accept.set_visible(u.confirm && !APPROVED.load(Ordering::Acquire));
-        let edit = u.done && matches!(u.title.as_str(), "Aufgabe angehalten" | "Angehalten");
+        let edit = u.done && (u.title == anyos_std::i18n::t("Task Stopped") || u.title == anyos_std::i18n::t("Stopped"));
         trail.set_visible(true);
         trail.set_position(15, by);
-        trail.set_text(if expanded { "Weniger" } else { "Verlauf" });
+        trail.set_text(if expanded { anyos_std::i18n::t("Less") } else { anyos_std::i18n::t("History") });
         back.set_visible(edit);
         back.set_position(94, by);
         more.set_position(94, by);
@@ -584,8 +587,8 @@ pub fn begin(s: &mut RunnerState, query: String) {
         Err(_) => {
             drop(take(&INPUT));
             show(
-                "Aufgabe angehalten",
-                "Kein freier Arbeitsspeicher.",
+                anyos_std::i18n::t("Task Stopped"),
+                anyos_std::i18n::t("No free memory."),
                 false,
                 true,
             );

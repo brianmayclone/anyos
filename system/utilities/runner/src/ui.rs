@@ -54,7 +54,7 @@ pub fn build() {
     field.set_color(0);
     field.set_text_color(render::ink());
     field.set_font_size(FONT_SIZE);
-    field.set_placeholder("Search apps and files");
+    field.set_placeholder(anyos_std::i18n::t("Search apps and files"));
     win.add(&field);
 
     let field_id = field.id();

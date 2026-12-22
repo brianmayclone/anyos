@@ -69,7 +69,7 @@ fn start(
     }
     // thread::try_join needs process management rights on this system.
     if process::get_capabilities() & (1 << 5) == 0 {
-        status.set_text("Für Hintergrundaufgaben fehlt die Prozessberechtigung.");
+        status.set_text(anyos_std::i18n::t("The process permission for background tasks is missing."));
         return;
     }
     let mut secret = Zeroizing::new(String::new());
@@ -79,7 +79,7 @@ fn start(
             secret = profile.provider.session_key()
         }
         if secret.is_empty() {
-            status.set_text(&format!("Schlüssel fehlt ({var})"));
+            status.set_text(&anyos_std::i18n::tf("Key missing ({})", &[&var]));
             return;
         }
     }
@@ -96,14 +96,14 @@ fn start(
         Ok(t) => {
             app().worker = Some(t);
             status.set_text(if device.is_some() {
-                "Entwurf wird vorbereitet …"
+                anyos_std::i18n::t("Preparing draft…")
             } else {
-                "Antwort wird erstellt …"
+                anyos_std::i18n::t("Creating answer…")
             });
         }
         Err(_) => {
             drop(take(&INPUT));
-            status.set_text("Hintergrundprozess konnte nicht starten.")
+            status.set_text(anyos_std::i18n::t("The background process could not start."))
         }
     }
 }
@@ -119,13 +119,13 @@ fn poll(
         }
         app().worker = None;
         let Some(done) = take(&OUTPUT) else {
-            status.set_text("Vorgang unterbrochen.");
+            status.set_text(anyos_std::i18n::t("Operation interrupted."));
             return;
         };
         match done.result {
             Ok(text) if done.draft => {
                 app().path = Some(text);
-                status.set_text("Entwurf gespeichert. Bitte vor der Verwendung prüfen.");
+                status.set_text(anyos_std::i18n::t("Draft saved. Please review it before use."));
                 if let Some(btn) = generate {
                     btn.set_visible(false)
                 }
@@ -139,9 +139,9 @@ fn poll(
                     area.set_text(&visible);
                     area.set_cursor(0);
                 }
-                status.set_text("Fertig");
+                status.set_text(anyos_std::i18n::t("Done"));
             }
-            Err(err) => status.set_text(err),
+            Err(err) => status.set_text(anyos_std::i18n::t(err)),
         }
     });
     open.on_click(|_| {
@@ -195,37 +195,37 @@ fn notice(profile: Profile, device: Device) {
     let (screen, _) = ui::screen_size();
     let cloud = profile.provider.cloud_host().is_some();
     let w = ui::Window::new_with_flags(
-        "Geräte",
+        anyos_std::i18n::t("Devices"),
         screen.saturating_sub(470) as i32,
         52,
         448,
         if cloud { 248 } else { 206 },
         ui::WIN_FLAG_NOT_RESIZABLE,
     );
-    label(&w, "Gerät ohne passenden Treiber", 20, 14, 410, 19);
+    label(&w, anyos_std::i18n::t("Device without a matching driver"), 20, 14, 410, 19);
     label(&w, &device.description(), 20, 48, 414, 13);
     label(
         &w,
-        "Treiberentwurf im Hintergrund erstellen?",
+        anyos_std::i18n::t("Create a driver draft in the background?"),
         20,
         76,
         410,
         15,
     );
     let note = if let Some(host) = profile.provider.cloud_host() {
-        format!("Nur die PCI-Kennung oben geht an {host}.")
+        anyos_std::i18n::tf("Only the PCI ID above is sent to {}.", &[&host])
     } else {
-        String::from("Lokal auf diesem Rechner. Keine automatische Installation.")
+        String::from(anyos_std::i18n::t("Local on this computer. No automatic installation."))
     };
     let status = label(&w, &note, 20, 104, 418, 13);
     let key = field(&w, "", 20, 137, 402);
     key.set_password_mode(true);
-    key.set_placeholder("Sitzungsschlüssel, falls noch nicht gesetzt");
+    key.set_placeholder(anyos_std::i18n::t("Session key, if not set yet"));
     key.set_visible(cloud);
     let y = if cloud { 186 } else { 144 };
-    let later = button(&w, "Später", 140, y, 99);
-    let yes = button(&w, "Entwurf erstellen", 249, y, 177);
-    let open = button(&w, "Entwurf öffnen", 249, y, 177);
+    let later = button(&w, anyos_std::i18n::t("Later"), 140, y, 99);
+    let yes = button(&w, anyos_std::i18n::t("Create Draft"), 249, y, 177);
+    let open = button(&w, anyos_std::i18n::t("Open Draft"), 249, y, 177);
     open.set_visible(false);
     later.on_click(|_| ui::quit());
     yes.on_click(move |_| start(profile.clone(), key, String::new(), Some(device), status));
@@ -254,7 +254,7 @@ impl Form {
         let port = if provider == Provider::Local {
             value(&self.port)
                 .parse::<u16>()
-                .map_err(|_| "Port prüfen")?
+                .map_err(|_| anyos_std::i18n::t("Check the port"))?
         } else {
             11434
         };
@@ -272,23 +272,23 @@ impl Form {
         self.key.set_text("");
         hint.set_text(match provider {
             Provider::Native => {
-                "GGUF-Datei auf diesem Rechner. Das Beispielmodell ergänzt englische Geschichten."
+                anyos_std::i18n::t("GGUF file on this computer. The sample model continues English stories.")
             }
-            Provider::Local => "Lokaler Dienst auf 127.0.0.1, kompatibel mit /v1/chat/completions.",
+            Provider::Local => anyos_std::i18n::t("Local service on 127.0.0.1, compatible with /v1/chat/completions."),
             Provider::OpenAI => {
-                "Anfragen gehen an api.openai.com. Der Schlüssel bleibt in dieser Sitzung."
+                anyos_std::i18n::t("Requests go to api.openai.com. The key stays in this session.")
             }
             Provider::Claude => {
-                "Anfragen gehen an api.anthropic.com. Der Schlüssel bleibt in dieser Sitzung."
+                anyos_std::i18n::t("Requests go to api.anthropic.com. The key stays in this session.")
             }
         });
     }
 }
 fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
-    let win = ui::Window::new_with_flags("Assistant", -1, -1, 658, 590, ui::WIN_FLAG_NOT_RESIZABLE);
-    label(&win, "Modell", 22, 13, 300, 19);
+    let win = ui::Window::new_with_flags(anyos_std::i18n::t("Assistant"), -1, -1, 658, 590, ui::WIN_FLAG_NOT_RESIZABLE);
+    label(&win, anyos_std::i18n::t("Model"), 22, 13, 300, 19);
     let kind = ui::ComboBox::new();
-    kind.set_items("GGUF auf diesem Gerät|Lokaler Dienst|OpenAI|Claude");
+    kind.set_items(anyos_std::i18n::t("GGUF on this device|Local service|OpenAI|Claude"));
     kind.set_selected_index(Some(match p.provider {
         Provider::Native => 0,
         Provider::Local => 1,
@@ -297,17 +297,17 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
     }));
     place(&win, &kind, 22, 47, 194, 32);
     let model = field(&win, &p.model, 226, 47, 410);
-    model.set_placeholder("Modellname oder Pfad zur GGUF-Datei");
+    model.set_placeholder(anyos_std::i18n::t("Model name or path to the GGUF file"));
     let hint = label(&win, "", 22, 84, 618, 13);
     let key = field(&win, "", 22, 112, 372);
     key.set_password_mode(true);
-    key.set_placeholder("API-Schlüssel für diese Sitzung");
+    key.set_placeholder(anyos_std::i18n::t("API key for this session"));
     let port = field(&win, &p.port.to_string(), 22, 112, 110);
     port.set_placeholder("Port");
-    let suggest = ui::Checkbox::new("Bei fehlenden Treibern einen Entwurf anbieten");
+    let suggest = ui::Checkbox::new(anyos_std::i18n::t("Offer a draft when drivers are missing"));
     suggest.set_state(p.suggestions as u32);
     place(&win, &suggest, 22, 149, 406, 30);
-    let save = button(&win, "Profil speichern", 480, 145, 156);
+    let save = button(&win, anyos_std::i18n::t("Save Profile"), 480, 145, 156);
     let form = Form {
         kind,
         model,
@@ -326,10 +326,10 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
             ""
         });
     });
-    label(&win, "Eingabe", 22, 189, 180, 18);
+    label(&win, anyos_std::i18n::t("Input"), 22, 189, 180, 18);
     let prompt = field(&win, "Once upon a time", 22, 222, 482);
     prompt.set_max_length(2048);
-    let ask = button(&win, "Senden", 514, 222, 122);
+    let ask = button(&win, anyos_std::i18n::t("Send"), 514, 222, 122);
     let output = ui::TextArea::new();
     output.set_read_only(true);
     output.set_font_size(OUTPUT_FONT as u32);
@@ -337,7 +337,7 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
     let status = label(
         &win,
         if process::get_capabilities() & (1 << 10) == 0 {
-            "Für die Geräteübersicht fehlt die Systemberechtigung."
+            anyos_std::i18n::t("The system permission for the device overview is missing.")
         } else {
             ""
         },
@@ -346,9 +346,9 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
         610,
         13,
     );
-    let open = button(&win, "Entwurf öffnen", 480, 520, 156);
+    let open = button(&win, anyos_std::i18n::t("Open Draft"), 480, 520, 156);
     open.set_visible(false);
-    let draft = button(&win, "Entwurf …", 480, 520, 156);
+    let draft = button(&win, anyos_std::i18n::t("Draft…"), 480, 520, 156);
     let choose = ui::ComboBox::new();
     let descriptions = devices
         .iter()
@@ -362,9 +362,9 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
     label(
         &win,
         if missing {
-            "Geräte ohne passenden Treiber"
+            anyos_std::i18n::t("Devices without a matching driver")
         } else {
-            "Keine offenen Treiberanfragen"
+            anyos_std::i18n::t("No open driver requests")
         },
         22,
         484,
@@ -378,18 +378,18 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
             p.save()?;
             Ok(p.suggestions)
         }) {
-            Ok(true) => status.set_text("Gespeichert. Hinweise erscheinen nach der Anmeldung."),
+            Ok(true) => status.set_text(anyos_std::i18n::t("Saved. Notices appear after sign-in.")),
             Ok(false) if suggest.get_state() != 0 => {
                 suggest.set_state(0);
-                status.set_text("Gespeichert. Für Treiberentwürfe bitte ein Code-Modell wählen.")
+                status.set_text(anyos_std::i18n::t("Saved. Please choose a code model for driver drafts."))
             }
-            Ok(false) => status.set_text("Gespeichert. Treiberhinweise sind ausgeschaltet."),
-            Err(e) => status.set_text(e),
+            Ok(false) => status.set_text(anyos_std::i18n::t("Saved. Driver notices are turned off.")),
+            Err(e) => status.set_text(anyos_std::i18n::t(e)),
         }
     });
     ask.on_click(move |_| match form.profile() {
         Ok(p) => start(p, key, value(&prompt), None, status),
-        Err(e) => status.set_text(e),
+        Err(e) => status.set_text(anyos_std::i18n::t(e)),
     });
     draft.on_click(move |_| {
         let Some(&d) = devices.get(choose.selected_index().unwrap_or(0) as usize) else {
@@ -404,24 +404,23 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
         match form.profile() {
             Ok(p) => {
                 if p.provider == Provider::Native && p.model == DEMO {
-                    status.set_text("Bitte zuerst ein Code-Modell auswählen.");
+                    status.set_text(anyos_std::i18n::t("Please choose a code model first."));
                     return;
                 }
                 if app().confirm.as_ref() != Some(&(d, p.encode())) {
                     app().confirm = Some((d, p.encode()));
-                    draft.set_text("Erstellen");
-                    status.set_text(&format!(
-                        "PCI {} an {} übergeben? Es wird nur eine Textdatei erstellt.",
-                        d.id(),
-                        p.provider.cloud_host().unwrap_or("lokales Modell")
+                    draft.set_text(anyos_std::i18n::t("Create"));
+                    status.set_text(&anyos_std::i18n::tf(
+                        "Send PCI {} to {}? Only a text file is created.",
+                        &[&d.id(), &p.provider.cloud_host().unwrap_or(anyos_std::i18n::t("local model"))],
                     ));
                 } else {
                     app().confirm = None;
-                    draft.set_text("Entwurf …");
+                    draft.set_text(anyos_std::i18n::t("Draft…"));
                     start(p, key, String::new(), Some(d), status);
                 }
             }
-            Err(e) => status.set_text(e),
+            Err(e) => status.set_text(anyos_std::i18n::t(e)),
         }
     });
     poll(status, Some(output), open, Some(draft));
@@ -442,6 +441,7 @@ fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
     unsafe {
         APP = Some(State {
             worker: None,

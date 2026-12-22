@@ -22,7 +22,7 @@ pub enum SearchResult {
 impl SearchResult {
     pub fn display_name<'a>(&'a self, apps: &'a [AppEntry]) -> &'a str {
         match self {
-            SearchResult::Task => "Mit lokaler Intelligenz ausführen",
+            SearchResult::Task => anyos_std::i18n::t("Run with local intelligence"),
             SearchResult::App { app_idx } => &apps[*app_idx].name,
             SearchResult::File { name, .. } => name,
         }
@@ -50,12 +50,12 @@ pub enum Category {
 impl Category {
     pub fn label(self) -> &'static str {
         match self {
-            Category::Apps => "Applications",
-            Category::Task => "Aufgabe",
-            Category::Documents => "Documents",
-            Category::Images => "Images",
-            Category::Folders => "Folders",
-            Category::Other => "Other",
+            Category::Apps => anyos_std::i18n::t("Applications"),
+            Category::Task => anyos_std::i18n::t("Task"),
+            Category::Documents => anyos_std::i18n::t("Documents"),
+            Category::Images => anyos_std::i18n::t("Images"),
+            Category::Folders => anyos_std::i18n::t("Folders"),
+            Category::Other => anyos_std::i18n::t("Other"),
         }
     }
 

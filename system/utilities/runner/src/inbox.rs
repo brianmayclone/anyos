@@ -15,10 +15,10 @@ struct Item {
 impl Item {
     fn reason(&self) -> &'static str {
         match (self.important, self.unread) {
-            (true, true) => "Markiert · Ungelesen",
-            (true, false) => "Markiert",
-            (false, true) => "Ungelesen",
-            _ => "Gelesen",
+            (true, true) => anyos_std::i18n::t("Flagged · Unread"),
+            (true, false) => anyos_std::i18n::t("Flagged"),
+            (false, true) => anyos_std::i18n::t("Unread"),
+            _ => anyos_std::i18n::t("Read"),
         }
     }
 }
@@ -36,12 +36,12 @@ pub fn active() -> bool {
 pub(super) fn collect(peer: &mut Client, query: &str) -> Result<()> {
     let raw = call(peer, "mail_recent", object([("limit", int(10))]))?;
     mark(7);
-    let rows = libmcp::parse(&raw).ok_or("Ungültige E-Mail-Antwort")?;
-    let rows = rows.as_array().ok_or("Keine Nachrichten verfügbar")?;
+    let rows = libmcp::parse(&raw).ok_or(anyos_std::i18n::t("Invalid email response"))?;
+    let rows = rows.as_array().ok_or(anyos_std::i18n::t("No messages available"))?;
     if rows.is_empty() {
         show(
-            "Posteingang",
-            "Keine lokalen Nachrichten im Posteingang.",
+            anyos_std::i18n::t("Inbox"),
+            anyos_std::i18n::t("No local messages in the inbox."),
             false,
             true,
         );
@@ -54,7 +54,7 @@ pub(super) fn collect(peer: &mut Client, query: &str) -> Result<()> {
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 128)
         else {
-            return Err("Die Nachrichtenquelle ist nicht verfügbar.");
+            return Err(anyos_std::i18n::t("The message source is not available."));
         };
         let field = |key: &str, n: usize| {
             row[key]
@@ -78,8 +78,8 @@ pub(super) fn collect(peer: &mut Client, query: &str) -> Result<()> {
     }
     for (i, item) in items.iter_mut().enumerate() {
         show(
-            "Zusammenfassen",
-            &format!("Nachricht {} von {}", i + 1, ids.len()),
+            anyos_std::i18n::t("Summarize"),
+            &anyos_std::i18n::tf("Message {} of {}", &[&(i + 1), &ids.len()]),
             false,
             false,
         );
@@ -121,7 +121,7 @@ pub(super) fn collect(peer: &mut Client, query: &str) -> Result<()> {
     while !cancelled() {
         let selected = OPEN.swap(0, Ordering::AcqRel);
         if selected != 0 {
-            let id = ids.get(selected - 1).ok_or("Unbekannte Quelle")?;
+            let id = ids.get(selected - 1).ok_or(anyos_std::i18n::t("Unknown source"))?;
             let ok = call(peer, "mail_show_message", object([("id", string(id))]))
                 .ok()
                 .and_then(|s| libmcp::parse(&s))
@@ -177,11 +177,11 @@ fn view(win: ui::Window, mut data: Digest) {
         win.add(&b);
         b
     };
-    let latest = button("Neueste", 15, 44, (w - 36) / 2);
-    let marked = button("Wichtigste", (w / 2 + 3) as i32, 44, (w - 36) / 2);
-    let close = button("Schließen", (w - 101) as i32, 80, 86);
-    let next = button("Weiter", 15, 80, 71);
-    let source = button("In anyMail", 94, 80, 93);
+    let latest = button(anyos_std::i18n::t("Latest"), 15, 44, (w - 36) / 2);
+    let marked = button(anyos_std::i18n::t("Most Important"), (w / 2 + 3) as i32, 44, (w - 36) / 2);
+    let close = button(anyos_std::i18n::t("Close"), (w - 101) as i32, 80, 86);
+    let next = button(anyos_std::i18n::t("Continue"), 15, 80, 71);
+    let source = button(anyos_std::i18n::t("In anyMail"), 94, 80, 93);
     static CLICK: AtomicUsize = AtomicUsize::new(0);
     latest.on_click(|_| CLICK.store(1, Ordering::Release));
     marked.on_click(|_| CLICK.store(2, Ordering::Release));
@@ -259,9 +259,9 @@ fn view(win: ui::Window, mut data: Digest) {
         let visible = &order[page..(page + rows).min(order.len())];
         let mut h = 122 + visible.len() as u32 * 112;
         source.set_visible(detail.is_some());
-        source.set_text(if opening { "Öffnen …" } else { "In anyMail" });
+        source.set_text(if opening { anyos_std::i18n::t("Opening…") } else { anyos_std::i18n::t("In anyMail") });
         next.set_visible(detail.is_some() || rows < order.len());
-        next.set_text("Weitere");
+        next.set_text(anyos_std::i18n::t("More"));
         if let Some(index) = detail {
             let m = &data.items[index];
             let text = format!(
@@ -283,9 +283,9 @@ fn view(win: ui::Window, mut data: Digest) {
                 }
             }
             next.set_text(if part + count < lines.len() {
-                "Weiter"
+                anyos_std::i18n::t("Continue")
             } else {
-                "Zurück"
+                anyos_std::i18n::t("Back")
             });
             let lines = &lines[part..(part + count).min(lines.len())];
             h = 107 + lines.len() as u32 * 19;
@@ -298,9 +298,9 @@ fn view(win: ui::Window, mut data: Digest) {
                 1,
                 14,
                 if failed {
-                    "Quelle nicht verfügbar"
+                    anyos_std::i18n::t("Source not available")
                 } else {
-                    "Nachricht · Vorschau"
+                    anyos_std::i18n::t("Message · Preview")
                 },
             );
             for (i, line) in lines.iter().enumerate() {
@@ -316,14 +316,14 @@ fn view(win: ui::Window, mut data: Digest) {
         } else {
             win.resize(w, h);
             crate::render::card(&canvas, w, h, &[]);
-            canvas.draw_text(16, 14, ink, 1, 15, "Posteingang");
+            canvas.draw_text(16, 14, ink, 1, 15, anyos_std::i18n::t("Inbox"));
             canvas.draw_text(
                 (w - 123) as i32,
                 15,
                 blue,
                 1,
                 12,
-                &format!("{} Nachrichten", order.len()),
+                &anyos_std::i18n::tf("{} messages", &[&order.len()]),
             );
             for (i, index) in visible.iter().enumerate() {
                 let m = &data.items[*index];

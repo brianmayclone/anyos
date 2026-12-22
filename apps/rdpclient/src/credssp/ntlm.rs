@@ -128,7 +128,7 @@ pub(super) fn authenticate(
     random: &[u8; 56],
 ) -> Result<(Zeroizing<Vec<u8>>, Direction, Direction)> {
     if !challenge.starts_with(b"NTLMSSP\0\x02\0\0\0") {
-        return Err("NLA-Authentifizierungsverfahren nicht unterstützt.");
+        return Err("NLA authentication method not supported.");
     }
     let flags = number(challenge, 20)? & FLAGS;
     if flags & REQUIRED != REQUIRED {

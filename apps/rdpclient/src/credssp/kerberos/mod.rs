@@ -4,9 +4,9 @@ use alloc::{format, string::String};
 mod profile;
 pub(crate) mod srv;
 use profile::*;
-const INVALID: &str = "Ungültige Kerberos-Antwort";
-const AES: &str = "Kerberos benötigt AES256-CTS-HMAC-SHA1-96";
-const NAME: &str = "Vollständigen DNS-Namen und Benutzer@Domäne eingeben.";
+const INVALID: &str = "Invalid Kerberos response";
+const AES: &str = "Kerberos requires AES256-CTS-HMAC-SHA1-96";
+const NAME: &str = "Enter the full DNS name and user@domain.";
 pub(crate) trait Realm {
     fn exchange(&mut self, domain: &str, msg: &[u8]) -> Result<Vec<u8>>;
     fn random(&mut self, out: &mut [u8]) -> Result<()>;
@@ -86,10 +86,10 @@ fn pa(kind: u32, v: &[u8]) -> Vec<u8> {
 fn error(p: &[u8]) -> &'static str {
     match number(p, 6) {
         Ok(6 | 24) => DENIED,
-        Ok(7) => "Kerberos kennt den TERMSRV-Dienst nicht.",
+        Ok(7) => "Kerberos does not know the TERMSRV service.",
         Ok(14) => AES,
-        Ok(37) => "Kerberos erfordert eine synchronisierte Uhr.",
-        _ => "Kerberos-Anfrage abgelehnt.",
+        Ok(37) => "Kerberos requires a synchronised clock.",
+        _ => "Kerberos request rejected.",
     }
 }
 fn hints<'a>(p: &'a [u8], default: &'a [u8]) -> Result<(&'a [u8], u32)> {
@@ -152,7 +152,7 @@ fn referral_realm(names: &[u8]) -> Result<String> {
 
 fn follow(visited: &mut Vec<String>, next: String) -> Result<()> {
     if visited.len() >= 8 || visited.iter().any(|r| r.eq_ignore_ascii_case(&next)) {
-        return Err("Kerberos-Verweiskette zu lang oder zyklisch.");
+        return Err("Kerberos referral chain too long or cyclic.");
     }
     visited.push(next);
     Ok(())
@@ -215,7 +215,7 @@ impl Login<'_> {
         let raw = get(reply, 5)?;
         // Leave headroom for the authenticator, SPNEGO and CredSSP envelopes.
         if raw.len() > 60 * 1024 {
-            return Err("Kerberos-Ticket zu groß für CredSSP.");
+            return Err("Kerberos ticket too large for CredSSP.");
         }
         let ticket = app(raw, 1)?;
         let plain = decrypt(key, if initial { 3 } else { 8 }, get(reply, 6)?)?;

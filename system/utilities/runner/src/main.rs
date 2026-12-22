@@ -26,6 +26,7 @@ fn main() {
     if !anyui::init() {
         return;
     }
+    anyos_std::i18n::init();
     ui::build();
     anyui::run();
     // Launching can wait synchronously for a permission dialog. Remove the

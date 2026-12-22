@@ -55,22 +55,22 @@ fn page(login: bool) {
     a.pages[0].set_visible(!login);
     a.pages[1].set_visible(login);
     a.heading.set_text(if login {
-        "Anmelden"
+        anyos_std::i18n::t("Sign In")
     } else {
-        "Computer auswählen"
+        anyos_std::i18n::t("Choose a Computer")
     });
     a.back.set_visible(login);
     a.status.set_text("");
     if login {
         a.subtitle.set_text(&text(&a.fields[0]));
-        a.button.set_text("Verbinden");
+        a.button.set_text(anyos_std::i18n::t("Connect"));
         a.fields[2].focus();
     } else {
         a.fields[3].set_text("");
 
         a.subtitle
-            .set_text("Mit einem entfernten Computer verbinden");
-        a.button.set_text("Weiter");
+            .set_text(anyos_std::i18n::t("Connect to a remote computer"));
+        a.button.set_text(anyos_std::i18n::t("Continue"));
         a.fields[0].focus();
     }
 }
@@ -86,11 +86,11 @@ fn restore_login(a: &mut App) {
     a.pending = None;
     a.pages[2].set_visible(false);
     a.pages[1].set_visible(true);
-    a.heading.set_text("Anmelden");
+    a.heading.set_text(anyos_std::i18n::t("Sign In"));
     a.subtitle.set_text(&endpoint(a));
-    a.back.set_text("Zurück");
+    a.back.set_text(anyos_std::i18n::t("Back"));
     a.back.set_enabled(false);
-    a.button.set_text("Abbrechen");
+    a.button.set_text(anyos_std::i18n::t("Cancel"));
 }
 // keyringd scopes records to the calling application and user. Run requests
 // from the application thread, not from an anonymous worker thread.
@@ -113,7 +113,7 @@ fn certificate(pin: [u8; 32]) {
         Ok(_) => true,
         Err(libkeyring::Error::NotFound) => false,
         Err(_) => {
-            shared(|m| m.error = Some("Schlüsselbund nicht verfügbar."));
+            shared(|m| m.error = Some(anyos_std::i18n::t("Keyring not available.")));
             STOP.store(true, Ordering::Release);
             return;
         }
@@ -122,15 +122,15 @@ fn certificate(pin: [u8; 32]) {
     let host = endpoint(a);
     a.pending = Some(pin);
     a.heading.set_text(if changed {
-        "Zertifikat geändert"
+        anyos_std::i18n::t("Certificate Changed")
     } else {
-        "Dem Computer vertrauen?"
+        anyos_std::i18n::t("Trust This Computer?")
     });
     a.subtitle.set_text(&host);
     a.warning.set_text(if changed {
-        "Achtung! Der Fingerabdruck hat sich geändert."
+        anyos_std::i18n::t("Warning! The fingerprint has changed.")
     } else {
-        "Die Identität ist noch nicht bestätigt."
+        anyos_std::i18n::t("The identity is not confirmed yet.")
     });
     a.pages[1].set_visible(false);
     a.pages[2].set_visible(true);
@@ -143,10 +143,10 @@ fn certificate(pin: [u8; 32]) {
         line.set_text(&value);
     }
     a.status
-        .set_text("Nur bestätigen, wenn der Fingerabdruck stimmt.");
+        .set_text(anyos_std::i18n::t("Only confirm if the fingerprint is correct."));
     a.back.set_enabled(true);
-    a.back.set_text("Abbrechen");
-    a.button.set_text("Vertrauen");
+    a.back.set_text(anyos_std::i18n::t("Cancel"));
+    a.button.set_text(anyos_std::i18n::t("Trust"));
     a.back.focus();
 }
 fn start() {
@@ -158,23 +158,23 @@ fn start() {
             k.load(&id)
         });
         if saved.as_deref() != Ok(&pin[..]) {
-            shared(|m| m.error = Some("Zertifikat konnte nicht gespeichert werden."));
+            shared(|m| m.error = Some(anyos_std::i18n::t("The certificate could not be saved.")));
             STOP.store(true, Ordering::Release);
             return;
         }
         restore_login(a);
-        a.status.set_text("Verbindung wird hergestellt …");
+        a.status.set_text(anyos_std::i18n::t("Connecting…"));
         shared(|m| m.approved = true);
         return;
     }
     if a.task.is_some() {
         STOP.store(true, Ordering::Release);
-        a.status.set_text("Verbindung wird beendet …");
+        a.status.set_text(anyos_std::i18n::t("Disconnecting…"));
         return;
     }
     let [host, port, user, password] = &a.fields;
     let Some(port) = text(port).parse::<u16>().ok().filter(|n| *n > 0) else {
-        a.status.set_text("Port von 1 bis 65535 eingeben.");
+        a.status.set_text(anyos_std::i18n::t("Enter a port from 1 to 65535."));
         return;
     };
     let host = String::from(text(host).trim());
@@ -184,7 +184,7 @@ fn start() {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
     {
-        a.status.set_text("Rechnername oder IPv4-Adresse prüfen.");
+        a.status.set_text(anyos_std::i18n::t("Check the computer name or IPv4 address."));
         return;
     }
     if !a.login {
@@ -204,7 +204,7 @@ fn start() {
         password: text(password),
     };
     if job.user.is_empty() || job.password.is_empty() {
-        a.status.set_text("Konto und Passwort eingeben.");
+        a.status.set_text(anyos_std::i18n::t("Enter account and password."));
         return;
     }
     STOP.store(false, Ordering::Release);
@@ -222,13 +222,13 @@ fn start() {
             for f in &a.fields {
                 f.set_enabled(false);
             }
-            a.button.set_text("Abbrechen");
-            a.status.set_text("Verbindung wird hergestellt …");
+            a.button.set_text(anyos_std::i18n::t("Cancel"));
+            a.status.set_text(anyos_std::i18n::t("Connecting…"));
         }
         Err(_) => {
             shared(|m| m.job = None);
             a.status
-                .set_text("Verbindung konnte nicht gestartet werden.");
+                .set_text(anyos_std::i18n::t("The connection could not be started."));
         }
     }
 }
@@ -317,7 +317,7 @@ fn display(frame: session::Frame) {
     let (vw, vh) = viewport(frame.w as u32, frame.h as u32, a.bounds);
     if a.viewer.is_none() {
         let win = ui::Window::new_with_flags(
-            "Remote Desktop",
+            anyos_std::i18n::t("Remote Desktop"),
             -1,
             -1,
             vw,
@@ -365,11 +365,11 @@ fn display(frame: session::Frame) {
         });
         screen.focus();
         a.status.set_text(if frame.kerberos {
-            "Verbunden · Kerberos · TLS"
+            anyos_std::i18n::t("Connected · Kerberos · TLS")
         } else {
-            "Verbunden · TLS"
+            anyos_std::i18n::t("Connected · TLS")
         });
-        a.button.set_text("Trennen");
+        a.button.set_text(anyos_std::i18n::t("Disconnect"));
         a.viewer = Some(win);
         a.screen = Some(screen);
     }
@@ -398,7 +398,7 @@ fn poll() {
         a.task = None;
         restore_login(a);
         a.back.set_enabled(true);
-        let error = shared(|m| core::mem::take(m).error);
+        let error = shared(|m| core::mem::take(m).error).map(anyos_std::i18n::t);
         if let Some(w) = a.viewer.take() {
             w.destroy();
         }
@@ -409,11 +409,11 @@ fn poll() {
             f.set_enabled(true);
         }
         a.status.set_text(if STOP.load(Ordering::Acquire) {
-            error.unwrap_or("Getrennt")
+            error.unwrap_or(anyos_std::i18n::t("Disconnected"))
         } else {
-            error.unwrap_or("Verbindung beendet")
+            error.unwrap_or(anyos_std::i18n::t("Connection closed"))
         });
-        a.button.set_text("Verbinden");
+        a.button.set_text(anyos_std::i18n::t("Connect"));
     } else if !STOP.load(Ordering::Acquire) {
         if let Some(pin) = shared(|m| m.certificate.take()) {
             certificate(pin);
@@ -458,8 +458,9 @@ fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
     let win = ui::Window::new_with_flags(
-        "Remote Desktop",
+        anyos_std::i18n::t("Remote Desktop"),
         -1,
         -1,
         504,
@@ -485,7 +486,7 @@ fn main() {
         view.set_color(tc.window_bg);
         panel.add(view);
     }
-    let host = field(&pages[0], "Computer", "Name oder IPv4-Adresse", 0, 6, 444);
+    let host = field(&pages[0], "Computer", anyos_std::i18n::t("Name or IPv4 address"), 0, 6, 444);
     host.set_max_length(253);
     let advanced = ui::View::new();
     advanced.set_position(0, 82);
@@ -505,10 +506,10 @@ fn main() {
         symbol.set_pixels(&i.pixels, 21, 21);
         hint.add(&symbol);
     }
-    label(&hint, "Am Zielgerät", 48, 9, 355, 13, tc.text, true);
+    label(&hint, anyos_std::i18n::t("On the target device"), 48, 9, 355, 13, tc.text, true);
     label(
         &hint,
-        "Remotedesktop in den Einstellungen aktivieren.",
+        anyos_std::i18n::t("Turn on Remote Desktop in Settings."),
         48,
         33,
         388,
@@ -517,12 +518,12 @@ fn main() {
         false,
     );
     pages[0].add(&hint);
-    let options = label(&pages[0], "Port ändern", 344, 3, 100, 13, tc.accent, false);
+    let options = label(&pages[0], anyos_std::i18n::t("Change port"), 344, 3, 100, 13, tc.accent, false);
     options.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    label(&advanced, "Verbindungsport", 0, 10, 295, 14, tc.text, true);
+    label(&advanced, anyos_std::i18n::t("Connection port"), 0, 10, 295, 14, tc.text, true);
     label(
         &advanced,
-        "Der Standardport ist 3389.",
+        anyos_std::i18n::t("The default port is 3389."),
         0,
         34,
         295,
@@ -538,7 +539,7 @@ fn main() {
         hint.set_visible(!expanded);
         advanced.set_visible(expanded);
         let caption = if expanded {
-            String::from("Fertig")
+            String::from(anyos_std::i18n::t("Done"))
         } else {
             alloc::format!("Port {}", text(&p))
         };
@@ -548,13 +549,13 @@ fn main() {
             p.select_all();
         }
     });
-    let user = field(&pages[1], "Konto", "Benutzername oder Benutzer@Domäne", 0, 0, 444);
-    let pass = field(&pages[1], "Passwort", "Passwort", 0, 78, 444);
+    let user = field(&pages[1], anyos_std::i18n::t("Account"), anyos_std::i18n::t("User name or user@domain"), 0, 0, 444);
+    let pass = field(&pages[1], anyos_std::i18n::t("Password"), anyos_std::i18n::t("Password"), 0, 78, 444);
     pass.set_password_mode(true);
     let warning = label(&pages[2], "", 0, 0, 444, 15, tc.text, true);
     label(
         &pages[2],
-        "Fingerabdruck des Serverzertifikats (SHA-256)",
+        anyos_std::i18n::t("Server certificate fingerprint (SHA-256)"),
         0,
         38,
         444,
@@ -564,11 +565,11 @@ fn main() {
     );
     let digest = [76, 104].map(|y| label(&pages[2], "", 0, y, 444, 14, tc.text, true));
     let status = label(&panel, "", 30, 266, 444, 13, tc.text_secondary, false);
-    let back = ui::Button::new("Zurück");
+    let back = ui::Button::new(anyos_std::i18n::t("Back"));
     back.set_position(30, 294);
     back.set_size(105, 34);
     panel.add(&back);
-    let button = ui::Button::new("Weiter");
+    let button = ui::Button::new(anyos_std::i18n::t("Continue"));
     button.set_color(tc.accent);
     button.set_position(332, 294);
     button.set_size(142, 34);
@@ -577,7 +578,7 @@ fn main() {
         if app().pending.is_some() {
             STOP.store(true, Ordering::Release);
             restore_login(app());
-            app().status.set_text("Verbindung wird beendet …");
+            app().status.set_text(anyos_std::i18n::t("Disconnecting…"));
         } else {
             page(false);
         }

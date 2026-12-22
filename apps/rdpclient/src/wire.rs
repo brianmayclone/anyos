@@ -2,7 +2,7 @@
 extern crate alloc;
 use alloc::{vec, vec::Vec};
 pub type Result<T> = core::result::Result<T, &'static str>;
-const BAD: &str = "Unerwartete RDP-Antwort";
+const BAD: &str = "Unexpected RDP response";
 #[derive(Debug, PartialEq, Eq)]
 pub struct Channels {
     user: u16,
@@ -19,7 +19,7 @@ pub trait Link {
     fn read(&mut self, data: &mut [u8]) -> Result<()>;
     fn secure(&mut self) -> Result<()>;
     fn nla(&mut self, _user: &str, _password: &str) -> Result<()> {
-        Err("CredSSP nicht verfügbar")
+        Err("CredSSP not available")
     }
 }
 
@@ -255,7 +255,7 @@ fn dimensions(c: &mut Channels, p: &[u8]) -> Result<(u16, u16, u16)> {
                 || h == 0
                 || w as usize * h as usize > 9_000_000
             {
-                return Err("Bildformat nicht unterstützt");
+                return Err("Image format not supported");
             }
             return Ok((w, h, word(cap, 4)?));
         }
@@ -306,23 +306,23 @@ fn confirm(c: &Channels, w: u16, h: u16, depth: u16, kbd: u16) -> Vec<u8> {
 pub fn connect(io: &mut impl Link, user: &str, password: &str) -> Result<(Channels, u16, u16)> {
     for s in [user, password] {
         if s.is_empty() || s.contains('\0') || s.encode_utf16().count() > 512 {
-            return Err("Anmeldedaten prüfen");
+            return Err("Check the sign-in details");
         }
     }
     io.send(&[3, 0, 0, 19, 14, 224, 0, 0, 0, 0, 0, 1, 0, 8, 0, 11, 0, 0, 0])?;
     let mut reply = [0; 19];
     io.read(&mut reply)?;
     if reply[..6] == [3, 0, 0, 19, 14, 208] && reply[11] == 3 && reply[13..] == [8, 0, 5, 0, 0, 0] {
-        return Err("Server lehnt die CredSSP-Aushandlung ab.");
+        return Err("The server rejects the CredSSP negotiation.");
     }
     if reply[..6] != [3, 0, 0, 19, 14, 208]
         || reply[11] != 2
         || !matches!(reply[13..], [8, 0, 1 | 2 | 8, 0, 0, 0])
     {
-        return Err("Server unterstützt diesen RDP-TLS-Modus nicht");
+        return Err("The server does not support this RDP TLS mode");
     }
     if reply[15] == 1 && user.contains('@') {
-        return Err("Für Kerberos muss der Server NLA unterstützen.");
+        return Err("Kerberos requires a server with NLA support.");
     }
     io.secure()?;
     if reply[15] != 1 {
@@ -332,7 +332,7 @@ pub fn connect(io: &mut impl Link, user: &str, password: &str) -> Result<(Channe
         let mut authorization = [0; 4];
         io.read(&mut authorization)?;
         if authorization != [0; 4] {
-            return Err("RDP-Anmeldung nicht zugelassen.");
+            return Err("RDP sign-in is not allowed.");
         }
     }
     let preferences = io.preferences();
@@ -365,7 +365,7 @@ pub fn connect(io: &mut impl Link, user: &str, password: &str) -> Result<(Channe
     let password = if reply[15] != 1 { "" } else { password };
     let (domain, user) = user.split_once('\\').unwrap_or(("", user));
     if user.is_empty() {
-        return Err("Kontoname fehlt");
+        return Err("Account name missing");
     }
     let mut info = words(&[
         64,
@@ -392,7 +392,7 @@ pub fn connect(io: &mut impl Link, user: &str, password: &str) -> Result<(Channe
     let sent = global(&c, io, &info);
     wipe(&mut info);
     sent?;
-    if indication(&c, io).map_err(|_| "Anmeldung fehlgeschlagen")?
+    if indication(&c, io).map_err(|_| "Sign-in failed")?
         != words(&[128, 0, 0x3ff, 16, 7, 0, 2, 0, 4, 0])
     {
         return Err(BAD);
@@ -466,7 +466,7 @@ pub fn update(c: &Channels, io: &mut impl Link, w: usize, pixels: &mut [u32]) ->
             1 => bitmap(payload, w, pixels)?,
             3 | 5 | 6 | 8..=12 => (),
             0 if payload == [0, 0] => (),
-            _ => return Err("Unbekanntes RDP-Grafikformat"),
+            _ => return Err("Unknown RDP graphics format"),
         }
     }
     Ok(())

@@ -7,9 +7,9 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 mod ntlm;
 pub(crate) mod kerberos;
-const BAD: &str = "Ungültige CredSSP-Antwort";
-const DENIED: &str = "NLA-Anmeldung abgelehnt. Konto und Passwort prüfen.";
-const BIND: &str = "CredSSP konnte die Serveridentität nicht bestätigen.";
+const BAD: &str = "Invalid CredSSP response";
+const DENIED: &str = "NLA sign-in rejected. Check account and password.";
+const BIND: &str = "CredSSP could not confirm the server identity.";
 
 fn der(tag: u8, p: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(p.len() + 4);
@@ -89,7 +89,7 @@ fn receive(io: &mut impl Link) -> Result<Vec<u8>> {
 fn reply(mut p: &[u8], field: u8) -> Result<&[u8]> {
     let ver = only(tlv(&mut p, 160)?, 2)?;
     if !matches!(ver, [5 | 6]) {
-        return Err("CredSSP ab Version 5 erforderlich.");
+        return Err("CredSSP version 5 or later required.");
     }
     let mut found = None;
     let mut last = 160;

@@ -144,7 +144,7 @@ unsafe extern "C" fn client_trust(s: *const Socket, pin: *const [u8; 32]) -> i32
     }
     0
 }
-const CLOSED: &str = "Verbindung beendet oder Zeitlimit erreicht";
+const CLOSED: &str = "Connection closed or timed out";
 impl Link for Transport<'_> {
     fn preferences(&self) -> (u16, u16, u16) {
         let layout = match anyos_std::kbd::get_layout() {
@@ -180,7 +180,7 @@ impl Link for Transport<'_> {
         }
         let mut nonce = zeroize::Zeroizing::new([0u8; 56]);
         if !sys::random_strong(&mut nonce[..]) {
-            return Err("Zufallsquelle nicht verfügbar");
+            return Err("Random source not available");
         }
         crate::credssp::authenticate(self, &cert, self.host, user, password, &nonce)
     }
@@ -191,7 +191,7 @@ impl Link for Transport<'_> {
         wire::wipe(&mut seed);
         self.tls
             .then_some(())
-            .ok_or("TLS-Verbindung fehlgeschlagen oder Zeit abgelaufen")
+            .ok_or("TLS connection failed or timed out")
     }
     fn send(&mut self, mut p: &[u8]) -> Result<()> {
         if self.tls {
@@ -236,14 +236,14 @@ impl crate::credssp::kerberos::Realm for Kdc {
     fn random(&mut self, out: &mut [u8]) -> Result<()> {
         sys::random_strong(out)
             .then_some(())
-            .ok_or("Zufallsquelle nicht verfügbar")
+            .ok_or("Random source not available")
     }
     fn utc(&self) -> Result<String> {
         let mut b = [0; 8];
         let rc = sys::time(&mut b);
         let y = u16::from_le_bytes([b[0], b[1]]);
         if rc != 0 || y < 2020 {
-            return Err("Systemuhr für Kerberos prüfen.");
+            return Err("Check the system clock for Kerberos.");
         }
         Ok(alloc::format!(
             "{y:04}{:02}{:02}{:02}{:02}{:02}Z",
@@ -277,7 +277,7 @@ impl crate::credssp::kerberos::Realm for Kdc {
             self.targets.remove(0);
             self.cached = None;
         }
-        Err("Kerberos nicht erreichbar. DNS und KDC prüfen.")
+        Err("Kerberos not reachable. Check DNS and KDC.")
     }
 }
 
@@ -287,7 +287,7 @@ fn discover(domain: &str) -> Result<Vec<(String, u16)>> {
     let mut config = [0; 24];
     let mut seed = [0; 4];
     if !sys::random_strong(&mut seed) {
-        return Err("Zufallsquelle nicht verfügbar");
+        return Err("Random source not available");
     }
     let id = u16::from_be_bytes([seed[0], seed[1]]);
     let query = srv::query(&domain, id)?;
@@ -318,7 +318,7 @@ fn discover(domain: &str) -> Result<Vec<(String, u16)>> {
         if let Some(packet) = reply.or_else(|| framed_exchange(&server, 53, &query, true).ok()) {
             let records = srv::parse(&packet, &domain, id, || {
                 if !sys::random_strong(&mut seed) {
-                    return Err("Zufallsquelle nicht verfügbar");
+                    return Err("Random source not available");
                 }
                 Ok(u32::from_be_bytes(seed))
             })?;
@@ -333,7 +333,7 @@ fn discover(domain: &str) -> Result<Vec<(String, u16)>> {
 
 // DNS over TCP uses a two-byte length, Kerberos uses four.
 fn framed_exchange(ip: &[u8; 4], port: u16, msg: &[u8], dns: bool) -> Result<Vec<u8>> {
-    const ERR: &str = "Namens- oder Kerberos-Dienst nicht erreichbar";
+    const ERR: &str = "Name or Kerberos service not reachable";
     let offset = if dns { 2 } else { 0 };
     let fd = net::tcp_connect(ip, port, if dns { 900 } else { 2300 });
     if fd == u32::MAX {
@@ -366,7 +366,7 @@ fn framed_exchange(ip: &[u8; 4], port: u16, msg: &[u8], dns: bool) -> Result<Vec
     read(&mut header[offset..])?;
     let n = u32::from_be_bytes(header) as usize;
     if !(1..=65535).contains(&n) {
-        return Err("Ungültige Kerberos-Nachrichtenlänge");
+        return Err("Invalid Kerberos message length");
     }
     let mut response = vec![0; n];
     read(&mut response)?;
@@ -378,11 +378,11 @@ fn run(job: Job) -> Result<()> {
     if let Ok(addr) = job.host.parse::<core::net::Ipv4Addr>() {
         ip = addr.octets();
     } else if net::dns(&job.host, &mut ip) != 0 {
-        return Err("Rechnername nicht gefunden");
+        return Err("Computer name not found");
     }
     let fd = net::tcp_connect(&ip, job.port, 6000);
     if fd == u32::MAX {
-        return Err("Rechner nicht erreichbar");
+        return Err("Computer not reachable");
     }
     let connection = Socket {
         fd,

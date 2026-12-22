@@ -1,8 +1,8 @@
 //! DNS SRV for Kerberos and AD controller discovery. Resolve selected hosts via the OS resolver,
 //! never trust additional address records in a service response.
 use super::{dns, format, vec, Result, String, Vec};
-const BAD: &str = "Ungültige DNS-SRV-Antwort";
-pub(crate) const UNAVAILABLE: &str = "Kerberos ist für diese Domäne nicht verfügbar.";
+const BAD: &str = "Invalid DNS SRV response";
+pub(crate) const UNAVAILABLE: &str = "Kerberos is not available for this domain.";
 #[derive(Debug)]
 pub(crate) struct Target {
     pub name: String,

@@ -37,7 +37,7 @@ fn derive(k: &Key, label: &[u8]) -> Key {
 }
 pub(super) fn password_key(pass: &str, salt: &[u8], rounds: u32) -> Result<Key> {
     if !(4096..=1_000_000).contains(&rounds) {
-        return Err("Kerberos-Iterationszahl nicht unterstützt");
+        return Err("Kerberos iteration count not supported");
     }
     let mut tmp = Key::default();
     pbkdf2::pbkdf2_hmac::<Sha1>(pass.as_bytes(), salt, rounds, &mut tmp[..]);
