@@ -115,6 +115,7 @@ pub mod authorization;
 #[cfg(not(feature = "host"))]
 pub mod power;
 
+#[cfg(not(feature = "host"))]
 pub mod prelude;
 #[cfg(not(feature = "host"))]
 pub mod shell;
