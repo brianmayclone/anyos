@@ -20,8 +20,57 @@ static unsigned __stdcall ndr_manager(uintptr_t binding, const uint16_t *input,
     return 345;
 }
 
+// A counted string inside a structure, and a list that the manager allocates.
+typedef struct { unsigned n; uint16_t *text; } NdrBlob;
+typedef struct { unsigned id; uint16_t *name; } NdrItem;
+static uintptr_t ndr_heap[64];
+static unsigned ndr_used, ndr_live;
+static void *__stdcall ndr_allocate(size_t n) {
+    unsigned words = (unsigned)((n + sizeof(uintptr_t) - 1) / sizeof(uintptr_t));
+    unsigned at = __atomic_fetch_add(&ndr_used, words, __ATOMIC_SEQ_CST);
+    if (at + words > sizeof ndr_heap / sizeof *ndr_heap) return NULL;
+    __atomic_fetch_add(&ndr_live, 1, __ATOMIC_SEQ_CST);
+    return ndr_heap + at;
+}
+static void __stdcall ndr_release(void *p) {
+    if (p) __atomic_fetch_sub(&ndr_live, 1, __ATOMIC_SEQ_CST);
+}
+static unsigned __stdcall ndr_list(uintptr_t binding, unsigned id, unsigned *guid, const NdrBlob *in,
+                                   unsigned *count, NdrItem **items) {
+    ++ndr_calls;
+    if (!binding || in->n != 3 || in->text[0] != 'a' || in->text[2] != 0x3a9 || *count || *items || guid[3])
+        return 2;
+    for (unsigned i = 0; i < 4; ++i)
+        guid[i] = 0x01020304 * (i + id);
+    if (id == 8) return 78; // no list
+    NdrItem *list = ndr_allocate(2 * sizeof *list);
+    list[0].id = 5;
+    list[0].name = ndr_allocate(6);
+    list[0].name[0] = 0xe9;
+    list[0].name[1] = '!';
+    list[0].name[2] = 0;
+    list[1].id = 6;
+    list[1].name = NULL;
+    *items = list;
+    *count = 2;
+    return 77;
+}
+
 #define SLOT(n) ((n) * sizeof(uintptr_t)), 0
-static const uint8_t ndr_types[] = {0x25, 0x5c, 0x25, 0x44, 0x29, 0, SLOT(3), 0, 0};
+#define GAP (sizeof(uintptr_t) == 8 ? 0x40 : 0x5c) // padding before a pointer
+static const uint8_t ndr_types[] = {
+    0x25, 0x5c, 0x25, 0x44, 0x29, 0, SLOT(3), 0, 0,
+    0x1d, 0, 8, 0, 1, 0x5b,                                               // 10: byte[8]
+    0x15, 3, 16, 0, 8, 6, 6, 0x4c, 0, 0xf1, 0xff, 0x5b,                   // 16: GUID
+    0xb7, 8, 0, 0, 0, 0, 0xff, 0x7f, 0, 0,                                // 28: range
+    0x1b, 1, 2, 0, 0x19, 0, 0, 0, 1, 0, 5, 0x5b,                          // 38: wchar_t[n]
+    0x1a, 3, sizeof(NdrBlob), 0, 0, 0, 10, 0, 0x4c, 0, 0xe0, 0xff, GAP, 0x36, 0x5c, 0x5b, // 50
+    0x12, 0, 0xe2, 0xff,
+    0x1a, 3, sizeof(NdrItem), 0, 0, 0, 6, 0, 8, GAP, 0x36, 0x5b, 0x12, 8, 0x25, 0x5c,     // 70
+    0x21, 3, 0, 0, 0x29, 0x54, SLOT(4), 1, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,               // 86
+    0x4c, 0, 0xde, 0xff, 0x5c, 0x5b,
+    0x11, 0x14, 2, 0, 0x12, 0, 0xe4, 0xff                                 // 108: NdrItem **
+};
 static const uint8_t ndr_format[] = {
     0, 0x48, 0,0,0,0, 0,0, SLOT(6), 0x32,0,0,0, 8,0,36,0, 0x47,5,
     8,7,1,0,1,0,0,0,
@@ -29,16 +78,25 @@ static const uint8_t ndr_format[] = {
     0x1b,1, SLOT(2), 2,0,
     0x48,0, SLOT(3), 8,0,
     0x50,0x21, SLOT(4), 8,0,
-    0x70,0, SLOT(5), 8,0
+    0x70,0, SLOT(5), 8,0,
+    0, 0x48, 0,0,0,0, 1,0, SLOT(7), 0x32,0,0,0, 8,0,36,0, 0x47,6, // 58
+    8,7,1,0,1,0,0,0,
+    0x48,0, SLOT(1), 8,0,
+    0x12,0x41, SLOT(2), 16,0,
+    0x0b,1, SLOT(3), 50,0,
+    0x50,0x21, SLOT(4), 8,0,
+    0x13,0x20, SLOT(5), 108,0,
+    0x70,0, SLOT(6), 8,0
 };
 #undef SLOT
+#undef GAP
 static unsigned __stdcall ndr_authorize(void *spec, uintptr_t binding) {
     unsigned level = 0, service = 0;
     return spec == &ndr_spec && !RpcBindingInqAuthClientW(binding, NULL, NULL, &level, &service,
                                                          NULL) &&
            level == 6 && service == 10 ? 0 : 5;
 }
-static const void *const ndr_stub[] = {&ndr_spec, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ndr_types};
+static const void *const ndr_stub[] = {&ndr_spec, ndr_allocate, ndr_release, NULL, NULL, NULL, NULL, NULL, ndr_types};
 
 static void ndr_interface(void) {
     for (unsigned i = 0; i < sizeof ndr_spec; ++i)
@@ -61,6 +119,50 @@ static int ndr_request(void) {
         return 2384;
     return 0;
 }
+static uintptr_t ndr_query(unsigned id, unsigned *guid, NdrBlob *in, unsigned *count, NdrItem **items) {
+#ifdef _M_IX86
+    uintptr_t args[] = {rpc_binding, id, (uintptr_t)guid, (uintptr_t)in, (uintptr_t)count, (uintptr_t)items};
+    return NdrClientCall2(ndr_stub, ndr_format + 58, args);
+#else
+    return NdrClientCall2(ndr_stub, ndr_format + 58, rpc_binding, id, guid, in, count, items);
+#endif
+}
+static int test_ndr_objects(void) {
+    static RPC_MESSAGE bad;
+    uint16_t text[3];
+    text[0] = 'a';
+    text[1] = 'b';
+    text[2] = 0x3a9;
+    unsigned guid[4], count = 9;
+    NdrBlob in;
+    in.n = 3;
+    in.text = text;
+    NdrItem *items = (NdrItem *)(uintptr_t)1;
+    ndr_calls = ndr_used = 0;
+    if (ndr_query(7, guid, &in, &count, &items) != 77 || guid[0] != 0x01020304 * 7 ||
+        guid[3] != 0x01020304 * 10 || count != 2 || !items || items[0].id != 5 || !items[0].name ||
+        items[0].name[0] != 0xe9 || items[0].name[2] || items[1].id != 6 || items[1].name)
+        return 2387;
+    // Only the client's copy is left, two blocks.
+    if (ndr_live != 2) return 2388;
+    ndr_release(items[0].name);
+    ndr_release(items);
+    if (ndr_query(8, guid, &in, &count, &items) != 78 || guid[0] != 0x01020304 * 8 || count || items ||
+        ndr_live || ndr_calls != 2)
+        return 2389;
+    // The array must have the length that its structure states.
+    static const unsigned request[] = {7, 4, 1, 3, 0x620061, 0x63};
+    bad.Handle = rpc_binding;
+    bad.RpcInterfaceInformation = &ndr_spec;
+    bad.BufferLength = 22;
+    bad.ProcNum = 1;
+    if (I_RpcGetBuffer(&bad)) return 2390;
+    for (unsigned i = 0; i < 22; ++i)
+        ((volatile uint8_t *)bad.Buffer)[i] = ((const uint8_t *)request)[i];
+    if (I_RpcSendReceive(&bad) != 1734 || I_RpcFreeBuffer(&bad) || ndr_calls != 2 || ndr_live) return 2391;
+    ndr_calls = 1;
+    return 0;
+}
 #ifdef _M_IX86
 static int ndr_child(void) {
     ndr_interface();
@@ -74,13 +176,13 @@ static int ndr_child(void) {
 static int launch_ndr_child(void);
 #endif
 static int test_ndr(void) {
-    static const uintptr_t manager[] = {(uintptr_t)ndr_manager};
-    static const uint16_t offsets[] = {0};
+    static const uintptr_t manager[] = {(uintptr_t)ndr_manager, (uintptr_t)ndr_list};
+    static const uint16_t offsets[] = {0, 58};
     static const void *const info[] = {ndr_stub, manager, ndr_format, offsets, NULL};
-    static RPC_DISPATCH_FUNCTION dispatch[1];
-    static RPC_DISPATCH_TABLE table = {1, dispatch, 0};
+    static RPC_DISPATCH_FUNCTION dispatch[2];
+    static RPC_DISPATCH_TABLE table = {2, dispatch, 0};
     static RPC_MESSAGE bad;
-    dispatch[0] = NdrServerCall2;
+    dispatch[0] = dispatch[1] = NdrServerCall2;
     ndr_interface();
     ndr_spec.DispatchTable = &table;
     ndr_spec.InterpreterInfo = info;
@@ -99,6 +201,8 @@ static int test_ndr(void) {
         return 2383;
     if (ndr_request() || ndr_calls != 1)
         return 2384;
+    int objects = test_ndr_objects();
+    if (objects) return objects;
 #ifndef _M_IX86
     if (!launch_ndr_child() || ndr_calls != 2)
         return 2386;

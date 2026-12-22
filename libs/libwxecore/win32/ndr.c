@@ -19,60 +19,37 @@ typedef struct {
     const void *thunks;
 } Interpreter;
 
-enum { BAD_STUB = 1783, UNSUPPORTED_TYPE = 1732, OUT_OF_MEMORY = 14, BAD_BOUND = 1734 };
+enum { BAD_STUB = 1783, UNSUPPORTED_TYPE = 1732, OUT_OF_MEMORY = 14, BAD_BOUND = 1734,
+       NULL_REFERENCE = 1780 };
 
 #include <stdarg.h>
+#include "ndr_object.h"
 
 enum {
-    IN = 8, OUT = 16, RETVAL = 32, BASE = 64, SIMPLE_REF = 256,
-    FC_LONG = 8, FC_HYPER = 11, FC_STRUCT = 0x15, FC_WSTRING = 0x25,
-    FC_CARRAY = 0x1b, FC_RANGE = 0xb7, FC_UP = 0x12,
+    MUST_SIZE = 1, MUST_FREE = 2, IN = 8, OUT = 16, RETVAL = 32, BASE = 64, BY_VALUE = 128, SIMPLE_REF = 256,
+    FLAGS = MUST_SIZE | MUST_FREE | IN | OUT | RETVAL | BASE | BY_VALUE | SIMPLE_REF,
+    STACK_SIZE = 0xe000, // the server's stack allocation, only a hint
     MAX_PARAMS = 20, MAX_WORDS = 24
 };
 
 typedef struct {
-    unsigned flags, slot, kind, nullable;
+    unsigned flags, slot;
     const uint8_t *type;
-    unsigned maximum, actual;
-    const uint8_t *payload;
-    void *storage;
+    uint8_t *data; // received value of an output, until all of them are valid
+    unsigned bytes;
 } Param;
 typedef struct {
     Word args[MAX_WORDS];
     Param params[MAX_PARAMS];
     unsigned count, words, proc;
+    Ndr ndr;
 } Frame;
-typedef struct {
-    uint8_t *data;
-    unsigned size, pos;
-} Stream;
-
-static unsigned word16(const uint8_t *p) { return p[0] | p[1] << 8; }
-static unsigned word32(const uint8_t *p) { return word16(p) | word16(p + 2) << 16; }
-static void put32(uint8_t *p, unsigned x) {
-    for (unsigned i = 0; i < 4; ++i)
-        p[i] = x >> (8 * i);
-}
-static void bytes(void *dst, const void *src, unsigned len) {
-    for (unsigned i = 0; i < len; ++i)
-        ((uint8_t *)dst)[i] = ((const uint8_t *)src)[i];
-}
-static uint8_t *take(Stream *s, unsigned align, unsigned n, int writing) {
-    unsigned at = (s->pos + align - 1) & ~(align - 1);
-    if (at > s->size || n > s->size - at)
-        return NULL;
-    if (writing)
-        while (s->pos < at)
-            s->data[s->pos++] = 0;
-    s->pos = at + n;
-    return s->data + at;
-}
 
 // Compiled MIDL metadata belongs to the local module. The peer sends only
 // NDR data. It cannot provide a routine address, argument offset or pointer.
 static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
     // Oi2, explicit primitive binding at stack offset 0, extension header.
-    if (!stub || !stub->spec || !fmt || fmt[0] || fmt[1] != 0x48 ||
+    if (!stub || !stub->spec || !fmt || fmt[0] || (fmt[1] & ~1) != 0x48 ||
         word32(fmt + 10) != 0x32 || !(fmt[18] & 0x40) ||
         (fmt[20] != 8 && fmt[20] != 10))
         return UNSUPPORTED_TYPE;
@@ -82,241 +59,182 @@ static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
     if (!f->count || f->count > MAX_PARAMS || f->words < 2 || f->words > MAX_WORDS ||
         word16(fmt + 8) % sizeof(Word))
         return BAD_STUB;
+    Ndr *c = &f->ndr;
+    *c = (Ndr){.stack = f->args, .stack_bytes = f->words * sizeof(Word), .correlation = fmt[21] & 1 ? 6 : 4,
+               .allocate = stub->allocate, .release = stub->release};
     unsigned next = 1;
     const uint8_t *d = fmt + 20 + fmt[20];
     for (unsigned i = 0; i < f->count; ++i, d += 6) {
         Param *p = &f->params[i];
         p->flags = word16(d);
         p->slot = next++;
-        p->type = NULL;
-        p->nullable = 0;
-        p->maximum = p->actual = 0;
-        p->storage = NULL;
-        p->payload = NULL;
+        p->data = NULL;
+        p->bytes = 0;
         if (word16(d + 2) != p->slot * sizeof(Word) ||
             !!(p->flags & RETVAL) != (i + 1 == f->count))
             return BAD_STUB;
-        if (p->flags & BASE) {
-            p->kind = word16(d + 4);
-            if ((p->kind == FC_LONG || p->kind == 9) &&
-                (p->flags == 0x48 || p->flags == 0x70 || p->flags == 0x2150 || p->flags == 0x158))
-                continue;
-            if (p->kind == FC_HYPER && p->flags == 0x48) {
-                if (sizeof(Word) == 4)
-                    ++next;
-                continue;
-            }
+        if ((p->flags & ~(FLAGS | STACK_SIZE)) || !(p->flags & (IN | OUT)))
             return UNSUPPORTED_TYPE;
+        if (p->flags & BASE) {
+            // The low byte of the parameter is the type itself.
+            p->type = d + 4;
+            unsigned size = base_memory(*p->type);
+            if (!size || (p->flags & BY_VALUE) || (!(p->flags & (SIMPLE_REF | RETVAL)) && (p->flags & OUT)) ||
+                ((p->flags & RETVAL) && ((p->flags & (IN | SIMPLE_REF)) || size > 4)))
+                return UNSUPPORTED_TYPE;
+            if (size > sizeof(Word) && !(p->flags & SIMPLE_REF))
+                ++next;
+            continue;
         }
         if (!stub->types)
             return BAD_STUB;
-        const uint8_t *t = stub->types + word16(d + 4);
-        if (t[0] == FC_UP && t[1] == 8 && t[2] == FC_WSTRING && p->flags == 0x0b) {
-            t += 2;
-            p->nullable = 1;
-        }
-        p->type = t;
-        p->kind = t[0];
-        if (t[0] == FC_WSTRING && (p->nullable || p->flags == 0x10b || p->flags == 0x11b)) {
-            if ((t[1] == 0x5c && !(p->flags & OUT)) ||
-                (t[1] == 0x44 && (t[2] == 0x28 || t[2] == 0x29) && !t[3]))
-                continue;
-        }
-        if (t[0] == FC_RANGE && t[1] == FC_LONG && p->flags == 0x88)
+        p->type = stub->types + word16(d + 4);
+        if (!known(c, p->type, 0) || (p->flags & RETVAL) ||
+            ((p->flags & BY_VALUE) && (p->type[0] != T_RANGE || (p->flags & (OUT | SIMPLE_REF)))))
+            return UNSUPPORTED_TYPE;
+        if (!(p->flags & OUT))
             continue;
-        if (t[0] == FC_CARRAY && p->flags == 0x13 && t[1] == 1 && word16(t + 2) == 2 &&
-            t[4] == 0x29 && !t[5] && t[10] == 5 && t[11] == 0x5b)
-            continue;
-        // A pointer-free GUID with an embedded eight-byte array.
-        if (t[0] == FC_STRUCT && p->flags == 0x10a && t[1] == 3 && word16(t + 2) == 16 &&
-            t[4] == FC_LONG && t[5] == 6 && t[6] == 6 && t[7] == 0x4c && t[11] == 0x5b) {
-            const uint8_t *a = t + 9 + (int16_t)word16(t + 9);
-            if (a[0] == 0x1d && !a[1] && word16(a + 2) == 8 && a[4] == 1 && a[5] == 0x5b)
-                continue;
-        }
-        return UNSUPPORTED_TYPE;
+        const uint8_t *t = p->type;
+        int slot = !(p->flags & SIMPLE_REF) && is_pointer(t[0]);
+        if (slot && t[0] != T_RP)
+            return UNSUPPORTED_TYPE;
+        if (slot)
+            t = pointee(t);
+        // An unsized string output has no known capacity. Pointers inside
+        // an object that travels both ways would need their old memory.
+        if ((is_string(t[0]) && t[1] != T_SIZED) ||
+            (holds_pointers(c, t) && ((p->flags & IN) || !c->allocate || !c->release)))
+            return UNSUPPORTED_TYPE;
     }
     return next == f->words ? 0 : BAD_STUB;
 }
 
-static int correlated(const Frame *f, const Param *p, unsigned *n) {
-    unsigned offset = word16(p->type + (p->kind == FC_WSTRING ? 4 : 6));
-    for (unsigned i = 0; i < f->count; ++i) {
-        const Param *bound = &f->params[i];
-        if (bound->slot * sizeof(Word) == offset &&
-            (bound->flags == 0x48 || bound->kind == FC_RANGE) && bound->kind != FC_HYPER) {
-            *n = (unsigned)f->args[bound->slot];
-            return *n <= WXE_RPC_MAX_BYTES / 2;
-        }
-    }
-    return 0;
-}
-static unsigned width(const Param *p) {
-    return p->kind == FC_STRUCT ? 16 : p->kind == FC_HYPER ? 8 : 4;
-}
-static void *scalar(Frame *f, Param *p) {
-    Word *slot = &f->args[p->slot];
-    return p->flags & SIMPLE_REF ? (void *)*slot : slot;
-}
-static int in_range(Param *p, uint8_t *v) {
-    if (p->kind != FC_RANGE)
-        return 1;
-    int32_t x = word32(v);
-    return x >= (int32_t)word32(p->type + 2) && x <= (int32_t)word32(p->type + 6);
+// A parameter is a value in its slot, a pointer that the format describes,
+// or an address that the format leaves out.
+static int in_slot(const Param *p) {
+    return (p->flags & BY_VALUE) || ((p->flags & BASE) && !(p->flags & SIMPLE_REF)) ||
+           (!(p->flags & (BASE | SIMPLE_REF)) && is_pointer(p->type[0]));
 }
 
-static unsigned encode(Frame *f, Stream *s, unsigned direction) {
+static unsigned encode(Frame *f, Stream *s, unsigned direction, Mode mode) {
+    f->ndr.stream = s;
+    f->ndr.depth = 0;
     for (unsigned i = 0; i < f->count; ++i) {
         Param *p = &f->params[i];
         if (!(p->flags & direction))
             continue;
-        const uint16_t *src = (const uint16_t *)f->args[p->slot];
-        if (p->kind != FC_WSTRING && p->kind != FC_CARRAY) {
-            unsigned n = width(p);
-            void *v = scalar(f, p);
-            uint8_t *dest = take(s, n == 8 ? 8 : 4, n, 1);
-            if (!dest || !v || !in_range(p, v))
+        uint8_t *memory = in_slot(p) ? (uint8_t *)&f->args[p->slot] : (uint8_t *)f->args[p->slot];
+        unsigned n = 1;
+        if (!memory) {
+            // Only an array without elements needs no memory.
+            if (p->type[0] != T_CARRAY || !correlated(&f->ndr, p->type + 4, &n) || n)
                 return BAD_BOUND;
-            bytes(dest, v, n);
-            continue;
         }
-        if (p->nullable) {
-            uint8_t *referent = take(s, 4, 4, 1);
-            if (!referent)
-                return BAD_BOUND;
-            put32(referent, src ? 0x20000 + i * 4 : 0);
-            if (!src)
-                continue;
-        }
-        unsigned cap = WXE_RPC_MAX_BYTES / 2, n;
-        int array = p->kind == FC_CARRAY;
-        int sized = array || p->type[1] == 0x44;
-        if ((sized && !correlated(f, p, &cap)) || (!src && cap))
-            return BAD_BOUND;
-        if (direction == OUT && cap > p->maximum)
-            return BAD_BOUND;
-        if (array) {
-            n = cap;
-        } else {
-            for (n = 0; n < cap && src[n]; ++n) {}
-            if (n == cap)
-                return BAD_BOUND;
-            ++n;
-        }
-        uint8_t *header = take(s, 4, array ? 4 : 12, 1);
-        uint8_t *data = take(s, 2, 2 * n, 1);
-        if (!header || !data)
-            return BAD_BOUND;
-        put32(header, sized ? cap : n);
-        if (!array) {
-            put32(header + 4, 0);
-            put32(header + 8, n);
-        }
-        bytes(data, src, n * 2);
+        unsigned error = write_object(&f->ndr, p->type, memory, mode);
+        if (error)
+            return error;
     }
     return 0;
 }
 
-// Validate a complete request or response before dispatching or modifying
-// caller memory. Correlation values can occur after the strings they size.
+// Read a complete request or response, then check it against the local
+// correlations. Counts can come after the arrays that they size.
 static unsigned decode(Frame *f, Stream *s, unsigned direction) {
+    Ndr *c = &f->ndr;
     if ((!s->data && s->size) || s->size > WXE_RPC_MAX_BYTES)
         return BAD_STUB;
-    for (unsigned i = 0; i < f->count; ++i) {
+    c->stream = s;
+    c->depth = 0;
+    c->request = direction == IN;
+    Word caller[MAX_WORDS];
+    bytes(caller, f->args, sizeof caller);
+    unsigned error = 0;
+    for (unsigned i = 0; i < f->count && !error; ++i) {
         Param *p = &f->params[i];
         if (!(p->flags & direction))
             continue;
-        if (p->kind != FC_WSTRING && p->kind != FC_CARRAY) {
-            unsigned n = width(p);
-            uint8_t *src = take(s, n == 8 ? 8 : 4, n, 0);
-            if (!src || !in_range(p, src))
-                return BAD_STUB;
-            p->payload = src;
-            if (direction == IN && !(p->flags & SIMPLE_REF)) {
-                f->args[p->slot] = 0;
-                bytes(&f->args[p->slot], src, n);
-            }
-            continue;
+        const uint8_t *t = p->type;
+        int slot = in_slot(p);
+        if (direction == OUT && t[0] == T_RP && slot) {
+            // The caller's pointer itself is no output, its pointee is.
+            t = pointee(t);
+            slot = 0;
         }
-        if (p->nullable) {
-            uint8_t *id = take(s, 4, 4, 0);
-            if (!id)
-                return BAD_STUB;
-            if (!word32(id))
-                continue;
-        }
-        int array = p->kind == FC_CARRAY;
-        uint8_t *header = take(s, 4, array ? 4 : 12, 0);
-        if (!header)
-            return BAD_STUB;
-        p->maximum = word32(header);
-        p->actual = array ? p->maximum : word32(header + 8);
-        if (p->maximum > WXE_RPC_MAX_BYTES / 2 || p->actual > p->maximum ||
-            (!array && (word32(header + 4) || !p->actual)))
-            return BAD_BOUND;
-        p->payload = take(s, 2, 2 * p->actual, 0);
-        if (!p->payload || (!array && word16(p->payload + 2 * (p->actual - 1))))
-            return BAD_STUB;
-    }
-    if (s->pos != s->size)
-        return BAD_STUB;
-    unsigned reserved = 0;
-    for (unsigned i = 0; i < f->count; ++i) {
-        Param *p = &f->params[i];
-        if (direction == OUT && !(p->flags & OUT))
-            continue;
-        int array = p->kind == FC_CARRAY;
-        if (!array && p->kind != FC_WSTRING) {
-            if (direction == OUT && !scalar(f, p))
-                return BAD_STUB;
-            continue;
-        }
-        if (array || p->type[1] == 0x44) {
-            unsigned n;
-            if (!correlated(f, p, &n) || ((p->flags & direction) && n != p->maximum))
-                return BAD_BOUND;
-            p->maximum = n;
-        }
-        if (p->maximum > (WXE_RPC_MAX_BYTES - reserved) / 2 ||
-            (direction == OUT && p->maximum && !f->args[p->slot]))
-            return BAD_BOUND;
-        reserved += 2 * p->maximum;
-    }
-    for (unsigned i = 0; i < f->count; ++i) {
-        Param *p = &f->params[i];
-        int sequence = p->kind == FC_WSTRING || p->kind == FC_CARRAY;
-        unsigned n = sequence ? 2 * p->actual : width(p);
-        if (direction == OUT) {
-            if (p->flags & OUT)
-                bytes(sequence ? (void *)f->args[p->slot] : scalar(f, p), p->payload, n);
-        } else if (p->nullable && !p->payload) {
+        c->local = 1;
+        error = read_referent(c, t, &p->data);
+        p->bytes = c->bytes;
+        if (error)
+            break;
+        if (slot) {
             f->args[p->slot] = 0;
-        } else if (sequence || (p->flags & SIMPLE_REF)) {
-            unsigned capacity = sequence ? 2 * p->maximum : n;
-            uint8_t *mem = wxe_rpc_alloc(capacity ? capacity : 1);
-            if (!mem)
-                return OUT_OF_MEMORY;
-            p->storage = mem;
-            f->args[p->slot] = (Word)mem;
-            unsigned copied = p->flags & IN ? n : 0;
-            bytes(mem, p->payload, copied);
-            for (unsigned k = copied; k < capacity; ++k)
-                mem[k] = 0;
+            bytes(&f->args[p->slot], p->data, p->bytes);
+        } else {
+            f->args[p->slot] = (Word)p->data;
         }
     }
+    if (!error && s->pos != s->size)
+        error = BAD_STUB;
+    if (!error) {
+        s->pos = 0;
+        error = encode(f, s, direction, VERIFY);
+    }
+    for (unsigned pass = 0; direction == OUT && pass < 2; ++pass)
+        for (unsigned i = 0; i < f->count; ++i) {
+            Param *p = &f->params[i];
+            if (!(p->flags & OUT) || (p->flags & RETVAL))
+                continue;
+            void *to = (void *)caller[p->slot];
+            if (!pass)
+                error = error ? error : p->bytes && !to ? BAD_STUB : 0;
+            else if (!error)
+                bytes(to, p->data, p->bytes);
+        }
+    return error;
+}
+
+// The manager gets zeroed memory for each output that is no input too.
+static unsigned provide(Frame *f) {
+    Ndr *c = &f->ndr;
+    for (unsigned pass = 0; pass < 2; ++pass)
+        for (unsigned i = 0; i < f->count; ++i) {
+            Param *p = &f->params[i];
+            const uint8_t *t = p->type;
+            if ((p->flags & (IN | OUT | RETVAL)) != OUT)
+                continue;
+            if (in_slot(p)) {
+                if (t[0] != T_RP)
+                    return UNSUPPORTED_TYPE;
+                t = pointee(t);
+            }
+            // Single objects first, since counts can be among them.
+            int counted = is_string(t[0]) || conformant(t);
+            if (counted != (int)pass)
+                continue;
+            unsigned n = 1, size = is_string(t[0]) ? (t[0] == T_WSTRING ? 2 : 1) :
+                                   t[0] == T_CARRAY ? word16(t + 2) :
+                                   counted ? memory_size(c, array_element(c, t)) : memory_size(c, t);
+            if (counted && ((is_string(t[0]) && t[1] != T_SIZED) ||
+                            !correlated(c, t + (is_string(t[0]) ? 2 : 4), &n) || n > MAX_MEMORY / size))
+                return BAD_BOUND;
+            c->local = 1;
+            uint8_t *memory = reserve(c, n * size);
+            if (!memory)
+                return OUT_OF_MEMORY;
+            f->args[p->slot] = (Word)memory;
+        }
     return 0;
 }
 
 static unsigned exchange(Frame *f, const WxeRpcSyntax *iid) {
     for (unsigned i = 0; i < f->count; ++i) {
         Param *p = &f->params[i];
-        if ((p->flags & SIMPLE_REF) && !f->args[p->slot])
-            return 1780; // RPC_X_NULL_REF_POINTER
+        if (((p->flags & SIMPLE_REF) || (!(p->flags & BASE) && p->type[0] == T_RP)) && !f->args[p->slot])
+            return NULL_REFERENCE;
     }
     Stream request = {wxe_rpc_alloc(WXE_RPC_MAX_BYTES), WXE_RPC_MAX_BYTES, 0};
     if (!request.data)
         return OUT_OF_MEMORY;
-    unsigned error = encode(f, &request, IN);
+    unsigned error = encode(f, &request, IN, WRITE);
     void *result = NULL;
     unsigned len = 0;
     if (!error)
@@ -325,6 +243,7 @@ static unsigned exchange(Frame *f, const WxeRpcSyntax *iid) {
     if (!error) {
         Stream reply = {result, len, 0};
         error = decode(f, &reply, OUT);
+        discard(&f->ndr, error != 0);
     }
     wxe_rpc_free(result);
     return error;
@@ -458,19 +377,28 @@ static unsigned dispatch(RPC_MESSAGE *m, const RPC_SERVER_INTERFACE *spec) {
     f.args[0] = m->Handle;
     Stream request = {m->Buffer, m->BufferLength, 0};
     error = decode(&f, &request, IN);
+    if (!error)
+        error = provide(&f);
     if (!error) {
         f.args[f.words - 1] = invoke(info->managers[f.proc], f.args, f.words - 1);
         m->BufferLength = WXE_RPC_MAX_BYTES;
         error = I_RpcGetBuffer(m);
         if (!error) {
             Stream reply = {m->Buffer, m->BufferLength, 0};
-            error = encode(&f, &reply, OUT);
+            error = encode(&f, &reply, OUT, WRITE);
             m->BufferLength = reply.pos;
         }
+        // Outputs the manager allocated. Arguments and their memory follow.
+        for (unsigned i = 0; i < f.count; ++i) {
+            Param *p = &f.params[i];
+            if ((p->flags & BASE) || !(p->flags & OUT) || !holds_pointers(&f.ndr, p->type))
+                continue;
+            const uint8_t *t = in_slot(p) ? pointee(p->type) : p->type;
+            f.ndr.depth = 0;
+            write_deferred(&f.ndr, t, (uint8_t *)f.args[p->slot], RELEASE);
+        }
     }
-    for (unsigned i = 0; i < f.count; ++i)
-        if (f.params[i].storage)
-            wxe_rpc_free(f.params[i].storage);
+    discard(&f.ndr, 1);
     return error;
 }
 

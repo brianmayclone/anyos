@@ -149,6 +149,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/core_application.h");
     println!("cargo:rerun-if-changed=win32/api_information.h");
     println!("cargo:rerun-if-changed=win32/ro_error.h");
+    println!("cargo:rerun-if-changed=win32/ndr_object.h");
     println!("cargo:rerun-if-changed=win32/device_notify.h");
     println!("cargo:rerun-if-changed=win32/raw_input.h");
     println!("cargo:rerun-if-changed=win32/mdi64.h");
