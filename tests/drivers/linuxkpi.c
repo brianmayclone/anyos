@@ -87,17 +87,23 @@ static void memory(void)
 		CHECK(p[0] == 0x5a && p[sizes[i] - 1] == 0x5a);
 		kvfree(p);
 	}
+	/* The kernel's heap may grow meanwhile, and the system is still starting.
+	 * A leak would show in every round. */
 	uint64_t total, before, after;
-	ak_memory(&total, &before);
-	for (int n = 0; n < 50; n++) {
-		void *a = kmalloc(300000, GFP_KERNEL), *b = vmalloc(20 << 20), *c = kmalloc(8192, GFP_KERNEL);
-		CHECK(a != NULL && b != NULL && c != NULL && vtophys(c) % PAGE_SIZE == 0);
-		kfree(c);
-		vfree(b);
-		kfree(a);
+	long lost = LONG_MAX;
+	for (int round = 0; round < 6 && lost >= 256 << 10; round++) {
+		ak_memory(&total, &before);
+		for (int n = 0; n < 50; n++) {
+			void *a = kmalloc(300000, GFP_KERNEL), *b = vmalloc(20 << 20), *c = kmalloc(8192, GFP_KERNEL);
+			CHECK(a != NULL && b != NULL && c != NULL && vtophys(c) % PAGE_SIZE == 0);
+			kfree(c);
+			vfree(b);
+			kfree(a);
+		}
+		ak_memory(&total, &after);
+		lost = MIN(lost, (long)before - (long)after);
 	}
-	ak_memory(&total, &after);
-	CHECK(before < after + (8 << 20));
+	CHECK(lost < 256 << 10);
 
 	for (int order = 0; order <= 10; order++) {
 		struct page *page = alloc_pages(GFP_KERNEL | __GFP_ZERO, order);
