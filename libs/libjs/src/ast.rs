@@ -95,6 +95,7 @@ pub enum Stmt {
         body: Vec<Stmt>,
         is_async: bool,
         is_generator: bool,
+        source: SourceText,
     },
 
     /// Class declaration
@@ -102,6 +103,7 @@ pub enum Stmt {
         name: String,
         super_class: Option<Expr>,
         body: Vec<ClassMember>,
+        source: SourceText,
     },
 
     /// Labeled statement: `label: stmt`
@@ -272,6 +274,7 @@ pub enum Expr {
         body: Vec<Stmt>,
         is_async: bool,
         is_generator: bool,
+        source: SourceText,
     },
 
     /// Arrow function: `(params) => body`
@@ -279,6 +282,7 @@ pub enum Expr {
         params: Vec<Param>,
         body: ArrowBody,
         is_async: bool,
+        source: SourceText,
     },
 
     /// Spread element: `...expr`
@@ -310,6 +314,7 @@ pub enum Expr {
         name: Option<String>,
         super_class: Option<Box<Expr>>,
         body: Vec<ClassMember>,
+        source: SourceText,
     },
 
     /// Optional chaining: `a?.b`
@@ -432,12 +437,34 @@ pub struct CatchClause {
     pub body: Vec<Stmt>,
 }
 
+/// Source range of a function or class, for Function.prototype.toString.
+#[derive(Clone, Default)]
+pub struct SourceText(Option<(alloc::rc::Rc<str>, u32, u32)>);
+
+impl SourceText {
+    pub fn new(source: &alloc::rc::Rc<str>, start: u32, end: u32) -> Self {
+        SourceText(Some((source.clone(), start, end)))
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        let (source, start, end) = self.0.as_ref()?;
+        source.get(*start as usize..*end as usize)
+    }
+}
+
+impl core::fmt::Debug for SourceText {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.text().map_or("-", |_| "source"))
+    }
+}
+
 /// Class member.
 #[derive(Debug, Clone)]
 pub struct ClassMember {
     pub key: PropKey,
     pub kind: ClassMemberKind,
     pub is_static: bool,
+    pub source: SourceText,
 }
 
 /// Class member kind.

@@ -33,11 +33,13 @@ pub type StatementHook = alloc::boxed::Box<dyn FnMut(u32, usize) + Send>;
 
 pub mod ast;
 pub mod bytecode;
+pub mod collection;
 pub mod compiler;
 pub mod lexer;
 pub mod parser;
 pub mod regexp;
 pub mod token;
+pub mod units;
 pub mod value;
 pub mod vm;
 
@@ -87,13 +89,13 @@ impl JsEngine {
 
     fn execute_source(&mut self, source: &str, name: Option<&str>, is_eval: bool) -> JsValue {
         // Tokenize
-        let tokens = lexer::Lexer::tokenize(source);
+        let mut parser = parser::Parser::from_source(source);
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_PARSE").is_some() {
-            if let Some(last) = tokens.last() {
+            if let Some(last) = parser.tokens().last() {
                 std::eprintln!(
                     "[libjs-parse] tokens={} last_span={}..{} line={}",
-                    tokens.len(),
+                    parser.tokens().len(),
                     last.span.start,
                     last.span.end,
                     last.span.line
@@ -102,7 +104,6 @@ impl JsEngine {
         }
 
         // Parse
-        let mut parser = parser::Parser::new(tokens);
         parser.debug_script = self.vm.debug_hook.as_ref().map(|(id, _)| *id);
         let program = parser.parse_program();
         #[cfg(feature = "host")]
@@ -217,8 +218,7 @@ impl JsEngine {
 
     /// Compile JavaScript source without executing it.
     pub fn compile(&self, source: &str) -> Chunk {
-        let tokens = lexer::Lexer::tokenize(source);
-        let mut parser = parser::Parser::new(tokens);
+        let mut parser = parser::Parser::from_source(source);
         let program = parser.parse_program();
         let mut compiler = compiler::Compiler::new();
         compiler.compile(&program)

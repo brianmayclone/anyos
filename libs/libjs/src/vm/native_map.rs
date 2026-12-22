@@ -1,68 +1,61 @@
 //! Map and Set built-in objects.
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use super::{native_fn, Vm};
+use super::Vm;
+use crate::collection::{self, Collection, Cursor, IterKind, Shared, Slot};
 use crate::value::*;
 
 const MAP_TAG: &str = "Map";
 const SET_TAG: &str = "Set";
 
-fn make_iterator(vm: &Vm, items: Vec<JsValue>) -> JsValue {
-    let items_arr = JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(items))));
-    let mut iter_obj = JsObject::with_tag("__iterator__");
-    iter_obj.prototype = Some(vm.iterator_proto.clone());
-    iter_obj.set(String::from("__items__"), items_arr);
-    iter_obj.set(String::from("__index__"), JsValue::Number(0.0));
-    JsValue::Object(Rc::new(RefCell::new(iter_obj)))
+fn make_iterator(vm: &Vm, source: Shared, kind: IterKind) -> JsValue {
+    let mut iterator = JsObject::with_tag("__iterator__");
+    iterator.prototype = Some(vm.iterator_proto.clone());
+    iterator.collection = Some(Slot::Cursor(Box::new(Cursor::new(source, kind))));
+    JsValue::Object(Rc::new(RefCell::new(iterator)))
 }
 
-// ═══════════════════════════════════════════════════════════
-// Map constructor and prototype
-// ═══════════════════════════════════════════════════════════
-
-pub fn ctor_map(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    // Map requires construction via `new`.
-    let obj_rc = match &vm.current_this {
-        JsValue::Object(rc) => rc.clone(),
-        _ => {
-            let exc = vm.make_type_error("Constructor Map requires 'new'");
-            vm.throw_native(exc);
-            return JsValue::Undefined;
-        }
+fn construct(vm: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
+    let JsValue::Object(object) = vm.current_this.clone() else {
+        let exc = vm.make_type_error(&alloc::format!("Constructor {name} requires 'new'"));
+        vm.throw_native(exc);
+        return JsValue::Undefined;
     };
-
-    // Tag `this` (created by `new_object` with the correct prototype chain).
+    let storage = Shared::default();
     {
-        let mut o = obj_rc.borrow_mut();
-        o.internal_tag = Some(String::from(MAP_TAG));
-        o.set(String::from("__keys"), JsValue::new_array(Vec::new()));
-        o.set(String::from("__values"), JsValue::new_array(Vec::new()));
+        // `this` was created by `new_object` with the correct prototype chain.
+        let mut object = object.borrow_mut();
+        object.internal_tag = Some(String::from(name));
+        object.collection = Some(if name == MAP_TAG {
+            Slot::Map(storage.clone())
+        } else {
+            Slot::Set(storage.clone())
+        });
     }
-    // Handle iterable argument: new Map(iterable)
-    // Accepts any iterable of [key, value] pairs (Array, Map, Set, generator, etc.)
-    if let Some(iterable) = args.first() {
-        if !iterable.is_undefined() && !iterable.is_null() {
-            // Collect entries from iterable using the iterator protocol.
-            let entries = collect_iterable_entries(vm, iterable);
-            for entry in &entries {
-                let (key, val) = extract_pair(entry);
-                {
-                    let (keys_arr, vals_arr) = {
-                        let ob = obj_rc.borrow();
-                        (ob.get("__keys"), ob.get("__values"))
-                    };
-                    if let (JsValue::Array(keys), JsValue::Array(vals)) = (keys_arr, vals_arr) {
-                        keys.borrow_mut().push(key);
-                        vals.borrow_mut().push(val);
-                    }
-                    update_size(&obj_rc);
-                }
-            }
+    let Some(iterable) = args.first().filter(|value| !value.is_nullish()) else {
+        return JsValue::Undefined;
+    };
+    for entry in collect_iterable_entries(vm, iterable) {
+        if name == SET_TAG {
+            storage.borrow_mut().set(entry.clone(), entry);
+            continue;
         }
+        if !matches!(entry, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+            let text = entry.to_js_string();
+            let exc = vm.make_type_error(&alloc::format!("Iterator value {text} is not an entry object"));
+            vm.throw_native(exc);
+            break;
+        }
+        let key = vm.get_property_invoking_getter(&entry, "0");
+        if vm.pending_exception.is_some() { break; }
+        let value = vm.get_property_invoking_getter(&entry, "1");
+        if vm.pending_exception.is_some() { break; }
+        storage.borrow_mut().set(key, value);
     }
     JsValue::Undefined // Return undefined → new_object uses this
 }
@@ -96,551 +89,204 @@ fn collect_iterable_entries(vm: &mut Vm, iterable: &JsValue) -> Vec<JsValue> {
     items
 }
 
-/// Extract (key, value) from a Map constructor entry.
-/// Accepts [key, value] arrays or falls back to (entry, undefined).
-fn extract_pair(entry: &JsValue) -> (JsValue, JsValue) {
-    if let JsValue::Array(pair) = entry {
-        let p = pair.borrow();
-        (p.get(0), p.get(1))
-    } else {
-        (entry.clone(), JsValue::Undefined)
-    }
-}
-
-fn expect_map_this(vm: &mut Vm) -> Option<Rc<RefCell<JsObject>>> {
-    let this = vm.current_this.clone();
-    if let JsValue::Object(obj_rc) = this {
-        let obj = obj_rc.borrow();
-        let tag = obj.internal_tag.clone();
-        let has_storage = matches!(obj.get("__keys"), JsValue::Array(_))
-            && matches!(obj.get("__values"), JsValue::Array(_));
-        drop(obj);
-        if matches!(tag.as_deref(), Some(MAP_TAG) | Some("__map__")) || has_storage {
-            return Some(obj_rc);
+/// The storage of a genuine receiver, otherwise a TypeError is pending.
+fn receiver(vm: &mut Vm, name: &str) -> Option<Shared> {
+    if let JsValue::Object(object) = &vm.current_this {
+        match &object.borrow().collection {
+            Some(Slot::Map(storage)) if name == MAP_TAG => return Some(storage.clone()),
+            Some(Slot::Set(storage)) if name == SET_TAG => return Some(storage.clone()),
+            _ => {}
         }
     }
-    let exc = vm.make_type_error("Incorrect Map invocation");
+    let exc = vm.make_type_error(&alloc::format!("Incorrect {name} invocation"));
     vm.throw_native(exc);
     None
 }
 
-fn map_find_index(obj: &JsObject, key: &JsValue) -> Option<usize> {
-    if let JsValue::Array(keys) = obj.get("__keys") {
-        let k = keys.borrow();
-        for (&i, k_val) in k.elements.iter() {
-            if k_val.strict_eq(key) {
-                return Some(i);
-            }
-        }
-    }
-    None
+fn argument(args: &[JsValue], index: usize) -> JsValue {
+    args.get(index).cloned().unwrap_or(JsValue::Undefined)
 }
 
-fn update_size(obj_rc: &Rc<RefCell<JsObject>>) {
-    obj_rc.borrow_mut().properties.remove("size");
+fn size(vm: &mut Vm, name: &str) -> JsValue {
+    receiver(vm, name).map_or(JsValue::Undefined, |s| JsValue::Number(s.borrow().len() as f64))
 }
 
-pub fn map_size_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let size = {
-            let o = obj_rc.borrow();
-            if let JsValue::Array(keys) = o.get("__keys") {
-                keys.borrow().count() as f64
-            } else {
-                0.0
-            }
-        };
-        return JsValue::Number(size);
+fn has(vm: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
+    receiver(vm, name).map_or(JsValue::Undefined, |s| JsValue::Bool(s.borrow().has(&argument(args, 0))))
+}
+
+fn delete(vm: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
+    // The receiver clone must not look like an active iterator.
+    if receiver(vm, name).is_none() { return JsValue::Undefined; }
+    let JsValue::Object(object) = vm.current_this.clone() else { return JsValue::Undefined };
+    let object = object.borrow();
+    let storage = object.collection.as_ref().and_then(Slot::storage);
+    JsValue::Bool(storage.is_some_and(|s| collection::delete(s, &argument(args, 0))))
+}
+
+fn clear(vm: &mut Vm, name: &str) -> JsValue {
+    if receiver(vm, name).is_none() { return JsValue::Undefined; }
+    let JsValue::Object(object) = vm.current_this.clone() else { return JsValue::Undefined };
+    if let Some(storage) = object.borrow().collection.as_ref().and_then(Slot::storage) {
+        collection::clear(storage);
     }
     JsValue::Undefined
+}
+
+fn iterate(vm: &mut Vm, name: &str, kind: IterKind) -> JsValue {
+    match receiver(vm, name) {
+        Some(storage) => make_iterator(vm, storage, kind),
+        None => JsValue::Undefined,
+    }
+}
+
+fn for_each(vm: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
+    let this = vm.current_this.clone();
+    let Some(storage) = receiver(vm, name) else { return JsValue::Undefined };
+    let callback = argument(args, 0);
+    if !callback.is_function() {
+        let exc = vm.make_type_error("forEach callback is not a function");
+        vm.throw_native(exc);
+        return JsValue::Undefined;
+    }
+    let mut position = 0;
+    loop {
+        // Entries added by the callback are visited as well.
+        let found = storage.borrow().next_from(position);
+        let Some((next, key, value)) = found else { break };
+        position = next;
+        vm.call_value(&callback, &[value, key, this.clone()], argument(args, 1));
+        if let Some(exc) = vm.last_exception.take() {
+            vm.pending_exception = Some(exc);
+        }
+        if vm.pending_exception.is_some() { break; }
+    }
+    JsValue::Undefined
+}
+
+pub fn ctor_map(vm: &mut Vm, args: &[JsValue]) -> JsValue { construct(vm, MAP_TAG, args) }
+pub fn map_size_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue { size(vm, MAP_TAG) }
+pub fn map_has(vm: &mut Vm, args: &[JsValue]) -> JsValue { has(vm, MAP_TAG, args) }
+pub fn map_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue { delete(vm, MAP_TAG, args) }
+pub fn map_clear(vm: &mut Vm, _args: &[JsValue]) -> JsValue { clear(vm, MAP_TAG) }
+pub fn map_keys(vm: &mut Vm, _args: &[JsValue]) -> JsValue { iterate(vm, MAP_TAG, IterKind::Keys) }
+pub fn map_values(vm: &mut Vm, _args: &[JsValue]) -> JsValue { iterate(vm, MAP_TAG, IterKind::Values) }
+pub fn map_entries(vm: &mut Vm, _args: &[JsValue]) -> JsValue { iterate(vm, MAP_TAG, IterKind::Entries) }
+pub fn map_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue { for_each(vm, MAP_TAG, args) }
+
+pub fn map_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    receiver(vm, MAP_TAG)
+        .and_then(|storage| storage.borrow().get(&argument(args, 0)))
+        .unwrap_or(JsValue::Undefined)
 }
 
 pub fn map_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    let this = vm.current_this.clone();
-
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let (keys_arr, vals_arr, existing_idx) = {
-            let o = obj_rc.borrow();
-            let idx = map_find_index(&o, &key);
-            (o.get("__keys"), o.get("__values"), idx)
-        };
-        if let (JsValue::Array(keys), JsValue::Array(vals)) = (keys_arr, vals_arr) {
-            if let Some(idx) = existing_idx {
-                vals.borrow_mut().set(idx, value);
-            } else {
-                keys.borrow_mut().push(key);
-                vals.borrow_mut().push(value);
-            }
-        }
-        update_size(&obj_rc);
-    }
-    this
+    let Some(storage) = receiver(vm, MAP_TAG) else { return JsValue::Undefined };
+    storage.borrow_mut().set(argument(args, 0), argument(args, 1));
+    vm.current_this.clone()
 }
 
-pub fn map_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let o = obj_rc.borrow();
-        if let Some(idx) = map_find_index(&o, &key) {
-            if let JsValue::Array(vals) = o.get("__values") {
-                return vals.borrow().get(idx);
-            }
-        }
-    }
-    JsValue::Undefined
-}
-
-pub fn map_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let o = obj_rc.borrow();
-        return JsValue::Bool(map_find_index(&o, &key).is_some());
-    }
-    JsValue::Bool(false)
-}
-
-pub fn map_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let idx = {
-            let o = obj_rc.borrow();
-            map_find_index(&o, &key)
-        };
-        if let Some(idx) = idx {
-            let o = obj_rc.borrow();
-            if let (JsValue::Array(keys), JsValue::Array(vals)) =
-                (o.get("__keys"), o.get("__values"))
-            {
-                keys.borrow_mut().remove_and_shift(idx);
-                vals.borrow_mut().remove_and_shift(idx);
-            }
-            drop(o);
-            update_size(&obj_rc);
-            return JsValue::Bool(true);
-        }
-    }
-    JsValue::Bool(false)
-}
-
-pub fn map_clear(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let o = obj_rc.borrow();
-        if let JsValue::Array(keys) = o.get("__keys") {
-            keys.borrow_mut().clear();
-        }
-        if let JsValue::Array(vals) = o.get("__values") {
-            vals.borrow_mut().clear();
-        }
-        drop(o);
-        update_size(&obj_rc);
-    }
-    JsValue::Undefined
-}
-
-pub fn map_keys(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let o = obj_rc.borrow();
-        if let JsValue::Array(keys) = o.get("__keys") {
-            return make_iterator(vm, keys.borrow().values_vec());
-        }
-    }
-    make_iterator(vm, Vec::new())
-}
-
-pub fn map_values(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let o = obj_rc.borrow();
-        if let JsValue::Array(vals) = o.get("__values") {
-            return make_iterator(vm, vals.borrow().values_vec());
-        }
-    }
-    make_iterator(vm, Vec::new())
-}
-
-pub fn map_entries(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let o = obj_rc.borrow();
-        if let (JsValue::Array(keys), JsValue::Array(vals)) = (o.get("__keys"), o.get("__values")) {
-            let k = keys.borrow();
-            let v = vals.borrow();
-            let kv: Vec<_> = k.elements.values().cloned().collect();
-            let vv: Vec<_> = v.elements.values().cloned().collect();
-            let entries: Vec<JsValue> = kv
-                .into_iter()
-                .zip(vv.into_iter())
-                .map(|(key, val)| JsValue::new_array(alloc::vec![key, val]))
-                .collect();
-            return make_iterator(vm, entries);
-        }
-    }
-    make_iterator(vm, Vec::new())
-}
-
-pub fn map_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(obj_rc) = expect_map_this(vm) {
-        let (keys, vals) = {
-            let o = obj_rc.borrow();
-            let k = if let JsValue::Array(arr) = o.get("__keys") {
-                arr.borrow().values_vec()
-            } else {
-                Vec::new()
-            };
-            let v = if let JsValue::Array(arr) = o.get("__values") {
-                arr.borrow().values_vec()
-            } else {
-                Vec::new()
-            };
-            (k, v)
-        };
-        for (i, (k, v)) in keys.iter().zip(vals.iter()).enumerate() {
-            let _ = i;
-            super::native_array::call_callback_pub(vm, &callback, &[v.clone(), k.clone()]);
-        }
-    }
-    JsValue::Undefined
-}
-
-// ═══════════════════════════════════════════════════════════
-// Set constructor and prototype
-// ═══════════════════════════════════════════════════════════
-
-pub fn ctor_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let obj_rc = match &vm.current_this {
-        JsValue::Object(rc) => rc.clone(),
-        _ => {
-            let exc = vm.make_type_error("Constructor Set requires 'new'");
-            vm.throw_native(exc);
-            return JsValue::Undefined;
-        }
-    };
-
-    {
-        let mut o = obj_rc.borrow_mut();
-        o.internal_tag = Some(String::from(SET_TAG));
-        o.set(String::from("__items"), JsValue::new_array(Vec::new()));
-    }
-    // Pre-populate from iterable argument if provided.
-    if let Some(iterable) = args.first() {
-        if !iterable.is_undefined() && !iterable.is_null() {
-            let elements = collect_iterable_entries(vm, iterable);
-            for v in &elements {
-                {
-                    if let JsValue::Array(items) = obj_rc.borrow().get("__items") {
-                        let mut items_mut = items.borrow_mut();
-                        let has = items_mut.elements.values().any(|s| s.strict_eq(v));
-                        if !has {
-                            items_mut.push(v.clone());
-                        }
-                    }
-                    update_set_size(&obj_rc);
-                }
-            }
-        }
-    }
-    JsValue::Undefined
-}
-
-fn set_find_index(obj: &JsObject, value: &JsValue) -> Option<usize> {
-    if let JsValue::Array(items) = obj.get("__items") {
-        let arr = items.borrow();
-        for (&i, v) in arr.elements.iter() {
-            if v.strict_eq(value) {
-                return Some(i);
-            }
-        }
-    }
-    None
-}
-
-fn expect_set_this(vm: &mut Vm) -> Option<Rc<RefCell<JsObject>>> {
-    let this = vm.current_this.clone();
-    if let JsValue::Object(obj_rc) = this {
-        let obj = obj_rc.borrow();
-        let tag = obj.internal_tag.clone();
-        let has_storage = matches!(obj.get("__items"), JsValue::Array(_));
-        drop(obj);
-        if matches!(tag.as_deref(), Some(SET_TAG) | Some("__set__")) || has_storage {
-            return Some(obj_rc);
-        }
-    }
-    let exc = vm.make_type_error("Incorrect Set invocation");
-    vm.throw_native(exc);
-    None
-}
-
-fn update_set_size(obj_rc: &Rc<RefCell<JsObject>>) {
-    obj_rc.borrow_mut().properties.remove("size");
-}
-
-pub fn set_size_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let size = {
-            let o = obj_rc.borrow();
-            if let JsValue::Array(items) = o.get("__items") {
-                items.borrow().count() as f64
-            } else {
-                0.0
-            }
-        };
-        return JsValue::Number(size);
-    }
-    JsValue::Undefined
-}
+pub fn ctor_set(vm: &mut Vm, args: &[JsValue]) -> JsValue { construct(vm, SET_TAG, args) }
+pub fn set_size_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue { size(vm, SET_TAG) }
+pub fn set_has(vm: &mut Vm, args: &[JsValue]) -> JsValue { has(vm, SET_TAG, args) }
+pub fn set_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue { delete(vm, SET_TAG, args) }
+pub fn set_clear(vm: &mut Vm, _args: &[JsValue]) -> JsValue { clear(vm, SET_TAG) }
+pub fn set_values(vm: &mut Vm, _args: &[JsValue]) -> JsValue { iterate(vm, SET_TAG, IterKind::Keys) }
+pub fn set_entries(vm: &mut Vm, _args: &[JsValue]) -> JsValue { iterate(vm, SET_TAG, IterKind::Entries) }
+pub fn set_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue { for_each(vm, SET_TAG, args) }
 
 pub fn set_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let this = vm.current_this.clone();
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let already = { obj_rc.borrow() }.get("__items");
-        if let JsValue::Array(items) = already {
-            let has = items
-                .borrow()
-                .elements
-                .values()
-                .any(|v| v.strict_eq(&value));
-            if !has {
-                items.borrow_mut().push(value);
-            }
-        }
-        update_set_size(&obj_rc);
+    let Some(storage) = receiver(vm, SET_TAG) else { return JsValue::Undefined };
+    let value = argument(args, 0);
+    if !storage.borrow().has(&value) {
+        storage.borrow_mut().set(value.clone(), value);
     }
-    this
-}
-
-pub fn set_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let o = obj_rc.borrow();
-        return JsValue::Bool(set_find_index(&o, &value).is_some());
-    }
-    JsValue::Bool(false)
-}
-
-pub fn set_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let idx = { set_find_index(&obj_rc.borrow(), &value) };
-        if let Some(idx) = idx {
-            let o = obj_rc.borrow();
-            if let JsValue::Array(items) = o.get("__items") {
-                items.borrow_mut().remove_and_shift(idx);
-            }
-            drop(o);
-            update_set_size(&obj_rc);
-            return JsValue::Bool(true);
-        }
-    }
-    JsValue::Bool(false)
-}
-
-pub fn set_clear(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let o = obj_rc.borrow();
-        if let JsValue::Array(items) = o.get("__items") {
-            items.borrow_mut().clear();
-        }
-        drop(o);
-        update_set_size(&obj_rc);
-    }
-    JsValue::Undefined
-}
-
-pub fn set_values(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let o = obj_rc.borrow();
-        if let JsValue::Array(items) = o.get("__items") {
-            return make_iterator(vm, items.borrow().values_vec());
-        }
-    }
-    make_iterator(vm, Vec::new())
-}
-
-pub fn set_entries(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let o = obj_rc.borrow();
-        if let JsValue::Array(items) = o.get("__items") {
-            let entries: Vec<JsValue> = items
-                .borrow()
-                .elements
-                .values()
-                .map(|v| JsValue::new_array(alloc::vec![v.clone(), v.clone()]))
-                .collect();
-            return make_iterator(vm, entries);
-        }
-    }
-    make_iterator(vm, Vec::new())
-}
-
-pub fn set_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(obj_rc) = expect_set_this(vm) {
-        let items = {
-            let o = obj_rc.borrow();
-            if let JsValue::Array(arr) = o.get("__items") {
-                arr.borrow().values_vec()
-            } else {
-                Vec::new()
-            }
-        };
-        for v in &items {
-            super::native_array::call_callback_pub(vm, &callback, &[v.clone(), v.clone()]);
-        }
-    }
-    JsValue::Undefined
+    vm.current_this.clone()
 }
 
 // ═══════════════════════════════════════════════════════════
 // ES2025 Set methods
 // ═══════════════════════════════════════════════════════════
 
-fn get_set_items(obj_rc: &Rc<RefCell<JsObject>>) -> Vec<JsValue> {
-    let o = obj_rc.borrow();
-    if let JsValue::Array(arr) = o.get("__items") {
-        arr.borrow().values_vec()
-    } else {
-        Vec::new()
-    }
-}
-
-fn get_other_set_items(vm: &mut Vm, args: &[JsValue]) -> Vec<JsValue> {
-    let other = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let JsValue::Object(obj) = &other {
-        if obj.borrow().internal_tag.as_deref() == Some("Set") {
-            return get_set_items(obj);
+/// `other` as a set. Set-like objects are read through their keys method.
+fn other_set(vm: &mut Vm, args: &[JsValue]) -> Option<Collection> {
+    let other = argument(args, 0);
+    if let JsValue::Object(object) = &other {
+        if let Some(Slot::Map(storage) | Slot::Set(storage)) = &object.borrow().collection {
+            return Some(storage.borrow().clone());
         }
     }
-    // Try iterating over the argument as an iterable.
-    if let JsValue::Array(arr) = &other {
-        return arr.borrow().values_vec();
+    let mut result = Collection::default();
+    let keys = vm.get_property_invoking_getter(&other, "keys");
+    if !matches!(other, JsValue::Object(_)) || !keys.is_function() {
+        let exc = vm.make_type_error("Argument is not a set-like object");
+        vm.throw_native(exc);
+        return None;
     }
-    Vec::new()
+    let iterator = vm.call_value(&keys, &[], other);
+    loop {
+        if let Some(exc) = vm.last_exception.take() {
+            vm.pending_exception = Some(exc);
+        }
+        if vm.pending_exception.is_some() { return None; }
+        let (value, more) = vm.iter_next_for(&iterator);
+        if !more { break; }
+        result.set(value.clone(), value);
+    }
+    vm.pending_exception.is_none().then_some(result)
 }
 
-fn make_new_set(vm: &Vm, items: Vec<JsValue>) -> JsValue {
-    // Deduplicate.
-    let mut unique = Vec::new();
-    for v in items {
-        if !unique.iter().any(|u: &JsValue| u.strict_eq(&v)) {
-            unique.push(v);
-        }
+fn combine(vm: &mut Vm, args: &[JsValue], op: fn(Collection, Collection) -> Vec<JsValue>) -> JsValue {
+    let Some(this) = receiver(vm, SET_TAG) else { return JsValue::Undefined };
+    let Some(other) = other_set(vm, args) else { return JsValue::Undefined };
+    let mut result = Collection::default();
+    let own = this.borrow().clone();
+    for value in op(own, other) {
+        result.set(value.clone(), value);
     }
-    let mut obj = JsObject::with_tag("Set");
-    obj.set(
-        String::from("__items"),
-        JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(unique)))),
-    );
-    // Set prototype methods (reuse the Set constructor's proto).
-    if let JsValue::Function(ctor) = vm.globals.borrow().get("Set") {
-        if let Some(proto) = &ctor.borrow().prototype {
-            obj.prototype = Some(proto.clone());
-        }
+    let mut object = JsObject::with_tag(SET_TAG);
+    object.collection = Some(Slot::Set(Rc::new(RefCell::new(result))));
+    if let JsValue::Function(ctor) = vm.globals.borrow().get(SET_TAG) {
+        object.prototype = ctor.borrow().prototype.clone();
     }
-    let obj_rc = Rc::new(RefCell::new(obj));
-    update_set_size(&obj_rc);
-    JsValue::Object(obj_rc)
+    JsValue::Object(Rc::new(RefCell::new(object)))
 }
 
-/// `Set.prototype.union(other)` — ES2025
+fn relate(vm: &mut Vm, args: &[JsValue], op: fn(&Collection, &Collection) -> bool) -> JsValue {
+    let Some(this) = receiver(vm, SET_TAG) else { return JsValue::Undefined };
+    let Some(other) = other_set(vm, args) else { return JsValue::Undefined };
+    let related = op(&this.borrow(), &other);
+    JsValue::Bool(related)
+}
+
+fn select(from: &Collection, other: &Collection, present: bool) -> Vec<JsValue> {
+    from.keys().into_iter().filter(|value| other.has(value) == present).collect()
+}
+
 pub fn set_union(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_items = expect_set_this(vm)
-        .map(|rc| get_set_items(&rc))
-        .unwrap_or_default();
-    let other_items = get_other_set_items(vm, args);
-    let mut combined = this_items;
-    for v in other_items {
-        if !combined.iter().any(|u| u.strict_eq(&v)) {
-            combined.push(v);
-        }
-    }
-    make_new_set(vm, combined)
+    combine(vm, args, |a, b| { let mut all = a.keys(); all.extend(b.keys()); all })
 }
 
-/// `Set.prototype.intersection(other)` — ES2025
 pub fn set_intersection(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_items = expect_set_this(vm)
-        .map(|rc| get_set_items(&rc))
-        .unwrap_or_default();
-    let other_items = get_other_set_items(vm, args);
-    let result: Vec<JsValue> = this_items
-        .into_iter()
-        .filter(|v| other_items.iter().any(|u| u.strict_eq(v)))
-        .collect();
-    make_new_set(vm, result)
+    combine(vm, args, |a, b| if a.len() <= b.len() { select(&a, &b, true) } else { select(&b, &a, true) })
 }
 
-/// `Set.prototype.difference(other)` — ES2025
 pub fn set_difference(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_items = expect_set_this(vm)
-        .map(|rc| get_set_items(&rc))
-        .unwrap_or_default();
-    let other_items = get_other_set_items(vm, args);
-    let result: Vec<JsValue> = this_items
-        .into_iter()
-        .filter(|v| !other_items.iter().any(|u| u.strict_eq(v)))
-        .collect();
-    make_new_set(vm, result)
+    combine(vm, args, |a, b| select(&a, &b, false))
 }
 
-/// `Set.prototype.symmetricDifference(other)` — ES2025
 pub fn set_symmetric_difference(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_items = expect_set_this(vm)
-        .map(|rc| get_set_items(&rc))
-        .unwrap_or_default();
-    let other_items = get_other_set_items(vm, args);
-    let mut result = Vec::new();
-    // Items in this but not other.
-    for v in &this_items {
-        if !other_items.iter().any(|u| u.strict_eq(v)) {
-            result.push(v.clone());
-        }
-    }
-    // Items in other but not this.
-    for v in &other_items {
-        if !this_items.iter().any(|u| u.strict_eq(v)) {
-            result.push(v.clone());
-        }
-    }
-    make_new_set(vm, result)
+    combine(vm, args, |a, b| { let mut all = select(&a, &b, false); all.extend(select(&b, &a, false)); all })
 }
 
-/// `Set.prototype.isSubsetOf(other)` — ES2025
 pub fn set_is_subset_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_items = expect_set_this(vm)
-        .map(|rc| get_set_items(&rc))
-        .unwrap_or_default();
-    let other_items = get_other_set_items(vm, args);
-    JsValue::Bool(
-        this_items
-            .iter()
-            .all(|v| other_items.iter().any(|u| u.strict_eq(v))),
-    )
+    relate(vm, args, |a, b| select(a, b, false).is_empty())
 }
 
-/// `Set.prototype.isSupersetOf(other)` — ES2025
 pub fn set_is_superset_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_items = expect_set_this(vm)
-        .map(|rc| get_set_items(&rc))
-        .unwrap_or_default();
-    let other_items = get_other_set_items(vm, args);
-    JsValue::Bool(
-        other_items
-            .iter()
-            .all(|v| this_items.iter().any(|u| u.strict_eq(v))),
-    )
+    relate(vm, args, |a, b| select(b, a, false).is_empty())
 }
 
-/// `Set.prototype.isDisjointFrom(other)` — ES2025
 pub fn set_is_disjoint_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_items = expect_set_this(vm)
-        .map(|rc| get_set_items(&rc))
-        .unwrap_or_default();
-    let other_items = get_other_set_items(vm, args);
-    JsValue::Bool(
-        !this_items
-            .iter()
-            .any(|v| other_items.iter().any(|u| u.strict_eq(v))),
-    )
+    relate(vm, args, |a, b| select(a, b, true).is_empty())
 }

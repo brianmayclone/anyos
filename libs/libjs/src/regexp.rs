@@ -171,9 +171,9 @@ impl RegexFlags {
 /// A match result.
 #[derive(Debug, Clone)]
 pub struct Match {
-    /// Overall match start index (char offset).
+    /// Overall match start index in UTF-16 code units.
     pub start: usize,
-    /// Overall match end index (char offset, exclusive).
+    /// Overall match end index in UTF-16 code units, exclusive.
     pub end: usize,
     /// Captured groups (index 0 = full match, 1.. = groups).
     pub groups: Vec<Option<(usize, usize)>>,
@@ -182,29 +182,47 @@ pub struct Match {
 }
 
 impl Match {
-    pub fn full_match<'a>(&self, input: &'a str) -> &'a str {
-        let start = char_to_byte(input, self.start);
-        let end = char_to_byte(input, self.end);
-        &input[start..end]
+    pub fn full_match(&self, input: &str) -> String {
+        crate::units::slice(input, self.start, self.end)
     }
 
-    pub fn group<'a>(&self, index: usize, input: &'a str) -> Option<&'a str> {
-        if index >= self.groups.len() {
-            return None;
-        }
-        self.groups[index].map(|(s, e)| {
-            let start = char_to_byte(input, s);
-            let end = char_to_byte(input, e);
-            &input[start..end]
-        })
+    pub fn group(&self, index: usize, input: &str) -> Option<String> {
+        let (start, end) = (*self.groups.get(index)?)?;
+        Some(crate::units::slice(input, start, end))
     }
 }
 
-pub fn char_to_byte(s: &str, char_idx: usize) -> usize {
-    s.char_indices()
-        .nth(char_idx)
-        .map(|(i, _)| i)
-        .unwrap_or(s.len())
+/// Matching steps over code points with the u flag, otherwise code units.
+fn subject(input: &str, unicode: bool) -> Vec<char> {
+    if unicode { input.chars().collect() } else { crate::units::unit_vec(input) }
+}
+
+/// Code unit offset of every matcher position. None when they coincide.
+fn unit_offsets(chars: &[char], unicode: bool) -> Option<Vec<usize>> {
+    let wide = |c: char| c as u32 >= 0x1_0000 && crate::units::lone(c).is_none();
+    if !unicode || !chars.iter().any(|&c| wide(c)) {
+        return None;
+    }
+    let mut offsets = Vec::with_capacity(chars.len() + 1);
+    let mut offset = 0;
+    for &c in chars {
+        offsets.push(offset);
+        offset += if wide(c) { 2 } else { 1 };
+    }
+    offsets.push(offset);
+    Some(offsets)
+}
+
+fn to_units(mut found: Match, offsets: Option<&[usize]>) -> Match {
+    if let Some(offsets) = offsets {
+        found.start = offsets[found.start];
+        found.end = offsets[found.end];
+        for (start, end) in found.groups.iter_mut().flatten() {
+            *start = offsets[*start];
+            *end = offsets[*end];
+        }
+    }
+    found
 }
 
 // ── Parser ──
@@ -221,7 +239,7 @@ struct RegexParser<'a> {
 impl<'a> RegexParser<'a> {
     fn new(pattern: &'a str, flags: RegexFlags) -> Self {
         RegexParser {
-            chars: pattern.chars().collect(),
+            chars: subject(pattern, flags.unicode),
             pos: 0,
             flags,
             group_count: 0,
@@ -439,7 +457,7 @@ impl<'a> RegexParser<'a> {
                 let h = self.advance().unwrap_or('0');
                 let l = self.advance().unwrap_or('0');
                 let val = hex_val(h) * 16 + hex_val(l);
-                Node::Literal(char::from_u32(val).unwrap_or('\u{FFFD}'))
+                Node::Literal(crate::units::point_char(val).unwrap_or('\u{FFFD}'))
             }
             'u' => {
                 // \uHHHH or \u{HHHH}
@@ -453,14 +471,14 @@ impl<'a> RegexParser<'a> {
                         val = val * 16 + hex_val(d);
                         self.advance();
                     }
-                    Node::Literal(char::from_u32(val).unwrap_or('\u{FFFD}'))
+                    Node::Literal(crate::units::point_char(val).unwrap_or('\u{FFFD}'))
                 } else {
                     let mut val = 0u32;
                     for _ in 0..4 {
                         let d = self.advance().unwrap_or('0');
                         val = val * 16 + hex_val(d);
                     }
-                    Node::Literal(char::from_u32(val).unwrap_or('\u{FFFD}'))
+                    Node::Literal(crate::units::point_char(val).unwrap_or('\u{FFFD}'))
                 }
             }
             _ => {
@@ -546,7 +564,7 @@ impl<'a> RegexParser<'a> {
                     let h = self.advance().unwrap_or('0');
                     let l = self.advance().unwrap_or('0');
                     let val = hex_val(h) * 16 + hex_val(l);
-                    char::from_u32(val).unwrap_or('\u{FFFD}')
+                    crate::units::point_char(val).unwrap_or('\u{FFFD}')
                 }
                 'u' => {
                     if self.eat('{') {
@@ -559,14 +577,14 @@ impl<'a> RegexParser<'a> {
                             val = val * 16 + hex_val(d);
                             self.advance();
                         }
-                        char::from_u32(val).unwrap_or('\u{FFFD}')
+                        crate::units::point_char(val).unwrap_or('\u{FFFD}')
                     } else {
                         let mut val = 0u32;
                         for _ in 0..4 {
                             let d = self.advance().unwrap_or('0');
                             val = val * 16 + hex_val(d);
                         }
-                        char::from_u32(val).unwrap_or('\u{FFFD}')
+                        crate::units::point_char(val).unwrap_or('\u{FFFD}')
                     }
                 }
                 _ => ch,
@@ -1124,6 +1142,10 @@ impl Regex {
         })
     }
 
+    pub(crate) fn subject(&self, input: &str) -> Vec<char> {
+        subject(input, self.flags.unicode)
+    }
+
     /// Test if the pattern matches anywhere in the input string.
     pub fn test(&self, input: &str, start_index: usize) -> bool {
         self.exec(input, start_index).is_some()
@@ -1131,9 +1153,14 @@ impl Regex {
 
     /// Execute the regex against the input, returning the first match from `start_index`.
     pub fn exec(&self, input: &str, start_index: usize) -> Option<Match> {
-        let chars: Vec<char> = input.chars().collect();
+        let chars = subject(input, self.flags.unicode);
+        let offsets = unit_offsets(&chars, self.flags.unicode);
         let len = chars.len();
-
+        let start_index = match &offsets {
+            // An index inside a pair starts at that pair.
+            Some(map) if start_index <= map[len] => map.partition_point(|&at| at <= start_index) - 1,
+            _ => start_index,
+        };
         if start_index > len {
             return None;
         }
@@ -1144,7 +1171,7 @@ impl Regex {
                 break;
             }
             if let Some(m) = self.try_match_at(&mut state, i) {
-                return Some(m);
+                return Some(to_units(m, offsets.as_deref()));
             }
         }
         None
@@ -1189,7 +1216,8 @@ impl Regex {
 
     /// Find all non-overlapping matches (for global flag).
     pub fn exec_all(&self, input: &str) -> Vec<Match> {
-        let chars: Vec<char> = input.chars().collect();
+        let chars = subject(input, self.flags.unicode);
+        let offsets = unit_offsets(&chars, self.flags.unicode);
         let len = chars.len();
         let mut results = Vec::new();
         let mut pos = 0;
@@ -1198,7 +1226,7 @@ impl Regex {
         while pos <= len && state.remaining > 0 {
             if let Some(m) = self.try_match_at(&mut state, pos) {
                 let next = if m.end == m.start { m.end + 1 } else { m.end };
-                results.push(m);
+                results.push(to_units(m, offsets.as_deref()));
                 pos = next;
             } else {
                 pos += 1;

@@ -1730,7 +1730,7 @@ impl Vm {
             proto.borrow_mut().prototype = Some(self.object_proto.clone());
             proto
                 .borrow_mut()
-                .set(String::from("constructor"), ctor.clone());
+                .set_hidden(String::from("constructor"), ctor.clone());
             native_date::install_date_instance_methods(&mut proto.borrow_mut());
             ctor.set_property(String::from("prototype"), JsValue::Object(proto));
             ctor.set_property(String::from("now"), native_fn("now", native_date::date_now));
@@ -1821,8 +1821,7 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => return JsValue::Undefined,
     };
 
-    let tokens = crate::lexer::Lexer::tokenize(&src);
-    let mut parser = crate::parser::Parser::new(tokens);
+    let mut parser = crate::parser::Parser::from_source(&src);
     let program = parser.parse_program();
     if !parser.errors.is_empty() {
         let err = vm.make_syntax_error(&parser.errors[0]);
@@ -1843,7 +1842,7 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// pending microtasks. Errors are reported to the host, not thrown by the
 /// DOM insertion method. Script code does not inherit caller strictness.
 pub fn run_inserted_script(vm: &mut Vm, src: &str) -> Result<(), String> {
-    let mut parser = crate::parser::Parser::new(crate::lexer::Lexer::tokenize(src));
+    let mut parser = crate::parser::Parser::from_source(src);
     let program = parser.parse_program();
     if let Some(message) = parser.errors.first() {
         return Err(message.clone());
@@ -2086,8 +2085,7 @@ fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsV
         vm.set_global("__exports__", module_exports);
 
         // Compile the module source.
-        let tokens = crate::lexer::Lexer::tokenize(source.as_str());
-        let mut parser = crate::parser::Parser::new(tokens);
+        let mut parser = crate::parser::Parser::from_source(source.as_str());
         let program = parser.parse_program();
         if !parser.errors.is_empty() {
             #[cfg(feature = "host")]
@@ -2330,6 +2328,14 @@ fn iterator_next(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
     if let JsValue::Object(obj) = &this {
         let mut o = obj.borrow_mut();
+        if let Some(crate::collection::Slot::Cursor(cursor)) = &mut o.collection {
+            let value = cursor.step();
+            let result = JsValue::new_object();
+            let done = value.is_none();
+            result.set_property(alloc::string::String::from("value"), value.unwrap_or(JsValue::Undefined));
+            result.set_property(alloc::string::String::from("done"), JsValue::Bool(done));
+            return result;
+        }
         let index = o.get("__index__").to_number() as usize;
         let items = o.get("__items__");
         if let JsValue::Array(arr) = &items {

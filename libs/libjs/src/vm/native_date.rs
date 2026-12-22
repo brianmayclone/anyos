@@ -1,5 +1,6 @@
-//! Date object — simplified, epoch-based.
+//! Date objects (ES2023 §21.4) and the parser for date strings.
 //!
+//! Local time is UTC: the system has no time zone setting.
 //! Date.now() and the Date constructor use wall time. Embedders may supply
 //! a deterministic native __date_now callback, e.g. for replay tests.
 
@@ -8,362 +9,149 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use core::cell::RefCell;
 
-use super::{native_fn, Vm};
+use super::native_math::{floor_f64, trunc_f64};
+use super::native_string::arg_to_number_checked;
+use super::{native_fn_with_length, native_symbol, Vm};
 use crate::value::*;
 
-// ═══════════════════════════════════════════════════════════
-// Date constructor
-// ═══════════════════════════════════════════════════════════
+const DATE_TAG: &str = "__date__";
+const MS_PER_DAY: f64 = 86_400_000.0;
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-/// `new Date()` / `new Date(ms)` / `Date()`
+/// `new Date(...)`. A plain call returns the current time as text.
 pub fn ctor_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !vm.is_in_constructor_call() {
         return JsValue::String(format_date_string(date_now_ms(vm)));
     }
-
-    let ms = if args.is_empty() {
-        // Try to get time from environment
-        date_now_ms(vm)
-    } else if args.len() == 1 {
-        match &args[0] {
-            JsValue::Number(n) => *n,
-            JsValue::String(s) => parse_date_string(s),
-            _ => f64::NAN,
+    let ms = match args {
+        [] => date_now_ms(vm),
+        [value] => {
+            let own = match value {
+                JsValue::Object(date) if is_date(date) => Some(date.borrow().get("__ms").to_number()),
+                _ => None,
+            };
+            if let Some(ms) = own {
+                ms
+            } else {
+                let value = if value.is_object() || value.is_array() || value.is_function() {
+                    let primitive = vm.to_primitive_for_op(value.clone(), "default");
+                    if vm.pending_exception.is_some() {
+                        return JsValue::Undefined;
+                    }
+                    primitive
+                } else {
+                    value.clone()
+                };
+                match &value {
+                    JsValue::String(text) if !super::is_symbol_value(&value) => parse_date_string(text),
+                    _ => match arg_to_number_checked(vm, &value) {
+                        Some(number) => time_clip(number),
+                        None => return JsValue::Undefined,
+                    },
+                }
+            }
         }
-    } else {
-        // Date(year, month, day, hours, minutes, seconds, ms)
-        let year = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-        let month = args.get(1).map(|v| v.to_number()).unwrap_or(0.0);
-        let day = args.get(2).map(|v| v.to_number()).unwrap_or(1.0);
-        let hours = args.get(3).map(|v| v.to_number()).unwrap_or(0.0);
-        let minutes = args.get(4).map(|v| v.to_number()).unwrap_or(0.0);
-        let seconds = args.get(5).map(|v| v.to_number()).unwrap_or(0.0);
-        let ms = args.get(6).map(|v| v.to_number()).unwrap_or(0.0);
-        // Simplified: compute epoch ms from components
-        let y = if year >= 0.0 && year < 100.0 {
-            year + 1900.0
-        } else {
-            year
-        };
-        compute_epoch_ms(y, month, day, hours, minutes, seconds, ms)
+        _ => match time_from_args(vm, args) {
+            Some(ms) => ms,
+            None => return JsValue::Undefined,
+        },
     };
 
-    let mut obj = JsObject::new();
-    let date_proto = match vm.globals.borrow().get("Date") {
-        JsValue::Function(f) => match f.borrow().own_props.get("prototype") {
-            Some(JsValue::Object(proto)) => Some(proto.clone()),
-            _ => None,
-        },
-        _ => None,
+    // `this` carries the prototype of the actual constructor (subclasses).
+    let object = match &vm.current_this {
+        JsValue::Object(this) => this.clone(),
+        _ => Rc::new(RefCell::new(JsObject::new())),
     };
-    obj.prototype = date_proto.or_else(|| Some(vm.object_proto.clone()));
-    obj.internal_tag = Some(String::from("__date__"));
-    obj.set(String::from("__ms"), JsValue::Number(ms));
-    // Install methods
-    obj.set(String::from("getTime"), native_fn("getTime", date_get_time));
-    obj.set(String::from("valueOf"), native_fn("valueOf", date_get_time));
-    obj.set(
-        String::from("getFullYear"),
-        native_fn("getFullYear", date_get_full_year),
-    );
-    obj.set(
-        String::from("getUTCFullYear"),
-        native_fn("getUTCFullYear", date_get_full_year),
-    );
-    obj.set(
-        String::from("getMonth"),
-        native_fn("getMonth", date_get_month),
-    );
-    obj.set(
-        String::from("getUTCMonth"),
-        native_fn("getUTCMonth", date_get_month),
-    );
-    obj.set(String::from("getDate"), native_fn("getDate", date_get_date));
-    obj.set(
-        String::from("getUTCDate"),
-        native_fn("getUTCDate", date_get_date),
-    );
-    obj.set(String::from("getDay"), native_fn("getDay", date_get_day));
-    obj.set(
-        String::from("getUTCDay"),
-        native_fn("getUTCDay", date_get_day),
-    );
-    obj.set(
-        String::from("getHours"),
-        native_fn("getHours", date_get_hours),
-    );
-    obj.set(
-        String::from("getUTCHours"),
-        native_fn("getUTCHours", date_get_hours),
-    );
-    obj.set(
-        String::from("getMinutes"),
-        native_fn("getMinutes", date_get_minutes),
-    );
-    obj.set(
-        String::from("getUTCMinutes"),
-        native_fn("getUTCMinutes", date_get_minutes),
-    );
-    obj.set(
-        String::from("getSeconds"),
-        native_fn("getSeconds", date_get_seconds),
-    );
-    obj.set(
-        String::from("getUTCSeconds"),
-        native_fn("getUTCSeconds", date_get_seconds),
-    );
-    obj.set(
-        String::from("getMilliseconds"),
-        native_fn("getMilliseconds", date_get_milliseconds),
-    );
-    obj.set(
-        String::from("getUTCMilliseconds"),
-        native_fn("getUTCMilliseconds", date_get_milliseconds),
-    );
-    obj.set(String::from("setTime"), native_fn("setTime", date_set_time));
-    obj.set(
-        String::from("setFullYear"),
-        native_fn("setFullYear", date_set_full_year),
-    );
-    obj.set(
-        String::from("setUTCFullYear"),
-        native_fn("setUTCFullYear", date_set_full_year),
-    );
-    obj.set(
-        String::from("setMonth"),
-        native_fn("setMonth", date_set_month),
-    );
-    obj.set(
-        String::from("setUTCMonth"),
-        native_fn("setUTCMonth", date_set_month),
-    );
-    obj.set(String::from("setDate"), native_fn("setDate", date_set_date));
-    obj.set(
-        String::from("setUTCDate"),
-        native_fn("setUTCDate", date_set_date),
-    );
-    obj.set(
-        String::from("setHours"),
-        native_fn("setHours", date_set_hours),
-    );
-    obj.set(
-        String::from("setUTCHours"),
-        native_fn("setUTCHours", date_set_hours),
-    );
-    obj.set(
-        String::from("setMinutes"),
-        native_fn("setMinutes", date_set_minutes),
-    );
-    obj.set(
-        String::from("setUTCMinutes"),
-        native_fn("setUTCMinutes", date_set_minutes),
-    );
-    obj.set(
-        String::from("setSeconds"),
-        native_fn("setSeconds", date_set_seconds),
-    );
-    obj.set(
-        String::from("setUTCSeconds"),
-        native_fn("setUTCSeconds", date_set_seconds),
-    );
-    obj.set(
-        String::from("setMilliseconds"),
-        native_fn("setMilliseconds", date_set_milliseconds),
-    );
-    obj.set(
-        String::from("setUTCMilliseconds"),
-        native_fn("setUTCMilliseconds", date_set_milliseconds),
-    );
-    obj.set(
-        String::from("getTimezoneOffset"),
-        native_fn("getTimezoneOffset", date_get_timezone_offset),
-    );
-    obj.set(
-        String::from("toISOString"),
-        native_fn("toISOString", date_to_iso_string),
-    );
-    obj.set(
-        String::from("toJSON"),
-        native_fn("toJSON", date_to_iso_string),
-    );
-    obj.set(
-        String::from("toString"),
-        native_fn("toString", date_to_string),
-    );
-    obj.set(
-        String::from("toUTCString"),
-        native_fn("toUTCString", date_to_string),
-    );
-    obj.set(
-        String::from("toGMTString"),
-        native_fn("toGMTString", date_to_string),
-    );
-    obj.set(
-        String::from("toLocaleDateString"),
-        native_fn("toLocaleDateString", date_to_string),
-    );
-    obj.set(
-        String::from("toLocaleTimeString"),
-        native_fn("toLocaleTimeString", date_to_string),
-    );
-    obj.set(
-        String::from("toLocaleString"),
-        native_fn("toLocaleString", date_to_string),
-    );
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    {
+        let mut date = object.borrow_mut();
+        if date.prototype.is_none() {
+            if let JsValue::Function(ctor) = vm.globals.borrow().get("Date") {
+                if let Some(JsValue::Object(proto)) = ctor.borrow().own_props.get("prototype") {
+                    date.prototype = Some(proto.clone());
+                }
+            }
+        }
+        date.internal_tag = Some(String::from(DATE_TAG));
+        date.set_hidden(String::from("__ms"), JsValue::Number(ms));
+    }
+    JsValue::Object(object)
+}
+
+/// Year, month and optional further components, as in the constructor and Date.UTC.
+fn time_from_args(vm: &mut Vm, args: &[JsValue]) -> Option<f64> {
+    let mut parts = [f64::NAN, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+    for (part, value) in parts.iter_mut().zip(args) {
+        *part = arg_to_number_checked(vm, value)?;
+    }
+    let year = trunc_f64(parts[0]);
+    if (0.0..=99.0).contains(&year) {
+        parts[0] = 1900.0 + year;
+    }
+    let [year, month, day, hours, minutes, seconds, ms] = parts;
+    Some(time_clip(compute_epoch_ms(year, month, day, hours, minutes, seconds, ms)))
 }
 
 pub fn install_date_instance_methods(obj: &mut JsObject) {
-    obj.set(String::from("getTime"), native_fn("getTime", date_get_time));
-    obj.set(String::from("valueOf"), native_fn("valueOf", date_get_time));
-    obj.set(
-        String::from("getFullYear"),
-        native_fn("getFullYear", date_get_full_year),
-    );
-    obj.set(
-        String::from("getUTCFullYear"),
-        native_fn("getUTCFullYear", date_get_full_year),
-    );
-    obj.set(
-        String::from("getMonth"),
-        native_fn("getMonth", date_get_month),
-    );
-    obj.set(
-        String::from("getUTCMonth"),
-        native_fn("getUTCMonth", date_get_month),
-    );
-    obj.set(String::from("getDate"), native_fn("getDate", date_get_date));
-    obj.set(
-        String::from("getUTCDate"),
-        native_fn("getUTCDate", date_get_date),
-    );
-    obj.set(String::from("getDay"), native_fn("getDay", date_get_day));
-    obj.set(
-        String::from("getUTCDay"),
-        native_fn("getUTCDay", date_get_day),
-    );
-    obj.set(
-        String::from("getHours"),
-        native_fn("getHours", date_get_hours),
-    );
-    obj.set(
-        String::from("getUTCHours"),
-        native_fn("getUTCHours", date_get_hours),
-    );
-    obj.set(
-        String::from("getMinutes"),
-        native_fn("getMinutes", date_get_minutes),
-    );
-    obj.set(
-        String::from("getUTCMinutes"),
-        native_fn("getUTCMinutes", date_get_minutes),
-    );
-    obj.set(
-        String::from("getSeconds"),
-        native_fn("getSeconds", date_get_seconds),
-    );
-    obj.set(
-        String::from("getUTCSeconds"),
-        native_fn("getUTCSeconds", date_get_seconds),
-    );
-    obj.set(
-        String::from("getMilliseconds"),
-        native_fn("getMilliseconds", date_get_milliseconds),
-    );
-    obj.set(
-        String::from("getUTCMilliseconds"),
-        native_fn("getUTCMilliseconds", date_get_milliseconds),
-    );
-    obj.set(String::from("setTime"), native_fn("setTime", date_set_time));
-    obj.set(
-        String::from("setFullYear"),
-        native_fn("setFullYear", date_set_full_year),
-    );
-    obj.set(
-        String::from("setUTCFullYear"),
-        native_fn("setUTCFullYear", date_set_full_year),
-    );
-    obj.set(
-        String::from("setMonth"),
-        native_fn("setMonth", date_set_month),
-    );
-    obj.set(
-        String::from("setUTCMonth"),
-        native_fn("setUTCMonth", date_set_month),
-    );
-    obj.set(String::from("setDate"), native_fn("setDate", date_set_date));
-    obj.set(
-        String::from("setUTCDate"),
-        native_fn("setUTCDate", date_set_date),
-    );
-    obj.set(
-        String::from("setHours"),
-        native_fn("setHours", date_set_hours),
-    );
-    obj.set(
-        String::from("setUTCHours"),
-        native_fn("setUTCHours", date_set_hours),
-    );
-    obj.set(
-        String::from("setMinutes"),
-        native_fn("setMinutes", date_set_minutes),
-    );
-    obj.set(
-        String::from("setUTCMinutes"),
-        native_fn("setUTCMinutes", date_set_minutes),
-    );
-    obj.set(
-        String::from("setSeconds"),
-        native_fn("setSeconds", date_set_seconds),
-    );
-    obj.set(
-        String::from("setUTCSeconds"),
-        native_fn("setUTCSeconds", date_set_seconds),
-    );
-    obj.set(
-        String::from("setMilliseconds"),
-        native_fn("setMilliseconds", date_set_milliseconds),
-    );
-    obj.set(
-        String::from("setUTCMilliseconds"),
-        native_fn("setUTCMilliseconds", date_set_milliseconds),
-    );
-    obj.set(
-        String::from("getTimezoneOffset"),
-        native_fn("getTimezoneOffset", date_get_timezone_offset),
-    );
-    obj.set(
-        String::from("toISOString"),
-        native_fn("toISOString", date_to_iso_string),
-    );
-    obj.set(
-        String::from("toJSON"),
-        native_fn("toJSON", date_to_iso_string),
-    );
-    obj.set(
-        String::from("toString"),
-        native_fn("toString", date_to_string),
-    );
-    obj.set(
-        String::from("toUTCString"),
-        native_fn("toUTCString", date_to_string),
-    );
-    obj.set(
-        String::from("toGMTString"),
-        native_fn("toGMTString", date_to_string),
-    );
-    obj.set(
-        String::from("toLocaleDateString"),
-        native_fn("toLocaleDateString", date_to_string),
-    );
-    obj.set(
-        String::from("toLocaleTimeString"),
-        native_fn("toLocaleTimeString", date_to_string),
-    );
-    obj.set(
-        String::from("toLocaleString"),
-        native_fn("toLocaleString", date_to_string),
-    );
+    let methods: &[(&str, fn(&mut Vm, &[JsValue]) -> JsValue, usize)] = &[
+        ("getTime", date_get_time, 0),
+        ("valueOf", date_get_time, 0),
+        ("getFullYear", date_get_full_year, 0),
+        ("getUTCFullYear", date_get_full_year, 0),
+        ("getYear", date_get_year, 0),
+        ("getMonth", date_get_month, 0),
+        ("getUTCMonth", date_get_month, 0),
+        ("getDate", date_get_date, 0),
+        ("getUTCDate", date_get_date, 0),
+        ("getDay", date_get_day, 0),
+        ("getUTCDay", date_get_day, 0),
+        ("getHours", date_get_hours, 0),
+        ("getUTCHours", date_get_hours, 0),
+        ("getMinutes", date_get_minutes, 0),
+        ("getUTCMinutes", date_get_minutes, 0),
+        ("getSeconds", date_get_seconds, 0),
+        ("getUTCSeconds", date_get_seconds, 0),
+        ("getMilliseconds", date_get_milliseconds, 0),
+        ("getUTCMilliseconds", date_get_milliseconds, 0),
+        ("getTimezoneOffset", date_get_timezone_offset, 0),
+        ("setTime", date_set_time, 1),
+        ("setFullYear", date_set_full_year, 3),
+        ("setUTCFullYear", date_set_full_year, 3),
+        ("setMonth", date_set_month, 2),
+        ("setUTCMonth", date_set_month, 2),
+        ("setDate", date_set_date, 1),
+        ("setUTCDate", date_set_date, 1),
+        ("setHours", date_set_hours, 4),
+        ("setUTCHours", date_set_hours, 4),
+        ("setMinutes", date_set_minutes, 3),
+        ("setUTCMinutes", date_set_minutes, 3),
+        ("setSeconds", date_set_seconds, 2),
+        ("setUTCSeconds", date_set_seconds, 2),
+        ("setMilliseconds", date_set_milliseconds, 1),
+        ("setUTCMilliseconds", date_set_milliseconds, 1),
+        ("toISOString", date_to_iso_string, 0),
+        ("toJSON", date_to_json, 1),
+        ("toString", date_to_string, 0),
+        ("toDateString", date_to_date_string, 0),
+        ("toTimeString", date_to_time_string, 0),
+        ("toUTCString", date_to_utc_string, 0),
+        ("toGMTString", date_to_utc_string, 0),
+        ("toLocaleString", date_to_locale_string, 0),
+        ("toLocaleDateString", date_to_locale_date_string, 0),
+        ("toLocaleTimeString", date_to_locale_time_string, 0),
+    ];
+    for &(name, function, length) in methods {
+        obj.set_hidden(String::from(name), native_fn_with_length(name, function, length));
+    }
+    let mut convert = Property::hidden(native_fn_with_length(
+        "[Symbol.toPrimitive]",
+        date_to_primitive,
+        1,
+    ));
+    convert.writable = false;
+    obj.define_descriptor(String::from(native_symbol::WELL_KNOWN_TO_PRIMITIVE), convert);
 }
 
 /// `Date.now()` — returns ms since epoch.
@@ -372,308 +160,343 @@ pub fn date_now(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 /// `Date.parse(string)` — parse a date string.
-pub fn date_parse(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::Number(parse_date_string(&s))
+pub fn date_parse(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = args.first().unwrap_or(&JsValue::Undefined);
+    match super::native_string::arg_to_string_checked(vm, value) {
+        Some(text) => JsValue::Number(parse_date_string(&text)),
+        None => JsValue::Undefined,
+    }
+}
+
+/// `Date.UTC(year, month, ...)` — static method
+pub fn date_utc(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    time_from_args(vm, args).map_or(JsValue::Undefined, JsValue::Number)
 }
 
 // ═══════════════════════════════════════════════════════════
 // Instance methods
 // ═══════════════════════════════════════════════════════════
 
-fn get_ms(vm: &Vm) -> f64 {
-    if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        if let Some(p) = o.properties.get("__ms") {
-            return p.value.to_number();
+fn is_date(object: &Rc<RefCell<JsObject>>) -> bool {
+    object.borrow().internal_tag.as_deref() == Some(DATE_TAG)
+}
+
+/// The time value of a Date receiver, otherwise a TypeError is pending.
+fn this_time(vm: &mut Vm) -> Option<f64> {
+    if let JsValue::Object(object) = &vm.current_this {
+        if is_date(object) {
+            return Some(object.borrow().get("__ms").to_number());
         }
     }
-    f64::NAN
+    let error = vm.make_type_error("this is not a Date object.");
+    vm.throw_native(error);
+    None
 }
 
 /// Decompose epoch ms into (year, month 0-11, day 1-31, hours, mins, secs, ms).
 pub(super) fn decompose(epoch_ms: f64) -> (i64, u32, u32, u32, u32, u32, u32) {
-    if epoch_ms.is_nan() || epoch_ms.is_infinite() {
+    if !epoch_ms.is_finite() {
         return (1970, 0, 1, 0, 0, 0, 0);
     }
-    let total_ms = epoch_ms as i64;
-    let ms_per_sec: i64 = 1000;
-    let ms_per_min: i64 = 60 * ms_per_sec;
-    let ms_per_hour: i64 = 60 * ms_per_min;
-    let ms_per_day: i64 = 24 * ms_per_hour;
-
-    // Truncating division gives a wrong UTC time of day before the epoch.
-    let time = total_ms.rem_euclid(ms_per_day);
-    let millis = time % ms_per_sec;
-    let secs = time / ms_per_sec % 60;
-    let mins = time / ms_per_min % 60;
-    let hours = time / ms_per_hour;
-    let mut days = total_ms.div_euclid(ms_per_day);
-
-    // Civil date from days since epoch (1970-01-01 = day 0)
-    let mut y: i64 = 1970;
-    loop {
-        let days_in_year = if is_leap(y) { 366 } else { 365 };
-        if days >= days_in_year {
-            days -= days_in_year;
-            y += 1;
-        } else if days < 0 {
-            y -= 1;
-            let diy = if is_leap(y) { 366 } else { 365 };
-            days += diy;
-        } else {
-            break;
-        }
-    }
-
-    let leap = is_leap(y);
-    let month_days: [i64; 12] = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut month = 0u32;
-    for (m, &md) in month_days.iter().enumerate() {
-        if days < md {
-            month = m as u32;
-            break;
-        }
-        days -= md;
-    }
-    let day = days as u32 + 1;
-
+    let total = epoch_ms as i64;
+    let time = total.rem_euclid(86_400_000) as u32;
+    // Gregorian date from the day number, in 400-year cycles starting in March.
+    let day = total.div_euclid(86_400_000) + 719_468;
+    let era = day.div_euclid(146_097);
+    let of_era = day.rem_euclid(146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 2 } else { month - 10 };
     (
-        y,
-        month,
-        day,
-        hours as u32,
-        mins as u32,
-        secs as u32,
-        millis as u32,
+        year + era * 400 + (month < 2) as i64,
+        month as u32,
+        day as u32,
+        time / 3_600_000,
+        time / 60_000 % 60,
+        time / 1000 % 60,
+        time % 1000,
     )
 }
 
-fn is_leap(y: i64) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+fn weekday(ms: f64) -> usize {
+    ((ms as i64).div_euclid(86_400_000) + 4).rem_euclid(7) as usize
+}
+
+fn field(vm: &mut Vm, read: fn(f64) -> f64) -> JsValue {
+    match this_time(vm) {
+        Some(ms) if ms.is_nan() => JsValue::Number(f64::NAN),
+        Some(ms) => JsValue::Number(read(ms)),
+        None => JsValue::Undefined,
+    }
 }
 
 pub fn date_get_time(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::Number(get_ms(vm))
+    field(vm, |ms| ms)
 }
-
 pub fn date_get_full_year(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let (y, ..) = decompose(get_ms(vm));
-    JsValue::Number(y as f64)
+    field(vm, |ms| decompose(ms).0 as f64)
 }
-
+pub fn date_get_year(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    field(vm, |ms| decompose(ms).0 as f64 - 1900.0)
+}
 pub fn date_get_month(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let (_, m, ..) = decompose(get_ms(vm));
-    JsValue::Number(m as f64)
+    field(vm, |ms| decompose(ms).1 as f64)
 }
-
 pub fn date_get_date(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let (_, _, d, ..) = decompose(get_ms(vm));
-    JsValue::Number(d as f64)
+    field(vm, |ms| decompose(ms).2 as f64)
 }
-
 pub fn date_get_day(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let ms = get_ms(vm);
-    if ms.is_nan() {
-        return JsValue::Number(f64::NAN);
-    }
-    // Day 0 (1970-01-01) was Thursday (4)
-    let days = super::native_math::floor_f64(ms / 86_400_000.0) as i64;
-    let day = ((days % 7 + 4) % 7 + 7) % 7;
-    JsValue::Number(day as f64)
+    field(vm, |ms| weekday(ms) as f64)
 }
-
 pub fn date_get_hours(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let (_, _, _, h, ..) = decompose(get_ms(vm));
-    JsValue::Number(h as f64)
+    field(vm, |ms| decompose(ms).3 as f64)
 }
-
 pub fn date_get_minutes(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let (_, _, _, _, m, ..) = decompose(get_ms(vm));
-    JsValue::Number(m as f64)
+    field(vm, |ms| decompose(ms).4 as f64)
 }
-
 pub fn date_get_seconds(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let (_, _, _, _, _, s, _) = decompose(get_ms(vm));
-    JsValue::Number(s as f64)
+    field(vm, |ms| decompose(ms).5 as f64)
 }
-
 pub fn date_get_milliseconds(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let (_, _, _, _, _, _, ms) = decompose(get_ms(vm));
-    JsValue::Number(ms as f64)
+    field(vm, |ms| decompose(ms).6 as f64)
+}
+pub fn date_get_timezone_offset(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    field(vm, |_| 0.0)
 }
 
-pub fn date_set_time(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let ms = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    set_ms(vm, ms);
+/// Replace consecutive components, starting at `first` (0 = year). The first
+/// argument is required, further ones keep the current component when absent.
+fn set_fields(vm: &mut Vm, args: &[JsValue], first: usize, count: usize) -> JsValue {
+    let Some(ms) = this_time(vm) else { return JsValue::Undefined };
+    let (year, month, day, hours, minutes, seconds, millis) =
+        decompose(if ms.is_nan() { 0.0 } else { ms });
+    let mut parts = [
+        year as f64, month as f64, day as f64, hours as f64, minutes as f64, seconds as f64,
+        millis as f64,
+    ];
+    let given = args.len().clamp(1, count);
+    for index in 0..given {
+        let Some(number) = arg_to_number_checked(vm, args.get(index).unwrap_or(&JsValue::Undefined))
+        else {
+            return JsValue::Undefined;
+        };
+        parts[first + index] = number;
+    }
+    // Only setFullYear revives an invalid date.
+    let ms = if ms.is_nan() && first != 0 {
+        f64::NAN
+    } else {
+        let [year, month, day, hours, minutes, seconds, millis] = parts;
+        time_clip(compute_epoch_ms(year, month, day, hours, minutes, seconds, millis))
+    };
+    set_time(vm, ms)
+}
+
+fn set_time(vm: &mut Vm, ms: f64) -> JsValue {
+    if let JsValue::Object(object) = &vm.current_this {
+        object.borrow_mut().set_hidden(String::from("__ms"), JsValue::Number(ms));
+    }
     JsValue::Number(ms)
 }
 
-pub fn date_set_full_year(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cur = get_ms(vm);
-    let (_, mo, d, h, mi, s, ms) = decompose(cur);
-    let year = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let month = args.get(1).map(|v| v.to_number()).unwrap_or(mo as f64);
-    let day = args.get(2).map(|v| v.to_number()).unwrap_or(d as f64);
-    let new_ms = compute_epoch_ms(year, month, day, h as f64, mi as f64, s as f64, ms as f64);
-    set_ms(vm, new_ms);
-    JsValue::Number(new_ms)
-}
-
-pub fn date_set_month(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cur = get_ms(vm);
-    let (y, _, d, h, mi, s, ms) = decompose(cur);
-    let month = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let day = args.get(1).map(|v| v.to_number()).unwrap_or(d as f64);
-    let new_ms = compute_epoch_ms(
-        y as f64, month, day, h as f64, mi as f64, s as f64, ms as f64,
-    );
-    set_ms(vm, new_ms);
-    JsValue::Number(new_ms)
-}
-
-pub fn date_set_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cur = get_ms(vm);
-    let (y, mo, _, h, mi, s, ms) = decompose(cur);
-    let day = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let new_ms = compute_epoch_ms(
-        y as f64, mo as f64, day, h as f64, mi as f64, s as f64, ms as f64,
-    );
-    set_ms(vm, new_ms);
-    JsValue::Number(new_ms)
-}
-
-pub fn date_set_hours(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cur = get_ms(vm);
-    let (y, mo, d, _, mi, s, ms) = decompose(cur);
-    let hours = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let minutes = args.get(1).map(|v| v.to_number()).unwrap_or(mi as f64);
-    let seconds = args.get(2).map(|v| v.to_number()).unwrap_or(s as f64);
-    let millis = args.get(3).map(|v| v.to_number()).unwrap_or(ms as f64);
-    let new_ms = compute_epoch_ms(
-        y as f64, mo as f64, d as f64, hours, minutes, seconds, millis,
-    );
-    set_ms(vm, new_ms);
-    JsValue::Number(new_ms)
-}
-
-pub fn date_set_minutes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cur = get_ms(vm);
-    let (y, mo, d, h, _, s, ms) = decompose(cur);
-    let minutes = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let seconds = args.get(1).map(|v| v.to_number()).unwrap_or(s as f64);
-    let millis = args.get(2).map(|v| v.to_number()).unwrap_or(ms as f64);
-    let new_ms = compute_epoch_ms(
-        y as f64, mo as f64, d as f64, h as f64, minutes, seconds, millis,
-    );
-    set_ms(vm, new_ms);
-    JsValue::Number(new_ms)
-}
-
-pub fn date_set_seconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cur = get_ms(vm);
-    let (y, mo, d, h, mi, _, ms) = decompose(cur);
-    let seconds = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let millis = args.get(1).map(|v| v.to_number()).unwrap_or(ms as f64);
-    let new_ms = compute_epoch_ms(
-        y as f64, mo as f64, d as f64, h as f64, mi as f64, seconds, millis,
-    );
-    set_ms(vm, new_ms);
-    JsValue::Number(new_ms)
-}
-
-pub fn date_set_milliseconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cur = get_ms(vm);
-    let (y, mo, d, h, mi, s, _) = decompose(cur);
-    let millis = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let new_ms = compute_epoch_ms(
-        y as f64, mo as f64, d as f64, h as f64, mi as f64, s as f64, millis,
-    );
-    set_ms(vm, new_ms);
-    JsValue::Number(new_ms)
-}
-
-/// `Date.UTC(year, month, ...)` — static method
-pub fn date_utc(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let year = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
-    let month = args.get(1).map(|v| v.to_number()).unwrap_or(0.0);
-    let day = args.get(2).map(|v| v.to_number()).unwrap_or(1.0);
-    let hours = args.get(3).map(|v| v.to_number()).unwrap_or(0.0);
-    let minutes = args.get(4).map(|v| v.to_number()).unwrap_or(0.0);
-    let seconds = args.get(5).map(|v| v.to_number()).unwrap_or(0.0);
-    let ms = args.get(6).map(|v| v.to_number()).unwrap_or(0.0);
-    JsValue::Number(compute_epoch_ms(
-        year, month, day, hours, minutes, seconds, ms,
-    ))
-}
-
-pub fn date_get_timezone_offset(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    // UTC-only implementation: offset is always 0.
-    JsValue::Number(0.0)
-}
-
-fn set_ms(vm: &mut Vm, ms: f64) {
-    if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow_mut()
-            .set(String::from("__ms"), JsValue::Number(ms));
+pub fn date_set_time(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if this_time(vm).is_none() {
+        return JsValue::Undefined;
+    }
+    match arg_to_number_checked(vm, args.first().unwrap_or(&JsValue::Undefined)) {
+        Some(ms) => set_time(vm, time_clip(ms)),
+        None => JsValue::Undefined,
     }
 }
+pub fn date_set_full_year(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 0, 3)
+}
+pub fn date_set_month(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 1, 2)
+}
+pub fn date_set_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 2, 1)
+}
+pub fn date_set_hours(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 3, 4)
+}
+pub fn date_set_minutes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 4, 3)
+}
+pub fn date_set_seconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 5, 2)
+}
+pub fn date_set_milliseconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 6, 1)
+}
+
+// ═══════════════════════════════════════════════════════════
+// Text
+// ═══════════════════════════════════════════════════════════
 
 pub fn date_to_iso_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let ms_val = get_ms(vm);
-    if ms_val.is_nan() {
-        return JsValue::String(String::from("Invalid Date"));
+    let Some(time) = this_time(vm) else { return JsValue::Undefined };
+    if time.is_nan() {
+        let error = vm.make_range_error("Invalid time value");
+        vm.throw_native(error);
+        return JsValue::Undefined;
     }
-    let (y, mo, d, h, mi, s, ms) = decompose(ms_val);
-    let result = format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        y,
-        mo + 1,
-        d,
-        h,
-        mi,
-        s,
-        ms
-    );
-    JsValue::String(result)
+    let (y, mo, d, h, mi, s, ms) = decompose(time);
+    let year = match y {
+        0..=9999 => format!("{y:04}"),
+        _ => format!("{}{:06}", if y < 0 { '-' } else { '+' }, y.abs()),
+    };
+    JsValue::String(format!("{year}-{:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{ms:03}Z", mo + 1))
+}
+
+/// Generic: calls toISOString of the receiver, invalid dates become null.
+pub fn date_to_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let this = vm.current_this.clone();
+    let primitive = vm.to_primitive_for_op(this.clone(), "number");
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    if matches!(primitive, JsValue::Number(n) if !n.is_finite()) {
+        return JsValue::Null;
+    }
+    let method = vm.get_property_invoking_getter(&this, "toISOString");
+    if !method.is_function() {
+        let error = vm.make_type_error("toISOString is not a function");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    let result = vm.call_value(&method, &[], this);
+    if let Some(error) = vm.last_exception.take() {
+        vm.pending_exception = Some(error);
+    }
+    result
+}
+
+fn text(vm: &mut Vm, write: fn(f64) -> String) -> JsValue {
+    match this_time(vm) {
+        Some(ms) if ms.is_nan() => JsValue::String(String::from("Invalid Date")),
+        Some(ms) => JsValue::String(write(ms)),
+        None => JsValue::Undefined,
+    }
+}
+
+fn year_text(year: i64) -> String {
+    if year < 0 { format!("-{:06}", -year) } else { format!("{year:04}") }
+}
+
+fn date_part(ms: f64) -> String {
+    let (year, month, day, ..) = decompose(ms);
+    format!("{} {} {day:02} {}", DAYS[weekday(ms)], MONTHS[month as usize], year_text(year))
+}
+
+fn time_part(ms: f64) -> String {
+    let (_, _, _, hours, minutes, seconds, _) = decompose(ms);
+    format!("{hours:02}:{minutes:02}:{seconds:02} GMT+0000 (Coordinated Universal Time)")
+}
+
+fn format_date_string(ms: f64) -> String {
+    format!("{} {}", date_part(ms), time_part(ms))
 }
 
 pub fn date_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let ms_val = get_ms(vm);
-    if ms_val.is_nan() {
-        return JsValue::String(String::from("Invalid Date"));
-    }
-    JsValue::String(format_date_string(ms_val))
+    text(vm, format_date_string)
+}
+pub fn date_to_date_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    text(vm, date_part)
+}
+pub fn date_to_time_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    text(vm, time_part)
+}
+pub fn date_to_utc_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    text(vm, |ms| {
+        let (year, month, day, hours, minutes, seconds, _) = decompose(ms);
+        format!(
+            "{}, {day:02} {} {} {hours:02}:{minutes:02}:{seconds:02} GMT",
+            DAYS[weekday(ms)], MONTHS[month as usize], year_text(year)
+        )
+    })
 }
 
-fn format_date_string(ms_val: f64) -> String {
-    let (y, mo, d, h, mi, s, _) = decompose(ms_val);
-    let months = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    let day_of_week = {
-        let total_days = super::native_math::floor_f64(ms_val / 86_400_000.0) as i64;
-        (((total_days % 7 + 4) % 7 + 7) % 7) as usize
+/// Format through Intl.DateTimeFormat with the default fields of the method.
+fn localize(vm: &mut Vm, args: &[JsValue], date: bool, time: bool) -> JsValue {
+    let Some(ms) = this_time(vm) else { return JsValue::Undefined };
+    if ms.is_nan() {
+        return JsValue::String(String::from("Invalid Date"));
+    }
+    let options = JsValue::new_object();
+    let given = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    let mut has_fields = false;
+    for key in vm.own_property_keys(&given) {
+        let value = vm.get_property_invoking_getter(&given, &key);
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
+        }
+        let is_date = matches!(key.as_str(), "weekday" | "year" | "month" | "day" | "dateStyle");
+        let is_time = matches!(key.as_str(), "hour" | "minute" | "second" | "timeStyle"
+            | "dayPeriod" | "fractionalSecondDigits");
+        has_fields |= !value.is_undefined() && (is_date && date || is_time && time);
+        options.set_property(key, value);
+    }
+    if !has_fields {
+        let fields = [("year", date), ("month", date), ("day", date),
+            ("hour", time), ("minute", time), ("second", time)];
+        for (name, _) in fields.into_iter().filter(|(_, wanted)| *wanted) {
+            options.set_property(String::from(name), JsValue::String(String::from("numeric")));
+        }
+    }
+    let formatter = vm.get_global("Intl").get_property("DateTimeFormat");
+    let locale = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let Some(formatter) = vm.construct_value(&formatter, &[locale, options], &formatter) else {
+        return JsValue::Undefined;
     };
-    let result = format!(
-        "{} {} {:02} {} {:02}:{:02}:{:02} GMT",
-        days[day_of_week], months[mo as usize], d, y, h, mi, s
-    );
-    result
+    let format = vm.get_property_invoking_getter(&formatter, "format");
+    vm.call_value(&format, &[JsValue::Number(ms)], formatter)
+}
+
+pub fn date_to_locale_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    localize(vm, args, true, true)
+}
+pub fn date_to_locale_date_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    localize(vm, args, true, false)
+}
+pub fn date_to_locale_time_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    localize(vm, args, false, true)
+}
+
+/// `Date.prototype[Symbol.toPrimitive](hint)`: text unless a number is wanted.
+pub fn date_to_primitive(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let this = vm.current_this.clone();
+    let order = match args.first() {
+        Some(JsValue::String(hint)) if hint == "number" => ["valueOf", "toString"],
+        Some(JsValue::String(hint)) if hint == "string" || hint == "default" => ["toString", "valueOf"],
+        _ => {
+            let error = vm.make_type_error("Invalid hint");
+            vm.throw_native(error);
+            return JsValue::Undefined;
+        }
+    };
+    for name in order {
+        let method = vm.get_property_invoking_getter(&this, name);
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
+        }
+        if method.is_function() {
+            let result = vm.call_value(&method, &[], this.clone());
+            if let Some(error) = vm.last_exception.take() {
+                vm.pending_exception = Some(error);
+            }
+            if vm.pending_exception.is_some()
+                || !(result.is_object() || result.is_array() || result.is_function())
+            {
+                return result;
+            }
+        }
+    }
+    let error = vm.make_type_error("Cannot convert object to primitive value");
+    vm.throw_native(error);
+    JsValue::Undefined
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -737,67 +560,263 @@ fn date_uses_current_epoch_milliseconds() {
     assert!(before > 0.0 && before <= now && now <= constructed && constructed <= wall_clock_ms());
 }
 
-fn parse_date_string(s: &str) -> f64 {
-    // Very simplified ISO 8601 parser: "YYYY-MM-DDTHH:MM:SS.mmmZ"
-    let s = s.trim();
-    if s.is_empty() {
-        return f64::NAN;
-    }
-
-    let bytes = s.as_bytes();
-    let mut parts = [0i64; 7]; // year, month, day, hours, mins, secs, ms
-
-    let mut i = 0;
-    let mut part = 0;
-
-    // Year
-    let neg = i < bytes.len() && bytes[i] == b'-';
-    if neg {
-        i += 1;
-    }
-    while i < bytes.len() && bytes[i] >= b'0' && bytes[i] <= b'9' && part == 0 {
-        parts[0] = parts[0] * 10 + (bytes[i] - b'0') as i64;
-        i += 1;
-    }
-    if neg {
-        parts[0] = -parts[0];
-    }
-
-    // Parse remaining with separators
-    let separators = [b'-', b'-', b'T', b':', b':', b'.'];
-    for (si, &sep) in separators.iter().enumerate() {
-        if i < bytes.len() && bytes[i] == sep {
-            i += 1;
-            part = si + 1;
-            if part >= 7 {
-                break;
-            }
-            while i < bytes.len() && bytes[i] >= b'0' && bytes[i] <= b'9' {
-                parts[part] = parts[part] * 10 + (bytes[i] - b'0') as i64;
-                i += 1;
-            }
-        }
-    }
-
-    // Default month=1, day=1 for missing parts
-    if parts[1] == 0 {
-        parts[1] = 1;
-    }
-    if parts[2] == 0 {
-        parts[2] = 1;
-    }
-
-    compute_epoch_ms(
-        parts[0] as f64,
-        (parts[1] - 1) as f64, // month 0-indexed
-        parts[2] as f64,
-        parts[3] as f64,
-        parts[4] as f64,
-        parts[5] as f64,
-        parts[6] as f64,
-    )
+/// Date.parse: the interchange format of the specification, then the looser
+/// forms every browser accepts, such as RFC 7231 and toString() output.
+fn parse_date_string(text: &str) -> f64 {
+    let text = text.trim();
+    parse_iso(text.as_bytes()).or_else(|| parse_loose(text.as_bytes())).map_or(f64::NAN, time_clip)
 }
 
+struct Scan<'a> {
+    text: &'a [u8],
+    at: usize,
+}
+
+impl Scan<'_> {
+    fn peek(&self) -> u8 {
+        self.text.get(self.at).copied().unwrap_or(0)
+    }
+
+    fn eat(&mut self, byte: u8) -> bool {
+        let found = self.peek() == byte && self.at < self.text.len();
+        self.at += found as usize;
+        found
+    }
+
+    /// Exactly `count` digits.
+    fn fixed(&mut self, count: usize) -> Option<f64> {
+        let digits = self.text.get(self.at..self.at + count)?;
+        if !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        self.at += count;
+        Some(digits.iter().fold(0.0, |value, digit| value * 10.0 + (digit - b'0') as f64))
+    }
+
+    /// Any number of digits, with their count.
+    fn number(&mut self) -> (f64, usize) {
+        let start = self.at;
+        let mut value = 0.0;
+        while self.peek().is_ascii_digit() {
+            value = value * 10.0 + (self.peek() - b'0') as f64;
+            self.at += 1;
+        }
+        (value, self.at - start)
+    }
+
+    /// Digits of a decimal fraction as whole milliseconds.
+    fn fraction(&mut self) -> Option<f64> {
+        let start = self.at;
+        let mut ms = 0.0;
+        let mut unit = 100.0;
+        while self.peek().is_ascii_digit() {
+            if self.at - start < 3 {
+                ms += (self.peek() - b'0') as f64 * unit;
+                unit /= 10.0;
+            }
+            self.at += 1;
+        }
+        (self.at > start).then_some(floor_f64(ms + 0.5))
+    }
+}
+
+/// `YYYY[-MM[-DD]][THH:mm[:ss[.sss]][Z|±HH:mm]]`, also with six-digit years.
+fn parse_iso(text: &[u8]) -> Option<f64> {
+    let mut scan = Scan { text, at: 0 };
+    let year = match scan.peek() {
+        sign @ (b'+' | b'-') => {
+            scan.at += 1;
+            let year = scan.fixed(6)?;
+            if sign == b'-' && year == 0.0 {
+                return None;
+            }
+            if sign == b'-' { -year } else { year }
+        }
+        _ => scan.fixed(4)?,
+    };
+    let (mut month, mut day) = (1.0, 1.0);
+    if scan.eat(b'-') {
+        month = scan.fixed(2)?;
+        if scan.eat(b'-') {
+            day = scan.fixed(2)?;
+        }
+    }
+    let (mut hours, mut minutes, mut seconds, mut ms, mut offset) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    if scan.eat(b'T') || scan.eat(b't') {
+        hours = scan.fixed(2)?;
+        if !scan.eat(b':') {
+            return None;
+        }
+        minutes = scan.fixed(2)?;
+        if scan.eat(b':') {
+            seconds = scan.fixed(2)?;
+            if scan.eat(b'.') {
+                ms = scan.fraction()?;
+            }
+        }
+        match scan.peek() {
+            b'Z' | b'z' => scan.at += 1,
+            sign @ (b'+' | b'-') => {
+                scan.at += 1;
+                let hour = scan.fixed(2)?;
+                if !scan.eat(b':') {
+                    return None;
+                }
+                let minute = scan.fixed(2)?;
+                if hour > 23.0 || minute > 59.0 {
+                    return None;
+                }
+                offset = (hour * 60.0 + minute) * if sign == b'-' { -1.0 } else { 1.0 };
+            }
+            _ => {}
+        }
+    }
+    if scan.at != text.len() {
+        return None;
+    }
+    finish(year, month, day, [hours, minutes, seconds, ms], offset)
+}
+
+fn days_in_month(year: f64, month: f64) -> f64 {
+    let start = |month| compute_epoch_ms(year, month, 1.0, 0.0, 0.0, 0.0, 0.0);
+    (start(month) - start(month - 1.0)) / MS_PER_DAY
+}
+
+fn finish(year: f64, month: f64, day: f64, time: [f64; 4], offset: f64) -> Option<f64> {
+    let [hours, minutes, seconds, ms] = time;
+    let midnight = hours == 24.0 && minutes == 0.0 && seconds == 0.0 && ms == 0.0;
+    if !(1.0..=12.0).contains(&month)
+        || day < 1.0
+        || day > days_in_month(year, month)
+        || (hours > 23.0 && !midnight)
+        || minutes > 59.0
+        || seconds > 59.0
+    {
+        return None;
+    }
+    Some(compute_epoch_ms(year, month - 1.0, day, hours, minutes, seconds, ms) - offset * 60_000.0)
+}
+
+fn parse_loose(text: &[u8]) -> Option<f64> {
+    let mut scan = Scan { text, at: 0 };
+    let mut numbers = [0.0; 3];
+    let mut count = 0;
+    let mut month = None;
+    let mut time: Option<[f64; 4]> = None;
+    let mut afternoon = None;
+    let mut zone: Option<f64> = None;
+    while scan.at < text.len() {
+        let byte = scan.peek();
+        if byte == b'(' {
+            let mut depth = 0;
+            while scan.at < text.len() {
+                match scan.peek() {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                scan.at += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        } else if byte.is_ascii_alphabetic() {
+            let start = scan.at;
+            while scan.peek().is_ascii_alphabetic() {
+                scan.at += 1;
+            }
+            let word = &text[start..scan.at];
+            let is = |name: &str| word.eq_ignore_ascii_case(name.as_bytes());
+            let named = MONTHS.iter().position(|name| {
+                word.len() >= 3 && word[..3].eq_ignore_ascii_case(name.as_bytes())
+            });
+            if let Some(index) = named {
+                month = Some(index as f64 + 1.0);
+            } else if is("AM") || is("PM") {
+                afternoon = Some(is("PM"));
+            } else if is("Z") || is("GMT") || is("UTC") || is("UT") {
+                zone = Some(0.0);
+            } else if let Some(hours) = [("EST", -5.0), ("EDT", -4.0), ("CST", -6.0), ("CDT", -5.0),
+                ("MST", -7.0), ("MDT", -6.0), ("PST", -8.0), ("PDT", -7.0)]
+                .iter().find(|(name, _)| is(name)).map(|(_, hours)| *hours)
+            {
+                zone = Some(hours * 60.0);
+            } else if count > 0 && !is("T") {
+                // Weekdays and other words may only precede the first number.
+                if !DAYS.iter().any(|day| word.len() >= 3 && word[..3].eq_ignore_ascii_case(day.as_bytes())) {
+                    return None;
+                }
+            }
+        } else if matches!(byte, b'+' | b'-')
+            && (time.is_some() || zone.is_some())
+            && text.get(scan.at + 1).is_some_and(u8::is_ascii_digit)
+        {
+            scan.at += 1;
+            let (value, digits) = scan.number();
+            let minutes = if scan.eat(b':') {
+                value * 60.0 + scan.fixed(2)?
+            } else if digits <= 2 {
+                value * 60.0
+            } else {
+                floor_f64(value / 100.0) * 60.0 + value % 100.0
+            };
+            zone = Some(if byte == b'-' { -minutes } else { minutes });
+        } else if byte.is_ascii_digit() {
+            let (value, _) = scan.number();
+            if time.is_none() && scan.eat(b':') {
+                let mut parts = [value, scan.number().0, 0.0, 0.0];
+                if scan.eat(b':') {
+                    parts[2] = scan.number().0;
+                    if scan.eat(b'.') {
+                        parts[3] = scan.fraction()?;
+                    }
+                }
+                time = Some(parts);
+            } else {
+                if count == 3 {
+                    return None;
+                }
+                numbers[count] = value;
+                count += 1;
+            }
+        } else {
+            scan.at += 1;
+        }
+    }
+    let [a, b, c] = numbers;
+    let (year, month, day) = match (month, count) {
+        (Some(month), 1) if a > 31.0 => (a, month, 1.0),
+        (Some(month), 1) => (2001.0, month, a),
+        // The number that cannot be a day is the year.
+        (Some(month), 2) if a > 31.0 => (a, month, b),
+        (Some(month), 2) => (b, month, a),
+        (None, 3) if a > 31.0 => (a, b, c),
+        (None, 3) => (c, a, b),
+        (None, 2) if a <= 31.0 => (2001.0, a, b),
+        (None, 2) => (a, b, 1.0),
+        _ => return None,
+    };
+    let year = match year {
+        y if y < 50.0 => 2000.0 + y,
+        y if y < 100.0 => 1900.0 + y,
+        y => y,
+    };
+    let mut time = time.unwrap_or_default();
+    if let Some(afternoon) = afternoon {
+        if !(1.0..=12.0).contains(&time[0]) {
+            return None;
+        }
+        time[0] = time[0] % 12.0 + if afternoon { 12.0 } else { 0.0 };
+    }
+    finish(year, month, day, time, zone.unwrap_or(0.0))
+}
+
+/// TimeClip (ES2023 §21.4.1.31).
+fn time_clip(ms: f64) -> f64 {
+    if ms.is_nan() || ms.abs() > 8.64e15 { f64::NAN } else { trunc_f64(ms) + 0.0 }
+}
+
+/// MakeDate of MakeDay and MakeTime. Components may be out of range.
 fn compute_epoch_ms(
     year: f64,
     month: f64,
@@ -807,47 +826,22 @@ fn compute_epoch_ms(
     seconds: f64,
     ms: f64,
 ) -> f64 {
-    let y = year as i64;
-    let m = month as i64; // 0-indexed
-
-    // Days from epoch to start of year
-    let mut total_days: i64 = 0;
-    if y >= 1970 {
-        for yr in 1970..y {
-            total_days += if is_leap(yr) { 366 } else { 365 };
-        }
-    } else {
-        for yr in y..1970 {
-            total_days -= if is_leap(yr) { 366 } else { 365 };
-        }
+    let parts = [year, month, day, hours, minutes, seconds, ms];
+    // Beyond this no combination is a valid time, and i64 stays exact.
+    if parts.iter().any(|part| !part.is_finite() || part.abs() > 1e16) || year.abs() > 1e9 || month.abs() > 1e9 {
+        return f64::NAN;
     }
-
-    // Add days for months
-    let leap = is_leap(y);
-    let month_days: [i64; 12] = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    for i in 0..m.min(11) as usize {
-        total_days += month_days[i];
-    }
-    total_days += (day as i64) - 1;
-
-    let total_ms = total_days * 86_400_000
-        + (hours as i64) * 3_600_000
-        + (minutes as i64) * 60_000
-        + (seconds as i64) * 1000
-        + ms as i64;
-
-    total_ms as f64
+    let [year, month, day, hours, minutes, seconds, ms] = parts.map(trunc_f64);
+    let months = year as i64 * 12 + month as i64;
+    // Days before the month, counted from March of year 0.
+    let shifted = months - 2;
+    let (year, month) = (shifted.div_euclid(12), shifted.rem_euclid(12));
+    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400)
+        + (153 * month + 2) / 5
+        - 719_468;
+    (days as f64 + day - 1.0) * MS_PER_DAY
+        + hours * 3_600_000.0
+        + minutes * 60_000.0
+        + seconds * 1000.0
+        + ms
 }

@@ -413,6 +413,8 @@ impl Vm {
         };
         vm.init_prototypes();
         vm.init_globals();
+        // ES2023 §19: properties of the global object are not enumerable.
+        vm.globals.borrow_mut().properties.values_mut().for_each(|p| p.enumerable = false);
         vm.initial_array_shapes = (vm.array_proto.borrow().shape_id, vm.object_proto.borrow().shape_id);
         vm.log_engine("[libjs] VM initialized");
         vm
@@ -1007,7 +1009,16 @@ impl Vm {
     }
 
     pub fn set_global(&mut self, name: &str, value: JsValue) {
-        self.globals.borrow_mut().set(String::from(name), value);
+        let mut globals = self.globals.borrow_mut();
+        // Interface objects are not enumerable (WebIDL §3.7.3).
+        let interface = matches!(value, JsValue::Function(_))
+            && name.starts_with(|c: char| c.is_ascii_uppercase())
+            && !globals.properties.contains_key(name);
+        if interface {
+            globals.set_hidden(String::from(name), value);
+        } else {
+            globals.set(String::from(name), value);
+        }
     }
 
     pub fn get_global(&mut self, name: &str) -> JsValue {
@@ -2175,9 +2186,9 @@ impl Vm {
                     }
 
                     // Perform addition
-                    let result = match (&a_prim, &b_prim) {
+                    let result = match (a_prim, b_prim) {
                         // BigInt + BigInt
-                        (JsValue::BigInt(a), JsValue::BigInt(b)) => JsValue::BigInt(a.add(b)),
+                        (JsValue::BigInt(a), JsValue::BigInt(b)) => JsValue::BigInt(a.add(&b)),
                         // BigInt + Number or Number + BigInt → TypeError
                         (JsValue::BigInt(_), JsValue::Number(_))
                         | (JsValue::Number(_), JsValue::BigInt(_)) => {
@@ -2189,25 +2200,41 @@ impl Vm {
                             }
                             continue;
                         }
-                        (JsValue::String(sa), _) => {
-                            let mut r = sa.clone();
-                            r.push_str(&b_prim.to_js_string());
-                            JsValue::String(r)
+                        (JsValue::String(mut text), JsValue::String(tail)) => {
+                            crate::units::append(&mut text, &tail);
+                            JsValue::String(text)
                         }
-                        (_, JsValue::String(sb)) => {
-                            let mut r = a_prim.to_js_string();
-                            r.push_str(sb);
-                            JsValue::String(r)
+                        (JsValue::String(mut text), tail) => {
+                            text.push_str(&tail.to_js_string());
+                            JsValue::String(text)
                         }
-                        _ => JsValue::Number(a_prim.to_number() + b_prim.to_number()),
+                        (head, JsValue::String(tail)) => {
+                            let mut text = head.to_js_string();
+                            text.push_str(&tail);
+                            JsValue::String(text)
+                        }
+                        (a, b) => JsValue::Number(a.to_number() + b.to_number()),
                     };
                     self.stack.push(result);
                 }
-                Op::Sub => self.binary_num_or_bigint_op(|a, b| a - b, |a, b| a.sub(b)),
-                Op::Mul => self.binary_num_or_bigint_op(|a, b| a * b, |a, b| a.mul(b)),
-                Op::Div => self.binary_num_or_bigint_op(|a, b| a / b, |a, b| a.div(b)),
-                Op::Mod => self.binary_num_or_bigint_op(|a, b| a % b, |a, b| a.rem(b)),
-                Op::Exp => self.binary_num_op(|a, b| native_math::pow_f64(a, b)),
+                Op::Sub | Op::Mul | Op::Div | Op::Mod | Op::Exp | Op::BitAnd | Op::BitOr
+                | Op::BitXor | Op::Shl | Op::Shr | Op::UShr => {
+                    let b = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let a = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let result = match (&a, &b) {
+                        (JsValue::Number(a), JsValue::Number(b)) => Ok(number_op(&op, *a, *b)),
+                        _ => self.numeric_op(&op, a, b),
+                    };
+                    match result {
+                        Ok(value) => self.stack.push(value),
+                        Err(error) => {
+                            if !self.handle_exception(error) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 Op::Neg | Op::Pos | Op::BitNot => {
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
                     if let (Op::Neg, JsValue::BigInt(bi)) = (&op, &a) {
@@ -2227,43 +2254,32 @@ impl Vm {
                     self.stack.push(JsValue::Number(result));
                 }
 
-                // Convert left to right, including valueOf / toString on
-                // objects. Rust's float-to-integer casts saturate, while JS
-                // wraps to 32 bits and interprets >>> as unsigned.
-                Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr | Op::UShr => {
-                    let b = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let lhs = native_math::to_uint32(native_array::to_number_vm(self, &a));
-                    if let Some(exc) = self.pending_exception.take() {
-                        if !self.handle_exception(exc) { return JsValue::Undefined; }
-                        continue;
-                    }
-                    let rhs = native_math::to_uint32(native_array::to_number_vm(self, &b));
-                    if let Some(exc) = self.pending_exception.take() {
-                        if !self.handle_exception(exc) { return JsValue::Undefined; }
-                        continue;
-                    }
-                    let result = match op {
-                        Op::BitAnd => (lhs & rhs) as i32 as f64,
-                        Op::BitOr => (lhs | rhs) as i32 as f64,
-                        Op::BitXor => (lhs ^ rhs) as i32 as f64,
-                        Op::Shl => (lhs << (rhs & 31)) as i32 as f64,
-                        Op::Shr => ((lhs as i32) >> (rhs & 31)) as f64,
-                        _ => (lhs >> (rhs & 31)) as f64,
-                    };
-                    self.stack.push(JsValue::Number(result));
-                }
-
                 // ── Comparison ──
                 Op::Eq => {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.finish_comparison(frame_idx, a.abstract_eq(&b));
+                    match self.loosely_equal(a, b) {
+                        Ok(equal) => self.finish_comparison(frame_idx, equal),
+                        Err(error) => {
+                            if !self.handle_exception(error) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        }
+                    }
                 }
                 Op::Ne => {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.finish_comparison(frame_idx, !a.abstract_eq(&b));
+                    match self.loosely_equal(a, b) {
+                        Ok(equal) => self.finish_comparison(frame_idx, !equal),
+                        Err(error) => {
+                            if !self.handle_exception(error) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        }
+                    }
                 }
                 Op::StrictEq => {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -2275,10 +2291,28 @@ impl Vm {
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
                     self.finish_comparison(frame_idx, !a.strict_eq(&b));
                 }
-                Op::Lt => self.compare_op(|a, b| a < b),
-                Op::Le => self.compare_op(|a, b| a <= b),
-                Op::Gt => self.compare_op(|a, b| a > b),
-                Op::Ge => self.compare_op(|a, b| a >= b),
+                Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let b = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let a = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    match self.compare(a, b) {
+                        Ok(order) => {
+                            // Unordered operands (NaN) make every relation false.
+                            let holds = order.is_some_and(|order| match op {
+                                Op::Lt => order.is_lt(),
+                                Op::Le => order.is_le(),
+                                Op::Gt => order.is_gt(),
+                                _ => order.is_ge(),
+                            });
+                            self.stack.push(JsValue::Bool(holds));
+                        }
+                        Err(error) => {
+                            if !self.handle_exception(error) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        }
+                    }
+                }
 
                 // ── Logical ──
                 Op::Not => {
@@ -3403,19 +3437,13 @@ impl Vm {
                     let Some(key_str) = self.coerce_property_key(key) else {
                         return JsValue::Undefined;
                     };
-                    let result = match &obj {
-                        JsValue::Object(o) => o.borrow().has(&key_str),
-                        JsValue::Array(a) => {
-                            let arr = a.borrow();
-                            if let Some(idx) = try_parse_index(&key_str) {
-                                arr.has(idx)
-                            } else {
-                                key_str == "length" || arr.properties.contains_key(&key_str)
-                            }
+                    let result = self.has_property(&obj, &key_str).unwrap_or(false);
+                    if let Some(error) = self.pending_exception.take() {
+                        if !self.handle_exception(error) {
+                            return JsValue::Undefined;
                         }
-                        JsValue::Function(_) => self.has_property(&obj, &key_str).unwrap_or(false),
-                        _ => false,
-                    };
+                        continue;
+                    }
                     self.stack.push(JsValue::Bool(result));
                 }
                 Op::ToPropertyKey => {
@@ -3746,36 +3774,21 @@ impl Vm {
                     let src = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let tgt = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
                     if let JsValue::Object(tgt_rc) = &tgt {
-                        match &src {
-                            JsValue::Object(src_rc) => {
-                                // Collect property keys and their getters/values.
-                                let props: Vec<(String, Option<JsValue>, JsValue)> = src_rc
-                                    .borrow()
-                                    .properties
-                                    .iter()
-                                    .filter(|(_, p)| p.enumerable)
-                                    .map(|(k, p)| (k.clone(), p.getter.clone(), p.value.clone()))
-                                    .collect();
-                                for (k, getter, val) in props {
-                                    let v = if let Some(ref getter_fn) = getter {
-                                        let r = self.call_value(getter_fn, &[], src.clone());
-                                        if let Some(exc) = self.last_exception.take() {
-                                            self.pending_exception = Some(exc);
-                                        }
-                                        if let Some(exc) = self.pending_exception.take() {
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            continue;
-                                        }
-                                        r
-                                    } else {
-                                        val
-                                    };
-                                    tgt_rc.borrow_mut().set(k, v);
-                                }
+                        let mut copied = Ok(());
+                        for key in self.spread_keys(&src) {
+                            if self.pending_exception.is_some() { break; }
+                            let value = self.get_property_invoking_getter(&src, &key);
+                            if let Some(error) = self.pending_exception.take() {
+                                copied = Err(error);
+                                break;
                             }
-                            _ => {}
+                            tgt_rc.borrow_mut().set(key, value);
+                        }
+                        if let Some(error) = self.pending_exception.take().or(copied.err()) {
+                            if !self.handle_exception(error) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
                         }
                     }
                     // target_object already on top of stack; nothing to push
@@ -3807,10 +3820,10 @@ impl Vm {
                         let mut o = obj_rc.borrow_mut();
                         o.internal_tag = Some(String::from("__arguments__"));
                         o.prototype = Some(self.object_proto.clone());
-                        o.properties.insert(
-                            String::from("length"),
-                            Property::data(JsValue::Number(all.len() as f64)),
-                        );
+                        o.set_hidden(String::from("length"), JsValue::Number(all.len() as f64));
+                        if !self.frames[frame_idx].chunk.strict {
+                            o.set_hidden(String::from("callee"), self.frames[frame_idx].self_ref.clone());
+                        }
                         for (idx, arg) in all.into_iter().enumerate() {
                             o.properties
                                 .insert(alloc::format!("{}", idx), Property::data(arg));
@@ -4028,7 +4041,7 @@ impl Vm {
                         }
                         JsValue::String(s) => {
                             // Spread string characters as indexed properties
-                            for (i, ch) in s.chars().enumerate() {
+                            for (i, ch) in crate::units::unit_vec(s).into_iter().enumerate() {
                                 let key = format!("{}", i);
                                 if !excluded.contains(&key) {
                                     let mut cs = String::new();
@@ -4606,7 +4619,7 @@ impl Vm {
                 false
             }
             JsValue::String(s) => {
-                key == "length" || try_parse_index(key).is_some_and(|idx| idx < s.chars().count())
+                key == "length" || try_parse_index(key).is_some_and(|idx| idx < crate::units::len(s))
             }
             _ => false,
         };
@@ -4644,7 +4657,7 @@ impl Vm {
                 if let Some(prim) = o.borrow().primitive_value.as_deref() {
                     if let JsValue::String(s) = prim {
                         let is_index =
-                            try_parse_index(key).is_some_and(|idx| idx < s.chars().count());
+                            try_parse_index(key).is_some_and(|idx| idx < crate::units::len(s));
                         if key == "length" || is_index {
                             let err = self.make_type_error("Cannot assign to property");
                             self.throw_native(err);
@@ -4766,6 +4779,25 @@ impl Vm {
         true
     }
 
+    /// Own enumerable keys, symbols last, as CopyDataProperties visits them.
+    fn spread_keys(&mut self, source: &JsValue) -> alloc::vec::Vec<alloc::string::String> {
+        match source {
+            JsValue::String(text) if !is_symbol_value(source) => {
+                (0..crate::units::len(text)).map(|i| alloc::format!("{i}")).collect()
+            }
+            JsValue::Object(object)
+                if object.borrow().internal_tag.as_deref() != Some(native_proxy::PROXY_TAG) =>
+            {
+                let object = object.borrow();
+                let mut keys = object.keys();
+                keys.extend(object.own_symbol_keys().into_iter()
+                    .filter(|key| object.properties.get(key).is_some_and(|p| p.enumerable)));
+                keys
+            }
+            _ => self.own_property_keys(source),
+        }
+    }
+
     /// Implements the `?O.[[OwnPropertyKeys]]()` operation, dispatching to
     /// the `ownKeys` proxy trap when applicable. Propagates trap exceptions.
     pub fn own_property_keys(&mut self, obj: &JsValue) -> alloc::vec::Vec<alloc::string::String> {
@@ -4832,7 +4864,7 @@ impl Vm {
             // String exotic objects own length and in-bounds indices.
             // A prototype accessor must run with the original receiver
             // before a following method call evaluates its arguments.
-            if key == "length" || try_parse_index(key).is_some_and(|i| i < text.encode_utf16().count()) {
+            if key == "length" || try_parse_index(key).is_some_and(|i| i < crate::units::len(text)) {
                 return None;
             }
             return self.find_getter(&JsValue::Object(self.string_proto.clone()), key);
@@ -5026,13 +5058,11 @@ impl Vm {
                 if let Some(prim) = &o.primitive_value {
                     if let JsValue::String(s) = prim.as_ref() {
                         if key == "length" {
-                            return JsValue::Number(s.chars().count() as f64);
+                            return JsValue::Number(crate::units::len(s) as f64);
                         }
                         if let Some(idx) = try_parse_index(key) {
-                            if let Some(ch) = s.chars().nth(idx) {
-                                let mut buf = String::new();
-                                buf.push(ch);
-                                return JsValue::String(buf);
+                            if let Some(unit) = crate::units::char_at(s, idx) {
+                                return JsValue::String(unit);
                             }
                             return JsValue::Undefined;
                         }
@@ -5103,14 +5133,12 @@ impl Vm {
                     return native_symbol::symbol_description_from_raw(s);
                 }
                 if key == "length" {
-                    return JsValue::Number(s.encode_utf16().count() as f64);
+                    return JsValue::Number(crate::units::len(s) as f64);
                 }
                 if let Some(idx) = try_parse_index(key) {
-                    if let Some(ch) = s.chars().nth(idx) {
-                        let mut buf = String::new();
-                        buf.push(ch);
-                        return JsValue::String(buf);
-                    }
+                    if let Some(unit) = crate::units::char_at(s, idx) {
+                                return JsValue::String(unit);
+                            }
                 }
                 get_proto_prop_rc(&self.string_proto, key)
             }
@@ -5317,80 +5345,107 @@ impl Vm {
         match (a, b) {
             (JsValue::String(sa), _) => {
                 let mut result = sa.clone();
-                result.push_str(&b.to_js_string());
+                crate::units::append(&mut result, &b.to_js_string());
                 JsValue::String(result)
             }
             (_, JsValue::String(sb)) => {
                 let mut result = a.to_js_string();
-                result.push_str(sb);
+                crate::units::append(&mut result, sb);
                 JsValue::String(result)
             }
             _ => JsValue::Number(a.to_number() + b.to_number()),
         }
     }
 
-    fn binary_num_op(&mut self, f: fn(f64, f64) -> f64) {
-        let b = self.stack.pop().unwrap_or(JsValue::Undefined);
-        let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-        if let (JsValue::Number(an), JsValue::Number(bn)) = (&a, &b) {
-            self.stack.push(JsValue::Number(f(*an, *bn)));
-            return;
+    /// ToPrimitive for operators, with a thrown exception as the error.
+    fn operand(&mut self, value: JsValue, hint: &str) -> Result<JsValue, JsValue> {
+        if !is_object_like(&value) {
+            return Ok(value);
         }
-        // BigInt operands not supported for this op (e.g. **)
-        if matches!((&a, &b), (JsValue::BigInt(_), _) | (_, JsValue::BigInt(_))) {
-            let err =
-                self.make_type_error("Cannot mix BigInt and other types, use explicit conversions");
-            self.handle_exception(err);
-            return;
-        }
-        self.stack
-            .push(JsValue::Number(f(a.to_number(), b.to_number())));
+        let primitive = self.to_primitive_for_op(value, hint);
+        self.pending_exception.take().map_or(Ok(primitive), Err)
     }
 
-    fn binary_num_or_bigint_op(
-        &mut self,
-        num_f: fn(f64, f64) -> f64,
-        big_f: fn(&JsBigInt, &JsBigInt) -> JsBigInt,
-    ) {
-        let b = self.stack.pop().unwrap_or(JsValue::Undefined);
-        let a = self.stack.pop().unwrap_or(JsValue::Undefined);
+    /// ToNumeric (ES2023 §7.1.3): a Number or a BigInt.
+    fn to_numeric(&mut self, value: JsValue) -> Result<JsValue, JsValue> {
+        let primitive = self.operand(value, "number")?;
+        if matches!(primitive, JsValue::Number(_) | JsValue::BigInt(_)) {
+            return Ok(primitive);
+        }
+        let number = native_array::to_number_vm(self, &primitive);
+        self.pending_exception.take().map_or(Ok(JsValue::Number(number)), Err)
+    }
+
+    /// ApplyStringOrNumericBinaryOperator (§13.15.3) without addition.
+    fn numeric_op(&mut self, op: &Op, a: JsValue, b: JsValue) -> Result<JsValue, JsValue> {
+        let a = self.to_numeric(a)?;
+        let b = self.to_numeric(b)?;
         match (&a, &b) {
-            (JsValue::BigInt(ba), JsValue::BigInt(bb)) => {
-                self.stack.push(JsValue::BigInt(big_f(ba, bb)));
+            (JsValue::Number(a), JsValue::Number(b)) => Ok(number_op(op, *a, *b)),
+            (JsValue::BigInt(a), JsValue::BigInt(b)) => {
+                let zero = b.digits.is_empty();
+                Ok(JsValue::BigInt(match op {
+                    Op::Sub => a.sub(b),
+                    Op::Mul => a.mul(b),
+                    Op::Div | Op::Mod if zero => return Err(self.make_range_error("Division by zero")),
+                    Op::Div => a.div(b),
+                    Op::Mod => a.rem(b),
+                    Op::Exp if b.negative => {
+                        return Err(self.make_range_error("Exponent must be non-negative"))
+                    }
+                    Op::Exp => match a.pow(b) {
+                        Some(power) => power,
+                        None => return Err(self.make_range_error("Maximum BigInt size exceeded")),
+                    },
+                    Op::BitAnd => a.bitwise(b, |a, b| a & b),
+                    Op::BitOr => a.bitwise(b, |a, b| a | b),
+                    Op::BitXor => a.bitwise(b, |a, b| a ^ b),
+                    Op::Shl | Op::Shr => match a.shift(b, matches!(op, Op::Shl)) {
+                        Some(shifted) => shifted,
+                        None => return Err(self.make_range_error("Maximum BigInt size exceeded")),
+                    },
+                    _ => {
+                        return Err(self.make_type_error("BigInts have no unsigned right shift, use >> instead"))
+                    }
+                }))
             }
-            (JsValue::BigInt(_), _) | (_, JsValue::BigInt(_)) => {
-                let err = self
-                    .make_type_error("Cannot mix BigInt and other types, use explicit conversions");
-                self.handle_exception(err);
-            }
-            (JsValue::Number(an), JsValue::Number(bn)) => {
-                self.stack.push(JsValue::Number(num_f(*an, *bn)));
-            }
-            _ => {
-                self.stack
-                    .push(JsValue::Number(num_f(a.to_number(), b.to_number())));
-            }
+            _ => Err(self.make_type_error("Cannot mix BigInt and other types, use explicit conversions")),
         }
     }
 
-    fn compare_op(&mut self, f: fn(f64, f64) -> bool) {
-        let b = self.stack.pop().unwrap_or(JsValue::Undefined);
-        let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-        if let (JsValue::Number(an), JsValue::Number(bn)) = (&a, &b) {
-            self.stack.push(JsValue::Bool(f(*an, *bn)));
-        } else if let (JsValue::String(sa), JsValue::String(sb)) = (&a, &b) {
-            let cmp = if *sa < *sb {
-                -1.0
-            } else if *sa > *sb {
-                1.0
-            } else {
-                0.0
-            };
-            self.stack.push(JsValue::Bool(f(cmp, 0.0)));
-        } else {
-            self.stack
-                .push(JsValue::Bool(f(a.to_number(), b.to_number())));
+    /// IsLessThan (§7.2.13) as an ordering. None for unordered operands.
+    fn compare(&mut self, a: JsValue, b: JsValue) -> Result<Option<core::cmp::Ordering>, JsValue> {
+        if let (JsValue::Number(a), JsValue::Number(b)) = (&a, &b) {
+            return Ok(a.partial_cmp(b));
         }
+        let a = self.operand(a, "number")?;
+        let b = self.operand(b, "number")?;
+        if let (JsValue::String(left), JsValue::String(right)) = (&a, &b) {
+            if !is_symbol_value(&a) && !is_symbol_value(&b) {
+                return Ok(Some(if left.is_ascii() || right.is_ascii() {
+                    left.as_str().cmp(right.as_str())
+                } else {
+                    crate::units::units(left).cmp(crate::units::units(right))
+                }));
+            }
+        }
+        let a = self.to_numeric(a)?;
+        let b = self.to_numeric(b)?;
+        Ok(match (&a, &b) {
+            (JsValue::BigInt(a), JsValue::BigInt(b)) => Some(a.cmp_val(b)),
+            _ => a.to_number().partial_cmp(&b.to_number()),
+        })
+    }
+
+    /// IsLooselyEqual (§7.2.14). Only an object against a primitive runs code.
+    fn loosely_equal(&mut self, a: JsValue, b: JsValue) -> Result<bool, JsValue> {
+        let (left, right) = (is_object_like(&a), is_object_like(&b));
+        if left == right || a.is_nullish() || b.is_nullish() {
+            return Ok(a.abstract_eq(&b));
+        }
+        let a = self.operand(a, "default")?;
+        let b = self.operand(b, "default")?;
+        Ok(a.abstract_eq(&b))
     }
 
     fn handle_exception(&mut self, val: JsValue) -> bool {
@@ -5823,6 +5878,29 @@ pub fn native_ctor_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsVa
 }
 
 /// Create a native function with an explicit `.length` (arity) property.
+fn is_object_like(value: &JsValue) -> bool {
+    matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))
+}
+
+/// Arithmetic on two Numbers. Shifts wrap to 32 bits, unlike Rust's casts.
+#[inline]
+fn number_op(op: &Op, a: f64, b: f64) -> JsValue {
+    let bits = |value: f64| native_math::to_uint32(value);
+    JsValue::Number(match op {
+        Op::Sub => a - b,
+        Op::Mul => a * b,
+        Op::Div => a / b,
+        Op::Mod => a % b,
+        Op::Exp => native_math::pow_f64(a, b),
+        Op::BitAnd => (bits(a) & bits(b)) as i32 as f64,
+        Op::BitOr => (bits(a) | bits(b)) as i32 as f64,
+        Op::BitXor => (bits(a) ^ bits(b)) as i32 as f64,
+        Op::Shl => (bits(a) << (bits(b) & 31)) as i32 as f64,
+        Op::Shr => ((bits(a) as i32) >> (bits(b) & 31)) as f64,
+        _ => (bits(a) >> (bits(b) & 31)) as f64,
+    })
+}
+
 pub fn native_fn_with_length(
     name: &str,
     f: fn(&mut Vm, &[JsValue]) -> JsValue,

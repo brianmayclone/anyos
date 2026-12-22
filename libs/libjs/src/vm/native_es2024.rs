@@ -8,12 +8,14 @@
 //! - Error: cause support
 //! - structuredClone
 
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use super::Vm;
+use crate::collection::Slot;
 use crate::value::*;
 
 // ═══════════════════════════════════════════════════════════
@@ -382,12 +384,11 @@ pub fn string_is_well_formed(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     // 1. Let O be ? RequireObjectCoercible(this value).
     // 2. Let S be ? ToString(O).
     // ToString must invoke Symbol.toPrimitive / toString and propagate exceptions.
-    let _s = match super::native_string::this_string_checked(vm) {
+    let s = match super::native_string::this_string_checked(vm) {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    // In Rust, all Strings are valid UTF-8, so always well-formed.
-    JsValue::Bool(true)
+    JsValue::Bool(crate::units::is_well_formed(&s))
 }
 
 /// `String.prototype.toWellFormed()` — ES2024
@@ -398,56 +399,98 @@ pub fn string_to_well_formed(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    // Already well-formed in Rust.
-    JsValue::String(s)
+    JsValue::String(crate::units::well_formed(&s).into_owned())
 }
 
 // ═══════════════════════════════════════════════════════════
 // structuredClone
 // ═══════════════════════════════════════════════════════════
 
-/// `structuredClone(value)` — deep clone
+/// `structuredClone(value)`. Shared and cyclic references stay shared.
 pub fn structured_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    deep_clone(&value)
+    match deep_clone(&value, &mut BTreeMap::new()) {
+        Some(clone) => clone,
+        None => {
+            let error = vm.make_type_error("Value could not be cloned");
+            error.set_property("name".into(), JsValue::String("DataCloneError".into()));
+            error.set_property("code".into(), JsValue::Number(25.0));
+            vm.throw_native(error);
+            JsValue::Undefined
+        }
+    }
 }
 
-fn deep_clone(val: &JsValue) -> JsValue {
-    match val {
-        JsValue::Object(obj) => {
-            let o = obj.borrow();
-            let mut new_obj = JsObject::new();
-            new_obj.internal_tag = o.internal_tag.clone();
-            for (k, prop) in &o.properties {
-                let cloned_val = deep_clone(&prop.value);
-                new_obj.properties.insert(
-                    k.clone(),
-                    Property {
-                        order: 0,
-                        value: cloned_val,
-                        writable: prop.writable,
-                        enumerable: prop.enumerable,
-                        configurable: prop.configurable,
-                        getter: prop.getter.clone(),
-                        setter: prop.setter.clone(),
-                    },
-                );
+fn deep_clone(value: &JsValue, seen: &mut BTreeMap<usize, JsValue>) -> Option<JsValue> {
+    match value {
+        JsValue::Object(object) => {
+            let id = Rc::as_ptr(object) as *const u8 as usize;
+            if let Some(clone) = seen.get(&id) {
+                return Some(clone.clone());
             }
-            if let Some(ref proto) = o.prototype {
-                new_obj.prototype = Some(proto.clone()); // share prototype
+            let source = object.borrow();
+            let clone = Rc::new(RefCell::new(JsObject::new()));
+            seen.insert(id, JsValue::Object(clone.clone()));
+            {
+                let mut target = clone.borrow_mut();
+                target.internal_tag = source.internal_tag.clone();
+                target.prototype = source.prototype.clone();
+                target.primitive_value = source.primitive_value.clone();
+                if let Some(bytes) = &source.buffer_data {
+                    // Views and their buffer keep sharing one allocation.
+                    let id = Rc::as_ptr(bytes) as *const u8 as usize;
+                    let holder = seen.entry(id).or_insert_with(|| {
+                        let mut holder = JsObject::new();
+                        holder.buffer_data = Some(Rc::new(RefCell::new(bytes.borrow().clone())));
+                        JsValue::Object(Rc::new(RefCell::new(holder)))
+                    });
+                    if let JsValue::Object(holder) = holder {
+                        target.buffer_data = holder.borrow().buffer_data.clone();
+                    }
+                }
             }
-            JsValue::Object(Rc::new(RefCell::new(new_obj)))
+            if let Some(slot @ (Slot::Map(storage) | Slot::Set(storage))) = &source.collection {
+                let copy = crate::collection::Shared::default();
+                clone.borrow_mut().collection = Some(match slot {
+                    Slot::Map(_) => Slot::Map(copy.clone()),
+                    _ => Slot::Set(copy.clone()),
+                });
+                for (key, value) in storage.borrow().entries() {
+                    let (key, value) = (deep_clone(key, seen)?, deep_clone(value, seen)?);
+                    copy.borrow_mut().set(key, value);
+                }
+            }
+            let mut names: Vec<_> = source.properties.iter().collect();
+            names.sort_by_key(|(_, property)| property.order);
+            for (name, property) in names {
+                // Internal slots are hidden data properties of plain natives.
+                if !property.enumerable && !name.starts_with("__") && source.internal_tag.is_none() {
+                    continue;
+                }
+                let mut copy = property.clone();
+                copy.value = deep_clone(&property.value, seen)?;
+                clone.borrow_mut().define_descriptor(name.clone(), copy);
+            }
+            Some(JsValue::Object(clone))
         }
-        JsValue::Array(arr) => {
-            let a = arr.borrow();
-            let mut new_arr = JsArray::new();
-            new_arr.length = a.length;
-            for (&k, v) in a.elements.iter() {
-                new_arr.elements.insert(k, deep_clone(v));
+        JsValue::Array(array) => {
+            let id = Rc::as_ptr(array) as *const u8 as usize;
+            if let Some(clone) = seen.get(&id) {
+                return Some(clone.clone());
             }
-            JsValue::Array(Rc::new(RefCell::new(new_arr)))
+            let source = array.borrow();
+            let clone = Rc::new(RefCell::new(JsArray::new()));
+            seen.insert(id, JsValue::Array(clone.clone()));
+            for (&index, value) in source.elements.iter() {
+                let value = deep_clone(value, seen)?;
+                clone.borrow_mut().elements.insert(index, value);
+            }
+            clone.borrow_mut().length = source.length;
+            Some(JsValue::Array(clone))
         }
+        JsValue::Function(_) => None,
+        value if super::is_symbol_value(value) => None,
         // Primitives are copied by value
-        other => other.clone(),
+        other => Some(other.clone()),
     }
 }

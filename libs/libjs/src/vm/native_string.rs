@@ -5,6 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::Vm;
+use crate::units;
 use crate::value::*;
 
 // ═══════════════════════════════════════════════════════════
@@ -197,7 +198,7 @@ fn this_string_value(vm: &mut Vm) -> Option<String> {
     }
 }
 
-fn arg_to_number_checked(vm: &mut Vm, value: &JsValue) -> Option<f64> {
+pub(crate) fn arg_to_number_checked(vm: &mut Vm, value: &JsValue) -> Option<f64> {
     let n = crate::vm::native_array::to_number_vm(vm, value);
     if vm.pending_exception.is_some() {
         None
@@ -250,9 +251,9 @@ fn search_string_arg_or_undefined(vm: &mut Vm, args: &[JsValue]) -> Option<Strin
     }
 }
 
-/// Collect the string into chars for indexing.
+/// One storable character per UTF-16 code unit, for indexing.
 fn chars_vec(s: &str) -> Vec<char> {
-    s.chars().collect()
+    units::unit_vec(s)
 }
 
 /// Resolve a possibly-negative index against a char length.
@@ -378,7 +379,8 @@ pub fn string_char_code_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
     }
-    JsValue::Number(text.encode_utf16().nth(index).map_or(f64::NAN, |code| code as f64))
+    let unit = units::at(text, index);
+    JsValue::Number(unit.map_or(f64::NAN, f64::from))
 }
 
 pub fn string_code_point_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -396,7 +398,13 @@ pub fn string_code_point_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let idx = idx as usize;
     if idx < chars.len() {
-        JsValue::Number(chars[idx] as u32 as f64)
+        let first = units::point(chars[idx]);
+        let second = chars.get(idx + 1).map_or(0, |&c| units::point(c));
+        JsValue::Number(if (0xD800..0xDC00).contains(&first) && (0xDC00..0xE000).contains(&second) {
+            0x1_0000 + ((first - 0xD800) << 10) + (second - 0xDC00)
+        } else {
+            first
+        } as f64)
     } else {
         JsValue::Undefined
     }
@@ -614,7 +622,7 @@ pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         _ => return JsValue::Undefined,
     };
     let ascii = scanned.unwrap_or_else(|| text.is_ascii());
-    let len = if ascii { text.len() } else { text.encode_utf16().count() };
+    let len = if ascii { text.len() } else { units::len(text) };
     let start = resolve_index(start, len);
     let end = resolve_index(end, len);
     if start >= end {
@@ -623,8 +631,7 @@ pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if ascii {
         return JsValue::String(String::from(&text[start..end]));
     }
-    let units = text.encode_utf16().skip(start).take(end - start);
-    JsValue::String(core::char::decode_utf16(units).map(|c| c.unwrap_or('\u{fffd}')).collect())
+    JsValue::String(units::slice(text, start, end))
 }
 
 pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -662,7 +669,7 @@ pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
 
     let (start, end) = if s1 <= s2 { (s1, s2) } else { (s2, s1) };
-    let result: String = chars[start..end].iter().collect();
+    let result = units::collect(&chars[start..end]);
     JsValue::String(result)
 }
 
@@ -704,7 +711,7 @@ pub fn string_substr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         },
     };
     let end = start.saturating_add(count).min(len);
-    let result: String = chars[start..end].iter().collect();
+    let result = units::collect(&chars[start..end]);
     JsValue::String(result)
 }
 
@@ -816,8 +823,9 @@ pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 None => return JsValue::Undefined,
             };
             if sep_str.is_empty() {
-                // Split into individual characters
-                s.chars()
+                // Split into individual code units
+                chars_vec(&s)
+                    .into_iter()
                     .take(limit)
                     .map(|c| {
                         let mut buf = String::new();
@@ -890,7 +898,7 @@ pub fn string_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         if replace_arg.is_function() {
             let args = [
                 JsValue::String(search.clone()),
-                JsValue::Number(s[..idx].encode_utf16().count() as f64),
+                JsValue::Number(units::len(&s[..idx]) as f64),
                 JsValue::String(s.clone()),
             ];
             let result = vm.call_value(&replace_arg, &args, JsValue::Undefined);
@@ -960,7 +968,7 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         let call_args = [
             JsValue::String(search.clone()),
-            JsValue::Number(s[..pos].encode_utf16().count() as f64),
+            JsValue::Number(units::len(&s[..pos]) as f64),
             JsValue::String(s.clone()),
         ];
         let result = vm.call_value(&replace_arg, &call_args, JsValue::Undefined);
@@ -1071,8 +1079,8 @@ pub fn string_pad_start(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let needed = target_len - chars.len();
     let mut result = String::new();
     let mut i = 0;
-    while result.chars().count() < needed {
-        result.push(pad_chars[i % pad_chars.len()]);
+    while i < needed {
+        units::push(&mut result, pad_chars[i % pad_chars.len()]);
         i += 1;
     }
     result.push_str(&s);
@@ -1109,7 +1117,7 @@ pub fn string_pad_end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut result = s;
     let mut i = 0;
     while i < needed {
-        result.push(pad_chars[i % pad_chars.len()]);
+        units::push(&mut result, pad_chars[i % pad_chars.len()]);
         i += 1;
     }
     JsValue::String(result)
@@ -1148,7 +1156,7 @@ pub fn string_concat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let Some(arg_s) = arg_to_string_checked(vm, arg) else {
             return JsValue::Undefined;
         };
-        s.push_str(&arg_s);
+        units::append(&mut s, &arg_s);
     }
     JsValue::String(s)
 }
@@ -1183,13 +1191,11 @@ pub(crate) fn symbol_display_name(s: &str) -> String {
 // ═══════════════════════════════════════════════════════════
 
 /// `String.fromCharCode(...codes)` — create string from UTF-16 code units.
-pub fn string_from_char_code(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn string_from_char_code(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut result = String::new();
     for arg in args {
-        let code = arg.to_number() as u32;
-        if let Some(ch) = char::from_u32(code) {
-            result.push(ch);
-        }
+        let Some(number) = arg_to_number_checked(vm, arg) else { return JsValue::Undefined };
+        units::push(&mut result, units::unit_char(super::native_math::to_uint32(number) as u16));
     }
     JsValue::String(result)
 }
@@ -1198,11 +1204,12 @@ pub fn string_from_char_code(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub fn string_from_code_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut result = String::new();
     for arg in args {
-        let cp = arg.to_number() as u32;
-        if let Some(ch) = char::from_u32(cp) {
-            result.push(ch);
+        let Some(number) = arg_to_number_checked(vm, arg) else { return JsValue::Undefined };
+        let valid = (0.0..=0x10_FFFF as f64).contains(&number) && number == (number as u32) as f64;
+        if let Some(ch) = units::point_char(number as u32).filter(|_| valid) {
+            units::push(&mut result, ch);
         } else {
-            let err = vm.make_type_error("Invalid code point");
+            let err = vm.make_range_error("Invalid code point");
             vm.throw_native(err);
             return JsValue::Undefined;
         }

@@ -196,6 +196,8 @@ pub struct Compiler {
     with_depth: u32,
     /// Lexical home for super property reads, inherited by arrow functions.
     static_super: bool,
+    /// Source of the function or class compiled next.
+    pending_source: SourceText,
 }
 
 impl Compiler {
@@ -215,6 +217,7 @@ impl Compiler {
             binding_is_global: false,
             with_depth: 0,
             static_super: false,
+            pending_source: SourceText::default(),
         }
     }
 
@@ -609,15 +612,15 @@ impl Compiler {
                 self.compile_expr(condition);
                 let else_jump = self.emit(Op::JumpIfFalse(0));
                 self.compile_stmt_completion(consequent);
+                // Both paths leave exactly one value on the stack.
+                let end_jump = self.emit(Op::Jump(0));
+                self.patch_jump(else_jump);
                 if let Some(alt) = alternate {
-                    let end_jump = self.emit(Op::Jump(0));
-                    self.patch_jump(else_jump);
                     self.compile_stmt_completion(alt);
-                    self.patch_jump(end_jump);
                 } else {
-                    self.patch_jump(else_jump);
                     self.emit(Op::LoadEmpty);
                 }
+                self.patch_jump(end_jump);
             }
             Stmt::While { condition, body } => {
                 let slot = self
@@ -1183,9 +1186,11 @@ impl Compiler {
                 body,
                 is_async,
                 is_generator,
+                source,
             } = stmt
             {
                 if let Some(slot) = self.scope().resolve_local_at_current_depth(name) {
+                    self.pending_source = source.clone();
                     self.compile_function_gen(Some(name), params, body, *is_async, *is_generator);
                     self.emit(Op::InitLocal(slot));
                     self.emit(Op::Pop);
@@ -1496,6 +1501,7 @@ impl Compiler {
                 body,
                 is_async,
                 is_generator,
+                source,
             } => {
                 if let Some(slot) = self
                     .scope()
@@ -1520,11 +1526,13 @@ impl Compiler {
                     }
                 } else if self.is_global_scope() && self.top_level_bindings_global {
                     // At the global scope function declarations are global bindings.
+                    self.pending_source = source.clone();
                     self.compile_function_gen(Some(name), params, body, *is_async, *is_generator);
                     let ci = self.add_const(Constant::String(name.clone()));
                     self.emit(Op::StoreGlobal(ci));
                     self.emit(Op::Pop);
                 } else if self.is_global_scope() {
+                    self.pending_source = source.clone();
                     self.compile_function_gen(Some(name), params, body, *is_async, *is_generator);
                     let slot = self
                         .scope()
@@ -1543,7 +1551,9 @@ impl Compiler {
                 name,
                 super_class,
                 body,
+                source,
             } => {
+                self.pending_source = source.clone();
                 self.compile_class(Some(name), super_class, body, true);
                 if self.is_global_scope() && self.top_level_bindings_global {
                     let ci = self.add_const(Constant::String(name.clone()));
@@ -2757,16 +2767,20 @@ impl Compiler {
                 body,
                 is_async,
                 is_generator,
+                source,
             } => {
                 let n = String::from(inferred_name);
+                self.pending_source = source.clone();
                 self.compile_function_gen(Some(&n), params, body, *is_async, *is_generator);
             }
             Expr::Arrow {
                 params,
                 body,
                 is_async,
+                source,
             } => {
                 let n = String::from(inferred_name);
+                self.pending_source = source.clone();
                 match body {
                     ArrowBody::Block(stmts) => {
                         self.compile_function_impl(
@@ -2797,9 +2811,11 @@ impl Compiler {
                 name: None,
                 super_class,
                 body,
+                source,
             } => {
                 let n = String::from(inferred_name);
                 let sc = super_class.as_ref().map(|b| *b.clone());
+                self.pending_source = source.clone();
                 self.compile_class(Some(&n), &sc, body, false);
             }
             _ => {
@@ -2884,6 +2900,7 @@ impl Compiler {
         is_generator: bool,
         is_arrow: bool,
     ) {
+        let source = core::mem::take(&mut self.pending_source);
         // Detect strict mode early (before param validation) — check if body
         // starts with "use strict" directive (ES2023 §10.2.1 step 4).
         let fn_strict = self.is_strict
@@ -2936,6 +2953,7 @@ impl Compiler {
         func_scope.chunk.is_generator = is_generator;
         func_scope.chunk.is_arrow = is_arrow;
         func_scope.chunk.is_async = is_async;
+        func_scope.chunk.source = source;
         // ES2023 §10.2.8: function.length = number of params before the first
         // one with a default value, excluding rest parameters.
         let formal_length = params
@@ -3143,8 +3161,10 @@ impl Compiler {
                 body: fn_body,
                 is_async,
                 is_generator,
+                source,
             } = s
             {
+                self.pending_source = source.clone();
                 self.compile_function_gen(Some(name), params, fn_body, *is_async, *is_generator);
                 // Store into the pre-allocated hoisted slot.
                 let slot = self
@@ -3246,6 +3266,7 @@ impl Compiler {
         body: &[ClassMember],
         bind_class_name: bool,
     ) {
+        let class_source = core::mem::take(&mut self.pending_source);
         // Each evaluation must capture fresh cells for its hidden bindings.
         // Another class, or unrelated code in a later block, may reuse the
         // physical slots once the class body has been evaluated.
@@ -3366,6 +3387,7 @@ impl Compiler {
         let ctor = body
             .iter()
             .find(|m| matches!(m.kind, ClassMemberKind::Constructor { .. }));
+        self.pending_source = class_source;
         if let Some(ctor_member) = ctor {
             if let ClassMemberKind::Constructor {
                 ref params,
@@ -3438,6 +3460,7 @@ impl Compiler {
                 continue;
             }
             self.static_super = member.is_static;
+            self.pending_source = member.source.clone();
             // Static blocks have independent variable scopes and execute
             // with the constructor as their receiver.
             if let ClassMemberKind::StaticBlock { ref body } = member.kind {
@@ -3876,8 +3899,7 @@ impl Compiler {
                 Err(expr_src) => {
                     // Re-parse and compile the expression by wrapping it in a
                     // minimal program and extracting the first statement.
-                    let tokens = Lexer::tokenize(expr_src);
-                    let mut p = Parser::new(tokens);
+                    let mut p = Parser::from_source(expr_src);
                     let prog = p.parse_program();
                     if let Some(Stmt::Expr(inner)) = prog.body.into_iter().next() {
                         self.compile_expr(&inner);
@@ -4792,7 +4814,9 @@ impl Compiler {
                 body,
                 is_async,
                 is_generator,
+                source,
             } => {
+                self.pending_source = source.clone();
                 if name.is_some() {
                     self.compile_function_named_expr_gen(
                         name.as_ref(),
@@ -4815,12 +4839,15 @@ impl Compiler {
                 params,
                 body,
                 is_async,
+                source,
             } => match body {
                 ArrowBody::Block(stmts) => {
+                    self.pending_source = source.clone();
                     self.compile_arrow(params, stmts, *is_async);
                 }
                 ArrowBody::Expr(expr) => {
                     let return_stmt = Stmt::Return(Some(expr.as_ref().clone()));
+                    self.pending_source = source.clone();
                     self.compile_arrow(params, &[return_stmt], *is_async);
                 }
             },
@@ -4909,8 +4936,10 @@ impl Compiler {
                 name,
                 super_class,
                 body,
+                source,
             } => {
                 let sc = super_class.as_ref().map(|b| b.as_ref().clone());
+                self.pending_source = source.clone();
                 self.compile_class(name.as_ref(), &sc, body, name.is_some());
             }
             Expr::OptionalChain { object, property } => {
@@ -5044,8 +5073,7 @@ impl Compiler {
                 // Compile each expression as additional arguments
                 let argc = 1 + expr_sources.len(); // strings array + each expression value
                 for expr_src in &expr_sources {
-                    let tokens = crate::lexer::Lexer::tokenize(expr_src);
-                    let mut p = crate::parser::Parser::new(tokens);
+                    let mut p = Parser::from_source(expr_src);
                     let prog = p.parse_program();
                     if let Some(Stmt::Expr(inner)) = prog.body.into_iter().next() {
                         self.compile_expr(&inner);

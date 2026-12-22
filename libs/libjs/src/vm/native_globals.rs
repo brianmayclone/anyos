@@ -158,7 +158,7 @@ pub(super) fn global_escape(vm:&mut Vm, args:&[JsValue])->JsValue {
     let Some(input) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
         else {return JsValue::Undefined;};
     let mut out = String::new();
-    for unit in input.encode_utf16() {
+    for unit in crate::units::units(&input) {
         let byte=unit as u8;
         if unit < 128 && (byte.is_ascii_alphanumeric() || b"@*_+-./".contains(&byte)) {
             out.push(byte as char);
@@ -188,9 +188,9 @@ pub(super) fn global_unescape(vm:&mut Vm, args:&[JsValue])->JsValue {
                 }
             }
         }
-        units.extend_from_slice(c.encode_utf16(&mut [0;2]));
+        units.extend(crate::units::units(c.encode_utf8(&mut [0; 4])));
     }
-    JsValue::String(String::from_utf16_lossy(&units))
+    JsValue::String(crate::units::from_units(units.into_iter()))
 }
 
 pub fn global_encode_uri_component(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -566,10 +566,9 @@ fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
     let body = parts.pop().unwrap_or_default();
     let params = parts.join(",");
 
-    let source = alloc::format!("({kind} anonymous({params}) {{\n{body}\n}})");
+    let source = alloc::format!("({kind} anonymous({params}\n) {{\n{body}\n}})");
 
-    let tokens = Lexer::tokenize(&source);
-    let mut parser = Parser::new(tokens);
+    let mut parser = Parser::from_source(&source);
     let program = parser.parse_program();
     if !parser.errors.is_empty() {
         let err = vm.make_syntax_error(&parser.errors[0]);

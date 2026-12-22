@@ -216,6 +216,103 @@ impl JsBigInt {
         r
     }
 
+    /// None when the result would exceed the supported size.
+    pub fn pow(&self, exponent: &JsBigInt) -> Option<JsBigInt> {
+        let one = JsBigInt { negative: false, digits: alloc::vec![1] };
+        let mut left = match exponent.digits[..] {
+            [] => return Some(one),
+            [count] => count,
+            // Only 0, 1 and -1 stay small.
+            _ if self.digits.is_empty() || self.digits == [1] => 2 + (exponent.digits[0] & 1),
+            _ => return None,
+        };
+        if self.digits.len() as u64 * left as u64 > 1 << 16 && self.digits != [1] {
+            return None;
+        }
+        let (mut base, mut result) = (self.clone(), one);
+        while left > 0 {
+            if left & 1 == 1 {
+                result = result.mul(&base);
+            }
+            left >>= 1;
+            if left > 0 {
+                base = base.mul(&base);
+            }
+        }
+        Some(result)
+    }
+
+    /// Two's complement words, sign-extended to `count` words.
+    fn words(&self, count: usize) -> Vec<u32> {
+        let mut carry = self.negative;
+        (0..count).map(|index| {
+            let digit = self.digits.get(index).copied().unwrap_or(0);
+            if !self.negative {
+                return digit;
+            }
+            let (word, overflow) = (!digit).overflowing_add(carry as u32);
+            carry = overflow;
+            word
+        }).collect()
+    }
+
+    fn from_words(mut words: Vec<u32>) -> JsBigInt {
+        let negative = words.last().is_some_and(|word| word >> 31 == 1);
+        if negative {
+            let mut carry = true;
+            for word in &mut words {
+                let (value, overflow) = (!*word).overflowing_add(carry as u32);
+                *word = value;
+                carry = overflow;
+            }
+        }
+        while words.last() == Some(&0) {
+            words.pop();
+        }
+        JsBigInt { negative: negative && !words.is_empty(), digits: words }
+    }
+
+    pub fn bitwise(&self, other: &JsBigInt, op: fn(u32, u32) -> u32) -> JsBigInt {
+        let count = self.digits.len().max(other.digits.len()) + 1;
+        Self::from_words(
+            self.words(count).into_iter().zip(other.words(count)).map(|(a, b)| op(a, b)).collect(),
+        )
+    }
+
+    /// Shift left, or right when `left` is false, rounding towards -infinity.
+    pub fn shift(&self, by: &JsBigInt, left: bool) -> Option<JsBigInt> {
+        let left = left != by.negative;
+        let bits = match by.digits[..] {
+            [] => return Some(self.clone()),
+            [bits] => bits as usize,
+            _ => usize::MAX,
+        };
+        let (skip, bits) = (bits / 32, bits % 32);
+        if left {
+            if self.digits.is_empty() {
+                return Some(self.clone());
+            }
+            if skip > 1 << 16 {
+                return None;
+            }
+            let mut words = alloc::vec![0; skip];
+            let mut carry = 0u64;
+            for word in self.words(self.digits.len() + 2) {
+                carry |= (word as u64) << bits;
+                words.push(carry as u32);
+                carry >>= 32;
+            }
+            return Some(Self::from_words(words));
+        }
+        let words = self.words(self.digits.len() + 1);
+        let fill = if self.negative { u32::MAX } else { 0 };
+        let at = |index: usize| words.get(index).copied().unwrap_or(fill) as u64;
+        Some(Self::from_words((0..words.len()).map(|index| {
+            let index = index.saturating_add(skip);
+            ((at(index) | at(index.saturating_add(1)) << 32) >> bits) as u32
+        }).collect()))
+    }
+
     pub fn neg(&self) -> JsBigInt {
         JsBigInt {
             negative: !self.negative && !self.is_zero(),
@@ -467,6 +564,8 @@ pub struct JsObject {
     pub internal_tag: Option<String>,
     /// Private entries for WeakMap and WeakSet. These are never JS properties.
     pub(crate) weak_entries: Option<Box<crate::vm::native_weakref::WeakEntries>>,
+    /// Storage of Map, Set and their iterators.
+    pub collection: Option<crate::collection::Slot>,
     /// Owned storage shared by an ArrayBuffer and its typed views.
     pub(crate) buffer_data: Option<Rc<RefCell<Vec<u8>>>>,
     /// The `[[PrimitiveValue]]` for wrapper objects (Boolean, Number, String).
@@ -580,6 +679,7 @@ impl JsObject {
             prototype: None,
             internal_tag: None,
             weak_entries: None,
+            collection: None,
             buffer_data: None,
             primitive_value: None,
             set_hook: None,
@@ -610,6 +710,7 @@ impl JsObject {
             prototype: None,
             internal_tag: Some(String::from(tag)),
             weak_entries: None,
+            collection: None,
             buffer_data: None,
             primitive_value: None,
             set_hook: None,
@@ -1112,7 +1213,7 @@ impl CapturedCell {
             // Only private scan receivers carry this UTF-16 byte buffer.
             // Keep the original text for slice and avoid encoding ASCII.
             if tag == "StringScanUTF16" {
-                let bytes = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                let bytes = crate::units::units(text).flat_map(u16::to_le_bytes).collect();
                 receiver.buffer_data = Some(Rc::new(RefCell::new(bytes)));
             }
             receiver.primitive_value = Some(Box::new(value.clone()));
@@ -1356,6 +1457,11 @@ impl JsValue {
             (JsValue::Number(a), JsValue::Number(b)) => *a == *b,
             (JsValue::String(a), JsValue::String(b)) => *a == *b,
             (JsValue::Bool(a), JsValue::Bool(b)) => *a == *b,
+            (JsValue::BigInt(a), JsValue::BigInt(b)) => a == b,
+            (JsValue::BigInt(_), JsValue::Number(_) | JsValue::String(_))
+            | (JsValue::Number(_) | JsValue::String(_), JsValue::BigInt(_)) => {
+                self.to_number() == other.to_number()
+            }
             (JsValue::Number(_), JsValue::String(_)) => self.to_number() == other.to_number(),
             (JsValue::String(_), JsValue::Number(_)) => self.to_number() == other.to_number(),
             (JsValue::Bool(_), _) => JsValue::Number(self.to_number()).abstract_eq(other),
@@ -1417,13 +1523,11 @@ impl JsValue {
                 if let Some(prim) = &o.primitive_value {
                     if let JsValue::String(s) = prim.as_ref() {
                         if key == "length" {
-                            return JsValue::Number(s.chars().count() as f64);
+                            return JsValue::Number(crate::units::len(s) as f64);
                         }
                         if let Some(idx) = parse_index(key) {
-                            if let Some(ch) = s.chars().nth(idx) {
-                                let mut buf = String::new();
-                                buf.push(ch);
-                                return JsValue::String(buf);
+                            if let Some(unit) = crate::units::char_at(s, idx) {
+                                return JsValue::String(unit);
                             }
                         }
                     }
@@ -1455,14 +1559,12 @@ impl JsValue {
             }
             JsValue::String(s) => {
                 if key == "length" {
-                    return JsValue::Number(s.chars().count() as f64);
+                    return JsValue::Number(crate::units::len(s) as f64);
                 }
                 if let Some(idx) = parse_index(key) {
-                    if let Some(ch) = s.chars().nth(idx) {
-                        let mut buf = String::new();
-                        buf.push(ch);
-                        return JsValue::String(buf);
-                    }
+                    if let Some(unit) = crate::units::char_at(s, idx) {
+                                return JsValue::String(unit);
+                            }
                 }
                 JsValue::Undefined
             }

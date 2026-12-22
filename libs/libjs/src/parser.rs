@@ -15,6 +15,7 @@ use crate::token::{Token, TokenKind};
 pub struct Parser {
     pub(crate) debug_script: Option<u32>,
     tokens: Vec<Token>,
+    source: Option<alloc::rc::Rc<str>>,
     matching_rbrace: Vec<Option<usize>>,
     pos: usize,
     pub errors: Vec<String>,
@@ -60,12 +61,34 @@ impl Parser {
         Parser {
             debug_script: None,
             tokens,
+            source: None,
             matching_rbrace,
             pos: 0,
             errors: Vec::new(),
             no_in: false,
             depth: 0,
             allow_super: 0,
+        }
+    }
+
+    /// Tokenize and keep the text, so functions can report their source.
+    pub fn from_source(source: &str) -> Self {
+        let mut parser = Self::new(crate::lexer::Lexer::tokenize(source));
+        parser.source = Some(source.into());
+        parser
+    }
+
+    pub fn tokens(&self) -> &[Token] {
+        &self.tokens
+    }
+
+    /// Text from the token at `first` up to the last consumed token.
+    fn source_since(&self, first: usize) -> SourceText {
+        match (&self.source, self.tokens.get(first), self.tokens.get(self.pos.saturating_sub(1))) {
+            (Some(source), Some(first), Some(last)) => {
+                SourceText::new(source, first.span.start, last.span.end)
+            }
+            _ => SourceText::default(),
         }
     }
 
@@ -1292,12 +1315,14 @@ impl Parser {
                             body,
                             is_async,
                             is_generator,
+                            source,
                         } => Expr::FunctionExpr {
                             name: Some(name),
                             params,
                             body,
                             is_async,
                             is_generator,
+                            source,
                         },
                         _ => Expr::Undefined,
                     }
@@ -1312,10 +1337,12 @@ impl Parser {
                         name,
                         super_class,
                         body,
+                        source,
                     } => Expr::ClassExpr {
                         name: Some(name),
                         super_class: super_class.map(Box::new),
                         body,
+                        source,
                     },
                     _ => Expr::Undefined,
                 }
@@ -1395,6 +1422,7 @@ impl Parser {
     }
 
     fn parse_function_decl(&mut self, is_async: bool) -> Stmt {
+        let first = self.pos.saturating_sub(is_async as usize);
         self.expect(&TokenKind::Function);
         let is_generator = self.eat(&TokenKind::Star);
         let name = self.ident_str();
@@ -1406,10 +1434,12 @@ impl Parser {
             body,
             is_async,
             is_generator,
+            source: self.source_since(first),
         }
     }
 
     fn parse_class_decl(&mut self) -> Stmt {
+        let first = self.pos;
         self.expect(&TokenKind::Class);
         let name = self.ident_str();
         let super_class = if self.eat(&TokenKind::Extends) {
@@ -1422,6 +1452,7 @@ impl Parser {
             name,
             super_class,
             body,
+            source: self.source_since(first),
         }
     }
 
@@ -1444,6 +1475,7 @@ impl Parser {
                 false
             };
 
+            let first = self.pos;
             // Static block: static { ... } (ES2022)
             if is_static && matches!(self.peek(), TokenKind::LBrace) {
                 self.pos += 1; // consume '{'
@@ -1453,6 +1485,7 @@ impl Parser {
                     key: PropKey::Ident(String::from("")),
                     kind: ClassMemberKind::StaticBlock { body },
                     is_static: true,
+                    source: self.source_since(first),
                 });
                 continue;
             }
@@ -1485,6 +1518,7 @@ impl Parser {
                             is_async: false,
                         },
                         is_static,
+                        source: self.source_since(first),
                     });
                 } else {
                     // Private field: #name = value
@@ -1498,6 +1532,7 @@ impl Parser {
                         key: PropKey::Ident(priv_name),
                         kind: ClassMemberKind::Property { value },
                         is_static,
+                        source: self.source_since(first),
                     });
                 }
                 continue;
@@ -1524,6 +1559,7 @@ impl Parser {
                         key,
                         kind: ClassMemberKind::Getter { body },
                         is_static,
+                        source: self.source_since(first),
                     });
                 } else {
                     self.expect(&TokenKind::LParen);
@@ -1536,6 +1572,7 @@ impl Parser {
                         key,
                         kind: ClassMemberKind::Setter { param, body },
                         is_static,
+                        source: self.source_since(first),
                     });
                 }
                 continue;
@@ -1584,6 +1621,7 @@ impl Parser {
                     key,
                     kind,
                     is_static,
+                    source: self.source_since(first),
                 });
             } else {
                 // Property
@@ -1597,6 +1635,7 @@ impl Parser {
                     key,
                     kind: ClassMemberKind::Property { value },
                     is_static,
+                    source: self.source_since(first),
                 });
             }
         }
@@ -1836,6 +1875,7 @@ impl Parser {
     }
 
     fn parse_arrow_function(&mut self, is_async: bool) -> Expr {
+        let first = self.pos.saturating_sub(is_async as usize);
         let params = if matches!(self.peek(), TokenKind::Ident(_))
             && matches!(self.peek2(), TokenKind::Arrow)
         {
@@ -1864,6 +1904,7 @@ impl Parser {
             params,
             body,
             is_async,
+            source: self.source_since(first),
         }
     }
 
@@ -2549,6 +2590,7 @@ impl Parser {
                 continue;
             }
 
+            let first = self.pos;
             // Check for async method shorthand: { async foo() { } }
             // async is a modifier when followed by an identifier/keyword + '(' (not colon/comma)
             let is_async_method = matches!(self.peek(), TokenKind::Async)
@@ -2574,6 +2616,7 @@ impl Parser {
                         body,
                         is_async: true,
                         is_generator,
+                        source: self.source_since(first),
                     },
                     kind: PropKind::Method,
                     shorthand: false,
@@ -2602,6 +2645,7 @@ impl Parser {
                         body,
                         is_async: false,
                         is_generator: true,
+                        source: self.source_since(first),
                     },
                     kind: PropKind::Method,
                     shorthand: false,
@@ -2638,6 +2682,7 @@ impl Parser {
                         body,
                         is_async: false,
                         is_generator: false,
+                        source: self.source_since(first),
                     },
                     kind: accessor_kind,
                     shorthand: false,
@@ -2695,6 +2740,7 @@ impl Parser {
                         body,
                         is_async: false,
                         is_generator: false,
+                        source: self.source_since(first),
                     },
                     kind: PropKind::Method,
                     shorthand: false,
@@ -2722,6 +2768,7 @@ impl Parser {
     }
 
     fn parse_function_expr(&mut self, is_async: bool) -> Expr {
+        let first = self.pos.saturating_sub(is_async as usize);
         self.expect(&TokenKind::Function);
         let function_pos = self.pos.saturating_sub(1);
         let is_generator = self.eat(&TokenKind::Star);
@@ -2750,10 +2797,12 @@ impl Parser {
             body,
             is_async,
             is_generator,
+            source: self.source_since(first),
         }
     }
 
     fn parse_class_expr(&mut self) -> Expr {
+        let first = self.pos;
         self.expect(&TokenKind::Class);
         let name = if let TokenKind::Ident(s) = self.peek().clone() {
             self.pos += 1;
@@ -2771,6 +2820,7 @@ impl Parser {
             name,
             super_class,
             body,
+            source: self.source_since(first),
         }
     }
 }

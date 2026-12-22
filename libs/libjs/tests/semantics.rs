@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+//! Language semantics that obfuscated player and framework code relies on.
+//! Expected values follow ECMA-262 and were cross-checked with another engine.
+use libjs::JsEngine;
+
+#[track_caller]
+fn check(source: &str, expected: &str) {
+    assert_eq!(JsEngine::new().eval(source).to_js_string(), expected, "{source}");
+}
+
+#[test]
+fn numeric_operators_convert_objects() {
+    check("const o={valueOf(){return 6}};[o-1,o*2,o/2,o%4,o**2,o<7,o>=6,o==6,[5]-1,new Date(5)-new Date(3)].join()",
+        "5,12,3,2,36,true,true,true,4,2");
+    check("const l=[];({valueOf(){l.push('a');return 1}})-({valueOf(){l.push('b');return 1}});l.join()", "a,b");
+    check("try{({valueOf(){throw new RangeError('v')}})*1}catch(e){e.name}", "RangeError");
+    check("[2n**10n,7n&3n,-5n|2n,1n<<65n,-5n>>1n,1n==1,2n>1].join()",
+        "1024,3,-5,36893488147419103232,-3,true,true");
+    check("try{1n/0n}catch(e){e.name}", "RangeError");
+}
+
+#[test]
+fn date_strings_honour_offsets() {
+    for (text, seconds) in [
+        ("1969-12-31T15:00:02.000-09:00", 2),
+        ("1970-01-01T11:45:05.000+11:45", 5),
+        ("Dec 31 1969 19:00:12 EST", 12),
+        ("Thu, 01 Jan 1970 00:00:05 GMT", 5),
+        ("Jan 1, 1970 01:00 GMT+0100", 0),
+        ("1/1/1970 12:01 AM", 60),
+    ] {
+        check(&format!("new Date('{text}')/1000"), &seconds.to_string());
+    }
+    check("[Date.parse('foo'),Date.parse('2020-13-01')].join()", "NaN,NaN");
+    check("Object.keys(new Date(0)).length", "0");
+    check("new Date(2020,12,31,25).toISOString()", "2021-02-01T01:00:00.000Z");
+    check("JSON.stringify([new Date(NaN),new Date(0)])", "[null,\"1970-01-01T00:00:00.000Z\"]");
+}
+
+#[test]
+fn strings_are_utf16() {
+    check(r#"const s="a😀b";[s.length,s[1]+s[2]==="😀",s.slice(0,2).charCodeAt(1),s.indexOf("b"),s.search(/b/),s.match(/./g).length,s.match(/./gu).length,[...s].length].join()"#,
+        "4,true,55357,3,3,4,3,3");
+    check(r#"["\ud83d".charCodeAt(0),String.fromCharCode(0xd83d,0xde00)==="😀","\ud800".isWellFormed(),JSON.stringify("\ud800"),JSON.parse('"\\ud800x"').length].join()"#,
+        "55357,true,false,\"\\ud800\",2");
+}
+
+#[test]
+fn functions_report_their_source() {
+    check("function a (x) { return x /*c*/ } String(a)", "function a (x) { return x /*c*/ }");
+    check("String(class A { m ( ) {} })", "class A { m ( ) {} }");
+    check("String(({ async f ( ) {} }).f)", "async f ( ) {}");
+    check("String(async p=>p)", "async p=>p");
+}
+
+#[test]
+fn argument_lists_and_spread() {
+    check("String.fromCharCode.apply(null,new Uint8Array([72,105]))", "Hi");
+    check("Math.max.apply(null,{length:2,0:4,get 1(){return 9}})", "9");
+    check("Object.keys({b:1,a:2,...{z:1,y:2,1:3},c:3}).join()", "1,b,a,z,y,c");
+    check("'x' in new Proxy({},{has(){return true}})", "true");
+}
+
+#[test]
+fn collections_iterate_live_and_index_keys() {
+    check("const m=new Map([[NaN,1],[-0,2]]);[m.get(NaN),m.get(0),Object.is([...m.keys()][1],0)].join()", "1,2,true");
+    check("const s=new Set([1,2,3]),l=[];for(const v of s){l.push(v);if(v<3){s.delete(v);s.add(v+10)}}l.join()+'|'+[...s].join()",
+        "1,2,3,11,12|3,11,12");
+    check("const c={m:new Map([[1,{q:2}]])};c.self=c;const d=structuredClone(c);[d.self===d,d.m.get(1).q,d.m!==c.m].join()",
+        "true,2,true");
+    // Linear lookup needed minutes in a debug build.
+    check("const m=new Map();for(let i=0;i<50000;i++)m.set('k'+i,i);let n=0;for(let i=0;i<50000;i++)n+=m.get('k'+i);n", "1249975000");
+}
+
+#[test]
+fn eval_completion_of_a_branch_keeps_the_loop_iterator() {
+    check("const g={};let n=0;for(const v of [1,9,2]){n+=v;if(v<3)g}n", "12");
+    check("if(1){5}", "5");
+}

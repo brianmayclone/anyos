@@ -50,6 +50,11 @@ impl JsRuntime {
                     if let Some(proto) = obj.prototype.take() {
                         pending.push(JsValue::Object(proto));
                     }
+                    if let Some(storage) = obj.collection.take().as_ref().and_then(|c| c.storage()) {
+                        if let Ok(mut storage) = storage.try_borrow_mut() {
+                            pending.extend(storage.take_values().into_iter().filter(|v| !is_scalar(v)));
+                        }
+                    }
                     take(&mut obj.properties)
                 }
                 JsValue::Array(a) => {

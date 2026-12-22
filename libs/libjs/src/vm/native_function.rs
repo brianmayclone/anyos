@@ -30,31 +30,46 @@ pub fn function_call(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub fn function_apply(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let func = vm.current_this.clone();
     let this_arg = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let call_args: Vec<JsValue> = match args.get(1) {
-        Some(JsValue::Array(arr)) => arr.borrow().to_dense_vec(),
-        Some(JsValue::Object(_)) => array_like_to_vec(args.get(1).unwrap()),
-        Some(JsValue::String(s)) => s
-            .chars()
-            .map(|ch| {
-                let mut out = String::new();
-                out.push(ch);
-                JsValue::String(out)
-            })
-            .collect(),
-        Some(JsValue::Null | JsValue::Undefined) | None => Vec::new(),
-        _ => Vec::new(),
+    let call_args = match args.get(1) {
+        None | Some(JsValue::Null | JsValue::Undefined) => Vec::new(),
+        Some(list) => match array_like_to_vec(vm, list) {
+            Some(list) => list,
+            None => return JsValue::Undefined,
+        },
     };
 
     invoke_with_this(vm, &func, &this_arg, &call_args)
 }
 
-fn array_like_to_vec(value: &JsValue) -> Vec<JsValue> {
-    let len = value.get_property("length").to_number().max(0.0) as usize;
-    let mut out = Vec::new();
-    for idx in 0..len {
-        out.push(value.get_property(&format!("{}", idx)));
+/// CreateListFromArrayLike (ES2023 §7.3.18). None when an exception is pending.
+pub(crate) fn array_like_to_vec(vm: &mut Vm, value: &JsValue) -> Option<Vec<JsValue>> {
+    if let JsValue::Array(array) = value {
+        let array = array.borrow();
+        // Holes and accessors need the generic path.
+        if array.properties.is_empty() && array.elements.len() == array.length {
+            return Some(array.to_dense_vec());
+        }
     }
-    out
+    if !matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+        let error = vm.make_type_error("CreateListFromArrayLike called on non-object");
+        vm.throw_native(error);
+        return None;
+    }
+    let length = vm.get_property_invoking_getter(value, "length");
+    if vm.pending_exception.is_some() { return None; }
+    let length = super::native_string::arg_to_number_checked(vm, &length)?;
+    // The argument list has to fit the VM stack.
+    if length > 4_000_000.0 {
+        let error = vm.make_range_error("Too many arguments in function call");
+        vm.throw_native(error);
+        return None;
+    }
+    let mut out = Vec::new();
+    for index in 0..length.max(0.0) as usize {
+        out.push(vm.get_property_invoking_getter(value, &format!("{index}")));
+        if vm.pending_exception.is_some() { return None; }
+    }
+    Some(out)
 }
 
 /// Function.prototype.bind(thisArg, ...args)
@@ -110,7 +125,12 @@ pub fn function_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     match &vm.current_this {
         JsValue::Function(f) => {
             let func = f.borrow();
-            let name = func.name.as_deref().unwrap_or("anonymous");
+            if let (FnKind::Bytecode(chunk), None) = (&func.kind, &func.bound_target) {
+                if let Some(text) = chunk.source.text() {
+                    return JsValue::String(String::from(text));
+                }
+            }
+            let name = func.name.as_deref().unwrap_or("");
             JsValue::String(format!("function {}() {{ [native code] }}", name))
         }
         _ => JsValue::String(String::from("function() { [native code] }")),

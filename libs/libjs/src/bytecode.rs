@@ -451,6 +451,8 @@ pub struct Chunk {
     pub line_map: Vec<u32>,
     /// Current source line (set by the compiler before emitting opcodes).
     pub current_line: u32,
+    /// Text of the function, reported by Function.prototype.toString.
+    pub source: crate::ast::SourceText,
 }
 
 impl Chunk {
@@ -484,6 +486,7 @@ impl Chunk {
             declared_globals: Vec::new(),
             line_map: Vec::new(),
             current_line: 0,
+            source: Default::default(),
         }
     }
 

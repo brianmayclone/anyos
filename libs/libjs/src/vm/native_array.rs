@@ -933,7 +933,7 @@ fn join_elements(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let mut out = String::new();
         for (i, el) in entries.into_iter() {
             if i > 0 {
-                out.push_str(&sep);
+                crate::units::append(&mut out, &sep);
             }
             match el {
                 JsValue::Undefined | JsValue::Null => {}
@@ -944,7 +944,7 @@ fn join_elements(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                         Some(s) => s,
                         None => return JsValue::Undefined,
                     };
-                    out.push_str(&s);
+                    crate::units::append(&mut out, &s);
                 }
             }
         }
@@ -1172,7 +1172,7 @@ fn has_concat_property(vm: &mut Vm, value: &JsValue, key: &str) -> Option<bool> 
                     return Some(
                         key == "length"
                             || super::try_parse_index(key)
-                                .is_some_and(|idx| idx < s.chars().count())
+                                .is_some_and(|idx| idx < crate::units::len(s))
                             || o.has(key),
                     );
                 }
@@ -2257,31 +2257,6 @@ pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     let obj = obj.borrow();
                     let n = obj.get("length").to_number() as usize;
                     (0..n).map_while(|i| super::native_typed_array::typed_array_get_index(&obj, i)).collect()
-                }
-                Some("__set__") | Some("Set") => {
-                    if let JsValue::Array(items) = obj.borrow().get("__items") {
-                        items.borrow().values_vec()
-                    } else {
-                        Vec::new()
-                    }
-                }
-                Some("__map__") | Some("Map") => {
-                    if let (JsValue::Array(keys), JsValue::Array(vals)) =
-                        (obj.borrow().get("__keys"), obj.borrow().get("__values"))
-                    {
-                        let ks = keys.borrow();
-                        let vs = vals.borrow();
-                        let kv: Vec<_> = ks.elements.values().cloned().collect();
-                        let vv: Vec<_> = vs.elements.values().cloned().collect();
-                        kv.into_iter()
-                            .zip(vv.into_iter())
-                            .map(|(k, v)| {
-                                JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(vec![k, v]))))
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    }
                 }
                 _ => {
                     if let Some(iterated) = collect_iterable_for_array_from(vm, &source) {

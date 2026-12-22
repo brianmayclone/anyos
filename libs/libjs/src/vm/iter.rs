@@ -14,6 +14,7 @@ use core::cell::RefCell;
 use super::native_fn;
 use super::native_symbol::WELL_KNOWN_ITERATOR;
 use super::Vm;
+use crate::collection::Slot;
 use crate::value::*;
 
 impl Vm {
@@ -90,7 +91,7 @@ impl Vm {
                 }
             }
             JsValue::String(s) => {
-                for (idx, _) in s.chars().enumerate() {
+                for idx in 0..crate::units::len(s) {
                     out.push(JsValue::String(idx.to_string()));
                 }
             }
@@ -273,6 +274,11 @@ impl Vm {
                 if is_internal {
                     // Fast path: internal iterator with __items__ + __index__
                     let mut o = obj.borrow_mut();
+                    if let Some(Slot::Cursor(cursor)) = &mut o.collection {
+                        let value = cursor.step();
+                        let more = value.is_some();
+                        return (value.unwrap_or(JsValue::Undefined), more);
+                    }
                     let index = match o.properties.get("__index__") {
                         Some(p) => p.value.to_number() as usize,
                         None => return (JsValue::Undefined, false),
@@ -379,6 +385,11 @@ impl Vm {
                 let is_internal = obj.borrow().internal_tag.as_deref() == Some("__iterator__");
                 if is_internal {
                     let mut o = obj.borrow_mut();
+                    if let Some(Slot::Cursor(cursor)) = &mut o.collection {
+                        let value = cursor.step();
+                        let more = value.is_some();
+                        return (value.unwrap_or(JsValue::Undefined), more);
+                    }
                     let index = match o.properties.get("__index__") {
                         Some(p) => p.value.to_number() as usize,
                         None => return (JsValue::Undefined, false),
@@ -513,6 +524,9 @@ fn drain_iterator(vm: &mut Vm, iter: &JsValue) -> Vec<JsValue> {
     if let JsValue::Object(obj) = iter {
         let is_internal = obj.borrow().internal_tag.as_deref() == Some("__iterator__");
         if is_internal {
+            if let Some(Slot::Cursor(cursor)) = &mut obj.borrow_mut().collection {
+                return core::iter::from_fn(|| cursor.step()).collect();
+            }
             let o = obj.borrow();
             let index = o
                 .properties
@@ -575,6 +589,14 @@ fn iterator_next(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
     if let JsValue::Object(obj) = &this {
         let mut o = obj.borrow_mut();
+        if let Some(crate::collection::Slot::Cursor(cursor)) = &mut o.collection {
+            let value = cursor.step();
+            let result = JsValue::new_object();
+            let done = value.is_none();
+            result.set_property(String::from("value"), value.unwrap_or(JsValue::Undefined));
+            result.set_property(String::from("done"), JsValue::Bool(done));
+            return result;
+        }
         let index = o.get("__index__").to_number() as usize;
         let items = o.get("__items__");
         if let JsValue::Array(arr) = &items {

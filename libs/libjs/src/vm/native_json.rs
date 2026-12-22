@@ -436,6 +436,9 @@ fn stringify_string(s: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\x08' => out.push_str("\\b"),
             '\x0C' => out.push_str("\\f"),
+            c if crate::units::lone(c).is_some() => {
+                out.push_str(&alloc::format!("\\u{:04x}", crate::units::point(c)));
+            }
             c if (c as u32) < 0x20 => {
                 out.push_str("\\u");
                 let n = c as u32;
@@ -672,9 +675,7 @@ fn parse_string_raw(bytes: &[u8], pos: &mut usize) -> Option<String> {
                         code = code * 16 + d;
                         *pos += 1;
                     }
-                    if let Some(c) = char::from_u32(code) {
-                        s.push(c);
-                    }
+                    crate::units::push(&mut s, crate::units::unit_char(code as u16));
                     continue; // don't increment pos again
                 }
                 _ => s.push(bytes[*pos] as char),

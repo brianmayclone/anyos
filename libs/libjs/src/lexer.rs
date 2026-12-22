@@ -270,7 +270,7 @@ impl<'a> Lexer<'a> {
                 self.line += 1;
             }
             'x' => out.push(self.read_hex_escape()),
-            'u' => out.push(self.read_unicode_escape()),
+            'u' => crate::units::push(out, self.read_unicode_escape()),
             other => out.push(other),
         }
     }
@@ -1057,7 +1057,7 @@ impl<'a> Lexer<'a> {
             if self.pos < self.src.len() {
                 self.pos += 1; // skip }
             }
-            char::from_u32(val).unwrap_or('\u{FFFD}')
+            crate::units::point_char(val).unwrap_or('\u{FFFD}')
         } else {
             // \uXXXX (exactly 4 hex digits)
             let mut val: u32 = 0;
@@ -1067,7 +1067,7 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                 }
             }
-            char::from_u32(val).unwrap_or('\u{FFFD}')
+            crate::units::point_char(val).unwrap_or('\u{FFFD}')
         }
     }
 
