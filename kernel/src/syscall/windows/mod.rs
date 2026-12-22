@@ -13,6 +13,8 @@ use alloc::{
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod atl;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod access32;
 mod atoms;
 mod codepage;
 mod trace;

@@ -86,6 +86,28 @@ extern %2
 capture _RaiseException@16, _dispatch_raised
 capture _RtlUnwind@16, _dispatch_unwind
 
+; A PE32 data fault interrupts arbitrary user code, unlike a stdcall.
+; Keep floating-point/SIMD state intact if a handler resumes execution.
+; The kernel has installed five DWORDs in the RaiseException stack layout.
+global _Wxe32AccessViolation
+extern _dispatch_access
+_Wxe32AccessViolation:
+    pushfd
+    pushad
+    cld
+    mov ebp, esp
+    and esp, -16
+    sub esp, 512
+    fxsave [esp]
+    push ebp
+    call _dispatch_access
+    add esp, 4
+    fxrstor [esp]
+    mov esp, ebp
+    popad
+    popfd
+    ret 16
+
 ; MSVC's scalar SSE2 calls pass doubles in XMM0 and XMM1, with the
 ; result in XMM0. The regular i386 cdecl exports return through ST(0).
 %macro sse2_math 1

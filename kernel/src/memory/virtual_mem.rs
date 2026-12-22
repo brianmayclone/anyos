@@ -1120,6 +1120,57 @@ pub(crate) fn resolve_user_callback32(
     None
 }
 
+/// Install a PE32 access-violation frame on a kernel-checked user stack.
+/// Never fault pages in from the exception path. Check every slot before
+/// the first store, including when the arguments straddle two pages.
+pub(crate) fn install_exception_packet32(
+    entry: u64,
+    sp: u64,
+    teb: u64,
+    build: impl FnOnce(u64) -> Option<[u32; 5]>,
+) -> Option<()> {
+    if sp > u32::MAX as u64 - 19 || entry > u32::MAX as u64 {
+        return None;
+    }
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    if !(0..4096).any(|_| {
+        if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+            return true;
+        }
+        core::hint::spin_loop();
+        false
+    }) {
+        crate::arch::hal::restore_interrupt_state(saved);
+        return None;
+    }
+    let result = (|| {
+        let (_, false, false) = resident_user_word(entry & !3)? else { return None };
+        let read = |addr| {
+            let (ptr, _, _) = resident_user_word(addr)?;
+            // SAFETY: resident aligned user word under the page table lock.
+            Some(unsafe { ptr.cast::<u32>().read_volatile() })
+        };
+        let head = u64::from(read(teb)?);
+        let words = build(head)?;
+        if !matches!(read(head + 4)?, 65536..=0xffff_fffe) {
+            return None;
+        }
+        let mut slots = [core::ptr::null_mut::<u32>(); 5];
+        for (i, slot) in slots.iter_mut().enumerate() {
+            let (ptr, true, true) = resident_user_word(sp + i as u64 * 4)? else { return None };
+            *slot = ptr.cast();
+        }
+        for (slot, word) in slots.into_iter().zip(words) {
+            // SAFETY: all slots are aligned, resident, writable NX user
+            // words. The mapping remains locked through the final store.
+            unsafe { slot.write_volatile(word) };
+        }
+        Some(())
+    })();
+    unlock_page_table_mutation(saved);
+    result
+}
+
 /// Best-effort read of an aligned frame-pointer record during fault
 /// reporting. Never wait for a lock held by the faulting CPU or resolve a
 /// demand page. Read the two words separately in case they straddle pages.

@@ -1945,6 +1945,10 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                         }
                     }
                 }
+                // Only after demand paging and ATL have declined the fault.
+                if frame.cs == 0x1b && crate::syscall::windows::access32::deliver(frame, cr2).is_some() {
+                    return;
+                }
                 // Only unresolved user faults reach Linux. Leave demand paging,
                 // CoW, the vsyscall page and native fault handling unchanged.
                 if crate::syscall::handlers::deliver_linux_page_fault(frame, cr2) {

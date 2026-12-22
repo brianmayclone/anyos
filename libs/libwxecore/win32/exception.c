@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Dispatch software exceptions in the calling PE32 thread, entirely at CPL3.
+// Dispatch software exceptions and registered data faults entirely at CPL3.
 #include "runtime.h"
 
 typedef struct {
@@ -90,6 +90,19 @@ static __declspec(noinline) int invoke_handler(Record *record, Frame *frame, Con
     if (head == &scope.registration)
         __asm__ volatile("movl %0,%%fs:0" : : "r"(scope.registration.outer) : "memory");
     return result;
+}
+
+void dispatch_raised(Saved *s);
+
+// The kernel supplies the access kind and fault address as values, never
+// pointers into kernel memory. Build ExceptionInformation on the user stack.
+void dispatch_access(Saved *s) {
+    u32 args[2] = {s->count, U(s->args)};
+    s->flags = s->options;
+    s->options = 0;
+    s->count = 2;
+    s->args = args;
+    dispatch_raised(s);
 }
 
 void dispatch_raised(Saved *s) {

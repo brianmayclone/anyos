@@ -199,6 +199,7 @@ pub fn build() {
                 "/base:0x61000000",
                 "/entry:Wxe32Entry",
                 "/export:Wxe32Missing",
+                "/export:Wxe32AccessViolation",
                 "/out:wxe32.dll",
                 "/timestamp:0",
                 "profile32.res",

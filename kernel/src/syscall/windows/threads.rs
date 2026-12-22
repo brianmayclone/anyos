@@ -77,6 +77,12 @@ impl Workers {
         self.running.iter().find(|worker| worker.tid == tid).map(|worker| worker.storage.start)
     }
 
+    pub(super) fn exception_stack(&self, tid: u32) -> Option<(u64, (u64, u64))> {
+        let worker = self.running.iter().find(|w| w.tid == tid)?;
+        let top = worker.storage.start + worker.storage.size;
+        Some((worker.storage.start, (top - worker.stack_size, top)))
+    }
+
     pub(super) fn stack_bounds(&self, page: u64) -> Option<(u64, u64)> {
         self.running.iter().find_map(|worker| {
             let top = worker.storage.start + worker.storage.size;
