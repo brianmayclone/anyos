@@ -49,6 +49,7 @@ include!("engine/ua.rs");
 include!("engine/prepared.rs");
 include!("engine/selectors.rs");
 include!("engine/resolve.rs");
+include!("engine/reuse.rs");
 include!("engine/inheritance.rs");
 include!("engine/declarations.rs");
 include!("engine/grid_values.rs");

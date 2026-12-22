@@ -554,6 +554,8 @@ pub struct WebView {
     /// Cached inline `<style>` blocks — parsed once in `set_html()`, reused on relayout.
     /// Invalidated only by `set_html()` (new page) or JS mutations that alter `<style>` tags.
     inline_sheets: Vec<(css::MediaList, css::Stylesheet)>,
+    /// Owner, media and text each inline sheet was parsed from.
+    inline_sheet_sources: Vec<(usize, String, String)>,
     /// Whether inline sheets need re-parsing (set by JS mutations, cleared after parse).
     inline_sheets_dirty: bool,
     /// Whether the keyframes collection needs rebuilding from sheets.
@@ -608,6 +610,7 @@ pub struct WebView {
     system_fonts: Arc<WebFonts>,
     /// Previous resolved styles — kept for CSS transition change detection.
     prev_styles: Arc<Vec<style::ComputedStyle>>,
+    style_reuse: style::StyleReuse,
     /// Last fully resolved styles used for layout. Reused for safe local DOM
     /// mutations that do not require a global restyle pass.
     resolved_styles_cache: Arc<Vec<style::ComputedStyle>>,
@@ -712,6 +715,7 @@ impl WebView {
             default_sheet,
             external_sheets: Vec::new(),
             inline_sheets: Vec::new(),
+            inline_sheet_sources: Vec::new(),
             inline_sheets_dirty: true,
             keyframes_dirty: true,
             inline_style_cache: Vec::new(),
@@ -744,6 +748,7 @@ impl WebView {
             web_fonts: Arc::new(Vec::new()),
             system_fonts: Arc::new(Vec::new()),
             prev_styles: Arc::default(),
+            style_reuse: Default::default(),
             resolved_styles_cache: Arc::default(),
             image_usage_cache: BTreeMap::new(),
             image_usage_cache_valid: false,
@@ -953,6 +958,7 @@ impl WebView {
         // Node IDs restart at zero for every document. Never transition from
         // another page's styles or apply its animation and scroll state.
         self.prev_styles = Arc::default();
+        self.style_reuse.clear();
         self.anim_overrides.clear();
         self.scroll_offsets.clear();
         self.smooth_scrolls.clear();
@@ -1006,8 +1012,16 @@ impl WebView {
     }
 
     fn prime_inline_stylesheets_from_dom(&mut self, dom: &dom::Dom) {
-        self.inline_sheets.clear();
-        let mut inline_count = 0u32;
+        // Components insert elements all the time, but rarely touch an
+        // existing sheet. Unchanged text keeps its rules and their identity,
+        // which also lets the cascade see what is really new.
+        let mut known: alloc::collections::BTreeMap<_, _> =
+            core::mem::take(&mut self.inline_sheet_sources)
+                .into_iter()
+                .zip(core::mem::take(&mut self.inline_sheets))
+                .collect();
+        let previous = known.len();
+        let mut reused = 0;
         for (i, node) in dom.nodes.iter().enumerate() {
             if let dom::NodeType::Element {
                 tag: dom::Tag::Style,
@@ -1017,20 +1031,28 @@ impl WebView {
                 let mut css_text = dom.text_content(i);
                 self.js_runtime.apply_sheet_edits(i, &mut css_text);
                 if !css_text.is_empty() {
-                    let media = css::MediaList::parse(dom.attr(i, "media").unwrap_or(""));
-                    let mut sheet = css::parse_stylesheet(&css_text);
-                    sheet.source_order.extend_from_slice(&[i, usize::MAX]);
-                    self.inline_sheets.push((media, sheet));
-                    inline_count += 1;
+                    let source = (i, String::from(dom.attr(i, "media").unwrap_or("")), css_text);
+                    let sheet = if let Some(sheet) = known.remove(&source) {
+                        reused += 1;
+                        sheet
+                    } else {
+                        let mut sheet = css::parse_stylesheet(&source.2);
+                        sheet.source_order.extend_from_slice(&[i, usize::MAX]);
+                        (css::MediaList::parse(&source.1), sheet)
+                    };
+                    self.inline_sheets.push(sheet);
+                    self.inline_sheet_sources.push(source);
                 }
             }
         }
         self.inline_sheets_dirty = false;
-        self.keyframes_dirty = true;
-        self.prepared_stylesheets = None;
+        if reused != previous || reused != self.inline_sheets.len() {
+            self.keyframes_dirty = true;
+            self.prepared_stylesheets = None;
+        }
         debug_surf!(
             "[webview] primed {} inline <style> blocks without initial relayout",
-            inline_count
+            self.inline_sheets.len()
         );
     }
 
@@ -6013,7 +6035,6 @@ impl WebView {
             MutationImpact::LayoutRestyle => {
                 if Self::mutations_may_change_stylesheets(&pending_mutations) {
                     self.inline_sheets_dirty = true;
-                    self.prepared_stylesheets = None;
                 }
                 let incremental = self.prepared_stylesheets.is_some() && !self.inline_sheets_dirty;
                 self.do_layout_and_render(dom, incremental.then_some(pending_mutations.as_slice()));
@@ -6277,18 +6298,24 @@ impl WebView {
                 &self.selector_state,
             )
         } else {
-            style::resolve_styles_prepared_with_state(
+            style::resolve_styles_reusing(
                 d,
                 prepared,
                 vw,
                 vh,
                 &mut self.inline_style_cache,
                 &self.selector_state,
+                &mut self.style_reuse,
             )
         };
         // The layout pass, transition history, and relayout cache all read
         // the same base cascade. Only mutation/animation overlays need a copy.
         let mut styles = Arc::new(styles);
+        if style_budget.is_none() {
+            self.style_reuse.keep(&styles);
+        } else {
+            self.style_reuse.clear();
+        }
         let _style_elapsed_ms = anyos_std::sys::uptime_ms().wrapping_sub(style_start_ms);
         #[cfg(feature = "host")]
         let style_us = style_start.elapsed().as_micros();
@@ -6476,6 +6503,17 @@ impl WebView {
         #[cfg(feature = "host")]
         {
             self.full_render_us = [style_us, layout_us, paint_start.elapsed().as_micros()];
+        #[cfg(feature = "host")]
+        if std::env::var_os("LIBWEBVIEW_TIMING").is_some() {
+            let mut connected = 0;
+            let mut stack = alloc::vec![0usize];
+            while let Some(id) = stack.pop() {
+                connected += 1;
+                stack.extend(d.nodes.get(id).iter().flat_map(|n| n.children.iter().copied()));
+            }
+            std::eprintln!("[webview] full render us={:?} nodes={} connected={}",
+                self.full_render_us, d.nodes.len(), connected);
+        }
         }
         debug_surf!(
             "[webview] renderer done: pending_tiles={} elapsed={}ms",

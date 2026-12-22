@@ -131,7 +131,7 @@ pub enum TimingFunction {
     StepEnd,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct TransitionDef {
     pub property: String,
     pub duration_ms: u32,
@@ -139,7 +139,7 @@ pub struct TransitionDef {
     pub delay_ms: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct AnimationDef {
     pub name: String,
     pub duration_ms: u32,
@@ -600,7 +600,7 @@ pub enum UserSelectVal {
     All,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ComputedStyle {
     pub display: Display,
     pub color: u32,
@@ -806,7 +806,7 @@ pub struct ComputedStyle {
     pub transform_rotate: i32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct PseudoStyles {
     /// Only generated pseudo-elements need style storage. Keep missing
     /// entries pointer-sized and share immutable styles between layouts.

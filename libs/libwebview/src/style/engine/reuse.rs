@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: MIT
+// Reuse of the previous cascade for elements whose inputs did not change.
+//
+// A selector looks at an element, its ancestors and the preceding siblings
+// of both. Each node therefore gets a fingerprint of everything selectors
+// and presentational hints read from it. A changed fingerprint restyles the
+// node, its following siblings and all their descendants. The selectors that
+// look elsewhere, such as :has(), are evaluated in every pass and restyle a
+// node only if one of them changed its answer.
+
+#[derive(Default)]
+pub struct StyleReuse {
+    prepared: Option<alloc::sync::Arc<PreparedStylesheets>>,
+    viewport: (i32, i32),
+    state: SelectorState,
+    scopes: Vec<RuleScope>,
+    prints: Vec<Fingerprint>,
+    styles: alloc::sync::Arc<Vec<ComputedStyle>>,
+    flags: Vec<u32>,
+    custom: Vec<Vec<(String, String)>>,
+    pseudo: Option<PseudoStyles>,
+    root_font: i32,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Fingerprint {
+    /// Seen by selectors for this node, later siblings and descendants.
+    own: u64,
+    /// The inline style only takes effect through this node's own style.
+    inline: u64,
+    /// Which selectors matched because of nodes elsewhere in the tree.
+    distant: u64,
+}
+
+/// What this pass has to do for each node.
+struct ReusePlan {
+    /// The previous results are valid wherever `restyle` is not set.
+    usable: bool,
+    restyle: Vec<bool>,
+    /// The style may differ from the previous one, so children must check.
+    changed: Vec<bool>,
+    /// A custom property or container changed for the whole subtree.
+    subtree: Vec<bool>,
+    prints: Vec<Fingerprint>,
+}
+
+fn mix(hash: u64, value: u64) -> u64 {
+    (hash ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29)
+}
+
+fn mix_text(mut hash: u64, text: &str) -> u64 {
+    let mut chunks = text.as_bytes().chunks_exact(8);
+    for chunk in &mut chunks {
+        hash = mix(hash, u64::from_le_bytes(chunk.try_into().unwrap()));
+    }
+    let mut tail = [0u8; 8];
+    tail[..chunks.remainder().len()].copy_from_slice(chunks.remainder());
+    mix(mix(hash, u64::from_le_bytes(tail)), text.len() as u64)
+}
+
+fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerprint {
+    let node = &dom.nodes[id];
+    let mut own = mix(0x51, node.parent.map_or(u64::MAX, |parent| parent as u64));
+    let mut inline = 0;
+    match &node.node_type {
+        NodeType::Element { tag, attrs } => {
+            own = mix(own, 1 + *tag as u64);
+            for attr in attrs {
+                let name = attr.name.as_str();
+                if eq_ignore_ascii_case(name, "style") && !features.attr_names.contains("style") {
+                    inline = mix_text(mix(inline, 7), &attr.value);
+                    continue;
+                }
+                // Frameworks toggle many attributes that no rule refers to.
+                if (name.starts_with("aria-") || name.starts_with("data-"))
+                    && *tag != Tag::Img
+                    && name != "data-collapse-target"
+                    && !name.bytes().any(|b| b.is_ascii_uppercase())
+                    && !features.attr_names.contains(name)
+                {
+                    continue;
+                }
+                own = mix_text(mix_text(own, name), &attr.value);
+            }
+        }
+        NodeType::Text(_) => own = mix(own, u64::MAX),
+        NodeType::Comment(_) => own = mix(own, u64::MAX - 1),
+    }
+    if dom.modal_dialogs.contains(&id) {
+        own = mix(own, 3);
+    }
+    // The parent's child list decides :empty here and the position of each
+    // child in `place_children`. A textarea also reads its own text.
+    let textarea = matches!(node.node_type, NodeType::Element { tag: Tag::Textarea, .. });
+    let mut empty = true;
+    for &child in &node.children {
+        match dom.nodes.get(child).map(|n| &n.node_type) {
+            Some(NodeType::Text(text)) => {
+                empty &= text.is_empty();
+                if textarea {
+                    own = mix_text(own, text);
+                }
+            }
+            Some(NodeType::Element { .. }) => empty = false,
+            _ => {}
+        }
+    }
+    Fingerprint { own: mix(own, empty as u64), inline, distant: 0 }
+}
+
+/// Add what sibling selectors can see of each child's position. Everything
+/// about earlier siblings follows from the chain of previous elements.
+fn place_children(dom: &Dom, parent: NodeId, reverse: bool, prints: &mut [Fingerprint]) {
+    let mut next = None;
+    let mut behind = 0u64;
+    let mut place = |child: NodeId, previous: Option<NodeId>, behind: u64| {
+        let print = &mut prints[child].own;
+        *print = mix(*print, previous.map_or(u64::MAX, |id| id as u64));
+        *print = mix(*print, if reverse { behind } else { behind.min(1) });
+    };
+    for &child in dom.nodes[parent].children.iter().rev() {
+        if child >= dom.nodes.len() || dom.nodes[child].parent != Some(parent) || dom.tag(child).is_none() {
+            continue;
+        }
+        if let Some(next) = next.replace(child) {
+            place(next, Some(child), behind);
+            behind += 1;
+        }
+    }
+    if let Some(first) = next {
+        place(first, None, behind);
+    }
+}
+
+fn distant_matches(
+    dom: &Dom,
+    id: NodeId,
+    prepared: &PreparedStylesheets,
+    scopes: &[RuleScope],
+    context: &SelectorContext,
+    candidates: &mut Vec<usize>,
+) -> u64 {
+    let index = &prepared.distant_index;
+    let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else {
+        return 0;
+    };
+    index.candidates(*tag, attrs, candidates);
+    let mut hash = 0;
+    for &key in candidates.iter() {
+        let item = index.selectors[key];
+        let selector = &prepared.rules[item.rule].0.selectors[item.branch];
+        if context.matches_scoped(selector, dom, id, scopes[item.rule], true) {
+            // Shared rules keep their address while either sheet list lives.
+            hash = mix(hash, selector as *const Selector as u64);
+        }
+    }
+    hash
+}
+
+/// Rules that joined or left the cascade since the last pass. The remaining
+/// rules kept their relative order, so they still produce the same result.
+struct SheetDelta<'a> {
+    added: [RuleIndex; 2],
+    added_rules: Vec<(&'a Rule, usize)>,
+    added_scopes: Vec<RuleScope>,
+    removed: [RuleIndex; 2],
+}
+
+impl<'a> SheetDelta<'a> {
+    /// None if the sheets differ in a way that concerns every element.
+    fn new(
+        old: &'a PreparedStylesheets,
+        old_scopes: &[RuleScope],
+        new: &'a PreparedStylesheets,
+        new_scopes: &[RuleScope],
+    ) -> Option<Self> {
+        if old.has_utility_css != new.has_utility_css
+            || old.layer_count != new.layer_count
+            || old.rules.len() != old_scopes.len()
+        {
+            return None;
+        }
+        // The old sheets are still alive, so equal addresses mean one rule.
+        let key = |rule: &Rule| {
+            (rule.selectors.as_ptr() as usize, rule.declarations.as_ptr() as usize)
+        };
+        let mut positions: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        if !core::ptr::eq(old, new) {
+            positions.extend(old.rules.iter().enumerate().map(|(at, (rule, _))| (key(rule), at)));
+        }
+        let (mut added_rules, mut added_scopes) = (Vec::new(), Vec::new());
+        let mut removed_rules: Vec<(&Rule, usize)> = Vec::new();
+        let mut cursor = 0;
+        let mut remove = |range: core::ops::Range<usize>| {
+            for at in range {
+                if old_scopes[at] != RuleScope::Inactive {
+                    removed_rules.push((&old.rules[at].0, at));
+                }
+            }
+        };
+        for (at, (rule, _)) in new.rules.iter().enumerate() {
+            let previous = if old.rules.get(cursor).is_some_and(|(old, _)| key(old) == key(rule)) {
+                Some(cursor)
+            } else {
+                positions.get(&key(rule)).copied().filter(|&previous| previous >= cursor)
+            };
+            if let Some(previous) = previous {
+                remove(cursor..previous);
+                cursor = previous + 1;
+                if old_scopes[previous] == new_scopes[at]
+                    && old.rules[previous].0.layer_index == rule.layer_index
+                {
+                    continue;
+                }
+                remove(previous..previous + 1);
+            }
+            if new_scopes[at] != RuleScope::Inactive {
+                added_rules.push((rule, at));
+                added_scopes.push(new_scopes[at]);
+            }
+        }
+        remove(cursor..old.rules.len());
+        Some(Self {
+            added: [RuleIndex::build(&added_rules, false), RuleIndex::build(&added_rules, true)],
+            added_rules,
+            added_scopes,
+            removed: [RuleIndex::build(&removed_rules, false), RuleIndex::build(&removed_rules, true)],
+        })
+    }
+
+    fn affects(
+        &self,
+        dom: &Dom,
+        id: NodeId,
+        context: &SelectorContext,
+        candidates: &mut Vec<usize>,
+    ) -> bool {
+        let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else {
+            return false;
+        };
+        for index in &self.removed {
+            if !index.selectors.is_empty() {
+                index.candidates(*tag, attrs, candidates);
+                if !candidates.is_empty() {
+                    return true;
+                }
+            }
+        }
+        for (pseudo, index) in self.added.iter().enumerate() {
+            if index.selectors.is_empty() {
+                continue;
+            }
+            index.candidates(*tag, attrs, candidates);
+            if candidates.iter().any(|&key| {
+                let item = index.selectors[key];
+                let selector = &self.added_rules[item.rule].0.selectors[item.branch];
+                context.matches_scoped(selector, dom, id, self.added_scopes[item.rule], pseudo == 1)
+            }) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl StyleReuse {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The caller shares the finished styles with its own caches.
+    pub fn keep(&mut self, styles: &alloc::sync::Arc<Vec<ComputedStyle>>) {
+        self.styles = alloc::sync::Arc::clone(styles);
+    }
+
+    fn plan(
+        &self,
+        dom: &Dom,
+        prepared: &PreparedStylesheets,
+        viewport: (i32, i32),
+        state: &SelectorState,
+        scopes: &[RuleScope],
+        context: &SelectorContext,
+    ) -> ReusePlan {
+        let count = dom.nodes.len();
+        let features = &prepared.attr_features;
+        let mut candidates = Vec::new();
+        let mut prints: Vec<_> = (0..count).map(|id| fingerprint(dom, id, features)).collect();
+        for id in 0..count {
+            place_children(dom, id, features.needs_reverse, &mut prints);
+            if !prepared.distant_index.selectors.is_empty() {
+                prints[id].distant =
+                    distant_matches(dom, id, prepared, scopes, context, &mut candidates);
+            }
+        }
+        let mut plan = ReusePlan {
+            usable: false,
+            restyle: vec![true; count],
+            changed: vec![false; count],
+            subtree: vec![false; count],
+            prints,
+        };
+        let known = self.styles.len();
+        let usable = self.viewport == viewport
+            && self.state == *state
+            && known != 0
+            && [self.prints.len(), self.flags.len(), self.custom.len()]
+                .iter()
+                .all(|&len| len == known)
+            && self.pseudo.as_ref().is_some_and(|p| p.before.len() == known);
+        let delta = self
+            .prepared
+            .as_deref()
+            .filter(|_| usable)
+            .and_then(|old| SheetDelta::new(old, &self.scopes, prepared, scopes));
+        let Some(delta) = delta else {
+            return plan;
+        };
+        plan.usable = true;
+        // (node, every selector result may differ)
+        let mut stack: Vec<(NodeId, bool)> = (0..count)
+            .filter(|&id| dom.nodes[id].parent.is_none())
+            .map(|id| (id, false))
+            .collect();
+        while let Some((id, inherited)) = stack.pop() {
+            let old = self.prints.get(id).copied();
+            let new = plan.prints[id];
+            let hard = inherited || old.is_none_or(|old| old.own != new.own);
+            let soft = hard
+                || old.is_none_or(|old| old.inline != new.inline || old.distant != new.distant)
+                || delta.affects(dom, id, context, &mut candidates);
+            plan.restyle[id] = soft;
+            let mut siblings = hard;
+            for &child in &dom.nodes[id].children {
+                if child >= count || dom.nodes[child].parent != Some(id) {
+                    continue;
+                }
+                siblings |= self.prints.get(child).is_none_or(|old| old.own != plan.prints[child].own);
+                stack.push((child, siblings));
+            }
+        }
+        plan
+    }
+}
+
+/// Like `resolve_styles_prepared_with_state`, sharing work with the last call.
+pub fn resolve_styles_reusing(
+    dom: &Dom,
+    prepared: &alloc::sync::Arc<PreparedStylesheets>,
+    viewport_width: i32,
+    viewport_height: i32,
+    inline_style_cache: &mut Vec<Option<Vec<Declaration>>>,
+    selector_state: &SelectorState,
+    reuse: &mut StyleReuse,
+) -> (Vec<ComputedStyle>, PseudoStyles) {
+    let result = resolve_styles_prepared_impl(
+        dom, prepared, viewport_width, viewport_height, inline_style_cache,
+        None, selector_state, None, Some(reuse),
+    );
+    reuse.prepared = Some(alloc::sync::Arc::clone(prepared));
+    #[cfg(feature = "host")]
+    if cfg!(test) || std::env::var_os("LIBWEBVIEW_VERIFY_STYLES").is_some() {
+        let full = resolve_styles_prepared_impl(
+            dom, prepared, viewport_width, viewport_height, inline_style_cache,
+            None, selector_state, None, None,
+        );
+        let wrong: Vec<usize> = (0..result.0.len())
+            .filter(|&id| {
+                result.0[id] != full.0[id]
+                    || result.1.before[id] != full.1.before[id]
+                    || result.1.after[id] != full.1.after[id]
+            })
+            .collect();
+        if !wrong.is_empty() {
+            let first = wrong[0];
+            std::eprintln!("[style] reuse differs for {} of {} nodes, first {:?} (style {}, before {}, after {})",
+                wrong.len(), result.0.len(), &wrong[..wrong.len().min(8)], result.0[first] != full.0[first],
+                result.1.before[first] != full.1.before[first], result.1.after[first] != full.1.after[first]);
+            assert!(!cfg!(test), "reused styles differ from a full cascade");
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::*;
+    use alloc::sync::Arc;
+
+    const SHEETS: [&str; 5] = [
+        ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
+         li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
+         .c + li { padding-left: 2px } ul:empty { height: 9px } \
+         li:first-of-type { top: 1px } li:last-of-type { top: 2px }",
+        "ul:has(.c) { width: 50px } *:has(> .a) { left: 3px } .b::before { content: 'x'; color: var(--x) }",
+        ".a { --x: #123456; font-size: 2em } .b { --x: blue } .c { color: var(--x); width: 2em }",
+        ".b { container-type: inline-size; width: 200px } @container (min-width: 100px) { li { right: 6px } }",
+        "[data-on] { opacity: 0.5 } [data-on=y] .c { bottom: 8px } .a { color: green !important } #r { font-size: 30px }",
+    ];
+
+    /// Every pass below is compared with a full cascade inside
+    /// `resolve_styles_reusing`, for all nodes and pseudo-elements.
+    #[test]
+    fn random_changes_match_a_full_cascade() {
+        for seed in 1..=12 {
+            change_at_random(seed * 7919);
+        }
+    }
+
+    fn change_at_random(mut seed: u32) {
+        let sheets: Vec<_> = SHEETS.iter().map(|css| crate::css::parse_stylesheet(css)).collect();
+        let mut random = |limit: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize % limit
+        };
+        let mut dom = crate::html::parse("<body><ul class=a><li class=b></ul><ul class=b><li><li class=c></ul>");
+        let mut active = vec![0usize];
+        let prepare = |active: &[usize]| {
+            let list: Vec<_> = active.iter().map(|&sheet| &sheets[sheet]).collect();
+            Arc::new(PreparedStylesheets::prepare(&list, 800, 600))
+        };
+        let mut prepared = prepare(&active);
+        let mut reuse = StyleReuse::default();
+        for _ in 0..600 {
+            let id = 1 + random(dom.nodes.len() - 1);
+            let element = dom.tag(id).is_some();
+            let class = ["a", "b", "c", "a b", "b c", ""][random(6)];
+            let mut inline = Vec::new();
+            match random(9) {
+                0 | 1 if element => dom.set_attr(id, "class", class),
+                2 if element => dom.set_attr(id, "style", ["", "--x: red", "width: 3em"][random(3)]),
+                3 if element => dom.set_attr(id, "data-on", ["y", "n"][random(2)]),
+                4 | 5 if element && dom.nodes.len() < 160 => {
+                    let child = dom.nodes.len();
+                    let tag = [Tag::Li, Tag::Ul][random(2)];
+                    let attrs = vec![crate::dom::Attr { name: "class".into(), value: class.into() }];
+                    dom.nodes.push(crate::dom::DomNode {
+                        node_type: NodeType::Element { tag, attrs },
+                        parent: Some(id),
+                        children: Vec::new(),
+                    });
+                    let at = random(dom.nodes[id].children.len() + 1);
+                    dom.nodes[id].children.insert(at, child);
+                }
+                6 if element && !matches!(dom.tag(id), Some(Tag::Html | Tag::Body)) => {
+                    // Detach, or move to any place outside its own subtree.
+                    if let Some(old) = dom.nodes[id].parent.take() {
+                        dom.nodes[old].children.retain(|&child| child != id);
+                    }
+                    let target = random(dom.nodes.len());
+                    let mut up = Some(target);
+                    while up.is_some_and(|node| node != id) {
+                        up = dom.nodes[up.unwrap()].parent;
+                    }
+                    if up.is_none() && dom.tag(target).is_some() {
+                        let at = random(dom.nodes[target].children.len() + 1);
+                        dom.nodes[target].children.insert(at, id);
+                        dom.nodes[id].parent = Some(target);
+                    }
+                }
+                7 => {
+                    let sheet = random(SHEETS.len());
+                    match active.iter().position(|&other| other == sheet) {
+                        Some(at) => drop(active.remove(at)),
+                        None => active.insert(random(active.len() + 1), sheet),
+                    }
+                    prepared = prepare(&active);
+                }
+                _ => {}
+            }
+            let (styles, _) = resolve_styles_reusing(
+                &dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
+            );
+            reuse.keep(&Arc::new(styles));
+        }
+    }
+
+    #[test]
+    fn children_created_before_their_parent_see_its_values() {
+        let mut dom = crate::html::parse("<body><b></b><p></p><i></i>");
+        let find = |dom: &Dom, tag| (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(tag)).unwrap();
+        let (child, middle, parent) = (find(&dom, Tag::B), find(&dom, Tag::P), find(&dom, Tag::I));
+        dom.append_child(middle, child);
+        dom.append_child(parent, middle);
+        let sheet = crate::css::parse_stylesheet(
+            "i { font-size: 40px; --w: 7px } p { font-size: 0.5em } b { font-size: 2em; width: var(--w); height: 1em }",
+        );
+        let (styles, _) = resolve_styles(&dom, &[&sheet], 800, 600, &mut Vec::new());
+        assert_eq!(styles[middle].font_size, 20);
+        assert_eq!(styles[child].font_size, 40);
+        assert_eq!((styles[child].width, styles[child].height), (Some(7), Some(40)));
+    }
+
+    #[test]
+    fn small_changes_stay_local() {
+        let mut dom = crate::html::parse(&format!(
+            "<body><ul>{}</ul>", "<li class=a><b class=c></b></li>".repeat(200),
+        ));
+        let sheet = crate::css::parse_stylesheet(SHEETS[0]);
+        let prepared = Arc::new(PreparedStylesheets::prepare(&[&sheet], 800, 600));
+        let mut reuse = StyleReuse::default();
+        let state = SelectorState::default();
+        let (styles, _) =
+            resolve_styles_reusing(&dom, &prepared, 800, 600, &mut Vec::new(), &state, &mut reuse);
+        reuse.keep(&Arc::new(styles));
+        let last = (0..dom.nodes.len()).rev().find(|&id| dom.tag(id) == Some(Tag::Li)).unwrap();
+        dom.set_attr(last, "class", "b");
+        let scopes = prepared.rule_scopes(&dom, Some);
+        let context = SelectorContext::new(&dom, &state, &prepared.attr_features, false);
+        let plan = reuse.plan(&dom, &prepared, (800, 600), &state, &scopes, &context);
+        assert_eq!(plan.restyle.iter().filter(|&&node| node).count(), 2);
+    }
+}

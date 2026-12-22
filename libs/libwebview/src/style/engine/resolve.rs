@@ -55,6 +55,7 @@ pub fn resolve_styles_prepared_with_state(
         None,
         selector_state,
         None,
+        None,
     )
 }
 
@@ -95,6 +96,7 @@ pub fn resolve_styles_prepared_budgeted_with_state(
         Some(node_budget),
         selector_state,
         None,
+        None,
     )
 }
 
@@ -119,6 +121,7 @@ pub(crate) fn resolve_measurement_styles(
         None,
         &SelectorState::default(),
         Some(scopes),
+        None,
     )
 }
 
@@ -131,13 +134,13 @@ fn resolve_styles_prepared_impl(
     node_budget: Option<usize>,
     selector_state: &SelectorState,
     scopes: Option<Vec<RuleScope>>,
+    mut reuse: Option<&mut StyleReuse>,
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     set_viewport_size(viewport_width, viewport_height);
 
     let count = dom.nodes.len();
     let resolved_count = node_budget.unwrap_or(count).min(count);
     let budgeted = resolved_count < count;
-    let mut needs_tree_inheritance = budgeted;
     if inline_style_cache.len() < resolved_count {
         inline_style_cache.resize_with(resolved_count, || None);
     }
@@ -155,7 +158,9 @@ fn resolve_styles_prepared_impl(
         crate::debug_heap_pos()
     );
 
-    let mut styles: Vec<ComputedStyle> = Vec::with_capacity(count);
+    // Scripts often create children before their parents. Go through the tree
+    // rather than the arena: em, var() and container queries need the parent.
+    let order = tree_order(dom, resolved_count);
     // The font-size declaration on the root uses the initial font size.
     // Descendants resolve rem against the cascaded size of that element.
     let root = dom.find_html();
@@ -177,6 +182,28 @@ fn resolve_styles_prepared_impl(
         prepared.rule_index.by_class.len()
     );
 
+    let mut plan = reuse.as_ref().map(|old| {
+        old.plan(dom, prepared, (viewport_width, viewport_height), selector_state, &rule_scopes, &selector_context)
+    });
+
+    // Start from the previous pass where it still applies.
+    let mut styles = Vec::new();
+    let mut set_flags_by_node = Vec::new();
+    let mut custom_props: Vec<Vec<(String, String)>> = Vec::new();
+    let mut pseudo = PseudoStyles::empty(0);
+    if let Some(old) = reuse.as_mut().filter(|_| plan.as_ref().is_some_and(|plan| plan.usable)) {
+        styles.reserve_exact(count);
+        styles.extend_from_slice(&old.styles);
+        set_flags_by_node = core::mem::take(&mut old.flags);
+        custom_props = core::mem::take(&mut old.custom);
+        pseudo = old.pseudo.take().unwrap_or(pseudo);
+    }
+    let known = styles.len();
+    styles.resize(resolved_count, default_style());
+    set_flags_by_node.resize(count, 0u32);
+    pseudo.before.resize(count, None);
+    pseudo.after.resize(count, None);
+
     // Reusable scratch buffers for per-node matching (avoids repeated alloc/free).
     let mut matches: Vec<((u32, u32, u32), usize)> = Vec::with_capacity(64);
     let mut candidates: Vec<usize> = Vec::with_capacity(128);
@@ -187,11 +214,10 @@ fn resolve_styles_prepared_impl(
     // var() references are resolved on-demand by walking the DOM parent chain,
     // eliminating the per-node clone that caused heap-stack collision on large
     // pages (~54 MiB for chip.de's 6228 nodes).
-    let mut custom_props: Vec<Vec<(String, String)>> = vec![Vec::new(); resolved_count];
-    let mut set_flags_by_node: Vec<u32> = Vec::with_capacity(resolved_count.max(1));
+    custom_props.resize(resolved_count, Vec::new());
     let mut active_containers: Vec<ActiveContainer> = Vec::new();
 
-    for id in 0..resolved_count {
+    for &id in &order {
         #[cfg(feature = "debug_surf")]
         {
             if id < 5 || id % 1000 == 0 {
@@ -212,9 +238,23 @@ fn resolve_styles_prepared_impl(
             }
             active_containers.pop();
         }
-        let parent_fs = node
-            .parent
-            .map_or(16, |pid| if pid < id { styles[pid].font_size } else { 16 });
+        let parent = node.parent.filter(|&parent| parent < resolved_count);
+        if let (Some(plan), Some(old)) = (plan.as_mut(), reuse.as_ref()) {
+            plan.subtree[id] = parent.is_some_and(|parent| plan.subtree[parent])
+                // Every rem length refers to the root element.
+                || Some(id) != root && root_font_size != old.root_font;
+            plan.restyle[id] |=
+                plan.subtree[id] || parent.is_some_and(|parent| plan.changed[parent]);
+            if !plan.restyle[id] {
+                if Some(id) == root {
+                    root_font_size = styles[id].font_size;
+                }
+                push_container(&mut active_containers, id, &styles[id], viewport_width, viewport_height);
+                continue;
+            }
+        }
+        let old_cp = core::mem::take(&mut custom_props[id]);
+        let parent_fs = parent.map_or(16, |pid| styles[pid].font_size);
         let available_inline_size = active_containers
             .last()
             .map(|container| container.inline_size)
@@ -223,7 +263,7 @@ fn resolve_styles_prepared_impl(
             .last()
             .map(|container| container.block_size)
             .unwrap_or(viewport_height);
-        let parent_style = node.parent.and_then(|pid| styles.get(pid));
+        let parent_style = parent.map(|pid| &styles[pid]);
 
         // Phase 1: Start from UA defaults (elements) or initial values (text).
         let (mut style, mut set_flags) = match &node.node_type {
@@ -389,8 +429,8 @@ fn resolve_styles_prepared_impl(
         // Custom property declarations are stored in custom_props[id].
         // var() references are resolved by walking the parent chain.
         if matches!(node.node_type, NodeType::Element { .. }) {
-            let (ancestors_cp, current_and_rest) = custom_props.split_at_mut(id);
-            let node_cp = &mut current_and_rest[0];
+            let mut own_props = Vec::new();
+            let (node_cp, ancestors_cp) = (&mut own_props, &custom_props[..]);
 
             // Utility names are only hints while author CSS is missing. Once
             // available, the cascade owns breakpoints, sizing and visibility.
@@ -464,11 +504,7 @@ fn resolve_styles_prepared_impl(
                     }
                 }
             }
-            // The cascade has resolved duplicate names. Descendants can
-            // now search large theme palettes without scanning every token.
-            if node_cp.len() >= SORTED_CUSTOM_PROPERTIES {
-                node_cp.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            }
+            custom_props[id] = own_props;
         }
 
         // A later border-width must not revive a none/hidden border. Wait until
@@ -542,12 +578,8 @@ fn resolve_styles_prepared_impl(
         }
 
         // Phase 4: Inherit inheritable properties NOT explicitly set.
-        if let Some(pid) = node.parent {
-            if pid < id {
-                inherit_unset(&mut style, &styles[pid], set_flags);
-            } else {
-                needs_tree_inheritance = true;
-            }
+        if let Some(pid) = parent {
+            inherit_unset(&mut style, &styles[pid], set_flags);
         }
 
         // Phase 5: Resolve `li` list_style from parent (ol -> decimal).
@@ -566,32 +598,28 @@ fn resolve_styles_prepared_impl(
         if Some(id) == root {
             root_font_size = style.font_size;
         }
-        set_flags_by_node.push(set_flags);
-        styles.push(style);
-
-        if matches!(
-            styles[id].container_type,
-            ContainerTypeVal::InlineSize | ContainerTypeVal::Size
-        ) {
-            active_containers.push(ActiveContainer {
-                node_id: id,
-                names: styles[id].container_names.clone(),
-                inline_size: estimated_content_inline_size(&styles[id], available_inline_size),
-                block_size: estimated_content_block_size(&styles[id], available_block_size),
-            });
+        push_container(&mut active_containers, id, &style, viewport_width, viewport_height);
+        if let Some(plan) = plan.as_mut() {
+            let same_style =
+                id < known && styles[id] == style && set_flags_by_node[id] == set_flags;
+            plan.changed[id] = !same_style;
+            plan.subtree[id] |= old_cp != custom_props[id]
+                || !same_style && [&style, &styles[id]].iter().any(|style| {
+                    matches!(
+                        style.container_type,
+                        ContainerTypeVal::InlineSize | ContainerTypeVal::Size
+                    )
+                });
         }
+        set_flags_by_node[id] = set_flags;
+        styles[id] = style;
     }
 
     if budgeted {
         let mut hidden = default_style();
         hidden.display = Display::None;
         styles.resize(count, hidden);
-        set_flags_by_node.resize(count, 0);
-    }
-
-    if needs_tree_inheritance {
-        // Script-created nodes can precede their parents in arena order.
-        // Initial budgeted styles also have an unresolved tail.
+        // The unresolved tail can contain parents of resolved nodes.
         inherit_unset_in_dom_order(dom, &mut styles, &set_flags_by_node);
     }
 
@@ -604,14 +632,14 @@ fn resolve_styles_prepared_impl(
     );
 
     // ── Phase 7: Resolve ::before/::after pseudo-element styles ──
-    let mut pseudo = PseudoStyles::empty(count);
-    let Some(pseudo_index) = prepared.pseudo_index.as_deref() else {
-        return (styles, pseudo);
-    };
+    let pseudo_index = prepared.pseudo_index.as_deref();
+    if pseudo_index.is_none() {
+        pseudo = PseudoStyles::empty(count);
+    }
     let mut after_matches: Vec<RuleMatch> = Vec::with_capacity(16);
     let mut after_slots = vec![usize::MAX; all_rules.len()];
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
-    for id in 0..resolved_count {
+    for &id in &order {
         while let Some(container) = pseudo_active_containers.last() {
             if is_ancestor_or_self(dom, container.node_id, id) {
                 break;
@@ -629,6 +657,13 @@ fn resolve_styles_prepared_impl(
         if tag == Tag::Img && dom.image_source(id).is_some() {
             continue;
         }
+        let Some(pseudo_index) = pseudo_index else { break };
+        if plan.as_ref().is_some_and(|plan| !plan.restyle[id]) {
+            push_container(&mut pseudo_active_containers, id, &styles[id], viewport_width, viewport_height);
+            continue;
+        }
+        pseudo.before[id] = None;
+        pseudo.after[id] = None;
         pseudo_index.candidates(tag, attrs, &mut candidates);
         // Reset stylesheets often style every ::before and ::after. Only a
         // matching content declaration can generate a box in this renderer.
@@ -685,28 +720,68 @@ fn resolve_styles_prepared_impl(
                 );
             }
         }
-        if matches!(
-            styles[id].container_type,
-            ContainerTypeVal::InlineSize | ContainerTypeVal::Size
-        ) {
-            let available_inline_size = pseudo_active_containers
-                .last()
-                .map(|container| container.inline_size)
-                .unwrap_or(viewport_width);
-            let available_block_size = pseudo_active_containers
-                .last()
-                .map(|container| container.block_size)
-                .unwrap_or(viewport_height);
-            pseudo_active_containers.push(ActiveContainer {
-                node_id: id,
-                names: styles[id].container_names.clone(),
-                inline_size: estimated_content_inline_size(&styles[id], available_inline_size),
-                block_size: estimated_content_block_size(&styles[id], available_block_size),
-            });
-        }
+        push_container(&mut pseudo_active_containers, id, &styles[id], viewport_width, viewport_height);
     }
 
+    if let (Some(plan), Some(old)) = (plan, reuse) {
+        old.viewport = (viewport_width, viewport_height);
+        old.state = *selector_state;
+        old.scopes = rule_scopes;
+        old.prints = plan.prints;
+        old.flags = set_flags_by_node;
+        old.custom = custom_props;
+        old.pseudo = Some(pseudo.clone());
+        old.root_font = root_font_size;
+    }
     (styles, pseudo)
+}
+
+/// All nodes below `count`, parents first. Detached trees follow the document.
+fn tree_order(dom: &Dom, count: usize) -> Vec<NodeId> {
+    let mut order = Vec::with_capacity(count);
+    let mut seen = vec![false; dom.nodes.len()];
+    let mut stack = Vec::new();
+    // The second round covers nodes missing from their parent's child list.
+    for attached in [false, true] {
+        for root in 0..dom.nodes.len() {
+            if seen[root] || dom.nodes[root].parent.is_some() != attached {
+                continue;
+            }
+            stack.push(root);
+            while let Some(id) = stack.pop() {
+                if core::mem::replace(&mut seen[id], true) {
+                    continue;
+                }
+                if id < count {
+                    order.push(id);
+                }
+                stack.extend(dom.nodes[id].children.iter().rev().copied().filter(|&child| {
+                    dom.nodes.get(child).is_some_and(|node| node.parent == Some(id))
+                }));
+            }
+        }
+    }
+    order
+}
+
+fn push_container(
+    active: &mut Vec<ActiveContainer>,
+    id: NodeId,
+    style: &ComputedStyle,
+    viewport_width: i32,
+    viewport_height: i32,
+) {
+    if matches!(style.container_type, ContainerTypeVal::InlineSize | ContainerTypeVal::Size) {
+        let (inline, block) = active
+            .last()
+            .map_or((viewport_width, viewport_height), |outer| (outer.inline_size, outer.block_size));
+        active.push(ActiveContainer {
+            node_id: id,
+            names: style.container_names.clone(),
+            inline_size: estimated_content_inline_size(style, inline),
+            block_size: estimated_content_block_size(style, block),
+        });
+    }
 }
 
 fn apply_author_rules(
@@ -1142,11 +1217,20 @@ fn parse_fb_col_class(class_name: &str, prefix: &str) -> Option<i32> {
 
 /// Store a custom property in a node's custom property list.
 fn store_custom_prop(cp: &mut Vec<(String, String)>, name: &str, val: &str) {
-    if let Some(existing) = cp.iter_mut().find(|(k, _)| k == name) {
-        existing.1.clear();
-        existing.1.push_str(val);
+    // Themes redefine hundreds of names. Sort a long list as soon as it gets
+    // there and keep it sorted, as lookups from descendants expect.
+    if cp.len() >= SORTED_CUSTOM_PROPERTIES {
+        match cp.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
+            Ok(index) => cp[index].1 = String::from(val),
+            Err(index) => cp.insert(index, (String::from(name), String::from(val))),
+        }
+    } else if let Some(existing) = cp.iter_mut().find(|(k, _)| k == name) {
+        existing.1 = String::from(val);
     } else {
         cp.push((String::from(name), String::from(val)));
+        if cp.len() == SORTED_CUSTOM_PROPERTIES {
+            cp.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
     }
 }
 

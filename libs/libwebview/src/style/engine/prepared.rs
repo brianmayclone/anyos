@@ -23,6 +23,32 @@ struct IndexedSelector {
     phases: u8,
 }
 
+/// Whether the result can change without a change to the element, its
+/// ancestors or their preceding siblings, see `StyleReuse`.
+fn is_distant(selector: &Selector) -> bool {
+    fn simple(part: &SimpleSelector) -> bool {
+        part.pseudo_classes.iter().any(|class| match class {
+            PseudoClass::Has(_)
+            | PseudoClass::Valid
+            | PseudoClass::Invalid
+            | PseudoClass::Default
+            | PseudoClass::Indeterminate => true,
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
+                list.iter().any(is_distant)
+            }
+            _ => false,
+        })
+    }
+    match selector {
+        Selector::Universal => false,
+        Selector::Simple(part) => simple(part),
+        Selector::Descendant(left, part)
+        | Selector::Child(left, part)
+        | Selector::AdjacentSibling(left, part)
+        | Selector::GeneralSibling(left, part) => simple(part) || is_distant(left),
+    }
+}
+
 #[derive(Clone)]
 struct RuleIndex {
     selectors: Vec<IndexedSelector>,
@@ -54,6 +80,8 @@ pub struct AttrRecalcFeatures {
     uses_id: bool,
     needs_positions: bool,
     needs_chain: bool,
+    /// A selector counts siblings from the end, beyond :last-child.
+    needs_reverse: bool,
 }
 
 impl AttrRecalcFeatures {
@@ -106,9 +134,12 @@ impl AttrRecalcFeatures {
                         self.collect_simple(step);
                     }
                 }
-                PseudoClass::NthChild(_) | PseudoClass::NthLastChild(_) => {
-                    self.needs_positions = true
+                PseudoClass::NthChild(_) => self.needs_positions = true,
+                PseudoClass::NthLastChild(_) => {
+                    self.needs_positions = true;
+                    self.needs_reverse = true;
                 }
+                PseudoClass::LastOfType => self.needs_reverse = true,
                 _ => {}
             }
         }
@@ -150,6 +181,7 @@ pub struct PreparedStylesheets {
     rule_owners: Vec<RuleOwner>,
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
+    distant_index: RuleIndex,
     layer_count: usize,
     attr_features: AttrRecalcFeatures,
 }
@@ -215,6 +247,8 @@ impl PreparedStylesheets {
             })
             .then(|| alloc::boxed::Box::new(RuleIndex::build(&refs, true)));
 
+        let distant_index = RuleIndex::build_matching(&refs, is_distant);
+
         // Derive the attribute-invalidation feature set from every rule that is
         // active for this viewport (media-excluded rules cannot affect style, so
         // excluding them keeps the set tight without losing correctness).
@@ -257,6 +291,7 @@ impl PreparedStylesheets {
             rule_owners,
             rule_index,
             pseudo_index,
+            distant_index,
             layer_count: global_layer_order.len(),
             attr_features,
         }
@@ -352,6 +387,10 @@ impl PreparedStylesheets {
 impl RuleIndex {
     /// Build the rule index from the collected rules.
     fn build(all_rules: &[(&Rule, usize)], pseudo: bool) -> Self {
+        Self::build_matching(all_rules, |selector| selector.pseudo_element().is_some() == pseudo)
+    }
+
+    fn build_matching(all_rules: &[(&Rule, usize)], wanted: impl Fn(&Selector) -> bool) -> Self {
         const EMPTY_VEC: Vec<usize> = Vec::new();
         let mut idx = RuleIndex {
             by_tag: [EMPTY_VEC; TAG_COUNT],
@@ -359,18 +398,15 @@ impl RuleIndex {
             by_class: BTreeMap::new(),
             by_attribute: BTreeMap::new(),
             wildcard: Vec::new(),
-            selectors: Vec::with_capacity(if pseudo { 0 } else { all_rules.len() }),
+            selectors: Vec::new(),
         };
 
         for (rule_idx, (rule, _order)) in all_rules.iter().enumerate() {
             // Match one required key per selector. A rule with a selector
             // list still gets one entry for each alternative. For example
             // div.sports need only be checked for nodes with class sports.
-            let sets_content = pseudo
-                && rule
-                    .declarations
-                    .iter()
-                    .any(|d| matches!(d.property, Property::Content));
+            let sets_content =
+                rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
             let mut phases = 0;
             for decl in rule.declarations.iter() {
                 phases |= if decl.important { IMPORTANT } else { NORMAL };
@@ -383,7 +419,7 @@ impl RuleIndex {
                 }
             }
             for (branch, selector) in rule.selectors.iter().enumerate() {
-                if selector.pseudo_element().is_some() != pseudo {
+                if !wanted(selector) {
                     continue;
                 }
                 let key = idx.selectors.len();
