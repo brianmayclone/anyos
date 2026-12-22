@@ -185,6 +185,18 @@ pub fn rsdp_phys() -> Option<u64> {
     *RSDP_PHYS.lock()
 }
 
+/// A checked copy of the n-th table with this signature.
+pub fn table(signature: &[u8; 4], n: usize) -> Option<Vec<u8>> {
+    let hint = u32::try_from(rsdp_phys()?).ok()?;
+    let (_, addresses) = root_entries(hint)?;
+    addresses
+        .iter()
+        .filter_map(|&phys| Some((phys, read_sdt_header(phys)?)))
+        .filter(|(_, header)| header.starts_with(signature))
+        .nth(n)
+        .and_then(|(phys, header)| read_sdt(phys, &header, MAX_SDT_SIZE))
+}
+
 /// Read the ACPI root table and discover firmware resources during boot.
 /// rsdp_hint is the bootloader's physical RSDP address, or zero for BIOS scan.
 pub fn init(rsdp_hint: u32) {

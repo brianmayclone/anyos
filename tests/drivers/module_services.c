@@ -180,6 +180,13 @@ int anyos_module_init(void)
 	check(file && bytes > 5, "file");
 	ak_free(file);
 	check(!ak_file("/missing", &bytes), "missing file");
+	uint64_t total, unused;
+	ak_memory(&total, &unused);
+	check(unused && unused < total && total > 1ull << 30, "memory size");
+	char *table = ak_acpi("APIC", 0, &bytes);
+	check(table && bytes > 44 && table[0] == 'A' && table[3] == 'C', "ACPI table");
+	ak_free(table);
+	check(!ak_acpi("APIC", 9, &bytes) && !ak_acpi("NONE", 0, &bytes), "missing ACPI table");
 	check(!ak_from_user(random, (uint64_t)(uintptr_t)&failed, 4), "kernel address as user address");
 	ak_log(failed ? "MODTEST FAIL" : "MODTEST PASS");
 	return failed;

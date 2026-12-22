@@ -1578,7 +1578,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 return; // Retry the faulting FPU/SSE instruction
             }
             #[cfg(not(test))]
-            if crate::drivers::nt::uses_fpu(frame.rip) {
+            if crate::drivers::nt::uses_fpu(frame.rip) || crate::drivers::module::contains(frame.rip) {
                 crate::task::scheduler::handle_device_not_available();
                 return;
             }

@@ -14,9 +14,19 @@ use crate::memory::{
     physical, virtual_mem,
 };
 use alloc::{format, string::String, vec::Vec};
+use core::sync::atomic::{AtomicU64, Ordering};
 use image::{Module, PAGE};
 
 const WRITE: u64 = 1 << 1;
+
+/// Address range of all loaded modules, empty as long as there is none.
+static FIRST: AtomicU64 = AtomicU64::new(u64::MAX);
+static LAST: AtomicU64 = AtomicU64::new(0);
+
+/// Module code may use SSE registers, the rest of the kernel never does.
+pub fn contains(rip: u64) -> bool {
+    (FIRST.load(Ordering::Relaxed)..LAST.load(Ordering::Relaxed)).contains(&rip)
+}
 
 /// Runs before the first process exists, see `window::prepare`.
 pub fn start(params: &str) {
@@ -102,5 +112,7 @@ fn load(file: &[u8]) -> Result<u64, String> {
         layout.data * 4,
         base
     );
+    FIRST.fetch_min(base, Ordering::Relaxed);
+    LAST.fetch_max(base + (layout.code * PAGE) as u64, Ordering::Relaxed);
     Ok(entry)
 }

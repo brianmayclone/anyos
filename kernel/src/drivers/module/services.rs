@@ -37,7 +37,7 @@ exports! {
     ak_sleep_us ak_thread ak_thread_id ak_cpu ak_cpus ak_cpu_hz
     ak_semaphore_new ak_semaphore_free ak_down ak_try_down ak_up
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
-    ak_file ak_random ak_from_user ak_to_user
+    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -484,4 +484,20 @@ unsafe extern "C" fn ak_to_user(user: u64, from: *const u8, bytes: usize) -> i32
         (user as *mut u8).copy_from_nonoverlapping(from, bytes);
     }
     valid.into()
+}
+unsafe extern "C" fn ak_memory(total: *mut u64, unused: *mut u64) {
+    let bytes = |frames: usize| frames as u64 * crate::memory::FRAME_SIZE as u64;
+    total.write(bytes(crate::memory::physical::total_frames()));
+    unused.write(bytes(crate::memory::physical::free_frames()));
+}
+unsafe extern "C" fn ak_acpi(signature: *const [u8; 4], n: u32, bytes: *mut usize) -> *mut u8 {
+    let Some(table) = crate::arch::x86::acpi_pm::table(&*signature, n as usize) else {
+        return null_mut();
+    };
+    let p = ak_alloc(table.len());
+    if !p.is_null() {
+        p.copy_from_nonoverlapping(table.as_ptr(), table.len());
+        bytes.write(table.len());
+    }
+    p
 }

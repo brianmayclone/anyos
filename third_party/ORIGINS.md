@@ -18,6 +18,24 @@ and checks its SHA-256 sum. Only `src/nvidia`, `src/nvidia-modeset` and
 kernel files in `kernel-open` are not used. The GSP firmware has its own
 license, is not downloaded and is not part of the image.
 
+## Linux graphics drivers
+
+[`scripts/build_drm_module.py`](../scripts/build_drm_module.py) downloads two
+sources at a fixed commit and compiles parts of them into one module:
+
+| Source | Commit | Used parts |
+|--------|--------|------------|
+| [FreeBSD drm-kmod](https://github.com/freebsd/drm-kmod), the graphics code of Linux 6.14 | `a6dd136bda189c218af82fb446a7f3f7b1ae32ab` | `amdgpu`, DRM core, TTM (mostly MIT) |
+| [FreeBSD](https://github.com/freebsd/freebsd-src) | `d87a78f451fbcda85ba97cbf7622ac4568da8055` | linuxkpi, task queues, string functions (mostly BSD) |
+
+Eight files that are only available under the GPL are deleted after the
+download. `drivers/gpu/amd/linux` replaces what is needed of them. The script
+stops if a file under the GPL alone gets into the module, and lists files
+without a licence text in `build/amdgpu/without-licence.txt`. Most of these
+belong to FreeBSD and fall under its general BSD licence. For a few headers
+from Linux the origin still has to be settled before the module may be part of
+the image. AMD's firmware has its own licence and is not downloaded.
+
 ## Fonts
 
 The fonts in `sysroot/System/fonts` are unmodified release files under the

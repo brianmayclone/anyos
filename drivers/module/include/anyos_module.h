@@ -91,3 +91,8 @@ void ak_random(void *, size_t);
 /* 1 on success. The current process owns the user address. */
 int ak_from_user(void *, uint64_t user, size_t);
 int ak_to_user(uint64_t user, const void *, size_t);
+
+/* All and unused RAM in bytes. */
+void ak_memory(uint64_t *total, uint64_t *unused);
+/* A copy of the n-th ACPI table with this signature, released with ak_free. */
+void *ak_acpi(const char signature[4], unsigned n, size_t *bytes);

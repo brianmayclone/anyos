@@ -192,6 +192,33 @@ VM ohne NVIDIA-Karte. Auf einer echten Karte ist das Modul noch nicht
 gelaufen. Es liegt nicht im Abbild. Der Kernel lädt nur Module, die
 `/System/etc/modules.conf` nennt. Der Starteintrag „Textmode“ übergeht sie.
 
+#### AMD-Treiber als Modul
+
+AMDs freier Linux-Treiber `amdgpu` läuft ebenfalls als Modul. Drei Schichten
+liegen übereinander:
+
+| Schicht | Herkunft |
+|---------|----------|
+| `amdgpu` und der gemeinsame Grafikkern DRM, Stand Linux 6.14 | FreeBSD drm-kmod |
+| Linux-Funktionen wie Arbeitswarteschlangen und Sperren | FreeBSD linuxkpi |
+| Fäden, Speicher, Zeitgeber, PCI und Unterbrechungen | [`drivers/linuxkpi`](../drivers/linuxkpi) auf den Kerneldiensten für Module |
+
+Unterbrechungen und Zeitgeber laufen in eigenen Fäden. Geräte sehen physische
+Adressen. Fehlt eine Funktion, steht ihr Name beim Aufruf im Protokoll.
+
+```bash
+scripts/build_drm_module.py
+scripts/build_drm_module.py --test tests/drivers/linuxkpi.c
+python3 tests/drivers/module_boot.py --module build/amdgpu/linuxkpi.mod --log build/linuxkpi.log
+python3 tests/drivers/module_boot.py --module build/amdgpu/amdgpu.mod --memory 4096 \
+    --expect 'linuxkpi: started' --log build/amdgpu.log
+```
+
+Geprüft sind die Schicht selbst und das Laden aller Teile des Treibers in einer
+VM ohne AMD-Karte. Auf einer echten Karte ist das Modul noch nicht gelaufen. Es
+liegt nicht im Abbild. Firmware sucht es unter `/System/Drivers/firmware/amdgpu/`.
+
+
 ## Reproduzieren
 
 ```sh

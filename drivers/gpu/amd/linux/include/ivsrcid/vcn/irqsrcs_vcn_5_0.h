@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: MIT
+ * Interrupt sources of the video engine, version 5. */
+#pragma once
+#define VCN_5_0__SRCID__UVD_TRAP 114
+#define VCN_5_0__SRCID__UVD_ENC_GENERAL_PURPOSE 119
+#define VCN_5_0__SRCID__JPEG_DECODE 153
+#define VCN_5_0__SRCID__JPEG1_DECODE 149
+#define VCN_5_0__SRCID__JPEG2_DECODE 151
+#define VCN_5_0__SRCID__JPEG3_DECODE 171
+#define VCN_5_0__SRCID__JPEG4_DECODE 172
+#define VCN_5_0__SRCID__JPEG5_DECODE 173
+#define VCN_5_0__SRCID__JPEG6_DECODE 174
+#define VCN_5_0__SRCID__JPEG7_DECODE 175
+#define VCN_5_0__SRCID__JPEG8_DECODE 177
+#define VCN_5_0__SRCID__JPEG9_DECODE 178
+#define VCN_5_0__SRCID_UVD_POISON 160
