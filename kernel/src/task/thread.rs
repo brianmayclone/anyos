@@ -311,6 +311,8 @@ pub struct Thread {
     pub wake_at_tick: Option<u32>,
     /// Remaining sleep ticks when stopped by SIGTSTP (restored on SIGCONT).
     pub sleep_remaining: u32,
+    /// Sleeping in a Linux call that a signal ends early.
+    pub(crate) signal_wake: bool,
     /// PIT tick at which this thread was terminated (for auto-reap grace period).
     pub terminated_at_tick: Option<u32>,
     /// True if this thread shares its page directory with another thread (intra-process child).
@@ -530,10 +532,10 @@ impl Thread {
             context.rsp = stack_top - 8;
             context.rbp = stack_top;
             context.rflags = 0x202; // IF (interrupts enabled) + reserved bit 1
-                                    // Use the current page directory (all kernel threads share same address space)
-            unsafe {
-                core::arch::asm!("mov {}, cr3", out(reg) context.cr3);
-            }
+            // Never the current page directory: a thread started from a system
+            // call would keep running on the caller's after the caller ended.
+            // User threads replace this before they run.
+            context.cr3 = crate::memory::virtual_mem::kernel_cr3();
         }
         #[cfg(target_arch = "aarch64")]
         {
@@ -607,6 +609,7 @@ impl Thread {
             pending_fork: None,
             wake_at_tick: None,
             sleep_remaining: 0,
+            signal_wake: false,
             terminated_at_tick: None,
             pd_shared: false,
             pcid: 0,

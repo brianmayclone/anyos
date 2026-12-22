@@ -1390,6 +1390,42 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
     0
 }
 
+/// The first i386 call has a one-word mask and another field order:
+/// handler, mask, flags, restorer.
+pub(super) fn linux_old_sigaction(sig: u64, act: u64, oldact: u64) -> u64 {
+    use crate::{ipc::signal::{SIGKILL, SIGSTOP}, task::scheduler};
+    if !(1..=31).contains(&sig) || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
+        return linux_err(EINVAL);
+    }
+    if act.max(oldact) > (1u64 << 32) - 16 {
+        return linux_err(EFAULT);
+    }
+    let new = if act == 0 {
+        None
+    } else {
+        let Some(input) = handlers::helpers::copy_user_bytes(act, 16, 16) else {
+            return linux_err(EFAULT);
+        };
+        Some([0, 1, 2, 3].map(|i| signal_word(&input[4 * i..], 4)))
+    };
+    let (handler, flags, restorer, mask) = scheduler::current_signal_action(sig as u32);
+    if oldact != 0 {
+        let mut old = [0; 16];
+        let fields = [handler, internal_signal_mask(mask as u32), flags, restorer];
+        for (i, value) in fields.into_iter().enumerate() {
+            old[4 * i..4 * i + 4].copy_from_slice(&value.to_le_bytes()[..4]);
+        }
+        if !handlers::helpers::copy_to_user_bytes(oldact, &old, 16) {
+            return linux_err(EFAULT);
+        }
+    }
+    if let Some([handler, mask, flags, restorer]) = new {
+        let mask = linux_signal_mask(mask) as u64;
+        scheduler::current_signal_set_action(sig as u32, handler, flags, restorer, mask);
+    }
+    0
+}
+
 pub(super) fn linux_rt_sigprocmask(how: u64, set: u64, oldset: u64, sigsetsize: u64) -> u64 {
     if sigsetsize != 8 { return linux_err(EINVAL); }
     linux_sigprocmask(how, set, oldset, 8)
@@ -1576,7 +1612,7 @@ pub(super) fn linux_nanosleep(req_ptr: u64, rem_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_clock_nanosleep(
-    clock_id: u64, flags: u64, req_ptr: u64, _rem_ptr: u64, time32: bool,
+    clock_id: u64, flags: u64, req_ptr: u64, rem_ptr: u64, time32: bool,
 ) -> u64 {
     const CLOCK_REALTIME: u64 = 0;
     const CLOCK_MONOTONIC: u64 = 1;
@@ -1622,12 +1658,33 @@ pub(super) fn linux_clock_nanosleep(
 
     if sleep_ticks != 0 {
         let capped_ticks = sleep_ticks.min(u32::MAX as u128 / 2) as u32;
-        crate::task::scheduler::sleep_until((now_ticks as u32).wrapping_add(capped_ticks));
+        let end = now_ticks + capped_ticks as u64;
+        if crate::task::scheduler::sleep_until_signal(end as u32) {
+            let left = end.saturating_sub(crate::arch::hal::timer_current_ticks64());
+            if left == 0 {
+                return 0;
+            }
+            // An absolute deadline stays valid, so only this form reports it.
+            if !absolute && rem_ptr != 0 {
+                let ns = left as u128 * 1_000_000_000 / hz;
+                let (sec, nsec) = ((ns / 1_000_000_000) as u64, (ns % 1_000_000_000) as u64);
+                let word = if time32 { 4 } else { 8 };
+                let mut out = [0; 16];
+                out[..word].copy_from_slice(&sec.to_le_bytes()[..word]);
+                out[word..2 * word].copy_from_slice(&nsec.to_le_bytes()[..word]);
+                if (compat32() && rem_ptr > (1u64 << 32) - 2 * word as u64)
+                    || !handlers::helpers::copy_to_user_bytes(rem_ptr, &out[..2 * word], 16)
+                {
+                    return linux_err(EFAULT);
+                }
+            }
+            return linux_err(EINTR);
+        }
     }
     0
 }
 
-fn ns_to_ticks(ns: u128, hz: u128) -> u128 {
+pub(super) fn ns_to_ticks(ns: u128, hz: u128) -> u128 {
     if ns == 0 {
         0
     } else {

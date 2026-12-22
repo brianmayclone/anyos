@@ -136,6 +136,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "linux_interval_timer",
+            run: crate::syscall::linux::timer_periods,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "windows_worker_publication",
             run: scheduler::scheduling_tests::windows_worker_publication,
         },

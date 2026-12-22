@@ -20,6 +20,9 @@ mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
 mod ipc;
+mod itimer;
+#[cfg(feature = "kunit")]
+pub(crate) use itimer::timer_periods;
 #[cfg(target_arch = "x86_64")]
 mod kvm;
 #[cfg(target_arch = "x86_64")]
@@ -196,7 +199,9 @@ const LINUX_SYS_PAUSE: u64 = 34;
 const LINUX_SYS_DUP: u64 = 32;
 const LINUX_SYS_DUP2: u64 = 33;
 const LINUX_SYS_NANOSLEEP: u64 = 35;
+const LINUX_SYS_GETITIMER: u64 = 36;
 const LINUX_SYS_ALARM: u64 = 37;
+const LINUX_SYS_SETITIMER: u64 = 38;
 const LINUX_SYS_GETPID: u64 = 39;
 const LINUX_SYS_SENDFILE: u64 = 40;
 const LINUX_SYS_SOCKET: u64 = 41;
@@ -612,9 +617,11 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         },
         LINUX_SYS_MADVISE => 0,
         LINUX_SYS_SCHED_YIELD => linux_sched_yield(),
-        LINUX_SYS_PAUSE => linux_err(EINTR),
+        LINUX_SYS_PAUSE => itimer::pause(),
         LINUX_SYS_NANOSLEEP => linux_nanosleep(a1, a2),
-        LINUX_SYS_ALARM => 0,
+        LINUX_SYS_ALARM => itimer::alarm(a1 as u32),
+        LINUX_SYS_GETITIMER => itimer::get(a1 as u32, a2),
+        LINUX_SYS_SETITIMER => itimer::set(a1 as u32, a2, a3),
         LINUX_SYS_ARCH_PRCTL => linux_arch_prctl(a1, a2),
         LINUX_SYS_GETPID => crate::task::scheduler::linux_pid_visible(crate::task::scheduler::linux_process_id()) as u64,
         LINUX_SYS_SENDFILE => linux_sendfile(a1 as u32, a2 as u32, a3, a4),
@@ -915,6 +922,9 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_DUP2 => "dup2",
         LINUX_SYS_PAUSE => "pause",
         LINUX_SYS_NANOSLEEP => "nanosleep",
+        LINUX_SYS_GETITIMER => "getitimer",
+        LINUX_SYS_ALARM => "alarm",
+        LINUX_SYS_SETITIMER => "setitimer",
         LINUX_SYS_GETPID => "getpid",
         LINUX_SYS_SOCKET => "socket",
         LINUX_SYS_CONNECT => "connect",

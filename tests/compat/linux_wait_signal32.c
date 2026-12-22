@@ -1,6 +1,7 @@
 /* The i386 side of linux_wait_signal.c. It needs no 32-bit libc:
  *   cc -m32 -O2 -static -nostdlib -ffreestanding -fno-pie -no-pie -fno-stack-protector
- * Exits with 32 if waitpid returns EINTR and restarts with SA_RESTART.
+ * Exits with 32 if waitpid returns EINTR and restarts with SA_RESTART, and
+ * alarm, setitimer, getitimer, pause and the old sigaction work.
  */
 static volatile int caught;
 
@@ -35,7 +36,19 @@ static int round_trip(unsigned long flags) {
     return ok && caught == 1 && call(7, sender, 0, 0) == sender;
 }
 
+static int timers(void) {
+    struct { void (*handler)(int); unsigned long mask, flags; void *restorer; } old = {note, 0, 0, 0}, got = {0, 0, 0, 0};
+    int once[4] = {0, 0, 0, 50000}, left[4] = {1, 1, 1, 1};
+    caught = 0;
+    return call(67, 14, &old, 0) == 0       /* sigaction(SIGALRM) */
+        && call(67, 14, 0, &got) == 0 && got.handler == note
+        && call(104, 0, once, 0) == 0       /* setitimer(ITIMER_REAL) */
+        && call(29, 0, 0, 0) == -4 && caught == 1 /* pause */
+        && call(105, 0, left, 0) == 0 && !(left[0] | left[1] | left[2] | left[3])
+        && call(27, 5, 0, 0) == 0 && call(27, 0, 0, 0) == 5; /* alarm */
+}
+
 __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
-    int ok = round_trip(0) && round_trip(0x10000000);
+    int ok = round_trip(0) && round_trip(0x10000000) && timers();
     for (;;) call(1, ok ? 32 : 1, 0, 0);
 }

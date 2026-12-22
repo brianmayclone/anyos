@@ -44,6 +44,11 @@ pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) 
     }
     slot(thread.tid).store(0, Ordering::Release);
     thread.signals.enqueue(sig, info, thread.abi.is_linux());
+    // The next timer tick wakes the sleeper. No CPU has to be interrupted
+    // here, where some callers hold further state of the scheduler.
+    if thread.signal_wake && thread.state == ThreadState::Blocked && thread.signals.interrupts_io() {
+        super::arm_sleeper(thread, crate::arch::hal::timer_current_ticks());
+    }
 }
 
 impl super::Scheduler {
@@ -293,6 +298,11 @@ impl super::Scheduler {
             if sched.threads[idx].state == ThreadState::Stopped {
                 // If the thread had remaining sleep time, restore it as Blocked
                 // with a new wake_at_tick instead of making it immediately Ready.
+                let interrupted = sched.threads[idx].signal_wake
+                    && sched.threads[idx].signals.interrupts_io();
+                if interrupted {
+                    sched.threads[idx].sleep_remaining = 0;
+                }
                 if sched.threads[idx].sleep_remaining > 0 {
                     let now = crate::arch::hal::timer_current_ticks();
                     let wake_at = now.wrapping_add(sched.threads[idx].sleep_remaining);

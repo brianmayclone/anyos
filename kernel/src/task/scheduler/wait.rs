@@ -687,6 +687,34 @@ pub fn sleep_until(wake_at: u32) {
     schedule();
 }
 
+/// Sleep like [`sleep_until`], but end early when a signal needs handling.
+/// Returns whether one does. The check and the block share one lock hold, so
+/// a signal cannot arrive unnoticed between them.
+pub(crate) fn sleep_until_signal(wake_at: u32) -> bool {
+    let arm = |sleep: bool| {
+        let mut guard = SCHEDULER.lock();
+        let cpu_id = get_cpu_id();
+        let Some(sched) = guard.as_mut() else { return true };
+        let Some(idx) = sched.current_idx(cpu_id) else { return true };
+        let thread = &mut sched.threads[idx];
+        let interrupted = thread.retirement_requested() || thread.signals.interrupts_io();
+        thread.signal_wake = sleep && !interrupted;
+        if thread.signal_wake {
+            // Same order as in sleep_until().
+            thread.last_cpu = cpu_id;
+            thread.state.set(ThreadState::Blocked);
+            thread.context.save_complete = 0;
+            super::arm_sleeper(thread, wake_at);
+        }
+        interrupted
+    };
+    if arm(true) {
+        return true;
+    }
+    schedule();
+    arm(false)
+}
+
 /// Back off while waiting for a lock or resource without burning a core.
 ///
 /// `schedule()` is a pure yield: the caller remains runnable and can be picked

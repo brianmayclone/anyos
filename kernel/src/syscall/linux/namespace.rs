@@ -406,6 +406,8 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_NANOSLEEP
         | LINUX_SYS_PAUSE
         | LINUX_SYS_ALARM
+        | LINUX_SYS_GETITIMER
+        | LINUX_SYS_SETITIMER
         | LINUX_SYS_ARCH_PRCTL
         | LINUX_SYS_GETPID
         | LINUX_SYS_GETTID
