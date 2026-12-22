@@ -2185,3 +2185,33 @@ fn transparent_submit_with_indented_label_leaves_underlying_icon_visible() {
         }
     }
 }
+
+#[test]
+fn intrinsic_sprite_offsets_crop_the_source_without_moving_the_clip() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>
+        body { margin:0; background:#123456 }
+        div { width:8px; height:8px; background-image:url(sheet); background-position:-24px 0 }
+        #second { background-position-y:-16px }
+        #third { background-position-x:100%; background-position-y:bottom }
+        #fourth { transform:scale(.5) }
+    </style><div></div><div id="second"></div><div id="third"></div><div id="fourth"></div>"#);
+    let mut sheet = vec![0xffff0000; 40 * 24];
+    for y in 0..8 {
+        for x in 0..8 {
+            sheet[y * 40 + 24 + x] = 0xff00ff00;
+            sheet[(16 + y) * 40 + 24 + x] = 0xff0000ff;
+            sheet[(16 + y) * 40 + 32 + x] = 0xffffcc00;
+        }
+    }
+    view.add_image("sheet", sheet, 40, 24);
+    view.relayout();
+    let mut pixels = vec![0; 300 * 180];
+    view.snapshot_viewport_pixels(&mut pixels, 300, 180, 0);
+    for (row, color) in [0xff00ff00, 0xff0000ff, 0xffffcc00].into_iter().enumerate() {
+        assert_eq!(pixels[(row * 8 + 4) * 300 + 4], color, "row {row}");
+        assert_eq!(pixels[(row * 8 + 4) * 300 + 9], 0xff123456);
+    }
+    assert_eq!(pixels[28 * 300 + 4], 0xff00ff00);
+    assert_eq!(pixels[28 * 300 + 6], 0xff123456);
+}

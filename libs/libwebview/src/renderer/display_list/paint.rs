@@ -416,15 +416,35 @@ impl DisplayList {
                             (bg_w, bg_h, crate::style::ObjectFit::None)
                         }
                     };
-                    // Explicit sizes are positioned in the remaining space,
-                    // including negative space when the image is clipped.
-                    // Contain/cover resolve percentages later, at raster time.
-                    use crate::renderer::raster_utils::resolve_object_position_offset;
-                    let img_x = bg_x + resolve_object_position_offset(
-                        bg_w - img_w, bx.background_position_x, bx.background_position_x_is_percent,
+                    // Intrinsic and fitted images are positioned at raster time,
+                    // once the source dimensions are known. Moving the clip box
+                    // itself would cull sprites whose origin lies outside it.
+                    let explicit = matches!(bx.background_size, crate::style::BackgroundSizeVal::Explicit(..));
+                    let intrinsic_scale = [bx.transform_sx, bx.transform_sy];
+                    let scale = |n: i32, factor: i32| {
+                        (n as i64 * factor as i64 / 1000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+                    };
+                    let bg_w = scale(bg_w, bx.transform_sx);
+                    let bg_h = scale(bg_h, bx.transform_sy);
+                    let img_w = scale(img_w, bx.transform_sx);
+                    let img_h = scale(img_h, bx.transform_sy);
+                    if bg_w <= 0 || bg_h <= 0 || img_w <= 0 || img_h <= 0 {
+                        return;
+                    }
+                    let position = |origin: i32, free: i32, value: i32, percent: bool, factor: i32| {
+                        let value = if percent { value } else { scale(value, factor) };
+                        if explicit {
+                            let delta = crate::renderer::raster_utils::resolve_object_position_offset(free, value, percent);
+                            (origin.saturating_add(delta), if fit_svg { 5000 } else { 0 }, true)
+                        } else {
+                            (origin, value, percent)
+                        }
+                    };
+                    let (img_x, object_position_x, object_position_x_is_percent) = position(
+                        bg_x, bg_w - img_w, bx.background_position_x, bx.background_position_x_is_percent, bx.transform_sx,
                     );
-                    let img_y = bg_y + resolve_object_position_offset(
-                        bg_h - img_h, bx.background_position_y, bx.background_position_y_is_percent,
+                    let (img_y, object_position_y, object_position_y_is_percent) = position(
+                        bg_y, bg_h - img_h, bx.background_position_y, bx.background_position_y_is_percent, bx.transform_sy,
                     );
                     self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
                     self.push(
@@ -435,11 +455,12 @@ impl DisplayList {
                         DrawKind::Image {
                             src: src.clone(),
                             radii: self.background_clip_radii(bx, bg_w, bg_h),
+                            intrinsic_scale,
                             object_fit,
-                            object_position_x: if fit_svg { 5000 } else if bx.background_position_x_is_percent { bx.background_position_x } else { 0 },
-                            object_position_x_is_percent: true,
-                            object_position_y: if fit_svg { 5000 } else if bx.background_position_y_is_percent { bx.background_position_y } else { 0 },
-                            object_position_y_is_percent: true,
+                            object_position_x,
+                            object_position_x_is_percent,
+                            object_position_y,
+                            object_position_y_is_percent,
                         },
                     );
                     self.pop_clip();

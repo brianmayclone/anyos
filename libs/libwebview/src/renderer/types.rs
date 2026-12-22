@@ -169,6 +169,7 @@ pub(super) enum DrawKind {
     Image {
         src: String,
         radii: [i32; 4],
+        intrinsic_scale: [i32; 2],
         object_fit: crate::style::ObjectFit,
         object_position_x: i32,
         object_position_x_is_percent: bool,

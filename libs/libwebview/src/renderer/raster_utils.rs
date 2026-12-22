@@ -53,6 +53,7 @@ pub(super) fn blit_image_scaled(
     clip: (i32, i32, i32, i32),
     radii: [i32; 4],
     image: &ImageEntry,
+    intrinsic_scale: [i32; 2],
     fit: crate::style::ObjectFit,
     pos_x: i32,
     pos_x_is_percent: bool,
@@ -103,8 +104,13 @@ pub(super) fn blit_image_scaled(
             );
         }
         ObjectFit::None => {
-            let nw = src_w as i32;
-            let nh = src_h as i32;
+            // The source bitmap remains at its intrinsic resolution.
+            // Apply the same transform as the sprite's viewport and offset.
+            let dimension = |n: u32, scale: i32| {
+                (n as i64 * scale as i64 / 1000).clamp(1, i32::MAX as i64) as i32
+            };
+            let nw = dimension(src_w, intrinsic_scale[0]);
+            let nh = dimension(src_h, intrinsic_scale[1]);
             let ox = dx + resolve_object_position_offset(dw - nw, pos_x, pos_x_is_percent);
             let oy = dy + resolve_object_position_offset(dh - nh, pos_y, pos_y_is_percent);
             blit_fitted_image(
@@ -122,7 +128,7 @@ fn automatic_image_size_distinguishes_svg_coordinates_from_pixel_dimensions() {
         target.fill(0);
         entry.ratio_only = ratio_only;
         blit_image_scaled(target.as_mut_ptr(), 32, 64, 0, 0, 32, 64, (0, 0, 32, 64),
-            [0; 4], &entry, crate::style::ObjectFit::None, 5000, true, 5000, true);
+            [0; 4], &entry, [1000; 2], crate::style::ObjectFit::None, 5000, true, 5000, true);
         for (index, &pixel) in target.iter().enumerate() {
             assert_eq!(pixel, if (first_y..end_y).contains(&(index / 32)) { 0xff123456 } else { 0 });
         }

@@ -392,6 +392,7 @@ fn rasterize_draw_cmd_basic(
         DrawKind::Image {
             src,
             radii,
+            intrinsic_scale,
             object_fit,
             object_position_x,
             object_position_x_is_percent,
@@ -413,6 +414,7 @@ fn rasterize_draw_cmd_basic(
                     clip,
                     *radii,
                     entry,
+                    *intrinsic_scale,
                     *object_fit,
                     *object_position_x,
                     *object_position_x_is_percent,

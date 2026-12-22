@@ -35,6 +35,7 @@ fn rounded_image(radii: [i32; 4]) -> DrawKind {
     DrawKind::Image {
         src: "thumb".into(),
         radii,
+        intrinsic_scale: [1000; 2],
         object_fit: crate::style::ObjectFit::Fill,
         object_position_x: 0,
         object_position_x_is_percent: false,

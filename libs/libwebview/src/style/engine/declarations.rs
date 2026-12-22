@@ -1590,6 +1590,29 @@ pub fn apply_declaration(
                 };
             }
         }
+        Property::BackgroundPositionX | Property::BackgroundPositionY => {
+            let horizontal = matches!(decl.property, Property::BackgroundPositionX);
+            let (value, percent) = match &decl.value {
+                CssValue::Keyword(kw) => match (horizontal, kw.as_str()) {
+                    (true, "left") | (false, "top") => (0, true),
+                    (_, "center") => (5000, true),
+                    (true, "right") | (false, "bottom") => (10000, true),
+                    _ => return,
+                },
+                CssValue::Length(v, Unit::Percent) | CssValue::Percentage(v) => (*v, true),
+                other => {
+                    let Some(px) = resolve_length(other, parent_fs, root_fs) else { return };
+                    (px, false)
+                }
+            };
+            if horizontal {
+                style.background_position_x = value;
+                style.background_position_x_is_percent = percent;
+            } else {
+                style.background_position_y = value;
+                style.background_position_y_is_percent = percent;
+            }
+        }
         Property::BackgroundPosition => {
             let (x, x_pct, y, y_pct) = match &decl.value {
                 CssValue::Keyword(kw) => parse_position_pair(kw, parent_fs, root_fs, 5000, true, 5000, true),

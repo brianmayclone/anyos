@@ -329,6 +329,8 @@ pub enum Property {
     TextShadow,
     BackgroundImage,
     BackgroundPosition,
+    BackgroundPositionX,
+    BackgroundPositionY,
     BackgroundRepeat,
     BackgroundSize,
     Transform,

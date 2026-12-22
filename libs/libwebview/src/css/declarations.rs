@@ -273,6 +273,8 @@ pub fn parse_property(name: &str) -> Option<Property> {
         // Background extensions
         "background-image" => Some(Property::BackgroundImage),
         "background-position" => Some(Property::BackgroundPosition),
+        "background-position-x" => Some(Property::BackgroundPositionX),
+        "background-position-y" => Some(Property::BackgroundPositionY),
         "background-repeat" => Some(Property::BackgroundRepeat),
         "background-size" => Some(Property::BackgroundSize),
         // Transform

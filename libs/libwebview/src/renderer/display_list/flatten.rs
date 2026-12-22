@@ -1029,6 +1029,7 @@ impl DisplayList {
                         bx.border_bottom_right_radius,
                         bx.border_bottom_left_radius,
                     ],
+                    intrinsic_scale: [1000; 2],
                     object_fit: bx.object_fit,
                     object_position_x: bx.object_position_x,
                     object_position_x_is_percent: bx.object_position_x_is_percent,
