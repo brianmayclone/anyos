@@ -1182,10 +1182,10 @@ fn streamed_worker_dispatches_trial_prefix_in_order() {
     let base = root.join("Program Files (x86)");
     std::fs::create_dir(&base).unwrap();
     fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
-    // Supply synthetic callbacks instead of loading the package DLLs. Stop
-    // at the synchronous client immediately following the async server.
+    // Supply synthetic callbacks instead of loading the package DLLs. Cancel
+    // at the synchronous client and acknowledge its terminal cleanup.
     let props = "SETUPEXEDIR=C: ARPSYSTEMCOMPONENT=1 ARPNOMODIFY=1 ARPNOREMOVE=1 ISSETUPDRIVEN=1";
-    let replies = [0u32, 0, 0, 0, 1602, 0]
+    let replies = [0u32, 0, 0, 0, 1602, 0, 0, 0]
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect();
@@ -1198,6 +1198,7 @@ fn streamed_worker_dispatches_trial_prefix_in_order() {
         "SystemFolder.21206420_6BA8_4CFB_A48C_C72A6BFE80C0",
         "ISMsiServerStartup",
         "ISStartup",
+        "ISCleanUpUserTerminate",
     ] {
         assert_eq!(calls.get(..4), Some(0x52564735u32.to_le_bytes().as_slice()));
         let units = u32::from_le_bytes(calls[4..8].try_into().unwrap()) as usize;

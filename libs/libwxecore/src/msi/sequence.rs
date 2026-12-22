@@ -878,6 +878,10 @@ fn cost_for_user<'a>(
             }
         }
     }
+    if strict && options.immediate {
+        let terminal = super::schedule::terminals(db, &pool, &actions)?;
+        result.handled_actions.extend(terminal.into_iter().flatten());
+    }
     if strict
         && (result.handled_actions.len()
             != actions

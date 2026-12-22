@@ -46,7 +46,7 @@ pub(super) fn execute(
             Ok(())
         } else {
             Err(match result {
-                1602 | 1633 => result,
+                1602 | 1604 | 1633 => result,
                 _ => 1603,
             })
         }
@@ -94,6 +94,7 @@ mod tests {
             Err(1602)
         );
         assert_eq!(order, "DCA");
+        assert_eq!(execute(&script, |_| Ok(1604)), Err(1604));
         order.clear();
         assert_eq!(
             execute(&script, |a| {

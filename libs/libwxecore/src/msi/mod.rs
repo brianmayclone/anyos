@@ -753,6 +753,10 @@ fn plan_with<T: Content>(
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
     for step in sequence::steps(db, &pool, &preview.assignments)? {
+        if step.order < 0 && options.immediate && preview.handled_actions.contains(&step.name) {
+            // Terminal Type 1 callbacks are dispatched once by the live PE host.
+            continue;
+        }
         if options.empty_native_schedule && native_image::action(step.name) {
             continue;
         }

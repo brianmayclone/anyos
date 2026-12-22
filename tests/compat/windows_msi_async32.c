@@ -12,7 +12,7 @@ API unsigned GetTickCount(void);
 API void Sleep(unsigned);
 API void OutputDebugStringA(const char *);
 
-enum { READY = 1, ACK, DONE, FAILED };
+enum { READY = 1, ACK, DONE, FAILED, CANCELLING, CANCELLED };
 static unsigned phase, server_tid, server_handle, client_handle;
 
 static unsigned fail(const char *msg) {
@@ -70,12 +70,38 @@ unsigned __stdcall Finish(unsigned session) {
         W value[2];
         unsigned n = 2;
         if (MsiGetPropertyW(server_handle, L"PUBLIC_FLAG", value, &n) == 6) {
+            if (MsiSetPropertyW(session, L"PUBLIC_FLAG", L"X"))
+                return fail("async32: cancel property failed\n");
+            __atomic_store_n(&phase, CANCELLING, __ATOMIC_RELEASE);
             OutputDebugStringA("async32: handshake and cleanup passed\n");
             return 1602; // Cancel before any payload is installed.
         }
         Sleep(1);
     } while (GetTickCount() - start < 5000);
     return fail("async32: server handle still live\n");
+}
+
+unsigned __stdcall Cancel(unsigned session) {
+    if (__atomic_exchange_n(&phase, CANCELLED, __ATOMIC_ACQ_REL) != CANCELLING ||
+        session != client_handle || !flag(session, 'X'))
+        return fail("async32: cancel action order, session or property mismatch\n");
+    OutputDebugStringA("async32: cancel action passed\n");
+    return 0;
+}
+
+unsigned __stdcall UnexpectedSuccess(unsigned session) {
+    (void)session;
+    return fail("async32: unexpected success action\n");
+}
+
+unsigned __stdcall UnexpectedFailure(unsigned session) {
+    (void)session;
+    return fail("async32: unexpected failure action\n");
+}
+
+unsigned __stdcall UnexpectedSuspend(unsigned session) {
+    (void)session;
+    return fail("async32: unexpected suspend action\n");
 }
 #else
 API unsigned MsiInstallProductW(const W *, const W *);

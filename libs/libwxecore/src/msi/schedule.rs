@@ -46,20 +46,10 @@ pub(super) fn directory_target(
     super::folders::canonical(target)
 }
 
-#[cfg(test)]
-pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
-    early_for(db, |_| None)
-}
+type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
-pub(super) fn early_for(
-    db: &Streams,
-    fresh: impl FnOnce(&str) -> Option<bool>,
-) -> Option<Vec<&str>> {
-    let Some(table) = db.get("!CustomAction") else {
-        return Some(Vec::new());
-    };
-    let pool = strings(db)?;
-    let width = super::action_width(db, &pool)?;
+fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
+    let width = super::action_width(db, pool)?;
     let count = table.len() / width;
     if count > 4096 || table.len() != count * width {
         return None;
@@ -77,6 +67,100 @@ pub(super) fn early_for(
             return None;
         }
     }
+    Some(actions)
+}
+
+fn validate_dll(db: &Streams, pool: &[&str], table: &[u8], count: usize, row: usize) -> Option<()> {
+    let source = *pool.get(word(table, 2 * (2 * count + row))?)?;
+    let target = *pool.get(word(table, 2 * (3 * count + row))?)?;
+    let binary = db.get("!Binary")?;
+    if source.is_empty()
+        || source.encode_utf16().count() >= 128
+        || target.is_empty()
+        || target.len() >= 256
+        || !target.bytes().all(|b| b.is_ascii_graphic())
+        || binary.len() % 4 != 0
+        || binary.len() / 4 > 4096
+    {
+        return None;
+    }
+    let mut matches = 0;
+    for i in 0..binary.len() / 4 {
+        if *pool.get(word(binary, i * 2)?)? == source {
+            matches += 1;
+        }
+    }
+    if matches != 1 {
+        return None;
+    }
+    Some(())
+}
+
+// A terminal callback belongs to one outcome, never to the ordinary
+// prefix or deferred script. The PE host selects that outcome on exit.
+pub(super) fn terminal(db: &Streams) -> Option<[Option<&str>; 4]> {
+    let pool = strings(db)?;
+    let steps = ordered_steps(db, &pool)?;
+    terminals(db, &pool, &steps)
+}
+
+pub(super) fn terminals<'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    steps: &[super::sequence::Step<'a>],
+) -> Option<[Option<&'a str>; 4]> {
+    let mut result = [None; 4];
+    if !steps.iter().any(|s| s.order <= 0) {
+        return Some(result);
+    }
+    let table = db.get("!CustomAction")?;
+    let actions = index(db, pool, table)?;
+    for step in steps.iter().filter(|s| s.order <= 0) {
+        if !(-4..=-1).contains(&step.order) || !step.condition.is_empty() {
+            return None;
+        }
+        // MsiDoActionW dispatches these built-ins before consulting CustomAction.
+        if matches!(
+            step.name,
+            "ResolveSource"
+                | "CostInitialize"
+                | "FileCost"
+                | "CostFinalize"
+                | "AppSearch"
+                | "LaunchConditions"
+                | "FindRelatedProducts"
+                | "MigrateFeatureStates"
+                | "IsolateComponents"
+                | "ValidateProductID"
+        ) {
+            return None;
+        }
+        let slot = &mut result[(-step.order - 1) as usize];
+        if slot.replace(step.name).is_some() {
+            return None;
+        }
+        let &(1, 0, row) = actions.get(step.name)? else {
+            return None;
+        };
+        validate_dll(db, pool, table, actions.len(), row)?;
+    }
+    Some(result)
+}
+
+#[cfg(test)]
+pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
+    early_for(db, |_| None)
+}
+
+pub(super) fn early_for(
+    db: &Streams,
+    fresh: impl FnOnce(&str) -> Option<bool>,
+) -> Option<Vec<&str>> {
+    let Some(table) = db.get("!CustomAction") else {
+        return Some(Vec::new());
+    };
+    let pool = strings(db)?;
+    let actions = index(db, &pool, table)?;
     let ordered = ordered_steps(db, &pool)?;
     let end = ordered
         .iter()
@@ -141,28 +225,7 @@ pub(super) fn early_for(
             (_, Some(&(1 | 193 | 257, 0, row))) => {
                 // Check the whole prefix before starting an asynchronous
                 // server. The PE host resolves the actual export at load time.
-                let source = *pool.get(word(table, 2 * (2 * count + row))?)?;
-                let target = *pool.get(word(table, 2 * (3 * count + row))?)?;
-                let binary = db.get("!Binary")?;
-                if source.is_empty()
-                    || source.encode_utf16().count() >= 128
-                    || target.is_empty()
-                    || target.len() >= 256
-                    || !target.bytes().all(|b| b.is_ascii_graphic())
-                    || binary.len() % 4 != 0
-                    || binary.len() / 4 > 4096
-                {
-                    return None;
-                }
-                let mut matches = 0;
-                for i in 0..binary.len() / 4 {
-                    if *pool.get(word(binary, i * 2)?)? == source {
-                        matches += 1;
-                    }
-                }
-                if matches != 1 {
-                    return None;
-                }
+                validate_dll(db, &pool, table, actions.len(), row)?;
                 plan.push(step.name);
             }
             _ => return None,
@@ -174,6 +237,103 @@ pub(super) fn early_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terminal_callbacks_are_distinct_unconditional_dll_actions() {
+        let mut db = Streams::new();
+        let mut pool = vec![0; 4];
+        let mut data = Vec::new();
+        for s in [
+            "Success",
+            "Cancel",
+            "Fatal",
+            "Suspend",
+            "CostFinalize",
+            "Bridge",
+            "CleanUp",
+            "AppSearch",
+        ] {
+            pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
+            pool.extend_from_slice(&1u16.to_le_bytes());
+            data.extend_from_slice(s.as_bytes());
+        }
+        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
+        db.insert("!_StringPool".into(), pool);
+        db.insert("!_StringData".into(), data);
+        db.insert("!Binary".into(), words(&[6, 0]));
+        db.insert(
+            "!CustomAction".into(),
+            words(&[
+                1, 2, 3, 4, 0x8001, 0x8001, 0x8001, 0x8001, 6, 6, 6, 6, 7, 7, 7, 7, 0, 0, 0, 0, 0,
+                0, 0, 0,
+            ]),
+        );
+        db.insert(
+            "!InstallExecuteSequence".into(),
+            words(&[
+                3, 1, 2, 4, 5, 0, 0, 0, 0, 0, 0x7ffd, 0x7fff, 0x7ffe, 0x7ffc, 0x8001,
+            ]),
+        );
+        assert_eq!(
+            terminal(&db).unwrap(),
+            [
+                Some("Success"),
+                Some("Cancel"),
+                Some("Fatal"),
+                Some("Suspend")
+            ]
+        );
+        assert!(early(&db).unwrap().is_empty());
+        let mut shadow = db.clone();
+        for table in ["!InstallExecuteSequence", "!CustomAction"] {
+            shadow.get_mut(table).unwrap()[..2].copy_from_slice(&8u16.to_le_bytes());
+        }
+        assert!(terminal(&shadow).is_none());
+        for (table, offset, value) in [
+            ("!InstallExecuteSequence", 10, 0x7fff), // duplicate outcome
+            ("!InstallExecuteSequence", 10, 0x7ffb), // -5
+            ("!InstallExecuteSequence", 10, 0x8000), // zero
+            ("!InstallExecuteSequence", 5, 1),       // condition
+            ("!CustomAction", 4, 0x80c1),            // asynchronous
+            ("!CustomAction", 4, 0x8101),            // FirstSequence
+            ("!CustomAction", 4, 0x8033),            // property
+            ("!CustomAction", 16, 1),                // extended type
+            ("!CustomAction", 12, 0),                // missing export
+            ("!Binary", 0, 1),                       // missing source
+        ] {
+            let mut bad = db.clone();
+            bad.get_mut(table).unwrap()[2 * offset..2 * offset + 2]
+                .copy_from_slice(&(value as u16).to_le_bytes());
+            assert!(terminal(&bad).is_none(), "{table} {offset} {value}");
+        }
+    }
+
+    #[test]
+    #[ignore = "WXE_STREAM_MSI must be the trial MSI requiring InstallShield actions"]
+    fn trial_cleanup_is_separate_from_startup() {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(std::env::var("WXE_STREAM_MSI").unwrap()).unwrap();
+        let db = super::super::compound::decode_metadata(
+            file.metadata().unwrap().len() as usize,
+            |offset, buf| {
+                file.seek(SeekFrom::Start(offset as u64)).ok()?;
+                file.read_exact(buf).ok()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            terminal(&db).unwrap(),
+            [
+                Some("ISCleanUpSuccess"),
+                Some("ISCleanUpUserTerminate"),
+                Some("ISCleanUpFatalExit"),
+                Some("ISCleanUpSuspend"),
+            ]
+        );
+        let prefix = early_for(&db, |_| Some(true)).unwrap();
+        assert!(prefix.contains(&"ISMsiServerStartup"));
+        assert!(!prefix.iter().any(|a| a.starts_with("ISCleanUp")));
+    }
+
     #[test]
     fn preflight_rejects_an_unsupported_predecessor() {
         let mut db = Streams::new();

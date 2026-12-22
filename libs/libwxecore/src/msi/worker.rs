@@ -1,7 +1,7 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
-use super::staged::cache_name;
 use super::scratch::{Scratch, PULL};
+use super::staged::cache_name;
 use super::transaction::{check, read, Input, Mode, RECEIPT};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
@@ -218,7 +218,82 @@ fn run_deferred(action: &super::deferred::Action) -> Result<u32, u32> {
     Ok(status)
 }
 
+// Only a live execute session owns terminal actions. Keep just the validated
+// names across the transaction, never borrowed package data or DLL paths.
+#[derive(Default)]
+struct Terminal([Option<String>; 4]);
+
+impl Terminal {
+    fn select(&self, status: u32) -> Option<&str> {
+        self.0[match status {
+            0 | 1641 | 3010 => 0,
+            1602 => 1,
+            1604 => 3,
+            _ => 2,
+        }]
+        .as_deref()
+    }
+}
+
+#[test]
+fn selects_one_terminal_action_by_outcome() {
+    let actions =
+        Terminal(["success", "cancel", "fatal", "suspend"].map(|s| Some(String::from(s))));
+    for (status, name) in [
+        (0, "success"),
+        (3010, "success"),
+        (1602, "cancel"),
+        (1603, "fatal"),
+        (1620, "fatal"),
+        (1604, "suspend"),
+    ] {
+        assert_eq!(actions.select(status), Some(name));
+        assert_eq!(Terminal::default().select(status), None);
+    }
+}
+
+fn immediate_call(name: &str, initial: &[u8]) -> Result<super::options::Options, u32> {
+    let mut request = Vec::new();
+    request.extend_from_slice(&0x52564735u32.to_le_bytes());
+    request.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    request.extend_from_slice(&((initial.len() / 2) as u32).to_le_bytes());
+    for unit in name.encode_utf16() {
+        request.extend_from_slice(&unit.to_le_bytes());
+    }
+    send(&request)?;
+    send(initial)?;
+    let mut reply = [0; 8];
+    receive(&mut reply)?;
+    let status = u32::from_le_bytes(reply[..4].try_into().unwrap());
+    if status != 0 {
+        fs::write(
+            2,
+            format!("[wxe-msi] immediate action failed status={status}\n").as_bytes(),
+        );
+        return Err(if matches!(status, 1602 | 1603 | 1604 | 1633) {
+            status
+        } else {
+            FAILED
+        });
+    }
+    let units = u32::from_le_bytes(reply[4..].try_into().unwrap()) as usize;
+    if units > 512 * 1024 {
+        return Err(INVALID);
+    }
+    let mut bytes = vec![0; 2 * units];
+    receive(&mut bytes)?;
+    let text = String::from_utf16(
+        &bytes
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|_| INVALID)?;
+    decode_changes(&text)
+}
+
 fn run_early(
+    terminal: &mut Terminal,
     db: &super::Streams,
     options: &mut super::options::Options,
     install: bool,
@@ -232,6 +307,8 @@ fn run_early(
     })
     .ok_or(BAD_PACKAGE)?;
     if actions.is_empty() {
+        // Without an initial session there is no live handle for cleanup.
+        // Strict planning will still reject any unhandled terminal DLL.
         return Ok(());
     }
     options.immediate = true;
@@ -247,45 +324,11 @@ fn run_early(
         }
     }
     let mut changes = super::options::Options::default();
+    let names = super::schedule::terminal(db).ok_or(BAD_PACKAGE)?;
+    terminal.0 = names.map(|name| name.map(String::from));
     for name in actions {
-        let mut request = Vec::new();
-        request.extend_from_slice(&0x52564735u32.to_le_bytes());
-        request.extend_from_slice(&(name.len() as u32).to_le_bytes());
-        request.extend_from_slice(&((initial.len() / 2) as u32).to_le_bytes());
-        for unit in name.encode_utf16() {
-            request.extend_from_slice(&unit.to_le_bytes());
-        }
-        send(&request)?;
-        send(&initial)?;
+        changes = immediate_call(name, &initial)?;
         initial.clear();
-        let mut reply = [0; 8];
-        receive(&mut reply)?;
-        let status = u32::from_le_bytes(reply[..4].try_into().unwrap());
-        if status != 0 {
-            fs::write(
-                2,
-                format!("[wxe-msi] immediate action failed status={status}\n").as_bytes(),
-            );
-            return Err(if matches!(status, 1602 | 1603 | 1633) {
-                status
-            } else {
-                FAILED
-            });
-        }
-        let units = u32::from_le_bytes(reply[4..].try_into().unwrap()) as usize;
-        if units > 512 * 1024 {
-            return Err(INVALID);
-        }
-        let mut bytes = vec![0; 2 * units];
-        receive(&mut bytes)?;
-        let text = String::from_utf16(
-            &bytes
-                .chunks_exact(2)
-                .map(|p| u16::from_le_bytes([p[0], p[1]]))
-                .collect::<Vec<_>>(),
-        )
-        .map_err(|_| INVALID)?;
-        changes = decode_changes(&text)?;
     }
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
@@ -406,7 +449,8 @@ fn local_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
 }
 
 fn append_method_name(payload: &mut Vec<u8>, name: &str) -> Option<()> {
-    if name.is_empty() || !name.as_bytes().iter().all(u8::is_ascii_graphic)
+    if name.is_empty()
+        || !name.as_bytes().iter().all(u8::is_ascii_graphic)
         || payload.len().checked_add(name.len())? >= 8192
     {
         return None;
@@ -502,19 +546,21 @@ fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
             crate::msft::lookup(lib, &iid)
         } else {
             crate::sltg::lookup(lib, &iid)
-        }.ok_or(INVALID)?;
+        }
+        .ok_or(INVALID)?;
         if op == 11 {
             crate::automation_abi::encode_local(&iid, &info)
         } else {
             crate::automation_abi::encode(&iid, &info)
         }
-    }.ok_or(INVALID)?;
+    }
+    .ok_or(INVALID)?;
     response.extend_from_slice(&(abi.len() as u32).to_le_bytes());
     response.extend_from_slice(&abi);
     Ok(())
 }
 
-fn request(response: &mut Vec<u8>) -> Result<(), u32> {
+fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     let mut header = [0; 8];
     receive(&mut header)?;
     let op = u16::from_le_bytes(header[..2].try_into().unwrap());
@@ -640,7 +686,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
                 if legacy_stream && db.get("!Binary").is_some_and(|t| !t.is_empty()) {
                     return Err(BAD_PACKAGE);
                 }
-                prepare(db, options, op, &drive)
+                prepare(terminal, db, options, op, &drive)
             },
         )?;
         if legacy_stream && !package.script.is_empty() {
@@ -654,7 +700,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         return complete(package, source, op, existing, &drive, line, response);
     }
     let db = super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?;
-    let options = prepare(&db, options, op, &drive)?;
+    let options = prepare(terminal, &db, options, op, &drive)?;
     let rejected = || {
         if op == 1 && db.contains_key("!CustomAction") {
             if let Some(preview) = super::sequence::with_options(&db, &options) {
@@ -680,6 +726,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
 }
 
 fn prepare(
+    terminal: &mut Terminal,
     db: &super::Streams,
     mut options: super::options::Options,
     op: u16,
@@ -704,7 +751,7 @@ fn prepare(
         }
     }
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
-        run_early(db, &mut options, op == 1, drive)?;
+        run_early(terminal, db, &mut options, op == 1, drive)?;
     }
     options.registry = true;
     options.deferred = true;
@@ -857,7 +904,15 @@ fn complete<T: super::staged::Source>(
 
 pub(crate) fn run() {
     let mut response = Vec::new();
-    let status = request(&mut response).err().unwrap_or(0);
+    let mut terminal = Terminal::default();
+    let status = request(&mut terminal, &mut response).err().unwrap_or(0);
+    // The transaction has already committed or rolled back. Dispatch just
+    // one exit action in the caller's original session, preserving its result.
+    if let Some(name) = terminal.select(status) {
+        if immediate_call(name, &[]).is_err() {
+            fs::write(2, b"[wxe-msi] terminal action failed\n");
+        }
+    }
     if send(&status.to_le_bytes()).is_ok() && status == 0 {
         let _ = send(&response);
     }
