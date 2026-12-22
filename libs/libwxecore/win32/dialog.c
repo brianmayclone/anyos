@@ -173,16 +173,21 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
     int accepted = proc(h, 0x81, 0, U(info));
+    // WM_NCCREATE may install the instance procedure or destroy the window.
+    proc = window_proc(h);
+    if (!proc)
+        return 0;
     if (!accepted || proc(h, 1, 0, U(info)) == -1) {
         if (wxe_call(0x119, h, 0, 0, 0)) {
-            if (accepted)
+            if (accepted && (proc = window_proc(h)))
                 proc(h, 2, 0, 0);
-            proc(h, 0x82, 0, 0);
+            if ((proc = window_proc(h)))
+                proc(h, 0x82, 0, 0);
         }
         unbind_window(h);
         return 0;
     }
-    return h;
+    return window_proc(h) ? h : 0;
 }
 u32 WIN(CreateWindowExW, 48) CreateWindowExW(u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx,
                                              u32 cy, u32 parent, u32 menu, u32 instance, u32 arg) {
@@ -704,9 +709,12 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
         return 0;
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
     if (result > 65535) {
-        DialogProc proc = PTR(result);
-        proc(hwnd, 2, 0, 0);
-        proc(hwnd, 0x82, 0, 0);
+        DialogProc proc = window_proc(hwnd);
+        if (proc)
+            proc(hwnd, 2, 0, 0);
+        proc = window_proc(hwnd);
+        if (proc)
+            proc(hwnd, 0x82, 0, 0);
     }
     if (result)
         unbind_window(hwnd);

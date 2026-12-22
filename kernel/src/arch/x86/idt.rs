@@ -1914,6 +1914,13 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 // The old address space may have been retired on a different
                 // CPU between the first check and demand-page lookup.
                 crate::task::scheduler::stop_retired_user_thread();
+                // Legacy Win32 ATL binding, only on a user instruction protection fault.
+                if frame.err_code == 0x15 && frame.cs == 0x1b && frame.rip == cr2 {
+                    if let Some(target) = crate::syscall::windows::atl::window_callback(cr2, frame.rsp) {
+                        frame.rip = target;
+                        return;
+                    }
+                }
                 if frame.err_code & 0x10 != 0 && frame.cs == 0x2b {
                     // An indirect CALL may have pushed its return PC before the
                     // instruction fetch failed. A JMP need not have done so. Report

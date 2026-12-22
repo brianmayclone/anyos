@@ -11,6 +11,8 @@ use alloc::{
     vec::Vec,
 };
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod atl;
 mod atoms;
 mod codepage;
 mod trace;

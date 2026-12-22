@@ -1053,6 +1053,73 @@ pub(crate) fn first_occupied_user_page(mut page: u64, limit: u64) -> u64 {
     page
 }
 
+// Caller holds PAGE_TABLE_LOCK. Return the effective permissions across
+// all levels along with the direct-map pointer for one resident user word.
+fn resident_user_word(addr: u64) -> Option<(*mut u8, bool, bool)> {
+    if addr >= 1 << 47 || addr & 3 != 0 {
+        return None;
+    }
+    let va = VirtAddr::new(addr);
+    let mut writable = true;
+    let mut nx = false;
+    let mut entry = current_cr3();
+    let indices = [va.pml4_index(), va.pdpt_index(), va.pd_index(), va.pt_index()];
+    for (level, index) in indices.into_iter().enumerate() {
+        let table = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?;
+        // SAFETY: the active page tables are stable under PAGE_TABLE_LOCK.
+        entry = unsafe { (table as *const u64).add(index).read_volatile() };
+        writable &= entry & PAGE_WRITABLE != 0;
+        nx |= entry & PAGE_NX != 0;
+        if entry & (PAGE_USER | PAGE_PRESENT) != PAGE_USER | PAGE_PRESENT
+            || (level < 3 && entry & PAGE_HUGE != 0)
+        {
+            return None;
+        }
+    }
+    if entry & PTE_BORROWED != 0 {
+        return None;
+    }
+    let ptr = physmap::phys_to_virt(PhysAddr::new((entry & ADDR_MASK) | (addr & 4095)))?;
+    Some((ptr, writable, nx))
+}
+
+/// Resolve a PE32 callback under one stable mapping. The resolver is pure
+/// and cannot change the user stack. Only a validated first argument can
+/// be written, after checking the original return site and destination.
+pub(crate) fn resolve_user_callback32(
+    pc: u64, sp: u64, resolve: fn(u32, [u32; 4]) -> Option<(u32, u32)>,
+) -> Option<u64> {
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    for _ in 0..4096 {
+        if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+            let result = (|| {
+                let mut words = [0; 4];
+                for (i, word) in words.iter_mut().enumerate() {
+                    let (ptr, _, true) = resident_user_word(pc + i as u64 * 4)? else { return None };
+                    // SAFETY: resident aligned user words, mappings locked.
+                    *word = unsafe { ptr.cast::<u32>().read_volatile() };
+                }
+                let (target, arg) = resolve(pc as u32, words)?;
+                let (ret, _, _) = resident_user_word(sp)?;
+                let (slot, true, true) = resident_user_word(sp + 4)? else { return None };
+                // SAFETY: aligned resident user stack word under the same lock.
+                let caller = unsafe { ret.cast::<u32>().read_volatile() };
+                for addr in [target, caller] {
+                    let (_, false, false) = resident_user_word((addr & !3) as u64)? else { return None };
+                }
+                // SAFETY: writable, non-executable user word, no remap since validation.
+                unsafe { slot.cast::<u32>().write_volatile(arg) };
+                Some(target as u64)
+            })();
+            unlock_page_table_mutation(saved);
+            return result;
+        }
+        core::hint::spin_loop();
+    }
+    crate::arch::hal::restore_interrupt_state(saved);
+    None
+}
+
 /// Best-effort read of an aligned frame-pointer record during fault
 /// reporting. Never wait for a lock held by the faulting CPU or resolve a
 /// demand page. Read the two words separately in case they straddle pages.
@@ -1066,23 +1133,7 @@ pub(crate) fn try_read_user_frame(bp: u64, width: u64) -> Option<(u64, u64)> {
         return None;
     }
     let read = |addr: u64| -> Option<u64> {
-        let va = VirtAddr::new(addr);
-        let mut entry = current_cr3();
-        let indices = [va.pml4_index(), va.pdpt_index(), va.pd_index(), va.pt_index()];
-        for (level, index) in indices.into_iter().enumerate() {
-            let table = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?;
-            // SAFETY: the active page tables are stable under PAGE_TABLE_LOCK.
-            entry = unsafe { (table as *const u64).add(index).read_volatile() };
-            if entry & (PAGE_USER | PAGE_PRESENT) != PAGE_USER | PAGE_PRESENT
-                || (level < 3 && entry & PAGE_HUGE != 0)
-            {
-                return None;
-            }
-        }
-        if entry & PTE_BORROWED != 0 {
-            return None;
-        }
-        let ptr = physmap::phys_to_virt(PhysAddr::new((entry & ADDR_MASK) | (addr & 4095)))?;
+        let (ptr, _, _) = resident_user_word(addr)?;
         // SAFETY: aligned, inside one resident user page, outside device mappings.
         Some(unsafe {
             if width == 4 { (ptr as *const u32).read_volatile() as u64 }
