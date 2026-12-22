@@ -14,6 +14,7 @@ mod power;
 mod transitions;
 pub mod theme;
 pub mod volume_hud;
+mod stacking;
 pub mod window;
 mod work_area;
 

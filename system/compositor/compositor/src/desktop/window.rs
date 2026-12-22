@@ -1102,9 +1102,7 @@ impl Desktop {
             let layer_id = self.windows[idx].layer_id;
             self.compositor.set_focused_layer(Some(layer_id));
             if self.windows[idx].flags & WIN_FLAG_DESKTOP == 0 {
-                self.compositor.raise_layer(layer_id);
-                let win = self.windows.remove(idx);
-                self.windows.push(win);
+                self.raise_with_dialogs(self.windows[idx].id);
             }
 
             self.ensure_top_layers();
@@ -1155,9 +1153,7 @@ impl Desktop {
             let layer_id = self.windows[idx].layer_id;
             self.compositor.set_focused_layer(Some(layer_id));
             if self.windows[idx].flags & WIN_FLAG_DESKTOP == 0 {
-                self.compositor.raise_layer(layer_id);
-                let win = self.windows.remove(idx);
-                self.windows.push(win);
+                self.raise_with_dialogs(self.windows[idx].id);
             }
 
             self.ensure_top_layers();
@@ -1177,18 +1173,30 @@ impl Desktop {
         }
     }
 
-    /// Re-raise always-on-top windows, modal children, and the menubar.
-    /// Order: modal children first, then always-on-top windows (popups),
-    /// so that dropdown/context-menu popups appear above modal dialogs.
-    pub(crate) fn ensure_top_layers(&mut self) {
-        // Raise modal children above their owners (iterate in order so chains
-        // A→B→C raise correctly: B above A, then C above B).
-        for i in 0..self.windows.len() {
-            if self.windows[i].modal_owner != 0 {
-                self.compositor.raise_layer(self.windows[i].layer_id);
+    /// Raise a window together with its owners and their dialogs.
+    ///
+    /// A dialog always sits directly above its owner, but it must not cover
+    /// the windows of other programs that the user brings to the front.
+    pub(crate) fn raise_with_dialogs(&mut self, id: u32) {
+        let links: Vec<(u32, u32)> = self
+            .windows
+            .iter()
+            .filter(|w| w.flags & WIN_FLAG_DESKTOP == 0)
+            .map(|w| (w.id, w.modal_owner))
+            .collect();
+        for member in super::stacking::raise_order(&links, id) {
+            if let Some(idx) = self.windows.iter().position(|w| w.id == member) {
+                self.compositor.raise_layer(self.windows[idx].layer_id);
+                let win = self.windows.remove(idx);
+                self.windows.push(win);
             }
         }
-        // Raise always-on-top windows above modals (includes dropdown/context
+    }
+
+    /// Re-raise always-on-top windows and the menubar, so that dropdown and
+    /// context menus appear above every other window.
+    pub(crate) fn ensure_top_layers(&mut self) {
+        // Raise always-on-top windows above the others (includes dropdown/context
         // menu popups which are borderless + always-on-top).
         for win in &self.windows {
             if win.is_always_on_top() {

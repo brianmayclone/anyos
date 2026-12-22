@@ -70,13 +70,13 @@ const STATIC_PLACE_COUNT: usize = 6;
 const RECENT_PLACE_COUNT: usize = 4;
 const PLACE_COUNT: usize = STATIC_PLACE_COUNT + RECENT_PLACE_COUNT;
 
-const PLACE_LABELS: [&[u8]; STATIC_PLACE_COUNT] = [
-    b"Working folder",
-    b"Root",
-    b"Home",
-    b"Desktop",
-    b"Documents",
-    b"Applications",
+const PLACE_LABELS: [&str; STATIC_PLACE_COUNT] = [
+    "Working folder",
+    "Computer",
+    "Home",
+    "Desktop",
+    "Documents",
+    "Applications",
 ];
 
 // These paths belong to the authenticated user. Never assume a /Users/name
@@ -100,6 +100,20 @@ fn dialog_schema() -> ServiceSchema<'static> {
     ServiceSchema::new("libanyui.filedialog", &FILE_DIALOG_MANIFEST)
 }
 
+// ── Texts ────────────────────────────────────────────────────────────
+
+/// Text in the language of the user.
+///
+/// The library has its own translation table. It is only loaded once the
+/// first dialog opens, so that other programs do not pay for it.
+pub(crate) fn tr(key: &'static str) -> &'static [u8] {
+    static LOADED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if !LOADED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        anyos_std::i18n::init();
+    }
+    anyos_std::i18n::t(key).as_bytes()
+}
+
 // ── Path helpers ─────────────────────────────────────────────────────
 
 fn status_error(message: &[u8]) {
@@ -114,7 +128,7 @@ fn child_path(name: &[u8], out: &mut [u8; 257]) -> Option<usize> {
     let dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
     let len = layout::join_path(dir, name, out);
     if len.is_none() {
-        status_error(b"Invalid or too long path");
+        status_error(tr("Invalid or too long path"));
     }
     len
 }
@@ -409,19 +423,20 @@ fn sync_dialog_labels() {
         return;
     }
     if unsafe { DIALOG_READ_FAILED } {
-        status_error(b"Cannot read folder");
+        status_error(tr("Cannot read folder"));
         sync_place_buttons();
         return;
     }
     let dirs = unsafe { DIALOG_DIR_COUNT };
     let files = unsafe { DIALOG_FILE_COUNT };
-    let mut status = format!("{} folder{}", dirs, if dirs == 1 { "" } else { "s" });
+    let count = |n: usize, one: &'static str, many: &'static str| {
+        let template = core::str::from_utf8(tr(if n == 1 { one } else { many })).unwrap_or("{}");
+        template.replace("{}", &format!("{}", n))
+    };
+    let mut status = count(dirs, "{} folder", "{} folders");
     if unsafe { DIALOG_SHOW_FILES } {
-        status.push_str(&format!(
-            ", {} file{}",
-            files,
-            if files == 1 { "" } else { "s" }
-        ));
+        status.push_str(", ");
+        status.push_str(&count(files, "{} file", "{} files"));
     }
     set_control_text(status_label_id, status.as_bytes(), Some(tc.text_secondary));
     sync_place_buttons();
@@ -672,7 +687,7 @@ extern "C" fn dialog_confirm_clicked(id: u32, _event_type: u32, mode: u64) {
     };
     let create = mode == 3;
     if create && (syscall::mkdir(&full[..=len]) as i32) < 0 {
-        status_error(b"Could not create folder");
+        status_error(tr("Could not create folder"));
         return;
     }
     finish_dialog(&full[..len], create);
@@ -800,7 +815,7 @@ fn build_places(window: ControlId, width: u32) {
             continue;
         }
         if index == 0 || (recent && !recent_heading) {
-            let title: &[u8] = if recent { b"Recent" } else { b"Locations" };
+            let title: &[u8] = if recent { tr("Recent") } else { tr("Locations") };
             let heading = child(list, ControlKind::Label, DockStyle::Top, 24, title);
             anyui_set_margin(heading, 18, 14, 8, 0);
             crate::anyui_set_text_color(heading, tc.text_secondary);
@@ -816,7 +831,7 @@ fn build_places(window: ControlId, width: u32) {
             let canonical = (1..STATIC_PLACE_COUNT)
                 .find(|&i| place_path(i) == path)
                 .unwrap_or(index);
-            PLACE_LABELS[canonical]
+            tr(PLACE_LABELS[canonical])
         };
         *id = child(list, ControlKind::LinkLabel, DockStyle::Top, 31, label);
         anyui_set_margin(*id, 8, 0, 8, 2);
@@ -865,10 +880,10 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     let show_files = save || matches!(dialog_type, DialogType::OpenFile);
     let tc = crate::theme::colors();
     let (title, action, mode): (&[u8], &[u8], u64) = match dialog_type {
-        DialogType::OpenFolder => (b"Open Folder", b"Choose", 0),
-        DialogType::OpenFile => (b"Open File", b"Open", 1),
-        DialogType::SaveFile => (b"Save File", b"Save", 2),
-        DialogType::CreateFolder => (b"New Folder", b"Create", 3),
+        DialogType::OpenFolder => (tr("Open Folder"), tr("Choose"), 0),
+        DialogType::OpenFile => (tr("Open File"), tr("Open"), 1),
+        DialogType::SaveFile => (tr("Save File"), tr("Save"), 2),
+        DialogType::CreateFolder => (tr("New Folder"), tr("Create"), 3),
     };
     let title = if custom_title.is_empty() { title } else { custom_title };
     let area = work_area();
@@ -930,12 +945,12 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     anyui_set_color(header, tc.toolbar_bg);
     anyui_set_padding(header, 16, inset, 16, inset);
     let up = if !create {
-        let id = child(header, ControlKind::Button, DockStyle::Left, 56, b"Up");
+        let id = child(header, ControlKind::Button, DockStyle::Left, 56, tr("Up"));
         anyui_set_margin(id, 0, 0, 14, 0);
         crate::anyui_on_click(id, dialog_up_clicked, 0);
         id
     } else {
-        let id = child(header, ControlKind::Label, DockStyle::Left, 82, b"Location");
+        let id = child(header, ControlKind::Label, DockStyle::Left, 82, tr("Location"));
         anyui_set_padding(id, 0, 8, 0, 0);
         crate::anyui_set_text_color(id, tc.text_secondary);
         0
@@ -957,7 +972,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     let name = if create || save {
         let row = child(footer, ControlKind::View, DockStyle::Top, row_h, &[]);
         anyui_set_margin(row, 0, 0, 0, gap as i32);
-        let caption: &[u8] = if create { b"Name" } else { b"File name" };
+        let caption: &[u8] = if create { tr("Name") } else { tr("File name") };
         let label = child(row, ControlKind::Label, DockStyle::Left, 82, caption);
         crate::anyui_set_text_color(label, tc.text_secondary);
         anyui_set_padding(label, 0, (row_h as i32 - 16) / 2, 0, 0);
@@ -969,9 +984,9 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
             default_name,
         );
         let hint: &[u8] = if create {
-            b"Folder name"
+            tr("Folder name")
         } else {
-            b"Choose a file name"
+            tr("Choose a file name")
         };
         crate::anyui_textfield_set_placeholder(field, hint.as_ptr(), hint.len() as u32);
         crate::anyui_on_change(field, dialog_name_changed, 0);
@@ -983,7 +998,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     let confirm = child(footer, ControlKind::Button, DockStyle::Right, 94, action);
     anyui_set_color(confirm, tc.accent);
     crate::anyui_on_click(confirm, dialog_confirm_clicked, mode);
-    let cancel = child(footer, ControlKind::Button, DockStyle::Right, 86, b"Cancel");
+    let cancel = child(footer, ControlKind::Button, DockStyle::Right, 86, tr("Cancel"));
     anyui_set_margin(cancel, 0, 0, 10, 0);
     crate::anyui_on_click(cancel, dialog_cancel_clicked, 0);
     let status = child(footer, ControlKind::Label, DockStyle::Fill, 0, &[]);

@@ -914,7 +914,8 @@ impl Desktop {
                 }
                 if let Some(idx) = self.windows.iter().position(|w| w.id == modal_id) {
                     self.windows[idx].modal_owner = owner_id;
-                    // Re-raise modal windows to enforce z-order
+                    // The dialog moves directly above its owner.
+                    self.raise_with_dialogs(modal_id);
                     self.ensure_top_layers();
                 }
                 None

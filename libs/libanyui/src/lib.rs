@@ -3764,9 +3764,9 @@ pub extern "C" fn anyui_message_box(
 
     let tc = theme::colors();
     let (symbol, tint, title): (&str, u32, &[u8]) = match msg_type {
-        0 => ("alert-circle", tc.destructive, b"Alert"),
-        1 => ("info-circle", tc.accent, b"Information"),
-        _ => ("alert-triangle", tc.warning, b"Warning"),
+        0 => ("alert-circle", tc.destructive, dialogs::tr("Alert")),
+        1 => ("info-circle", tc.accent, dialogs::tr("Information")),
+        _ => ("alert-triangle", tc.warning, dialogs::tr("Warning")),
     };
     // Both window creation and control layout accept logical coordinates.
     // Font measurement returns physical pixels, so convert only at that boundary.

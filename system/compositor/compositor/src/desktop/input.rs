@@ -182,14 +182,7 @@ impl Desktop {
     ) -> Option<(u32, HitTest)> {
         self.topmost_hit_in_group(mx, my, ipc_only, |w| w.is_always_on_top())
             .or_else(|| {
-                self.topmost_hit_in_group(mx, my, ipc_only, |w| {
-                    !w.is_always_on_top() && w.modal_owner != 0
-                })
-            })
-            .or_else(|| {
-                self.topmost_hit_in_group(mx, my, ipc_only, |w| {
-                    !w.is_always_on_top() && w.modal_owner == 0
-                })
+                self.topmost_hit_in_group(mx, my, ipc_only, |w| !w.is_always_on_top())
             })
     }
 
