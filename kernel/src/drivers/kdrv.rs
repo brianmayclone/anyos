@@ -34,6 +34,18 @@ const PAGE_SIZE: u64 = image::PAGE as u64;
 static NEXT_KDRV_VA: crate::sync::spinlock::Spinlock<u64> =
     crate::sync::spinlock::Spinlock::new(KDRV_LOAD_BASE);
 
+/// Address range for a relocatable module, followed by one unmapped page.
+pub(super) fn reserve_image(pages: usize) -> Option<u64> {
+    let mut next = NEXT_KDRV_VA.lock();
+    let base = *next;
+    let end = base.checked_add((pages as u64 + 1) * PAGE_SIZE)?;
+    if end > KDRV_LOAD_END {
+        return None;
+    }
+    *next = end;
+    Some(base)
+}
+
 // ──────────────────────────────────────────────
 // Kernel ↔ Driver C ABI
 // ──────────────────────────────────────────────

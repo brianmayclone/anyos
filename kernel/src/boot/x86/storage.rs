@@ -86,6 +86,8 @@ pub(super) fn init_storage_and_userspace(
     drivers::nt::start(acpi_info.as_ref());
     drivers::kdrv::probe_external_drivers();
     #[cfg(not(test))]
+    drivers::module::start(params);
+    #[cfg(not(test))]
     drivers::pci_hotplug::start();
     crate::drivers::rsod::stage(&"User accounts and input");
     task::users::init();

@@ -29,6 +29,8 @@ pub mod i2c;
 #[cfg(target_arch = "x86_64")]
 pub mod kdrv;
 #[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) mod module;
+#[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "../../../drivers/nt/mod.rs"]
 pub(crate) mod nt;
 #[cfg(all(target_arch = "x86_64", not(test)))]
