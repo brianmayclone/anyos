@@ -740,10 +740,39 @@ static unsigned system_prefix(const char *name) {
     }
     return 0;
 }
-// SHLWAPI ordinal 12 has an incompatible signature with OLEAUT32
-// ordinal 12. Keep its dynamic lookup namespace distinct despite the
-// shared implementation image.
+// Shared code, distinct ordinal namespaces. OLEAUT32 #12 overlaps SHLWAPI,
+// #20 overlaps CABINET, and #8 and #17 overlap MSI.
 static const u32 shlwapi_module = 0;
+static const u32 oleaut32_module = 1;
+
+static const char *automation_export(u32 ordinal) {
+    switch (ordinal) {
+    case 2: return "SysAllocString";
+    case 4: return "SysAllocStringLen";
+    case 5: return "SysReAllocStringLen";
+    case 6: return "SysFreeString";
+    case 7: return "SysStringLen";
+    case 8: return "VariantInit";
+    case 9: return "VariantClear";
+    case 10: return "VariantCopy";
+    case 12: return "VariantChangeType";
+    case 15: return "SafeArrayCreate";
+    case 16: return "SafeArrayDestroy";
+    case 17: return "SafeArrayGetDim";
+    case 19: return "SafeArrayGetUBound";
+    case 20: return "SafeArrayGetLBound";
+    case 25: return "SafeArrayGetElement";
+    case 26: return "SafeArrayPutElement";
+    case 27: return "SafeArrayCopy";
+    case 147: return "VariantChangeTypeEx";
+    case 149: return "SysStringByteLen";
+    case 150: return "SysAllocStringByteLen";
+    case 200: return "GetErrorInfo";
+    case 201: return "SetErrorInfo";
+    default: return NULL;
+    }
+}
+
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
         return image();
@@ -814,8 +843,10 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
          equals(name, "powrprof.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
-         equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
+         equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
+        if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
         return equals(name, "shlwapi.dll") ? U(&shlwapi_module) : U(&__ImageBase);
+    }
     if ((search & 0x200) && prefer_system)
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
     if (app == image() || (app && application_module(app)))
@@ -1007,7 +1038,8 @@ u32 WIN(LoadLibraryW, 4) LoadLibraryW(const u16 *s) { return load(s, 1, 0, 0); }
 u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); }
 int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
-    if (base == U(&__ImageBase) || base == U(&shlwapi_module) || application_module(base))
+    if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
+        base == U(&oleaut32_module) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1017,7 +1049,16 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
     ExitThread(status);
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
-    if (base == U(&shlwapi_module)) {
+    if (base == U(&oleaut32_module)) {
+        if (U(name) <= 65535) {
+            name = automation_export(U(name));
+            if (!name) {
+                SetLastError(127);
+                return NULL;
+            }
+        }
+        base = U(&__ImageBase);
+    } else if (base == U(&shlwapi_module)) {
         if (U(name) == 12) name = "SHCreateMemStream";
         else if (U(name) <= 65535 && U(name) != 219) {
             SetLastError(127);
@@ -1034,7 +1075,8 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         U(name) != 111 && U(name) != 112 && U(name) != 115 &&
         U(name) != 116 && U(name) != 20 && U(name) != 22 && U(name) != 23 &&
         U(name) != 49 && U(name) != 74 && U(name) != 89 && U(name) != 94 && U(name) != 145 &&
-        U(name) != 37 && U(name) != 39 && U(name) != 45 && U(name) != 66 && U(name) != 67 && U(name) != 137 &&
+        U(name) != 37 && U(name) != 39 && U(name) != 45 && U(name) != 66 && U(name) != 67 &&
+        U(name) != 136 && U(name) != 137 &&
         U(name) != 173 && U(name) != 200 && U(name) != 201 && U(name) != 203 &&
         U(name) != 179 && U(name) != 205 && U(name) != 219 && U(name) != 381) {
         char msg[] = "WXE32: unresolved ordinal 00000\n";

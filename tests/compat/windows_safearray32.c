@@ -15,6 +15,11 @@ typedef struct {
 _Static_assert(sizeof(Array) == 24, "PE32 SAFEARRAY layout");
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(U);
+API uintptr_t LoadLibraryA(const char *);
+API uintptr_t GetModuleHandleW(const W *);
+API void *GetProcAddress(uintptr_t, const char *);
+API int FreeLibrary(uintptr_t);
+API U GetLastError(void);
 API int SysReAllocStringLen(W **, const W *, U);
 API void SysFreeString(W *);
 API U SysStringLen(const W *);
@@ -30,6 +35,47 @@ API U SafeArrayCopy(Array *, Array **);
 enum { VT_I4 = 3, VT_BSTR = 8 };
 #define BAD_INDEX 0x8002000bu
 #define ARRAY_LOCKED 0x8002000du
+
+static void dynamic_exports(void) {
+    uintptr_t ole = LoadLibraryA("OLEAUT32.dll"), cab = LoadLibraryA("cabinet.dll");
+    uintptr_t shell = LoadLibraryA("shlwapi.dll"), msi = LoadLibraryA("msi.dll");
+    if (!ole || !cab || !shell || !msi || ole == cab || ole == shell ||
+        GetModuleHandleW(L"oleaut32.dll") != ole)
+        ExitProcess(40);
+    static const struct { U ordinal; const char *name; } entries[] = {
+        {2, "SysAllocString"}, {4, "SysAllocStringLen"}, {5, "SysReAllocStringLen"},
+        {6, "SysFreeString"}, {7, "SysStringLen"}, {8, "VariantInit"},
+        {9, "VariantClear"}, {10, "VariantCopy"}, {12, "VariantChangeType"},
+        {15, "SafeArrayCreate"}, {16, "SafeArrayDestroy"}, {17, "SafeArrayGetDim"},
+        {19, "SafeArrayGetUBound"}, {20, "SafeArrayGetLBound"}, {25, "SafeArrayGetElement"},
+        {26, "SafeArrayPutElement"}, {27, "SafeArrayCopy"}, {147, "VariantChangeTypeEx"},
+        {149, "SysStringByteLen"}, {150, "SysAllocStringByteLen"},
+        {200, "GetErrorInfo"}, {201, "SetErrorInfo"}
+    };
+    for (U i = 0; i < sizeof entries / sizeof *entries; ++i) {
+        void *fn = GetProcAddress(ole, entries[i].name);
+        if (!fn || fn != GetProcAddress(ole, (const char *)entries[i].ordinal))
+            ExitProcess(50 + i);
+    }
+    if (GetProcAddress(ole, (const char *)5) != SysReAllocStringLen ||
+        GetProcAddress(ole, (const char *)20) != SafeArrayGetLBound)
+        ExitProcess(41);
+    void *fdi = GetProcAddress(cab, (const char *)20);
+    if (!fdi || fdi != GetProcAddress(cab, "FDICreate") || fdi == SafeArrayGetLBound)
+        ExitProcess(42);
+    void *stream = GetProcAddress(shell, (const char *)12);
+    if (!stream || stream != GetProcAddress(shell, "SHCreateMemStream") ||
+        stream == GetProcAddress(ole, (const char *)12))
+        ExitProcess(43);
+    void *ui = GetProcAddress(msi, (const char *)136);
+    if (!ui || ui != GetProcAddress(msi, "MsiSetExternalUIA"))
+        ExitProcess(44);
+    if (GetProcAddress(ole, (const char *)136) || GetLastError() != 127 ||
+        GetProcAddress(ole, (const char *)219) || GetLastError() != 127)
+        ExitProcess(45);
+    if (!FreeLibrary(msi) || !FreeLibrary(shell) || !FreeLibrary(cab) || !FreeLibrary(ole))
+        ExitProcess(46);
+}
 
 static void integers(void) {
     Bound bounds[] = {{3, -2}, {2, 7}};
@@ -107,6 +153,7 @@ static void strings(void) {
 }
 
 void mainCRTStartup(void) {
+    dynamic_exports();
     integers();
     strings();
     ExitProcess(0);

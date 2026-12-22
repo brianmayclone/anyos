@@ -4,7 +4,7 @@ set -euo pipefail
 out=${1:?expected output EXE path}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 LoadLibraryA@4 GetModuleHandleW@4 GetProcAddress@8 FreeLibrary@4 GetLastError@0 >"$work/kernel32.def"
 cat >"$work/oleaut32.def" <<'DEF'
 LIBRARY oleaut32.dll
 EXPORTS
