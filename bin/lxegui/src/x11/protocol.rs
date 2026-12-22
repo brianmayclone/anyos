@@ -78,13 +78,17 @@ pub(super) const MAX_REQUEST_WORDS: u32 = 512 * 1024;
 const SELECTION_NOTIFY: u8 = 92;
 const BAD_REGION: u8 = 180;
 
-pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
-    use super::{glx, xi};
+/// Clients on a local socket can also pass buffers of a graphics card.
+pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
+    use super::{glx, shared, xi};
     if b[0] == 99 && b.len() == 4 {
-        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA";
+        let mut names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA".to_vec();
+        if local {
+            names.extend_from_slice(b"\x04DRI3\x04SYNC");
+        }
         let mut out = reply(seq, names.len());
-        out[1] = 8;
-        out[32..32 + names.len()].copy_from_slice(names);
+        out[1] = if local { 10 } else { 8 };
+        out[32..32 + names.len()].copy_from_slice(&names);
         return out;
     }
     if b[0] != 98 || b.len() < 8 || b.len() != 8 + (word(b, 4) as usize).div_ceil(4) * 4 {
@@ -99,6 +103,8 @@ pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
         b"XInputExtension" => out[8..12].copy_from_slice(&[1, xi::OPCODE, 100, xi::ERR]),
         b"Generic Event Extension" => out[8..12].copy_from_slice(&[1, xi::GE, 0, 0]),
         b"RANDR" => out[8..12].copy_from_slice(&[1, randr::OPCODE, randr::EVENT, randr::ERROR]),
+        b"DRI3" if local => out[8..12].copy_from_slice(&[1, shared::DRI3, 0, 0]),
+        b"SYNC" if local => out[8..12].copy_from_slice(&[1, shared::SYNC, shared::SYNC_EVENT, shared::SYNC_ERROR]),
         b"XINERAMA" => out[8..12].copy_from_slice(&[1, XINERAMA, 0, 0]),
         _ => {}
     }

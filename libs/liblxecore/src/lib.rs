@@ -46,3 +46,12 @@ pub use cli::run_cli;
 
 #[cfg(feature = "host")]
 pub mod hosttest;
+
+/// Where local X11 displays have their sockets. All users of the system put
+/// theirs there, so it has the permissions of /tmp.
+pub fn prepare_display_directory(rootfs: &str) {
+    let path = alloc::format!("{}/tmp/.X11-unix", rootfs);
+    if anyos_std::fs::mkdir(&path) == 0 {
+        let _ = anyos_std::fs::chmod(&path, posix::encode(0o1777, true));
+    }
+}

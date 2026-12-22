@@ -119,8 +119,8 @@ their separate ancestry check.
 The [memfd probe](linux_memfd.c) creates anonymous RAM files through
 both Linux ABIs. It tests zero filling, independent names, offsets,
 sharing across fork and dup, the lifetime of a mapping after close,
-and `F_ADD_SEALS` with `F_GET_SEALS`. The current limit is 128 MiB per
-object. LXE rejects shrinking mapped pages and requires all shared
+and `F_ADD_SEALS` with `F_GET_SEALS`. A file can be up to 1 TiB
+long, of which 128 MiB can be occupied. LXE rejects shrinking mapped pages and requires all shared
 mappings to be released before adding `F_SEAL_WRITE`. The
 `F_SEAL_FUTURE_WRITE` seal preserves existing writable mappings while
 preventing new ones. `MFD_NOEXEC_SEAL` creates a non-executable file with

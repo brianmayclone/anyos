@@ -8,8 +8,17 @@ It does not tell you which processor rendered the scene.
 | Launch | GL command execution | How the window reaches anyOS |
 |---|---|---|
 | `lxe gui /path/to/client` | Automatic Mesa selection in the Linux process | X11 PutImage and the native compositor |
+| `lxe gui /path/to/client` with a graphics card that a [driver module](../gpu-initialisierung.md) runs | Mesa's driver for the card in the Linux process | The card's buffers through DRI3 and Present, copied by the processor |
 | `lxe gui --indirect /path/to/client` | LXE sends a legacy GLX subset to an isolated anyOS graphics driver or the native libgl software rasterizer | Buffer readback to the X11 window and the native compositor |
 | `lxe gui --virgl /path/to/client` | Mesa virpipe in the Linux process sends Gallium commands to a native VirGL context | DMA readback, X11 PutImage and the native compositor |
+
+When `/dev/dri/renderD128` exists, the display listens on the local socket
+`/tmp/.X11-unix/X<number>` instead of TCP. Only this socket can carry the
+descriptors of buffers, so only there LXE offers DRI3 1.2, Present 1.2 and
+SYNC 3.1. Buffers are linear with 32 bits per pixel. Present counts 60 pictures
+per second, whatever the monitor does. SYNC has fences and plain counters, but
+no alarms, and a client cannot wait in it. A client cannot present to a window
+of another connection. Other cards and options keep the TCP display.
 
 The default checks for a native isolated VirGL context, a usable capset,
 a free local Mesa endpoint and the guest DRI module. If any of these are

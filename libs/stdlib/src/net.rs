@@ -1191,6 +1191,37 @@ impl LxeStream {
         }
     }
 
+    /// The descriptor moves into the result.
+    pub fn from_raw(fd: u32) -> Self { Self(fd) }
+
+    /// The caller has to close it.
+    pub fn into_raw(self) -> u32 { core::mem::ManuallyDrop::new(self).0 }
+
+    /// Bytes to read, or None when the peer has gone and all has been read.
+    pub fn available(&self) -> Option<usize> {
+        let n = syscall4(SYS_LXE_UNIX, 13, self.0 as u64, 0, 0) as i32;
+        (n >= 0).then_some(n as usize)
+    }
+
+    /// Read bytes and the descriptors that came with the first of them.
+    /// Returns the number of both. The caller owns the descriptors.
+    pub fn receive(&self, out: &mut [u8], fds: &mut [u32; LXE_MAX_FDS]) -> Result<(usize, usize), i32> {
+        let mut msg = LxeMessage { data: out.as_mut_ptr() as u64, len: out.len() as u64, count: 0, fds: [0; LXE_MAX_FDS] };
+        let n = syscall4(SYS_LXE_UNIX, 6, self.0 as u64, &mut msg as *mut LxeMessage as u64, 0) as i32;
+        if n < 0 { return Err(n); }
+        *fds = msg.fds;
+        Ok((n as usize, msg.count as usize))
+    }
+
+    /// Write bytes and pass descriptors with the first of them. The caller
+    /// keeps its own. Nothing was passed unless the result is positive.
+    pub fn send(&self, data: &[u8], fds: &[u32]) -> i32 {
+        if fds.len() > LXE_MAX_FDS { return -22; }
+        let mut msg = LxeMessage { data: data.as_ptr() as u64, len: data.len().min(65536) as u64, count: fds.len() as u64, fds: [0; LXE_MAX_FDS] };
+        msg.fds[..fds.len()].copy_from_slice(fds);
+        syscall4(SYS_LXE_UNIX, 7, self.0 as u64, &msg as *const LxeMessage as u64, 0) as i32
+    }
+
     pub fn read(&self, out: &mut [u8]) -> i32 {
         syscall4(SYS_LXE_UNIX, 2, self.0 as u64, out.as_mut_ptr() as u64, out.len() as u64) as i32
     }
@@ -1203,6 +1234,83 @@ impl LxeStream {
 impl Drop for LxeStream {
     fn drop(&mut self) {
         crate::fs::close(self.0);
+    }
+}
+
+pub const LXE_MAX_FDS: usize = 16;
+
+#[repr(C)]
+struct LxeMessage {
+    data: u64,
+    len: u64,
+    count: u64,
+    fds: [u32; LXE_MAX_FDS],
+}
+
+/// Open the graphics card for calculations on behalf of a Linux program.
+/// The caller owns the descriptor. Fails when no driver offers one.
+pub fn open_render_node() -> Result<u32, i32> {
+    match syscall4(SYS_LXE_UNIX, 8, 0, 0, 0) as i32 {
+        n if n < 0 => Err(n),
+        fd => Ok(fd as u32),
+    }
+}
+
+/// Memory of a Linux program, received as a descriptor. The program can
+/// change it at any time, so there is only access through atomics.
+#[cfg(target_pointer_width = "64")]
+pub struct LxeBuffer {
+    fd: u32,
+    map: LxeMapping,
+}
+
+#[cfg(target_pointer_width = "64")]
+impl LxeBuffer {
+    /// A buffer of a graphics card. Takes the descriptor in any case.
+    pub fn graphics(fd: u32) -> Result<Self, i32> {
+        let size = syscall4(SYS_LXE_UNIX, 11, fd as u64, 0, 0) as i32;
+        if size <= 0 {
+            crate::fs::close(fd);
+            return Err(if size == 0 { -22 } else { size });
+        }
+        let buffer = Self::memory(fd, size as usize)?;
+        // Other files of a driver have a size too, but cannot do this.
+        if !buffer.sync(true, false) || !buffer.sync(false, false) { return Err(-22); }
+        Ok(buffer)
+    }
+
+    /// Shared memory of at least this size. Takes the descriptor in any case.
+    pub fn memory(fd: u32, len: usize) -> Result<Self, i32> {
+        let mut addr = 0u64;
+        let rc = syscall4(SYS_LXE_UNIX, 9, fd as u64, &mut addr as *mut u64 as u64, len as u64) as i32;
+        if rc != 0 || addr == 0 {
+            crate::fs::close(fd);
+            return Err(if rc == 0 { -14 } else { rc });
+        }
+        Ok(Self { fd, map: LxeMapping { base: addr as *mut u8, len } })
+    }
+
+    pub fn words(&self) -> &[core::sync::atomic::AtomicU32] {
+        // SAFETY: page-aligned memory that stays mapped as long as self.
+        unsafe { core::slice::from_raw_parts(self.map.base.cast(), self.map.len / 4) }
+    }
+
+    /// Enclose access by the processor. The beginning waits for the card.
+    pub fn sync(&self, begin: bool, write: bool) -> bool {
+        let flags = if write { 3u64 } else { 1 } | if begin { 0 } else { 4 };
+        syscall4(SYS_LXE_UNIX, 10, self.fd as u64, &flags as *const u64 as u64, 0) as i32 == 0
+    }
+
+    /// Wake all programs that wait on this word with a shared futex.
+    pub fn wake(&self, word: usize) {
+        syscall4(SYS_LXE_UNIX, 12, 0, &self.words()[word] as *const _ as u64, 0);
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+impl Drop for LxeBuffer {
+    fn drop(&mut self) {
+        crate::fs::close(self.fd);
     }
 }
 

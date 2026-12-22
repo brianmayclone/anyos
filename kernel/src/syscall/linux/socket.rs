@@ -2496,7 +2496,7 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         return new as u32;
     }
     #[cfg(target_arch = "x86_64")]
-    if op >= 8 {
+    if (8..=12).contains(&op) {
         return native_buffer(op, fd, ptr, len) as u32;
     }
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };
@@ -2509,6 +2509,11 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         #[cfg(target_arch = "x86_64")]
         (7, LinuxSocketState::UnixPair { tx, packet: false, .. }) =>
             rights::send_native(tx, ptr).unwrap_or_else(linux_err),
+        // Bytes to read, or EPIPE when none can come any more.
+        (13, LinuxSocketState::UnixPair { rx, packet: false, .. }) => {
+            let (ready, closed, _) = anon_pipe::read_status(rx);
+            if closed && !ready { linux_err(32) } else { anon_pipe::bytes_available(rx) as u64 }
+        }
         (1, LinuxSocketState::UnixBound { token }) if fd_nonblock(fd) => {
             unix::accept(fd, token, 0, 0, SOCK_CLOEXEC | SOCK_NONBLOCK)
         }

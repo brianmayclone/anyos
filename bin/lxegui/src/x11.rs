@@ -1,8 +1,8 @@
 //! Bounded, little-endian core X11 subset for desktop clients.
 //! The connection is consumed as a byte stream, never as TCP packets.
-use super::Socket;
+use super::{transport, Socket};
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
-use anyos_std::{net, process, sys};
+use anyos_std::{fs, process, sys};
 use core::sync::atomic::{AtomicU16, Ordering};
 use libanyui_client::{self as ui, dpi, Widget};
 
@@ -22,6 +22,7 @@ mod indirect;
 mod software;
 mod present;
 mod protocol;
+pub(crate) mod shared;
 use core::cell::{Cell, RefCell};
 use drawable::{value, Drawables, GraphicsContext};
 use protocol::{coord, id, put16, put32, word, State};
@@ -32,23 +33,16 @@ const DISPLAY_CLOSED: &str = "display connection closed";
 // the last replies. Confirm the peer has gone before treating a failed
 // write as a disconnect. A failed write to a live display is still fatal.
 fn peer_closed_during_send(fd: u32, message: &str) -> bool {
-    message == DISPLAY_CLOSED && net::tcp_recv_available(fd) >= u32::MAX - 1
+    message == DISPLAY_CLOSED && transport::available(fd) >= u32::MAX - 1
 }
 
-fn send(fd: u32, mut data: &[u8]) -> Result<()> {
+fn send(fd: u32, data: &[u8]) -> Result<()> {
     // A retained window can still receive requests from a live peer.
     // Its former owner no longer has a socket to receive events.
     if fd == u32::MAX {
         return Ok(());
     }
-    while !data.is_empty() {
-        let n = net::tcp_send(fd, data) as usize;
-        if n == 0 || n > data.len() {
-            return Err(DISPLAY_CLOSED);
-        }
-        data = &data[n..];
-    }
-    Ok(())
+    transport::send(fd, data, None).then_some(()).ok_or(DISPLAY_CLOSED)
 }
 
 /// X11 clients, including GLX drawables, always address real pixels. Only
@@ -189,6 +183,10 @@ struct Display {
     base: u32,
     glx: glx::Glx,
     present_events: present::Present,
+    /// The client can pass descriptors, so it may use the graphics card.
+    local: bool,
+    descriptors: transport::Descriptors,
+    shared: shared::Shared,
     randr: protocol::randr::Randr,
     regions: protocol::Regions,
     renderer: Option<indirect::Renderer>,
@@ -1321,7 +1319,48 @@ impl Display {
 
     /// The requester owns the GC and the reply stream. An auxiliary
     /// process may target a drawable on the launch's main X connection.
+    fn presented(&mut self, fd: u32, (events, changed): (Vec<u8>, bool)) -> Result<()> {
+        self.dirty |= changed;
+        send(fd, &events)
+    }
+
+    /// Show the pictures whose time has come.
+    fn present_due(&mut self, fd: u32) -> Result<()> {
+        let result = self.present_events.due(
+            SEQUENCE.load(Ordering::Relaxed), &mut self.tree, &self.shared, sys::uptime_ms(),
+        );
+        self.presented(fd, result)
+    }
+
+    /// Buffers of a graphics card take part in ordinary drawing: fetch what
+    /// the card has drawn before a request, and give it the result.
     fn request(
+        &mut self,
+        fd: u32,
+        b: &[u8],
+        requester: Option<&Display>,
+        owner: (u32, u16),
+        peers: (&mut [Connection], &mut [Connection]),
+    ) -> Result<()> {
+        let mut used = [0; 2];
+        if matches!(b[0], 62..=77) && b.len() >= 12 {
+            used[0] = id(b, 4);
+            if b[0] < 64 {
+                used[1] = id(b, 8);
+            }
+        }
+        for xid in used {
+            self.shared.pull(xid, &mut self.tree);
+        }
+        self.execute(fd, b, requester, owner, peers)?;
+        if b[0] != 73 {
+            // Of two drawables, only the second is written to.
+            self.shared.push(if b[0] < 64 { used[1] } else { used[0] }, &self.tree);
+        }
+        Ok(())
+    }
+
+    fn execute(
         &mut self,
         fd: u32,
         b: &[u8],
@@ -1442,7 +1481,12 @@ impl Display {
             54 if b.len() == 8 => {
                 let pixmap = id(b, 4);
                 if self.tree.get(pixmap).is_ok_and(|s| s.parent == 0) {
+                    let result = self.present_events.release(
+                        SEQUENCE.load(Ordering::Relaxed), pixmap, &mut self.tree, &self.shared, sys::uptime_ms(),
+                    );
                     self.tree.remove(pixmap);
+                    self.shared.forget(pixmap);
+                    self.presented(fd, result)?;
                 } else {
                     send(
                         fd,
@@ -1862,7 +1906,7 @@ impl Display {
                 put32(&mut reply, 8, focus);
                 send(fd, &reply)?;
             }
-            98 | 99 => send(fd, &protocol::query_extension(SEQUENCE.load(Ordering::Relaxed), b))?,
+            98 | 99 => send(fd, &protocol::query_extension(SEQUENCE.load(Ordering::Relaxed), b, self.local))?,
             xi::GE if b.len() == 8 && b[1] == 0 => {
                 let mut out = packet(1);
                 put16(&mut out, 8, 1);
@@ -1932,6 +1976,27 @@ impl Display {
             protocol::XFIXES => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &self.regions.request(seq, b, self.base))?;
+            }
+            shared::DRI3 if self.local => {
+                let (out, descriptor) = self.shared.dri3(
+                    SEQUENCE.load(Ordering::Relaxed), b, self.base, &mut self.tree, &mut self.descriptors,
+                );
+                let sent = transport::send(fd, &out, descriptor);
+                if let Some(descriptor) = descriptor {
+                    fs::close(descriptor);
+                }
+                return sent.then_some(()).ok_or(DISPLAY_CLOSED);
+            }
+            shared::SYNC if self.local => {
+                send(fd, &self.shared.sync(SEQUENCE.load(Ordering::Relaxed), b, self.base))?;
+                // A fence may be what a picture waits for.
+                self.present_due(fd)?;
+            }
+            protocol::PRESENT if self.local => {
+                let result = self.present_events.local(
+                    SEQUENCE.load(Ordering::Relaxed), b, self.base, &mut self.tree, &self.shared, sys::uptime_ms(),
+                );
+                self.presented(fd, result)?;
             }
             protocol::PRESENT => {
                 let (events, copied) = self.present_events.request(
@@ -2176,11 +2241,13 @@ impl Drop for Connection {
 
 impl Connection {
     fn new(socket: Socket, base: u32) -> Self {
+        let local = transport::is_local(socket.0);
         Self {
             socket: Some(socket),
             base,
             display: Display {
                 base,
+                local,
                 ..Display::default()
             },
             ready: false,
@@ -2217,7 +2284,7 @@ impl Connection {
         if queue.len() < end {
             queue.resize(end, 0);
         }
-        let got = net::tcp_recv(fd, &mut queue[self.queued..end]) as usize;
+        let got = transport::receive(fd, &mut queue[self.queued..end], &mut self.display.descriptors);
         if got == 0 || got > n {
             return Err("X11 read failed");
         }
@@ -2471,7 +2538,7 @@ pub(super) fn serve(
                 continue;
             };
             let fd = socket.0;
-            let available = net::tcp_recv_available(fd);
+            let available = transport::available(fd);
             let gone = available >= u32::MAX - 1;
             // Destroying the last window does not end an X11 session.
             // A launcher can still use this connection for its main UI.
@@ -2489,6 +2556,12 @@ pub(super) fn serve(
                 Ok(())
             };
             let result = result.and_then(|()| {
+                if client.display.present_events.waits() {
+                    // Keep polling often enough to be in time.
+                    last_traffic = now;
+                    SEQUENCE.store(client.sequence, Ordering::Relaxed);
+                    client.display.present_due(fd)?;
+                }
                 if let Some(desktop) = desktop.filter(|_| client.ready) {
                     SEQUENCE.store(client.sequence, Ordering::Relaxed);
                     client.display.update_desktop(fd, desktop)?;

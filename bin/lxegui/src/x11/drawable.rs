@@ -1115,6 +1115,26 @@ impl Drawables {
         Ok(())
     }
 
+    /// Copy rows from memory outside of any drawable. The source gets its
+    /// column, its row, and where to put the pixels.
+    pub fn fill_rows(
+        &mut self,
+        win: u32,
+        (x, y): (i32, i32),
+        (w, h): (u16, u16),
+        mut source: impl FnMut(usize, usize, &mut [u32]),
+    ) -> Result<()> {
+        let dest = self.get_mut(win)?;
+        if let Some(r) = Rect::new(x, y, w, h).intersect(Rect::new(0, 0, dest.w, dest.h)) {
+            for row in r.y..r.bottom {
+                let to = row as usize * dest.w as usize;
+                source((r.x - x) as usize, (row - y) as usize,
+                    &mut dest.pixels[to + r.x as usize..to + r.right as usize]);
+            }
+        }
+        Ok(())
+    }
+
     pub fn compose<'a>(&'a self, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {
         let top = self.surfaces.get(&self.top)?;
         // Avoid staging a whole frame when a single surface supplies every

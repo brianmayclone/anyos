@@ -313,8 +313,28 @@ python3 tests/drivers/module_boot.py … --root VERZEICHNIS \
     --run 'EGL_PLATFORM=surfaceless /usr/bin/gles'
 ```
 
-Es fehlen: `userptr`, Abbildungen geteilter Puffer
-über deren eigenen Deskriptor, 32-Bit-Programme und die Ausgabe in Fenster.
+#### Ausgabe in Fenster
+
+Programme reichen Puffer der Karte als Deskriptoren über einen Unix-Socket an
+`lxegui` weiter (DRI3) und nennen das Bild, das gezeigt werden soll (Present).
+`lxegui` bildet die Puffer ab, wartet auf die Karte, kopiert ins Fenster und gibt
+den Puffer über einen Zaun zurück. Der Prozessor kopiert also jedes Bild einmal.
+Direkt aus dem Puffer der Karte zeigt der Compositor noch nichts an.
+
+[`card_window.py`](../tests/drivers/card_window.py) startet dafür einen ganzen
+Desktop mit der Nachbildung. Ein Linux-Programm füllt drei Puffer mit dem
+Prozessor und zeigt 60 Bilder in knapp einer Sekunde. Geprüft werden Ereignisse,
+Zäune, Bildpunkte im Fenster und das Bild auf dem Desktop. Unveränderte Programme
+aus Debian laufen dort ebenfalls: `glxinfo` meldet direktes Rendern mit OpenGL 4.6,
+`es2gears_x11` und `vkcube` laufen im Takt. Ihre Fenster bleiben schwarz, weil die
+Nachbildung nicht zeichnet.
+
+```bash
+python3 tests/drivers/card_window.py --sysroot SYSTEM --client card_window \
+    --libraries MESA --output build/fenster --run 'lxe gui /opt/es2gears_x11'
+```
+
+Es fehlen: `userptr` und 32-Bit-Programme.
 Bei geteilten Puffern meldet `poll` immer Bereitschaft. Der alte Aufruf
 `I915_GEM_MMAP` ist abgeschaltet, Programme nutzen `I915_GEM_MMAP_OFFSET`.
 

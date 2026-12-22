@@ -8,12 +8,16 @@ use libanyui_client as ui;
 use liblxecore::{config::LxeConfig, daemon};
 
 use libvirpipe as virpipe;
+mod transport;
 mod x11;
 anyos_std::entry!(main);
 
 struct Socket(u32);
 impl Socket {
     fn accept_local(&self) -> Option<Socket> {
+        if transport::is_local(self.0) {
+            return transport::accept(self.0).map(Socket);
+        }
         let (id, ip, _) = net::tcp_accept_nowait(self.0);
         if id == u32::MAX {
             return None;
@@ -25,7 +29,7 @@ impl Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        net::tcp_close(self.0);
+        transport::close(self.0);
     }
 }
 
@@ -91,7 +95,11 @@ fn launch(args: &str) -> Result<(), &'static str> {
     // Keep normal Mesa/Vulkan discovery on physical cards. Only select
     // virpipe when the native anyOS driver offers an isolated VirGL context
     // and the Linux root actually has the Gallium DRI module.
+    // A card with a driver of ours is better than either. Its buffers need
+    // a local socket.
+    let card = if mode.is_empty() { transport::listen(&config.rootfs, display).map(Socket) } else { None };
     let mesa = match mode {
+        _ if card.is_some() => None,
         "--virgl" => Some(virpipe::Server::new()?),
         "" if libsyscall::gpu_3d_isolated() && anyos_std::fs::stat(
             &alloc::format!("{}/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so", config.rootfs),
@@ -108,7 +116,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
         .split_ascii_whitespace().next().unwrap_or("");
     // Debian puts games and their helper programs outside the default
     // shell PATH. Keep existing precedence and allow long argv as before.
-    let mut cmd = alloc::format!("DISPLAY=127.0.0.1:{} {}", display, render);
+    let mut cmd = alloc::format!("DISPLAY={}:{} {}", if card.is_some() { "" } else { "127.0.0.1" }, display, render);
     const GAME_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games ";
     if program.starts_with("/usr/games/") && cmd.len() + GAME_PATH.len() + args.len() <= 255 {
         cmd.push_str(GAME_PATH);
@@ -128,11 +136,13 @@ fn launch(args: &str) -> Result<(), &'static str> {
     if mesa.is_some() {
         anyos_std::println!("lxe gui: Mesa virpipe on isolated VirGL context");
     }
-    let listener = net::tcp_listen((6000 + display) as u16, 8);
-    if listener == u32::MAX {
-        return Err("display unavailable");
-    }
-    let listener = Socket(listener);
+    let listener = match card {
+        Some(listener) => listener,
+        None => match net::tcp_listen((6000 + display) as u16, 8) {
+            u32::MAX => return Err("display unavailable"),
+            listener => Socket(listener),
+        },
+    };
     let path = alloc::format!("{}/usr/bin/env", config.rootfs);
     let tid = process::lxe_spawn(&path, &cmd);
     if tid == u32::MAX {

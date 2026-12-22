@@ -189,6 +189,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                       "persistent boot requires a disposable qcow2 in the test output directory")
             else:
                 cmd.append("-snapshot")
+        if getattr(args, "adjust_qemu", None):
+            cmd = args.adjust_qemu(cmd)
         from retention import session
         retain = install or scratch_partition is not None or getattr(args, "persistent_overlay", False)
         with session(disk, retain), vm_process(cmd) as proc:

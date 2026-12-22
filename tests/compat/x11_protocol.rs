@@ -6,6 +6,8 @@ mod drawable;
 mod present;
 #[path = "../../bin/lxegui/src/x11/protocol.rs"]
 mod protocol;
+#[path = "../../bin/lxegui/src/x11/shared.rs"]
+mod shared;
 use drawable::{Drawables, GraphicsContext};
 use protocol::{id, put16, put32, word, State};
 
@@ -581,7 +583,7 @@ fn randr_discovers_one_live_mode_and_primary_output() {
     let mut ext = req(98, 0, 16);
     put16(&mut ext, 4, 5);
     ext[8..13].copy_from_slice(b"RANDR");
-    assert_eq!(&protocol::query_extension(7, &ext)[8..12], &[1, OPCODE, EVENT, ERROR]);
+    assert_eq!(&protocol::query_extension(7, &ext, false)[8..12], &[1, OPCODE, EVENT, ERROR]);
     let mut rr = Randr::default();
     assert!(rr.configure(1, 123, (1920, 1080), 144, 59_940).is_empty());
     let mut get = req(OPCODE, 25, 8);
@@ -639,7 +641,7 @@ fn xinerama_reports_one_live_root_and_validates_legacy_windows() {
     put16(&mut ext, 4, 8);
     ext[8..].copy_from_slice(b"XINERAMA");
     let opcode = protocol::XINERAMA;
-    assert_eq!(&protocol::query_extension(11, &ext)[8..12], &[1, opcode, 0, 0]);
+    assert_eq!(&protocol::query_extension(11, &ext, false)[8..12], &[1, opcode, 0, 0]);
     let call = |m, n| protocol::xinerama(12, &req(opcode, m, n), false, (1366, 768));
     assert_eq!(&call(0, 8)[8..12], &[1, 0, 1, 0]);
     assert_eq!(id(&call(4, 4), 8), 1);
@@ -664,9 +666,9 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let mut ext = req(98, 0, 20);
     put16(&mut ext, 4, 12);
     ext[8..].copy_from_slice(b"BIG-REQUESTS");
-    let answer = protocol::query_extension(7, &ext);
+    let answer = protocol::query_extension(7, &ext, false);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
-    let names = protocol::query_extension(8, &req(99, 0, 4));
+    let names = protocol::query_extension(8, &req(99, 0, 4), false);
     assert_eq!(names[1], 8);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
     assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
@@ -991,7 +993,7 @@ fn present_selection_configure_copy_and_retirement() {
     put16(&mut ext, 4, 7);
     ext[8..15].copy_from_slice(b"Present");
     let op = protocol::PRESENT;
-    assert_eq!(&protocol::query_extension(1, &ext)[8..12], &[1, op, 0, 0]);
+    assert_eq!(&protocol::query_extension(1, &ext, false)[8..12], &[1, op, 0, 0]);
     let base = 0x200000;
     let (win, pixmap, eid) = (base + 1, base + 2, base + 3);
     let mut tree = Drawables::default();
@@ -1048,13 +1050,13 @@ fn glx_discovery_and_wire_formats() {
     let mut ext = req(98, 0, 12);
     put16(&mut ext, 4, 3);
     ext[8..11].copy_from_slice(b"GLX");
-    let r = protocol::query_extension(4, &ext);
+    let r = protocol::query_extension(4, &ext, false);
     assert_eq!(word(&r, 2), 4);
     assert_eq!(&r[8..10], &[1, glx::OPCODE]);
     assert!(r[10] >= 64 && r[11] >= 128);
     ext[8..11].copy_from_slice(b"DRI");
-    assert_eq!(protocol::query_extension(5, &ext)[8], 0);
-    assert_eq!(&protocol::query_extension(6, &req(99, 0, 4))[32..51], b"\x03GLX\x07Present\x06XFIXES");
+    assert_eq!(protocol::query_extension(5, &ext, false)[8], 0);
+    assert_eq!(&protocol::query_extension(6, &req(99, 0, 4), false)[32..51], b"\x03GLX\x07Present\x06XFIXES");
     let mut gl = glx::Glx::default();
     let mut tree = Drawables::default();
     for minor in [14, 18, 19, 21] {
@@ -2693,4 +2695,218 @@ fn xi_warp_preserves_fractional_source_bounds_and_signed_destinations() {
     assert_eq!(pos(10), Ok(Some((7, 42))));
     assert_eq!(pos(11), Ok(Some((8, 42))));
     assert_eq!(pos(12), Ok(None));
+}
+
+mod buffers {
+    use super::*;
+    use shared::{Fence, Host, Memory, Shared};
+    use std::{cell::{Cell, RefCell}, rc::Rc};
+
+    #[derive(Clone, Default)]
+    struct Fake { words: Rc<RefCell<Vec<u32>>>, fence: Rc<Cell<bool>>, accesses: Rc<Cell<i32>> }
+    impl Memory for Fake {
+        fn size(&self) -> usize { self.words.borrow().len() * 4 }
+        fn access(&self, begin: bool, _: bool) -> bool {
+            self.accesses.set(self.accesses.get() + if begin { 1 } else { -1 });
+            true
+        }
+        fn load(&self, at: usize, out: &mut [u32]) {
+            assert_eq!(self.accesses.get(), 1);
+            out.copy_from_slice(&self.words.borrow()[at..at + out.len()]);
+        }
+        fn store(&self, at: usize, data: &[u32]) {
+            assert_eq!(self.accesses.get(), 1);
+            self.words.borrow_mut()[at..at + data.len()].copy_from_slice(data);
+        }
+    }
+    impl Fence for Fake {
+        fn triggered(&self) -> bool { self.fence.get() }
+        fn trigger(&self) { self.fence.set(true) }
+        fn reset(&self) { self.fence.set(false) }
+    }
+    #[derive(Default)]
+    struct Queue(Vec<Fake>);
+    impl Queue {
+        fn take(&mut self) -> Option<Fake> { (!self.0.is_empty()).then(|| self.0.remove(0)) }
+    }
+    impl Host for Queue {
+        fn open(&mut self) -> Option<u32> { Some(9) }
+        fn memory(&mut self) -> Option<Box<dyn Memory>> { Some(Box::new(self.take()?)) }
+        fn fence(&mut self) -> Option<Box<dyn Fence>> { Some(Box::new(self.take()?)) }
+        fn skip(&mut self) { self.take(); }
+    }
+
+    const BASE: u32 = 0x200000;
+    const WIN: u32 = BASE + 1;
+    const PIXMAP: u32 = BASE + 2;
+    const IDLE_FENCE: u32 = BASE + 3;
+    const WAIT_FENCE: u32 = BASE + 4;
+
+    /// 2x2 pixels, 4 words per row, behind 16 unused bytes.
+    fn import(pixmap: u32) -> Vec<u8> {
+        let mut b = req(shared::DRI3, 7, 64);
+        put32(&mut b, 4, pixmap);
+        put32(&mut b, 8, WIN);
+        b[12] = 1;
+        put16(&mut b, 16, 2);
+        put16(&mut b, 18, 2);
+        put32(&mut b, 20, 16);
+        put32(&mut b, 24, 16);
+        b[52] = 24;
+        b[53] = 32;
+        b
+    }
+
+    fn present(serial: u32, target: u64) -> Vec<u8> {
+        let mut b = req(protocol::PRESENT, 1, 72);
+        for (at, v) in [(4, WIN), (8, PIXMAP), (12, serial), (36, IDLE_FENCE)] {
+            put32(&mut b, at, v);
+        }
+        b[48..56].copy_from_slice(&target.to_le_bytes());
+        b
+    }
+
+    struct Setup { tree: Drawables, shared: Shared, present: present::Present, buffer: Fake, idle: Fake }
+
+    fn setup() -> Setup {
+        let mut s = Setup {
+            tree: Drawables::default(), shared: Shared::default(), present: Default::default(),
+            buffer: Fake::default(), idle: Fake::default(),
+        };
+        s.tree.create(&window(WIN, 1, 3, 2)).unwrap();
+        *s.buffer.words.borrow_mut() = (100..112).collect();
+        let mut host = Queue(vec![s.buffer.clone(), s.idle.clone()]);
+        assert!(s.shared.dri3(1, &import(PIXMAP), BASE, &mut s.tree, &mut host).0.is_empty());
+        let mut fence = req(shared::DRI3, 4, 16);
+        put32(&mut fence, 4, WIN);
+        put32(&mut fence, 8, IDLE_FENCE);
+        assert!(s.shared.dri3(2, &fence, BASE, &mut s.tree, &mut host).0.is_empty());
+        let mut select = req(protocol::PRESENT, 3, 16);
+        for (at, v) in [(4, BASE + 9), (8, WIN), (12, 7)] {
+            put32(&mut select, at, v);
+        }
+        assert!(s.present.local(3, &select, BASE, &mut s.tree, &s.shared, 0).0.is_empty());
+        s
+    }
+
+    #[test]
+    fn imports_check_every_size_and_always_take_the_descriptor() {
+        let mut s = setup();
+        let mut host = Queue::default();
+        let mut code = |b: &[u8], fds: usize| {
+            host.0 = vec![s.buffer.clone(); fds];
+            let (out, _) = s.shared.dri3(1, b, BASE, &mut s.tree, &mut host);
+            assert!(host.0.is_empty());
+            out.get(1).copied()
+        };
+        assert_eq!(code(&import(PIXMAP), 1), Some(14));
+        assert_eq!(code(&import(0x400001), 1), Some(14));
+        assert_eq!(code(&import(PIXMAP + 50), 0), Some(2));
+        // 48 bytes: 16 before, two rows of 16. One more row or byte is too much.
+        for (at, value) in [(18, 3), (20, 20), (24, 20), (24, 18), (20, 4), (20, 18), (56, 1), (53, 16), (52, 30)] {
+            let mut b = import(PIXMAP + 50);
+            if at < 20 { put16(&mut b, at, value) } else { b[at] = value as u8 }
+            assert_eq!(code(&b, 1), Some(2), "{at} {value}");
+        }
+        let mut huge = import(PIXMAP + 50);
+        huge[20..28].fill(0xfc);
+        assert_eq!(code(&huge, 1), Some(2));
+        let mut planes = import(PIXMAP + 50);
+        planes[12] = 3;
+        assert_eq!(code(&planes, 3), Some(2));
+        assert_eq!(code(&import(PIXMAP + 50), 1), None);
+        let mut modifiers = req(shared::DRI3, 6, 12);
+        modifiers[8] = 24;
+        modifiers[9] = 32;
+        let (out, _) = s.shared.dri3(1, &modifiers, BASE, &mut s.tree, &mut host);
+        assert_eq!((out.len(), id(&out, 8), id(&out, 12)), (48, 1, 1));
+        assert_eq!(out[32..], [0; 16]); // DRM_FORMAT_MOD_LINEAR
+    }
+
+    #[test]
+    fn pictures_come_in_time_and_give_their_buffer_back() {
+        let mut s = setup();
+        // Second 1 is picture 60, so 61 comes 17 ms later.
+        let (events, changed) = s.present.local(4, &present(7, 61), BASE, &mut s.tree, &s.shared, 1000);
+        assert!(events.is_empty() && !changed && s.present.waits() && !s.idle.triggered());
+        assert!(!s.present.due(4, &mut s.tree, &s.shared, 1010).1);
+        let (events, changed) = s.present.due(4, &mut s.tree, &s.shared, 1017);
+        assert!(changed && !s.present.waits() && s.idle.triggered());
+        assert_eq!(s.tree.get(WIN).unwrap().pixels[..2], [0xff00_0068, 0xff00_0069]);
+        assert_eq!(s.tree.get(WIN).unwrap().pixels[3..5], [0xff00_006c, 0xff00_006d]);
+        assert_eq!(events.len(), 72);
+        assert_eq!((word(&events, 8), events[10], events[11], id(&events, 20)), (1, 0, 0, 7));
+        assert_eq!((id(&events, 24), id(&events, 32)), (1_017_000, 61));
+        assert_eq!((word(&events, 48), id(&events, 64), id(&events, 68)), (2, PIXMAP, IDLE_FENCE));
+        // Too late is at once, and the picture's number tells it.
+        let (events, _) = s.present.local(5, &present(8, 62), BASE, &mut s.tree, &s.shared, 2000);
+        assert_eq!(id(&events, 32), 120);
+        // Every fourth picture, plus one.
+        let mut every = present(9, 0);
+        every[56] = 4;
+        every[64] = 1;
+        assert!(!s.present.local(6, &every, BASE, &mut s.tree, &s.shared, 2000).1);
+        assert_eq!(id(&s.present.due(6, &mut s.tree, &s.shared, 2017).0, 32), 121);
+        assert_eq!(s.buffer.accesses.get(), 0);
+    }
+
+    #[test]
+    fn fences_hold_pictures_and_a_freed_pixmap_does_not() {
+        let mut s = setup();
+        let mut create = req(shared::SYNC, 14, 16);
+        put32(&mut create, 4, WIN);
+        put32(&mut create, 8, WAIT_FENCE);
+        assert!(s.shared.sync(4, &create, BASE).is_empty());
+        let mut waits = present(1, 0);
+        put32(&mut waits, 32, WAIT_FENCE);
+        assert!(!s.present.local(5, &waits, BASE, &mut s.tree, &s.shared, 100).1);
+        // The later picture must not overtake it.
+        assert!(!s.present.local(6, &present(2, 0), BASE, &mut s.tree, &s.shared, 100).1);
+        let mut trigger = req(shared::SYNC, 15, 8);
+        put32(&mut trigger, 4, WAIT_FENCE);
+        assert!(s.shared.sync(7, &trigger, BASE).is_empty());
+        let (events, _) = s.present.due(7, &mut s.tree, &s.shared, 100);
+        assert_eq!((id(&events, 20), id(&events, 72 + 20)), (1, 2));
+        assert!(!s.present.local(8, &present(3, 1000), BASE, &mut s.tree, &s.shared, 100).1);
+        let (events, changed) = s.present.release(9, PIXMAP, &mut s.tree, &s.shared, 100);
+        assert!(changed && !s.present.waits());
+        assert_eq!(id(&events, 20), 3);
+        // A window that has gone gives the buffer back without a picture.
+        s.idle.reset();
+        assert!(!s.present.local(10, &present(4, 1000), BASE, &mut s.tree, &s.shared, 100).1);
+        s.tree.remove(WIN);
+        assert!(!s.present.due(11, &mut s.tree, &s.shared, 100).1);
+        assert!(!s.present.waits() && s.idle.triggered());
+        let mut unknown = present(5, 0);
+        put32(&mut unknown, 36, 77);
+        s.tree.create(&window(WIN, 1, 3, 2)).unwrap();
+        assert_eq!(s.present.local(12, &unknown, BASE, &mut s.tree, &s.shared, 100).0[1], shared::SYNC_ERROR + 2);
+    }
+
+    #[test]
+    fn ordinary_requests_see_and_change_the_buffer() {
+        let mut s = setup();
+        s.shared.pull(PIXMAP, &mut s.tree);
+        assert_eq!(s.tree.get(PIXMAP).unwrap().pixels, [0xff00_0068, 0xff00_0069, 0xff00_006c, 0xff00_006d]);
+        s.tree.get_mut(PIXMAP).unwrap().pixels[3] = 5;
+        s.shared.push(PIXMAP, &s.tree);
+        assert_eq!(s.buffer.words.borrow()[4 + 5], 5);
+        assert_eq!(s.buffer.words.borrow()[4 + 6], 110); // Between the rows.
+        s.shared.forget(PIXMAP);
+        assert!(!s.shared.has(PIXMAP));
+    }
+
+    #[test]
+    fn extensions_are_only_there_for_local_clients() {
+        let mut ext = req(98, 0, 12);
+        put16(&mut ext, 4, 4);
+        for (name, answer) in [(b"DRI3", [1, shared::DRI3, 0, 0]), (b"SYNC", [1, shared::SYNC, shared::SYNC_EVENT, shared::SYNC_ERROR])] {
+            ext[8..12].copy_from_slice(name);
+            assert_eq!(protocol::query_extension(1, &ext, false)[8], 0);
+            assert_eq!(protocol::query_extension(1, &ext, true)[8..12], answer);
+        }
+        let names = protocol::query_extension(1, &req(99, 0, 4), true);
+        assert_eq!(names[1], 10);
+        assert_eq!(names.len(), 32 + id(&names, 4) as usize * 4);
+    }
 }
