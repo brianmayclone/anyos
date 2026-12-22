@@ -3838,6 +3838,9 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
             return false;
         }
     }
+    if !d3d9_provider_current(config) {
+        return false;
+    }
     fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
         && crate::cmdroutes::cmd_dlls()
             .chain(BASE_DLLS.iter().copied())
@@ -4011,8 +4014,37 @@ pub(crate) fn redistributable_fallback(name: &str, data: &[u8]) -> Option<alloc:
     Some(crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed))
 }
 
+/// Direct3D 9 for PE32 on VirGL (scripts/wxe-mesa). Optional in the image.
+/// The id names the build, so a system update replaces the copy on drive C.
+const D3D9_PROVIDER: &str = "/System/share/wxe/d3d9.dll";
+const D3D9_ID: &str = "/System/share/wxe/d3d9.id";
+const D3D9_GUEST: &str = "Windows/SysWOW64/wxe-d3d9.dll";
+
+fn d3d9_provider_current(config: &WxeConfig) -> bool {
+    let Ok(id) = fs::read_to_vec(D3D9_ID) else {
+        return true;
+    };
+    path_exists(&join(&config.drive_c, D3D9_GUEST))
+        && fs::read_to_vec(&join(&config.db, "d3d9-id")).is_ok_and(|have| have == id)
+}
+
+fn install_d3d9_provider(config: &WxeConfig) -> bool {
+    if d3d9_provider_current(config) {
+        return true;
+    }
+    // Record the id last. An interrupted copy is repeated.
+    let Ok(id) = fs::read_to_vec(D3D9_ID) else {
+        return false;
+    };
+    fs::read_to_vec(D3D9_PROVIDER).is_ok_and(|data| {
+        fs::write_bytes(&join(&config.drive_c, D3D9_GUEST), &data).is_ok()
+            && fs::write_bytes(&join(&config.db, "d3d9-id"), &id).is_ok()
+    })
+}
+
 pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     let mut ok = true;
+    ok &= install_d3d9_provider(config);
     for path in PE32_RUNTIME_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), WXE32).is_ok();
     }

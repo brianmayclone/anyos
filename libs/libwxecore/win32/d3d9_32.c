@@ -11,6 +11,13 @@ int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
 int __stdcall GetClientRect(u32, void *);
 u32 __stdcall GetDC(u32);
 int __stdcall ReleaseDC(u32, u32);
+int __stdcall lstrcmpiA(const char *, const char *);
+u32 __stdcall GetEnvironmentVariableA(const char *, char *, u32);
+u32 __stdcall GetFileAttributesA(const char *);
+u32 __stdcall LoadLibraryA(const char *);
+void *__stdcall GetProcAddress(u32, const char *);
+void __stdcall Sleep(u32);
+int wxe_virgl_ready(void);
 
 #define INVALID 0x8876086cu
 #define UNAVAILABLE 0x8876086au
@@ -860,9 +867,42 @@ static void *const device_vt[119]={
 };
 // clang-format on
 
+// The image carries a Direct3D 9 provider for the VirGL renderer. Load it on
+// first use. Without a renderer, or with WXE_D3D9_PROVIDER=builtin, programs
+// get the device above.
+static const char PROVIDER[] = "C:\\Windows\\SysWOW64\\wxe-d3d9.dll";
+static u32 provider_module(void) {
+    static u32 module, state; // 0 untried, 1 loading, 2 decided
+    u32 untried = 0;
+    if (__atomic_compare_exchange_n(&state, &untried, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        char choice[16];
+        u32 n = GetEnvironmentVariableA("WXE_D3D9_PROVIDER", choice, sizeof choice);
+        int builtin = n && n < sizeof choice && !lstrcmpiA(choice, "builtin");
+        if (!builtin && GetFileAttributesA(PROVIDER) != UINT32_MAX && wxe_virgl_ready())
+            module = LoadLibraryA(PROVIDER);
+        __atomic_store_n(&state, 2, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 2)
+        Sleep(1);
+    return module;
+}
+int WIN(Direct3DCreate9Ex, 8) Direct3DCreate9Ex(u32 sdk, void **out) {
+    if (!out)
+        return (int)INVALID;
+    *out = NULL;
+    u32 module = provider_module();
+    int(CALL *create)(u32, void **) = module ? GetProcAddress(module, "Direct3DCreate9Ex") : NULL;
+    return create ? create(sdk, out) : (int)UNAVAILABLE;
+}
+
 Object *WIN(Direct3DCreate9, 4) Direct3DCreate9(u32 sdk) {
     if ((sdk & 0x7fffffffu) != 32)
         return NULL;
+    u32 module = provider_module();
+    Object *(CALL *create)(u32) = module ? GetProcAddress(module, "Direct3DCreate9") : NULL;
+    Object *hardware = create ? create(sdk) : NULL;
+    if (hardware)
+        return hardware;
     Object *o = malloc(sizeof *o);
     if (o)
         *o = (Object){factory_vt, 1, NULL};

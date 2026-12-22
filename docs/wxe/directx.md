@@ -46,26 +46,43 @@ native VirGL context on the test machine.
 
 ## Direct3D 9 for PE32 on VirGL
 
-The built-in PE32 device has no shaders. An optional provider runs Gallium
-Nine from Mesa on the isolated VirGL context of the process. Build it with
-the MinGW i686 toolchain, Meson and Ninja:
+The built-in PE32 device has no shaders. The x86-64 image also carries a
+provider that runs Gallium Nine from Mesa on the isolated VirGL context of
+the process. `Direct3DCreate9` and `Direct3DCreate9Ex` load it on first use
+when the machine has a virtio GPU with VirGL. Nothing needs to be copied or
+selected. Without VirGL, programs get the built-in device, and
+`Direct3DCreate9Ex` reports `D3DERR_NOTAVAILABLE`.
+
+The variable `WXE_D3D9_PROVIDER` changes the choice for one launch:
+
+| Value | Direct3D 9 comes from |
+|---|---|
+| not set | the provider in the image, or the built-in device without VirGL |
+| `builtin` | the built-in device |
+| `application` | a `d3d9.dll` next to the program |
+
+The provider draws on the calling thread, and a second thread reads finished
+frames back and hands them to the window. Vertex shaders before version 3
+that do not write a color get the Direct3D 9 defaults, white for diffuse and
+zero for specular. Multiplication by zero follows the Direct3D 9 rule as
+well.
+
+### Building the provider
+
+The image build compiles it from the pinned Mesa source and the patches in
+`scripts/wxe-mesa`. On Debian and Ubuntu this needs additional packages:
 
 ```sh
-bash scripts/wxe-mesa/build-nine.sh build/wxe-nine32
+sudo apt install gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix \
+    meson bison flex python3-mako python3-yaml python3-packaging
 ```
 
-Copy `build/wxe-nine32/provider/d3d9.dll` next to the program and select it
-for that launch. Without the variable WXE keeps its built-in device.
-
-```sh
-wxe run --env WXE_D3D9_PROVIDER=application C:\game\game.exe
-```
-
-The provider needs a virtio GPU with VirGL. It draws on the calling thread,
-and a second thread reads finished frames back and hands them to the window.
-Vertex shaders before version 3 that do not write a color get the Direct3D 9
-defaults, white for diffuse and zero for specular. Multiplication by zero
-follows the Direct3D 9 rule as well. No provider DLL is bundled with WXE.
+The result is kept in `~/.cache/anyos/wxe-d3d9` and reused until a source,
+patch or build flag changes. If neither the tools nor a finished build are
+present, CMake prints a warning and the image is built without the provider.
+Set `-DANYOS_WXE_D3D9=OFF` to leave it out deliberately. In the image it is
+stored as `/System/share/wxe/d3d9.dll`. WXE copies it to
+`C:\Windows\SysWOW64\wxe-d3d9.dll` during setup and after an update.
 
 ## Input device identity
 

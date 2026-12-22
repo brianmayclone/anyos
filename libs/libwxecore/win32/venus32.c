@@ -26,4 +26,15 @@ CRT u32 WxeVenusExport(u32 memory, u32 bytes, u32 mapped) { return wxe_call(EXPO
 CRT u32 WxeVenusImport(u32 handle, u32 bytes, u32 *address) { return import(IMPORT, handle, bytes, address, 0, 0); }
 
 // Shared-memory rings to this process's private VirGL renderer, or NULL.
-void *WIN(WxeVirglOpen, 0) WxeVirglOpen(void) { return PTR(wxe_call(0x177, 0, 0, 0, 0)); }
+// The service answers once per process. Direct3DCreate9 asks early to find
+// out whether a renderer exists and leaves the rings for its provider.
+static u32 virgl_rings;
+int wxe_virgl_ready(void) {
+    u32 rings = wxe_call(0x177, 0, 0, 0, 0);
+    if (rings) __atomic_store_n(&virgl_rings, rings, __ATOMIC_RELEASE);
+    return rings != 0;
+}
+void *WIN(WxeVirglOpen, 0) WxeVirglOpen(void) {
+    u32 rings = __atomic_exchange_n(&virgl_rings, 0, __ATOMIC_ACQ_REL);
+    return PTR(rings ? rings : wxe_call(0x177, 0, 0, 0, 0));
+}
