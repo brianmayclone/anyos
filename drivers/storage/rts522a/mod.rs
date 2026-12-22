@@ -91,6 +91,15 @@ impl<B: Bus> Reader<B> {
         }
         Ok(s)
     }
+    // With interrupts masked, the SD-specific latch may be visible before
+    // the PCI summary. Sample both before publishing a card or sector.
+    fn verify_media(&mut self) -> Result<u32, Error> {
+        self.check()?;
+        if self.get(0xfd6e)? & 6 != 0 {
+            return Err(Error::Power);
+        }
+        self.check()
+    }
     fn reg(&mut self, addr: u16, write: Option<(u8, u8)>) -> Result<u8, Error> {
         let op = write.map_or(0, |(mask, data)| {
             (1 << 30) | ((mask as u32) << 8) | data as u32
@@ -390,15 +399,12 @@ impl<B: Bus> Reader<B> {
             return Err(self.fault(Error::Power));
         }
         if let Some(media) = self.current {
-            match self.get(0xfd6e) {
-                Ok(v) if v & 6 == 0 => return Ok(Some(media)),
-                Ok(_) => return Err(self.fault(Error::Power)),
-                Err(e) => return Err(self.fault(e)),
-            }
+            self.verify_media().map_err(|e| self.fault(e))?;
+            return Ok(Some(media));
         }
         self.bus.delay_us(100000);
         let sectors = self.identify().map_err(|e| self.fault(e))?;
-        let flags = self.check().map_err(|e| self.fault(e))?;
+        let flags = self.verify_media().map_err(|e| self.fault(e))?;
         self.generation = self.generation.wrapping_add(1);
         let media = Media {
             generation: self.generation,
@@ -430,7 +436,7 @@ impl<B: Bus> Reader<B> {
                     }
                     *b = self.get(PP + j as u16)?;
                 }
-                self.check()?;
+                self.verify_media()?;
                 Ok(())
             })();
             if let Err(e) = result {

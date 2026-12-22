@@ -17,6 +17,7 @@ struct Fake {
     stuck: u8,
     damage: u8,
     remove: Option<u16>,
+    power_fault_lba: Option<u32>,
     ready: bool,
     csd: u8,
 }
@@ -33,6 +34,7 @@ impl Fake {
             stuck: 255,
             damage: 255,
             remove: None,
+            power_fault_lba: None,
             ready: true,
             csd: 0x40,
         }
@@ -125,6 +127,14 @@ impl Bus for &mut Fake {
                     }
                 } else {
                     self.ack = *reg as u32;
+                    if a == 0xfbff
+                        && self.commands.last().is_some_and(|&(cmd, lba)| {
+                            cmd == 17 && self.power_fault_lba == Some(lba)
+                        })
+                    {
+                        // Only the SD overcurrent latch is set, not BIPR.
+                        self.regs[0xfd6e] |= 2;
+                    }
                     if self.remove == Some(a) {
                         self.status |= CHANGE;
                     }
@@ -283,4 +293,19 @@ fn overcurrent_latches_until_slot_empty() {
     assert_eq!(r.poll(), Ok(None));
     status.set(PRESENT);
     assert!(r.poll().unwrap().is_some());
+}
+
+#[test]
+fn overcurrent_at_end_of_second_sector_invalidates_the_whole_read() {
+    let mut device = Fake::new();
+    device.power_fault_lba = Some(8);
+    let mut reader = Reader::new(&mut device);
+    reader.poll().unwrap().unwrap();
+    let mut bytes = [0xaa; 1024];
+    assert_eq!(reader.read(7, &mut bytes), Err(Error::Power));
+    assert_eq!(bytes, [0; 1024]);
+    assert_eq!(reader.poll(), Err(Error::Power));
+    assert_eq!(device.commands.last(), Some(&(17, 8)));
+    assert_eq!(device.regs[0xfd50] & 3, 3);
+    assert_eq!(device.regs[0xfe75] & 6, 0);
 }
