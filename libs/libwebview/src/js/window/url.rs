@@ -1,56 +1,162 @@
 // SPDX-License-Identifier: MIT
-//! Live URL query state. Keep just one reference from URL to URLSearchParams.
-//! The pair list carries the original query until a list operation triggers
-//! form serialization, avoiding a cycle or VM-global registry of URL objects.
+//! URL objects (URL Standard). The serialized record without its query is
+//! kept as text, the query lives in the URLSearchParams object: a list
+//! operation there changes the URL, without a cycle between the two.
 use super::*;
 
-pub(super) fn create(vm: &mut Vm, href: &str) -> JsValue {
-    let Some(href) = prepare(vm, href) else {
-        return JsValue::Undefined;
+mod parse;
+pub(super) use parse::Record;
+
+const HREF: &str = "\0url";
+
+type Accessor = fn(&mut Vm, &[JsValue]) -> JsValue;
+
+/// Install the accessors all URL objects share.
+pub(super) fn install(constructor: &JsValue) {
+    let JsValue::Function(constructor) = constructor else { return };
+    let Some(object) = constructor.borrow().prototype.clone() else { return };
+    let mut object = object.borrow_mut();
+    let list: [(&str, Accessor, Option<Accessor>); 12] = [
+        ("href", stringify, Some(set_href)),
+        ("origin", |vm, _| read(vm, |r| r.origin()), None),
+        ("protocol", |vm, _| read(vm, |r| alloc::format!("{}:", r.scheme)), Some(|vm, args| write(vm, args, Record::set_scheme))),
+        ("username", |vm, _| read(vm, |r| r.username.clone()), Some(|vm, args| write(vm, args, Record::set_username))),
+        ("password", |vm, _| read(vm, |r| r.password.clone()), Some(|vm, args| write(vm, args, Record::set_password))),
+        ("host", |vm, _| read(vm, |r| r.host_and_port()), Some(|vm, args| write(vm, args, Record::set_host))),
+        ("hostname", |vm, _| read(vm, |r| r.host.clone().unwrap_or_default()), Some(|vm, args| write(vm, args, Record::set_hostname))),
+        ("port", |vm, _| read(vm, |r| r.port.map(|p| alloc::format!("{p}")).unwrap_or_default()), Some(|vm, args| write(vm, args, Record::set_port))),
+        ("pathname", |vm, _| read(vm, |r| r.path()), Some(|vm, args| write(vm, args, Record::set_path))),
+        ("search", get_search, Some(set_search)),
+        ("hash", |vm, _| read(vm, |r| match r.fragment.as_deref() {
+            None | Some("") => String::new(),
+            Some(text) => alloc::format!("#{text}"),
+        }), Some(|vm, args| write(vm, args, Record::set_hash))),
+        ("searchParams", |vm, _| vm.current_this.get_property("\0params"), None),
+    ];
+    for (name, get, set) in list {
+        object.properties.insert(name.into(), Property::accessor(
+            Some(native_fn(name, get)),
+            set.map(|set| native_fn(name, set)),
+        ));
+    }
+    object.set("toString".into(), native_fn("toString", stringify));
+    object.set("toJSON".into(), native_fn("toJSON", stringify));
+}
+
+fn invalid(vm: &mut Vm) -> JsValue {
+    let error = vm.make_type_error("Invalid URL");
+    error.set_property("code".into(), JsValue::String("ERR_INVALID_URL".into()));
+    vm.throw_native(error);
+    JsValue::Undefined
+}
+
+pub(super) fn create(vm: &mut Vm, input: &str, base: Option<&str>) -> JsValue {
+    let base = match base {
+        Some(base) => match Record::parse(base, None) {
+            Some(base) => Some(base),
+            None => return invalid(vm),
+        },
+        None => None,
+    };
+    let Some(record) = Record::parse(input, base.as_ref()) else {
+        return invalid(vm);
     };
     let params = win_url_search_params(vm, &[]);
-    let url = JsValue::new_object();
-    if let JsValue::Object(obj) = &url {
-        let mut obj = obj.borrow_mut();
-        obj.properties
-            .insert("searchParams".into(), Property::readonly(params));
-        obj.properties.insert(
-            "href".into(),
-            Property::accessor(
-                Some(native_fn("get href", stringify)),
-                Some(native_fn("set href", set_href)),
-            ),
-        );
-        obj.properties.insert(
-            "search".into(),
-            Property::accessor(
-                Some(native_fn("get search", get_search)),
-                Some(native_fn("set search", set_search)),
-            ),
-        );
+    let mut object = JsObject::new();
+    if let JsValue::Function(ctor) = vm.get_global("URL") {
+        object.prototype = ctor.borrow().prototype.clone();
     }
-    url.set_hidden_property("toString".into(), native_fn("toString", stringify));
-    url.set_hidden_property("toJSON".into(), native_fn("toJSON", stringify));
-    replace(&url, &href);
+    let url = JsValue::Object(Rc::new(RefCell::new(object)));
+    url.set_hidden_property("\0params".into(), params);
+    store(&url, record);
     url
 }
 
-fn replace(url: &JsValue, href: &str) {
-    let (protocol, host, pathname, search, hash, origin) = parse_url_parts(href);
-    let prefix = &href[..href.len() - search.len() - hash.len()];
-    let prefix = if matches!(protocol.as_str(), "http:" | "https:") && prefix == origin {
-        alloc::format!("{prefix}/")
-    } else {
-        String::from(prefix)
+fn store(url: &JsValue, mut record: Record) {
+    let query = record.query.take();
+    url.set_hidden_property(HREF.into(), JsValue::String(record.href().into()));
+    store_query(url, query);
+}
+
+fn store_query(url: &JsValue, query: Option<String>) {
+    let params = url.get_property("\0params");
+    set_search_param_pairs(&params, pairs(query.as_deref().unwrap_or("")));
+    let raw = query.map(|q| alloc::format!("?{q}")).unwrap_or_default();
+    params.set_hidden_property("__urlSearch".into(), JsValue::String(raw.into()));
+}
+
+/// The query with its question mark, also when it is only that.
+fn query(url: &JsValue) -> String {
+    let params = url.get_property("\0params");
+    if let JsValue::String(raw) = params.get_property("__urlSearch") {
+        return raw.into();
+    }
+    let mut query = serialize_search_params(&params).unwrap_or_default();
+    if !query.is_empty() {
+        query.insert(0, '?');
+    }
+    query
+}
+
+/// The record of the receiver, without its query.
+fn record(vm: &mut Vm) -> Option<Record> {
+    if let JsValue::String(href) = vm.current_this.get_property(HREF) {
+        return Record::parse(&href, None);
+    }
+    let error = vm.make_type_error("Illegal invocation");
+    vm.throw_native(error);
+    None
+}
+
+fn read(vm: &mut Vm, part: fn(&Record) -> String) -> JsValue {
+    record(vm).map_or(JsValue::Undefined, |record| JsValue::String(part(&record).into()))
+}
+
+fn argument(vm: &mut Vm, args: &[JsValue]) -> String {
+    vm.to_primitive_for_op(args.first().cloned().unwrap_or(JsValue::Undefined), "string").to_js_string()
+}
+
+fn write(vm: &mut Vm, args: &[JsValue], change: fn(&mut Record, &str)) -> JsValue {
+    let value = argument(vm, args);
+    if let Some(mut record) = record(vm) {
+        change(&mut record, &value);
+        vm.current_this.set_hidden_property(HREF.into(), JsValue::String(record.href().into()));
+    }
+    JsValue::Undefined
+}
+
+fn get_search(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let search = query(&vm.current_this);
+    JsValue::String(if search == "?" { String::new() } else { search }.into())
+}
+
+fn set_search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = argument(vm, args);
+    let Some(record) = record(vm) else { return JsValue::Undefined };
+    let value = value.strip_prefix('?').unwrap_or(&value);
+    store_query(&vm.current_this, (!value.is_empty()).then(|| record.encode_query(value)));
+    JsValue::Undefined
+}
+
+fn stringify(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let JsValue::String(href) = vm.current_this.get_property(HREF) else {
+        return JsValue::Undefined;
     };
-    url.set_hidden_property("__urlPrefix".into(), JsValue::String(prefix.into()));
-    store_query(url, &search);
-    url.set_property("protocol".into(), JsValue::String(protocol.into()));
-    url.set_property("host".into(), JsValue::String(host.clone().into()));
-    url.set_property("hostname".into(), JsValue::String(host.into()));
-    url.set_property("pathname".into(), JsValue::String(pathname.into()));
-    url.set_property("hash".into(), JsValue::String(hash.into()));
-    url.set_property("origin".into(), JsValue::String(origin.into()));
+    let query = query(&vm.current_this);
+    if query.is_empty() {
+        return JsValue::String(href);
+    }
+    let at = href.find('#').unwrap_or(href.len());
+    JsValue::String(alloc::format!("{}{query}{}", &href[..at], &href[at..]).into())
+}
+
+fn set_href(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = argument(vm, args);
+    match Record::parse(&value, None) {
+        Some(record) => store(&vm.current_this, record),
+        None => return invalid(vm),
+    }
+    JsValue::Undefined
 }
 
 pub(super) fn pairs(query: &str) -> Vec<(String, String)> {
@@ -64,144 +170,6 @@ pub(super) fn pairs(query: &str) -> Vec<(String, String)> {
             (url_decode(key), url_decode(value))
         })
         .collect()
-}
-
-fn store_query(url: &JsValue, search: &str) {
-    let params = url.get_property("searchParams");
-    set_search_param_pairs(&params, pairs(search));
-    params.set_hidden_property("__urlSearch".into(), JsValue::String(search.into()));
-}
-
-fn query(url: &JsValue) -> String {
-    let params = url.get_property("searchParams");
-    if let JsValue::String(raw) = params.get_property("__urlSearch") {
-        if raw.is_empty() || raw.starts_with('?') {
-            return raw.into();
-        }
-    }
-    let mut query = serialize_search_params(&params).unwrap_or_default();
-    if !query.is_empty() {
-        query.insert(0, '?');
-    }
-    query
-}
-
-fn get_search(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let search = query(&vm.current_this);
-    JsValue::String(if search == "?" { String::new().into() } else { search.into() })
-}
-
-fn stringify(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let url = &vm.current_this;
-    let JsValue::String(mut href) = url.get_property("__urlPrefix") else {
-        return JsValue::Undefined;
-    };
-    href.make_mut().push_str(&query(url));
-    if let JsValue::String(hash) = url.get_property("hash") {
-        if !hash.is_empty() {
-            if !hash.starts_with('#') {
-                href.make_mut().push('#');
-            }
-            href.make_mut().push_str(&hash);
-        }
-    }
-    JsValue::String(href)
-}
-
-fn set_href(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let href = vm
-        .to_primitive_for_op(
-            args.first().cloned().unwrap_or(JsValue::Undefined),
-            "string",
-        )
-        .to_js_string();
-    let Some((scheme, _)) = href.split_once(':') else {
-        vm.throw_native(vm.make_type_error("Invalid URL"));
-        return JsValue::Undefined;
-    };
-    if !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        || !scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    {
-        vm.throw_native(vm.make_type_error("Invalid URL"));
-        return JsValue::Undefined;
-    }
-    if let Some(href) = prepare(vm, &href) {
-        replace(&vm.current_this, &href);
-    }
-    JsValue::Undefined
-}
-
-fn set_search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let value = vm
-        .to_primitive_for_op(
-            args.first().cloned().unwrap_or(JsValue::Undefined),
-            "string",
-        )
-        .to_js_string();
-    let protocol = vm.current_this.get_property("protocol").to_js_string();
-    store_query(&vm.current_this, &encode_query(&value, &protocol));
-    JsValue::Undefined
-}
-
-// Validate HTTP(S) authorities before replacing a live URL. Other protocols
-// retain the existing non-network parser (e.g. data: and blob:).
-fn prepare(vm: &mut Vm, href: &str) -> Option<String> {
-    let Some((scheme, rest)) = href.split_once(':') else {
-        return Some(href.into());
-    };
-    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
-        return Some(href.into());
-    }
-    let raw = alloc::format!("{}:{rest}", scheme.to_ascii_lowercase());
-    let Some(origin) = super::super::http::serialized_origin(&raw) else {
-        vm.throw_native(vm.make_type_error("Invalid URL"));
-        return None;
-    };
-    let (protocol, _, path, search, hash, _) = parse_url_parts(&raw);
-    let mut result = origin;
-    for b in path.bytes() {
-        match b {
-            b'\t' | b'\n' | b'\r' => (),
-            b'!'..=b'~' if !matches!(b, b'"' | b'<' | b'>' | b'`' | b'{' | b'}' | b'^') => {
-                result.push(b as char)
-            }
-            _ => escape(&mut result, b),
-        }
-    }
-    result.push_str(&encode_query(&search, &protocol));
-    result.push_str(&hash);
-    Some(result)
-}
-
-fn escape(target: &mut String, b: u8) {
-    const HEX: &[u8] = b"0123456789ABCDEF";
-    target.push('%');
-    target.push(HEX[(b >> 4) as usize] as char);
-    target.push(HEX[(b & 15) as usize] as char);
-}
-
-fn encode_query(value: &str, protocol: &str) -> String {
-    let mut query = String::new();
-    if !value.is_empty() {
-        let special = matches!(
-            protocol,
-            "http:" | "https:" | "ws:" | "wss:" | "ftp:" | "file:"
-        );
-        query.push('?');
-        // URL query encoding differs from form encoding. Preserve '+' and '%'.
-        for b in value.strip_prefix('?').unwrap_or(&value).bytes() {
-            match b {
-                b'\t' | b'\r' | b'\n' => continue,
-                b'!'..=b'~' if !matches!(b, b'"' | b'#' | b'<' | b'>') && (!special || b != 39) => {
-                    query.push(b as char)
-                }
-                _ => escape(&mut query, b),
-            }
-        }
-    }
-    query
 }
 
 #[cfg(all(test, feature = "host"))]

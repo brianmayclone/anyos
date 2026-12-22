@@ -628,7 +628,7 @@ pub struct WebView {
     /// Pixels can finish decoding while the JS worker owns the document.
     pending_image_updates: Vec<String>,
     detached_video_events: Vec<js::media::VideoUpdate>,
-    detached_image_events: Vec<(String, bool)>,
+    detached_image_events: Vec<(String, bool, (u32, u32))>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
     /// Viewport height used when `resolved_styles_cache` was built.
@@ -1141,10 +1141,12 @@ impl WebView {
     /// Keep completions received during worker execution until DOM reattachment.
     pub fn image_finished(&mut self, src: &str) {
         let ok = self.has_decoded_image(src);
+        let size = self.images.peek(src).filter(|_| ok).map_or((0, 0), |entry| (entry.width, entry.height));
         if let Some(dom) = self.dom_val.as_ref() {
+            self.js_runtime.image_decoded(src, size);
             self.js_runtime.notify_images(dom, |url| (url == src).then_some(ok));
         } else if self.layout_root.is_some() {
-            self.detached_image_events.push((String::from(src), ok));
+            self.detached_image_events.push((String::from(src), ok, size));
         }
     }
 
@@ -1598,7 +1600,8 @@ impl WebView {
             changed = true;
         }
         self.js_runtime.video_events.extend(self.detached_video_events.drain(..));
-        for (src, ok) in core::mem::take(&mut self.detached_image_events) {
+        for (src, ok, size) in core::mem::take(&mut self.detached_image_events) {
+            self.js_runtime.image_decoded(&src, size);
             self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);

@@ -1136,6 +1136,7 @@ fn render_iframe_snapshot(
     images.sort_by(|a, b| b.node_id.cmp(&a.node_id));
     for image in images {
         frame.add_image(&image.src_attr, image.pixels, image.width, image.height);
+        frame.image_finished(&image.src_attr);
     }
     frame.relayout();
     let decode = match image_backend {
@@ -1330,6 +1331,7 @@ impl BrowserHostApp {
             if !results.is_empty() {
                 for r in results {
                     self.wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                    self.wv.image_finished(&r.src_attr);
                 }
                 self.wv.relayout();
                 self.needs_redraw = true;
@@ -2026,6 +2028,7 @@ fn main() {
                 );
             }
             wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+            wv.image_finished(&r.src_attr);
             added_images += 1;
         }
         if debug_heise {
@@ -2109,6 +2112,7 @@ fn main() {
                 );
                 for r in pending.drain() {
                     wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                    wv.image_finished(&r.src_attr);
                 }
                 wv.relayout();
                 render_viewport_bounded(&mut wv, 0, "after eval navigation");
@@ -2177,6 +2181,7 @@ fn main() {
                         );
                         for r in pending.drain() {
                             wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                            wv.image_finished(&r.src_attr);
                         }
                         wv.relayout();
                     }
@@ -2593,6 +2598,7 @@ fn main() {
             if !results.is_empty() {
                 for r in results {
                     wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                    wv.image_finished(&r.src_attr);
                 }
                 wv.relayout();
                 needs_redraw = true;

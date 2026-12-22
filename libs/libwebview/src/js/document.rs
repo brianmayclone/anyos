@@ -1344,8 +1344,17 @@ pub(super) fn frag_matches_selector(el: &JsValue, sel: &str) -> bool {
 }
 
 /// Image constructor: `new Image()` → `document.createElement('img')`.
-pub fn native_image_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    doc_create_element(vm, &[JsValue::String(String::from("img").into())])
+pub fn native_image_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let image = doc_create_element(vm, &[JsValue::String(String::from("img").into())]);
+    let outer = core::mem::replace(&mut vm.current_this, image.clone());
+    for (name, value) in ["width", "height"].into_iter().zip(args) {
+        if !value.is_undefined() {
+            let value = JsValue::String(alloc::format!("{}", value.to_number() as u32).into());
+            super::element::el_set_attribute(vm, &[JsValue::String(name.into()), value]);
+        }
+    }
+    vm.current_this = outer;
+    image
 }
 
 #[cfg(all(test, feature = "host"))]

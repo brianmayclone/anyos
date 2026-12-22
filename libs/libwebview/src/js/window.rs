@@ -547,7 +547,7 @@ pub fn make_window(
         native_fn("clearMeasures", win_performance_clear_measures),
     );
     perf.set_hidden_property("__clockOrigin".into(), JsValue::Number(monotonic_ms()));
-    perf.set_property(String::from("timeOrigin"), JsValue::Number(0.0));
+    perf.set_property(String::from("timeOrigin"), libjs::vm::native_date::date_now(vm, &[]));
     obj.set(String::from("performance"), perf);
 
     // Storage.
@@ -723,7 +723,8 @@ pub fn make_window(
     );
 
     // URL / misc.
-    let url_ctor = native_ctor_fn("URL", win_url_ctor);
+    let url_ctor = make_native_constructor(vm, "URL", win_url_ctor, None);
+    url::install(&url_ctor);
     url_ctor.set_property(
         String::from("createObjectURL"),
         native_fn("createObjectURL", win_url_create_object_url),
@@ -1120,6 +1121,8 @@ pub fn make_window(
         doc_obj.borrow_mut().prototype = Some(doc_proto);
     }
     document.set_property(String::from("defaultView"), win.clone());
+    win.set_hidden_property("__digest".into(), native_fn("digest", super::webapi::native_digest));
+    super::webapi::install(vm, &win);
     if let JsValue::Object(win_obj) = &win {
         let mut win_obj = win_obj.borrow_mut();
         win_obj.set_hook = Some(window_property_hook);
@@ -1432,17 +1435,9 @@ fn install_html_element_constructor(
             }
             if name == "HTMLAnchorElement" || name == "HTMLAreaElement" {
                 proto_val.set_property(String::from("href"), JsValue::String(String::new().into()));
-                proto_val.set_property(String::from("protocol"), JsValue::String(String::new().into()));
-                proto_val.set_property(String::from("host"), JsValue::String(String::new().into()));
-                proto_val.set_property(String::from("hostname"), JsValue::String(String::new().into()));
-                proto_val.set_property(String::from("pathname"), JsValue::String(String::new().into()));
-                proto_val.set_property(String::from("search"), JsValue::String(String::new().into()));
-                proto_val.set_property(String::from("hash"), JsValue::String(String::new().into()));
             }
             if name == "HTMLImageElement" {
-                proto_val.set_property(String::from("complete"), JsValue::Bool(false));
-                proto_val.set_property(String::from("naturalWidth"), JsValue::Number(0.0));
-                proto_val.set_property(String::from("naturalHeight"), JsValue::Number(0.0));
+                super::images::install(&proto_val);
             }
         }
     }
@@ -1915,41 +1910,11 @@ fn win_match_media(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn win_css_supports(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let prop = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let value = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
-    if prop.is_empty() {
-        return JsValue::Bool(false);
-    }
-    let prop = prop.trim().to_ascii_lowercase();
-    let value = value.trim().to_ascii_lowercase();
-    let supported = match prop.as_str() {
-        "display" => matches!(
-            value.as_str(),
-            "block"
-                | "inline"
-                | "inline-block"
-                | "none"
-                | "flex"
-                | "inline-flex"
-                | "grid"
-                | "inline-grid"
-        ),
-        "position" => matches!(
-            value.as_str(),
-            "static" | "relative" | "absolute" | "fixed" | "sticky"
-        ),
-        "animation-timing-function" => {
-            value.starts_with("linear(")
-                || value.starts_with("cubic-bezier(")
-                || matches!(
-                    value.as_str(),
-                    "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out"
-                )
-        }
-        "color" | "background-color" | "opacity" | "transform" | "filter" => !value.is_empty(),
-        _ => false,
-    };
-    JsValue::Bool(supported)
+    let text = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    JsValue::Bool(match args.get(1) {
+        Some(value) => crate::css::supports_declaration(&text, &value.to_js_string()),
+        None => crate::css::supports_condition(&text),
+    })
 }
 
 fn win_css_escape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -2928,50 +2893,12 @@ fn win_transform_stream(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn win_url_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.first().cloned().unwrap_or(JsValue::Undefined);
     let reference = vm.to_primitive_for_op(input, "string").to_js_string();
-    let url = if let Some(base) = args.get(1).filter(|v| !v.is_undefined()) {
-        let base = vm.to_primitive_for_op(base.clone(), "string").to_js_string();
-        super::http::resolve_from_base(&base, &reference)
-    } else {
-        reference
-    };
-    url::create(vm, &url)
-}
-
-fn parse_url_parts(url: &str) -> (String, String, String, String, String, String) {
-    let (protocol, rest) = if let Some(pos) = url.find("://") {
-        (String::from(&url[..pos + 1]), &url[pos + 3..])
-    } else {
-        (String::new(), url)
-    };
-    let (without_hash, hash) = if let Some(pos) = rest.find('#') {
-        (&rest[..pos], String::from(&rest[pos..]))
-    } else {
-        (rest, String::new())
-    };
-    let (without_search, search) = if let Some(pos) = without_hash.find('?') {
-        (&without_hash[..pos], String::from(&without_hash[pos..]))
-    } else {
-        (without_hash, String::new())
-    };
-    let (host, pathname) = if protocol.is_empty() {
-        (String::new(), String::from(without_search))
-    } else if let Some(pos) = without_search.find('/') {
-        (
-            String::from(&without_search[..pos]),
-            String::from(&without_search[pos..]),
-        )
-    } else {
-        (String::from(without_search), String::from("/"))
-    };
-    let origin = if protocol.is_empty() || host.is_empty() {
-        String::new()
-    } else {
-        let mut out = protocol.clone();
-        out.push_str("//");
-        out.push_str(&host);
-        out
-    };
-    (protocol, host, pathname, search, hash, origin)
+    let base = args.get(1).filter(|v| !v.is_undefined()).cloned()
+        .map(|base| vm.to_primitive_for_op(base, "string").to_js_string());
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    url::create(vm, &reference, base.as_deref())
 }
 
 mod codec;

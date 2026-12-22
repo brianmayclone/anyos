@@ -817,7 +817,6 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         if matches!(tag_name.as_str(), "INPUT" | "TEXTAREA") {
             install_reflected_accessors(&mut obj, &["placeholder"]);
         }
-        set_control_attributes(vm, node_id, &mut obj);
     }
     if tag_name.eq_ignore_ascii_case("select") {
         obj.properties.insert("options".into(), Property::accessor(
@@ -948,44 +947,6 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
                 JsValue::Undefined
             }),
         );
-        // checkValidity() — validates all descendant form controls.
-        obj.set(
-            String::from("checkValidity"),
-            native_fn("checkValidity", el_form_check_validity),
-        );
-        obj.set(
-            String::from("reportValidity"),
-            native_fn("reportValidity", el_form_check_validity),
-        );
-    }
-
-    // Form control elements: add checkValidity(), setCustomValidity(), validity.
-    if matches!(
-        tag_name.as_str(),
-        "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON"
-    ) {
-        obj.set(
-            String::from("checkValidity"),
-            native_fn("checkValidity", el_check_validity),
-        );
-        obj.set(
-            String::from("reportValidity"),
-            native_fn("reportValidity", el_report_validity),
-        );
-        obj.set(
-            String::from("setCustomValidity"),
-            native_fn("setCustomValidity", |_, _| JsValue::Undefined),
-        );
-        // validity — getter that runs real constraint validation.
-        obj.set(
-            String::from("validity"),
-            native_fn("validity", el_get_validity),
-        );
-        obj.set(
-            String::from("validationMessage"),
-            JsValue::String(String::new().into()),
-        );
-        obj.set(String::from("willValidate"), JsValue::Bool(true));
     }
 
     // Set property-write interception hook so that assignments like
@@ -1001,12 +962,6 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     if matches!(tag_name.as_str(), "STYLE" | "LINK") {
         obj.properties.insert("sheet".into(), Property::accessor(
             Some(native_fn("get sheet", super::document::stylesheets::element_sheet)), None));
-    }
-    if matches!(tag_name.as_str(), "A" | "AREA") {
-        obj.properties.insert(
-            "origin".into(),
-            Property::accessor(Some(native_fn("get origin", hyperlink_origin)), None),
-        );
     }
     if tag_name == "IFRAME" {
         // Iframe has live browsing-context properties. Install this after the
@@ -1074,27 +1029,6 @@ fn put(obj: &mut JsObject, name: &str, value: JsValue) {
     }
 }
 
-/// Initial state of a form control from its content attributes.
-fn set_control_attributes(vm: &mut Vm, node_id: i64, obj: &mut JsObject) {
-    for (name, attr) in [("required", "required"), ("readOnly", "readonly"), ("multiple", "multiple")] {
-        put(obj, name, JsValue::Bool(!read_attribute(vm, node_id, attr).is_null()));
-    }
-    for name in ["min", "max", "step", "pattern", "accept", "autocomplete"] {
-        let value = match read_attribute(vm, node_id, name) {
-            value @ JsValue::String(_) => value,
-            _ => JsValue::string(""),
-        };
-        put(obj, name, value);
-    }
-    for (name, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
-        let value = match read_attribute(vm, node_id, attr) {
-            JsValue::String(text) => text.parse::<f64>().unwrap_or(-1.0),
-            _ => -1.0,
-        };
-        put(obj, name, JsValue::Number(value));
-    }
-}
-
 /// Collections and re-rendered lists create many equal elements. Copy the
 /// first one of its kind instead of assembling every property again.
 fn element_from_template(vm: &mut Vm, node_id: i64, tag_name: &str) -> Option<JsValue> {
@@ -1113,7 +1047,6 @@ fn element_from_template(vm: &mut Vm, node_id: i64, tag_name: &str) -> Option<Js
         put(&mut obj, name, JsValue::Bool(set));
     }
     if matches!(tag_name, "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON") {
-        set_control_attributes(vm, node_id, &mut obj);
     }
     if matches!(tag_name, "INPUT" | "TEXTAREA" | "SELECT" | "BUTTON" | "FIELDSET" | "OUTPUT") {
         let form = form_owner_element(vm, node_id);
@@ -1177,7 +1110,7 @@ fn html_constructor_for_tag_name(tag_name: &str) -> &'static str {
         "TSPAN" => "SVGTSpanElement",
         "USE" => "SVGUseElement",
         _ if crate::inline_svg::element_name(tag_name).is_some() => "SVGElement",
-        _ => "HTMLElement",
+        _ => super::webapi::interface_of(tag_name).unwrap_or("HTMLElement"),
     }
 }
 
@@ -1253,6 +1186,24 @@ fn el_view(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     };
     vm.current_this.set_hidden_property(vm.current_property_name.clone().into(), view.clone());
     view
+}
+
+/// Keep a dataset object handed out earlier in step with the attribute.
+fn update_dataset(element: &JsValue, name: &str, value: Option<&str>) {
+    let Some(suffix) = name.get(..5).filter(|p| p.eq_ignore_ascii_case("data-")).map(|_| &name[5..]) else {
+        return;
+    };
+    let JsValue::Object(dataset) = element.get_property("dataset") else { return };
+    let mut dataset = dataset.borrow_mut();
+    let hook = dataset.set_hook.take();
+    let key = data_attr_to_camel(&suffix.to_ascii_lowercase());
+    match value {
+        Some(value) => dataset.set(key, JsValue::String(value.into())),
+        None => {
+            dataset.delete(&key);
+        }
+    }
+    dataset.set_hook = hook;
 }
 
 fn make_dataset(vm: &mut Vm, node_id: i64) -> JsValue {
@@ -1388,18 +1339,6 @@ pub(super) fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
         }
     }
     text
-}
-
-fn hyperlink_origin(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let mut href = vm.current_this.get_property("__dom_prop_href");
-    if href.is_undefined() {
-        href = read_attribute(vm, this_node_id(vm), "href");
-    }
-    if href.is_null() || href.is_undefined() {
-        return JsValue::String(String::new().into());
-    }
-    let url = super::http::resolve_request_url(vm, href.to_js_string().trim());
-    JsValue::String(super::http::serialized_origin(&url).unwrap_or_else(|| "null".into()).into())
 }
 
 fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -1863,7 +1802,7 @@ pub(super) fn hidden_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     el_set_attribute(vm, &[name, JsValue::String(attr.into())])
 }
 
-fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let name = arg_string(args, 0);
     if name.eq_ignore_ascii_case("dir") {
@@ -1914,7 +1853,7 @@ fn cache_id(element: &JsValue, value: JsValue) {
 
 // Keep the virtual selector tree in sync for both reflected properties and
 // setAttribute before the UI thread receives the mutation batch.
-fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: String, value: String) {
+pub(super) fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: String, value: String) {
     if let Some(node) = bridge.get_virtual_mut(nid) {
         if let Some(attr) = node.attrs.iter_mut().find(|(k, _)| k == &name) {
             attr.1 = value.clone();
@@ -1925,7 +1864,7 @@ fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: String, value:
     bridge.mutations.push(DomMutation::SetAttribute { node_id: nid, name, value });
 }
 
-fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
     if name.eq_ignore_ascii_case("disabled") {
@@ -1936,6 +1875,7 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("src") {
         super::media::source::attach(vm, &value);
     }
+    update_dataset(&vm.current_this, &name, Some(&value));
     if name == "className" {
         name = String::from("class");
     }
@@ -2788,7 +2728,7 @@ fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(enable)
 }
 
-fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
     if name.eq_ignore_ascii_case("disabled") {
@@ -2799,6 +2739,7 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let old = super::live_attribute(vm, nid, &name);
+    update_dataset(&vm.current_this, &name, None);
     if name.eq_ignore_ascii_case("style") {
         inline_style::refresh(&vm.current_this, "");
     } else if name.eq_ignore_ascii_case("class") {
@@ -4530,106 +4471,6 @@ fn el_get_root_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Undefined
-}
-
-/// `form.checkValidity()` — validates all descendant form controls.
-fn el_form_check_validity(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let form_nid = this_node_id(vm);
-    if form_nid < 0 {
-        return JsValue::Bool(true);
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        // Walk all nodes in the DOM and validate those that are children of this form.
-        for i in 0..dom.nodes.len() {
-            let tag = dom.tag(i);
-            if !matches!(
-                tag,
-                Some(crate::dom::Tag::Input)
-                    | Some(crate::dom::Tag::Select)
-                    | Some(crate::dom::Tag::Textarea)
-            ) {
-                continue;
-            }
-            // Check if this node is a descendant of the form.
-            let mut cur = dom.nodes[i].parent;
-            let mut is_child = false;
-            while let Some(pid) = cur {
-                if pid == form_nid as usize {
-                    is_child = true;
-                    break;
-                }
-                cur = dom.nodes[pid].parent;
-            }
-            if is_child {
-                let r = crate::dom::validate_form_control(dom, i);
-                if !r.is_valid() {
-                    return JsValue::Bool(false);
-                }
-            }
-        }
-        JsValue::Bool(true)
-    } else {
-        JsValue::Bool(true)
-    }
-}
-
-/// `element.reportValidity()` — validates and returns result.
-/// Per W3C, this reports validation errors to the user. In our implementation
-/// it runs the same checks as checkValidity() — the browser UI layer (Surf)
-/// can show error bubbles based on the result.
-fn el_report_validity(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    el_check_validity(vm, _args)
-}
-
-/// `element.checkValidity()` — real constraint validation.
-fn el_check_validity(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    if nid < 0 {
-        return JsValue::Bool(true);
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let r = crate::dom::validate_form_control(bridge.dom(), nid as usize);
-        JsValue::Bool(r.is_valid())
-    } else {
-        JsValue::Bool(true)
-    }
-}
-
-/// `element.validity` — returns a ValidityState object with real constraint check results.
-fn el_get_validity(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    let r = if nid >= 0 {
-        if let Some(bridge) = get_bridge(vm) {
-            crate::dom::validate_form_control(bridge.dom(), nid as usize)
-        } else {
-            crate::dom::ValidationResult::default()
-        }
-    } else {
-        crate::dom::ValidationResult::default()
-    };
-    let mut obj = JsObject::new();
-    obj.set(String::from("valid"), JsValue::Bool(r.is_valid()));
-    obj.set(String::from("valueMissing"), JsValue::Bool(r.value_missing));
-    obj.set(String::from("typeMismatch"), JsValue::Bool(r.type_mismatch));
-    obj.set(
-        String::from("patternMismatch"),
-        JsValue::Bool(r.pattern_mismatch),
-    );
-    obj.set(String::from("tooLong"), JsValue::Bool(r.too_long));
-    obj.set(String::from("tooShort"), JsValue::Bool(r.too_short));
-    obj.set(
-        String::from("rangeUnderflow"),
-        JsValue::Bool(r.range_underflow),
-    );
-    obj.set(
-        String::from("rangeOverflow"),
-        JsValue::Bool(r.range_overflow),
-    );
-    obj.set(String::from("stepMismatch"), JsValue::Bool(r.step_mismatch));
-    obj.set(String::from("badInput"), JsValue::Bool(r.bad_input));
-    obj.set(String::from("customError"), JsValue::Bool(false));
-    JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
 /// `element.scrollTo(x, y)` or `element.scrollTo({ top, left })`.

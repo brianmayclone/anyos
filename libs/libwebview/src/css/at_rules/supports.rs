@@ -144,6 +144,33 @@ fn parse_supports_rule(
     }
 }
 
+/// `CSS.supports(condition)`; a bare declaration counts as a condition.
+pub(crate) fn supports_condition(cond: &str) -> bool {
+    let cond = cond.trim();
+    !cond.is_empty() && (cond.contains(['(', ':'])) && evaluate_supports_condition(cond)
+}
+
+/// `CSS.supports(property, value)`.
+pub(crate) fn supports_declaration(name: &str, value: &str) -> bool {
+    let (name, value) = (name.trim(), value.trim());
+    if value.is_empty() {
+        return false;
+    }
+    name.starts_with("--") || parse_property(name).is_some() && known_keyword(name, value)
+}
+
+/// Reject keywords the engine does not implement for the properties pages
+/// commonly test; other values are taken as valid.
+fn known_keyword(name: &str, value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    match name.to_ascii_lowercase().as_str() {
+        "display" => matches!(value.as_str(), "block" | "inline" | "inline-block" | "none" | "flex" | "inline-flex"
+            | "grid" | "inline-grid" | "contents" | "flow-root" | "list-item" | "table" | "inline-table" | "table-row" | "table-cell"),
+        "position" => matches!(value.as_str(), "static" | "relative" | "absolute" | "fixed" | "sticky"),
+        _ => true,
+    }
+}
+
 fn evaluate_supports_condition(cond: &str) -> bool {
     evaluate_supports_depth(cond, 0)
 }
@@ -201,7 +228,7 @@ fn evaluate_supports_depth(cond: &str, depth: u32) -> bool {
 
     let inner = cond.trim();
     if let Some(colon) = inner.find(':') {
-        return parse_property(inner[..colon].trim()).is_some();
+        return supports_declaration(&inner[..colon], &inner[colon + 1..]);
     }
 
     true

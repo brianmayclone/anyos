@@ -1,0 +1,215 @@
+(function (w) {
+  'use strict';
+  function method(proto, name, fn) { if (proto) Object.defineProperty(proto, name, { value: fn, writable: true, enumerable: true, configurable: true }); }
+  function property(proto, name, get, set) { if (proto) Object.defineProperty(proto, name, { get: get, set: set, enumerable: true, configurable: true }); }
+  function P(name) { return w['HTML' + name + 'Element'] && w['HTML' + name + 'Element'].prototype; }
+  function collection(items) {
+    var out = items; items.forEach(function (n) { [n.id, n.getAttribute('name')].forEach(function (k) { if (k && !(k in out)) Object.defineProperty(out, k, { value: n, configurable: true }); }); });
+    Object.defineProperty(out, 'item', { value: function (i) { return out[i] || null; }, configurable: true });
+    Object.defineProperty(out, 'namedItem', { value: function (k) { return items.find(function (n) { return n.id === k || n.getAttribute('name') === k; }) || null; }, configurable: true });
+    return out;
+  }
+  function children(node, names) { return Array.prototype.filter.call(node.children, function (c) { return names.indexOf(c.localName) >= 0; }); }
+  function index(node) { return node.parentNode ? Array.prototype.indexOf.call(node.parentNode.children, node) : -1; }
+
+  // Validation (HTML 4.10.20).
+  class ValidityState {}
+  w.ValidityState && Object.defineProperty(w, 'ValidityState', { value: ValidityState, writable: true, configurable: true, enumerable: false });
+  var messages = new WeakMap(), dirty = new WeakMap();
+  function own(node) { return node.closest('form'); }
+  function barred(node) {
+    var type = node.type;
+    return node.disabled || node.readOnly || type === 'hidden' || type === 'button' || type === 'reset' || !!node.closest('datalist') || !!node.closest('fieldset[disabled]');
+  }
+  function state(node) {
+    var v = new ValidityState(), value = node.value === undefined || node.value === null ? '' : String(node.value), type = node.type, input = node.localName === 'input';
+    var pattern = input && node.getAttribute('pattern'), min = node.getAttribute('min'), max = node.getAttribute('max'), number = type === 'number' || type === 'range';
+    v.valueMissing = false;
+    if (node.hasAttribute('required')) {
+      if (type === 'checkbox') v.valueMissing = !node.checked;
+      else if (type === 'radio') v.valueMissing = !Array.prototype.some.call((own(node) || document).querySelectorAll('input[type=radio]'), function (r) { return r.getAttribute('name') === node.getAttribute('name') && r.checked; });
+      else v.valueMissing = value === '';
+    }
+    v.typeMismatch = value !== '' && (type === 'email' ? !(node.hasAttribute('multiple') ? value.split(',') : [value]).every(function (m) { return /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(m.trim()); }) : type === 'url' ? !/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) : false);
+    v.patternMismatch = false;
+    if (pattern && value !== '') { try { v.patternMismatch = !new RegExp('^(?:' + pattern + ')$', 'u').test(value); } catch (e) {} }
+    var length = value.length, longest = parseInt(node.getAttribute('maxlength'), 10), shortest = parseInt(node.getAttribute('minlength'), 10);
+    v.tooLong = longest >= 0 && length > longest && !!dirty.get(node); v.tooShort = shortest >= 0 && length > 0 && length < shortest && value !== node.getAttribute('value');
+    v.rangeUnderflow = value !== '' && min !== null && min !== '' && (number ? +value < +min : /^(date|month|week|time|datetime-local)$/.test(type) && value < min);
+    v.rangeOverflow = value !== '' && max !== null && max !== '' && (number ? +value > +max : /^(date|month|week|time|datetime-local)$/.test(type) && value > max);
+    var step = node.getAttribute('step'), size = step === null || !(+step > 0) ? 1 : +step;
+    v.stepMismatch = number && value !== '' && step !== 'any' && Math.abs(Math.round((+value - (+min || 0)) / size) * size - (+value - (+min || 0))) > 1e-9;
+    v.badInput = number && value !== '' && isNaN(+value);
+    v.customError = !!messages.get(node);
+    v.valid = !(v.valueMissing || v.typeMismatch || v.patternMismatch || v.tooLong || v.tooShort || v.rangeUnderflow || v.rangeOverflow || v.stepMismatch || v.badInput || v.customError);
+    return v;
+  }
+  function message(node) {
+    if (barred(node)) return ''; var v = state(node);
+    return v.valid ? '' : v.customError ? messages.get(node) : v.valueMissing ? 'Bitte füllen Sie dieses Feld aus.' : v.typeMismatch ? (node.type === 'email' ? 'Bitte geben Sie eine E-Mail-Adresse ein.' : 'Bitte geben Sie eine URL ein.') : 'Bitte korrigieren Sie die Eingabe.';
+  }
+  function check() { if (barred(this) || state(this).valid) return true; this.dispatchEvent(new Event('invalid', { cancelable: true })); return false; }
+  function report() { var ok = check.call(this); if (!ok && this.focus) this.focus(); return ok; }
+  ['Input', 'TextArea', 'Select', 'Button'].forEach(function (name) {
+    var proto = P(name);
+    property(proto, 'validity', function () { return state(this); });
+    property(proto, 'validationMessage', function () { return message(this); });
+    property(proto, 'willValidate', function () { return !barred(this); });
+    method(proto, 'checkValidity', check); method(proto, 'reportValidity', report);
+    method(proto, 'setCustomValidity', function (text) { messages.set(this, String(text)); });
+    property(proto, 'labels', function () { var self = this; return Array.prototype.filter.call(document.getElementsByTagName('label'), function (l) { return l.control === self; }); });
+    if (name === 'TextArea') property(proto, 'defaultValue', function () { return this.textContent; }, function (v) { this.textContent = v; });
+    else property(proto, 'defaultValue', function () { return this.getAttribute('value') || ''; }, function (v) { this.setAttribute('value', v); });
+  });
+  var input = P('Input');
+  property(input, 'defaultChecked', function () { return this.hasAttribute('checked'); }, function (v) { this.toggleAttribute('checked', !!v); });
+  property(input, 'valueAsNumber', function () { return /^(date|month|week)$/.test(this.type) ? Date.parse(this.value) : this.value === '' ? NaN : +this.value; },
+    function (v) { this.value = this.type === 'date' ? new Date(v).toISOString().slice(0, 10) : isNaN(v) ? '' : String(v); });
+  property(input, 'valueAsDate', function () { var t = Date.parse(this.value); return isNaN(t) ? null : new Date(t); }, function (v) { this.value = v ? v.toISOString().slice(0, 10) : ''; });
+  function step(sign) { return function (n) { var s = +this.getAttribute('step') || 1, v = (+this.value || 0) + sign * s * (n === undefined ? 1 : n), a = this.getAttribute('min'), b = this.getAttribute('max'); if (a) v = Math.max(v, +a); if (b) v = Math.min(v, +b); this.value = String(+v.toFixed(10)); }; }
+  method(input, 'stepUp', step(1)); method(input, 'stepDown', step(-1));
+  property(input, 'list', function () { var id = this.getAttribute('list'); return id ? document.getElementById(id) : null; });
+  var picked = new WeakMap();
+  property(input, 'files', function () { if (this.type !== 'file') return null; if (!picked.has(this)) picked.set(this, new FileList()); return picked.get(this); }, function (v) { picked.set(this, v); });
+  var mixed = new WeakMap();
+  property(input, 'indeterminate', function () { return !!mixed.get(this); }, function (v) { mixed.set(this, !!v); });
+  property(P('TextArea'), 'textLength', function () { return this.value.length; });
+
+  var CONTROLS = 'button,fieldset,input,object,output,select,textarea', form = P('Form');
+  property(form, 'elements', function () {
+    var self = this, found = Array.prototype.filter.call(this.querySelectorAll(CONTROLS), function (n) { return n.type !== 'image' && (!n.hasAttribute('form') || n.getAttribute('form') === self.id); });
+    if (this.id && this.isConnected) Array.prototype.forEach.call(document.querySelectorAll('[form]'), function (n) { if (n.getAttribute('form') === self.id && n.matches(CONTROLS) && found.indexOf(n) < 0) found.push(n); });
+    return collection(found);
+  });
+  property(form, 'length', function () { return this.elements.length; });
+  method(form, 'checkValidity', function () { return this.elements.map(function (n) { return n.checkValidity ? n.checkValidity() : true; }).every(Boolean); });
+  method(form, 'reportValidity', function () { var bad = this.elements.filter(function (n) { return n.checkValidity && !n.checkValidity(); }); if (bad[0]) bad[0].focus(); return !bad.length; });
+
+  // The displayed option. A script choice wins over the selected attribute.
+  var chosen = new WeakMap(), select = P('Select'), option = P('Option');
+  function options(node) { return Array.prototype.slice.call(node.querySelectorAll('option')); }
+  function current(node) {
+    var all = options(node), marked = -1, picked = chosen.get(node);
+    // A choice of the user arrives as a new value attribute.
+    var shown = node.getAttribute('value');
+    if (shown !== null && (!picked || picked.shown !== shown)) { var hit = all.findIndex(function (o) { return o.value === shown; }); if (hit >= 0) return hit; }
+    if (picked) { if (picked.option === null) return -1; var at = all.indexOf(picked.option); if (at >= 0) return at; }
+    all.forEach(function (o, i) { if (o.hasAttribute('selected')) marked = i; });
+    if (marked >= 0 || node.multiple || +node.getAttribute('size') > 1) return marked;
+    return all.findIndex(function (o) { return !o.hasAttribute('disabled'); });
+  }
+  function choose(node, picked) {
+    if (picked && !node.multiple) node.setAttribute('value', picked.value);
+    chosen.set(node, { option: picked, shown: node.getAttribute('value') });
+    options(node).forEach(function (o) { if (o === picked) o.setAttribute('selected', ''); else if (!node.multiple && o.hasAttribute('selected')) o.removeAttribute('selected'); });
+  }
+  property(select, 'value', function () { var o = options(this)[current(this)]; return o ? o.value : ''; }, function (v) { v = String(v); choose(this, options(this).find(function (o) { return o.value === v; }) || null); });
+  property(select, 'selectedIndex', function () { return current(this); }, function (i) { choose(this, options(this)[i] || null); });
+  property(select, 'selectedOptions', function () { var self = this; return collection(this.multiple ? options(this).filter(function (o) { return o.hasAttribute('selected'); }) : options(this).filter(function (o, i) { return i === current(self); })); });
+  property(select, 'length', function () { return options(this).length; }, function (n) { var all = options(this); for (var i = all.length; i > n; i--) all[i - 1].remove(); for (i = all.length; i < n; i++) this.appendChild(document.createElement('option')); });
+  method(select, 'item', function (i) { return options(this)[i] || null; });
+  method(select, 'namedItem', function (k) { return collection(options(this)).namedItem(k); });
+  method(select, 'add', function (node, before) { before = typeof before === 'number' ? options(this)[before] : before; if (before) before.parentNode.insertBefore(node, before); else this.appendChild(node); });
+  property(option, 'selected', function () { var s = this.closest('select'); return s && !s.multiple ? options(s)[current(s)] === this : this.hasAttribute('selected'); }, function (v) {
+    var s = this.closest('select'); if (s && !s.multiple) { if (v) choose(s, this); else if (this.selected) { this.removeAttribute('selected'); chosen.delete(s); } } else this.toggleAttribute('selected', !!v);
+  });
+  property(option, 'value', function () { var v = this.getAttribute('value'); return v === null ? this.textContent.trim().replace(/\s+/g, ' ') : v; }, function (v) { this.setAttribute('value', v); });
+  property(option, 'index', function () { var s = this.closest('select'); return s ? options(s).indexOf(this) : 0; });
+  property(option, 'form', function () { return this.closest('form'); });
+  property(option, 'label', function () { var l = this.getAttribute('label'); return l === null ? this.textContent.trim().replace(/\s+/g, ' ') : l; }, function (v) { this.setAttribute('label', v); });
+  property(P('Label'), 'control', function () { var id = this.getAttribute('for'); if (id !== null) { var n = id && document.getElementById(id); return n && n.matches('button,input:not([type=hidden]),meter,output,progress,select,textarea') ? n : null; } return this.querySelector('button,input:not([type=hidden]),meter,output,progress,select,textarea'); });
+  property(P('Label'), 'form', function () { return this.control ? this.control.closest('form') : null; });
+
+  // Tables (HTML 4.9).
+  var table = P('Table'), section = P('TableSection'), row = P('TableRow');
+  function sections(node) { return children(node, ['thead', 'tbody', 'tfoot']); }
+  property(table, 'rows', function () {
+    var head = [], body = [], foot = [];
+    Array.prototype.forEach.call(this.children, function (c) { var n = c.localName; if (n === 'tr') body.push(c); else if (n === 'thead') head = head.concat(children(c, ['tr'])); else if (n === 'tbody') body = body.concat(children(c, ['tr'])); else if (n === 'tfoot') foot = foot.concat(children(c, ['tr'])); });
+    return collection(head.concat(body, foot));
+  });
+  property(table, 'tBodies', function () { return collection(children(this, ['tbody'])); });
+  [['caption', 'Caption', 'caption'], ['tHead', 'THead', 'thead'], ['tFoot', 'TFoot', 'tfoot']].forEach(function (p) {
+    function find(node) { return children(node, [p[2]])[0] || null; }
+    function place(node, part) {
+      if (p[2] === 'caption') node.insertBefore(part, node.firstChild);
+      else if (p[2] === 'thead') node.insertBefore(part, Array.prototype.find.call(node.children, function (c) { return c.localName !== 'caption' && c.localName !== 'colgroup'; }) || null);
+      else node.appendChild(part);
+      return part;
+    }
+    property(table, p[0], function () { return find(this); }, function (part) { var old = find(this); if (old) old.remove(); if (part) place(this, part); });
+    method(table, 'create' + p[1], function () { return find(this) || place(this, document.createElement(p[2])); });
+    method(table, 'delete' + p[1], function () { var part = find(this); if (part) part.remove(); });
+  });
+  method(table, 'createTBody', function () { var body = document.createElement('tbody'), last = this.tBodies[this.tBodies.length - 1]; this.insertBefore(body, last ? last.nextSibling : null); return body; });
+  function range(i, n, last) { if (i < -1 || i > n || (last && i === n)) throw new DOMException('The index provided (' + i + ') is outside the range.', 'IndexSizeError'); }
+  method(table, 'insertRow', function (i) {
+    var rows = this.rows, tr = document.createElement('tr'); i = i === undefined ? -1 : i; range(i, rows.length);
+    if (!rows.length) { var body = this.tBodies[this.tBodies.length - 1] || this.createTBody(); body.appendChild(tr); }
+    else if (i === -1 || i === rows.length) rows[rows.length - 1].parentNode.appendChild(tr);
+    else rows[i].parentNode.insertBefore(tr, rows[i]);
+    return tr;
+  });
+  function drop(name) { return function (i) { var list = this[name]; range(i, list.length, true); var node = list[i === -1 ? list.length - 1 : i]; if (node) node.remove(); }; }
+  method(table, 'deleteRow', drop('rows')); method(section, 'deleteRow', drop('rows')); method(row, 'deleteCell', drop('cells'));
+  property(section, 'rows', function () { return collection(children(this, ['tr'])); });
+  method(section, 'insertRow', function (i) { var tr = document.createElement('tr'), rows = this.rows; i = i === undefined ? -1 : i; range(i, rows.length); this.insertBefore(tr, i === -1 ? null : rows[i] || null); return tr; });
+  property(row, 'cells', function () { return collection(children(this, ['td', 'th'])); });
+  property(row, 'rowIndex', function () { var t = this.closest('table'); return t ? t.rows.indexOf(this) : -1; });
+  property(row, 'sectionRowIndex', function () { var p = this.parentNode; return p && p.children ? children(p, ['tr']).indexOf(this) : -1; });
+  method(row, 'insertCell', function (i) { var td = document.createElement('td'), cells = this.cells; i = i === undefined ? -1 : i; range(i, cells.length); this.insertBefore(td, i === -1 ? null : cells[i] || null); return td; });
+  property(P('TableCell'), 'cellIndex', function () { var p = this.parentNode; return p && p.localName === 'tr' ? children(p, ['td', 'th']).indexOf(this) : -1; });
+
+  // Links.
+  function parsed(node) { try { return new URL(node.href, document.baseURI); } catch (e) { return null; } }
+  ['Anchor', 'Area'].forEach(function (name) {
+    var proto = P(name);
+    property(proto, 'origin', function () { var u = parsed(this); return u ? u.origin : ''; });
+    ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'username', 'password'].forEach(function (key) { property(proto, key, function () { var u = parsed(this); return u ? u[key] : key === 'protocol' ? ':' : ''; }, function (v) { var u = parsed(this); if (u) { u[key] = v; this.href = u.href; } }); });
+    method(proto, 'toString', function () { return this.href; });
+  });
+  ['Anchor', 'Area', 'Link'].forEach(function (name) {
+    var lists = new WeakMap();
+    property(P(name), 'relList', function () {
+      var node = this, list = lists.get(node); if (list) return list;
+      var read = function () { return (node.getAttribute('rel') || '').split(/\s+/).filter(Boolean); }, write = function (v) { node.setAttribute('rel', v.join(' ')); };
+      list = {
+        contains: function (t) { return read().indexOf(t) >= 0; }, item: function (i) { return read()[i] || null; },
+        add: function () { var v = read(); Array.prototype.forEach.call(arguments, function (t) { if (v.indexOf(t) < 0) v.push(t); }); write(v); },
+        remove: function () { var gone = Array.prototype.slice.call(arguments); write(read().filter(function (t) { return gone.indexOf(t) < 0; })); },
+        toggle: function (t, force) { var on = force === undefined ? !this.contains(t) : force; this[on ? 'add' : 'remove'](t); return on; },
+        // Only what Surf acts on; resource hints are absent.
+        supports: function (t) { return /^(stylesheet|icon|noopener|noreferrer)$/i.test(t); },
+        forEach: function (f, self) { read().forEach(f, self); }, toString: function () { return node.getAttribute('rel') || ''; }
+      };
+      Object.defineProperty(list, 'length', { get: function () { return read().length; } });
+      Object.defineProperty(list, 'value', { get: function () { return node.getAttribute('rel') || ''; }, set: function (v) { node.setAttribute('rel', v); } });
+      list[Symbol.iterator] = function () { return read()[Symbol.iterator](); };
+      lists.set(node, list); return list;
+    });
+  });
+
+  // Images.
+  var image = P('Image');
+  ['width', 'height'].forEach(function (key) {
+    property(image, key, function () {
+      if (this.isConnected) { var r = this.getBoundingClientRect(); if (r[key]) return Math.round(r[key]); }
+      var n = parseInt(this.getAttribute(key), 10); return n >= 0 ? n : this[key === 'width' ? 'naturalWidth' : 'naturalHeight'];
+    }, function (v) { this.setAttribute(key, String(v >>> 0)); });
+  });
+  property(image, 'x', function () { return Math.round(this.getBoundingClientRect().left + w.scrollX); });
+  property(image, 'y', function () { return Math.round(this.getBoundingClientRect().top + w.scrollY); });
+  property(image, 'currentSrc', function () { return this.src; });
+  method(image, 'decode', function () {
+    var node = this;
+    return new Promise(function (resolve, reject) {
+      var failed = function () { reject(new DOMException('The source image cannot be decoded.', 'EncodingError')); };
+      if (node.complete) return node.naturalWidth ? resolve() : failed();
+      node.addEventListener('load', function () { resolve(); }, { once: true }); node.addEventListener('error', failed, { once: true });
+    });
+  });
+  method(P('Slot'), 'assignedElements', function (o) { return this.assignedNodes ? this.assignedNodes(o).filter(function (n) { return n.nodeType === 1; }) : []; });
+
+  property(w.HTMLElement.prototype, 'contentEditable', function () { var v = this.getAttribute('contenteditable'); return v === null ? 'inherit' : v === '' ? 'true' : v.toLowerCase(); }, function (v) { if (String(v) === 'inherit') this.removeAttribute('contenteditable'); else this.setAttribute('contenteditable', v); });
+  property(w.HTMLElement.prototype, 'isContentEditable', function () { for (var n = this; n && n.nodeType === 1; n = n.parentElement) { var v = n.getAttribute('contenteditable'); if (v !== null) return v.toLowerCase() !== 'false'; } return false; });
+})(window);

@@ -1,0 +1,71 @@
+use alloc::string::{String, ToString};
+
+fn run(script: &str) -> String {
+    let mut page = crate::WebView::new(400, 300);
+    page.set_url("https://site.test/dir/page.html");
+    page.set_html_no_js("<body><p id=p>text</p></body>");
+    page.execute_js(&[script.to_string()]);
+    page.js_console().join("\n")
+}
+
+#[test]
+fn modules_load_on_first_use_and_page_versions_win() {
+    let out = run(r#"
+        console.log('A', 'DOMRect' in window, typeof FileReader, new DOMRect(1, 2, 3, 4).right);
+        window.DOMMatrix = function Own() {};
+        DOMPoint = 'mine';
+        console.log('B', DOMMatrix.name, DOMPoint, new DOMQuad().p1.w);
+        const event = new ProgressEvent('x', { loaded: 3 });
+        console.log('C', event.loaded, event.total, event instanceof Event, event.type);
+    "#);
+    assert!(out.contains("A true function 4"), "{out}");
+    assert!(out.contains("B Own mine 1"), "{out}");
+    assert!(out.contains("C 3 0 true x"), "{out}");
+}
+
+#[test]
+fn reflected_attributes_and_form_controls_follow_the_document() {
+    let out = run(r#"
+        const form = document.createElement('form');
+        form.innerHTML = '<input name=a required><select><option value=x>1<option value=y>2</select>';
+        document.body.append(form);
+        const [input, select] = form.elements;
+        console.log('A', form.elements.a === input, input.validity.valueMissing, form.checkValidity());
+        input.value = 'z'; select.selectedIndex = 1;
+        console.log('B', form.checkValidity(), select.value, select.options[1].selected);
+        input.maxLength = 4; input.autofocus = true;
+        console.log('C', input.getAttribute('maxlength'), input.hasAttribute('autofocus'));
+    "#);
+    assert!(out.contains("A true true false"), "{out}");
+    assert!(out.contains("B true y true"), "{out}");
+    assert!(out.contains("C 4 true"), "{out}");
+}
+
+#[test]
+fn dataset_and_attributes_change_together() {
+    let out = run(r#"
+        const p = document.getElementById('p'), data = p.dataset;
+        data.fooBar = '1';
+        console.log('A', p.getAttribute('data-foo-bar'));
+        p.setAttribute('data-foo-bar', '2'); p.setAttribute('data-next', '3');
+        console.log('B', data.fooBar, data.next);
+        p.removeAttribute('data-next');
+        console.log('C', 'next' in data);
+    "#);
+    assert!(out.contains("A 1") && out.contains("B 2 3") && out.contains("C false"), "{out}");
+}
+
+#[test]
+fn images_report_their_state() {
+    let mut page = crate::WebView::new(400, 300);
+    page.set_url("https://site.test/");
+    page.set_html_no_js("<body><img src=a.png><img src=b.png><img></body>");
+    page.execute_js(&["window.show = () => console.log([...document.images].map(i => [i.complete, i.naturalWidth, i.naturalHeight]).join('|'));show()".to_string()]);
+    page.add_image("a.png", alloc::vec![0xff00_0000; 6], 3, 2);
+    page.image_finished("a.png");
+    page.image_finished("b.png");
+    page.execute_js(&["show()".to_string()]);
+    let out = page.js_console().join("\n");
+    assert!(out.contains("false,0,0|false,0,0|true,0,0"), "{out}");
+    assert!(out.contains("true,3,2|true,0,0|true,0,0"), "{out}");
+}

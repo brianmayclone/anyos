@@ -22,13 +22,106 @@ fn fail(vm: &mut Vm, name: &str) -> JsValue {
 
 fn rule(text: &str) -> JsValue {
     let value = JsValue::new_object();
-    if let JsValue::Object(o) = &value {
-        o.borrow_mut().properties.insert(
-            "cssText".into(),
-            Property::readonly(JsValue::String(text.into())),
-        );
+    let JsValue::Object(object) = &value else { return value };
+    let mut object = object.borrow_mut();
+    let mut put = |name: &str, value: JsValue| {
+        object.properties.insert(name.into(), Property::readonly(value));
+    };
+    let string = |text: &str| JsValue::String(text.into());
+    put("cssText", string(text));
+    put("parentRule", JsValue::Null);
+    let (prelude, body) = text.split_once('{').unwrap_or((text, ""));
+    let (prelude, body) = (prelude.trim(), body.trim_end().strip_suffix('}').unwrap_or(body));
+    let keyword = prelude.strip_prefix('@').map(|rest| {
+        rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap_or("")
+    });
+    let kind = match keyword {
+        None => 1,
+        Some("import") => 3,
+        Some("media") => 4,
+        Some("font-face") => 5,
+        Some("page") => 6,
+        Some("keyframes" | "-webkit-keyframes") => 7,
+        Some("namespace") => 10,
+        Some("supports") => 12,
+        Some(_) => 0,
+    };
+    put("type", JsValue::Number(kind as f64));
+    let rest = keyword.map_or("", |name| prelude[1 + name.len()..].trim());
+    match kind {
+        1 => {
+            put("selectorText", string(prelude));
+            put("style", declarations(body));
+        }
+        5 => put("style", declarations(body)),
+        7 => put("name", string(rest)),
+        3 => put("href", string(rest.trim_start_matches("url(").trim_matches(['"', '\'', ')', ';', ' ']))),
+        _ => {}
     }
+    if matches!(kind, 0 | 4 | 12) && keyword.is_some() {
+        put("conditionText", string(rest));
+        let rules = crate::css::cssom_rules(body, false).unwrap_or_default();
+        put("cssRules", JsValue::new_array(rules.into_iter().map(rule).collect()));
+        if kind == 4 {
+            let media = JsValue::new_object();
+            media.set_property("mediaText".into(), string(rest));
+            put("media", media);
+        }
+    }
+    drop(object);
     value
+}
+
+/// The declarations of a rule for reading, by CSS and by script name.
+fn declarations(body: &str) -> JsValue {
+    let style = JsValue::new_object();
+    let mut names = alloc::vec::Vec::new();
+    let mut depth = 0;
+    let parts = body.split(|c| {
+        depth += (c == '(') as i32 - (c == ')') as i32;
+        c == ';' && depth <= 0
+    });
+    for (name, value) in parts.filter_map(|part| part.split_once(':')) {
+        let name = name.trim();
+        let important = value.trim_end().ends_with("!important");
+        let value = value.trim().trim_end_matches("!important").trim_end();
+        let mut script = String::new();
+        let mut upper = false;
+        for c in name.trim_start_matches('-').chars() {
+            if c == '-' {
+                upper = true;
+            } else {
+                script.push(if upper { c.to_ascii_uppercase() } else { c });
+                upper = false;
+            }
+        }
+        let value = JsValue::String(value.into());
+        if !name.starts_with("--") {
+            style.set_property(script, value.clone());
+        }
+        style.set_hidden_property(name.into(), value);
+        if important {
+            style.set_hidden_property(alloc::format!("\0!{name}"), JsValue::Bool(true));
+        }
+        names.push(JsValue::String(name.into()));
+    }
+    style.set_hidden_property("cssText".into(), JsValue::String(body.trim().into()));
+    style.set_hidden_property("length".into(), JsValue::Number(names.len() as f64));
+    for (i, name) in names.into_iter().enumerate() {
+        style.set_hidden_property(alloc::format!("{i}"), name);
+    }
+    style.set_hidden_property("getPropertyValue".into(), native_fn("getPropertyValue", |vm, args| {
+        match vm.current_this.get_property(&args.first().map(JsValue::to_js_string).unwrap_or_default()) {
+            value @ JsValue::String(_) => value,
+            _ => JsValue::String("".into()),
+        }
+    }));
+    style.set_hidden_property("getPropertyPriority".into(), native_fn("getPropertyPriority", |vm, args| {
+        let name = args.first().map(JsValue::to_js_string).unwrap_or_default();
+        let set = vm.current_this.get_property(&alloc::format!("\0!{name}")).to_boolean();
+        JsValue::String(if set { "important" } else { "" }.into())
+    }));
+    style
 }
 
 fn item(vm: &mut Vm, index: usize) -> JsValue {

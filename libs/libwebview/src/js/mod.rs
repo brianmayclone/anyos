@@ -28,6 +28,8 @@ mod storage;
 mod wrappers;
 use wrappers::Wrappers;
 mod transport;
+mod images;
+mod webapi;
 pub mod websocket;
 pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
@@ -553,10 +555,7 @@ fn event_listener_node_key(node_id: i64) -> usize {
 }
 
 fn dataset_property_hook(data: *mut u8, key: &str, value: &JsValue) {
-    let mutations = unsafe {
-        let Some(target) = hook_target() else { return };
-        &mut (*target).mutations
-    };
+    let Some(target) = hook_target() else { return };
     let node_id = data as usize as i64;
     let mut attr = String::from("data-");
     for ch in key.chars() {
@@ -567,11 +566,7 @@ fn dataset_property_hook(data: *mut u8, key: &str, value: &JsValue) {
             attr.push(ch);
         }
     }
-    mutations.push(DomMutation::SetAttribute {
-        node_id,
-        name: attr,
-        value: value.to_js_string(),
-    });
+    element::queue_attribute(unsafe { &mut *target }, node_id, attr, value.to_js_string());
 }
 
 fn apply_react_motion_final_styles(
@@ -716,6 +711,7 @@ struct DomBridge {
     sheet_cache: Option<(usize, Vec<i64>)>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
+    image_sizes: images::Sizes,
     history: Rc<RefCell<History>>,
     abort_links: Rc<RefCell<window::abort::Links>>,
     intersections: Rc<RefCell<intersection::Observers>>,
@@ -1705,6 +1701,7 @@ pub struct JsRuntime {
     pub(super) scroll_events: BTreeMap<usize, (i32, i32)>,
     image_events: alloc::collections::VecDeque<usize>,
     image_outcomes: BTreeMap<usize, (String, &'static str)>,
+    image_sizes: images::Sizes,
     http_get: Option<HttpTransport>,
     pub pending_http_requests: Vec<PendingHttpRequest>,
     pub pending_navigation_requests: Vec<PendingNavigationRequest>,
@@ -1985,6 +1982,7 @@ impl JsRuntime {
             scroll_events: BTreeMap::new(),
             image_events: Default::default(),
             image_outcomes: BTreeMap::new(),
+            image_sizes: images::Sizes::default(),
             http_get: None,
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
@@ -2273,6 +2271,7 @@ forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            image_sizes: self.image_sizes.clone(),
             history: self.history.clone(),
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
@@ -2905,7 +2904,8 @@ forced: self.forced_turn(),
             "Image",
             native_ctor_fn("Image", document::native_image_ctor),
         );
-        vm.set_global("FormData", native_ctor_fn("FormData", native_formdata_ctor));
+        let form_data = window::make_native_constructor(vm, "FormData", native_formdata_ctor, None);
+        vm.set_global("FormData", form_data);
         js_trace!("[js] setup native api: top-level globals done");
 
         // Timer globals.
@@ -2982,6 +2982,7 @@ forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            image_sizes: self.image_sizes.clone(),
             history: self.history.clone(),
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
@@ -3088,6 +3089,7 @@ forced: self.forced_turn(),
         self.observers = Rc::default();
         self.image_events.clear();
         self.image_outcomes.clear();
+        self.image_sizes = Default::default();
         self.http_get = None;
         self.pending_http_requests.clear();
         self.pending_navigation_requests.clear();
@@ -3818,6 +3820,7 @@ forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            image_sizes: self.image_sizes.clone(),
             history: self.history.clone(),
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
@@ -3951,6 +3954,11 @@ forced: self.forced_turn(),
         core::cell::LazyCell::get(&self.engine).is_some_and(JsEngine::has_pending_microtasks)
     }
 
+    /// Record what a source decoded to, before its events run.
+    pub(super) fn image_decoded(&mut self, src: &str, size: (u32, u32)) {
+        self.image_sizes.borrow_mut().insert(src.into(), size);
+    }
+
     // A detached new Image() still receives completion events. Match direct
     // handlers by the selected URL, not by whether the element has layout.
     pub(super) fn notify_images(&mut self, dom: &Dom, outcome: impl Fn(&str) -> Option<bool>) {
@@ -4076,6 +4084,7 @@ forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            image_sizes: self.image_sizes.clone(),
             history: self.history.clone(),
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
@@ -4363,6 +4372,7 @@ forced: self.forced_turn(),
                     sheet_cache: None,
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),
+            image_sizes: self.image_sizes.clone(),
                     history: self.history.clone(),
                     abort_links: self.abort_links.clone(),
                     intersections: self.intersections.clone(),
@@ -5595,12 +5605,56 @@ fn extract_origin(url: &str) -> String {
 // FormData API (W3C XMLHttpRequest §5)
 // ═══════════════════════════════════════════════════════════
 
+/// The entry list of a form (HTML, 4.10.22.4).
+fn form_entries(vm: &mut Vm, form: Option<&JsValue>, submitter: Option<&JsValue>) -> Vec<JsValue> {
+    let mut out = Vec::new();
+    let Some(form) = form.filter(|form| form.is_object()) else { return out };
+    let JsValue::Array(controls) = vm.get_property_invoking_getter(form, "elements") else { return out };
+    let controls = controls.borrow().to_dense_vec();
+    for control in controls {
+        let text = |vm: &mut Vm, name: &str| match vm.get_property_invoking_getter(&control, name) {
+            JsValue::Undefined | JsValue::Null => String::new(),
+            value => value.to_js_string(),
+        };
+        let name = text(vm, "name");
+        if name.is_empty() || vm.get_property_invoking_getter(&control, "disabled").to_boolean() {
+            continue;
+        }
+        let kind = text(vm, "type").to_ascii_lowercase();
+        let tag = text(vm, "tagName");
+        let pushed = match kind.as_str() {
+            "checkbox" | "radio" => vm.get_property_invoking_getter(&control, "checked").to_boolean(),
+            "submit" | "image" | "button" | "reset" => submitter.is_some_and(|s| s.strict_eq(&control)),
+            _ => matches!(tag.as_str(), "INPUT" | "TEXTAREA"),
+        };
+        let mut push = |value: JsValue| out.push(JsValue::new_array(vec![JsValue::String(name.clone().into()), value]));
+        if tag == "SELECT" {
+            if let JsValue::Array(options) = vm.get_property_invoking_getter(&control, "selectedOptions") {
+                for option in options.borrow().to_dense_vec() {
+                    push(vm.get_property_invoking_getter(&option, "value"));
+                }
+            }
+        } else if pushed {
+            let mut value = text(vm, "value");
+            if value.is_empty() && matches!(kind.as_str(), "checkbox" | "radio") {
+                value = "on".into();
+            }
+            push(JsValue::String(value.into()));
+        }
+    }
+    out
+}
+
 /// `new FormData()` or `new FormData(formElement)`.
 /// Stores entries as an internal `__entries` array of [name, value] pairs on the object.
-fn native_formdata_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+fn native_formdata_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut obj = JsObject::new();
+    if let JsValue::Function(ctor) = vm.get_global("FormData") {
+        obj.prototype = ctor.borrow().prototype.clone();
+    }
     // Store entries as __entries: [[name, value], ...]
-    obj.set(String::from("__entries"), JsValue::new_array(Vec::new()));
+    let entries = form_entries(vm, args.first(), args.get(1));
+    obj.set_hidden(String::from("__entries"), JsValue::new_array(entries));
     obj.set(String::from("append"), native_fn("append", formdata_append));
     obj.set(String::from("set"), native_fn("set", formdata_set));
     obj.set(String::from("get"), native_fn("get", formdata_get));
