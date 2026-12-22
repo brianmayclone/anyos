@@ -37,7 +37,7 @@ pub fn device_count() -> usize {
 /// Touchpad that the firmware describes, and whether a worker serves it
 static FOUND: Spinlock<Option<pad_aml::Device>> = Spinlock::new(None);
 static WORKING: AtomicBool = AtomicBool::new(false);
-/// The touchpad has worked since the last look
+/// The touchpad has worked since its worker started
 static SERVED: AtomicBool = AtomicBool::new(false);
 /// Fresh starts in a row for a touchpad that fails right away again
 const RESTARTS: u32 = 5;
@@ -60,19 +60,20 @@ extern "C" fn again() {
 }
 fn serve(t: pad_aml::Device) {
     let mut short = 0;
+    SERVED.store(false, Ordering::Release);
     loop {
         let start = pit::get_ticks();
-        SERVED.store(false, Ordering::Release);
         let _ = run(t.clone());
         ONLINE.store(false, Ordering::Release);
-        // One failed transfer must not cost the touchpad. Start it again as
-        // long as it works in between.
+        // One failed transfer must not cost the touchpad. If it has worked,
+        // start it again, also when a new start does not succeed at once.
         if !SERVED.load(Ordering::Acquire) {
             break;
         }
         let stable = pit::TICK_HZ * STABLE_S;
         short = if pit::get_ticks().wrapping_sub(start) >= stable { 0 } else { short + 1 };
         if short > RESTARTS {
+            crate::serial_println!("I2C-HID: touchpad keeps failing, giving up");
             break;
         }
         crate::serial_println!("I2C-HID: touchpad stopped, starting it again");

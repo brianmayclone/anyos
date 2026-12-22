@@ -135,7 +135,9 @@ fn exchange(r: &mut impl Registers, tx: &[u8], rx: &mut [u8]) -> bool {
     let mut got = 0;
     let n = tx.len() + rx.len();
     let mut idle = 0;
-    let budget = 25 + (n as u64).div_ceil(8);
+    // Wall clock time: other threads may run in between, and a device may
+    // hold the clock. Only a controller that stays silent has failed.
+    let budget = 500 + (n as u64).div_ceil(8);
     // Keep at most one read outstanding: no assumption about FIFO depth.
     for _ in 0..(200_000 + 16_000 * n) {
         // Bound each stall even if the clock has stopped and the HID
