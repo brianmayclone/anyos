@@ -88,25 +88,20 @@ fn load_conf() -> VncConf {
     cfg
 }
 
-fn save_conf(cfg: &VncConf) {
-    let _ = VNC_SETTINGS_SCHEMA.write_bool("config/enabled", cfg.enabled);
-    let _ = VNC_SETTINGS_SCHEMA.write_i64("config/port", cfg.port as i64);
-    let _ = VNC_SETTINGS_SCHEMA.write_bool("config/allow_root", cfg.allow_root);
+/// Write every value. False when at least one of them could not be stored.
+fn save_conf(cfg: &VncConf) -> bool {
+    let schema = &VNC_SETTINGS_SCHEMA;
+    let mut ok = schema.write_bool("config/enabled", cfg.enabled).is_ok();
+    ok &= schema.write_i64("config/port", cfg.port as i64).is_ok();
+    ok &= schema.write_bool("config/allow_root", cfg.allow_root).is_ok();
     if !cfg.password.is_empty() {
-        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-            if keyring.store_for("vncd", "vnc/password", cfg.password.as_bytes()).is_ok() {
-                let _ = VNC_SETTINGS_SCHEMA.write_string("config/password", "keyring:v1");
-            }
-        }
+        ok &= libkeyring::Keyring::connect().is_ok_and(|mut keyring| {
+            keyring.store_for("vncd", "vnc/password", cfg.password.as_bytes()).is_ok()
+        }) && schema.write_string("config/password", "keyring:v1").is_ok();
     }
-    let mut users_csv = String::new();
-    for (i, u) in cfg.allowed_users.iter().enumerate() {
-        if i > 0 {
-            users_csv.push(',');
-        }
-        users_csv.push_str(u);
-    }
-    let _ = VNC_SETTINGS_SCHEMA.write_string("config/allowed_users_csv", &users_csv);
+    ok & schema
+        .write_string("config/allowed_users_csv", &cfg.allowed_users.join(","))
+        .is_ok()
 }
 
 /// Return `true` if `username` exists in the local user database.
@@ -116,15 +111,9 @@ fn user_exists(username: &str) -> bool {
     if n == 0 || n == u32::MAX {
         return false;
     }
-    // Format from kernel: "uid:username\n" per line.
+    // One "uid:username:fullname" per line.
     let text = core::str::from_utf8(&buf[..n as usize]).unwrap_or("");
-    for line in text.split('\n') {
-        let parts: Vec<&str> = line.splitn(2, ':').collect();
-        if parts.len() == 2 && parts[1].trim() == username {
-            return true;
-        }
-    }
-    false
+    text.lines().any(|line| line.split(':').nth(1) == Some(username))
 }
 
 // ── App state ─────────────────────────────────────────────────────────────────
@@ -196,7 +185,7 @@ fn read_form_into_cfg() {
 
 fn apply() {
     read_form_into_cfg();
-    save_conf(&app().cfg);
+    let ok = save_conf(&app().cfg);
 
     // Signal running daemon to reload without restarting.
     let pipe = ipc::pipe_open(VNCD_PIPE);
@@ -205,7 +194,9 @@ fn apply() {
     }
 
     let s = app();
-    let status = if s.cfg.enabled {
+    let status = if !ok {
+        String::from(i18n::t("Error: could not save config."))
+    } else if s.cfg.enabled {
         format!(
             "{} {}",
             i18n::t("Saved. VNC enabled on port"),
@@ -245,7 +236,7 @@ fn show_add_user_dialog() {
     {
         let input_ref = input.clone();
         let dlg_ok = dlg.clone();
-        btn_ok.on_click(move |_| {
+        let confirm = move || {
             let mut buf = [0u8; 64];
             let n = input_ref.get_text(&mut buf);
             if n == 0 || n == u32::MAX {
@@ -275,7 +266,11 @@ fn show_add_user_dialog() {
             s.status_label
                 .set_text(i18n::t("User added."));
             refresh_user_grid();
-        });
+        };
+        let submit = confirm.clone();
+        btn_ok.on_click(move |_| confirm());
+        input.on_submit(move |_| submit());
+        input.focus();
     }
 
     // Cancel: just close.

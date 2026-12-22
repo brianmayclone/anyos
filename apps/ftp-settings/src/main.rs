@@ -368,8 +368,8 @@ fn show_share_dialog(edit_idx: Option<usize>) {
     user_field.set_text(&init_user);
     let path_field = form::field(&card, i18n::t("Path"), "", false);
     path_field.set_text(&init_path);
-    let chk_read = form::toggle(&card, i18n::t("Read"), init_read, false);
-    let chk_write = form::toggle(&card, i18n::t("Write"), init_write, true);
+    let chk_read = form::toggle(&card, i18n::t("Allow reading"), init_read, false);
+    let chk_write = form::toggle(&card, i18n::t("Allow writing"), init_write, true);
     form::note(&page, i18n::t("An asterisk (*) as the user stands for everyone."));
 
     {
@@ -378,7 +378,7 @@ fn show_share_dialog(edit_idx: Option<usize>) {
         let chk_r = chk_read.clone();
         let chk_w = chk_write.clone();
         let dlg_ok = dlg.clone();
-        btn_ok.on_click(move |_| {
+        let confirm = move || {
             let mut ubuf = [0u8; 64];
             let un = user_ref.get_text(&mut ubuf);
             let mut pbuf = [0u8; 256];
@@ -437,7 +437,13 @@ fn show_share_dialog(edit_idx: Option<usize>) {
                     .set_text(i18n::t("Share added."));
             }
             refresh_shares_grid();
-        });
+        };
+        let submit = [confirm.clone(), confirm.clone()];
+        btn_ok.on_click(move |_| confirm());
+        for (field, submit) in [&user_field, &path_field].into_iter().zip(submit) {
+            field.on_submit(move |_| submit());
+        }
+        path_field.focus();
     }
 
     {

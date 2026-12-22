@@ -3523,5 +3523,8 @@
   "E   Inventory": "E   Inventar",
   "Hands": "Hände",
   "Icon view": "Symbolansicht",
-  "Computer": "Computer"
+  "Computer": "Computer",
+  "Printing": "Drucken",
+  "Allow reading": "Lesen erlauben",
+  "Allow writing": "Schreiben erlauben"
 }
