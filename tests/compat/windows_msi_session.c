@@ -126,6 +126,19 @@ void mainCRTStartup(void) {
         ExitProcess(status);
     messages(package);
     W text[256];
+    const W *identity[] = {L"AdminUser", L"Privileged"};
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned size = 256;
+        if (MsiGetPropertyW(package, identity[i], text, &size) ||
+            size > 1 || (size && text[0] != '1') || text[size])
+            ExitProcess(90);
+        unsigned expected = size;
+        size = 256;
+        if (MsiSetPropertyW(package, identity[i], expected ? L"" : L"1") ||
+            MsiGetPropertyW(package, identity[i], text, &size) || size != expected ||
+            (size && text[0] != '1') || text[size])
+            ExitProcess(91);
+    }
     db = MsiGetActiveDatabase(package);
     if (!db || MsiGetActiveDatabase(db))
         ExitProcess(1);

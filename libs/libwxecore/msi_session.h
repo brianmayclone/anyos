@@ -186,6 +186,25 @@ static const Unit *standard_property(const Unit *name, Unit *dir) {
 }
 #endif
 
+// Keep identity-derived MSI properties consistent with sequence::privileged.
+// Missing principal data must never grant administrative status.
+#ifdef _M_IX86
+extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
+#else
+IMPORT int WxeCurrentPrincipal(unsigned *);
+#endif
+static int session_admin(void) {
+    unsigned principal = UINT32_MAX;
+#ifdef _M_IX86
+    if (!wxe_call(0x2aa, (uintptr_t)&principal, 0, 0, 0))
+        return 0;
+#else
+    if (!WxeCurrentPrincipal(&principal))
+        return 0;
+#endif
+    return (principal & 0xffffu) == 0;
+}
+
 unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsigned *size) {
     if (!name || !*name || !size)
         return INVALID;
@@ -200,6 +219,8 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
         // native environment data or properties from the immediate session.
         return finish(copy(L"", out, size) ? 0 : MORE_DATA);
     }
+    if (same_property(name, L"AdminUser") || same_property(name, L"Privileged"))
+        return finish(copy(session_admin() ? L"1" : L"", out, size) ? 0 : MORE_DATA);
     struct Override *change = *find_change(session, name);
     const Unit *value = L"";
     Unit *buffer = NULL;
