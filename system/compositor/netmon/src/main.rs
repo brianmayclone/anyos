@@ -157,7 +157,7 @@ impl Menu {
             };
         }
         match y {
-            10..=38 if (100..=158).contains(&x) => Sonar,
+            10..=38 if (132..=160).contains(&x) => Sonar,
             10..=38 if (162..=190).contains(&x) => Gear,
             46..=110 if self.lan.nic_available && x >= 246 => LanToggle,
             46..=110 if self.lan.nic_available => Lan,

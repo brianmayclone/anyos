@@ -174,6 +174,7 @@ pub(super) unsafe fn start(
     h.state().cx.set_port(s.port);
     call!(s.handlers[ADD_PORT], s.path, s.port, 1);
     crate::serial_println!("NT driver: Wi-Fi adapter ready");
+    super::running();
     Ok(())
 }
 /// WDI_TXRX_TARGET_CONFIGURATION from the answer of the driver

@@ -103,6 +103,23 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 let Some(signature) = copy_user_bytes(sig, 384, 384) else { return (-14i32) as u32; };
                 crate::drivers::kdrv::activate((vendor, product), Some((&index, &signature)))
             }
+            // Windows driver packages: start the installed one for a device,
+            // or read what became of it. Only the administrator can install.
+            0x0711 => {
+                if crate::task::scheduler::current_thread_uid() != 0 { return (-13i32) as u32; }
+                let Some(at) = copy_user_bytes(arg, 3, 3) else { return (-14i32) as u32; };
+                crate::drivers::nt::activate((at[0], at[1], at[2]))
+            }
+            0x0712 => {
+                let Some(req) = copy_user_bytes(arg, 16, 16) else { return (-14i32) as u32; };
+                let Some(text) = crate::drivers::nt::status((req[0], req[1], req[2])) else { return 0; };
+                let room = u32::from_le_bytes(req[4..8].try_into().unwrap()) as usize;
+                let n = text.len().min(room).min(1024);
+                let out = u64::from_le_bytes(req[8..16].try_into().unwrap());
+                if n > 0 && !copy_to_user_bytes(out, &text.as_bytes()[..n], n) { return (-14i32) as u32; }
+                n as u32
+            }
+            0x0713 if arg == 0 => crate::drivers::nt::revision(),
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },
             0x0702 if arg == 0 => if bt::cancel_discovery() { 0 } else { (-16i32) as u32 },

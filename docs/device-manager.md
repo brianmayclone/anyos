@@ -41,7 +41,9 @@ four-digit vendor and product codes in a PCI or USB ID database.
 Select a PCI device with a yellow warning or failed initialization. Choose the
 globe to search for signed drivers for the installed anyOS build. Hardware
 IDs are matched locally. Review the proposed package before downloading it.
-The local package button opens a folder containing `Info.conf` and the driver.
+The local package button searches a folder with all its subfolders. It offers
+the anyOS drivers and the [Windows packages](windows-drivers.md#packages) that
+fit the selected device. An anyOS package contains `Info.conf` and the driver.
 Both installation paths require an administrator and apply to **all devices
 with the matching PCI ID**. Eligible unbound character devices can become
 available immediately. Check **Driver bound** and the new device path.

@@ -141,6 +141,8 @@ pub struct InstallerApp {
     pub review_action: ui::Label,
     pub review_hint: ui::Label,
     pub confirm: ui::Checkbox,
+    /// For all licenses together
+    pub accept: ui::Checkbox,
     pub progress_bar: ui::ProgressBar,
     pub phase_label: ui::Label,
     pub status_label: ui::Label,

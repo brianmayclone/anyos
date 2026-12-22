@@ -73,6 +73,64 @@ pub fn size(file: &[u8]) -> Result<usize> {
     Ok(size)
 }
 
+/// Driver model of a file by the libraries and functions it names, or `None`
+/// for a file that is no driver of a known kind.
+pub fn model(file: &[u8]) -> Option<&'static str> {
+    size(file).ok()?;
+    let pe = u32_at(file, 60).ok()?;
+    let opt = pe + 24;
+    let count = u16_at(file, pe + 6).ok()?;
+    let table = opt + u16_at(file, pe + 20).ok()?;
+    // Position in the file of an address in the loaded image
+    let place = |at: usize| {
+        (0..count).find_map(|i| {
+            let s = table + i * 40;
+            let start = u32_at(file, s + 12).ok()?;
+            let raw = u32_at(file, s + 16).ok()?;
+            let offset = at.checked_sub(start).filter(|o| *o < raw)?;
+            Some(u32_at(file, s + 20).ok()? + offset)
+        })
+    };
+    let mut at = place(u32_at(file, opt + 120).ok()?)?;
+    let (mut network, mut frameworks) = (false, false);
+    for _ in 0..256 {
+        let name = u32_at(file, at + 12).ok()?;
+        if name == 0 {
+            break;
+        }
+        let library = text(file, place(name)?).ok()?;
+        if library.eq_ignore_ascii_case("storport.sys") {
+            return Some("storport");
+        }
+        frameworks |= library.eq_ignore_ascii_case("wdfldr.sys");
+        if library.eq_ignore_ascii_case("ndis.sys") {
+            let names = match u32_at(file, at).ok()? {
+                0 => u32_at(file, at + 16).ok()?,
+                n => n,
+            };
+            for i in 0..4096 {
+                let entry = u64_at(file, place(names + i * 8)?).ok()?;
+                if entry == 0 {
+                    break;
+                }
+                if entry >> 63 == 0 {
+                    let function = text(file, place(entry as usize + 2)?).ok()?;
+                    network |= matches!(
+                        function,
+                        "NdisMRegisterMiniportDriver" | "NdisMRegisterWdiMiniportDriver"
+                    );
+                }
+            }
+        }
+        at += 20;
+    }
+    match (network, frameworks) {
+        (true, _) => Some("ndis"),
+        (_, true) => Some("wdf"),
+        _ => None,
+    }
+}
+
 /// `import` returns the address of a function. An unknown one fails the load
 /// with its name, because a silent stand-in would misbehave later.
 pub fn load(

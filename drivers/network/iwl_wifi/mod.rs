@@ -258,6 +258,11 @@ fn phase(at: Location, value: u8) {
         r.phase = value
     }
 }
+/// The built-in driver switched this radio on.
+pub(crate) fn uses(p: &PciDevice) -> bool {
+    let at = (p.bus, p.device, p.function);
+    RADIOS.lock().iter().any(|r| r.location == at && r.phase != 0)
+}
 /// Run once after mounting the root filesystem. No lock over I/O or hashing.
 pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>, params: &str) {
     let client = preflight::client_requested(params);
@@ -265,6 +270,11 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
     SCAN_BOOT.store(requested, Ordering::Release);
     let snapshot = RADIOS.lock().clone();
     for (i, radio) in snapshot.iter().enumerate() {
+        // A Windows driver package the user chose for this device
+        let own = |p: &&PciDevice| (p.bus, p.device, p.function) == radio.location;
+        if pci::devices().iter().find(own).is_some_and(crate::drivers::nt::claims) {
+            continue;
+        }
         let family = radio.family;
         let filename = family.file().0;
         let scan = radio.candidate.station() && requested;

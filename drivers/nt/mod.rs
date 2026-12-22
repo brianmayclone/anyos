@@ -37,7 +37,24 @@ use crate::{
 };
 use alloc::{boxed::Box, string::String, vec::Vec};
 
+/// One folder per package: the files as the vendor delivers them. Device
+/// Manager adds `install.conf` with the devices the user chose it for.
 const FOLDER: &str = "/System/Drivers/nt";
+/// Counts starts that did not reach a running system.
+const STARTS: &str = "/System/Drivers/nt.starts";
+
+type Place = (u8, u8, u8);
+fn place(p: &PciDevice) -> Place {
+    (p.bus, p.device, p.function)
+}
+fn hardware(p: &PciDevice) -> libinf::Hardware {
+    libinf::Hardware {
+        vendor: p.vendor_id,
+        device: p.device_id,
+        subsystem: p.subsystem,
+        revision: p.revision_id,
+    }
+}
 
 #[derive(Clone)]
 struct Package {
@@ -49,6 +66,9 @@ struct Package {
     values: Vec<(String, String)>,
     /// Chosen over the built-in driver
     replace: bool,
+    /// Quality of the match, and the place of the device, if an INF describes
+    /// the package. It holds for this device only.
+    inf: Option<(libinf::Match, Place)>,
     /// Detail of the driver's trace messages, zero for none
     trace: u8,
 }
@@ -61,6 +81,7 @@ fn parse(folder: &str, text: &str) -> Option<Package> {
         ids: Vec::new(),
         values: Vec::new(),
         replace: false,
+        inf: None,
         trace: 0,
     };
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -119,62 +140,225 @@ impl Driver for Bound {
 static UNITS: Spinlock<Option<Remappers<'static>>> = Spinlock::new(None);
 static JOBS: Spinlock<Vec<(Package, PciDevice)>> = Spinlock::new(Vec::new());
 
+/// The driver on this thread serves its device now.
+fn running() {
+    let (tid, own) = (scheduler::current_tid(), context::domain());
+    let all = RUNNING.lock();
+    let found = all.iter().find(|r| {
+        r.thread == tid || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b))
+    });
+    let Some(device) = found.map(|r| r.device.clone()) else { return };
+    drop(all);
+    report(&device, "running".into());
+}
+/// Result per device for Device Manager
+static REPORTS: Spinlock<Vec<(Place, String)>> = Spinlock::new(Vec::new());
+fn report(p: &PciDevice, text: String) {
+    let mut all = REPORTS.lock();
+    all.retain(|(at, _)| *at != place(p));
+    all.push((place(p), text));
+    REVISION.fetch_add(1, core::sync::atomic::Ordering::Release);
+}
+/// Changes with every report
+static REVISION: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(crate) fn revision() -> u32 {
+    REVISION.load(core::sync::atomic::Ordering::Acquire) & 0x7fff_ffff
+}
+/// Name of the device in its package, a line break, and what became of it
+pub(crate) fn status(at: Place) -> Option<String> {
+    let text = REPORTS.lock().iter().find(|(p, _)| *p == at).map(|(_, text)| text.clone())?;
+    let known = PACKAGES.lock();
+    let named = known.as_ref().and_then(|all| {
+        let fits = all.iter().filter_map(|k| k.inf.as_ref()).filter(|(_, p)| *p == at);
+        fits.min().map(|(fit, _)| fit.name.clone())
+    });
+    Some(alloc::format!("{}\n{}", named.unwrap_or_default(), text))
+}
+
+/// A driver that stops the computer must not do so on every start. After two
+/// starts without success one start leaves the Windows drivers out.
+fn safe_to_start() -> bool {
+    let failed = vfs::read_file_to_vec(STARTS).map_or(0, |b| b.len());
+    if failed >= 2 {
+        let _ = vfs::delete(STARTS);
+        return false;
+    }
+    let marks = &b"xx"[..failed + 1];
+    if let Ok(fd) = vfs::open(STARTS, crate::fs::file::FileFlags::CREATE_WRITE) {
+        let _ = vfs::write(fd, marks);
+        let _ = vfs::close(fd);
+        vfs::sync_all();
+        scheduler::spawn_worker(settled, 40, "nt_settled");
+    }
+    true
+}
+extern "C" fn settled() {
+    let hz = crate::arch::hal::timer_frequency_hz() as u32;
+    scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(30 * hz));
+    let _ = vfs::delete(STARTS);
+    scheduler::exit_current(0);
+}
+
+/// Drivers get physical addresses for their devices.
+static READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// Called once after the system volume is mounted, before any process runs.
 pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     if !memory::prepare() {
         crate::serial_println!("NT driver: address space unavailable");
         return;
     }
-    let Ok(entries) = vfs::read_dir(FOLDER) else { return };
-    // Drivers get physical addresses for their devices.
     let units = Remappers::new(acpi);
-    if !units.as_ref().is_some_and(|u| u.idle()) {
-        crate::serial_println!("NT driver: DMA remapping is active or unknown, none started");
-        let units = units.map(Remappers::into_owned);
-        if let Some(p) = pci::devices().iter().find(|p| p.class_code == 2 && claims(p)) {
-            crate::drivers::network::wlan::resume(p, units);
+    let idle = units.as_ref().is_some_and(|u| u.idle());
+    let mut units = units.map(Remappers::into_owned);
+    let devices = pci::devices();
+    let wanted: Vec<_> = devices.iter().filter_map(|p| Some((p, choose(p)?))).collect();
+    if !idle || (!wanted.is_empty() && !safe_to_start()) {
+        let why = match idle {
+            true => "left out once after two failed starts",
+            false => "DMA remapping is active or unknown",
+        };
+        crate::serial_println!("NT driver: none started, {}", why);
+        for (p, _) in &wanted {
+            report(p, why.into());
+        }
+        if let Some((p, _)) = wanted.iter().find(|(p, k)| k.replace && p.class_code == 2) {
+            crate::drivers::network::wlan::resume(p, units.take());
         }
         return;
     }
-    drop(entries);
-    *UNITS.lock() = units.map(Remappers::into_owned);
-    let packages = packages();
-    let bound = hal::bound_pci_devices();
-    for p in pci::devices() {
-        let taken = bound
-            .iter()
-            .any(|b| (b.bus, b.device, b.function) == (p.bus, p.device, p.function));
-        let found = packages.iter().find(|k| k.ids.contains(&(p.vendor_id, p.device_id)));
-        let Some(package) = found else { continue };
-        if taken || crate::drivers::pci_drivers::has_exact_driver(&p) {
-            if !package.replace || !take_over(package, &p) {
-                continue;
-            }
+    *UNITS.lock() = units;
+    READY.store(true, core::sync::atomic::Ordering::Release);
+    for (p, package) in wanted {
+        launch(package, p, true);
+    }
+}
+fn launch(package: Package, p: &PciDevice, boot: bool) -> bool {
+    let taken = hal::bound_pci_devices().iter().any(|b| place(b) == place(p));
+    // A built-in driver that is known but did not take the device, such as an
+    // idle Wi-Fi driver, only gives way to the user's choice.
+    if (taken || crate::drivers::pci_drivers::has_exact_driver(p)) && !package.replace {
+        return false;
+    }
+    if taken {
+        if !boot || !take_over(&package, p) {
+            report(p, "the built-in driver of this device cannot be replaced".into());
+            return false;
         }
-        hal::register_pci_binding(Box::new(Bound(alloc::format!("Windows: {}", package.service))), p.clone());
-        JOBS.lock().push((package.clone(), p.clone()));
-        if scheduler::spawn_worker(worker, 60, "nt_driver") == 0 {
-            JOBS.lock().pop();
-            hal::unregister_pci_binding(&p);
+    }
+    hal::register_pci_binding(Box::new(Bound(alloc::format!("Windows: {}", package.service))), p.clone());
+    report(p, "starting".into());
+    JOBS.lock().push((package, p.clone()));
+    if scheduler::spawn_worker(worker, 60, "nt_driver") == 0 {
+        JOBS.lock().pop();
+        hal::unregister_pci_binding(p);
+        return false;
+    }
+    true
+}
+/// Start a package that was installed while the system runs. A device with
+/// a driver keeps it until the next start.
+pub(crate) fn activate(at: Place) -> u32 {
+    const NONE: u32 = (-19i32) as u32;
+    const LATER: u32 = (-95i32) as u32;
+    let Some(p) = pci::devices().into_iter().find(|p| place(p) == at) else { return NONE };
+    *PACKAGES.lock() = None;
+    let Some(package) = choose(&p) else { return NONE };
+    let busy = hal::bound_pci_devices().iter().any(|b| place(b) == at)
+        || crate::drivers::network::wlan::uses(&p)
+        || crate::drivers::network::iwl_wifi::uses(&p);
+    if busy || !READY.load(core::sync::atomic::Ordering::Acquire) {
+        return LATER;
+    }
+    if launch(package, &p, false) { 0 } else { LATER }
+}
+
+/// Packages for the devices of this computer
+static PACKAGES: Spinlock<Option<Vec<Package>>> = Spinlock::new(None);
+fn packages() -> Vec<Package> {
+    if let Some(known) = PACKAGES.lock().as_ref() {
+        return known.clone();
+    }
+    let devices = pci::devices();
+    let mut found = Vec::new();
+    for e in vfs::read_dir(FOLDER).unwrap_or_default() {
+        let folder = alloc::format!("{}/{}", FOLDER, e.name);
+        match vfs::read_file_to_vec(&alloc::format!("{}/driver.conf", folder)) {
+            Ok(text) => found.extend(core::str::from_utf8(&text).ok().and_then(|t| parse(&folder, t))),
+            Err(_) => described(&folder, &devices, &mut found),
+        }
+    }
+    found.sort_by(|a, b| a.service.cmp(&b.service));
+    *PACKAGES.lock() = Some(found.clone());
+    found
+}
+/// Packages of a folder as its INF files describe them
+fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
+    let all: Vec<_> = devices.iter().map(hardware).collect();
+    let chosen = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
+    let chosen = libinf::chosen(&chosen);
+    for e in vfs::read_dir(folder).unwrap_or_default() {
+        if !e.name.to_ascii_lowercase().ends_with(".inf") || e.size as usize > libinf::LIMIT {
+            continue;
+        }
+        let Ok(bytes) = vfs::read_file_to_vec(&alloc::format!("{}/{}", folder, e.name)) else {
+            continue;
+        };
+        if !libinf::mentions(&bytes, &all) {
+            continue;
+        }
+        let Some(inf) = libinf::Inf::parse(&bytes) else {
+            crate::serial_println!("NT driver: {} is not a valid INF file", e.name);
+            continue;
+        };
+        for p in devices {
+            let Some(fit) = inf.find(&hardware(p)) else { continue };
+            let Some(setup) = inf.setup(&fit) else { continue };
+            let Some(path) = locate(folder, &setup.image) else { continue };
+            let Some(class) = vfs::read_file_to_vec(&path).ok().and_then(|f| image::model(&f)) else {
+                report(p, alloc::format!("{} is no driver of a supported kind", setup.image));
+                continue;
+            };
+            // The registry interface hands out numbers and text only.
+            let mut values = setup.values;
+            values.retain(|(_, v)| !v.starts_with("hex:"));
+            found.push(Package {
+                service: setup.service,
+                path,
+                class: class.into(),
+                ids: alloc::vec![(p.vendor_id, p.device_id)],
+                values,
+                replace: chosen.contains(&(p.vendor_id, p.device_id)),
+                inf: Some((fit, place(p))),
+                trace: 0,
+            });
         }
     }
 }
-fn packages() -> Vec<Package> {
-    let Ok(entries) = vfs::read_dir(FOLDER) else { return Vec::new() };
-    let mut packages: Vec<Package> = entries
-        .iter()
-        .filter_map(|e| {
-            let folder = alloc::format!("{}/{}", FOLDER, e.name);
-            let text = vfs::read_file_to_vec(&alloc::format!("{}/driver.conf", folder)).ok()?;
-            parse(&folder, core::str::from_utf8(&text).ok()?)
-        })
-        .collect();
-    packages.sort_by(|a, b| a.service.cmp(&b.service));
-    packages
+/// Full path of a package file. Windows names have no fixed case.
+fn locate(folder: &str, name: &str) -> Option<String> {
+    let entries = vfs::read_dir(folder).ok()?;
+    let entry = entries.iter().find(|e| e.name.eq_ignore_ascii_case(name))?;
+    Some(alloc::format!("{}/{}", folder, entry.name))
+}
+/// Contents of a file from the package of the driver on this thread
+fn package_file(name: &str) -> Option<Vec<u8>> {
+    vfs::read_file_to_vec(&locate(&folder()?, name)?).ok()
+}
+/// The user's choice first, then the closest match
+fn choose(p: &PciDevice) -> Option<Package> {
+    let fits = |k: &Package| {
+        k.ids.contains(&(p.vendor_id, p.device_id))
+            && k.inf.as_ref().is_none_or(|(_, at)| *at == place(p))
+    };
+    packages()
+        .into_iter()
+        .filter(fits)
+        .min_by(|a, b| (!a.replace, &a.inf).cmp(&(!b.replace, &b.inf)))
 }
 /// A package replaces the built-in driver of this device.
 pub(crate) fn claims(p: &PciDevice) -> bool {
-    packages().iter().any(|k| k.replace && k.ids.contains(&(p.vendor_id, p.device_id)))
+    choose(p).is_some_and(|k| k.replace)
 }
 
 /// Stop the built-in driver. Its class has to support that.
@@ -259,6 +443,7 @@ extern "C" fn worker() {
             Err(why) => why,
         };
         crate::serial_println!("NT driver {}: {}", package.service, why);
+        report(&device, why);
         release();
     }
     scheduler::exit_current(1);

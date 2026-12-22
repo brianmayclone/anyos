@@ -145,6 +145,7 @@ unsafe extern "win64" fn adapter_create(
 unsafe extern "win64" fn adapter_start(_: u64, handle: u64) -> u32 {
     adapter(handle).started = true;
     crate::serial_println!("NT driver: network adapter started");
+    super::running();
     OK
 }
 unsafe extern "win64" fn set_datapath_limits(_: u64, handle: u64, tx: *const u8, rx: *const u8) {
@@ -608,6 +609,7 @@ pub(super) unsafe fn control(h: &'static Host) {
         }
         wdi::register_wired(h, own.mac);
         crate::serial_println!("NT driver: network adapter ready");
+    super::running();
     }
 }
 fn index(run: &Run, at: usize) -> u32 {

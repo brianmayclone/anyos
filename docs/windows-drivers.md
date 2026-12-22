@@ -75,15 +75,18 @@ What both need has to exist once:
 1. The kernel boots with built-in drivers: firmware framebuffer, AHCI, NVMe,
    xHCI, HID, HD Audio and wired network.
 2. The system volume is mounted.
-3. The kernel reads the compiled driver store. It contains device IDs,
-   services, registry values and file digests. INF files are parsed at
-   installation, not at boot.
-4. A Windows driver binds when the device has no driver, or when the user
-   chose it over the built-in one. The built-in driver stops first and
-   releases the device.
-5. If start fails, the built-in driver takes the device back. After two
-   failed or unfinished starts the package stays off until the user enables
-   it. A boot menu entry skips all Windows drivers.
+3. The kernel reads the driver store `/System/Drivers/nt`. Every folder is one
+   package as the vendor delivers it. `libs/libinf` reads the INF file, finds
+   the devices of this computer in it, and names the driver, its files and its
+   settings.
+4. A Windows driver starts by itself when the device has no driver. If the
+   user chose it in Device Manager it also replaces the built-in one, which
+   stops first and releases the device.
+5. If a driver fails, the built-in driver takes the device back. After two
+   starts that did not reach a running system, one start leaves all Windows
+   drivers out, so that the package can be removed.
+
+After login a message names every device that was set up for the first time.
 
 The disk that holds the system keeps its built-in driver until the boot
 loader can load a package itself.
@@ -92,11 +95,18 @@ loader can load a package itself.
 
 - The user supplies the vendor package. anyOS does not ship or download
   Microsoft or vendor drivers without a license that allows it.
-- Installation reads the INF, checks the catalog signature and digests, shows
-  what the package binds to, and needs an administrator. A kernel driver has
-  full control of the computer.
-- Device Manager shows built-in and Windows drivers per device and lets the
-  user switch or go back.
+- **Device Manager** searches a folder and everything below it for the
+  selected device. It lists all fitting packages, the closest and newest
+  first, copies the chosen one to the store and starts it. A device that has a
+  driver changes over at the next start. The same button removes the package.
+  Installation needs an administrator.
+- The properties of a device show whether an anyOS driver or a Windows driver
+  runs, and what became of the Windows package.
+- Matching follows Windows: exact board IDs before general ones, sections for
+  the reported Windows version before those for later ones. Sections for other
+  processors and for servers are left out.
+- **Not done:** the catalog signature is copied but not checked. A kernel
+  driver has full control of the computer, so use trusted packages only.
 
 ## Milestones
 
@@ -106,7 +116,7 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | --- | --- | --- |
 | 1 | Loader, imports, memory, spinlocks, threads, DPCs, interrupts, storport | `viostor.sys` reads and writes a second disk in a VM. Contents are compared from Linux. |
 | 2 | NDIS 6 miniport | `netkvm.sys`, then the Intel driver for an emulated 82574L: DHCP, sustained load, unload |
-| 3 | Driver store, INF, signature check, Device Manager, handover, recovery | Installation, restart, faulty driver, way back to the built-in driver |
+| 3 | Driver store, INF, Device Manager, automatic start and messages (done); signature check, handover, recovery | Installation, restart, faulty driver, way back to the built-in driver |
 | 4 | WDM device stack, Plug and Play, power, KMDF from the MIT licensed [Microsoft source](https://github.com/microsoft/Windows-Driver-Frameworks) | `vioinput.sys`, `vioser.sys`, then a USB driver |
 | 5 | Wireless: WDI message interface, connected to anyOS Wi-Fi | The Windows driver of the RTL8922AE on the physical card |
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |
@@ -319,6 +329,9 @@ from Microsoft or vendors without such a license stay out.
 
 ## Limits
 
+- PCI devices only. Windows drivers for USB devices need a USB interface in
+  the driver framework first. PCI devices that appear while the system runs
+  are not noticed yet.
 - 64-bit x86 only. No 32-bit, no ARM and no graphics drivers.
 - Drivers that hook into Windows internals, such as anti-cheat and antivirus
   filters, are out of scope.

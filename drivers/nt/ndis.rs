@@ -1586,5 +1586,6 @@ unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     nic.running.store(true, Ordering::Release);
     network::register(Box::new(Card(nic, mac)));
     crate::serial_println!("NT driver: network adapter ready");
+    super::running();
     Ok(())
 }

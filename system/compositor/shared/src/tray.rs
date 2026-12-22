@@ -124,6 +124,33 @@ impl<'a> Surface<'a> {
         self.fill_rect(x, y, 1, 1, color);
     }
 
+    /// Fill a shape with smooth edges at the resolution of the display.
+    /// `inside` gets positions from (x, y) in sixteenths of a logical pixel,
+    /// and is asked up to `reach` logical pixels around that point.
+    pub fn shape(&mut self, x: i32, y: i32, reach: i32, c: u32, inside: impl Fn(i32, i32) -> bool) {
+        const SAMPLES: i32 = 6;
+        let scale = self.scale as i32;
+        // Sample positions in sixteenths of a logical pixel
+        let at = |p: i32, i: i32, origin: i32| {
+            ((p * 2 * SAMPLES + 2 * i + 1) * 800 / (SAMPLES * scale)) - origin * 16
+        };
+        for py in self.px(y - reach)..=self.px(y + reach) {
+            for px in self.px(x - reach)..=self.px(x + reach) {
+                let mut hits = 0;
+                for sy in 0..SAMPLES {
+                    for sx in 0..SAMPLES {
+                        hits += inside(at(px, sx, x), at(py, sy, y)) as u32;
+                    }
+                }
+                if hits != 0 {
+                    let all = (SAMPLES * SAMPLES) as u32;
+                    let alpha = ((c >> 24) * hits + all / 2) / all;
+                    self.pixels.put_pixel(px, py, alpha << 24 | c & 0xff_ffff);
+                }
+            }
+        }
+    }
+
     fn rect(&self, x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
         let (x, w) = dpi::span(x, w, self.scale);
         let (y, h) = dpi::span(y, h, self.scale);

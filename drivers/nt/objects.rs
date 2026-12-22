@@ -311,9 +311,7 @@ unsafe extern "win64" fn open_file(
 ) {
     let name = unicode(name);
     let plain = !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']);
-    let data = super::folder().filter(|_| plain).and_then(|folder| {
-        crate::fs::vfs::read_file_to_vec(&alloc::format!("{}/{}", folder, name)).ok()
-    });
+    let data = plain.then(|| super::package_file(&name)).flatten();
     let copy = data.map(|d| {
         let p = memory::allocate(d.len());
         if !p.is_null() {

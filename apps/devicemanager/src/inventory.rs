@@ -14,6 +14,8 @@ pub struct Device {
     pub binding: Binding,
     pub eject: Option<u8>,
     pub hardware: Option<model::Hardware>,
+    /// All identifiers of a PCI device, for Windows packages
+    pub board: Option<libinf::Hardware>,
     pub properties: Vec<(&'static str, String)>,
 }
 
@@ -31,6 +33,7 @@ impl Device {
             binding,
             eject: None,
             hardware: None,
+            board: None,
             properties: Vec::new(),
         }
     }
@@ -134,7 +137,11 @@ fn hardware(devices: &mut Vec<Device>) {
     for p in &pci {
         let address = format!("{:02x}:{:02x}.{}", p.bus, p.device, p.function);
         let role = pci_name(p.class);
-        let name = if let Some(product) = platform_details::product(p) {
+        let windows = sys::windows_driver_status([p.bus, p.device, p.function]);
+        let packaged = windows.as_ref().map(|w| &w[0]).filter(|n| !n.is_empty());
+        let name = if let Some(name) = packaged {
+            name.clone()
+        } else if let Some(product) = platform_details::product(p) {
             String::from(product)
         } else if p.driver.is_empty() {
             format!("{role} · {:04X}:{:04X}", p.vendor, p.product)
@@ -156,6 +163,12 @@ fn hardware(devices: &mut Vec<Device>) {
             location: [p.bus, p.device, p.function],
             id: [p.vendor, p.product],
             class: p.class,
+        });
+        d.board = Some(libinf::Hardware {
+            vendor: p.vendor,
+            device: p.product,
+            subsystem: p.subsystem,
+            revision: p.revision,
         });
         if d.binding.problem() {
             d.add(
@@ -188,7 +201,26 @@ fn hardware(devices: &mut Vec<Device>) {
                 d.add("INTx", value);
             }
         }
-        d.add(t("Driver", "Treiber"), p.driver.clone());
+        let foreign = p.driver.strip_prefix("Windows: ");
+        d.add(t("Driver", "Treiber"), foreign.unwrap_or(&p.driver));
+        if !p.driver.is_empty() {
+            d.add(
+                t("Driver type", "Treiberart"),
+                if foreign.is_some() {
+                    t("Windows driver", "Windows-Treiber")
+                } else {
+                    t("anyOS native", "anyOS-nativ")
+                },
+            );
+        }
+        if let Some([_, status]) = windows {
+            let status = match status.as_str() {
+                "starting" => t("Starting", "Startet").into(),
+                "running" => t("Running", "Läuft").into(),
+                _ => status,
+            };
+            d.add(t("Windows package", "Windows-Paket"), status);
+        }
         d.add(t("Device path", "Gerätepfad"), p.path.clone());
         devices.push(d);
     }

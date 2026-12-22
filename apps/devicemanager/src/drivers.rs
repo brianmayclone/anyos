@@ -181,6 +181,13 @@ impl Bundle {
         })
     }
 
+    /// Name from the manifest, or the file name of the driver
+    pub fn name(&self) -> &str {
+        let text = core::str::from_utf8(&self.info).unwrap_or("");
+        let name = text.lines().find_map(|l| l.strip_prefix("name="));
+        name.map(str::trim).unwrap_or(&self.exec)
+    }
+
     fn approved(&self) -> bool {
         // Pin both files. Changing a PCI match rule must invalidate approval too.
         let Ok(list) = read("/System/Drivers/approved.sha256", 256 * 1024) else {

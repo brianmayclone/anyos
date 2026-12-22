@@ -29,7 +29,7 @@ use self::alloc::string::String;
 
 /// Only numeric hardware descriptors may enter the public report. Never
 /// serialize display names, device paths, serial numbers or driver logs.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Hardware {
     Pci {
         location: [u8; 3],

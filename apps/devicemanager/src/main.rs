@@ -6,6 +6,8 @@ mod icons;
 mod inventory;
 mod model;
 mod online;
+mod install;
+mod windows;
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n;
@@ -65,6 +67,7 @@ struct Manager {
     copy: ui::IconButton,
     online: ui::IconButton,
     job: Option<online::Job>,
+    searching: bool,
     driver: ui::IconButton,
     eject: ui::IconButton,
     report: String,
@@ -148,6 +151,7 @@ impl Manager {
             copy,
             online,
             job: None,
+            searching: false,
             driver,
             eject,
             report: String::new(),
@@ -226,7 +230,7 @@ impl Manager {
             .set_system_icon("player-eject", ui::IconType::Outline, tc.text, 19);
         self.eject.set_visible(false);
         self.driver.set_visible(false);
-        self.driver.set_enabled(self.job.is_none());
+        self.driver.set_enabled(self.job.is_none() && !self.searching);
         let mut show_online = false;
         self.online
             .set_system_icon("world", ui::IconType::Outline, tc.text, 19);
@@ -240,12 +244,12 @@ impl Manager {
                 let d = &self.devices[*idx];
                 self.eject.set_visible(!self.read_only && d.eject.is_some());
                 if let Some(hw @ model::Hardware::Pci { .. }) = d.hardware.filter(|_| !self.read_only) {
-                    let remove = drivers::installed(hw);
+                    let remove = install::installed(hw);
                     if !remove && d.binding.problem() {
                         show_online = true;
                         self.online.set_enabled(self.job.is_none());
                     }
-                    if remove || d.binding.problem() {
+                    if remove || install::possible(hw) {
                         self.driver.set_visible(true);
                         self.driver.set_system_icon(
                             if remove { "trash" } else { "download" },
@@ -255,8 +259,8 @@ impl Manager {
                         );
                         self.driver.set_tooltip(if remove {
                             t(
-                                "Uninstall optional driver",
-                                "Optionalen Treiber deinstallieren",
+                                "Uninstall added driver",
+                                "Nachträglich installierten Treiber entfernen",
                             )
                         } else {
                             t(
@@ -340,6 +344,8 @@ impl Manager {
         self.caption.set_size(width, 24);
         if let Some(job) = &self.job {
             self.summary.set_text(job.status());
+        } else if self.searching {
+            self.summary.set_text(t("Searching folder…", "Ordner wird durchsucht…"));
         }
         self.picture.set_visible(class.is_some());
         if let Some(kind) = class {
@@ -561,9 +567,10 @@ fn main() {
     if !read_only {
         online::connect(&state);
         let s = state.clone();
-        driver.on_click(move |_| change(&s, false));
+        driver.on_click(move |_| install::start(&s));
+        install::connect(&state);
         let s = state.clone();
-        eject.on_click(move |_| change(&s, true));
+        eject.on_click(move |_| remove_disk(&s));
     }
     let s = state.clone();
     win.on_resize(move |_| {
@@ -615,125 +622,81 @@ fn message(text: &str) {
     ui::MessageBox::show(ui::MessageBoxType::Warning, text, None);
 }
 
-fn change(state: &Rc<RefCell<Manager>>, eject: bool) {
-    let (owner, key, name, hw, disk) = {
+/// A question with a cancel button. Returns the window, its place for more
+/// controls below the note, and the button that goes ahead.
+fn question(
+    owner: &ui::Window,
+    title: &str,
+    name: &str,
+    note: &str,
+    action: &str,
+    height: u32,
+) -> (ui::Window, ui::Button) {
+    let win = ui::Window::new(title, -1, -1, 520, height);
+    win.set_modal(owner);
+    let device = label(16, true);
+    device.set_text(name);
+    place(&device, 20, 18, 480, 28);
+    win.add(&device);
+    let info = label(13, false);
+    info.set_text(note);
+    info.set_text_color(ui::theme::colors().text_secondary);
+    place(&info, 20, 52, 480, 24);
+    win.add(&info);
+    let cancel = ui::Button::new(t("Cancel", "Abbrechen"));
+    let ok = ui::Button::new(action);
+    place(&cancel, 248, height - 54, 116, 32);
+    place(&ok, 374, height - 54, 126, 32);
+    win.add(&cancel);
+    win.add(&ok);
+    cancel.on_click(move |_| win.destroy());
+    (win, ok)
+}
+
+fn remove_disk(state: &Rc<RefCell<Manager>>) {
+    let (owner, key, name, id) = {
         let m = state.borrow();
         let Some(Node::Item(idx)) = m.nodes.get(m.tree.selected() as usize) else {
             return;
         };
         let d = &m.devices[*idx];
-        (m.win, d.key.clone(), d.name.clone(), d.hardware, d.eject)
+        let Some(id) = d.eject else { return };
+        (m.win, d.key.clone(), d.name.clone(), id)
     };
-    let mut bundle = None;
-    let (title, note, action) = if eject {
-        if disk.is_none() {
-            return;
-        }
-        (
-            t("Safely remove drive", "Laufwerk sicher entfernen"),
-            t(
-                "All volumes on this drive will be unmounted.",
-                "Alle Volumes auf diesem Laufwerk werden ausgehängt.",
-            ),
-            t("Eject", "Auswerfen"),
-        )
-    } else {
-        let Some(hw) = hw else { return };
-        let remove = drivers::installed(hw);
-        let Some(folder) = (if remove {
-            drivers::path(hw)
-        } else {
-            ui::FileDialog::open_folder()
-        }) else {
-            return;
-        };
-        match drivers::Bundle::load(folder.trim_end_matches('/'), hw) {
-            Ok(b) => bundle = Some((b, hw, remove)),
-            Err(e) => return message(e),
-        }
-        let note = t(
-            "Applies to matching devices after restart.",
-            "Gilt nach Neustart für alle passenden Geräte.",
-        );
-        if remove {
-            (
-                t(
-                    "Uninstall optional driver",
-                    "Optionalen Treiber deinstallieren",
-                ),
-                note,
-                t("Uninstall", "Deinstallieren"),
-            )
-        } else {
-            (
-                t("Install PCI driver", "PCI-Treiber installieren"),
-                t("Activates on matching devices when possible.",
-                  "Wird auf passenden Geräten möglichst sofort aktiviert."),
-                t("Install", "Installieren"),
-            )
-        }
-    };
-    let win = ui::Window::new(title, -1, -1, 456, 158);
-    win.set_modal(&owner);
-    let device = label(16, true);
-    device.set_text(&name);
-    place(&device, 20, 18, 416, 28);
-    win.add(&device);
-    let info = label(13, false);
-    info.set_text(note);
-    info.set_text_color(ui::theme::colors().text_secondary);
-    place(&info, 20, 54, 416, 24);
-    win.add(&info);
-    let cancel = ui::Button::new(t("Cancel", "Abbrechen"));
-    let ok = ui::Button::new(action);
-    place(&cancel, 184, 104, 116, 32);
-    place(&ok, 310, 104, 126, 32);
-    win.add(&cancel);
-    win.add(&ok);
-    cancel.on_click(move |_| win.destroy());
+    let (win, ok) = question(
+        &owner,
+        t("Safely remove drive", "Laufwerk sicher entfernen"),
+        &name,
+        t(
+            "All volumes on this drive will be unmounted.",
+            "Alle Volumes auf diesem Laufwerk werden ausgehängt.",
+        ),
+        t("Eject", "Auswerfen"),
+        158,
+    );
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
         let same = inventory::scan()
             .iter()
-            .any(|d| d.key == key && d.name == name && d.eject == disk);
-        let mut activation = None;
-        let result = if !same {
-            Err(t(
+            .any(|d| d.key == key && d.name == name && d.eject == Some(id));
+        let failed = if !same {
+            Some(t(
                 "Device changed. Refresh and retry.",
                 "Gerät geändert. Bitte aktualisieren.",
             ))
-        } else if let Some((b, hw, remove)) = &bundle {
-            b.apply(*hw, *remove).map(|_| {
-                if !remove {
-                    activation = drivers::activation_message(drivers::activate(*hw, None));
-                }
-            })
-        } else if let Some(id) = disk {
-            if anyos_std::sys::disk_eject(id as u32) == 0 {
-                Ok(())
-            } else {
-                Err(t(
-                    "Could not eject. Check open files.",
-                    "Auswerfen fehlgeschlagen. Offene Dateien prüfen.",
-                ))
-            }
+        } else if anyos_std::sys::disk_eject(id as u32) != 0 {
+            Some(t(
+                "Could not eject. Check open files.",
+                "Auswerfen fehlgeschlagen. Offene Dateien prüfen.",
+            ))
         } else {
-            return;
+            None
         };
         win.destroy();
         state.borrow_mut().populate(true);
-        if let Err(e) = result {
-            message(e);
-        } else if !eject {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Info,
-                activation.unwrap_or_else(|| t(
-                    "Active drivers remain loaded until restart.",
-                    "Aktive Treiber bleiben bis zum Neustart geladen.",
-                )),
-                None,
-            );
+        if let Some(text) = failed {
+            message(text);
         }
     });
 }

@@ -25,7 +25,26 @@ const LICENSE: &str = concat!(
     "WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING \n",
     "FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR \n",
     "OTHER DEALINGS IN THE SOFTWARE.\n\n",
-    "By clicking \"Agree\", you accept these terms and conditions.",
+    "By clicking \"Agree\", you accept these terms and conditions.\n\n",
+    "INCLUDED THIRD-PARTY SOFTWARE\n\n",
+    "Wi-Fi drivers for Realtek devices (rtw89)\n\n",
+    include_str!("../../../third_party/rtw89/LICENSE"),
+    "\n\nFirmware for Realtek Wi-Fi devices\n\n",
+    include_str!("../../../sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt"),
+    "\n\nFirmware for Intel Wi-Fi devices\n\n",
+    include_str!("../../../sysroot/System/Drivers/wifi/LICENCE.iwlwifi_firmware.txt"),
+    "\n\nWi-Fi security (wpa_core)\n\n",
+    include_str!("../../../libs/libwifi/LICENSE.wpa_core"),
+    "\n\n",
+    include_str!("../../../libs/libwifi/PATENTS.wpa_core"),
+    "\n\nACPI interpreter (uACPI)\n\n",
+    include_str!("../../../third_party/uacpi/LICENSE"),
+    "\n\nEncryption (BearSSL)\n\n",
+    include_str!("../../../third_party/bearssl/LICENSE.txt"),
+    "\n\nVideo codecs (FFmpeg)\n\n",
+    include_str!("../../../third_party/ffmpeg/COPYING.LGPLv2.1"),
+    "\n\nNTFS resize helper (NTFS-3G)\n\n",
+    include_str!("../../../third_party/ntfs-3g/COPYING"),
 );
 
 pub const STEPS: [(&str, &str); 6] = [
@@ -481,18 +500,23 @@ pub fn build() -> InstallerApp {
     heading(
         &mut captions,
         license,
-        "Software license",
-        "Read the terms and select Agree to continue.",
+        "Software licenses",
+        "The terms of anyOS and all included software, drivers and firmware.",
     );
     let agreement = ui::TextArea::new();
     agreement.set_position(INSET, 126);
-    agreement.set_size(INNER, 276);
+    agreement.set_size(INNER, 238);
     agreement.set_font_size(13);
     agreement.set_text(LICENSE);
     // TextArea follows the end of new text by default. Start at the agreement title.
     agreement.set_cursor(0);
     agreement.set_read_only(true);
     license.add(&agreement);
+    let accept = check(
+        license,
+        "I accept these licenses, including those of third-party software",
+        376,
+    );
 
     let destination = &pages[Page::Destination as usize];
     heading(
@@ -635,6 +659,7 @@ pub fn build() -> InstallerApp {
         review_action,
         review_hint,
         confirm,
+        accept,
         progress_bar,
         phase_label,
         status_label,

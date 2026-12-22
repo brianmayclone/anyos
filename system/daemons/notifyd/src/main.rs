@@ -20,6 +20,7 @@ mod framebuffer;
 #[path = "../../../compositor/shared/src/panel.rs"]
 mod panel;
 mod render;
+mod drivers;
 mod usb;
 
 use framebuffer::Framebuffer;
@@ -282,13 +283,29 @@ fn main() {
     // receives window replies and cannot wake on another app's request.
     anyos_std::i18n::init();
     let mut usb = usb::Monitor::default();
+    let mut drivers = drivers::Watch::new();
     let mut last_scan = None;
     let mut revision = None;
     let interval = anyos_std::sys::tick_hz().max(1);
+    let started = anyos_std::sys::uptime();
     loop {
         let now = anyos_std::sys::uptime();
         if last_scan.map_or(true, |last| now.wrapping_sub(last) >= interval) {
             last_scan = Some(now);
+            let de = anyos_std::i18n::lang().starts_with("de");
+            // Let the desktop appear first after a login.
+            let ready = now.wrapping_sub(started) >= 4 * interval;
+            for (head, text) in if ready { drivers.poll(de) } else { Vec::new() } {
+                let (mut title, mut msg) = ([0; 64], [0; 128]);
+                title[..head.len()].copy_from_slice(head.as_bytes());
+                let mut n = text.len().min(msg.len());
+                while !text.is_char_boundary(n) {
+                    n -= 1;
+                }
+                msg[..n].copy_from_slice(&text.as_bytes()[..n]);
+                let own = anyos_std::process::getpid();
+                enqueue(own, 5000, title, head.len(), msg, n, None);
+            }
             // On older kernels poll the small inventory directly. Otherwise
             // read it only after a change and once more to settle the group.
             let seq = anyos_std::sys::sysinfo(20, &mut []);

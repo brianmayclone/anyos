@@ -76,10 +76,7 @@ unsafe fn open(out: *mut u64, object: *const u8, status: *mut u64, write: bool) 
     let result = if write {
         Err(DENIED)
     } else {
-        super::folder()
-            .filter(|_| plain)
-            .and_then(|f| crate::fs::vfs::read_file_to_vec(&alloc::format!("{}/{}", f, name)).ok())
-            .ok_or(NOT_FOUND)
+        plain.then(|| super::package_file(name)).flatten().ok_or(NOT_FOUND)
     };
     let code = match result {
         Ok(data) => {

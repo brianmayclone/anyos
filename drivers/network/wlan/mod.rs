@@ -7,6 +7,7 @@
 mod softmac;
 
 use super::dma_domain::Remappers;
+use crate::drivers::hal;
 use crate::{
     arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping, pit},
     drivers::{firmware::File, network, pci},
@@ -471,6 +472,12 @@ pub(crate) fn inspect_installed(acpi: Option<&AcpiInfo>) {
     let units = Remappers::new(acpi).map(Remappers::into_owned);
     start_on(device, name, units);
 }
+/// The built-in driver was started for this device.
+pub(crate) fn uses(p: &pci::PciDevice) -> bool {
+    LOCATION.lock().as_ref().is_some_and(|l| {
+        (l.bus, l.device, l.function) == (p.bus, p.device, p.function)
+    })
+}
 /// Serve the device after a Windows driver gave it up.
 pub(crate) fn resume(device: &pci::PciDevice, units: Option<Remappers<'static>>) -> bool {
     let name = unsafe { wlan_supported(&describe(device)) };
@@ -486,9 +493,36 @@ fn start_on(device: pci::PciDevice, name: &'static CStr, units: Option<Remappers
         return status("DMA topology unavailable");
     };
     *UNITS.lock() = Some(units);
-    *LOCATION.lock() = Some(device);
+    *LOCATION.lock() = Some(device.clone());
+    hal::register_pci_binding(
+        alloc::boxed::Box::new(Bound(name.to_str().unwrap_or("WLAN"))),
+        device,
+    );
     if scheduler::spawn_worker(worker, 50, "wlan") == 0 {
         status("worker allocation failed");
+    }
+}
+
+/// Shows which driver serves the device.
+struct Bound(&'static str);
+impl hal::Driver for Bound {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn driver_type(&self) -> hal::DriverType {
+        hal::DriverType::Network
+    }
+    fn init(&mut self) -> Result<(), hal::DriverError> {
+        Ok(())
+    }
+    fn read(&self, _: usize, _: &mut [u8]) -> Result<usize, hal::DriverError> {
+        Err(hal::DriverError::NotSupported)
+    }
+    fn write(&self, _: usize, _: &[u8]) -> Result<usize, hal::DriverError> {
+        Err(hal::DriverError::NotSupported)
+    }
+    fn ioctl(&mut self, _: u32, _: u32) -> Result<u32, hal::DriverError> {
+        Err(hal::DriverError::NotSupported)
     }
 }
 
@@ -511,6 +545,9 @@ extern "C" fn worker() {
             break;
         }
         pause(1000);
+    }
+    if let Some(device) = LOCATION.lock().as_ref() {
+        hal::unregister_pci_binding(device);
     }
     scheduler::exit_current(0);
 }

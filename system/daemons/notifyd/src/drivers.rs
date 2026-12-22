@@ -1,0 +1,116 @@
+//! Tell the user when the system sets up a device with a driver package. Each
+//! package is announced once per device, not on every start.
+use alloc::{format, string::String, vec::Vec};
+use anyos_std::{fs, sys};
+
+/// Announced devices and packages, one per line
+const KNOWN: &str = "/System/Drivers/nt.known";
+
+/// A device with a package, and what became of its driver
+pub struct Entry {
+    pub key: String,
+    pub name: String,
+    pub status: String,
+}
+#[derive(Default)]
+pub struct Monitor {
+    known: Vec<String>,
+    /// Devices whose installation was announced but did not finish yet
+    begun: Vec<String>,
+}
+impl Monitor {
+    pub fn new(known: &str) -> Self {
+        Self { known: known.lines().map(String::from).collect(), begun: Vec::new() }
+    }
+    /// Next message as title and text. The caller asks until there is none.
+    pub fn next(&mut self, entries: &[Entry], german: bool) -> Option<(&'static str, String)> {
+        let t = |en, de| if german { de } else { en };
+        for e in entries {
+            let known = self.known.contains(&e.key);
+            let begun = self.begun.iter().position(|k| *k == e.key);
+            let title = match (e.status.as_str(), begun) {
+                _ if known => continue,
+                ("starting", Some(_)) => continue,
+                ("starting", None) => {
+                    self.begun.push(e.key.clone());
+                    t("Installing driver…", "Treiber wird installiert…")
+                }
+                (status, _) => {
+                    if let Some(i) = begun {
+                        self.begun.swap_remove(i);
+                    }
+                    self.known.push(e.key.clone());
+                    if status == "running" {
+                        t("Driver installed", "Treiber installiert")
+                    } else {
+                        t("Driver could not be started", "Treiber konnte nicht starten")
+                    }
+                }
+            };
+            return Some((title, e.name.clone()));
+        }
+        None
+    }
+    fn text(&self) -> String {
+        self.known.iter().flat_map(|k| [k.as_str(), "\n"]).collect()
+    }
+}
+
+pub struct Watch {
+    monitor: Monitor,
+    revision: u32,
+}
+impl Watch {
+    pub fn new() -> Self {
+        let known = fs::read_to_string(KNOWN).unwrap_or_default();
+        Self { monitor: Monitor::new(&known), revision: 0 }
+    }
+    pub fn poll(&mut self, german: bool) -> Vec<(&'static str, String)> {
+        let revision = sys::windows_driver_revision();
+        if revision == self.revision {
+            return Vec::new();
+        }
+        self.revision = revision;
+        let devices = sys::pci_devices().unwrap_or_default();
+        let entries: Vec<Entry> = devices
+            .iter()
+            .filter_map(|p| {
+                let [name, status] = sys::windows_driver_status([p.bus, p.device, p.function])?;
+                let id = format!("{:04X}:{:04X}", p.vendor, p.product);
+                let key = format!("{id} {name}");
+                Some(Entry { key, name: if name.is_empty() { id } else { name }, status })
+            })
+            .collect();
+        let messages: Vec<_> =
+            core::iter::from_fn(|| self.monitor.next(&entries, german)).collect();
+        if !messages.is_empty() {
+            let _ = fs::write_bytes(KNOWN, self.monitor.text().as_bytes());
+        }
+        messages
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn entry(status: &str) -> [Entry; 1] {
+        [Entry { key: "1:2 Card".into(), name: "Card".into(), status: status.into() }]
+    }
+    #[test]
+    fn announces_a_package_once() {
+        let mut m = Monitor::new("");
+        assert_eq!(m.next(&entry("starting"), false).unwrap().0, "Installing driver…");
+        assert_eq!(m.next(&entry("starting"), false), None);
+        assert_eq!(m.next(&entry("running"), true), Some(("Treiber installiert", "Card".into())));
+        assert_eq!(m.next(&entry("running"), false), None);
+        let mut later = Monitor::new(&m.text());
+        assert_eq!(later.next(&entry("starting"), false), None);
+        assert_eq!(later.next(&entry("running"), false), None);
+    }
+    #[test]
+    fn reports_a_failure() {
+        let mut m = Monitor::new("");
+        assert_eq!(m.next(&entry("bug check"), false).unwrap().0, "Driver could not be started");
+        assert_eq!(m.next(&entry("bug check"), false), None);
+    }
+}

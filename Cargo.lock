@@ -236,6 +236,7 @@ dependencies = [
  "corefs-fuse-proto",
  "hmac",
  "libgpu_abi",
+ "libinf",
  "libwifi",
  "libwxeui",
  "md-5",
@@ -1115,6 +1116,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libgpu",
+ "libinf",
  "libsvg_client",
 ]
 
@@ -1984,6 +1986,10 @@ dependencies = [
 
 [[package]]
 name = "libimage_client"
+version = "0.1.0"
+
+[[package]]
+name = "libinf"
 version = "0.1.0"
 
 [[package]]

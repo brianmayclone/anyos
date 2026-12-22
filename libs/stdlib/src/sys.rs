@@ -1195,6 +1195,31 @@ pub fn activate_pci_driver(id: [u16; 2], proof: Option<(&[u8], &[u8])>) -> i32 {
     syscall3(SYS_DEVIOCTL, 9, 0x0710, request.as_ptr() as u64) as i32
 }
 
+/// Start the Windows driver package that was installed for a PCI function.
+/// Requires UID 0 and CAP_DEVICE. Zero: started. -95: the device keeps its
+/// driver until the next start. -19: no package or device.
+pub fn start_windows_driver(at: [u8; 3]) -> i32 {
+    syscall3(SYS_DEVIOCTL, 9, 0x0711, at.as_ptr() as u64) as i32
+}
+/// Changes whenever a Windows driver changes its state. Requires CAP_DEVICE.
+pub fn windows_driver_revision() -> u32 {
+    syscall3(SYS_DEVIOCTL, 9, 0x0713, 0) as u32
+}
+/// Name of the device in its Windows driver package, which may be empty, and
+/// what became of the driver of this PCI function. Requires CAP_DEVICE.
+pub fn windows_driver_status(at: [u8; 3]) -> Option<[alloc::string::String; 2]> {
+    let mut text = [0u8; 512];
+    let mut request = [0u8; 16];
+    request[..3].copy_from_slice(&at);
+    request[4..8].copy_from_slice(&(text.len() as u32).to_le_bytes());
+    request[8..].copy_from_slice(&(text.as_mut_ptr() as u64).to_le_bytes());
+    let n = syscall3(SYS_DEVIOCTL, 9, 0x0712, request.as_ptr() as u64) as usize;
+    let text = text.get(..n).filter(|t| !t.is_empty())?;
+    let text = alloc::string::String::from_utf8_lossy(text);
+    let (name, status) = text.split_once('\n')?;
+    Some([name.into(), status.into()])
+}
+
 /// Query the kernel snapshot without touching PCI configuration space.
 pub fn pci_devices() -> Option<alloc::vec::Vec<PciDeviceInfo>> {
     let extended_count = sysinfo(17, &mut []);

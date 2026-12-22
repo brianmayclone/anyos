@@ -406,6 +406,16 @@ hardware, -13 for rejected authorization, -95 for a boot-only driver,
 live unload operation. Use `anyos_std::sys::activate_pci_driver` after
 the managed package has been committed.
 
+### Windows driver packages on x86-64
+
+These `devioctl(9, …)` commands require `CAP_DEVICE`.
+
+| Command | Argument | Result |
+| --- | --- | --- |
+| `0x0711` | Pointer to bus, device and function, one byte each | Starts the installed package. UID 0 only. 0 started, -95 at the next start, -19 no package or device |
+| `0x0712` | Pointer to 16 bytes: bus, device, function, 0, u32 size, u64 buffer | Length of the text: device name, line break, state. 0 without a package |
+| `0x0713` | 0 | Number that changes with every state change |
+
 ### Bluetooth on x86-64
 
 `devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command

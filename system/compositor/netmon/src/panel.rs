@@ -77,30 +77,63 @@ fn fitted(surface: &Surface, mut s: String, max: u32, font: u32, size: u16) -> S
     s
 }
 
-fn eth(s: &mut Surface, x: i32, y: i32, c: u32) {
-    s.draw_rounded_rect_aa(x, y, 15, 11, 2, c);
-    s.draw_rounded_rect_aa(x + 1, y + 1, 13, 9, 1, c);
-    s.fill_rect(x + 6, y + 11, 3, 2, c);
-    s.fill_rect(x + 3, y + 13, 9, 1, c);
+// Icons in sixteenths of a pixel around their centre
+fn square(v: i32) -> i32 {
+    v * v
 }
-
+/// Distance to a rectangle around the centre, squared
+fn beside(x: i32, y: i32, half_w: i32, half_h: i32) -> i32 {
+    square((x.abs() - half_w).max(0)) + square((y.abs() - half_h).max(0))
+}
+/// A monitor on its stand
+fn eth(s: &mut Surface, x: i32, y: i32, c: u32) {
+    s.shape(x, y, 10, c, |x, y| {
+        let screen = beside(x, y + 22, 88, 56);
+        (square(16)..=square(38)).contains(&screen)
+            || (x.abs() <= 20 && (72..=104).contains(&y))
+            || beside(x, y - 108, 48, 0) <= square(11)
+    });
+}
+fn padlock(s: &mut Surface, x: i32, y: i32, c: u32) {
+    s.shape(x, y, 9, c, |x, y| {
+        let shackle = (square(38)..=square(58)).contains(&(square(x) + square((-32 - y).max(0))));
+        beside(x, y - 40, 60, 36) <= square(24) || (shackle && y < 0 && y > -96)
+    });
+}
+fn gear(s: &mut Surface, x: i32, y: i32, c: u32) {
+    s.shape(x, y, 10, c, |x, y| {
+        let r = square(x) + square(y);
+        // Four bars through the centre make eight teeth.
+        let diagonal = |v: i32| v.abs() * 5 <= 26 * 7;
+        let tooth = x.abs() <= 26 || y.abs() <= 26 || diagonal(x + y) || diagonal(x - y);
+        r >= square(44) && (r <= square(96) || (tooth && r <= square(128)))
+    });
+}
+/// A radar screen: circle, sweep towards the upper right, and a target
+fn sonar(s: &mut Surface, x: i32, y: i32, c: u32) {
+    s.shape(x, y, 10, c, |x, y| {
+        let r = square(x) + square(y);
+        let ring = (square(108)..=square(128)).contains(&r);
+        let inner = (square(56)..=square(74)).contains(&r) && !(x > 0 && y < 0);
+        let sweep = x >= 0 && y <= 0 && (x + y).abs() <= 14 && r <= square(118);
+        ring || inner || sweep || r <= square(20)
+    });
+}
+/// Waves over a dot. `y` is the centre of the dot.
 fn signal(s: &mut Surface, x: i32, y: i32, c: u32, muted: u32, bars: u8) {
-    // Antialiased, filled ring segments with fixed-size edges.
-    for yy in 0i32..14 {
-        for xx in -8i32..=8 {
-            let r2 = xx * xx + yy * yy;
-            if xx.abs() > yy + 1 {
-                continue;
+    for n in 0..4u8 {
+        let color = if bars > n { c } else { muted };
+        s.shape(x, y, 14, color, |x, y| {
+            if n == 0 {
+                return square(x) + square(y) <= square(27);
             }
-            let n = match r2 {
-                0..=4 => 0,
-                16..=34 => 1,
-                60..=89 => 2,
-                121..=166 => 3,
-                _ => continue,
-            };
-            s.put_pixel(x + xx, y - yy, if bars > n { c } else { muted });
-        }
+            // Arcs of a quarter circle with round ends
+            let radius = 12 + 60 * n as i32;
+            let end = radius * 181 / 256;
+            let reach = square(x) + square(y);
+            (-y >= x.abs() && (square(radius - 16)..=square(radius + 16)).contains(&reach))
+                || square(x.abs() - end) + square(y + end) <= square(16)
+        });
     }
 }
 
@@ -252,23 +285,17 @@ impl Panel<'_> {
             .fill_circle_aa(x, 24, 4, if active { GREEN } else { p.off });
         let hot = self.m.hover == Action::Sonar;
         self.s
-            .fill_rounded_rect_aa(100, 12, 58, 24, 12, if hot { p.over } else { p.card });
-        self.text(110, 16, if hot { p.text } else { p.accent }, 0, 12, "Sonar");
+            .fill_rounded_rect_aa(134, 12, 24, 24, 12, if hot { p.over } else { p.card });
+        sonar(&mut self.s, 146, 24, if hot { p.text } else { p.dim });
         let gh = self.m.hover == Action::Gear;
         self.s
             .fill_rounded_rect_aa(164, 12, 24, 24, 12, if gh { p.over } else { p.card });
         let gc = if gh { p.text } else { p.dim };
-        self.s.fill_circle_aa(176, 24, 6, gc);
-        for i in 0..8 {
-            let a = i as f32 * core::f32::consts::FRAC_PI_4;
-            let (sn, cs) = (libm_sin(a), libm_sin(a + core::f32::consts::FRAC_PI_2));
-            self.s.fill_circle_aa(176 + (cs * 7.0) as i32, 24 + (sn * 7.0) as i32, 2, gc);
-        }
-        self.s.fill_circle_aa(176, 24, 2, p.card);
+        gear(&mut self.s, 176, 24, gc);
         self.card(46, 64, self.m.hover == Action::Lan);
         self.s
             .fill_circle_aa(48, 78, 19, if lan.up() { p.accent } else { p.off });
-        eth(&mut self.s, 41, 71, WHITE);
+        eth(&mut self.s, 48, 78, WHITE);
         self.text(78, 57, p.text, 1, 14, "Ethernet");
         let ip_text = ip(lan.ip);
         let status = if lan.via_wifi {
@@ -293,7 +320,7 @@ impl Panel<'_> {
         if !w.available {
             self.right(302, 129, p.dim, "Unavailable");
             self.card(159, 62, false);
-            signal(&mut self.s, 46, 196, p.dim, p.dim, 4);
+            signal(&mut self.s, 46, 195, p.dim, p.dim, 4);
             self.text(
                 70,
                 170,
@@ -391,8 +418,8 @@ impl Panel<'_> {
                 bars,
             );
             let name = fitted(&self.s, label(ap), 164, 0, 13);
-            self.text(62, y + 2, p.text, 0, 13, &name);
-            self.text(62, y + 20, p.dim, 0, 11, ap.security.label());
+            self.text(62, y + 4, p.text, 0, 13, &name);
+            self.text(62, y + 21, p.dim, 0, 11, ap.security.label());
             if selected {
                 self.right(289, y + 11, p.accent, "Joined");
             } else if w.known(ap) {
@@ -401,8 +428,7 @@ impl Panel<'_> {
                 ap.security,
                 net::WifiSecurity::Open | net::WifiSecurity::Owe
             ) {
-                self.s.draw_rounded_rect_aa(278, y + 12, 8, 9, 4, p.dim);
-                self.s.fill_rounded_rect_aa(276, y + 17, 12, 9, 2, p.dim);
+                padlock(&mut self.s, 282, y + 19, p.dim);
             }
         }
         if !w.message.is_empty() {
@@ -432,7 +458,7 @@ impl Panel<'_> {
         self.header("Wi-Fi");
         self.card(50, 62, false);
         self.s.fill_circle_aa(46, 81, 18, self.p.accent);
-        signal(&mut self.s, 46, 87, WHITE, WHITE, 4);
+        signal(&mut self.s, 46, 86, WHITE, WHITE, 4);
         self.text(
             76,
             60,
@@ -517,11 +543,4 @@ pub(super) fn draw(win: &Popup, m: &Menu) {
             View::Prompt { ap, .. } | View::Details(ap) => t.network(ap),
         }
     }
-}
-
-fn libm_sin(x: f32) -> f32 {
-    let x = x - core::f32::consts::TAU * ((x / core::f32::consts::TAU) as i32 as f32);
-    let x = if x > core::f32::consts::PI { x - core::f32::consts::TAU } else { x };
-    let x2 = x * x;
-    x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0)))
 }

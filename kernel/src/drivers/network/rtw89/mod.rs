@@ -47,6 +47,9 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>)
     else {
         return;
     };
+    if crate::drivers::nt::claims(&dev) {
+        return;
+    }
     let Some(image) = File::open(FIRMWARE).and_then(|f| f.contents(FIRMWARE_LIMIT)) else {
         STATUS.lock().0 = "firmware missing or unreadable, radio inactive";
         crate::serial_println!("RTL8852BE: firmware missing or unreadable, radio inactive");

@@ -797,6 +797,7 @@ fn publish(adapter: &'static Adapter, at: Address) -> Result<bool, &'static str>
         label,
     });
     storage::set_disk_sector_count(disk, sectors);
+    super::running();
     crate::serial_println!("NT driver: disk {} ready, {} MiB", disk, sectors >> 11);
     // Reading the partition table needs this thread to keep serving.
     PUBLISHED.lock().push(disk);

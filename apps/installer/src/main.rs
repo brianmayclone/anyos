@@ -259,7 +259,7 @@ impl InstallerApp {
         self.show_log.set_visible(step == Page::Install);
         match step {
             Page::Welcome => self.set_action("Continue", true, false),
-            Page::License => self.set_action("Agree", true, false),
+            Page::License => self.set_action("Agree", self.accept.get_state() != 0, false),
             Page::Destination => self.render_disks(),
             Page::Account => {
                 self.validate_password();
@@ -373,7 +373,7 @@ impl InstallerApp {
                 self.selected_disk = None;
                 self.show(if self.has_upgrades { Page::Choice } else { Page::License });
             },
-            Page::License => {
+            Page::License if self.accept.get_state() != 0 => {
                 self.license_accepted = true;
                 let old = self.target().cloned();
                 self.disks = if self.upgrade_mode { helpers::detect_upgrades() } else { helpers::detect_disks() };
@@ -594,6 +594,10 @@ fn main() {
             a.corefs.set_state(0);
             a.render_disks();
         }
+    });
+    a.accept.on_checked_changed(|_| {
+        let a = app();
+        a.set_action("Agree", a.accept.get_state() != 0, false);
     });
     a.confirm
         .on_checked_changed(|_| app().update_confirmation());
