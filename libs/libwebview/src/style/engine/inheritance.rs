@@ -9,6 +9,10 @@ fn resolve_line_height(style: &mut ComputedStyle) {
 // ---------------------------------------------------------------------------
 
 fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
+    // Script-created descendants can precede their parent in arena order.
+    if child.inherit_position {
+        child.position = parent.position;
+    }
     if set & SET_COLOR == 0 {
         child.color = parent.color;
     }

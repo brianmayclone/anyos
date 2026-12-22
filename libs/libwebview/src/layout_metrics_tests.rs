@@ -2373,3 +2373,45 @@ fn new_markup_in_the_styled_prefix_gets_its_styles_immediately() {
     view.execute_js(&[String::from("document.getElementById('mount').innerHTML = '<div id=new></div>';")]);
     assert_eq!(rect(&view, "new"), (0, 0, 40, 12));
 }
+
+#[test]
+fn carousel_control_percentage_margin_overrides_calc_and_tracks_inline_size() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"
+        <style>
+          body {margin:0}
+          #track {position:relative;width:320px;height:120px}
+          #prev {position:absolute;top:0;left:0;display:flex;width:24px;height:24px;
+                 margin-top:calc(25% - 5px);margin-top:12.5%}
+          #next {position:absolute;top:0;right:0;width:24px;height:24px;margin:12.5% 5%}
+        </style>
+        <div id="track"><div id="prev"></div><div id="next"></div></div>
+    "#);
+    assert_eq!(rect(&view, "prev"), (0, 40, 24, 24));
+    assert_eq!(rect(&view, "next"), (280, 40, 24, 24));
+}
+
+#[test]
+fn explicit_position_inheritance_in_a_script_built_subtree_respects_cascade() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"
+        <style>
+          body {margin:0}
+          .tray {position:relative;width:320px}
+          .strip {height:140px}
+          .pager {position:absolute;top:0;position:inherit;height:24px;margin-top:12px}
+          .override {position:absolute;top:10px}
+        </style><body></body>
+    "#);
+    view.execute_js(&[String::from(r#"
+        const pager = document.createElement('div'), override = document.createElement('div');
+        const strip = document.createElement('div'), tray = document.createElement('div');
+        strip.className = 'strip'; tray.className = 'tray';
+        pager.id = 'pager'; pager.className = 'pager';
+        override.id = 'override'; override.className = 'pager override';
+        tray.appendChild(strip); tray.appendChild(pager); tray.appendChild(override);
+        document.body.appendChild(tray);
+    "#)]);
+    assert_eq!(rect(&view, "pager").1, 152);
+    assert_eq!(rect(&view, "override").1, 22);
+}

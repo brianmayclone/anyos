@@ -58,6 +58,7 @@ pub(super) fn default_style() -> ComputedStyle {
         list_style_position: ListStylePosition::Outside,
         white_space: WhiteSpace::Normal,
         position: Position::Static,
+        inherit_position: false,
         top: None,
         top_calc: None,
         right_offset: None,

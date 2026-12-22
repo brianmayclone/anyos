@@ -1,6 +1,16 @@
 // Declaration application
 // ---------------------------------------------------------------------------
 
+// A plain percentage has no absolute term. Keep it unresolved until
+// layout knows the containing block's inline size, also for block margins.
+fn relative_margin(value: &CssValue) -> Option<(i32, i32)> {
+    match value {
+        CssValue::Percentage(pct) => Some((0, *pct)),
+        CssValue::Calc(px, pct) => Some((*px, *pct)),
+        _ => None,
+    }
+}
+
 fn apply_inset_side(
     value: &CssValue,
     offset: &mut Option<i32>,
@@ -528,7 +538,7 @@ pub fn apply_declaration(
                 style.margin_right_calc = Option::None;
                 style.margin_bottom_calc = Option::None;
                 style.margin_left_calc = Option::None;
-            } else if let CssValue::Calc(px, pct) = decl.value {
+            } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 let calc = Some((px, pct));
                 style.margin_top = 0;
                 style.margin_right = 0;
@@ -562,7 +572,7 @@ pub fn apply_declaration(
                 style.margin_top = 0;
                 style.margin_top_auto = true;
                 style.margin_top_calc = Option::None;
-            } else if let CssValue::Calc(px, pct) = decl.value {
+            } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_top = 0;
                 style.margin_top_calc = Some((px, pct));
                 style.margin_top_auto = false;
@@ -577,7 +587,7 @@ pub fn apply_declaration(
                 style.margin_right = 0;
                 style.margin_right_auto = true;
                 style.margin_right_calc = Option::None;
-            } else if let CssValue::Calc(px, pct) = decl.value {
+            } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_right = 0;
                 style.margin_right_calc = Some((px, pct));
                 style.margin_right_auto = false;
@@ -592,7 +602,7 @@ pub fn apply_declaration(
                 style.margin_bottom = 0;
                 style.margin_bottom_auto = true;
                 style.margin_bottom_calc = Option::None;
-            } else if let CssValue::Calc(px, pct) = decl.value {
+            } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_bottom = 0;
                 style.margin_bottom_calc = Some((px, pct));
                 style.margin_bottom_auto = false;
@@ -607,7 +617,7 @@ pub fn apply_declaration(
                 style.margin_left = 0;
                 style.margin_left_auto = true;
                 style.margin_left_calc = Option::None;
-            } else if let CssValue::Calc(px, pct) = decl.value {
+            } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_left = 0;
                 style.margin_left_calc = Some((px, pct));
                 style.margin_left_auto = false;
@@ -810,15 +820,19 @@ pub fn apply_declaration(
             }
         }
         Property::Position => {
-            if let CssValue::Keyword(ref kw) = decl.value {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.inherit_position = true;
+                style.position = parent_style.map_or(Position::Static, |parent| parent.position);
+            } else if let CssValue::Keyword(ref kw) = decl.value {
                 style.position = match kw.as_str() {
-                    "static" => Position::Static,
+                    "static" | "unset" | "initial" => Position::Static,
                     "relative" => Position::Relative,
                     "absolute" => Position::Absolute,
                     "fixed" => Position::Fixed,
                     "sticky" => Position::Sticky,
-                    _ => style.position,
+                    _ => return,
                 };
+                style.inherit_position = false;
             }
         }
         Property::Top => {
@@ -2482,7 +2496,7 @@ pub fn apply_declaration(
                 style.margin_right_auto = true;
                 style.margin_left_calc = Option::None;
                 style.margin_right_calc = Option::None;
-            } else if let CssValue::Calc(px, pct) = decl.value {
+            } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 let calc = Some((px, pct));
                 style.margin_left = 0;
                 style.margin_right = 0;
@@ -2505,7 +2519,7 @@ pub fn apply_declaration(
                 style.margin_bottom_auto = true;
                 style.margin_top_calc = Option::None;
                 style.margin_bottom_calc = Option::None;
-            } else if let CssValue::Calc(px, pct) = decl.value {
+            } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 let calc = Some((px, pct));
                 style.margin_top = 0;
                 style.margin_bottom = 0;

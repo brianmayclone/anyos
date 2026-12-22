@@ -660,6 +660,7 @@ pub struct ComputedStyle {
     pub list_style_position: ListStylePosition,
     pub white_space: WhiteSpace,
     pub position: Position,
+    pub inherit_position: bool,
     pub top: Option<i32>,
     pub top_calc: Option<(i32, i32)>,
     pub right_offset: Option<i32>,
