@@ -136,13 +136,8 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
                             }
                         }
 
-                        let cfg = stack.config();
                         // Use the actual destination IP from the packet (handles loopback correctly).
-                        let local_ip = if seg.dst_ip.0[0] == 127 {
-                            seg.dst_ip
-                        } else {
-                            cfg.ip
-                        };
+                        let local_ip = crate::net::ipv4::answer_from(stack, seg.src_ip, seg.dst_ip);
                         let mut new_slot = None;
                         for (i, slot) in table.iter_mut().enumerate() {
                             if slot.is_none() {

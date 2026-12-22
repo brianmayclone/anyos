@@ -14,6 +14,7 @@ pub mod icmpv6;
 pub mod interfaces;
 pub mod ipv4;
 pub mod ipv6;
+pub(crate) mod links;
 pub mod namespace;
 pub mod ndp;
 pub mod osfp;
@@ -147,6 +148,9 @@ pub(crate) fn select_physical_link(mac: [u8; 6], wifi: bool) {
     let mut cfg = NET_CONFIG.lock();
     changes::ipv4(&cfg, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
     changes::ipv6(&cfg, Ipv6Addr::UNSPECIFIED, 64);
+    // Both adapters keep their addresses, so their connections go on.
+    let adopted = links::promote(mac);
+    links::demote(&cfg, arp::take());
     *cfg = NetConfig::new();
     cfg.mac = MacAddr(mac);
     if mac != [0; 6] {
@@ -156,10 +160,26 @@ pub(crate) fn select_physical_link(mac: [u8; 6], wifi: bool) {
     ndp::clear();
     forward::clear();
     PHYSICAL_WIFI.store(wifi, Ordering::Release);
-    PHYSICAL_GENERATION.fetch_add(1, Ordering::Release);
-    if let Some(profile) = interfaces::primary_profile(wifi) {
-        apply_profile(&mut cfg, &profile);
+    PHYSICAL_GENERATION.store(links::next_generation(), Ordering::Release);
+    if let Some((old, neighbors)) = adopted.filter(|(old, _)| old.ip != Ipv4Addr::ZERO) {
+        changes::ipv4(&cfg, old.ip, old.mask);
+        (cfg.ip, cfg.mask, cfg.gateway, cfg.dns) = (old.ip, old.mask, old.gateway, old.dns);
+        arp::restore(neighbors);
+    } else {
+        apply_profile(&mut cfg, &current_profile(mac, wifi));
     }
+}
+
+fn preferred_name() -> alloc::string::String {
+    current_profile(config().mac.0, physical_wifi()).name
+}
+/// Settings of the preferred adapter
+fn current_profile(mac: [u8; 6], wifi: bool) -> interfaces::IfaceConfig {
+    #[cfg(target_arch = "x86_64")]
+    let name = crate::drivers::network::interface_name(mac, wifi);
+    #[cfg(not(target_arch = "x86_64"))]
+    let name = { let _ = (mac, wifi); "eth0" };
+    interfaces::profile(&name)
 }
 
 fn apply_profile(cfg: &mut NetConfig, profile: &interfaces::IfaceConfig) {
@@ -181,19 +201,21 @@ fn apply_profile(cfg: &mut NetConfig, profile: &interfaces::IfaceConfig) {
 
 pub(crate) fn apply_primary_profile() {
     let mut cfg = NET_CONFIG.lock();
-    if let Some(profile) = interfaces::primary_profile(physical_wifi()) {
-        apply_profile(&mut cfg, &profile);
-    }
+    let profile = current_profile(cfg.mac.0, physical_wifi());
+    apply_profile(&mut cfg, &profile);
 }
 
 /// Reapply the persistent static profile if the caller still refers to the
 /// selected physical link. Keep identity validation and configuration commit
 /// under the same lock as a link switch.
 pub(crate) fn reapply_static_profile(expected_generation: u64) -> bool {
+    if let Some(name) = links::name(expected_generation) {
+        let p = interfaces::profile(&name);
+        return p.method == interfaces::IfaceMethod::Static
+            && links::apply(expected_generation, p.address, p.netmask, p.gateway, p.dns);
+    }
     let mut cfg = NET_CONFIG.lock();
-    let Some(profile) = interfaces::primary_profile(physical_wifi()) else {
-        return false;
-    };
+    let profile = current_profile(cfg.mac.0, physical_wifi());
     apply_static_profile_if_current(
         &mut cfg,
         &profile,
@@ -245,15 +267,11 @@ mod profile_tests {
     }
 }
 
-pub(crate) fn physical_snapshot() -> (MacAddr, u64) {
-    let cfg = NET_CONFIG.lock();
-    (cfg.mac, physical_generation())
-}
-
 pub(crate) fn apply_dhcp(result: &dhcp::DhcpResult) -> bool {
     let mut cfg = NET_CONFIG.lock();
     if result.generation != physical_generation() {
-        return false;
+        drop(cfg);
+        return links::apply(result.generation, result.ip, result.mask, result.gateway, result.dns);
     }
     changes::ipv4(&cfg, result.ip, result.mask);
     cfg.ip = result.ip;

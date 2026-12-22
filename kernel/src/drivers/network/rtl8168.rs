@@ -256,7 +256,7 @@ fn rtl_irq_handler(_irq: u8) {
         return;
     }
     unsafe { mmio_write16(base, REG_ISR, status) };
-    if status & (INT_ROK | INT_RDU) as u16 != 0 && super::is_primary_driver(DRIVER_NAME) {
+    if status & (INT_ROK | INT_RDU) as u16 != 0 && super::serves(DRIVER_NAME) {
         crate::net::poll_primary_rx();
     }
 }

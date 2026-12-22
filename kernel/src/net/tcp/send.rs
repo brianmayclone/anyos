@@ -165,7 +165,7 @@ pub(crate) fn send_probe_syn(
     segment[13] = SYN;
     segment[14..16].copy_from_slice(&window.to_be_bytes());
     segment[TCP_HEADER_LEN..tcp_len].copy_from_slice(opts);
-    let local_ip = stack.config().ip;
+    let local_ip = crate::net::ipv4::source(stack, remote_ip);
     tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], SYN)
 }
 
@@ -199,7 +199,7 @@ fn tcp_checksum_and_send(
     if flags & RST != 0 {
         stack.resets_sent.fetch_add(1, Ordering::Relaxed);
     }
-    crate::net::ipv4::send_ipv4_in(stack, remote_ip, crate::net::ipv4::PROTO_TCP, segment)
+    crate::net::ipv4::send_ipv4_from(stack, local_ip, remote_ip, crate::net::ipv4::PROTO_TCP, segment)
 }
 
 // ── IPv6 segment construction ──────────────────────────────────────

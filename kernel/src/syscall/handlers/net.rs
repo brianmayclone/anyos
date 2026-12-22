@@ -52,7 +52,7 @@ pub(crate) fn net_config_needs_root(cmd: u32) -> bool {
 
 /// `SYS_NET_CONFIG` commands for root or the active desktop user.
 pub(crate) fn net_config_needs_desktop_user(cmd: u32) -> bool {
-    matches!(cmd, 2 | 3)
+    matches!(cmd, 2 | 3 | 38)
 }
 
 /// Radio and adapter switches (WiFi connect/disconnect, NIC on/off) are
@@ -118,6 +118,50 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
                 return u32::MAX;
             }
             0
+        }
+        // All adapters, 96 bytes each: config as above, then preferred,
+        // static, enabled, length and text of the interface and driver names.
+        37 => {
+            if isolated { return 0; }
+            crate::drivers::network::balance();
+            let mut out = alloc::vec::Vec::new();
+            for a in crate::drivers::network::adapters().into_iter().take(8) {
+                let (cfg, generation) = if a.preferred {
+                    let (cfg, _, generation) = crate::net::physical_config_identity();
+                    (cfg, generation)
+                } else {
+                    match crate::net::links::state(a.mac) { Some(s) => s, None => continue }
+                };
+                let mut row = [0u8; 96];
+                row[..4].copy_from_slice(&cfg.ip.0);
+                row[4..8].copy_from_slice(&cfg.mask.0);
+                row[8..12].copy_from_slice(&cfg.gateway.0);
+                row[12..16].copy_from_slice(&cfg.dns.0);
+                row[16..22].copy_from_slice(&a.mac);
+                row[22] = a.link.into();
+                row[23] = a.wifi.into();
+                row[24..32].copy_from_slice(&generation.to_le_bytes());
+                row[32] = a.preferred.into();
+                row[33] = (crate::net::interfaces::profile(&a.name).method
+                    == crate::net::interfaces::IfaceMethod::Static).into();
+                row[34] = a.enabled.into();
+                for (at, room, text) in [(35, 12, &a.name), (48, 47, &a.driver)] {
+                    let n = text.len().min(room);
+                    row[at] = n as u8;
+                    row[at + 1..at + 1 + n].copy_from_slice(&text.as_bytes()[..n]);
+                }
+                out.extend_from_slice(&row);
+            }
+            if !out.is_empty() && !copy_to_user_bytes(buf_ptr, &out, 8 * 96) {
+                return u32::MAX;
+            }
+            (out.len() / 96) as u32
+        }
+        // Switch one adapter on or off: hardware address and state.
+        38 => {
+            let Some(raw) = copy_user_bytes(buf_ptr, 7, 7) else { return u32::MAX };
+            let mac = raw[..6].try_into().unwrap();
+            if crate::drivers::network::set_adapter_enabled(mac, raw[6] != 0) { 0 } else { u32::MAX }
         }
         // Reapply the selected static profile for the observed physical generation.
         35 => {
@@ -625,11 +669,14 @@ pub fn sys_net_dhcp(buf_ptr: u64) -> u32 {
 
 fn sys_net_dhcp_inner(buf_ptr: u64, generation: Option<u64>) -> u32 {
     if crate::net::namespace::current().id() != 0 { return u32::MAX; }
-    if !crate::drivers::network::is_available() {
-        return 1;
-    }
-    if !crate::drivers::network::is_enabled() {
-        return 2;
+    // Another adapter than the preferred one has its own state.
+    if generation.is_none_or(|g| g == crate::net::physical_generation()) {
+        if !crate::drivers::network::is_available() {
+            return 1;
+        }
+        if !crate::drivers::network::is_enabled() {
+            return 2;
+        }
     }
     match crate::net::dhcp::discover(generation) {
         Ok(result) => {

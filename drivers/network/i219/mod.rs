@@ -131,9 +131,7 @@ fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
     }
     let mut nic = Controller::new(bus, rx, tx)?;
     nic.start()?;
-    if !super::register_wired_if_absent(Box::new(nic)) {
-        return Err("primary NIC already installed");
-    }
+    super::register(Box::new(nic));
     *BOUND.lock() = Some((bdf, p.device_id));
     Ok(())
 }
@@ -142,7 +140,7 @@ pub fn init(acpi: Option<&AcpiInfo>) -> bool {
     let Some(p) = pci::devices().into_iter().find(matches) else {
         return false;
     };
-    if super::is_available() || BOUND.lock().is_some() {
+    if BOUND.lock().is_some() {
         return false;
     }
     match attach(&p, acpi) {
@@ -159,7 +157,7 @@ pub fn init(acpi: Option<&AcpiInfo>) -> bool {
 pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     if !matches(p)
         || *BOUND.lock() != Some(((p.bus, p.device, p.function), p.device_id))
-        || !super::is_primary_driver("i219")
+        || !super::serves("i219")
     {
         return None;
     }

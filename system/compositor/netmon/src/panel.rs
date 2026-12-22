@@ -140,8 +140,8 @@ fn signal(s: &mut Surface, x: i32, y: i32, c: u32, muted: u32, bars: u8) {
 pub(super) fn icon_state(m: &Menu) -> (crate::status::Link, u32) {
     let link = crate::status::select(
         m.wifi.available && m.wifi.status.connected,
-        m.lan.via_wifi,
-        if m.lan.via_wifi { m.lan.link_up } else { m.lan.up() },
+        m.via_wifi,
+        m.via_wifi || m.lans.iter().any(crate::up),
     );
     (link, palette(m.light).text)
 }
@@ -236,14 +236,14 @@ impl Panel<'_> {
         self.right(290, y, self.p.text, value);
     }
 
-    fn ethernet(&mut self) {
-        let info = &self.m.lan;
-        self.header("Ethernet");
+    fn ethernet(&mut self, info: &net::Adapter) {
+        let many = self.m.lans.len() > 1;
+        self.header(if many { &info.name } else { "Ethernet" });
         self.card(48, 132, false);
         for (i, (k, v)) in [
             ("IP address", ip(info.ip)),
             ("Subnet mask", ip(info.mask)),
-            ("Router", ip(info.gw)),
+            ("Router", ip(info.gateway)),
             ("DNS server", ip(info.dns)),
             ("MAC address", mac(info.mac)),
         ]
@@ -264,7 +264,7 @@ impl Panel<'_> {
             Action::Renew,
             title,
             true,
-            self.m.dhcp.is_none() && info.up(),
+            self.m.dhcp.is_none() && crate::up(info),
         );
         if self.m.dhcp.is_none() {
             self.right(302, 199, self.p.dim, self.m.renewal);
@@ -274,7 +274,6 @@ impl Panel<'_> {
     fn list(&mut self) {
         let w = &self.m.wifi;
         let p = self.p;
-        let lan = &self.m.lan;
         self.title(18, 14, "Network");
         let active = icon_state(self.m).0 != crate::status::Link::Offline;
         let state = if active { "Connected" } else { "Offline" };
@@ -292,30 +291,45 @@ impl Panel<'_> {
             .fill_rounded_rect_aa(164, 12, 24, 24, 12, if gh { p.over } else { p.card });
         let gc = if gh { p.text } else { p.dim };
         gear(&mut self.s, 176, 24, gc);
-        self.card(46, 64, self.m.hover == Action::Lan);
+        if self.m.lans.is_empty() {
+            self.wired(46, "Ethernet", None, 0);
+        }
+        for (row, lan) in self.m.lans.iter().enumerate() {
+            let name = match self.m.lans.len() {
+                1 => String::from("Ethernet"),
+                _ => format!("Ethernet {}", row + 1),
+            };
+            self.wired(46 + row as i32 * crate::LAN_H, &name, Some(lan), row);
+        }
+    }
+    fn wired(&mut self, y: i32, name: &str, lan: Option<&net::Adapter>, row: usize) {
+        let p = self.p;
+        self.card(y, 64, self.m.hover == Action::Lan(row) && lan.is_some());
+        let up = lan.is_some_and(crate::up);
         self.s
-            .fill_circle_aa(48, 78, 19, if lan.up() { p.accent } else { p.off });
-        eth(&mut self.s, 48, 78, WHITE);
-        self.text(78, 57, p.text, 1, 14, "Ethernet");
+            .fill_circle_aa(48, y + 32, 19, if up { p.accent } else { p.off });
+        eth(&mut self.s, 48, y + 32, WHITE);
+        self.text(78, y + 11, p.text, 1, 14, name);
+        let Some(lan) = lan else { return self.hint(78, y + 33, "No adapter") };
         let ip_text = ip(lan.ip);
-        let status = if lan.via_wifi {
-            "Wi-Fi in use"
-        } else if !lan.nic_available {
-            "No adapter"
-        } else if !lan.nic_enabled {
+        let status = if !lan.enabled {
             "Off"
-        } else if !lan.link_up {
+        } else if !lan.link {
             "Cable disconnected"
         } else if lan.ip == [0; 4] {
             "Waiting for IP address"
         } else {
             &ip_text
         };
-        self.hint(78, 79, status);
-        if lan.nic_available {
-            self.text(222, 66, p.dim, 0, 18, "›");
-            self.toggle(67, lan.nic_enabled);
-        }
+        self.hint(78, y + 33, status);
+        self.text(222, y + 20, p.dim, 0, 18, "›");
+        self.toggle(y + 21, lan.enabled);
+    }
+
+    /// Drawn as if there were one wired adapter above
+    fn wireless(&mut self) {
+        let w = &self.m.wifi;
+        let p = self.p;
         self.title(18, 126, "Wi-Fi");
         if !w.available {
             self.right(302, 129, p.dim, "Unavailable");
@@ -535,11 +549,15 @@ pub(super) fn draw(win: &Popup, m: &Menu) {
     t.s.fill(0);
     t.s.fill_rounded_rect_aa(0, 0, win.width, win.height, 14, t.p.bg);
     t.s.draw_rounded_rect_aa(0, 0, win.width, win.height, 14, t.p.line);
-    if m.details {
-        t.ethernet();
+    if let Some(info) = m.detail() {
+        t.ethernet(info);
     } else {
         match &m.wifi.view {
-            View::List => t.list(),
+            View::List => {
+                t.list();
+                let below = t.s.below(m.extra());
+                Panel { s: below, p: t.p, m }.wireless();
+            }
             View::Prompt { ap, .. } | View::Details(ap) => t.network(ap),
         }
     }

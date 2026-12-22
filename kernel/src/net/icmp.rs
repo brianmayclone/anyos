@@ -224,7 +224,7 @@ pub fn trace_probe(
         id
     };
 
-    let packet = trace_packet(stack.config().ip, target, proto, id, seq, dport, isn);
+    let packet = trace_packet(super::ipv4::source(stack, target), target, proto, id, seq, dport, isn);
     let ip_proto = match proto {
         TraceProto::Icmp => super::ipv4::PROTO_ICMP,
         TraceProto::Udp => super::ipv4::PROTO_UDP,
@@ -232,7 +232,7 @@ pub fn trace_probe(
     };
 
     let start = crate::arch::hal::timer_current_ticks();
-    let result = if !super::ipv4::send_ipv4_with_ttl(stack, target, ip_proto, &packet, Some(ttl)) {
+    let result = if !super::ipv4::send_ipv4_with_ttl(stack, None, target, ip_proto, &packet, Some(ttl)) {
         Err(TraceError::Failed)
     } else {
         loop {
@@ -441,7 +441,8 @@ pub fn handle_icmp(stack: &super::namespace::NetworkNamespace, pkt: &Ipv4Packet<
             reply[2] = (cksum >> 8) as u8;
             reply[3] = (cksum & 0xFF) as u8;
 
-            super::ipv4::send_ipv4_in(stack, pkt.src, super::ipv4::PROTO_ICMP, &reply);
+            let own = super::ipv4::answer_from(stack, pkt.src, pkt.dst);
+            super::ipv4::send_ipv4_from(stack, own, pkt.src, super::ipv4::PROTO_ICMP, &reply);
         }
         ICMP_ECHO_REPLY => {
             let id = u16::from_be_bytes([data[4], data[5]]);

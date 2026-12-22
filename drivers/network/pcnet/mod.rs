@@ -235,7 +235,7 @@ impl Drop for Adapter {
 }
 
 pub fn probe(dev: &PciDevice) -> Option<Box<dyn Driver>> {
-    if super::is_available() || dev.class_code != 2 || dev.subclass != 0 || dev.bars[0] & 3 != 1 {
+    if dev.class_code != 2 || dev.subclass != 0 || dev.bars[0] & 3 != 1 {
         return None;
     }
     let io = u16::try_from(dev.bars[0] & !3).ok()?;
@@ -286,8 +286,6 @@ pub fn probe(dev: &PciDevice) -> Option<Box<dyn Driver>> {
         mac[4],
         mac[5]
     );
-    if !super::register_wired_if_absent(adapter) {
-        return None;
-    }
+    super::register(adapter);
     super::create_hal_driver(NAME)
 }

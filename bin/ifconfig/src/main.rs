@@ -104,6 +104,8 @@ fn main() {
                 );
             }
         }
+        let name = filter.as_ref().and_then(|(b, n)| core::str::from_utf8(&b[..*n]).ok());
+        printed |= print_others(name);
         if !printed {
             if let Some((ref fbuf, flen)) = filter {
                 let fstr = core::str::from_utf8(&fbuf[..flen]).unwrap_or("");
@@ -133,6 +135,23 @@ fn main() {
     } else {
         anyos_std::println!("ifconfig: no network interfaces found");
     }
+}
+
+/// Adapters beside the preferred one, which work at the same time
+fn print_others(filter: Option<&str>) -> bool {
+    let mut printed = false;
+    for a in anyos_std::net::adapters() {
+        if a.preferred || filter.is_some_and(|f| f != a.name) {
+            continue;
+        }
+        anyos_std::println!("");
+        print_physical(
+            &a.name, &a.driver, a.fixed.into(), &a.mac, a.link.into(),
+            &a.ip, &a.mask, &a.gateway, &a.dns, None, None,
+        );
+        printed = true;
+    }
+    printed
 }
 
 fn print_loopback(name: &str, entry: &[u8]) {

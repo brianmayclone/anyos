@@ -1,7 +1,7 @@
 //! ARP (Address Resolution Protocol) -- resolves IPv4 addresses to MAC addresses.
 //! Maintains a cache table and supports both request/reply handling.
 
-use super::ethernet;
+use super::{ethernet, links};
 use super::types::{Ipv4Addr, MacAddr};
 use crate::sync::spinlock::Spinlock;
 use alloc::collections::BTreeMap;
@@ -22,6 +22,14 @@ fn table() -> &'static Spinlock<Option<BTreeMap<u32, (MacAddr, u32)>>> {
 pub fn init() {
     let mut t = ARP_TABLE.lock();
     *t = Some(BTreeMap::new());
+}
+
+/// Hand over the known neighbours when the adapter changes its role.
+pub(super) fn take() -> super::links::Neighbors {
+    ARP_TABLE.lock().take().unwrap_or_default()
+}
+pub(super) fn restore(neighbors: super::links::Neighbors) {
+    *ARP_TABLE.lock() = Some(neighbors);
 }
 
 /// Look up a MAC for the given IP. Returns None if not cached.
@@ -100,10 +108,7 @@ pub fn request(target_ip: Ipv4Addr) {
 }
 
 fn request_generation(target_ip: Ipv4Addr, generation: u64) -> bool {
-    let (cfg, _, current_generation) = super::physical_config_identity();
-    if generation != current_generation {
-        return false;
-    }
+    let Some(cfg) = links::config(generation) else { return false };
     let mut packet = [0u8; 28]; // ARP packet is 28 bytes
 
     // Hardware type: Ethernet
@@ -138,12 +143,12 @@ fn request_generation(target_ip: Ipv4Addr, generation: u64) -> bool {
 
 /// Resolve an IP to MAC address, with timeout. Sends ARP request if needed.
 pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32, generation: u64) -> Option<MacAddr> {
-    if super::physical_generation() != generation {
+    if !links::alive(generation) {
         return None;
     }
     // Check cache first
-    if let Some(mac) = lookup(ip) {
-        return (super::physical_generation() == generation).then_some(mac);
+    if let Some(mac) = links::neighbor(generation, ip) {
+        return Some(mac);
     }
 
     // Broadcast address resolves to broadcast MAC
@@ -162,12 +167,12 @@ pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32, generation: u64) -> Option<MacA
         // Resolution also runs from NIC ingress. Poll only hardware
         // without looking up the interrupted task's network stack.
         super::poll_rx();
-        if super::physical_generation() != generation {
+        if !links::alive(generation) {
             return None;
         }
 
-        if let Some(mac) = lookup(ip) {
-            return (super::physical_generation() == generation).then_some(mac);
+        if let Some(mac) = links::neighbor(generation, ip) {
+            return Some(mac);
         }
 
         let now = crate::arch::hal::timer_current_ticks();
@@ -179,8 +184,9 @@ pub fn resolve(ip: Ipv4Addr, timeout_ticks: u32, generation: u64) -> Option<MacA
     }
 }
 
-/// Handle an incoming ARP packet
-pub fn handle_arp(data: &[u8]) {
+/// Handle an ARP packet that came in at the preferred adapter, or at the one
+/// with this hardware address.
+pub(super) fn handle_arp(data: &[u8], at: Option<[u8; 6]>) {
     if data.len() < 28 {
         return;
     }
@@ -198,14 +204,22 @@ pub fn handle_arp(data: &[u8]) {
     let target_ip = Ipv4Addr([data[24], data[25], data[26], data[27]]);
 
     // Always learn the sender
-    insert(sender_ip, sender_mac);
-
-    let (cfg, _, generation) = super::physical_config_identity();
+    let (cfg, generation) = match at {
+        None => {
+            insert(sender_ip, sender_mac);
+            let (cfg, _, generation) = super::physical_config_identity();
+            (cfg, generation)
+        }
+        Some(at) => match links::learn(at, sender_ip, sender_mac) {
+            Some(link) => link,
+            None => return,
+        },
+    };
 
     match op {
         ARP_OP_REQUEST => {
             // If they're asking for our IP, reply
-            if target_ip == cfg.ip {
+            if target_ip == cfg.ip && cfg.ip != Ipv4Addr::ZERO {
                 let mut reply = [0u8; 28];
                 reply[0] = 0;
                 reply[1] = 1; // HW type

@@ -54,8 +54,13 @@ pub fn build_frame(dst: MacAddr, src: MacAddr, ethertype: u16, payload: &[u8]) -
     frame
 }
 
-/// Dispatch an incoming Ethernet frame to the appropriate protocol handler
+/// Dispatch a frame of the preferred adapter to its protocol handler.
 pub fn handle_frame(data: &[u8]) {
+    handle_frame_at(data, None);
+}
+/// Dispatch a frame of the preferred adapter, or of the one with this
+/// hardware address. The others speak IPv4 only.
+pub(super) fn handle_frame_at(data: &[u8], at: Option<[u8; 6]>) {
     super::record_rx_frame(data.len());
     super::trace::record_frame(super::trace::DIR_RX, data);
     let frame = match parse(data) {
@@ -64,9 +69,9 @@ pub fn handle_frame(data: &[u8]) {
     };
 
     match frame.ethertype {
-        ETHERTYPE_ARP => super::arp::handle_arp(frame.payload),
-        ETHERTYPE_IPV4 => super::ipv4::handle_ipv4(frame.payload, frame.src, frame.dst),
-        ETHERTYPE_IPV6 => super::ipv6::handle_ipv6(frame.payload),
+        ETHERTYPE_ARP => super::arp::handle_arp(frame.payload, at),
+        ETHERTYPE_IPV4 => super::ipv4::handle_ipv4(frame.payload, frame.src, frame.dst, at),
+        ETHERTYPE_IPV6 if at.is_none() => super::ipv6::handle_ipv6(frame.payload),
         _ => {}
     }
 }
@@ -83,12 +88,16 @@ pub(super) fn send_frame_generation(
     payload: &[u8],
     generation: u64,
 ) -> bool {
-    let our_mac = super::config().mac;
+    let Some(our_mac) = super::links::config(generation).map(|cfg| cfg.mac) else { return false };
     let frame = build_frame(dst, our_mac, ethertype, payload);
     super::trace::record_frame(super::trace::DIR_TX, &frame);
     // Use the registered network driver (E1000, VirtIO Net, etc.)
     #[cfg(target_arch = "x86_64")]
-    let ok = crate::drivers::network::transmit_generation(&frame, generation);
+    let ok = if generation == super::physical_generation() {
+        crate::drivers::network::transmit_generation(&frame, generation)
+    } else {
+        crate::drivers::network::transmit_from(our_mac.0, &frame)
+    };
     #[cfg(not(target_arch = "x86_64"))]
     let ok = crate::drivers::network::transmit(&frame);
     if ok {

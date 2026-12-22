@@ -334,8 +334,7 @@ pub(crate) fn unplugged(p: &PciDevice) -> bool {
         None => storport::unplug(running.thread),
     }
     if let Some(name) = hal::pci_driver_name(p) {
-        crate::drivers::network::remove_wired(name.trim_start_matches("Windows: "));
-        crate::drivers::network::remove_wired(&name);
+        crate::drivers::network::remove_wired_at(place(p));
     }
     hal::unregister_pci_binding(p);
     REPORTS.lock().retain(|(at, _)| *at != place(p));

@@ -127,7 +127,7 @@ fn interrupt(_: u8) {
                 }
             );
         }
-        if causes & RX_OK != 0 && super::is_primary_driver("8139cp") {
+        if causes & RX_OK != 0 && super::serves("8139cp") {
             crate::net::poll_primary_rx();
         }
     }
@@ -135,7 +135,7 @@ fn interrupt(_: u8) {
 
 pub fn probe(dev: &PciDevice) -> Option<Box<dyn Driver>> {
     let io = layout::io_base(dev.vendor_id, dev.device_id, dev.revision_id, dev.bars[0])?;
-    if PORT.load(Ordering::Acquire) != 0 || super::is_available() {
+    if PORT.load(Ordering::Acquire) != 0 {
         return None;
     }
     let rings = Rings::allocate_with(FrameAllocPolicy::LowIdentity)?;

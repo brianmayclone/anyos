@@ -30,11 +30,10 @@ pub(crate) fn connect_start_for_stream(
     stream_key: u64,
 ) -> u32 {
     let stack = &*namespace::current();
-    let cfg = stack.config();
     let local_ip = if remote_ip.0[0] == 127 {
         Ipv4Addr([127, 0, 0, 1])
     } else {
-        cfg.ip
+        crate::net::ipv4::source(stack, remote_ip)
     };
     let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();

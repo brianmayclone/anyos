@@ -39,14 +39,9 @@ const LAN_DRIVER: &str = "USB LAN95xx Ethernet";
 const AX_DRIVER: &str = "USB AX88772 Ethernet";
 const NCM_DRIVER: &str = "USB CDC-NCM Ethernet";
 
-fn primary() -> bool {
-    crate::drivers::network::with_net(|driver| {
-        matches!(
-            driver.driver_name(),
-            DRIVER | NCM_DRIVER | RNDIS_DRIVER | AX_DRIVER | AX_GE_DRIVER | LAN_DRIVER
-        )
-    })
-    .unwrap_or(false)
+fn in_use() -> bool {
+    let all = [DRIVER, NCM_DRIVER, RNDIS_DRIVER, AX_DRIVER, AX_GE_DRIVER, LAN_DRIVER];
+    all.into_iter().any(crate::drivers::network::serves)
 }
 
 struct CdcEcmDevice {
@@ -438,12 +433,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
     CDC_ECM_DEVICES.lock().push(ecm_dev);
 
-    // 7. Register as NetworkDriver (if no other driver is registered)
-    if !crate::drivers::network::register_wired_if_absent(alloc::boxed::Box::new(
-        CdcEcmNetworkDriver,
-    )) {
-        crate::serial_verbose_println!("  USB CDC: NetworkDriver already registered, skipping");
-    }
+    // 7. Register as NetworkDriver
+    crate::drivers::network::register(alloc::boxed::Box::new(CdcEcmNetworkDriver));
     true
 }
 
@@ -504,7 +495,7 @@ fn ecm_transmit(data: &[u8]) -> bool {
 
 /// Receive the next queued Ethernet frame (called from net::poll integration).
 pub fn recv_packet() -> Option<Vec<u8>> {
-    if !primary() {
+    if !in_use() {
         return None;
     }
     CDC_ECM_DEVICES.lock().first_mut()?.rx_queue.pop_front()
@@ -614,7 +605,7 @@ fn send_vendor_queue() {
 
 /// Request brief 1 ms polling only for an active USB Ethernet data path.
 pub fn poll_all() -> bool {
-    if !primary() {
+    if !in_use() {
         return false;
     }
     refresh_vendor();
@@ -730,9 +721,7 @@ impl NetworkDriver for CdcEcmNetworkDriver {
 
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
         if let Some(dev) = CDC_ECM_DEVICES.lock().first_mut() {
-            if dev.mac == crate::net::config().mac.0 {
-                out.extend(dev.rx_queue.drain(..));
-            }
+            out.extend(dev.rx_queue.drain(..));
         }
     }
 

@@ -116,6 +116,10 @@ impl Nic {
 // ---- interface to the system --------------------------------------------------
 struct Card(&'static Nic, [u8; 6]);
 impl network::NetworkDriver for Card {
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        let p = &self.0.device;
+        Some((p.bus, p.device, p.function))
+    }
     fn name(&self) -> &str {
         &self.0.name
     }

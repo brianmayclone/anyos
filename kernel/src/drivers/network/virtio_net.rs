@@ -332,7 +332,7 @@ fn virtio_net_irq_handler(_irq: u8) {
     if isr_status & 1 == 0 {
         return; // Not our interrupt (shared IRQ line)
     }
-    if !super::is_primary_driver("virtio-net") {
+    if !super::serves("virtio-net") {
         return;
     }
 

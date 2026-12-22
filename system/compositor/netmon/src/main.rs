@@ -7,7 +7,7 @@ anyos_std::entry!(main);
 mod tray;
 use tray::Popup;
 
-use anyos_std::{format, ipc, net, process, sys, ui::window, String};
+use anyos_std::{format, ipc, net, process, sys, ui::window, String, Vec};
 use libcompositor_client::{
     TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_SCROLL,
     EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
@@ -33,44 +33,23 @@ const HEIGHT: u32 = 412;
 const COMPACT: u32 = 238;
 const FLAGS: u32 = 0x947;
 
-#[derive(PartialEq)]
-struct NetInfo {
-    ip: [u8; 4],
-    mask: [u8; 4],
-    gw: [u8; 4],
-    dns: [u8; 4],
-    mac: [u8; 6],
-    link_up: bool,
-    via_wifi: bool,
-    nic_enabled: bool,
-    nic_available: bool,
-}
+use net::Adapter;
 
-fn read_net_info() -> NetInfo {
-    let mut buf = [0u8; 24];
-    anyos_std::net::get_config(&mut buf);
-    // Config describes the selected interface. Never present the radio's
-    // address or its enable switch as an Ethernet adapter.
-    let via_wifi = buf[23] != 0;
-    let nic_available = !via_wifi && net::is_nic_available();
-    let nic_enabled = nic_available && net::is_nic_enabled();
-    NetInfo {
-        ip: [buf[0], buf[1], buf[2], buf[3]],
-        mask: [buf[4], buf[5], buf[6], buf[7]],
-        gw: [buf[8], buf[9], buf[10], buf[11]],
-        dns: [buf[12], buf[13], buf[14], buf[15]],
-        mac: [buf[16], buf[17], buf[18], buf[19], buf[20], buf[21]],
-        link_up: buf[22] != 0,
-        via_wifi,
-        nic_enabled,
-        nic_available,
-    }
-}
+/// Most wired adapters in the list
+const LANS: usize = 3;
+/// Height of one of them with the gap below
+const LAN_H: i32 = 72;
 
-impl NetInfo {
-    fn up(&self) -> bool {
-        self.nic_available && self.nic_enabled && self.link_up
-    }
+/// Wired adapters, and whether the radio is the way to the Internet
+fn read_lans() -> (Vec<Adapter>, bool) {
+    let mut all = net::adapters();
+    let via_wifi = all.iter().any(|a| a.wifi && a.preferred && a.link);
+    all.retain(|a| !a.wifi);
+    all.truncate(LANS);
+    (all, via_wifi)
+}
+fn up(a: &Adapter) -> bool {
+    a.enabled && a.link
 }
 
 fn ip(a: [u8; 4]) -> String {
@@ -86,10 +65,10 @@ fn mac(a: [u8; 6]) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     None,
-    Lan,
+    Lan(usize),
     Sonar,
     Gear,
-    LanToggle,
+    LanToggle(usize),
     WifiToggle,
     Refresh,
     Select(usize),
@@ -103,9 +82,11 @@ enum Action {
 }
 
 struct Menu {
-    lan: NetInfo,
+    lans: Vec<Adapter>,
+    via_wifi: bool,
     wifi: Wireless,
-    details: bool,
+    /// Adapter whose addresses are shown
+    details: Option<usize>,
     light: bool,
     hover: Action,
     dhcp: Option<u32>,
@@ -113,8 +94,25 @@ struct Menu {
 }
 
 impl Menu {
+    /// Room that further wired adapters take in the list
+    fn extra(&self) -> i32 {
+        (self.lans.len().max(1) as i32 - 1) * LAN_H
+    }
+    fn detail(&self) -> Option<&Adapter> {
+        self.lans.get(self.details?)
+    }
     fn height(&self) -> u32 {
-        if self.details || !self.wifi.available {
+        if self.detail().is_some() {
+            return COMPACT;
+        }
+        let extra = match self.wifi.view {
+            View::List => self.extra() as u32,
+            _ => 0,
+        };
+        extra + self.content()
+    }
+    fn content(&self) -> u32 {
+        if !self.wifi.available {
             return COMPACT;
         }
         if !self.wifi.enabled {
@@ -129,7 +127,7 @@ impl Menu {
 
     fn home(&mut self) {
         self.wifi.cancel();
-        self.details = false;
+        self.details = None;
         self.hover = Action::None;
     }
 
@@ -139,11 +137,11 @@ impl Menu {
         if !(12..308).contains(&x) {
             return None;
         }
-        if self.details {
+        if let Some(lan) = self.detail() {
             return match y {
                 10..=40 if x < 85 => Back,
-                190..=224 if self.lan.up() && self.dhcp.is_none() => Renew,
-                _ => None,
+                190..=224 if up(lan) && self.dhcp.is_none() => Renew,
+                _ => Action::None,
             };
         }
         if !matches!(w.view, View::List) {
@@ -156,11 +154,18 @@ impl Menu {
                 _ => None,
             };
         }
+        if y >= 46 && y < 46 + LAN_H * self.lans.len() as i32 {
+            let (row, inside) = (((y - 46) / LAN_H) as usize, (y - 46) % LAN_H <= 64);
+            return match inside {
+                true if x >= 246 => LanToggle(row),
+                true => Lan(row),
+                false => None,
+            };
+        }
+        let y = if y > 110 { y - self.extra() } else { y };
         match y {
             10..=38 if (132..=160).contains(&x) => Sonar,
             10..=38 if (162..=190).contains(&x) => Gear,
-            46..=110 if self.lan.nic_available && x >= 246 => LanToggle,
-            46..=110 if self.lan.nic_available => Lan,
             119..=157 if w.available && x > 246 => WifiToggle,
             _ if !w.enabled || !w.available => None,
             158..=187 if x >= 220 && w.status.state == net::WifiState::Disconnected => Refresh,
@@ -182,14 +187,15 @@ impl Menu {
         use Action::*;
         match a {
             None => return,
-            Lan => self.details = true,
-            LanToggle => {
-                if self.lan.nic_enabled {
-                    net::disable_nic();
-                } else {
-                    net::enable_nic();
+            Lan(row) => {
+                self.details = Some(row);
+                self.renewal = "";
+            }
+            LanToggle(row) => {
+                if let Some(a) = self.lans.get(row) {
+                    net::set_adapter_enabled(a.mac, !a.enabled);
                 }
-                self.lan = read_net_info();
+                (self.lans, self.via_wifi) = read_lans();
                 self.renewal = "";
             }
             WifiToggle => self.wifi.toggle(now),
@@ -203,7 +209,7 @@ impl Menu {
                 process::launch_app_quiet("/Applications/anysonar.app");
             }
             Renew => {
-                let child = process::spawn("/System/bin/dhcp", "");
+                let child = process::spawn("/System/bin/dhcp", &format!("dhcp {}", self.detail().map_or("", |a| &a.name)));
                 if child > 0 && child < u32::MAX {
                     self.dhcp = Some(child);
                     self.renewal = "Renewing…";
@@ -236,7 +242,7 @@ impl Menu {
 
     fn key(&mut self, key: u32, ch: u32, now: u32) -> bool {
         if key == 0x103 || ch == 27 {
-            if self.details || !matches!(self.wifi.view, View::List) {
+            if self.details.is_some() || !matches!(self.wifi.view, View::List) {
                 self.home();
             } else {
                 return true;
@@ -255,21 +261,24 @@ impl Menu {
     }
 
     fn refresh(&mut self, client: &TrayClient, open: bool, now: u32) -> bool {
-        let lan = read_net_info();
+        let (lans, via_wifi) = read_lans();
         let light = window::get_theme() == 1;
         let mut dirty = self.wifi.poll(now, open);
-        if !lan.via_wifi && !self.lan.via_wifi && lan.up() != self.lan.up() {
-            if lan.up() {
-                client.show_notification("Ethernet connected", &ip(lan.ip), None, 2600);
-            } else {
-                client.show_notification("Ethernet disconnected", "Link is down", None, 2600);
+        for lan in &lans {
+            let before = self.lans.iter().find(|a| a.mac == lan.mac);
+            if before.is_some_and(|a| up(a) != up(lan)) {
+                if up(lan) {
+                    client.show_notification("Ethernet connected", &ip(lan.ip), None, 2600);
+                } else {
+                    client.show_notification("Ethernet disconnected", "Link is down", None, 2600);
+                }
             }
         }
         if let Some(tid) = self.dhcp {
             let code = process::try_waitpid(tid);
             if code != process::STILL_RUNNING {
                 self.dhcp = None;
-                self.renewal = if code == 0 && lan.ip != [0; 4] {
+                self.renewal = if code == 0 {
                     "Lease updated"
                 } else {
                     "No lease received"
@@ -277,9 +286,10 @@ impl Menu {
                 dirty = true;
             }
         }
-        dirty |= self.lan != lan || self.light != light;
+        dirty |= self.lans != lans || self.via_wifi != via_wifi || self.light != light;
         self.light = light;
-        self.lan = lan;
+        self.lans = lans;
+        self.via_wifi = via_wifi;
         dirty
     }
 }
@@ -296,10 +306,12 @@ fn main() {
     let Some(client) = TrayClient::init() else {
         return;
     };
+    let (lans, via_wifi) = read_lans();
     let mut menu = Menu {
-        lan: read_net_info(),
+        lans,
+        via_wifi,
         wifi: Wireless::new(),
-        details: false,
+        details: None,
         light: window::get_theme() == 1,
         hover: Action::None,
         dhcp: None,
@@ -343,7 +355,7 @@ fn main() {
                     close = menu.key(event.arg1, event.arg2, now);
                     dirty = true;
                 }
-                EVT_MOUSE_SCROLL if !menu.details && matches!(menu.wifi.view, View::List) => {
+                EVT_MOUSE_SCROLL if menu.details.is_none() && matches!(menu.wifi.view, View::List) => {
                     let w = &mut menu.wifi;
                     w.offset = if event.arg1 as i32 > 0 {
                         w.offset.saturating_sub(1)
@@ -385,11 +397,12 @@ fn main() {
         }
         if show && popup.is_none() {
             if menu.wifi.networks.is_empty()
-                && !menu.details
+                && menu.details.is_none()
                 && matches!(menu.wifi.view, View::List)
             {
                 menu.wifi.scan(now);
             }
+            menu.wifi.reorder();
             popup = open(&client, &menu);
             dirty = true;
         }

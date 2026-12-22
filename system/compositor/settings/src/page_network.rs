@@ -101,165 +101,18 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         i18n::t("Connection status and interface configuration"),
     );
 
-    // ── Live connection status ───────────────────────────────────
-    let mut net_buf = [0u8; 24];
-    net::get_config(&mut net_buf);
-
-    let ip = [net_buf[0], net_buf[1], net_buf[2], net_buf[3]];
-    let mask = [net_buf[4], net_buf[5], net_buf[6], net_buf[7]];
-    let gw = [net_buf[8], net_buf[9], net_buf[10], net_buf[11]];
-    let dns_addr = [net_buf[12], net_buf[13], net_buf[14], net_buf[15]];
-    let mac = [
-        net_buf[16],
-        net_buf[17],
-        net_buf[18],
-        net_buf[19],
-        net_buf[20],
-        net_buf[21],
-    ];
-    let link_up = net_buf[22] != 0;
-
-    let via_wifi = net_buf[23] != 0;
+    let adapters = net::adapters();
     let available = net::wifi_available();
-    let detected = available || via_wifi || net::wifi_detected();
+    let detected = available || adapters.iter().any(|a| a.wifi) || net::wifi_detected();
     if detected {
         wireless_card(&panel, available);
     }
-    let status_card = layout::build_auto_card(&panel);
-    let (status_text, status_color) = if link_up {
-        (i18n::t("Connected"), ui::theme::colors().success)
-    } else {
-        (i18n::t("Disconnected"), layout::text_dim())
-    };
-    layout::build_info_row_colored(
-        &status_card,
-        i18n::t("Status"),
-        status_text,
-        status_color,
-        true,
-    );
-    layout::build_separator(&status_card);
-
-    let mut b = [0u8; 20];
-    layout::build_info_row(
-        &status_card,
-        i18n::t("IP Address"),
-        if ip == [0; 4] {
-            "—"
-        } else {
-            fmt_ip(&mut b, &ip)
-        },
-        false,
-    );
-    layout::build_separator(&status_card);
-
-    let mut b = [0u8; 20];
-    layout::build_info_row(
-        &status_card,
-        i18n::t("Subnet Mask"),
-        if mask == [0; 4] {
-            "—"
-        } else {
-            fmt_ip(&mut b, &mask)
-        },
-        false,
-    );
-    layout::build_separator(&status_card);
-
-    let mut b = [0u8; 20];
-    layout::build_info_row(
-        &status_card,
-        i18n::t("Gateway"),
-        if gw == [0; 4] {
-            "—"
-        } else {
-            fmt_ip(&mut b, &gw)
-        },
-        false,
-    );
-    layout::build_separator(&status_card);
-
-    let mut b = [0u8; 20];
-    layout::build_info_row(
-        &status_card,
-        i18n::t("DNS Server"),
-        if dns_addr == [0; 4] {
-            "—"
-        } else {
-            fmt_ip(&mut b, &dns_addr)
-        },
-        false,
-    );
-    layout::build_separator(&status_card);
-
-    let mut b = [0u8; 20];
-    layout::build_info_row(
-        &status_card,
-        i18n::t("MAC Address"),
-        if mac == [0; 6] {
-            "—"
-        } else {
-            fmt_mac(&mut b, &mac)
-        },
-        false,
-    );
-
-    // ── Detected interfaces card ─────────────────────────────────
-    let nic_available = net::is_nic_available();
-    if nic_available && !via_wifi {
-        // Get NIC driver name from the kernel
-        let mut drv_buf = [0u8; 64];
-        let drv_len = net::nic_driver_name(&mut drv_buf) as usize;
-        let drv_name = if drv_len > 0 {
-            core::str::from_utf8(&drv_buf[..drv_len]).unwrap_or(i18n::t("Unknown NIC"))
-        } else {
-            i18n::t("Network Adapter")
-        };
-
-        // Read current interface config for eth0
-        let mut iface_buf = [0u8; 1024];
-        let iface_count = net::get_interfaces(&mut iface_buf);
-
-        // Determine current method for eth0
-        let (method_str, cur_method) = if iface_count > 0 && iface_count != u32::MAX {
-            let m = iface_buf[0]; // method of first interface
-            if m == 1 {
-                (i18n::t("Static"), 1u8)
-            } else {
-                ("DHCP", 0u8)
-            }
-        } else {
-            ("DHCP", 0u8)
-        };
-
-        let iface_card = layout::build_auto_card(&panel);
-
-        // Driver name row
-        layout::build_info_row(&iface_card, i18n::t("Adapter"), drv_name, true);
-        layout::build_separator(&iface_card);
-
-        // Interface row: "eth0" label + method + "Configure..." button
-        let row = layout::build_setting_row(&iface_card, "eth0", false);
-
-        let method_lbl = ui::Label::new(method_str);
-        method_lbl.set_position(200, 12);
-        method_lbl.set_size(140, 20);
-        method_lbl.set_text_color(layout::text_dim());
-        method_lbl.set_font_size(13);
-        row.add(&method_lbl);
-
-        let method_lbl_id = method_lbl.id();
-        let iface_buf_copy = iface_buf;
-
-        let btn = ui::Button::new(i18n::t("Configure..."));
-        btn.set_dock(ui::DOCK_RIGHT);
-        btn.set_margin(8, 8, 0, 8);
-        btn.set_size(110, 28);
-        btn.on_click(move |_| {
-            open_configure_dialog("eth0", cur_method, &iface_buf_copy, method_lbl_id);
-        });
-        row.add(&btn);
-    } else if !detected {
+    let mut table = [0u8; 1024];
+    let entries = net::get_interfaces(&mut table) as usize;
+    for a in &adapters {
+        adapter_card(&panel, a, find_entry(&table, entries, &a.name));
+    }
+    if adapters.is_empty() && !detected {
         let no_nic_card = layout::build_auto_card(&panel);
         layout::build_info_row(
             &no_nic_card,
@@ -273,13 +126,74 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     panel.id()
 }
 
+const ENTRY: usize = 128;
+
+/// Settings of an interface. `eth0` stands for the first wired entry.
+fn find_entry(table: &[u8; 1024], count: usize, name: &str) -> [u8; ENTRY] {
+    let mut rows = table.chunks_exact(ENTRY).take(count);
+    let found = rows.find(|r| {
+        let own = &r[2..2 + r[1].min(16) as usize];
+        r[0] != 2 && (own == name.as_bytes() || name == "eth0" && own != b"wlan0")
+    });
+    found.map_or([0; ENTRY], |r| r.try_into().unwrap())
+}
+
+/// Addresses of one adapter and its settings
+fn adapter_card(panel: &ui::View, a: &net::Adapter, entry: [u8; ENTRY]) {
+    let card = layout::build_auto_card(panel);
+    let title = if a.wifi { "Wi-Fi" } else { "Ethernet" };
+    let (status, color) = match (a.enabled, a.link) {
+        (false, _) => (i18n::t("Off"), layout::text_dim()),
+        (_, true) => (i18n::t("Connected"), ui::theme::colors().success),
+        _ => (i18n::t("Disconnected"), layout::text_dim()),
+    };
+    let heading = anyos_std::format!("{title} · {}", a.name);
+    layout::build_info_row_colored(&card, &heading, status, color, true);
+    let ip = |v: &[u8; 4]| match v {
+        [0, 0, 0, 0] => anyos_std::String::from("—"),
+        [a, b, c, d] => anyos_std::format!("{a}.{b}.{c}.{d}"),
+    };
+    let mut mac = [0u8; 20];
+    let driver = a.driver.strip_prefix("Windows: ").unwrap_or(&a.driver);
+    for (key, value) in [
+        (i18n::t("Adapter"), driver.into()),
+        (i18n::t("IP Address"), ip(&a.ip)),
+        (i18n::t("Subnet Mask"), ip(&a.mask)),
+        (i18n::t("Gateway"), ip(&a.gateway)),
+        (i18n::t("DNS Server"), ip(&a.dns)),
+        (i18n::t("MAC Address"), anyos_std::String::from(fmt_mac(&mut mac, &a.mac))),
+    ] {
+        layout::build_separator(&card);
+        layout::build_info_row(&card, key, &value, false);
+    }
+    if a.wifi {
+        return;
+    }
+    layout::build_separator(&card);
+    let row = layout::build_setting_row(&card, i18n::t("Method"), false);
+    let method = ui::Label::new(if a.fixed { i18n::t("Static") } else { "DHCP" });
+    method.set_position(196, 12);
+    method.set_size(140, 20);
+    method.set_text_color(layout::text_dim());
+    method.set_font_size(13);
+    row.add(&method);
+    let label = method.id();
+    let button = ui::Button::new(i18n::t("Configure..."));
+    button.set_dock(ui::DOCK_RIGHT);
+    button.set_margin(8, 8, 0, 8);
+    button.set_size(110, 28);
+    let (name, fixed) = (a.name.clone(), a.fixed);
+    button.on_click(move |_| open_configure_dialog(&name, fixed.into(), &entry, label));
+    row.add(&button);
+}
+
 // ── Configure dialog ────────────────────────────────────────────────────────
 
 /// Open a dedicated configuration dialog for the given interface.
 fn open_configure_dialog(
     iface_name: &str,
     current_method: u8,
-    iface_buf: &[u8; 1024],
+    iface_buf: &[u8; ENTRY],
     method_label_id: u32,
 ) {
     let title = i18n::t("Configure Network Interface");
@@ -394,11 +308,19 @@ fn open_configure_dialog(
             }
         }
 
-        // Syscall buffer: [count:u32, entries...]
-        let count: u32 = 1;
-        let mut syscall_buf = [0u8; 4 + 128];
-        syscall_buf[0..4].copy_from_slice(&count.to_le_bytes());
-        syscall_buf[4..132].copy_from_slice(&entry);
+        // Replace only the entry of this interface.
+        let mut table = [0u8; 1024];
+        let count = (net::get_interfaces(&mut table) as usize).min(8);
+        let name = core::str::from_utf8(&name_bytes[..name_len as usize]).unwrap_or("");
+        let old = find_entry(&table, count, name);
+        let place = table.chunks_exact(ENTRY).take(count).position(|r| r == &old[..]);
+        let place = place.unwrap_or(count).min(7);
+        table[place * ENTRY..][..ENTRY].copy_from_slice(&entry);
+        let count = count.max(place + 1);
+        // [count:u32, entries...]
+        let mut syscall_buf = [0u8; 4 + 1024];
+        syscall_buf[..4].copy_from_slice(&(count as u32).to_le_bytes());
+        syscall_buf[4..].copy_from_slice(&table);
         net::set_interfaces(&syscall_buf);
 
         // Update the method label in the main settings page

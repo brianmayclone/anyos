@@ -78,11 +78,7 @@ pub(crate) fn send_rst(stack: &NetworkNamespace, seg: &TcpSegment) {
     }
     // A loopback client expects the same peer address for a refusal as
     // for a SYN-ACK. The interface address would miss its connection.
-    let local_ip = if seg.dst_ip.0[0] == 127 {
-        seg.dst_ip
-    } else {
-        stack.config().ip
-    };
+    let local_ip = crate::net::ipv4::answer_from(stack, seg.src_ip, seg.dst_ip);
     if seg.flags & ACK != 0 {
         send_segment(stack,
             local_ip,

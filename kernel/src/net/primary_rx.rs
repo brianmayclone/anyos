@@ -11,13 +11,18 @@ use alloc::vec::Vec;
 struct RxQueue {
     active: bool,
     control_dispatches: usize,
-    pending: Vec<Vec<u8>>,
+    pending: Vec<Received>,
+    /// Kept for its memory
+    batch: Vec<Vec<u8>>,
 }
+/// A frame, and the adapter unless it was the preferred one
+type Received = (Option<[u8; 6]>, Vec<u8>);
 
 static RX: Spinlock<RxQueue> = Spinlock::new(RxQueue {
     active: false,
     control_dispatches: 0,
     pending: Vec::new(),
+    batch: Vec::new(),
 });
 
 // Keep the software backlog bounded like the VirtIO receive queue.
@@ -37,20 +42,25 @@ pub(crate) fn poll_primary_rx() {
             crate::drivers::network::refresh_primary_identity();
         }
         let first = rx.pending.len();
-        crate::drivers::network::poll_rx_into(&mut rx.pending);
+        let RxQueue { pending, batch, .. } = &mut *rx;
+        crate::drivers::network::poll_rx_into(batch);
+        pending.extend(batch.drain(..).map(|frame| (None, frame)));
+        crate::drivers::network::poll_others(|mac, frames| {
+            pending.extend(frames.drain(..).map(|frame| (Some(mac), frame)));
+        });
         if first == rx.pending.len() {
             return;
         }
         if rx.active {
             let control: Vec<_> = rx
                 .pending
-                .extract_if(first.., |p| neighbor_reply(p))
+                .extract_if(first.., |(_, p)| neighbor_reply(p))
                 .collect();
             rx.pending.truncate(MAX_PENDING);
             rx.control_dispatches += 1;
             drop(rx);
-            for frame in control {
-                ethernet::handle_frame(&frame);
+            for (at, frame) in control {
+                ethernet::handle_frame_at(&frame, at);
             }
             RX.lock().control_dispatches -= 1;
             return;
@@ -60,8 +70,8 @@ pub(crate) fn poll_primary_rx() {
     };
 
     loop {
-        for frame in packets.drain(..) {
-            ethernet::handle_frame(&frame);
+        for (at, frame) in packets.drain(..) {
+            ethernet::handle_frame_at(&frame, at);
         }
         let mut rx = RX.lock();
         // Check for more work and relinquish ownership under the same lock.

@@ -294,6 +294,11 @@ impl Wireless {
         }
     }
 
+    /// Sort by signal again the next time. For when nobody looks.
+    pub fn reorder(&mut self) {
+        self.networks.sort_by_key(|ap| core::cmp::Reverse(ap.rssi));
+    }
+
     fn refresh_list(&mut self) {
         let mut results = radio::wifi_scan_results(128);
         if let Ok(mut keyring) = libkeyring::Keyring::connect() {
@@ -311,6 +316,8 @@ impl Wireless {
             (
                 !self.current(ap),
                 !self.known(ap),
+                // Rows must not move under the pointer.
+                self.networks.iter().position(|old| same(old, ap)).unwrap_or(usize::MAX),
                 core::cmp::Reverse(ap.rssi),
             )
         });

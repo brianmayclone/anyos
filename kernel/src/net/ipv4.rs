@@ -3,7 +3,7 @@
 
 use crate::net::namespace::{self, NetworkNamespace};
 use super::checksum;
-use super::ethernet;
+use super::{ethernet, links};
 use super::types::{Ipv4Addr, MacAddr};
 use alloc::vec::Vec;
 
@@ -81,31 +81,62 @@ pub fn parse(data: &[u8]) -> Option<Ipv4Packet<'_>> {
 
 /// Build and send an IPv4 packet
 pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> bool {
-    send_ipv4_with_ttl(stack, dst, protocol, payload, None)
+    send_ipv4_with_ttl(stack, None, dst, protocol, payload, None)
+}
+/// Send from a certain own address, through the adapter that has it.
+pub(super) fn send_ipv4_from(
+    stack: &NetworkNamespace,
+    src: Ipv4Addr,
+    dst: Ipv4Addr,
+    protocol: u8,
+    payload: &[u8],
+) -> bool {
+    send_ipv4_with_ttl(stack, Some(src), dst, protocol, payload, None)
+}
+/// Own address that packets to this target carry
+pub(super) fn source(stack: &NetworkNamespace, dst: Ipv4Addr) -> Ipv4Addr {
+    if stack.id() != 0 {
+        return stack.config().ip;
+    }
+    if links::own(dst) { dst } else { links::route(dst, None).0.ip }
+}
+/// Own address that a packet was sent to. A broadcast has none.
+pub(super) fn answer_from(stack: &NetworkNamespace, src: Ipv4Addr, dst: Ipv4Addr) -> Ipv4Addr {
+    if dst.0[0] == 127 || dst == stack.config().ip || links::own(dst) {
+        dst
+    } else {
+        source(stack, src)
+    }
 }
 
 /// Build and send an IPv4 packet. `ttl` overrides the default hop limit
 /// for remote destinations (used by traceroute probes).
 pub(super) fn send_ipv4_with_ttl(
     stack: &NetworkNamespace,
+    src: Option<Ipv4Addr>,
     dst: Ipv4Addr,
     protocol: u8,
     payload: &[u8],
     ttl: Option<u8>,
 ) -> bool {
     if stack.id() != 0 && dst.0[0] != 127 { return false; }
-    let generation = super::physical_generation();
-    let cfg = stack.config();
+    let (cfg, generation) = if stack.id() == 0 {
+        links::route(dst, src)
+    } else {
+        (stack.config(), super::physical_generation())
+    };
 
     // Loopback shortcut: 127.x.x.x or own IP — feed directly back into the IP stack.
-    let is_loopback = dst.0[0] == 127 || (dst == cfg.ip && cfg.ip != Ipv4Addr::ZERO);
+    let own = (dst == cfg.ip && cfg.ip != Ipv4Addr::ZERO)
+        || stack.id() == 0 && (links::own(dst) || dst == stack.config().ip && dst != Ipv4Addr::ZERO);
+    let is_loopback = dst.0[0] == 127 || own;
 
     if is_loopback {
         if !stack.loopback_up() { return false; }
         let src_ip = if dst.0[0] == 127 {
             Ipv4Addr([127, 0, 0, 1])
         } else {
-            cfg.ip
+            src.unwrap_or(dst)
         };
         let total_len = IPV4_HEADER_LEN + payload.len();
         if total_len > 65535 {
@@ -250,27 +281,33 @@ pub(super) fn send_ipv4_raw_generation(
 }
 
 /// Handle an incoming IPv4 packet
-pub fn handle_ipv4(data: &[u8], src: MacAddr, dst: MacAddr) {
-    handle_ipv4_in(&namespace::INITIAL, data, Some((src,dst)))
+pub(super) fn handle_ipv4(data: &[u8], src: MacAddr, dst: MacAddr, at: Option<[u8; 6]>) {
+    handle_ipv4_in(&namespace::INITIAL, data, Some((src, dst, at)))
 }
 
-fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8], link: Option<(MacAddr, MacAddr)>) {
+fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8], link: Option<(MacAddr, MacAddr, Option<[u8; 6]>)>) {
     let pkt = match parse(data) {
         Some(p) => p,
         None => return,
     };
 
-    if let Some((src, dst)) = link {
+    if let Some((src, dst, at)) = link {
         // Never feed transit unicast into local transport sockets. DHCP
         // replies can arrive before the assigned address is configured.
         if pkt.dst.0[0] == 127 { return; }
-        let cfg = stack.config();
+        let cfg = match at {
+            None => stack.config(),
+            Some(mac) => match links::of(mac) {
+                Some(cfg) => cfg,
+                None => return,
+            },
+        };
         let broadcast = cfg.ip.to_u32() | !cfg.mask.to_u32();
         let dhcp = pkt.protocol == PROTO_UDP && pkt.payload.starts_with(&[0, 67, 0, 68]);
         if pkt.dst != cfg.ip && pkt.dst != Ipv4Addr::BROADCAST && pkt.dst.to_u32() != broadcast
             && !(224..=239).contains(&pkt.dst.0[0]) && !dhcp
         {
-            if stack.ipv4_forwarding() {
+            if at.is_none() && stack.ipv4_forwarding() {
                 super::forward::receive(&cfg, &pkt, &data[..pkt.total_len as usize], src, dst);
             }
             return;

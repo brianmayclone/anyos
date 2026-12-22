@@ -792,7 +792,7 @@ fn process_rx_ring(e1000: &mut E1000) {
 fn e1000_irq_handler(_irq: u8) {
     let mut has_rx = false;
 
-    if !super::is_primary_driver("e1000") && !super::is_primary_driver("e1000e") {
+    if !super::serves("e1000") && !super::serves("e1000e") {
         return;
     }
 

@@ -30,6 +30,67 @@ pub fn get_config(buf: &mut [u8; 24]) -> u32 {
     syscall2(SYS_NET_CONFIG, 0, buf.as_mut_ptr() as u64)
 }
 
+/// A network adapter with its configuration
+#[derive(Clone, PartialEq)]
+pub struct Adapter {
+    /// Name in the interface settings, such as `eth1`
+    pub name: alloc::string::String,
+    pub driver: alloc::string::String,
+    pub ip: [u8; 4],
+    pub mask: [u8; 4],
+    pub gateway: [u8; 4],
+    pub dns: [u8; 4],
+    pub mac: [u8; 6],
+    pub link: bool,
+    pub wifi: bool,
+    /// Serves all targets that no other adapter reaches directly
+    pub preferred: bool,
+    /// Has a fixed address instead of DHCP
+    pub fixed: bool,
+    pub enabled: bool,
+    /// Identity for `dhcp_for_generation` and `reapply_static_profile`
+    pub generation: u64,
+}
+/// All network adapters. They work at the same time.
+pub fn adapters() -> alloc::vec::Vec<Adapter> {
+    let mut buf = [0u8; 8 * 96];
+    let n = syscall2(SYS_NET_CONFIG, 37, buf.as_mut_ptr() as u64) as usize;
+    if n > 8 {
+        return alloc::vec::Vec::new();
+    }
+    let rows = buf.chunks_exact(96).take(n);
+    rows.map(|r| {
+        let four = |at: usize| [r[at], r[at + 1], r[at + 2], r[at + 3]];
+        let text = |at: usize, room: usize| {
+            let end = at + 1 + (r[at] as usize).min(room);
+            alloc::string::String::from_utf8_lossy(&r[at + 1..end]).into_owned()
+        };
+        Adapter {
+            name: text(35, 12),
+            driver: text(48, 47),
+            ip: four(0),
+            mask: four(4),
+            gateway: four(8),
+            dns: four(12),
+            mac: r[16..22].try_into().unwrap(),
+            link: r[22] != 0,
+            wifi: r[23] != 0,
+            generation: u64::from_le_bytes(r[24..32].try_into().unwrap()),
+            preferred: r[32] != 0,
+            fixed: r[33] != 0,
+            enabled: r[34] != 0,
+        }
+    })
+    .collect()
+}
+/// Switch one adapter on or off. For root and the desktop user.
+pub fn set_adapter_enabled(mac: [u8; 6], on: bool) -> bool {
+    let mut request = [0u8; 7];
+    request[..6].copy_from_slice(&mac);
+    request[6] = on.into();
+    syscall2(SYS_NET_CONFIG, 38, request.as_ptr() as u64) == 0
+}
+
 /// Get the selected physical link and its generation. Bytes 0..24 match
 /// get_config; bytes 24..32 contain a little-endian generation counter.
 pub fn get_physical_config(buf: &mut [u8; 32]) -> u32 {

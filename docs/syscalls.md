@@ -818,3 +818,8 @@ size and now fills the reserved bytes with neighbor age and interface ID.
 See [anySonar IPv6](anysonar-ipv6.md#scoped-kernel-api) for layouts, bounds and
 the current single-physical-backend limitation. Existing IPv6 syscalls keep their
 original ABI.
+
+`SYS_NET_CONFIG` operation 37 lists all adapters (up to 8 rows of 96 bytes: the
+fields of operation 34, then preferred, fixed address, enabled, and the names of
+interface and driver). Operation 38 switches one adapter by its hardware address,
+for root and the desktop user. See [network-adapters.md](network-adapters.md).

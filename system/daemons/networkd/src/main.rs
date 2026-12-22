@@ -158,6 +158,40 @@ mod link_tests {
     }
 }
 
+/// Addresses of the adapters beside the preferred one
+#[derive(Default)]
+struct Others {
+    /// Generation, failed attempts and time of the last one
+    tries: alloc::vec::Vec<(u64, u32, u32)>,
+}
+impl Others {
+    fn update(&mut self, cfg: &NetworkdConfig) {
+        let all = net::adapters();
+        self.tries.retain(|t| all.iter().any(|a| a.generation == t.0 && a.link));
+        for a in all.iter().filter(|a| !a.preferred && a.enabled && a.link && a.ip == [0; 4]) {
+            let now = sys::uptime_ms();
+            let at = self.tries.iter().position(|t| t.0 == a.generation).unwrap_or_else(|| {
+                self.tries.push((a.generation, 0, 0));
+                self.tries.len() - 1
+            });
+            let (_, failures, last) = &mut self.tries[at];
+            if *failures > 0 && now.wrapping_sub(*last) < dhcp_backoff_ms(cfg.dhcp_retry_ms, *failures) {
+                continue;
+            }
+            let ok = if a.fixed {
+                net::reapply_static_profile(a.generation) == 0
+            } else {
+                net::dhcp_for_generation(a.generation, &mut [0; 16]) == 0
+            };
+            *failures = if ok { 0 } else { *failures + 1 };
+            *last = sys::uptime_ms();
+            if ok && cfg.log_events {
+                println!("networkd: {} has an address", a.name);
+            }
+        }
+    }
+}
+
 fn main() {
     println!("networkd: starting");
     register_manifest();
@@ -192,6 +226,7 @@ fn main() {
 
     let mut pipe_buf = [0u8; 512];
     let mut last_poll = 0u32;
+    let mut others = Others::default();
     println!(
         "networkd: ready (pipe='{}', applied_ok={})",
         PIPE_NAME, applied_ok
@@ -213,6 +248,7 @@ fn main() {
         if now.wrapping_sub(last_poll) >= cfg.poll_interval_ms {
             last_poll = now;
             periodic_check(&cfg, &mut state, lifecycle.as_mut(), &mut ready_announced);
+            others.update(&cfg);
         }
         let _ = &mut pipe_buf;
         process::sleep(100);
@@ -254,22 +290,30 @@ fn apply_interfaces(cfg: &NetworkdConfig, state: &mut NetworkState, force: bool)
         return false;
     }
 
-    let has_wifi = (0..count).any(|i| {
-        let off = i * ENTRY_SIZE;
-        iface_buf[off + 1] == 5 && &iface_buf[off + 2..off + 7] == b"wlan0"
+    let preferred = net::adapters().into_iter().find(|a| a.preferred).map(|a| a.name);
+    let wanted = preferred.unwrap_or_else(|| if wifi { "wlan0" } else { "eth0" }.into());
+    let entry_name = |buf: &[u8; 1024], i: usize| {
+        let at = i * ENTRY_SIZE;
+        String::from_utf8_lossy(&buf[at + 2..at + 2 + buf[at + 1].min(16) as usize]).into_owned()
+    };
+    // `eth0` stands for the first wired entry, whatever its name is.
+    let entry = (0..count).find(|&i| {
+        let name = entry_name(&iface_buf, i);
+        iface_buf[i * ENTRY_SIZE] != 2 && (name == wanted || wanted == "eth0" && name != "wlan0")
     });
-    if wifi && !has_wifi {
-        // WLAN without an explicit profile defaults to DHCP.
+    if entry.is_none() {
+        // An adapter without settings uses DHCP.
+        let name = wanted.as_bytes();
         iface_buf[..ENTRY_SIZE].fill(0);
-        iface_buf[1] = 5;
-        iface_buf[2..7].copy_from_slice(b"wlan0");
+        iface_buf[1] = name.len() as u8;
+        iface_buf[2..2 + name.len()].copy_from_slice(name);
         count = 1;
     }
+    let entry = entry.unwrap_or(0);
     for i in 0..count {
         let off = i * ENTRY_SIZE;
         let method = iface_buf[off];
-        let wlan_profile = iface_buf[off + 1] == 5 && &iface_buf[off + 2..off + 7] == b"wlan0";
-        if method == 2 || wifi != wlan_profile {
+        if i != entry {
             continue;
         }
 

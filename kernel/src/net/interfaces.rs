@@ -82,6 +82,21 @@ pub(super) fn primary_profile(wifi: bool) -> Option<IfaceConfig> {
         .or_else(|| wifi.then(|| IfaceConfig::new_dhcp("wlan0")))
 }
 
+/// Settings of an interface by name. `eth0` stands for the first wired one.
+pub(crate) fn profile(name: &str) -> IfaceConfig {
+    let mut found = lookup(name).unwrap_or_else(|| IfaceConfig::new_dhcp(name));
+    found.name = name.into();
+    found
+}
+fn lookup(name: &str) -> Option<IfaceConfig> {
+    let named = || IFACE_CONFIGS.lock().iter().find(|c| c.name == name).cloned();
+    match name {
+        "eth0" => primary_profile(false),
+        "wlan0" => primary_profile(true),
+        _ => named(),
+    }
+}
+
 /// Load (or reload) the interfaces configuration file from disk.
 /// Called at boot after VFS init, and on demand via syscall.
 pub fn load_interfaces() {
@@ -417,12 +432,19 @@ pub fn apply_and_save(buf: &[u8], count: u32) -> u32 {
     // Write to disk
     let write_ok = write_file(INTERFACES_PATH, text.as_bytes());
 
-    // Update in-memory cache
-    {
-        let mut table = IFACE_CONFIGS.lock();
-        *table = configs.clone();
+    let names = super::links::names().into_iter().chain([super::preferred_name()]);
+    let fixed = |name: &String| profile(name).method == IfaceMethod::Static;
+    let before: Vec<String> = names.filter(fixed).collect();
+    *IFACE_CONFIGS.lock() = configs;
+    // Back from a fixed address: DHCP starts over without one.
+    for name in before.iter().filter(|name| !fixed(name)) {
+        if !super::links::configure(name, None) {
+            super::set_config(Ipv4Addr::ZERO, Ipv4Addr::ZERO, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
+        }
     }
-
+    for name in super::links::names().iter().filter(|name| fixed(name)) {
+        super::links::configure(name, Some(&profile(name)));
+    }
     super::apply_primary_profile();
 
     if write_ok {

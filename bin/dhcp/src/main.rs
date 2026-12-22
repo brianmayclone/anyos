@@ -12,7 +12,21 @@ fn main() {
     let mut args_buf = [0u8; 256];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
-        anyos_std::println!("dhcp - Run DHCP configuration\n\nUsage: dhcp");
+        anyos_std::println!("dhcp - Run DHCP configuration\n\nUsage: dhcp [adapter]");
+        return;
+    }
+
+    if let Some(name) = raw.split_ascii_whitespace().find(|w| *w != "dhcp") {
+        let Some(a) = net::adapters().into_iter().find(|a| a.name == name) else {
+            println!("dhcp: no adapter {}", name);
+            anyos_std::process::exit(1);
+        };
+        let mut lease = [0u8; 16];
+        if net::dhcp_for_generation(a.generation, &mut lease) != 0 {
+            println!("dhcp: {} got no lease", name);
+            anyos_std::process::exit(1);
+        }
+        println!("{}: {}.{}.{}.{}", name, lease[0], lease[1], lease[2], lease[3]);
         return;
     }
 

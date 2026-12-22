@@ -83,6 +83,18 @@ impl<'a> Surface<'a> {
         }
     }
 
+    /// The part from this height on, with its own origin
+    pub fn below(&self, y: i32) -> Surface<'_> {
+        let p = &self.pixels;
+        let y = (self.px(y).max(0) as u32).min(p.height);
+        let start = unsafe { p.pixels.add((y * p.width) as usize) };
+        Surface {
+            pixels: unsafe { Raster::from_raw(start, p.width, p.height - y) },
+            scale: self.scale,
+            owner: PhantomData,
+        }
+    }
+
     fn px(&self, x: i32) -> i32 {
         dpi::edge(x, self.scale)
     }

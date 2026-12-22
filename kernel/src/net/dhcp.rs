@@ -35,10 +35,10 @@ pub struct DhcpResult {
 
 /// Run DHCP discovery and return the assigned configuration.
 pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static str> {
-    let (mac, generation) = super::physical_snapshot();
-    if expected_generation.is_some_and(|expected| expected != generation) {
+    let generation = expected_generation.unwrap_or_else(super::physical_generation);
+    let Some(mac) = super::links::config(generation).map(|cfg| cfg.mac) else {
         return Err("physical link changed");
-    }
+    };
     let exchange = Exchange {
         mac,
         generation,
@@ -76,7 +76,7 @@ pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static
     };
     crate::serial_verbose_println!("  DHCP: OFFER received - IP {}", offer.ip);
 
-    if super::physical_generation() != generation {
+    if !super::links::alive(generation) {
         super::udp::unbind(DHCP_CLIENT_PORT);
         return Err("link changed");
     }
@@ -117,7 +117,7 @@ fn wait_dhcp_response(
     let start = crate::arch::hal::timer_current_ticks();
 
     loop {
-        if super::physical_generation() != exchange.generation {
+        if !super::links::alive(exchange.generation) {
             return Err("link changed");
         }
         super::poll();

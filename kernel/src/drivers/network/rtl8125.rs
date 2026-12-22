@@ -230,7 +230,7 @@ fn rtl8125_irq(_irq: u8) {
         return;
     }
     unsafe { wr16(base, 0x3E, status) };
-    if status & (INT_ROK | INT_RDU) as u16 != 0 && super::is_primary_driver(DRIVER_NAME) {
+    if status & (INT_ROK | INT_RDU) as u16 != 0 && super::serves(DRIVER_NAME) {
         crate::net::poll_primary_rx();
     }
 }

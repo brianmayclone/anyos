@@ -371,7 +371,7 @@ fn igc_irq_handler(_irq: u8) {
         return;
     }
     let status = unsafe { rd(base, REG_ICR) };
-    if status != u32::MAX && status & ICR_RXT0 != 0 && super::is_primary_driver(DRIVER_NAME) {
+    if status != u32::MAX && status & ICR_RXT0 != 0 && super::serves(DRIVER_NAME) {
         crate::net::poll_primary_rx();
     }
 }
