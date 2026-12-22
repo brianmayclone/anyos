@@ -124,6 +124,7 @@ pub(crate) mod service;
 pub struct Package<T = Vec<u8>> {
     multi_root: bool,
     selfreg: Vec<String>,
+    readonly: Vec<String>,
     script: Vec<deferred::Action>,
     registry: Vec<registry::Value>,
     pub name: String,
@@ -765,6 +766,7 @@ fn plan_with<T: Content>(
     let steps = sequence::steps(db, &pool, &preview.assignments)?;
     let modules = selfreg::rows(db, &pool, &steps)?;
     let mut module_paths = BTreeMap::new();
+    let mut protected = Vec::new();
     for step in steps {
         if step.order < 0 && options.immediate && preview.handled_actions.contains(&step.name) {
             // Terminal Type 1 callbacks are dispatched once by the live PE host.
@@ -986,11 +988,13 @@ fn plan_with<T: Content>(
         } else {
             alloc::format!("{subdir}/{file}")
         };
+        let attributes = word(table, 14 * rows + 2 * r)?;
+        let readonly = matches!(attributes, 0x8001 | 0xc001) && options.registry && options.deferred;
         if path.len() > 220
-            || !matches!(
-                word(table, 14 * rows + 2 * r)?,
+            || (!readonly && !matches!(
+                attributes,
                 0 | 0x8000 | 0x8200 | 0x8400 | 0xc000 | 0xc200 | 0xc400
-            )
+            ))
         {
             return None;
         }
@@ -1006,7 +1010,7 @@ fn plan_with<T: Content>(
             return None;
         }
         if *active {
-            if !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
+            if readonly || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -1016,6 +1020,12 @@ fn plan_with<T: Content>(
                         path.replace('/', "\\")
                     )
                 };
+                if readonly {
+                    if target.encode_utf16().count() > 255 {
+                        return None;
+                    }
+                    protected.push((files.len(), target.clone()));
+                }
                 if modules.contains(&id) {
                     selfreg::validate(&target, &bytes)?;
                     module_paths.insert(id, (files.len(), target.clone()));
@@ -1044,6 +1054,19 @@ fn plan_with<T: Content>(
             selfreg.push(path);
         } else if !(0..rows).any(|r| text(table, 2 * r) == Some(id)) {
             return None;
+        }
+    }
+    let mut readonly = Vec::new();
+    if !protected.is_empty() {
+        let mut counts = BTreeMap::new();
+        for (path, _) in &files {
+            *counts.entry(path.to_ascii_lowercase()).or_insert(0usize) += 1;
+        }
+        for (index, path) in protected {
+            if counts.get(&files[index].0.to_ascii_lowercase()) != Some(&1) {
+                return None;
+            }
+            readonly.push(path);
         }
     }
     select_architecture(&mut files, &versions)?;
@@ -1127,6 +1150,7 @@ fn plan_with<T: Content>(
     Some(Package {
         multi_root,
         selfreg,
+        readonly,
         script: preview.script,
         registry,
         name: name.into(),

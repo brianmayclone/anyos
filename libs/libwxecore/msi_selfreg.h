@@ -5,48 +5,6 @@ IMPORT uintptr_t LoadLibraryW(const Unit *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
 IMPORT unsigned GetModuleFileNameW(uintptr_t, Unit *, unsigned);
 
-static int selfreg_path(Unit *path, unsigned n) {
-    if (n < 8 || n > 255 || upper(path[0]) != 'C' || path[1] != ':' || path[2] != 92 ||
-        compare(path + n - 4, L".dll"))
-        return 0;
-    for (unsigned first = 3, i = 3; i <= n; ++i) {
-        Unit c = path[i];
-        if (i < n && c != 92) {
-            Unit a = upper(c);
-            if (!(a >= 'A' && a <= 'Z') && !(a >= '0' && a <= '9') &&
-                c != ' ' && c != '.' && c != '_' && c != '-' && c != '(' && c != ')' && c != '+')
-                return 0;
-            continue;
-        }
-        // Match the transaction's safe_leaf rules, including DOS devices.
-        if (first == i || i - first > 220 || path[first] == '.' || path[first] == ' ' ||
-            path[i - 1] == '.' || path[i - 1] == ' ')
-            return 0;
-        unsigned end = first;
-        while (end < i && path[end] != '.') ++end;
-        Unit saved = path[end];
-        path[end] = 0;
-        Unit *stem = path + first;
-        int device = !compare(stem, L"CON") || !compare(stem, L"AUX") ||
-                     !compare(stem, L"PRN") || !compare(stem, L"NUL");
-        if (end - first == 4 && stem[3] >= '0' && stem[3] <= '9') {
-            Unit digit = stem[3];
-            stem[3] = 0;
-            device = !compare(stem, L"COM") || !compare(stem, L"LPT");
-            stem[3] = digit;
-        }
-        path[end] = saved;
-        if (device) return 0;
-        path[i] = 0;
-        unsigned attr = GetFileAttributesW(path);
-        path[i] = c;
-        if (attr == UINT32_MAX || (attr & 0x400) || !!(attr & 16) != (i < n))
-            return 0;
-        first = i + 1;
-    }
-    return 1;
-}
-
 static int selfreg_image(uintptr_t file) {
     Byte dos[64], pe[26];
     uint64_t size;
@@ -67,7 +25,8 @@ static int selfreg_image(uintptr_t file) {
 }
 
 static unsigned selfreg_call(Unit *path, unsigned n, unsigned remove) {
-    if (remove > 1 || !selfreg_path(path, n))
+    if (remove > 1 || n < 8 || n > 255 || compare(path + n - 4, L".dll") ||
+        !msi_regular_path(path, n, NULL))
         return 1620;
     uintptr_t file = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
     if (file == UINTPTR_MAX)

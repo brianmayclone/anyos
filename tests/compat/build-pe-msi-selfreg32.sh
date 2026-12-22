@@ -2,7 +2,14 @@
 # SPDX-License-Identifier: MIT
 # Copy to C:\game in a fresh guest. Run fail32.exe first, then self32.exe.
 # Both should exit 0. The successful installation remains in this guest.
+# Optional second argument --readonly creates a compressed read-only File row.
 set -euo pipefail
+flags=()
+case "${2-}" in
+    "") ;;
+    --readonly) flags=(-DEXPECT_READONLY) ;;
+    *) echo "usage: $0 OUT [--readonly]" >&2; exit 2 ;;
+esac
 mkdir -p "${1:?output directory}"
 out=$(cd "$1" && pwd)
 src=$(cd "$(dirname "$0")" && pwd)
@@ -19,7 +26,7 @@ for lib in kernel32 advapi32 msi; do
 done
 compile() {
     clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
-        -Wall -Wextra -Werror -c "$src/windows_msi_selfreg32.c" "$@"
+        -Wall -Wextra -Werror "${flags[@]}" -c "$src/windows_msi_selfreg32.c" "$@"
 }
 compile -DPAYLOAD -o probe.obj
 lld-link /machine:x86 /nodefaultlib /dll /noentry /out:probe.dll \
@@ -57,4 +64,8 @@ msiinfo export self32.msi InstallExecuteSequence >InstallExecuteSequence.idt
 printf 'SelfUnregModules\t\t2200\r\nSelfRegModules\t\t5600\r\n' >>InstallExecuteSequence.idt
 printf 'File_\tCost\r\ns72\tI2\r\nSelfReg\tFile_\r\nProbe\t1\r\n' >SelfReg.idt
 msibuild self32.msi -i SelfReg.idt -i InstallExecuteSequence.idt
+if [[ ${2-} == --readonly ]]; then
+    msibuild self32.msi -q "UPDATE \`File\` SET \`Attributes\` = 16385 WHERE \`File\` = 'Probe'"
+    msiinfo export self32.msi File | awk -F '\t' '$1=="Probe" && $7==16385 { found++ } END { exit found != 1 }'
+fi
 cp self32.msi "$out/"

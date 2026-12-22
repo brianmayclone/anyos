@@ -170,6 +170,7 @@ mod tests {
         let package = Package {
             multi_root: false,
             selfreg: vec![],
+            readonly: vec![],
             script: vec![],
             registry: vec![],
             name: "Demo".into(),

@@ -32,11 +32,26 @@ static int published(int expected) {
     return !status && kind == 4 && n == sizeof data && data == 42;
 }
 
+#if defined(PAYLOAD) || !defined(EXPECT_FAILURE)
+static int payload_ready(void) {
+    unsigned attributes = GetFileAttributesW(DLL);
+    if (attributes == UINT32_MAX || (attributes & (16 | 0x400))) return 0;
+#ifdef EXPECT_READONLY
+    if (!(attributes & 1)) {
+        OutputDebugStringA("self32: missing read-only attribute\n");
+        return 0;
+    }
+    OutputDebugStringA("self32: read-only payload verified\n");
+#endif
+    return 1;
+}
+#endif
+
 #ifdef PAYLOAD
 #define E_FAIL 0x80004005u
 unsigned __stdcall DllRegisterServer(void) {
     W mode = phase();
-    if (GetFileAttributesW(DLL) == UINT32_MAX || !published(1) ||
+    if (!payload_ready() || !published(1) ||
         (mode != 'I' && mode != 'F')) {
         SetEnvironmentVariableW(MARKER, L"X");
         OutputDebugStringA("self32: registration out of order\n");
@@ -72,7 +87,7 @@ void mainCRTStartup(void) {
     unsigned status = MsiInstallProductW(L"C:\\game\\self32.msi", L"");
     if (status) ExitProcess(status);
     if (phase() != 'R') ExitProcess(15);
-    if (GetFileAttributesW(DLL) == UINT32_MAX || !published(1)) ExitProcess(16);
+    if (!payload_ready() || !published(1)) ExitProcess(16);
     OutputDebugStringA("self32: registration passed\n");
 #endif
     ExitProcess(0);

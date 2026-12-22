@@ -237,8 +237,10 @@ impl Terminal {
 
 #[test]
 fn selects_one_terminal_action_by_outcome() {
-    let actions =
-        Terminal(["success", "cancel", "fatal", "suspend"].map(|s| Some(String::from(s))), Vec::new());
+    let actions = Terminal(
+        ["success", "cancel", "fatal", "suspend"].map(|s| Some(String::from(s))),
+        Vec::new(),
+    );
     for (status, name) in [
         (0, "success"),
         (3010, "success"),
@@ -801,13 +803,13 @@ fn prepare(
     Ok(options)
 }
 
-fn register_module(path: &str, remove: bool) -> Result<(), u32> {
+fn file_request(path: &str, opcode: u32, mode: u32) -> Result<(), u32> {
     let len = path.encode_utf16().count();
     if !(1..=255).contains(&len) {
         return Err(BAD_PACKAGE);
     }
     let mut request = Vec::with_capacity(12 + len * 2);
-    for value in [0x52564739, remove as u32, len as u32] {
+    for value in [opcode, mode, len as u32] {
         request.extend_from_slice(&value.to_le_bytes());
     }
     for unit in path.encode_utf16() {
@@ -819,6 +821,26 @@ fn register_module(path: &str, remove: bool) -> Result<(), u32> {
     match u32::from_le_bytes(reply) {
         0 => Ok(()),
         status => Err(status),
+    }
+}
+
+const READONLY: u32 = 0x5256473a;
+
+// If a later action fails, clear the DOS attribute before file rollback.
+// Compensation must include a failed readback after a successful write.
+#[derive(Default)]
+struct Attributes<'a>(&'a [String]);
+
+impl Drop for Attributes<'_> {
+    fn drop(&mut self) {
+        for path in self.0.iter().rev() {
+            if file_request(path, READONLY, 2).is_err() {
+                fs::write(
+                    2,
+                    b"[wxe-msi] failed to clear read-only attribute on rollback\n",
+                );
+            }
+        }
     }
 }
 
@@ -893,6 +915,9 @@ fn complete<T: super::staged::Source>(
     if verify {
         super::staged::apply(&package, &drive, &selected, source, Mode::Verify, || false)
             .map_err(|_| FAILED)?;
+        for path in &package.readonly {
+            file_request(path, READONLY, 0)?;
+        }
         for v in &package.registry {
             let (kind, data) =
                 registry_message(v.root, &v.key, &v.name, None, v.kind == 0)?.ok_or(FAILED)?;
@@ -908,79 +933,118 @@ fn complete<T: super::staged::Source>(
     // A previous callback or partial rollback may have modified an image.
     // Recheck the selected file against its staged bytes before every call.
     let dispatch = |path: &str, remove| {
-        let local = path.strip_prefix("C:\\").ok_or(BAD_PACKAGE)?.replace('\\', "/");
+        let local = path
+            .strip_prefix("C:\\")
+            .ok_or(BAD_PACKAGE)?
+            .replace('\\', "/");
         let prefix = format!("Program Files (x86)/{}/", package.directory);
         let relative = if package.multi_root {
             local.as_str()
         } else {
             local.strip_prefix(&prefix).ok_or(BAD_PACKAGE)?
         };
-        let (_, file) = package.files.iter().find(|f| f.0 == relative).ok_or(BAD_PACKAGE)?;
+        let (_, file) = package
+            .files
+            .iter()
+            .find(|f| f.0 == relative)
+            .ok_or(BAD_PACKAGE)?;
         if !file.input().matches(&format!("{drive}/{local}")) {
             return Err(FAILED);
         }
-        register_module(path, remove)
+        file_request(path, 0x52564739, remove as u32)
     };
-    if op == 2 && !package.selfreg.is_empty() {
+    if op == 2 && (!package.selfreg.is_empty() || !package.readonly.is_empty()) {
         staged::apply(&package, drive, &selected, source, Mode::Verify, || false)
             .map_err(|_| FAILED)?;
+        for path in &package.readonly {
+            file_request(path, READONLY, 0)?;
+        }
         super::selfreg::apply(&package.selfreg, true, dispatch)?;
     }
-    let result = staged::apply_phased(
-        &package,
-        &drive,
-        &selected,
-        source,
-        if op == 2 { Mode::Remove } else { Mode::Install },
-        |boundary| {
-            if op == 1 {
-                let phase = match boundary {
-                    staged::Phase::BeforeFolders => deferred::Phase::BeforeFolders,
-                    staged::Phase::BeforeFiles => deferred::Phase::BeforeFiles,
-                    staged::Phase::AfterFiles => deferred::Phase::BeforeRegistry,
-                };
-                if let Err(status) = deferred::execute_phase(&package.script, phase, run_deferred) {
-                    failure = status;
-                    return false;
-                }
-                if boundary != staged::Phase::AfterFiles {
-                    return true;
-                }
+    let result = (|| {
+        if op == 2 {
+            for path in &package.readonly {
+                file_request(path, READONLY, 2)?;
             }
-            let update = |v: &super::registry::Value, remove| {
-                // A "+" row creates a persistent key, never a value. Even
-                // rollback cannot delete a key that may already have existed.
-                if v.kind == 0 && (remove || op == 2) {
-                    return true;
-                }
-                registry_message(v.root, &v.key, &v.name, Some((v, remove)), false).is_ok()
-            };
-            if !super::registry::apply(&package.registry, op == 2, update) {
-                return false;
-            }
-            if op == 1 {
-                let registered = super::selfreg::apply(&package.selfreg, false, dispatch);
-                let actions = registered.and_then(|_| {
-                    deferred::execute_phase(&package.script, deferred::Phase::Late, run_deferred)
-                });
-                if let Err(status) = actions {
-                    if registered.is_ok() {
-                        for path in package.selfreg.iter().rev() {
-                            let _ = dispatch(path, true);
+        }
+        staged::apply_phased(
+            &package,
+            &drive,
+            &selected,
+            source,
+            if op == 2 { Mode::Remove } else { Mode::Install },
+            |boundary| {
+                let mut attributes = Attributes::default();
+                if op == 1 {
+                    if boundary == staged::Phase::AfterFiles {
+                        for (i, path) in package.readonly.iter().enumerate() {
+                            attributes.0 = &package.readonly[..=i];
+                            if let Err(status) = file_request(path, READONLY, 1) {
+                                failure = status;
+                                return false;
+                            }
                         }
                     }
-                    failure = status;
-                    for v in package.registry.iter().rev() {
-                        update(v, true);
+                    let phase = match boundary {
+                        staged::Phase::BeforeFolders => deferred::Phase::BeforeFolders,
+                        staged::Phase::BeforeFiles => deferred::Phase::BeforeFiles,
+                        staged::Phase::AfterFiles => deferred::Phase::BeforeRegistry,
+                    };
+                    if let Err(status) =
+                        deferred::execute_phase(&package.script, phase, run_deferred)
+                    {
+                        failure = status;
+                        return false;
                     }
+                    if boundary != staged::Phase::AfterFiles {
+                        return true;
+                    }
+                }
+                let update = |v: &super::registry::Value, remove| {
+                    // A "+" row creates a persistent key, never a value. Even
+                    // rollback cannot delete a key that may already have existed.
+                    if v.kind == 0 && (remove || op == 2) {
+                        return true;
+                    }
+                    registry_message(v.root, &v.key, &v.name, Some((v, remove)), false).is_ok()
+                };
+                if !super::registry::apply(&package.registry, op == 2, update) {
                     return false;
                 }
-            }
-            true
-        },
-    )
-    .map_err(|_| failure);
+                if op == 1 {
+                    let registered = super::selfreg::apply(&package.selfreg, false, dispatch);
+                    let actions = registered.and_then(|_| {
+                        deferred::execute_phase(
+                            &package.script,
+                            deferred::Phase::Late,
+                            run_deferred,
+                        )
+                    });
+                    if let Err(status) = actions {
+                        if registered.is_ok() {
+                            for path in package.selfreg.iter().rev() {
+                                let _ = dispatch(path, true);
+                            }
+                        }
+                        failure = status;
+                        for v in package.registry.iter().rev() {
+                            update(v, true);
+                        }
+                        return false;
+                    }
+                }
+                attributes.0 = &[];
+                true
+            },
+        )
+        .map_err(|_| failure)
+    })();
     if op == 2 && result.is_err() {
+        for path in &package.readonly {
+            if file_request(path, READONLY, 1).is_err() {
+                fs::write(2, b"[wxe-msi] failed to restore read-only attribute\n");
+            }
+        }
         for path in &package.selfreg {
             let _ = dispatch(path, false);
         }
