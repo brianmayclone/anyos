@@ -109,11 +109,112 @@ enum Node {
 #[derive(Debug, Clone)]
 pub struct Regex {
     nodes: Vec<Node>,
+    start: Start,
     pub source: String,
     pub flags: RegexFlags,
     pub group_count: u32,
     /// Named group index: name → group index.
     pub named_groups: Vec<(String, u32)>,
+}
+
+/// What the first character of a match can be. Most expressions fail at most
+/// positions, which this decides without running the matcher.
+#[derive(Debug, Clone, Default)]
+struct Start {
+    /// Only the beginning of the input can match.
+    anchored: bool,
+    /// A match can be empty or begin with anything.
+    any: bool,
+    ascii: u128,
+    /// Characters outside ASCII are not told apart.
+    other: bool,
+}
+
+impl Start {
+    fn of(nodes: &[Node], flags: RegexFlags) -> Self {
+        let mut start = Self { anchored: !flags.multiline && Self::anchors(nodes), ..Self::default() };
+        start.any = start.add(nodes);
+        start
+    }
+
+    fn anchors(nodes: &[Node]) -> bool {
+        match nodes.first() {
+            Some(Node::AnchorStart) => true,
+            Some(Node::Group { body, .. } | Node::NamedGroup { body, .. } | Node::NonCapGroup { body }) => {
+                Self::anchors(body)
+            }
+            Some(Node::Alternation(branches)) => branches.iter().all(|branch| Self::anchors(branch)),
+            _ => false,
+        }
+    }
+
+    /// Collect the first characters of a sequence. True if it can match
+    /// without consuming any, so that whatever follows counts as well.
+    fn add(&mut self, nodes: &[Node]) -> bool {
+        for node in nodes {
+            let empty = match node {
+                Node::Literal(c) => self.add_char(*c),
+                Node::LiteralI(lower, upper) => self.add_char(*lower) | self.add_char(*upper),
+                Node::Digit => self.add_ascii(|c| c.is_ascii_digit(), false),
+                Node::Word => self.add_ascii(is_word_char, true),
+                Node::Whitespace => self.add_ascii(is_whitespace, true),
+                Node::CharClass { members, negated } => {
+                    self.add_ascii(|c| members.iter().any(|m| m.matches(c)) != *negated, true)
+                }
+                Node::Dot | Node::NotDigit | Node::NotWord | Node::NotWhitespace => {
+                    self.add_ascii(|_| true, true)
+                }
+                // Zero width. Characters they require are checked later.
+                Node::AnchorStart | Node::AnchorEnd | Node::WordBoundary | Node::NotWordBoundary
+                | Node::Lookahead(_) | Node::NegLookahead(_) | Node::Lookbehind(_)
+                | Node::NegLookbehind(_) => true,
+                Node::Backref(_) | Node::NamedBackref(_) => {
+                    self.add_ascii(|_| true, true);
+                    true
+                }
+                Node::Quantifier { min, child, .. } => self.add(child) | (*min == 0),
+                Node::Group { body, .. } | Node::NamedGroup { body, .. } | Node::NonCapGroup { body } => {
+                    self.add(body)
+                }
+                Node::Alternation(branches) => {
+                    branches.iter().fold(false, |empty, branch| self.add(branch) | empty)
+                }
+            };
+            if !empty {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn add_char(&mut self, c: char) -> bool {
+        match c.is_ascii() {
+            true => self.ascii |= 1 << c as u32,
+            false => self.other = true,
+        }
+        false
+    }
+
+    fn add_ascii(&mut self, matches: impl Fn(char) -> bool, other: bool) -> bool {
+        for c in 0..128u8 {
+            if matches(char::from(c)) {
+                self.ascii |= 1 << c;
+            }
+        }
+        self.other |= other;
+        false
+    }
+
+    #[inline]
+    fn fits(&self, chars: &[char], pos: usize) -> bool {
+        if self.anchored && pos != 0 {
+            return false;
+        }
+        self.any || chars.get(pos).is_some_and(|&c| match c.is_ascii() {
+            true => self.ascii >> c as u32 & 1 != 0,
+            false => self.other,
+        })
+    }
 }
 
 /// Regex flags.
@@ -720,6 +821,18 @@ impl<'a> ExecState<'a> {
         }
     }
 
+    /// Captures to return to after a failed attempt. Without groups in the
+    /// expression there is nothing to keep.
+    fn saved(&self) -> Vec<Option<(usize, usize)>> {
+        if self.groups.len() > 1 { self.groups.clone() } else { Vec::new() }
+    }
+
+    fn restore(&mut self, saved: &[Option<(usize, usize)>]) {
+        if !saved.is_empty() {
+            self.groups.copy_from_slice(saved);
+        }
+    }
+
     /// Try to match `nodes` starting at position `pos`. Returns the end position if matched.
     fn exec_nodes(&mut self, nodes: &[Node], pos: usize) -> Option<usize> {
         self.resume(nodes, pos, None)
@@ -747,12 +860,12 @@ impl<'a> ExecState<'a> {
                     }
                     Node::Alternation(branches) => {
                         let after = Continuation { nodes: suffix, capture: None, outer };
-                        let saved = self.groups.clone();
+                        let saved = self.saved();
                         for branch in branches {
                             if let Some(end) = self.resume(branch, pos, Some(&after)) {
                                 return Some(end);
                             }
-                            self.groups.clone_from(&saved);
+                            self.restore(&saved);
                         }
                         return None;
                     }
@@ -1072,17 +1185,17 @@ impl<'a> ExecState<'a> {
         let mut checkpoints = Vec::new();
         loop {
             if lazy && count >= min {
-                let saved = self.groups.clone();
+                let saved = self.saved();
                 if let Some(end) = self.resume(suffix, pos, outer) {
                     return Some(end);
                 }
-                self.groups = saved;
+                self.restore(&saved);
             }
             if count == max || self.remaining == 0 {
                 break;
             }
             if !simple && !lazy && !terminal && count >= min {
-                checkpoints.push((pos, self.groups.clone()));
+                checkpoints.push((pos, self.saved()));
             }
             let next = if simple {
                 self.exec_node(&child[0], pos)
@@ -1092,7 +1205,7 @@ impl<'a> ExecState<'a> {
             let Some(next) = next.filter(|&end| end != pos || count < min) else {
                 if !simple && !lazy && !terminal && count >= min {
                     if let Some((_, groups)) = checkpoints.pop() {
-                        self.groups = groups;
+                        self.restore(&groups);
                     }
                 }
                 break;
@@ -1106,7 +1219,7 @@ impl<'a> ExecState<'a> {
         if terminal {
             return Some(pos);
         }
-        let initial = simple.then(|| self.groups.clone());
+        let initial = simple.then(|| self.saved());
         loop {
             if let Some(end) = self.resume(suffix, pos, outer) {
                 return Some(end);
@@ -1117,9 +1230,11 @@ impl<'a> ExecState<'a> {
             count -= 1;
             if let Some(saved) = &initial {
                 pos -= 1;
-                self.groups.clone_from(saved);
+                self.restore(saved);
             } else {
-                (pos, self.groups) = checkpoints.pop()?;
+                let (earlier, groups) = checkpoints.pop()?;
+                pos = earlier;
+                self.restore(&groups);
             }
         }
     }
@@ -1134,6 +1249,7 @@ impl Regex {
         let mut parser = RegexParser::new(pattern, flags);
         let nodes = parser.parse();
         Ok(Regex {
+            start: Start::of(&nodes, flags),
             nodes,
             source: String::from(pattern),
             flags,
@@ -1166,6 +1282,7 @@ impl Regex {
         }
         let mut state = ExecState::new(&chars, self.flags, self.group_count, &self.named_groups);
         let last = if self.flags.sticky { start_index } else { len };
+        let last = if self.start.anchored { last.min(start_index) } else { last };
         for i in start_index..=last {
             if state.remaining == 0 {
                 break;
@@ -1178,6 +1295,9 @@ impl Regex {
     }
 
     fn try_match_at(&self, state: &mut ExecState, pos: usize) -> Option<Match> {
+        if !self.start.fits(state.chars, pos) {
+            return None;
+        }
         state.groups.fill(None);
         let end = state.exec_nodes(&self.nodes, pos)?;
         state.groups[0] = Some((pos, end));
@@ -1201,6 +1321,10 @@ impl Regex {
         let mut pos = 0;
         let mut previous = 0;
         while pos < chars.len() && state.remaining > 0 {
+            if !self.start.fits(chars, pos) {
+                pos += 1;
+                continue;
+            }
             state.groups.fill(None);
             if let Some(end) = state.exec_nodes(&self.nodes, pos) {
                 if end != previous {
@@ -1272,5 +1396,34 @@ fn hex_val(c: char) -> u32 {
         'a'..='f' => c as u32 - 'a' as u32 + 10,
         'A'..='F' => c as u32 - 'A' as u32 + 10,
         _ => 0,
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn skipped_positions_never_hold_a_match() {
+    let patterns = [
+        "a", "^a", "^a|b", "(?:^a)b", "^", "$", "a*", "a*b", "(a|)c", "(?:a|b)+c", "[^a]", "\\W", "\\bb",
+        "(?=b)", "(?=b)b", "(?!a)[ab]", "(?<=a)b", "(a)?\\1b", "(b)\\1", "é", "[é-ü]x", ".b", "a{0}b",
+        "(?:a{2,3}|\\d)c", "(?<n>x)?\\k<n>b", "[\\s\\S]b", "\\S+$", "<|&#?\\w+;", "(^|\\s)b", "b??a",
+    ];
+    let inputs = ["", "a", "b", "aab", "ba\nab", "xx b", "éx aac", "1c &amp; <b>", "abcabc", "  \u{fc}x"];
+    for pattern in patterns {
+        for flags in ["", "i", "m", "s", "u", "y", "g"] {
+            let fast = Regex::new(pattern, flags).unwrap();
+            let mut plain = fast.clone();
+            plain.start = Start { any: true, ..Start::default() };
+            for input in inputs {
+                let spans = |found: Vec<Match>| found.into_iter().map(|m| m.groups).collect::<Vec<_>>();
+                assert_eq!(spans(fast.exec_all(input)), spans(plain.exec_all(input)), "/{pattern}/{flags} {input:?}");
+                for start in 0..=input.chars().count() {
+                    assert_eq!(
+                        fast.exec(input, start).map(|m| m.groups),
+                        plain.exec(input, start).map(|m| m.groups),
+                        "/{pattern}/{flags} {input:?} from {start}"
+                    );
+                }
+            }
+        }
     }
 }

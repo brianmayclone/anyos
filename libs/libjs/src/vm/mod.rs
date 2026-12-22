@@ -257,6 +257,8 @@ pub struct Vm {
     /// Shared by all functions without captured variables.
     no_captures: Captures,
     pub globals: Rc<RefCell<JsObject>>,
+    /// Compiled regular expressions by source text.
+    patterns: RefCell<native_regexp::Patterns>,
     pub try_handlers: Vec<TryHandler>,
     pub console_output: Vec<String>,
     pub engine_log: Vec<String>,
@@ -405,6 +407,7 @@ impl Vm {
             frames: Vec::new(),
             spare_locals: Vec::new(),
             no_captures: Captures::default(),
+            patterns: Default::default(),
             globals: Rc::new(RefCell::new(JsObject::new())),
             try_handlers: Vec::new(),
             console_output: Vec::new(),

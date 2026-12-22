@@ -44,6 +44,8 @@ pub enum Slot {
     Map(Shared),
     Set(Shared),
     Cursor(Box<Cursor>),
+    /// The compiled matcher of a RegExp.
+    Pattern(Rc<crate::regexp::Regex>),
 }
 
 enum Key {
@@ -201,6 +203,7 @@ impl Slot {
         match self {
             Slot::Map(shared) | Slot::Set(shared) => Some(shared),
             Slot::Cursor(cursor) => cursor.source.as_ref(),
+            Slot::Pattern(_) => None,
         }
     }
 }

@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use super::Vm;
+use crate::collection::Slot;
 use crate::regexp::Regex;
 use crate::units;
 use crate::value::*;
@@ -18,24 +19,40 @@ use crate::value::*;
 /// Internal tag for RegExp objects.
 pub const REGEXP_TAG: &str = "__regexp__";
 
-/// Key used to store the compiled Regex in a RegExp object's internal slot.
-/// We serialize into the internal_tag and store the Regex pointer as a hidden property.
-const REGEX_KEY: &str = "__regex_ptr__";
 const REGEX_SRC_KEY: &str = "source";
 const REGEX_FLAGS_KEY: &str = "flags";
 const LAST_INDEX_KEY: &str = "lastIndex";
 
+/// Matchers by source, then by flags. A literal is evaluated every time its
+/// function runs, but its meaning never changes.
+pub(super) type Patterns = BTreeMap<String, Vec<(String, Rc<Regex>)>>;
+
+/// Sources to remember. Pages that build expressions from data start over.
+const PATTERN_LIMIT: usize = 1024;
+
+fn compile(vm: &Vm, pattern: &str, flags: &str) -> Option<Rc<Regex>> {
+    let mut patterns = vm.patterns.borrow_mut();
+    if let Some(known) = patterns.get(pattern) {
+        if let Some((_, regex)) = known.iter().find(|(other, _)| other == flags) {
+            return Some(regex.clone());
+        }
+    }
+    let regex = Rc::new(Regex::new(pattern, flags).ok()?);
+    if patterns.len() >= PATTERN_LIMIT {
+        patterns.clear();
+    }
+    patterns
+        .entry(String::from(pattern))
+        .or_default()
+        .push((String::from(flags), regex.clone()));
+    Some(regex)
+}
+
 /// Create a RegExp object from pattern and flags strings.
 pub fn create_regexp_object(vm: &Vm, pattern: &str, flags: &str) -> JsValue {
-    let regex = match Regex::new(pattern, flags) {
-        Ok(r) => r,
-        Err(_) => {
-            // Return object with empty regex on parse error
-            match Regex::new("(?:)", "") {
-                Ok(r) => r,
-                Err(_) => return JsValue::Undefined,
-            }
-        }
+    // An expression with an error matches the empty string.
+    let Some(regex) = compile(vm, pattern, flags).or_else(|| compile(vm, "(?:)", "")) else {
+        return JsValue::Undefined;
     };
 
     let mut obj = JsObject::with_tag(REGEXP_TAG);
@@ -64,31 +81,17 @@ pub fn create_regexp_object(vm: &Vm, pattern: &str, flags: &str) -> JsValue {
     obj.set_hidden(String::from("unicode"), JsValue::Bool(regex.flags.unicode));
     obj.set_hidden(String::from("sticky"), JsValue::Bool(regex.flags.sticky));
 
-    // Store the compiled regex as a serialized hidden property
-    // We store the pattern+flags and recompile on use (simple but correct for no_std)
-    obj.set_hidden(String::from(REGEX_KEY), JsValue::Bool(true));
+    obj.collection = Some(Slot::Pattern(regex));
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
-/// Extract compiled Regex from a RegExp JsValue. Recompiles from source+flags each time.
-pub fn get_regex(val: &JsValue) -> Option<Regex> {
-    if let JsValue::Object(obj) = val {
-        let o = obj.borrow();
-        if o.internal_tag.as_deref() != Some(REGEXP_TAG) {
-            return None;
-        }
-        let source = match o.get(REGEX_SRC_KEY) {
-            JsValue::String(s) => s,
-            _ => return None,
-        };
-        let flags = match o.get(REGEX_FLAGS_KEY) {
-            JsValue::String(s) => s,
-            _ => String::new().into(),
-        };
-        Regex::new(&source, &flags).ok()
-    } else {
-        None
+/// The matcher of a RegExp object.
+pub fn get_regex(val: &JsValue) -> Option<Rc<Regex>> {
+    let JsValue::Object(obj) = val else { return None };
+    match &obj.borrow().collection {
+        Some(Slot::Pattern(regex)) => Some(regex.clone()),
+        _ => None,
     }
 }
 
@@ -175,17 +178,11 @@ pub fn regexp_test(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         0
     };
-    let result = regex.test(&input, start);
+    let found = regex.exec(&input, start);
     if is_global_or_sticky(&this) {
-        if result {
-            if let Some(m) = regex.exec(&input, start) {
-                set_last_index(&this, m.end);
-            }
-        } else {
-            set_last_index(&this, 0);
-        }
+        set_last_index(&this, found.as_ref().map_or(0, |m| m.end));
     }
-    JsValue::Bool(result)
+    JsValue::Bool(found.is_some())
 }
 
 /// `RegExp.prototype.exec(string)`
@@ -365,30 +362,12 @@ pub fn string_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this_str = vm.current_this.to_js_string();
     let arg = args.first().cloned().unwrap_or(JsValue::Undefined);
 
-    let (regex, _regexp_val) = match &arg {
-        JsValue::Object(obj) if obj.borrow().internal_tag.as_deref() == Some(REGEXP_TAG) => {
-            match get_regex(&arg) {
-                Some(r) => (r, arg.clone()),
-                None => return JsValue::Null,
-            }
-        }
-        JsValue::String(s) => match Regex::new(s, "") {
-            Ok(r) => {
-                let rv = create_regexp_object(vm, s, "");
-                (r, rv)
-            }
-            Err(_) => return JsValue::Null,
+    let regex = match get_regex(&arg) {
+        Some(regex) => regex,
+        None => match compile(vm, &arg.to_js_string(), "") {
+            Some(regex) => regex,
+            None => return JsValue::Null,
         },
-        _ => {
-            let s = arg.to_js_string();
-            match Regex::new(&s, "") {
-                Ok(r) => {
-                    let rv = create_regexp_object(vm, &s, "");
-                    (r, rv)
-                }
-                Err(_) => return JsValue::Null,
-            }
-        }
     };
 
     if regex.flags.global {
@@ -424,8 +403,7 @@ pub fn string_search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             get_regex(&arg)
         }
         _ => {
-            let s = arg.to_js_string();
-            Regex::new(&s, "").ok()
+            compile(vm, &arg.to_js_string(), "")
         }
     };
 
@@ -625,8 +603,7 @@ pub fn string_match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             get_regex(&arg)
         }
         _ => {
-            let s = arg.to_js_string();
-            Regex::new(&s, "g").ok()
+            compile(vm, &arg.to_js_string(), "g")
         }
     };
 
