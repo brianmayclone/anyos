@@ -441,6 +441,29 @@ static int copy_with_options(const u16 *from, const u16 *to, int exclusive, Copy
     return !error;
 }
 
+#ifdef _M_IX86
+int WIN(CopyFileA, 12) CopyFileA(const char *from, const char *to, int exclusive) {
+    if (!from || !to) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t heap = GetProcessHeap();
+    u16 *paths = HeapAlloc(heap, 0, 2 * PATH_CAP * sizeof(u16));
+    if (!paths) {
+        SetLastError(8);
+        return 0;
+    }
+    int ok = MultiByteToWideChar(0, 0, from, -1, paths, PATH_CAP) &&
+             MultiByteToWideChar(0, 0, to, -1, paths + PATH_CAP, PATH_CAP) &&
+             copy_with_options(paths, paths + PATH_CAP, exclusive, (CopyOptions){0});
+    u32 error = GetLastError();
+    HeapFree(heap, 0, paths);
+    if (!ok)
+        SetLastError(error);
+    return ok;
+}
+#endif
+
 int WIN(CopyFileW, 12) CopyFileW(const u16 *from, const u16 *to, int exclusive) {
     return copy_with_options(from, to, exclusive, (CopyOptions){0});
 }

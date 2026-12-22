@@ -74,6 +74,19 @@ static int test_ansi_queries(void) {
     while (i < 260 && path[i]) { wide[i] = (unsigned char)path[i]; ++i; }
     if (i == 260) return 0;
     wide[i] = 0;
+#ifdef _M_IX86
+    int (__stdcall *copy)(const char *, const char *, int) =
+        GetProcAddress(module, "CopyFileA");
+    char target[260];
+    if (!copy || !create(data, "DST", 0, target)) return 0;
+    uint16_t destination[260];
+    for (i = 0; i < 260 && target[i]; ++i) destination[i] = (unsigned char)target[i];
+    if (i == 260) return 0;
+    destination[i] = 0;
+    if (copy(path, target, 1) || GetLastError() != 80 ||
+        !copy(path, target, 0) || !remove_file(destination) ||
+        !copy(path, target, 1) || !remove_file(destination)) return 0;
+#endif
     if (!remove_file(wide)) return 0;
     if (!mkdir_a(path, NULL) || mkdir_a(path, NULL) || GetLastError() != 183 ||
         !test_find_ansi(module, path) || !rmdir_w(wide)) return 0;
