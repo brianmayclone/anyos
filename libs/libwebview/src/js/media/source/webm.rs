@@ -93,6 +93,24 @@ pub(super) fn complete_duration(bytes: &[u8]) -> Option<f64> {
     (seconds.is_finite() && seconds > 0.).then_some(seconds)
 }
 
+/// Keep the EBML header and segment metadata on a full range removal.
+/// Cluster durations in the partial reader are conservative watermarks,
+/// so no arbitrary middle cut is safe here.
+pub(super) fn first_cluster(bytes: &[u8]) -> Option<usize> {
+    let (mut offset, length) = segment(bytes)?;
+    if length < bytes.len() || length > super::LIMIT {
+        return None;
+    }
+    for _ in 0..4096 {
+        let (id, _, end) = header(bytes.get(offset..)?)?;
+        if id == 0x1f43b675 {
+            return Some(offset);
+        }
+        offset = offset.checked_add(end)?;
+    }
+    None
+}
+
 pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
     let (start, length) = segment(bytes)?;
     if length > super::LIMIT || length < bytes.len() {

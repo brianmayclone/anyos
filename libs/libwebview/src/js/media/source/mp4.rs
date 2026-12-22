@@ -57,6 +57,17 @@ fn fragment(data: &[u8]) -> Option<()> {
 /// rooted at time zero with adjacent direct references, never hierarchies or
 /// a per-segment local index. No in-flight fragment advances the watermark.
 pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
+    index(bytes, None).map(|(size, ms, _)| (size, ms))
+}
+
+/// Locate a complete fragment boundary without cutting sample data or
+/// modifying the global index. The original suffix may then be reappended.
+pub(super) fn suffix(bytes: &[u8], start: f64) -> Option<usize> {
+    index(bytes, Some(start))?.2
+}
+
+fn index(bytes: &[u8], cut: Option<f64>) -> Option<(usize, u64, Option<usize>)> {
+    let mut boundary = None;
     let mut data = bytes;
     for _ in 0..128 {
         let (tag, payload, rest) = atom(data)?;
@@ -96,6 +107,9 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
             }
             if let Some(segment) = bytes.get(start..length) {
                 fragment(segment)?;
+                if cut == Some(ticks as f64 / scale as f64) {
+                    boundary = Some(start);
+                }
                 ticks += u64::from(duration);
             }
         }
@@ -103,7 +117,7 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
             return None;
         }
         let ms = ticks.checked_mul(1000)? / scale;
-        return (ms > 0).then_some((length, ms));
+        return (ms > 0).then_some((length, ms, boundary));
     }
     None
 }

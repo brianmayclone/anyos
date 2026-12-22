@@ -38,6 +38,7 @@ struct Track {
     bytes: Arc<Vec<u8>>,
     updating: bool,
     append_id: u32,
+    remove_to: Option<usize>,
     initialized: bool,
     checkpoint: usize,
     range_end: Option<f64>,
@@ -47,6 +48,7 @@ struct Track {
 pub(in crate::js) mod ranges;
 mod webm;
 mod mp4;
+mod eviction;
 use mp4::initialized as mp4_initialized;
 use webm::complete as complete_webm;
 
@@ -152,6 +154,7 @@ pub(in crate::js) fn install(
             libjs::value::Property::accessor(Some(native_fn("get buffered", ranges::track)), None),
         );
         proto.set("appendBuffer".into(), native_fn("appendBuffer", append));
+        proto.set("remove".into(), native_fn("remove", eviction::remove));
         proto.set("abort".into(), native_fn("abort", abort));
     }
     window.set("MediaSource".into(), source.clone());
@@ -203,7 +206,14 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
         track.updating = false;
-        // Parse once per completed append, never on every presentation tick.
+        let mut removed = false;
+        if let Some(keep) = track.remove_to.take() {
+            if keep < track.bytes.len() {
+                Arc::make_mut(&mut track.bytes).truncate(keep);
+                removed = true;
+            }
+        }
+        // Parse once per completed update, never on every presentation tick.
         if track.webm {
             track.progress = webm::buffered(&track.bytes);
             track.range_end = track.progress.and_then(|(_, ms)| match ms {
@@ -232,6 +242,8 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             });
         }
         let activated = !was_initialized && track.initialized;
+        let range_end = track.range_end;
+        let complete = track.progress.is_some_and(|(_, ms)| ms == u64::MAX);
         object.set_property("updating".into(), JsValue::Bool(false));
         notify(vm, object, "updateend");
         if let Some(source) = store
@@ -239,8 +251,26 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .iter_mut()
             .find(|source| source.tracks.iter().any(|t| t.object.strict_eq(object)))
         {
+            if removed {
+                // Invalidate native decoder snapshots before a new play()
+                // sees the shorter prefix, never mutate an Arc held by it.
+                if let (Some(node), Some(bridge)) = (source.node, get_bridge(vm)) {
+                    let mut media = bridge.media.borrow_mut();
+                    if !media.resets.contains(&node) {
+                        media.resets.push(node);
+                    }
+                }
+            }
             if activated {
                 list(vm, source);
+            }
+            if !removed && complete {
+                if let Some(end) = range_end {
+                    let current = source.object.get_property("duration").to_number();
+                    if current.is_nan() || current < end {
+                        source.object.set_property("duration".into(), JsValue::Number(end));
+                    }
+                }
             }
             source.wake(vm);
         }
@@ -480,6 +510,7 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         bytes: Arc::new(Vec::new()),
         updating: false,
         append_id: 0,
+        remove_to: None,
         initialized: false,
         checkpoint: 0,
         range_end: None,
@@ -558,6 +589,10 @@ fn append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     track.checkpoint = bytes.len();
     bytes.extend_from_slice(&data.borrow()[offset..offset + length]);
+    schedule_update(vm, track)
+}
+
+fn schedule_update(vm: &mut Vm, track: &mut Track) -> JsValue {
     track.updating = true;
     track
         .object
@@ -589,6 +624,9 @@ fn abort(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     else {
         return fail(vm, "InvalidStateError");
     };
+    if track.remove_to.is_some() {
+        return fail(vm, "InvalidStateError");
+    }
     cancel_append(vm, track);
     track.object.set_property("appendWindowStart".into(), JsValue::Number(0.));
     track.object.set_property("appendWindowEnd".into(), JsValue::Number(f64::INFINITY));
@@ -599,7 +637,9 @@ fn cancel_append(vm: &mut Vm, track: &mut Track) {
     if track.updating {
         // The decoder keeps its immutable, pre-append snapshot. Roll back
         // the producer even if an additional reader holds the current Arc.
-        Arc::make_mut(&mut track.bytes).truncate(track.checkpoint);
+        if track.remove_to.take().is_none() {
+            Arc::make_mut(&mut track.bytes).truncate(track.checkpoint);
+        }
         track.updating = false;
         track
             .object
@@ -1078,7 +1118,7 @@ mod indexed_tests {
         out
     }
 
-    fn clip(version: u8) -> (Vec<u8>, usize) {
+    pub(super) fn clip(version: u8) -> (Vec<u8>, usize) {
         let handler = atom(b"hdlr", b"\0\0\0\0\0\0\0\0vide");
         let mut bytes = atom(b"moov", &atom(b"trak", &atom(b"mdia", &handler)));
         let mut index = vec![version, 0, 0, 0];
