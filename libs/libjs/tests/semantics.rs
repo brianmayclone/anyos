@@ -162,3 +162,10 @@ fn declarations_inside_with_bypass_the_object() {
         check(&source, expected);
     }
 }
+
+#[test]
+fn conversion_reads_its_methods_through_getters() {
+    check("var o={get toString(){return ()=>'text'}, valueOf:undefined}; `${o}`+o", "texttext");
+    check("var o={get valueOf(){return ()=>4}}; o*2", "8");
+    check("var o={get valueOf(){throw new RangeError('no')}}; try { o*2 } catch (e) { e.name }", "RangeError");
+}

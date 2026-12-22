@@ -5614,7 +5614,10 @@ impl Vm {
         };
 
         for &method_name in methods {
-            let method = self.get_property_with_proto(&val, method_name);
+            let method = self.get_property_invoking_getter(&val, method_name);
+            if self.pending_exception.is_some() {
+                return JsValue::Undefined;
+            }
             if matches!(method, JsValue::Function(_)) {
                 let result = self.call_value(&method, &[], val.clone());
                 if self.pending_exception.is_some() {
