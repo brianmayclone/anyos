@@ -830,6 +830,21 @@ mod declaration_tests {
     }
 
     #[test]
+    fn scales_only_affect_following_translations() {
+        let decls = crate::css::parse_inline_style(
+            "transform: translateX(10px) scale(.25) translateY(-25%) scaleX(2) translate(20px,12px) rotate(45deg)",
+        );
+        let mut style = default_style();
+        for decl in &decls {
+            apply_declaration(&mut style, decl, None, 16, 16);
+        }
+        assert_eq!((style.transform_sx, style.transform_sy), (500, 250));
+        assert_eq!((style.transform_tx, style.transform_ty), (20, 3));
+        assert_eq!(style.transform_ty_pct, -625);
+        assert_eq!(style.transform_rotate, 4500);
+    }
+
+    #[test]
     fn transform_translate_percent_uses_fixed_percent_units() {
         let decls = crate::css::parse_inline_style("transform: translateX(-50%) translateY(25%)");
         let mut style = default_style();

@@ -108,32 +108,33 @@ impl DisplayList {
         abs_x: i32,
         abs_y: i32,
         bx: &LayoutBox,
+        [top, right, bottom, left]: [i32; 4],
         ts: crate::style::BorderStyleVal,
         rs: crate::style::BorderStyleVal,
         bs: crate::style::BorderStyleVal,
         ls: crate::style::BorderStyleVal,
     ) {
-        let w = bx.border_left_width + bx.border_right_width;
-        let h = bx.border_top_width + bx.border_bottom_width;
-        let apex_x = bx.border_left_width;
-        let apex_y = bx.border_top_width;
+        let w = left + right;
+        let h = top + bottom;
+        let apex_x = left;
+        let apex_y = top;
         crate::debug_surf!(
             "[renderer] collapsed-border-triangles x={} y={} w={} h={} borders=({}, {}, {}, {}) colors=({:08X}, {:08X}, {:08X}, {:08X})",
             abs_x,
             abs_y,
             w,
             h,
-            bx.border_top_width,
-            bx.border_right_width,
-            bx.border_bottom_width,
-            bx.border_left_width,
+            top,
+            right,
+            bottom,
+            left,
             bx.border_top_color,
             bx.border_right_color,
             bx.border_bottom_color,
             bx.border_left_color
         );
 
-        if bx.border_top_width > 0 && bx.border_top_color != 0 {
+        if top > 0 && bx.border_top_color != 0 {
             self.emit_border_triangle(
                 abs_x,
                 abs_y,
@@ -141,12 +142,12 @@ impl DisplayList {
                 h,
                 bx.border_top_color,
                 ts,
-                (0, bx.border_top_width),
-                (w, bx.border_top_width),
+                (0, top),
+                (w, top),
                 (apex_x, 0),
             );
         }
-        if bx.border_bottom_width > 0 && bx.border_bottom_color != 0 {
+        if bottom > 0 && bx.border_bottom_color != 0 {
             self.emit_border_triangle(
                 abs_x,
                 abs_y,
@@ -154,12 +155,12 @@ impl DisplayList {
                 h,
                 bx.border_bottom_color,
                 bs,
-                (0, h - bx.border_bottom_width),
-                (w, h - bx.border_bottom_width),
+                (0, h - bottom),
+                (w, h - bottom),
                 (apex_x, h),
             );
         }
-        if bx.border_left_width > 0 && bx.border_left_color != 0 {
+        if left > 0 && bx.border_left_color != 0 {
             self.emit_border_triangle(
                 abs_x,
                 abs_y,
@@ -167,12 +168,12 @@ impl DisplayList {
                 h,
                 bx.border_left_color,
                 ls,
-                (bx.border_left_width, 0),
-                (bx.border_left_width, h),
+                (left, 0),
+                (left, h),
                 (0, apex_y),
             );
         }
-        if bx.border_right_width > 0 && bx.border_right_color != 0 {
+        if right > 0 && bx.border_right_color != 0 {
             self.emit_border_triangle(
                 abs_x,
                 abs_y,
@@ -180,8 +181,8 @@ impl DisplayList {
                 h,
                 bx.border_right_color,
                 rs,
-                (w - bx.border_right_width, 0),
-                (w - bx.border_right_width, h),
+                (w - right, 0),
+                (w - right, h),
                 (w, apex_y),
             );
         }

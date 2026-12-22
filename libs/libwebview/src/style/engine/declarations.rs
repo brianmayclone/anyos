@@ -1684,6 +1684,15 @@ pub fn apply_declaration(
                         return;
                     }
                 }
+                // CSS transform lists multiply in source order. A scale
+                // preceding a translation affects both its pixel and its
+                // percentage components, but not earlier translations.
+                fn scaled(value: i32, factor: i32) -> i32 {
+                    (i64::from(value) * i64::from(factor) / 1000)
+                        .clamp(i32::MIN as i64, i32::MAX as i64) as i32
+                }
+                let (mut sx, mut sy) = (1000, 1000);
+                let mut has_scale = false;
                 let mut rotation: Option<i32> = None;
                 let mut pos = 0usize;
                 let bytes = s.as_bytes();
@@ -1716,14 +1725,14 @@ pub fn apply_declaration(
                             "translateX" | "translatex" => {
                                 let (px, pct) =
                                     parse_transform_translate_component(args.trim(), parent_fs);
-                                tx += px;
-                                tx_pct += pct;
+                                tx = tx.saturating_add(scaled(px, sx));
+                                tx_pct = tx_pct.saturating_add(scaled(pct, sx));
                             }
                             "translateY" | "translatey" => {
                                 let (px, pct) =
                                     parse_transform_translate_component(args.trim(), parent_fs);
-                                ty += px;
-                                ty_pct += pct;
+                                ty = ty.saturating_add(scaled(px, sy));
+                                ty_pct = ty_pct.saturating_add(scaled(pct, sy));
                             }
                             "translate" => {
                                 let parts: Vec<&str> = if args.contains(',') {
@@ -1736,44 +1745,38 @@ pub fn apply_declaration(
                                         parts[0].trim(),
                                         parent_fs,
                                     );
-                                    tx += px;
-                                    tx_pct += pct;
+                                    tx = tx.saturating_add(scaled(px, sx));
+                                    tx_pct = tx_pct.saturating_add(scaled(pct, sx));
                                 }
                                 if parts.len() > 1 {
                                     let (px, pct) = parse_transform_translate_component(
                                         parts[1].trim(),
                                         parent_fs,
                                     );
-                                    ty += px;
-                                    ty_pct += pct;
+                                    ty = ty.saturating_add(scaled(px, sy));
+                                    ty_pct = ty_pct.saturating_add(scaled(pct, sy));
                                 }
                             }
                             "scale" => {
-                                // scale(sx) or scale(sx, sy)
-                                let parts: Vec<&str> = args.split(',').collect();
-                                if let Some(sx_str) = parts.first() {
-                                    if let Ok(sx) = sx_str.trim().parse::<f32>() {
-                                        style.transform_sx = (sx * 1000.0) as i32;
-                                        style.transform_sy = if let Some(sy_str) = parts.get(1) {
-                                            if let Ok(sy) = sy_str.trim().parse::<f32>() {
-                                                (sy * 1000.0) as i32
-                                            } else {
-                                                style.transform_sx
-                                            }
-                                        } else {
-                                            style.transform_sx
-                                        };
+                                let mut values = args.split(',').map(|s| s.trim().parse::<f32>());
+                                if let Some(Ok(x)) = values.next() {
+                                    if let Ok(y) = values.next().unwrap_or(Ok(x)) {
+                                        sx = scaled(sx, (x * 1000.0) as i32);
+                                        sy = scaled(sy, (y * 1000.0) as i32);
+                                        has_scale = true;
                                     }
                                 }
                             }
                             "scaleX" | "scalex" => {
-                                if let Ok(sx) = args.trim().parse::<f32>() {
-                                    style.transform_sx = (sx * 1000.0) as i32;
+                                if let Ok(x) = args.trim().parse::<f32>() {
+                                    sx = scaled(sx, (x * 1000.0) as i32);
+                                    has_scale = true;
                                 }
                             }
                             "scaleY" | "scaley" => {
-                                if let Ok(sy) = args.trim().parse::<f32>() {
-                                    style.transform_sy = (sy * 1000.0) as i32;
+                                if let Ok(y) = args.trim().parse::<f32>() {
+                                    sy = scaled(sy, (y * 1000.0) as i32);
+                                    has_scale = true;
                                 }
                             }
                             "rotate" | "rotatez" | "rotateZ" => {
@@ -1786,6 +1789,10 @@ pub fn apply_declaration(
                     } else {
                         break;
                     }
+                }
+                if has_scale {
+                    style.transform_sx = sx;
+                    style.transform_sy = sy;
                 }
                 if let Some(angle) = rotation {
                     style.transform_rotate = angle;

@@ -187,3 +187,23 @@ fn narrow_window_clips_an_oblique_indicator_with_an_external_pivot() {
     }
     assert!(visible > 100);
 }
+
+#[test]
+fn scaled_border_chevrons_match_their_final_size() {
+    fn arrow(size: i32, thickness: i32, scale: i32, degrees: i32) -> LayoutBox {
+        let mut node = block(25, 30, size, size, degrees);
+        node.transform_sx = scale;
+        node.transform_sy = scale;
+        node.border_left_color = COLOR;
+        node.border_bottom_color = COLOR;
+        node.border_left_width = thickness;
+        node.border_bottom_width = thickness;
+        node
+    }
+    for degrees in [0, 45, -45] {
+        let expected = tile(&mut arrow(10, 2, 1000, degrees), 0, false);
+        assert!(expected.iter().any(|&pixel| pixel != 0));
+        let scaled = tile(&mut arrow(40, 6, 250, degrees), 0, false);
+        assert!(scaled == expected, "border scale at {degrees} degrees");
+    }
+}

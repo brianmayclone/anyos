@@ -624,17 +624,33 @@ impl DisplayList {
         }
 
         // Per-side borders (litehtml-style: each side can have different width/color/style).
+        fn scaled_border(width: i32, scale: i32, limit: i32) -> i32 {
+            if width <= 0 || scale <= 0 || limit <= 0 {
+                return 0;
+            }
+            if scale == 1000 {
+                return width;
+            }
+            ((i64::from(width) * i64::from(scale) + 500) / 1000).clamp(1, i64::from(limit)) as i32
+        }
         let has_per_side = bx.border_top_width > 0
             || bx.border_right_width > 0
             || bx.border_bottom_width > 0
             || bx.border_left_width > 0;
         if has_per_side {
+            // Scale each edge on its perpendicular axis. A CSS chevron
+            // often shrinks its six-pixel borders along with the box.
+            let top = scaled_border(bx.border_top_width, bx.transform_sy, draw_h);
+            let bottom = scaled_border(bx.border_bottom_width, bx.transform_sy, draw_h);
+            let left = scaled_border(bx.border_left_width, bx.transform_sx, draw_w);
+            let right = scaled_border(bx.border_right_width, bx.transform_sx, draw_w);
+            let widths = [top, right, bottom, left];
             let w = draw_w;
             let h = draw_h;
             // Determine border styles from the node style (fallback: Solid).
             let (ts, rs, bs, ls) = self.border_styles_for(bx);
-            let content_w = (w - bx.border_left_width - bx.border_right_width).max(0);
-            let content_h = (h - bx.border_top_width - bx.border_bottom_width).max(0);
+            let content_w = (w - left - right).max(0);
+            let content_h = (h - top - bottom).max(0);
             let solid_rounded = has_radius
                 && matches!(ts, crate::style::BorderStyleVal::Solid)
                 && matches!(rs, crate::style::BorderStyleVal::Solid)
@@ -647,7 +663,7 @@ impl DisplayList {
                 && bx.border_top_color != 0x00000000;
 
             if content_w == 0 && content_h == 0 {
-                self.emit_collapsed_border_triangles(abs_x, abs_y, bx, ts, rs, bs, ls);
+                self.emit_collapsed_border_triangles(abs_x, abs_y, bx, widths, ts, rs, bs, ls);
             } else if solid_rounded {
                 self.push(
                     abs_x,
@@ -657,46 +673,41 @@ impl DisplayList {
                     DrawKind::RoundedBorder {
                         color: bx.border_top_color,
                         radii,
-                        widths: [
-                            bx.border_top_width,
-                            bx.border_right_width,
-                            bx.border_bottom_width,
-                            bx.border_left_width,
-                        ],
+                        widths,
                     },
                 );
             } else {
                 // Top border
-                if bx.border_top_width > 0 && bx.border_top_color != 0 {
+                if top > 0 && bx.border_top_color != 0 {
                     self.emit_border_edge(
                         abs_x,
                         abs_y,
                         w,
-                        bx.border_top_width,
+                        top,
                         bx.border_top_color,
                         ts,
                         false,
                     );
                 }
                 // Bottom border
-                if bx.border_bottom_width > 0 && bx.border_bottom_color != 0 {
+                if bottom > 0 && bx.border_bottom_color != 0 {
                     self.emit_border_edge(
                         abs_x,
-                        abs_y + h - bx.border_bottom_width,
+                        abs_y + h - bottom,
                         w,
-                        bx.border_bottom_width,
+                        bottom,
                         bx.border_bottom_color,
                         bs,
                         false,
                     );
                 }
                 // Left border
-                if bx.border_left_width > 0 && bx.border_left_color != 0 {
-                    let inner_h = (h - bx.border_top_width - bx.border_bottom_width).max(0);
+                if left > 0 && bx.border_left_color != 0 {
+                    let inner_h = (h - top - bottom).max(0);
                     self.emit_border_edge(
                         abs_x,
-                        abs_y + bx.border_top_width,
-                        bx.border_left_width,
+                        abs_y + top,
+                        left,
                         inner_h,
                         bx.border_left_color,
                         ls,
@@ -704,12 +715,12 @@ impl DisplayList {
                     );
                 }
                 // Right border
-                if bx.border_right_width > 0 && bx.border_right_color != 0 {
-                    let inner_h = (h - bx.border_top_width - bx.border_bottom_width).max(0);
+                if right > 0 && bx.border_right_color != 0 {
+                    let inner_h = (h - top - bottom).max(0);
                     self.emit_border_edge(
-                        abs_x + w - bx.border_right_width,
-                        abs_y + bx.border_top_width,
-                        bx.border_right_width,
+                        abs_x + w - right,
+                        abs_y + top,
+                        right,
                         inner_h,
                         bx.border_right_color,
                         rs,
@@ -719,31 +730,32 @@ impl DisplayList {
             }
         } else if bx.border_width > 0 && bx.border_color != 0 && bx.border_color != 0x00000000 {
             // Fallback: unified border (legacy path)
-            let bw = bx.border_width;
+            let bw = scaled_border(bx.border_width, bx.transform_sx, draw_w);
+            let bh = scaled_border(bx.border_width, bx.transform_sy, draw_h);
             let w = draw_w;
             let h = draw_h;
             self.push(
                 abs_x,
                 abs_y,
                 w,
-                bw,
+                bh,
                 DrawKind::Rect {
                     color: bx.border_color,
                 },
             );
             self.push(
                 abs_x,
-                abs_y + h - bw,
+                abs_y + h - bh,
                 w,
-                bw,
+                bh,
                 DrawKind::Rect {
                     color: bx.border_color,
                 },
             );
-            let inner_h = (h - bw * 2).max(0);
+            let inner_h = (h - bh * 2).max(0);
             self.push(
                 abs_x,
-                abs_y + bw,
+                abs_y + bh,
                 bw,
                 inner_h,
                 DrawKind::Rect {
@@ -752,7 +764,7 @@ impl DisplayList {
             );
             self.push(
                 abs_x + w - bw,
-                abs_y + bw,
+                abs_y + bh,
                 bw,
                 inner_h,
                 DrawKind::Rect {
