@@ -46,6 +46,7 @@ typedef struct {
     int opaque, stretch;
     Point brush_origin;
     u32 palette;
+    Point window_org, viewport_org;
 } SavedDC;
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
@@ -53,6 +54,7 @@ typedef struct {
     int opaque, painting, stretch, display;
     Point brush_origin;
     u32 palette;
+    Point window_org, viewport_org;
     u32 *local_pixels;
     u32 bitmap, stock_pixel;
     u32 width, height;
@@ -115,6 +117,46 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
 }
 static void discard_canvas(u32 window);
 static int flush_window(u32 window);
+// MM_TEXT uses one pixel per logical unit. Translate in wide arithmetic
+// before applying the same bounds as the software raster operations.
+static int device_point(const Context *d, int *x, int *y) {
+    int64_t dx = (int64_t)*x - d->window_org.x + d->viewport_org.x;
+    int64_t dy = (int64_t)*y - d->window_org.y + d->viewport_org.y;
+    if (dx < -65536 || dx > 65536 || dy < -65536 || dy > 65536) return 0;
+    *x = (int)dx;
+    *y = (int)dy;
+    return 1;
+}
+
+static int origin(u32 dc, int viewport, int set, int x, int y, Point *out) {
+    Context *d = context(dc);
+    if (!d || (!set && !out)) return 0;
+    enter_dc();
+    Point *p = viewport ? &d->viewport_org : &d->window_org;
+    Point old = *p;
+    if (set) *p = (Point){x, y};
+    leave_dc();
+    if (out) *out = old;
+    return 1;
+}
+int WIN(SetWindowOrgEx, 16) SetWindowOrgEx(u32 dc, int x, int y, Point *old) {
+    return origin(dc, 0, 1, x, y, old);
+}
+int WIN(SetViewportOrgEx, 16) SetViewportOrgEx(u32 dc, int x, int y, Point *old) {
+    return origin(dc, 1, 1, x, y, old);
+}
+int WIN(GetWindowOrgEx, 8) GetWindowOrgEx(u32 dc, Point *out) {
+    return origin(dc, 0, 0, 0, 0, out);
+}
+int WIN(GetViewportOrgEx, 8) GetViewportOrgEx(u32 dc, Point *out) {
+    return origin(dc, 1, 0, 0, 0, out);
+}
+int WIN(GetMapMode, 4) GetMapMode(u32 dc) { return context(dc) ? 1 : 0; }
+int WIN(SetMapMode, 8) SetMapMode(u32 dc, int mode) {
+    if (mode != 1) { SetLastError(50); return 0; }
+    return GetMapMode(dc);
+}
+
 #include "blit32.h"
 
 // Owner drawing has local coordinates and independent clipping. Retain the
@@ -1058,6 +1100,7 @@ int WIN(SetBrushOrgEx, 16) SetBrushOrgEx(u32 dc, int x, int y, Point *out) {
 }
 
 static int paint_rect(Context *d, Rect area, u32 handle, u32 op) {
+    if (!device_point(d, &area.left, &area.top) || !device_point(d, &area.right, &area.bottom)) return 0;
     if ((op == PATCOPY || op == PATINVERT) && handle == STOCK + 5) return 1;
     int w, h;
     u32 *pixels = wxe_dc_pixels(d->handle, &w, &h);
@@ -1090,6 +1133,7 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
     Context *d = context(dc);
     if (!d || l >= r || t >= b || !limited(l) || !limited(t) || !limited(r) || !limited(b))
         return 0;
+    if (!device_point(d, &l, &t) || !device_point(d, &r, &b)) return 0;
     const Pen *p = pen_object(d->pen);
     if (!p) return 0;
     int w, h;
@@ -1179,6 +1223,13 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
         return 0;
     int width = 0, height = 0;
     u32 *pixels = (flags & 0x400) ? NULL : wxe_dc_pixels(dc, &width, &height);
+    Rect mapped;
+    if (r && !(flags & 0x400)) {
+        mapped = *r;
+        if (!device_point(d, &mapped.left, &mapped.top) ||
+            !device_point(d, &mapped.right, &mapped.bottom)) return 0;
+        r = &mapped;
+    }
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
                            opaque_color(d->text), opaque_color(d->background), d->opaque == 2,
                            (Rect){0, 0, width, height});
@@ -1286,6 +1337,8 @@ int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
     if (op != 0xcc0020 || w <= 0 || h <= 0 || sw <= 0 || sh <= 0 ||
         !limited(x) || !limited(y) || !limited(sx) || !limited(sy) ||
         !limited(w) || !limited(h) || !limited(sw) || !limited(sh)) return 0;
+    Context *to_dc = context(dst), *from_dc = context(src);
+    if (!to_dc || !from_dc || !device_point(to_dc, &x, &y) || !device_point(from_dc, &sx, &sy)) return 0;
     int dw, dh, iw, ih;
     u32 *to = wxe_dc_pixels(dst, &dw, &dh);
     u32 *from = wxe_dc_pixels(src, &iw, &ih);

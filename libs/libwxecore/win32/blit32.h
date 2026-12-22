@@ -57,7 +57,8 @@ int WIN(SaveDC, 4) SaveDC(u32 dc) {
     }
     enter_dc();
     d->saved[d->depth++] = (SavedDC){d->font, d->brush, d->pen, d->bitmap, d->text,
-                                    d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch, d->brush_origin, d->palette};
+                                    d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch, d->brush_origin, d->palette,
+                                    d->window_org, d->viewport_org};
     leave_dc();
     return d->depth;
 }
@@ -79,6 +80,8 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     d->font = s.font;
     d->brush = s.brush;
     d->palette = s.palette;
+    d->window_org = s.window_org;
+    d->viewport_org = s.viewport_org;
     d->pen = s.pen;
     d->text = s.text;
     d->background = s.background;
@@ -145,6 +148,8 @@ void wxe_release_thread_dcs(void) {
 }
 
 u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
+    Context *d = context(dc);
+    if (!d || !device_point(d, &x, &y)) return UINT32_MAX;
     int w, h;
     u32 *pixels = wxe_dc_pixels(dc, &w, &h);
     if (!pixels || (u32)x >= (u32)w || (u32)y >= (u32)h) return UINT32_MAX;
@@ -171,6 +176,10 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     // through the copy. Never borrow another thread's window canvas.
     enter_dc();
     Context *source = contexts + (src & 31);
+    if (!src || source->handle != src || !device_point(d, &x, &y) || !device_point(source, &sx, &sy)) {
+        leave_dc();
+        return 0;
+    }
     int foreign = source->tid != current_tid();
     u32 *from;
     if (foreign) {
