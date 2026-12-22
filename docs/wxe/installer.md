@@ -91,6 +91,9 @@ absolute path on drive C. The receipt records the selected paths, so
 repeats, queries and removal use the same destination. WXE cannot move an
 installed product and returns `ERROR_PRODUCT_VERSION` for a different path.
 
+`ALLUSERS` accepts an empty value, `1` or `2` when a product is installed. The
+receipt records the chosen scope for repair and removal.
+
 Build the probes with `tests/compat/build-pe-msi-properties.sh OUT.exe i386`
 or `x64` and put the package from `windows_msi_payload.wxs` at
 `C:\Session.msi`.

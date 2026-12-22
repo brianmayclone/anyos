@@ -157,6 +157,8 @@ impl Options {
                 "TARGETDIR" | "INSTALLDIR" if !remove => {
                     super::folders::guest_path(value).is_some()
                 }
+                // Empty selects the current user, 2 lets the installer decide.
+                "ALLUSERS" if !remove => matches!(value.as_str(), "" | "1" | "2"),
                 "ROOTDRIVE" if !remove => value.eq_ignore_ascii_case("C:\\"),
                 "TRANSFORMS" | "PATCH" | "TARGETDIR" | "INSTALLDIR" | "ROOTDRIVE" | "ALLUSERS"
                 | "ADDSOURCE" | "ADVERTISE" | "ADDDEFAULT" | "COMPADDLOCAL" | "COMPADDSOURCE" => {
@@ -238,6 +240,7 @@ mod tests {
         for (line, reason) in [
             (r"INSTALLDIR=C:\..\Demo", "INSTALLDIR"),
             (r"TARGETDIR=D:\Demo", "TARGETDIR"),
+            ("ALLUSERS=yes", "ALLUSERS"),
             ("ROOTDRIVE=D:\\", "ROOTDRIVE"),
             ("ADDLOCAL=One,", "ADDLOCAL-trailing-comma"),
             (r#"ADDLOCAL="""#, "ADDLOCAL-empty"),

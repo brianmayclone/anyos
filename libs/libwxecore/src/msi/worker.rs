@@ -680,6 +680,10 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         let advertised = fields.next().unwrap_or("");
         for field in fields {
             let (id, path) = field.split_once('=').ok_or(FAILED)?;
+            if id == "ALLUSERS" {
+                options.values.insert(id.into(), path.into());
+                continue;
+            }
             options
                 .values
                 .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
@@ -891,12 +895,15 @@ fn complete<T: super::staged::Source>(
     if !package.advertised.is_empty() {
         selected.push(';');
         selected.push_str(&package.advertised.join(","));
-    } else if !package.overrides.is_empty() {
+    } else if !package.overrides.is_empty() || package.scope.is_some() {
         selected.push(';');
     }
     // Repair, queries and removal have to find the same destination.
     for (id, path) in &package.overrides {
         selected.push_str(&format!(";{id}={path}"));
+    }
+    if let Some(scope) = &package.scope {
+        selected.push_str(&format!(";ALLUSERS={scope}"));
     }
     let mut verify = false;
     if let Some((dir, code, stored)) = existing {

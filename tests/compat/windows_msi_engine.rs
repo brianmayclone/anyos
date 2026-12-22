@@ -1097,7 +1097,7 @@ fn selected_destination_round_trip() {
     }
     assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
     // Installers forward unrelated session properties with the destination.
-    let line = r#"INSTALLDIR="C:\Program Files (x86)\My Games\Demo 2\" NOTE="any text; x=1""#;
+    let line = r#"INSTALLDIR="C:\Program Files (x86)\My Games\Demo 2\" NOTE="any text; x=1" ALLUSERS=1"#;
     let target = base.join("My Games/Demo 2");
     for _ in 0..2 {
         assert_eq!(install(line), [0]);

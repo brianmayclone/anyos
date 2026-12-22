@@ -133,6 +133,8 @@ pub struct Package<T = Vec<u8>> {
     pub advertised: Vec<String>,
     /// Directory identifiers with a caller-selected path below C:.
     pub overrides: Vec<(String, String)>,
+    /// ALLUSERS from the command line, kept for repair and removal.
+    pub scope: Option<String>,
     pub directory: String,
     pub folders: Vec<String>,
     pub files: Vec<(String, T)>,
@@ -902,6 +904,9 @@ fn plan_with<T: Content>(
                 .values
                 .insert("ADVERTISE".into(), preview.advertised.join(","));
         }
+        if let Some(scope) = options.get("ALLUSERS") {
+            replay.values.insert("ALLUSERS".into(), scope.into());
+        }
         for (id, path) in &preview.overrides {
             replay.values.insert((*id).into(), alloc::format!("C:\\{}", path.replace('/', "\\")));
         }
@@ -1143,7 +1148,9 @@ fn plan_with<T: Content>(
             }
         }
     }
-    let all_users = match prop("ALLUSERS") {
+    let scope = options.get("ALLUSERS");
+    let all_users = match scope.or(prop("ALLUSERS")) {
+        Some("") => None,
         Some("2") => {
             // Receipt replay cannot recover a caller-supplied change of scope.
             let user = prop("MSIINSTALLPERUSER") == Some("1");
@@ -1199,6 +1206,7 @@ fn plan_with<T: Content>(
             .into_iter()
             .map(|(id, path)| (id.into(), path))
             .collect(),
+        scope: scope.map(String::from),
         features: selection
             .into_iter()
             .map(|(id, active)| (id.into(), active))

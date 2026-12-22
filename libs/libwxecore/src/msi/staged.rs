@@ -178,6 +178,7 @@ mod tests {
             features: vec![],
             advertised: vec![],
             overrides: vec![],
+            scope: None,
             directory: "Demo".into(),
             folders: vec!["Empty".into()],
             files: vec![("sub/data".into(), b"payload".to_vec())],
