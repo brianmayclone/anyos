@@ -3834,3 +3834,38 @@ fn number_decimal_roundtrip_and_powers() {
         "6.223057661985632e+14,20,2"
     );
 }
+
+#[test]
+fn static_super_methods_use_parent_constructor_and_derived_receiver() {
+    assert_eq!(eval_str(r#"
+        class Parent {
+            static check(value) { return this.prefix + value; }
+            check(value) { return 'instance:' + value; }
+        }
+        class Child extends Parent {
+            static check(value) { return super.check(value); }
+            static indirect(key, values) { return super[key](...values); }
+            check(value) { return super.check(value); }
+        }
+        Child.prefix = 'static:';
+        [Child.check(1), Child.indirect('check', [2]), new Child().check(3)].join('/');
+    "#), "static:1/static:2/instance:3");
+}
+
+#[test]
+fn nested_classes_restore_static_super_for_enclosing_arrow() {
+    assert_eq!(eval_str(r#"
+        class Base {
+            static tag() { return 'static'; }
+            tag() { return 'instance'; }
+        }
+        class Parent extends Base {
+            static run() {
+                class Inner extends Base { tag(){ return super.tag(); } }
+                const callback = () => super.tag();
+                return new Inner().tag() + '/' + callback();
+            }
+        }
+        Parent.run();
+    "#), "instance/static");
+}

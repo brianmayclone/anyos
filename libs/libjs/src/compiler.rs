@@ -194,6 +194,8 @@ pub struct Compiler {
     top_level_bindings_global: bool,
     /// Nesting depth of `with` statements (>0 means we're inside a `with` block).
     with_depth: u32,
+    /// Lexical home for super property reads, inherited by arrow functions.
+    static_super: bool,
 }
 
 impl Compiler {
@@ -212,6 +214,7 @@ impl Compiler {
             top_level_bindings_global: true,
             binding_is_global: false,
             with_depth: 0,
+            static_super: false,
         }
     }
 
@@ -3246,6 +3249,9 @@ impl Compiler {
         // Each evaluation must capture fresh cells for its hidden bindings.
         // Another class, or unrelated code in a later block, may reuse the
         // physical slots once the class body has been evaluated.
+        // A nested class must release its hidden super binding before
+        // compiling the rest of the surrounding method.
+        self.begin_scope();
         let mut class_bindings = Vec::new();
         // Step 0: If there's a super class, evaluate it and stash it in a local named
         // "$$super$$" so that constructor/method closures can capture it as an upvalue
@@ -3280,6 +3286,7 @@ impl Compiler {
             }
         }
 
+        let enclosing_static = core::mem::replace(&mut self.static_super, false);
         // Step 2: Collect instance properties (public + private fields).
         // These need to be initialized in the constructor on `this`, NOT on prototype.
         let mut instance_inits: Vec<Stmt> = Vec::new();
@@ -3430,6 +3437,7 @@ impl Compiler {
             if matches!(member.kind, ClassMemberKind::Constructor { .. }) {
                 continue;
             }
+            self.static_super = member.is_static;
             // Static blocks have independent variable scopes and execute
             // with the constructor as their receiver.
             if let ClassMemberKind::StaticBlock { ref body } = member.kind {
@@ -3655,6 +3663,16 @@ impl Compiler {
         }
         for slot in class_bindings {
             self.emit(Op::ResetLocal(slot));
+        }
+        self.end_scope();
+        self.static_super = enclosing_static;
+    }
+
+    fn emit_super_base(&mut self) {
+        self.emit_load_name("$$super$$");
+        if !self.static_super {
+            let prototype = self.add_const(Constant::String(String::from("prototype")));
+            self.emit(Op::GetPropNamed(prototype));
         }
     }
 
@@ -4424,9 +4442,7 @@ impl Compiler {
                 object, property, ..
             } => {
                 if matches!(object.as_ref(), Expr::Ident(n) if n == "super") {
-                    self.emit_load_name("$$super$$");
-                    let proto_ci = self.add_const(Constant::String(String::from("prototype")));
-                    self.emit(Op::GetPropNamed(proto_ci));
+                    self.emit_super_base();
                     let ci = self.add_const(Constant::String(property.clone()));
                     self.emit(Op::GetPropNamed(ci));
                 } else {
@@ -4437,9 +4453,7 @@ impl Compiler {
             }
             Expr::Index { object, index } => {
                 if matches!(object.as_ref(), Expr::Ident(n) if n == "super") {
-                    self.emit_load_name("$$super$$");
-                    let proto_ci = self.add_const(Constant::String(String::from("prototype")));
-                    self.emit(Op::GetPropNamed(proto_ci));
+                    self.emit_super_base();
                     self.compile_expr(index);
                     self.emit(Op::GetProp);
                 } else {
