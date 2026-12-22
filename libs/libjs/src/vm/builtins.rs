@@ -1629,6 +1629,11 @@ impl Vm {
             }
         }
         tag(&self.generator_proto, "Generator");
+        let globals = self.globals.borrow();
+        self.intrinsics = globals.properties.iter()
+            .filter(|(name, _)| !matches!(name.as_str(), "console" | "globalThis" | "window" | "self"))
+            .map(|(name, property)| (name.clone().into(), property.value.clone()))
+            .collect();
     }
 
     /// `get [Symbol.species]` answers with the constructor it is read from.

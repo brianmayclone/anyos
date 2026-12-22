@@ -1,6 +1,8 @@
 //! JavaScript token types for the lexer.
 
+use alloc::rc::Rc;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 /// Source position for error reporting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,15 @@ pub struct Token {
     pub span: Span,
 }
 
+/// A template literal. There is one more text than there are expressions.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Template {
+    /// Each text with its escapes resolved, and as written.
+    pub texts: Vec<(String, String)>,
+    /// The tokens of each `${...}`, ending in `Eof`.
+    pub expressions: Vec<Vec<Token>>,
+}
+
 /// All JavaScript token types.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
@@ -25,7 +36,7 @@ pub enum TokenKind {
     /// BigInt literal (the decimal string without trailing 'n').
     BigInt(String),
     String(String),
-    Template(String, String), // cooked text and original source for tagged templates
+    Template(Rc<Template>),
     RegExp(String, String), // pattern, flags
     Bool(bool),
     Null,

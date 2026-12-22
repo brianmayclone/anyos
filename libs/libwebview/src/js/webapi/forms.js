@@ -168,25 +168,44 @@
     ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'username', 'password'].forEach(function (key) { property(proto, key, function () { var u = parsed(this); return u ? u[key] : key === 'protocol' ? ':' : ''; }, function (v) { var u = parsed(this); if (u) { u[key] = v; this.href = u.href; } }); });
     method(proto, 'toString', function () { return this.href; });
   });
-  ['Anchor', 'Area', 'Link'].forEach(function (name) {
-    var lists = new WeakMap();
-    property(P(name), 'relList', function () {
+  // Attributes that are sets of words. `known` lists the words Surf acts on.
+  [['Anchor', 'relList', 'rel', /^(noopener|noreferrer)$/i], ['Area', 'relList', 'rel', /^(noopener|noreferrer)$/i],
+    ['Form', 'relList', 'rel', /^(noopener|noreferrer)$/i], ['Link', 'relList', 'rel', /^(stylesheet|icon|modulepreload)$/i],
+    ['Link', 'sizes', 'sizes'], ['IFrame', 'sandbox', 'sandbox', /^$/], ['Output', 'htmlFor', 'for']].forEach(function (row) {
+    var lists = new WeakMap(), key = row[1], attribute = row[2], known = row[3];
+    property(P(row[0]), key, function () {
       var node = this, list = lists.get(node); if (list) return list;
-      var read = function () { return (node.getAttribute('rel') || '').split(/\s+/).filter(Boolean); }, write = function (v) { node.setAttribute('rel', v.join(' ')); };
-      list = {
-        contains: function (t) { return read().indexOf(t) >= 0; }, item: function (i) { return read()[i] || null; },
-        add: function () { var v = read(); Array.prototype.forEach.call(arguments, function (t) { if (v.indexOf(t) < 0) v.push(t); }); write(v); },
-        remove: function () { var gone = Array.prototype.slice.call(arguments); write(read().filter(function (t) { return gone.indexOf(t) < 0; })); },
-        toggle: function (t, force) { var on = force === undefined ? !this.contains(t) : force; this[on ? 'add' : 'remove'](t); return on; },
-        // Only what Surf acts on; resource hints are absent.
-        supports: function (t) { return /^(stylesheet|icon|noopener|noreferrer)$/i.test(t); },
-        forEach: function (f, self) { read().forEach(f, self); }, toString: function () { return node.getAttribute('rel') || ''; }
+      var text = function () { return node.getAttribute(attribute) || ''; };
+      var read = function () { return Array.from(new Set(text().split(/\s+/).filter(Boolean))); };
+      var write = function (v) { if (v.length || node.hasAttribute(attribute)) node.setAttribute(attribute, v.join(' ')); };
+      var check = function (words) {
+        return Array.prototype.map.call(words, function (word) {
+          word = String(word);
+          if (!word) throw new DOMException('The token provided must not be empty.', 'SyntaxError');
+          if (/\s/.test(word)) throw new DOMException('The token provided contains whitespace.', 'InvalidCharacterError');
+          return word;
+        });
       };
+      list = Object.create(w.DOMTokenList.prototype);
+      var own = {
+        contains: function (t) { return read().indexOf(String(t)) >= 0; }, item: function (i) { return read()[i] || null; },
+        add: function () { write(Array.from(new Set(read().concat(check(arguments))))); },
+        remove: function () { var gone = check(arguments); write(read().filter(function (t) { return gone.indexOf(t) < 0; })); },
+        toggle: function (t, force) { var on = force === undefined ? !this.contains(t) : !!force; this[on ? 'add' : 'remove'](t); return on; },
+        replace: function (a, b) {
+          var both = check([a, b]), v = read(), at = v.indexOf(both[0]); if (at < 0) return false;
+          v[at] = both[1]; write(Array.from(new Set(v))); return true;
+        },
+        supports: function (t) { if (!known) throw new TypeError('This list has no supported tokens.'); return known.test(t); },
+        forEach: function (f, self) { read().forEach(function (t, i) { f.call(self, t, i, list); }); }, toString: text,
+        keys: function () { return read().keys(); }, values: function () { return read().values(); }, entries: function () { return read().entries(); }
+      };
+      Object.keys(own).forEach(function (name) { Object.defineProperty(list, name, { value: own[name], configurable: true, writable: true }); });
       Object.defineProperty(list, 'length', { get: function () { return read().length; } });
-      Object.defineProperty(list, 'value', { get: function () { return node.getAttribute('rel') || ''; }, set: function (v) { node.setAttribute('rel', v); } });
-      list[Symbol.iterator] = function () { return read()[Symbol.iterator](); };
+      Object.defineProperty(list, 'value', { get: text, set: function (v) { node.setAttribute(attribute, v); } });
+      Object.defineProperty(list, Symbol.iterator, { value: own.values });
       lists.set(node, list); return list;
-    });
+    }, function (v) { this.setAttribute(attribute, v); });
   });
 
   // Images.
@@ -208,7 +227,23 @@
       node.addEventListener('load', function () { resolve(); }, { once: true }); node.addEventListener('error', failed, { once: true });
     });
   });
-  method(P('Slot'), 'assignedElements', function (o) { return this.assignedNodes ? this.assignedNodes(o).filter(function (n) { return n.nodeType === 1; }) : []; });
+  // Slots (DOM, 4.2.2.3). The first slot of a name takes the host's children.
+  function slotName(node) { return node.nodeType === 1 ? node.getAttribute('slot') || '' : node.nodeType === 3 ? '' : null; }
+  function slotIn(root, name) { return Array.prototype.find.call(root.querySelectorAll('slot'), function (s) { return (s.getAttribute('name') || '') === name; }) || null; }
+  function assigned(slot, flatten) {
+    var root = slot.getRootNode(), name = slot.getAttribute('name') || '';
+    if (!root.host) return [];
+    var nodes = slotIn(root, name) === slot ? Array.prototype.filter.call(root.host.childNodes, function (n) { return slotName(n) === name; }) : [];
+    if (!flatten) return nodes;
+    if (!nodes.length) nodes = Array.from(slot.childNodes).filter(function (n) { return n.nodeType === 1 || n.nodeType === 3; });
+    return nodes.flatMap(function (n) { return n.localName === 'slot' && n.getRootNode().host ? assigned(n, true) : [n]; });
+  }
+  method(P('Slot'), 'assignedNodes', function (o) { return assigned(this, !!(o && o.flatten)); });
+  method(P('Slot'), 'assignedElements', function (o) { return assigned(this, !!(o && o.flatten)).filter(function (n) { return n.nodeType === 1; }); });
+  property(P('Slot'), 'name', function () { return this.getAttribute('name') || ''; }, function (v) { this.setAttribute('name', v); });
+  property(w.Element.prototype, 'assignedSlot', function () {
+    var root = this.parentNode && this.parentNode.shadowRoot; return root && root.mode === 'open' ? slotIn(root, slotName(this)) : null;
+  });
 
   property(w.HTMLElement.prototype, 'contentEditable', function () { var v = this.getAttribute('contenteditable'); return v === null ? 'inherit' : v === '' ? 'true' : v.toLowerCase(); }, function (v) { if (String(v) === 'inherit') this.removeAttribute('contenteditable'); else this.setAttribute('contenteditable', v); });
   property(w.HTMLElement.prototype, 'isContentEditable', function () { for (var n = this; n && n.nodeType === 1; n = n.parentElement) { var v = n.getAttribute('contenteditable'); if (v !== null) return v.toLowerCase() !== 'false'; } return false; });

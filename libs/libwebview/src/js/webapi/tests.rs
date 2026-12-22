@@ -103,3 +103,30 @@ fn attribute_maps_are_live_and_storage_has_an_interface() {
     assert!(out.contains("A true true 3") && out.contains("B 3 0 null <p>text</p>"), "{out}");
     assert!(out.contains("C v! true k 1"), "{out}");
 }
+
+#[test]
+fn token_lists_slots_and_blank_frames() {
+    let out = run(r#"
+        const n = f => { try { return String(f()) } catch (e) { return e.name } };
+        const frame = document.createElement('iframe'), p = document.getElementById('p');
+        frame.sandbox.add('allow-forms', 'allow-forms'); frame.sandbox = 'x y'; frame.sandbox.remove('x');
+        console.log('A', frame.getAttribute('sandbox'), frame.sandbox instanceof DOMTokenList);
+        p.className = 'a b a';
+        console.log('B', p.classList.replace('a', 'z'), p.className, [...p.classList.entries()].join('/'),
+            n(() => p.classList.add('')), n(() => p.classList.add('a b')), n(() => p.classList.supports('a')));
+        const host = document.createElement('div'); document.body.append(host);
+        host.innerHTML = '<b slot=x>1</b>text<i>2</i>';
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = '<slot name=x></slot><slot></slot><slot name=y><u>f</u></slot>';
+        const [x, rest, y] = root.querySelectorAll('slot');
+        console.log('C', x.assignedNodes()[0] === host.firstChild, rest.assignedNodes().length, rest.assignedElements().length,
+            y.assignedNodes().length, y.assignedNodes({ flatten: true })[0].localName, host.firstChild.assignedSlot === x);
+        document.body.append(frame);
+        const w = frame.contentWindow; w.Option = 5;
+        console.log('D', w.Array.from('ab').length, typeof w.CSSStyleDeclaration.prototype.getPropertyValue, w.Option, typeof Option);
+    "#);
+    assert!(out.contains("A y true"), "{out}");
+    assert!(out.contains("B true z b 0,z/1,b SyntaxError InvalidCharacterError TypeError"), "{out}");
+    assert!(out.contains("C true 2 1 0 u true"), "{out}");
+    assert!(out.contains("D 2 function 5 function"), "{out}");
+}

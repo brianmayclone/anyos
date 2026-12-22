@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::ast::*;
-use crate::token::{Token, TokenKind};
+use crate::token::{Template, Token, TokenKind};
 
 pub struct Parser {
     pub(crate) debug_script: Option<u32>,
@@ -2337,18 +2337,37 @@ impl Parser {
                     };
                 }
                 // Tagged template: expr`template`
-                TokenKind::Template(_, ref s) => {
-                    let template = s.clone();
+                TokenKind::Template(ref template) => {
+                    let template = template.clone();
                     self.pos += 1;
                     expr = Expr::TaggedTemplate {
                         tag: Box::new(expr),
-                        template,
+                        texts: template.texts.clone(),
+                        expressions: self.parse_template_expressions(&template),
                     };
                 }
                 _ => break,
             }
         }
         expr
+    }
+
+    /// The expressions of a template see everything the code around them does.
+    fn parse_template_expressions(&mut self, template: &Template) -> Vec<Expr> {
+        let mut expressions = Vec::with_capacity(template.expressions.len());
+        for tokens in &template.expressions {
+            let mut inner = Self::new(tokens.clone());
+            inner.source = self.source.clone();
+            inner.module_url = self.module_url.clone();
+            inner.allow_super = self.allow_super;
+            inner.depth = self.depth;
+            expressions.push(inner.parse_expression());
+            if inner.errors.is_empty() && !matches!(inner.peek(), TokenKind::Eof) {
+                inner.syntax_error("Missing } in template expression");
+            }
+            self.errors.append(&mut inner.errors);
+        }
+        expressions
     }
 
     fn parse_new_callee_expr(&mut self) -> Expr {
@@ -2465,9 +2484,12 @@ impl Parser {
                 self.pos += 1;
                 Expr::String(s)
             }
-            TokenKind::Template(s, _) => {
+            TokenKind::Template(template) => {
                 self.pos += 1;
-                Expr::Template(s)
+                Expr::Template {
+                    texts: template.texts.iter().map(|(text, _)| text.clone()).collect(),
+                    expressions: self.parse_template_expressions(&template),
+                }
             }
             TokenKind::RegExp(pattern, flags) => {
                 self.pos += 1;

@@ -429,6 +429,34 @@ mod tests {
     }
 
     #[test]
+    fn template_expressions_belong_to_the_code_around_them() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            class A { p() { return 'p' } get g() { return 'g' } }
+            const u = (s, ...v) => s.raw.join('|') + v.join();
+            class B extends A {
+                a() { return `${super.p()}${`<${super.g}>`}` }
+                b() { return u`x${super.p()}\n${[1].map(() => super.g)}` }
+                constructor() { `${super()}`; this.z = `${new.target === B}` }
+            }
+            const b = new B;
+            console.log(b.a(), b.b(), b.z);
+            console.log(`\${1}${'}'}${"`"}${/[}/]/.source}${{ a: '{' }.a}${/* } */ 2}`, `${{ valueOf: () => 1, toString: () => 'text' }}`);
+            console.log(`a
+b`.length, (function () { return `${arguments.length}${this.k}` }).call({ k: 'k' }, 1, 2), `${(x => { return x })(3)}`);
+            try { `${Symbol()}` } catch (e) { console.log(e.name) }
+            (async () => console.log(`${await Promise.resolve(5)}`))();
+            console.log([...(function* () { `${yield 1}` })()].join(), `${1, 2}`, `${'\u00e4'}`);
+        "#);
+        assert_eq!(engine.console_output(), [
+            "p<g> x|\\n|p,g true", "${1}}`[}/]{2 text", "3 2k 3", "TypeError", "1 2 \u{e4}", "5",
+        ]);
+        let mut parser = crate::parser::Parser::from_source("`${1 2}`");
+        parser.parse_program();
+        assert_eq!(parser.errors.len(), 1);
+    }
+
+    #[test]
     fn super_method_calls_preserve_receiver_key_order_and_spreads() {
         let mut engine = JsEngine::new();
         let value = engine.eval(r#"

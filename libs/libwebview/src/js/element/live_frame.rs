@@ -628,7 +628,8 @@ impl LiveFrame {
         for (name, property) in &child.borrow().properties {
             if name.starts_with("__")
                 || property.is_accessor()
-                || !matches!(window.get_property(name), JsValue::Undefined)
+                // The child evaluates its own code.
+                || name.as_str() != "eval" && !matches!(window.get_property(name), JsValue::Undefined)
                 || exports.borrow().properties.contains_key(name)
             {
                 continue;

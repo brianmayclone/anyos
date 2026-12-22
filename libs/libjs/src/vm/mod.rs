@@ -346,6 +346,8 @@ pub struct Vm {
     /// browser finds elements by their id here.
     pub named_global: Option<fn(&mut Vm, &str) -> Option<JsValue>>,
     pub module_base_stack: Vec<String>,
+    /// The language's own globals as they were before any script ran.
+    pub intrinsics: Vec<(String, JsValue)>,
     /// Text of the last regular expression call, see `Subject`.
     pub(crate) last_subject: Option<Rc<crate::regexp::Subject>>,
     /// The page's import map: specifiers (or prefixes ending in `/`) and
@@ -475,6 +477,7 @@ impl Vm {
             module_base_stack: Vec::new(),
             import_map: None,
             last_subject: None,
+            intrinsics: Vec::new(),
             module_metas: BTreeMap::new(),
             native_constructor_depth: 0,
             async_continuations: BTreeMap::new(),
@@ -4075,6 +4078,19 @@ impl Vm {
                 Op::LoadSelf => {
                     let self_val = self.frames[frame_idx].self_ref.clone();
                     self_val.push_to(&mut self.stack);
+                }
+                Op::ToText => {
+                    if matches!(self.stack.last(), Some(JsValue::String(text)) if !text.starts_with("__symbol_")) {
+                        continue;
+                    }
+                    let value = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    match native_string::arg_to_text_checked(self, &value) {
+                        Some(text) => JsValue::String(text).push_to(&mut self.stack),
+                        None => {
+                            let error = self.pending_exception.take().unwrap_or(JsValue::Undefined);
+                            if !self.handle_exception(error) { return JsValue::Undefined; }
+                        }
+                    }
                 }
                 Op::NewTarget => {
                     // Walk up call frames to find the nearest constructor call.

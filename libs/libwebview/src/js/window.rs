@@ -3946,3 +3946,45 @@ pub(super) const SVG_SHAPES: [&str; 13] = [
     "SVGPathElement", "SVGPolygonElement", "SVGPolylineElement", "SVGRectElement",
     "SVGSymbolElement", "SVGTSpanElement", "SVGTextElement", "SVGUseElement",
 ];
+
+/// What every window of a frame without its own engine starts with: the
+/// language's globals and the web interfaces. They are the parent's objects,
+/// so changes the parent page made to them show in the frame too.
+pub(super) fn frame_window_prototype(vm: &mut Vm) -> JsValue {
+    const KEY: &str = "__frameWindowPrototype";
+    let parent = vm.get_global("window");
+    let known = parent.get_property(KEY);
+    let JsValue::Object(source) = &parent else { return known };
+    if !known.is_undefined() {
+        return known;
+    }
+    let base = JsValue::new_object();
+    let mut shared = Property::accessor(
+        Some(native_fn("get", |vm, _| {
+            let (window, name) = (vm.get_global("window"), String::from(&*vm.current_property_name));
+            vm.get_property_invoking_getter(&window, &name)
+        })),
+        Some(native_fn("set", |vm, args| {
+            let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+            if let JsValue::Object(window) = &vm.current_this {
+                window.borrow_mut().properties.insert(vm.current_property_name.clone().into(), Property::data(value));
+                window.borrow_mut().invalidate_shape();
+            }
+            JsValue::Undefined
+        })),
+    );
+    shared.enumerable = false;
+    if let JsValue::Object(base) = &base {
+        let mut base = base.borrow_mut();
+        for (name, _) in source.borrow().properties.iter() {
+            if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                base.properties.insert(name.clone().into(), shared.clone());
+            }
+        }
+        for (name, value) in &vm.intrinsics {
+            base.set_hidden(name.clone(), value.clone());
+        }
+    }
+    parent.set_hidden_property(KEY.into(), base.clone());
+    base
+}

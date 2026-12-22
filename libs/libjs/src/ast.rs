@@ -184,8 +184,8 @@ pub enum Expr {
     /// Undefined
     Undefined,
 
-    /// Template literal (simplified — just a string for now)
-    Template(String),
+    /// Template literal: its texts with the expressions between them.
+    Template { texts: Vec<String>, expressions: Vec<Expr> },
 
     /// Identifier reference
     Ident(String),
@@ -329,7 +329,12 @@ pub enum Expr {
     },
 
     /// Tagged template: tag`template`
-    TaggedTemplate { tag: Box<Expr>, template: String },
+    TaggedTemplate {
+        tag: Box<Expr>,
+        /// Each text with its escapes resolved, and as written.
+        texts: Vec<(String, String)>,
+        expressions: Vec<Expr>,
+    },
 
     /// Regular expression literal: `/pattern/flags`
     RegExp { pattern: String, flags: String },

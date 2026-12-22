@@ -2201,6 +2201,11 @@ fn make_synthetic_iframe_context(vm: &mut Vm, srcdoc: &str) -> (JsValue, JsValue
         native_fn("dispatchEvent", frame_dom::dispatch),
     );
 
+    let base = super::window::frame_window_prototype(vm);
+    if let (JsValue::Object(window), JsValue::Object(base)) = (&window, base) {
+        window.borrow_mut().prototype = Some(base);
+    }
+    window.set_hidden_property("globalThis".into(), window.clone());
     window.set_property(String::from("document"), document.clone());
     window.set_property(String::from("self"), window.clone());
     window.set_property(String::from("window"), window.clone());
@@ -2241,7 +2246,37 @@ fn make_synthetic_iframe_context(vm: &mut Vm, srcdoc: &str) -> (JsValue, JsValue
         "cancelAnimationFrame",
         "setTimeout",
         "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "queueMicrotask",
         "performance",
+        "console",
+        "navigator",
+        "crypto",
+        "screen",
+        "localStorage",
+        "sessionStorage",
+        "fetch",
+        "XMLHttpRequest",
+        "Request",
+        "Response",
+        "Headers",
+        "URL",
+        "URLSearchParams",
+        "TextEncoder",
+        "TextDecoder",
+        "Blob",
+        "FormData",
+        "AbortController",
+        "EventTarget",
+        "Node",
+        "Element",
+        "HTMLElement",
+        "Document",
+        "DocumentFragment",
+        "MutationObserver",
+        "atob",
+        "btoa",
     ] {
         let value = vm.get_global(key);
         if !value.is_undefined() {

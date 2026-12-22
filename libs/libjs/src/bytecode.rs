@@ -365,6 +365,8 @@ pub enum Op {
     /// Inside a constructor call (`new Foo()`), pushes the constructor function.
     /// Outside a constructor, pushes `undefined`.
     NewTarget,
+    /// Turn the top value into a string, as inside `${}`. Symbols throw.
+    ToText,
 
     /// Call super constructor: `super(args)` in a derived class constructor.
     /// Stack before: [..., SuperClass, arg1, ..., argN]

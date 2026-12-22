@@ -72,9 +72,10 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("HTMLTableCellElement.prototype", "cellIndex"),
         ("HTMLAnchorElement.prototype", "origin protocol host hostname port pathname search hash username password relList toString"),
         ("HTMLAreaElement.prototype", "origin protocol host hostname port pathname search hash username password relList toString"),
-        ("HTMLLinkElement.prototype", "relList"),
+        ("HTMLLinkElement.prototype", "relList sizes"), ("HTMLIFrameElement.prototype", "sandbox"),
+        ("HTMLFormElement.prototype", "relList"), ("HTMLOutputElement.prototype", "htmlFor"),
         ("HTMLImageElement.prototype", "decode width height x y currentSrc"),
-        ("HTMLSlotElement.prototype", "assignedElements"),
+        ("HTMLSlotElement.prototype", "assignedNodes assignedElements name"), ("Element.prototype", "assignedSlot"),
         ("HTMLElement.prototype", "isContentEditable contentEditable"),
     ]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
@@ -117,13 +118,13 @@ const REFLECTED: &[(&str, Kind, &str)] = &[
     ("HTMLImageElement", Kind::Optional, "crossOrigin"),
     ("HTMLImageElement", Kind::Flag, "isMap"),
     ("HTMLSourceElement", Kind::Text, "src srcset sizes media"),
-    ("HTMLIFrameElement", Kind::Text, "allow sandbox loading referrerPolicy width height frameBorder scrolling align \
+    ("HTMLIFrameElement", Kind::Text, "allow loading referrerPolicy width height frameBorder scrolling align \
         marginWidth marginHeight"),
     ("HTMLIFrameElement", Kind::Flag, "allowFullscreen"),
     ("HTMLScriptElement", Kind::Text, "charset integrity referrerPolicy fetchPriority"),
     ("HTMLScriptElement", Kind::Optional, "crossOrigin"),
     ("HTMLScriptElement", Kind::Flag, "defer"),
-    ("HTMLLinkElement", Kind::Text, "as media integrity hreflang sizes referrerPolicy imageSrcset imageSizes charset \
+    ("HTMLLinkElement", Kind::Text, "as media integrity hreflang referrerPolicy imageSrcset imageSizes charset \
         fetchPriority"),
     ("HTMLLinkElement", Kind::Optional, "crossOrigin"),
     ("HTMLStyleElement", Kind::Text, "media"),
@@ -153,7 +154,6 @@ const REFLECTED: &[(&str, Kind, &str)] = &[
     ("HTMLOptionElement", Kind::Flag, "defaultSelected"),
     ("HTMLOptGroupElement", Kind::Text, "label"),
     ("HTMLLabelElement", Kind::Text, "htmlFor"),
-    ("HTMLOutputElement", Kind::Text, "htmlFor"),
     ("HTMLDetailsElement", Kind::Flag, "open"),
     ("HTMLOListElement", Kind::Flag, "reversed"),
     ("HTMLOListElement", Kind::Number(1), "start"),

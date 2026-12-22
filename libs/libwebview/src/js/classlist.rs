@@ -25,6 +25,22 @@ pub(super) fn token_list_constructor(vm: &Vm) -> JsValue {
         proto.set("add".into(), native_fn("add", cl_add));
         proto.set("remove".into(), native_fn("remove", cl_remove));
         proto.set("toggle".into(), native_fn("toggle", cl_toggle));
+        proto.set("replace".into(), native_fn("replace", cl_replace));
+        proto.set("supports".into(), native_fn("supports", |vm, _| {
+            vm.throw_native(vm.make_type_error("DOMTokenList has no supported tokens"));
+            JsValue::Undefined
+        }));
+        proto.set("keys".into(), native_fn("keys", |vm, _| {
+            let count = tokens(&get_class_value(vm)).len();
+            vm.make_internal_iterator((0..count).map(|i| JsValue::Number(i as f64)).collect())
+        }));
+        proto.set("entries".into(), native_fn("entries", |vm, _| {
+            let text = get_class_value(vm);
+            let pairs = tokens(&text).into_iter().enumerate()
+                .map(|(i, token)| JsValue::new_array(alloc::vec![JsValue::Number(i as f64), JsValue::String(token.into())]))
+                .collect();
+            vm.make_internal_iterator(pairs)
+        }));
         proto.set("contains".into(), native_fn("contains", cl_contains));
         proto.set("forEach".into(), native_fn("forEach", cl_for_each));
         proto.set("item".into(), native_fn("item", cl_item));
@@ -48,17 +64,16 @@ pub(super) fn token_list_constructor(vm: &Vm) -> JsValue {
                 })),
             ),
         );
-        proto.set(
-            libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(),
-            native_fn("[Symbol.iterator]", |vm, _| {
-                let text = get_class_value(vm);
-                let items = tokens(&text)
-                    .into_iter()
-                    .map(|s| JsValue::String(s.into()))
-                    .collect();
-                vm.make_internal_iterator(items)
-            }),
-        );
+        let values = native_fn("values", |vm, _| {
+            let text = get_class_value(vm);
+            let items = tokens(&text)
+                .into_iter()
+                .map(|s| JsValue::String(s.into()))
+                .collect();
+            vm.make_internal_iterator(items)
+        });
+        proto.set("values".into(), values.clone());
+        proto.set(libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(), values);
     }
     ctor
 }
@@ -126,11 +141,38 @@ fn set_class_value(vm: &mut Vm, new_val: &str) {
     }
 }
 
+/// The arguments as tokens, or None after throwing for an invalid one
+/// (DOM, 7.1). Empty tokens are reported before those with whitespace.
+fn valid_tokens(vm: &mut Vm, args: &[JsValue]) -> Option<Vec<String>> {
+    let words: Vec<String> = args.iter().map(JsValue::to_js_string).collect();
+    let error = if words.iter().any(String::is_empty) {
+        ("The token provided must not be empty.", "SyntaxError")
+    } else if words.iter().any(|word| word.contains(|c: char| c.is_ascii_whitespace())) {
+        ("The token provided contains whitespace, which is not valid in tokens.", "InvalidCharacterError")
+    } else {
+        return Some(words);
+    };
+    let error = super::window::exception::make(vm, error.0, error.1);
+    vm.throw_native(error);
+    None
+}
+
+fn cl_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let pair = [args.first().cloned().unwrap_or(JsValue::Undefined), args.get(1).cloned().unwrap_or(JsValue::Undefined)];
+    let Some(words) = valid_tokens(vm, &pair) else { return JsValue::Undefined };
+    let current = get_class_value(vm);
+    let mut list = tokens(&current);
+    let Some(at) = list.iter().position(|token| *token == words[0]) else { return JsValue::Bool(false) };
+    list[at] = &words[1];
+    set_class_value(vm, &tokens(&list.join(" ")).join(" "));
+    JsValue::Bool(true)
+}
+
 fn cl_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(words) = valid_tokens(vm, args) else { return JsValue::Undefined };
     let mut current = get_class_value(vm);
     let mut changed = false;
-    for arg in args {
-        let class = arg.to_js_string();
+    for class in words {
         if !current.split_ascii_whitespace().any(|c| c == class) {
             if !current.is_empty() {
                 current.push(' ');
@@ -146,8 +188,8 @@ fn cl_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn cl_remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(remove) = valid_tokens(vm, args) else { return JsValue::Undefined };
     let current = get_class_value(vm);
-    let remove: Vec<_> = args.iter().map(JsValue::to_js_string).collect();
     let parts: Vec<_> = current
         .split_ascii_whitespace()
         .filter(|class| !remove.iter().any(|token| token == class))
@@ -157,15 +199,15 @@ fn cl_remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn cl_toggle(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let class = arg_string(args, 0);
+    let Some(mut words) = valid_tokens(vm, &[args.first().cloned().unwrap_or(JsValue::Undefined)]) else { return JsValue::Undefined };
+    let class = words.remove(0);
     let force = args.get(1).cloned();
     let current = get_class_value(vm);
     let has = current.split_ascii_whitespace().any(|c| c == class);
 
     let should_add = match force {
-        Some(JsValue::Bool(f)) => f,
         Some(JsValue::Undefined) | None => !has,
-        _ => !has,
+        Some(value) => value.to_boolean(),
     };
 
     if should_add && !has {

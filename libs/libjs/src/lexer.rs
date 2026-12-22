@@ -2,8 +2,9 @@
 //!
 //! Converts JavaScript source text into a sequence of tokens.
 
-use crate::token::{Span, Token, TokenKind};
+use crate::token::{Span, Template, Token, TokenKind};
 use crate::value::parse_js_float;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -24,29 +25,38 @@ impl<'a> Lexer<'a> {
 
     /// Tokenize the entire source into a Vec of tokens.
     pub fn tokenize(source: &str) -> Vec<Token> {
-        let mut lexer = Lexer::new(source);
+        Lexer::new(source).scan(false)
+    }
+
+    /// Read tokens up to the end. An expression inside a template ends at
+    /// its closing brace, which is skipped and reported as `Eof`.
+    fn scan(&mut self, in_template: bool) -> Vec<Token> {
         let mut tokens = Vec::new();
+        let mut depth = 0usize;
         loop {
             // Before reading the next token, check if `/` should start a regex.
             // A `/` is a regex literal start when it does NOT follow a token that
             // could end an expression (identifier, number, `)`, `]`, `++`, `--`,
             // template literal, `this`, `true`, `false`, `null`).
-            lexer.skip_whitespace_and_comments();
-            if lexer.pos < lexer.src.len() && lexer.src[lexer.pos] == b'/' {
-                if Self::starts_regex(&tokens) {
-                    let tok = lexer.read_regex();
-                    tokens.push(tok);
-                    continue;
-                }
+            self.skip_whitespace_and_comments();
+            if self.peek() == b'/' && Self::starts_regex(&tokens) {
+                let token = self.read_regex();
+                tokens.push(token);
+                continue;
             }
-            let tok = lexer.next_token();
-            let is_eof = tok.kind == TokenKind::Eof;
-            tokens.push(tok);
-            if is_eof {
-                break;
+            let mut token = self.next_token();
+            match token.kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace if in_template && depth == 0 => token.kind = TokenKind::Eof,
+                TokenKind::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            let done = token.kind == TokenKind::Eof;
+            tokens.push(token);
+            if done {
+                return tokens;
             }
         }
-        tokens
     }
 
     /// Distinguish the lexical goals InputElementRegExp and InputElementDiv
@@ -72,7 +82,7 @@ impl<'a> Lexer<'a> {
                 }
             }
             RBracket | PlusPlus | MinusMinus | Number(_) | BigInt(_) | String(_)
-            | Template(_, _) | RegExp(_, _) | Ident(_) | PrivateIdent(_) | Bool(_)
+            | Template(_) | RegExp(_, _) | Ident(_) | PrivateIdent(_) | Bool(_)
             | Null | Undefined | This | Super => false,
             _ => true,
         }
@@ -307,134 +317,42 @@ impl<'a> Lexer<'a> {
         let start = self.pos as u32;
         let line = self.line;
         self.pos += 1; // skip `
-        let mut s = String::new();
+        let mut template = Template::default();
+        let mut text = String::new();
+        let mut from = self.pos;
 
         while self.pos < self.src.len() && self.src[self.pos] != b'`' {
             if self.src[self.pos] == b'\\' {
-                self.read_cooked_escape(&mut s);
-            } else if self.src[self.pos] == b'$'
-                && self.pos + 1 < self.src.len()
-                && self.src[self.pos + 1] == b'{'
-            {
-                // Template expression — for now just include as literal
-                // A full implementation would tokenize expressions separately
-                s.push('$');
-                s.push('{');
+                self.read_cooked_escape(&mut text);
+            } else if self.src[self.pos..].starts_with(b"${") {
+                template.texts.push((core::mem::take(&mut text), self.raw_text(from)));
                 self.pos += 2;
-                let mut depth = 1u32;
-                while self.pos < self.src.len() && depth > 0 {
-                    match self.src[self.pos] {
-                        b'{' => depth += 1,
-                        b'}' => depth -= 1,
-                        b'\n' => self.line += 1,
-                        // Skip string literals inside expressions so their contents
-                        // (especially backticks and braces) don't confuse depth tracking.
-                        b'\'' | b'"' => {
-                            let quote = self.src[self.pos];
-                            s.push(quote as char);
-                            self.pos += 1;
-                            while self.pos < self.src.len() && self.src[self.pos] != quote {
-                                if self.src[self.pos] == b'\\' && self.pos + 1 < self.src.len() {
-                                    s.push(self.src[self.pos] as char);
-                                    self.pos += 1;
-                                    s.push(self.src[self.pos] as char);
-                                    self.pos += 1;
-                                } else {
-                                    if self.src[self.pos] == b'\n' {
-                                        self.line += 1;
-                                    }
-                                    s.push(self.src[self.pos] as char);
-                                    self.pos += 1;
-                                }
-                            }
-                            if self.pos < self.src.len() {
-                                s.push(quote as char);
-                                self.pos += 1;
-                            }
-                            continue;
-                        }
-                        b'/' => {
-                            if self.skip_template_expr_slash(&mut s) {
-                                continue;
-                            }
-                        }
-                        // Nested template literals inside ${} — recursively skip.
-                        b'`' => {
-                            s.push('`');
-                            self.pos += 1;
-                            while self.pos < self.src.len() && self.src[self.pos] != b'`' {
-                                if self.src[self.pos] == b'\\' && self.pos + 1 < self.src.len() {
-                                    s.push(self.src[self.pos] as char);
-                                    self.pos += 1;
-                                    s.push(self.src[self.pos] as char);
-                                    self.pos += 1;
-                                } else if self.src[self.pos] == b'$'
-                                    && self.pos + 1 < self.src.len()
-                                    && self.src[self.pos + 1] == b'{'
-                                {
-                                    // Nested ${} inside nested template — track brace depth
-                                    s.push('$');
-                                    s.push('{');
-                                    self.pos += 2;
-                                    let mut inner_depth = 1u32;
-                                    while self.pos < self.src.len() && inner_depth > 0 {
-                                        match self.src[self.pos] {
-                                            b'{' => inner_depth += 1,
-                                            b'}' => inner_depth -= 1,
-                                            b'\n' => self.line += 1,
-                                            _ => {}
-                                        }
-                                        if inner_depth > 0 {
-                                            s.push(self.src[self.pos] as char);
-                                            self.pos += 1;
-                                        } else {
-                                            s.push('}');
-                                            self.pos += 1;
-                                        }
-                                    }
-                                } else {
-                                    if self.src[self.pos] == b'\n' {
-                                        self.line += 1;
-                                    }
-                                    s.push(self.src[self.pos] as char);
-                                    self.pos += 1;
-                                }
-                            }
-                            if self.pos < self.src.len() {
-                                s.push('`');
-                                self.pos += 1; // skip closing `
-                            }
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    if depth > 0 {
-                        let ch = self.read_utf8_char();
-                        s.push(ch);
-                    } else {
-                        s.push('}');
-                        self.pos += 1;
-                    }
-                }
+                template.expressions.push(self.scan(true));
+                from = self.pos;
             } else {
-                if self.src[self.pos] == b'\n' {
-                    self.line += 1;
+                match self.read_utf8_char() {
+                    // Line ends are the same on every platform.
+                    '\r' => {
+                        if self.peek() == b'\n' {
+                            self.pos += 1;
+                        }
+                        self.line += 1;
+                        text.push('\n');
+                    }
+                    ch => {
+                        self.line += (ch == '\n') as u32;
+                        text.push(ch);
+                    }
                 }
-                let ch = self.read_utf8_char();
-                s.push(ch);
             }
         }
-
-        let source = core::str::from_utf8(&self.src[start as usize + 1..self.pos])
-            .unwrap_or_default()
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
+        template.texts.push((text, self.raw_text(from)));
         if self.pos < self.src.len() {
             self.pos += 1; // skip closing `
         }
 
         Token {
-            kind: TokenKind::Template(s, source),
+            kind: TokenKind::Template(Rc::new(template)),
             span: Span {
                 start,
                 end: self.pos as u32,
@@ -443,116 +361,11 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn skip_template_expr_slash(&mut self, out: &mut String) -> bool {
-        if self.pos >= self.src.len() || self.src[self.pos] != b'/' {
-            return false;
-        }
-        if self.pos + 1 < self.src.len() && self.src[self.pos + 1] == b'/' {
-            out.push('/');
-            out.push('/');
-            self.pos += 2;
-            while self.pos < self.src.len() {
-                let b = self.src[self.pos];
-                if b == b'\n' {
-                    break;
-                }
-                out.push(self.read_utf8_char());
-            }
-            return true;
-        }
-        if self.pos + 1 < self.src.len() && self.src[self.pos + 1] == b'*' {
-            out.push('/');
-            out.push('*');
-            self.pos += 2;
-            while self.pos + 1 < self.src.len() {
-                let b = self.src[self.pos];
-                if b == b'\n' {
-                    self.line += 1;
-                }
-                if b == b'*' && self.src[self.pos + 1] == b'/' {
-                    out.push('*');
-                    out.push('/');
-                    self.pos += 2;
-                    return true;
-                }
-                out.push(self.read_utf8_char());
-            }
-            return true;
-        }
-        if !Self::template_expr_allows_regex(out) {
-            return false;
-        }
-
-        out.push('/');
-        self.pos += 1;
-        let mut in_class = false;
-        while self.pos < self.src.len() {
-            let b = self.src[self.pos];
-            if b == b'\n' || b == b'\r' {
-                break;
-            }
-            if b == b'\\' && self.pos + 1 < self.src.len() {
-                out.push('\\');
-                self.pos += 1;
-                out.push(self.read_utf8_char());
-                continue;
-            }
-            if b == b'[' {
-                in_class = true;
-            } else if b == b']' {
-                in_class = false;
-            } else if b == b'/' && !in_class {
-                out.push('/');
-                self.pos += 1;
-                while self.pos < self.src.len() {
-                    let f = self.src[self.pos];
-                    if f.is_ascii_alphanumeric() || f == b'_' || f == b'$' {
-                        out.push(f as char);
-                        self.pos += 1;
-                    } else {
-                        break;
-                    }
-                }
-                return true;
-            }
-            out.push(self.read_utf8_char());
-        }
-        true
-    }
-
-    fn template_expr_allows_regex(out: &str) -> bool {
-        let mut prev = None;
-        for ch in out.chars().rev() {
-            if ch.is_whitespace() {
-                continue;
-            }
-            prev = Some(ch);
-            break;
-        }
-        match prev {
-            None => true,
-            Some(ch) => matches!(
-                ch,
-                '(' | '['
-                    | '{'
-                    | ','
-                    | ';'
-                    | ':'
-                    | '='
-                    | '!'
-                    | '?'
-                    | '&'
-                    | '|'
-                    | '+'
-                    | '-'
-                    | '*'
-                    | '%'
-                    | '^'
-                    | '~'
-                    | '<'
-                    | '>'
-            ),
-        }
+    fn raw_text(&self, from: usize) -> String {
+        core::str::from_utf8(&self.src[from..self.pos])
+            .unwrap_or_default()
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
     }
 
     /// Read a regex literal: `/pattern/flags`.

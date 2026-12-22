@@ -8092,6 +8092,9 @@ mod tests {
                         frame.contentWindow !== window &&
                         frame.contentWindow.document === frame.contentDocument &&
                         typeof frame.contentDocument.querySelector === 'function' &&
+                        frame.contentWindow.Array.from([1, 2]).length === 2 &&
+                        new frame.contentWindow.Map().size === 0 && !Object.keys(frame.contentWindow).includes('Array') &&
+                        typeof frame.contentWindow.fetch === 'function' && frame.contentWindow.globalThis === frame.contentWindow &&
                         typeof frame.contentWindow.requestAnimationFrame === 'function';
                     const doc = frame.contentDocument;
                     globalThis.__iframe_query_ok =

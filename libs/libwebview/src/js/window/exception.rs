@@ -70,6 +70,13 @@ pub(in crate::js) fn create(vm: &Vm, prototype: Option<&JsValue>, name: &str, me
     init(vm, receiver, name.into(), message.into())
 }
 
+/// An exception with the page's DOMException prototype.
+pub(in crate::js) fn make(vm: &mut Vm, message: &str, name: &str) -> JsValue {
+    let constructor = vm.get_global("DOMException");
+    let prototype = vm.get_property_with_proto(&constructor, "prototype");
+    create(vm, Some(&prototype), name, message)
+}
+
 fn init(vm: &Vm, receiver: JsValue, name: String, message: String) -> JsValue {
     let code = LEGACY
         .iter()

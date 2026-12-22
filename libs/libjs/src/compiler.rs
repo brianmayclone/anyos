@@ -3620,6 +3620,7 @@ impl Compiler {
             }
             // Comma expression / sequence: super(), this.init()
             Expr::Sequence(exprs) => exprs.iter().any(Self::expr_contains_super_call),
+            Expr::Template { expressions, .. } => expressions.iter().any(Self::expr_contains_super_call),
             // Assignment: const x = super()  or  this.x = super()
             Expr::Assign { right, .. } => Self::expr_contains_super_call(right),
             // Binary op with comma: (super(), expr)
@@ -3722,104 +3723,6 @@ impl Compiler {
         full_body
     }
 
-    // ── Template literal interpolation ──
-
-    /// Compile a template literal string that may contain `${...}` expressions.
-    /// The lexer stores the entire template (static parts + raw expression
-    /// source) as a single string.  This method re-parses the expression
-    /// segments and emits string-concatenation bytecode.
-    fn compile_template_literal(&mut self, s: &str) {
-        // Split the template string into alternating static/expression parts.
-        let mut parts: Vec<Result<String, String>> = Vec::new(); // Ok = static, Err = expr src
-        let bytes = s.as_bytes();
-        let mut i = 0;
-        let mut current = String::new();
-        while i < bytes.len() {
-            if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
-                parts.push(Ok(current.clone()));
-                current.clear();
-                i += 2; // skip ${
-                let mut depth = 1u32;
-                let mut expr_src = String::new();
-                while i < bytes.len() && depth > 0 {
-                    match bytes[i] {
-                        b'{' => {
-                            depth += 1;
-                            expr_src.push(bytes[i] as char);
-                            i += 1;
-                        }
-                        b'}' => {
-                            depth -= 1;
-                            if depth > 0 {
-                                expr_src.push(b'}' as char);
-                            }
-                            i += 1;
-                        }
-                        _ => {
-                            // Handle multi-byte UTF-8 safely
-                            if bytes[i] < 0x80 {
-                                expr_src.push(bytes[i] as char);
-                                i += 1;
-                            } else {
-                                // Find the end of this UTF-8 sequence
-                                let start = i;
-                                i += 1;
-                                while i < bytes.len() && (bytes[i] & 0xC0) == 0x80 {
-                                    i += 1;
-                                }
-                                if let Ok(ch_str) = core::str::from_utf8(&bytes[start..i]) {
-                                    expr_src.push_str(ch_str);
-                                }
-                            }
-                        }
-                    }
-                }
-                parts.push(Err(expr_src));
-            } else if bytes[i] < 0x80 {
-                current.push(bytes[i] as char);
-                i += 1;
-            } else {
-                let start = i;
-                i += 1;
-                while i < bytes.len() && (bytes[i] & 0xC0) == 0x80 {
-                    i += 1;
-                }
-                if let Ok(ch_str) = core::str::from_utf8(&bytes[start..i]) {
-                    current.push_str(ch_str);
-                }
-            }
-        }
-        parts.push(Ok(current));
-
-        // Emit code: start with empty string, then + each part
-        let empty_ci = self.add_const(Constant::String(String::new().into()));
-        self.emit(Op::LoadConst(empty_ci));
-
-        for part in &parts {
-            match part {
-                Ok(text) => {
-                    if !text.is_empty() {
-                        let ci = self.add_const(Constant::String(text.clone().into()));
-                        self.emit(Op::LoadConst(ci));
-                        self.emit(Op::Add);
-                    }
-                }
-                Err(expr_src) => {
-                    // Re-parse and compile the expression by wrapping it in a
-                    // minimal program and extracting the first statement.
-                    let mut p = Parser::from_source(expr_src);
-                    let prog = p.parse_program();
-                    if let Some(Stmt::Expr(inner)) = prog.body.into_iter().next() {
-                        self.compile_expr(&inner);
-                    } else {
-                        self.emit(Op::LoadUndefined);
-                    }
-                    self.emit(Op::Add);
-                }
-            }
-        }
-    }
-
     // ── Expressions ──
 
     fn compile_expr(&mut self, expr: &Expr) {
@@ -3839,8 +3742,20 @@ impl Compiler {
                 let ci = self.add_const(Constant::String(s.clone().into()));
                 self.emit(Op::LoadConst(ci));
             }
-            Expr::Template(s) => {
-                self.compile_template_literal(s);
+            Expr::Template { texts, expressions } => {
+                let mut texts = texts.iter();
+                let first = self.add_const(Constant::String(texts.next().cloned().unwrap_or_default().into()));
+                self.emit(Op::LoadConst(first));
+                for (inner, text) in expressions.iter().zip(texts) {
+                    self.compile_expr(inner);
+                    self.emit(Op::ToText);
+                    self.emit(Op::Add);
+                    if !text.is_empty() {
+                        let text = self.add_const(Constant::String(text.clone().into()));
+                        self.emit(Op::LoadConst(text));
+                        self.emit(Op::Add);
+                    }
+                }
             }
             Expr::Bool(true) => {
                 self.emit(Op::LoadTrue);
@@ -4452,75 +4367,9 @@ impl Compiler {
             }
             // Handled above, as is any chain that contains one of these.
             Expr::OptionalChain { .. } | Expr::OptionalIndex { .. } | Expr::OptionalCall { .. } => {}
-            Expr::TaggedTemplate { tag, template } => {
-                // Tagged template: tag`str0${expr1}str1${expr2}str2`
+            Expr::TaggedTemplate { tag, texts, expressions } => {
+                // tag`str0${expr1}str1${expr2}str2`
                 // → tag(["str0", "str1", "str2"], expr1, expr2)
-                // Parse the template into static parts and expression sources
-                let mut static_parts: Vec<String> = Vec::new();
-                let mut expr_sources: Vec<String> = Vec::new();
-                let bytes = template.as_bytes();
-                let mut i = 0;
-                let mut current = String::new();
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                        current.push('\\');
-                        i += 1;
-                        let escaped = template[i..].chars().next().unwrap();
-                        current.push(escaped);
-                        i += escaped.len_utf8();
-                        continue;
-                    }
-                    if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
-                        static_parts.push(current.clone());
-                        current.clear();
-                        i += 2;
-                        let mut depth = 1u32;
-                        let mut expr_src = String::new();
-                        while i < bytes.len() && depth > 0 {
-                            match bytes[i] {
-                                b'{' => {
-                                    depth += 1;
-                                    expr_src.push(bytes[i] as char);
-                                }
-                                b'}' => {
-                                    depth -= 1;
-                                    if depth > 0 {
-                                        expr_src.push(b'}' as char);
-                                    }
-                                }
-                                _ => {
-                                    if bytes[i] < 0x80 {
-                                        expr_src.push(bytes[i] as char);
-                                    } else {
-                                        let start = i;
-                                        while i + 1 < bytes.len() && (bytes[i + 1] & 0xC0) == 0x80 {
-                                            i += 1;
-                                        }
-                                        if let Ok(s) = core::str::from_utf8(&bytes[start..=i]) {
-                                            expr_src.push_str(s);
-                                        }
-                                    }
-                                }
-                            }
-                            i += 1;
-                        }
-                        expr_sources.push(expr_src);
-                    } else if bytes[i] < 0x80 {
-                        current.push(bytes[i] as char);
-                        i += 1;
-                    } else {
-                        let start = i;
-                        i += 1;
-                        while i < bytes.len() && (bytes[i] & 0xC0) == 0x80 {
-                            i += 1;
-                        }
-                        if let Ok(s) = core::str::from_utf8(&bytes[start..i]) {
-                            current.push_str(s);
-                        }
-                    }
-                }
-                static_parts.push(current);
-
                 // A method tag retains the receiver, just like a method call.
                 let method = match tag.as_ref() {
                     Expr::Member { object, property, .. } => {
@@ -4546,15 +4395,8 @@ impl Compiler {
                 // Compile each literal site to its own frozen array. Repeated
                 // calls must produce the same identity for template caches.
                 use crate::value::{JsValue, Property};
-                let cooked = static_parts.iter().map(|part| {
-                    let source = format!("`{}`", part);
-                    match Lexer::new(&source).next_token().kind {
-                        crate::token::TokenKind::Template(s, _) => JsValue::String(s.into()),
-                        _ => JsValue::Undefined,
-                    }
-                }).collect();
-                let strings = JsValue::new_array(cooked);
-                let raw = JsValue::new_array(static_parts.into_iter().map(JsValue::string).collect());
+                let strings = JsValue::new_array(texts.iter().map(|(text, _)| JsValue::string(text.clone())).collect());
+                let raw = JsValue::new_array(texts.iter().map(|(_, raw)| JsValue::string(raw.clone())).collect());
                 crate::vm::native_object::freeze_value(Some(&raw));
                 if let JsValue::Array(a) = &strings {
                     let mut prop = Property::hidden(raw);
@@ -4567,15 +4409,9 @@ impl Compiler {
                 self.emit(Op::LoadConst(site));
 
                 // Compile each expression as additional arguments
-                let argc = 1 + expr_sources.len(); // strings array + each expression value
-                for expr_src in &expr_sources {
-                    let mut p = Parser::from_source(expr_src);
-                    let prog = p.parse_program();
-                    if let Some(Stmt::Expr(inner)) = prog.body.into_iter().next() {
-                        self.compile_expr(&inner);
-                    } else {
-                        self.emit(Op::LoadUndefined);
-                    }
+                let argc = 1 + expressions.len(); // strings array + each expression value
+                for inner in expressions {
+                    self.compile_expr(inner);
                 }
 
                 self.emit(if method { Op::CallMethod(argc as u8) } else { Op::Call(argc as u8) });

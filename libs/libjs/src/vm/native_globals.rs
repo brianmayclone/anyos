@@ -530,7 +530,11 @@ fn expr_contains_strict_with(expr: &Expr, is_strict: bool) -> bool {
                         .unwrap_or(false),
                 }
         }),
-        Expr::TaggedTemplate { tag, .. } => expr_contains_strict_with(tag, is_strict),
+        Expr::Template { expressions, .. } => expressions.iter().any(|e| expr_contains_strict_with(e, is_strict)),
+        Expr::TaggedTemplate { tag, expressions, .. } => {
+            expr_contains_strict_with(tag, is_strict)
+                || expressions.iter().any(|e| expr_contains_strict_with(e, is_strict))
+        }
         _ => false,
     }
 }
