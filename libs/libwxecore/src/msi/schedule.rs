@@ -289,6 +289,38 @@ pub(super) fn terminals<'a>(
     Some(result)
 }
 
+// Two unconditional property assignments with the same sequence number give
+// one result in either order unless one of them reads or sets the other's.
+fn independent(
+    pool: &[&str],
+    table: &[u8],
+    actions: &Actions,
+    a: &super::sequence::Step,
+    b: &super::sequence::Step,
+) -> Option<bool> {
+    let count = actions.len();
+    let field = |row, col| pool.get(word(table, 2 * (col * count + row))?).copied();
+    let mut sides = [("", ""); 2];
+    for (side, step) in sides.iter_mut().zip([a, b]) {
+        let Some(&(51, 0, row)) = actions.get(step.name) else {
+            return Some(false);
+        };
+        if !matches!(step.condition.trim(), "" | "1") {
+            return Some(false);
+        }
+        *side = (field(row, 2)?, field(row, 3)?);
+    }
+    let [(key, value), (other, text)] = sides;
+    // A nested reference could spell any name.
+    let reads = |text: &str, key: &str| {
+        text.split('[').skip(1).any(|part| match part.split_once(']') {
+            Some((name, _)) => name == key,
+            None => true,
+        })
+    };
+    Some(key != other && !reads(value, other) && !reads(text, key))
+}
+
 #[cfg(test)]
 pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
     early_for(db, |_| None)
@@ -315,12 +347,16 @@ pub(super) fn early_for(
     };
     // No action may be dispatched while its order relative to costing
     // or another prefix action is ambiguous, including at the boundary.
-    if ordered
-        .windows(2)
-        .take(last + 1)
-        .any(|pair| pair[0].order > 0 && pair[0].order == pair[1].order)
-    {
-        return None;
+    // Assignments that do not depend on each other have no order to lose.
+    for (i, step) in ordered[..=last].iter().enumerate() {
+        if step.order <= 0 {
+            continue;
+        }
+        for other in ordered[i + 1..].iter().take_while(|s| s.order == step.order) {
+            if !independent(&pool, table, &actions, step, other)? {
+                return None;
+            }
+        }
     }
     let mut plan = Vec::new();
     let mut is_new = Some(fresh);
@@ -433,6 +469,27 @@ mod tests {
                 .copy_from_slice(&(value as u16).to_le_bytes());
             assert!(terminal(&bad).is_none(), "{table} {offset} {value}");
         }
+    }
+
+    #[test]
+    fn equal_sequence_numbers_need_independent_assignments() {
+        let step = |name, condition| super::super::sequence::Step { name, condition, order: 1 };
+        let check = |key: usize, value: usize, condition| {
+            let pool = ["", "A", "B", "KeyA", "KeyB", "[Root]", "[Root][KeyA]", "[[Root]]"];
+            // Action, Type, Source and Target columns of two rows.
+            let words = [1u16, 2, 0x8033, 0x8033, 3, key as u16, 5, value as u16, 0, 0, 0, 0];
+            let table: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let actions = [("A", (51, 0, 0)), ("B", (51, 0, 1))].into_iter().collect();
+            let (a, b) = (step("A", ""), step("B", condition));
+            let result = independent(&pool, &table, &actions, &a, &b);
+            assert_eq!(result, independent(&pool, &table, &actions, &b, &a));
+            result.unwrap()
+        };
+        assert!(check(4, 5, "") && check(4, 5, "1"));
+        assert!(!check(3, 5, "")); // the same property
+        assert!(!check(4, 6, "")); // reads the other one
+        assert!(!check(4, 7, "")); // computed name
+        assert!(!check(4, 5, "KeyA"));
     }
 
     #[test]

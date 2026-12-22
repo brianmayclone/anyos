@@ -285,7 +285,9 @@ For the optional host regression, set `WXE_TEST_LOCALIZATION_MSI` to a
 local copy of the German integration MSI and run the ignored
 `localized_sequence_requires_empty_service_tables` test. It checks
 relative WiX scheduling, the selected files and registry values, and
-rejection of a nonempty unsupported service table.
+rejection of a nonempty unsupported service table. `WXE_TEST_INTEGRATION_MSI`
+selects the main integration package for `integration_package_plan`, which
+plans it with and without installed Office programs.
 
 Preconfigured assemblies use `C:\Windows\Installer\wxe-assemblies.tsv` with
 the component inventory's encoding and size limits. Each tab-separated

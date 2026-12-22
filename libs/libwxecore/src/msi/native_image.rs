@@ -225,6 +225,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "set WXE_TEST_INTEGRATION_MSI to the main Office integration package"]
+    fn integration_package_plan() {
+        let bytes = std::fs::read(std::env::var("WXE_TEST_INTEGRATION_MSI").unwrap()).unwrap();
+        let db = super::super::compound::decode(&bytes).unwrap();
+        // Two merge module aliases share the first sequence number.
+        let early = super::super::schedule::early_for(&db, |_| Some(true)).unwrap();
+        assert_eq!(early.len(), 3);
+        assert!(early[2].starts_with("CheckOnTablet."));
+        for (installed, files, values) in [(false, 71, 370), (true, 199, 12763)] {
+            let mut options = Options::parse("C2RINT=1").unwrap();
+            let search = super::super::appsearch::query(&db, &options, |_, key, _| {
+                let found = installed && key.contains("ClickToRunStore");
+                let path = "C:\\Office\0".encode_utf16().flat_map(u16::to_le_bytes);
+                Ok(found.then(|| (1, path.collect())))
+            });
+            options.search = Some(search.unwrap());
+            options.immediate = true;
+            options.registry = true;
+            options.deferred = true;
+            assert_eq!(requests(&db, &options), Some([47, 47]));
+            options.empty_native_schedule = true;
+            let package = super::super::plan(&db, &options).unwrap();
+            assert_eq!((package.files.len(), package.registry.len()), (files, values));
+        }
+    }
+
+    #[test]
     #[ignore = "requires WiX 4 NetFx integration fixture"]
     fn native_image_selection() {
         let bytes = std::fs::read(std::env::var("WXE_TEST_NETFX_MSI").unwrap()).unwrap();
