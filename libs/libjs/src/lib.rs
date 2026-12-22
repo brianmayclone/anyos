@@ -343,6 +343,22 @@ mod tests {
     }
 
     #[test]
+    fn uncaught_errors_end_the_script_and_leave_eval_as_exceptions() {
+        for bad in ["missing.call()", "undefined_fn()", "nothing()", "new nothing()", "JSON.parse('{')",
+                    "null.x", "new (class { constructor() { nothing(); } })()", "({get a() { nothing(); }}).a"] {
+            let mut engine = JsEngine::new();
+            engine.eval("globalThis.log = ''; var nothing, missing = {};");
+            engine.eval(&alloc::format!("log += 'a'; {bad}; log += 'b';"));
+            assert_eq!(engine.eval("log").to_js_string(), "a", "{bad}");
+            let source = alloc::format!("try {{ (0, eval)({bad:?}); log += 'c'; }} catch (e) {{ log += e instanceof Error; }} log");
+            assert_eq!(engine.eval(&source).to_js_string(), "atrue", "{bad}");
+            // A native caller sees the exception of its callback too.
+            let source = alloc::format!("try {{ [1].forEach(() => {{ {bad}; log += 'd'; }}); log += 'e'; }} catch (e) {{ log += 'x'; }} log");
+            assert_eq!(engine.eval(&source).to_js_string(), "atruex", "{bad}");
+        }
+    }
+
+    #[test]
     fn nullish_reflection_throws_instead_of_repeating_the_end_of_a_chain() {
         let mut engine = JsEngine::new();
         for method in ["getPrototypeOf", "getOwnPropertyDescriptors"] {

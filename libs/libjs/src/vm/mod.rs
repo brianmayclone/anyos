@@ -307,6 +307,8 @@ pub struct Vm {
     /// Last unhandled exception (no try/catch caught it).
     /// Set by `handle_exception` when there is no handler.
     pub last_exception: Option<JsValue>,
+    /// Set by a call instruction whose exception no handler of this run took.
+    unwinding: bool,
     /// Set when a native call threw and control was already redirected into a
     /// JS catch handler. Internal helpers must stop normal execution in that case.
     pub control_flow_restored: bool,
@@ -445,6 +447,7 @@ impl Vm {
             microtask_checkpoint: None,
             pending_exception: None,
             last_exception: None,
+            unwinding: false,
             control_flow_restored: false,
             pending_generator_yield: None,
             pending_generator_start: None,
@@ -2456,6 +2459,9 @@ impl Vm {
                         self.debug_stack_op(frame_idx, ip, "Call-before");
                     }
                     self.call_function(argc as usize);
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                     #[cfg(feature = "host")]
                     if self.debug_stack_ops {
                         if !self.frames.is_empty() {
@@ -2466,6 +2472,9 @@ impl Vm {
                 }
                 Op::CallMethod(argc) => {
                     self.call_method(argc as usize);
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                 }
                 Op::Return => {
                     let mut val = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -2695,6 +2704,9 @@ impl Vm {
                             };
                             self.invoke_function(&getter, &[], receiver);
                             self.current_property_name = previous_property_name;
+                            if core::mem::take(&mut self.unwinding) {
+                                return JsValue::Undefined;
+                            }
                         } else {
                             let val = self.get_property_with_proto(&obj, &key_str);
                             val.push_to(&mut self.stack);
@@ -2881,6 +2893,9 @@ impl Vm {
                                         core::mem::replace(&mut self.current_property_name, name.into());
                                     self.invoke_function(&getter, &[], obj);
                                     self.current_property_name = previous;
+                                    if core::mem::take(&mut self.unwinding) {
+                                        return JsValue::Undefined;
+                                    }
                                     continue;
                                 }
                                 Found::Unknown => {}
@@ -3049,6 +3064,9 @@ impl Vm {
                                 );
                                 self.invoke_function(&getter, &[], obj.clone());
                                 self.current_property_name = previous_property_name;
+                                if core::mem::take(&mut self.unwinding) {
+                                    return JsValue::Undefined;
+                                }
                             } else {
                                 let val = self.get_property_with_proto(&obj, &private_name);
                                 val.push_to(&mut self.stack);
@@ -3065,6 +3083,9 @@ impl Vm {
                                     );
                                     self.invoke_function(&getter, &[], obj.clone());
                                     self.current_property_name = previous_property_name;
+                                    if core::mem::take(&mut self.unwinding) {
+                                        return JsValue::Undefined;
+                                    }
                                 } else {
                                     proto_val.push_to(&mut self.stack);
                                 }
@@ -3093,6 +3114,9 @@ impl Vm {
                                 core::mem::replace(&mut self.current_property_name, name.clone());
                             self.invoke_function(&getter, &[], obj.clone());
                             self.current_property_name = previous_property_name;
+                            if core::mem::take(&mut self.unwinding) {
+                                return JsValue::Undefined;
+                            }
                         } else {
                             let (val, holder) = lookup_property_with_holder(o, name.as_str());
                             if holder.is_some() {
@@ -3114,6 +3138,9 @@ impl Vm {
                             core::mem::replace(&mut self.current_property_name, name.clone());
                         self.invoke_function(&getter, &[], obj.clone());
                         self.current_property_name = previous_property_name;
+                        if core::mem::take(&mut self.unwinding) {
+                            return JsValue::Undefined;
+                        }
                     } else {
                         let val = self.get_property_with_proto(&obj, &name);
                         val.push_to(&mut self.stack);
@@ -3373,6 +3400,9 @@ impl Vm {
                 // ── Constructors ──
                 Op::New(argc) => {
                     self.new_object(argc as usize);
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                 }
                 Op::NewSpread => {
                     // Stack: [..., callee, args_array]
@@ -3387,9 +3417,15 @@ impl Vm {
                         self.stack.push(arg.clone());
                     }
                     self.new_object(args.len());
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                 }
                 Op::SuperCall(argc) => {
                     self.super_call(argc as usize);
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                 }
                 Op::SuperCallSpread => {
                     // Stack: [..., SuperClass, args_array]
@@ -3405,6 +3441,9 @@ impl Vm {
                         self.stack.push(arg.clone());
                     }
                     self.super_call(args.len());
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                 }
 
                 Op::SetSuperClass => {
@@ -3988,6 +4027,9 @@ impl Vm {
                     };
                     self.current_this = JsValue::Undefined;
                     self.invoke_function(&callee, &args, JsValue::Undefined);
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                 }
                 Op::CallMethodSpread => {
                     // Stack: [..., this_obj, method_fn, args_array]
@@ -4000,6 +4042,9 @@ impl Vm {
                     };
                     self.current_this = this_val.clone();
                     self.invoke_function(&callee, &args, this_val);
+                    if core::mem::take(&mut self.unwinding) {
+                        return JsValue::Undefined;
+                    }
                 }
 
                 // ── Async ──

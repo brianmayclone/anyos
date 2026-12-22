@@ -231,6 +231,18 @@ impl Vm {
         self.construct_with_receiver(ctor, args, new_target, None)
     }
 
+    /// Raise an exception inside a call instruction. Without a handler the
+    /// calling script must stop as well, instead of going on with undefined.
+    /// Returns whether a handler took over.
+    fn throw_from_call(&mut self, error: JsValue) -> bool {
+        let handled = self.handle_exception(error);
+        if !handled {
+            self.stack.push(JsValue::Undefined);
+            self.unwinding = true;
+        }
+        handled
+    }
+
     fn construct_with_receiver(
         &mut self,
         ctor: &JsValue,
@@ -240,16 +252,12 @@ impl Vm {
     ) -> bool {
         if self.frames.len() >= Self::MAX_CALL_DEPTH {
             let err = self.make_range_error("Maximum call stack size exceeded");
-            if !self.handle_exception(err) {
-                self.stack.push(JsValue::Undefined);
-            }
+            self.throw_from_call(err);
             return true;
         }
         if !self.is_constructable_value(new_target) {
             let exc = self.make_type_error("newTarget is not a constructor");
-            if !self.handle_exception(exc) {
-                self.stack.push(JsValue::Undefined);
-            }
+            self.throw_from_call(exc);
             return true;
         }
         // A bound constructor ignores bound this, prepends its arguments
@@ -290,9 +298,7 @@ impl Vm {
                             }
                         );
                         let exc = self.make_type_error(&msg);
-                        if !self.handle_exception(exc) {
-                            self.stack.push(JsValue::Undefined);
-                        }
+                        self.throw_from_call(exc);
                         return true;
                     }
 
@@ -316,9 +322,7 @@ impl Vm {
                             }
                         );
                         let exc = self.make_type_error(&msg);
-                        if !self.handle_exception(exc) {
-                            self.stack.push(JsValue::Undefined);
-                        }
+                        self.throw_from_call(exc);
                         return true;
                     }
 
@@ -344,9 +348,7 @@ impl Vm {
                             let result = native_fn(self, args);
                             self.native_constructor_depth -= 1;
                             if let Some(exc) = self.pending_exception.take() {
-                                if !self.handle_exception(exc) {
-                                    self.stack.push(JsValue::Undefined);
-                                }
+                                self.throw_from_call(exc);
                             } else if result.is_object()
                                 || result.is_array()
                                 || result.is_function()
@@ -667,9 +669,7 @@ impl Vm {
         let result = native_fn(self, args);
         // Check if the native function signalled an exception.
         if let Some(exc) = self.pending_exception.take() {
-            if !self.handle_exception(exc) {
-                self.stack.push(JsValue::Undefined);
-            } else {
+            if self.throw_from_call(exc) {
                 // Control transferred into a JS catch handler.
                 // Internal helpers must stop normal execution
                 // without disturbing the handler-prepared stack.
@@ -702,9 +702,7 @@ impl Vm {
         // Guard against stack overflow from deep recursion
         if self.frames.len() >= Self::MAX_CALL_DEPTH {
             let err = self.make_range_error("Maximum call stack size exceeded");
-            if !self.handle_exception(err) {
-                self.stack.push(JsValue::Undefined);
-            }
+            self.throw_from_call(err);
             return;
         }
         match callee {
@@ -746,9 +744,7 @@ impl Vm {
                         }
                     );
                     let exc = self.make_type_error(&msg);
-                    if !self.handle_exception(exc) {
-                        self.stack.push(JsValue::Undefined);
-                    }
+                    self.throw_from_call(exc);
                     return;
                 }
 
@@ -832,9 +828,7 @@ impl Vm {
                                     self.stack.push(gen_obj);
                                 }
                                 Err(exc) => {
-                                    if !self.handle_exception(exc) {
-                                        self.stack.push(JsValue::Undefined);
-                                    } else {
+                                    if self.throw_from_call(exc) {
                                         self.control_flow_restored = true;
                                     }
                                 }
@@ -883,9 +877,7 @@ impl Vm {
                     self.invoke_function(&target, args, this_val);
                 } else {
                     let exc = self.make_type_error("is not a function");
-                    if !self.handle_exception(exc) {
-                        self.stack.push(JsValue::Undefined);
-                    }
+                    self.throw_from_call(exc);
                 }
             }
             _other => {
@@ -1007,9 +999,7 @@ impl Vm {
                     );
                 }
                 let exc = self.make_type_error(&desc);
-                if !self.handle_exception(exc) {
-                    self.stack.push(JsValue::Undefined);
-                }
+                self.throw_from_call(exc);
             }
         }
     }
@@ -1142,9 +1132,7 @@ impl Vm {
                 context
             ));
             let exc = self.make_type_error("is not a constructor");
-            if !self.handle_exception(exc) {
-                self.stack.push(JsValue::Undefined);
-            }
+            self.throw_from_call(exc);
             return;
         }
     }
@@ -1186,6 +1174,8 @@ impl Vm {
 
         // Native function: result already on stack, no new frame pushed.
         if self.frames.len() <= saved_depth {
+            // The Rust caller reads the exception, no script loop is left here.
+            self.unwinding = false;
             self.current_this = saved_receiver;
             self.call_value_depth -= 1;
             if self.control_flow_restored {
@@ -1234,6 +1224,7 @@ impl Vm {
         }
 
         if self.frames.len() <= saved_depth {
+            self.unwinding = false;
             self.current_this = saved_receiver;
             let result = self.stack.pop().unwrap_or(JsValue::Undefined);
             return Some(result);
@@ -1256,9 +1247,7 @@ impl Vm {
     pub fn super_call(&mut self, argc: usize) {
         if self.frames.len() >= Self::MAX_CALL_DEPTH {
             let err = self.make_range_error("Maximum call stack size exceeded");
-            if !self.handle_exception(err) {
-                self.stack.push(JsValue::Undefined);
-            }
+            self.throw_from_call(err);
             return;
         }
         if self.stack.len() < argc + 1 {
@@ -1315,9 +1304,7 @@ impl Vm {
                         let result = native_fn(self, &args);
                         self.native_constructor_depth -= 1;
                         if let Some(exc) = self.pending_exception.take() {
-                            if !self.handle_exception(exc) {
-                                self.stack.push(JsValue::Undefined);
-                            }
+                            self.throw_from_call(exc);
                         } else {
                             // Native binary views allocate their backing store in a
                             // new object. Keep it as the derived constructor's receiver.
@@ -1370,9 +1357,7 @@ impl Vm {
                     self.current_this = result.clone();
                     self.stack.push(result);
                 } else if let Some(exc) = self.pending_exception.take().or_else(|| self.last_exception.take()) {
-                    if !self.handle_exception(exc) {
-                        self.stack.push(JsValue::Undefined);
-                    }
+                    self.throw_from_call(exc);
                 }
             }
             _ => {

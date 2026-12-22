@@ -1833,7 +1833,12 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let chunk = compiler.compile_eval(&program);
 
-    run_global_chunk(vm, chunk, "eval")
+    let result = run_global_chunk(vm, chunk, "eval");
+    if let Some(error) = vm.last_exception.take() {
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    result
 }
 
 /// Execute a classic script inserted by a running DOM callback. Unlike
