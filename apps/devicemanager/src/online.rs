@@ -43,7 +43,9 @@ pub(super) fn connect(state: &State) {
             let Some(Node::Item(idx)) = m.nodes.get(m.tree.selected() as usize) else { return };
             (target, m.devices[*idx].binding.problem())
         };
-        let model::Hardware::Pci { id: [v, d], .. } = target.hw else { return };
+        let Some((_, [v, d], _)) = target.hw.target() else { return };
+        // The signed list has PCI devices only.
+        let problem = problem && matches!(target.hw, model::Hardware::Pci { .. });
         // The signed list of anyOS is for devices without a driver.
         if problem {
             start(&manager, format!("{v:04x}{d:04x}"), None, Some(target));
@@ -55,7 +57,7 @@ pub(super) fn connect(state: &State) {
 
 /// Fetch a driver package for this device from Microsoft.
 fn windows(state: &State, target: install::Target) {
-    let model::Hardware::Pci { location: [b, d, f], .. } = target.hw else { return };
+    let Some(([b, d, f], ..)) = target.hw.target() else { return };
     let args = format!("sysupdate windows-driver {b:02x}:{d:02x}.{f}");
     spawn(state, &args, |tid, pipe| Job {
         id: String::new(),

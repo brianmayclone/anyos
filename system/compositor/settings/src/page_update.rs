@@ -200,6 +200,10 @@ fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
     line(t("Your system is up to date"), note)
 }
 
+/// PCI has no class for the radios that sit on USB.
+fn kind(class: [u8; 3]) -> model::Class {
+    if class[0] == 0xe0 { model::usb(class) } else { model::pci(class) }
+}
 /// Icon, name and details of an item. The texts come last because they fill
 /// what the caller leaves.
 fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
@@ -215,7 +219,7 @@ fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
             format!("{}: {}  ·  {}", t("Files to update"), plan.files, bytes(plan.download)),
         ),
         Kind::Driver(d) => {
-            let class = model::pci(d.class).label(i18n::lang().starts_with("de"));
+            let class = kind(d.class).label(i18n::lang().starts_with("de"));
             let details = match (&d.old, &d.new) {
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
                 (_, Some(new)) => format!("{}  ·  {new}", t("Driver for a device without one")),
@@ -223,7 +227,7 @@ fn row(list: &ui::Card, item: &Item) -> (ui::View, ui::View) {
                 _ => d.id.clone(),
             };
             let image = ui::ImageView::new(32, 32);
-            let pixels = icons::pixels(model::pci(d.class), model::Binding::Detected, 32);
+            let pixels = icons::pixels(kind(d.class), model::Binding::Detected, 32);
             image.set_pixels(&pixels, 32, 32);
             let name = item.name.clone().unwrap_or_else(|| match d.new {
                 Some(_) => format!("{class} {}", d.id),

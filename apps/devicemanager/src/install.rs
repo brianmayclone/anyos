@@ -17,12 +17,12 @@ use ui::Widget;
 type State = Rc<RefCell<Manager>>;
 
 pub fn installed(hw: Hardware) -> bool {
-    let Hardware::Pci { id, .. } = hw else { return false };
+    let Some((_, id, _)) = hw.target() else { return false };
     drivers::installed(hw) || windows::installed(id)
 }
 /// Bridges belong to the kernel.
 pub fn possible(hw: Hardware) -> bool {
-    matches!(hw, Hardware::Pci { class: [class, ..], .. } if class != 6)
+    hw.target().is_some()
 }
 
 #[derive(Clone)]
@@ -161,7 +161,7 @@ fn choose(state: &State, search: Search) {
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
-        let Hardware::Pci { id, location, .. } = search.target.hw else { return };
+        let Some((location, id, _)) = search.target.hw.target() else { return };
         let index = list.selected_index() as usize;
         let result = match search.found.get(index) {
             _ if !unchanged(&search.target) => Err(changed()),
@@ -207,7 +207,7 @@ fn remove(state: &State, owner: &ui::Window, target: Target) {
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
-        let Hardware::Pci { id, location, .. } = target.hw else { return };
+        let Some((location, id, _)) = target.hw.target() else { return };
         let result = if !unchanged(&target) {
             Err(changed())
         } else if windows::installed(id) {

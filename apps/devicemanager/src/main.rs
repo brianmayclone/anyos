@@ -243,7 +243,8 @@ impl Manager {
             Some(Node::Item(idx)) => {
                 let d = &self.devices[*idx];
                 self.eject.set_visible(!self.read_only && d.eject.is_some());
-                if let Some(hw @ model::Hardware::Pci { .. }) = d.hardware.filter(|_| !self.read_only) {
+                let target = d.hardware.filter(|hw| !self.read_only && hw.target().is_some());
+                if let Some(hw) = target {
                     let remove = install::installed(hw);
                     if !remove && install::possible(hw) {
                         show_online = true;

@@ -27,6 +27,20 @@ impl Binding {
 extern crate alloc;
 use self::alloc::string::String;
 
+impl Hardware {
+    /// Place, identifiers and class of a device that a driver package can
+    /// serve: PCI without bridges, and Bluetooth adapters on USB
+    pub fn target(self) -> Option<([u8; 3], [u16; 2], [u8; 3])> {
+        match self {
+            Self::Pci { location, id, class } if class[0] != 6 => Some((location, id, class)),
+            Self::Usb { controller: 3, address, interface: 0, id, class: class @ [0xe0, 1, 1], .. } => {
+                Some(([0xff, address, 0], id, class))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Only numeric hardware descriptors may enter the public report. Never
 /// serialize display names, device paths, serial numbers or driver logs.
 #[derive(Clone, Copy, PartialEq)]

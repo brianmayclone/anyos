@@ -1220,6 +1220,59 @@ pub fn windows_driver_status(at: [u8; 3]) -> Option<[alloc::string::String; 2]> 
     Some([name.into(), status.into()])
 }
 
+/// A device that a Windows driver package can serve: a PCI function, or a
+/// Bluetooth adapter on USB
+#[derive(Clone, Debug)]
+pub struct DriverTarget {
+    pub usb: bool,
+    /// Bus, device and function. USB devices are on bus 255 with their address.
+    pub place: [u8; 3],
+    pub id: [u16; 2],
+    pub class: [u8; 3],
+    pub subsystem: Option<[u16; 2]>,
+    pub revision: u16,
+    /// No driver serves it fully. A Bluetooth adapter needs firmware, which
+    /// only the package of its vendor has.
+    pub missing: bool,
+}
+pub fn driver_targets() -> alloc::vec::Vec<DriverTarget> {
+    let pci = pci_devices().unwrap_or_default();
+    // Bridges belong to the kernel.
+    let own = pci.into_iter().filter(|p| p.class[0] != 6);
+    let mut all: alloc::vec::Vec<_> = own
+        .map(|p| DriverTarget {
+            usb: false,
+            place: [p.bus, p.device, p.function],
+            id: [p.vendor, p.product],
+            class: p.class,
+            subsystem: p.subsystem,
+            revision: p.revision.into(),
+            missing: matches!(p.binding, 2 | 3),
+        })
+        .collect();
+    let usb = usb_interfaces_with_details().unwrap_or_default();
+    all.extend(usb.iter().filter_map(UsbInterfaceInfo::driver_target));
+    all
+}
+impl UsbInterfaceInfo {
+    pub fn driver_target(&self) -> Option<DriverTarget> {
+        if (self.class, self.interface, self.controller) != ([0xe0, 1, 1], 0, 3) {
+            return None;
+        }
+        let place = [0xff, self.address, 0];
+        let state = windows_driver_status(place);
+        Some(DriverTarget {
+            usb: true,
+            place,
+            id: [self.vendor, self.product],
+            class: self.class,
+            subsystem: None,
+            revision: self.details.as_ref().map_or(0, |d| d.device_revision),
+            missing: !state.is_some_and(|[_, s]| s == "running" || s == "starting"),
+        })
+    }
+}
+
 /// Query the kernel snapshot without touching PCI configuration space.
 pub fn pci_devices() -> Option<alloc::vec::Vec<PciDeviceInfo>> {
     let extended_count = sysinfo(17, &mut []);

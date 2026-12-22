@@ -8,12 +8,12 @@ const SEARCHED: &str = "/System/Drivers/nt.searched";
 /// The desktop waits that long for a driver to be found.
 const PATIENCE_MS: u32 = 10_000;
 
-/// A device that needs a driver. Bridges belong to the kernel.
+/// A device needs a driver.
 fn needed() -> bool {
     let known = fs::read_to_string(SEARCHED).unwrap_or_default();
-    sys::pci_devices().unwrap_or_default().iter().any(|p| {
-        let line = format!("{} {:04X}:{:04X}", env!("ANYOS_VERSION"), p.vendor, p.product);
-        p.class[0] != 6 && matches!(p.binding, 2 | 3) && !known.lines().any(|l| l == line)
+    sys::driver_targets().iter().any(|t| {
+        let line = format!("{} {:04X}:{:04X}", env!("ANYOS_VERSION"), t.id[0], t.id[1]);
+        t.missing && !known.lines().any(|l| l == line)
     })
 }
 fn has_window(tid: u32) -> bool {

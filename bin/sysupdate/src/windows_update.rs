@@ -49,46 +49,42 @@ struct Device {
     hw: model::Hardware,
     board: libinf::Hardware,
 }
-/// Devices that a package can serve. Bridges belong to the kernel.
+/// Devices that a package can serve
 fn devices() -> Result<Vec<Device>> {
-    let list = sys::pci_devices().ok_or("device")?;
-    let own = list.iter().filter(|p| p.class[0] != 6);
-    Ok(own
-        .map(|p| Device {
-            address: format!("{:02x}:{:02x}.{}", p.bus, p.device, p.function),
-            at: [p.bus, p.device, p.function],
-            id: [p.vendor, p.product],
-            missing: model::Binding::from(p.binding).problem(),
-            hw: model::Hardware::Pci {
-                location: [p.bus, p.device, p.function],
-                id: [p.vendor, p.product],
-                class: p.class,
-            },
+    let all = sys::driver_targets().into_iter().map(|t| {
+        let [bus, device, function] = t.place;
+        Device {
+            address: format!("{bus:02x}:{device:02x}.{function}"),
+            at: t.place,
+            id: t.id,
+            missing: t.missing,
+            hw: model::Hardware::Pci { location: t.place, id: t.id, class: t.class },
             board: libinf::Hardware {
-                usb: false,
-                vendor: p.vendor,
-                device: p.product,
-                subsystem: p.subsystem,
-                revision: p.revision.into(),
+                usb: t.usb,
+                vendor: t.id[0],
+                device: t.id[1],
+                subsystem: t.subsystem,
+                revision: t.revision,
             },
-        })
-        .collect())
+        }
+    });
+    Ok(all.collect())
 }
 fn device(address: &str) -> Result<Device> {
     devices()?.into_iter().find(|d| d.address == address).ok_or("device")
 }
-fn entries(id: [u16; 2]) -> Result<Vec<catalog::Entry>> {
+fn entries(usb: bool, id: [u16; 2]) -> Result<Vec<catalog::Entry>> {
     if !libhttp_client::init() {
         return Err("network");
     }
-    Ok(catalog::entries(&page(&catalog::search(id[0], id[1]), None)?))
+    Ok(catalog::entries(&page(&catalog::search(usb, id[0], id[1]), None)?))
 }
 
 /// Get the best signed package for a device into `FOLDER`, newer than a
 /// version if there is one.
 fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
     let mut seen: Vec<[u8; 32]> = Vec::new();
-    for entry in entries(device.id)?.iter().filter(|e| e.bytes <= ARCHIVE_LIMIT) {
+    for entry in entries(device.board.usb, device.id)?.iter().filter(|e| e.bytes <= ARCHIVE_LIMIT) {
         if seen.len() == TRIES {
             break;
         }
@@ -171,8 +167,8 @@ fn remember(id: [u16; 2], version: &str) {
     let _ = fs::write_bytes(TRIED, kept.as_bytes());
 }
 /// What the catalog offers first: the version, or nothing if it is not newer
-fn offer(id: [u16; 2], above: Option<[u32; 4]>) -> Result<Option<String>> {
-    let all = entries(id)?;
+fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
+    let all = entries(d.board.usb, d.id)?;
     let Some(best) = all.iter().find(|e| e.bytes <= ARCHIVE_LIMIT) else { return Ok(None) };
     let newer = above.is_none_or(|old| catalog::numbers(&best.version) > Some(old));
     Ok(newer.then(|| best.version.clone()))
@@ -192,7 +188,7 @@ pub fn list(automatic: bool) -> Result<()> {
             continue;
         }
         done.push(d.id);
-        let Some(new) = offer(d.id, old.as_deref().and_then(catalog::numbers))? else { continue };
+        let Some(new) = offer(&d, old.as_deref().and_then(catalog::numbers))? else { continue };
         if tried(d.id, &new) {
             continue;
         }
@@ -245,7 +241,7 @@ pub fn install(address: &str) -> Result<()> {
         return Err("device");
     }
     println!("DRIVER SEARCH");
-    let first = offer(d.id, above)?;
+    let first = offer(&d, above)?;
     let Some(package) = fetch(&d, above)? else {
         if let Some(version) = first {
             remember(d.id, &version);

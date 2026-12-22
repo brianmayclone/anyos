@@ -400,8 +400,7 @@ pub fn decline(id: [u16; 2]) {
 fn served(at: [u8; 3]) -> bool {
     (0..10).any(|_| {
         process::sleep(100);
-        let all = anyos_std::sys::pci_devices().unwrap_or_default();
-        all.iter().any(|p| [p.bus, p.device, p.function] == at && p.binding == 1)
+        anyos_std::sys::driver_targets().iter().any(|t| t.place == at && (t.usb || !t.missing))
     })
 }
 /// Hand the device back to its anyOS driver after the package is removed.

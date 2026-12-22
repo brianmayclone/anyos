@@ -2,7 +2,7 @@
 //! background that finds and installs drivers by itself. The desktop appears
 //! when it closes.
 use super::{
-    message, model,
+    message,
     protocol::Driver,
     queue::{self, queue, Item, Kind, State},
     row, state_label,
@@ -56,20 +56,21 @@ fn online() -> bool {
     let mut config = [0u8; 24];
     net::get_config(&mut config) == 0 && config[..4] != [0; 4] && config[22] != 0
 }
-fn missing() -> Vec<sys::PciDeviceInfo> {
-    let mut all = sys::pci_devices().unwrap_or_default();
-    all.retain(|p| p.class[0] != 6 && model::Binding::from(p.binding).problem());
+fn missing() -> Vec<sys::DriverTarget> {
+    let mut all = sys::driver_targets();
+    all.retain(|t| t.missing);
     all
 }
 
 pub fn run() {
     let devices: Vec<Item> = missing()
         .iter()
-        .map(|p| {
+        .map(|t| {
+            let [bus, device, function] = t.place;
             let mut item = Item::new(Kind::Driver(Driver {
-                address: format!("{:02x}:{:02x}.{}", p.bus, p.device, p.function),
-                id: format!("{:04X}:{:04X}", p.vendor, p.product),
-                class: p.class,
+                address: format!("{bus:02x}:{device:02x}.{function}"),
+                id: format!("{:04X}:{:04X}", t.id[0], t.id[1]),
+                class: t.class,
                 old: None,
                 new: None,
             }));
@@ -138,9 +139,9 @@ fn begin(s: &mut Setup) {
 /// The compositor reads it.
 fn remember() {
     let mut text = String::new();
-    for p in missing() {
+    for t in missing() {
         let version = env!("ANYOS_VERSION");
-        text.push_str(&format!("{version} {:04X}:{:04X}\n", p.vendor, p.product));
+        text.push_str(&format!("{version} {:04X}:{:04X}\n", t.id[0], t.id[1]));
     }
     let _ = fs::write_bytes("/System/Drivers/nt.searched", text.as_bytes());
 }

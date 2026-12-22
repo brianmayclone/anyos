@@ -395,5 +395,6 @@ requests on. In anyOS
 Verified with the unmodified Realtek driver 18.4032 and the physical RTL8922A
 radio (13D3:3617), started without firmware: firmware loaded, adapter ready
 after 3.5 seconds, search for devices runs to its end. Pairing through a driver
-is not verified yet. Adapters need an xHCI controller. Drivers without the
+is not verified yet. The setup card after login also found, installed and
+started this driver by itself. Adapters need an xHCI controller. Drivers without the
 framework (Intel, MediaTek, Qualcomm, Broadcom) are not supported yet.

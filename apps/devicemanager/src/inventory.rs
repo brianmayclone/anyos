@@ -77,6 +77,13 @@ fn pci_name([class, sub, interface]: [u8; 3]) -> &'static str {
     }
 }
 
+fn package_state(status: &str) -> String {
+    match status {
+        "starting" => t("Starting", "Startet").into(),
+        "running" => t("Running", "Läuft").into(),
+        _ => status.into(),
+    }
+}
 fn text(field: &[u8]) -> String {
     String::from_utf8_lossy(field.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
 }
@@ -215,12 +222,7 @@ fn hardware(devices: &mut Vec<Device>) {
             );
         }
         if let Some([_, status]) = windows {
-            let status = match status.as_str() {
-                "starting" => t("Starting", "Startet").into(),
-                "running" => t("Running", "Läuft").into(),
-                _ => status,
-            };
-            d.add(t("Windows package", "Windows-Paket"), status);
+            d.add(t("Windows package", "Windows-Paket"), package_state(&status));
         }
         d.add(t("Device path", "Gerätepfad"), p.path.clone());
         devices.push(d);
@@ -253,6 +255,7 @@ fn hardware(devices: &mut Vec<Device>) {
     let usb = sys::usb_interfaces_with_details().unwrap_or_default();
     connectors(devices, &pci, &usb);
     for u in usb {
+        let target = u.driver_target();
         let ctrl = match u.controller {
             1 => "UHCI",
             2 => "EHCI",
@@ -277,6 +280,22 @@ fn hardware(devices: &mut Vec<Device>) {
             id: [u.vendor, u.product],
             class: u.class,
         });
+        if let Some(target) = target {
+            d.board = Some(libinf::Hardware {
+                usb: true,
+                vendor: u.vendor,
+                device: u.product,
+                subsystem: None,
+                revision: target.revision,
+            });
+            if let Some([name, status]) = sys::windows_driver_status(target.place) {
+                if !name.is_empty() {
+                    d.name = name;
+                }
+                d.add(t("Driver type", "Treiberart"), t("Windows driver", "Windows-Treiber"));
+                d.add(t("Windows package", "Windows-Paket"), package_state(&status));
+            }
+        }
         if d.binding.problem() {
             d.add(
                 t("Search ID", "Suchkennung"),

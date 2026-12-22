@@ -81,12 +81,12 @@ impl Watch {
         // System Update shows its own installations and notes them here.
         let known = fs::read_to_string(KNOWN).unwrap_or_default();
         self.monitor.merge(&known);
-        let devices = sys::pci_devices().unwrap_or_default();
+        let devices = sys::driver_targets();
         let entries: Vec<Entry> = devices
             .iter()
-            .filter_map(|p| {
-                let [name, status] = sys::windows_driver_status([p.bus, p.device, p.function])?;
-                let id = format!("{:04X}:{:04X}", p.vendor, p.product);
+            .filter_map(|t| {
+                let [name, status] = sys::windows_driver_status(t.place)?;
+                let id = format!("{:04X}:{:04X}", t.id[0], t.id[1]);
                 let key = format!("{id} {name}");
                 Some(Entry { key, name: if name.is_empty() { id } else { name }, status })
             })

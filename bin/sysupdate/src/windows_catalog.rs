@@ -52,7 +52,10 @@ fn version(column: &str, title: &str) -> String {
     found.unwrap_or("").into()
 }
 /// Address of the search for a device
-pub fn search(vendor: u16, device: u16) -> String {
+pub fn search(usb: bool, vendor: u16, device: u16) -> String {
+    if usb {
+        return format!("{SEARCH}USB%5CVID_{vendor:04X}%26PID_{device:04X}");
+    }
     format!("{SEARCH}PCI%5CVEN_{vendor:04X}%26DEV_{device:04X}")
 }
 /// Rows of the result, the most suitable first
