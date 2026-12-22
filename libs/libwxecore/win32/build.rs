@@ -354,6 +354,16 @@ pub fn build() {
                 "/export:VariantClear=_VariantClear@4,@9",
                 "/export:VariantCopy=_VariantCopy@8,@10",
                 "/export:VariantChangeType=_VariantChangeType@16,@12",
+                "/export:SafeArrayCreate=_SafeArrayCreate@12,@15",
+                "/export:SafeArrayDestroy=_SafeArrayDestroy@4,@16",
+                "/export:SafeArrayGetDim=_SafeArrayGetDim@4,@17",
+                "/export:SafeArrayGetUBound=_SafeArrayGetUBound@12,@19",
+                // Ordinal 20 belongs to cabinet in the shared image. The PE loader
+                // resolves OLEAUT32 imports by DLL and public name.
+                "/export:SafeArrayGetLBound=_SafeArrayGetLBound@12",
+                "/export:SafeArrayGetElement=_SafeArrayGetElement@12,@25",
+                "/export:SafeArrayPutElement=_SafeArrayPutElement@12,@26",
+                "/export:SafeArrayCopy=_SafeArrayCopy@8,@27",
                 "/export:VariantChangeTypeEx=_VariantChangeTypeEx@20,@147",
                 "/export:SysStringByteLen=_SysStringByteLen@4,@149",
                 "/export:SysAllocStringByteLen=_SysAllocStringByteLen@8,@150",

@@ -81,14 +81,35 @@ void __stdcall VariantInit(Variant *value) {
         *value = (Variant){0};
 }
 
+enum {
+    AUTO_INVALID = 0x80070057u, AUTO_OOM = 0x8007000eu,
+    AUTO_TYPE = 0x80020005u, AUTO_BAD_TAG = 0x80020008u, AUTO_OVERFLOW = 0x8002000au
+};
+
+static int auto_valid_type(u16 tag);
+#if defined(_M_IX86) || defined(__i386__)
+#include "safearray.h"
+#endif
+
+static int auto_valid_type(u16 tag) {
+    u16 type = tag & ~VT_BYREF;
+#if defined(_M_IX86) || defined(__i386__)
+    if (type & VT_ARRAY) return sa_width(type & ~VT_ARRAY) != 0;
+#endif
+    return (type <= 14 || (type >= 16 && type <= 23)) &&
+           (type != VT_VARIANT || (tag & VT_BYREF));
+}
+
 u32 __stdcall VariantClear(Variant *value) {
-    if (!value)
-        return 0x80070057;
+    if (!value) return AUTO_INVALID;
+    if (!auto_valid_type(value->type)) return AUTO_BAD_TAG;
     u16 type = value->type & ~VT_BYREF;
-    // Arrays and records require separate destruction protocols. Never
-    // erase an unsupported tag and lose the caller's ownership information.
-    if (!(type <= 14 || (type >= 16 && type <= 23)) || (type == 12 && !(value->type & VT_BYREF)))
-        return 0x80020008; // DISP_E_BADVARTYPE
+#if defined(_M_IX86) || defined(__i386__)
+    if ((value->type & (VT_ARRAY | VT_BYREF)) == VT_ARRAY) {
+        u32 hr = SafeArrayDestroy(value->object);
+        if (hr) return hr;
+    }
+#endif
     if (!(value->type & VT_BYREF)) {
         if (type == VT_BSTR)
             SysFreeString(value->string);
@@ -101,11 +122,6 @@ u32 __stdcall VariantClear(Variant *value) {
     VariantInit(value);
     return 0;
 }
-
-enum {
-    AUTO_INVALID = 0x80070057u, AUTO_OOM = 0x8007000eu,
-    AUTO_TYPE = 0x80020005u, AUTO_BAD_TAG = 0x80020008u, AUTO_OVERFLOW = 0x8002000au
-};
 
 // Build an independent value before clearing the destination. Source and
 // destination can alias, including through a BYREF pointer into the latter.
@@ -121,13 +137,18 @@ static u32 replace_variant(Variant *dest, Variant value) {
 u32 __stdcall VariantCopy(Variant *dest, const Variant *src) {
     if (!dest || !src)
         return AUTO_INVALID;
-    u16 type = src->type & ~VT_BYREF;
-    if (!(type <= 14 || (type >= 16 && type <= 23)) ||
-        (type == VT_VARIANT && !(src->type & VT_BYREF)))
-        return AUTO_BAD_TAG;
+    if (!auto_valid_type(src->type)) return AUTO_BAD_TAG;
     if (dest == src)
         return 0;
     Variant copy = *src;
+#if defined(_M_IX86) || defined(__i386__)
+    if ((src->type & (VT_ARRAY | VT_BYREF)) == VT_ARRAY) {
+        SafeArray *array = NULL;
+        u32 hr = SafeArrayCopy(src->object, &array);
+        if (hr) return hr;
+        copy.object = array;
+    }
+#endif
     if (src->type == VT_BSTR && src->string) {
         // Counted BSTRs may contain NULs or have an odd byte length.
         copy.string = SysAllocStringByteLen((const char *)src->string, SysStringByteLen(src->string));
