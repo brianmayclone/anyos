@@ -913,6 +913,10 @@ static void release_queue(void *token) {
             hooks[i] = (EventHook){0};
     discard(tid, 0);
     leave();
+#ifdef _M_IX86
+    extern void wxe_release_thread_dcs(void);
+    wxe_release_thread_dcs();
+#endif
 }
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *pid) {
     if (!h)

@@ -19,6 +19,8 @@ mod anchors;
 
 fn main() {
     println!("cargo:rerun-if-changed=win32/sta_proxy.h");
+    println!("cargo:rerun-if-changed=win32/bitmap32.h");
+    println!("cargo:rerun-if-changed=win32/blit32.h");
     println!("cargo:rerun-if-changed=win32/docfile.h");
     println!("cargo:rerun-if-changed=win32/cfb_writer.h");
     println!("cargo:rerun-if-changed=win32/com_stream.h");

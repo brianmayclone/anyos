@@ -12,6 +12,7 @@ static Icon *bitmap_ref(u32 h, int remove) {
     lock();
     Slot *s = &bitmaps[h & 127];
     Icon *image = h && s->handle == h ? s->image : NULL;
+    if (remove && s->group) image = NULL; // selected into a memory DC
     if (image) {
         if (remove)
             *s = (Slot){0};
@@ -60,6 +61,59 @@ static Icon *bitmap_dib(const u8 *p, u32 n, u32 offset, u32 w, u32 h) {
     return decode(p, n, w, h, sw, sh, 1, offset);
 }
 
+static u32 publish_bitmap(Icon *image) {
+    lock();
+    for (unsigned j = 0; j < 128; j++) {
+        if (!bitmaps[j].handle) {
+            u32 handle = 0x57000000 | ((++sequence & 0x1ffff) << 7) | j;
+            bitmaps[j] = (Slot){handle, 0, image};
+            unlock();
+            return handle;
+        }
+    }
+    unlock();
+    release(image);
+    SetLastError(8);
+    return 0;
+}
+
+u32 wxe_create_bitmap(u32 w, u32 h) {
+    if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216) {
+        SetLastError(87);
+        return 0;
+    }
+    Icon *image = malloc(sizeof(Icon) + 4 * w * h);
+    if (!image) {
+        SetLastError(8);
+        return 0;
+    }
+    *image = (Icon){w, h, 1, 0};
+    for (u32 i = 0; i < w * h; ++i) image->pixels[i] = 0xff000000;
+    return publish_bitmap(image);
+}
+
+// Bitmap slots use the icon group's field for exclusive DC ownership.
+// Change both slots under the same lock as deletion. Zero means stock.
+int wxe_bind_bitmap(u32 dc, u32 old, u32 next, u32 **pixels, u32 *width, u32 *height) {
+    lock();
+    Slot *from = &bitmaps[old & 127], *to = &bitmaps[next & 127];
+    if ((old && (from->handle != old || from->group != dc)) ||
+        (next && (to->handle != next || (to->group && to->group != dc)))) {
+        unlock();
+        SetLastError(6);
+        return 0;
+    }
+    if (old) from->group = 0;
+    if (next) {
+        to->group = dc;
+        *pixels = to->image->pixels;
+        *width = to->image->width;
+        *height = to->image->height;
+    }
+    unlock();
+    return 1;
+}
+
 static u32 load_bitmap(u32 module, const u16 *name, int w, int h, u32 flags) {
     if (!name || (flags & ~0x10u) || ((flags & 0x10) && (uintptr_t)name <= 65535)) {
         SetLastError(87);
@@ -90,19 +144,7 @@ static u32 load_bitmap(u32 module, const u16 *name, int w, int h, u32 flags) {
         SetLastError(13);
         return 0;
     }
-    lock();
-    for (unsigned j = 0; j < 128; j++) {
-        if (!bitmaps[j].handle) {
-            u32 handle = 0x57000000 | ((++sequence & 0x1ffff) << 7) | j;
-            bitmaps[j] = (Slot){handle, 0, image};
-            unlock();
-            return handle;
-        }
-    }
-    unlock();
-    release(image);
-    SetLastError(8);
-    return 0;
+    return publish_bitmap(image);
 }
 
 int wxe_present_bitmap(u32 hwnd, u32 h) {

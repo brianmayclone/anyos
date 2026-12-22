@@ -39,12 +39,13 @@ u32 WIN(GetSysColor, 4) GetSysColor(int index) {
 
 // Each GetDC has independent selection and colour state. A serial in the
 // handle prevents a released context from referring to the next occupant.
-enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000 };
+enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000, DEFAULT_BITMAP = STOCK + 20 };
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
     int opaque, painting;
-    u32 *button;
+    u32 *local_pixels;
+    u32 bitmap, stock_pixel;
     u32 width, height;
 } Context;
 static Context contexts[32];
@@ -69,12 +70,7 @@ static Context *context(u32 dc) {
     }
     return d;
 }
-u32 WIN(GetDC, 4) GetDC(u32 owner) {
-    u32 surface = wxe_call(0x118, owner, 0, 0, 0);
-    if (!surface) {
-        SetLastError(1400);
-        return 0;
-    }
+static u32 allocate_dc(u32 owner, u32 surface) {
     enter_dc();
     for (unsigned i = 0; i < 32; i++) {
         if (contexts[i].handle)
@@ -97,6 +93,16 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
     SetLastError(8);
     return 0;
 }
+u32 WIN(GetDC, 4) GetDC(u32 owner) {
+    u32 surface = wxe_call(0x118, owner, 0, 0, 0);
+    if (!surface) {
+        SetLastError(1400);
+        return 0;
+    }
+    return allocate_dc(owner, surface);
+}
+#include "blit32.h"
+
 // Owner drawing has local coordinates and independent clipping. Retain the
 // parent surface ID for font measurement and GDI+ device capability queries.
 u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height) {
@@ -104,18 +110,18 @@ u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height) {
     Context *d = context(dc);
     if (!d)
         return 0;
-    d->button = pixels;
+    d->local_pixels = pixels;
     d->width = width;
     d->height = height;
     return dc;
 }
 int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
     Context *d = context(handle);
-    if (!d || d->owner != owner || d->painting) {
+    if (!d || d->bitmap || d->owner != owner || d->painting) {
         SetLastError(6);
         return 0;
     }
-    int ok = d->button || GdiFlush();
+    int ok = d->local_pixels || GdiFlush();
     enter_dc();
     *d = (Context){0};
     leave_dc();
@@ -358,6 +364,12 @@ u32 WIN(CreatePen, 12) CreatePen(int style, int width, u32 color) {
 }
 
 static int get_object(u32 h, int size, u8 *out, int wide) {
+    if (h == DEFAULT_BITMAP) {
+        const u32 info[6] = {0, 1, 1, 4, 0x200001, 0};
+        if (out && size < (int)sizeof info) { SetLastError(122); return 0; }
+        if (out) __builtin_memcpy(out, info, sizeof info);
+        return sizeof info;
+    }
     if ((h >> 24) == 0x57) {
         extern int wxe_bitmap_info(u32, int, u8 *);
         return wxe_bitmap_info(h, size, out);
@@ -605,12 +617,12 @@ static u32 canvas_background(Context *d) {
 }
 u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
     Context *d = context(handle);
-    if (!d || d->surface == UINT32_MAX)
+    if (!d || (!d->local_pixels && d->surface == UINT32_MAX))
         return NULL;
-    if (d->button) {
+    if (d->local_pixels) {
         *width = d->width;
         *height = d->height;
-        return d->button;
+        return d->local_pixels;
     }
     if (!canvas.pixels) {
         u32 rect[4];
@@ -641,8 +653,8 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
 }
 int wxe_dc_valid(u32 handle, const u32 *bits, u32 width, u32 height) {
     Context *d = context(handle);
-    if (d && d->button)
-        return bits == d->button && width == d->width && height == d->height;
+    if (d && d->local_pixels)
+        return bits == d->local_pixels && width == d->width && height == d->height;
     return d && bits && bits == canvas.pixels && canvas.window == d->surface &&
            width == canvas.width && height == canvas.height;
 }
@@ -694,7 +706,7 @@ void wxe_release_window_dc(u32 hwnd) {
         if (selected[i].hwnd == hwnd)
             selected[i].hwnd = selected[i].font = 0;
     for (unsigned i = 0; i < 32; i++)
-        if (contexts[i].tid == current_tid() && contexts[i].surface == hwnd)
+        if (contexts[i].tid == current_tid() && !contexts[i].bitmap && contexts[i].surface == hwnd)
             contexts[i] = (Context){0};
     leave_dc();
 }
@@ -703,6 +715,8 @@ u32 WIN(SelectObject, 8) SelectObject(u32 handle, u32 h) {
     Context *d = context(handle);
     if (!d)
         return 0;
+    if (h == DEFAULT_BITMAP || (h >> 24) == 0x57)
+        return select_bitmap(d, h);
     enter_dc();
     u32 *slot;
     if (font_object(h))
@@ -725,7 +739,7 @@ u32 WIN(GetCurrentObject, 8) GetCurrentObject(u32 handle, u32 type) {
     Context *d = context(handle);
     if (!d)
         return 0;
-    return type == 1 ? d->pen : type == 2 ? d->brush : type == 6 ? d->font : 0;
+    return type == 1 ? d->pen : type == 2 ? d->brush : type == 6 ? d->font : type == 7 ? d->bitmap : 0;
 }
 
 static u32 change_color(u32 *slot, u32 color) {
@@ -831,7 +845,7 @@ int WIN(FillRect, 12) FillRect(u32 dc, const Rect *rect, u32 handle) {
         return 0;
     Image im = {pixels, w, h, 0};
     fill(&im, rect->left, rect->top, rect->right, rect->bottom, opaque_color(color));
-    wxe_dc_dirty();
+    if (!d->local_pixels) wxe_dc_dirty();
     return 1;
 }
 
@@ -869,7 +883,7 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
         }
         raster_rectangle(&im, image_bounds(&im), l, t, r, b, !br[0], interior, p->style, width, outline, 13);
     }
-    wxe_dc_dirty();
+    if (!d->local_pixels) wxe_dc_dirty();
     return 1;
 }
 
@@ -934,7 +948,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
                            opaque_color(d->text), opaque_color(d->background), d->opaque == 2,
                            (Rect){0, 0, width, height});
-    if (pixels && result)
+    if (pixels && result && !d->local_pixels)
         wxe_dc_dirty();
     return result;
 }
