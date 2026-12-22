@@ -39,6 +39,11 @@ typedef struct {
     u32 bound, enabled, write, compare;
     u32 stencil, fail, zfail, pass, func, ref, mask, write_mask;
 } DepthState;
+typedef struct {
+    Object base;
+    u32 width, height, format;
+    u32 data[];
+} DepthSurface;
 struct Device {
     Object base;
     Object *parent;
@@ -53,6 +58,8 @@ struct Device {
     Object back, depth;
     DepthState z;
     void *depth_data;
+    DepthSurface *attached;
+    u32 depth_kind, depth_stride, explicit_count;
 };
 _Static_assert(sizeof(Params) == 56, "D3DPRESENT_PARAMETERS");
 static void *const factory_vt[17], *const device_vt[119], *const surface_vt[17];
@@ -91,14 +98,31 @@ static u32 CALL retain(Object *o) {
         retain(&owner(o)->base);
     return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED);
 }
+// The binding holds storage, not a COM reference on the device. This
+// keeps a bound surface alive after Release without forming a cycle.
+static void detach_depth(Device *d) {
+    DepthSurface *s = d->attached;
+    d->attached = NULL;
+    if (s && !__atomic_load_n(&s->base.refs, __ATOMIC_ACQUIRE)) free(s);
+}
 static u32 CALL release(Object *o) {
     Device *device = o->vt == surface_vt ? owner(o) : NULL;
+    int explicit = device && o != &device->depth && o != &device->back;
+    if (explicit) enter_device(device);
     u32 left = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+    if (explicit) {
+        if (!left) {
+            --device->explicit_count;
+            if (device->attached != (DepthSurface *)o) free(o);
+        }
+        leave_device(&device);
+    }
     if (device)
         release(&device->base);
     else if (!left) {
         if (o->vt == device_vt) {
             Device *d = (Device *)o;
+            detach_depth(d);
             restore_window(d);
             DeleteCriticalSection(d->guard);
             free(d->pixels);
@@ -267,17 +291,44 @@ static u32 CALL target(Device *d, u32 index, Object **out) {
 static u32 CALL back(Device *d, u32 chain, u32 index, u32 type, Object **out) {
     return chain || type ? INVALID : target(d, index, out);
 }
+static u32 CALL create_depth(Device *d, u32 w, u32 h, u32 fmt, u32 samples, u32 quality,
+                             u32 discard, Object **out, u32 *shared) {
+    GUARD(d);
+    (void)discard;
+    if (!out) return INVALID;
+    *out = NULL;
+    if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216) return INVALID;
+    if (shared || samples || quality || !depth_format(fmt)) return UNAVAILABLE;
+    u32 bytes = w * h * (fmt == D16 ? 2 : 4);
+    DepthSurface *s = malloc(sizeof(*s) + bytes);
+    if (!s) return OOM;
+    *s = (DepthSurface){{surface_vt, 0, d}, w, h, fmt};
+    __builtin_memset(s->data, 0, bytes);
+    ++d->explicit_count;
+    return give(&s->base, out);
+}
 static u32 CALL get_depth(Device *d, Object **out) {
     GUARD(d);
     if (!out)
         return INVALID;
     *out = NULL;
+    if (d->attached) {
+        if (!__atomic_load_n(&d->attached->base.refs, __ATOMIC_ACQUIRE)) ++d->explicit_count;
+        return give(&d->attached->base, out);
+    }
     return d->z.bound ? give(&d->depth, out) : 0x88760866u; // D3DERR_NOTFOUND
 }
 static u32 CALL set_depth(Device *d, Object *s) {
     GUARD(d);
-    if (s && (s != &d->depth || !d->depth_data))
-        return INVALID;
+    if (s && (s->vt != surface_vt || s->owner != d || s == &d->back)) return INVALID;
+    if (s == &d->depth && !d->pp.depth) return INVALID;
+    DepthSurface *next = s && s != &d->depth ? (DepthSurface *)s : NULL;
+    if (next && (next->width < d->pp.width || next->height < d->pp.height)) return INVALID;
+    if (next != d->attached) detach_depth(d);
+    d->attached = next;
+    d->depth_kind = next ? next->format : d->pp.depth_format;
+    d->depth_stride = next ? next->width : d->pp.width;
+    d->depth_data = next ? next->data : d->pp.depth ? d->pixels + d->pp.width * d->pp.height : NULL;
     d->z.bound = s != NULL;
     return 0;
 }
@@ -286,6 +337,12 @@ static u32 CALL desc(Object *s, u32 *out) {
     if (!out)
         return INVALID;
     Params *p = &owner(s)->pp;
+    if (s != &owner(s)->depth && s != &owner(s)->back) {
+        DepthSurface *z = (DepthSurface *)s;
+        u32 info[8] = {z->format, 1, 2, 0, 0, 0, z->width, z->height};
+        __builtin_memcpy(out, info, sizeof info);
+        return 0;
+    }
     int depth = s == &owner(s)->depth;
     u32 info[8] = {
         depth ? p->depth_format : p->format, 1, depth ? 2 : 1, 0, 0, 0, p->width, p->height};
@@ -322,7 +379,7 @@ static u32 CALL unlock_rect(Object *s) {
 }
 static u32 CALL reset(Device *d, Params *params) {
     GUARD(d);
-    if (!params || __atomic_load_n(&d->back.refs, __ATOMIC_ACQUIRE) ||
+    if (!params || d->explicit_count || __atomic_load_n(&d->back.refs, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&d->depth.refs, __ATOMIC_ACQUIRE) || d->scene || d->locked)
         return INVALID;
     Params p = *params;
@@ -377,6 +434,9 @@ static u32 CALL reset(Device *d, Params *params) {
     if (d->pixels)
         free(d->pixels);
     d->pixels = pixels;
+    detach_depth(d);
+    d->depth_kind = p.depth_format;
+    d->depth_stride = p.width;
     d->depth_data = p.depth ? pixels + p.width * p.height : NULL;
     d->z = (DepthState){.bound = !!p.depth,
                         .enabled = !!p.depth,
@@ -577,7 +637,7 @@ static Rect bounds(Device *d) {
 // Non-lockable D16 uses two bytes per pixel. Pack D24S8 with stencil
 // in the high byte so depth-only and stencil-only changes are independent.
 static u32 quantize(const Device *d, double value) {
-    u32 maximum = d->pp.depth_format == D16 ? 0xffff : 0xffffff;
+    u32 maximum = d->depth_kind == D16 ? 0xffff : 0xffffff;
     if (value >= 1)
         return maximum;
     if (value <= 0)
@@ -585,10 +645,10 @@ static u32 quantize(const Device *d, double value) {
     return (u32)(int)(value * maximum + .5);
 }
 static u32 read_depth(Device *d, u32 i) {
-    return d->pp.depth_format == D16 ? ((u16 *)d->depth_data)[i] : ((u32 *)d->depth_data)[i];
+    return d->depth_kind == D16 ? ((u16 *)d->depth_data)[i] : ((u32 *)d->depth_data)[i];
 }
 static void write_depth(Device *d, u32 i, u32 word) {
-    if (d->pp.depth_format == D16)
+    if (d->depth_kind == D16)
         ((u16 *)d->depth_data)[i] = (u16)word;
     else
         ((u32 *)d->depth_data)[i] = word;
@@ -657,7 +717,7 @@ static u32 CALL clear(Device *d, u32 count, const Rect *rects, u32 flags, u32 co
                       u32 stencil) {
     GUARD(d);
     if (d->locked || !flags || flags & ~7u || (!!rects != !!count) ||
-        ((flags & 6) && !d->z.bound) || ((flags & 4) && d->pp.depth_format != D24S8) ||
+        ((flags & 6) && !d->z.bound) || ((flags & 4) && d->depth_kind != D24S8) ||
         ((flags & 2) && !(z >= 0 && z <= 1)))
         return INVALID;
     u32 bits = (flags & 2 ? quantize(d, z) : 0) | (flags & 4 ? stencil << 24 : 0);
@@ -671,7 +731,7 @@ static u32 CALL clear(Device *d, u32 count, const Rect *rects, u32 flags, u32 co
                 if (flags & 1)
                     d->pixels[at] = color;
                 if (flags & 6)
-                    write_depth(d, at, (read_depth(d, at) & keep) | bits);
+                    write_depth(d, y * d->depth_stride + x, (read_depth(d, y * d->depth_stride + x) & keep) | bits);
             }
     }
     return 0;
@@ -714,7 +774,7 @@ static void triangle(Device *d, const Vertex *a, const Vertex *b, const Vertex *
                 double z = a->z + ((double)wb * ((double)b->z - a->z) +
                                    (double)wc * ((double)c->z - a->z)) /
                                       area;
-                if (!depth_test(d, at, z))
+                if (!depth_test(d, y * d->depth_stride + x, z))
                     continue;
             }
             u32 color = 0;
@@ -732,7 +792,7 @@ static u32 CALL draw(Device *d, u32 type, u32 count, const u8 *data, u32 stride)
     if (!d->scene || d->locked || !d->fvf || !data || !count || count > 65535 ||
         stride < sizeof(Vertex) || stride > 2048 || stride % 4)
         return INVALID;
-    if (d->z.stencil && (!d->z.bound || d->pp.depth_format != D24S8))
+    if (d->z.stencil && (!d->z.bound || d->depth_kind != D24S8))
         return INVALID;
     if (type != 4)
         return UNAVAILABLE;
@@ -779,7 +839,7 @@ static void *const surface_vt[17] = {query, retain,    release,     get_device, 
 static void *const device_vt[119]={
     /*   0 */ query,retain,release,cooperative,zero1,no1,parent,device_caps,display,creation,
     /*  10 */ no4,no4,zero2,no3,no3,one,reset,present,back,no3,
-    /*  20 */ no2,no4,no3,no9,no10,no8,no7,no7,no9,no9,
+    /*  20 */ no2,no4,no3,no9,no10,no8,no7,no7,no9,create_depth,
     /*  30 */ no5,no3,no3,no3,no6,no4,no7,no3,target,set_depth,
     /*  40 */ get_depth,begin,end,clear,no3,no3,no3,set_view,get_view,no2,
     /*  50 */ no2,no3,no3,no3,no3,no3,no3,set_state,get_state,no3,
