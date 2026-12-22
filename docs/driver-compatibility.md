@@ -7,7 +7,7 @@ Open [the search page](driver-search.html) locally and select the [JSON catalog]
 
 Present means code exists for the described scope. Host tests use models or fixtures. VM tests exercise a guest. Hardware tests require a physical device. Evidence applies to the stated scope and may cover only part of a family. Unknown means no conclusion has been recorded.
 
-Hardware 0 · VM 15 · Host 69 · Unknown 40
+Hardware 1 · VM 15 · Host 68 · Unknown 40
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -607,7 +607,7 @@ Absolute pointer coordinates on supported virtual machines.
 | [Realtek PCIe Ethernet](#driver-net-rtl8168) | PCI | Yes | host | Unknown |
 | [Realtek USB WLAN](#driver-net-rtl8188eu) | USB | Yes | unknown | Unknown |
 | [Realtek Wi-Fi 6](#driver-net-rtl8852be) | PCI | Yes | host | Unknown |
-| [Realtek Wi-Fi 7](#driver-net-rtl8922ae) | PCI | Yes | host | Unknown |
+| [Realtek Wi-Fi 7](#driver-net-rtl8922ae) | PCI | Yes | hardware | Unknown |
 | [SMSC LAN95xx](#driver-net-smsc95xx) | USB | Yes | vm | Unknown |
 | [USB CDC ECM](#driver-net-ecm) | USB | Yes | host | Unknown |
 | [USB CDC NCM](#driver-net-ncm) | USB | Yes | host | Unknown |
@@ -804,7 +804,7 @@ Firmware, radio and passive receive diagnostics. No verified station connection.
 <a id="driver-net-rtl8922ae"></a>
 ### Realtek Wi-Fi 7
 
-Station on 2.4 and 5 GHz with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. The driver code ran against a physical card from a user process. The kernel path has not run with a card yet.
+Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm.
 
 - **Models** `RTL8922AE`
 - **Device IDs** `10EC:8922`

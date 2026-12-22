@@ -329,6 +329,14 @@ int wlan_join(const struct wlan_bss *b)
 			r = -ENOMEM;
 			goto fail;
 		}
+	/* Channel access of a station without QoS: DIFS and the contention
+	 * windows of 802.11 for every queue. */
+	for (int ac = 0; ac < IEEE80211_NUM_ACS && ops->conf_tx; ac++) {
+		struct ieee80211_tx_queue_params access = { .aifs = 2, .cw_min = b->rates & 0xff0 ? 15 : 31, .cw_max = 1023 };
+		r = ops->conf_tx(hw, vif, 0, ac, &access);
+		if (r)
+			goto fail;
+	}
 	state = IEEE80211_STA_NOTEXIST;
 	r = advance(IEEE80211_STA_NONE);
 	if (r)

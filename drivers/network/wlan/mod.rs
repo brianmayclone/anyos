@@ -732,6 +732,7 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
         }
         let mut lost = false;
         let mut busy = false;
+        let mut delivered = false;
         loop {
             let Some(f) = FRAMES.lock().pop_front() else { break };
             if f.mpdu.len() < 24 || matches!(f.mpdu[0], 0x80 | 0x40 | 0x50) {
@@ -747,6 +748,7 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
                     let mut q = RADIO.0.lock();
                     if q.active == Some(id) && q.rx.len() < QUEUE {
                         q.rx.push_back(ethernet);
+                        delivered = true;
                     }
                 }
                 _ => {}
@@ -754,6 +756,10 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
         }
         if lost || !station.tick(now()) {
             break Ok("access point ended the connection");
+        }
+        if delivered {
+            // Like a receive interrupt of a wired card. No lock is held.
+            crate::net::poll_rx();
         }
         let mut refused = false;
         while let Some(event) = station.next() {

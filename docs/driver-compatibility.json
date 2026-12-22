@@ -1703,9 +1703,9 @@
       "RTL8922AE"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "hardware",
     "stable": null,
-    "scope": "Station on 2.4 and 5 GHz with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. The driver code ran against a physical card from a user process. The kernel path has not run with a card yet.",
+    "scope": "Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm.",
     "source": "drivers/network/wlan/mod.rs",
     "evidence": [
       "tests/drivers/wlan/vfio.c",

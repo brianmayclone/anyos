@@ -33,7 +33,15 @@ lease and compares echo replies from the gateway byte by byte. Neither
 prints network names or addresses.
 
 On 2026-12-22 a card joined a WPA2 network on 5 GHz five times in a row and
-received 4999 of 5000 echo replies, all of them intact. On 2.4 GHz the same card
-heard the access point at about -81 dBm, and only about one in ten echo
-requests was answered. The cause is open. See
+received 4999 of 5000 echo replies, all of them intact.
+
+The same card, passed through to an anyOS VM with an unmodified boot, joined
+the network from `wifi connect`, obtained a DHCP lease on `wlan0`, resolved
+names and downloaded 20 MiB files. After `wifi disconnect` the wired adapter
+took over again, and a second join succeeded.
+
+On 2.4 GHz the access point arrives at -81 dBm, both here and with the Linux
+driver on the same card. At this level most echo requests stay unanswered.
+Nobody has measured the loss with the Linux driver, so a driver problem on
+2.4 GHz is not ruled out. See
 [#2012](https://github.com/brianmayclone/anyos/issues/2012).
