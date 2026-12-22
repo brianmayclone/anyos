@@ -134,6 +134,45 @@ static void check_large_snapshot(void) {
     if (!UnmapViewOfFile(view) || !UnmapViewOfFile(last) || !DeleteFileW(name)) ExitProcess(67);
 }
 
+static void check_original(U file, U code) {
+    U data[2], n;
+    if (SetFilePointer(file, 0, 0, 0) != 0 ||
+        !ReadFile(file, data, sizeof data, &n, 0) || n != sizeof data ||
+        data[0] != 42 || data[1] != 55) ExitProcess(code);
+}
+
+// A writable backing file makes accidental writeback observable. Exercise
+// FILE_MAP_COPY on both copy-only and shared-writable section objects.
+static void check_private_views(U file, U protect, U code) {
+    enum { MAP_COPY = 1, MAP_WRITE = 2, MAP_READ = 4, WRITE_COPY = 8 };
+    U section = CreateFileMappingW(file, 0, protect, 0, 0, 0);
+    if (!section) ExitProcess(code);
+    if (protect == WRITE_COPY &&
+        (MapViewOfFile(section, MAP_WRITE, 0, 0, 0) || GetLastError() != 5))
+        ExitProcess(code + 1);
+    volatile U *a = MapViewOfFile(section, MAP_COPY, 0, 0, 0);
+    volatile U *b = MapViewOfFile(section, MAP_COPY, 0, 0, 8);
+    volatile U *shared = MapViewOfFile(section, MAP_READ, 0, 0, 0);
+    if (!a || !b || !shared || a == b || a == shared || b == shared ||
+        a[0] != 42 || a[1] != 55 || b[0] != 42 || b[1] != 55) ExitProcess(code + 2);
+    a[0] = 100;
+    b[1] = 200;
+    if (a[0] != 100 || a[1] != 55 || b[0] != 42 || b[1] != 200 ||
+        shared[0] != 42 || shared[1] != 55) ExitProcess(code + 3);
+    if (!FlushViewOfFile((const void *)a, 0) || !FlushViewOfFile((const void *)b, 8))
+        ExitProcess(code + 4);
+    check_original(file, code + 5);
+    // New views must start from the section, even after an explicit flush.
+    U *late = MapViewOfFile(section, MAP_COPY, 0, 0, 0);
+    if (!late || late[0] != 42 || late[1] != 55 || !CloseHandle(section))
+        ExitProcess(code + 6);
+    if (!UnmapViewOfFile(late) || !UnmapViewOfFile((const void *)a) ||
+        b[0] != 42 || b[1] != 200 || !UnmapViewOfFile((const void *)b) ||
+        shared[0] != 42 || shared[1] != 55 || !UnmapViewOfFile((const void *)shared))
+        ExitProcess(code + 7);
+    check_original(file, code + 8);
+}
+
 void mainCRTStartup(void) {
     for (const W *s = GetCommandLineW(); *s; ++s) {
         U i = 0;
@@ -148,6 +187,8 @@ void mainCRTStartup(void) {
     U h = CreateFileW(name, 0xc0000000, 3, 0, 1, 0, 0), n, data[] = {42, 55};
     if (h == UINT32_MAX || !WriteFile(h, data, sizeof data, &n, 0) || n != 8)
         ExitProcess(1);
+    check_private_views(h, 8, 70); // PAGE_WRITECOPY
+    check_private_views(h, 4, 80); // PAGE_READWRITE
     U m = CreateFileMappingW(h, 0, 2, 0, 0, 0);
     if (!m || MapViewOfFile(m, 2, 0, 0, 0) || GetLastError() != 5 || !CloseHandle(m))
         ExitProcess(2);

@@ -17,6 +17,40 @@ pub(super) const OPEN_A: u32 = 0x02f9;
 pub(super) const MAP: u32 = 0x026e;
 pub(super) const UNMAP: u32 = 0x026f;
 const GRANULARITY: u64 = 65536;
+const SEC_FILE: u32 = 0x0080_0000;
+const PAGE_WRITECOPY: u32 = 8;
+const FILE_MAP_COPY: u32 = 1;
+const FILE_MAP_READ: u32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewMode {
+    Read,
+    SharedWrite,
+    Copy,
+}
+
+impl ViewMode {
+    fn select(requested: u32, access: u32, attributes: u32, writable: bool) -> Option<Self> {
+        // FILE_MAP_COPY overlaps SECTION_QUERY numerically. A private copy
+        // requires map-read rights and cannot grant writes to the section.
+        if requested == FILE_MAP_COPY {
+            return (attributes == SEC_FILE && access & FILE_MAP_READ != 0).then_some(Self::Copy);
+        }
+        match requested & 6 {
+            4 if access & 4 != 0 => Some(Self::Read),
+            2 | 6 if writable && access & 2 != 0 => Some(Self::SharedWrite),
+            _ => None,
+        }
+    }
+
+    fn protection(self) -> u32 {
+        match self {
+            Self::Read => 2,
+            Self::SharedWrite => 4,
+            Self::Copy => PAGE_WRITECOPY,
+        }
+    }
+}
 
 fn pair(hi: u64, lo: u64) -> u64 {
     (hi << 32) | lo as u32 as u64
@@ -56,7 +90,7 @@ pub(super) struct View {
     offset: u64,
     // A read-only view also keeps the object alive in the namespace.
     section: Arc<Section>,
-    writable: bool,
+    mode: ViewMode,
     busy: bool,
 }
 
@@ -79,8 +113,9 @@ pub(super) fn open(regs: &SyscallRegs, nr: u32) -> Result<u64, u32> {
     if matches!(nr, CREATE | CREATE_A) {
         return create(regs, nr == CREATE);
     }
+    let requested = regs.r10 as u32;
     let access = security::Kind::Section
-        .access(regs.r10 as u32)
+        .access(if requested == FILE_MAP_COPY { FILE_MAP_READ } else { requested })
         .filter(|mask| mask & 6 != 0)
         .ok_or(87u32)?;
     let name = handles::object_name(regs.r8, nr == OPEN)?;
@@ -104,7 +139,7 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     } else {
         flags & !(SEC_COMMIT | SEC_RESERVE)
     };
-    if !matches!(protection, 2 | 4) {
+    if !matches!(protection, 2 | 4 | PAGE_WRITECOPY) {
         return Err(87);
     }
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
@@ -127,7 +162,9 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     let policy = security::Policy::capture(descriptor, kind)?;
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
     let invalid_handle = if narrow { u32::MAX as u64 } else { u64::MAX };
-    if image && (regs.r10 == invalid_handle || limit != 0) {
+    if (image && (regs.r10 == invalid_handle || limit != 0))
+        || (protection == PAGE_WRITECOPY && regs.r10 == invalid_handle)
+    {
         return Err(87);
     }
     let writable = protection == 4;
@@ -154,7 +191,7 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     let attributes = if image {
         flags & !2
     } else if regs.r10 != invalid_handle {
-        0x0080_0000 // SEC_FILE
+        SEC_FILE
     } else if reserved {
         SEC_RESERVE
     } else {
@@ -277,7 +314,7 @@ pub(super) fn query_fixed(page: u64) -> Option<(u64, u64, u32, u32, u32)> {
         let v = views.iter().find(|v| {
             page >= v.base && page - v.base < v.size && matches!(v.section.data, Backing::Fixed(_))
         })?;
-        let protection = if v.writable { 4 } else { 2 };
+        let protection = v.mode.protection();
         // SEC_IMAGE_NO_EXECUTE also contains SEC_IMAGE. VirtualQuery
         // reports both as MEM_IMAGE, independent of page protections.
         let kind = if v.section.attributes & 0x0100_0000 != 0 { 0x0100_0000 } else { 0x40000 };
@@ -309,17 +346,15 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         0 => remain,
         n => n,
     };
-    // A view selects its protection with FILE_MAP_READ / WRITE. Callers
+    // A view selects its protection with FILE_MAP_READ / WRITE / COPY. Callers
     // may include standard object rights, e.g. READ_CONTROL, in the mask.
     // FILE_MAP_EXECUTE is not a section right and all mappings stay NX.
     let requested = security::Kind::Section.access(regs.rdx as u32);
-    let writable = match requested.map(|rights| rights & 6) {
-        Some(4) if access & 4 != 0 => false,
-        Some(2 | 6) if section.writable && access & 2 != 0 => true,
-        _ => {
-            write_user_u32(last_error_address(), 5);
-            return None;
-        }
+    let Some(mode) = requested.and_then(|rights| {
+        ViewMode::select(rights, access, section.attributes, section.writable)
+    }) else {
+        write_user_u32(last_error_address(), 5);
+        return None;
     };
     // MapViewOfFile uses the existing handle. All current duplicates
     // and inherited handles retain its access and protection ceiling.
@@ -328,13 +363,18 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         return None;
     }
     let size = align_up(bytes, PAGE_SIZE);
+    // Large read-only snapshots retain their existing writable-view limit.
+    if mode == ViewMode::Copy && size > vfs::shm::MAX_SHM_BYTES {
+        write_user_u32(last_error_address(), 8);
+        return None;
+    }
     let pd = scheduler::current_thread_page_directory()?;
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let base = match &section.data {
-        Backing::Fixed(data) => map_fixed(pd, size, data, offset, writable, narrow),
-        Backing::Reserved(_, pages) => {
-            vma::reservation::map_shared(pd, size, pages.clone(), offset, writable, narrow)
-        }
+        Backing::Fixed(data) => map_fixed(pd, size, data, offset, mode, narrow),
+        Backing::Reserved(_, pages) => vma::reservation::map_shared(
+            pd, size, pages.clone(), offset, mode == ViewMode::SharedWrite, narrow,
+        ),
     }
     .or_else(|| {
         write_user_u32(last_error_address(), 8);
@@ -347,7 +387,7 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         bytes,
         busy: false,
         section,
-        writable,
+        mode,
     };
     if with_views(|views| {
         views.try_reserve(1).ok()?;
@@ -369,7 +409,7 @@ fn map_fixed(
     size: u64,
     data: &vfs::shm::Object,
     offset: u64,
-    writable: bool,
+    mode: ViewMode,
     narrow: bool,
 ) -> Option<u64> {
     let total = size + GRANULARITY - PAGE_SIZE;
@@ -384,14 +424,14 @@ fn map_fixed(
     vma::free_region64(pd, start, base - start);
     vma::free_region64(pd, base + size, start + total - (base + size));
 
-    let flags = 4
-        | virtual_mem::PTE_SHARED
-        | if writable {
-            2
-        } else {
-            virtual_mem::PTE_SHARED_READONLY
-        }
-        | virtual_mem::page_nx_flag();
+    // retain_shared_frame uses the same reference count as the fault
+    // handler. The section keeps a separate pin while the first write
+    // replaces the read-only CoW PTE with a private writable page.
+    let flags = 4 | virtual_mem::page_nx_flag() | match mode {
+        ViewMode::Read => virtual_mem::PTE_SHARED | virtual_mem::PTE_SHARED_READONLY,
+        ViewMode::SharedWrite => virtual_mem::PTE_SHARED | 2,
+        ViewMode::Copy => virtual_mem::PTE_COW,
+    };
     for off in (0..size).step_by(PAGE_SIZE as usize) {
         let frame = data.frames()[((offset + off) / PAGE_SIZE) as usize];
         let pinned = virtual_mem::retain_shared_frame(frame);
@@ -420,7 +460,7 @@ impl View {
     // The pinned object survives CloseHandle. Only persist dirty pages and
     // never copy the zero-filled tail past the requested file range.
     fn flush(&self, start: u64, end: u64) -> Option<()> {
-        if !self.writable {
+        if self.mode != ViewMode::SharedWrite {
             return Some(());
         }
         let Some(Writer(id)) = self.section.writer.as_ref() else {
@@ -499,4 +539,32 @@ pub(super) fn flush(addr: u64, count: u64, remove: bool) -> u64 {
         write_user_u32(last_error_address(), error);
         0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_requires_read_access_and_a_file_section() {
+        for writable in [false, true] {
+            let select = |rights, kind| ViewMode::select(FILE_MAP_COPY, rights, kind, writable);
+            assert_eq!(select(FILE_MAP_READ, SEC_FILE), Some(ViewMode::Copy));
+            assert_eq!(select(1, SEC_FILE), None); // SECTION_QUERY
+            assert_eq!(select(2, SEC_FILE), None); // SECTION_MAP_WRITE
+            for kind in [0x0100_0000, 0x1100_0000, 0x0400_0000, 0x0800_0000] {
+                assert_eq!(select(FILE_MAP_READ, kind), None);
+            }
+        }
+        assert_eq!(ViewMode::Copy.protection(), PAGE_WRITECOPY);
+    }
+
+    #[test]
+    fn copy_does_not_change_shared_access_checks() {
+        let select = |requested, writable| ViewMode::select(requested, 0xf001f, SEC_FILE, writable);
+        assert_eq!(select(4, false), Some(ViewMode::Read));
+        assert_eq!(select(2, false), None);
+        assert_eq!(select(0xf001f, false), None);
+        assert_eq!(select(0xf001f, true), Some(ViewMode::SharedWrite));
+    }
 }
