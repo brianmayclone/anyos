@@ -1233,6 +1233,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "driverctl"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "du"
 version = "0.1.0"
 dependencies = [

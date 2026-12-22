@@ -434,6 +434,7 @@ name, u64 text buffer.
 | `0x0715` | Unloads. 0 begun, -16 programs use its files or it is defective, -95 the module has no `anyos_module_exit` |
 | `0x0716` | Length of the text: state, line break, details. 0 for an unknown name |
 
+`/System/bin/driverctl load FILE.mod`, `unload NAME` and `status NAME` use them.
 A module that leaves threads, interrupts, devices, DMA or callbacks behind
 stays in memory as `defective`. Memory and semaphores that were not released
 are named after unloading, if no other module was loaded meanwhile.

@@ -1196,7 +1196,7 @@ pub fn activate_pci_driver(id: [u16; 2], proof: Option<(&[u8], &[u8])>) -> i32 {
 
 /// Driver development, only in a virtual machine whose host allows it, else
 /// -38. These need UID 0 and CAP_DEVICE.
-fn driver_module(command: u32, name: &str, text: &mut [u8]) -> i32 {
+fn driver_module(command: u64, name: &str, text: &mut [u8]) -> i32 {
     let mut request = [0u8; 24];
     request[..4].copy_from_slice(&(name.len() as u32).to_le_bytes());
     request[4..8].copy_from_slice(&(text.len() as u32).to_le_bytes());
