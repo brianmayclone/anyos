@@ -891,6 +891,55 @@ fn window_load_uses_current_handler_once_and_counts_connected_images() {
 }
 
 #[test]
+fn nested_fixed_layers_preserve_tree_order_and_clip_hits() {
+    for level in ["auto", "0"] {
+        for (first, last, expected) in [
+            ("<section><div id=f></div></section>", "<div id=flow></div>", "f"),
+            ("<div id=f></div>", "<section><div id=g></div></section>", "g"),
+            ("<section><div id=g></div></section>", "<div id=f></div>", "f"),
+        ] {
+            let mut view = WebView::new_headless(160, 90);
+            view.set_html_no_js(&format!(
+                r#"<style>body{{margin:0}} #flow{{height:90px;background:red}}
+                #f,#g{{position:fixed;inset:0;background:blue;z-index:{level}}}
+                #g{{background:lime}} header{{position:fixed;top:0;width:100%;height:10px;overflow:hidden;z-index:2}}
+                span{{position:absolute;inset:0;height:90px}}
+                </style><body>{first}{last}<header><span></span></header></body>"#
+            ));
+            let mut pixels = vec![0; 160 * 90];
+            view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
+            let color = if expected == "f" { 0xff0000ff } else { 0xff00ff00 };
+            assert_eq!(pixels[60 * 160 + 10], color, "{first} {last} {level}");
+            let id = view.hit_test_node_viewport(10, 60, 0).unwrap();
+            assert_eq!(view.dom().unwrap().attr(id, "id"), Some(expected), "{first} {last} {level}");
+        }
+    }
+}
+
+#[test]
+fn fixed_backdrop_respects_later_positioned_news_cards() {
+    for level in ["auto", "0", "2"] {
+        let mut view = WebView::new_headless(160, 90);
+        view.set_html_no_js(&format!(
+            r#"<style>body{{margin:0}}
+            #photo{{position:fixed;inset:0;background:blue;z-index:{level}}}
+            #card{{position:absolute;top:50px;left:5px;width:80px;height:30px;background:lime}}
+            #card::before{{content:"";position:absolute;inset:0;z-index:-1;background:red}}
+            #card span{{display:block;width:100%;height:100%;background:lime;pointer-events:none}}
+            </style><body><main><div><div id=photo></div></div>
+            <section><div id=card><span></span></div></section></main></body>"#
+        ));
+        let mut pixels = vec![0; 160 * 90];
+        view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
+        let raised = level == "2";
+        assert_eq!(pixels[10 * 160 + 10], 0xff0000ff, "{level}");
+        assert_eq!(pixels[60 * 160 + 10], if raised { 0xff0000ff } else { 0xff00ff00 }, "{level}");
+        let id = view.hit_test_node_viewport(10, 60, 0).unwrap();
+        assert_eq!(view.dom().unwrap().attr(id, "id"), Some(if raised { "photo" } else { "card" }), "{level}");
+    }
+}
+
+#[test]
 fn fixed_layers_share_paint_and_hit_order_across_plain_wrappers() {
     for (wrapper, top, color) in [
         ("", "bar", 0xff00ff00),

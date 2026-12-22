@@ -24,7 +24,7 @@ impl DisplayList {
     pub fn rebuild(&mut self, root: &LayoutBox, band: Option<(i32, i32)>) {
         self.clear();
         self.cull_y_range = band;
-        self.flatten(root, 0, 0, None);
+        self.flatten(root, 0, 0, None, false);
         self.rebuild_tile_index();
         // A transition from a large document to a small view must not pin
         // the former page's entire command allocation.
@@ -276,6 +276,7 @@ impl DisplayList {
         offset_x: i32,
         offset_y: i32,
         sticky_ctx: Option<StickyContext>,
+        split: bool,
     ) {
         #[cfg(feature = "host")]
         let debug_trace_node = debug_flatten_trace_node(bx.node_id);
@@ -1157,8 +1158,8 @@ impl DisplayList {
         // Children are shifted by -scroll_top/-scroll_left so content scrolls.
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
 
-        for child in bx.paint_children() {
-            self.flatten(child, cx, cy, next_sticky_ctx);
+        for (child, dx, dy, nested) in bx.paint_children(split) {
+            self.flatten(child, cx + dx, cy + dy, next_sticky_ctx, nested);
         }
 
         if pushed_clip {

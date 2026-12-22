@@ -259,6 +259,8 @@ pub struct LayoutBox {
     /// move descendants independently of the normal parent offset chain.
     /// Visible-band culling must stay conservative in that case.
     pub subtree_has_viewport_positioned: bool,
+    /// Skip ordinary text and flow runs while collecting positioned layers.
+    subtree_has_positioned: bool,
     /// Unrotated subtree bounds cannot exclude a rotated descendant from a tile.
     pub subtree_has_rotation: bool,
     /// Scroll offset for overflow:auto/scroll containers (set via JS scrollTop).
@@ -383,29 +385,64 @@ impl LayoutBox {
             || self.is_sticky
             || self.opacity != 255
             || self.transform_rotate != 0
+            || self.filter.invert != 0
+            || self.filter.grayscale != 0
             || !matches!(self.mask_image, crate::style::BackgroundImageVal::None)
             || (self.is_out_of_flow && self.clip_rect.is_some())
             || !matches!(self.clip_path, crate::style::ClipPathVal::None)
     }
 
-    /// Fixed boxes use viewport coordinates, so a plain wrapper must not
-    /// trap their z-index. Keep them inside real stacking contexts.
-    fn collect_fixed_layers<'a>(&'a self, list: &mut Vec<&'a LayoutBox>) {
-        if !self.subtree_has_viewport_positioned || self.visibility_hidden || self.isolates_fixed_layers() {
+    // A fixed backdrop and later positioned content belong to the same
+    // paint phase. When gathering fixed layers across normal flow wrappers,
+    // also extract their positioned peers with their original offsets.
+    // Stop at clips, effect groups and positioned ancestors. The latter
+    // retain their own coordinate system and their positioned descendants.
+    fn splits_flow(&self) -> bool {
+        !self.isolates_fixed_layers() && !self.overflow_hidden && !self.is_positioned
+            && !self.is_out_of_flow && !self.visibility_hidden
+    }
+
+    // Out-of-flow children are appended after layout. Recover their order
+    // before comparing same-level descendants from different parents.
+    fn layer_children(&self, gather: bool) -> impl Iterator<Item = &LayoutBox> {
+        let children = &self.children;
+        let reordered = (gather && children.windows(2).any(|p| p[0].sibling_order > p[1].sibling_order))
+            .then(|| {
+                let mut list: Vec<_> = children.iter().collect();
+                list.sort_by_key(|child| child.sibling_order);
+                list
+            });
+        (0..children.len()).map(move |i| reordered.as_ref().map_or_else(|| &children[i], |list| list[i]))
+    }
+
+    fn collect_layers<'a>(
+        &'a self,
+        list: &mut Vec<(&'a LayoutBox, i32, i32, bool)>,
+        x: i32,
+        y: i32,
+        split: bool,
+    ) {
+        if !self.subtree_has_positioned || self.visibility_hidden || self.isolates_fixed_layers()
+            || (!split && !self.subtree_has_viewport_positioned)
+        {
             return;
         }
-        for child in &self.children {
-            if child.is_fixed {
-                list.push(child);
-            } else {
-                child.collect_fixed_layers(list);
+        let x = x + self.x - self.scroll_left;
+        let y = y + self.y - self.scroll_top;
+        for child in self.layer_children(true) {
+            if child.is_fixed || (split && (child.is_positioned || child.is_out_of_flow)) {
+                list.push((child, x, y, false));
             }
+            child.collect_layers(list, x, y, split && child.splits_flow());
         }
     }
 
     /// Share the renderer’s stacking order with hit testing. The layout tree
     /// stays in document order, which the inline and flex layout passes need.
-    pub(crate) fn paint_children(&self) -> impl DoubleEndedIterator<Item = &LayoutBox> {
+    /// The extra flag omits peers already emitted at the stacking context.
+    pub(crate) fn paint_children(&self, split: bool)
+        -> impl DoubleEndedIterator<Item = (&LayoutBox, i32, i32, bool)>
+    {
         fn phase(b: &LayoutBox) -> (u8, i32, u32) {
             // A transparent wrapper without a stacking context must not trap
             // its only positive layer behind a sibling backdrop. Keep the
@@ -435,28 +472,38 @@ impl LayoutBox {
         let gather = context && children.iter().any(|b| {
             b.subtree_has_viewport_positioned && !b.isolates_fixed_layers()
         });
-        let omit = viewport && !context && children.iter().any(|b| b.is_fixed);
+        let omit = (viewport && !context && children.iter().any(|b| b.is_fixed))
+            || (split && children.iter().any(|b| b.is_positioned || b.is_out_of_flow));
         let reorder = children.len() > 1
             && children.iter().any(|b| b.creates_stacking_context || b.is_fixed)
             && children.windows(2).any(|p| phase(&p[0]) > phase(&p[1]));
         let order = if gather || omit || reorder {
             let mut list = Vec::with_capacity(children.len());
-            for child in children {
-                if omit && child.is_fixed {
+            for child in self.layer_children(gather) {
+                if omit && (child.is_fixed || (split && (child.is_positioned || child.is_out_of_flow))) {
                     continue;
                 }
-                list.push(child);
+                let descend = (split || gather) && child.splits_flow();
+                list.push((child, 0, 0, descend));
                 if gather {
-                    child.collect_fixed_layers(&mut list);
+                    child.collect_layers(&mut list, 0, 0, descend);
                 }
             }
-            list.sort_by_key(|b| phase(b));
+            list.sort_by_key(|(b, ..)| {
+                let (stage, z, order) = phase(b);
+                // sibling_order is local to one parent. Nested layers use
+                // traversal order when they belong to the same phase.
+                (stage, z, if gather { 0 } else { order })
+            });
             Some(list)
         } else {
             None
         };
         (0..order.as_ref().map_or(children.len(), Vec::len))
-            .map(move |i| order.as_ref().map_or_else(|| &children[i], |list| list[i]))
+            .map(move |i| order.as_ref().map_or_else(|| {
+                let child = &children[i];
+                (child, 0, 0, split && child.splits_flow())
+            }, |list| list[i]))
     }
 
     /// Keep the native editor for input, selection and the caret, but let
@@ -632,6 +679,7 @@ impl LayoutBox {
             subtree_top: 0,
             subtree_bottom: 0,
             subtree_has_viewport_positioned: false,
+            subtree_has_positioned: false,
             subtree_has_rotation: false,
             clip_rect: None,
             transform_tx_pct: 0,
@@ -1935,6 +1983,7 @@ fn insert_positioned_pseudo<'a>(
     generated.is_positioned = true;
     generated.is_out_of_flow = true;
     generated.is_fixed = fixed;
+    generated.creates_stacking_context = fixed || !style.z_index_auto || style.opacity != 255;
     generated.static_position_x = Some(bx.border_left_width + bx.padding.left);
     generated.static_position_y = Some(if before {
         bx.border_top_width + bx.padding.top
@@ -2298,6 +2347,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox) {
     let mut min_t = 0;
     let mut max_b = bx.height;
     let mut has_viewport_positioned = bx.is_fixed || bx.is_sticky;
+    let mut has_positioned = has_viewport_positioned || bx.is_positioned || bx.is_out_of_flow;
     let mut has_rotation = bx.transform_rotate != 0;
     for child in &mut bx.children {
         compute_subtree_bottom(child);
@@ -2310,11 +2360,13 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox) {
             max_b = cb;
         }
         has_viewport_positioned |= child.subtree_has_viewport_positioned;
+        has_positioned |= child.subtree_has_positioned;
         has_rotation |= child.subtree_has_rotation;
     }
     bx.subtree_top = min_t;
     bx.subtree_bottom = max_b;
     bx.subtree_has_viewport_positioned = has_viewport_positioned;
+    bx.subtree_has_positioned = has_positioned;
     bx.subtree_has_rotation = has_rotation;
 }
 

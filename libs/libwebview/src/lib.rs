@@ -3694,7 +3694,7 @@ impl WebView {
         doc_x: i32,
         doc_y: i32,
     ) -> Option<(usize, bool)> {
-        Self::hit_test_path(bx, offset_x, offset_y, doc_x, doc_y, None)
+        Self::hit_test_path(bx, offset_x, offset_y, doc_x, doc_y, None, false)
     }
 
     // Collect clipped ancestors on the winning paint path, inside out. Layout
@@ -3706,6 +3706,7 @@ impl WebView {
         doc_x: i32,
         doc_y: i32,
         mut overflow: Option<&mut Vec<usize>>,
+        split: bool,
     ) -> Option<(usize, bool)> {
         // A hidden overlay must not intercept clicks on visible siblings.
         // Opacity alone, unlike visibility, does not disable pointer events.
@@ -3723,8 +3724,11 @@ impl WebView {
             return None;
         }
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
-        let child_hit = bx.paint_children().rev().find_map(|child| {
-            Self::hit_test_path(child, cx, cy, doc_x, doc_y, overflow.as_deref_mut())
+        let child_hit = bx.paint_children(split).rev().find_map(|(child, dx, dy, nested)| {
+            if bx.overflow_hidden && !inside && !child.subtree_has_viewport_positioned {
+                return None;
+            }
+            Self::hit_test_path(child, cx + dx, cy + dy, doc_x, doc_y, overflow.as_deref_mut(), nested)
         });
         let (id, fixed) = if let Some(hit) = child_hit {
             hit
@@ -4105,7 +4109,7 @@ impl WebView {
     pub fn scroll_overflow_at(&mut self, x: i32, y: i32, pixels: i32) -> bool {
         let Some(root) = self.layout_root.as_ref() else { return false };
         let mut path = Vec::new();
-        let Some((hit, _)) = Self::hit_test_path(root, 0, 0, x, y, Some(&mut path)) else {
+        let Some((hit, _)) = Self::hit_test_path(root, 0, 0, x, y, Some(&mut path), false) else {
             return false;
         };
         if self.dom_val.is_some() && self.dispatch_frame_scroll(hit, x, y, pixels) {
