@@ -45,12 +45,14 @@ typedef struct {
     u32 font, brush, pen, bitmap, text, background, dc_brush, dc_pen;
     int opaque, stretch;
     Point brush_origin;
+    u32 palette;
 } SavedDC;
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
     int opaque, painting, stretch, display;
     Point brush_origin;
+    u32 palette;
     u32 *local_pixels;
     u32 bitmap, stock_pixel;
     u32 width, height;
@@ -91,6 +93,7 @@ static u32 allocate_dc(u32 owner, u32 surface) {
                                 .surface = surface,
                                 .font = STOCK + 13,
                                 .brush = STOCK,
+                                .palette = STOCK + 15,
                                 .pen = STOCK + 7,
                                 .background = 0xffffff,
                                 .dc_brush = 0xffffff,
@@ -165,7 +168,7 @@ u32 WIN(MonitorFromPoint, 12) MonitorFromPoint(Point pt, u32 flags) {
     return !flags && pt.x >= 0 && pt.y >= 0 && pt.x < r.right && pt.y < r.bottom;
 }
 
-u32 WIN(GetStockObject, 4) GetStockObject(unsigned i) { return i <= 19 && i != 9 && i != 15 ? STOCK + i : 0; }
+u32 WIN(GetStockObject, 4) GetStockObject(unsigned i) { return i <= 19 && i != 9 ? STOCK + i : 0; }
 static int stock_font(u32 h) { return h >= STOCK + 10 && h <= STOCK + 17 && h != STOCK + 15; }
 enum { SYS_BRUSH = STOCK + 256, SYS_COLORS = 31 };
 u32 WIN(GetSysColorBrush, 4) GetSysColorBrush(int index) {
@@ -179,10 +182,10 @@ static int in_use(u32 h) {
         Context *d = contexts + i;
         for (unsigned j = 0; j < d->depth; j++) {
             SavedDC *s = &d->saved[j];
-            if (s->font == h || s->brush == h || s->pen == h)
+            if (s->font == h || s->brush == h || s->pen == h || s->palette == h)
                 return 1;
         }
-        if (d->handle && (d->font == h || d->brush == h || d->pen == h))
+        if (d->handle && (d->font == h || d->brush == h || d->pen == h || d->palette == h))
             return 1;
     }
     return 0;
@@ -542,6 +545,75 @@ int WIN(GetWindowRgn, 8) GetWindowRgn(u32 hwnd, u32 h) {
     return SetRectRgn(h, edges[0], edges[1], edges[2], edges[3]) ? region_kind(edges) : 0;
 }
 
+// Logical palettes are per-DC selections even on true-color surfaces.
+typedef struct {
+    u32 id, count;
+    u32 colors[256];
+} Palette;
+static Palette palettes[64];
+static u32 palette_serial;
+static Palette default_palette = {STOCK + 15, 20, {
+    0, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000,
+    0xc0c0c0, 0xc0dcc0, 0xf0caa6, 0xf0fbff, 0xa4a0a0, 0x808080,
+    0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff}};
+
+// Caller holds dc_lock.
+static Palette *lookup_palette(u32 h) {
+    if (h == STOCK + 15) return &default_palette;
+    Palette *p = &palettes[h & 63];
+    return h && p->id == h ? p : NULL;
+}
+
+u32 WIN(CreatePalette, 4) CreatePalette(const u16 *spec) {
+    if (!spec || spec[0] != 0x300) return 0;
+    u32 count = spec[1];
+    if (!count || count > 256) return 0;
+    enter_dc();
+    for (unsigned i = 0; i < 64; ++i) {
+        Palette *p = &palettes[i];
+        if (p->id) continue;
+        u32 id = 0x59000000 | ((++palette_serial & 0x3ffff) << 6) | i;
+        p->id = id;
+        p->count = count;
+        __builtin_memcpy(p->colors, spec + 2, count * 4);
+        leave_dc();
+        return id;
+    }
+    leave_dc();
+    return 0;
+}
+
+u32 WIN(GetPaletteEntries, 16) GetPaletteEntries(u32 h, u32 start, u32 count, void *entries) {
+    enter_dc();
+    Palette *p = lookup_palette(h);
+    u32 n = 0;
+    if (p && !entries) n = p->count;
+    else if (p && start < p->count) {
+        n = count < p->count - start ? count : p->count - start;
+        __builtin_memcpy(entries, p->colors + start, n * 4);
+    }
+    leave_dc();
+    return n;
+}
+
+u32 WIN(SelectPalette, 12) SelectPalette(u32 dc, u32 h, int background) {
+    (void)background;
+    Context *d = context(dc);
+    if (!d) return 0;
+    enter_dc();
+    u32 old = 0;
+    if (lookup_palette(h)) {
+        old = d->palette;
+        d->palette = h;
+    }
+    leave_dc();
+    return old;
+}
+
+u32 WIN(RealizePalette, 4) RealizePalette(u32 dc) {
+    return context(dc) ? 0 : UINT32_MAX;
+}
+
 static int delete_object(u32 h, u32 **tile) {
     RectRegion *region = lookup_region(h);
     if (region) {
@@ -550,6 +622,11 @@ static int delete_object(u32 h, u32 **tile) {
     }
     if (h - STOCK < 20 || h - SYS_BRUSH < SYS_COLORS || in_use(h))
         return 0;
+    Palette *palette = lookup_palette(h);
+    if (palette) {
+        palette->id = 0;
+        return 1;
+    }
     if (pen_object(h)) {
         pens[h & 127].id = 0;
         return 1;
@@ -878,7 +955,7 @@ u32 WIN(GetCurrentObject, 8) GetCurrentObject(u32 handle, u32 type) {
     Context *d = context(handle);
     if (!d)
         return 0;
-    return type == 1 ? d->pen : type == 2 ? d->brush : type == 6 ? d->font : type == 7 ? d->bitmap : 0;
+    return type == 1 ? d->pen : type == 2 ? d->brush : type == 5 ? d->palette : type == 6 ? d->font : type == 7 ? d->bitmap : 0;
 }
 
 static u32 change_color(u32 *slot, u32 color) {

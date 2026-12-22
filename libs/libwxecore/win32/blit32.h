@@ -57,7 +57,7 @@ int WIN(SaveDC, 4) SaveDC(u32 dc) {
     }
     enter_dc();
     d->saved[d->depth++] = (SavedDC){d->font, d->brush, d->pen, d->bitmap, d->text,
-                                    d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch, d->brush_origin};
+                                    d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch, d->brush_origin, d->palette};
     leave_dc();
     return d->depth;
 }
@@ -78,6 +78,7 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     }
     d->font = s.font;
     d->brush = s.brush;
+    d->palette = s.palette;
     d->pen = s.pen;
     d->text = s.text;
     d->background = s.background;
