@@ -303,6 +303,8 @@ pub fn run(args: &str) {
     let mut wanted = false;
     let mut asked: Option<(bool, u32)> = None;
     let mut desktop_client = false;
+    // When a desktop-mode window last left full screen without asking.
+    let mut left: Option<u32> = None;
     let mut custom_frame = frame != 0;
     let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
@@ -318,6 +320,7 @@ pub fn run(args: &str) {
             // Without a request of ours the user changed the state.
             if asked.take().is_none_or(|(target, _)| target != active) {
                 wanted = active;
+                left = (!active && desktop_client).then(anyos_std::sys::uptime_ms);
             }
         }
         if asked.is_some_and(|(_, at)| anyos_std::sys::uptime_ms().wrapping_sub(at) > 1000) {
@@ -464,6 +467,16 @@ pub fn run(args: &str) {
         {
             desktop_client = true;
             wanted = true;
+        }
+        if let Some(at) = left {
+            if surface.foreground.load(Ordering::Acquire) == 0 {
+                // Another window took the focus. Cover the monitor again
+                // once the user returns, as an exclusive display mode does.
+                left = None;
+                wanted = desktop_client;
+            } else if anyos_std::sys::uptime_ms().wrapping_sub(at) > 1000 {
+                left = None; // the user chose the windowed view
+            }
         }
         if wanted != fullscreen && asked.is_none()
             && (!wanted || (visible && surface.foreground.load(Ordering::Acquire) != 0))
