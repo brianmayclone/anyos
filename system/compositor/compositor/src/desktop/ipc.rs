@@ -925,7 +925,7 @@ impl Desktop {
             proto::CMD_SET_FULLSCREEN_CAP => {
                 let window_id = cmd[1];
                 let owner_tid = cmd[2];
-                let auto_enter = cmd[3] != 0;
+                let auto_enter = cmd[3] & 1 != 0;
                 if !self.owns_window(owner_tid, window_id) {
                     anyos_std::println!(
                         "[ipc] SET_FULLSCREEN_CAP rejected: tid={} win={}",
@@ -936,6 +936,7 @@ impl Desktop {
                 }
                 if let Some(idx) = self.windows.iter().position(|w| w.id == window_id) {
                     self.windows[idx].fullscreen_capable = true;
+                    self.windows[idx].keeps_escape = cmd[3] & 2 != 0;
                     self.windows[idx].flags |= WIN_FLAG_FULLSCREEN_CAPABLE;
                     if auto_enter && self.fullscreen_window.is_none() {
                         if let Some(resp) = self.enter_fullscreen(window_id, false) {

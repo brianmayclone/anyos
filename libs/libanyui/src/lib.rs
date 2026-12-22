@@ -4139,7 +4139,7 @@ pub extern "C" fn anyui_resize_window(win_id: ControlId, new_w: u32, new_h: u32)
 }
 
 /// Mark a window as fullscreen-capable.
-/// auto_enter: if non-zero, immediately enter fullscreen mode.
+/// auto_enter: bit 0 enters fullscreen immediately, bit 1 keeps Escape for the window.
 #[no_mangle]
 pub extern "C" fn anyui_set_fullscreen_capable(win_id: ControlId, auto_enter: u32) {
     let st = state();

@@ -1551,7 +1551,9 @@ impl Desktop {
                     self.close_shortcut_overlay();
                     return;
                 }
-                if let Some(fs_win) = self.fullscreen_window {
+                if let Some(fs_win) = self.fullscreen_window.filter(|id| {
+                    !self.windows.iter().any(|w| w.id == *id && w.keeps_escape)
+                }) {
                     self.push_event(fs_win, [EVENT_FULLSCREEN_EXIT, 0, 0, 0, 0]);
                     self.exit_fullscreen();
                     return;

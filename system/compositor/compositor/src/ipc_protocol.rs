@@ -258,8 +258,9 @@ pub const CMD_SET_MODAL_OWNER: u32 = 0x1024;
 // ── App → Compositor: Fullscreen Commands ─────────────────────────────
 
 /// Mark a window as fullscreen-capable.
-/// [CMD, window_id, owner_tid, auto_enter (0=no, 1=enter immediately), 0]
-/// If auto_enter=1, the compositor enters fullscreen immediately after registration.
+/// [CMD, window_id, owner_tid, flags (bit 0: enter immediately, bit 1: keep Escape), 0]
+/// A window that keeps Escape receives the key in fullscreen. Alt+Enter, Alt+Tab
+/// and Ctrl+Alt+Delete still leave it.
 pub const CMD_SET_FULLSCREEN_CAP: u32 = 0x1030;
 
 /// Request fullscreen mode for a window.

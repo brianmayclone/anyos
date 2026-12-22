@@ -475,6 +475,8 @@ pub struct WindowInfo {
     pub fullscreen: bool,
     /// Whether this window supports fullscreen (registered via CMD_SET_FULLSCREEN_CAP).
     pub fullscreen_capable: bool,
+    /// Escape goes to the window instead of ending its fullscreen mode.
+    pub keeps_escape: bool,
     /// Saved window bounds before entering fullscreen: (x, y, width, height).
     pub saved_bounds_fs: Option<(i32, i32, u32, u32)>,
     /// Original flags before fullscreen (to restore borderless state etc.).
@@ -807,6 +809,7 @@ impl Desktop {
             modal_owner: 0,
             fullscreen: false,
             fullscreen_capable: false,
+            keeps_escape: false,
             saved_bounds_fs: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,
@@ -2079,6 +2082,7 @@ impl Desktop {
             modal_owner: 0,
             fullscreen: false,
             fullscreen_capable: false,
+            keeps_escape: false,
             saved_bounds_fs: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,
@@ -2161,6 +2165,7 @@ impl Desktop {
             modal_owner: 0,
             fullscreen: false,
             fullscreen_capable: false,
+            keeps_escape: false,
             saved_bounds_fs: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,
@@ -2253,6 +2258,7 @@ impl Desktop {
             modal_owner: 0,
             fullscreen: false,
             fullscreen_capable: false,
+            keeps_escape: false,
             saved_bounds_fs: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,

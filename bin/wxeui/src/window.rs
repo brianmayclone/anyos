@@ -483,7 +483,12 @@ pub fn run(args: &str) {
         {
             if wanted {
                 first_show = false;
-                win.set_fullscreen_capable(true);
+                // A display mode of the program's own: Escape is its key.
+                if desktop_client {
+                    win.enter_fullscreen_with_escape();
+                } else {
+                    win.set_fullscreen_capable(true);
+                }
             } else {
                 win.exit_fullscreen();
             }

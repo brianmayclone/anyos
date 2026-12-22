@@ -188,6 +188,12 @@ impl Window {
         (lib().set_fullscreen_capable)(self.container.ctrl.id, if auto_enter { 1 } else { 0 });
     }
 
+    /// Enter fullscreen and receive Escape as an ordinary key, as games expect.
+    /// Alt+Enter, Alt+Tab and Ctrl+Alt+Delete still leave fullscreen.
+    pub fn enter_fullscreen_with_escape(&self) {
+        (lib().set_fullscreen_capable)(self.container.ctrl.id, 3);
+    }
+
     /// Request a return to the saved windowed bounds. Older libraries
     /// without this entry point can still exit via the system shortcut.
     pub fn exit_fullscreen(&self) {
