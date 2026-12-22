@@ -33,6 +33,10 @@ pub struct AppState {
 
     // Build
     pub build_process: Option<build::BuildProcess>,
+    /// Runs when the build before it succeeds.
+    pub run_after_build: Option<tasks::Task>,
+    /// A driver project runs its first build, which loads the anyOS sources.
+    pub driver_sources_wanted: bool,
     pub active_task_category: Option<tasks::TaskCategory>,
     pub build_rules: build::BuildRules,
     pub build_timer_id: u32,

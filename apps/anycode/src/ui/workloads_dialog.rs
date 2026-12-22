@@ -59,6 +59,14 @@ fn state() -> &'static mut State {
     unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
 }
 
+/// Opens the dialog with one workload chosen.
+pub fn offer(index: usize) {
+    show();
+    if !ALL[index].installed() && !state().chosen.contains(&index) {
+        choose(index, true);
+    }
+}
+
 pub fn show() {
     let s = state();
     if let Some(dialog) = &s.dialog {

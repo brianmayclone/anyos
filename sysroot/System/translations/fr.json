@@ -1551,5 +1551,20 @@
   "The C headers are missing. Choose Build > Install Tools.": "Les en-têtes C sont absents. Choisissez Générer > Installer des outils.",
   "Current File": "Fichier actuel",
   "Ln {}, Col {}": "Ligne {}, colonne {}",
-  "Errors: {}   Warnings: {}": "Erreurs : {}   Avertissements : {}"
+  "Errors: {}   Warnings: {}": "Erreurs : {}   Avertissements : {}",
+  "Rust UI App|Node.js UI App|anyOS Driver": "App graphique Rust|App graphique Node.js|Pilote anyOS",
+  "Driver Project": "Projet de pilote",
+  "Start with a driver in C that can be loaded and unloaded.": "Commence avec un pilote en C que l'on peut charger et décharger.",
+  "anyOS Drivers": "Pilotes anyOS",
+  "Compiler, code assistance and Git for the matching sources": "Compilateur, aide à la saisie et Git pour les sources adaptées",
+  "The driver tools are missing. Choose Build > Install Tools.": "Les outils pour pilotes manquent. Choisissez Générer > Installer les outils.",
+  "Start the name with a letter and use only letters, digits, spaces and hyphens.": "Le nom commence par une lettre et ne contient que des lettres, chiffres, espaces et traits d'union.",
+  "Choose a folder without spaces in the Linux environment.": "Choisissez un dossier sans espaces dans l'environnement Linux.",
+  "Choose a new empty project folder": "Choisissez un nouveau dossier de projet.",
+  "Project parent folder does not exist": "Le dossier parent n'existe pas.",
+  "Could not create project folders": "Impossible de créer les dossiers du projet.",
+  "Load driver": "Charger le pilote",
+  "Unload driver": "Décharger le pilote",
+  "App or driver": "Application ou pilote",
+  "Debugging is not available for this project yet": "Le débogage n’est pas encore disponible pour ce projet"
 }

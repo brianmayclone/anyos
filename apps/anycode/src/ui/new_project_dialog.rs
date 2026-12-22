@@ -1,18 +1,25 @@
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
+use core::cell::RefCell;
 use libanyui_client as ui;
 use ui::Widget;
 
 use crate::app;
+use crate::logic::workspace::LINUX;
 
 const DLG_W: u32 = 528;
 const DLG_H: u32 = 308;
 
+// Position in the list of templates
+const APP: u32 = 0;
+const DRIVER: u32 = 2;
+
 pub fn show() {
     let t = anyos_std::i18n::t;
     let tc = ui::theme::colors();
-    let default_name = next_default_name();
-    let default_path = default_project_path(&default_name);
+    let default_name = next_default_name(APP);
+    let default_path = default_project_path(&default_name, APP);
 
     let win = ui::Window::new(t("New Project"), -1, -1, DLG_W, DLG_H);
     let win_id = win.id();
@@ -78,7 +85,7 @@ pub fn show() {
     lbl_template.set_text_color(tc.text);
     content.add(&lbl_template);
 
-    let template_combo = ui::DropDown::new(t("Rust UI App|Node.js UI App"));
+    let template_combo = ui::DropDown::new(t("Rust UI App|Node.js UI App|anyOS Driver"));
     template_combo.set_position(150, 112);
     template_combo.set_size(360, 30);
     content.add(&template_combo);
@@ -112,22 +119,41 @@ pub fn show() {
     let name_id = name_field.id();
     let path_id = path_field.id();
     let template_id = template_combo.id();
-    let mut previous_default = default_path;
+    // Keep the suggestions in sync until something else is entered.
+    let suggested = Rc::new(RefCell::new((default_name, default_path)));
+    let follow = suggested.clone();
     name_field.on_text_changed(move |_| {
-        // Keep the suggested path in sync until a custom location is entered.
-        if read_string(path_id) == previous_default {
-            previous_default = default_project_path(&read_string(name_id));
-            ui::Control::from_id(path_id).set_text(&previous_default);
+        let path = &mut follow.borrow_mut().1;
+        if read_string(path_id) == *path {
+            let template = ui::Control::from_id(template_id).get_state();
+            *path = default_project_path(&read_string(name_id), template);
+            ui::Control::from_id(path_id).set_text(path);
+        }
+    });
+    let (title_id, subtitle_id) = (title.id(), subtitle.id());
+    template_combo.on_selection_changed(move |e| {
+        let (title, subtitle) = describe(e.index);
+        ui::Control::from_id(title_id).set_text(t(title));
+        ui::Control::from_id(subtitle_id).set_text(t(subtitle));
+        let (old_name, old_path) = suggested.borrow().clone();
+        let (name, path) = (read_string(name_id), read_string(path_id));
+        let name = if name == old_name { next_default_name(e.index) } else { name };
+        let default = default_project_path(&name, e.index);
+        *suggested.borrow_mut() = (name.clone(), default.clone());
+        ui::Control::from_id(name_id).set_text(&name);
+        if path == old_path {
+            ui::Control::from_id(path_id).set_text(&default);
         }
     });
     let error_id = error.id();
     let create = move || {
         let name = read_string(name_id);
         let location = read_string(path_id);
-        let created = if ui::Control::from_id(template_id).get_state() == 1 {
-            crate::logic::commands::create_node_ui_project_named(name, location)
-        } else {
-            crate::logic::commands::create_rust_ui_project_named(name, location)
+        use crate::logic::commands;
+        let created = match ui::Control::from_id(template_id).get_state() {
+            DRIVER => commands::create_driver_project_named(name, location),
+            1 => commands::create_node_ui_project_named(name, location),
+            _ => commands::create_rust_ui_project_named(name, location),
         };
         if created {
             ui::Window::from_id(win_id).destroy();
@@ -147,8 +173,16 @@ pub fn show() {
     name_field.focus();
 }
 
-fn next_default_name() -> String {
-    let base = "AnyCodeApp";
+/// Title and explanation for a template.
+fn describe(template: u32) -> (&'static str, &'static str) {
+    match template {
+        DRIVER => ("Driver Project", "Start with a driver in C that can be loaded and unloaded."),
+        _ => ("App Project", "Start with a main form, a storyboard and an entry point."),
+    }
+}
+
+fn next_default_name(template: u32) -> String {
+    let base = if template == DRIVER { "MyDriver" } else { "AnyCodeApp" };
     let mut idx = 1u32;
     loop {
         let name = if idx == 1 {
@@ -156,7 +190,7 @@ fn next_default_name() -> String {
         } else {
             format!("{}{}", base, idx)
         };
-        let path = default_project_path(&name);
+        let path = default_project_path(&name, template);
         if !crate::util::path::exists(&path) {
             return name;
         }
@@ -164,14 +198,28 @@ fn next_default_name() -> String {
     }
 }
 
-fn default_project_path(name: &str) -> String {
+fn default_project_path(name: &str, template: u32) -> String {
     let base = app()
         .current_project
         .as_ref()
         .map(|project| String::from(crate::util::path::parent(&project.root)))
-        .filter(|path| !path.is_empty())
-        .unwrap_or_else(|| String::from("/Users/Shared"));
+        .filter(|path| !path.is_empty() && (template != DRIVER || path.starts_with(LINUX)))
+        .unwrap_or_else(|| match template {
+            DRIVER => linux_home(),
+            _ => String::from("/Users/Shared"),
+        });
     format!("{}/{}", base, name)
+}
+
+/// Drivers are built in the Linux environment. Each user has a folder there
+/// after the first start of a Linux program.
+fn linux_home() -> String {
+    let own = format!("{LINUX}/home/lxe-{}", anyos_std::process::getuid());
+    if crate::util::path::is_directory(&own) {
+        own
+    } else {
+        format!("{LINUX}/home")
+    }
 }
 
 fn read_string(id: u32) -> String {

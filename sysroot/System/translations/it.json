@@ -1551,5 +1551,20 @@
   "The C headers are missing. Choose Build > Install Tools.": "Mancano gli header C. Scegli Compila > Installa strumenti.",
   "Current File": "File corrente",
   "Ln {}, Col {}": "Riga {}, colonna {}",
-  "Errors: {}   Warnings: {}": "Errori: {}   Avvisi: {}"
+  "Errors: {}   Warnings: {}": "Errori: {}   Avvisi: {}",
+  "Rust UI App|Node.js UI App|anyOS Driver": "App grafica Rust|App grafica Node.js|Driver anyOS",
+  "Driver Project": "Progetto driver",
+  "Start with a driver in C that can be loaded and unloaded.": "Inizia con un driver in C che si può caricare e scaricare.",
+  "anyOS Drivers": "Driver anyOS",
+  "Compiler, code assistance and Git for the matching sources": "Compilatore, aiuto alla scrittura e Git per i sorgenti adatti",
+  "The driver tools are missing. Choose Build > Install Tools.": "Mancano gli strumenti per i driver. Scegli Compila > Installa strumenti.",
+  "Start the name with a letter and use only letters, digits, spaces and hyphens.": "Il nome inizia con una lettera e contiene solo lettere, cifre, spazi e trattini.",
+  "Choose a folder without spaces in the Linux environment.": "Scegli una cartella senza spazi nell'ambiente Linux.",
+  "Choose a new empty project folder": "Scegli una nuova cartella di progetto.",
+  "Project parent folder does not exist": "La cartella superiore non esiste.",
+  "Could not create project folders": "Impossibile creare le cartelle del progetto.",
+  "Load driver": "Carica driver",
+  "Unload driver": "Scarica driver",
+  "App or driver": "App o driver",
+  "Debugging is not available for this project yet": "Il debug non è ancora disponibile per questo progetto"
 }

@@ -169,7 +169,9 @@ impl AppToolbar {
             .set_visible(workspace && !project && !running && width >= 580);
         self.btn_build.set_visible(project);
         self.btn_run.set_visible(project);
-        self.btn_debug.set_visible(project && !dotnet);
+        self.btn_debug.set_visible(
+            project && crate::app().task_mgr.selected_run().is_some_and(|task| task.debuggable()),
+        );
         self.run_config
             .set_visible(dotnet || (project && width >= if running { 874 } else { 734 }));
         self.debug_profile

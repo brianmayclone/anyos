@@ -100,6 +100,8 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
     let Some(directory) = workspace::relative(root, workspace::LINUX) else {
         return Value::Null;
     };
+    // The project's own flags are better than any guess.
+    let flags = anyos_std::fs::read_to_string(&path::join(root, "compile_flags.txt")).ok();
     let mut sources = Vec::new();
     let mut includes = Vec::from([format!("-I{directory}")]);
     let mut folders = Vec::from([(String::from(root), String::from(directory), 0)]);
@@ -136,8 +138,17 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
         let compiler = if source.ends_with(".c") { "cc" } else { "c++" };
         let mut command = Value::new_array();
         command.push(compiler.into());
-        for include in &includes {
-            command.push(include.as_str().into());
+        match &flags {
+            Some(flags) => {
+                for flag in flags.lines().map(str::trim).filter(|f| !f.is_empty()) {
+                    command.push(flag.into());
+                }
+            }
+            None => {
+                for include in &includes {
+                    command.push(include.as_str().into());
+                }
+            }
         }
         command.push(source.as_str().into());
         changes.set(

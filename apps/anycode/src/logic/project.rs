@@ -153,6 +153,8 @@ pub struct Project {
 
     // Makefile-specific
     pub make_targets: Vec<MakeTarget>,
+    /// Name of the anyOS driver that the Makefile builds.
+    pub driver: Option<String>,
 
     // Node.js-specific
     pub npm_scripts: Vec<NpmScript>,
@@ -234,6 +236,7 @@ impl Project {
             cargo_projects: Vec::new(),
             is_workspace: false,
             make_targets: Vec::new(),
+            driver: None,
             npm_scripts: Vec::new(),
             build_type: match project_type {
                 ProjectType::Make | ProjectType::CMake => BuildType::Make,
@@ -597,6 +600,7 @@ impl Project {
             Err(_) => return,
         };
 
+        self.driver = super::driver_project::driver_name(&content);
         let mut phony_targets: Vec<String> = Vec::new();
 
         for line in content.split('\n') {

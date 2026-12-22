@@ -1551,5 +1551,20 @@
   "The C headers are missing. Choose Build > Install Tools.": "D’C-Header fähled. Erstelle > Werkzüüg installiere wähle.",
   "Current File": "Aktuelli Datei",
   "Ln {}, Col {}": "Ziile {}, Spalte {}",
-  "Errors: {}   Warnings: {}": "Fähler: {}   Warnige: {}"
+  "Errors: {}   Warnings: {}": "Fähler: {}   Warnige: {}",
+  "Rust UI App|Node.js UI App|anyOS Driver": "Rust-App mit Oberflächi|Node.js-App mit Oberflächi|anyOS-Triber",
+  "Driver Project": "Triberprojekt",
+  "Start with a driver in C that can be loaded and unloaded.": "Fangt mit emne Triber in C a, wo sich lade und entlade laht.",
+  "anyOS Drivers": "anyOS-Triber",
+  "Compiler, code assistance and Git for the matching sources": "Compiler, Iigabhilf und Git für di passende Quelle",
+  "The driver tools are missing. Choose Build > Install Tools.": "D Triberwerkzüüg fähle. Wähl Erstelle > Werkzüüg installiere.",
+  "Start the name with a letter and use only letters, digits, spaces and hyphens.": "Dr Name fangt mit emne Buechstabe a und het nur Buechstabe, Ziffere, Leerzeiche und Bindestrich.",
+  "Choose a folder without spaces in the Linux environment.": "Wähl e Ordner ohni Leerzeiche i dr Linux-Umgäbig.",
+  "Choose a new empty project folder": "Wähl e neue Projektordner, wo's no nid git.",
+  "Project parent folder does not exist": "Dr übergordnet Ordner git's nid.",
+  "Could not create project folders": "D Projektordner hei nid chönne erstellt wärde.",
+  "Load driver": "Triber lade",
+  "Unload driver": "Triber entlade",
+  "App or driver": "App oder Triiber",
+  "Debugging is not available for this project yet": "Für das Projekt gits no keis Debugging"
 }

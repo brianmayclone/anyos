@@ -171,7 +171,7 @@ impl WelcomeTab {
             "apps",
             tc.accent,
             t("New Project"),
-            t("Rust or Node.js"),
+            t("App or driver"),
         );
         tile(
             &create,

@@ -49,7 +49,24 @@ pub const ALL: &[Workload] = &[
         packages: &[("nodejs", "/usr/bin/node"), ("npm", "/usr/bin/npm")],
         rust: false,
     },
+    Workload {
+        title: "anyOS Drivers",
+        detail: "Compiler, code assistance and Git for the matching sources",
+        icon: "cpu",
+        // Drivers do not use the C library, so its headers are not needed.
+        packages: &[
+            ("gcc", "/usr/bin/gcc"),
+            ("make", "/usr/bin/make"),
+            ("clangd", "/usr/bin/clangd"),
+            ("git", "/usr/bin/git"),
+            ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
+        ],
+        rust: false,
+    },
 ];
+
+/// Index of the tools for anyOS drivers.
+pub const DRIVERS: usize = 3;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -204,6 +221,11 @@ mod tests {
         for command in collect(&all, |_| false, false).commands("install") {
             assert!(command.len() <= MAX_ARGS, "{command}");
         }
+    }
+
+    #[test]
+    fn drivers_have_their_tools() {
+        assert_eq!(ALL[DRIVERS].title, "anyOS Drivers");
     }
 
     #[test]

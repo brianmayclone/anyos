@@ -263,6 +263,8 @@ fn build_and_run(
             plugin_mgr,
             ai_client: ai::AiClient::new(),
             build_process: None,
+            run_after_build: None,
+            driver_sources_wanted: false,
             active_task_category: None,
             build_rules,
             build_timer_id: 0,
@@ -576,7 +578,7 @@ fn poll_build_output() {
             s.problems_panel.update(&s.diagnostics);
             logic::commands::refresh_editor_diagnostics();
 
-            if s.diagnostics.error_count() > 0 {
+            if exit_code != 0 && s.diagnostics.error_count() > 0 {
                 s.output.show_problems();
             }
 
@@ -603,6 +605,7 @@ fn poll_build_output() {
                 logic::commands::refresh_project_metadata();
             }
             logic::commands::update_status();
+            logic::commands::build_finished(exit_code == 0);
         }
     } else {
         stop_build_timer();

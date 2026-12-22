@@ -25,7 +25,8 @@ was not operated for this list.
 | Editing | Description under the pointer | works | |
 | Editing | Quick actions | partly | request works, no fix was offered in the test so far |
 | Editing | Format document | unchecked | |
-| Editing | Characters outside ASCII | missing | the editor control only takes ASCII from the keyboard |
+| Editing | Characters outside ASCII | works | umlauts typed in a guest. Wide characters count as one column |
+| Editing | Tabs, indenting selected lines, word moves, undo per word | works | files that indent with tabs keep them |
 | Navigation | Go to definition, across files | works | |
 | Navigation | Find all references | works | results use the search panel |
 | Navigation | Find a symbol in the project | missing | server support is prepared |
@@ -33,10 +34,11 @@ was not operated for this list.
 | Projects | Build a Cargo project in LXE | works | saves changed files first |
 | Projects | CMake, Make, Node.js in LXE | unchecked | |
 | Projects | New app from a template | unchecked | |
-| Projects | New driver, new kernel workspace | missing | |
+| Projects | New driver | works | Run builds, loads and shows the output. The system must be a virtual machine whose host allows it, so far QEMU |
+| Projects | New kernel workspace | missing | |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
-| Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). Git in LXE fetched exactly this commit in a guest. anyCode does not offer it yet |
+| Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). The first build of a driver project fetches exactly this commit through Git and says so when it is not published. Apps and the kernel are open |
 | Debugger | Breakpoints, stepping, stack, locals, watch | missing | the panels exist, the backend does not |
 | Debugger | Conditional breakpoints, attach, crash dumps | missing | |
 | Debugger | Drivers and kernel in a test VM | missing | AVM has no debug port |
@@ -95,3 +97,8 @@ The kernel part is done. `tests/drivers/module_boot.py --test live` uses the QEM
 device `edu`: 30 rounds under interrupt load, an open file, a mapping, a left
 thread, interrupt or DMA, leaks, failed init and exit, and a wrong or missing
 commit. `--test closed` checks a system without the host's consent.
+
+The anyCode part works in a QEMU guest: new project, sources, suggestions from
+`anyos_module.h`, build, load, load again after a change, unload. Open: start
+such a virtual machine with AVM from anyCode, so that a real computer can
+develop drivers without loading them itself.

@@ -8,6 +8,9 @@ use super::{
 use crate::util::path;
 use alloc::{format, vec::Vec};
 
+pub const LOAD_DRIVER: &str = "Load driver";
+const UNLOAD_DRIVER: &str = "Unload driver";
+
 fn file(p: &str) -> bool {
     path::exists(p) && !path::is_directory(p)
 }
@@ -121,6 +124,24 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             None
         }
         ProjectType::CMake => Some("CMake is missing. Choose Build > Install Tools."),
+        ProjectType::Make if project.driver.is_some() => {
+            if !["make", "gcc", "ld", "git"].iter().all(|tool| linux(tool)) {
+                return Some("The driver tools are missing. Choose Build > Install Tools.");
+            }
+            let kernel = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
+            add(Build, "Build", "make", &format!("KERNEL={kernel}"));
+            add(Clean, "Clean", "make", "clean");
+            let name = project.driver.as_deref().unwrap_or_default();
+            for (label, args) in [
+                (LOAD_DRIVER, format!("load {root}/build/{name}.mod")),
+                (UNLOAD_DRIVER, format!("unload {name}")),
+            ] {
+                let mut task = Task::new(label, Run, "/System/bin/driverctl", &args, root);
+                task.display_label = format!("driverctl {}", args.replace(root.as_str(), "."));
+                tasks.push(task);
+            }
+            return None;
+        }
         ProjectType::Make if linux("make") => {
             add(Build, "Build", "make", "");
             if project

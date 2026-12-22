@@ -8,6 +8,7 @@ pub mod crates;
 pub mod debug_backend;
 pub mod debug_session;
 pub mod designer;
+pub mod driver_project;
 pub mod diagnostic_pipeline;
 pub mod diagnostics;
 pub mod file_manager;

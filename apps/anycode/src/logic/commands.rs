@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
-    ai, assist, build, crates, debug_session, designer, diagnostics, file_manager, git, intellisense,
+    ai, assist, build, crates, debug_session, designer, diagnostics, driver_project, file_manager, git, intellisense,
     language, language_service, live_analysis, lsp, suggest, node_packages, node_project, project, search,
-    storyboard, symbols, tasks,
+    storyboard, subsystem, symbols, tasks,
 };
 use crate::ui::problems_panel::ProblemFilter;
 use crate::util::path;
@@ -104,6 +104,50 @@ pub fn create_rust_ui_project_named(project_name: String, project_root: String) 
     open_workspace(project_root, false);
     s.status
         .set_analysis_status(&format!("Created Rust UI App {}", project_name));
+    true
+}
+
+/// An anyOS driver in C. Its first build loads the matching sources.
+pub fn create_driver_project_named(project_name: String, project_root: String) -> bool {
+    let s = app();
+    let project_root = project_root.trim();
+    let problem = if !is_valid_project_name(project_name.trim()) {
+        Some("Start the name with a letter and use only letters, digits, spaces and hyphens.")
+    } else if project_root.is_empty() || path::exists(project_root) {
+        Some("Choose a new empty project folder")
+    } else if !path::is_directory(path::parent(project_root)) {
+        Some("Project parent folder does not exist")
+    } else if super::workspace::linux_command(project_root, "make", "").is_none() {
+        Some("Choose a folder without spaces in the Linux environment.")
+    } else {
+        None
+    };
+    if let Some(problem) = problem {
+        s.status.set_analysis_status(anyos_std::i18n::t(problem));
+        return false;
+    }
+    let name = driver_project::module_name(&project_name);
+    let created = mkdir_ok(project_root)
+        && mkdir_ok(&format!("{project_root}/src"))
+        && driver_project::files(&name).iter().all(|(file, text)| {
+            anyos_std::fs::write_bytes(&format!("{project_root}/{file}"), text.as_bytes()).is_ok()
+        });
+    if !created {
+        s.status
+            .set_analysis_status(anyos_std::i18n::t("Could not create project folders"));
+        return false;
+    }
+    open_workspace(project_root, false);
+    // Unsaved changes in the old project are asked about first.
+    if s.current_project.as_ref().is_none_or(|p| p.root != project_root) {
+        return true;
+    }
+    open_file(&format!("{project_root}/src/driver.c"));
+    if s.task_mgr.hint.is_some() {
+        crate::ui::workloads_dialog::offer(super::workloads::DRIVERS);
+    } else {
+        build();
+    }
     true
 }
 
@@ -291,7 +335,7 @@ pub fn build() {
     }
     if let Some(hint) = s.task_mgr.hint {
         s.output.show_output();
-        s.output.append_line(hint);
+        s.output.append_line(anyos_std::i18n::t(hint));
         return;
     }
     // Try task manager first
@@ -351,6 +395,13 @@ pub fn run() {
     }
     if let Some(task_clone) = s.task_mgr.selected_run().cloned() {
         repair_node_generated_files_on_open();
+        // Loading an old driver after a change would only be confusing.
+        let build = s.task_mgr.selected_build().cloned();
+        if let Some(build) = build.filter(|_| task_clone.name == subsystem::LOAD_DRIVER) {
+            execute_task_direct(&build);
+            s.run_after_build = s.build_process.is_some().then_some(task_clone);
+            return;
+        }
         execute_task_direct(&task_clone);
         return;
     }
@@ -498,6 +549,7 @@ pub fn stop() {
         s.status.set_analysis_status("Live check stopped");
     }
     s.build_process = None;
+    s.run_after_build = None;
     s.active_task_category = None;
     s.live_check_process = None;
     s.live_check.reset();
@@ -2811,6 +2863,11 @@ pub fn start_debugging() {
             return;
         }
         match s.task_mgr.selected_run() {
+            Some(task) if !task.debuggable() => {
+                s.status
+                    .set_analysis_status(anyos_std::i18n::t("Debugging is not available for this project yet"));
+                return;
+            }
             Some(task) => task.clone(),
             None => {
                 s.status
@@ -3533,13 +3590,43 @@ pub fn execute_task(task_idx: usize) {
     }
 }
 
+/// Goes on with what waited for the build.
+pub fn build_finished(good: bool) {
+    // The first build of a driver brings the anyOS sources. The language
+    // server has to look for them again.
+    if app().driver_sources_wanted {
+        app().driver_sources_wanted = !driver_sources_present();
+        if !app().driver_sources_wanted {
+            refresh_project_metadata();
+            super::assist::restart();
+        }
+    }
+    if let Some(task) = app().run_after_build.take().filter(|_| good) {
+        execute(&task, true);
+    }
+}
+
+fn driver_sources_present() -> bool {
+    app().current_project.as_ref().is_none_or(|p| {
+        p.driver.is_none() || crate::util::path::exists(&crate::util::path::join(&p.root, "sdk/commit"))
+    })
+}
+
 fn execute_task_direct(task: &tasks::Task) {
+    execute(task, false);
+}
+
+fn execute(task: &tasks::Task, keep_output: bool) {
     let s = app();
+    s.run_after_build = None;
     if s.build_process.is_some() || !save_project_files() {
         return;
     }
     super::assist::allow_project_code();
-    s.output.clear();
+    s.driver_sources_wanted = !driver_sources_present();
+    if !keep_output {
+        s.output.clear();
+    }
     s.diagnostics.clear();
     s.build_output_buffer.clear();
 
@@ -3670,6 +3757,9 @@ pub fn update_action_state() {
         .debug_profile
         .set_enabled(has_project && !process_running);
     s.toolbar.btn_run.set_enabled(has_run && !process_running);
+    let debuggable = s.task_mgr.selected_run().is_some_and(tasks::Task::debuggable);
+    s.toolbar.btn_debug.set_visible(debuggable);
+    s.run_panel.btn_debug.set_visible(debuggable);
     s.toolbar.btn_debug.set_enabled(has_run && !process_running);
     s.toolbar.btn_debug_continue.set_enabled(can_continue_debug);
     s.toolbar.btn_debug_pause.set_enabled(can_pause_debug);

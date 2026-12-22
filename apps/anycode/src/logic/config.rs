@@ -364,7 +364,7 @@ impl Config {
             reopen_last_project: true,
             terminal_font_size: 13,
             sidebar_width: 27,
-            output_height: 25,
+            output_height: 32,
             inspector_width: 30,
             inspector_visible: false,
             syntax_dir,
