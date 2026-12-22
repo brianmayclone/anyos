@@ -13,6 +13,7 @@ use libjs::JsValue;
 use libjs::Vm;
 
 mod exception;
+mod url;
 pub(super) mod idle;
 use super::fetch;
 use super::storage;
@@ -2921,30 +2922,7 @@ fn win_url_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         reference
     };
-    let u = JsValue::new_object();
-    let (protocol, host, pathname, search, hash, origin) = parse_url_parts(&url);
-    u.set_property(String::from("href"), JsValue::String(url.clone()));
-    u.set_property(String::from("protocol"), JsValue::String(protocol));
-    u.set_property(String::from("host"), JsValue::String(host.clone()));
-    u.set_property(String::from("hostname"), JsValue::String(host));
-    u.set_property(String::from("pathname"), JsValue::String(pathname));
-    u.set_property(String::from("search"), JsValue::String(search.clone()));
-    u.set_property(String::from("hash"), JsValue::String(hash));
-    u.set_property(String::from("origin"), JsValue::String(origin));
-    u.set_property(
-        String::from("searchParams"),
-        win_url_search_params(vm, &[JsValue::String(search)]),
-    );
-    u.set_property(
-        String::from("toString"),
-        native_fn("toString", |vm, _| {
-            if let JsValue::Object(o) = &vm.current_this {
-                return o.borrow().get("href");
-            }
-            JsValue::String(String::new())
-        }),
-    );
-    u
+    url::create(vm, &url)
 }
 
 fn parse_url_parts(url: &str) -> (String, String, String, String, String, String) {
@@ -3638,6 +3616,7 @@ fn set_search_param_pairs(params: &JsValue, entries: Vec<(String, String)>) {
         .into_iter()
         .map(|(key, value)| JsValue::new_array(vec![JsValue::String(key), JsValue::String(value)]))
         .collect::<Vec<_>>();
+    params.set_hidden_property("__urlSearch".into(), JsValue::Undefined);
     params.set_hidden_property("size".into(), JsValue::Number(entries.len() as f64));
     params.set_hidden_property("__entries".into(), JsValue::new_array(entries));
 }
@@ -3696,18 +3675,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .map(|name| (name.clone(), value.get_property(&name).to_js_string()))
                 .collect()
         }),
-        Some(value) => {
-            let input = value.to_js_string();
-            let query = input.strip_prefix('?').unwrap_or(&input);
-            query
-                .split('&')
-                .filter(|s| !s.is_empty())
-                .map(|pair| {
-                    let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-                    (url_decode(key), url_decode(value))
-                })
-                .collect()
-        }
+        Some(value) => url::pairs(&value.to_js_string()),
     };
     let params = JsValue::new_object();
     if let JsValue::Object(obj) = &params {
@@ -3738,15 +3706,10 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("has"),
         native_fn("has", |vm, args| {
             let key = super::arg_string(args, 0);
-            let entries = vm.current_this.get_property("__entries");
-            if let JsValue::Array(arr) = &entries {
-                for (_k, e) in &arr.borrow().elements {
-                    if let JsValue::Array(pair) = e {
-                        if pair.borrow().get(0).to_js_string() == key {
-                            return JsValue::Bool(true);
-                        }
-                    }
-                }
+            let value = args.get(1).filter(|v| !v.is_undefined()).map(JsValue::to_js_string);
+            if let Some(entries) = search_param_pairs(&vm.current_this) {
+                return JsValue::Bool(entries.iter().any(|(name, current)|
+                    name == &key && value.as_ref().is_none_or(|target| target == current)));
             }
             JsValue::Bool(false)
         }),
