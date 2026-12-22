@@ -13,6 +13,7 @@ struct MarshalEntry {
 };
 static struct MarshalEntry marshal_entries[256];
 
+static void marshal_drop(struct MarshalEntry *entry);
 #include "sta_proxy.h"
 
 static void marshal_leave(unsigned apartment) {

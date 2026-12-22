@@ -48,6 +48,20 @@ API U CoInitializeEx(void *, U);
 API void CoUninitialize(void);
 API U CoMarshalInterThreadInterfaceInStream(const uint8_t *, Object *, void **);
 API U CoGetInterfaceAndReleaseStream(void *, const uint8_t *, Object **);
+typedef struct Stream Stream;
+struct Stream {
+    const struct StreamTable {
+        void *query, *add;
+        U (__stdcall *release)(Stream *);
+        void *read, *write;
+        U (__stdcall *seek)(Stream *, int64_t, U, uint64_t *);
+    } *v;
+};
+API U CreateStreamOnHGlobal(void *, int, Stream **);
+API U CoMarshalInterface(Stream *, const uint8_t *, Object *, U, void *, U);
+API U CoUnmarshalInterface(Stream *, const uint8_t *, Object **);
+API U CoReleaseMarshalData(Stream *);
+API void Sleep(U);
 API U GetCurrentThreadId(void);
 API U GetTickCount(void);
 API U PeekMessageW(void *, U, U, U, U);
@@ -69,7 +83,7 @@ static const uint8_t iid_null[16] = {0};
 static U lookups, invocations, result_releases;
 static int32_t *client_number;
 static uint16_t **client_string;
-static U owner, calls, refs = 1;
+static U owner, calls, refs = 1, testing_table, foreign_ref;
 static Provider provider;
 static U service_calls, registrations, revoked, client, client_refs = 1, wrong_thread;
 static Object callback, *registered;
@@ -82,10 +96,12 @@ static int same_id(const uint8_t *a, const uint8_t *b) {
 }
 
 static U __stdcall add(Object *o) {
+    if (testing_table && GetCurrentThreadId() != owner) __atomic_store_n(&foreign_ref, 1, __ATOMIC_RELAXED);
     (void)o;
     return __atomic_add_fetch(&refs, 1, __ATOMIC_RELAXED);
 }
 static U __stdcall release(Object *o) {
+    if (testing_table && GetCurrentThreadId() != owner) __atomic_store_n(&foreign_ref, 1, __ATOMIC_RELAXED);
     (void)o;
     return __atomic_sub_fetch(&refs, 1, __ATOMIC_RELAXED);
 }
@@ -371,6 +387,101 @@ static void pump(void) {
     }
 }
 
+// Exchange exclusive access to the stream cursor. The second pass tears
+// down the owner apartment with both proxies still held by the client.
+typedef struct {
+    Stream *stream;
+    U disconnect, stage;
+} TableTest;
+
+static U __stdcall read_table(void *arg) {
+    TableTest *t = arg;
+    if (GetCurrentThreadId() == owner || CoInitializeEx(NULL, 2) >> 31) return 80;
+    Object *proxy[2] = {NULL, NULL};
+    Stream *s = t->stream;
+    U status = 0;
+    for (U i = 0; i < 2; ++i) {
+        if (s->v->seek(s, 0, 0, NULL) || CoUnmarshalInterface(s, iid, &proxy[i]) ||
+            !proxy[i] || proxy[i] == &instance) {
+            status = 81 + i;
+            goto done;
+        }
+    }
+    Object *a = NULL, *b = NULL;
+    if (proxy[0]->v->query(proxy[0], unknown, &a) ||
+        proxy[1]->v->query(proxy[1], unknown, &b) || !a || a != b) status = 98;
+    if (a) a->v->release(a);
+    if (b) b->v->release(b);
+    if (status) goto done;
+    __atomic_store_n(&t->stage, 1, __ATOMIC_RELEASE);
+    U start = GetTickCount();
+    while (__atomic_load_n(&t->stage, __ATOMIC_ACQUIRE) != 2) {
+        if (GetTickCount() - start > 10000) { status = 83; goto done; }
+        Sleep(1);
+    }
+    if (!t->disconnect) {
+        Object *stale = &instance;
+        if (s->v->seek(s, 0, 0, NULL) || !(CoUnmarshalInterface(s, iid, &stale) >> 31) ||
+            stale) { status = 84; goto done; }
+    }
+    for (U i = 0; i < 2; ++i) {
+        U observed = 0;
+        U hr = proxy[i]->v->read(proxy[i], 0x81234567u + i, &observed);
+        if (t->disconnect ? !(hr >> 31) : (hr || observed != owner)) {
+            status = (t->disconnect ? 87 : 85) + i;
+            break;
+        }
+        // The second proxy must remain usable after the first Release.
+        proxy[i]->v->release(proxy[i]);
+        proxy[i] = NULL;
+    }
+done:
+    for (U i = 0; i < 2; ++i)
+        if (proxy[i]) proxy[i]->v->release(proxy[i]);
+    CoUninitialize();
+    return status;
+}
+
+static void strong_table(U disconnect) {
+    testing_table = 1;
+    calls = 0;
+    TableTest t = {.disconnect = disconnect};
+    if (CreateStreamOnHGlobal(NULL, 1, &t.stream) || !t.stream ||
+        CoMarshalInterface(t.stream, iid, &instance, 3 /* INPROC */, NULL, 1 /* TABLESTRONG */) ||
+        __atomic_load_n(&refs, __ATOMIC_RELAXED) != 2) ExitProcess(90);
+    void *thread = CreateThread(NULL, 0, read_table, &t, 0, NULL);
+    if (!thread) ExitProcess(91);
+    U start = GetTickCount();
+    for (;;) {
+        if (__atomic_load_n(&t.stage, __ATOMIC_ACQUIRE) == 1) {
+            if (disconnect) {
+                t.stream->v->release(t.stream);
+                CoUninitialize();
+                if (__atomic_load_n(&refs, __ATOMIC_RELAXED) != 1) ExitProcess(92);
+            } else if (t.stream->v->seek(t.stream, 0, 0, NULL) ||
+                       CoReleaseMarshalData(t.stream) ||
+                       __atomic_load_n(&refs, __ATOMIC_RELAXED) < 2) ExitProcess(93);
+            __atomic_store_n(&t.stage, 2, __ATOMIC_RELEASE);
+        }
+        if (!disconnect || __atomic_load_n(&t.stage, __ATOMIC_RELAXED) != 2) pump();
+        U wait = WaitForSingleObject(thread, 5);
+        if (!wait) break;
+        if (wait != 258 || GetTickCount() - start > 20000) ExitProcess(94);
+    }
+    U status;
+    if (!GetExitCodeThread(thread, &status) || !CloseHandle(thread)) ExitProcess(95);
+    if (status) ExitProcess(status);
+    if (!disconnect) {
+        t.stream->v->release(t.stream);
+        start = GetTickCount();
+        while (__atomic_load_n(&refs, __ATOMIC_RELAXED) != 1 && GetTickCount() - start < 1000)
+            pump();
+    }
+    if (calls != (disconnect ? 0u : 2u)) ExitProcess(96);
+    if (__atomic_load_n(&refs, __ATOMIC_RELAXED) != 1 ||
+        __atomic_load_n(&foreign_ref, __ATOMIC_RELAXED)) ExitProcess(97);
+}
+
 void mainCRTStartup(void) {
     if (CoInitializeEx(NULL, 2) >> 31) ExitProcess(10);
     owner = GetCurrentThreadId();
@@ -398,6 +509,7 @@ void mainCRTStartup(void) {
     if (wrong_thread || __atomic_load_n(&client_refs, __ATOMIC_RELAXED) != 1) ExitProcess(59);
     if (lookups != 2 || invocations != 4) ExitProcess(66);
     if (result_releases != 1) ExitProcess(71);
-    CoUninitialize();
+    strong_table(0);
+    strong_table(1); // also calls CoUninitialize on the owner
     ExitProcess(0);
 }

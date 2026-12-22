@@ -33,6 +33,7 @@ typedef struct StaProxy {
     AutomationProxy iface;
     struct StaProxy *next, *identity;
     Object *value;
+    struct MarshalEntry *lease;
     StaRequest *pending;
     u32 apartment, owner, client, refs, busy;
 } StaProxy;
@@ -213,7 +214,7 @@ unsupported:
     free(p);
     return NULL;
 }
-// Called with the table lock. Transfer exactly one owned reference.
+// Called with the table lock. Transfer one owned reference or a strong table lease.
 static void sta_bind(StaProxy *p, Object *value, u32 apt, u32 owner, u32 client) {
     p->value = value;
     p->apartment = apt;
@@ -237,11 +238,31 @@ static u32 sta_unmarshal(const Guid *key, const Guid *iid, void **out) {
     enter();
     for (unsigned i = 0; i < 256; ++i) {
         struct MarshalEntry *e = &marshal_entries[i];
-        if (!e->value || e->revoked || e->strong || e->readers || e->owner != owner ||
+        if (!e->value || e->revoked || (!e->strong && e->readers) ||
+            e->readers == UINT32_MAX || e->owner != owner ||
             !e->apartment || e->apartment == apt || !equal_id(&e->key, key) ||
             !equal_id(&e->iid, iid)) continue;
+        // Preserve IUnknown identity for repeated reads on one client STA.
+        if (e->strong) {
+            for (StaProxy *q = sta_list; q; q = q->next) {
+                if (q->lease != e || q->client != apt || !q->refs ||
+                    q->apartment != e->apartment) continue;
+                ++q->refs;
+                *out = q;
+                leave();
+                free(p);
+                return 0;
+            }
+        }
         sta_bind(p, e->value, e->apartment, owner, apt);
-        e->value = NULL;
+        // TABLESTRONG streams are reusable. Pin the table reference for
+        // this proxy without calling the object on the receiving STA.
+        if (e->strong) {
+            ++e->readers;
+            p->lease = e;
+        } else {
+            e->value = NULL;
+        }
         *out = p;
         leave();
         return 0;
@@ -273,10 +294,12 @@ static int sta_collect(u32 apt, int disconnect) {
         *link = p->next;
         __atomic_sub_fetch(&sta_count, 1, __ATOMIC_RELEASE);
         Object *obj = p->value;
+        struct MarshalEntry *lease = p->lease;
         p->value = NULL;
         int destroy = !p->refs;
         leave();
-        obj->vt->release(obj);
+        if (lease) marshal_drop(lease);
+        else obj->vt->release(obj);
         if (destroy) free(p);
         return 1;
     }

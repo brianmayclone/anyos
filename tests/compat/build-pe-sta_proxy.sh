@@ -11,9 +11,10 @@ def() {
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 def kernel32 ExitProcess@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 \
-    CloseHandle@4 GetCurrentThreadId@0 GetTickCount@0
+    CloseHandle@4 GetCurrentThreadId@0 GetTickCount@0 Sleep@4
 def ole32 CoInitializeEx@8 CoUninitialize@0 CoMarshalInterThreadInterfaceInStream@12 \
-    CoGetInterfaceAndReleaseStream@12
+    CoGetInterfaceAndReleaseStream@12 CreateStreamOnHGlobal@12 CoMarshalInterface@24 \
+    CoUnmarshalInterface@12 CoReleaseMarshalData@4
 def oleaut32 SysAllocStringLen@8 SysStringLen@4 SysFreeString@4
 def user32 PeekMessageW@20 TranslateMessage@4 DispatchMessageW@4
 # Two dual Read methods at slot 7, plus a local IUnknown service provider
