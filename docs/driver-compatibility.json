@@ -20,7 +20,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -53,7 +53,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -90,7 +90,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -129,7 +129,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -174,7 +174,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -218,7 +218,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -264,7 +264,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -306,11 +306,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
-      "tests/graphics/intel_execlists.rs"
+      "tests/graphics/intel_execlists.rs",
+      "tests/power/README.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -340,7 +341,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Enhanced submission queue probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.",
+    "scope": "Firmware display mode. Enhanced submission queue probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -371,7 +372,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -400,7 +401,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -430,7 +431,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -460,7 +461,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -490,7 +491,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -522,7 +523,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -552,7 +553,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -585,7 +586,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -616,7 +617,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -649,7 +650,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -679,7 +680,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -711,7 +712,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -743,7 +744,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -772,7 +773,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -802,7 +803,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -832,7 +833,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -861,7 +862,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -891,7 +892,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.",
+    "scope": "Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -934,7 +935,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs"
@@ -997,7 +998,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs"
@@ -1081,7 +1082,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs"
@@ -1165,7 +1166,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs"
@@ -1225,7 +1226,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs"
@@ -1277,7 +1278,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs"
@@ -1306,7 +1307,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering.",
+    "scope": "Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
@@ -1335,7 +1336,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration.",
+    "scope": "Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
@@ -1365,7 +1366,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Firmware display and 2D copy and fill after readback. Only the QEMU model with subsystem 1AF4:1100 qualifies.",
+    "scope": "Firmware display and 2D copy and fill after readback. Only the QEMU model with subsystem 1AF4:1100 qualifies. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/gpu/amd_rv100.rs",
     "evidence": [
       "tests/graphics/amd.md",
@@ -3877,7 +3878,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "AUX discovery on an already active single-stream firmware route owned by the integrated adapter. No mux switching or graphics acceleration.",
+    "scope": "AUX discovery on an already active single-stream firmware route owned by the integrated adapter. No mux switching or graphics acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/aux.rs",
     "evidence": [
       "tests/drivers/intel_aux.rs",

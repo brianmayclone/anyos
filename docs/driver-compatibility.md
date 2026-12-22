@@ -149,7 +149,7 @@ Needed before the Bluetooth adapter answers. The anyOS Bluetooth stack talks to 
 <a id="driver-gpu-amd-navi-10"></a>
 ### AMD RDNA 1 Navi 10
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 10`, `RX 5600 XT`, `RX 5700 XT`
 - **Device IDs** `1002:731F`
@@ -160,7 +160,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-12"></a>
 ### AMD RDNA 1 Navi 12
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 12`, `Pro 5600M`
 - **Device IDs** `1002:7360`
@@ -171,7 +171,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-14"></a>
 ### AMD RDNA 1 Navi 14
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 14`, `RX 5500`, `RX 5500M`
 - **Device IDs** `1002:7340`
@@ -182,7 +182,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-21"></a>
 ### AMD RDNA 2 Navi 21
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 21`, `RX 6800`, `RX 6900 XT`, `RX 6950 XT`
 - **Device IDs** `1002:73A5`, `1002:73AF`, `1002:73BF`
@@ -193,7 +193,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-22"></a>
 ### AMD RDNA 2 Navi 22
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 22`, `RX 6700 XT`, `RX 6800M`
 - **Device IDs** `1002:73DF`
@@ -204,7 +204,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-23"></a>
 ### AMD RDNA 2 Navi 23
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 23`, `RX 6600`, `RX 6600M`, `RX 6800S`
 - **Device IDs** `1002:73EF`, `1002:73FF`
@@ -215,7 +215,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-24"></a>
 ### AMD RDNA 2 Navi 24
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 24`, `RX 6400`, `RX 6500 XT`, `RX 6500M`
 - **Device IDs** `1002:7424`, `1002:743F`
@@ -226,7 +226,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-raphael-granite-ridge"></a>
 ### AMD RDNA 2 Raphael / Granite Ridge
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Raphael`, `Granite Ridge`
 - **Device IDs** `1002:13C0`, `1002:164E`
@@ -237,7 +237,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-rembrandt"></a>
 ### AMD RDNA 2 Rembrandt
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Rembrandt`, `Radeon 680M`
 - **Device IDs** `1002:1681`
@@ -248,7 +248,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-31"></a>
 ### AMD RDNA 3 Navi 31
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 31`, `RX 7900 XT`, `RX 7900 XTX`, `RX 7900 GRE`, `RX 7900M`
 - **Device IDs** `1002:744C`
@@ -259,7 +259,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-32"></a>
 ### AMD RDNA 3 Navi 32
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 32`, `RX 7700 XT`, `RX 7800 XT`
 - **Device IDs** `1002:747E`
@@ -270,7 +270,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-33"></a>
 ### AMD RDNA 3 Navi 33
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 33`, `RX 7600`, `RX 7600M`, `RX 7700S`
 - **Device IDs** `1002:73F0`, `1002:7480`, `1002:7483`
@@ -281,7 +281,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-phoenix-and-phoenix-2"></a>
 ### AMD RDNA 3 Phoenix and Phoenix 2
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Phoenix`, `Phoenix 2`, `Radeon 780M`
 - **Device IDs** `1002:15BF`, `1002:15C8`
@@ -292,7 +292,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-krackan"></a>
 ### AMD RDNA 3.5 Krackan
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Krackan`, `Radeon 840M`, `Radeon 860M`
 - **Device IDs** `1002:1114`
@@ -303,7 +303,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-strix-halo"></a>
 ### AMD RDNA 3.5 Strix Halo
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Strix Halo`, `Radeon 8060S`, `Radeon 8050S`
 - **Device IDs** `1002:1586`
@@ -314,7 +314,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-strix-point"></a>
 ### AMD RDNA 3.5 Strix Point
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Strix Point`, `Radeon 890M`, `Radeon 880M`
 - **Device IDs** `1002:150E`
@@ -325,7 +325,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-44"></a>
 ### AMD RDNA 4 Navi 44
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 44`, `RX 9060 XT`
 - **Device IDs** `1002:7590`
@@ -336,7 +336,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-48"></a>
 ### AMD RDNA 4 Navi 48
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 48`, `RX 9070`, `RX 9070 XT`, `RX 9070 GRE`
 - **Device IDs** `1002:7550`
@@ -347,7 +347,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-radeon-rv100"></a>
 ### ATI Radeon RV100 in QEMU
 
-Firmware display and 2D copy and fill after readback. Only the QEMU model with subsystem 1AF4:1100 qualifies.
+Firmware display and 2D copy and fill after readback. Only the QEMU model with subsystem 1AF4:1100 qualifies. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Radeon VE`, `Radeon 7000`, `RV100`
 - **Device IDs** `1002:5159`
@@ -369,7 +369,7 @@ Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repea
 <a id="driver-gpu-intel-gen8"></a>
 ### Intel Broadwell integrated graphics
 
-Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Broadwell`
 - **Device IDs** `8086:1602`, `8086:1606`, `8086:160B`, `8086:160E`, `8086:1612`, `8086:1616`, `8086:161B`, `8086:161E`, `8086:1622`, `8086:1626`, `8086:162B`, `8086:162E`
@@ -380,7 +380,7 @@ Firmware display mode. Execlists probe for 2D copy and fill requires a matching 
 <a id="driver-gpu-intel-gen9-coffee"></a>
 ### Intel Coffee Lake integrated graphics
 
-Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Coffee Lake`
 - **Device IDs** `8086:3E90`, `8086:3E91`, `8086:3E92`, `8086:3E93`, `8086:3E94`, `8086:3E96`, `8086:3E98`, `8086:3E99`, `8086:3E9B`, `8086:3EA0`, `8086:3EA1`, `8086:3EA2`, `8086:3EA3`, `8086:3EA4`, `8086:3EA5`, `8086:3EA6`, `8086:3EA7`, `8086:3EA8`, `8086:3EA9`
@@ -391,18 +391,18 @@ Firmware display mode. Execlists probe for 2D copy and fill requires a matching 
 <a id="driver-gpu-intel-gen9-comet"></a>
 ### Intel Comet Lake integrated graphics
 
-Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.
 
 - **Models** `Comet Lake`, `UHD Graphics`, `ThinkPad P15s Gen 1`
 - **Device IDs** `8086:9B21`, `8086:9B41`, `8086:9BA2`, `8086:9BA4`, `8086:9BA5`, `8086:9BA8`, `8086:9BC2`, `8086:9BC4`, `8086:9BC5`, `8086:9BC6`, `8086:9BC8`, `8086:9BE6`, `8086:9BF6`
 - **License** MIT
 - **Source** [drivers/gpu/intel/blt.rs](../drivers/gpu/intel/blt.rs)
-- **Evidence** [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs)
+- **Evidence** [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs), [tests/power/README.md](../tests/power/README.md)
 
 <a id="driver-gpu-intel-gen75"></a>
 ### Intel Haswell integrated graphics
 
-Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Haswell`
 - **Device IDs** `8086:0402`, `8086:0406`, `8086:0412`, `8086:0416`, `8086:0A02`, `8086:0A06`, `8086:0A0E`, `8086:0A12`, `8086:0A16`, `8086:0A1E`
@@ -413,7 +413,7 @@ Firmware display mode. Ring probe for 2D copy and fill requires a matching linea
 <a id="driver-gpu-intel-gen11"></a>
 ### Intel Ice Lake integrated graphics
 
-Firmware display mode. Enhanced submission queue probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Enhanced submission queue probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Ice Lake`
 - **Device IDs** `8086:8A51`, `8086:8A52`, `8086:8A53`, `8086:8A56`, `8086:8A58`, `8086:8A5A`, `8086:8A5C`
@@ -424,7 +424,7 @@ Firmware display mode. Enhanced submission queue probe for 2D copy and fill requ
 <a id="driver-gpu-intel-gen7"></a>
 ### Intel Ivy Bridge integrated graphics
 
-Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Ivy Bridge`
 - **Device IDs** `8086:0152`, `8086:0156`, `8086:015A`, `8086:0162`, `8086:0166`, `8086:016A`
@@ -435,7 +435,7 @@ Firmware display mode. Ring probe for 2D copy and fill requires a matching linea
 <a id="driver-gpu-intel-gen9-kaby"></a>
 ### Intel Kaby Lake integrated graphics
 
-Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Kaby Lake`
 - **Device IDs** `8086:5902`, `8086:5906`, `8086:5908`, `8086:590B`, `8086:590E`, `8086:5912`, `8086:5913`, `8086:5915`, `8086:5916`, `8086:5917`, `8086:591B`, `8086:591C`, `8086:591E`, `8086:5921`, `8086:5923`, `8086:5926`, `8086:5927`
@@ -446,7 +446,7 @@ Firmware display mode. Execlists probe for 2D copy and fill requires a matching 
 <a id="driver-gpu-intel-gen6"></a>
 ### Intel Sandy Bridge integrated graphics
 
-Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Sandy Bridge`
 - **Device IDs** `8086:0102`, `8086:0106`, `8086:010A`, `8086:0112`, `8086:0116`, `8086:0122`, `8086:0126`
@@ -457,7 +457,7 @@ Firmware display mode. Ring probe for 2D copy and fill requires a matching linea
 <a id="driver-gpu-intel-gen9"></a>
 ### Intel Skylake integrated graphics
 
-Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only.
+Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Skylake`
 - **Device IDs** `8086:1902`, `8086:1906`, `8086:190B`, `8086:190E`, `8086:1912`, `8086:1913`, `8086:1915`, `8086:1916`, `8086:1917`, `8086:191B`, `8086:191E`, `8086:1921`, `8086:1923`, `8086:1926`, `8086:1927`, `8086:192B`, `8086:1932`, `8086:193B`
@@ -468,7 +468,7 @@ Firmware display mode. Execlists probe for 2D copy and fill requires a matching 
 <a id="driver-graphics-intel-aux"></a>
 ### Intel Xe-LPD Type-C DisplayPort discovery
 
-AUX discovery on an already active single-stream firmware route owned by the integrated adapter. No mux switching or graphics acceleration.
+AUX discovery on an already active single-stream firmware route owned by the integrated adapter. No mux switching or graphics acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Alder Lake P`, `Raptor Lake P`, `Xe-LPD`, `USB-C DisplayPort`
 - **Device IDs** `8086:4626`, `8086:4628`, `8086:462A`, `8086:46A0`, `8086:46A1`, `8086:46A2`, `8086:46A3`, `8086:46A6`, `8086:46A8`, `8086:46AA`, `8086:46B0`, `8086:46B1`, `8086:46B2`, `8086:46B3`, `8086:46C0`, `8086:46C1`, `8086:46C2`, `8086:46C3`, `8086:A720`, `8086:A7A0`, `8086:A7A8`, `8086:A7AA`, `8086:A7AB`
@@ -488,7 +488,7 @@ Decode the base block for display metadata and available modes. Requires a trans
 <a id="driver-gpu-nvidia-ada"></a>
 ### NVIDIA Ada Lovelace inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `AD102`, `AD103`, `AD104`, `AD106`, `AD107`, `RTX 40`
 - **Device IDs** `10DE:2684`, `10DE:2685`, `10DE:2689`, `10DE:2702`, `10DE:2703`, `10DE:2704`, `10DE:2705`, `10DE:2709`, `10DE:2717`, `10DE:2757`, `10DE:2782`, `10DE:2783`, `10DE:2786`, `10DE:2788`, `10DE:27A0`, `10DE:27E0`, `10DE:2803`, `10DE:2805`, `10DE:2808`, `10DE:2820`, `10DE:2822`, `10DE:2860`, `10DE:2882`, `10DE:28A0`, `10DE:28A1`, `10DE:28A3`, `10DE:28E0`, `10DE:28E1`, `10DE:28E3`
@@ -499,7 +499,7 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-nvidia-ampere"></a>
 ### NVIDIA Ampere inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `GA102`, `GA103`, `GA104`, `GA106`, `GA107`, `RTX 30`
 - **Device IDs** `10DE:2203`, `10DE:2204`, `10DE:2205`, `10DE:2206`, `10DE:2207`, `10DE:2208`, `10DE:220A`, `10DE:2216`, `10DE:2414`, `10DE:2420`, `10DE:2460`, `10DE:2482`, `10DE:2484`, `10DE:2486`, `10DE:2487`, `10DE:2488`, `10DE:2489`, `10DE:248C`, `10DE:248D`, `10DE:248E`, `10DE:249C`, `10DE:249D`, `10DE:24C7`, `10DE:24C8`, `10DE:24C9`, `10DE:24DC`, `10DE:24DD`, `10DE:2501`, `10DE:2503`, `10DE:2504`, `10DE:2509`, `10DE:2520`, `10DE:2521`, `10DE:2523`, `10DE:2544`, `10DE:2560`, `10DE:2561`, `10DE:2563`, `10DE:2582`, `10DE:2583`, `10DE:2584`, `10DE:25A0`, `10DE:25A2`, `10DE:25A5`, `10DE:25A9`, `10DE:25AB`, `10DE:25AC`, `10DE:25AD`, `10DE:25E0`, `10DE:25E2`, `10DE:25E5`, `10DE:25EC`, `10DE:25ED`
@@ -510,7 +510,7 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-nvidia-blackwell"></a>
 ### NVIDIA Blackwell inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `GB202`, `GB203`, `GB205`, `GB206`, `GB207`, `RTX 50`, `RTX 5090 Laptop GPU`
 - **Device IDs** `10DE:2B87`, `10DE:2B8C`, `10DE:2C02`, `10DE:2C05`, `10DE:2C18`, `10DE:2C19`, `10DE:2C58`, `10DE:2C59`, `10DE:2D04`, `10DE:2D05`, `10DE:2D18`, `10DE:2D19`, `10DE:2D58`, `10DE:2D59`, `10DE:2D83`, `10DE:2D98`, `10DE:2DD8`, `10DE:2F04`, `10DE:2F18`, `10DE:2F58`
@@ -521,7 +521,7 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-nvidia-gb202"></a>
 ### NVIDIA GeForce RTX 5090 firmware checks
 
-Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration.
+Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `GeForce RTX 5090`, `GB202`
 - **Device IDs** `10DE:2B85`
@@ -532,7 +532,7 @@ Inventory and optional firmware preparation. Host shader and queue tests do not 
 <a id="driver-gpu-nvidia-maxwell"></a>
 ### NVIDIA Maxwell inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `GM107`, `GM200`, `GM204`, `GM206`, `GTX 900`
 - **Device IDs** `10DE:139A`, `10DE:139B`, `10DE:13C0`, `10DE:13C2`, `10DE:13D7`, `10DE:13DA`, `10DE:1401`, `10DE:1402`, `10DE:1617`, `10DE:1618`, `10DE:161A`, `10DE:17C8`
@@ -543,7 +543,7 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-nvidia-pascal"></a>
 ### NVIDIA Pascal inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `GP102`, `GP104`, `GP106`, `GP107`, `GTX 10`
 - **Device IDs** `10DE:1B01`, `10DE:1B06`, `10DE:1B80`, `10DE:1B81`, `10DE:1B82`, `10DE:1B83`, `10DE:1B84`, `10DE:1BA0`, `10DE:1BA1`, `10DE:1BA2`, `10DE:1BE0`, `10DE:1BE1`, `10DE:1C02`, `10DE:1C03`, `10DE:1C04`, `10DE:1C06`, `10DE:1C20`, `10DE:1C21`, `10DE:1C22`, `10DE:1C23`, `10DE:1C60`, `10DE:1C61`, `10DE:1C62`, `10DE:1C81`, `10DE:1C82`, `10DE:1C83`, `10DE:1C8C`, `10DE:1C8D`, `10DE:1C8F`, `10DE:1C91`, `10DE:1C92`, `10DE:1CCC`, `10DE:1CCD`
@@ -554,7 +554,7 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-nvidia-gp108"></a>
 ### NVIDIA Quadro P520 firmware checks
 
-Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering.
+Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Quadro P520`, `GP108`, `ThinkPad P15s Gen 1`
 - **Device IDs** `10DE:1D34`
@@ -565,7 +565,7 @@ Read-only inventory and optional firmware validation. Does not power up an inact
 <a id="driver-gpu-nvidia-turing"></a>
 ### NVIDIA Turing inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `TU102`, `TU104`, `TU106`, `TU117`, `TU116`, `GTX 16`, `RTX 20`
 - **Device IDs** `10DE:1E03`, `10DE:1E04`, `10DE:1E07`, `10DE:1E81`, `10DE:1E82`, `10DE:1E84`, `10DE:1E87`, `10DE:1E89`, `10DE:1E90`, `10DE:1E91`, `10DE:1E93`, `10DE:1EC2`, `10DE:1EC7`, `10DE:1ED0`, `10DE:1ED1`, `10DE:1ED3`, `10DE:1F02`, `10DE:1F03`, `10DE:1F06`, `10DE:1F07`, `10DE:1F08`, `10DE:1F09`, `10DE:1F0A`, `10DE:1F10`, `10DE:1F11`, `10DE:1F12`, `10DE:1F14`, `10DE:1F15`, `10DE:1F42`, `10DE:1F47`, `10DE:1F50`, `10DE:1F51`, `10DE:1F54`, `10DE:1F55`, `10DE:1F82`, `10DE:1F91`, `10DE:1F92`, `10DE:1F94`, `10DE:1F95`, `10DE:1F96`, `10DE:1F99`, `10DE:1F9D`, `10DE:1FD9`, `10DE:1FDD`, `10DE:2182`, `10DE:2184`, `10DE:2187`, `10DE:2188`, `10DE:2191`, `10DE:2192`, `10DE:21C4`, `10DE:21D1`
