@@ -17,6 +17,7 @@ u32 __stdcall GetLastError(void);
 u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 u32 __stdcall GetFileType(uintptr_t);
 int __stdcall CloseHandle(uintptr_t);
+int __stdcall CompareStringEx(const u16 *, u32, const u16 *, int, const u16 *, int, const void *, const void *, intptr_t);
 
 enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u,
@@ -1046,10 +1047,17 @@ static u32 __stdcall attributes(Object *o, Object **out) {
 // suffices, even with repeated names.
 // Parse the expression once per query, not for each candidate node.
 // The pool bounds both the size of the tree and evaluator recursion.
-enum { PRED_ATOM, PRED_OR, PRED_AND, PRED_NOT, PRED_LOCAL_NAME, MAX_PREDS = 64 };
+enum { PRED_ATOM, PRED_OR, PRED_AND, PRED_NOT, PRED_LOCAL_NAME, PRED_COMPARE, MAX_PREDS = 64 };
+// An attribute or a literal, optionally narrowed by substring().
+typedef struct {
+    XmlSlice name, uri, literal;
+    u32 start, count; // One-based characters, zero start for the whole value
+} PathString;
 typedef struct Predicate {
     u32 op;
-    int unequal;
+    int unequal, order;
+    u32 flags;
+    PathString a, b;
     XmlSlice attr, attr_uri, value, from, to;
     struct Predicate *left, *right;
 } Predicate;
@@ -1224,6 +1232,77 @@ static Predicate *new_predicate(Query *q, u32 op) {
     return p;
 }
 
+static int path_number(const u16 **cursor, int *out) {
+    const u16 *s = *cursor;
+    int negative = *s == '-', n = 0;
+    s += negative;
+    if (*s < '0' || *s > '9')
+        return 0;
+    while (*s >= '0' && *s <= '9') {
+        if (n > 99999)
+            return 0;
+        n = 10 * n + (*s++ - '0');
+    }
+    *out = negative ? -n : n;
+    *cursor = s;
+    return 1;
+}
+static int path_string(Query *q, const u16 **cursor, PathString *out, int nested) {
+    path_spaces(cursor);
+    if (path_literal(cursor, &out->literal))
+        return 1;
+    if (**cursor == '@') {
+        ++*cursor;
+        out->name = path_name(cursor);
+        return out->name.len && expand_name(&out->name, &out->uri, q->bindings);
+    }
+    XmlSlice fn = path_name(cursor);
+    int start, count = INT32_MAX;
+    if (nested || !xml_equal(fn, (XmlSlice){L"substring", 9}) || !path_token(cursor, '(') ||
+        !path_string(q, cursor, out, 1) || !path_token(cursor, ',') || !path_number(cursor, &start) ||
+        (path_token(cursor, ',') && !path_number(cursor, &count)) || !path_token(cursor, ')'))
+        return 0;
+    // Positions before the first character still use up the length.
+    if (start < 1) {
+        if (count != INT32_MAX)
+            count += start - 1;
+        start = 1;
+    }
+    out->start = start;
+    out->count = count < 0 ? 0 : count;
+    return 1;
+}
+// ms:string-compare(a, b [, language [, options]]) = -1, 0 or 1. The
+// languages are those of CompareStringEx, option i ignores case.
+static Predicate *path_compare(Query *q, const u16 **cursor) {
+    Predicate *p = new_predicate(q, PRED_COMPARE);
+    if (!p || !path_token(cursor, '(') || !path_string(q, cursor, &p->a, 0) ||
+        !path_token(cursor, ',') || !path_string(q, cursor, &p->b, 0))
+        return NULL;
+    XmlSlice language = {0}, options = {0};
+    if (path_token(cursor, ',') &&
+        (!path_literal(cursor, &language) || (path_token(cursor, ',') && !path_literal(cursor, &options))))
+        return NULL;
+    if ((language.len && !xml_equal(language, (XmlSlice){L"en-US", 5})) || !path_token(cursor, ')'))
+        return NULL;
+    for (u32 i = 0; i < options.len; ++i) {
+        if (options.p[i] != 'i')
+            return NULL;
+        p->flags = 1; // NORM_IGNORECASE
+    }
+    if (**cursor == '!' && (*cursor)[1] == '=') {
+        p->unequal = 1;
+        ++*cursor;
+    }
+    return path_token(cursor, '=') && path_number(cursor, &p->order) ? p : NULL;
+}
+
+static int compares(XmlSlice fn, const u16 *bindings) {
+    XmlSlice uri = {0};
+    return fn.len && expand_name(&fn, &uri, bindings) && xml_equal(fn, (XmlSlice){L"string-compare", 14}) &&
+           xml_equal(uri, (XmlSlice){L"urn:schemas-microsoft-com:xslt", 30});
+}
+
 // Attribute existence, string equality and translate() comparisons,
 // with XPath precedence (and binds more tightly than or).
 static Predicate *path_predicate(Query *q, const u16 **cursor, u32 min_op, u32 depth) {
@@ -1256,6 +1335,10 @@ static Predicate *path_predicate(Query *q, const u16 **cursor, u32 min_op, u32 d
             ++s;
         }
         if (!path_token(&s, '=') || !path_literal(&s, &p->value))
+            return NULL;
+    } else if (compares(fn, q->bindings)) {
+        p = path_compare(q, &s);
+        if (!p)
             return NULL;
     } else {
         if (fn.len && (!xml_equal(fn, (XmlSlice){L"translate", 9}) || !path_token(&s, '(')))
@@ -1299,7 +1382,30 @@ static Predicate *path_predicate(Query *q, const u16 **cursor, u32 min_op, u32 d
     return p;
 }
 
+static XmlSlice string_value(const XmlNode *nodes, u32 i, const PathString *s) {
+    XmlSlice value = s->literal;
+    for (u32 k = 1; s->name.len && k <= nodes[i].attributes; ++k)
+        if (expanded_equal(nodes, i + k, s->name, s->uri)) {
+            value = nodes[i + k].value;
+            break;
+        }
+    if (!s->start)
+        return value;
+    for (u32 k = 1; k < s->start && value.len; ++k)
+        path_char(&value);
+    XmlSlice rest = value;
+    for (u32 k = 0; k < s->count && rest.len; ++k)
+        path_char(&rest);
+    value.len -= rest.len;
+    return value;
+}
 static int predicate_matches(const XmlNode *nodes, u32 i, const Predicate *p) {
+    if (p->op == PRED_COMPARE) {
+        XmlSlice a = string_value(nodes, i, &p->a), b = string_value(nodes, i, &p->b);
+        int order = CompareStringEx(NULL, p->flags, a.p ? a.p : L"", a.len, b.p ? b.p : L"", b.len,
+                                    NULL, NULL, 0) - 2;
+        return (order == p->order) != p->unequal;
+    }
     if (p->op == PRED_LOCAL_NAME) {
         XmlSlice local = nodes[i].name, prefix;
         return split_name(&local, &prefix) && (xml_equal(local, p->value) != p->unequal);
@@ -1567,12 +1673,17 @@ static const Member members[] = {
     {"haschildnodes", 17, NODES, METHOD, 22, 0, VT_BOOL},
     {"ownerdocument", 18, NODES, GET, 23, 0, VT_DISPATCH},
     {"clonenode", 19, NODES, METHOD, 24, VT_BOOL, VT_DISPATCH},
+    {"nodetypestring", 21, NODES, GET, 25, 0, VT_BSTR},
     {"text", 24, NODES, GET, 26, 0, VT_BSTR},
     {"nodetypedvalue", 25, NODES, GET, 30, 0, DYNAMIC},
     {"datatype", 26, NODES, GET, 32, 0, DYNAMIC},
     {"xml", 27, NODES, GET, 34, 0, VT_BSTR},
     {"selectnodes", 29, NODES, METHOD, 36, VT_BSTR, VT_DISPATCH},
     {"selectsinglenode", 30, NODES, METHOD, 37, VT_BSTR, VT_DISPATCH},
+    {"parsed", 31, NODES, GET, 38, 0, VT_BOOL},
+    {"namespaceuri", 32, NODES, GET, 39, 0, VT_BSTR},
+    {"prefix", 33, NODES, GET, 40, 0, VT_BSTR},
+    {"basename", 34, NODES, GET, 41, 0, VT_BSTR},
     {"documentelement", 40, DOC, GET, 45, 0, VT_DISPATCH},
     {"getelementsbytagname", 50, DOC, METHOD, 55, VT_BSTR, VT_DISPATCH},
     {"load", 58, DOC, METHOD, 58, VT_BSTR, VT_BOOL},
@@ -1824,10 +1935,77 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
 #define NODE DISPATCH, \
     /*  7 */ node_name, node_value, no4, node_type, parent, children, first_child, last_child, \
     /* 15 */ previous_sibling, next_sibling, attributes, no6, replace_child, remove_child, append_child, has_children, owner, \
-    /* 24 */ clone_node, no1, text, no1, no1, no1, typed_value, no4, data_type, no1, raw_xml, no2, \
-    /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
+    /* 24 */ clone_node, node_type_string, text, no1, no1, no1, typed_value, no4, data_type, no1, raw_xml, no2, \
+    /* 36 */ select_many, select_one, node_parsed, node_namespace, node_prefix, node_base_name, no5
 
 #include "xml_transform.h"
+
+static u32 __stdcall node_type_string(Object *o, u16 **out) {
+    DOM_ACCESS(o);
+    switch (o->kind) {
+    case XML_DOCUMENT: return return_text(out, L"document");
+    case XML_ELEMENT: return return_text(out, L"element");
+    case XML_ATTRIBUTE: return return_text(out, L"attribute");
+    case XML_TEXT: return return_text(out, L"text");
+    case XML_CDATA: return return_text(out, L"cdatasection");
+    case XML_COMMENT: return return_text(out, L"comment");
+    default: return return_text(out, L"processinginstruction");
+    }
+}
+static u32 __stdcall node_parsed(Object *o, Bool *out) {
+    if (!out)
+        return POINTER;
+    DOM_ACCESS(o);
+    *out = -1; // Loading is synchronous, a visible node is complete.
+    return 0;
+}
+// Nodes without the requested name part return S_FALSE and no string.
+static u32 name_part(XmlSlice part, u16 **out) {
+    *out = NULL;
+    return part.len ? return_slice(out, part) : 1;
+}
+// Elements, attributes and processing instructions have names.
+static int name_parts(Object *o, XmlSlice *local, XmlSlice *prefix) {
+    *local = *prefix = (XmlSlice){0};
+    if (!o->tree || (o->kind != XML_ELEMENT && o->kind != XML_ATTRIBUTE && o->kind != XML_PI))
+        return 0;
+    *local = o->tree->nodes[o->index].name;
+    if (o->kind != XML_PI)
+        split_name(local, prefix);
+    return 1;
+}
+static u32 __stdcall node_namespace(Object *o, u16 **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    DOM_ACCESS(o);
+    XmlSlice local, prefix, uri = {0};
+    if (name_parts(o, &local, &prefix) && o->kind != XML_PI) {
+        if (o->kind == XML_ATTRIBUTE && xs_xmlns(o->tree->nodes[o->index].name))
+            uri = XS_LITERAL("http://www.w3.org/2000/xmlns/");
+        else
+            uri = node_uri(o->tree->nodes, o->index);
+    }
+    return name_part(uri, out);
+}
+static u32 __stdcall node_prefix(Object *o, u16 **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    DOM_ACCESS(o);
+    XmlSlice local, prefix;
+    name_parts(o, &local, &prefix);
+    return name_part(prefix, out);
+}
+static u32 __stdcall node_base_name(Object *o, u16 **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    DOM_ACCESS(o);
+    XmlSlice local, prefix;
+    name_parts(o, &local, &prefix);
+    return name_part(local, out);
+}
 static const void *const xsl_template_vt[] = {
     DISPATCH, set_stylesheet, get_stylesheet, create_processor
 };

@@ -94,6 +94,64 @@ static int parse_is(Dom *o, const W *doc, int success) {
     SysFreeString(s);
     return hr == (U)!success && ok == (success ? -1 : 0);
 }
+// Absent name parts are S_FALSE with a null string.
+static int no_string(Dom *o, U slot) {
+    W *s = (W *)1;
+    return SLOT(o, slot, W **)(o, &s) == 1 && !s;
+}
+static int names_test(Dom *d) {
+    Dom *root = NULL, *item = NULL, *plain = NULL, *attr = NULL, *text = NULL;
+    Bool parsed = 0;
+    int ok = parse_is(d, L"<r xmlns='urn:a' xmlns:p='urn:b'><p:i p:k='1' k='2'>t</p:i><n xmlns=''/></r>", 1) &&
+        string_is(d, 25, L"document") && no_string(d, 39) && no_string(d, 40) && no_string(d, 41) &&
+        !child(d, 45, &root) && string_is(root, 25, L"element") && string_is(root, 39, L"urn:a") &&
+        no_string(root, 40) && string_is(root, 41, L"r") &&
+        !SLOT(root, 38, Bool *)(root, &parsed) && parsed == -1 && SLOT(root, 39, W **)(root, NULL) == 0x80004003 &&
+        !child(root, 13, &item) && string_is(item, 39, L"urn:b") && string_is(item, 40, L"p") &&
+        string_is(item, 41, L"i") && !child(root, 14, &plain) && no_string(plain, 39) &&
+        !child(item, 13, &text) && string_is(text, 25, L"text") && no_string(text, 39) && no_string(text, 41) &&
+        !lookup(item, 47, L"p:k", &attr) && string_is(attr, 25, L"attribute") &&
+        string_is(attr, 39, L"urn:b") && string_is(attr, 41, L"k") && !release(attr);
+    attr = NULL;
+    ok = ok && !lookup(item, 47, L"k", &attr) && no_string(attr, 39) && string_is(attr, 41, L"k");
+    if (attr) release(attr);
+    if (text) release(text);
+    if (plain) release(plain);
+    if (item) release(item);
+    if (root) release(root);
+    return ok;
+}
+static int finds(Dom *d, const W *path, const W *expected) {
+    Dom *match = NULL;
+    int ok = expected ? !lookup(d, 37, path, &match) && string_is(match, 26, expected)
+                      : lookup(d, 37, path, &match) == 1 && !match;
+    if (match) release(match);
+    return ok;
+}
+// ms:string-compare is documented for MSXML 4 and later.
+static int compare_test(Dom *d, W *key) {
+    Value bindings = {.type = 8, .s = SysAllocString(L"xmlns:ms='urn:schemas-microsoft-com:xslt' xmlns:p='urn:app'")};
+    if (SLOT(d, 80, W *, Value)(d, key, bindings) || VariantClear(&bindings) ||
+        !parse_is(d, L"<Root xmlns='urn:app'><E Long='Root'>1</E><E Long='Root\\VFS'>2</E><E>3</E></Root>", 1))
+        return 501;
+    if (!finds(d, L"/p:Root/p:E[ms:string-compare(@Long, \"ROOT\\vfs\", \"\", \"i\") = 0]", L"2") ||
+        !finds(d, L"//p:E[ms:string-compare(@Long, 'root')=0]", NULL) ||
+        !finds(d, L"//p:E[ms:string-compare(@Long,'root','en-US','i')!=0]", L"2") ||
+        !finds(d, L"//p:E[ms:string-compare(@Long,'A')=-1]", L"3") ||
+        !finds(d, L"//p:E[ms:string-compare(@Long,'')=0]", L"3"))
+        return 502;
+    if (!finds(d, L"//p:E[(ms:string-compare(@Long, 'root', '', 'i') = 1) or "
+                  L"(ms:string-compare('ROOT\\', substring(@Long, 1, 5), '', 'i') = 0)]", L"2") ||
+        !finds(d, L"//p:E[ms:string-compare(substring(@Long,6),'VFS')=0]", L"2") ||
+        !finds(d, L"//p:E[ms:string-compare(substring(@Long,0,3),'Ro')=0]", L"1"))
+        return 503;
+    Dom *match = NULL;
+    if (lookup(d, 37, L"//p:E[ms:string-compare(@Long)=0]", &match) != 0x80070057 || match ||
+        lookup(d, 37, L"//p:E[string-compare(@Long,'a')=0]", &match) != 0x80070057 || match ||
+        lookup(d, 37, L"//p:E[ms:string-compare(@Long,'a')]", &match) != 0x80070057 || match)
+        return 504;
+    return 0;
+}
 static int load_is(Dom *o, const W *path, int success) {
     Value source = {.type = 8, .s = SysAllocString(path)};
     Bool ok = 123;
@@ -1453,6 +1511,8 @@ static int run(void) {
     if (SLOT(d, 0, const U *, void **)(d, doc3, &extended) || extended != document || !release(extended) ||
         CoCreateInstance(dom60, NULL, 1, doc3, &extended) || !extended)
         return 81;
+    if (!names_test(d))
+        return 99;
     int threaded = threaded_test(d);
     if (threaded)
         return threaded;
@@ -1533,6 +1593,9 @@ static int run(void) {
         lookup(d, 37, L"//p:Entry[@enabled or @bad:id]", &match) != 0x80070057 || match ||
         lookup(d, 37, L"//p:Entry[(((((((((((((((((@enabled)))))))))))))))))]", &match) != 0x80070057 || match)
         return 186;
+    int compared = compare_test(d, key);
+    if (compared)
+        return compared;
     bindings = (Value){.type = 8, .s = SysAllocString(L"")};
     if (SLOT(d, 80, W *, Value)(d, key, bindings) || VariantClear(&bindings) ||
         lookup(d, 37, L"//p:Item", &match) != 0x80070057)
