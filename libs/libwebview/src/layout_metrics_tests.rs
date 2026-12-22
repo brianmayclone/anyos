@@ -19,6 +19,29 @@ fn text_rect(b: &LayoutBox, text: &str) -> Option<(i32, i32, i32, i32)> {
 }
 
 #[test]
+fn stylesheet_arrival_survives_pending_script_mutations() {
+    use crate::js::DomMutation;
+    for kind in 0..3 {
+        let mut view = WebView::new_headless(300, 180);
+        view.set_html_no_js("<div id=target>Settings</div>");
+        let dom = view.dom().unwrap();
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("target")).unwrap();
+        view.add_stylesheet("#target{width:128px;background-image:url(icon.png)}");
+        view.js_runtime.mutations.push(match kind {
+            0 => DomMutation::SetScrollTop { node_id: node, value: 0, smooth: None },
+            1 => DomMutation::SetCookie { value: "test=1".into() },
+            _ => DomMutation::SetStyleProperty {
+                node_id: node as i64, property: "height".into(), value: "40px".into(),
+            },
+        });
+        view.relayout();
+        assert_eq!(rect(&view, "target").2, 128, "mutation case {kind}");
+        assert!(matches!(&view.resolved_style_ref(node).unwrap().background_image,
+            crate::style::BackgroundImageVal::Url(url) if url == "icon.png"));
+    }
+}
+
+#[test]
 fn absolute_inline_label_starts_after_icon_and_own_margin() {
     let mut view = WebView::new_headless(300, 180);
     view.set_html_no_js(r#"<style>body{margin:0}

@@ -5876,7 +5876,15 @@ impl WebView {
             | js::DomMutation::ReplaceChild { .. } | js::DomMutation::InsertBefore { .. }
             | js::DomMutation::SetInnerHTML { .. } | js::DomMutation::SetOuterHTML { .. }
         ));
-        let impact = self.classify_pending_mutations(dom);
+        // A stylesheet may have arrived in the same event batch as a
+        // scroll or paint-only script write. A mutation-local fast path
+        // would consume the layout request before CSS image discovery.
+        let sheets_changed = self.prepared_stylesheets.is_none() || self.inline_sheets_dirty;
+        let impact = if sheets_changed {
+            MutationImpact::LayoutRestyle
+        } else {
+            self.classify_pending_mutations(dom)
+        };
         let mut pending_mutations = self.js_runtime.mutations.clone();
         if impact == MutationImpact::None {
             let id_map = self.js_runtime.apply_mutations(dom);
@@ -5939,7 +5947,8 @@ impl WebView {
                     self.inline_sheets_dirty = true;
                     self.prepared_stylesheets = None;
                 }
-                self.do_layout_and_render(dom, Some(&pending_mutations));
+                let incremental = self.prepared_stylesheets.is_some() && !self.inline_sheets_dirty;
+                self.do_layout_and_render(dom, incremental.then_some(pending_mutations.as_slice()));
             }
             MutationImpact::Paint => {
                 if self.paint_script_frame(&pending_mutations) {
