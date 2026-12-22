@@ -83,6 +83,7 @@ impl Drop for XhrJob {
 // receives a validated request and a weak reference to its response slot.
 pub(super) enum Target {
     Xhr(JsValue),
+    Script { script: JsValue, ordered: bool },
     Fetch { promise: JsValue, signal: JsValue },
 }
 
@@ -90,6 +91,7 @@ impl Target {
     pub(super) fn complete(self, vm: &mut Vm, reply: Option<Reply>) -> JsValue {
         match self {
             Self::Xhr(xhr) => super::xhr::complete_on(vm, xhr, reply),
+            Self::Script { script, .. } => super::element::complete_external_script(vm, script, reply),
             Self::Fetch { promise, .. } => super::fetch::complete(vm, promise, reply),
         }
     }
@@ -131,9 +133,19 @@ impl Queue {
 
     pub(super) fn next(&self) -> Option<(Target, Option<Reply>)> {
         let mut pending = self.pending.borrow_mut();
-        let index = pending
-            .iter()
-            .position(|(_, slot)| slot.ready.load(Ordering::Acquire))?;
+        // Dynamic classic scripts with async=false may fetch concurrently,
+        // but only the first such script may execute. Other requests can
+        // still complete while it is outstanding.
+        let mut ordered_pending = false;
+        let index = pending.iter().position(|(target, slot)| {
+            if matches!(target, Target::Script { ordered: true, .. }) {
+                if ordered_pending {
+                    return false;
+                }
+                ordered_pending = true;
+            }
+            slot.ready.load(Ordering::Acquire)
+        })?;
         let (target, slot) = pending.remove(index);
         Some((target, slot.take()))
     }

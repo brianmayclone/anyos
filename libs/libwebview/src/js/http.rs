@@ -336,10 +336,6 @@ fn cors_allows(headers: &[(String, String)], expected: &str, include: bool) -> b
     }
 }
 
-pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<Reply> {
-    prepare_request(vm, options)?.run()
-}
-
 /// Only owned request data and transport functions may leave the JS thread.
 pub(super) enum Prepared {
     Simple {

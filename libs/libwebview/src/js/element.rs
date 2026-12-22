@@ -5373,14 +5373,26 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
             || attr("crossorigin").to_js_string()
                 .eq_ignore_ascii_case("use-credentials");
         script.delete_property("__freshScript");
+        let mut args = if requires_integrity || credentials || url.trim().is_empty() {
+            Vec::new()
+        } else {
+            alloc::vec![JsValue::String(url)]
+        };
+        // Start fetching at insertion. A slow script must not occupy the
+        // document worker while it waits for DNS, TLS or the response body.
+        if let Some(queue) = super::xhr_async::queue(vm) {
+            let ordered = matches!(script.get_property("async"), JsValue::Bool(false));
+            let target = super::xhr_async::Target::Script { script: script.clone(), ordered };
+            let request = args.first().and_then(|url| prepare_external_script(vm, url));
+            if queue.submit(target, request) {
+                return;
+            }
+            // Report saturation asynchronously without retrying on the VM.
+            args.clear();
+        }
         if let Some(bridge) = get_bridge(vm) {
             let id = bridge.next_timer_id;
             bridge.next_timer_id += 1;
-            let args = if requires_integrity || credentials || url.trim().is_empty() {
-                Vec::new()
-            } else {
-                alloc::vec![JsValue::String(url)]
-            };
             push_pending_timer(&mut bridge.timers, PendingTimer {
                 id,
                 callback: native_fn("__external_script", load_external_script),
@@ -5428,24 +5440,32 @@ fn execute_classic_script(vm: &mut Vm, script: &JsValue, text: &str) {
     }
 }
 
+fn prepare_external_script(vm: &mut Vm, url: &JsValue) -> Option<super::http::Prepared> {
+    // Use the full transport so MIME type and CORS are checked before execution.
+    get_bridge(vm)?.http_get.as_ref()?.request?;
+    let headers = JsValue::new_object();
+    headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
+    super::http::prepare_request(vm, super::http::RequestOptions {
+        needs_response_headers: true,
+        method: String::from("GET"),
+        url: url.to_js_string(),
+        headers: &headers,
+        body: Default::default(),
+        mode: "cors",
+        include_credentials: false,
+        allow_cache: false,
+    })
+}
+
 fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let script = vm.current_this.clone();
-    let source = args.first().and_then(|url| {
-        // Use the full transport so the MIME type and CORS policy can be
-        // checked before any response is submitted to the script engine.
-        get_bridge(vm)?.http_get.as_ref()?.request?;
-        let headers = JsValue::new_object();
-        headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
-        let reply = super::http::http_request(vm, super::http::RequestOptions {
-            needs_response_headers: true,
-            method: String::from("GET"),
-            url: url.to_js_string(),
-            headers: &headers,
-            body: Default::default(),
-            mode: "cors",
-            include_credentials: false,
-            allow_cache: false,
-        })?;
+    let reply = args.first().and_then(|url| prepare_external_script(vm, url)?.run());
+    complete_external_script(vm, script, reply)
+}
+
+pub(super) fn complete_external_script(vm: &mut Vm, script: JsValue, reply: Option<super::http::Reply>) -> JsValue {
+    let saved = core::mem::replace(&mut vm.current_this, script.clone());
+    let source = reply.and_then(|reply| {
         let response = reply.response;
         let (_, value) = response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type"))?;
         let mime = value.split(';').next()?.trim_ascii();
@@ -5465,6 +5485,7 @@ fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let evt = super::build_event_object(vm, event, &super::EventData::None, script.clone(), false, false);
     vm.current_this = script;
     dispatch_synthetic_event(vm, id, event, Some(evt));
+    vm.current_this = saved;
     JsValue::Undefined
 }
 
@@ -5749,6 +5770,67 @@ mod input_attribute_tests {
 #[cfg(all(test, feature = "host"))]
 mod external_script_tests {
     use crate::{html, js::{JsRuntime, ScriptRequest, ScriptResponse}};
+
+    #[test]
+    fn inserted_scripts_do_not_block_timers_and_respect_explicit_order() {
+        use crate::js::XhrJob;
+        use core::cell::RefCell;
+        std::thread_local! {
+            static WORK: RefCell<Vec<XhrJob>> = const { RefCell::new(Vec::new()) };
+        }
+        let mut dom = html::parse("<html><head></head><body></body></html>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |req| {
+            let code = if req.url.ends_with("one.js") {
+                "window.log += document.currentScript === one ? '1' : '?'"
+            } else if req.url.ends_with("two.js") {
+                "window.log += '2'"
+            } else {
+                "window.log += '3'"
+            };
+            let mime = if req.url.ends_with("bad.js") { "text/html" } else { "text/javascript" };
+            Some(ScriptResponse {
+                status: 200,
+                headers: vec![("Content-Type".into(), mime.into())],
+                body: code.into(),
+                ..Default::default()
+            })
+        });
+        rt.set_xhr_worker(|job| WORK.with(|q| q.borrow_mut().push(job)));
+        rt.execute_script_sources(&dom, url, &[String::from(r#"
+            window.log = "";
+            function attach(src, ordered) {
+                var s = document.createElement('script');
+                if (ordered) s.async = false;
+                s.src = src;
+                s.onload = function() { window.log += 'L' };
+                s.onerror = function() { window.log += 'E' };
+                document.head.appendChild(s);
+                return s;
+            }
+            var one = attach('/one.js', true);
+            attach('/two.js', true);
+            attach('/three.js', false);
+            attach('/bad.js', false);
+            setTimeout(() => window.log += 'T', 0);
+        "#)]);
+        rt.apply_mutations(&mut dom);
+        rt.tick_with_budget(&dom, 16, 10);
+        assert_eq!(rt.eval_with_dom("log", &dom).to_js_string(), "T");
+        let mut jobs = WORK.with(|q| core::mem::take(&mut *q.borrow_mut()));
+        assert_eq!(jobs.len(), 4);
+        jobs.remove(1).run();
+        jobs.remove(1).run();
+        rt.tick_with_budget(&dom, 16, 10);
+        assert_eq!(rt.eval_with_dom("log", &dom).to_js_string(), "T3L");
+        jobs.remove(0).run();
+        jobs.remove(0).run();
+        rt.tick_with_budget(&dom, 16, 10);
+        rt.tick_with_budget(&dom, 16, 10);
+        assert_eq!(rt.eval_with_dom("log", &dom).to_js_string(), "T3L1L2LE");
+        assert!(rt.eval_with_dom("document.currentScript === null", &dom).to_boolean());
+    }
 
     #[test]
     fn connected_scripts_start_when_their_first_source_is_set() {
