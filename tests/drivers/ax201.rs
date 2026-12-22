@@ -385,6 +385,14 @@ fn api77_scan_respects_board_and_mcc_checks_completion_and_wraps() {
             },
         )
         .unwrap();
+    assert_eq!(bus.command(&rx, 0x9b, 8), [1, 0, 0, 0, 0x15, 0, 0, 0]);
+    bus.ack(&rx, 0x9b, &[]);
+    rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+    assert_eq!(bus.wire(&rx, 1, 8, 2, 0), [4, 0, 0, 0, 0xf4, 1, 0, 0]);
+    let sequence = u16::from(bus.write - 1);
+    bus.reply(&rx, 1, 2, sequence, &[]);
+    rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+    assert!(rings.begin(&mut bus).is_err());
     assert_eq!(
         bus.command(&rx, 12, 12),
         [0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0]
@@ -510,7 +518,7 @@ fn loss_before_descriptor_or_doorbell_aborts_without_publication() {
 }
 
 #[test]
-fn station_candidate_requires_both_active_profiles_and_expires_on_chub() {
+fn station_candidate_follows_active_flags_and_confirms_proposed_country() {
     for case in 0..10 {
         let live = Cell::new(0);
         let mut ctx = scanner_context(&live, true);
@@ -555,19 +563,82 @@ fn station_candidate_requires_both_active_profiles_and_expires_on_chub() {
         }
         bus.reply(&rx, 15, 0, 0x8000, &end);
         rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
-        assert_eq!(rings.active_candidate(6), case == 0);
+        // Country name, source and factory bitmap do not matter, only the
+        // current channel flags and a known station address do.
+        let usable = !matches!(case, 2 | 6..=8);
+        if case == 9 {
+            assert_eq!(&bus.command(&rx, 0xc8, 28)[..4], &[0, 0, 0, 0]);
+            assert!(!rings.active_candidate(6));
+            bus.ack(&rx, 0xc8, &profile);
+            rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        }
+        assert_eq!(rings.active_candidate(6), usable);
         for ch in [0, 1, 12, 36, 255] {
             assert!(!rings.active_candidate(ch))
         }
-        bus.reply(&rx, 0xc9, 0, 0x8000, &[0; 4]);
+        // A beacon taught the firmware its location. The host confirms
+        // exactly that country and applies the returned channels.
+        bus.reply(&rx, 0xc9, 0, 0x8000, b"ED\x05\0");
         rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
-        assert!(!rings.active_candidate(6));
+        assert_eq!(&bus.command(&rx, 0xc8, 28)[..4], b"ED\x05\0");
+        profile[40..44].copy_from_slice(&0x101u32.to_le_bytes());
+        // A malformed answer must not replace the profile in force.
+        let answer: &[u8] = if case == 0 { &profile[..19] } else { &profile };
+        bus.ack(&rx, 0xc8, answer);
+        let sent = bus.write;
+        rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        assert_eq!(rings.active_candidate(6), case == 0);
+        assert!(!rings.busy());
+        assert_eq!(bus.write, sent);
     }
 }
 
 #[test]
+fn radio_without_location_awareness_uses_factory_channels() {
+    let live = Cell::new(0);
+    let mut ctx = scanner_context(&live, false);
+    let mut prefix = [0; 28];
+    prefix[8] = 3;
+    prefix[24] = 51;
+    ctx.quz.as_mut().unwrap().channels =
+        scan::Channels::nvm(&prefix, |i| if i == 5 { 0x109 } else { 0x101 });
+    let rx = ctx.receiver().unwrap();
+    let mut bus = Scanner::default();
+    let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+    rings.station(Some([2, 0, 0, 0, 0, 1]));
+    rings.begin(&mut bus).unwrap();
+    bus.ack(&rx, 13, &[]);
+    let mut end = [0u8; 16];
+    end[6] = 1;
+    bus.reply(&rx, 15, 0, 0x8000, &end);
+    rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+    assert!(rings.active_candidate(6) && !rings.active_candidate(5));
+}
+
+#[test]
+fn only_clean_stops_are_restarted() {
+    assert!(restartable("AX201 TX timeout"));
+    assert!(restartable("AX201 firmware fault or blocked during scan"));
+    for fatal in [
+        scan::LOST,
+        "AX201 lost ownership, DMA pages quarantined",
+        "Intel WLAN DMA stop unconfirmed, pages quarantined",
+        "AX201 thermal shutdown",
+    ] {
+        assert!(!restartable(fatal));
+    }
+}
+
+fn board() -> client::Board {
+    let mut raw = [42u8; 59];
+    raw[10] = 2;
+    raw[11..].iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
+    client::Board::from_acpi(&raw)
+}
+
+#[test]
 fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
-    run_station(&[130], &[], 0, 0..19);
+    run_station(&[130], &[], 0, 0..24);
 }
 
 #[test]
@@ -650,7 +721,7 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
         let before = bus.write;
         let info = Info {
             version: 1,
-            tx: 1,
+            tx: u32::from(case != 2),
             rx: 3,
             channels: 51,
         };
@@ -659,7 +730,11 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
         let result = rings.prepare_station(
             &mut bus,
             info,
-            if case == 2 { [0; 10] } else { [42; 10] },
+            if case == 19 {
+                Default::default()
+            } else {
+                board()
+            },
             peer,
             6,
             if case == 3 { b"xx" } else { b"ap" },
@@ -674,18 +749,25 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
         for (i, (cmd, n, group, version)) in [
             (0x98, 4, 1, 0),
             (0x9f, 44, 1, 0),
+            (5, 72, 4, 0),
             (8, 32, 1, 0),
             (8, 32, 5, 2),
             (0x28, 148, 1, 0),
             (0x2b, 28, 1, 0),
             (0x18, 48, 1, 0),
             (4, 20, 4, 0),
+            (0xa9, 40, 1, 0),
             (0x1d, 24, 1, 0),
             (0x1d, 24, 1, 0),
+            (5, 24, 3, 0),
         ]
         .into_iter()
         .enumerate()
         {
+            // A platform without WRDS sends no power commands at all.
+            if case == 19 && matches!(i, 1 | 2) {
+                continue;
+            }
             let bytes = bus.wire(&rx, cmd, n, group, version);
             match i {
                 0 => assert_eq!(bytes, [1, 0, 0, 0]),
@@ -693,41 +775,56 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
                     assert_eq!(bytes[0], 2);
                     assert_eq!(&bytes[16..36], &[42, 0].repeat(10))
                 }
-                2 => assert_eq!(&bytes[8..13], &[6, 0, 0, 0, 1]),
-                3 => assert_eq!(&bytes[4..6], &[6, 40]),
-                4 => {
+                2 => {
+                    assert_eq!(&bytes[..12], &[0, 0, 0, 0, 0, 0, 1, 2, 3, 0, 4, 5]);
+                    assert_eq!(&bytes[64..], &[45, 0, 46, 47, 1, 0, 0, 0]);
+                }
+                3 => assert_eq!(&bytes[8..13], &[6, 0, 0, 0, 1]),
+                4 => assert_eq!(&bytes[4..6], &[6, 40]),
+                5 => {
                     assert_eq!(&bytes[16..22], &local);
                     assert_eq!(&bytes[24..30], &peer);
                     assert_eq!(bytes[116], 100);
                     assert_eq!(bytes[124], 200)
                 }
-                5 => assert_eq!(&bytes[12..20], &[255; 8]),
-                6 => assert_eq!(&bytes[8..14], &peer),
-                7 => assert_eq!(bytes, [0; 20]),
-                8 | 9 => assert_eq!(bytes[1], if i == 8 { 15 } else { 0 }),
+                6 => assert_eq!(&bytes[12..20], &[255; 8]),
+                7 => assert_eq!(&bytes[8..14], &peer),
+                8 => assert_eq!(bytes, [0; 20]),
+                9 => assert_eq!(&bytes[4..8], &[0, 0, 25, 0]),
+                10 | 11 => assert_eq!(bytes[1], if i == 10 { 15 } else { 0 }),
+                12 => {
+                    assert_eq!(bytes[..16], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 110, 3, 0, 0])
+                }
                 _ => unreachable!(),
             }
-            let err = case <= 10 && case == i + 4 || case == 11 && i == 3 || case == 12 && i == 5;
-            let status = if case <= 10 && case == i + 4 {
+            // The regional reply only names the profile in use.
+            let rejected = match case {
+                4 | 5 => i == case - 4,
+                6..=10 => i == case - 3,
+                _ => false,
+            };
+            let err = rejected || case == 11 && i == 4;
+            let status = if rejected {
                 2
             } else {
-                u8::from(i == 6)
+                u8::from(matches!(i, 2 | 7))
             };
             let index = bus.write;
-            let response = if i >= 8 {
-                vec![i as u8, 0, 0, 0, 255, 0, 0, 0]
+            let response = if matches!(i, 10 | 11) {
+                vec![i as u8 - 2, 0, 1, 0, 255, 0, 0, 0]
             } else {
                 vec![status, 0, 0, 0]
             };
             bus.reply(
                 &rx,
                 cmd,
-                if case == 11 && i == 3 { 1 } else { group },
+                if case == 11 && i == 4 { 1 } else { group },
                 u16::from(index - 1),
                 &response,
             );
+            // A country hint during setup waits until the link is settled.
             if case == 12 && i == 5 {
-                bus.reply(&rx, 0xc9, 0, 0x8000, &[0; 4])
+                bus.reply(&rx, 0xc9, 0, 0x8000, b"ED\x05\0")
             }
             let pumped = rings.pump(&mut bus, |_, _, _| panic!());
             if err {
@@ -737,8 +834,32 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             }
             pumped.unwrap();
         }
-        if case == 0 || case >= 13 {
+        if case == 0 || case >= 12 {
+            // Nothing may be sent before the radio dwells on the channel.
+            assert!(rings.busy());
+            assert!(rings.transmit(&mut bus, &[0xb0; 30]).is_err());
+            let mut event = [0u8; 16];
+            event[4] = u8::from(case != 20);
+            event[8] = 1;
+            bus.reply(&rx, 0xfb, 3, 0x8000, &event);
+            let opened = rings.pump(&mut bus, |_, _, _| panic!());
+            if case == 20 {
+                assert_eq!(opened, Err("AX201 no airtime for association"));
+                continue;
+            }
+            opened.unwrap();
+            assert_eq!(rings.link_lost(), None);
             assert!(!rings.busy());
+            if case == 21 {
+                event[8] = 0;
+                bus.reply(&rx, 0xfb, 3, 0x8000, &event);
+                rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+                assert_eq!(
+                    rings.link_lost(),
+                    Some("AX201 association window expired")
+                );
+                continue;
+            }
             assert!(rings.begin(&mut bus).is_err());
             use crate::wifi::{
                 open_station::{Event, Station},
@@ -787,13 +908,30 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             if case == 18 {
                 ack[40] = 2
             }
+            if case == 22 {
+                ack[40] = 0x83
+            }
             bus.reply(&rx, 0x1c, 0, 0x8000, &ack);
             let result = rings.pump(&mut bus, |_, _, _| panic!());
-            if case >= 16 {
+            if matches!(case, 16 | 17) {
                 assert!(result.is_err());
                 continue;
             }
             result.unwrap();
+            // A frame lost on the air leaves the queue usable for a retry.
+            assert_eq!(rings.delivered(), Some(case != 22));
+            assert_eq!(rings.delivered(), None);
+            if case == 22 {
+                rings.transmit(&mut bus, &auth).unwrap();
+                assert_eq!(bus.txwrite, Some((8 << 16) | 1));
+                ack[40] = 1;
+                ack[44] = 1;
+                bus.reply(&rx, 0x1c, 0, 0x8000, &ack);
+                rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+                assert_eq!(rings.delivered(), Some(true));
+                continue;
+            }
+            ack[40] = 1;
             let mut response = [0u8; 48 + 30];
             response[0] = 30;
             response[12] = 3;
@@ -837,7 +975,33 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             );
             bus.ack(&rx, 0x28, &[]);
             rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+            if case == 12 {
+                // The hint from setup is confirmed now, in order.
+                assert_eq!(&bus.command(&rx, 0xc8, 28)[..3], b"ED\x05");
+                bus.ack(&rx, 0xc8, &profile);
+                rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+            }
             assert!(rings.transmit(&mut bus, &auth).is_err());
+            // The window closes once the MAC is associated. Later hints from
+            // beacons are ignored, and short beacon gaps are tolerated.
+            let sent = bus.write;
+            let mut event = [0u8; 16];
+            event[4] = 1;
+            bus.reply(&rx, 0xfb, 3, 0x8000, &event);
+            bus.reply(&rx, 0xc9, 0, 0x8000, b"SU\x05\0");
+            let mut gap = [0u8; 20];
+            gap[8] = 16;
+            bus.reply(&rx, 0xa2, 0, 0x8000, &gap);
+            rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+            assert_eq!(rings.link_lost(), None);
+            assert_eq!(bus.write, sent);
+            if case == 23 {
+                gap[8] = 17;
+                bus.reply(&rx, 0xa2, 0, 0x8000, &gap);
+                rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+                assert_eq!(rings.link_lost(), Some("AX201 beacons lost"));
+                continue;
+            }
             // Neither a neighbour on our channel nor another BSSID
             // sharing the transmitter may reach the link-loss handler.
             let mut foreign = mpdu.clone();

@@ -22,6 +22,12 @@ const REQUEST: u8 = 0x0d;
 const COMPLETE: u8 = 0x0f;
 const MCC: u8 = 0xc8;
 const MPDU: u8 = 0xc1;
+const MISSED: u8 = 0xa2;
+const SESSION: u8 = 0x05; // MAC_CONF_GROUP
+const SESSION_EVENT: u8 = 0xfb;
+const FROM_WIFI: u8 = 5; // MCC_SOURCE_WIFI
+// IWL_MVM_MISSED_BEACONS_THRESHOLD_LONG
+const MISSED_LIMIT: u32 = 16;
 const SIZE: usize = 8 + 36 + (4 + 67 * 8) + 12 + (5 * 4 + 512 + 4 + 20 * 34 + 8 * 4 + 16 * 6);
 const _: () = assert!(SIZE == 1940);
 const BEGIN: usize = 256; // The first three 64-byte TBs belong to initialization.
@@ -91,7 +97,9 @@ impl Channels {
             // With location-aware regulation channel validity comes from the
             // current firmware regulatory profile, not the factory bitmap.
             let flags = channel(idx as usize);
-            if active20(ch, flags) {
+            // The factory bitmap may leave channels closed that the
+            // location-aware profile opens later.
+            if profile.lar || active20(ch, flags) {
                 profile.factory_active |= 1 << i;
             }
             if profile.lar || flags & 0x101 == 0x101 {
@@ -102,8 +110,7 @@ impl Channels {
     }
 
     fn current(&mut self, reply: &[u8]) -> Result<()> {
-        self.current_active = 0;
-        if reply.len() < 20 || word(reply, 0) > 1 {
+        if reply.len() < 20 {
             return Err("AX201 current regulatory profile unavailable");
         }
         let n = word(reply, 16) as usize;
@@ -111,15 +118,14 @@ impl Channels {
             return Err("AX201 malformed regulatory profile");
         }
         self.eligible = 0;
-        // MCC_UPDATE v5. A world/default or uninitialized domain is
-        // adequate for listening only. Recheck on every profile response.
-        let local = reply[4..6].iter().all(u8::is_ascii_uppercase)
-            && &reply[4..6] != b"ZZ"
-            && matches!(reply[12], 1..=5 | 9);
+        self.current_active = 0;
+        // MCC_UPDATE v5. The per-channel flags are authoritative in every
+        // domain. The world profile marks channels it only permits for
+        // listening as inactive, so no country name check is needed.
         for (i, &(idx, ch)) in CHANNELS.iter().enumerate() {
             if (idx as usize) < n && word(reply, 20 + idx as usize * 4) & 0x101 == 0x101 {
                 self.eligible |= self.sku & (1 << i);
-                if local && active20(ch, word(reply, 20 + idx as usize * 4)) {
+                if active20(ch, word(reply, 20 + idx as usize * 4)) {
                     self.current_active |= self.factory_active & self.sku & (1 << i);
                 }
             }
@@ -237,6 +243,16 @@ pub(super) fn permitted(security: libwifi::WifiSecurity, mpdu: &[u8]) -> bool {
     }
 }
 
+/// Airtime the firmware reserves on the channel of an unassociated station.
+/// Without it nothing keeps the radio tuned to the AP between two frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Window {
+    Closed,
+    Requested,
+    Open,
+    Failed,
+}
+
 /// Raw DMA pointers are derived before boot. This object cannot outlive
 /// the receiver, is never shared, and is dropped before stop-master.
 pub(crate) struct Transport<'a> {
@@ -249,7 +265,16 @@ pub(crate) struct Transport<'a> {
     pending: [usize; 8],
     addresses: [u64; POSTED],
     cmd: u8,
-    outstanding: Option<(u8, u8)>,
+    outstanding: Option<(u8, u8, u8)>,
+    // Startup commands ahead of the first scan, then the antenna masks.
+    startup: Option<(u8, [u8; 12])>,
+    // Scan once the current regulatory profile has been read.
+    scan_next: bool,
+    // Regulatory change announced by the firmware and not yet confirmed.
+    country: Option<[u8; 3]>,
+    window: Window,
+    missed: u32,
+    delivered: Option<bool>,
     candidate: Option<Target>,
     advertisement: alloc::vec::Vec<u8>,
     selected: Option<[u8; 6]>,
@@ -278,6 +303,12 @@ impl<'a> Transport<'a> {
             addresses: core::array::from_fn(|i| ctx.pins[DATA + i].address()),
             cmd: 3,
             outstanding: None,
+            startup: None,
+            scan_next: false,
+            country: None,
+            window: Window::Closed,
+            missed: 0,
+            delivered: None,
             candidate: None,
             advertisement: alloc::vec::Vec::new(),
             selected: None,
@@ -391,7 +422,7 @@ impl<'a> Transport<'a> {
         fence(Ordering::Release);
         owned(bus)?;
         self.cmd = self.cmd.wrapping_add(1);
-        self.outstanding = Some((id, sequence));
+        self.outstanding = Some((id, group, sequence));
         bus.write(0x460, u32::from(self.cmd));
         Ok(())
     }
@@ -400,7 +431,26 @@ impl<'a> Transport<'a> {
         let mut config = [0u8; 12];
         put(&mut config, 4, info.tx);
         put(&mut config, 8, info.rx);
-        self.send(bus, CFG, &config)
+        self.startup = Some((0, config));
+        self.advance_startup(bus)
+    }
+    fn advance_startup(&mut self, bus: &mut impl Bus) -> Result<()> {
+        let Some((step, config)) = self.startup else {
+            return Ok(());
+        };
+        match step {
+            // BT_CONFIG v6: BT_COEX_NW with SYNC2SCO, MPLUT and
+            // HIGH_BAND_RET. Bluetooth shares both antennas.
+            0 => self.submit(bus, 0x9b, 1, 0, &[1, 0, 0, 0, 0x15, 0, 0, 0]),
+            // SOC_CONFIGURATION v2 for iwl_qu_trans_cfg: integrated,
+            // 200 us LTR delay, 500 us crystal latency.
+            1 => self.submit(bus, 1, 2, 0, &[4, 0, 0, 0, 0xf4, 1, 0, 0]),
+            2 => self.send(bus, CFG, &config),
+            _ => {
+                self.startup = None;
+                Ok(())
+            }
+        }
     }
     pub(crate) fn begin(&mut self, bus: &mut impl Bus) -> Result<()> {
         self.rescan(bus, None)
@@ -418,9 +468,12 @@ impl<'a> Transport<'a> {
             // MCC_SOURCE_GET_CURRENT: never impose a country on firmware.
             let mut query = [0u8; 28];
             query[..3].copy_from_slice(b"ZZ\x10");
-            self.send(bus, MCC, &query)
+            self.send(bus, MCC, &query)?;
+            self.scan_next = true;
+            Ok(())
         } else {
             self.channels.eligible = self.channels.sku;
+            self.channels.current_active = self.channels.factory_active & self.channels.sku;
             self.start(bus)
         }
     }
@@ -433,7 +486,11 @@ impl<'a> Transport<'a> {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.outstanding.is_some() || self.scanning || self.setup.is_some() || self.queues.busy()
+        self.outstanding.is_some()
+            || self.scanning
+            || self.setup.is_some()
+            || self.startup.is_some()
+            || self.queues.busy()
     }
     pub(crate) fn pump(
         &mut self,
@@ -480,17 +537,30 @@ impl<'a> Transport<'a> {
             let seq = u16::from_le_bytes([header[6], header[7]]);
             let id_group = (header[4], header[5]);
             if matches!(id_group, (0x1c, 0 | 1)) && self.bound.is_some() {
-                self.queues.complete(data)?;
+                self.delivered = Some(self.queues.complete(data)?);
             } else if seq & 0x8000 != 0 {
                 match id_group {
-                    // MCC_CHUB_UPDATE supersedes the last channel map.
-                    // Keep the passive sweep but require a new GET_CURRENT
-                    // before considering any station operation.
-                    (0xc9, 0 | 1) => {
-                        self.channels.current_active = 0;
-                        if self.setup.is_some() || self.bound.is_some() {
-                            return Err("AX201 regulatory profile changed during association");
+                    // MCC_CHUB_UPDATE proposes a country. It only takes
+                    // effect once the host confirms it with MCC_UPDATE.
+                    // An associated station ignores hints from beacons.
+                    (0xc9, 0 | 1) if data.len() >= 4 => {
+                        if !(self.associated && data[2] == FROM_WIFI) {
+                            self.country = Some([data[0], data[1], data[2]]);
                         }
+                    }
+                    (SESSION_EVENT, 3) if data.len() == 16 && word(data, 0) == 0 => {
+                        self.window = match (word(data, 4), word(data, 8)) {
+                            (1, 1) => Window::Open,
+                            (_, 1) | (0, _) => Window::Failed,
+                            _ => Window::Closed,
+                        };
+                        if self.setup.as_ref().is_some_and(|(_, step)| *step == OPENING) {
+                            advance = true
+                        }
+                    }
+                    // Consecutive count, reset whenever a beacon arrives.
+                    (MISSED, 0 | 1) if data.len() >= 12 && word(data, 0) == 0 => {
+                        self.missed = word(data, 8)
                     }
                     (0xfe, 4) => return Err("AX201 thermal shutdown"),
                     (MPDU, 0) if self.bound.is_some() => {
@@ -539,27 +609,31 @@ impl<'a> Transport<'a> {
                     _ => {}
                 }
             } else {
-                let Some((command, index)) = self.outstanding.take() else {
+                let Some((command, group, index)) = self.outstanding.take() else {
                     return Err("AX201 unexpected scan reply");
                 };
-                let group_ok = if self.setup.as_ref().is_some_and(|(_, step)| *step == 7) {
-                    header[5] == 4
-                } else if self.setup.as_ref().is_some_and(|(_, step)| *step == 3) {
-                    header[5] == 5
-                } else {
-                    header[5] <= 1
-                };
+                // Legacy commands may be answered in either legacy group.
+                let group_ok = header[5] == group || group == 1 && header[5] == 0;
                 if seq != u16::from(index) || header[4] != command || !group_ok {
                     return Err("AX201 unmatched scan reply");
                 }
-                if let Some((_, step)) = &mut self.setup {
+                if let Some((step, _)) = &mut self.startup {
+                    if !data.is_empty() && data != [0; 4] {
+                        return Err("AX201 startup command rejected");
+                    }
+                    *step += 1;
+                    advance = true;
+                } else if let Some((_, step)) = &mut self.setup {
                     let ok = match *step {
-                        8 | 9 => {
-                            self.queues.assign(*step == 9, data)?;
+                        QUEUE_MANAGEMENT | QUEUE_DATA => {
+                            self.queues.assign(*step == QUEUE_DATA, data)?;
                             true
                         }
-                        5 => data == [0; 4],       // BINDING_CONTEXT response
-                        6 => data == [1, 0, 0, 0], // ADD_STA_SUCCESS
+                        BINDING => data == [0; 4],
+                        // ADD_STA_SUCCESS, upper bits describe aggregation
+                        STATION => data.len() == 4 && data[0] == 1,
+                        // The regional reply may name the selected profile.
+                        REGIONAL => data.len() <= 4,
                         _ => data.is_empty() || data == [0; 4],
                     };
                     if !ok {
@@ -573,8 +647,16 @@ impl<'a> Transport<'a> {
                     }
                     self.associated = true;
                 } else if command == MCC {
-                    self.channels.current(data)?;
-                    start = true
+                    if core::mem::take(&mut self.scan_next) {
+                        self.channels.current(data)?;
+                        start = true
+                    } else {
+                        // Keep the profile in force if the new one is bad.
+                        let mut next = self.channels;
+                        if next.current(data).is_ok() {
+                            self.channels = next
+                        }
+                    }
                 } else if !data.is_empty() && data != [0; 4] {
                     return Err("AX201 scan command rejected");
                 }
@@ -584,14 +666,40 @@ impl<'a> Transport<'a> {
         if self.done && self.outstanding.is_none() {
             self.scanning = false
         }
-        if advance {
-            self.advance_station(bus)?;
+        if advance && self.outstanding.is_none() {
+            if self.startup.is_some() {
+                self.advance_startup(bus)?;
+            } else {
+                self.advance_station(bus)?;
+            }
         } else if start {
             self.start(bus)?
+        }
+        // Confirm a proposed country between other commands. An association
+        // in progress finishes on the profile it was started with.
+        if self.channels.lar
+            && self.outstanding.is_none()
+            && self.startup.is_none()
+            && self.setup.is_none()
+            && (self.bound.is_none() || self.associated)
+        {
+            if let Some(country) = self.country.take() {
+                let mut update = [0u8; 28];
+                update[..3].copy_from_slice(&country);
+                self.send(bus, MCC, &update)?;
+            }
         }
         Ok(())
     }
 }
+
+// Order of the station setup commands. Each one waits for its reply.
+const REGIONAL: u8 = 2;
+const BINDING: u8 = 6;
+const STATION: u8 = 7;
+const QUEUE_MANAGEMENT: u8 = 10;
+const QUEUE_DATA: u8 = 11;
+const OPENING: u8 = 13;
 
 // A directed selection always requires a fresh *passive* scan. No hidden
 // SSID probes, cross-channel BSS reuse or fallback from protected to open.
@@ -612,7 +720,7 @@ impl Transport<'_> {
         &mut self,
         bus: &mut impl Bus,
         info: Info,
-        limits: [u8; 10],
+        board: super::client::Board,
         peer: [u8; 6],
         ch: u8,
         name: &[u8],
@@ -635,32 +743,56 @@ impl Transport<'_> {
             .ok_or("AX201 selected AP no longer matches")?;
         let local = self.station.ok_or("AX201 missing station address")?;
         self.chain = info.tx & info.tx.wrapping_neg();
-        self.setup = Some((Config::new(info, limits, local, target)?, 0));
+        self.setup = Some((Config::new(info, board, local, target)?, 0));
         self.advance_station(bus)
     }
 
     fn advance_station(&mut self, bus: &mut impl Bus) -> Result<()> {
-        let (cfg, step) = self.setup.as_ref().ok_or("AX201 no pending setup")?;
-        let (id, group, version, data): (u8, u8, u8, &[u8]) = match step {
+        let (cfg, step) = self.setup.as_mut().ok_or("AX201 no pending setup")?;
+        if *step == 1 && cfg.power.is_none() {
+            *step = REGIONAL
+        }
+        if *step == REGIONAL && cfg.regional.is_none() {
+            *step = REGIONAL + 1
+        }
+        let (id, group, version, data): (u8, u8, u8, &[u8]) = match *step {
             0 => (0x98, 1, 0, &cfg.antenna),
-            1 => (0x9f, 1, 0, &cfg.power),
-            2 => (0x08, 1, 0, &cfg.phy),
-            3 => (0x08, 5, 2, &cfg.rlc),
-            4 => (0x28, 1, 0, &cfg.mac),
-            5 => (0x2b, 1, 0, &cfg.binding),
-            6 => (0x18, 1, 0, &cfg.station),
+            1 => (0x9f, 1, 0, cfg.power.as_ref().ok_or("AX201 missing limits")?),
+            REGIONAL => (5, 4, 0, cfg.regional.as_ref().ok_or("AX201 missing offsets")?),
+            3 => (0x08, 1, 0, &cfg.phy),
+            4 => (0x08, 5, 2, &cfg.rlc),
+            5 => (0x28, 1, 0, &cfg.mac),
+            BINDING => (0x2b, 1, 0, &cfg.binding),
+            STATION => (0x18, 1, 0, &cfg.station),
             // Enable the firmware thermal cutoff before admitting traffic.
-            7 => (4, 4, 0, &[0; 20]),
-            8 | 9 => {
+            8 => (4, 4, 0, &[0; 20]),
+            9 => (0xa9, 1, 0, &cfg.keepalive),
+            QUEUE_MANAGEMENT | QUEUE_DATA => {
                 let queue = self
                     .receiver
                     .tx
                     .as_ref()
                     .ok_or("AX201 no queue memory")?
-                    .request(*step == 9);
+                    .request(*step == QUEUE_DATA);
                 return self.submit(bus, 0x1d, 1, 0, &queue);
             }
-            10 => {
+            // SESSION_PROTECTION v1 for MAC 0: add, CONF_ASSOC, 900 ms. The
+            // firmware drops it as soon as the MAC becomes associated.
+            12 => {
+                let mut request = [0u8; 24];
+                put(&mut request, 4, 1);
+                put(&mut request, 12, 878);
+                // The start notification may overtake the command reply.
+                self.window = Window::Requested;
+                return self.submit(bus, SESSION, 3, 0, &request);
+            }
+            OPENING => {
+                match self.window {
+                    Window::Requested => return Ok(()),
+                    Window::Open => {}
+                    _ => return Err("AX201 no airtime for association"),
+                }
+                self.missed = 0;
                 self.bound = Some(
                     self.candidate
                         .as_ref()
@@ -690,6 +822,25 @@ impl Transport<'_> {
             .ok_or("AX201 missing AP")?
             .mac(self.station.ok_or("AX201 missing MAC")?, Some(aid))?;
         self.submit(bus, 0x28, 1, 0, &cfg)
+    }
+    /// Outcome of the last submitted frame, reported once.
+    pub(crate) fn delivered(&mut self) -> Option<bool> {
+        self.delivered.take()
+    }
+    /// Reason why a bound station can no longer use its link. An associated
+    /// MAC does not forward beacons, the firmware counts missing ones.
+    pub(crate) fn link_lost(&self) -> Option<&'static str> {
+        let channel = self.bound?;
+        let joining = matches!(self.outstanding, Some((0x28, _, _)));
+        if !self.associated {
+            return (!joining && self.window != Window::Open)
+                .then_some("AX201 association window expired");
+        }
+        if self.missed > MISSED_LIMIT {
+            return Some("AX201 beacons lost");
+        }
+        (self.channels.current_active & (1 << (channel - 1)) == 0)
+            .then_some("AX201 channel no longer permitted")
     }
     pub(crate) fn transmit(&mut self, bus: &mut impl Bus, mpdu: &[u8]) -> Result<()> {
         let channel = self.bound.ok_or("AX201 unbound")?;

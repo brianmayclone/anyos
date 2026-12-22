@@ -725,12 +725,12 @@ PCI candidates and simulated DMA checks only. Physical link and board compatibil
 <a id="driver-net-ax201"></a>
 ### Intel Wi-Fi 6 AX201
 
-Opt-in client test for subsystem 8086:0074 with board and firmware checks. Channels 1–11, open and WPA2-Personal. Simulated station traffic only, no confirmed hardware connection.
+Opt-in client test for subsystem 8086:0074 with board and firmware checks. Channels 1–11, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.
 
 - **Models** `AX201`, `QuZ HR2`, `8086:0074`
 - **Device IDs** `8086:02F0`
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
 
 <a id="driver-net-ac9260"></a>
 ### Intel Wireless-AC 9260

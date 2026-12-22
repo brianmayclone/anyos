@@ -45,6 +45,36 @@ exercised scanning, WPA2 selection, masked input, joining and
 disconnecting. The connected label reflects link state. Verify an IP
 lease and actual network traffic separately on physical hardware.
 
+### Station sequence on AX201
+
+The command versions and capability bits come from the packaged API 77
+image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
+
+- Startup configures Bluetooth coexistence and the crystal latency of the
+  integrated controller before the first scan.
+- The channel flags of the current regulatory profile decide where the
+  station may transmit. A country proposed by the firmware is confirmed
+  with MCC_UPDATE. An associated station ignores hints from beacons.
+- An enabled ACPI WRDS profile sets the per-chain limits. A valid WGDS
+  table adds the regional offsets. Without an enabled WRDS profile the
+  radio keeps the limits from its own NVM. EWRD, PPAG and WTAS are not
+  applied: they select alternative profiles, raise the antenna gain or
+  relax the static limit. A malformed WRDS table still blocks transmission.
+- SESSION_PROTECTION reserves 900 ms on the channel of the access point.
+  Authentication starts only after the firmware reports that the window
+  is open.
+- A frame without acknowledgement no longer stops the radio. Handshake
+  frames are sent up to three more times, data is left to upper layers.
+  The link ends after 48 consecutive losses.
+- An associated MAC does not forward beacons. The driver uses the
+  missed-beacon notification and disconnects after more than 16 in a row.
+- After a cleanly stopped fault the worker reloads the firmware, at most
+  three times in quick succession. It never repeats a join on its own.
+  Lost ownership, thermal shutdown and unconfirmed DMA stops stay final.
+
+The boot menu entries are a temporary test switch. Issue #23 stays open
+until the radio starts during a normal boot without any menu selection.
+
 ## Default boot sequence
 
 1. Check the PCI network function, subsystem, revision, conventional

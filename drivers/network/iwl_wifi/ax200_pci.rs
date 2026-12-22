@@ -22,17 +22,17 @@ extern "C" {
 
 // Only the integrated device directly below segment 0, bus 0 can use
 // this profile. The AML worker publishes a copy once during late boot.
-pub(super) fn board(radio: &Radio) -> Result<[u8; 10]> {
+pub(super) fn board(radio: &Radio) -> Result<ax200::client::Board> {
     let (b, d, f) = radio.location;
     if b != 0 || !radio.candidate.quz_0074() {
         return Err("AX201 TX requires matching integrated board");
     }
-    let mut limits = [0; 10];
+    let mut limits = [0; 59];
     match unsafe { anyos_quz_limits(d, f, limits.as_mut_ptr(), limits.len()) } {
-        3 if limits.iter().all(|&v| v != 0 && v != u8::MAX) => Ok(limits),
-        2 => Err("AX201 TX needs additional ACPI radio policy"),
+        3 => Ok(ax200::client::Board::from_acpi(&limits)),
+        4 => Ok(ax200::client::Board::default()),
         0 => Err("AX201 TX board policy not available"),
-        _ => Err("AX201 TX requires valid enabled ACPI WRDS limits"),
+        _ => Err("AX201 TX found malformed ACPI WRDS limits"),
     }
 }
 
@@ -220,12 +220,30 @@ extern "C" fn worker() {
 fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
     let radio = work.bus.radio;
     let client = work.bus.client;
+    let mut faults = 0;
     loop {
         if !domain.idle() {
             return Err("AX201 DMA remapping enabled before startup");
         }
-        if execute(work)?.is_none() || !client {
-            return Ok(());
+        let started = pit::elapsed_100ns();
+        match execute(work) {
+            Ok(None) => return Ok(()),
+            Ok(Some(_)) if !client => return Ok(()),
+            Ok(Some(_)) => faults = 0,
+            // A cleanly stopped adapter may be started again. Quarantined
+            // DMA pages, lost ownership and thermal cutoff stay final.
+            Err(why) if client && ax200::restartable(why) => {
+                if pit::elapsed_100ns().wrapping_sub(started) > 600_000_000 {
+                    faults = 0;
+                }
+                faults += 1;
+                super::failure(why);
+                crate::serial_println!("Intel AX201: firmware session ended: {}", why);
+                if faults > 3 {
+                    return Err(why);
+                }
+            }
+            Err(why) => return Err(why),
         }
         super::phase(radio.location, 1);
         if crate::net::wifi::available() {

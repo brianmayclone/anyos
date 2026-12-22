@@ -172,9 +172,32 @@ impl Target {
     }
 }
 
+/// Platform transmit policy copied out of ACPI. Without a profile the
+/// firmware keeps the limits from its own NVM and regulatory database.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(in super::super) struct Board {
+    pub chains: Option<[u8; 10]>,
+    /// Table revision word followed by eight profiles of two bands.
+    pub regional: Option<(u32, [u8; 48])>,
+}
+impl Board {
+    pub fn from_acpi(raw: &[u8; 59]) -> Self {
+        let mut chains = [0; 10];
+        chains.copy_from_slice(&raw[..10]);
+        let mut table = [0; 48];
+        table.copy_from_slice(&raw[11..]);
+        Self {
+            chains: Some(chains),
+            regional: (raw[10] != 0).then_some((u32::from(raw[10] == 2), table)),
+        }
+    }
+}
+
 pub(super) struct Config {
     pub antenna: [u8; 4],
-    pub power: [u8; 44],
+    pub power: Option<[u8; 44]>,
+    pub regional: Option<[u8; 72]>,
+    pub keepalive: [u8; 40],
     pub phy: [u8; 32],
     pub rlc: [u8; 32],
     pub mac: [u8; 148],
@@ -183,16 +206,15 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub fn new(info: Info, limits: [u8; 10], local: [u8; 6], bss: &Target) -> Result<Self> {
-        if !(1..=3).contains(&info.tx)
-            || !(1..=3).contains(&info.rx)
-            || limits.iter().any(|&v| v == 0 || v == 255)
-        {
+    pub fn new(info: Info, board: Board, local: [u8; 6], bss: &Target) -> Result<Self> {
+        if !(1..=3).contains(&info.tx) || !(1..=3).contains(&info.rx) {
             return Err("AX201 invalid chain limits");
         }
         let mut cmd = Self {
             antenna: info.tx.to_le_bytes(),
-            power: [0; 44],
+            power: None,
+            regional: None,
+            keepalive: [0; 40],
             phy: [0; 32],
             rlc: [0; 32],
             mac: bss.mac(local, None)?,
@@ -200,10 +222,29 @@ impl Config {
             station: [0; 48],
         };
         // TX_POWER v5, mode SET_CHAINS. Preserve BIOS units of 1/8 dBm.
-        le32(&mut cmd.power, 0, 2);
-        for (i, limit) in limits.into_iter().enumerate() {
-            cmd.power[16 + i * 2] = limit
-        }
+        cmd.power = board.chains.map(|limits| {
+            let mut power = [0; 44];
+            le32(&mut power, 0, 2);
+            for (i, limit) in limits.into_iter().enumerate() {
+                power[16 + i * 2] = limit
+            }
+            power
+        });
+        // PER_CHAIN_LIMIT_OFFSET v4: SET_TABLES, eight profiles of two
+        // bands (le16 maximum, chain A, chain B), South Korea selector.
+        cmd.regional = board.chains.and(board.regional).map(|(korea, table)| {
+            let mut out = [0; 72];
+            for (i, band) in table.chunks_exact(3).enumerate() {
+                out[4 + i * 4] = band[0];
+                out[6 + i * 4] = band[1];
+                out[7 + i * 4] = band[2];
+            }
+            le32(&mut out, 68, korea);
+            out
+        });
+        // MAC_PM_POWER_TABLE v1, MAC 0, power save off. The firmware uses
+        // the keep-alive period even for a constantly awake station.
+        cmd.keepalive[6] = 25;
         // PHY_CONTEXT v4 uses a separate DATA_PATH RLC_CONFIG v2.
         le32(&mut cmd.phy, 4, 1);
         le32(&mut cmd.phy, 8, u32::from(bss.channel));

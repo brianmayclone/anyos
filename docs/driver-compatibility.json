@@ -1508,11 +1508,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test for subsystem 8086:0074 with board and firmware checks. Channels 1–11, open and WPA2-Personal. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test for subsystem 8086:0074 with board and firmware checks. Channels 1–11, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
-      "tests/drivers/ax201.rs"
+      "tests/drivers/ax201.rs",
+      "tests/drivers/ax201_board.c"
     ]
   },
   {

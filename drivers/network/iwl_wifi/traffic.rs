@@ -70,9 +70,7 @@ impl Queues {
         let i = usize::from(data);
         if reply.len() != 8
             || !(1..512).contains(&short(reply, 0))
-            || short(reply, 2) != 0
             || short(reply, 4) >= 256
-            || short(reply, 6) != 0
             || self.id[i] != 0
             || self.id[1 - i] == short(reply, 0)
             || data && self.id[0] == 0
@@ -87,8 +85,10 @@ impl Queues {
         self.pending.is_some()
     }
 
-    // One non-aggregated TX response v7, followed by scheduler SSN.
-    pub(super) fn complete(&mut self, reply: &[u8]) -> Result<()> {
+    // One non-aggregated TX response v7, followed by scheduler SSN. The
+    // slot is reclaimed whether or not the peer acknowledged the frame:
+    // a lost packet is ordinary radio weather, not a firmware failure.
+    pub(super) fn complete(&mut self, reply: &[u8]) -> Result<bool> {
         let i = self.pending.ok_or("AX201 unsolicited TX completion")?;
         if reply.len() != 48
             || reply[0] != 1
@@ -99,10 +99,8 @@ impl Queues {
         }
         fence(Ordering::Acquire);
         self.pending = None;
-        if reply[40] != 1 {
-            return Err("AX201 packet not acknowledged");
-        }
-        Ok(())
+        // TX_STATUS_SUCCESS or TX_STATUS_DIRECT_DONE
+        Ok(matches!(reply[40], 1 | 2))
     }
 
     // Only the station owner may call this, after matching the BSSID,

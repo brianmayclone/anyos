@@ -380,6 +380,22 @@ fn poll(bus: &impl Bus, reg: u32, mask: u32, want: u32, iterations: usize) -> bo
     false
 }
 
+/// True only for failures after which `diagnose` confirmed the DMA stop and
+/// released the function. Never retry against hardware we no longer own.
+pub(super) fn restartable(why: &str) -> bool {
+    !why.contains("quarantined")
+        && !matches!(
+            why,
+            scan::LOST
+                | "AX201 thermal shutdown"
+                | "AX201 firmware persistence active"
+                | "Intel WLAN device changed before worker start"
+                | "Intel WLAN INTx masking failed"
+                | "Intel WLAN already in use or RF blocked"
+                | "another radio already selected"
+        )
+}
+
 const RF_ON: u32 = 1 << 27;
 const CLOCK: u32 = 1;
 const SLEEP: u32 = 16;

@@ -110,11 +110,11 @@ fn serve(bus: &mut impl Bus, rings: &mut Transport<'_>, info: Info) -> Result<()
                 link::cancel(generation);
                 return Err("AX201 missing client board");
             };
-            let limits = super::ax200_pci::board(&radio).map_err(|why| {
+            let board = super::ax200_pci::board(&radio).map_err(|why| {
                 link::cancel(generation);
                 why
             })?;
-            return link::connect(bus, rings, generation, bss, local, info, limits, credential);
+            return link::connect(bus, rings, generation, bss, local, info, board, credential);
         }
         if let Some(generation) = id {
             rings.begin(bus)?;
