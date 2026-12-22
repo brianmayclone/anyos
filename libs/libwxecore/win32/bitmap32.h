@@ -33,6 +33,25 @@ int wxe_delete_bitmap(u32 h) {
     return 1;
 }
 
+// Copy the DDB while the reference keeps its storage alive. A brush
+// remains usable after the application edits or deletes the source.
+u32 *wxe_bitmap_snapshot(u32 h, int *width, int *height, int *mono) {
+    Icon *image = bitmap_ref(h, 0);
+    if (!image) return NULL;
+    size_t bytes = image->width * image->height * sizeof(u32);
+    u32 *copy = malloc(bytes);
+    if (copy) {
+        __builtin_memcpy(copy, image->pixels, bytes);
+        *width = image->width;
+        *height = image->height;
+        *mono = image->bitmap_depth == 1;
+    } else {
+        SetLastError(8);
+    }
+    release(image);
+    return copy;
+}
+
 int wxe_bitmap_info(u32 h, int size, u8 *out) {
     Icon *image = bitmap_ref(h, 0);
     if (!image)
