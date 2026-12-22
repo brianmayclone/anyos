@@ -806,16 +806,10 @@ impl LiveFrame {
                 } else {
                     raw.to_js_string()
                 };
-                if dom.attr(id, "value") != Some(value.as_str()) {
+                if dom.attr(id, "value").unwrap_or("") != value {
                     self.layout_pending = true;
                     runtime.layout_stale = true;
-                    dom.set_attr(id, "value", &value);
-                }
-                if let Some(node) = &control {
-                    node.set_hidden_property(
-                        super::reflected_storage_name("value"),
-                        JsValue::String(value.into()),
-                    );
+                    runtime.value_entered(dom, id, &value);
                 }
             }
         }
@@ -1176,6 +1170,8 @@ mod tests {
         frame.execute_js(&[String::from(
             r#"
             const input = document.querySelector("input");
+            input.defaultValue = "7";
+            input.setAttribute("value", "8");
             input.addEventListener("input", () => { window.observed = input.value; });
         "#,
         )]);

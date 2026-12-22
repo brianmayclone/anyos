@@ -1918,6 +1918,29 @@ impl Geometry {
 }
 
 impl JsRuntime {
+    /// Set the text of a control from outside of its scripts.
+    pub(crate) fn value_entered(&self, dom: &mut Dom, node_id: usize, value: &str) {
+        let default = dom.attr(node_id, "value").map_or(JsValue::Null, |text| JsValue::String(text.into()));
+        dom.set_attr(node_id, "value", value);
+        let Some(control) = self.element_wrappers.get(&(node_id as i64)) else { return };
+        if dom.tag(node_id) == Some(Tag::Input) {
+            element::detach_value(control, default);
+        }
+        control.set_hidden_property(element::reflected_storage_name("value"), JsValue::String(value.into()));
+    }
+
+    /// Give a control its default value back.
+    pub(crate) fn reset_value(&self, dom: &mut Dom, node_id: usize) {
+        let Some(control) = self.element_wrappers.get(&(node_id as i64)) else { return };
+        match control.get_property(element::DEFAULT_VALUE) {
+            JsValue::Undefined => {}
+            JsValue::Null => dom.remove_attr(node_id, "value"),
+            text => dom.set_attr(node_id, "value", &text.to_js_string()),
+        }
+        control.delete_property(element::DEFAULT_VALUE);
+        control.delete_property(&element::reflected_storage_name("value"));
+    }
+
     /// Keep a compact geometry snapshot with the JS worker. Layout trees are
     /// owned by the UI and can be replaced while a script is running.
     fn forced_turn(&self) -> forced::Turn {
@@ -9416,4 +9439,32 @@ fn template_constructor_can_return_an_existing_node() {
         console.log(values.join(','));
     "#)]);
     assert_eq!(page.js_console().join(" "), "true,t0,true,true,t1,true");
+}
+
+#[test]
+fn a_control_keeps_its_text_when_the_default_changes() {
+    let mut page = crate::WebView::new_headless(320, 180);
+    page.set_html_no_js("<body><form id='f'><input id='a' value='first'><input id='b'><input id='c' type='submit' value='go'></form></body>");
+    let read = |page: &mut crate::WebView, script: &str| {
+        page.execute_js(&[alloc::format!("var seen = [{script}].join();")]);
+        page.js_runtime.engine.vm().get_global("seen").to_js_string()
+    };
+    page.execute_js(&[String::from("var a = document.getElementById('a'), b = document.getElementById('b'), c = document.getElementById('c');")]);
+    assert_eq!(read(&mut page, "a.value, a.defaultValue, b.value, b.getAttribute('value')"), "first,first,,");
+    assert_eq!(read(&mut page, "(a.defaultValue = 'second', a.value), Object.hasOwn(a, 'value')"), "second,false");
+    assert_eq!(read(&mut page, "(a.value = 'mine', a.defaultValue), (a.setAttribute('value', 'third'), a.value), a.getAttribute('value')"), "second,mine,third");
+    assert_eq!(read(&mut page, "(c.value = 'send', c.getAttribute('value'))"), "send");
+    let mut dom = page.dom_val.take().unwrap();
+    let ids: Vec<usize> = (0..dom.nodes.len()).filter(|&id| dom.tag(id) == Some(Tag::Input)).collect();
+    page.enter_value(&mut dom, ids[0], "typed");
+    page.enter_value(&mut dom, ids[1], "typed too");
+    page.dom_val = Some(dom);
+    assert_eq!(read(&mut page, "a.value, a.defaultValue, b.value, b.hasAttribute('value')"), "typed,third,typed too,false");
+    assert_eq!(read(&mut page, "(b.defaultValue = '', b.value)"), "typed too");
+    let mut dom = page.dom_val.take().unwrap();
+    for &id in &ids {
+        page.js_runtime.reset_value(&mut dom, id);
+    }
+    page.dom_val = Some(dom);
+    assert_eq!(read(&mut page, "a.value, b.value, b.getAttribute('value')"), "third,,");
 }

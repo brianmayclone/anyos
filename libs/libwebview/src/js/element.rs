@@ -1446,6 +1446,27 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     reflected_set(vm, args, vm.current_property_name.clone().into())
 }
 
+/// What `getAttribute("value")` answers once an input has a value of its own
+/// (its "dirty value"). The attribute in the tree then holds the shown text.
+pub(super) const DEFAULT_VALUE: &str = "__defaultValue";
+
+/// Separate the value of an input from its attribute. `default` is the
+/// attribute as it was.
+pub(super) fn detach_value(control: &JsValue, default: JsValue) {
+    if control.get_property(DEFAULT_VALUE).is_undefined() {
+        control.set_hidden_property(DEFAULT_VALUE.into(), default);
+    }
+}
+
+/// Inputs whose value is not just another name for the attribute.
+fn has_own_value(vm: &mut Vm, id: i64) -> bool {
+    if !read_tag_name(vm, id).eq_ignore_ascii_case("input") {
+        return false;
+    }
+    !matches!(super::live_attribute(vm, id, "type"), JsValue::String(kind)
+        if ["hidden", "submit", "image", "reset", "button", "checkbox", "radio"].iter().any(|k| kind.eq_ignore_ascii_case(k)))
+}
+
 /// Properties whose only state is the content attribute.
 fn is_attribute_only(name: &str) -> bool {
     matches!(name, "id" | "dir" | "placeholder" | "src" | "srcdoc" | "href" | "name" | "type"
@@ -1507,10 +1528,14 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         }
         return el_replace_children(vm, &children);
     }
+    let nid = this_node_id(vm);
+    if name == "value" && has_own_value(vm, nid) {
+        let default = super::live_attribute(vm, nid, "value");
+        detach_value(&vm.current_this, default);
+    }
     vm.current_this
         .set_hidden_property(reflected_storage_name(&name), value.clone());
 
-    let nid = this_node_id(vm);
     if name == "innerHTML" {
         let tag = read_tag_name(vm, nid);
         if tag.eq_ignore_ascii_case("template") {
@@ -1840,6 +1865,10 @@ pub(super) fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         if !pending.is_undefined() { return pending; }
         return super::live_attribute(vm, nid, "nomodule");
     }
+    if name.eq_ignore_ascii_case("value") {
+        let default = vm.current_this.get_property(DEFAULT_VALUE);
+        if !default.is_undefined() { return default; }
+    }
     super::live_attribute(vm, nid, &name)
 }
 
@@ -1892,6 +1921,17 @@ pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         _ => arg_string(args, 1),
     };
+    if name.eq_ignore_ascii_case("value") {
+        let default = vm.current_this.get_property(DEFAULT_VALUE);
+        if !default.is_undefined() {
+            // The input keeps the text that was entered or assigned.
+            let text = JsValue::String(value.into());
+            vm.current_this.set_hidden_property(DEFAULT_VALUE.into(), text.clone());
+            refresh_attribute_map(vm, &vm.current_this.clone());
+            components::attribute_changed(vm, &name, default, text);
+            return JsValue::Undefined;
+        }
+    }
     if name.eq_ignore_ascii_case("src") {
         super::media::source::attach(vm, &value);
     }
@@ -1944,10 +1984,12 @@ pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("class") {
         cache_class(&vm.current_this, &JsValue::String(value.clone().into()));
     }
-    if let JsValue::Object(obj) = &vm.current_this {
-        let mut o = obj.borrow_mut();
-        if name == "value" {
-            o.set(String::from("value"), JsValue::String(value.clone().into()));
+    if name.eq_ignore_ascii_case("value") {
+        // Never an own property: it would hide what a user or an embedding
+        // page enters later.
+        let stored = reflected_storage_name("value");
+        if !vm.current_this.get_property(&stored).is_undefined() {
+            vm.current_this.set_hidden_property(stored, JsValue::String(value.clone().into()));
         }
     }
     if (name.eq_ignore_ascii_case("src") || name.eq_ignore_ascii_case("srcdoc"))
@@ -2794,6 +2836,16 @@ pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     if name == "className" {
         name = String::from("class");
+    }
+
+    if name.eq_ignore_ascii_case("value") {
+        let default = vm.current_this.get_property(DEFAULT_VALUE);
+        if !default.is_undefined() {
+            vm.current_this.set_hidden_property(DEFAULT_VALUE.into(), JsValue::Null);
+            refresh_attribute_map(vm, &vm.current_this.clone());
+            components::attribute_changed(vm, &name, default, JsValue::Null);
+            return JsValue::Undefined;
+        }
     }
 
     let old = super::live_attribute(vm, nid, &name);

@@ -2945,6 +2945,7 @@ impl WebView {
                 continue;
             }
 
+            self.js_runtime.reset_value(dom, fc.node_id);
             match fc.kind {
                 FormFieldKind::TextInput | FormFieldKind::Password => {
                     if fc.control_id == 0 {
@@ -3683,7 +3684,7 @@ impl WebView {
                     let mut buf = [0u8; 8192];
                     let len = ctrl.get_text(&mut buf);
                     if let Ok(value) = core::str::from_utf8(&buf[..len as usize]) {
-                        dom.set_attr(fc.node_id, "value", value);
+                        self.enter_value(dom, fc.node_id, value);
                     }
                 }
                 FormFieldKind::Checkbox | FormFieldKind::Radio => {
@@ -3707,7 +3708,7 @@ impl WebView {
                         .unwrap_or(100.0);
                     let raw = min_f + pct * (max_f - min_f);
                     let value = format_range_value(raw.min(max_f).max(min_f));
-                    dom.set_attr(fc.node_id, "value", &value);
+                    self.enter_value(dom, fc.node_id, &value);
                 }
                 FormFieldKind::Color => {
                     let ctrl = ui::Control::from_id(fc.control_id);
@@ -3729,11 +3730,20 @@ impl WebView {
                     hex.push(hex_digit(g & 0xF));
                     hex.push(hex_digit(b >> 4));
                     hex.push(hex_digit(b & 0xF));
-                    dom.set_attr(fc.node_id, "value", &hex);
+                    self.enter_value(dom, fc.node_id, &hex);
                 }
                 _ => {}
             }
         }
+    }
+
+    /// Take over what the user entered, also for a script that assigned a
+    /// value of its own before.
+    fn enter_value(&self, dom: &mut dom::Dom, node_id: usize, value: &str) {
+        if dom.attr(node_id, "value") == Some(value) {
+            return;
+        }
+        self.js_runtime.value_entered(dom, node_id, value);
     }
 
     /// Check if a canvas click hit a form control (TextInput/Textarea).
