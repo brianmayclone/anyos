@@ -14,6 +14,8 @@ use alloc::vec::Vec;
 pub(crate) mod reservation;
 pub(crate) mod shared_files;
 pub(crate) mod linux_maps;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod devices;
 
 /// Work on this address space's diagnostic intervals only. Do not query
 /// the scheduler or VFS or write to user buffers while holding this lock.
@@ -130,6 +132,8 @@ struct ProcessVmas {
     files: Vec<shared_files::Mapping>,
     #[cfg(target_arch = "x86_64")]
     tmpfs: Vec<TmpfsMapping>,
+    #[cfg(target_arch = "x86_64")]
+    devices: Vec<devices::Mapping>,
     /// Bounds of the low mapping window.
     low: (u64, u64),
     /// Hint for next allocation search (replaces the old mmap_next bump pointer).
@@ -172,7 +176,7 @@ pub(crate) fn overlaps_tmpfs(pd: PhysAddr, start: u64, end: u64) -> bool {
     let reg = VMA_REGISTRY.lock();
     reg.iter().find(|p| p.pd == pd).is_some_and(|p| p.tmpfs.iter().any(|m| {
         m.ranges.next(start).is_some_and(|(lo, _)| lo < end)
-    }))
+    }) || devices::overlaps(&p.devices, start, end))
 }
 
 /// Global registry of per-process VMA tables.
@@ -214,6 +218,8 @@ pub(crate) fn init_process_in(pd: PhysAddr, mmap_hint: u64, low: (u64, u64)) {
         files: Vec::new(),
         #[cfg(target_arch = "x86_64")]
         tmpfs: Vec::new(),
+        #[cfg(target_arch = "x86_64")]
+        devices: Vec::new(),
         low,
         mmap_hint: mmap_hint.max(low.0),
         mmap64_hint: MMAP64_BASE,
@@ -303,6 +309,8 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     // Drop the last file reference only after releasing VMA_REGISTRY.
     #[cfg(target_arch = "x86_64")]
     let mut retired = Vec::new();
+    #[cfg(target_arch = "x86_64")]
+    let _areas;
     let mut reg = VMA_REGISTRY.lock();
     let proc = match reg.iter_mut().find(|p| p.pd == pd) {
         Some(p) => p,
@@ -331,7 +339,10 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
         }
     }
     #[cfg(target_arch = "x86_64")]
-    proc.swap.discard(addr, free_end);
+    {
+        _areas = devices::remove(&mut proc.devices, addr, free_end);
+        proc.swap.discard(addr, free_end);
+    }
 }
 
 /// Deep-copy all VMAs from `src_pd` to `dst_pd` (fork).
@@ -362,6 +373,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
         files,
         #[cfg(target_arch = "x86_64")]
         tmpfs: reg.iter().find(|p| p.pd == src_pd).map(|p| p.tmpfs.clone()).unwrap_or_default(),
+        #[cfg(target_arch = "x86_64")]
+        devices: reg.iter().find(|p| p.pd == src_pd).map(|p| p.devices.clone()).unwrap_or_default(),
         mmap_hint: hint,
         mmap64_hint: hint64,
         #[cfg(target_arch = "x86_64")]

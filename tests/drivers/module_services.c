@@ -163,6 +163,111 @@ static void interrupts_and_large_windows(void)
 	check(found == 3, "both test devices");
 }
 
+/* ---- a device file, used by files_client.c ---- */
+
+static struct ak_semaphore *guard;
+static uint64_t page[2];
+static int shown;
+static struct ak_area *areas[16];
+static unsigned files, mapped;
+
+static void fill(int which, uint32_t value)
+{
+	volatile uint32_t *p = ak_ram(page[which]);
+	for (int i = 0; i < 1024; i++)
+		p[i] = value;
+}
+static void file_hold(void *file) { __sync_fetch_and_add((unsigned *)file, 1); }
+static void file_close(void *file) { __sync_fetch_and_sub((unsigned *)file, 1); }
+static int64_t file_ioctl(void *file, uint32_t request, uint64_t argument, int nonblock)
+{
+	(void)argument, (void)nonblock;
+	if (request == 2)
+		return *(unsigned *)file + 100 * mapped;
+	if (request != 1)
+		return -25;
+	ak_down(guard, AK_FOREVER);
+	fill(!shown, !shown + 1);
+	shown = !shown;
+	for (int i = 0; i < 16; i++) {
+		if (areas[i])
+			ak_area_revoke(areas[i]);
+	}
+	fill(!shown, 3);
+	ak_up(guard);
+	return 0;
+}
+static int64_t file_read(void *file, uint64_t user, size_t bytes, int nonblock)
+{
+	(void)file, (void)user, (void)bytes, (void)nonblock;
+	return -22;
+}
+static int64_t file_seek(void *file, int64_t offset, int whence)
+{
+	(void)file, (void)offset, (void)whence;
+	return -29;
+}
+static unsigned file_poll(void *file)
+{
+	(void)file;
+	return 0;
+}
+static int64_t file_mmap(void *file, struct ak_area *area, uint64_t offset, uint64_t bytes, unsigned access,
+    void **context)
+{
+	(void)file, (void)access;
+	int64_t result = -12;
+	if (offset + bytes > 65536)
+		return -22;
+	ak_down(guard, AK_FOREVER);
+	for (int i = 0; i < 16 && result; i++) {
+		if (!areas[i]) {
+			areas[i] = area;
+			*context = &areas[i];
+			mapped++;
+			result = 0;
+		}
+	}
+	ak_up(guard);
+	return result;
+}
+static int file_fault(void *context, uint64_t offset)
+{
+	ak_down(guard, AK_FOREVER);
+	int ok = ak_area_page(*(struct ak_area **)context, offset, page[shown], AK_CACHED);
+	ak_up(guard);
+	return ok ? 0 : -14;
+}
+static void file_unmap(void *context)
+{
+	ak_down(guard, AK_FOREVER);
+	*(struct ak_area **)context = 0;
+	mapped--;
+	ak_up(guard);
+}
+static const struct ak_file_ops file_ops = {
+	file_hold, file_close, file_ioctl, file_read, file_seek, file_poll, file_mmap, file_fault, file_unmap,
+};
+static int64_t file_open(void *context, int flags, void **file)
+{
+	(void)flags;
+	__sync_fetch_and_add((unsigned *)context, 1);
+	*file = context;
+	return 0;
+}
+static void device_file(void)
+{
+	guard = ak_semaphore_new(1);
+	check(ak_pages_alloc(1, 0, &page[0]) && ak_pages_alloc(1, 0, &page[1]), "pages of the device");
+	fill(0, 1);
+	fill(1, 3);
+	uint32_t other = ak_device_new("/dev/modgone", 240, 1, 0600, file_open, &files, &file_ops);
+	check(other && !ak_device_new("/dev/modgone", 240, 1, 0600, file_open, &files, &file_ops), "names once");
+	ak_device_free(other);
+	check(ak_device_new("/dev/modtest", 240, 0, 0600, file_open, &files, &file_ops), "device file");
+	check(!ak_process(0) && !ak_interrupted() && !ak_user_present(4096, 4, 0), "no program");
+}
+
 int anyos_module_init(void)
 {
 	uint64_t random[2] = {0, 0};
@@ -171,6 +276,7 @@ int anyos_module_init(void)
 	memory();
 	pci();
 	interrupts_and_large_windows();
+	device_file();
 	struct ak_screen screen;
 	check(ak_screen(&screen) && screen.address && screen.pitch >= screen.width * 4, "screen");
 	ak_relax();

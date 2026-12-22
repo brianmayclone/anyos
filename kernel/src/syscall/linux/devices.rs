@@ -689,6 +689,11 @@ pub(super) fn may_open(path: &str, flags: u64) -> bool {
         "/dev/fb0" | "/dev/fb/0" => (false, 29, 0),
         "/dev/kvm" => (false, 10, 232),
         "/dev/loop-control" => (false, 10, 237),
+        #[cfg(target_arch = "x86_64")]
+        _ if path.starts_with("/dev/dri/") => match module_dev::numbers(path) {
+            Some((major, minor)) => (false, major, minor),
+            None => return true,
+        },
         _ if path.starts_with("/dev/pts/") => match path[9..].parse() {
             Ok(id) => (false, 136, id),
             Err(_) => return true,

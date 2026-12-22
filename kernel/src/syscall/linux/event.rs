@@ -336,7 +336,11 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
         return linux_err(EBADF);
     };
     let kind = entry.kind;
-    if matches!(
+    #[cfg(target_arch = "x86_64")]
+    let pollable = matches!(kind, FdKind::LinuxProc { file: module_dev::FD, .. });
+    #[cfg(not(target_arch = "x86_64"))]
+    let pollable = false;
+    if !pollable && matches!(
         kind,
         FdKind::File { .. } | FdKind::LinuxProc { .. } | FdKind::LinuxFramebuffer { .. }
     ) {

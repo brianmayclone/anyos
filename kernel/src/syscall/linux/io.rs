@@ -461,6 +461,8 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
             position,
             ..
         } => {
+            #[cfg(target_arch = "x86_64")]
+            if let Some(result) = module_dev::read(fd, buf_ptr, len) { return result; }
             return linux_read_proc_file(fd, file, pid, position, buf_ptr, len as u32);
         }
         crate::fs::fd_table::FdKind::LinuxEvent { id } => {
@@ -608,6 +610,8 @@ pub(super) fn linux_lseek(fd: u32, offset: u64, whence: u64) -> u64 {
                 position,
                 ..
             } => {
+                #[cfg(target_arch = "x86_64")]
+                if let Some(result) = module_dev::seek(fd, signed_offset, whence as u64) { return result; }
                 let size = linux_proc_content_len(file, pid) as i64;
                 let base = match whence {
                     0 => 0,
@@ -1423,6 +1427,8 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
 
     let ready = match kind {
         crate::fs::fd_table::FdKind::LinuxProc { file: mqueue::FD, pid, .. } => mqueue::poll(pid, events),
+        #[cfg(target_arch = "x86_64")]
+        crate::fs::fd_table::FdKind::LinuxProc { file: module_dev::FD, pid, .. } => module_dev::poll(pid, events),
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             return socket::socket_readiness(socket_id, events);
         }
@@ -1519,6 +1525,8 @@ pub(super) fn ms_to_ticks(ms: u64) -> u32 {
 pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = kvm::ioctl(fd, request, arg) { return result; }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(result) = module_dev::ioctl(fd, request, arg) { return result; }
     if let Some(result) = loopdev::ioctl(fd, request, arg) { return result; }
     if matches!(request, 0x8910 | 0x8912..=0x8915 | 0x8919 | 0x891b | 0x8927 | 0x8933) {
         return socket::interface_ioctl(fd, request, arg);

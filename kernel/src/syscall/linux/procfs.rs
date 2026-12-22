@@ -141,6 +141,8 @@ fn dev_fd_link(path: &str) -> Option<(u32, &'static str)> {
 const PROCFS_INO_BASE: u64 = 0x7000;
 const DT_REG: u8 = 8;
 const DT_DIR: u8 = 4;
+#[cfg(target_arch = "x86_64")]
+const DT_CHR: u8 = 2;
 const DT_LNK: u8 = 10;
 const PROC_FD_PACK_SHIFT: u32 = 16;
 const PROC_FD_PACK_MASK: u32 = 0xffff;
@@ -156,6 +158,8 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     if devices::mounted(file) { return devices::open(abs, file, pid, linux_flags); }
     #[cfg(target_arch = "x86_64")]
     if file == kvm::FD { return kvm::open(linux_flags); }
+    #[cfg(target_arch = "x86_64")]
+    if module_dev::owns(file) { return module_dev::open(pid, linux_flags); }
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
     let flags = map_open_flags(linux_flags);
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
@@ -439,7 +443,7 @@ pub(super) fn linux_copy_proc_content(
 ) -> u64 {
     if file == mqueue::FD && !mqueue::readable(pid) { return linux_err(EBADF); }
     #[cfg(target_arch = "x86_64")]
-    if file == kvm::FD { return linux_err(EINVAL); }
+    if file == kvm::FD || module_dev::owns(file) { return linux_err(EINVAL); }
     if loopdev::is_device(file) { return loopdev::read(file, pid, offset, buf_ptr, len); }
     if file & PROC_WRITEONLY != 0 || matches!(file, LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_EXE) {
         return linux_err(EBADF);
@@ -602,6 +606,8 @@ fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
 
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     #[cfg(target_arch = "x86_64")]
+    if let Some(node) = module_dev::lookup(path) { return Some(node); }
+    #[cfg(target_arch = "x86_64")]
     if path == "/dev/kvm" && kvm::available() { return Some((kvm::FD, 0)); }
     if let Some(file) = loopdev::number(path) { return Some((file, loopdev::namespace()?)); }
     let path = trim_proc_path(path);
@@ -756,6 +762,8 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
     if devices::mounted(file) { return devices::access(file, mode); }
     #[cfg(target_arch = "x86_64")]
     if file == kvm::FD { return kvm::access(mode); }
+    #[cfg(target_arch = "x86_64")]
+    if module_dev::owns(file) { return module_dev::access(path, mode); }
     if loopdev::is_device(file) { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
     if mode & 2 != 0 && !mapping && !proc_is_link(file) {
@@ -772,6 +780,8 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
     if devices::mounted(file) { return devices::path(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid); }
     #[cfg(target_arch = "x86_64")]
     if file == kvm::FD { return Some(String::from("/dev/kvm")); }
+    #[cfg(target_arch = "x86_64")]
+    if module_dev::owns(file) { return Some(module_dev::path(file, pid)); }
     if loopdev::is_device(file) { return Some(loopdev::path(file)); }
     match file {
         LINUX_PROC_ROOT_DIR => Some(String::from("/proc")),
@@ -817,6 +827,8 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
 
 pub(super) fn linux_proc_is_dir(file: u16) -> bool {
     if file == mqueue::DIR { return true; }
+    #[cfg(target_arch = "x86_64")]
+    if file == module_dev::DIR { return true; }
     if devices::mounted(file) { return file & !(PROC_WRITABLE | PROC_WRITEONLY) == devices::DIR; }
     matches!(
         file,
@@ -1024,6 +1036,8 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     if devices::mounted(file) { return devices::stat(file, pid, stat_ptr, false); }
     #[cfg(target_arch = "x86_64")]
     if file == kvm::FD { return kvm::stat(stat_ptr, false); }
+    #[cfg(target_arch = "x86_64")]
+    if module_dev::owns(file) { return module_dev::stat(file, pid, stat_ptr, false); }
     if loopdev::is_device(file) { return loopdev::stat(file, stat_ptr, false); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == FIFO_TARGET {
@@ -1099,6 +1113,8 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
     if devices::mounted(file) { return devices::stat(file, pid, statx_ptr, true); }
     #[cfg(target_arch = "x86_64")]
     if file == kvm::FD { return kvm::stat(statx_ptr, true); }
+    #[cfg(target_arch = "x86_64")]
+    if module_dev::owns(file) { return module_dev::stat(file, pid, statx_ptr, true); }
     if loopdev::is_device(file) { return loopdev::stat(file, statx_ptr, true); }
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == FIFO_TARGET {
@@ -1371,6 +1387,12 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         DT_DIR,
     );
     match file {
+        #[cfg(target_arch = "x86_64")]
+        module_dev::DIR => {
+            for (name, id) in module_dev::entries() {
+                push_dirent(&mut entries, &name, id as u64, DT_CHR);
+            }
+        }
         mqueue::DIR => {
             for (name, id) in mqueue::entries(pid) {
                 push_dirent(&mut entries,&name, 1 + id as u64, DT_REG);

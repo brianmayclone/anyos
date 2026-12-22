@@ -570,6 +570,56 @@ pub(crate) fn map_private_device_page(virt: VirtAddr, phys: PhysAddr) -> bool {
 
 const PTE_PRIVATE_DEVICE: u64 = 1 << 56;
 
+pub(crate) fn is_private_device(pte: u64) -> bool {
+    pte & PTE_PRIVATE_DEVICE != 0
+}
+
+/// Map one page of a driver's buffer. True when the page is present, also if
+/// a sibling thread was faster. `caching` holds the PWT and PCD bits.
+pub(crate) fn map_device_page(virt: VirtAddr, phys: PhysAddr, write: bool, caching: u64) -> bool {
+    let flags = PAGE_USER | page_nx_flag() | PTE_BORROWED | PTE_PRIVATE_DEVICE | caching
+        | if write { PAGE_WRITABLE } else { 0 };
+    let saved = lock_page_table_mutation();
+    let old = read_pte(virt);
+    let result = if old & PAGE_PRESENT != 0 {
+        old & ADDR_MASK == phys.as_u64()
+    } else {
+        old == 0 && map_page_locked(virt, phys, flags)
+    };
+    unlock_page_table_mutation(saved);
+    result
+}
+
+/// Remove a driver's pages from any address space that the caller keeps
+/// alive. Returns whether there were any, the caller then has to flush.
+pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let saved = lock_page_table_mutation();
+    let mut removed = false;
+    let mut addr = start;
+    'pages: while addr < end {
+        let mut entry = pd.as_u64();
+        for shift in [39u32, 30, 21, 12] {
+            let index = (addr >> shift) as usize & (ENTRIES_PER_TABLE - 1);
+            let Some(table) = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK)) else { break 'pages };
+            // SAFETY: tables of a live address space, stable under the lock.
+            let slot = unsafe { table.cast::<u64>().add(index) };
+            entry = unsafe { slot.read_volatile() };
+            if shift == 12 {
+                if entry & PAGE_PRESENT != 0 && entry & PTE_PRIVATE_DEVICE != 0 {
+                    unsafe { slot.write_volatile(0) };
+                    removed = true;
+                }
+                addr += FRAME_SIZE as u64;
+            } else if entry & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
+                addr = ((addr >> shift) + 1) << shift;
+                continue 'pages;
+            }
+        }
+    }
+    unlock_page_table_mutation(saved);
+    removed
+}
+
 /// Caller holds PAGE_TABLE_LOCK, including for the preceding presence check
 /// when resolving a demand fault.
 fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
@@ -2051,6 +2101,12 @@ pub(crate) fn user_page_writable(addr: u64) -> bool {
         && (pte & PAGE_WRITABLE != 0 || pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW)
 }
 
+/// Whether an access succeeds right now without any page fault.
+pub(crate) fn user_page_present(addr: u64, write: bool) -> bool {
+    let needed = PAGE_PRESENT | PAGE_USER | if write { PAGE_WRITABLE } else { 0 };
+    read_pte(VirtAddr::new(addr)) & needed == needed
+}
+
 /// A short cache hit can bypass the bounce buffer only when no page fault
 /// is possible. Serialize the permission checks and copy against unmapping.
 /// Never wait here: the caller holds the cache lock. Demand paging and CoW
@@ -2990,6 +3046,9 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
         return false;
     };
     let page = VirtAddr::new(vaddr & !(FRAME_SIZE as u64 - 1));
+    if let Some(present) = super::vma::devices::fault(pd, page.as_u64()) {
+        return present;
+    }
     if let Some(restored) = super::pager::restore(pd, page.as_u64()) {
         return restored;
     }

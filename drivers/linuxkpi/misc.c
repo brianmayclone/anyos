@@ -130,7 +130,11 @@ int kern_setenv(const char *name, const char *value) { return 0; }
 int testenv(const char *name) { return 0; }
 int getenv_int(const char *name, int *value) { return 0; }
 int getenv_long(const char *name, long *value) { return 0; }
-int priv_check(struct thread *td, int what) { return 0; }
+/* Programs need root for what the drivers reserve, the drivers do not. */
+int priv_check(struct thread *td, int what)
+{
+	return ak_process(NULL) == 0 || ak_privileged() ? 0 : EPERM;
+}
 void devctl_notify(const char *system, const char *subsystem, const char *type, const char *text) {}
 
 struct dentry *debugfs_create_dir(const char *name, struct dentry *parent) { return NULL; }
@@ -200,8 +204,26 @@ uint32_t arc4random_uniform(uint32_t limit)
 	return limit != 0 ? v % limit : 0;
 }
 /* Callers take the slow way through copyin and copyout then. */
-int copyin_nofault(const void *user, void *to, size_t bytes) { return EFAULT; }
-int copyout_nofault(const void *from, void *user, size_t bytes) { return EFAULT; }
+/* For callers that hold locks which resolving a page fault needs as well. */
+int copyin_nofault(const void *user, void *to, size_t bytes)
+{
+	return ak_user_present((uintptr_t)user, bytes, 0) ? copyin(user, to, bytes) : EFAULT;
+}
+int copyout_nofault(const void *from, void *user, size_t bytes)
+{
+	return ak_user_present((uintptr_t)user, bytes, 1) ? copyout(from, user, bytes) : EFAULT;
+}
+int vm_fault_disable_pagefaults(void)
+{
+	int old = curthread->td_pflags & TDP_NOFAULTING;
+	curthread->td_pflags |= TDP_NOFAULTING;
+	return old;
+}
+void vm_fault_enable_pagefaults(int old) { curthread->td_pflags = (curthread->td_pflags & ~TDP_NOFAULTING) | old; }
+static bool may_touch(uintptr_t user, size_t bytes, int write)
+{
+	return (curthread->td_pflags & TDP_NOFAULTING) == 0 || ak_user_present(user, bytes, write);
+}
 uint64_t tsc_freq;
 int power_profile_get_state(void) { return POWER_PROFILE_PERFORMANCE; }
 suspend_state_t pm_suspend_target_state = PM_SUSPEND_ON;
@@ -305,7 +327,7 @@ void linux_backlight_device_unregister(struct backlight_device *b)
 
 struct domainset domainset_prefer[MAXMEMDOM], domainset_roundrobin;
 
-/* Device files exist as objects only, programs do not reach them yet. */
+/* Device nodes, files.c gives them names. */
 void make_dev_args_init_impl(struct make_dev_args *args, size_t bytes)
 {
 	memset(args, 0, bytes);
@@ -330,17 +352,14 @@ int make_dev_s(struct make_dev_args *args, struct cdev **out, const char *fmt, .
 	dev_unlock();
 	return 0;
 }
-int make_dev_alias_p(int flags, struct cdev **out, struct cdev *of, const char *fmt, ...)
-{
-	*out = malloc(sizeof(**out), M_TEMP, M_WAITOK | M_ZERO);
-	return 0;
-}
 void destroy_dev(struct cdev *dev)
 {
 	dev_lock();
 	if (dev->si_devsw != NULL)
 		LIST_REMOVE(dev, si_list);
 	dev_unlock();
+	if (dev->si_devsw == NULL)
+		ak_device_free((uintptr_t)dev->si_drv2);
 	free(dev, M_TEMP);
 }
 const char *devtoname(struct cdev *dev) { return dev->si_name; }
@@ -404,11 +423,11 @@ void taskqgroup_drain_all(struct taskqgroup *group)
 
 int copyin(const void *user, void *to, size_t bytes)
 {
-	return ak_from_user(to, (uintptr_t)user, bytes) ? 0 : EFAULT;
+	return may_touch((uintptr_t)user, bytes, 0) && ak_from_user(to, (uintptr_t)user, bytes) ? 0 : EFAULT;
 }
 int copyout(const void *from, void *user, size_t bytes)
 {
-	return ak_to_user((uintptr_t)user, from, bytes) ? 0 : EFAULT;
+	return may_touch((uintptr_t)user, bytes, 1) && ak_to_user((uintptr_t)user, from, bytes) ? 0 : EFAULT;
 }
 
 void absent_call(const char *name)

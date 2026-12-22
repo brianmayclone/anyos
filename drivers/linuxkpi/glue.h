@@ -30,6 +30,9 @@ static inline void raw_unlock(struct raw_lock *l) { __sync_lock_release(&l->take
 /* sync.c */
 void sync_start(void);
 struct thread *thread_new(const char *name);
+/* Every call from a program lies between these two. Calls may nest. */
+struct thread *program_enter(void);
+void program_leave(struct thread *own);
 int thread_start(struct thread *, void (*entry)(void *), void *arg);
 
 /* timer.c */

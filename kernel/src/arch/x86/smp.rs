@@ -509,6 +509,22 @@ pub(crate) fn pcid_mark_flush_pending_all_cpus(pcid: u16) {
     }
 }
 
+/// Forget the user translations of all address spaces on all processors, for
+/// pages that may be mapped in processes other than the current one.
+pub(crate) fn flush_every_address_space() {
+    let count = (cpu_count() as usize).min(MAX_CPUS);
+    for word in PCID_FLUSH_PENDING[..count].iter().flatten() {
+        word.store(u64::MAX, Ordering::SeqCst);
+    }
+    // A switch after this point flushes, everybody else gets the interrupt.
+    unsafe {
+        let cr3: u64;
+        core::arch::asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) cr3, options(nostack));
+        let _ = cr3;
+    }
+    tlb_shootdown_full();
+}
+
 /// Consume the pending-flush bit for (`cpu`, `pcid`). Returns true when the
 /// caller must flush the PCID before running on it. Called by the scheduler
 /// with interrupts disabled immediately before the context switch.

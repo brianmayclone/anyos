@@ -6,6 +6,7 @@
 //! The C side of the interface is `drivers/module/include/anyos_module.h`.
 #[path = "../../../drivers/module/image.rs"]
 mod image;
+pub(crate) mod device;
 mod services;
 mod window;
 

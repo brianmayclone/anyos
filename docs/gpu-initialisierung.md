@@ -265,6 +265,40 @@ Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.
 
+#### Zugriff für Programme
+
+Meldet ein Modul Gerätedateien an, erscheinen sie für Linux-Programme in LXE
+unter `/dev/dri` (`card0` nur für root, `renderD128` für alle). Aufrufe,
+Deskriptoren und Fehlernummern haben die Form von Linux. Der Kernel verwaltet
+Dateien und Abbildungen
+([`module/device.rs`](../kernel/src/drivers/module/device.rs),
+[`vma/devices.rs`](../kernel/src/memory/vma/devices.rs)), die Schicht übersetzt
+([`files.c`](../drivers/linuxkpi/files.c)).
+
+Abgebildete Seiten füllt der Treiber erst beim Zugriff. Er kann sie jederzeit in
+allen Prozessen zurücknehmen, danach hat kein Prozessor mehr eine alte
+Übersetzung. Signale beenden das Warten im Treiber.
+
+```bash
+python3 tests/drivers/module_boot.py --log build/module.log
+python3 tests/drivers/intel_gpu.py --socket /tmp/gpu.sock --trace build/gpu.trace &
+python3 tests/drivers/module_boot.py --module build/amdgpu/i915.mod --memory 3072 \
+    --shared-memory --client tests/drivers/gpu_client.c --expect 'CLIENT PASS' \
+    --device '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"/tmp/gpu.sock"}}' \
+    --log build/client.log
+```
+
+Der erste Test nimmt eine Abbildung 3000-mal zurück, während drei andere Prozesse
+sie lesen. Im zweiten nutzt ein Linux-Programm den i915-Treiber an der
+Nachbildung: Es legt Puffer an, bildet sie ab, lässt 1 MiB kopieren, wartet über
+einen Zaun, teilt einen Puffer und einen Speicherbereich mit einem Kindprozess
+und beendet ein Kind mitten im Warten. Auf echter Hardware ist das nicht geprüft.
+
+Es fehlen: `/sys`-Einträge für libdrm, `userptr`, Abbildungen geteilter Puffer
+über deren eigenen Deskriptor, 32-Bit-Programme sowie Mesa für OpenGL und Vulkan.
+Bei geteilten Puffern meldet `poll` immer Bereitschaft. Der alte Aufruf
+`I915_GEM_MMAP` ist abgeschaltet, Programme nutzen `I915_GEM_MMAP_OFFSET`.
+
 ## Reproduzieren
 
 ```sh

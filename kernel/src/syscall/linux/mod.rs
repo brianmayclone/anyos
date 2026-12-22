@@ -22,6 +22,8 @@ pub(crate) mod i386;
 mod ipc;
 #[cfg(target_arch = "x86_64")]
 mod kvm;
+#[cfg(target_arch = "x86_64")]
+mod module_dev;
 mod mqueue;
 mod memory;
 mod mounts;
@@ -61,6 +63,8 @@ use process::*;
 use procfs::*;
 use socket::*;
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) use module_dev::FD as MODULE_FD;
 pub(crate) use event::{event_decref, event_incref, try_event_incref};
 pub(crate) use process::{cancel_futex_wait, futex_wake_addr};
 pub(crate) use shared_mmap::writeback_on_exit as shared_mmap_writeback_on_exit;
@@ -71,6 +75,8 @@ pub(crate) use socket::{native_inet, native_unix, socket_decref, socket_incref, 
 pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
     #[cfg(target_arch = "x86_64")]
     if file == kvm::FD { return kvm::retain(id); }
+    #[cfg(target_arch = "x86_64")]
+    if file == module_dev::FD { return crate::drivers::module::device::retain(id); }
     if file == android::binder::FD { return android::binder::retain(id); }
     if file == mqueue::FD { return mqueue::retain(id); }
     if matches!(file, objects::UTS | objects::IPC) {
@@ -85,6 +91,8 @@ pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
 pub(crate) fn release_proc_fd(file: u16, id: u32) {
     #[cfg(target_arch = "x86_64")]
     if file == kvm::FD { return kvm::release(id); }
+    #[cfg(target_arch = "x86_64")]
+    if file == module_dev::FD { return crate::drivers::module::device::release(id); }
     if file == android::binder::FD { return android::binder::release(id); }
     if file == mqueue::FD { return mqueue::release(id); }
     if matches!(file, objects::UTS | objects::IPC) {

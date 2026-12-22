@@ -1,5 +1,5 @@
 //! Kernel services for modules, see `drivers/module/include/anyos_module.h`.
-use super::window;
+use super::{device::*, window};
 use crate::{
     arch::x86::{pit, smp},
     drivers::{
@@ -37,6 +37,8 @@ exports! {
     ak_sleep_us ak_thread ak_thread_id ak_cpu ak_cpus ak_cpu_hz
     ak_semaphore_new ak_semaphore_free ak_down ak_try_down ak_up
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
+    ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
+    ak_interrupted ak_privileged ak_process ak_user_present
     ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi ak_backlight
 }
 
@@ -187,7 +189,7 @@ extern "C" fn ak_sleep_us(us: u64) {
     }
 }
 
-type Entry = extern "C" fn(*mut c_void);
+pub(super) type Entry = extern "C" fn(*mut c_void);
 static STARTS: Spinlock<VecDeque<(Entry, usize)>> = Spinlock::new(VecDeque::new());
 
 /// All module threads are alike, so any new one may take any entry.
@@ -200,7 +202,7 @@ extern "C" fn thread_main() {
     }
     scheduler::exit_current(0);
 }
-extern "C" fn ak_thread(entry: Entry, arg: *mut c_void) -> i32 {
+pub(super) extern "C" fn ak_thread(entry: Entry, arg: *mut c_void) -> i32 {
     let mut starts = STARTS.lock();
     if starts.try_reserve(1).is_err() {
         return 0;
@@ -223,6 +225,17 @@ pub fn run(entry: u64) {
         crate::serial_println!("Module: no thread");
     }
 }
+/// Process and its name, 0 for a kernel thread.
+unsafe extern "C" fn ak_process(name: *mut [u8; 32]) -> u32 {
+    if scheduler::current_thread_page_directory().is_none() {
+        return 0;
+    }
+    if !name.is_null() {
+        name.write(scheduler::current_thread_name());
+        (*name)[31] = 0;
+    }
+    scheduler::process_leader_tid()
+}
 extern "C" fn ak_thread_id() -> u32 {
     scheduler::current_tid()
 }
@@ -238,13 +251,13 @@ extern "C" fn ak_cpu_hz() -> u64 {
 
 // ---- semaphores ----
 
-struct Count {
+pub(super) struct Count {
     free: u32,
     waiting: Vec<u32>,
 }
-type Semaphore = Spinlock<Count>;
+pub(super) type Semaphore = Spinlock<Count>;
 
-extern "C" fn ak_semaphore_new(free: u32) -> *mut Semaphore {
+pub(super) extern "C" fn ak_semaphore_new(free: u32) -> *mut Semaphore {
     Box::into_raw(Box::new(Spinlock::new(Count { free, waiting: Vec::new() })))
 }
 unsafe extern "C" fn ak_semaphore_free(s: *mut Semaphore) {
@@ -258,7 +271,7 @@ unsafe extern "C" fn ak_try_down(s: *const Semaphore) -> i32 {
     count.free -= u32::from(taken);
     taken.into()
 }
-unsafe extern "C" fn ak_down(s: *const Semaphore, timeout_us: u64) -> i32 {
+pub(super) unsafe extern "C" fn ak_down(s: *const Semaphore, timeout_us: u64) -> i32 {
     let tid = scheduler::current_tid();
     let end = pit::get_ticks64().saturating_add(timeout_us.div_ceil(1000));
     loop {
@@ -279,7 +292,7 @@ unsafe extern "C" fn ak_down(s: *const Semaphore, timeout_us: u64) -> i32 {
         scheduler::schedule();
     }
 }
-unsafe extern "C" fn ak_up(s: *const Semaphore) {
+pub(super) unsafe extern "C" fn ak_up(s: *const Semaphore) {
     let next = {
         let mut count = (*s).lock();
         count.free += 1;
@@ -477,6 +490,10 @@ unsafe extern "C" fn ak_from_user(to: *mut u8, user: u64, bytes: usize) -> i32 {
         to.copy_from_nonoverlapping(user as *const u8, bytes);
     }
     valid.into()
+}
+extern "C" fn ak_user_present(user: u64, bytes: usize, write: i32) -> i32 {
+    let Some(end) = user.checked_add(bytes as u64).filter(|&end| end <= 1 << 47 && user != 0) else { return 0 };
+    ((user & !4095)..end).step_by(4096).all(|page| virtual_mem::user_page_present(page, write != 0)).into()
 }
 unsafe extern "C" fn ak_to_user(user: u64, from: *const u8, bytes: usize) -> i32 {
     let valid = bytes == 0 || helpers::is_user_range_writable(user, bytes as u64);

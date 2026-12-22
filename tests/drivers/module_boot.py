@@ -38,7 +38,7 @@ def compile_test(work, name):
     return module
 
 
-def build_image(work, build, modules, files, brightness=None):
+def build_image(work, build, modules, files, brightness=None, client=None):
     sysroot = work / "sysroot"
     store = sysroot / "System/Drivers/modules"
     store.mkdir(parents=True)
@@ -51,8 +51,13 @@ def build_image(work, build, modules, files, brightness=None):
     console.parent.mkdir()
     subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
                     "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none",
-                    *([f"-DBRIGHTNESS={brightness}"] if brightness else []), ROOT / "tests/drivers/idle.S",
+                    *([f"-DBRIGHTNESS={brightness}"] if brightness else []),
+                    *(["-DLINUX"] if client else []), ROOT / "tests/drivers/idle.S",
                     "-o", console], check=True)
+    if client:
+        subprocess.run(["clang", "--target=x86_64-linux-gnu", "-static", "-nostdlib", "-ffreestanding",
+                        "-fno-stack-protector", "-fno-pic", "-O1", "-Wall", "-Wextra", "-Werror",
+                        "-I/usr/include/x86_64-linux-gnu", client, "-o", console.parent / "client"], check=True)
     for item in files:
         source, _, target = item.partition("=")
         target = sysroot / target.lstrip("/")
@@ -80,25 +85,29 @@ def main():
     parser.add_argument("--memory", type=int, default=2048, help="MiB")
     parser.add_argument("--shared-memory", action="store_true", help="for devices served over vfio-user")
     parser.add_argument("--brightness", type=int, help="Percent that a program in the guest asks for")
-    parser.add_argument("--expect", default="MODTEST PASS", help="Regular expression for success")
+    parser.add_argument("--client", type=Path, help="C file of a Linux program to run, without a C library")
+    parser.add_argument("--expect", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
+    if not args.module and args.test == "services":
+        args.device += ["edu", "pci-testdev,membar=32G"]
+        args.client = args.client or ROOT / "tests/drivers/files_client.c"
+    if not args.expect:
+        args.expect = r"MODTEST PASS[\s\S]*CLIENT PASS" if args.client else "MODTEST PASS"
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Kernel module")
     args.log.parent.mkdir(parents=True, exist_ok=True)
     args.log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
         modules = args.module or [compile_test(work, args.test)]
-        image = build_image(work, args.build, modules, args.file, args.brightness)
+        image = build_image(work, args.build, modules, args.file, args.brightness, args.client)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
                    "-m", str(args.memory), "-machine", "q35", "-display", "none", "-vga", "std",
                    "-nic", "none", "-no-reboot", "-serial", f"file:{args.log.resolve()}",
                    "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                    "-drive", f"if=none,id=os,format=raw,file={image}",
                    "-device", "ide-hd,drive=os,bus=ide.0"]
-        if not args.module and args.test == "services":
-            args.device += ["edu", "pci-testdev,membar=32G"]
         if args.shared_memory:
             command[command.index("q35")] = "q35,memory-backend=ram"
             command += ["-object", f"memory-backend-memfd,id=ram,size={args.memory}M,share=on"]
@@ -115,7 +124,7 @@ def main():
                 text = args.log.read_text(errors="replace")
                 if re.search(args.expect, text):
                     result = "PASS"
-                elif re.search("KERNEL PANIC|MODTEST FAIL|Module [a-z0-9-]+: ", text):
+                elif re.search("KERNEL PANIC|MODTEST FAIL|CLIENT FAIL|Module [a-z0-9-]+: ", text):
                     result = "FAIL"
                 elif vm.poll() is not None:
                     result = "guest stopped"

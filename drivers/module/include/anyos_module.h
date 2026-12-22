@@ -92,6 +92,48 @@ void ak_random(void *, size_t);
 int ak_from_user(void *, uint64_t user, size_t);
 int ak_to_user(uint64_t user, const void *, size_t);
 
+/* Whether this memory can be used right now without a page fault. [irq] */
+int ak_user_present(uint64_t user, size_t, int write);
+/* Whether the program has to leave the kernel soon, 0 for kernel threads. */
+enum { AK_KILLED = 2 };
+int ak_interrupted(void);
+int ak_privileged(void); /* the program runs as root */
+/* The calling process and its name, 0 for kernel threads. */
+uint32_t ak_process(char name[32]);
+
+/* Files that programs use through Linux system calls. Results below zero are
+ * Linux error numbers. The functions run in the program's own thread and may
+ * block, except hold, and close and unmap may also run in a kernel thread. */
+struct ak_area;
+struct ak_file_ops {
+	void (*hold)(void *file); /* one more reference */
+	void (*close)(void *file); /* one less */
+	int64_t (*ioctl)(void *file, uint32_t request, uint64_t argument, int nonblock);
+	int64_t (*read)(void *file, uint64_t user, size_t bytes, int nonblock);
+	int64_t (*seek)(void *file, int64_t offset, int whence);
+	unsigned (*poll)(void *file); /* what is possible now, as in poll */
+	/* Accepts a shared mapping. access has 1 for reading and 2 for writing.
+	 * fault is called with context for a missing page and puts it there with
+	 * ak_area_page. unmap follows when the last process gave it up. */
+	int64_t (*mmap)(void *file, struct ak_area *, uint64_t offset, uint64_t bytes, unsigned access,
+	    void **context);
+	int (*fault)(void *context, uint64_t offset);
+	void (*unmap)(void *context);
+};
+/* A name below /dev, 0 on failure. open gives a file with one reference. */
+uint32_t ak_device_new(const char *path, unsigned major, unsigned minor, unsigned mode,
+    int64_t (*open)(void *context, int flags, void **file), void *context, const struct ak_file_ops *);
+void ak_device_free(uint32_t device);
+/* Descriptors of the calling process. ak_fd_new takes over a reference, also
+ * when it fails, and ak_fd_file returns one, NULL for files of others. */
+int ak_fd_new(const struct ak_file_ops *, void *file, int close_on_exec);
+void *ak_fd_file(const struct ak_file_ops *, int fd);
+void ak_fd_close(int fd);
+/* 1 when the page is there. For use in fault only. */
+int ak_area_page(struct ak_area *, uint64_t offset, uint64_t physical, int caching);
+/* Takes all pages back, in every process. The next access calls fault. */
+void ak_area_revoke(struct ak_area *);
+
 /* All and unused RAM in bytes. */
 void ak_memory(uint64_t *total, uint64_t *unused);
 /* A copy of the n-th ACPI table with this signature, released with ak_free. */

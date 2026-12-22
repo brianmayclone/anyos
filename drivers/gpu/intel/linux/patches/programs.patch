@@ -1,0 +1,16 @@
+diff --git a/drivers/gpu/drm/i915/gem/i915_gem_mman.c b/drivers/gpu/drm/i915/gem/i915_gem_mman.c
+index 2d94542..d09d9f0 100644
+--- a/drivers/gpu/drm/i915/gem/i915_gem_mman.c
++++ b/drivers/gpu/drm/i915/gem/i915_gem_mman.c
+@@ -95,6 +95,11 @@ i915_gem_mmap_ioctl(struct drm_device *dev, void *data,
+ 	if (IS_DGFX(i915) || GRAPHICS_VER_FULL(i915) > IP_VER(12, 0))
+ 		return -EOPNOTSUPP;
+ 
++#ifdef __FreeBSD__
++	/* anyOS maps only through the device file, as programs do since 2019. */
++	return -EOPNOTSUPP;
++#endif
++
+ 	if (args->flags & ~(I915_MMAP_WC))
+ 		return -EINVAL;
+ 

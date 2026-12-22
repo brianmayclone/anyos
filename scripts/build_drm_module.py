@@ -58,7 +58,8 @@ def run(*command, **options):
 
 
 def patches():
-    return [p for _, own in DRIVERS.values() for p in sorted((own / "patches").glob("*.patch"))]
+    folders = [SHARED, *(own for _, own in DRIVERS.values())]
+    return [p for own in folders for p in sorted((own / "patches").glob("*.patch"))]
 
 
 def fetch(folder, url, commit, paths=None):
@@ -215,6 +216,9 @@ class Build:
             flags = [f for f in base if k != "compat" or "LINUXKPI_VERSION" not in f] + quiet + [name, acpi]
             if k != "xarray":
                 flags += ["-include", "linux/list.h"]
+            if k == "schedule":  # sync.c asks the kernel about signals
+                flags += [f"-Dlinux_{n}=freebsd_{n}" for n in
+                          ("signal_pending", "fatal_signal_pending", "signal_pending_state")]
             if k == "work":
                 flags += ["-Dtaskqueue_start_threads=start_workers"]
             yield "kpi", self.sys / f"compat/linuxkpi/common/src/linux_{k}.c", flags

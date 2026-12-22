@@ -261,6 +261,8 @@ pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
 
     let mut freed = 0i32;
     #[cfg(target_arch = "x86_64")]
+    let mut device = 0i32; // never counted as memory of the process
+    #[cfg(target_arch = "x86_64")]
     let (shared, mut pending, mut count) =
         (scheduler::has_live_pd_siblings(), [0u64; 128], 0usize);
     let mut addr = start;
@@ -273,6 +275,7 @@ pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
             if pte & 1 == 0 {
                 continue;
             }
+            device += vm::is_private_device(pte) as i32;
             pending[count] = pte;
             count += 1;
             if count == pending.len() {
@@ -299,6 +302,7 @@ pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
     {
         vm::reclaim_empty_user_tables(VirtAddr::new(start), end - start, shared);
         vm::release_user_frames(&pending[..count]);
+        freed -= device;
     }
     #[cfg(target_arch = "aarch64")]
     vm::reclaim_empty_user_tables(VirtAddr::new(start), end - start);
@@ -819,6 +823,9 @@ fn sys_munmap_impl(addr: u64, size: u64, high: bool) -> u64 {
         return u64::MAX;
     }
 
+    #[cfg(target_arch = "x86_64")]
+    let _areas = crate::task::scheduler::current_thread_page_directory()
+        .map(|pd| crate::memory::vma::devices::detach(pd, addr, addr + aligned_size));
     release_process_pages(addr, addr + aligned_size);
 
     // Update VMA bookkeeping so the freed virtual addresses can be reused.

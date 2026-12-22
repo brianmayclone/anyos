@@ -104,6 +104,10 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     if !anonymous {
         if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
             #[cfg(target_arch = "x86_64")]
+            if let Some(result) = module_dev::mmap(fd, addr, len, fixed, prot, offset, shared) {
+                return result;
+            }
+            #[cfg(target_arch = "x86_64")]
             if let crate::fs::fd_table::FdKind::LinuxProc {file:kvm::FD, pid:id, ..} = entry.kind {
                 return kvm::mmap(id, addr, len, fixed, prot, offset, shared);
             }

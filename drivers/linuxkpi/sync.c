@@ -9,6 +9,7 @@
 #include <sys/sleepqueue.h>
 #include <sys/smp.h>
 #include <sys/sx.h>
+#include <sys/sysent.h>
 #include <sys/ucred.h>
 #include <linux/sched.h>
 #include <linux/irq_work.h>
@@ -30,12 +31,18 @@ struct waiter {
 	void (*entry)(void *);
 	void *arg, *leave[5];
 	uint32_t id;
+	bool program; /* a program's thread, signals end its waits */
+	SLIST_ENTRY(waiter) spare;
+	struct proc process;
 } __aligned(64);
 
 #define SLOTS 4096u
+#define PROBES 256u /* a slot is at most this far from its thread's number */
 #define GONE UINT32_MAX
 static struct { volatile uint32_t id; struct waiter *volatile thread; } slots[SLOTS];
 static struct proc kernel_process;
+/* Programs speak Linux' numbers, and drivers ask for that. */
+static struct sysentvec linux_programs = {.sv_flags = SV_ABI_LINUX | SV_LP64};
 static struct ucred kernel_user;
 static volatile int last_thread = PID_MAX;
 
@@ -51,7 +58,7 @@ struct pcpu *anyos_processor(void) { return processors[ak_cpu()]; }
 static void bind(struct waiter *w, uint32_t id)
 {
 	w->id = id;
-	for (unsigned n = 0, i = id % SLOTS; n < SLOTS; n++, i = (i + 1) % SLOTS) {
+	for (unsigned n = 0, i = id % SLOTS; n < PROBES; n++, i = (i + 1) % SLOTS) {
 		uint32_t old = slots[i].id;
 		if ((old == 0 || old == GONE) && __sync_bool_compare_and_swap(&slots[i].id, old, id)) {
 			slots[i].thread = w;
@@ -62,7 +69,7 @@ static void bind(struct waiter *w, uint32_t id)
 }
 static void unbind(struct waiter *w)
 {
-	for (unsigned n = 0, i = w->id % SLOTS; n < SLOTS; n++, i = (i + 1) % SLOTS) {
+	for (unsigned n = 0, i = w->id % SLOTS; n < PROBES; n++, i = (i + 1) % SLOTS) {
 		if (slots[i].id == w->id && slots[i].thread == w) {
 			slots[i].thread = NULL;
 			slots[i].id = GONE;
@@ -94,13 +101,69 @@ static void drop_thread(struct waiter *w)
 	ak_free(((void **)w)[-1]);
 }
 
+static struct waiter *known(uint32_t id)
+{
+	for (unsigned n = 0, i = id % SLOTS; n < PROBES && slots[i].id != 0; n++, i = (i + 1) % SLOTS) {
+		if (slots[i].id == id && slots[i].thread != NULL)
+			return slots[i].thread;
+	}
+	return NULL;
+}
+
+/* Threads of programs come and go unseen, so each call borrows an identity. */
+static SLIST_HEAD(, waiter) spares = SLIST_HEAD_INITIALIZER(spares);
+static struct raw_lock spares_lock;
+
+struct thread *program_enter(void)
+{
+	uint32_t id = ak_thread_id();
+	if (known(id) != NULL)
+		return NULL;
+	raw_lock(&spares_lock);
+	struct waiter *w = SLIST_FIRST(&spares);
+	if (w != NULL)
+		SLIST_REMOVE_HEAD(&spares, spare);
+	raw_unlock(&spares_lock);
+	if (w == NULL) {
+		w = (struct waiter *)thread_new("program");
+		if (w == NULL)
+			panic("no memory for a program's thread");
+		mtx_init(&w->process.p_mtx, "process", NULL, MTX_DEF);
+		w->process.p_sysent = &linux_programs;
+		w->td.td_proc = &w->process;
+	}
+	char name[32] = "";
+	uint32_t process = ak_process(name);
+	w->program = process != 0;
+	w->process.p_pid = process;
+	strlcpy(w->process.p_comm, name, sizeof(w->process.p_comm));
+	strlcpy(w->td.td_name, name, sizeof(w->td.td_name));
+	bind(w, id);
+	struct task_struct *task = w->td.td_lkpi_task;
+	if (task != NULL) {
+		task->pid = id;
+		task->tgid = process;
+	} else
+		w->td.td_tid = id;
+	return &w->td;
+}
+void program_leave(struct thread *own)
+{
+	struct waiter *w = (struct waiter *)own;
+	if (w == NULL)
+		return;
+	unbind(w);
+	raw_lock(&spares_lock);
+	SLIST_INSERT_HEAD(&spares, w, spare);
+	raw_unlock(&spares_lock);
+}
+
 struct thread *anyos_thread(void)
 {
 	uint32_t id = ak_thread_id();
-	for (unsigned n = 0, i = id % SLOTS; n < SLOTS && slots[i].id != 0; n++, i = (i + 1) % SLOTS) {
-		if (slots[i].id == id && slots[i].thread != NULL)
-			return &slots[i].thread->td;
-	}
+	struct waiter *known_one = known(id);
+	if (known_one != NULL)
+		return &known_one->td;
 	struct waiter *w = (struct waiter *)thread_new("anyos");
 	if (w == NULL)
 		panic("no memory for a thread");
@@ -216,21 +279,42 @@ void sleepq_set_timeout_sbt(const void *channel, sbintime_t sbt, sbintime_t prec
 	((struct waiter *)curthread)->timeout = flags & C_ABSOLUTE ? MAX(sbt - sbinuptime(), 0) : sbt;
 }
 /* The bucket is not locked. A wake-up since sleepq_add is not lost. */
-static int block(void)
+static int sleep(struct waiter *w, bool interruptible)
+{
+	uint64_t left = w->timeout < 0 ? AK_FOREVER : sbttous(w->timeout) + 1;
+	if (!interruptible || !w->program) {
+		do {
+			if (ak_down(w->wake, left))
+				return 0;
+		} while (left == AK_FOREVER);
+		return EWOULDBLOCK;
+	}
+	/* Nobody tells the semaphore about signals. */
+	const uint64_t slice = 10000;
+	for (;;) {
+		if (ak_down(w->wake, MIN(left, slice)))
+			return 0;
+		if (ak_interrupted())
+			return EINTR;
+		if (left != AK_FOREVER) {
+			if (left <= slice)
+				return EWOULDBLOCK;
+			left -= slice;
+		}
+	}
+}
+static int block(bool interruptible)
 {
 	struct waiter *w = (struct waiter *)curthread;
-	int error = 0;
-	if (w->timeout < 0) {
-		while (!ak_down(w->wake, AK_FOREVER))
-			;
-	} else if (!ak_down(w->wake, sbttous(w->timeout) + 1)) {
+	int error = 0, reason = sleep(w, interruptible);
+	if (reason != 0) {
 		const void *channel = *(const void *volatile *)&w->channel;
 		if (channel != NULL) {
 			sleepq_lock(channel);
 			if (w->channel != NULL) {
 				TAILQ_REMOVE(&bucket(channel)->queue, w, next);
 				w->channel = NULL;
-				error = EWOULDBLOCK;
+				error = reason;
 			}
 			sleepq_release(channel);
 		}
@@ -245,11 +329,15 @@ static int block(void)
 int sleepq_timedwait(const void *channel, int priority)
 {
 	sleepq_release(channel);
-	return block();
+	return block(false);
 }
 void sleepq_wait(const void *channel, int priority) { sleepq_timedwait(channel, priority); }
-int sleepq_wait_sig(const void *channel, int priority) { return sleepq_timedwait(channel, priority); }
-int sleepq_timedwait_sig(const void *channel, int priority) { return sleepq_timedwait(channel, priority); }
+int sleepq_timedwait_sig(const void *channel, int priority)
+{
+	sleepq_release(channel);
+	return block(true);
+}
+int sleepq_wait_sig(const void *channel, int priority) { return sleepq_timedwait_sig(channel, priority); }
 
 static void wake(const void *channel, bool all)
 {
@@ -307,7 +395,7 @@ int _sleep(const void *channel, struct lock_object *lock, int priority, const ch
 	sleepq_release(channel);
 	if (class != NULL)
 		state = class->lc_unlock(lock);
-	int error = block();
+	int error = block((priority & PCATCH) != 0);
 	if (class != NULL && (priority & PDROP) == 0)
 		class->lc_lock(lock, state);
 	return error;
@@ -569,7 +657,8 @@ static int new_task(struct thread *td, int flags)
 	struct task_struct *task = malloc(sizeof(*task), M_TEMP, M_WAITOK | M_ZERO);
 	task->task_thread = td;
 	task->comm = td->td_name;
-	task->pid = task->tgid = td->td_tid;
+	task->pid = td->td_tid;
+	task->tgid = td->td_proc->p_pid;
 	task->group_leader = task;
 	task->mm = &kernel_mm;
 	atomic_inc(&kernel_mm.mm_users);
@@ -594,6 +683,18 @@ struct task_struct *linux_pid_task(pid_t pid) { return NULL; }
 struct task_struct *linux_get_pid_task(pid_t pid) { return NULL; }
 bool linux_task_exiting(struct task_struct *task) { return false; }
 void tdsignal(struct thread *td, int sig) {}
+bool linux_signal_pending(struct task_struct *task)
+{
+	return task->task_thread == curthread && ak_interrupted() != 0;
+}
+bool linux_fatal_signal_pending(struct task_struct *task)
+{
+	return task->task_thread == curthread && ak_interrupted() == AK_KILLED;
+}
+bool linux_signal_pending_state(long state, struct task_struct *task)
+{
+	return (state & TASK_INTERRUPTIBLE) != 0 && linux_signal_pending(task);
+}
 
 /* ---- read-copy-update ----
  * Readers count themselves in one of two halves. A writer turns new readers
@@ -712,6 +813,7 @@ void sync_start(void)
 		TAILQ_INIT(&buckets[i].queue);
 	kernel_process.p_pid = 1;
 	strlcpy(kernel_process.p_comm, "kernel", sizeof(kernel_process.p_comm));
+	kernel_process.p_sysent = &linux_programs;
 	mtx_init(&kernel_process.p_mtx, "process", NULL, MTX_DEF);
 	mtx_init(&Giant, "Giant", NULL, MTX_DEF);
 	init_rwsem(&kernel_mm.mmap_sem);

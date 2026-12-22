@@ -1,0 +1,13 @@
+diff --git a/include/uapi/drm/drm.h b/include/uapi/drm/drm.h
+index 8046efc..f8df975 100644
+--- a/include/uapi/drm/drm.h
++++ b/include/uapi/drm/drm.h
+@@ -886,7 +886,7 @@ struct drm_set_client_cap {
+ };
+ 
+ #define DRM_RDWR O_RDWR
+-#define DRM_CLOEXEC O_CLOEXEC
++#define DRM_CLOEXEC 0x80000 /* Linux' O_CLOEXEC, programs pass it */
+ struct drm_prime_handle {
+ 	__u32 handle;
+ 
