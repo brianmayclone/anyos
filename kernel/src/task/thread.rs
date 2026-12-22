@@ -283,6 +283,11 @@ pub struct Thread {
     pub stdout_pipe: u32,
     /// Pipe ID for stdin redirection (0 = no pipe, stdin not available).
     pub stdin_pipe: u32,
+    /// The pipes were given to this process, not inherited. Only then does
+    /// its exit end them. Forked children and threads share the pipes of
+    /// a process that may still use them.
+    pub owns_stdout: bool,
+    pub owns_stdin: bool,
     /// PTY slave backing fd 0/1/2 for interactive terminal sessions.
     pub pty_id: u32,
     /// Monotonic boot ticks at creation, retained across exec.
@@ -588,6 +593,8 @@ impl Thread {
             args: [0u8; 256],
             stdout_pipe: 0,
             stdin_pipe: 0,
+            owns_stdout: false,
+            owns_stdin: false,
             pty_id: 0,
             created_ticks: crate::arch::hal::timer_current_ticks64(),
             cpu_ticks: 0,

@@ -803,29 +803,24 @@ pub fn set_thread_stdout_pipe(tid: u32, pipe_id: u32) {
         Some(s) => s,
         None => return,
     };
+    // A pipe passed on by the caller still belongs to the caller.
+    let caller = sched.current_idx(get_cpu_id()).map(|i| sched.threads[i].stdout_pipe);
     if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
         thread.stdout_pipe = pipe_id;
+        thread.owns_stdout = caller != Some(pipe_id);
     }
 }
 
-/// Get a thread's stdout pipe by tid (0 if none/unknown).
-pub fn thread_stdout_pipe(tid: u32) -> u32 {
+/// Stdout and stdin pipe that end with thread `tid`, 0 for none.
+pub(super) fn owned_stdio_pipes(tid: u32) -> (u32, u32) {
     let guard = SCHEDULER.lock();
     guard
         .as_ref()
         .and_then(|s| s.threads.iter().find(|t| t.tid == tid))
-        .map(|t| t.stdout_pipe)
-        .unwrap_or(0)
-}
-
-/// Get a thread's stdin pipe by tid (0 if none/unknown).
-pub fn thread_stdin_pipe(tid: u32) -> u32 {
-    let guard = SCHEDULER.lock();
-    guard
-        .as_ref()
-        .and_then(|s| s.threads.iter().find(|t| t.tid == tid))
-        .map(|t| t.stdin_pipe)
-        .unwrap_or(0)
+        .map_or((0, 0), |t| {
+            let owned = |pipe, own| if own { pipe } else { 0 };
+            (owned(t.stdout_pipe, t.owns_stdout), owned(t.stdin_pipe, t.owns_stdin))
+        })
 }
 
 /// Get the current thread's stdout pipe.
@@ -849,8 +844,11 @@ pub fn set_thread_stdin_pipe(tid: u32, pipe_id: u32) {
         Some(s) => s,
         None => return,
     };
+    // A pipe passed on by the caller still belongs to the caller.
+    let caller = sched.current_idx(get_cpu_id()).map(|i| sched.threads[i].stdin_pipe);
     if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
         thread.stdin_pipe = pipe_id;
+        thread.owns_stdin = caller != Some(pipe_id);
     }
 }
 

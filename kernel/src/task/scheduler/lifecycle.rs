@@ -199,12 +199,11 @@ pub(super) fn cleanup_thread_resources(tid: u32) {
     crate::syscall::linux::cancel_futex_wait(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);
     // Pipeline stages: the downstream reader sees EOF once this writer is gone.
-    let out_pipe = super::thread_stdout_pipe(tid);
+    let (out_pipe, in_pipe) = super::thread_config::owned_stdio_pipes(tid);
     if out_pipe != 0 {
         crate::ipc::pipe::set_eof(out_pipe);
     }
     // Writers feeding this thread's stdin must stop waiting for buffer space.
-    let in_pipe = super::thread_stdin_pipe(tid);
     if in_pipe != 0 {
         crate::ipc::pipe::set_reader_gone(in_pipe);
     }
