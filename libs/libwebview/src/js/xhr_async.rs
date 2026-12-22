@@ -1,4 +1,5 @@
 //! XHR and fetch transport crosses the worker boundary. JS objects never do.
+use super::fetch::progress::Delivery;
 use super::{
     get_bridge,
     http::{Prepared, Reply},
@@ -24,15 +25,22 @@ const MAX_PENDING: usize = 256;
 struct Response {
     ready: AtomicBool,
     reply: AtomicPtr<Reply>,
+    // At most one unread prefix per job. A busy JS loop naturally
+    // coalesces later chunks, and completion always carries the full body.
+    progress: AtomicPtr<Reply>,
 }
 
 impl Response {
     fn take(&self) -> Option<Reply> {
-        let reply = self.reply.swap(ptr::null_mut(), Ordering::AcqRel);
+        Self::take_from(&self.reply)
+    }
+
+    fn take_from(cell: &AtomicPtr<Reply>) -> Option<Reply> {
+        let reply = cell.swap(ptr::null_mut(), Ordering::AcqRel);
         if reply.is_null() {
             return None;
         }
-        // SAFETY: run publishes exactly one Box. swap transfers exclusive
+        // SAFETY: the single producer publishes an owned Box. swap transfers exclusive
         // ownership to the first consumer, including cleanup after abort.
         Some(*unsafe { Box::from_raw(reply) })
     }
@@ -41,6 +49,7 @@ impl Response {
 impl Drop for Response {
     fn drop(&mut self) {
         drop(self.take());
+        drop(Self::take_from(&self.progress));
     }
 }
 
@@ -49,6 +58,7 @@ impl Drop for Response {
 pub struct XhrJob {
     request: Option<Prepared>,
     response: Weak<Response>,
+    streaming: bool,
 }
 
 impl XhrJob {
@@ -62,7 +72,22 @@ impl XhrJob {
 
     pub fn run(mut self) {
         if self.is_live() {
-            let reply = self.request.take().and_then(Prepared::run);
+            let request = self.request.take().unwrap();
+            let reply = if self.streaming {
+                let mut sent = 0;
+                request.run_with_progress(Some(&mut |mut reply, body| {
+                    let Some(slot) = self.response.upgrade() else { return false };
+                    if body.len() <= sent || !slot.progress.load(Ordering::Acquire).is_null() {
+                        return true;
+                    }
+                    reply.response.body = body[sent..].to_vec();
+                    sent = body.len();
+                    slot.progress.store(Box::into_raw(Box::new(reply)), Ordering::Release);
+                    true
+                }))
+            } else {
+                request.run()
+            };
             if let (Some(slot), Some(reply)) = (self.response.upgrade(), reply) {
                 slot.reply
                     .store(Box::into_raw(Box::new(reply)), Ordering::Release);
@@ -84,7 +109,8 @@ impl Drop for XhrJob {
 pub(super) enum Target {
     Xhr(JsValue),
     Script { script: JsValue, ordered: bool },
-    Fetch { promise: JsValue, signal: JsValue },
+    Fetch { promise: JsValue, signal: JsValue, delivery: Delivery },
+    Chunk { promise: JsValue, delivery: Delivery },
 }
 
 impl Target {
@@ -92,7 +118,8 @@ impl Target {
         match self {
             Self::Xhr(xhr) => super::xhr::complete_on(vm, xhr, reply),
             Self::Script { script, .. } => super::element::complete_external_script(vm, script, reply),
-            Self::Fetch { promise, .. } => super::fetch::complete(vm, promise, reply),
+            Self::Fetch { promise, delivery, .. } => delivery.finish(vm, promise, reply),
+            Self::Chunk { promise, delivery } => delivery.chunk(vm, promise, reply.unwrap()),
         }
     }
 }
@@ -123,6 +150,7 @@ impl Queue {
         let job = XhrJob {
             request,
             response: Arc::downgrade(&slot),
+            streaming: matches!(target, Target::Fetch { .. }),
         };
         self.pending.borrow_mut().push((target, slot));
         if job.request.is_some() {
@@ -131,8 +159,18 @@ impl Queue {
         true
     }
 
+    pub(super) fn delivery(&self, response: &JsValue) -> Option<Delivery> {
+        self.pending.borrow().iter().find_map(|(target, _)| match target {
+            Target::Fetch { delivery, .. } if delivery.contains(response) => Some(delivery.clone()),
+            _ => None,
+        })
+    }
+
     pub(super) fn next(&self) -> Option<(Target, Option<Reply>)> {
         let mut pending = self.pending.borrow_mut();
+        // A cancelled reader must not retire a still-active clone.
+        pending.retain(|(target, _)| !matches!(target,
+            Target::Fetch { delivery, .. } if delivery.cancelled()));
         // Dynamic classic scripts with async=false may fetch concurrently,
         // but only the first such script may execute. Other requests can
         // still complete while it is outstanding.
@@ -144,8 +182,18 @@ impl Queue {
                 }
                 ordered_pending = true;
             }
-            slot.ready.load(Ordering::Acquire)
+            slot.ready.load(Ordering::Acquire) || !slot.progress.load(Ordering::Acquire).is_null()
         })?;
+        if let (Target::Fetch { promise, delivery, .. }, slot) = &pending[index] {
+            if let Some(reply) = Response::take_from(&slot.progress) {
+                let target = Target::Chunk { promise: promise.clone(), delivery: delivery.clone() };
+                // A continuously producing Fetch must not starve other
+                // requests. Only rotate Fetch, keeping ordered scripts stable.
+                let pending_fetch = pending.remove(index);
+                pending.push(pending_fetch);
+                return Some((target, Some(reply)));
+            }
+        }
         let (target, slot) = pending.remove(index);
         Some((target, slot.take()))
     }
@@ -161,15 +209,16 @@ pub(super) fn abort_fetches(vm: &mut Vm, signal: &JsValue, reason: &JsValue) {
     let Some(queue) = queue(vm) else { return };
     let mut promises = Vec::new();
     queue.pending.borrow_mut().retain(|(target, _)| {
-        if let Target::Fetch { promise, signal: owner } = target {
+        if let Target::Fetch { promise, signal: owner, delivery } = target {
             if owner.strict_eq(signal) {
-                promises.push(promise.clone());
+                promises.push((promise.clone(), delivery.clone()));
                 return false;
             }
         }
         true
     });
-    for promise in promises {
+    for (promise, delivery) in promises {
+        delivery.error(vm, reason.clone());
         libjs::vm::native_promise::settle_host_promise(vm, &promise, Err(reason.clone()));
     }
 }

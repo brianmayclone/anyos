@@ -9,6 +9,7 @@ use libjs::vm::{native_ctor_fn, native_fn, native_promise};
 use libjs::JsValue;
 use libjs::Vm;
 
+pub(super) mod progress;
 use super::arg_string;
 use super::http;
 use super::window::readable;
@@ -83,7 +84,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     );
     if let Some(queue) = super::xhr_async::queue(vm) {
         let promise = native_promise::make_pending_promise(vm);
-        let target = super::xhr_async::Target::Fetch { promise: promise.clone(), signal };
+        let target = super::xhr_async::Target::Fetch { promise: promise.clone(), signal, delivery: Default::default() };
         if !queue.submit(target, request) {
             return complete(vm, promise, None);
         }
@@ -365,6 +366,9 @@ fn consume_response(vm: &mut Vm) -> Result<(), JsValue> {
             return Err(native_promise::promise_reject(vm, &[err]));
         }
         readable::consume(&stream);
+        if let Some(error) = readable::response_error(&stream) {
+            return Err(native_promise::promise_reject(vm, &[error]));
+        }
     }
     Ok(())
 }
@@ -372,6 +376,9 @@ fn consume_response(vm: &mut Vm) -> Result<(), JsValue> {
 fn body_blob(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Err(rejected) = consume_response(vm) {
         return rejected;
+    }
+    if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, body_blob)) {
+        return pending;
     }
     let bytes = http::Body::from_js(&vm.current_this.get_property("__body")).bytes;
     let mime = vm.current_this.get_property("headers").get_property("_headers").get_property("content-type");
@@ -386,6 +393,9 @@ fn body_blob(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn body_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Err(rejected) = consume_response(vm) {
         return rejected;
+    }
+    if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, body_array_buffer)) {
+        return pending;
     }
     let bytes = http::Body::from_js(&vm.current_this.get_property("__body")).bytes;
     let buffer = snapshot_buffer(vm, &bytes);
@@ -515,12 +525,18 @@ fn resp_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Err(rejected) = consume_response(vm) {
         return rejected;
     }
+    if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, resp_text)) {
+        return pending;
+    }
     wrap_promise_resolve(vm, JsValue::String(body_text(vm)))
 }
 
 fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Err(rejected) = consume_response(vm) {
         return rejected;
+    }
+    if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, resp_json)) {
+        return pending;
     }
     let body_str = body_text(vm);
     // Parse JSON using the global JSON.parse.
@@ -557,6 +573,16 @@ fn resp_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     );
     for key in ["type", "redirected"] {
         clone.set_property(key.into(), source.get_property(key));
+    }
+    if let Some(delivery) = super::xhr_async::queue(vm).and_then(|q| q.delivery(&source)) {
+        if !delivery.add_clone(vm, &source, &clone) {
+            vm.throw_native(vm.make_type_error("Too many concurrent response clones"));
+            return JsValue::Undefined;
+        }
+    } else if let Some(error) = readable::response_error(&stream) {
+        let failed = readable::open_response(vm);
+        readable::close_response(vm, &failed, Some(error));
+        clone.set_hidden_property(STREAM.into(), failed);
     }
     let headers = native_headers_ctor(vm, &[source.get_property("headers")]);
     clone.set_property("headers".into(), headers);

@@ -1010,13 +1010,27 @@ pub fn fetch_with_destination(
     pool: &mut ConnPool,
     destination: FetchDestination,
 ) -> Result<Response, FetchError> {
-    fetch_inner(url, cookies, pool, destination, None)
+    fetch_inner(url, cookies, pool, destination, None, None)
 }
 
 /// One credential-free network hop for the shared Fetch/XHR bridge.
 /// Never replay POST on a stale connection or carry cookies into a script request.
 pub(crate) fn script_request(
     request: &libwebview::js::ScriptRequest,
+) -> Option<libwebview::js::ScriptResponse> {
+    script_load(request, None)
+}
+
+pub(crate) fn stream_request(
+    request: &libwebview::js::ScriptRequest,
+    progress: &mut dyn FnMut(libwebview::js::ScriptResponse, &[u8]) -> bool,
+) -> Option<libwebview::js::ScriptResponse> {
+    script_load(request, Some(progress))
+}
+
+fn script_load(
+    request: &libwebview::js::ScriptRequest,
+    progress: Option<&mut dyn FnMut(libwebview::js::ScriptResponse, &[u8]) -> bool>,
 ) -> Option<libwebview::js::ScriptResponse> {
     let url = parse_url(&request.url).ok()?;
     // Only the engine marks classic script fetches. An author-specified
@@ -1050,6 +1064,7 @@ pub(crate) fn script_request(
         &mut pool,
         FetchDestination::SameOriginGet,
         Some(request),
+        progress,
     );
     pool.close_all();
     let response = result.ok()?;
@@ -1091,6 +1106,7 @@ fn fetch_inner(
     pool: &mut ConnPool,
     destination: FetchDestination,
     script: Option<&libwebview::js::ScriptRequest>,
+    mut progress: Option<&mut dyn FnMut(libwebview::js::ScriptResponse, &[u8]) -> bool>,
 ) -> Result<Response, FetchError> {
     let method = script.map_or("GET", |s| s.method.as_str());
     let mut current = clone_url(url);
@@ -1248,17 +1264,30 @@ fn fetch_inner(
             });
         }
 
+        // Only publish complete chunks of unencoded successful responses.
+        // Never retry after publishing a prefix, even if the tail fails.
+        let report_prefix = status == 200 && progress.is_some()
+            && find_header_value(header_str, "content-encoding").is_none()
+            && find_header_value(header_str, "transfer-encoding")
+                .is_some_and(|s| s.eq_ignore_ascii_case("chunked"));
+        let mut report = |bytes: &[u8]| {
+            if let Some(callback) = progress.as_mut() {
+                return callback(script_response(status, header_str, Vec::new()), bytes);
+            }
+            true
+        };
         // 6. Read body (chunked or content-length or until close).
         let Some((body, reusable)) = read_response_body(
             sock, tls_handle, &current, header_str, &response_buf[header_end..],
             matches!(status, 204 | 304) || method == "HEAD", &mut timing,
+            if report_prefix { Some(&mut report) } else { None },
         ) else {
             close_conn(sock, tls_handle);
             // Recover truncated dependencies on a fresh socket too. Only
             // retry a full GET once. A POST may already have taken effect.
             let range = script.is_some_and(|s| s.headers.iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case("range")));
-            if !retry_body && method == "GET" && status == 200
+            if !report_prefix && !retry_body && method == "GET" && status == 200
                 && !range && matches!(destination, FetchDestination::Document
                     | FetchDestination::Script | FetchDestination::Style
                     | FetchDestination::SameOriginGet)
@@ -1423,7 +1452,7 @@ pub fn fetch_post(
 
         let Some((body, reusable)) = read_response_body(
             sock, tls_handle, &current, header_str, &response_buf[header_end..],
-            matches!(status, 204 | 304), &mut timing,
+            matches!(status, 204 | 304), &mut timing, None,
         ) else {
             close_conn(sock, tls_handle);
             anyos_std::println!("[http] rejecting incomplete form response");
@@ -1468,6 +1497,7 @@ fn read_response_body(
     trailing: &[u8],
     no_body: bool,
     timing: &mut RequestTiming,
+    progress: Option<&mut dyn FnMut(&[u8]) -> bool>,
 ) -> Option<(Vec<u8>, bool)> {
     if no_body {
         return Some((Vec::new(), trailing.is_empty() && !response_says_close(headers)));
@@ -1480,7 +1510,7 @@ fn read_response_body(
     let length = parse_content_length(headers);
     let start = anyos_std::sys::uptime_ms();
     let raw = if chunked {
-        read_chunked_body(sock, tls_handle, trailing)
+        read_chunked_body(sock, tls_handle, trailing, progress)
     } else {
         let bytes = if let Some(handle) = tls_handle {
             read_body_tls(handle, trailing, length)
@@ -1576,6 +1606,7 @@ fn read_chunked_body(
     sock: u32,
     tls_handle: Option<crate::tls::TlsHandle>,
     initial: &[u8],
+    mut progress: Option<&mut dyn FnMut(&[u8]) -> bool>,
 ) -> Option<Vec<u8>> {
     let mut buf = initial.to_vec();
     let mut cursor = 0;
@@ -1591,6 +1622,8 @@ fn read_chunked_body(
     };
 
     let mut trailers = false;
+    let mut reported = 0;
+    let mut last_report = 0;
     loop {
         if cursor > 65536 {
             buf.drain(..cursor);
@@ -1619,6 +1652,11 @@ fn read_chunked_body(
             trailers = true;
             continue;
         }
+        // Cap deferred storage before receiving a declared chunk. The
+        // decoder and the JS-visible MediaSource also cap stores at 64 MiB.
+        if progress.is_some() && body.len().checked_add(len)? > 64 << 20 {
+            return None;
+        }
         let end = cursor.checked_add(len)?;
         let next = end.checked_add(2)?;
         while buf.len() < next {
@@ -1628,6 +1666,18 @@ fn read_chunked_body(
             return None;
         }
         body.extend_from_slice(&buf[cursor..end]);
+        if let Some(report) = progress.as_mut() {
+            // Coalesce tiny chunks into roughly one packet per JS poll
+            // while delivering the first one immediately.
+            let now = anyos_std::sys::uptime_ms();
+            if reported == 0 || body.len() - reported >= 16384 || now.wrapping_sub(last_report) >= 16 {
+                if !report(&body) {
+                    return None;
+                }
+                last_report = now;
+                reported = body.len();
+            }
+        }
         cursor = next;
     }
 }

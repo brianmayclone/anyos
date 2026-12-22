@@ -52,6 +52,11 @@ use crate::style::{apply_timing, TimingFunction, TransitionDef};
 
 pub use transport::{ScriptRequest, ScriptResponse};
 
+/// Optional progressive Fetch transport. The callback receives the
+/// response head and an immutable, cumulative prefix of the decoded body.
+/// A false return requests immediate cancellation and no retry.
+pub type StreamTransport = fn(&ScriptRequest, &mut dyn FnMut(ScriptResponse, &[u8]) -> bool) -> Option<ScriptResponse>;
+
 /// Captured by the embedder at navigation, never read from JS.
 #[derive(Clone)]
 struct HttpTransport {
@@ -60,6 +65,7 @@ struct HttpTransport {
     load: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
     cached: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
     request: Option<fn(&ScriptRequest) -> Option<ScriptResponse>>,
+    streaming: Option<StreamTransport>,
 }
 
 const MAX_CONSOLE_MESSAGES: usize = 512;
@@ -3053,6 +3059,7 @@ impl JsRuntime {
     /// The transport must also enforce the origin on each redirect.
     pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, Vec<u8>)>) {
         self.http_get = Some(HttpTransport {
+            streaming: None,
             xhr: None,
             document_url: String::from(document_url),
             load: Some(load),
@@ -3080,16 +3087,25 @@ impl JsRuntime {
         if let Some(handler) = self.http_get.as_mut() {
             if handler.document_url == document_url {
                 handler.request = Some(request);
+                handler.streaming = None;
                 return;
             }
         }
         self.http_get = Some(HttpTransport {
+            streaming: None,
             xhr: None,
             document_url: String::from(document_url),
             load: None,
             cached: None,
             request: Some(request),
         });
+    }
+
+    /// Install after set_script_transport. Only async Fetch uses streaming.
+    pub fn set_stream_transport(&mut self, stream: StreamTransport) {
+        if let Some(handler) = &mut self.http_get {
+            handler.streaming = Some(stream);
+        }
     }
 
     /// Optional worker dispatch for asynchronous XMLHttpRequest. Install

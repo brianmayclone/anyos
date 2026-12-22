@@ -352,17 +352,39 @@ pub(super) fn win_readable_stream(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // The transport has already buffered this finite response. Share its backing
 // ArrayBuffer with the queued view instead of allocating another media copy.
 pub(in crate::js) fn response_stream(vm: &mut Vm, buffer: &JsValue) -> JsValue {
+    let stream = open_response(vm);
+    append_response(vm, &stream, buffer);
+    close_response(vm, &stream, None);
+    stream
+}
+
+pub(in crate::js) fn open_response(vm: &mut Vm) -> JsValue {
     let stream = make_readable_stream_object();
     if let (JsValue::Object(o), JsValue::Function(ctor)) = (&stream, vm.get_global("ReadableStream")) {
         o.borrow_mut().prototype = ctor.borrow().prototype.clone();
     }
+    stream
+}
+
+pub(in crate::js) fn append_response(vm: &mut Vm, stream: &JsValue, buffer: &JsValue) {
     let ctrl = stream.get_property(CTRL);
     if buffer.get_property("byteLength").to_number() > 0. {
         let view = libjs::vm::native_typed_array::ctor_uint8array(vm, core::slice::from_ref(buffer));
         deliver(vm, &ctrl, view);
     }
-    finish(vm, &ctrl, None);
-    stream
+}
+
+pub(in crate::js) fn close_response(vm: &mut Vm, stream: &JsValue, error: Option<JsValue>) {
+    finish(vm, &stream.get_property(CTRL), error);
+}
+
+pub(in crate::js) fn response_closed(stream: &JsValue) -> bool {
+    stream.get_property(CTRL).get_property(END).to_boolean()
+}
+
+pub(in crate::js) fn response_error(stream: &JsValue) -> Option<JsValue> {
+    let ctrl = stream.get_property(CTRL);
+    ctrl.get_property(FAILED).to_boolean().then(|| ctrl.get_property(REASON))
 }
 
 pub(in crate::js) fn disturbed(stream: &JsValue) -> bool {
@@ -374,4 +396,15 @@ pub(in crate::js) fn consume(stream: &JsValue) {
     let ctrl = stream.get_property(CTRL);
     ctrl.set_hidden_property(DISTURBED.into(), JsValue::Bool(true));
     ctrl.delete_property(QUEUE);
+}
+
+pub(in crate::js) fn copy_response(vm: &mut Vm, source: &JsValue, target: &JsValue) {
+    if let JsValue::Array(a) = source.get_property(CTRL).get_property(QUEUE) {
+        for view in a.borrow().elements.values() {
+            if let Some(data) = super::super::http::buffer_bytes(view) {
+                let buffer = super::super::fetch::snapshot_buffer(vm, &data);
+                append_response(vm, target, &buffer);
+            }
+        }
+    }
 }

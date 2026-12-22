@@ -345,6 +345,7 @@ pub(super) enum Prepared {
     Full {
         request: ScriptRequest,
         load: fn(&ScriptRequest) -> Option<ScriptResponse>,
+        stream: Option<super::StreamTransport>,
         source: String,
         include_credentials: bool,
     },
@@ -432,6 +433,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
     Some(Prepared::Full {
         request,
         load: handler.request?,
+        stream: handler.streaming,
         source,
         include_credentials: options.include_credentials,
     })
@@ -446,6 +448,10 @@ impl Prepared {
     }
 
     pub(super) fn run(self) -> Option<Reply> {
+        self.run_with_progress(None)
+    }
+
+    pub(super) fn run_with_progress(self, progress: Option<&mut dyn FnMut(Reply, &[u8]) -> bool>) -> Option<Reply> {
         match self {
             Self::Simple { url, load } => {
                 let (status, body) = load(&url)?;
@@ -460,16 +466,30 @@ impl Prepared {
                     },
                 })
             }
-            Self::Full { request, load, source, include_credentials } => {
-                let response = load(&request)?;
-                filter_response(request, response, source, include_credentials)
+            Self::Full { request, load, source, include_credentials, stream } => {
+                let response = if let (Some(load), Some(publish)) = (stream, progress) {
+                    load(&request, &mut |head, bytes| {
+                        // Never expose partial data from an opaque, denied,
+                        // redirected or bodyless response.
+                        if head.status == 200 && !request.no_cors {
+                            if let Some(reply) = filter_response(&request, head, source.clone(), include_credentials) {
+                                return publish(reply, bytes);
+                            }
+                            return false;
+                        }
+                        true
+                    })
+                } else {
+                    load(&request)
+                }?;
+                filter_response(&request, response, source, include_credentials)
             }
         }
     }
 }
 
 fn filter_response(
-    request: ScriptRequest,
+    request: &ScriptRequest,
     mut response: ScriptResponse,
     source: String,
     include_credentials: bool,
@@ -509,7 +529,7 @@ fn filter_response(
                 ))
     });
     Some(Reply {
-        url: request.url,
+        url: request.url.clone(),
         kind: if cross_origin { "cors" } else { "basic" },
         response,
     })
