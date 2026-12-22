@@ -22,6 +22,8 @@ pub struct Dom {
     pub nodes: Vec<DomNode>,
     /// The HTML doctype precedes the root and has no layout box.
     pub has_doctype: bool,
+    /// Host permission belongs to this document, never to the next navigation.
+    pub(crate) html_clicks: bool,
     /// Dialogs promoted by showModal(), in opening order. Plain [open]
     /// dialogs remain part of the ordinary page.
     pub(crate) modal_dialogs: Vec<NodeId>,
@@ -591,7 +593,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: Vec::new(), has_doctype: false, modal_dialogs: Vec::new(), blob_sources: Default::default() }
+        Dom { nodes: Vec::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default() }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.

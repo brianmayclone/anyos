@@ -6,6 +6,7 @@
 //! expose the DOM to their JavaScript engines.
 
 mod canvas;
+mod click_attribute;
 pub mod media;
 mod classlist;
 mod document;
@@ -3704,7 +3705,9 @@ impl JsRuntime {
         let dismiss = if event_name == "keydown" && matches!(data, EventData::Keyboard { key_code: 27, .. }) {
             dom.active_modal()
         } else { None };
-        if listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. }) {
+        let html_click = dom.html_clicks && self.native_api_initialized && event_name == "click"
+            && path.iter().any(|&id| click_attribute::source(dom, id).is_some());
+        if !html_click && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. }) {
             return true;
         }
 
@@ -3773,7 +3776,13 @@ impl JsRuntime {
             let mut matching = listeners.iter().filter(|listener| {
                 listener.node_id == entry.key && (phase == 2 || listener.capture == (phase == 1))
             }).peekable();
-            if matching.peek().is_some() {
+            if html_click && phase != 1 {
+                if let Some(text) = click_attribute::source(dom, entry.key) {
+                    element::expose_event_path(&evt, &entries, entry, phase as f64);
+                    click_attribute::invoke(self.engine.vm(), text, &entry.node, &evt);
+                }
+            }
+            if !bridge.immediate_stopped && matching.peek().is_some() {
                 element::expose_event_path(&evt, &entries, entry, phase as f64);
                 for listener in matching {
                     listener.invoke(self.engine.vm(), &evt, &entry.node);

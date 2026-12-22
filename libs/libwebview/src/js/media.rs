@@ -590,6 +590,49 @@ mod tests {
     }
 
     #[test]
+    fn inline_button_seek_uses_the_current_video_time() {
+        let mut page = WebView::new(500, 300);
+        page.set_html_no_js(r#"<video src="clip.webm"></video>
+            <button onclick="getMovie().currentTime+=10">skip</button>"#);
+        page.enable_video_playback(true);
+        page.enable_html_clicks("");
+        page.execute_js(&[String::from(r#"
+            document.movie = document.querySelector("video");
+            function getMovie(){ return document.movie; }
+            getMovie().play();
+        "#)]);
+        let id = page.take_video_commands()[0].0;
+        page.queue_video_update(VideoUpdate {
+            id, event: VideoEvent::Playing, position_ms: 5000, duration_ms: 60000,
+            frames: VideoFrames::default(),
+        });
+        let mut worker = page.take_js_execution_state().unwrap();
+        worker.run_timers_with_budget(5, 8);
+        page.finish_js_execution_state(worker);
+        let dom = page.dom().unwrap();
+        let button = (0..dom.nodes.len()).find(|&n| dom.attr(n, "onclick").is_some()).unwrap();
+        page.dispatch_click(Some(button), 2, 2, 0);
+        assert_eq!(page.take_video_seek(id), Some(15000), "{:?}", page.js_console());
+        page.execute_js(&[String::from(r#"
+            getMovie().addEventListener("timeupdate", () => console.log("update", getMovie().currentTime));
+            getMovie().addEventListener("seeked", () => console.log("seeked", getMovie().currentTime));
+        "#)]);
+        for (event, position_ms) in [
+            (VideoEvent::Seeked { paused: false }, 15000),
+            (VideoEvent::TimeUpdate, 15500),
+        ] {
+            page.queue_video_update(VideoUpdate {
+                id, event, position_ms, duration_ms: 60000, frames: VideoFrames::default(),
+            });
+            let mut worker = page.take_js_execution_state().unwrap();
+            worker.run_timers_with_budget(5, 8);
+            page.finish_js_execution_state(worker);
+        }
+        assert_eq!(page.js_console().join(" "), "update 15 seeked 15 update 15.5");
+        assert_eq!(page.take_video_seek(id), None);
+    }
+
+    #[test]
     fn media_seek_keeps_latest_target_and_does_not_resume_a_paused_video() {
         let mut page = WebView::new(256, 200);
         page.set_html_no_js("<video src='clip.webm'></video>");
