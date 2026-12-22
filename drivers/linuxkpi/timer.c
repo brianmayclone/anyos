@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Clocks and callouts. One thread runs all callouts, one after the other. */
 #include "glue.h"
+#include <sys/taskqueue.h>
 #include <sys/callout.h>
 #include <sys/time.h>
 #undef jiffies
@@ -177,4 +178,12 @@ void timer_start(void)
 	struct thread *td = thread_new("timer");
 	if (td == NULL || !thread_start(td, run, NULL))
 		panic("no thread for timers");
+}
+
+/* ---- work queues ----
+ * Linux starts workers when there is work, up to hundreds for one queue. Here
+ * all of them start with the queue, further work waits for a free one. */
+int start_workers(struct taskqueue **queue, int count, int priority, const char *format, const char *name)
+{
+	return taskqueue_start_threads(queue, MIN(count, 8), priority, format, name);
 }

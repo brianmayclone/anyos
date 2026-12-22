@@ -243,8 +243,11 @@ python3 tests/drivers/module_boot.py --module build/amdgpu/i915.mod --memory 307
     --expect 'linuxkpi: started' --log build/i915.log
 ```
 
-Geprüft ist nur das Laden in einer VM ohne Intel-Grafik. Auf Intel-Hardware ist
-das Modul noch nicht gelaufen. Zusätzlich zu AMD braucht der Treiber gemeinsamen
+Auf Intel-Hardware ist das Modul noch nicht gelaufen. Geprüft sind das Laden in
+einer VM ohne Intel-Grafik und der Startweg an einer Nachbildung der Register
+([`tests/drivers/intel_gpu.py`](../tests/drivers/intel_gpu.py), Comet Lake,
+8086:9b41). Dort meldet der Treiber ein Gerät an. Die Nachbildung führt keine
+Befehle aus, deshalb schaltet er den Rechenteil ab. Zusätzlich zu AMD braucht der Treiber gemeinsamen
 Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.

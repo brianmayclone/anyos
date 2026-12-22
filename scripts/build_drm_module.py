@@ -95,7 +95,8 @@ class Build:
         self.base = """-target x86_64-unknown-freebsd15 -std=gnu17 -O2 -nostdinc -ffreestanding
             -fno-common -fwrapv -mcmodel=kernel -mno-red-zone -fno-strict-aliasing
             -fno-stack-protector -ffunction-sections -fdata-sections -ferror-limit=4 -D_KERNEL
-            -DKLD_MODULE -DLINUXKPI_VERSION=61400 -DSMP""".split()
+            -DKLD_MODULE -DLINUXKPI_VERSION=61400 -DSMP
+            -DCONFIG_NEED_SG_DMA_LENGTH -DCONFIG_PM -DCONFIG_PM_SLEEP""".split()  # as the drivers have them
         self.base += ["-include", str(self.gen / "opt_global.h"), "-include", "linux/compiler.h",
                       "-include", "linux/kconfig.h"]
         self.base += [f"-I{f}" for f in folders]
@@ -213,6 +214,8 @@ class Build:
             flags = [f for f in base if k != "compat" or "LINUXKPI_VERSION" not in f] + quiet + [name, acpi]
             if k != "xarray":
                 flags += ["-include", "linux/list.h"]
+            if k == "work":
+                flags += ["-Dtaskqueue_start_threads=start_workers"]
             yield "kpi", self.sys / f"compat/linuxkpi/common/src/linux_{k}.c", flags
         for s in sorted((self.drm / "linuxkpi").rglob("*.c")):
             if s.name not in LEFT_OUT:
