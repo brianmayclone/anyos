@@ -113,3 +113,68 @@ EXPORT int DisplayConfigGetDeviceInfo(DisplayHeader *request) {
     default: return 50;
   }
 }
+
+// EnumDisplayDevices reports the one adapter and its virtual monitor, with
+// the same names as GetMonitorInfo and DisplayConfigGetDeviceInfo.
+typedef struct {
+  uint32_t bytes;
+  uint16_t name[32], text[128];
+  uint32_t flags;
+  uint16_t id[128], key[128];
+} DisplayDeviceW;
+_Static_assert(sizeof(DisplayDeviceW) == 840, "DISPLAY_DEVICEW");
+typedef struct {
+  uint32_t bytes;
+  char name[32], text[128];
+  uint32_t flags;
+  char id[128], key[128];
+} DisplayDeviceA;
+_Static_assert(sizeof(DisplayDeviceA) == 424, "DISPLAY_DEVICEA");
+
+static int display_device(const void *device, unsigned index, int wide, DisplayDeviceW *out) {
+  if (index || (device && !display_name_is(device, wide, "\\\\.\\DISPLAY1"))) return 0;
+  *out = device
+    ? (DisplayDeviceW){.name = L"\\\\.\\DISPLAY1\\Monitor0", .text = L"anyOS virtual display",
+                       .flags = 3} // DISPLAY_DEVICE_ACTIVE | ATTACHED
+    : (DisplayDeviceW){.name = L"\\\\.\\DISPLAY1", .text = L"anyOS display adapter",
+                       .flags = 5}; // ATTACHED_TO_DESKTOP | PRIMARY_DEVICE
+  return 1;
+}
+
+EXPORT int EnumDisplayDevicesW(const uint16_t *device, unsigned index, DisplayDeviceW *out,
+                               unsigned flags) {
+  (void)flags;
+  if (!out || out->bytes < sizeof *out) return 0;
+  unsigned bytes = out->bytes;
+  if (!display_device(device, index, 1, out)) return 0;
+  out->bytes = bytes;
+  return 1;
+}
+
+EXPORT int EnumDisplayDevicesA(const char *device, unsigned index, DisplayDeviceA *out,
+                               unsigned flags) {
+  (void)flags;
+  DisplayDeviceW wide;
+  if (!out || out->bytes < sizeof *out || !display_device(device, index, 0, &wide)) return 0;
+  // Every string above is ASCII.
+  for (unsigned i = 0; i < 32; ++i) out->name[i] = (char)wide.name[i];
+  for (unsigned i = 0; i < 128; ++i) {
+    out->text[i] = (char)wide.text[i];
+    out->id[i] = out->key[i] = 0;
+  }
+  out->flags = wide.flags;
+  return 1;
+}
+
+// EDS_RAWMODE and EDS_ROTATEDMODE only widen the list of enumerated modes.
+// The one active mode has no such variants.
+EXPORT int EnumDisplaySettingsExW(const uint16_t *device, uint32_t index, DisplayModeW *mode,
+                                  unsigned flags) {
+  (void)flags;
+  return EnumDisplaySettingsW(device, index, mode);
+}
+EXPORT int EnumDisplaySettingsExA(const char *device, uint32_t index, DisplayModeA *mode,
+                                  unsigned flags) {
+  (void)flags;
+  return EnumDisplaySettingsA(device, index, mode);
+}

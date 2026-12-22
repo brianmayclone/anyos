@@ -350,14 +350,22 @@ static int test_hidden_popup(uintptr_t user, int (*remove_class)(const Unit *, u
         !watch(h, 0) || !watch(h, 0) || PeekMessageW(&msg, h, 0x2b1, 0x2b1, 1) ||
         !unwatch_ex(0, h) || unwatch(h) || !watch_ex(0, h, 0))
         return 0;
+    // Every live window has a DC. Without pixels it still reports the raster
+    // capabilities of the display and is released exactly once.
+    int (*release)(uintptr_t, uintptr_t) = GetProcAddress(user, "ReleaseDC");
+    int (*caps)(uintptr_t, int) = GetProcAddress(LoadLibraryA("gdi32.dll"), "GetDeviceCaps");
+    uintptr_t metric = dc(h);
+    if (!release || !caps || !metric || caps(metric, 2) != 1 || (caps(metric, 38) & 0x101) != 1 ||
+        !release(h, metric) || release(h, metric))
+        return 0;
     if (!h || helper_events != 3 || !valid_window(h) || !client(h, r) ||
         r[0] || r[1] || r[2] != 0x80023 || r[3] != 0x8000f ||
         !window(h, r) || r[0] != -20 || r[1] != 0x8001f ||
         r[2] != 0x80023-20 || r[3] != 0x8001f+0x8000f ||
-        visible(h) || ShowWindow(h, 5) || visible(h) || dc(h) ||
+        visible(h) || ShowWindow(h, 5) || visible(h) ||
         !PostMessageW(h, 0x401, test_key, 7) || !PeekMessageW(&msg, h, 0x401, 0x401, 1) ||
         DispatchMessageW(&msg) != test_key + 7 || !DestroyWindow(h) ||
-        helper_events != 15 || valid_window(h) || unlisten(h) || pointer_watch(h, 0) || unwatch(h) || GetLastError() != 1400)
+        helper_events != 15 || valid_window(h) || dc(h) || unlisten(h) || pointer_watch(h, 0) || unwatch(h) || GetLastError() != 1400)
         return 0;
     return remove_class((const Unit *)(uintptr_t)atom, 0) &&
            !info(0, (const Unit *)(uintptr_t)atom, cls) && GetLastError() == 1411;

@@ -10,7 +10,7 @@ EXPORT Handle WindowFromDC(Handle dc) {
     if (!display_thread[i] || display_thread[i] != GetCurrentThreadId())
       return 0;
     Handle window = contexts[i].target;
-    if (!WxeGetSurface(window)) return 0;
+    if (!WxeGetSurface(window) && !IsWindow(window)) return 0;
     return window ? window : 1; // USER32 GetDesktopWindow
   }
   // A root display DC is its HWND. A WGL worker may need the identity

@@ -72,6 +72,17 @@ impl DisplayMetrics {
             10 => self.screen.1,
             12 => 32,               // BITSPIXEL
             14 => 1,                // PLANES
+            16 | 18 => 0xffff_ffff, // NUMBRUSHES, NUMPENS
+            // The capability masks of a TrueColor raster display. Clients
+            // treat a display without RC_BITBLT as a plotter or printer.
+            28 => 0x1ff,            // CURVECAPS
+            30 => 0xfe,             // LINECAPS
+            32 => 0xff,             // POLYGONALCAPS
+            34 => 0x7807,           // TEXTCAPS
+            36 => 1,                // CLIPCAPS, CP_RECTANGLE
+            38 => 0x7e99,           // RASTERCAPS, no RC_PALETTE
+            40 | 42 => 36,          // ASPECTX/Y
+            44 => 51,               // ASPECTXY
             24 => 0xffff_ffff,      // NUMCOLORS on TrueColor
             88 | 90 => self.dpi,    // LOGPIXELSX/Y
             117 => self.physical.1, // DESKTOPVERTRES
@@ -193,6 +204,7 @@ mod tests {
             assert_eq!(native.metric(0, native.dpi), 3840);
             assert_eq!(native.caps(10), 2160);
             assert_eq!(native.caps(88), 96 * percent / 100);
+            assert_eq!(native.caps(38) & 0x101, 1); // RC_BITBLT without RC_PALETTE
             assert_eq!(client.caps(90), 96);
             assert_eq!(client.metric(11, client.dpi), 32);
             assert_eq!(client.metric(49, native.dpi), 16 * percent / 100);

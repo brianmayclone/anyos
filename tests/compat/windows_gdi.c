@@ -72,6 +72,9 @@ int HeapFree(Handle heap, unsigned flags, void *p) {
 }
 static Handle visible = 42;
 static Handle sibling;
+// A message-only window is valid but never owns a surface.
+static Handle message_only = 0x7ffe0004;
+int IsWindow(Handle hwnd) { return hwnd && (hwnd == visible || hwnd == sibling || hwnd == message_only); }
 int WxeWindowRegion(Handle hwnd, unsigned flags, uint64_t tl, uint64_t br) {
   if (hwnd != visible)
     return 0;
@@ -212,6 +215,13 @@ int main(void) {
   assert(GetTextFaceA(outer, 3, short_face) == 2 && !strcmp(short_face, "In"));
   assert(SetTextColor(outer, 0x9876) == 0 && !GetTextColor(inner));
   assert(ReleaseDC(0, inner) && !ReleaseDC(0, inner));
+  // HWND_MESSAGE windows still provide font metrics and device caps.
+  Handle metric = GetDC(message_only), hidden = GetWindowDC(message_only);
+  assert(metric && hidden && metric != hidden && WindowFromDC(metric) == message_only);
+  assert(GetObjectType(metric) == 3 && GetDeviceCaps(metric, 12) == GetDeviceCaps(outer, 12));
+  assert(SelectObject(metric, GetStockObject(17)) && !wxe_dc_pixels(metric, &(int){0}, &(int){0}, &(int){0}));
+  assert(!ReleaseDC(visible, metric) && ReleaseDC(message_only, metric) && !ReleaseDC(message_only, metric));
+  assert(ReleaseDC(message_only, hidden) && !GetDC(0x7ffe0005));
   assert(GetTextColor(outer) == 0x9876 && ReleaseDC(0, outer));
   Color caret_bits[4] = {0, 0xff00, 0, 0};
   Surface caret = {.bitmap.image = {caret_bits, 2, 2, 0}, .caret_x = -1,
@@ -253,6 +263,14 @@ int main(void) {
   assert(!MonitorFromRect(&(Rect){10, 0, 10, 8}, 0));
   assert(MonitorFromRect(&(Rect){1024, 0, 1200, 8}, 1) == 1);
   assert(MonitorFromRect(&(Rect){1024, 0, 1200, 8}, 2) == 1);
+  DisplayDeviceW device = {.bytes = sizeof device};
+  DisplayDeviceA ansi = {.bytes = sizeof ansi};
+  assert(EnumDisplayDevicesW(0, 0, &device, 0) && device.flags == 5 && device.bytes == 840);
+  assert(EnumDisplayDevicesW(device.name, 0, &device, 1) && device.flags == 3 && device.name[13] == 'M');
+  assert(!EnumDisplayDevicesW(0, 1, &device, 0) && !EnumDisplayDevicesW(device.name, 0, &device, 0));
+  assert(EnumDisplayDevicesA(0, 0, &ansi, 0) && !strcmp(ansi.name, "\\\\.\\DISPLAY1") && !ansi.key[0]);
+  ansi.bytes = 423;
+  assert(!EnumDisplayDevicesA(0, 0, &ansi, 0) && !EnumDisplayDevicesW(0, 0, 0, 0));
   const uint16_t monitor[] = {'D','I','S','P','L','A','Y',0};
   Handle screen = CreateDCA("display", NULL, NULL, NULL);
   Handle other = CreateDCW(monitor, NULL, NULL, NULL);
@@ -265,6 +283,15 @@ int main(void) {
   assert(GetObjectType(screen) == 3 && GetObjectType(other) == 3);
   assert(DeleteDC(screen) && DeleteDC(other) && !GetDeviceCaps(screen, 88));
   assert(!CreateDCA("printer", NULL, NULL, NULL));
+  // An empty device name and the monitor name also select the screen.
+  const uint16_t none[] = {0};
+  const char *name = "\\\\.\\DISPLAY1";
+  Handle named[] = {CreateDCW(monitor, none, NULL, NULL), CreateDCA("DISPLAY", name, NULL, NULL),
+                    CreateDCA(name, NULL, NULL, NULL), CreateDCA(NULL, name, NULL, NULL)};
+  for (int i = 0; i < 4; ++i)
+    assert(GetDeviceCaps(named[i], 88) == 144 && DeleteDC(named[i]));
+  assert(!CreateDCA(NULL, NULL, NULL, NULL) && !CreateDCA("DISPLAY", "printer", NULL, NULL));
+  assert(!CreateDCA("DISPLAY", "\\\\.\\DISPLAY2", NULL, NULL));
   Paint ps;
   Handle window = BeginPaint(42, &ps);
   assert(window == 42 && ps.dc == 42 && ps.rect.bottom == 4);

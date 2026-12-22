@@ -15,6 +15,7 @@
 #define IMPORT
 #endif
 #include "gdi_raster.h"
+#include "display_name.h"
 typedef uintptr_t Handle;
 typedef struct {
   Handle dc;
@@ -40,6 +41,7 @@ IMPORT void SetLastError(unsigned);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
 IMPORT Handle WxeGetSurface(Handle);
+int IsWindow(Handle);
 IMPORT unsigned GetCurrentThreadId(void);
 IMPORT int WxeControlPixels(Handle, unsigned, unsigned, const Color *);
 IMPORT int WxeGetDisplayCaps(int);
@@ -552,9 +554,9 @@ EXPORT int ReleaseDC(Handle window, Handle id) {
   if (id && contexts[i].id == id && display_thread[i]) {
     if (contexts[i].target != window || display_thread[i] != GetCurrentThreadId())
       return 0;
-    // A desktop metric DC owns no application pixels to publish.
+    // Desktop and message-only window DCs own no pixels to publish.
     Handle surface = window == 1 ? 0 : WxeGetSurface(window);
-    int ok = window == 1 || (surface && wxe_dc_present(surface));
+    int ok = surface ? wxe_dc_present(surface) : window == 1 || IsWindow(window);
     release_context(&contexts[i]);
     return ok;
   }
@@ -632,17 +634,10 @@ EXPORT Handle CreateCompatibleDC(Handle source) {
 }
 // A DISPLAY DC has independent drawing state but shares the window surface.
 // The display capabilities are available before the first window exists.
-static Handle display_dc(const void *name, int wide) {
-  const char expected[] = "DISPLAY";
-  if (!name || !WxeGetSurface(0))
+// Screen DCs ignore the output port and an initialization DEVMODE.
+static Handle display_dc(const void *driver, const void *device, int wide) {
+  if (!display_dc_name(driver, device, wide) || !WxeGetSurface(0))
     return 0;
-  for (size_t i = 0; i < sizeof(expected); ++i) {
-    unsigned ch = wide ? ((const uint16_t *)name)[i] : ((const uint8_t *)name)[i];
-    if (ch >= 'a' && ch <= 'z')
-      ch -= 'a' - 'A';
-    if (ch != (unsigned)expected[i])
-      return 0;
-  }
   Handle id = CreateCompatibleDC(0);
   if (id)
     contexts[id % DCS].screen = 1;
@@ -650,11 +645,13 @@ static Handle display_dc(const void *name, int wide) {
 }
 EXPORT Handle CreateDCA(const char *driver, const char *device, const char *output,
                         const void *mode) {
-  return device || output || mode ? 0 : display_dc(driver, 0);
+  (void)output, (void)mode;
+  return display_dc(driver, device, 0);
 }
 EXPORT Handle CreateDCW(const uint16_t *driver, const uint16_t *device,
                         const uint16_t *output, const void *mode) {
-  return device || output || mode ? 0 : display_dc(driver, 1);
+  (void)output, (void)mode;
+  return display_dc(driver, device, 1);
 }
 // A common screen DC has independent selections and clipping until
 // ReleaseDC. The native surface ID alone is not a unique context handle.
@@ -663,7 +660,9 @@ EXPORT Handle CreateDCW(const uint16_t *driver, const uint16_t *device,
 EXPORT Handle GetWindowDC(Handle window) {
   // The desktop pseudo-HWND (1) remains a valid display DC after the
   // application creates windows. It must not alias their backing pixels.
-  if (window != 1 && !WxeGetSurface(window)) return 0;
+  // A valid window without a surface (HWND_MESSAGE or a hidden helper) gets
+  // a metric DC. It selects fonts and reports device caps, but draws nothing.
+  if (window != 1 && !WxeGetSurface(window) && !IsWindow(window)) return 0;
   Handle id = CreateCompatibleDC(0);
   if (id) {
     contexts[id % DCS].screen = 1;
@@ -673,7 +672,8 @@ EXPORT Handle GetWindowDC(Handle window) {
   return id;
 }
 EXPORT Handle GetDC(Handle window) {
-  return window > 1 ? WxeGetSurface(window) : GetWindowDC(window);
+  Handle surface = window > 1 ? WxeGetSurface(window) : 0;
+  return surface ? surface : GetWindowDC(window);
 }
 static void release_context(Context *d) {
   unsigned i = d->id % DCS;
