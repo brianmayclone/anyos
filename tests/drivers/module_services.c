@@ -109,6 +109,60 @@ static void pci(void)
 	check(vga, "standard VGA device");
 }
 
+/* QEMU's teaching device raises an interrupt when asked to. */
+struct edu { volatile uint32_t *regs; struct ak_semaphore *seen; volatile uint32_t status; };
+static void edu_interrupt(void *arg)
+{
+	struct edu *e = arg;
+	e->status = e->regs[0x24 / 4];
+	e->regs[0x64 / 4] = e->status;
+	ak_up(e->seen);
+}
+static void interrupts_and_large_windows(void)
+{
+	static struct ak_pci p;
+	static struct edu e;
+	int found = 0;
+	for (unsigned i = 0; ak_pci_at(i, &p); i++) {
+		uint32_t command;
+		if (p.vendor == 0x1234 && p.device == 0x11e8) {
+			found |= 1;
+			ak_pci_bars(&p);
+			ak_pci_read(&p, 4, 2, &command);
+			ak_pci_write(&p, 4, 2, command | 6);
+			e.regs = ak_map_range(p.bar[0].address, 4096, AK_UNCACHED);
+			e.seen = ak_semaphore_new(0);
+			int irq = ak_irq_open(&p, edu_interrupt, &e);
+			check(e.regs && irq > 0, "interrupt setup");
+			if (!e.regs || irq <= 0)
+				continue;
+			int good = 0;
+			for (uint32_t k = 1; k <= 200; k++) {
+				e.regs[0x60 / 4] = k;
+				good += ak_down(e.seen, 1000000) && e.status == k;
+			}
+			check(good == 200, "200 interrupts");
+			ak_irq_close(&p, irq);
+			e.regs[0x60 / 4] = 1;
+			check(!ak_down(e.seen, 20000), "closed interrupt stays quiet");
+		} else if (p.vendor == 0x1b36 && p.device == 5) {
+			ak_pci_bars(&p);
+			for (int i = 0; i < 6; i++) {
+				uint64_t bytes = p.bar[i].bytes;
+				if (bytes != 32ull << 30)
+					continue;
+				found |= 2;
+				check(p.bar[i].address >> 32 && !(p.bar[i].address & (bytes - 1)), "32 GiB window address");
+				void *end = ak_map_range(p.bar[i].address + bytes - 4096, 4096, AK_COMBINED);
+				check(end != 0, "end of the 32 GiB window");
+				if (end)
+					ak_unmap(end, 4096);
+			}
+		}
+	}
+	check(found == 3, "both test devices");
+}
+
 int anyos_module_init(void)
 {
 	uint64_t random[2] = {0, 0};
@@ -116,6 +170,7 @@ int anyos_module_init(void)
 	threads();
 	memory();
 	pci();
+	interrupts_and_large_windows();
 	struct ak_screen screen;
 	check(ak_screen(&screen) && screen.address && screen.pitch >= screen.width * 4, "screen");
 	ak_relax();

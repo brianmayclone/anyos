@@ -93,6 +93,8 @@ def main():
                    "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                    "-drive", f"if=none,id=os,format=raw,file={image}",
                    "-device", "ide-hd,drive=os,bus=ide.0"]
+        if not args.module and args.test == "services":
+            args.device += ["edu", "pci-testdev,membar=32G"]
         for device in args.device:
             command += ["-device", device]
         attach = vm_preview.standalone_monitor(command)
