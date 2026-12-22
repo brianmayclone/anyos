@@ -201,6 +201,10 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             if gpu:
                 guest = SharedGuest(proc, sock, log, False)
                 with ram.open("rb") as backing:
+                    # Both QEMU and the preview now hold the backing open.
+                    # Remove its name before login so a killed runner cannot
+                    # pin guest RAM in tmpfs after both processes exit.
+                    ram.unlink()
                     guest.ram = backing
                     guest.framebuffer = None
                     guest.login(not fresh, boot_keys=boot_keys, standard_user=standard_user)
