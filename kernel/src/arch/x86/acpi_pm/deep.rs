@@ -114,8 +114,9 @@ pub(super) fn sleep() -> bool {
             }
             anyos_sleep_end(3);
         }
-        set.late();
     }
+    // Always, or the devices that `early` took would stay unusable.
+    set.late();
     affinity::move_worker(1 << home);
     affinity::move_worker(mask);
     mark(if slept { 0 } else { tries });

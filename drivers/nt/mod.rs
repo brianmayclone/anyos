@@ -341,6 +341,38 @@ pub(crate) fn activate(at: Place) -> u32 {
         }
     }
 }
+/// Devices whose Windows driver starts again after a sleep without power. For
+/// the driver that is the same as unplugging the device and plugging it in.
+static RESTING: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
+/// Whether a sleep like that is out of the question: disks keep their driver,
+/// and each new start takes more of the address space for driver images.
+pub(crate) fn needs_power() -> bool {
+    memory::scarce()
+        || RUNNING.lock().iter().any(|r| r.domain.is_none() && !usb::is(&r.device))
+        || !JOBS.lock().is_empty()
+}
+pub(crate) fn rest() {
+    let all: Vec<_> = RUNNING.lock().iter().map(|r| r.device.clone()).collect();
+    for p in all.into_iter().filter(|p| !usb::is(p)) {
+        unplugged(&p);
+        RESTING.lock().push(p);
+    }
+    // Their threads leave the driver at their next wait.
+    context::pause(100);
+    for p in RESTING.lock().iter() {
+        pci::bus_master(p, false);
+    }
+}
+pub(crate) fn wake() {
+    let all = core::mem::take(&mut *RESTING.lock());
+    for p in all {
+        pci::reset(&p, context::pause);
+        match choose(&p) {
+            Some(package) if launch(package.clone(), &p) => {}
+            _ => crate::serial_println!("NT driver: the driver did not start after the sleep"),
+        }
+    }
+}
 /// A device was plugged in. A package without a user's choice will do.
 pub(crate) fn plugged(p: &PciDevice) {
     *PACKAGES.lock() = None;

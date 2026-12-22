@@ -2,13 +2,17 @@
 //! Which devices can lose their power and be brought back. A computer only
 //! suspends to RAM if every device in use is listed here. Otherwise it stays
 //! in the lighter sleep that keeps the devices running.
-use super::{audio, gpu, hal, module, network, pci, storage, usb};
+use super::{audio, gpu, hal, input::i2c_hid, module, network, nt, pci, rts522a, storage, usb};
 use crate::sync::spinlock::Spinlock;
-use alloc::{string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
+use core::sync::atomic::{AtomicBool, Ordering};
+use network::{iwl_wifi, wlan};
 
 pub(crate) struct Ops {
-    /// Name of the driver in the device list
+    /// Name of the driver in the device list. A star stands for any ending.
     name: &'static str,
+    /// The same for a driver that is not in this list
+    present: fn() -> bool,
     /// Something of this device that a sleep without power would destroy
     busy: fn() -> bool,
     /// Runs before the other CPUs stop, and may wait. `late` always follows.
@@ -28,10 +32,97 @@ fn at_once() -> bool {
 fn never() -> bool {
     false
 }
-const PASSIVE: Ops = Ops { name: "", busy: never, early: nothing, stop: at_once, start: nothing, late: nothing };
+const PASSIVE: Ops = Ops {
+    name: "",
+    present: never,
+    busy: never,
+    early: nothing,
+    stop: at_once,
+    start: nothing,
+    late: nothing,
+};
+const WIRED: Ops = Ops { early: release_wired, late: restart_wired, ..PASSIVE };
 
+/// `early` and `stop` run in this order, `start` and `late` in the opposite
+/// one. A device is stopped before the one it needs.
 static KNOWN: &[Ops] = &[
-    Ops { name: "AHCI SATA Controller", stop: storage::ahci::power::stop, start: storage::ahci::power::start, ..PASSIVE },
+    // Its bus may belong to a Windows driver.
+    Ops {
+        name: "Intel LPSS I2C HID",
+        present: i2c_hid::working,
+        early: i2c_hid::rest,
+        stop: i2c_hid::rested,
+        late: i2c_hid::wake,
+        ..PASSIVE
+    },
+    Ops { name: "Windows: *", busy: nt::needs_power, early: nt::rest, late: nt::wake, ..PASSIVE },
+    Ops {
+        name: RADIO,
+        present: || !wlan::rested(),
+        early: wlan::rest,
+        stop: wlan::rested,
+        late: wlan::wake,
+        ..PASSIVE
+    },
+    Ops {
+        name: "Intel Wi-Fi",
+        present: iwl_wifi::working,
+        early: iwl_wifi::rest,
+        stop: iwl_wifi::rested,
+        late: iwl_wifi::wake,
+        ..PASSIVE
+    },
+    Ops {
+        name: "Intel Ethernet Connection (*",
+        busy: || WAKING.load(Ordering::Acquire),
+        early: rest_wired,
+        stop: || !UNRESTED.load(Ordering::Acquire),
+        late: wake_wired,
+        ..PASSIVE
+    },
+    Ops { name: WIRED_NAMES[0].0, ..WIRED },
+    Ops { name: WIRED_NAMES[1].0, ..WIRED },
+    Ops { name: WIRED_NAMES[2].0, ..WIRED },
+    Ops { name: WIRED_NAMES[3].0, ..WIRED },
+    Ops { name: WIRED_NAMES[4].0, ..WIRED },
+    Ops { name: "VirtIO Net", stop: network::virtio_net::stop, start: network::virtio_net::start, ..PASSIVE },
+    Ops { name: "Intel HDA Audio", stop: audio::hda::power_off, late: audio::hda::power_back, ..PASSIVE },
+    Ops {
+        name: "xHCI USB Controller",
+        busy: usb::storage::mounted,
+        stop: usb::xhci::power_off,
+        late: usb::xhci::power_back,
+        ..PASSIVE
+    },
+    Ops {
+        name: "Realtek RTS522A SD Card Reader",
+        early: rts522a::native::rest,
+        late: rts522a::native::wake,
+        ..PASSIVE
+    },
+    Ops { name: "TPM 2.0 *", early: crate::arch::x86::acpi::tpm2::rest, ..PASSIVE },
+    // Registers of these are read or set up again with every access.
+    Ops { name: "PS/2 Mouse", ..PASSIVE },
+    Ops { name: "SMBus Controller", ..PASSIVE },
+    Ops { name: "Serial Port (COM1)", ..PASSIVE },
+    Ops { name: "Monitor", ..PASSIVE },
+    Ops { name: "Intel PCH thermal sensor", ..PASSIVE },
+    Ops { name: "Intel processor thermal participant", ..PASSIVE },
+    Ops { name: "Intel package thermal sensor", ..PASSIVE },
+    Ops { name: "Intel SPI lock monitor", ..PASSIVE },
+    Ops { name: "Intel ME firmware status", ..PASSIVE },
+    Ops { name: "PS/2 Keyboard", late: crate::boot::x86::platform::wake_legacy_input, ..PASSIVE },
+    // Cards whose driver is a module that knows how to do this. They are not
+    // in the device list.
+    Ops {
+        name: MODULES,
+        early: module::power::early,
+        stop: module::power::ready,
+        late: module::power::late,
+        ..PASSIVE
+    },
+    Ops { name: "Bochs/QEMU VGA", late: gpu::power_back, ..PASSIVE },
+    // Last to go and first to come back: the others may need files.
     Ops {
         name: "NVMe Controller",
         early: storage::hold,
@@ -40,86 +131,118 @@ static KNOWN: &[Ops] = &[
         late: storage::let_go,
         ..PASSIVE
     },
-    Ops {
-        name: "xHCI USB Controller",
-        busy: usb::storage::mounted,
-        stop: usb::xhci::power_off,
-        late: usb::xhci::power_back,
-        ..PASSIVE
-    },
-    Ops { name: "Intel HDA Audio", stop: audio::hda::power_off, late: audio::hda::power_back, ..PASSIVE },
-    Ops { name: "VirtIO Net", stop: network::virtio_net::stop, start: network::virtio_net::start, ..PASSIVE },
-    Ops { name: E1000[0], early: release_e1000, late: restart_e1000, ..PASSIVE },
-    Ops { name: E1000[1], early: release_e1000, late: restart_e1000, ..PASSIVE },
-    Ops { name: "Bochs/QEMU VGA", late: gpu::power_back, ..PASSIVE },
-    Ops { name: "PS/2 Keyboard", late: crate::boot::x86::platform::wake_legacy_input, ..PASSIVE },
-    // Registers of these are read or set up again with every access.
-    Ops { name: "PS/2 Mouse", ..PASSIVE },
-    Ops { name: "SMBus Controller", ..PASSIVE },
-    Ops { name: "Serial Port (COM1)", ..PASSIVE },
-    Ops { name: "Monitor", ..PASSIVE },
+    Ops { name: "AHCI SATA Controller", stop: storage::ahci::power::stop, start: storage::ahci::power::start, ..PASSIVE },
 ];
+/// This driver is listed under the name of its chip.
+const RADIO: &str = "Wi-Fi";
+const MODULES: &str = "driver modules";
 
-/// This adapter starts from the beginning. The network stack treats it like one
-/// that was unplugged, so it asks for a new address.
-const E1000: [&str; 2] = ["Intel E1000", "Intel 82574L"];
-static RELEASED: Spinlock<Option<pci::PciDevice>> = Spinlock::new(None);
-fn release_e1000() {
-    let found = pci::devices().into_iter().find_map(|p| {
-        let name = hal::pci_driver_name(&p)?;
-        E1000.contains(&name.as_str()).then_some((p, name))
-    });
-    if let Some((p, name)) = found {
-        if network::retire_wired(&name) {
+fn known(name: &str) -> Option<&'static Ops> {
+    KNOWN.iter().find(|k| match k.name.strip_suffix('*') {
+        Some(start) => name.starts_with(start),
+        None => k.name == name,
+    })
+}
+
+/// These adapters start from the beginning. The network stack treats them like
+/// ones that were unplugged, so it asks for a new address. Name in the device
+/// list and in the network stack
+const WIRED_NAMES: [(&str, &str); 5] = [
+    ("Intel E1000", "Intel E1000"),
+    ("Intel 82574L", "Intel 82574L"),
+    ("Intel I225/I210 Ethernet", "Intel I225"),
+    ("Realtek RTL8168 Gigabit Ethernet", "Realtek RTL8168"),
+    ("Realtek RTL8125 2.5GbE", "Realtek RTL8125"),
+];
+static RELEASED: Spinlock<Vec<pci::PciDevice>> = Spinlock::new(Vec::new());
+fn release_wired() {
+    for p in pci::devices() {
+        let Some(name) = hal::pci_driver_name(&p) else { continue };
+        let Some((_, stack)) = WIRED_NAMES.iter().find(|(n, _)| *n == name) else { continue };
+        if network::retire_wired(stack) {
             drop(hal::take_pci_driver(&p));
-            *RELEASED.lock() = Some(p);
+            RELEASED.lock().push(p);
         }
     }
 }
-fn restart_e1000() {
-    let Some(p) = RELEASED.lock().take() else { return };
-    match super::pci_drivers::probe_exact(&p) {
-        Some(driver) => hal::register_device("/dev/net0", driver, Some(p)),
-        None => crate::serial_println!("[sleep] the network adapter did not come back"),
+fn restart_wired() {
+    let all = core::mem::take(&mut *RELEASED.lock());
+    for p in all {
+        match super::pci_drivers::probe_exact(&p) {
+            Some(driver) => hal::register_device("/dev/net0", driver, Some(p)),
+            None => crate::serial_println!("[sleep] the network adapter did not come back"),
+        }
     }
 }
 
-/// Cards whose driver is a module that knows how to do this. They are not in
-/// the device list.
-static MODULES: Ops = Ops {
-    name: "driver modules",
-    early: module::power::early,
-    stop: module::power::ready,
-    late: module::power::late,
-    ..PASSIVE
-};
+/// An adapter that keeps its driver but may need seconds after waking
+static RESTED: Spinlock<Option<Box<dyn network::NetworkDriver>>> = Spinlock::new(None);
+static UNRESTED: AtomicBool = AtomicBool::new(false);
+static WAKING: AtomicBool = AtomicBool::new(false);
+fn rest_wired() {
+    let name = hal::drivers().into_iter().map(|(n, _)| n).find(|n| n.starts_with("Intel Ethernet Connection ("));
+    let Some(mut nic) = name.and_then(|n| network::take_wired(&n)) else { return };
+    UNRESTED.store(!nic.rest(), Ordering::Release);
+    *RESTED.lock() = Some(nic);
+}
+fn wake_wired() {
+    if RESTED.lock().is_some() {
+        WAKING.store(true, Ordering::Release);
+        if crate::task::scheduler::spawn_worker(waker, 50, "net_wake") == 0 {
+            WAKING.store(false, Ordering::Release);
+        }
+    }
+}
+extern "C" fn waker() {
+    let nic = RESTED.lock().take();
+    if let Some(mut nic) = nic {
+        let mut left = 20;
+        while left > 0 && !nic.wake() {
+            left -= 1;
+            crate::task::scheduler::sleep_until(
+                crate::arch::hal::timer_current_ticks()
+                    .wrapping_add(crate::arch::hal::timer_frequency_hz() as u32 / 2),
+            );
+        }
+        if left > 0 {
+            network::register(nic);
+        } else {
+            crate::serial_println!("[sleep] {} did not come back", nic.name());
+        }
+    }
+    WAKING.store(false, Ordering::Release);
+    crate::task::scheduler::exit_current(0);
+}
 
 pub(crate) struct Set(Vec<&'static Ops>);
 
 impl Set {
     /// Everything in use, or the name of the device that stands in the way
     pub(crate) fn collect() -> Result<Self, String> {
-        let mut set = Vec::new();
+        let mut wanted: Vec<&'static str> =
+            KNOWN.iter().filter(|k| (k.present)()).map(|k| k.name).collect();
         let mut bound = Vec::new();
         for (name, at) in hal::drivers() {
-            let Some(ops) = KNOWN.iter().find(|k| k.name == name) else { return Err(name) };
+            bound.extend(at);
+            if at.is_some_and(wlan::serves) {
+                continue;
+            }
+            let Some(ops) = known(&name) else { return Err(name) };
             if (ops.busy)() {
                 return Err(name + " is in use");
             }
-            if !set.iter().any(|o: &&Ops| core::ptr::eq(*o, ops)) {
-                set.push(ops);
-            }
-            bound.extend(at);
+            wanted.push(ops.name);
         }
         for d in pci::devices().iter().filter(|d| d.class_code != 6) {
             let at = (d.bus, d.device, d.function);
+            if iwl_wifi::working() && iwl_wifi::uses(d) {
+                continue;
+            }
             // A device that may write to memory belongs to somebody. A display
             // that only the firmware has set up would stay dark.
             let used = d.class_code == 3 || pci::pci_config_read16(at.0, at.1, at.2, 4) & 4 != 0;
             if module::power::covers(at) {
-                if !set.iter().any(|o: &&Ops| core::ptr::eq(*o, &MODULES)) {
-                    set.push(&MODULES);
-                }
+                wanted.push(MODULES);
             } else if used && !bound.contains(&at) {
                 return Err(alloc::format!(
                     "{:04x}:{:04x} class {:02x}{:02x}",
@@ -127,7 +250,7 @@ impl Set {
                 ));
             }
         }
-        Ok(Self(set))
+        Ok(Self(KNOWN.iter().filter(|k| wanted.contains(&k.name)).collect()))
     }
     /// Whether all of them stopped, and how many did
     pub(crate) fn stop(&self) -> (bool, usize) {
@@ -141,6 +264,6 @@ impl Set {
         self.0.iter().for_each(|o| (o.early)());
     }
     pub(crate) fn late(&self) {
-        self.0.iter().for_each(|o| (o.late)());
+        self.0.iter().rev().for_each(|o| (o.late)());
     }
 }

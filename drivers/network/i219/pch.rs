@@ -216,6 +216,57 @@ pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
     Err("firmware owns PHY")
 }
 
+/// Give up rings of ours that a sleep left in place, and give an adapter that
+/// lost its registers its address back.
+pub fn surrender(bus: &mut impl Bus, rx: u64, tx: u64, mac: [u8; 6]) {
+    let ours = [(RX, rx), (TX, tx)]
+        .iter()
+        .all(|&(q, base)| bus.read(q) == base as u32 && bus.read(q + 4) == (base >> 32) as u32);
+    if ours {
+        bus.update(RCTL, ENABLE, 0);
+        bus.update(TCTL, ENABLE, 0);
+        bus.write(TX + 0x10, 0);
+        bus.write(TX + TAIL, 0);
+        bus.update(EXT, DRV_LOAD, 0);
+    }
+    if bus.read(0x5404) & 1 << 31 == 0 {
+        let [a, b, c, d, e, f] = mac;
+        bus.write(0x5400, u32::from_le_bytes([a, b, c, d]));
+        bus.write(0x5404, u32::from_le_bytes([e, f, 0, 0x80]));
+    }
+}
+
+const FEXTNVM3: u32 = 0x3c;
+const LANPHYPC_OVERRIDE: u32 = 1 << 16;
+const LANPHYPC_VALUE: u32 = 1 << 17;
+const FORCE_SMBUS: u32 = 1 << 11;
+
+/// After a sleep the PHY may still be on the slow management bus. Switch its
+/// power off and on, as the e1000e driver does, unless the firmware uses it.
+pub fn connect(bus: &mut impl Bus) -> Result<()> {
+    if bus.read(EXT) & FORCE_SMBUS == 0 {
+        return Ok(());
+    }
+    if management_busy(bus) || bus.read(FWSM) & 1 << 6 == 0 {
+        return Err("firmware holds the PHY");
+    }
+    // The PHY gets 50 ms to load its settings.
+    bus.update(FEXTNVM3, 0x0c00_0000, 0x0800_0000);
+    bus.update(CTRL, LANPHYPC_VALUE, LANPHYPC_OVERRIDE);
+    let _ = bus.read(STATUS);
+    bus.wait_us(1000);
+    bus.update(CTRL, LANPHYPC_OVERRIDE, 0);
+    for _ in 0..20 {
+        bus.wait_us(5000);
+        if bus.read(EXT) & 4 != 0 {
+            break;
+        }
+    }
+    bus.wait_us(30_000);
+    bus.update(EXT, FORCE_SMBUS, 0);
+    Ok(())
+}
+
 /// Engines being idle does not imply all earlier PCIe requests completed.
 /// Stop new transactions first, drain existing requests, then disable PCI
 /// bus mastering before touching either firmware ring.

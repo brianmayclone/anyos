@@ -7,6 +7,7 @@ struct Fake {
     regs: [u32; 32],
     writes: Vec<(usize, u32)>,
     issued: bool,
+    last: Vec<u8>,
     stall: Option<usize>,
     ticks: Cell<u64>,
 }
@@ -24,6 +25,7 @@ impl Fake {
             regs,
             writes: vec![],
             issued: false,
+            last: vec![],
             stall: None,
             ticks: Cell::new(0),
         }
@@ -51,8 +53,14 @@ impl Registers for Fake {
             _ => panic!("unexpected MMIO write"),
         }
     }
-    fn send_query(&mut self) {
+    fn send(&mut self, bytes: &[u8]) {
         assert!(!self.issued);
+        self.last = bytes.to_vec();
+        if bytes == SHUTDOWN {
+            self.issued = true;
+            return;
+        }
+        assert_eq!(bytes, QUERY);
         assert_eq!(
             QUERY,
             [128, 1, 0, 0, 0, 22, 0, 0, 1, 122, 0, 0, 0, 6, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -60,6 +68,11 @@ impl Registers for Fake {
         self.issued = true;
     }
     fn response(&self) -> [u8; REPLY] {
+        if self.last == SHUTDOWN {
+            let mut reply = [0xff; REPLY];
+            reply[..10].copy_from_slice(&[128, 1, 0, 0, 0, 10, 0, 0, 0, 0]);
+            return reply;
+        }
         [
             128, 1, 0, 0, 0, 27, 0, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 1, 0, b'2', b'.',
             b'0', 0,
@@ -139,4 +152,15 @@ fn malformed_reply_is_never_accepted() {
         reply[index] ^= 0x80;
         assert_eq!(check_reply(&reply), Err(Error::Response));
     }
+}
+
+#[test]
+fn saves_its_state_before_a_sleep() {
+    let mut io = Fake::new();
+    assert_eq!(run(&mut io, &SAVE), Ok(()));
+    assert_eq!(io.last, [128, 1, 0, 0, 0, 12, 0, 0, 1, 0x45, 0, 1]);
+    assert_eq!(io.regs[LOCALITY / 4], 0x80);
+    let mut refused = Fake::new().response();
+    refused[..10].copy_from_slice(&[128, 1, 0, 0, 0, 10, 0, 0, 1, 1]);
+    assert_eq!(check_shutdown(&refused), Err(Error::Response));
 }

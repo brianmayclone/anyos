@@ -258,6 +258,35 @@ fn phase(at: Location, value: u8) {
         r.phase = value
     }
 }
+/// The computer is about to sleep without power for its devices. The worker
+/// ends its firmware session and starts another one afterwards.
+static HOLD: AtomicBool = AtomicBool::new(false);
+static RESTING: AtomicBool = AtomicBool::new(false);
+static WORKING: AtomicBool = AtomicBool::new(false);
+pub(crate) fn working() -> bool {
+    WORKING.load(Ordering::Acquire)
+}
+fn held() -> bool {
+    HOLD.load(Ordering::Acquire)
+}
+fn pause(ticks: u32) {
+    crate::task::scheduler::sleep_until(crate::arch::x86::pit::get_ticks().wrapping_add(ticks));
+}
+pub(crate) fn rest() {
+    HOLD.store(true, Ordering::Release);
+    for _ in 0..800 {
+        if rested() {
+            break;
+        }
+        pause(10);
+    }
+}
+pub(crate) fn rested() -> bool {
+    !working() || RESTING.load(Ordering::Acquire)
+}
+pub(crate) fn wake() {
+    HOLD.store(false, Ordering::Release);
+}
 /// The built-in driver switched this radio on.
 pub(crate) fn uses(p: &PciDevice) -> bool {
     let at = (p.bus, p.device, p.function);

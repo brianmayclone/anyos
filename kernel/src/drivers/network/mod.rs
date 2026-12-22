@@ -67,6 +67,15 @@ pub trait NetworkDriver: Send {
     fn retire(&mut self) -> bool {
         false
     }
+    /// Stop before the computer sleeps without power for its devices. The
+    /// adapter is no longer registered then. `false` if it cannot do that.
+    fn rest(&mut self) -> bool {
+        false
+    }
+    /// Set the adapter up again after that. `false` if it is not ready yet.
+    fn wake(&mut self) -> bool {
+        false
+    }
     /// Bus, device and function, for drivers that serve several adapters
     fn place(&self) -> Option<(u8, u8, u8)> {
         None
@@ -163,6 +172,25 @@ fn drop_wired(mut keep: impl FnMut(&mut dyn NetworkDriver) -> bool) -> bool {
 /// Stop the wired driver of this name and free its place.
 pub(crate) fn retire_wired(name: &str) -> bool {
     drop_wired(|d| d.name() != name || !d.retire())
+}
+/// Take the wired adapter of this name out of use, but keep its driver.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn take_wired(name: &str) -> Slot {
+    let selected = PRIMARY_WIFI.lock();
+    let mut net = NET.lock();
+    let mut spare = SPARE.lock();
+    let taken = if net.as_ref().is_some_and(|d| d.name() == name) {
+        net.take()
+    } else {
+        let at = spare.iter().position(|d| d.name() == name)?;
+        Some(spare.remove(at))
+    };
+    drop(spare);
+    if net.is_none() {
+        promote(&mut net, *selected);
+    }
+    CHANGED.store(true, Ordering::Release);
+    taken
 }
 /// The wired adapter of this name was unplugged.
 pub(crate) fn remove_wired(name: &str) {

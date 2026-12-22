@@ -102,6 +102,7 @@ struct TxDesc {
 // ── Driver State ────────────────────────────────────────────────────────────
 
 struct IgcState {
+    irq: u8,
     mmio: u64,
     mac: [u8; 6],
     rx: Ring<RxDesc, NUM_RX_DESC>,
@@ -122,6 +123,8 @@ pub(crate) const PCI_IDS: &[u16] = &[
 
 const DRIVER_NAME: &str = "Intel I225";
 static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
+/// Registers stay mapped for the next start.
+static MAPPED: AtomicU64 = AtomicU64::new(0);
 static IGC_STATE: Spinlock<Option<IgcState>> = Spinlock::new(None);
 
 // ── MMIO Helpers ────────────────────────────────────────────────────────────
@@ -161,10 +164,14 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     crate::drivers::pci::pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x07);
 
     // Map MMIO (128 KiB for igc)
-    let mmio = match virtual_mem::map_mmio(PhysAddr::new(bar0), 32) {
-        Some(v) => v.as_u64(),
-        None => return false,
+    let mmio = match MAPPED.load(Ordering::Acquire) {
+        0 => match virtual_mem::map_mmio(PhysAddr::new(bar0), 32) {
+            Some(v) => v.as_u64(),
+            None => return false,
+        },
+        known => known,
     };
+    MAPPED.store(mmio, Ordering::Release);
 
     let irq = pci.interrupt_line;
 
@@ -263,6 +270,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         wr(mmio, REG_IMS, ICR_RXT0 | ICR_LSC | ICR_TXDW);
 
         *state = Some(IgcState {
+            irq,
             mmio,
             mac,
             rx,
@@ -400,6 +408,24 @@ impl super::NetworkDriver for IgcDriver {
             .as_ref()
             .map(|s| unsafe { rd(s.mmio, REG_STATUS) & 2 != 0 })
             .unwrap_or(false)
+    }
+    fn retire(&mut self) -> bool {
+        let Some(old) = IGC_STATE.lock().take() else { return false };
+        IRQ_MMIO.store(0, Ordering::Release);
+        unsafe {
+            // Interrupts, receiver and transmitter off, then a reset. The
+            // device reads or writes no memory afterwards.
+            wr(old.mmio, REG_IMC, u32::MAX);
+            wr(old.mmio, REG_RCTL, 0);
+            wr(old.mmio, REG_TCTL, 0);
+            crate::arch::x86::pit::delay_ms(10);
+            wr(old.mmio, REG_CTRL, rd(old.mmio, REG_CTRL) | CTRL_RST);
+            crate::arch::x86::pit::delay_ms(10);
+            wr(old.mmio, REG_IMC, u32::MAX);
+            rd(old.mmio, REG_ICR);
+        }
+        crate::arch::x86::irq::unregister_handler(old.irq, igc_irq_handler);
+        true
     }
 }
 

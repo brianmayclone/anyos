@@ -49,6 +49,24 @@ pub(crate) fn read_only(disk: u8) -> bool {
     disk == DISK && OWNED.load(Ordering::Acquire)
 }
 
+/// The reader has no power, or has not been set up again.
+static RESTING: AtomicBool = AtomicBool::new(false);
+pub(crate) fn rest() {
+    if let Some(reader) = SLOT.lock().as_mut() {
+        RESTING.store(true, Ordering::Release);
+        reader.rest();
+    }
+}
+/// The worker then finds the card as if it had just been inserted.
+pub(crate) fn wake() {
+    if let Some(reader) = SLOT.lock().as_mut() {
+        if let Err(e) = reader.initialize() {
+            crate::serial_println!("[rts522a] did not come back: {:?}", e);
+        }
+        RESTING.store(false, Ordering::Release);
+    }
+}
+
 fn read(disk: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     if !read_only(disk) || count as usize > buf.len() / 512 {
         return false;
@@ -113,6 +131,9 @@ pub(crate) extern "C" fn worker() {
         let result = {
             let mut slot = SLOT.lock();
             let Some(reader) = slot.as_mut() else { return };
+            if RESTING.load(Ordering::Acquire) {
+                continue;
+            }
             reader.poll()
         };
         let media = match result {

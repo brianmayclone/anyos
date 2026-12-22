@@ -230,10 +230,12 @@ pub(super) fn start_scan(
 extern "C" fn worker() {
     let work = WORK.lock().take();
     if let Some((work, domain)) = work {
+        super::WORKING.store(true, core::sync::atomic::Ordering::Release);
         if let Err(why) = sessions(work, &domain) {
             super::failure(why);
             crate::serial_println!("Intel WLAN: worker stopped: {}", why);
         }
+        super::WORKING.store(false, core::sync::atomic::Ordering::Release);
     }
     crate::task::scheduler::exit_current(0);
 }
@@ -252,7 +254,7 @@ fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
         let started = pit::elapsed_100ns();
         match execute(work) {
             Ok(None) => return Ok(()),
-            Ok(Some(_)) if !client => return Ok(()),
+            Ok(Some(_)) if !client && !super::held() => return Ok(()),
             Ok(Some(_)) => faults = 0,
             // A cleanly stopped adapter may be started again. Quarantined
             // DMA pages, lost ownership and thermal cutoff stay final.
@@ -270,6 +272,11 @@ fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
             Err(why) => return Err(why),
         }
         super::phase(radio.location, 1);
+        while super::held() {
+            super::RESTING.store(true, core::sync::atomic::Ordering::Release);
+            super::pause(5);
+        }
+        super::RESTING.store(false, core::sync::atomic::Ordering::Release);
         if crate::net::wifi::available() {
             return Err("Intel WLAN radio slot no longer available");
         }
@@ -284,7 +291,8 @@ fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
             Some(pnvm) => Some((super::gen3::loader(&bytes)?, pnvm.as_slice())),
             None => None,
         };
-        work = prepare(&radio, domain, sections, extra, ax200::Mode::Client)?;
+        let mode = if client { ax200::Mode::Client } else { ax200::Mode::Scan };
+        work = prepare(&radio, domain, sections, extra, mode)?;
     }
 }
 

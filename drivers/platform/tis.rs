@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! PC Client FIFO, locality zero only. No raw command interface.
-use super::{check_reply, Error, QUERY, REPLY};
+use super::{Command, Error, ASK, REPLY};
 
 const ACCESS: usize = 0;
 const STS: usize = 0x18;
@@ -46,17 +46,17 @@ fn wait(io: &impl Port, reg: usize, mask: u8, value: u8, burst: bool) -> Result<
     Err(Error::Timeout)
 }
 
-fn exchange(io: &mut impl Port) -> Result<(), Error> {
+fn exchange(io: &mut impl Port, command: &Command) -> Result<(), Error> {
     if !owns(io) {
         return Err(Error::Busy);
     }
     io.put(STS, READY);
     wait(io, STS, READY, READY, false)?;
-    for (i, b) in QUERY.iter().enumerate() {
+    for (i, b) in command.bytes.iter().enumerate() {
         wait(io, STS, 0, 0, true)?;
         io.put(FIFO, *b);
         wait(io, STS, VALID, VALID, false)?;
-        if (io.byte(STS) & EXPECT != 0) != (i + 1 < QUERY.len()) {
+        if (io.byte(STS) & EXPECT != 0) != (i + 1 < command.bytes.len()) {
             return Err(Error::Response);
         }
     }
@@ -65,10 +65,10 @@ fn exchange(io: &mut impl Port) -> Result<(), Error> {
     }
     io.put(STS, GO);
     let mut reply = [0; REPLY];
-    for i in 0..REPLY {
+    for i in 0..command.reply {
         wait(io, STS, VALID | AVAILABLE, VALID | AVAILABLE, true)?;
         reply[i] = io.byte(FIFO);
-        if i == 5 && reply[2..6] != (REPLY as u32).to_be_bytes() {
+        if i == 5 && reply[2..6] != (command.reply as u32).to_be_bytes() {
             return Err(Error::Response);
         }
     }
@@ -76,10 +76,13 @@ fn exchange(io: &mut impl Port) -> Result<(), Error> {
     if io.byte(STS) & AVAILABLE != 0 {
         return Err(Error::Response);
     }
-    check_reply(&reply)
+    (command.check)(&reply)
 }
 
 pub(super) fn identify(io: &mut impl Port) -> Result<(), Error> {
+    run(io, &ASK)
+}
+pub(super) fn run(io: &mut impl Port, command: &Command) -> Result<(), Error> {
     // FIFO type or legacy TIS. Reject absent parts and a CRB-selected interface.
     let id = io.word(0xf00);
     let interface = io.word(0x30);
@@ -105,7 +108,7 @@ pub(super) fn identify(io: &mut impl Port) -> Result<(), Error> {
     let result = if status & (AVAILABLE | EXPECT) != 0 || (!acquired && status & READY == 0) {
         Err(Error::Busy)
     } else {
-        let result = exchange(io);
+        let result = exchange(io, command);
         if owns(io) {
             io.put(STS, READY);
         }
@@ -119,6 +122,7 @@ pub(super) fn identify(io: &mut impl Port) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{QUERY, SAVE, SHUTDOWN};
     use super::*;
     struct Stalled {
         access: u8,
@@ -181,6 +185,7 @@ mod tests {
     struct Fifo {
         access: u8,
         status: core::cell::Cell<u8>,
+        expected: &'static [u8],
         sent: Vec<u8>,
         read: core::cell::Cell<usize>,
         lose_after: usize,
@@ -193,10 +198,14 @@ mod tests {
                 ACCESS => self.access,
                 STS => self.status.get(),
                 FIFO => {
-                    let response = [
-                        0x80, 1, 0, 0, 0, 27, 0, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 1, 0,
-                        b'2', b'.', b'0', 0,
-                    ];
+                    let response: &[u8] = if self.expected == SHUTDOWN {
+                        &[0x80, 1, 0, 0, 0, 10, 0, 0, 0, 0]
+                    } else {
+                        &[
+                            0x80, 1, 0, 0, 0, 27, 0, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 1,
+                            0, b'2', b'.', b'0', 0,
+                        ]
+                    };
                     let i = self.read.get();
                     self.read.set(i + 1);
                     if i + 1 == response.len() {
@@ -222,13 +231,13 @@ mod tests {
                 (ACCESS, ACTIVE) => self.access &= !ACTIVE,
                 (STS, READY) => self.status.set(VALID | READY),
                 (STS, GO) => {
-                    assert_eq!(self.sent, QUERY);
+                    assert_eq!(self.sent, self.expected);
                     self.started = true;
                     self.status.set(VALID | AVAILABLE);
                 }
                 (FIFO, b) => {
                     self.sent.push(b);
-                    self.status.set(if self.sent.len() < QUERY.len() {
+                    self.status.set(if self.sent.len() < self.expected.len() {
                         VALID | EXPECT
                     } else {
                         VALID
@@ -251,6 +260,7 @@ mod tests {
             let mut io = Fifo {
                 access: VALID,
                 status: 0.into(),
+                expected: &QUERY,
                 sent: vec![],
                 read: 0.into(),
                 lose_after,
@@ -269,5 +279,21 @@ mod tests {
                 assert!(!io.started);
             }
         }
+    }
+
+    #[test]
+    fn saves_its_state_before_a_sleep() {
+        let mut io = Fifo {
+            access: VALID,
+            status: 0.into(),
+            expected: &SHUTDOWN,
+            sent: vec![],
+            read: 0.into(),
+            lose_after: usize::MAX,
+            started: false,
+        };
+        assert_eq!(run(&mut io, &SAVE), Ok(()));
+        assert_eq!(io.read.get(), 10);
+        assert_eq!(io.access, VALID);
     }
 }

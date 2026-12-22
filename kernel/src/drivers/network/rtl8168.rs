@@ -53,12 +53,15 @@ const PHY_LINK_STATUS: u32 = 1 << 1;
 const DRIVER_NAME: &str = "Realtek RTL8168";
 
 struct Rtl8168 {
+    irq: u8,
     mmio_base: u64,
     mac: [u8; 6],
     rings: Rings,
 }
 
 static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
+/// Registers stay mapped for the next start.
+static MAPPED: AtomicU64 = AtomicU64::new(0);
 static RTL_STATE: Spinlock<Option<Rtl8168>> = Spinlock::new(None);
 
 // ── MMIO Helpers ────────────────────────────────────────────────────────────
@@ -117,13 +120,14 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     crate::drivers::pci::pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x07);
 
     // Map MMIO (4 KiB is enough for RTL8168 registers)
-    let mmio_virt = match virtual_mem::map_mmio(PhysAddr::new(bar_phys), 4) {
-        Some(v) => v.as_u64(),
-        None => {
-            crate::serial_println!("  RTL8168: MMIO mapping failed");
-            return false;
-        }
+    let mmio_virt = match MAPPED.load(Ordering::Acquire) {
+        0 => match virtual_mem::map_mmio(PhysAddr::new(bar_phys), 4) {
+            Some(v) => v.as_u64(),
+            None => return false,
+        },
+        known => known,
     };
+    MAPPED.store(mmio_virt, Ordering::Release);
 
     let irq = pci.interrupt_line;
 
@@ -203,6 +207,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
 
         // Store state
         *state = Some(Rtl8168 {
+            irq,
             mmio_base: mmio_virt,
             mac,
             rings,
@@ -284,6 +289,19 @@ impl super::NetworkDriver for Rtl8168Driver {
             .as_ref()
             .map(|r| unsafe { mmio_read32(r.mmio_base, REG_PHY_STATUS) & PHY_LINK_STATUS != 0 })
             .unwrap_or(false)
+    }
+    fn retire(&mut self) -> bool {
+        let Some(old) = RTL_STATE.lock().take() else { return false };
+        IRQ_MMIO.store(0, Ordering::Release);
+        unsafe {
+            // No interrupts, then a reset, which ends all memory accesses.
+            mmio_write16(old.mmio_base, REG_IMR, 0);
+            mmio_write8(old.mmio_base, REG_CMD, CMD_RESET);
+            crate::arch::x86::pit::delay_ms(10);
+            mmio_write16(old.mmio_base, REG_ISR, u16::MAX);
+        }
+        crate::arch::x86::irq::unregister_handler(old.irq, rtl_irq_handler);
+        true
     }
 }
 

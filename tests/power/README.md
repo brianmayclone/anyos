@@ -69,9 +69,21 @@ devices are stopped one by one and brought back after waking. Uptime goes on
 by the time that the clock of the board counted.
 
 Listed so far: AHCI, NVMe, xHCI with its devices, Intel HDA, Intel E1000 and
-82574L, virtio-net, the QEMU display, PS/2, SMBus and the serial port. All
-of them have been run in QEMU only. USB devices are found again after waking,
-so a mounted USB disk prevents S3.
+82574L, I225 and I210, I219, Realtek RTL8168 and RTL8125, virtio-net, both
+Wi-Fi drivers, the I2C touchpad, the RTS522A card reader, TPM 2.0, network and
+other Windows drivers except those of disks, the QEMU display, and GPU drivers
+in modules that register for it. USB devices are found again after waking, and
+Wi-Fi joins its network again.
+
+AHCI, NVMe, xHCI, HDA, E1000, virtio-net, the display and a Windows network
+driver have been through repeated cycles in QEMU. I219, the touchpad settings
+and the TPM command have only been run against models
+(`tests/drivers/i219.rs`, `i2c_sleep.rs`, `platform.rs`). The rest builds but
+has not slept on any device yet. A Windows driver starts afresh after each
+sleep and takes new address space for its image. With less than a quarter of
+that left, the computer uses the lighter sleep until it restarts.
+
+A mounted USB disk prevents S3.
 A display that only the firmware has set up is not enough, so notebooks
 still use the lighter sleep. The exception is a display whose driver is a module
 that registers with `ak_power`, such as i915. That has only been run against a

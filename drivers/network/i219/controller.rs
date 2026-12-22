@@ -30,26 +30,26 @@ pub struct Controller<B: Bus> {
     fragment: bool,
 }
 
+/// Fresh rings on a quiet adapter. The engines stay off.
+fn arm<B: Bus>(bus: &mut B, rx: &Queue, tx: &Queue) -> Result<()> {
+    for index in 0..N {
+        unsafe {
+            rx.descriptor(index).write_volatile(Descriptor {
+                addr: rx.buffer_address(index),
+                ..Default::default()
+            });
+            tx.descriptor(index).write_volatile(Descriptor::default());
+        }
+    }
+    configure(bus, rx.dma_base(), tx.dma_base(), (N * 16) as u32)?;
+    bus.set_bus_master(true).then_some(()).ok_or("PCI master enable failed")
+}
+
 impl<B: Bus> Controller<B> {
     pub fn new(mut bus: B, rx: Queue, tx: Queue) -> Result<Self> {
         let mac = prepare(&mut bus)?;
         quiesce(&mut bus)?;
-        for index in 0..N {
-            unsafe {
-                rx.descriptor(index).write_volatile(Descriptor {
-                    addr: rx.buffer_address(index),
-                    ..Default::default()
-                });
-                tx.descriptor(index).write_volatile(Descriptor::default());
-            }
-        }
-        let setup =
-            configure(&mut bus, rx.dma_base(), tx.dma_base(), (N * 16) as u32).and_then(|_| {
-                bus.set_bus_master(true)
-                    .then_some(())
-                    .ok_or("PCI master enable failed")
-            });
-        if let Err(error) = setup {
+        if let Err(error) = arm(&mut bus, &rx, &tx) {
             // Neither engine was started. Clear the lengths before returning
             // unused pages to the allocator.
             bus.write(RX + 8, 0);
@@ -86,6 +86,24 @@ impl<B: Bus> Controller<B> {
             return Err("PCH RX doorbell readback failed");
         }
         Ok(())
+    }
+    /// Stop all memory accesses before the adapter loses its power.
+    pub fn pause(&mut self) -> Result<()> {
+        self.enable(false);
+        quiesce(&mut self.bus)
+    }
+    /// The same rings and address again, whether or not the registers were
+    /// lost in the meantime.
+    pub fn resume(&mut self) -> Result<()> {
+        surrender(&mut self.bus, self.rx.dma_base(), self.tx.dma_base(), self.mac);
+        connect(&mut self.bus)?;
+        if prepare(&mut self.bus)? != self.mac {
+            return Err("another address after waking");
+        }
+        quiesce(&mut self.bus)?;
+        arm(&mut self.bus, &self.rx, &self.tx)?;
+        (self.received, self.sent, self.completed, self.fragment) = (0, 0, 0, false);
+        self.start()
     }
     pub fn enable(&mut self, on: bool) {
         if on == self.enabled {

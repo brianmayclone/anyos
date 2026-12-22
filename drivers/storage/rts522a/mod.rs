@@ -141,6 +141,11 @@ impl<B: Bus> Reader<B> {
         self.status().map(|_| ())
     }
 
+    /// Take the power off the card.
+    pub fn rest(&mut self) {
+        let _ = self.off();
+    }
+
     fn off(&mut self) -> Result<(), Error> {
         self.current = None;
         // Continue through power-gate shutdown even if stopping SD failed.

@@ -91,6 +91,11 @@ pub(super) fn reserve(bytes: usize) -> Option<u64> {
     Some(at)
 }
 
+/// Less than a quarter is left.
+pub(super) fn scarce() -> bool {
+    END - *NEXT.lock() < (END - BASE) / 4
+}
+
 /// Pages stay for the lifetime of the system: a driver has no safe unload
 /// while an interrupt or a thread may still execute its code.
 pub(super) fn install(image: &Image, base: u64) -> Result<(), String> {

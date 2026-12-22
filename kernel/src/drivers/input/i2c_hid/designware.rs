@@ -118,6 +118,49 @@ pub(super) fn start_lpss(r: &mut impl Registers) -> Result<LpssState, &'static s
     Ok(state)
 }
 
+/// Settings of the firmware that a sleep without power erases
+#[derive(Clone, Copy)]
+pub(super) struct Snapshot {
+    private: Option<[u32; 9]>,
+    core: [u32; CORE.len()],
+}
+// SCL counts, SDA hold and setup time, spike filters
+const CORE: [u32; 8] = [0x14, 0x18, 0x1c, 0x20, 0x7c, 0x94, 0xa0, 0xa4];
+fn idle(r: &mut impl Registers) -> bool {
+    r.read(TYPE) == 0x44570140 && r.read(ENABLE) == 0 && r.read(ENABLE_STATUS) & 1 == 0
+}
+/// None while the controller does not look usable.
+pub(super) fn remember(r: &mut impl Registers, lpss: bool) -> Option<Snapshot> {
+    if !idle(r) || lpss && r.read(LPSS_RESET) & 3 != 3 {
+        return None;
+    }
+    let private = lpss.then(|| core::array::from_fn(|i| r.read(0x200 + 4 * i as u32)));
+    Some(Snapshot { private, core: CORE.map(|reg| r.read(reg)) })
+}
+/// Put them back. Values that are still there are left alone.
+pub(super) fn revive(r: &mut impl Registers, s: &Snapshot) -> bool {
+    if let Some(private) = &s.private {
+        if r.read(LPSS_RESET) & 3 != 3 {
+            r.write(LPSS_RESET, private[1]);
+            for (i, value) in private.iter().enumerate() {
+                r.write(0x200 + 4 * i as u32, *value);
+            }
+        }
+        if !(0..10_000).any(|_| r.read(TYPE) == 0x44570140) {
+            return false;
+        }
+    }
+    if !idle(r) {
+        return false;
+    }
+    for (reg, value) in CORE.iter().zip(s.core) {
+        if r.read(*reg) != value {
+            r.write(*reg, value);
+        }
+    }
+    true
+}
+
 fn enable(r: &mut impl Registers, on: bool) -> bool {
     r.write(ENABLE, on as u32);
     for _ in 0..10_000 {

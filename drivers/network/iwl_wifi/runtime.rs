@@ -98,6 +98,9 @@ fn drain(bus: &mut impl Bus, rings: &mut Transport<'_>, generation: Option<u64>)
 }
 fn serve(bus: &mut impl Bus, rings: &mut Transport<'_>, info: Info) -> Result<()> {
     loop {
+        if super::held() {
+            return Ok(());
+        }
         let (id, join, profile) = {
             let mut q = RADIO.0.lock();
             let join = q.join.take();

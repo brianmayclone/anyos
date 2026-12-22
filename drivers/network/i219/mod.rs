@@ -100,6 +100,24 @@ impl NetworkDriver for Controller<Mmio> {
     fn get_stats(&self) -> Stats {
         self.stats
     }
+    fn rest(&mut self) -> bool {
+        match self.pause() {
+            Ok(()) => true,
+            Err(why) => {
+                crate::serial_println!("i219: cannot rest: {}", why);
+                false
+            }
+        }
+    }
+    fn wake(&mut self) -> bool {
+        match self.resume() {
+            Ok(()) => true,
+            Err(why) => {
+                crate::serial_verbose_println!("i219: not awake yet: {}", why);
+                false
+            }
+        }
+    }
 }
 
 fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {

@@ -38,11 +38,26 @@ const COMMAND: usize = 0x58;
 const RESPONSE: usize = 0x64;
 
 // TPM_ST_NO_SESSIONS, TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES,
-// TPM_PT_FAMILY_INDICATOR, 1). The only command this driver can issue.
+// TPM_PT_FAMILY_INDICATOR, 1). Beside it the driver only issues SHUTDOWN.
 const QUERY: [u8; 22] = [
     0x80, 1, 0, 0, 0, 22, 0, 0, 1, 0x7a, 0, 0, 0, 6, 0, 0, 1, 0, 0, 0, 0, 1,
 ];
 const REPLY: usize = 27;
+// TPM2_Shutdown(TPM_SU_STATE), which the firmware needs for its start after
+// a sleep without power.
+const SHUTDOWN: [u8; 12] = [0x80, 1, 0, 0, 0, 12, 0, 0, 1, 0x45, 0, 1];
+fn check_shutdown(reply: &[u8; REPLY]) -> Result<(), Error> {
+    let done = reply[..10] == [0x80, 1, 0, 0, 0, 10, 0, 0, 0, 0];
+    done.then_some(()).ok_or(Error::Response)
+}
+struct Command {
+    bytes: &'static [u8],
+    reply: usize,
+    check: fn(&[u8; REPLY]) -> Result<(), Error>,
+}
+const ASK: Command = Command { bytes: &QUERY, reply: REPLY, check: check_reply };
+#[cfg(any(target_os = "none", test))]
+const SAVE: Command = Command { bytes: &SHUTDOWN, reply: 10, check: check_shutdown };
 
 #[derive(Debug, PartialEq)]
 enum Error {
@@ -56,7 +71,7 @@ enum Error {
 trait Registers {
     fn read(&self, reg: usize) -> u32;
     fn write(&mut self, reg: usize, value: u32);
-    fn send_query(&mut self);
+    fn send(&mut self, bytes: &[u8]);
     fn response(&self) -> [u8; REPLY];
     fn ticks(&self) -> u64;
     fn timeout_ticks(&self) -> u64;
@@ -93,6 +108,9 @@ fn check_reply(reply: &[u8; REPLY]) -> Result<(), Error> {
 }
 
 fn identify(io: &mut impl Registers) -> Result<(), Error> {
+    run(io, &ASK)
+}
+fn run(io: &mut impl Registers, command: &Command) -> Result<(), Error> {
     // CRB active (type 1), interface version 1 and CRB capability.
     if io.read(INTERFACE) & 0x40ff != 0x4011 {
         return Err(Error::Interface);
@@ -131,13 +149,13 @@ fn identify(io: &mut impl Registers) -> Result<(), Error> {
         if io.read(STATUS) & 3 != 0 || io.read(START) & 1 != 0 {
             return Err(Error::Busy);
         }
-        io.send_query();
+        io.send(command.bytes);
         io.write(START, 1);
         io.wait(START, 1, 0)?;
         if io.read(STATUS) & 1 != 0 {
             return Err(Error::Response);
         }
-        check_reply(&io.response())
+        (command.check)(&io.response())
     })();
     let idle = if io.read(START) & 1 == 0 && io.read(REQUEST) & 1 == 0 {
         io.write(REQUEST, 2);
@@ -152,7 +170,7 @@ fn identify(io: &mut impl Registers) -> Result<(), Error> {
 }
 
 #[cfg(target_os = "none")]
-pub use native::probe;
+pub use native::{probe, rest};
 
 #[cfg(target_os = "none")]
 mod native {
@@ -161,6 +179,7 @@ mod native {
     use crate::drivers::hal::{self, Driver, DriverError, DriverType};
     use crate::memory::{address::PhysAddr, virtual_mem::map_mmio};
     use alloc::boxed::Box;
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
     struct Page(*mut u8);
 
@@ -171,8 +190,8 @@ mod native {
         fn write(&mut self, reg: usize, value: u32) {
             unsafe { self.0.add(reg).cast::<u32>().write_volatile(value) }
         }
-        fn send_query(&mut self) {
-            for (i, b) in QUERY.iter().enumerate() {
+        fn send(&mut self, bytes: &[u8]) {
+            for (i, b) in bytes.iter().enumerate() {
                 unsafe { self.0.add(DATA + i).write_volatile(*b) }
             }
         }
@@ -203,6 +222,24 @@ mod native {
         }
     }
 
+    static ONLINE: AtomicU64 = AtomicU64::new(0);
+    static METHOD: AtomicU32 = AtomicU32::new(0);
+    /// Let the chip save its state before it loses its power.
+    pub fn rest() {
+        let page = ONLINE.load(Ordering::Acquire);
+        if page == 0 {
+            return;
+        }
+        let mut io = Page(page as *mut u8);
+        let result = match METHOD.load(Ordering::Relaxed) {
+            6 => tis::run(&mut FifoPage(&io, pit::rdtsc()), &SAVE),
+            _ => run(&mut io, &SAVE),
+        };
+        if let Err(e) = result {
+            crate::serial_println!("[TPM2] state not saved: {:?}", e);
+        }
+    }
+
     pub fn probe(method: u32) {
         let Some(page) = map_mmio(PhysAddr::new(PAGE), 1) else {
             return;
@@ -215,6 +252,8 @@ mod native {
         };
         match result {
             Ok(()) => {
+                METHOD.store(method, Ordering::Relaxed);
+                ONLINE.store(page.as_u64(), Ordering::Release);
                 hal::register_device("/dev/tpm0", Box::new(Tpm(method)), None);
                 crate::serial_println!("[TPM2] {transport} GetCapability family 2.0");
             }

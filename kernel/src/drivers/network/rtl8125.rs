@@ -61,12 +61,15 @@ const PHY_LINK_STATUS: u32 = 1 << 1;
 const DRIVER_NAME: &str = "Realtek RTL8125";
 
 struct Rtl8125 {
+    irq: u8,
     mmio_base: u64,
     mac: [u8; 6],
     rings: Rings,
 }
 
 static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
+/// Registers stay mapped for the next start.
+static MAPPED: AtomicU64 = AtomicU64::new(0);
 static RTL8125_STATE: Spinlock<Option<Rtl8125>> = Spinlock::new(None);
 
 #[inline(always)]
@@ -114,10 +117,14 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     crate::drivers::pci::pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x07);
 
     // RTL8125 needs more MMIO space (extended registers at 0x0800+)
-    let mmio_virt = match virtual_mem::map_mmio(PhysAddr::new(bar_phys), 16) {
-        Some(v) => v.as_u64(),
-        None => return false,
+    let mmio_virt = match MAPPED.load(Ordering::Acquire) {
+        0 => match virtual_mem::map_mmio(PhysAddr::new(bar_phys), 16) {
+            Some(v) => v.as_u64(),
+            None => return false,
+        },
+        known => known,
     };
+    MAPPED.store(mmio_virt, Ordering::Release);
     let irq = pci.interrupt_line;
 
     unsafe {
@@ -184,6 +191,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         wr8(mmio_virt, REG_9346CR, 0x00); // Lock
 
         *state = Some(Rtl8125 {
+            irq,
             mmio_base: mmio_virt,
             mac,
             rings,
@@ -261,6 +269,19 @@ impl super::NetworkDriver for Rtl8125Driver {
             .as_ref()
             .map(|r| unsafe { rd32(r.mmio_base, REG_PHY_STATUS) & PHY_LINK_STATUS != 0 })
             .unwrap_or(false)
+    }
+    fn retire(&mut self) -> bool {
+        let Some(old) = RTL8125_STATE.lock().take() else { return false };
+        IRQ_MMIO.store(0, Ordering::Release);
+        unsafe {
+            // No interrupts, then a reset, which ends all memory accesses.
+            wr16(old.mmio_base, 0x3C, 0);
+            wr8(old.mmio_base, REG_CMD, CMD_RESET);
+            crate::arch::x86::pit::delay_ms(10);
+            wr16(old.mmio_base, 0x3E, u16::MAX);
+        }
+        crate::arch::x86::irq::unregister_handler(old.irq, rtl8125_irq);
+        true
     }
 }
 

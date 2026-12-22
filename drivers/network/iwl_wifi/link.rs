@@ -175,7 +175,7 @@ fn run(
     let mut report = [0u32; 2];
     let mut progress = clock;
     loop {
-        if DATA.lock().active != Some(id) {
+        if DATA.lock().active != Some(id) || super::super::held() {
             return ended("Intel WLAN connection ended");
         }
         if !online && elapsed(clock, 15000) {

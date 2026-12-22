@@ -58,6 +58,30 @@ extern "C" fn again() {
     WORKING.store(false, Ordering::Release);
     crate::task::scheduler::exit_current(0);
 }
+/// The computer is about to sleep without power for its devices. The worker
+/// leaves the touchpad alone and starts it again afterwards.
+static HOLD: AtomicBool = AtomicBool::new(false);
+static RESTING: AtomicBool = AtomicBool::new(false);
+static REMEMBERED: Spinlock<Option<designware::Snapshot>> = Spinlock::new(None);
+pub(crate) fn working() -> bool {
+    WORKING.load(Ordering::Acquire)
+}
+pub(crate) fn rest() {
+    HOLD.store(true, Ordering::Release);
+    for _ in 0..200 {
+        if rested() {
+            break;
+        }
+        sleep(10);
+    }
+}
+pub(crate) fn rested() -> bool {
+    !working() || RESTING.load(Ordering::Acquire)
+}
+pub(crate) fn wake() {
+    HOLD.store(false, Ordering::Release);
+}
+
 fn serve(t: pad_aml::Device) {
     let mut short = 0;
     SERVED.store(false, Ordering::Release);
@@ -65,6 +89,14 @@ fn serve(t: pad_aml::Device) {
         let start = pit::get_ticks();
         let _ = run(t.clone());
         ONLINE.store(false, Ordering::Release);
+        if HOLD.load(Ordering::Acquire) {
+            while HOLD.load(Ordering::Acquire) {
+                RESTING.store(true, Ordering::Release);
+                sleep(5);
+            }
+            RESTING.store(false, Ordering::Release);
+            continue;
+        }
         // One failed transfer must not cost the touchpad. If it has worked,
         // start it again, also when a new start does not succeed at once.
         if !SERVED.load(Ordering::Acquire) {
@@ -426,7 +458,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
     let (pci_device, mut bus) = if foreign {
         // Drivers start one after another, so this may take a while.
         for _ in 0..300 {
-            if spb::ready(place) {
+            if spb::ready(place) || HOLD.load(Ordering::Acquire) {
                 break;
             }
             sleep(100);
@@ -450,6 +482,17 @@ fn run(t: pad_aml::Device) -> Option<()> {
         let bus = controller(&pci, t.hz)?;
         (Some(pci), Some(bus))
     };
+    if let Some(bus) = bus.as_mut() {
+        let mut known = REMEMBERED.lock();
+        match known.as_ref() {
+            Some(snapshot) => {
+                if !designware::revive(bus, snapshot) {
+                    crate::serial_println!("I2C-HID: controller settings are not back yet");
+                }
+            }
+            None => *known = designware::remember(bus, t.amd_base.is_none()),
+        }
+    }
     let mut arbiter = if t.arbitrated {
         t.amd_base?;
         Some(amd_platform::Port::open()?)
@@ -557,6 +600,9 @@ fn run_device(
     let mut burst = 0;
     line.arm();
     loop {
+        if HOLD.load(Ordering::Acquire) {
+            break;
+        }
         let Some(ready) = line.take() else { break };
         if !ready {
             burst = 0;

@@ -434,3 +434,60 @@ fn resume_refuses_reset_or_foreign_queue_state_before_enabling_dma() {
         assert_eq!((nic.bus.read(TCTL) | nic.bus.read(RCTL)) & ENABLE, 0);
     }
 }
+
+/// A sleep takes the power away. The address may be gone, and the PHY may be
+/// back on the management bus.
+#[test]
+fn works_again_after_losing_all_registers() {
+    for (smbus, address) in [(false, true), (false, false), (true, false)] {
+        let mut nic = running();
+        assert!(nic.send(&[1; 64]));
+        nic.pause().unwrap();
+        assert!(!nic.bus.master && !nic.enabled);
+        let old = std::mem::replace(&mut nic.bus, Model::new());
+        nic.bus.master = false;
+        nic.bus.phy = old.phy;
+        if !address {
+            nic.bus.write(0x5400, 0);
+            nic.bus.write(0x5404, 0);
+        }
+        if smbus {
+            nic.bus.write(EXT, 0x800);
+            nic.bus.write(0x5b54, 1 << 6);
+        }
+        nic.resume().unwrap();
+        nic.bus.write(STATUS, 2);
+        assert_eq!(nic.bus.read(EXT) & 0x800, 0);
+        assert_eq!(nic.bus.read(0x5400), 0x44332202);
+        assert_eq!(nic.bus.read(0x5404), 0x80006655);
+        assert_eq!(nic.bus.read(RX + TAIL), 63);
+        assert!(nic.link() && nic.send(&[1; 64]));
+        assert_eq!(nic.bus.read(TX + TAIL), 1);
+    }
+}
+#[test]
+fn works_again_after_a_sleep_that_did_not_happen() {
+    let mut nic = running();
+    assert!(nic.send(&[1; 64]));
+    nic.pause().unwrap();
+    nic.resume().unwrap();
+    assert!(nic.link() && nic.send(&[1; 64]));
+    assert_eq!(nic.bus.read(TX + TAIL), 1);
+}
+#[test]
+fn stays_off_while_firmware_holds_the_phy_after_waking() {
+    for firmware in [0, 1 << 6 | 1 << 24] {
+        let mut nic = running();
+        nic.pause().unwrap();
+        nic.bus = Model::new();
+        nic.bus.master = false;
+        nic.bus.write(EXT, 0x800);
+        nic.bus.write(0x5b54, firmware);
+        assert!(nic.resume().is_err());
+        assert!(!nic.bus.master && !nic.enabled);
+        // A later attempt succeeds once the firmware lets go.
+        nic.bus.write(0x5b54, 1 << 6);
+        nic.resume().unwrap();
+        assert!(nic.enabled);
+    }
+}

@@ -412,7 +412,7 @@ fn command(p: &pci::PciDevice, on: bool) -> bool {
 }
 
 /// Leave D3hot, as after a warm start from another system.
-fn wake(p: &pci::PciDevice) -> bool {
+fn power_on(p: &pci::PciDevice) -> bool {
     let access = |o, w, v| pci::config_access(p.bus, p.device, p.function, o, w, v);
     let mut at = access(0x34, 1, None).unwrap_or(0) & 0xfc;
     for _ in 0..48 {
@@ -501,6 +501,28 @@ pub(crate) fn stop(p: &pci::PciDevice) -> bool {
     STOP.store(false, Ordering::Release);
     !uses(p)
 }
+/// Device to serve again after a sleep without power
+static RESTING: Spinlock<Option<pci::PciDevice>> = Spinlock::new(None);
+pub(crate) fn rest() {
+    let device = LOCATION.lock().clone();
+    if let Some(p) = device {
+        stop(&p);
+        *RESTING.lock() = Some(p);
+    }
+}
+pub(crate) fn serves(at: (u8, u8, u8)) -> bool {
+    LOCATION.lock().as_ref().is_some_and(|p| (p.bus, p.device, p.function) == at)
+}
+pub(crate) fn rested() -> bool {
+    LOCATION.lock().is_none()
+}
+pub(crate) fn wake() {
+    let device = RESTING.lock().take();
+    if let Some(p) = device.filter(|_| rested()) {
+        let units = UNITS.lock().clone();
+        resume(&p, units);
+    }
+}
 /// Serve the device after a Windows driver gave it up.
 pub(crate) fn resume(device: &pci::PciDevice, units: Option<Remappers<'static>>) -> bool {
     let name = unsafe { wlan_supported(&describe(device)) };
@@ -550,7 +572,7 @@ impl hal::Driver for Bound {
 }
 
 extern "C" fn worker() {
-    let Some(units) = UNITS.lock().take() else {
+    let Some(units) = UNITS.lock().clone() else {
         scheduler::exit_current(0);
         return;
     };
@@ -603,7 +625,7 @@ fn session(units: &Remappers<'_>) -> &'static str {
     if wifi::available() {
         return "another radio is in use";
     }
-    if !wake(&p) || !command(&p, false) {
+    if !power_on(&p) || !command(&p, false) {
         return "device does not leave its sleep state";
     }
     let Some(area) = Area::allocate() else { return "no contiguous DMA memory" };

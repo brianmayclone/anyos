@@ -3835,7 +3835,7 @@ fn long_name_case(cfg: &Config) -> Result<String, &'static str> {
         let payload = [name_len as u8, requested as u8, 0xA5, 0x5A];
         write_bytes_file(&path, &payload)?;
         verify_file_bytes(&path, &payload)?;
-        if !dir_contains_long(&dir, &name) {
+        if !dir_contains(&dir, &name) {
             return Err("long-name-readdir");
         }
         let mut stat = [0u32; 7];
@@ -3865,7 +3865,7 @@ fn long_name_case(cfg: &Config) -> Result<String, &'static str> {
         let payload = [0x55, idx as u8, name.len() as u8, 0xAA];
         write_bytes_file(&path, &payload)?;
         verify_file_bytes(&path, &payload)?;
-        if !dir_contains_long(&dir, name) {
+        if !dir_contains(&dir, name) {
             return Err("utf8-name-readdir");
         }
         utf8_tested += 1;
@@ -5838,47 +5838,21 @@ fn repeated_name(prefix: &str, total_len: usize) -> String {
 }
 
 fn dir_contains(path: &str, needle: &str) -> bool {
+    // Without a buffer the call returns the number of entries. A fixed buffer
+    // would hide files of larger directories.
+    let entries = fs::readdir_long(path, &mut []);
+    if entries == u32::MAX {
+        return false;
+    }
     let mut buf = Vec::new();
-    buf.resize(fs::READDIR_LONG_ENTRY_SIZE * 96, 0);
+    buf.resize(fs::READDIR_LONG_ENTRY_SIZE * (entries as usize + 1), 0);
     let count = fs::readdir_long(path, &mut buf);
     if count == u32::MAX {
         return false;
     }
-    for i in 0..count as usize {
-        let off = i * fs::READDIR_LONG_ENTRY_SIZE;
-        if off + fs::READDIR_LONG_ENTRY_SIZE > buf.len() {
-            break;
-        }
-        let name_len = u16::from_le_bytes([buf[off + 2], buf[off + 3]]) as usize;
-        if name_len > 256 {
-            continue;
-        }
-        let name = core::str::from_utf8(&buf[off + 8..off + 8 + name_len]).unwrap_or("");
-        if name == needle {
-            return true;
-        }
-    }
-    false
-}
-
-fn dir_contains_long(path: &str, needle: &str) -> bool {
-    let mut buf = Vec::new();
-    buf.resize(fs::READDIR_LONG_ENTRY_SIZE * 256, 0);
-    let count = fs::readdir_long(path, &mut buf);
-    if count == u32::MAX {
-        return false;
-    }
-    for i in 0..count as usize {
-        let off = i * fs::READDIR_LONG_ENTRY_SIZE;
-        if off + fs::READDIR_LONG_ENTRY_SIZE > buf.len() {
-            break;
-        }
-        let name_len = u16::from_le_bytes([buf[off + 2], buf[off + 3]]) as usize;
-        if name_len > 256 {
-            continue;
-        }
-        let name = core::str::from_utf8(&buf[off + 8..off + 8 + name_len]).unwrap_or("");
-        if name == needle {
+    for entry in buf.chunks_exact(fs::READDIR_LONG_ENTRY_SIZE).take(count as usize) {
+        let name_len = u16::from_le_bytes([entry[2], entry[3]]) as usize;
+        if name_len <= 256 && &entry[8..8 + name_len] == needle.as_bytes() {
             return true;
         }
     }
