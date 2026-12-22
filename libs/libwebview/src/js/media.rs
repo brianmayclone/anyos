@@ -358,16 +358,11 @@ pub(super) fn pause(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 
 pub(super) fn can_play_type(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mime = args.first().map(JsValue::to_js_string).unwrap_or_default();
-    let supported = get_bridge(vm).is_some_and(|bridge| {
+    let answer = get_bridge(vm).map_or("", |bridge| {
         let queue = bridge.media.borrow();
-        queue.enabled && formats::supported(&mime, false, queue.av1)
+        if queue.enabled { formats::can_play_type(&mime, queue.av1) } else { "" }
     });
-    JsValue::String(if supported { "maybe" } else { "" }.into())
-}
-
-#[cfg(all(test, feature = "host"))]
-fn support(mime: &str) -> &'static str {
-    if formats::supported(mime, false, None) { "maybe" } else { "" }
+    JsValue::String(answer.into())
 }
 
 pub(super) fn register_blob(vm: &mut Vm, blob: &JsValue, url: &str) -> bool {
@@ -1279,16 +1274,45 @@ mod tests {
 
     #[test]
     fn media_codec_support_respects_containers() {
-        assert_eq!(
-            support("video/webm; codecs=\"vp09.00.10.08, opus\""),
-            "maybe"
-        );
-        assert_eq!(
-            support("video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\""),
-            "maybe"
-        );
+        let support = |s: &str| formats::can_play_type(s, None);
+        assert_eq!(support("video/webm"), "maybe");
+        assert_eq!(support("video/mp4; codecs=avc1"), "maybe");
+        assert_eq!(support("video/webm; codecs=\"vp09.00.10.08, opus\""), "probably");
+        assert_eq!(support("video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\""), "probably");
         assert_eq!(support("video/mp4; codecs=av01.0.04M.08"), "");
         assert_eq!(support("video/webm; codecs=avc1"), "");
         assert_eq!(support("audio/ogg"), "");
+        for s in ["avc1.XX", "avc3.42001F0", "avc1.00001e", "avc1.4200ff",
+                  "avc1.42001e,mp4a.40.99", "avc1.42001e,mp4a.40."] {
+            let mime = alloc::format!("video/mp4; codecs=\"{s}\"");
+            assert_eq!(support(&mime), "", "{s}");
+            assert!(!formats::supported(&mime, true, None));
+        }
+        assert_eq!(support("video/mp4; codecs=hvc1.1.6.L93.B0"), "maybe");
+        for codec in ["avc1", "hvc1", "hev1", "hvc1.1.6.L93.B0", "hvc1.xxx", "avc1.42001e,mp4a.40.5"] {
+            assert!(!formats::supported(&alloc::format!("video/mp4; codecs={codec}"), true, None));
+        }
+        for codec in ["hvc1", "hev1", "hvc1.xxx"] {
+            assert_eq!(support(&alloc::format!("video/mp4; codecs={codec}")), "");
+        }
+        for codec in ["vp09.00.10.08.03.01.01.01.00", "vp09.01.10.08.01.01.01.01.00"] {
+            let mime = alloc::format!("video/webm; codecs={codec}");
+            assert_eq!(support(&mime), "");
+            assert!(!formats::supported(&mime, true, None));
+        }
+    }
+
+    #[test]
+    fn can_play_type_confidence_depends_on_container_codec_and_provider() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_html_no_js("<video></video>");
+        page.set_av1_decoder_probe(|| true);
+        let query = r#"console.log(["video/mp4", "video/webm; codecs=vp9",
+            "video/mp4; codecs=avc1.42C01E", "video/mp4; codecs=av01.0.01M.08",
+            "video/mp4; codecs=avc1.bad"].map(t=>document.querySelector("video").canPlayType(t)).join("|"))"#;
+        page.execute_js(&[query.into()]);
+        page.enable_video_playback(true);
+        page.execute_js(&[query.into()]);
+        assert_eq!(page.js_console().join(" "), "|||| maybe|probably|probably|probably|");
     }
 }
