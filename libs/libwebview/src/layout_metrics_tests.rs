@@ -2415,3 +2415,35 @@ fn explicit_position_inheritance_in_a_script_built_subtree_respects_cascade() {
     assert_eq!(rect(&view, "pager").1, 152);
     assert_eq!(rect(&view, "override").1, 22);
 }
+
+#[test]
+fn position_only_background_clears_the_previous_poster_layer() {
+    use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal};
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"
+        <style>
+          .frame {background-color:#162034;background-image:url(placeholder.png);
+                  background-size:cover;background-repeat:no-repeat;background-position:center}
+          .ready .frame {background:0 0}
+          #shifted {background:25% 10px}
+          #longhand {background-position:0 0}
+        </style>
+        <div class="ready"><div id="poster" class="frame"></div></div>
+        <div id="shifted" class="frame"></div><div id="longhand" class="frame"></div>
+    "#);
+    let dom = view.dom().unwrap();
+    let style = |id| {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        view.resolved_style_ref(n).unwrap()
+    };
+    let poster = style("poster");
+    assert_eq!(poster.background_color, 0);
+    assert!(matches!(poster.background_image, BackgroundImageVal::None));
+    assert!(matches!(poster.background_size, BackgroundSizeVal::Auto));
+    assert!(matches!(poster.background_repeat, BackgroundRepeatVal::Repeat));
+    assert_eq!((poster.background_position_x, poster.background_position_y), (0, 0));
+    let shifted = style("shifted");
+    assert_eq!(shifted.background_color, 0);
+    assert_eq!((shifted.background_position_x, shifted.background_position_y), (2500, 10));
+    assert_eq!(style("longhand").background_color, 0xff162034);
+}

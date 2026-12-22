@@ -170,12 +170,7 @@ fn expand_background_shorthand(value_str: &str) -> Vec<Declaration> {
             continue;
         }
         if matches!(pl.as_str(), "center" | "left" | "right" | "top" | "bottom")
-            || pl.ends_with('%')
-            || pl.ends_with("px")
-            || pl.ends_with("em")
-            || pl.ends_with("rem")
-            || pl.ends_with("vw")
-            || pl.ends_with("vh")
+            || matches!(try_parse_dimension(&pl), Some(CssValue::Length(..) | CssValue::Percentage(_)))
         {
             if position_parts.len() < 2 {
                 position_parts.push((*part).to_string());
@@ -218,6 +213,19 @@ fn expand_background_shorthand(value_str: &str) -> Vec<Declaration> {
         }
     }
     let mut v = Vec::new();
+    // A bare position (commonly `background: 0 0` in minified styles)
+    // resets omitted layers, unlike the background-position longhand.
+    if !position_parts.is_empty() && position_parts.len() == parts.len() && !s.contains(',') {
+        for (property, value) in [
+            (Property::BackgroundColor, CssValue::Color(0)),
+            (Property::BackgroundImage, CssValue::None),
+            (Property::BackgroundSize, CssValue::Auto),
+            (Property::BackgroundRepeat, CssValue::Keyword("repeat".into())),
+            (Property::BackgroundClip, CssValue::Keyword("border-box".into())),
+        ] {
+            v.push(Declaration { property, value, important: false });
+        }
+    }
     if let Some(image) = found_image {
         v.push(Declaration {
             property: Property::BackgroundImage,
