@@ -2302,3 +2302,4 @@ int WIN(GetModuleHandleExA, 12) GetModuleHandleExA(u32 flags, const char *name, 
 CRT __declspec(noreturn) void terminate(void) { abort(); }
 
 #include "advpack.h"
+#include "shlwapi_urls.h"

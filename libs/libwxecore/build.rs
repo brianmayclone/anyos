@@ -20,6 +20,7 @@ mod anchors;
 fn main() {
     println!("cargo:rerun-if-changed=win32/sta_proxy.h");
     println!("cargo:rerun-if-changed=win32/advpack.h");
+    println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
     println!("cargo:rerun-if-changed=win32/typeinfo.h");
     println!("cargo:rerun-if-changed=win32/msft_library.h");
     println!("cargo:rerun-if-changed=win32/msft_registration.h");
