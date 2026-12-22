@@ -45,6 +45,8 @@ macro_rules! log_fatal {
 
 #[path = "vendor_install.rs"]
 mod vendor_install;
+#[path = "toolchain_install.rs"]
+mod toolchain_install;
 #[path = "blender.rs"]
 mod blender;
 #[path = "office.rs"]
@@ -92,6 +94,12 @@ pub fn run_cli(raw: &str) {
                 process::exit(1);
             }
             log_ok!("Applications refreshed");
+        }
+        Some("toolchain") => {
+            if let Err(message) = toolchain_install::command(&mut config, &argv[1..], verbose) {
+                log_error!("lxe toolchain: {}", message);
+                process::exit(1);
+            }
         }
         Some("desktop-install") => {
             if let Err(message) = vendor_install::install(&mut config, &argv[1..], verbose) {
@@ -195,6 +203,8 @@ fn usage() {
     println!("  lxe snap info <file.snap>  (read an unverified local manifest)");
     println!("  lxe snap ls <file.snap> [directory]  (list without following links)");
     println!("  lxe [--verbose] apt install <package> [package...]");
+    println!("  lxe apt plan <package> [package...]");
+    println!("  lxe toolchain <plan | install> rust");
     println!("  lxe [--verbose] ldconfig    (regenerate /etc/ld.so.cache)");
 }
 
@@ -739,8 +749,12 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
         }
     }
 
+    if subcommand == Some("plan") {
+        apt_plan(config, &packages, verbose);
+        return;
+    }
     if subcommand != Some("install") {
-        log_error!("lxe apt: expected 'install <package>...'");
+        log_error!("lxe apt: expected 'install <package>...' or 'plan <package>...'");
         return;
     }
     if packages.is_empty() {
@@ -761,6 +775,36 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
     if !success {
         process::exit(1);
     }
+}
+
+/// Sizes for a frontend to show before it asks. This neither downloads nor
+/// writes, so it needs no approval. Without a complete index or with an
+/// unknown size the answer is "unknown", never a guess.
+fn apt_plan(config: &LxeConfig, packages: &[String], verbose: bool) {
+    let mut progress = InstallProgress::new(verbose, packages.len() as u32, "packages");
+    let plan = (!packages.is_empty() && crate::package::has_package_index(config))
+        .then(|| crate::package::resolve_from_index(config, packages, &config.rootfs, &mut progress))
+        .flatten();
+    let Some(plan) = plan else {
+        println!("LXE-PLAN unknown");
+        return;
+    };
+    let new: Vec<&PackageInfo> = plan
+        .iter()
+        .filter(|info| !package_installed(config, &info.package, &config.rootfs))
+        .collect();
+    let archives = crate::package::archive_plan(config, new.iter().copied(), &mut progress);
+    if [&archives.download, &archives.cached, &archives.installed].iter().any(|e| e.incomplete) {
+        println!("LXE-PLAN unknown");
+        return;
+    }
+    println!(
+        "LXE-PLAN {} {} {} {}",
+        new.len(),
+        archives.download.known,
+        archives.cached.known,
+        archives.installed.known
+    );
 }
 
 /// `apt-get install`-style flow: resolve ONE combined dependency plan for all

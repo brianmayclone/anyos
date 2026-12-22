@@ -30,7 +30,7 @@ static mut APT_INDEX_READY: bool = false;
 pub(crate) static REPORT_PROGRESS: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
-fn report_progress(phase: &str, done: usize, total: usize) {
+pub(crate) fn report_progress(phase: &str, done: usize, total: usize) {
     if REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
         anyos_std::println!("LXE-PROGRESS {} {} {}", phase, done, total);
     }
@@ -405,7 +405,25 @@ pub(crate) fn resolve_install_plan(
     if !ensure_apt_index(config, progress) {
         return None;
     }
+    resolve_from_index(config, packages, rootfs, progress)
+}
 
+/// Whether plans can be made without the network and without writing.
+pub(crate) fn has_package_index(config: &LxeConfig) -> bool {
+    let path = config.package_index_txt();
+    file_size(&path) > 0
+        && looks_like_plain_packages_index(&path)
+        && plain_package_index_has_required_entries(config)
+}
+
+/// Reads the present index only. "apt plan" and "apt install" share this, so
+/// they name the same packages.
+pub(crate) fn resolve_from_index(
+    config: &LxeConfig,
+    packages: &[String],
+    rootfs: &str,
+    progress: &mut InstallProgress,
+) -> Option<Vec<PackageInfo>> {
     progress.phase("apt", "Reading package lists");
     let index = fs::read_to_vec(&config.package_index_txt()).ok()
         .or_else(|| read_compressed_package_index(config))?;

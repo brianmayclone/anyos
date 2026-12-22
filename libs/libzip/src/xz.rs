@@ -101,6 +101,131 @@ impl<'a> XzReader<'a> {
     }
 }
 
+/// Like XzReader, but keeps only the dictionary of the current block. Use it
+/// for archives which consist of a single large block.
+pub struct XzStream<'a> {
+    decoder: XzDecoder<'a>,
+    block: Option<OpenBlock>,
+    max_dictionary: usize,
+    cursor: usize,
+    finished: bool,
+}
+
+struct OpenBlock {
+    info: BlockInfo,
+    lzma: Lzma2,
+    start: usize,
+    end: usize,
+    size: u64,
+    crc: u32,
+}
+
+/// Output to hold before the part older than the dictionary is dropped.
+fn keep(dictionary: usize) -> usize {
+    dictionary.saturating_add((dictionary / 4).max(1024 * 1024))
+}
+
+impl<'a> XzStream<'a> {
+    /// Memory use is about one and a quarter times the dictionary.
+    pub fn new(data: &'a [u8], max_dictionary: usize) -> Option<Self> {
+        Some(Self {
+            decoder: XzDecoder::new(data)?,
+            block: None,
+            max_dictionary,
+            cursor: 0,
+            finished: false,
+        })
+    }
+
+    /// Returns at most `len` bytes, an empty slice at EOF or None on error.
+    pub fn take(&mut self, len: usize) -> Option<&[u8]> {
+        while self.cursor == self.decoder.out.len() && !self.finished {
+            self.advance()?;
+        }
+        let start = self.cursor;
+        self.cursor += len.min(self.decoder.out.len() - start);
+        Some(&self.decoder.out[start..self.cursor])
+    }
+
+    pub fn read_exact(&mut self, mut buf: &mut [u8]) -> Option<()> {
+        while !buf.is_empty() {
+            let chunk = self.take(buf.len())?;
+            if chunk.is_empty() {
+                return None;
+            }
+            buf[..chunk.len()].copy_from_slice(chunk);
+            buf = &mut buf[chunk.len()..];
+        }
+        Some(())
+    }
+
+    /// Everything decoded so far was handed out.
+    fn advance(&mut self) -> Option<()> {
+        let dec = &mut self.decoder;
+        let payload_end = dec.data.len().checked_sub(12)?;
+        let Some(block) = &mut self.block else {
+            if dec.pos >= payload_end {
+                return None;
+            }
+            if dec.data[dec.pos] == 0 {
+                dec.decode_index(payload_end)?;
+                self.finished = true;
+                return Some(());
+            }
+            let info = dec.open_block(payload_end)?;
+            if info.dictionary > self.max_dictionary {
+                return None;
+            }
+            // Growing by doubling would need twice the memory. One chunk may
+            // exceed the point at which old data is dropped.
+            let room = keep(info.dictionary).saturating_add(2 * 1024 * 1024);
+            let room = info.uncompressed_size.map_or(room, |n| (n as usize).min(room));
+            dec.out.clear();
+            dec.out.try_reserve_exact(room).ok()?;
+            self.cursor = 0;
+            let end = match info.compressed_size {
+                Some(size) => dec.pos.checked_add(usize::try_from(size).ok()?)?,
+                None => payload_end,
+            };
+            if end > payload_end {
+                return None;
+            }
+            self.block = Some(OpenBlock {
+                info,
+                lzma: Lzma2::new(),
+                start: dec.pos,
+                end,
+                size: 0,
+                crc: 0,
+            });
+            return Some(());
+        };
+        let dictionary = block.info.dictionary;
+        if dec.out.len() > keep(dictionary) {
+            // The low bits of the position select probabilities, keep them.
+            let old = (dec.out.len() - dictionary) & !15;
+            dec.out.drain(..old);
+            self.cursor -= old;
+            let start = &mut block.lzma.lzma.dict_start;
+            *start = start.saturating_sub(old);
+        }
+        let before = dec.out.len();
+        if block.lzma.chunk(dec.data, &mut dec.pos, block.end, usize::MAX, &mut dec.out)? {
+            block.size += (dec.out.len() - before) as u64;
+            block.crc = crc32::crc32_update(block.crc, &dec.out[before..]);
+            return Some(());
+        }
+        let block = self.block.take()?;
+        dec.close_block(
+            &block.info,
+            payload_end,
+            dec.pos - block.start,
+            block.size,
+            block.crc,
+        )
+    }
+}
+
 struct XzDecoder<'a> {
     data: &'a [u8],
     limit: usize,
@@ -118,6 +243,7 @@ struct IndexRecord {
 
 struct BlockInfo {
     header_size: usize,
+    dictionary: usize,
     compressed_size: Option<u64>,
     uncompressed_size: Option<u64>,
 }
@@ -175,7 +301,7 @@ impl<'a> XzDecoder<'a> {
         None
     }
 
-    fn decode_block(&mut self, stream_payload_end: usize) -> Option<()> {
+    fn open_block(&mut self, stream_payload_end: usize) -> Option<BlockInfo> {
         let header_start = self.pos;
         let header_byte = *self.data.get(self.pos)?;
         let header_size = (header_byte as usize + 1).checked_mul(4)?;
@@ -189,7 +315,11 @@ impl<'a> XzDecoder<'a> {
         }
         let block = parse_block_header(header)?;
         self.pos += block.header_size;
+        Some(block)
+    }
 
+    fn decode_block(&mut self, stream_payload_end: usize) -> Option<()> {
+        let block = self.open_block(stream_payload_end)?;
         let out_start = self.out.len();
         let compressed_consumed = lzma2_decode(
             &self.data[self.pos..stream_payload_end],
@@ -202,7 +332,20 @@ impl<'a> XzDecoder<'a> {
             self.pos += consumed;
             consumed
         })?;
+        let crc = crc32::crc32_update(0, &self.out[out_start..]);
+        let size = (self.out.len() - out_start) as u64;
+        self.close_block(&block, stream_payload_end, compressed_consumed, size, crc)
+    }
 
+    /// Padding, check value and the record for the index.
+    fn close_block(
+        &mut self,
+        block: &BlockInfo,
+        stream_payload_end: usize,
+        compressed_consumed: usize,
+        uncompressed_size: u64,
+        crc: u32,
+    ) -> Option<()> {
         while self.pos % 4 != 0 {
             if *self.data.get(self.pos)? != 0 {
                 return None;
@@ -215,12 +358,11 @@ impl<'a> XzDecoder<'a> {
         if check_start.checked_add(check_len)? > stream_payload_end {
             return None;
         }
-        let block_out = &self.out[out_start..];
         match self.check_type {
             CHECK_NONE => {}
             CHECK_CRC32 => {
                 let expected = read_u32_le(self.data, check_start)?;
-                if crc32::crc32(block_out) != expected {
+                if crc != expected {
                     return None;
                 }
             }
@@ -233,7 +375,6 @@ impl<'a> XzDecoder<'a> {
         self.pos += check_len;
 
         let unpadded_size = (block.header_size + compressed_consumed + check_len) as u64;
-        let uncompressed_size = (self.out.len() - out_start) as u64;
         if let Some(expected) = block.uncompressed_size {
             if expected != uncompressed_size {
                 return None;
@@ -328,7 +469,7 @@ fn parse_block_header(header: &[u8]) -> Option<BlockInfo> {
         return None;
     }
     let dict_prop = header[pos];
-    decode_lzma2_dict_size(dict_prop)?;
+    let dictionary = decode_lzma2_dict_size(dict_prop)? as usize;
     pos += props_len;
 
     while pos < header_size - 4 {
@@ -339,6 +480,7 @@ fn parse_block_header(header: &[u8]) -> Option<BlockInfo> {
     }
     Some(BlockInfo {
         header_size,
+        dictionary,
         compressed_size,
         uncompressed_size,
     })
@@ -409,79 +551,8 @@ fn lzma2_decode(
         return None;
     }
     let start_out = out.len();
-    let mut lzma = LzmaDecoder::new();
-    let mut props_set = false;
-
-    loop {
-        if pos >= end {
-            return None;
-        }
-        let control = data[pos];
-        pos += 1;
-        if control == 0 {
-            break;
-        }
-        if control < 0x80 {
-            if control > 2 || pos + 2 > end {
-                return None;
-            }
-            if control == 1 {
-                props_set = false;
-                lzma.reset_dictionary(out.len());
-            }
-            let size = (((data[pos] as usize) << 8) | data[pos + 1] as usize) + 1;
-            pos += 2;
-            if pos.checked_add(size)? > end || out.len().checked_add(size)? > limit {
-                return None;
-            }
-            out.extend_from_slice(&data[pos..pos + size]);
-            pos += size;
-            continue;
-        }
-
-        if pos + 4 > end {
-            return None;
-        }
-        let unpack_size = (((control as usize & 0x1F) << 16)
-            | ((data[pos] as usize) << 8)
-            | data[pos + 1] as usize)
-            + 1;
-        if out.len().checked_add(unpack_size)? > limit {
-            return None;
-        }
-        pos += 2;
-        let pack_size = (((data[pos] as usize) << 8) | data[pos + 1] as usize) + 1;
-        pos += 2;
-
-        if control >= 0xE0 {
-            props_set = false;
-            lzma.reset_dictionary(out.len());
-        }
-        if control >= 0xC0 {
-            if pos >= end {
-                return None;
-            }
-            lzma.set_props(data[pos])?;
-            props_set = true;
-            pos += 1;
-        } else if !props_set {
-            return None;
-        }
-        if control >= 0xA0 {
-            lzma.reset_state();
-        }
-
-        if pos.checked_add(pack_size)? > end {
-            return None;
-        }
-        let chunk = &data[pos..pos + pack_size];
-        pos += pack_size;
-        let before = out.len();
-        lzma.decode_chunk(chunk, unpack_size, out)?;
-        if out.len() - before != unpack_size {
-            return None;
-        }
-    }
+    let mut lzma = Lzma2::new();
+    while lzma.chunk(data, &mut pos, end, limit, out)? {}
 
     if let Some(limit) = compressed_limit {
         if pos != limit {
@@ -494,6 +565,98 @@ fn lzma2_decode(
         }
     }
     Some(pos)
+}
+
+/// LZMA2 state between chunks. A chunk holds at most 2 MiB of output.
+struct Lzma2 {
+    lzma: LzmaDecoder,
+    props_set: bool,
+}
+
+impl Lzma2 {
+    fn new() -> Self {
+        Self { lzma: LzmaDecoder::new(), props_set: false }
+    }
+
+    /// Appends one chunk to `out`. False at the end of the block.
+    fn chunk(
+        &mut self,
+        data: &[u8],
+        pos: &mut usize,
+        end: usize,
+        limit: usize,
+        out: &mut Vec<u8>,
+    ) -> Option<bool> {
+        if *pos >= end {
+            return None;
+        }
+        let control = data[*pos];
+        *pos += 1;
+        if control == 0 {
+            return Some(false);
+        }
+        if control < 0x80 {
+            if control > 2 || *pos + 2 > end {
+                return None;
+            }
+            if control == 1 {
+                self.props_set = false;
+                self.lzma.reset_dictionary(out.len());
+            }
+            let size = (((data[*pos] as usize) << 8) | data[*pos + 1] as usize) + 1;
+            *pos += 2;
+            if pos.checked_add(size)? > end || out.len().checked_add(size)? > limit {
+                return None;
+            }
+            out.extend_from_slice(&data[*pos..*pos + size]);
+            *pos += size;
+            return Some(true);
+        }
+
+        if *pos + 4 > end {
+            return None;
+        }
+        let unpack_size = (((control as usize & 0x1F) << 16)
+            | ((data[*pos] as usize) << 8)
+            | data[*pos + 1] as usize)
+            + 1;
+        if out.len().checked_add(unpack_size)? > limit {
+            return None;
+        }
+        *pos += 2;
+        let pack_size = (((data[*pos] as usize) << 8) | data[*pos + 1] as usize) + 1;
+        *pos += 2;
+
+        if control >= 0xE0 {
+            self.props_set = false;
+            self.lzma.reset_dictionary(out.len());
+        }
+        if control >= 0xC0 {
+            if *pos >= end {
+                return None;
+            }
+            self.lzma.set_props(data[*pos])?;
+            self.props_set = true;
+            *pos += 1;
+        } else if !self.props_set {
+            return None;
+        }
+        if control >= 0xA0 {
+            self.lzma.reset_state();
+        }
+
+        if pos.checked_add(pack_size)? > end {
+            return None;
+        }
+        let chunk = &data[*pos..*pos + pack_size];
+        *pos += pack_size;
+        let before = out.len();
+        self.lzma.decode_chunk(chunk, unpack_size, out)?;
+        if out.len() - before != unpack_size {
+            return None;
+        }
+        Some(true)
+    }
 }
 
 struct LzmaDecoder {
@@ -913,8 +1076,43 @@ fn update_literal_state(state: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::xz_decompress;
+    use super::{xz_decompress, XzStream};
     use alloc::vec::Vec;
+
+    /// Every .tar.xz in XZ_ARCHIVES against the digest of its plain tar, which
+    /// the xz tool wrote to <name>.sum as CRC-32 in hexadecimal and size.
+    #[test]
+    #[ignore = "requires archives in XZ_ARCHIVES"]
+    fn streams_large_blocks() {
+        extern crate std;
+        let dir = std::env::var_os("XZ_ARCHIVES").unwrap();
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().map_or(true, |e| e != "xz") {
+                continue;
+            }
+            let data = std::fs::read(&path).unwrap();
+            let mut stream = XzStream::new(&data, 128 << 20).unwrap();
+            let (mut crc, mut size) = (0, 0u64);
+            loop {
+                let part = stream.take(100_000).unwrap();
+                if part.is_empty() {
+                    break;
+                }
+                crc = crate::crc32::crc32_update(crc, part);
+                size += part.len() as u64;
+            }
+            assert!(stream.decoder.out.capacity() <= 163 << 20);
+            let sum = std::fs::read_to_string(path.with_extension("xz.sum")).unwrap();
+            assert_eq!(sum.trim(), std::format!("{crc:08x} {size}"), "{path:?}");
+            let half = &data[..data.len() / 2];
+            assert!(XzStream::new(half, 128 << 20).is_none());
+            assert!(XzStream::new(&data, 1 << 16).unwrap().take(1).is_none());
+            count += 1;
+        }
+        assert!(count > 0);
+    }
 
     #[test]
     fn decodes_uncompressed_lzma2_chunk() {
