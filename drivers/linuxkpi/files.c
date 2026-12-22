@@ -16,12 +16,16 @@
 #include <vm/vm.h>
 #include <vm/vm_object.h>
 #include <linux/cdev.h>
+#include <linux/dma-buf.h>
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/mm.h>
 #include <linux/poll.h>
 #undef file
 #undef cdev
+#ifndef DTYPE_DMABUF
+#define DTYPE_DMABUF 100 /* as in dma-buf.c */
+#endif
 #undef fget
 #undef poll_wait
 
@@ -226,6 +230,7 @@ struct map {
 	struct vm_area_struct vma;
 	struct vm_object object; /* only its lock is used */
 	struct ak_area *area;
+	struct file *buffer; /* a shared one, stays as long as the mapping */
 	LIST_ENTRY(map) next;
 };
 static struct { struct map *lh_first; } maps; /* LIST_HEAD is Linux' here */
@@ -237,18 +242,24 @@ static void free_map(struct map *m)
 	fput(m->vma.vm_file);
 	mmput(m->vma.vm_mm);
 	rw_destroy(&m->object.lock);
+	if (m->buffer != NULL)
+		fdrop(m->buffer, curthread);
 	free(m, M_TEMP);
 }
 static int64_t do_mmap(void *p, struct ak_area *area, uint64_t offset, uint64_t bytes,
     unsigned access, void **context)
 {
 	struct file *fp = p;
-	if (!is_linux(fp))
+	struct dma_buf *shared = fp->f_type == DTYPE_DMABUF ? fp->f_data : NULL;
+	if (shared != NULL ? shared->ops->mmap == NULL : !is_linux(fp))
 		return -ENODEV;
+	/* The drivers map shared buffers from their start only. */
+	if (shared != NULL && (offset != 0 || bytes > roundup2(shared->size, PAGE_SIZE)))
+		return -EINVAL;
 	struct thread *own = program_enter();
-	struct linux_file *filp = linux_part(fp, 0);
+	struct linux_file *filp = shared != NULL ? linux_file_alloc() : linux_part(fp, 0);
 	long result = -ENODEV;
-	if (filp->f_op->mmap != NULL) {
+	if (shared != NULL || filp->f_op->mmap != NULL) {
 		struct map *m = malloc(sizeof(*m), M_TEMP, M_WAITOK | M_ZERO);
 		struct vm_area_struct *vma = &m->vma;
 		m->area = area;
@@ -257,11 +268,16 @@ static int64_t do_mmap(void *p, struct ak_area *area, uint64_t offset, uint64_t 
 		vma->vm_pgoff = offset / PAGE_SIZE;
 		vma->vm_flags = (access & (VM_READ | VM_WRITE)) | VM_SHARED;
 		vma->vm_page_prot = access & (VM_READ | VM_WRITE);
-		vma->vm_file = get_file(filp);
+		if (shared != NULL) {
+			refcount_acquire(&fp->f_count);
+			m->buffer = fp;
+			vma->vm_file = filp;
+		} else
+			vma->vm_file = get_file(filp);
 		vma->vm_mm = get_task_mm(current);
 		vma->vm_obj = &m->object;
 		vma->vm_pfn_pcount = &vma->vm_pfn_count;
-		result = filp->f_op->mmap(filp, vma);
+		result = shared != NULL ? shared->ops->mmap(shared, vma) : filp->f_op->mmap(filp, vma);
 		bool pages = vma->vm_ops != NULL && vma->vm_ops->fault != NULL;
 		if (result == 0 && !pages && vma->vm_len == 0) {
 			if (vma->vm_ops != NULL && vma->vm_ops->close != NULL)

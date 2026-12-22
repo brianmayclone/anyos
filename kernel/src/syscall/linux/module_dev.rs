@@ -71,6 +71,13 @@ pub(super) fn open(id: u32, flags: u64) -> u64 {
     device::open(device, flags as i32, bits) as u64
 }
 
+/// For the native display server, which hands it to programs.
+pub(super) fn open_render() -> u64 {
+    let card = device::devices().into_iter().find(|d| d.path.starts_with("/dev/dri/renderD"));
+    let flags = FdFlags { cloexec: true, nonblock: false };
+    card.map_or(linux_err(ENODEV), |d| device::open(d, 2, flags) as u64) // O_RDWR
+}
+
 fn described(file: u16, id: u32) -> Option<Arc<Device>> {
     if file == NODE { device::find(id) } else { device::hold(id)?.device.clone() }
 }

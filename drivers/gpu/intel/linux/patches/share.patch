@@ -1,0 +1,56 @@
+--- a/drivers/gpu/drm/i915/gem/i915_gem_mman.c
++++ b/drivers/gpu/drm/i915/gem/i915_gem_mman.c
+@@ -1239,6 +1239,24 @@
+ 	return i915_gem_object_mmap(obj, mmo, vma);
+ }
+ 
++#ifdef __FreeBSD__
++/* Shared buffers have no file of their own whose pages could be mapped. */
++int i915_gem_shared_mmap(struct drm_i915_gem_object *obj, struct vm_area_struct *vma)
++{
++	struct i915_mmap_offset *mmo;
++
++	if (!i915_gem_object_has_struct_page(obj))
++		return -ENODEV;
++	mmo = mmap_offset_attach(obj, I915_MMAP_TYPE_WB, NULL);
++	if (IS_ERR(mmo))
++		return PTR_ERR(mmo);
++	/* The fault handler subtracts it again. */
++	vma->vm_pgoff += drm_vma_node_start(&mmo->vma_node);
++	/* vm_ops->close puts this reference. */
++	return i915_gem_object_mmap(i915_gem_object_get(obj), mmo, vma);
++}
++#endif
++
+ #if IS_ENABLED(CONFIG_DRM_I915_SELFTEST)
+ #include "selftests/i915_gem_mman.c"
+ #endif
+--- a/drivers/gpu/drm/i915/gem/i915_gem_mman.h
++++ b/drivers/gpu/drm/i915/gem/i915_gem_mman.h
+@@ -29,5 +29,6 @@
+ 
+ void i915_gem_object_runtime_pm_release_mmap_offset(struct drm_i915_gem_object *obj);
+ void i915_gem_object_release_mmap_offset(struct drm_i915_gem_object *obj);
++int i915_gem_shared_mmap(struct drm_i915_gem_object *obj, struct vm_area_struct *vma);
+ int i915_gem_fb_mmap(struct drm_i915_gem_object *obj, struct vm_area_struct *vma);
+ #endif
+--- a/drivers/gpu/drm/i915/gem/i915_gem_dmabuf.c
++++ b/drivers/gpu/drm/i915/gem/i915_gem_dmabuf.c
+@@ -13,6 +13,7 @@
+ 
+ #include "gem/i915_gem_dmabuf.h"
+ #include "i915_drv.h"
++#include "i915_gem_mman.h"
+ #include "i915_gem_object.h"
+ #include "i915_scatterlist.h"
+ 
+@@ -103,6 +104,9 @@
+ 	if (HAS_LMEM(i915))
+ 		return drm_gem_prime_mmap(&obj->base, vma);
+ 
++#ifdef __FreeBSD__
++	return i915_gem_shared_mmap(obj, vma);
++#endif
+ 	if (!obj->base.filp)
+ 		return -ENODEV;
+ 

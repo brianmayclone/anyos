@@ -2,6 +2,7 @@
  * A Linux program that uses an Intel graphics card through /dev/dri the way
  * OpenGL and Vulkan drivers do. No C library, so it runs in a bare guest. */
 #include "linux_program.h"
+#include <linux/dma-buf.h>
 #include <drm/drm.h>
 #include <drm/i915_drm.h>
 
@@ -111,6 +112,36 @@ static long wrong(const uint32_t *p, uint32_t factor)
 	return n;
 }
 
+/* A display server gets buffers over a socket and maps them without the card. */
+static void send_and_map(int buffer)
+{
+	int pair[2] = {-1, -1};
+	char byte = 'b';
+	struct { long len; int level, type, fd, pad; } control = {20, 1, 1, buffer, 0}; /* SCM_RIGHTS */
+	struct { void *base; long len; } part = {&byte, 1};
+	struct {
+		void *name; int name_len, pad; void *parts; long count; void *control; long control_len; int flags;
+	} message = {.parts = &part, .count = 1, .control = &control, .control_len = sizeof(control)};
+	OK("socket pair", call(__NR_socketpair, 1, 1, 0, (long)pair, 0, 0));
+	OK("send buffer", SYS(sendmsg, pair[0], &message, 0));
+	control.fd = -1;
+	OK("receive buffer", SYS(recvmsg, pair[1], &message, 0));
+	SYS(close, pair[0], 0, 0);
+	SYS(close, pair[1], 0, 0);
+	int fd = control.fd;
+	OK("received", fd);
+	struct dma_buf_sync sync = {DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+	OK("wait for the card", SYS(ioctl, fd, DMA_BUF_IOCTL_SYNC, &sync));
+	check("beyond its end", 0, call(__NR_mmap, 0, 2 * SIZE, PROT_READ, MAP_SHARED, fd, 0) == -22);
+	long p = OK("map received buffer", call(__NR_mmap, 0, SIZE, PROT_READ, MAP_SHARED, fd, 0));
+	SYS(close, fd, 0, 0);
+	if (p < 0)
+		return;
+	long r = wrong((uint32_t *)p, 2654435761u);
+	check("wrong words in it", r, r == 0);
+	OK("unmap", SYS(munmap, p, SIZE, 0));
+}
+
 __attribute__((force_align_arg_pointer)) void _start(void)
 {
 	struct stat st;
@@ -169,6 +200,7 @@ __attribute__((force_align_arg_pointer)) void _start(void)
 	struct drm_prime_handle back = {.fd = share.fd};
 	OK("take shared buffer", request(DRM_IOCTL_PRIME_FD_TO_HANDLE, &back));
 	check("same buffer", back.handle, back.handle == to);
+	send_and_map(share.fd);
 	OK("close shared buffer", SYS(close, share.fd, 0, 0));
 
 	/* A child sees the mapping, and its changes arrive. */

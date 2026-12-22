@@ -2495,9 +2495,20 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         }
         return new as u32;
     }
+    #[cfg(target_arch = "x86_64")]
+    if op >= 8 {
+        return native_buffer(op, fd, ptr, len) as u32;
+    }
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF) as u32; };
     let result = match (op, entry.state) {
+        // Bytes together with descriptors, see NativeMessage.
+        #[cfg(target_arch = "x86_64")]
+        (6, LinuxSocketState::UnixPair { rx, packet: false, .. }) =>
+            rights::receive_native(rx, ptr).unwrap_or_else(linux_err),
+        #[cfg(target_arch = "x86_64")]
+        (7, LinuxSocketState::UnixPair { tx, packet: false, .. }) =>
+            rights::send_native(tx, ptr).unwrap_or_else(linux_err),
         (1, LinuxSocketState::UnixBound { token }) if fd_nonblock(fd) => {
             unix::accept(fd, token, 0, 0, SOCK_CLOEXEC | SOCK_NONBLOCK)
         }
@@ -2529,6 +2540,34 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         _ => linux_err(EINVAL),
     };
     result as u32
+}
+
+/// What a native display server does with descriptors of Linux programs:
+/// shared memory and buffers of graphics cards.
+#[cfg(target_arch = "x86_64")]
+fn native_buffer(op: u64, fd: u32, ptr: u64, len: u64) -> u64 {
+    match op {
+        // The first card for calculations, for programs that ask for it.
+        8 => module_dev::open_render(),
+        // Map all of it, readable and writable. The address goes to ptr.
+        9 => {
+            if !handlers::helpers::is_user_range_writable(ptr, 8) { return linux_err(EFAULT); }
+            let base = linux_mmap(0, len, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_SHARED, fd, 0);
+            if linux_is_err(base) { return base; }
+            if !handlers::helpers::copy_to_user_bytes(ptr, &base.to_ne_bytes(), 8) {
+                handlers::sys_munmap64(base, len);
+                return linux_err(EFAULT);
+            }
+            0
+        }
+        // DMA_BUF_IOCTL_SYNC, waits for the card. ptr has the flags.
+        10 => module_dev::ioctl(fd, 0x4008_6200, ptr).unwrap_or(linux_err(EINVAL)),
+        // The size of a buffer of a card.
+        11 => module_dev::seek(fd, 0, 2).unwrap_or(linux_err(EINVAL)),
+        // Wake Linux programs that wait on this word in shared memory.
+        12 => process::linux_futex(ptr, 1, i32::MAX as u64, 0, 0, 0, false),
+        _ => linux_err(EINVAL),
+    }
 }
 
 /// Accept a queued IPv4 connection into a fresh application-supplied

@@ -61,6 +61,11 @@ impl Rights {
             FdKind::PipeWrite { pipe_id } => anon_pipe::incref_write(pipe_id),
             FdKind::PipeReadWrite { pipe_id } => anon_pipe::incref_duplex(pipe_id),
             FdKind::LinuxEvent { id } => event_incref(id),
+            // Buffers and fences of graphics cards, and the open card itself.
+            #[cfg(target_arch = "x86_64")]
+            FdKind::LinuxProc { file: MODULE_FD, pid: id, .. } => {
+                if !crate::drivers::module::device::retain(id) { return Err(EBADF); }
+            }
             FdKind::LinuxProc {
                 // Only exact, read-only nodes. A broker can pass a renderer
                 // its memory statistics without opening any proc directory.
@@ -366,4 +371,99 @@ pub(super) fn share_buffer(tx: u32, len: u64, output: Option<u64>) -> Result<u64
         0 => EAGAIN,
         _ => 32,
     })
+}
+
+/// How native services pass bytes together with descriptors.
+#[cfg(target_arch = "x86_64")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NativeMessage {
+    data: u64,
+    len: u64,
+    count: u64,
+    fds: [u32; NATIVE_FDS],
+}
+#[cfg(target_arch = "x86_64")]
+const NATIVE_FDS: usize = 16;
+#[cfg(target_arch = "x86_64")]
+const NATIVE_BYTES: usize = 64 * 1024;
+
+#[cfg(target_arch = "x86_64")]
+fn native_message(ptr: u64) -> Result<NativeMessage, i32> {
+    const SIZE: usize = core::mem::size_of::<NativeMessage>();
+    let bytes = handlers::helpers::copy_user_bytes(ptr, SIZE, SIZE).ok_or(EFAULT)?;
+    // SAFETY: plain integers, and the copy has exactly this size.
+    Ok(unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast()) })
+}
+
+/// Returns the bytes read. The descriptors came with the first of them.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn receive_native(rx: u32, ptr: u64) -> Result<u64, i32> {
+    let mut msg = native_message(ptr)?;
+    let (ready, closed, _) = anon_pipe::read_status(rx);
+    if !ready {
+        return if closed { Ok(0) } else { Err(EAGAIN) };
+    }
+    let size = (msg.len as usize).min(NATIVE_BYTES).min(anon_pipe::bytes_available(rx) as usize);
+    if size == 0 {
+        return Err(EAGAIN);
+    }
+    if !handlers::helpers::is_user_range_writable(ptr, core::mem::size_of::<NativeMessage>() as u64)
+        || !handlers::helpers::is_user_range_writable(msg.data, size as u64)
+    {
+        return Err(EFAULT);
+    }
+    let mut data = alloc::vec![0u8; size];
+    let mut info = None;
+    let n = match anon_pipe::read_with_info(rx, &mut data, true, true, &mut info) {
+        anon_pipe::INTERRUPTED => return Err(EINTR),
+        u32::MAX => return Err(EAGAIN),
+        n => n as usize,
+    };
+    msg.count = 0;
+    if let Some(mut rights) = info.and_then(|i| i.rights) {
+        // What does not fit is closed with the rest of the packet.
+        for entry in rights.0.iter_mut().take(NATIVE_FDS) {
+            entry.flags.cloexec = true;
+            let Some(fd) = scheduler::current_fd_install(*entry) else { break };
+            entry.kind = FdKind::None;
+            msg.fds[msg.count as usize] = fd;
+            msg.count += 1;
+        }
+    }
+    let head = unsafe {
+        core::slice::from_raw_parts((&msg as *const NativeMessage).cast::<u8>(), core::mem::size_of::<NativeMessage>())
+    };
+    if !handlers::helpers::copy_to_user_bytes(msg.data, &data[..n], n)
+        || !handlers::helpers::copy_to_user_bytes(ptr, head, head.len())
+    {
+        for &fd in &msg.fds[..msg.count as usize] {
+            linux_close(fd as u64);
+        }
+        return Err(EFAULT);
+    }
+    Ok(n as u64)
+}
+
+/// The caller keeps its own descriptors.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn send_native(tx: u32, ptr: u64) -> Result<u64, i32> {
+    let msg = native_message(ptr)?;
+    if msg.len == 0 || msg.len > NATIVE_BYTES as u64 || msg.count > NATIVE_FDS as u64 {
+        return Err(EINVAL);
+    }
+    let data = handlers::helpers::copy_user_bytes(msg.data, msg.len as usize, NATIVE_BYTES).ok_or(EFAULT)?;
+    let mut rights = Box::new(Rights(Vec::new(), Vec::new()));
+    for &fd in &msg.fds[..msg.count as usize] {
+        rights.add(fd)?;
+    }
+    let (pid, uid, gid) = scheduler::linux_socket_credentials(None).ok_or(EPERM)?;
+    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights) };
+    match anon_pipe::write_with_info(tx, &data, true, true, info, true) {
+        anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
+        anon_pipe::INTERRUPTED => Err(EINTR),
+        u32::MAX => Err(32),
+        0 => Err(EAGAIN),
+        n => Ok(n as u64),
+    }
 }
