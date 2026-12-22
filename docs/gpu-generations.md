@@ -70,6 +70,13 @@ ownership and completion. Physical readback is still pending.
 uses an enhanced submission queue. Xe devices still need a separate
 command and power-management path.
 
+The table describes the drivers inside the kernel. Intel's open i915 driver is
+also [built as a module](gpu-initialisierung.md) and is not part of the image.
+On a [register model](../tests/drivers/intel_gpu.py) of Comet Lake (8086:9b41)
+it drives a DisplayPort monitor or a notebook panel, sets the brightness and
+fills and copies memory with the copy engine. It has not run on Intel hardware,
+and programs cannot use it yet. Other generations were not started at all.
+
 | Generation | PCI recognition, vendor 8086 | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | Gen5 and earlier | Generic | Firmware | Open | Open | — |
