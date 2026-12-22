@@ -218,8 +218,12 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         // Parse once per completed update, never on every presentation tick.
         if track.webm {
-            track.progress = webm::buffered(&track.bytes);
-            track.range_end = track.progress.and_then(|(_, ms)| match ms {
+            let committed = webm::buffered(&track.bytes);
+            // Players use buffered to choose the next segment to request.
+            // Report short prefixes too, but keep the decoder's two seconds
+            // of probe data and half-second playback margin.
+            track.progress = committed.filter(|&(_, ms)| ms >= 2500);
+            track.range_end = committed.and_then(|(_, ms)| match ms {
                 u64::MAX => webm::complete_duration(&track.bytes),
                 _ => Some(ms as f64 / 1000.),
             });

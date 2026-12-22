@@ -157,7 +157,7 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
     let mut scale = None;
     let mut tracks = false;
     let mut until = 0;
-    let mut seen_cluster = false;
+    let mut clusters = 0;
     for _ in 0..4096 {
         let Some((id, start, end)) = header(data) else {
             break;
@@ -177,19 +177,19 @@ pub(super) fn buffered(bytes: &[u8]) -> Option<(usize, u64)> {
                         .filter(|b| b.len() >= 4)?;
                 }
                 let timestamp = field(body, 0xe7)?.checked_mul(scale?)? / 1_000_000;
-                if (!seen_cluster && timestamp > 100) || timestamp < until {
+                if (clusters == 0 && timestamp > 100) || timestamp < until {
                     return None;
                 }
-                seen_cluster = true;
+                clusters += 1;
                 until = timestamp;
             }
             _ => {}
         }
         data = &data[end..];
     }
-    // FFmpeg probes the first two seconds. Keep one extra half second
-    // available, and never rely on the duration of a partial cluster.
-    (until >= 2500).then_some((length, until))
+    // Only the next cluster timestamp bounds a preceding cluster. Decoder
+    // preroll is a separate constraint from what JavaScript sees as buffered.
+    (clusters >= 2 && until > 0).then_some((length, until))
 }
 
 #[cfg(test)]

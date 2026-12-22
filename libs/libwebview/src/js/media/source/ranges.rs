@@ -120,3 +120,39 @@ fn media_source_ranges_are_snapshots_of_committed_tracks() {
         "{log}"
     );
 }
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn short_stream_prefix_is_buffered_even_while_decoder_is_waiting() {
+    let mut page = super::WebView::new(300, 200);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[alloc::string::String::from(
+        r#"
+        const v=document.querySelector('video'),s=new MediaSource();
+        s.onsourceopen=()=>{
+            const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            const init=[26,69,223,163,128,24,83,128,103,255,21,73,169,102,135,42,215,
+                         177,131,15,66,64,22,84,174,107,150,174,148,131,129,1,134,133,
+                         86,95,86,80,57,224,136,176,130,1,224,186,130,1,14];
+            function cluster(t){
+                return [31,67,182,117,139,231,130,t>>8,t&255,163,133,129,0,0,128,0];
+            }
+            b.onupdateend=()=>console.log(b.buffered.length,v.buffered.length,
+                b.buffered.length ? b.buffered.end(0) : 0);
+            b.appendBuffer(new Uint8Array(init.concat(cluster(0),cluster(1000))));
+            v.play();
+        };
+        v.src=URL.createObjectURL(s);
+        "#,
+    )]);
+    let commands = page.take_video_commands();
+    assert_eq!(commands.len(), 1);
+    let id = commands[0].0;
+    let url = page.video_source(id).unwrap().to_owned();
+    assert!(matches!(
+        page.media_input(id, &url),
+        super::MediaInput::Pending
+    ));
+    assert_eq!(page.js_console().join(" "), "1 1 1");
+}
