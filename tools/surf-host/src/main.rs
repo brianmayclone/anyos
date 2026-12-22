@@ -2136,6 +2136,7 @@ fn main() {
             let realtime = args.wait_for.is_some() || std::env::var_os("SURF_HOST_REALTIME").is_some();
             let start = Instant::now();
             let mut waited = 0u64;
+            let mut unpainted = 0u64;
             let mut next_probe = 0u64;
             let mut media_clock = live::Clock::default();
             loop {
@@ -2152,7 +2153,10 @@ fn main() {
                 }
                 if elapsed >= args.delay_ms { break; }
                 let step = if realtime {
-                    let target = Duration::from_millis(waited + 16);
+                    // Like Surf, wait for the next due callback rather than
+                    // rounding every timeout up to a frame.
+                    let delay = wv.next_js_task_delay_ms().unwrap_or(16).min(16 - unpainted.min(15));
+                    let target = Duration::from_millis(waited + delay.max(1));
                     std::thread::sleep(target.saturating_sub(start.elapsed()));
                     (start.elapsed().as_millis() as u64).saturating_sub(waited)
                 } else { 50 };
@@ -2185,7 +2189,11 @@ fn main() {
                     args.image_backend, args.load_web_fonts, &mut cookies, &mut loaded_frames) {
                     wv.relayout();
                 }
-                wv.tick_visual_only(step);
+                unpainted += step;
+                if !realtime || unpainted >= 16 {
+                    wv.tick_visual_only(unpainted);
+                    unpainted = 0;
+                }
                 waited += step;
                 if !realtime {
                     std::thread::sleep(std::time::Duration::from_millis(5));
