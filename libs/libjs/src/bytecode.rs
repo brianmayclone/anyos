@@ -490,14 +490,8 @@ impl Chunk {
         }
     }
 
-    /// Add a constant and return its index.
+    /// Append a constant and return its index. The compiler shares equal ones.
     pub fn add_const(&mut self, c: Constant) -> u16 {
-        // Check for duplicates
-        for (i, existing) in self.constants.iter().enumerate() {
-            if existing.eq_value(&c) {
-                return i as u16;
-            }
-        }
         let idx = self.constants.len() as u16;
         self.constants.push(c);
         idx
@@ -548,8 +542,27 @@ pub enum Constant {
     BigInt(String),
 }
 
+fn hash(seed: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(seed, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+pub(crate) fn name_hash(name: &str) -> u64 {
+    hash(0xcbf2_9ce4_8422_2325, name.as_bytes())
+}
+
 impl Constant {
-    fn eq_value(&self, other: &Constant) -> bool {
+    /// Key for deduplication. Functions and template sites are never shared.
+    pub(crate) fn pool_hash(&self) -> Option<u64> {
+        let (seed, bytes) = match self {
+            Constant::Number(n) => return Some(n.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15)),
+            Constant::String(s) => (0xcbf2_9ce4_8422_2325u64, s.as_bytes()),
+            Constant::BigInt(s) => (0x8422_2325_cbf2_9ce4, s.as_bytes()),
+            Constant::Function(_) | Constant::Template(_) => return None,
+        };
+        Some(hash(seed, bytes))
+    }
+
+    pub(crate) fn eq_value(&self, other: &Constant) -> bool {
         match (self, other) {
             (Constant::Number(a), Constant::Number(b)) => a.to_bits() == b.to_bits(),
             (Constant::String(a), Constant::String(b)) => a == b,

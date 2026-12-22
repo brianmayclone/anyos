@@ -99,3 +99,15 @@ fn proxies_in_the_prototype_chain_take_over_lookups() {
     check("const l=[];const p=new Proxy({a:1},{deleteProperty(t,k){l.push(k);return delete t[k]}});delete p.a;l.join()+('a' in p)",
         "afalse");
 }
+
+#[test]
+fn large_functions_resolve_shadowed_names_and_constants() {
+    // More names than the compiler scans linearly, with shadowing on both
+    // sides of the limit and after leaving a block.
+    let vars: String = (0..60).map(|i| format!("let v{i}={i};")).collect();
+    let code = format!(
+        "(function(){{let x='outer';{vars}const r=[];{{let x='in',v3='s';r.push(x,v3,(()=>x+v59)())}}\
+         r.push(x,v3,(()=>x+v3)());{{let v3=9;r.push(v3)}}r.push(v3,'v3',3,-0===0,1/-0);return r.join()}})()"
+    );
+    check(&code, "in,s,in59,outer,3,outer3,9,3,v3,3,true,-Infinity");
+}

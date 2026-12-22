@@ -1,5 +1,6 @@
 //! Compiles JavaScript AST into bytecode.
 
+use alloc::collections::BTreeMap;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::rc::Rc;
@@ -72,7 +73,13 @@ struct LabelEntry {
 /// Compiler state for a single scope/function.
 struct Scope {
     chunk: Chunk,
+    /// Hash of each pooled constant to its first index, so that a bundle's
+    /// outer function does not scan tens of thousands of names per use.
+    constants: BTreeMap<u64, u16>,
     locals: Vec<Local>,
+    /// Hash of a name to its newest slot. Only kept for large functions,
+    /// see INDEXED_LOCALS. Older slots follow through `Local::older`.
+    names: BTreeMap<u64, u16>,
     /// Upvalues captured by this function from enclosing function scopes.
     upvalues: Vec<UpvalueDesc>,
     /// Break target offsets to patch (forward jumps).
@@ -103,17 +110,25 @@ struct Scope {
 
 struct Local {
     name: String,
+    /// Next older slot whose name has the same hash.
+    older: Option<u16>,
     reset_at_entry: bool,
     depth: u32,
     mutable: bool,
     starts_tdz: bool,
 }
 
+/// Bundles declare thousands of names in one function and refer to them from
+/// every nested one. Smaller functions are faster to scan.
+const INDEXED_LOCALS: usize = 24;
+
 impl Scope {
     fn new() -> Self {
         Scope {
             chunk: Chunk::new(),
+            constants: BTreeMap::new(),
             locals: Vec::new(),
+            names: BTreeMap::new(),
             upvalues: Vec::new(),
             break_jumps: Vec::new(),
             continue_jumps: Vec::new(),
@@ -127,25 +142,49 @@ impl Scope {
         }
     }
 
-    fn resolve_local(&self, name: &str) -> Option<u16> {
-        for (i, local) in self.locals.iter().enumerate().rev() {
-            if local.name == name {
-                return Some(i as u16);
+    fn find_local(&self, name: &str, accept: impl Fn(&Local) -> bool) -> Option<u16> {
+        if self.locals.len() < INDEXED_LOCALS {
+            return self.locals.iter().rposition(|l| l.name == name && accept(l)).map(|i| i as u16);
+        }
+        let mut next = self.names.get(&crate::bytecode::name_hash(name)).copied();
+        while let Some(slot) = next {
+            let local = &self.locals[slot as usize];
+            if local.name == name && accept(local) {
+                return Some(slot);
             }
+            next = local.older;
         }
         None
     }
 
-    fn resolve_local_at_current_depth(&self, name: &str) -> Option<u16> {
-        for (i, local) in self.locals.iter().enumerate().rev() {
-            if local.depth != self.scope_depth {
-                continue;
-            }
-            if local.name == name {
-                return Some(i as u16);
-            }
+    fn index_local(&mut self, slot: u16) {
+        let local = &mut self.locals[slot as usize];
+        local.older = self.names.insert(crate::bytecode::name_hash(&local.name), slot);
+    }
+
+    fn pop_local(&mut self) {
+        let indexed = self.locals.len() >= INDEXED_LOCALS;
+        let Some(local) = self.locals.pop() else { return };
+        if !indexed {
+            return;
         }
-        None
+        if self.locals.len() < INDEXED_LOCALS {
+            self.names.clear();
+            return;
+        }
+        let hash = crate::bytecode::name_hash(&local.name);
+        match local.older {
+            Some(slot) => self.names.insert(hash, slot),
+            None => self.names.remove(&hash),
+        };
+    }
+
+    fn resolve_local(&self, name: &str) -> Option<u16> {
+        self.find_local(name, |_| true)
+    }
+
+    fn resolve_local_at_current_depth(&self, name: &str) -> Option<u16> {
+        self.find_local(name, |local| local.depth == self.scope_depth)
     }
 
     fn add_local(&mut self, name: String) -> u16 {
@@ -168,7 +207,15 @@ impl Scope {
             depth: self.scope_depth,
             mutable,
             starts_tdz,
+            older: None,
         });
+        if self.locals.len() == INDEXED_LOCALS {
+            for slot in 0..=idx {
+                self.index_local(slot);
+            }
+        } else if self.locals.len() > INDEXED_LOCALS {
+            self.index_local(idx);
+        }
         // Keep captured vec in sync with locals.
         while self.captured.len() <= idx as usize {
             self.captured.push(false);
@@ -826,7 +873,20 @@ impl Compiler {
     }
 
     fn add_const(&mut self, c: Constant) -> u16 {
-        self.scope_mut().chunk.add_const(c)
+        let scope = self.scope_mut();
+        let Some(hash) = c.pool_hash() else {
+            return scope.chunk.add_const(c);
+        };
+        match scope.constants.get(&hash) {
+            Some(&index) if scope.chunk.constants[index as usize].eq_value(&c) => index,
+            // Different constants with one hash only miss deduplication.
+            Some(_) => scope.chunk.add_const(c),
+            None => {
+                let index = scope.chunk.add_const(c);
+                scope.constants.insert(hash, index);
+                index
+            }
+        }
     }
 
     fn offset(&self) -> usize {
@@ -5786,7 +5846,7 @@ impl Compiler {
     fn end_scope(&mut self) {
         let depth = self.scope().scope_depth;
         while self.scope().locals.last().map(|l| l.depth) == Some(depth) {
-            self.scope_mut().locals.pop();
+            self.scope_mut().pop_local();
         }
         self.scope_mut().scope_depth -= 1;
     }
