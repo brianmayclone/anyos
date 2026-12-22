@@ -264,7 +264,6 @@ static unsigned copy_property_a(const Unit *value, unsigned units, char *out, un
     return WideCharToMultiByte(0, 0, value, units + 1, out, bytes, NULL, NULL) ? 0 : 1627;
 }
 
-#ifdef _M_X64
 unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsigned *size) {
     if (!name || !*name || !size)
         return INVALID;
@@ -292,6 +291,7 @@ unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsig
     return status;
 }
 
+#ifdef _M_X64
 // _Columns is stored by column, not necessarily in primary-key order.
 // Resolve the ordinals first. Field zero stores the table name.
 unsigned API MsiDatabaseGetPrimaryKeysW(unsigned h, const Unit *name, unsigned *out) {

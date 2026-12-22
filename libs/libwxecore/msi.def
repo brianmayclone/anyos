@@ -32,6 +32,7 @@ EXPORTS
     MsiRecordSetInteger @121
     MsiRecordSetStringA @124
     MsiRecordSetStringW @125
+    MsiSetExternalUIA @136
     MsiSetExternalUIW @137
     MsiSetInternalUI @141
     MsiSetPropertyW @145

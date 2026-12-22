@@ -40,6 +40,16 @@ static int __stdcall on_text(void *context, unsigned kind, const W *text) {
     ++deliveries;
     return 6;
 }
+typedef int (__stdcall *AnsiHandler)(void *, unsigned, const char *);
+__declspec(dllimport) AnsiHandler __stdcall MsiSetExternalUIA(AnsiHandler, unsigned, void *);
+static int __stdcall on_ansi(void *context, unsigned kind, const char *text) {
+    if (context != &deliveries || kind != 0x04000001 || !text || !text[0] || !text[1] ||
+        MsiSetExternalUIA(NULL, 0, NULL) != on_ansi)
+        ExitProcess(26);
+    ++deliveries;
+    return 7;
+}
+
 static void messages(unsigned package) {
     unsigned record = MsiCreateRecord(1);
     RecordHandler previous = on_record;
@@ -53,7 +63,11 @@ static void messages(unsigned package) {
         MsiProcessMessage(package, 0x04000001, record) != 2 || deliveries != 1 ||
         MsiProcessMessage(package, 0x04000001, record) != 6 || deliveries != 3 ||
         MsiSetExternalUIRecord(NULL, 0, NULL, NULL) ||
-        MsiSetExternalUIW(NULL, 0, NULL) != on_text || MsiCloseHandle(record))
+        MsiSetExternalUIW(NULL, 0, NULL) != on_text ||
+        MsiSetExternalUIA(on_ansi, 16, &deliveries) ||
+        MsiProcessMessage(package, 0x03000000, record) || deliveries != 3 ||
+        MsiProcessMessage(package, 0x04000001, record) != 7 || deliveries != 4 ||
+        MsiProcessMessage(package, 0x04000001, record) || MsiCloseHandle(record))
         ExitProcess(25);
 }
 API MsiGetProductInfoA(const char *, const char *, char *, unsigned *);

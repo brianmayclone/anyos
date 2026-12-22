@@ -24,6 +24,7 @@ IMPORT unsigned GetLastError(void);
 
 // Process-local installer UI subscription. Inventory queries do not
 // generate installer messages or enter the external callback.
+typedef int (API *InstallHandlerA)(void *, unsigned, const char *);
 typedef int (API *InstallHandlerW)(void *, unsigned, const Unit *);
 typedef int (API *InstallRecordHandler)(void *, unsigned, unsigned);
 static struct {
@@ -32,19 +33,29 @@ static struct {
     unsigned record_filter;
     void *record_context;
     InstallHandlerW handler;
+    int ansi;
     unsigned filter;
     void *context;
 } external_ui;
 
-InstallHandlerW API MsiSetExternalUIW(InstallHandlerW handler, unsigned filter, void *context) {
+static InstallHandlerW set_external_ui(InstallHandlerW handler, unsigned filter, void *context, int ansi) {
     while (__atomic_test_and_set(&external_ui.lock, __ATOMIC_ACQUIRE))
         __builtin_ia32_pause();
     InstallHandlerW previous = external_ui.handler;
     external_ui.handler = handler;
+    external_ui.ansi = ansi;
     external_ui.filter = handler ? filter : 0;
     external_ui.context = handler ? context : NULL;
     __atomic_clear(&external_ui.lock, __ATOMIC_RELEASE);
     return previous;
+}
+
+InstallHandlerW API MsiSetExternalUIW(InstallHandlerW handler, unsigned filter, void *context) {
+    return set_external_ui(handler, filter, context, 0);
+}
+
+InstallHandlerA API MsiSetExternalUIA(InstallHandlerA handler, unsigned filter, void *context) {
+    return (InstallHandlerA)set_external_ui((InstallHandlerW)handler, filter, context, 1);
 }
 
 // A custom action cannot replace the installer's UI. Keep this marker

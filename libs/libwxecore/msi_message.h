@@ -230,8 +230,20 @@ int API MsiProcessMessage(unsigned session, unsigned kind, unsigned record) {
         __builtin_ia32_pause();
     InstallHandlerW handler = (external_ui.filter & (1u << category)) ? external_ui.handler : NULL;
     void *context = external_ui.context;
+    int ansi = external_ui.ansi;
     __atomic_clear(&external_ui.lock, __ATOMIC_RELEASE);
-    int response = handler ? handler(context, kind, message.text ? message.text : L"") : 0;
+    const Unit *text = message.text ? message.text : L"";
+    int response = 0;
+    if (handler && ansi) {
+        int bytes = WideCharToMultiByte(0, 0, text, -1, NULL, 0, NULL, NULL);
+        char *encoded = bytes > 0 ? allocate(bytes) : NULL;
+        response = -1;
+        if (encoded && WideCharToMultiByte(0, 0, text, -1, encoded, bytes, NULL, NULL))
+            response = ((InstallHandlerA)handler)(context, kind, encoded);
+        discard(encoded);
+    } else if (handler) {
+        response = handler(context, kind, text);
+    }
     discard(message.text);
     return response;
 }
