@@ -50,7 +50,8 @@ struct Child {
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
     button_type: u32,
-    wrap: bool,
+    caption_style: mnemonic::CaptionStyle,
+    requested_font: u16,
     face: Option<ui::ImageView>,
     layer: Option<(u32, u32, u32)>,
     sprites: Option<sprites::Sprites>,
@@ -62,12 +63,20 @@ struct Child {
 
 impl Child {
     fn reflow(&self) {
-        if self.wrap {
+        if self.caption_style.wrap {
             if let Some(source) = &self.caption {
-                let text = caption(source).0;
-                let width = self.ctrl.get_size().0;
-                let font = self.ctrl.get_font_size().max(1) as u16;
-                self.ctrl.set_text(&crate::draw_text::wrap_label(&text, width, font));
+                let text = mnemonic::parse(source, self.caption_style.literal).0;
+                let (width, height) = self.ctrl.get_size();
+                let (font, display) = mnemonic::fit_label(
+                    self.requested_font,
+                    height,
+                    |size| crate::draw_text::wrap_label(&text, width, size),
+                    |size| ui::measure_text("Ag", 0, size).1,
+                );
+                if self.ctrl.get_font_size() != u32::from(font) {
+                    self.ctrl.set_font_size(u32::from(font));
+                }
+                self.ctrl.set_text(&display);
             }
         }
     }
@@ -125,8 +134,8 @@ fn edit_offset(text: &str, units: u32) -> u32 {
 
 // Keep original captions for GetWindowText. Only labels and buttons
 // opt into access keys, so edit text and SS_NOPREFIX stay literal.
-fn caption(text: &str) -> (String, Vec<char>, u32) {
-    let (display, marks) = mnemonic::parse(text, false);
+fn caption(text: &str, literal: bool) -> (String, Vec<char>, u32) {
+    let (display, marks) = mnemonic::parse(text, literal);
     let cue = marks.first().map_or(0, |p| *p as u32 + 1);
     let keys = marks.into_iter().filter_map(|p| display[p..].chars().next()).collect();
     (display, keys, cue)
@@ -605,9 +614,14 @@ impl Controls {
             // ES_MULTILINE with ES_CENTER or ES_RIGHT, without ES_AUTOHSCROLL.
             let aligned_edit = read_only && (a >> 16) & 0x84 == 4 && matches!((a >> 16) & 3, 1 | 2);
             let button_type = (a >> 16) & 15;
-            let source = (kind == BUTTON || (kind == STATIC && (a >> 16) & 0x80 == 0))
-                .then(|| String::from(text));
-            let (display, keys, cue) = source.as_deref().map(caption).unwrap_or_default();
+            let caption_style = if kind == STATIC {
+                mnemonic::CaptionStyle::from_static(a >> 16)
+            } else {
+                mnemonic::CaptionStyle::default()
+            };
+            let source = matches!(kind, BUTTON | STATIC).then(|| String::from(text));
+            let (display, keys, cue) = source.as_deref()
+                .map(|s| caption(s, caption_style.literal)).unwrap_or_default();
             let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
                 REBAR | SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
@@ -750,7 +764,8 @@ impl Controls {
             self.children.push(Child {
                 z_order,
                 button_type,
-                wrap: kind == STATIC && (a >> 16) & 31 <= 2,
+                caption_style,
+                requested_font: if caption_style.wrap { ctrl.get_font_size().max(1) as u16 } else { 0 },
                 face: None,
                 layer: None,
                 sprites: None,
@@ -1002,7 +1017,7 @@ impl Controls {
                 } else {
                     if let Some(source) = &mut child.caption {
                         *source = String::from(text);
-                        let (display, keys, cue) = caption(text);
+                        let (display, keys, cue) = caption(text, child.caption_style.literal);
                         child.keys = keys;
                         ctrl.set_style(ui::STYLE_MNEMONIC, cue);
                         ctrl.set_text(&display);
@@ -1034,6 +1049,7 @@ impl Controls {
             IS_ENABLED => return Some(child.enabled as u32),
             FONT_SIZE if (1..=256).contains(&a) => {
                 let font = size(a).max(1);
+                child.requested_font = font as u16;
                 ctrl.set_font_size(font);
                 child.reflow();
                 if let Some(links) = &mut child.links {
