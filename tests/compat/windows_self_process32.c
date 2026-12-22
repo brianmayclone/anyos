@@ -79,7 +79,7 @@ static void snapshot(U pid) {
 void mainCRTStartup(void) {
     U pid = GetCurrentProcessId(), code, token, copy;
     if (!pid || OpenProcess(0x400, 0, 0) || GetLastError() != 87 ||
-        OpenProcess(0x400, 0, pid + 1) || GetLastError() != 5 ||
+        OpenProcess(0x400, 0, 0x7ffffffc) || GetLastError() != 87 ||
         OpenProcess(0x400, 1, pid) || GetLastError() != 50 ||
         OpenProcess(0x410, 0, pid) || GetLastError() != 5)
         ExitProcess(1);

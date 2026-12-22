@@ -10,7 +10,6 @@ extern void free(void *);
 static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0); }
 #else
 typedef uint8_t u8;
-DISPATCH_IMPORT u32 WxeCurrentProcessQuery(uintptr_t);
 DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
 DISPATCH_IMPORT u32 WxeLocalUserName(char *, u32);
 DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
@@ -35,6 +34,7 @@ static volatile u32 *thread_level(void) {
 #endif
 }
 static u32 own_session(void);
+extern int wxe_process_owner(uintptr_t, u32 *);
 static int thread_identity(u32 *out, u32 *level, u32 *session) {
     if (wxe_rpc_thread_identity(out)) {
         *level = 1;
@@ -118,28 +118,20 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
     leave();
     return error(4);
 }
-extern int __stdcall ProcessIdToSessionId(u32, u32 *);
-DISPATCH_IMPORT u32 __stdcall GetProcessId(uintptr_t);
 int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, uintptr_t *out) {
     if (!out)
         return error(87);
     *out = 0;
-#ifdef _M_IX86
-    if (process != UINTPTR_MAX && !wxe_call(0x2dd, process, 1, 0, 0))
+    u32 owner[2] = {0, own_session()}; // principal and session
+    if (process == UINTPTR_MAX) {
+        if (!WxeCurrentPrincipal(owner))
+            return error(5);
+    } else if (!wxe_process_owner(process, owner)) {
         return 0;
-#else
-    if (process != UINTPTR_MAX && !WxeCurrentProcessQuery(process))
-        return 0;
-#endif
-    if (!(rights & 10) || (rights & ~0x2000au))
+    }
+    if (!(rights & 15) || (rights & ~0x2000fu))
         return error(5);
-    u32 identity;
-    if (!WxeCurrentPrincipal(&identity))
-        return error(5);
-    u32 session = own_session();
-    if (process != UINTPTR_MAX && !ProcessIdToSessionId(GetProcessId(process), &session))
-        return 0;
-    return allocate(identity, rights, 1, 0, session, out);
+    return allocate(owner[0], rights, 1, 0, owner[1], out);
 }
 // Both levels describe the local caller for SID and membership queries.
 // No duplicate carries TOKEN_IMPERSONATE, TOKEN_DUPLICATE or delegation.

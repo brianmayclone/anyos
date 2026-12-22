@@ -258,10 +258,24 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     if pid == 0 {
         return fail(87);
     }
-    let Some((current, status)) = current_identity() else { return fail(6) };
-    if current != pid {
-        return fail(5);
-    }
+    let Some(caller) = current_process_pd() else { return fail(6) };
+    let target = {
+        let table = WXE_PROCESSES.lock();
+        let Some((_, uid)) = table.iter().find(|p| p.pd == caller).and_then(|p| p.identity) else {
+            return fail(6);
+        };
+        // Like the default security of a Windows process: its own user and
+        // the administrator may open it.
+        table.iter().find_map(|p| {
+            let (id, owner) = p.identity?;
+            (id == pid).then(|| (uid == 0 || owner == uid).then(|| p.handles.status.clone()))
+        })
+    };
+    let status = match target {
+        None => return fail(87), // no such process
+        Some(None) => return fail(5),
+        Some(Some(status)) => status,
+    };
     if inherit {
         return fail(50);
     }
@@ -280,7 +294,7 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
     match mode {
         0 => u64::from(pid),
-        // Identity-bound queries (tokens and CPU times) are limited to the caller.
+        // Memory and CPU times are limited to the caller.
         1 => {
             if current_identity().is_some_and(|(_, me)| Arc::ptr_eq(&status, &me)) {
                 1
@@ -298,6 +312,20 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
                 return fail(50); // No status available for an abnormal host exit.
             };
             if write_user_u32(out, code) { 1 } else { fail(998) }
+        }
+        // For its token: uid and primary gid of the process, then its session.
+        3 => {
+            let owner = WXE_PROCESSES.lock().iter()
+                .find(|p| Arc::ptr_eq(&p.handles.status, &status))
+                .and_then(|p| Some((p.identity?.1, p.session)));
+            let Some((uid, session)) = owner else { return fail(5) };
+            let gid = if u32::from(uid) == super::super::handlers::sys_getuid() {
+                super::super::handlers::sys_getgid()
+            } else {
+                u32::from(crate::task::users::lookup_gid_for_uid(uid))
+            };
+            let value = u64::from(session) << 32 | u64::from(u32::from(uid) | gid << 16);
+            if write_user_u64(out, value) { 1 } else { fail(998) }
         }
         _ => fail(87),
     }

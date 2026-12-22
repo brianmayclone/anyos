@@ -19,6 +19,15 @@ API(int) DuplicateTokenEx(H, u32, const void *, u32, u32, H *);
 API(int) ImpersonateLoggedOnUser(H);
 API(int) SetThreadToken(const H *, H);
 API(int) RevertToSelf(void);
+API(H) OpenProcess(u32, int, u32);
+API(int) OpenProcessToken(H, u32, H *);
+API(u32) GetProcessId(H);
+API(int) GetExitCodeProcess(H, u32 *);
+API(u32) WaitForSingleObject(H, u32);
+API(u32) GetModuleFileNameW(H, u16 *, u32);
+API(const u16 *) GetCommandLineW(void);
+API(int) CreateProcessW(const u16 *, u16 *, void *, void *, int, u32, void *, const u16 *, void *, void *);
+API(void) Sleep(u32);
 typedef struct { u32 id; const u16 *station; u32 state; } Session;
 API(int) WTSEnumerateSessionsW(H, u32, u32, Session **, u32 *);
 API(int) WTSQuerySessionInformationW(H, u32, u32, void *, u32 *);
@@ -33,7 +42,6 @@ API(int) CreateEnvironmentBlock(u16 **, H, int);
 API(int) DestroyEnvironmentBlock(void *);
 API(int) SetEnvironmentVariableW(const u16 *, const u16 *);
 API(int) QueueUserWorkItem(u32 (__stdcall *)(void *), void *, u32);
-API(void) Sleep(u32);
 static u32 __stdcall item(void *arg) {
     __atomic_store_n((u32 *)arg, 7, __ATOMIC_RELEASE);
     return 0;
@@ -98,7 +106,41 @@ static void profile(H user) {
 }
 #endif
 
+// Another process of the same user: open it by number, take its token and
+// wait for its end, all without the handle from CreateProcess.
+static void other_process(u32 mine) {
+    static u16 path[261], line[] = L"session child";
+    static H startup[13];
+    struct { H process, thread; u32 pid, tid; } child;
+    H process, token, copy;
+    u32 value, size;
+    CHECK(GetModuleFileNameW(0, path, 260));
+    *(u32 *)startup = sizeof(H) == 8 ? 104 : 68;
+    CHECK(CreateProcessW(path, line, 0, 0, 0, 0, 0, 0, startup, &child));
+    CHECK(!OpenProcess(0x400, 0, 0x7ffffffc) && GetLastError() == 87);
+    CHECK(process = OpenProcess(0x100400, 0, child.pid));
+    CHECK(CloseHandle(child.process) && CloseHandle(child.thread));
+    CHECK(GetProcessId(process) == child.pid);
+    CHECK(GetExitCodeProcess(process, &value) && value == 259);
+    CHECK(!OpenProcessToken(process, 0x20, &token) && GetLastError() == 5);
+    CHECK(OpenProcessToken(process, 15, &token));
+    CHECK(GetTokenInformation(token, 8, &value, 4, &size) && value == 1);
+    CHECK(GetTokenInformation(token, 12, &value, 4, &size) && value == mine);
+    CHECK(DuplicateTokenEx(token, 0, 0, 2, 2, &copy));
+    CHECK(SetThreadToken(0, copy) && RevertToSelf());
+    CHECK(CloseHandle(copy) && CloseHandle(token));
+    CHECK(!WaitForSingleObject(process, 10000));
+    CHECK(GetExitCodeProcess(process, &value) && value == 9);
+    CHECK(CloseHandle(process));
+}
+
 void start(void) {
+    const u16 *args = GetCommandLineW();
+    while (*args && !same(args, L"child")) ++args;
+    if (*args) {
+        Sleep(1500);
+        ExitProcess(9);
+    }
     static u16 local[257];
     Session *list = 0;
     u32 n = 0, mine = 0, size, value, *state;
@@ -154,6 +196,7 @@ void start(void) {
     CHECK(CloseHandle(seen) && RevertToSelf());
     CHECK(!OpenThreadToken(thread, 8, 1, &seen) && GetLastError() == 1008);
     descriptors();
+    other_process(mine);
 #ifdef _WIN64
     profile(user);
 #endif

@@ -252,6 +252,13 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
             code.extend(priv_syscall_stub(0x02dd));
             code
         }
+        "win32:process:principal" | "win32:process:exit-code" => {
+            // mov r8, rdx (output); mov edx, mode
+            let mode = if route.ends_with("principal") { 3 } else { 2 };
+            let mut code = vec![0x49, 0x89, 0xd0, 0xba, mode, 0, 0, 0];
+            code.extend(priv_syscall_stub(0x02dd));
+            code
+        }
         "win32:process:id" => {
             // GetProcessId has one argument. Select PID mode regardless of
             // the caller's volatile RDX value.

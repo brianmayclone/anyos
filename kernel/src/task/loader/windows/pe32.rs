@@ -730,6 +730,7 @@ pub(super) fn load(
         protect_pe_image(pd, &dll.data, &dll.info)?;
     }
     register_process(WxeProcessInit {
+        session: desktop_session_id(),
         nt_build,
         local_d3d11: false,
         pe32_imports: Some((alloc::sync::Arc::new(symbols), missing)),

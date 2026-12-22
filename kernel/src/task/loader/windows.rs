@@ -646,6 +646,7 @@ fn install_wxe_process_block(
     }
 
     crate::syscall::windows::register_process(crate::syscall::windows::WxeProcessInit {
+        session: desktop_session_id(),
         nt_build,
         local_d3d11: imports.local_d3d11,
         pe32_imports: None,

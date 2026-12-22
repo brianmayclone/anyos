@@ -15,7 +15,7 @@ typedef struct {
     const u16 *station;
     u32 state;
 } SessionInfo;
-enum { WTS_ACTIVE = 0, WTS_DISCONNECTED = 4, TOKEN_LOGON_RIGHTS = 0x2000e };
+enum { WTS_ACTIVE = 0, WTS_DISCONNECTED = 4, TOKEN_LOGON_RIGHTS = 0x2000f };
 
 static int desktop_query(Desktop *out) {
     for (u32 i = 0; i < sizeof *out; ++i)

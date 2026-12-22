@@ -154,6 +154,17 @@ static int has_process_handle(Child *c) {
     return 0;
 }
 
+// The user of a process and its session, for a handle that may query it.
+#ifdef _M_IX86
+extern u32 __stdcall OpenProcess(u32, int, u32);
+int wxe_process_owner(uintptr_t process, u32 *out) { return wxe_call(0x2dd, process, 3, U(out), 0); }
+#else
+DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
+DISPATCH_IMPORT int WxeProcessPrincipal(uintptr_t, u32 *);
+DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
+int wxe_process_owner(uintptr_t process, u32 *out) { return WxeProcessPrincipal(process, out); }
+#endif
+
 int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
     if (!pid || !session) {
         SetLastError(87);
@@ -167,8 +178,14 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
             i++;
         leave();
         if (i == COUNT) {
-            SetLastError(5);
-            return 0;
+            u32 owner[2];
+            uintptr_t process = OpenProcess(0x1000, 0, pid);
+            int known = process && wxe_process_owner(process, owner);
+            if (process)
+                dispatch_close(process);
+            if (known)
+                *session = owner[1];
+            return known;
         }
     }
 #ifdef _M_IX86
@@ -643,13 +660,16 @@ __declspec(dllexport) u32 WxeProcessId(uintptr_t h) {
     return pid;
 }
 int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(uintptr_t h, u32 *out) {
-#ifdef _M_IX86
-    if (out && (h >> 24) == 0x52)
-        return wxe_call(0x2dd, h, 2, U(out), 0);
-    if (out && h == UINT32_MAX) {
+    if (out && h == UINTPTR_MAX) {
         *out = 259; // STILL_ACTIVE: a self query is necessarily live.
         return 1;
     }
+#ifdef _M_IX86
+    if (out && (h >> 24) == 0x52)
+        return wxe_call(0x2dd, h, 2, U(out), 0);
+#else
+    if (out && (h & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
+        return WxeNativeExitCode(h, out);
 #endif
     if (!out || (h & 1)) {
         SetLastError(!out ? 87 : 6);

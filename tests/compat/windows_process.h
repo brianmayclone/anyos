@@ -167,7 +167,7 @@ static void test_process(void) {
     test_identity();
     unsigned pid = GetCurrentProcessId(), session = UINT32_MAX;
     if (!ProcessIdToSessionId(pid, &session) || session == UINT32_MAX ||
-        ProcessIdToSessionId(pid + 1, &session) || GetLastError() != 5 ||
+        ProcessIdToSessionId(0x7ffffffc, &session) || GetLastError() != 87 ||
         ProcessIdToSessionId(0, &session) || GetLastError() != 87 ||
         ProcessIdToSessionId(pid, NULL) || GetLastError() != 87)
         ExitProcess(210);
@@ -192,7 +192,7 @@ static void test_process(void) {
     unsigned (*process_id)(uintptr_t) = GetProcAddress(module, "GetProcessId");
     if (!open_process || !process_id || process_id(self) != pid ||
         open_process(0x400, 0, 0) || GetLastError() != 87 ||
-        open_process(0x400, 0, pid + 1) || GetLastError() != 5 ||
+        open_process(0x400, 0, 0x7ffffffc) || GetLastError() != 87 ||
         open_process(0x410, 0, pid) || GetLastError() != 5 ||
         open_process(0x400, 1, pid) || GetLastError() != 50)
         ExitProcess(211);
