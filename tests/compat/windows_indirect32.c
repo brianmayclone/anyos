@@ -18,8 +18,10 @@ API int GetWindowTextW(U, uint16_t *, int);
 API int EndDialog(U, int);
 API int DestroyWindow(U);
 API int IsWindow(U);
+API int IsIconic(U);
+API int IsZoomed(U);
 
-static _Alignas(4) const uint16_t dialog[] = {
+static _Alignas(4) uint16_t dialog[] = {
     0, 0x80c8, 0, 0, 1, 0, 0, 160, 80, // WS_POPUP | WS_CAPTION | WS_SYSMENU
     0, 0, 'D', 'l', 'g', 0, 0,         // default class, title, DWORD padding
     0, 0x5001, 0, 0, 8, 8, 64, 18, 42, // visible tab-stop button
@@ -30,6 +32,8 @@ static U base, state, window, child;
 static int __stdcall callback(U h, U msg, U w, U l) {
     if (msg == 0x110) { // WM_INITDIALOG
         if (!h || state || l != 0xabc00000u + base) ExitProcess(base + 1);
+        if (!!IsIconic(h) != (base == 10) || !!IsZoomed(h) != (base == 20))
+            ExitProcess(base + 9);
         window = h;
         child = GetDlgItem(h, 42);
         if (!child || child != w) ExitProcess(base + 2);
@@ -60,6 +64,8 @@ void mainCRTStartup(void) {
     for (base = 10; base <= 40; base += 10) {
         state = window = child = 0;
         U param = 0xabc00000u + base;
+        // The same hidden dialog can have normal, minimized or maximized style.
+        dialog[1] = 0x80c8 | (base == 10 ? 0x2000 : base == 20 ? 0x0100 : 0);
         if (base < 30) {
             U h = base == 10 ? CreateDialogIndirectParamA(instance, dialog, 0, callback, param)
                              : CreateDialogIndirectParamW(instance, dialog, 0, callback, param);

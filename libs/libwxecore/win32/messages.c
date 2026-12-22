@@ -547,6 +547,13 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
 }
 u32 WIN(GetWindowLongW, 8) GetWindowLongW(u32 h, int index) { return window_long(h, index, 0, 0, 1); }
 u32 WIN(GetWindowLongA, 8) GetWindowLongA(u32 h, int index) { return window_long(h, index, 0, 0, 0); }
+// A hidden dialog need not be minimized. Use the same style bits as PE64.
+int WIN(IsIconic, 4) IsIconic(u32 h) {
+    return (GetWindowLongW(h, GWL_STYLE) & 0x20000000u) != 0;
+}
+int WIN(IsZoomed, 4) IsZoomed(u32 h) {
+    return (GetWindowLongW(h, GWL_STYLE) & 0x01000000u) != 0;
+}
 u32 WIN(SetWindowLongW, 12) SetWindowLongW(u32 h, int index, u32 value) {
     return window_long(h, index, 1, value, 1);
 }
