@@ -17,23 +17,40 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+mod property;
+mod tables;
+use property::UnicodeSet;
+
 /// A shorthand and its complement can both occur inside a class. Test their
 /// union before applying the outer negation, e.g. [^\W_] or [\s\S].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum ClassMember {
     Range(char, char),
     Digit(bool),
     Word(bool),
     Space(bool),
+    /// `\p{…}` or its complement `\P{…}`.
+    Unicode(UnicodeSet, bool),
+    /// A nested class of the `v` flag.
+    Nested(Vec<ClassMember>, bool),
+    /// `[A--B]`, or `[A&&B]` when the last field is false.
+    Combined(Vec<ClassMember>, Vec<ClassMember>, bool),
+}
+
+fn any_matches(members: &[ClassMember], ch: char) -> bool {
+    members.iter().any(|member| member.matches(ch))
 }
 
 impl ClassMember {
-    fn matches(self, ch: char) -> bool {
+    fn matches(&self, ch: char) -> bool {
         match self {
-            Self::Range(lo, hi) => lo <= ch && ch <= hi,
-            Self::Digit(positive) => ch.is_ascii_digit() == positive,
-            Self::Word(positive) => is_word_char(ch) == positive,
-            Self::Space(positive) => is_whitespace(ch) == positive,
+            Self::Range(lo, hi) => *lo <= ch && ch <= *hi,
+            Self::Digit(positive) => ch.is_ascii_digit() == *positive,
+            Self::Word(positive) => is_word_char(ch) == *positive,
+            Self::Space(positive) => is_whitespace(ch) == *positive,
+            Self::Unicode(set, positive) => set.contains(ch) == *positive,
+            Self::Nested(members, negated) => any_matches(members, ch) != *negated,
+            Self::Combined(left, right, subtract) => any_matches(left, ch) && any_matches(right, ch) != *subtract,
         }
     }
 }
@@ -225,6 +242,8 @@ pub struct RegexFlags {
     pub multiline: bool,
     pub dot_all: bool,
     pub unicode: bool,
+    /// The `v` flag. Sets `unicode` as well for matching by code point.
+    pub unicode_sets: bool,
     pub sticky: bool,
 }
 
@@ -238,6 +257,10 @@ impl RegexFlags {
                 'm' => f.multiline = true,
                 's' => f.dot_all = true,
                 'u' => f.unicode = true,
+                'v' => {
+                    f.unicode = true;
+                    f.unicode_sets = true;
+                }
                 'y' => f.sticky = true,
                 _ => {}
             }
@@ -334,6 +357,7 @@ struct RegexParser<'a> {
     flags: RegexFlags,
     group_count: u32,
     named_groups: Vec<(String, u32)>,
+    invalid: Option<&'static str>,
     _src: &'a str,
 }
 
@@ -345,6 +369,7 @@ impl<'a> RegexParser<'a> {
             flags,
             group_count: 0,
             named_groups: Vec::new(),
+            invalid: None,
             _src: pattern,
         }
     }
@@ -517,6 +542,10 @@ impl<'a> RegexParser<'a> {
             'S' => Node::NotWhitespace,
             'b' => Node::WordBoundary,
             'B' => Node::NotWordBoundary,
+            'p' | 'P' if self.flags.unicode => match self.parse_property() {
+                Some(set) => Node::CharClass { members: vec![ClassMember::Unicode(set, ch == 'p')], negated: false },
+                None => Node::Literal(ch),
+            },
             'k' => {
                 // Named backreference \k<name>
                 if self.eat('<') {
@@ -612,42 +641,98 @@ impl<'a> RegexParser<'a> {
         }
     }
 
+    /// The braces after `\p`. Unknown names are an early error.
+    fn parse_property(&mut self) -> Option<UnicodeSet> {
+        let length = self.chars.get(self.pos + 1..)?.iter().position(|c| *c == '}')?;
+        let name: String = self.chars[self.pos + 1..self.pos + 1 + length].iter().collect();
+        let set = (self.peek() == Some('{')).then(|| UnicodeSet::find(&name)).flatten();
+        match set {
+            Some(_) => self.pos += length + 2,
+            None => self.invalid = Some("Invalid property name"),
+        }
+        set
+    }
+
     fn parse_char_class(&mut self) -> Node {
         self.advance(); // skip [
         let negated = self.eat('^');
-        let mut members = Vec::new();
+        let members = self.parse_class_members();
+        Node::CharClass { members, negated }
+    }
 
+    fn parse_class_members(&mut self) -> Vec<ClassMember> {
+        let mut members = Vec::new();
         while let Some(ch) = self.peek() {
             if ch == ']' {
                 self.advance();
                 break;
             }
-            if let Some(shorthand) = self.peek_class_shorthand() {
-                self.pos += 2;
-                members.push(shorthand);
-                continue;
-            }
-
-            let start = self.parse_class_char();
-            let end = if self.eat('-') {
-                // In a non-Unicode pattern [a-\d] includes a literal hyphen.
-                if matches!(self.peek(), None | Some(']')) || self.peek_class_shorthand().is_some() {
-                    members.push(ClassMember::Range('-', '-'));
-                    start
-                } else {
-                    self.parse_class_char()
+            if self.flags.unicode_sets {
+                if ch == '[' {
+                    self.advance();
+                    let negated = self.eat('^');
+                    let nested = self.parse_class_members();
+                    members.push(ClassMember::Nested(nested, negated));
+                    continue;
                 }
-            } else {
-                start
-            };
-            members.push(ClassMember::Range(start, end));
-            if self.flags.ignore_case {
-                members.push(ClassMember::Range(to_lower(start), to_lower(end)));
-                members.push(ClassMember::Range(to_upper(start), to_upper(end)));
+                if matches!(ch, '-' | '&') && self.chars.get(self.pos + 1) == Some(&ch) {
+                    self.pos += 2;
+                    // Operators of one kind associate to the left.
+                    let mut right = Vec::new();
+                    while !matches!(self.peek(), None | Some(']'))
+                        && !(self.peek() == Some(ch) && self.chars.get(self.pos + 1) == Some(&ch))
+                    {
+                        self.parse_class_member(&mut right);
+                    }
+                    let left = core::mem::take(&mut members);
+                    members.push(ClassMember::Combined(left, right, ch == '-'));
+                    continue;
+                }
+            }
+            self.parse_class_member(&mut members);
+        }
+        members
+    }
+
+    fn parse_class_member(&mut self, members: &mut Vec<ClassMember>) {
+        if self.flags.unicode_sets && self.eat('[') {
+            let negated = self.eat('^');
+            let nested = self.parse_class_members();
+            members.push(ClassMember::Nested(nested, negated));
+            return;
+        }
+        if let Some(shorthand) = self.peek_class_shorthand() {
+            self.pos += 2;
+            members.push(shorthand);
+            return;
+        }
+        if self.flags.unicode && self.peek() == Some('\\') {
+            if let Some(kind @ ('p' | 'P')) = self.chars.get(self.pos + 1).copied() {
+                self.pos += 2;
+                if let Some(set) = self.parse_property() {
+                    members.push(ClassMember::Unicode(set, kind == 'p'));
+                }
+                return;
             }
         }
-
-        Node::CharClass { members, negated }
+        let start = self.parse_class_char();
+        let subtracts = self.flags.unicode_sets && self.chars.get(self.pos + 1) == Some(&'-');
+        let end = if !subtracts && self.eat('-') {
+            // In a non-Unicode pattern [a-\d] includes a literal hyphen.
+            if matches!(self.peek(), None | Some(']')) || self.peek_class_shorthand().is_some() {
+                members.push(ClassMember::Range('-', '-'));
+                start
+            } else {
+                self.parse_class_char()
+            }
+        } else {
+            start
+        };
+        members.push(ClassMember::Range(start, end));
+        if self.flags.ignore_case {
+            members.push(ClassMember::Range(to_lower(start), to_lower(end)));
+            members.push(ClassMember::Range(to_upper(start), to_upper(end)));
+        }
     }
 
     fn parse_class_char(&mut self) -> char {
@@ -1248,6 +1333,9 @@ impl Regex {
         let flags = RegexFlags::from_str(flags_str);
         let mut parser = RegexParser::new(pattern, flags);
         let nodes = parser.parse();
+        if let Some(message) = parser.invalid {
+            return Err(alloc::format!("Invalid regular expression: /{pattern}/{flags_str}: {message}"));
+        }
         Ok(Regex {
             start: Start::of(&nodes, flags),
             nodes,

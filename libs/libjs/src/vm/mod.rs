@@ -1207,7 +1207,14 @@ impl Vm {
             return;
         }
         let window = self.globals.borrow().get("window");
-        if let JsValue::Object(window_obj) = window {
+        if let JsValue::Object(window_obj) = &window {
+            let setter = window_obj.borrow().properties.get(name).and_then(|p| p.setter.clone());
+            if let Some(setter) = setter {
+                let outer = core::mem::replace(&mut self.current_property_name, String::from(name).into());
+                self.call_value(&setter, &[value.clone()], window.clone());
+                self.current_property_name = outer;
+                return;
+            }
             window_obj
                 .borrow_mut()
                 .set(String::from(name), value.clone());

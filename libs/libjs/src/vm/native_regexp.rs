@@ -78,7 +78,8 @@ pub fn create_regexp_object(vm: &Vm, pattern: &str, flags: &str) -> JsValue {
         JsValue::Bool(regex.flags.multiline),
     );
     obj.set_hidden(String::from("dotAll"), JsValue::Bool(regex.flags.dot_all));
-    obj.set_hidden(String::from("unicode"), JsValue::Bool(regex.flags.unicode));
+    obj.set_hidden(String::from("unicode"), JsValue::Bool(regex.flags.unicode && !regex.flags.unicode_sets));
+    obj.set_hidden(String::from("unicodeSets"), JsValue::Bool(regex.flags.unicode_sets));
     obj.set_hidden(String::from("sticky"), JsValue::Bool(regex.flags.sticky));
 
     obj.collection = Some(Slot::Pattern(regex));

@@ -1306,14 +1306,10 @@ impl Vm {
                         if let Some(exc) = self.pending_exception.take() {
                             self.throw_from_call(exc);
                         } else {
-                            // Native binary views allocate their backing store in a
-                            // new object. Keep it as the derived constructor's receiver.
-                            use super::native_typed_array::{DATAVIEW_TAG, TYPED_ARRAY_TAG};
+                            // A constructor that returns an object of its own
+                            // provides the receiver of the derived class.
                             if let JsValue::Object(view) = &result {
-                                if matches!(
-                                    view.borrow().internal_tag.as_deref(),
-                                    Some(DATAVIEW_TAG | TYPED_ARRAY_TAG)
-                                ) {
+                                if !matches!(&this_val, JsValue::Object(this) if Rc::ptr_eq(this, view)) {
                                     view.borrow_mut().prototype =
                                         self.constructor_prototype_from_value(&new_target);
                                     if let Some(frame) = self.frames.last_mut() {

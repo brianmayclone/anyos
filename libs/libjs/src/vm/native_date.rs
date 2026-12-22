@@ -817,7 +817,7 @@ fn time_clip(ms: f64) -> f64 {
 }
 
 /// MakeDate of MakeDay and MakeTime. Components may be out of range.
-fn compute_epoch_ms(
+pub(super) fn compute_epoch_ms(
     year: f64,
     month: f64,
     day: f64,

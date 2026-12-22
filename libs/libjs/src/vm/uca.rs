@@ -171,6 +171,66 @@ pub fn compare_primary(a: &str, b: &str) -> core::cmp::Ordering {
     }
 }
 
+/// How far strings must differ for `Intl.Collator` to tell them apart.
+#[derive(Clone, Copy)]
+pub struct Strength {
+    pub accents: bool,
+    pub case: bool,
+    /// Compare runs of digits by their value.
+    pub numeric: bool,
+}
+
+/// Compare letters first, then accents, then case (lower case first).
+pub fn compare(a: &str, b: &str, strength: Strength) -> core::cmp::Ordering {
+    use core::cmp::Ordering;
+    let letters = if strength.numeric { compare_numeric(a, b) } else { compare_primary(a, b) };
+    letters
+        .then_with(|| if strength.accents { compare_accents(a, b) } else { Ordering::Equal })
+        .then_with(|| if strength.case { compare_case(a, b) } else { Ordering::Equal })
+}
+
+/// Split off the leading run of digits, or of anything else.
+fn split_run(text: &str) -> (&str, &str, bool) {
+    let digits = text.starts_with(|c: char| c.is_ascii_digit());
+    let end = text.find(|c: char| c.is_ascii_digit() != digits).unwrap_or(text.len());
+    (&text[..end], &text[end..], digits)
+}
+
+fn compare_numeric(mut a: &str, mut b: &str) -> core::cmp::Ordering {
+    while !a.is_empty() && !b.is_empty() {
+        let (left, rest_a, digits_a) = split_run(a);
+        let (right, rest_b, digits_b) = split_run(b);
+        let order = if digits_a && digits_b {
+            let (left, right) = (left.trim_start_matches('0'), right.trim_start_matches('0'));
+            left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+        } else {
+            compare_primary(left, right)
+        };
+        if order.is_ne() {
+            return order;
+        }
+        (a, b) = (rest_a, rest_b);
+    }
+    a.len().min(1).cmp(&b.len().min(1))
+}
+
+/// Case-folded characters with equal letters differ only in their accents.
+fn compare_accents(a: &str, b: &str) -> core::cmp::Ordering {
+    let folded = |text: &str| text.chars().flat_map(char::to_lowercase).collect::<alloc::string::String>();
+    let (a, b) = (folded(a), folded(b));
+    // Plain letters come before accented ones and expansions such as ß.
+    let mut pairs = a.chars().zip(b.chars()).skip_while(|(x, y)| x == y);
+    match pairs.next() {
+        Some((x, y)) => x.is_ascii().cmp(&y.is_ascii()).reverse().then_with(|| x.cmp(&y)),
+        None => a.len().cmp(&b.len()),
+    }
+}
+
+fn compare_case(a: &str, b: &str) -> core::cmp::Ordering {
+    a.chars().zip(b.chars()).find(|(x, y)| x != y)
+        .map_or(core::cmp::Ordering::Equal, |(x, y)| x.is_uppercase().cmp(&y.is_uppercase()))
+}
+
 /// Pull the next non-ignorable primary weight from `iter`. If a codepoint
 /// expands into two weights, the second is stashed into `extra` and
 /// returned by the next call.

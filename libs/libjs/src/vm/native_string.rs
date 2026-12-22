@@ -1276,8 +1276,8 @@ pub fn string_normalize(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// embedded Latin/Latin-1/Latin Extended-A table makes western text sort
 /// correctly even without an installed Unicode data file; if
 /// `/System/share/collation/uca.bin` is present at runtime the full BMP is
-/// covered. The optional `locales` and `options` arguments are accepted but
-/// not used (no locale tailorings).
+/// covered. Accents and case decide between otherwise equal strings. The
+/// options `sensitivity` and `numeric` apply; there are no locale tailorings.
 pub fn string_locale_compare(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = match this_string_checked(vm) {
         Some(s) => s,
@@ -1290,7 +1290,14 @@ pub fn string_locale_compare(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         },
         None => String::from("undefined"),
     };
-    let cmp = super::uca::compare_primary(&s, &that);
+    let options = args.get(2).cloned().unwrap_or(JsValue::Undefined);
+    let sensitivity = options.get_property("sensitivity").to_js_string();
+    let strength = super::uca::Strength {
+        accents: !matches!(sensitivity.as_str(), "base" | "case"),
+        case: !matches!(sensitivity.as_str(), "base" | "accent"),
+        numeric: options.get_property("numeric").to_boolean(),
+    };
+    let cmp = super::uca::compare(&s, &that, strength);
     JsValue::Number(match cmp {
         core::cmp::Ordering::Less => -1.0,
         core::cmp::Ordering::Equal => 0.0,
