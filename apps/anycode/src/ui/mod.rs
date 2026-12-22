@@ -33,3 +33,4 @@ pub mod toolbar;
 pub mod toolchain;
 pub mod unsaved_dialog;
 pub mod welcome_tab;
+pub mod workloads_dialog;

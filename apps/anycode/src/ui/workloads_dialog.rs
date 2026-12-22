@@ -1,0 +1,328 @@
+//! Choose groups of development tools, see their size and install them.
+use alloc::{format, string::String, vec::Vec};
+use anyos_std::i18n::{t, tf};
+use libanyui_client as ui;
+use ui::Widget;
+
+use crate::logic::{
+    assist,
+    installer::{self, Outcome},
+    workloads::{self, Failure, Size, Step, ALL},
+};
+
+const WIDTH: u32 = 560;
+const ROW: u32 = 64;
+const FOOTER: u32 = 112;
+
+#[derive(PartialEq)]
+enum Phase {
+    Choose,
+    /// The size for the choice is being looked up.
+    Measure,
+    Install,
+}
+
+struct Row {
+    check: ui::Checkbox,
+    state: ui::Label,
+}
+
+struct Dialog {
+    window: u32,
+    rows: Vec<Row>,
+    status: ui::Label,
+    progress: ui::ProgressBar,
+    cancel: ui::Button,
+    install: ui::Button,
+}
+
+// The job goes on when the window is closed, so it is kept separately.
+struct State {
+    dialog: Option<Dialog>,
+    phase: Phase,
+    chosen: Vec<usize>,
+    changed: bool,
+    size: Option<Size>,
+    timer: u32,
+}
+
+static mut STATE: State = State {
+    dialog: None,
+    phase: Phase::Choose,
+    chosen: Vec::new(),
+    changed: false,
+    size: None,
+    timer: 0,
+};
+
+fn state() -> &'static mut State {
+    unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
+}
+
+pub fn show() {
+    let s = state();
+    if let Some(dialog) = &s.dialog {
+        ui::Control::from_id(dialog.window).focus();
+        return;
+    }
+    let tc = ui::theme::colors();
+    let height = 58 + ALL.len() as u32 * ROW + FOOTER;
+    let win = ui::Window::new(t("Install Tools"), -1, -1, WIDTH, height);
+    let id = win.id();
+    let content = ui::View::new();
+    content.set_dock(ui::DOCK_FILL);
+    content.set_color(tc.editor_bg);
+    win.add(&content);
+
+    let intro = ui::Label::new(t("The tools are installed in the Linux environment of anyOS."));
+    intro.set_position(24, 20);
+    intro.set_size(WIDTH - 48, 18);
+    intro.set_text_color(tc.text_secondary);
+    content.add(&intro);
+
+    let mut rows = Vec::new();
+    for (index, workload) in ALL.iter().enumerate() {
+        let y = 50 + index as i32 * ROW as i32;
+        let check = ui::Checkbox::new("");
+        check.set_position(24, y + 20);
+        check.set_size(24, 24);
+        check.set_tooltip(t(workload.title));
+        content.add(&check);
+        if let Some(icon) =
+            ui::Icon::system(workload.icon, ui::IconType::Outline, tc.accent, 26)
+        {
+            let image = icon.into_image_view(26, 26);
+            image.set_position(60, y + 19);
+            content.add(&image);
+        }
+        let title = ui::Label::new(t(workload.title));
+        title.set_position(102, y + 12);
+        title.set_size(300, 20);
+        title.set_font_size(15);
+        title.set_text_color(tc.text);
+        content.add(&title);
+        let detail = ui::Label::new(t(workload.detail));
+        detail.set_position(102, y + 34);
+        detail.set_size(330, 18);
+        detail.set_font_size(12);
+        detail.set_text_color(tc.text_secondary);
+        content.add(&detail);
+        let state = ui::Label::new("");
+        state.set_position(WIDTH as i32 - 134, y + 23);
+        state.set_size(110, 18);
+        state.set_font_size(12);
+        state.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        state.set_text_color(tc.text_secondary);
+        content.add(&state);
+        check.on_checked_changed(move |e| choose(index, e.checked));
+        rows.push(Row { check, state });
+    }
+
+    let foot = height as i32 - FOOTER as i32;
+    let status = ui::Label::new("");
+    status.set_position(24, foot + 10);
+    status.set_size(WIDTH - 48, 18);
+    status.set_text_color(tc.text_secondary);
+    content.add(&status);
+    let progress = ui::ProgressBar::new(0);
+    progress.set_position(24, foot + 36);
+    progress.set_size(WIDTH - 48, 6);
+    progress.set_visible(false);
+    content.add(&progress);
+
+    let button = |text: &str, x: i32, color: u32| {
+        let b = ui::Button::new(text);
+        b.set_position(x, foot + 60);
+        b.set_size(116, 32);
+        b.set_color(color);
+        content.add(&b);
+        b
+    };
+    let cancel = button(t("Close"), WIDTH as i32 - 24 - 116 - 10 - 116, tc.control_bg);
+    let install = button(t("Install"), WIDTH as i32 - 24 - 116, tc.accent);
+    cancel.on_click(move |_| {
+        if state().phase != Phase::Install {
+            ui::Window::from_id(id).destroy();
+            closed();
+        } else if installer::can_cancel() {
+            installer::cancel();
+        }
+    });
+    install.on_click(|_| begin());
+    win.on_close(|_| closed());
+    win.on_key_down(move |e| {
+        if e.keycode == ui::KEY_ESCAPE {
+            ui::Window::from_id(id).destroy();
+            closed();
+        }
+    });
+
+    s.dialog = Some(Dialog { window: id, rows, status, progress, cancel, install });
+    if s.phase != Phase::Install {
+        s.chosen.clear();
+        s.size = None;
+        s.changed = false;
+    }
+    refresh("");
+    if s.phase == Phase::Install {
+        tick();
+    }
+}
+
+fn closed() {
+    state().dialog = None;
+}
+
+fn choose(index: usize, checked: bool) {
+    let s = state();
+    if s.phase == Phase::Install {
+        return;
+    }
+    s.chosen.retain(|&i| i != index);
+    if checked {
+        s.chosen.push(index);
+        s.chosen.sort_unstable();
+    }
+    s.changed = true;
+    s.size = None;
+    watch();
+    tick();
+}
+
+fn watch() {
+    let s = state();
+    if s.timer == 0 {
+        s.timer = ui::set_timer(120, tick);
+    }
+}
+
+fn begin() {
+    let s = state();
+    let needs = workloads::needs(&s.chosen);
+    if s.phase != Phase::Choose || needs.is_empty() {
+        return;
+    }
+    // Language servers are Linux programs and would block the installation.
+    assist::stop();
+    if installer::start(&needs, true) {
+        s.phase = Phase::Install;
+        s.changed = false;
+        watch();
+        refresh("");
+        tick();
+    } else {
+        assist::restart();
+        refresh(t("The installation could not be started."));
+    }
+}
+
+fn tick() {
+    let s = state();
+    if let Some(outcome) = installer::outcome() {
+        s.phase = Phase::Choose;
+        match outcome {
+            Outcome::Planned(size) => {
+                if !s.changed {
+                    s.size = size;
+                    refresh(&size_text(size));
+                }
+            }
+            Outcome::Installed => finished(t("The tools are ready."), true),
+            Outcome::Failed(reason, detail) => finished(&failure_text(reason, &detail), false),
+        }
+    }
+    if s.phase == Phase::Choose && s.changed {
+        s.changed = false;
+        let needs = workloads::needs(&s.chosen);
+        if needs.is_empty() {
+            refresh("");
+        } else if installer::start(&needs, false) {
+            s.phase = Phase::Measure;
+            refresh(t("Looking up the size..."));
+        } else {
+            refresh(&size_text(None));
+        }
+    }
+    if s.phase == Phase::Install {
+        show_progress();
+    } else if s.phase == Phase::Choose && !installer::busy() && s.timer != 0 {
+        ui::kill_timer(s.timer);
+        s.timer = 0;
+    }
+}
+
+fn show_progress() {
+    let (step, percent) = installer::state();
+    let text = match step {
+        _ if installer::blocked() => t("Please close other Linux programs to continue."),
+        Step::Prepare => t("Preparing..."),
+        Step::Download => t("Downloading..."),
+        Step::Install => t("Installing..."),
+    };
+    crate::app().status.set_analysis_status(&format!("{text} {percent} %"));
+    if let Some(d) = &state().dialog {
+        d.status.set_text(text);
+        d.progress.set_state(percent);
+        d.cancel.set_enabled(installer::can_cancel());
+    }
+}
+
+fn finished(message: &str, installed: bool) {
+    let s = state();
+    s.size = None;
+    if installed {
+        s.chosen.clear();
+        super::toolchain::refresh();
+    }
+    assist::restart();
+    crate::app().status.set_analysis_status(message);
+    refresh(message);
+}
+
+fn size_text(size: Option<Size>) -> String {
+    match size {
+        Some(size) => tf(
+            "Download {}, {} on disk",
+            &[&workloads::readable(size.download), &workloads::readable(size.disk)],
+        ),
+        None => String::from(t("The size is not known without a package list.")),
+    }
+}
+
+fn failure_text(reason: Failure, detail: &str) -> String {
+    let text = match reason {
+        Failure::Cancelled => t("Cancelled. Nothing was changed."),
+        Failure::NotApproved => t("The installation was not approved."),
+        Failure::NoSpace => t("There is not enough space on the disk."),
+        Failure::InUse => t("Other Linux programs are still running. Please close them and try again."),
+        Failure::Names => t("These tools need a system disk that distinguishes upper and lower case."),
+        Failure::Network => t("The download failed. Please check the network connection."),
+        Failure::Failed => t("The installation failed."),
+    };
+    // Known reasons have their own text, others are named by lxe.
+    if reason == Failure::Failed && !detail.is_empty() {
+        let detail = detail.split_once(": ").map_or(detail, |d| d.1);
+        return format!("{text} {detail}.");
+    }
+    String::from(text)
+}
+
+/// Brings all controls in line with the state.
+fn refresh(message: &str) {
+    let s = state();
+    let Some(d) = &s.dialog else {
+        return;
+    };
+    let installing = s.phase == Phase::Install;
+    for (index, row) in d.rows.iter().enumerate() {
+        let installed = ALL[index].installed();
+        row.state.set_text(if installed { t("Installed") } else { "" });
+        row.check.set_state((installed || s.chosen.contains(&index)) as u32);
+        row.check.set_enabled(!installed && !installing);
+    }
+    d.status.set_text(message);
+    d.progress.set_visible(installing);
+    d.cancel.set_text(t(if installing { "Cancel" } else { "Close" }));
+    d.cancel.set_enabled(true);
+    d.install.set_enabled(s.phase == Phase::Choose && !s.chosen.is_empty());
+}

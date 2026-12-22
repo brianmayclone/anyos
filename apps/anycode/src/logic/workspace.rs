@@ -166,6 +166,17 @@ pub fn linux_command(root: &str, program: &str, args: &str) -> Option<String> {
     ))
 }
 
+/// Cargo from the toolchain in `folder`, which is not in the search path.
+pub fn cargo_command(root: &str, folder: &str, args: &str) -> Option<String> {
+    let dir = relative(root, LINUX)?;
+    if dir.contains(' ') {
+        return None;
+    }
+    limited(format!(
+        "run --user /usr/bin/env -C {dir} PATH={folder}/bin:/usr/bin:/bin cargo {args}"
+    ))
+}
+
 pub fn dotnet_command(root: &str, project: &str, run: bool) -> Option<String> {
     let dir = relative(root, WINDOWS)?;
     if !valid_target(project) || (run && !project.to_ascii_lowercase().ends_with(".csproj")) {
@@ -352,6 +363,11 @@ Project("{abc}") = "Bin", "bin\bin.vcxproj", "{id}""#;
             linux_command(&format!("{LINUX}/home/src"), "cargo", "build").unwrap(),
             "run --user /usr/bin/env -C /home/src /usr/bin/cargo build"
         );
+        assert_eq!(
+            cargo_command(&format!("{LINUX}/home/src"), "/opt/rust", "build").unwrap(),
+            "run --user /usr/bin/env -C /home/src PATH=/opt/rust/bin:/usr/bin:/bin cargo build"
+        );
+        assert!(cargo_command(&format!("{LINUX}/a b"), "/opt/rust", "build").is_none());
     }
     #[test]
     fn windows_paths() {

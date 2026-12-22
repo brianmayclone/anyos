@@ -380,6 +380,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         63 => find_references(),
         64 => assist::request_rename(),
         65 => format_document(),
+        66 => crate::ui::workloads_dialog::show(),
         57 => commands::ai_settings(),
         _ => {}
     });
@@ -1160,6 +1161,7 @@ fn execute_palette_command(cmd_id: u32) {
         143 => commands::rebuild_symbol_index(),
         160 => commands::open_settings(),
         161 => commands::ai_settings(),
+        176 => crate::ui::workloads_dialog::show(),
         199 => commands::about(),
         _ => {}
     }

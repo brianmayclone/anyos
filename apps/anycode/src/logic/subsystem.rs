@@ -1,5 +1,6 @@
 //! Toolchain probes are read-only and use the same locations as launch.
 use super::{
+    language_server::RUST,
     project::{Project, ProjectType},
     tasks::{Task, TaskCategory},
     workspace::*,
@@ -16,6 +17,17 @@ pub fn linux(tool: &str) -> bool {
         && file(&format!("{LINUX}/usr/local/bin/lxe-user"))
         && file(&format!("{LINUX}/usr/bin/env"))
         && file(&format!("{LINUX}/usr/bin/{tool}"))
+}
+
+/// A Rust compiler with Cargo, from anyCode's tool setup or from Debian.
+pub fn rust() -> bool {
+    own_rust() || (linux("cargo") && linux("rustc"))
+}
+
+fn own_rust() -> bool {
+    ["cargo", "rustc"]
+        .iter()
+        .all(|tool| file(&format!("{LINUX}{RUST}/bin/{tool}")))
 }
 
 pub fn missing_sdk() -> Option<&'static str> {
@@ -75,7 +87,12 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         return Some("LXE needs a short project path without spaces.");
     }
     let mut add = |category, label: &str, program: &str, arguments: &str| {
-        if let Some(args) = linux_command(root, program, arguments) {
+        let command = if program == "cargo" && own_rust() {
+            cargo_command(root, RUST, arguments)
+        } else {
+            linux_command(root, program, arguments)
+        };
+        if let Some(args) = command {
             let mut task = Task::new(
                 &format!("{label} · LXE"),
                 category,
@@ -88,14 +105,14 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         }
     };
     let missing = match project.project_type {
-        ProjectType::Cargo if linux("cargo") && linux("rustc") => {
+        ProjectType::Cargo if rust() => {
             add(Build, "Build", "cargo", "build");
             add(Run, "Run", "cargo", "run");
             add(Test, "Test", "cargo", "test");
             add(Check, "Check", "cargo", "check");
             None
         }
-        ProjectType::Cargo => Some("Install cargo and rustc in LXE to build."),
+        ProjectType::Cargo => Some("Rust is missing. Choose Build > Install Tools."),
         ProjectType::CMake if linux("cmake") && linux("make") => {
             if !file(&path::join(root, "build/CMakeCache.txt")) {
                 add(Build, "Configure", "cmake", "-S . -B build");
@@ -103,7 +120,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             add(Build, "Build", "cmake", "--build build");
             None
         }
-        ProjectType::CMake => Some("Install cmake and make in LXE."),
+        ProjectType::CMake => Some("CMake is missing. Choose Build > Install Tools."),
         ProjectType::Make if linux("make") => {
             add(Build, "Build", "make", "");
             if project
@@ -115,7 +132,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             }
             None
         }
-        ProjectType::Make => Some("Install make in LXE."),
+        ProjectType::Make => Some("Make is missing. Choose Build > Install Tools."),
         ProjectType::NodeJS if linux("node") => {
             if linux("npm") {
                 for (key, category) in [
@@ -134,12 +151,12 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             }
             Some("Check npm in LXE and package.json scripts.")
         }
-        ProjectType::NodeJS => Some("Install nodejs and npm in LXE."),
+        ProjectType::NodeJS => Some("Node.js is missing. Choose Build > Install Tools."),
         _ => {
             for (file_name, compiler) in [("main.cpp", "g++"), ("main.c", "gcc")] {
                 if file(&path::join(root, file_name)) && linux(compiler) {
                     if !libc_dev() {
-                        return Some("Install libc6-dev or build-essential in LXE.");
+                        return Some("The C headers are missing. Choose Build > Install Tools.");
                     }
                     add(
                         Build,

@@ -264,6 +264,23 @@ pub fn save_all() {
     }
 }
 
+/// Tools read from disk. Files without a name yet are not part of the
+/// project. False when a change could not be written.
+fn save_project_files() -> bool {
+    let s = app();
+    let mut saved = true;
+    for index in 0..s.file_mgr.count() {
+        let changed = |f: &super::file_manager::OpenFileData| f.modified && !f.is_untitled;
+        if changed(&s.file_mgr.files[index]) {
+            save_index(s, index);
+            saved &= !changed(&s.file_mgr.files[index]);
+        }
+    }
+    s.editor_view
+        .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+    saved
+}
+
 pub fn build() {
     let s = app();
     if s.current_project.is_none() {
@@ -2670,6 +2687,7 @@ fn save_index(s: &mut AppState, index: usize) {
         s.file_mgr.files[index].is_untitled = false;
         s.file_mgr.files[index].path = path;
         s.file_mgr.mark_saved(index);
+        super::assist::saved(index);
     } else {
         s.status.set_analysis_status("Unable to save file");
     }
@@ -3517,9 +3535,10 @@ pub fn execute_task(task_idx: usize) {
 
 fn execute_task_direct(task: &tasks::Task) {
     let s = app();
-    if s.build_process.is_some() {
+    if s.build_process.is_some() || !save_project_files() {
         return;
     }
+    super::assist::allow_project_code();
     s.output.clear();
     s.diagnostics.clear();
     s.build_output_buffer.clear();
@@ -4119,13 +4138,16 @@ pub fn refresh_symbols() {
 pub fn refresh_editor_diagnostics() {
     let s = app();
     let project_root = s.current_project.as_ref().map(|p| p.root.as_str());
+    // Drawn in this order. An error must not hide under a hint.
+    let mut ordered: Vec<_> = s.diagnostics.diagnostics.iter().collect();
+    ordered.sort_by_key(|d| core::cmp::Reverse(severity_to_editor(d.severity)));
     for (idx, file) in s.file_mgr.files.iter().enumerate() {
         let editor = match s.editor_view.editor_widget(idx) {
             Some(editor) => editor,
             None => continue,
         };
         editor.clear_diagnostics();
-        for diag in &s.diagnostics.diagnostics {
+        for diag in &ordered {
             if !diag.has_location()
                 || !diagnostic_matches_file(&diag.file_path, &file.path, project_root)
             {

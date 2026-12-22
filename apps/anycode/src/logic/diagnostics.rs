@@ -86,6 +86,36 @@ impl DiagnosticSet {
             .retain(|d| d.source != source || d.file_path != file_path);
     }
 
+    /// A language server knows an open file better than an earlier build.
+    pub fn replace_file(&mut self, file_path: &str) {
+        self.diagnostics.retain(|d| d.file_path != file_path);
+    }
+
+    /// Compilers name files relative to the project or as LXE sees them.
+    pub fn resolve_paths(&mut self, root: &str, exists: impl Fn(&str) -> bool) {
+        for d in self.diagnostics.iter_mut().filter(|d| !d.file_path.is_empty()) {
+            let linux = d.file_path.starts_with('/');
+            let base = if linux { super::workspace::LINUX } else { root };
+            let relative = d.file_path.trim_start_matches("./").trim_start_matches('/');
+            let full = format!("{}/{}", base.trim_end_matches('/'), relative);
+            if !(linux && d.file_path.starts_with(base)) && exists(&full) {
+                d.file_path = full;
+            }
+        }
+    }
+
+    /// Cargo's closing line says nothing new next to the errors themselves.
+    fn drop_closing_lines(&mut self) {
+        let located = |d: &Diagnostic| d.severity == Severity::Error && d.has_location();
+        if self.diagnostics.iter().any(located) {
+            self.diagnostics.retain(|d| {
+                d.has_location()
+                    || !(d.message.starts_with("could not compile")
+                        || d.message.starts_with("aborting due to"))
+            });
+        }
+    }
+
     pub fn append_many(&mut self, mut diagnostics: Vec<Diagnostic>) {
         self.diagnostics.append(&mut diagnostics);
         self.deduplicate();
@@ -159,6 +189,7 @@ impl DiagnosticSet {
                 }
             }
         }
+        self.drop_closing_lines();
         self.deduplicate();
     }
 

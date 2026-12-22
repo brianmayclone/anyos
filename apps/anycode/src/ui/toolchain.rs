@@ -9,6 +9,19 @@ pub fn build() -> ui::ScrollView {
     let list = ui::ScrollView::new();
     list.set_dock(ui::DOCK_FILL);
     list.set_color(tc.sidebar_bg);
+    fill(&list);
+    list
+}
+
+/// Looks at the installed tools again.
+pub fn refresh() {
+    let list = &crate::app().tools;
+    list.clear();
+    fill(list);
+}
+
+fn fill(list: &ui::ScrollView) {
+    let tc = ui::theme::colors();
     let body = ui::View::new();
     body.set_dock(ui::DOCK_TOP);
     body.set_color(tc.sidebar_bg);
@@ -72,13 +85,17 @@ pub fn build() -> ui::ScrollView {
         ("Node.js", "node"),
         ("npm", "npm"),
     ] {
-        groups[1].1.push((name, binary, subsystem::linux(binary)));
+        let available = match binary {
+            "rustc" | "cargo" => subsystem::rust(),
+            _ => subsystem::linux(binary),
+        };
+        groups[1].1.push((name, binary, available));
     }
     groups[1].1.insert(
         2,
         (
             "C headers & runtime",
-            "Install libc6-dev or build-essential in LXE.",
+            "The C headers are missing. Choose Build > Install Tools.",
             subsystem::libc_dev(),
         ),
     );
@@ -153,7 +170,14 @@ pub fn build() -> ui::ScrollView {
             });
         }
     }
-    list
+    let install = super::welcome_tab::action("download", tc.accent, t("Install Tools..."), "");
+    install.set_margin(3, 10, 3, 4);
+    install.on_click_raw(show_workloads, 0);
+    body.add(&install);
+}
+
+extern "C" fn show_workloads(_: u32, _: u32, _: u64) {
+    super::workloads_dialog::show();
 }
 
 extern "C" fn show_settings(_: u32, _: u32, _: u64) {

@@ -29,6 +29,8 @@ pub struct Assist {
     hovered: Option<(u32, u32)>,
     hover_asked: bool,
     progress: Vec<(Kind, String)>,
+    /// When a server last reported progress, in milliseconds.
+    progress_at: u32,
 }
 
 impl Assist {
@@ -42,6 +44,7 @@ impl Assist {
             hovered: None,
             hover_asked: false,
             progress: Vec::new(),
+            progress_at: 0,
         }
     }
 }
@@ -64,6 +67,8 @@ pub fn editor_text(index: usize) -> Option<String> {
     }
 }
 
+const PROGRESS_LIMIT: u32 = 20_000;
+
 /// Called when a file was opened, changed or its tab selected. Returns whether
 /// a language server takes care of it.
 pub fn attend(index: usize) -> bool {
@@ -72,7 +77,10 @@ pub fn attend(index: usize) -> bool {
     else {
         return false;
     };
-    if file.is_untitled || !s.assist.servers.ensure(&project.root, &file.path) {
+    if file.is_untitled
+        || super::installer::installing()
+        || !s.assist.servers.ensure(&project.root, &file.path)
+    {
         return false;
     }
     s.assist.calm = 0;
@@ -111,6 +119,32 @@ pub fn restart() {
         app()
             .status
             .set_analysis_status(t("No language server for this file"));
+    }
+}
+
+/// The user built or ran the project. From now on the Rust server may also
+/// run its build scripts and macros, which it needs for complete results.
+pub fn allow_project_code() {
+    let s = app();
+    let cargo = s
+        .current_project
+        .as_ref()
+        .filter(|p| p.project_type == super::project::ProjectType::Cargo);
+    if cargo.is_some_and(|p| s.assist.servers.allow(&p.root)) {
+        let active = s.file_mgr.active;
+        attend(active);
+    }
+}
+
+/// Servers check a saved file more thoroughly than while typing.
+pub fn saved(index: usize) {
+    synchronize();
+    let s = app();
+    let path = s.file_mgr.files[index].path.clone();
+    if let Some(server) = s.assist.servers.ready(&path) {
+        server.client.saved(&path);
+        server.flush();
+        start_timer(30);
     }
 }
 
@@ -163,6 +197,12 @@ fn tick() {
         let active = s.file_mgr.active;
         attend(active);
     }
+    // rust-analyzer drops a running check without a word when it reloads.
+    let age = anyos_std::sys::uptime_ms().wrapping_sub(s.assist.progress_at);
+    if !s.assist.progress.is_empty() && age > PROGRESS_LIMIT {
+        s.assist.progress.clear();
+        s.status.set_analysis_status("");
+    }
     synchronize();
     quick_info();
     if !s.assist.servers.active() {
@@ -194,6 +234,7 @@ fn handle(kind: Kind, event: Event) {
             } else {
                 s.status.set_analysis_status(&text);
                 s.assist.progress.push((kind, text));
+                s.assist.progress_at = anyos_std::sys::uptime_ms();
             }
         }
         Event::Problems { path, problems } => show_problems(kind, path, problems),
@@ -270,10 +311,11 @@ fn current(context: &Context) -> Option<&'static anyui::TextEditor> {
 
 fn show_problems(kind: Kind, file: String, problems: Vec<lsp::Problem>) {
     let s = app();
-    s.diagnostics.remove_source_for_file(kind.name(), &file);
-    // The own quick check is only a stand-in.
-    s.diagnostics
-        .remove_source_for_file(super::live_analysis::LIVE_SOURCE, &file);
+    if s.file_mgr.files.iter().any(|f| f.path == file) {
+        s.diagnostics.replace_file(&file);
+    } else {
+        s.diagnostics.remove_source_for_file(kind.name(), &file);
+    }
     for p in &problems {
         s.diagnostics.diagnostics.push(diagnostics::Diagnostic {
             severity: match p.severity {

@@ -43,7 +43,7 @@ impl StatusBar {
             encoding: item("UTF-8", 44, ui::DOCK_RIGHT, tc.text_secondary),
             language: item("", 90, ui::DOCK_RIGHT, tc.text_secondary),
             file: item("", 126, ui::DOCK_LEFT, tc.text),
-            problems: item("", 120, ui::DOCK_LEFT, tc.warning),
+            problems: item("", 170, ui::DOCK_LEFT, tc.text_secondary),
             branch: item("", 104, ui::DOCK_LEFT, tc.accent),
             project: item("", 132, ui::DOCK_LEFT, tc.text_secondary),
             analysis: item("", 120, ui::DOCK_FILL, tc.text_secondary),
@@ -98,7 +98,7 @@ impl StatusBar {
         self.problems.set_visible(errors + warnings > 0);
         if errors + warnings > 0 {
             self.problems
-                .set_text(&anyos_std::i18n::tf("{} errors  {} warnings", &[&(errors), &(warnings)]));
+                .set_text(&anyos_std::i18n::tf("Errors: {}   Warnings: {}", &[&errors, &warnings]));
         }
     }
     pub fn analysis_status(&self) -> String {

@@ -156,6 +156,7 @@ impl CommandPalette {
             (173, "Rename...", "Code", "F2"),
             (174, "Format Document", "Code", ""),
             (175, "Restart Language Server", "Code", ""),
+            (176, "Install Tools...", "Build", ""),
             (141, "Configuration: Debug", "Build", ""),
             (142, "Configuration: Release", "Build", ""),
             (144, "Debug: Start Debugging", "Debug", ""),
@@ -317,6 +318,10 @@ impl CommandPalette {
                     self.filtered.push(i);
                 }
             }
+        }
+        // Enter runs the best match without reaching for the list.
+        if !self.filtered.is_empty() {
+            self.list.set_selected(0);
         }
     }
 

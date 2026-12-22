@@ -8,7 +8,7 @@ use super::{language, language::LanguageId, workspace};
 use crate::util::path;
 
 /// Where anyCode puts the official Rust toolchain inside LXE.
-pub const RUST: &str = "/opt/anycode/rust";
+pub const RUST: &str = "/opt/rust";
 const READ_LIMIT: usize = 1024 * 1024;
 const RESTARTS: u32 = 3;
 const MAX_SOURCES: usize = 1500;
@@ -46,7 +46,14 @@ impl Kind {
             Self::Clangd => exists("/usr/bin/clangd")
                 .then(|| String::from("/usr/bin/clangd --log=error --background-index")),
             Self::RustAnalyzer => exists(&format!("{RUST}/bin/rust-analyzer"))
-                .then(|| format!("PATH={RUST}/bin:/usr/bin:/bin {RUST}/bin/rust-analyzer")),
+                .then(|| {
+                    // A project's Cargo settings may name programs to run in
+                    // place of the compiler. These variables win over them.
+                    format!(
+                        "PATH={RUST}/bin:/usr/bin:/bin RUSTC={RUST}/bin/rustc RUSTC_WRAPPER= \
+                         RUSTC_WORKSPACE_WRAPPER= {RUST}/bin/rust-analyzer"
+                    )
+                }),
             Self::Python => exists("/usr/bin/pylsp").then(|| String::from("/usr/bin/pylsp")),
         }
     }
@@ -62,10 +69,30 @@ fn language_id(file: &str) -> &'static str {
     }
 }
 
+/// Build scripts, macros and checks run code of the project. Opening a folder
+/// must not do that. The separate folder keeps builds from waiting.
+fn rust_options(allowed: bool) -> Value {
+    let enable = || lsp::object(&[("enable", Value::Bool(allowed))]);
+    lsp::object(&[
+        (
+            "cargo",
+            lsp::object(&[
+                ("buildScripts", enable()),
+                ("targetDir", Value::Bool(true)),
+            ]),
+        ),
+        ("procMacro", enable()),
+        ("checkOnSave", Value::Bool(allowed)),
+    ])
+}
+
 /// Without a compilation database clangd only knows open files. Renaming
 /// would then miss the others. The sources are listed for it. This runs
 /// nothing from the project.
-fn options(kind: Kind, root: &str) -> Value {
+fn options(kind: Kind, root: &str, allowed: bool) -> Value {
+    if kind == Kind::RustAnalyzer {
+        return rust_options(allowed);
+    }
     let database = |dir: &str| path::exists(&path::join(dir, "compile_commands.json"));
     if kind != Kind::Clangd || database(root) || database(&path::join(root, "build")) {
         return Value::Null;
@@ -133,7 +160,7 @@ pub struct Server {
 }
 
 impl Server {
-    fn start(kind: Kind, root: &str) -> Option<Self> {
+    fn start(kind: Kind, root: &str, allowed: bool) -> Option<Self> {
         let directory = workspace::relative(root, workspace::LINUX)?;
         if directory.contains(' ') || !path::exists("/System/bin/lxe") {
             return None;
@@ -164,7 +191,7 @@ impl Server {
             workspace::LINUX,
             root,
             language_id,
-            options(kind, root),
+            options(kind, root, allowed),
         );
         Some(Self {
             kind,
@@ -227,6 +254,8 @@ pub struct Servers {
     root: String,
     running: Vec<Server>,
     crashes: Vec<(Kind, u32)>,
+    /// Projects the user has built or run since anyCode was started.
+    allowed: Vec<String>,
 }
 
 impl Servers {
@@ -261,13 +290,26 @@ impl Servers {
         {
             return false;
         }
-        match Server::start(kind, root) {
+        match Server::start(kind, root, self.allowed.iter().any(|r| r == root)) {
             Some(server) => {
                 self.running.push(server);
                 true
             }
             None => false,
         }
+    }
+
+    /// True when the Rust server was stopped to start again with more rights.
+    pub fn allow(&mut self, root: &str) -> bool {
+        if self.allowed.iter().any(|r| r == root) {
+            return false;
+        }
+        self.allowed.push(String::from(root));
+        let running = self.running.iter().position(|s| s.kind == Kind::RustAnalyzer);
+        if let Some(i) = running {
+            self.running.remove(i).close();
+        }
+        running.is_some()
     }
 
     /// The installed tools changed or the user asked for a new start.

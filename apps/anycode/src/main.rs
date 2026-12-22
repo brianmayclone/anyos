@@ -399,6 +399,8 @@ fn build_and_run(
         .item(36, t("Run Configurations..."), 0)
         .item(37, t("Manage Packages..."), 0)
         .item(38, t("Project Properties..."), 0)
+        .separator()
+        .item(66, t("Install Tools..."), 0)
         .end_menu()
         .menu(t("AI"))
         .item(50, t("AI Assistant"), 0)
@@ -568,6 +570,9 @@ fn poll_build_output() {
 
             // Parse diagnostics
             s.diagnostics.parse_output(&s.build_output_buffer);
+            if let Some(project) = s.current_project.as_ref() {
+                s.diagnostics.resolve_paths(&project.root, path::exists);
+            }
             s.problems_panel.update(&s.diagnostics);
             logic::commands::refresh_editor_diagnostics();
 

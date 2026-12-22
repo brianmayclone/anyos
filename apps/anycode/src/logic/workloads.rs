@@ -1,0 +1,230 @@
+//! Groups of development tools which anyCode installs in LXE after asking.
+use alloc::{format, string::String, vec::Vec};
+
+use super::{language_server::RUST, workspace::LINUX};
+use crate::util::path;
+
+/// The kernel takes 256 bytes of arguments.
+const MAX_ARGS: usize = 250;
+
+pub struct Workload {
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub icon: &'static str,
+    /// Debian package and a file which shows that it is installed.
+    packages: &'static [(&'static str, &'static str)],
+    rust: bool,
+}
+
+pub const ALL: &[Workload] = &[
+    Workload {
+        title: "C and C++",
+        detail: "Compiler, CMake, debugger and code assistance",
+        icon: "code",
+        packages: &[
+            ("gcc", "/usr/bin/gcc"),
+            ("g++", "/usr/bin/g++"),
+            ("libc6-dev", "/usr/include/stdio.h"),
+            ("make", "/usr/bin/make"),
+            ("cmake", "/usr/bin/cmake"),
+            ("gdb", "/usr/bin/gdb"),
+            ("clangd", "/usr/bin/clangd"),
+        ],
+        rust: false,
+    },
+    Workload {
+        title: "Rust",
+        detail: "Compiler, Cargo and code assistance",
+        icon: "settings",
+        packages: &[
+            ("gcc", "/usr/bin/gcc"),
+            ("libc6-dev", "/usr/include/stdio.h"),
+        ],
+        rust: true,
+    },
+    Workload {
+        title: "Node.js",
+        detail: "JavaScript runtime and package manager",
+        icon: "hexagon",
+        packages: &[("nodejs", "/usr/bin/node"), ("npm", "/usr/bin/npm")],
+        rust: false,
+    },
+];
+
+fn present(file: &str) -> bool {
+    path::exists(&format!("{LINUX}{file}"))
+}
+
+fn rust_present() -> bool {
+    ["rustc", "cargo", "rust-analyzer"]
+        .iter()
+        .all(|tool| present(&format!("{RUST}/bin/{tool}")))
+}
+
+impl Workload {
+    pub fn installed(&self) -> bool {
+        self.packages.iter().all(|(_, file)| present(file)) && (!self.rust || rust_present())
+    }
+}
+
+/// What has to be installed for a choice of workloads.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Needs {
+    pub packages: Vec<&'static str>,
+    pub rust: bool,
+}
+
+pub fn needs(chosen: &[usize]) -> Needs {
+    collect(chosen, |file| present(file), rust_present())
+}
+
+fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, rust: bool) -> Needs {
+    let mut needs = Needs::default();
+    for workload in chosen.iter().filter_map(|&i| ALL.get(i)) {
+        for (package, file) in workload.packages {
+            if !present(file) && !needs.packages.contains(package) {
+                needs.packages.push(package);
+            }
+        }
+        needs.rust |= workload.rust && !rust;
+    }
+    needs
+}
+
+impl Needs {
+    pub fn is_empty(&self) -> bool {
+        self.packages.is_empty() && !self.rust
+    }
+
+    pub fn commands(&self, verb: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.packages.is_empty() {
+            let yes = if verb == "install" { " -y" } else { "" };
+            out.push(format!(
+                "lxe --progress apt {verb}{yes} {}",
+                self.packages.join(" ")
+            ));
+        }
+        if self.rust {
+            out.push(format!("lxe --progress toolchain {verb} rust"));
+        }
+        debug_assert!(out.iter().all(|c| c.len() <= MAX_ARGS));
+        out
+    }
+}
+
+/// Sizes in bytes. None if the package list is not available offline.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Size {
+    pub download: u64,
+    pub disk: u64,
+}
+
+/// "LXE-PLAN <packages> <download> <cached> <installed>"
+pub fn plan(line: &str) -> Option<Size> {
+    let mut fields = line.strip_prefix("LXE-PLAN ")?.split_ascii_whitespace();
+    let _packages: u32 = fields.next()?.parse().ok()?;
+    let download = fields.next()?.parse().ok()?;
+    let _cached: u64 = fields.next()?.parse().ok()?;
+    let disk = fields.next()?.parse().ok()?;
+    fields.next().is_none().then_some(Size { download, disk })
+}
+
+pub fn readable(bytes: u64) -> String {
+    const MB: u64 = 1_000_000;
+    if bytes >= 1000 * MB {
+        format!("{}.{} GB", bytes / (1000 * MB), bytes / (100 * MB) % 10)
+    } else {
+        format!("{} MB", bytes.div_ceil(MB))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    Prepare,
+    Download,
+    Install,
+}
+
+/// "LXE-PROGRESS <phase> <done> <total>"
+pub fn progress(line: &str) -> Option<(Step, u32)> {
+    let mut fields = line.strip_prefix("LXE-PROGRESS ")?.split_ascii_whitespace();
+    let phase = fields.next()?;
+    let done: u64 = fields.next()?.parse().ok()?;
+    let total: u64 = fields.next()?.parse().ok()?;
+    let share = |from: u64, width: u64| match total {
+        0 => from as u32,
+        _ => (from + done.min(total) * width / total) as u32,
+    };
+    match phase {
+        "resolve" => Some((Step::Prepare, 0)),
+        "fetch" => Some((Step::Download, share(0, 50))),
+        "unpack" => Some((Step::Install, share(50, 48))),
+        "finish" => Some((Step::Install, 98)),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Failure {
+    NotApproved,
+    NoSpace,
+    /// Other Linux programs kept running.
+    InUse,
+    /// File names differ only in case and the disk cannot keep them apart.
+    Names,
+    Network,
+    Failed,
+    Cancelled,
+}
+
+pub fn error_text(line: &str) -> Option<&str> {
+    line.strip_prefix("[ERROR]")
+        .or_else(|| line.strip_prefix("E: "))
+        .map(str::trim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packages_are_listed_once_and_only_if_missing() {
+        let all = collect(&[0, 1], |file| file == "/usr/bin/make", false);
+        assert_eq!(all.packages.iter().filter(|p| **p == "gcc").count(), 1);
+        assert!(!all.packages.contains(&"make"));
+        assert!(all.rust);
+        assert!(collect(&[0, 1, 2], |_| true, true).is_empty());
+        assert!(collect(&[9], |_| false, false).is_empty());
+    }
+
+    #[test]
+    fn every_choice_fits_into_one_command() {
+        let all: Vec<usize> = (0..ALL.len()).collect();
+        for command in collect(&all, |_| false, false).commands("install") {
+            assert!(command.len() <= MAX_ARGS, "{command}");
+        }
+    }
+
+    #[test]
+    fn records_of_lxe() {
+        assert_eq!(
+            plan("LXE-PLAN 12 1000 20 5000"),
+            Some(Size { download: 1000, disk: 5000 })
+        );
+        assert_eq!(plan("LXE-PLAN unknown"), None);
+        assert_eq!(plan("LXE-PLAN 1 2 3 4 5"), None);
+        assert_eq!(progress("LXE-PROGRESS fetch 1 2"), Some((Step::Download, 25)));
+        assert_eq!(progress("LXE-PROGRESS unpack 9 3"), Some((Step::Install, 98)));
+        assert_eq!(progress("LXE-PROGRESS unpack 0 0"), Some((Step::Install, 50)));
+        assert_eq!(progress("Setting up gcc"), None);
+        assert_eq!(error_text("E: no network"), Some("no network"));
+    }
+
+    #[test]
+    fn sizes_for_people() {
+        assert_eq!(readable(1), "1 MB");
+        assert_eq!(readable(145_300_000), "146 MB");
+        assert_eq!(readable(1_250_000_000), "1.2 GB");
+    }
+}

@@ -21,7 +21,7 @@ was not operated for this list.
 |---|---|---|---|
 | Editing | Problems while typing, C and C++ | works | clangd in LXE |
 | Editing | Suggestions with types and symbols | works | C, clangd |
-| Editing | Problems and suggestions, Rust | unchecked | rust-analyzer starts in LXE, not yet operated in anyCode |
+| Editing | Problems and suggestions, Rust | works | rust-analyzer. Build scripts and macros only run after the first build in a session |
 | Editing | Description under the pointer | works | |
 | Editing | Quick actions | partly | request works, no fix was offered in the test so far |
 | Editing | Format document | unchecked | |
@@ -30,11 +30,12 @@ was not operated for this list.
 | Navigation | Find all references | works | results use the search panel |
 | Navigation | Find a symbol in the project | missing | server support is prepared |
 | Refactoring | Rename across files | works | open files stay undoable, others are written |
-| Projects | Cargo, CMake, Make, Node.js in LXE | unchecked | |
+| Projects | Build a Cargo project in LXE | works | saves changed files first |
+| Projects | CMake, Make, Node.js in LXE | unchecked | |
 | Projects | New app from a template | unchecked | |
 | Projects | New driver, new kernel workspace | missing | |
-| Tool setup | See which tools exist | partly | start page lists them |
-| Tool setup | Install tools from anyCode | missing | |
+| Tool setup | See which tools exist | works | |
+| Tool setup | Install tools from anyCode | partly | Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
 | Tool setup | Sources matching the running system | missing | builds do not record their commit |
 | Debugger | Breakpoints, stepping, stack, locals, watch | missing | the panels exist, the backend does not |
 | Debugger | Conditional breakpoints, attach, crash dumps | missing | |
