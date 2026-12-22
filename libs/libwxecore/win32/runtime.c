@@ -935,6 +935,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
+         equals(name, "winmm.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
@@ -1446,6 +1447,7 @@ int WIN(GetProcessTimes, 20) GetProcessTimes(u32 h, uint64_t *c, uint64_t *e, ui
 }
 extern uint64_t __stdcall GetTickCount64(void);
 u32 WIN(GetTickCount, 0) GetTickCount(void) { return (u32)GetTickCount64(); }
+u32 WIN(timeGetTime, 0) timeGetTime(void) { return GetTickCount(); }
 
 // Unbuffered standard streams. UCRT clients request the addresses of the
 // three buffer fields and take their slow path while the count is zero.

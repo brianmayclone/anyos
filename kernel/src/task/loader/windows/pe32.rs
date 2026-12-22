@@ -149,6 +149,7 @@ fn system(dll: &str) -> bool {
             | "gdiplus.dll"
             | "comctl32.dll"
             | "version.dll"
+            | "winmm.dll"
             | "imm32.dll"
             | "secur32.dll"
             | "winhttp.dll"
