@@ -1401,7 +1401,12 @@ impl Desktop {
                     self.exit_fullscreen();
                     self.push_event(fs_win, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
                 } else if let Some(win_id) = self.focused_window {
-                    self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
+                    // A click also focuses the Dock and the desktop. They
+                    // belong to the session and must outlive this shortcut.
+                    let fixed = super::window::WIN_FLAG_NO_CLOSE | super::window::WIN_FLAG_DESKTOP;
+                    if self.windows.iter().any(|w| w.id == win_id && w.flags & fixed == 0) {
+                        self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
+                    }
                 }
                 return;
             }
