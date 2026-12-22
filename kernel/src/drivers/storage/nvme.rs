@@ -144,6 +144,103 @@ struct NvmeController {
     max_transfer_sectors: u32,
 }
 
+impl NvmeController {
+    /// Reset the controller and give it empty queues.
+    unsafe fn start(&mut self) -> bool {
+        let base = self.mmio_base;
+        let cc = mmio_read32(base, REG_CC);
+        if cc & CC_EN != 0 {
+            mmio_write32(base, REG_CC, cc & !CC_EN);
+            for _ in 0..1_000_000 {
+                if mmio_read32(base, REG_CSTS) & CSTS_RDY == 0 {
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        for phys in [self.asq_phys, self.acq_phys, self.iosq_phys, self.iocq_phys] {
+            core::ptr::write_bytes(phys as *mut u8, 0, 4096);
+        }
+        (self.admin_sq_tail, self.admin_cq_head, self.admin_phase) = (0, 0, true);
+        (self.io_sq_tail, self.io_cq_head, self.io_phase) = (0, 0, true);
+        fence(Ordering::SeqCst);
+        // Interrupts stay off, the queues are polled.
+        mmio_write32(base, REG_INTMS, 0xFFFF_FFFF);
+        let aqa = ((ADMIN_QUEUE_SIZE - 1) as u32) << 16 | (ADMIN_QUEUE_SIZE - 1) as u32;
+        mmio_write32(base, REG_AQA, aqa);
+        mmio_write64(base, REG_ASQ, self.asq_phys);
+        mmio_write64(base, REG_ACQ, self.acq_phys);
+        let cc_val = CC_EN | CC_CSS_NVM | CC_MPS_4K | CC_AMS_RR | CC_IOSQES | CC_IOCQES;
+        mmio_write32(base, REG_CC, cc_val);
+        for _ in 0..10_000_000 {
+            if mmio_read32(base, REG_CSTS) & CSTS_RDY != 0 {
+                return true;
+            }
+            core::hint::spin_loop();
+        }
+        false
+    }
+    unsafe fn create_queues(&mut self) -> bool {
+        // The completion queue comes first. The other one names it.
+        for (opcode, phys, flags) in [
+            (ADMIN_CREATE_IO_CQ, self.iocq_phys, 1),
+            (ADMIN_CREATE_IO_SQ, self.iosq_phys, 1 << 16 | 1),
+        ] {
+            let mut cmd = NvmeCommand::zeroed();
+            cmd.opcode = opcode;
+            cmd.command_id = self.next_cmd_id;
+            self.next_cmd_id = self.next_cmd_id.wrapping_add(1);
+            cmd.prp1 = phys;
+            cmd.cdw10 = ((IO_QUEUE_SIZE - 1) as u32) << 16 | 1; // QID=1, Size
+            cmd.cdw11 = flags; // physically contiguous
+            if !admin_submit(self, &cmd).is_some_and(|cqe| cqe_status(&cqe) == 0) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Tell the drive that its power goes. The caller holds the I/O lock, so no
+/// command is under way.
+pub(crate) fn stop() -> bool {
+    if !AVAILABLE.load(Ordering::Acquire) {
+        return true;
+    }
+    let Some(ctrl) = (unsafe { (*(&raw mut CTRL)).as_mut() }) else { return true };
+    unsafe {
+        let mut flush = NvmeCommand::zeroed();
+        flush.command_id = ctrl.next_cmd_id;
+        ctrl.next_cmd_id = ctrl.next_cmd_id.wrapping_add(1);
+        flush.nsid = 1;
+        if io_submit(ctrl, &flush).is_none() {
+            return false;
+        }
+        let cc = mmio_read32(ctrl.mmio_base, REG_CC);
+        mmio_write32(ctrl.mmio_base, REG_CC, cc & !(3 << 14) | 1 << 14);
+        let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
+        let start = now();
+        while mmio_read32(ctrl.mmio_base, REG_CSTS) >> 2 & 3 != 2 {
+            if now() - start > 10_000 {
+                crate::serial_println!("NVMe: the drive did not confirm the shutdown");
+                break;
+            }
+            core::hint::spin_loop();
+        }
+    }
+    true
+}
+pub(crate) fn start() {
+    if !AVAILABLE.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(ctrl) = (unsafe { (*(&raw mut CTRL)).as_mut() }) else { return };
+    if !unsafe { ctrl.start() && ctrl.create_queues() } {
+        AVAILABLE.store(false, Ordering::Release);
+        crate::serial_println!("NVMe: the drive did not come back");
+    }
+}
+
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
 static mut CTRL: Option<NvmeController> = None;
 
@@ -919,21 +1016,6 @@ pub fn init_and_register(pci: &PciDevice) {
         timeout
     );
 
-    // Disable controller if enabled
-    let cc = unsafe { mmio_read32(base, REG_CC) };
-    if cc & CC_EN != 0 {
-        unsafe {
-            mmio_write32(base, REG_CC, cc & !CC_EN);
-        }
-        // Wait for not ready
-        for _ in 0..1_000_000 {
-            if unsafe { mmio_read32(base, REG_CSTS) } & CSTS_RDY == 0 {
-                break;
-            }
-            core::hint::spin_loop();
-        }
-    }
-
     // Allocate queues (identity-mapped, low memory)
     // Admin SQ: ADMIN_QUEUE_SIZE * 64 bytes (1 page)
     let asq_phys = match physical::alloc_frame() {
@@ -962,38 +1044,6 @@ pub fn init_and_register(pci: &PciDevice) {
         core::ptr::write_bytes(asq_phys as *mut u8, 0, 4096);
         core::ptr::write_bytes(acq_phys as *mut u8, 0, 4096);
     }
-
-    // Mask all interrupts (we use polled mode)
-    unsafe {
-        mmio_write32(base, REG_INTMS, 0xFFFF_FFFF);
-    }
-
-    // Configure admin queues
-    let aqa = ((ADMIN_QUEUE_SIZE - 1) as u32) << 16 | (ADMIN_QUEUE_SIZE - 1) as u32;
-    unsafe {
-        mmio_write32(base, REG_AQA, aqa);
-        mmio_write64(base, REG_ASQ, asq_phys);
-        mmio_write64(base, REG_ACQ, acq_phys);
-    }
-
-    // Enable controller
-    let cc_val = CC_EN | CC_CSS_NVM | CC_MPS_4K | CC_AMS_RR | CC_IOSQES | CC_IOCQES;
-    unsafe {
-        mmio_write32(base, REG_CC, cc_val);
-    }
-
-    // Wait for ready
-    for _ in 0..10_000_000 {
-        if unsafe { mmio_read32(base, REG_CSTS) } & CSTS_RDY != 0 {
-            break;
-        }
-        core::hint::spin_loop();
-    }
-    if unsafe { mmio_read32(base, REG_CSTS) } & CSTS_RDY == 0 {
-        crate::serial_verbose_println!("  NVMe: controller failed to become ready");
-        return;
-    }
-    crate::serial_verbose_println!("  NVMe: controller enabled and ready");
 
     // Allocate I/O queues
     let iosq_phys = match physical::alloc_frame() {
@@ -1099,6 +1149,12 @@ pub fn init_and_register(pci: &PciDevice) {
         max_transfer_sectors: MAX_COMMAND_SECTORS,
     };
 
+    if !unsafe { ctrl.start() } {
+        crate::serial_verbose_println!("  NVMe: controller failed to become ready");
+        return;
+    }
+    crate::serial_verbose_println!("  NVMe: controller enabled and ready");
+
     // Identify Controller (admin command)
     let identify_phys = match physical::alloc_frame() {
         Some(p) => p.as_u64(),
@@ -1193,31 +1249,8 @@ pub fn init_and_register(pci: &PciDevice) {
         size_mb
     );
 
-    // Create I/O Completion Queue (QID=1)
-    let mut cmd = NvmeCommand::zeroed();
-    cmd.opcode = ADMIN_CREATE_IO_CQ;
-    cmd.command_id = ctrl.next_cmd_id;
-    ctrl.next_cmd_id += 1;
-    cmd.prp1 = iocq_phys;
-    cmd.cdw10 = ((IO_QUEUE_SIZE - 1) as u32) << 16 | 1; // QID=1, Size
-    cmd.cdw11 = 1; // Physically contiguous
-
-    if unsafe { admin_submit(&mut ctrl, &cmd) }.is_none() {
-        crate::serial_verbose_println!("  NVMe: Create I/O CQ failed");
-        return;
-    }
-
-    // Create I/O Submission Queue (QID=1, linked to CQ 1)
-    let mut cmd = NvmeCommand::zeroed();
-    cmd.opcode = ADMIN_CREATE_IO_SQ;
-    cmd.command_id = ctrl.next_cmd_id;
-    ctrl.next_cmd_id += 1;
-    cmd.prp1 = iosq_phys;
-    cmd.cdw10 = ((IO_QUEUE_SIZE - 1) as u32) << 16 | 1; // QID=1, Size
-    cmd.cdw11 = (1 << 16) | 1; // CQID=1, Physically contiguous
-
-    if unsafe { admin_submit(&mut ctrl, &cmd) }.is_none() {
-        crate::serial_verbose_println!("  NVMe: Create I/O SQ failed");
+    if !unsafe { ctrl.create_queues() } {
+        crate::serial_verbose_println!("  NVMe: Create I/O queues failed");
         return;
     }
 

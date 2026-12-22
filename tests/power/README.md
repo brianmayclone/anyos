@@ -68,8 +68,11 @@ machine runs and every device in use is listed in
 devices are stopped one by one and brought back after waking. Uptime goes on
 by the time that the clock of the board counted.
 
-Listed so far: AHCI, virtio-net, the QEMU display, PS/2, SMBus and the serial
-port. A display that only the firmware has set up is not enough, so notebooks
+Listed so far: AHCI, NVMe, xHCI with its devices, Intel HDA, Intel E1000 and
+82574L, virtio-net, the QEMU display, PS/2, SMBus and the serial port. All
+of them have been run in QEMU only. USB devices are found again after waking,
+so a mounted USB disk prevents S3.
+A display that only the firmware has set up is not enough, so notebooks
 still use the lighter sleep. A computer that did not wake twice in a row uses
 the lighter sleep until the next version (`/System/sleep.unfinished`).
 

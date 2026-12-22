@@ -1135,6 +1135,16 @@ pub fn first_cdrom_disk_id() -> Option<u8> {
     devs.iter().find(|d| d.is_cdrom).map(|d| d.disk_id)
 }
 
+/// Does a file system on one of these disks belong to the running system?
+pub(crate) fn mounted() -> bool {
+    use crate::drivers::storage::blockdev;
+    let disks: Vec<u8> = USB_STORAGE_DEVICES.lock().iter().map(|d| d.disk_id).collect();
+    let volumes = blockdev::list_devices();
+    let ids: Vec<u32> =
+        volumes.iter().filter(|d| disks.contains(&d.disk_id)).map(|d| d.id as u32).collect();
+    crate::fs::vfs::mounted(&ids)
+}
+
 /// Eject a USB CDROM by disk_id.
 pub fn eject_cdrom(disk_id: u8) -> Result<(), &'static str> {
     eject_attached(disk_id, None)

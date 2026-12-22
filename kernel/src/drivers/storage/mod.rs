@@ -404,6 +404,16 @@ fn check_backend_io_bounds(disk_id: u8, lba: u32, count: u32, op: &str) -> bool 
     false
 }
 
+/// Keep every command away from the disk while the computer sleeps.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn hold() {
+    io_lock_acquire(IoLockOp::new(IO_OP_UNKNOWN, 0, 0, 0));
+}
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn let_go() {
+    io_lock_release();
+}
+
 #[inline]
 fn io_lock_acquire(op: IoLockOp) {
     let start = crate::arch::hal::timer_current_ticks();

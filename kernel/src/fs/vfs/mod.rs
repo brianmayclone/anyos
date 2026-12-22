@@ -8371,6 +8371,15 @@ pub fn statfs(path: &str) -> Option<StatFs> {
 /// than `/` it comes straight from the MountPoint. The root mount is set up
 /// at boot with a placeholder device_id, so we substitute the resolved root
 /// blockdev ID (recorded via `set_root_blockdev_id()`) when available.
+/// Is one of these volumes mounted?
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn mounted(ids: &[u32]) -> bool {
+    vfs_lock().as_ref().is_some_and(|s| s.mount_points.iter().any(|m| {
+        matches!(m.fs_type, FsType::ExFat | FsType::CoreFs | FsType::Fat | FsType::Ntfs | FsType::Iso9660)
+            && ids.contains(&m.device_id)
+    }))
+}
+
 pub fn list_mounts() -> Vec<(String, &'static str, u32)> {
     let uid = crate::task::scheduler::current_thread_uid();
     let vfs = vfs_lock();

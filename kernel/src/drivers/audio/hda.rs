@@ -14,7 +14,7 @@ use crate::drivers::pci::PciDevice;
 use crate::memory::address::PhysAddr;
 use crate::memory::physmap::phys_to_virt_or_identity;
 use crate::memory::{physical, virtual_mem};
-use crate::serial_verbose_println;
+use crate::{serial_println, serial_verbose_println};
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
 
@@ -509,6 +509,177 @@ impl Drop for ResetOnFailure {
     }
 }
 
+/// Reset the controller and the link. Returns the codecs that answer.
+fn reset_link(mmio: u64) -> Option<u16> {
+    // ── Controller Reset ──
+    unsafe {
+        mmio_write32(mmio, REG_INTCTL, 0);
+        // Clear CRST to enter reset
+        mmio_write32(mmio, REG_GCTL, 0);
+    }
+    // Wait for CRST to read 0
+    if !wait_reset(mmio, false) {
+        serial_verbose_println!("HDA: Controller did not enter reset");
+        return None;
+    }
+    link_delay(100);
+
+    // Set CRST to exit reset
+    unsafe {
+        mmio_write32(mmio, REG_GCTL, GCTL_CRST);
+    }
+    // Wait for CRST to read 1
+    if !wait_reset(mmio, true) {
+        serial_verbose_println!("HDA: Controller did not leave reset");
+        return None;
+    }
+
+    // Short delay for codecs to enumerate
+    link_delay(1000);
+
+    // Check for codecs
+    let statests = unsafe { mmio_read16(mmio, REG_STATESTS) } & 0x7fff;
+    if statests == 0 {
+        serial_verbose_println!("HDA: No codecs detected (STATESTS=0)");
+        return None;
+    }
+
+    // Clear STATESTS
+    unsafe {
+        mmio_write16(mmio, REG_STATESTS, statests);
+    }
+    Some(statests)
+}
+/// Empty command and response rings at their beginning
+fn start_rings(mmio: u64, corb_phys: u64, rirb_phys: u64) {
+    // ── Configure CORB ──
+    unsafe {
+        // Stop CORB
+        mmio_write8(mmio, REG_CORBCTL, 0);
+        for _ in 0..1000 {
+            core::hint::spin_loop();
+        }
+
+        // Set CORB size to 256 entries (size = 0x02)
+        mmio_write8(mmio, REG_CORBSIZE, 0x02);
+
+        // Set CORB base address
+        mmio_write32(mmio, REG_CORBLBASE, corb_phys as u32);
+        mmio_write32(mmio, REG_CORBUBASE, (corb_phys >> 32) as u32);
+
+        // Reset CORB read pointer
+        mmio_write16(mmio, REG_CORBRP, 1 << 15); // Set reset bit
+        for _ in 0..10_000 {
+            if mmio_read16(mmio, REG_CORBRP) & (1 << 15) != 0 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        mmio_write16(mmio, REG_CORBRP, 0); // Clear reset bit
+        for _ in 0..10_000 {
+            if mmio_read16(mmio, REG_CORBRP) & (1 << 15) == 0 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+
+        // Reset CORB write pointer
+        mmio_write16(mmio, REG_CORBWP, 0);
+
+        // Start CORB
+        mmio_write8(mmio, REG_CORBCTL, CORBCTL_RUN);
+    }
+
+    // ── Configure RIRB ──
+    unsafe {
+        // Stop RIRB
+        mmio_write8(mmio, REG_RIRBCTL, 0);
+        for _ in 0..1000 {
+            core::hint::spin_loop();
+        }
+
+        // Set RIRB size to 256 entries
+        mmio_write8(mmio, REG_RIRBSIZE, 0x02);
+
+        // Set RIRB base address
+        mmio_write32(mmio, REG_RIRBLBASE, rirb_phys as u32);
+        mmio_write32(mmio, REG_RIRBUBASE, (rirb_phys >> 32) as u32);
+
+        // Reset RIRB write pointer
+        mmio_write16(mmio, REG_RIRBWP, 1 << 15);
+
+        // Set response interrupt count
+        mmio_write16(mmio, REG_RINTCNT, 1);
+
+        // Start RIRB
+        // Advertise and acknowledge each response, keeping the global
+        // controller interrupt masked. Some controllers pause the CORB
+        // after RINTCNT responses until RIRBSTS has been cleared.
+        mmio_write8(mmio, REG_RIRBCTL, RIRBCTL_RUN | 1);
+    }
+
+    // Short delay for CORB/RIRB to start
+    for _ in 0..10_000 {
+        core::hint::spin_loop();
+    }
+}
+fn configure_legacy(state: &mut HdaState) {
+    let (dac_nid, pin_nid) = (state.dac_nid, state.pin_nid);
+    codec_command(state, dac_nid, VERB_SET_FORMAT | FMT_48KHZ_16BIT_STEREO as u32);
+    codec_command(state, dac_nid, VERB_SET_STREAM | 0x10);
+    codec_command(state, dac_nid, VERB_SET_POWER);
+    codec_command(state, dac_nid, VERB_SET_AMP_GAIN | 0xB07F);
+    if pin_nid != 0 {
+        codec_command(state, pin_nid, VERB_SET_PIN_WIDGET | 0x40);
+        codec_command(state, pin_nid, VERB_SET_EAPD | 0x02);
+        codec_command(state, pin_nid, VERB_SET_AMP_GAIN | 0xB07F);
+        codec_command(state, pin_nid, VERB_SET_POWER);
+    }
+}
+
+/// The computer goes to sleep. Playback starts again with the next sound.
+pub(crate) fn power_off() -> bool {
+    input::stop();
+    if let Some(state) = HDA.lock().as_mut() {
+        state.halt();
+        drop(ResetOnFailure(state.mmio));
+    }
+    true
+}
+pub(crate) fn power_back() {
+    let mut guard = HDA.lock();
+    let Some(state) = guard.as_mut() else { return };
+    let mmio = state.mmio;
+    let failed = ResetOnFailure(mmio);
+    let Some(present) = reset_link(mmio) else { return };
+    unsafe {
+        core::ptr::write_bytes(state.corb_virt as *mut u8, 0, 4096);
+        core::ptr::write_bytes(state.rirb_virt as *mut u8, 0, 4096);
+    }
+    (state.corb_wp, state.rirb_rp) = (0, 0);
+    start_rings(mmio, state.corb_phys, state.rirb_phys);
+    if state._mapping.is_some() {
+        if find_analog_codec(state, present).is_none() {
+            serial_println!("HDA: the codec did not come back");
+            return;
+        }
+    } else {
+        if let Some(group) = audio_group(state) {
+            codec_command(state, group, VERB_SET_POWER);
+        }
+        configure_legacy(state);
+    }
+    if !state.reset_stream() {
+        return;
+    }
+    let output = (state.out_stream_base - 0x80) / SD_SIZE;
+    unsafe { mmio_write32(mmio, REG_INTCTL, (1 << 31) | (1u32 << output)) };
+    core::mem::forget(failed);
+    let volume = state.volume;
+    drop(guard);
+    set_volume(volume);
+}
+
 /// Initialize the HDA controller from a PCI device.
 pub fn init_from_pci(pci: &PciDevice) {
     let cavs = is_cavs(pci);
@@ -585,47 +756,10 @@ pub fn init_from_pci(pci: &PciDevice) {
     // Output stream 0 offset: 0x80 + (num_iss * 0x20)
     let out_stream_base = 0x80 + num_iss * SD_SIZE;
 
-    // ── Controller Reset ──
-    unsafe {
-        mmio_write32(mmio, REG_INTCTL, 0);
-        // Clear CRST to enter reset
-        mmio_write32(mmio, REG_GCTL, 0);
-    }
-    // Wait for CRST to read 0
-    if !wait_reset(mmio, false) {
-        serial_verbose_println!("HDA: Controller did not enter reset");
-        return;
-    }
-    link_delay(100);
-
-    // Set CRST to exit reset
-    unsafe {
-        mmio_write32(mmio, REG_GCTL, GCTL_CRST);
-    }
-    // Wait for CRST to read 1
-    if !wait_reset(mmio, true) {
-        serial_verbose_println!("HDA: Controller did not leave reset");
-        return;
-    }
-
-    // Short delay for codecs to enumerate
-    link_delay(1000);
-
-    // Check for codecs
-    let statests = unsafe { mmio_read16(mmio, REG_STATESTS) } & 0x7fff;
-    if statests == 0 {
-        serial_verbose_println!("HDA: No codecs detected (STATESTS=0)");
-        return;
-    }
-
+    let Some(statests) = reset_link(mmio) else { return };
     // Find first codec address (bit position in STATESTS)
     let codec_addr = statests.trailing_zeros() as u8;
     serial_verbose_println!("HDA: Codec found at address {}", codec_addr);
-
-    // Clear STATESTS
-    unsafe {
-        mmio_write16(mmio, REG_STATESTS, statests);
-    }
 
     // ── Allocate CORB + RIRB ──
     // CORB: 256 entries × 4 bytes = 1 KiB (fits in one 4 KiB frame)
@@ -669,76 +803,7 @@ pub fn init_from_pci(pci: &PciDevice) {
         core::ptr::write_bytes(rirb_virt as *mut u8, 0, 4096);
     }
 
-    // ── Configure CORB ──
-    unsafe {
-        // Stop CORB
-        mmio_write8(mmio, REG_CORBCTL, 0);
-        for _ in 0..1000 {
-            core::hint::spin_loop();
-        }
-
-        // Set CORB size to 256 entries (size = 0x02)
-        mmio_write8(mmio, REG_CORBSIZE, 0x02);
-
-        // Set CORB base address
-        mmio_write32(mmio, REG_CORBLBASE, corb_phys as u32);
-        mmio_write32(mmio, REG_CORBUBASE, (corb_phys >> 32) as u32);
-
-        // Reset CORB read pointer
-        mmio_write16(mmio, REG_CORBRP, 1 << 15); // Set reset bit
-        for _ in 0..10_000 {
-            if mmio_read16(mmio, REG_CORBRP) & (1 << 15) != 0 {
-                break;
-            }
-            core::hint::spin_loop();
-        }
-        mmio_write16(mmio, REG_CORBRP, 0); // Clear reset bit
-        for _ in 0..10_000 {
-            if mmio_read16(mmio, REG_CORBRP) & (1 << 15) == 0 {
-                break;
-            }
-            core::hint::spin_loop();
-        }
-
-        // Reset CORB write pointer
-        mmio_write16(mmio, REG_CORBWP, 0);
-
-        // Start CORB
-        mmio_write8(mmio, REG_CORBCTL, CORBCTL_RUN);
-    }
-
-    // ── Configure RIRB ──
-    unsafe {
-        // Stop RIRB
-        mmio_write8(mmio, REG_RIRBCTL, 0);
-        for _ in 0..1000 {
-            core::hint::spin_loop();
-        }
-
-        // Set RIRB size to 256 entries
-        mmio_write8(mmio, REG_RIRBSIZE, 0x02);
-
-        // Set RIRB base address
-        mmio_write32(mmio, REG_RIRBLBASE, rirb_phys as u32);
-        mmio_write32(mmio, REG_RIRBUBASE, (rirb_phys >> 32) as u32);
-
-        // Reset RIRB write pointer
-        mmio_write16(mmio, REG_RIRBWP, 1 << 15);
-
-        // Set response interrupt count
-        mmio_write16(mmio, REG_RINTCNT, 1);
-
-        // Start RIRB
-        // Advertise and acknowledge each response, keeping the global
-        // controller interrupt masked. Some controllers pause the CORB
-        // after RINTCNT responses until RIRBSTS has been cleared.
-        mmio_write8(mmio, REG_RIRBCTL, RIRBCTL_RUN | 1);
-    }
-
-    // Short delay for CORB/RIRB to start
-    for _ in 0..10_000 {
-        core::hint::spin_loop();
-    }
+    start_rings(mmio, corb_phys, rirb_phys);
 
     // ── Codec enumeration ──
     let mut state = HdaState {
@@ -814,16 +879,7 @@ pub fn init_from_pci(pci: &PciDevice) {
 
     // Keep the original legacy-codec initialization for older controllers.
     if !cavs {
-        codec_command(&mut state, dac_nid, VERB_SET_FORMAT | FMT_48KHZ_16BIT_STEREO as u32);
-        codec_command(&mut state, dac_nid, VERB_SET_STREAM | 0x10);
-        codec_command(&mut state, dac_nid, VERB_SET_POWER);
-        codec_command(&mut state, dac_nid, VERB_SET_AMP_GAIN | 0xB07F);
-        if pin_nid != 0 {
-            codec_command(&mut state, pin_nid, VERB_SET_PIN_WIDGET | 0x40);
-            codec_command(&mut state, pin_nid, VERB_SET_EAPD | 0x02);
-            codec_command(&mut state, pin_nid, VERB_SET_AMP_GAIN | 0xB07F);
-            codec_command(&mut state, pin_nid, VERB_SET_POWER);
-        }
+        configure_legacy(&mut state);
     }
 
     if num_iss > 0 && state.input.is_some() {

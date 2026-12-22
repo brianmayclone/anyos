@@ -93,6 +93,7 @@ pub(super) fn sleep() -> bool {
     };
     let tries = unfinished();
     mark(tries + 1);
+    set.early();
     let home = smp::current_cpu_id();
     let mask = affinity::move_worker(1);
     let mut slept = false;
@@ -105,10 +106,11 @@ pub(super) fn sleep() -> bool {
         unsafe {
             if anyos_sleep_prepare(3) == 0 {
                 problem = "the firmware refused";
-            } else if s3::enter(&set) {
-                slept = true;
             } else {
-                problem = "the hardware went on";
+                slept = s3::enter(&set);
+                if !slept {
+                    problem = "the hardware went on";
+                }
             }
             anyos_sleep_end(3);
         }

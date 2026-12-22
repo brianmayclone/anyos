@@ -320,6 +320,7 @@ struct Slot {
 
 struct XhciController {
     port_base: u8,
+    base: u64,
     bar: u64,
     bdf: [u8; 3],
     op_base: u64,
@@ -339,6 +340,7 @@ struct XhciController {
     slots: Vec<Slot>,
     ports: [RootPort; 32],
     halted: bool,
+    asleep: bool,
     streams: bool,
 }
 
@@ -376,6 +378,7 @@ impl XhciController {
             rt_base,
             db_base,
             port_base: 0,
+            base: 0,
             bar: 0,
             bdf: [0; 3],
             n_ports: n_ports.min(32),
@@ -392,6 +395,7 @@ impl XhciController {
             slots: Vec::new(),
             ports: [RootPort::Empty; 32],
             halted: false,
+            asleep: false,
             streams,
         })
     }
@@ -1240,6 +1244,205 @@ pub(crate) fn connector_base(bdf: [u8; 3], ports: &[u8]) -> u8 {
     ctrl.port_base + 1
 }
 
+/// The firmware may use the controller for its own keyboard support.
+fn take_from_firmware(mmio_base: u64, hccparams1: u32) -> bool {
+    // ── BIOS hand-off (XHCI_USBLEGSUP) ───────────────────────────
+    // Walk the xHCI Extended Capability list looking for USBLEGSUP (ID=1)
+    let xecp = ((hccparams1 >> 16) & 0xFFFF) as u32;
+    if xecp != 0 {
+        let mut cap_ptr = mmio_base + (xecp * 4) as u64;
+        for _ in 0..32 {
+            if cap_ptr + 4 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
+                crate::serial_println!("  xHCI: capability outside MMIO window");
+                return false;
+            }
+            let cap = rd32(cap_ptr, 0);
+            let cap_id = cap & 0xFF;
+            if cap_id == 0 {
+                break;
+            }
+            if cap_id == 1 {
+                // Keep the optional notebook experiment scoped to K.
+                let mut suppress_smi = crate::boot::PROBE_PS2.load(Ordering::Relaxed);
+                if suppress_smi && cap_ptr + 8 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
+                    crate::serial_println!("  xHCI: legacy control outside MMIO window");
+                    suppress_smi = false;
+                }
+                if cap & legacy::BIOS_OWNED != 0 {
+                    crate::serial_verbose_println!("  xHCI: requesting BIOS hand-off");
+                    wr32(cap_ptr, 0, cap | legacy::OS_OWNED);
+                    for _ in 0..200 {
+                        let v = rd32(cap_ptr, 0);
+                        if v & legacy::BIOS_OWNED == 0 {
+                            break;
+                        }
+                        delay_ms(10);
+                    }
+                    if rd32(cap_ptr, 0) & legacy::BIOS_OWNED != 0 {
+                        crate::serial_println!("  xHCI: BIOS hand-off timeout");
+                        return false;
+                    }
+                }
+                if suppress_smi {
+                    let mut support = rd32(cap_ptr, 0);
+                    if support & (legacy::BIOS_OWNED | legacy::OS_OWNED) == 0 {
+                        // BIOS already ceded ownership. Claim the OS semaphore
+                        // before touching the legacy SMI enable register.
+                        wr32(cap_ptr, 0, support | legacy::OS_OWNED);
+                        support = rd32(cap_ptr, 0);
+                    }
+                    let before = rd32(cap_ptr, 4);
+                    if let Some(value) = legacy::disable_smi(support, before) {
+                        wr32(cap_ptr, 4, value);
+                        let after = rd32(cap_ptr, 4);
+                        crate::serial_verbose_println!(
+                            "  xHCI: legacy SMI before={:08x} after={:08x} disabled={}",
+                            before, after, legacy::smi_disabled(after)
+                        );
+                    } else {
+                        crate::serial_println!("  xHCI: legacy SMI suppression skipped (ownership or register)");
+                    }
+                }
+                break;
+            }
+            let next = (cap >> 8) & 0xFF;
+            if next == 0 {
+                break;
+            }
+            cap_ptr += (next * 4) as u64;
+        }
+    }
+    true
+}
+
+/// Stop the controller and forget all devices.
+fn reset(op_base: u64) -> bool {
+    // ── Stop controller ───────────────────────────────────────────
+    let usbcmd = rd32(op_base, OP_USBCMD);
+    wr32(op_base, OP_USBCMD, usbcmd & !CMD_RUN);
+    for _ in 0..100 {
+        if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
+            break;
+        }
+        delay_ms(1);
+    }
+
+    if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
+        crate::serial_println!("  xHCI: halt timeout");
+        return false;
+    }
+    // ── HC reset ──────────────────────────────────────────────────
+    wr32(op_base, OP_USBCMD, CMD_HCRST);
+    for _ in 0..200 {
+        if rd32(op_base, OP_USBCMD) & CMD_HCRST == 0 && rd32(op_base, OP_USBSTS) & STS_CNR == 0 {
+            break;
+        }
+        delay_ms(1);
+    }
+    crate::serial_verbose_println!("  xHCI: reset complete");
+
+    if rd32(op_base, OP_USBCMD) & CMD_HCRST != 0
+        || rd32(op_base, OP_USBSTS) & STS_CNR != 0
+        || rd32(op_base, OP_PAGESIZE) & 1 == 0
+    {
+        crate::serial_println!("  xHCI: reset timeout or no 4K page support");
+        return false;
+    }
+    true
+}
+
+impl XhciController {
+    /// Give the controller its memory and start it.
+    fn run(&self, max_slots: u8, hccparams1: u32) -> bool {
+        let (op_base, rt_base, n_ports) = (self.op_base, self.rt_base, self.n_ports);
+        fence(Ordering::Release);
+        wr32(op_base, OP_CONFIG, max_slots.min(32) as u32);
+        wr64(op_base, OP_DCBAAP, self.dcbaa.0);
+        wr64(op_base, OP_CRCR, self.cmd.page.0 | 1);
+        wr32(rt_base, RT_IMAN0, 0);
+        wr32(rt_base, RT_ERSTSZ0, 1);
+        wr64(rt_base, RT_ERDP0, self.event.0);
+        wr64(rt_base, RT_ERSTBA0, self.erst.0);
+        wr32(op_base, OP_DNCTRL, 0);
+        wr32(op_base, OP_USBCMD, CMD_RUN);
+        for _ in 0..100 {
+            if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
+                break;
+            }
+            delay_ms(1);
+        }
+        if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
+            wr32(op_base, OP_USBCMD, 0);
+            crate::serial_println!("  xHCI: controller failed to start");
+            return false;
+        }
+        crate::serial_verbose_println!("  xHCI: controller running");
+        // After firmware handoff, switchable ports may still be unpowered.
+        // CCS can stay clear indefinitely in that state. Never echo PED or
+        // write-one-to-clear change bits when enabling port power.
+        if hccparams1 & (1 << 3) != 0 {
+            let mut powered = false;
+            for port in 0..n_ports {
+                let off = portsc_off(port);
+                if rd32(op_base, off) & PORTSC_PP == 0 {
+                    wr32(op_base, off, PORTSC_PP);
+                    powered = true;
+                }
+            }
+            if powered {
+                delay_ms(100);
+            }
+        }
+        true
+    }
+}
+
+/// The computer goes to sleep. Transfers fail from here on, and the devices
+/// are found again after waking.
+pub(crate) fn power_off() -> bool {
+    for ctrl in XHCI_CTRL.lock().hosts.iter_mut().filter(|c| !c.halted) {
+        (ctrl.halted, ctrl.asleep) = (true, true);
+        let command = rd32(ctrl.op_base, OP_USBCMD);
+        wr32(ctrl.op_base, OP_USBCMD, command & !CMD_RUN);
+        for _ in 0..100 {
+            if rd32(ctrl.op_base, OP_USBSTS) & STS_HCH != 0 {
+                break;
+            }
+            delay_ms(1);
+        }
+    }
+    true
+}
+pub(crate) fn power_back() {
+    let sleeping: Vec<_> = XHCI_CTRL.lock().hosts.iter().enumerate()
+        .filter(|(_, c)| c.asleep)
+        .map(|(i, c)| (i, c.base, c.op_base, c.rt_base, c.db_base, c.n_ports, c.ctx_size, c.streams))
+        .collect();
+    for (index, base, op, rt, db, ports, ctx, streams) in sleeping {
+        let (slots, buffers) = (rd32(base, CAP_HCSPARAMS1) as u8, rd32(base, CAP_HCSPARAMS2));
+        let hccparams1 = rd32(base, CAP_HCCPARAMS1);
+        let buffers = (buffers >> 21 & 31) << 5 | buffers >> 27 & 31;
+        let fresh = (take_from_firmware(base, hccparams1) && reset(op))
+            .then(|| XhciController::new(op, rt, db, ports, ctx, buffers, streams).ok())
+            .flatten()
+            .filter(|c| c.run(slots, hccparams1));
+        let Some(mut fresh) = fresh else {
+            crate::serial_println!("  xHCI: controller did not come back");
+            continue;
+        };
+        let mut guard = XHCI_CTRL.lock();
+        let old = &mut guard.hosts[index];
+        fresh.base = base;
+        (fresh.bar, fresh.bdf, fresh.port_base) = (old.bar, old.bdf, old.port_base);
+        // The poll thread sees new connections on ports that it knows as
+        // occupied. It removes the old devices and adds what is there now.
+        fresh.ports = old.ports;
+        let old = core::mem::replace(old, fresh);
+        drop(guard);
+        drop(old);
+    }
+}
+
 pub fn init_controller(pci: &PciDevice) -> bool {
     // BAR0 = MMIO base (64-bit BAR possible)
     let bar0 = pci.bars[0] as u64;
@@ -1323,71 +1526,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     let rt_base = mmio_base + rtsoff as u64;
     let db_base = mmio_base + dboff as u64;
 
-    // ── BIOS hand-off (XHCI_USBLEGSUP) ───────────────────────────
-    // Walk the xHCI Extended Capability list looking for USBLEGSUP (ID=1)
-    let xecp = ((hccparams1 >> 16) & 0xFFFF) as u32;
-    if xecp != 0 {
-        let mut cap_ptr = mmio_base + (xecp * 4) as u64;
-        for _ in 0..32 {
-            if cap_ptr + 4 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
-                crate::serial_println!("  xHCI: capability outside MMIO window");
-                return false;
-            }
-            let cap = rd32(cap_ptr, 0);
-            let cap_id = cap & 0xFF;
-            if cap_id == 0 {
-                break;
-            }
-            if cap_id == 1 {
-                // Keep the optional notebook experiment scoped to K.
-                let mut suppress_smi = crate::boot::PROBE_PS2.load(Ordering::Relaxed);
-                if suppress_smi && cap_ptr + 8 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
-                    crate::serial_println!("  xHCI: legacy control outside MMIO window");
-                    suppress_smi = false;
-                }
-                if cap & legacy::BIOS_OWNED != 0 {
-                    crate::serial_verbose_println!("  xHCI: requesting BIOS hand-off");
-                    wr32(cap_ptr, 0, cap | legacy::OS_OWNED);
-                    for _ in 0..200 {
-                        let v = rd32(cap_ptr, 0);
-                        if v & legacy::BIOS_OWNED == 0 {
-                            break;
-                        }
-                        delay_ms(10);
-                    }
-                    if rd32(cap_ptr, 0) & legacy::BIOS_OWNED != 0 {
-                        crate::serial_println!("  xHCI: BIOS hand-off timeout");
-                        return false;
-                    }
-                }
-                if suppress_smi {
-                    let mut support = rd32(cap_ptr, 0);
-                    if support & (legacy::BIOS_OWNED | legacy::OS_OWNED) == 0 {
-                        // BIOS already ceded ownership. Claim the OS semaphore
-                        // before touching the legacy SMI enable register.
-                        wr32(cap_ptr, 0, support | legacy::OS_OWNED);
-                        support = rd32(cap_ptr, 0);
-                    }
-                    let before = rd32(cap_ptr, 4);
-                    if let Some(value) = legacy::disable_smi(support, before) {
-                        wr32(cap_ptr, 4, value);
-                        let after = rd32(cap_ptr, 4);
-                        crate::serial_verbose_println!(
-                            "  xHCI: legacy SMI before={:08x} after={:08x} disabled={}",
-                            before, after, legacy::smi_disabled(after)
-                        );
-                    } else {
-                        crate::serial_println!("  xHCI: legacy SMI suppression skipped (ownership or register)");
-                    }
-                }
-                break;
-            }
-            let next = (cap >> 8) & 0xFF;
-            if next == 0 {
-                break;
-            }
-            cap_ptr += (next * 4) as u64;
-        }
+    if !take_from_firmware(mmio_base, hccparams1) {
+        return false;
     }
 
     // Reserve controller-local root numbers without changing the root
@@ -1398,35 +1538,7 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         return false;
     }
 
-    // ── Stop controller ───────────────────────────────────────────
-    let usbcmd = rd32(op_base, OP_USBCMD);
-    wr32(op_base, OP_USBCMD, usbcmd & !CMD_RUN);
-    for _ in 0..100 {
-        if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
-            break;
-        }
-        delay_ms(1);
-    }
-
-    if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
-        crate::serial_println!("  xHCI: halt timeout");
-        return false;
-    }
-    // ── HC reset ──────────────────────────────────────────────────
-    wr32(op_base, OP_USBCMD, CMD_HCRST);
-    for _ in 0..200 {
-        if rd32(op_base, OP_USBCMD) & CMD_HCRST == 0 && rd32(op_base, OP_USBSTS) & STS_CNR == 0 {
-            break;
-        }
-        delay_ms(1);
-    }
-    crate::serial_verbose_println!("  xHCI: reset complete");
-
-    if rd32(op_base, OP_USBCMD) & CMD_HCRST != 0
-        || rd32(op_base, OP_USBSTS) & STS_CNR != 0
-        || rd32(op_base, OP_PAGESIZE) & 1 == 0
-    {
-        crate::serial_println!("  xHCI: reset timeout or no 4K page support");
+    if !reset(op_base) {
         return false;
     }
     let mut ctrl = match XhciController::new(
@@ -1444,44 +1556,10 @@ pub fn init_controller(pci: &PciDevice) -> bool {
             return false;
         }
     };
-    fence(Ordering::Release);
-    wr32(op_base, OP_CONFIG, max_slots.min(32) as u32);
-    wr64(op_base, OP_DCBAAP, ctrl.dcbaa.0);
-    wr64(op_base, OP_CRCR, ctrl.cmd.page.0 | 1);
-    wr32(rt_base, RT_IMAN0, 0);
-    wr32(rt_base, RT_ERSTSZ0, 1);
-    wr64(rt_base, RT_ERDP0, ctrl.event.0);
-    wr64(rt_base, RT_ERSTBA0, ctrl.erst.0);
-    wr32(op_base, OP_DNCTRL, 0);
-    wr32(op_base, OP_USBCMD, CMD_RUN);
-    for _ in 0..100 {
-        if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
-            break;
-        }
-        delay_ms(1);
-    }
-    if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
-        wr32(op_base, OP_USBCMD, 0);
-        crate::serial_println!("  xHCI: controller failed to start");
+    if !ctrl.run(max_slots, hccparams1) {
         return false;
     }
-    crate::serial_verbose_println!("  xHCI: controller running");
-    // After firmware handoff, switchable ports may still be unpowered.
-    // CCS can stay clear indefinitely in that state. Never echo PED or
-    // write-one-to-clear change bits when enabling port power.
-    if hccparams1 & (1 << 3) != 0 {
-        let mut powered = false;
-        for port in 0..n_ports {
-            let off = portsc_off(port);
-            if rd32(op_base, off) & PORTSC_PP == 0 {
-                wr32(op_base, off, PORTSC_PP);
-                powered = true;
-            }
-        }
-        if powered {
-            delay_ms(100);
-        }
-    }
+    ctrl.base = mmio_base;
     ctrl.bar = phys_base;
     ctrl.bdf = [pci.bus, pci.device, pci.function];
     ctrl.port_base = port_base as u8;
