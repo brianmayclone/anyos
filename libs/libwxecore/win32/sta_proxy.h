@@ -106,16 +106,80 @@ static u32 API sta_names(StaProxy *p, const Guid *iid, u16 **names, u32 count,
     StaDispatch call = {.iid=iid, .locale=locale, .names=names, .count=count, .ids=ids};
     return sta_dispatch_send(p, &call);
 }
+// Keep BYREF addresses in the client apartment. The owner sees only
+// temporary cells, with one owned BSTR per distinct caller slot. Only
+// successful Invoke calls commit their edits, including replacement BSTRs.
+static u32 sta_dispatch_refs(StaProxy *p, StaDispatch *call, const StaParams *params) {
+    // A synchronous wait can pump nested calls. Keep the cleanup bound
+    // independent of both source and owner DISPPARAMS after dispatch.
+    const u32 count = params->count;
+    if (count > WXE_ABI_MAX_ARGS) return 0x8002000e; // DISP_E_BADPARAMCOUNT
+    Variant values[WXE_ABI_MAX_ARGS] = {0}, cells[WXE_ABI_MAX_ARGS] = {0};
+    void *targets[WXE_ABI_MAX_ARGS] = {0};
+    u32 named[WXE_ABI_MAX_ARGS];
+    StaParams local = {values, params->named_count ? named : NULL, count, params->named_count};
+    for (u32 i = 0; i < params->named_count; ++i) named[i] = params->named[i];
+    u32 hr = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const Variant *arg = params->values + i;
+        if (!(arg->type & VT_BYREF)) {
+            hr = VariantCopy(&values[i], arg);
+            if (hr) goto done;
+            continue;
+        }
+        u16 vt = arg->type & ~VT_BYREF;
+        u32 slot = 0;
+        while (slot < i && targets[slot] != arg->object) ++slot;
+        if (slot < i) {
+            if (cells[slot].type != vt) { hr = INVALID_ARG; goto done; }
+        } else {
+            targets[i] = arg->object;
+            Variant source = {.type = vt};
+            __builtin_memcpy(&source.bits, targets[i], sizeof(u32));
+            hr = VariantCopy(&cells[i], &source);
+            if (hr) goto done;
+        }
+        values[i] = (Variant){.type = arg->type, .object = &cells[slot].bits};
+    }
+    call->params = &local;
+    hr = sta_dispatch_send(p, call);
+    if (!(hr >> 31)) {
+        for (u32 i = 0; i < count; ++i) {
+            if (!targets[i]) continue;
+            if (cells[i].type == VT_BSTR) {
+                u16 *old;
+                __builtin_memcpy(&old, targets[i], sizeof old);
+                SysFreeString(old);
+            }
+            __builtin_memcpy(targets[i], &cells[i].bits, sizeof(u32));
+            cells[i].type = VT_EMPTY; // transfer ownership to the client
+        }
+    }
+done:
+    for (u32 i = 0; i < count; ++i) {
+        VariantClear(&cells[i]);
+        VariantClear(&values[i]);
+    }
+    return hr;
+}
+
 static u32 API sta_invoke(StaProxy *p, u32 member, const Guid *iid, u32 locale,
                           u16 flags, StaParams *params, Variant *output, StaException *ex, u32 *bad) {
     if (!iid || !params) return BAD_PTR;
     if (params->named_count > params->count || (params->count && !params->values)
         || (params->named_count && !params->named)) return INVALID_ARG;
-    for (u32 i = 0; i < params->count; ++i)
-        if (!sta_scalar(params->values[i].type)) return NOT_IMPL;
+    int byref = 0;
+    for (u32 i = 0; i < params->count; ++i) {
+        const Variant *arg = params->values + i;
+        if (sta_scalar(arg->type)) continue;
+        if (arg->type != (VT_BYREF | VT_I4) && arg->type != (VT_BYREF | VT_BSTR))
+            return NOT_IMPL;
+        if (!arg->object) return BAD_PTR;
+        byref = 1;
+    }
     StaDispatch call = {.iid=iid, .locale=locale, .member=member, .flags=flags,
         .params=params, .output=output, .exception=ex, .bad=bad};
-    return sta_dispatch_send(p, &call);
+    return byref ? sta_dispatch_refs(p, &call, params) : sta_dispatch_send(p, &call);
 }
 static StaProxy *sta_alloc(const Guid *iid) {
     StaProxy *p = malloc(sizeof *p);

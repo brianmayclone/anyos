@@ -41,6 +41,9 @@ struct Provider {
 };
 
 #define API __declspec(dllimport) __stdcall
+API uint16_t *SysAllocStringLen(const uint16_t *, U);
+API U SysStringLen(const uint16_t *);
+API void SysFreeString(uint16_t *);
 API U CoInitializeEx(void *, U);
 API void CoUninitialize(void);
 API U CoMarshalInterThreadInterfaceInStream(const uint8_t *, Object *, void **);
@@ -64,6 +67,8 @@ static const uint8_t unknown[16] = {[8]=0xc0, [15]=0x46};
 static const uint8_t dispatch[16] = {0, 4, 2, [8]=0xc0, [15]=0x46};
 static const uint8_t iid_null[16] = {0};
 static U lookups, invocations, result_releases;
+static int32_t *client_number;
+static uint16_t **client_string;
 static U owner, calls, refs = 1;
 static Provider provider;
 static U service_calls, registrations, revoked, client, client_refs = 1, wrong_thread;
@@ -125,6 +130,22 @@ static U __stdcall invoke_on_owner(Object *o, U member, const uint8_t *id, U loc
     (void)arg_error;
     if (GetCurrentThreadId() != owner || o != &instance) return 0x8001010e;
     ++invocations;
+    if (member == 44 || member == 45) {
+        if (flags != 3 || !params || params->count != 2 || !params->args ||
+            params->args[0].vt != 0x4003 || params->args[1].vt != 0x4008)
+            return 0x80070057;
+        int32_t *number = (int32_t *)(uintptr_t)params->args[0].value;
+        uint16_t **text = (uint16_t **)(uintptr_t)params->args[1].value;
+        if (!number || !text || number == client_number || text == client_string ||
+            *text == *client_string || *number != -9 || SysStringLen(*text) != 3 ||
+            (*text)[0] != 'a' || (*text)[1] || (*text)[2] != 'b')
+            return 0x80070057;
+        *number = 18;
+        SysFreeString(*text);
+        *text = SysAllocStringLen(L"x\0y", 3);
+        if (!*text) return 0x8007000e;
+        return member == 44 ? 0 : 0x80004005;
+    }
     if (!same_id(id, iid_null) || member != 42 || locale != 0x409 || flags != 1 ||
         !params || params->count != 1 || params->named_count || !params->args ||
         params->args[0].vt != 3 || !out)
@@ -268,12 +289,35 @@ static U check_dispatch(Object *proxy) {
     if (!status && view->v->invoke(view, member, iid_null, 0x409, 1, &params, &result, NULL, NULL))
         status = 64;
     if (!status && (result.vt != 3 || (U)result.value != owner)) status = 65;
-    // Neither raw interfaces nor VT_BYREF arguments may reach the owner.
-    int32_t number = 7;
+    // A failed call must discard edits. A successful one transfers the
+    // replacement BSTR with its full length, including embedded NULs.
+    int32_t number = -9;
+    uint16_t *text = SysAllocStringLen(L"a\0b", 3);
+    client_number = &number;
+    client_string = &text;
+    Variant refs_in[] = {
+        {.vt = 0x4003, .value = (int32_t)(uintptr_t)&number},
+        {.vt = 0x4008, .value = (int32_t)(uintptr_t)&text}
+    };
+    Params pair = {.args = refs_in, .count = 2};
+    if (!status && (!text || view->v->invoke(view, 45, iid_null, 0x409, 3, &pair, NULL, NULL, NULL)
+        != 0x80004005 || number != -9 || SysStringLen(text) != 3 || text[0] != 'a' ||
+        text[1] || text[2] != 'b')) status = 71;
+    if (!status && (view->v->invoke(view, 44, iid_null, 0x409, 3, &pair, NULL, NULL, NULL)
+        || number != 18 || SysStringLen(text) != 3 || text[0] != 'x' ||
+        text[1] || text[2] != 'y')) status = 72;
+    SysFreeString(text);
+    client_number = NULL;
+    client_string = NULL;
+    Variant null_ref = {.vt = 0x4008};
+    params.args = &null_ref;
+    if (!status && view->v->invoke(view, member, iid_null, 0x409, 1, &params, NULL, NULL, NULL)
+        != 0x80004003) status = 73;
+    // Neither raw interfaces nor BYREF interfaces may reach the owner.
     Variant unsupported[] = {
         {.vt = 9, .value = (int32_t)(uintptr_t)view},
         {.vt = 13, .value = (int32_t)(uintptr_t)&callback},
-        {.vt = 0x4003, .value = (int32_t)(uintptr_t)&number}
+        {.vt = 0x400d, .value = (int32_t)(uintptr_t)&view}
     };
     for (U i = 0; !status && i < 3; ++i) {
         params.args = &unsupported[i];
@@ -352,7 +396,7 @@ void mainCRTStartup(void) {
     if (__atomic_load_n(&refs, __ATOMIC_RELAXED) != 1) ExitProcess(16);
     if (service_calls != 3 || registrations != 1 || revoked != 1 || registered) ExitProcess(58);
     if (wrong_thread || __atomic_load_n(&client_refs, __ATOMIC_RELAXED) != 1) ExitProcess(59);
-    if (lookups != 2 || invocations != 2) ExitProcess(66);
+    if (lookups != 2 || invocations != 4) ExitProcess(66);
     if (result_releases != 1) ExitProcess(71);
     CoUninitialize();
     ExitProcess(0);

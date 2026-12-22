@@ -14,6 +14,7 @@ def kernel32 ExitProcess@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThre
     CloseHandle@4 GetCurrentThreadId@0 GetTickCount@0
 def ole32 CoInitializeEx@8 CoUninitialize@0 CoMarshalInterThreadInterfaceInStream@12 \
     CoGetInterfaceAndReleaseStream@12
+def oleaut32 SysAllocStringLen@8 SysStringLen@4 SysFreeString@4
 def user32 PeekMessageW@20 TranslateMessage@4 DispatchMessageW@4
 # Two dual Read methods at slot 7, plus a local IUnknown service provider
 # at slots 3..5. Build its method records separately from the WXL2 codec.
