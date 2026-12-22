@@ -49,9 +49,27 @@ static inline int wxe_abi_method_valid_for(const WxeMethod *m, int local) {
     if (!m || m->slot < (local ? 3 : 7) || m->slot >= WXE_ABI_MAX_SLOTS ||
         m->count > WXE_ABI_MAX_ARGS || m->words != m->count) return 0;
     if (m->invoke != 1 && m->invoke != 2 && m->invoke != 4 && m->invoke != 8) return 0;
+    // A dynamic interface result is meaningful only with a service ID
+    // and a requested IID. Do not accept arbitrary void** output slots.
+    if (local && m->args[0].vt == 72) {
+        if (m->invoke != 1) return 0;
+        if (m->slot == 3 && m->count == 3) {
+            const WxeParam *out = &m->args[2];
+            if (out->vt != 24 || out->flags != 2 || out->pointers != 2 || out->words != 1) return 0;
+        } else if (m->slot == 4 && m->count == 4) {
+            if (m->args[2].vt != 13 || m->args[3].vt != 3 || m->args[3].flags != 2) return 0;
+        } else return 0;
+    }
     for (unsigned i = 0; i < WXE_ABI_MAX_ARGS; ++i) {
         const WxeParam *p = &m->args[i];
         if (i < m->count) {
+            if (local && m->args[0].vt == 72) {
+                if (i < 2) {
+                    if (p->vt != 72 || p->flags != 1 || p->pointers != 1 || p->words != 1) return 0;
+                    continue;
+                }
+                if (m->slot == 3) continue;
+            }
             if (!(local ? wxe_abi_valid_param_local(p) : wxe_abi_valid_param(p))) return 0;
             if (p->flags == 10 && i + 1 != m->count) return 0;
         } else if (p->vt || p->flags || p->pointers || p->words) return 0;
@@ -104,6 +122,18 @@ static inline int wxe_abi_decode_for(WxeInterface *out, const void *iid,
         typed += wxe_abi_typed_result(m);
     }
     if (typed != b[22]) return 0;
+    // The local service table is either QueryService alone or the complete
+    // QueryService/Register/Revoke contract following IUnknown.
+    if (local && first == 3 && (out->methods[0].args[0].vt == 72 ||
+            (b[21] > 1 && out->methods[1].args[0].vt == 72))) {
+        if (out->methods[0].args[0].vt != 72) return 0;
+        if (b[21] != 1) {
+            if (b[21] != 3 || out->methods[1].args[0].vt != 72) return 0;
+            const WxeMethod *revoke = &out->methods[2];
+            if (revoke->invoke != 1 || revoke->count != 1 ||
+                revoke->args[0].vt != 3 || revoke->args[0].flags != 1) return 0;
+        }
+    }
     // WXL2 stores a nonzero IID for each typed result after the methods.
     // The total length check above bounds the tail within the unused slots.
     unsigned char *tail = (unsigned char *)&out->methods + sizeof(WxeMethod) * b[21];

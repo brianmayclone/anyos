@@ -39,12 +39,40 @@ pub fn encode(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
 /// Metadata for PE32 in-process STA calls. Distinct magic prevents
 /// accidental use by the broker even for otherwise compatible signatures.
 pub fn encode_local(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
-    encode_for(iid, info, true, FIRST, &[])
+    let first = if service_provider(info) { 3 } else { FIRST };
+    encode_for(iid, info, true, first, &[])
 }
 
 pub fn encode_sltg_local(iid: &[u8; 16], image: &[u8]) -> Option<Vec<u8>> {
     let shape = crate::sltg::lookup_local(image, iid)?;
     encode_for(iid, &shape.info, true, shape.first as usize, &shape.results)
+}
+
+// VT_USERDEFINED alone does not identify a GUID. Only interpret these inputs
+// as GUIDs in a complete IServiceProvider contract on a three-slot IUnknown
+// base. The optional registration extension must include its matching revoke.
+fn service_provider(info: &TypeInfo<'_>) -> bool {
+    if info.kind != 3 || !matches!(info.methods.len(), 1 | 3) {
+        return false;
+    }
+    let arg = |vt, flags, pointers| Param {
+        vt,
+        flags,
+        pointers,
+        stack_bytes: Some(4),
+    };
+    let guid = || arg(29, 1, 1);
+    info.methods.iter().all(|m| {
+        if m.invoke != 1 || m.result.stack_bytes != Some(4) {
+            return false;
+        }
+        match (m.slot, m.name) {
+            (Some(3), "QueryService") => m.arguments == [guid(), guid(), arg(24, 2, 2)],
+            (Some(4), "Register") => m.arguments == [guid(), guid(), arg(13, 1, 0), arg(3, 2, 1)],
+            (Some(5), "Revoke") => m.arguments == [arg(3, 1, 0)],
+            _ => false,
+        }
+    })
 }
 
 fn encode_for(
@@ -57,9 +85,11 @@ fn encode_for(
     let count = info.methods.len();
     let dual = info.flags & 0x40 != 0;
     let automation_dispatch = info.flags & 0x1100 == 0x1100;
+    let service = local && first == 3 && service_provider(info);
     if *iid == [0; 16]
         || !matches!(info.kind, 3 | 4)
-        || !(dual
+        || !(service
+            || dual
             || automation_dispatch
             || (first == 3 && local && info.kind == 3 && info.flags & 0x100 != 0))
         || !(first == FIRST || (local && first == 3 && !dual && !automation_dispatch))
@@ -105,13 +135,18 @@ fn encode_for(
         row[..4].copy_from_slice(&m.dispid.to_le_bytes());
         row[4..8].copy_from_slice(&[slot as u8, m.invoke, m.params, m.params]);
         for (i, p) in m.arguments.iter().enumerate() {
-            if !supported(p, local) || (p.flags == 10 && i + 1 != m.arguments.len()) {
+            if (!service && !supported(p, local)) || (p.flags == 10 && i + 1 != m.arguments.len()) {
                 return None;
             }
             if p.vt == 29 && p.pointers == 2 {
                 typed += 1;
             }
-            row[8 + i * 4..12 + i * 4].copy_from_slice(&[p.vt as u8, p.flags as u8, p.pointers, 1]);
+            let vt = if service && p.vt == 29 {
+                72
+            } else {
+                p.vt as u8
+            };
+            row[8 + i * 4..12 + i * 4].copy_from_slice(&[vt, p.flags as u8, p.pointers, 1]);
         }
     }
     if typed != results.len() {
@@ -195,6 +230,35 @@ mod local_tests {
         let blob = encode_for(&IID, &t, true, 7, &[(7, IID)]).unwrap();
         assert_eq!(blob[22], 1);
         assert_eq!(blob[64..], IID);
+    }
+
+    #[test]
+    fn query_service_requires_exact_local_contract() {
+        let mut t = shape(alloc::vec![
+            param(29, 1, 1),
+            param(29, 1, 1),
+            param(24, 2, 2)
+        ]);
+        t.flags = 0;
+        t.vtable_slots = 4;
+        t.methods[0].slot = Some(3);
+        t.methods[0].name = "QueryService";
+        assert!(encode(&IID, &t).is_none());
+        let blob = encode_for(&IID, &t, true, 3, &[]).unwrap();
+        assert_eq!(encode_local(&IID, &t).unwrap(), blob);
+        assert_eq!(&blob[32..44], &[72, 1, 1, 1, 72, 1, 1, 1, 24, 2, 2, 1]);
+        let m = &mut t.methods[0];
+        m.arguments[2].flags = 10;
+        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        t.methods[0].arguments[2] = param(24, 2, 2);
+        t.methods[0].arguments[0].stack_bytes = Some(8);
+        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        t.methods[0].arguments[0] = param(29, 1, 1);
+        t.methods[0].invoke = 2;
+        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        t.methods[0].invoke = 1;
+        t.methods[0].name = "QueryOther";
+        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
     }
 
     #[test]

@@ -160,3 +160,38 @@ fn installshield_window_interfaces() {
         assert!(encode(&iid, &shape.info).is_none());
     }
 }
+
+#[test]
+#[ignore = "set WXE_IDRIVER_EXE to the original InstallShield 11 driver"]
+fn installshield_service_provider() {
+    let image = std::fs::read(std::env::var("WXE_IDRIVER_EXE").unwrap()).unwrap();
+    let lib = typelib::resource(&image).unwrap();
+    let iid = [
+        0x78, 0x97, 0xce, 0xc9, 0x0c, 0x21, 0xb4, 0x4c, 0xb4, 0xf0, 0xf5, 0x89, 0xc3, 0xdd, 0xa0,
+        0x0b,
+    ];
+    let shape = sltg::lookup_local(lib, &iid).unwrap();
+    assert_eq!(shape.info.name, "ISetupServiceProvider");
+    assert_eq!((shape.info.kind, shape.info.flags, shape.first), (3, 0, 3));
+    assert!(encode(&iid, &shape.info).is_none());
+    let blob = automation_abi::encode_sltg_local(&iid, lib).unwrap();
+    assert_eq!(&blob[..4], b"WXL\x02");
+    assert_eq!(&blob[20..24], &[6, 3, 0, 0]);
+    assert_eq!(
+        &blob[28..44],
+        &[3, 1, 3, 3, 72, 1, 1, 1, 72, 1, 1, 1, 24, 2, 2, 1]
+    );
+    assert_eq!(
+        &blob[68..88],
+        &[4, 1, 4, 4, 72, 1, 1, 1, 72, 1, 1, 1, 13, 1, 0, 1, 3, 2, 1, 1]
+    );
+    assert_eq!(&blob[108..116], &[5, 1, 1, 1, 3, 1, 0, 1]);
+    for name in ["QueryService", "Register", "Revoke"] {
+        let mut bad = lib.to_vec();
+        let method = shape.info.methods.iter().find(|m| m.name == name).unwrap();
+        let offset = method.name.as_ptr() as usize - lib.as_ptr() as usize;
+        bad[offset] = b'X';
+        assert!(sltg::lookup_local(&bad, &iid).is_some());
+        assert!(automation_abi::encode_sltg_local(&iid, &bad).is_none());
+    }
+}

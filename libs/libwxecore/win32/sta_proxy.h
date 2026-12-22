@@ -155,6 +155,8 @@ static int sta_pump(void) {
         if (r->method) {
             if (r->result) r->args[r->method->count - 1] = U(&result);
             hr = automation_invoke(p->value, r->method, r->args);
+            if (r->result && r->method->args[r->method->count - 1].vt == 24 &&
+                !(hr >> 31) && !result) hr = LOCAL_NO_IID;
         } else {
             hr = p->value->vt->query(p->value, &r->result->iface.iid, (void **)&result);
             if (!(hr >> 31) && !result) hr = LOCAL_NO_IID;
@@ -238,11 +240,28 @@ static u32 sta_call(AutomationProxy *self, u32 slot, const u32 *args) {
     if (!m) return INVALID_ARG;
     StaRequest r = {.method = m};
     void **destination = NULL;
+    Guid service_ids[2];
     StaProxy *wrapped[WXE_ABI_MAX_ARGS] = {0};
     u32 hr = NOT_IMPL;
     sta_add(p);
     for (unsigned i = 0; i < m->count; ++i) {
         const WxeParam *param = m->args + i;
+        if (param->vt == 72) {
+            if (i >= 2 || !args[i]) { hr = BAD_PTR; goto done; }
+            service_ids[i] = *(const Guid *)PTR(args[i]);
+            r.args[i] = U(&service_ids[i]);
+            continue;
+        }
+        if (param->vt == 24) {
+            // QueryService writes an owner-side interface. Prepare the proxy
+            // for the requested IID before the call, as for typed results.
+            if (!args[i]) { hr = BAD_PTR; goto done; }
+            destination = PTR(args[i]);
+            *destination = NULL;
+            r.result = sta_alloc(&service_ids[1]);
+            if (!r.result) { hr = LOCAL_NO_IID; goto done; }
+            continue;
+        }
         if (param->vt == 29 && param->flags == 10) {
             if (!args[i]) { hr = BAD_PTR; goto done; }
             destination = PTR(args[i]);

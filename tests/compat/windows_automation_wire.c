@@ -139,8 +139,30 @@ static int bounds(void) {
     return 0;
 }
 
+static int service_contract(void) {
+    static unsigned char blob[144] = {
+        'W','X','L',2,1, [20]=6,3,
+        [28]=3,1,3,3, 72,1,1,1, 72,1,1,1, 24,2,2,1,
+        [68]=4,1,4,4, 72,1,1,1, 72,1,1,1, 13,1,0,1, 3,2,1,1,
+        [108]=5,1,1,1, 3,1,0,1,
+    };
+    WxeInterface shape;
+    CHECK(wxe_abi_decode_local(&shape, blob+4, blob, sizeof blob));
+    CHECK(!wxe_abi_decode(&shape, blob+4, blob, sizeof blob));
+    blob[112] = 2; // Revoke must accept a LONG.
+    CHECK(!wxe_abi_decode_local(&shape, blob+4, blob, sizeof blob));
+    blob[20] = 5; blob[21] = 2;
+    CHECK(!wxe_abi_decode_local(&shape, blob+4, blob, 104));
+    blob[20] = 4; blob[21] = 1;
+    CHECK(wxe_abi_decode_local(&shape, blob+4, blob, 64));
+    blob[36] = 29; // An arbitrary typed pointer is not a requested IID.
+    CHECK(!wxe_abi_decode_local(&shape, blob+4, blob, 64));
+    return 0;
+}
+
 int main(void) {
     int result = roundtrip();
+    if (!result) result = service_contract();
     return result ? result : bounds();
 }
 #ifdef __linux__
