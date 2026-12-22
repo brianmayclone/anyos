@@ -236,6 +236,11 @@ impl Set {
             if at.is_some_and(wlan::serves) {
                 continue;
             }
+            // The built-in driver only showed the firmware's picture before the
+            // module took over the card.
+            if at.is_some_and(module::power::covers) {
+                continue;
+            }
             let Some(ops) = known(&name) else { return Err(name) };
             if (ops.busy)() {
                 return Err(name + " is in use");
