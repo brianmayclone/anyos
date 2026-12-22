@@ -861,6 +861,7 @@ pub fn make_window(
     };
     if let Some(proto) = &character_data_proto {
         super::element::populate_character_data_prototype(&mut proto.borrow_mut());
+        super::element::install_node_defaults(&mut proto.borrow_mut(), document.clone());
     }
     let document_type_ctor =
         make_native_constructor(vm, "DocumentType", win_dom_ctor, node_proto.clone());
@@ -883,6 +884,7 @@ pub fn make_window(
     if let Some(ref proto_rc) = element_proto {
         let proto_val = JsValue::Object(proto_rc.clone());
         super::element::populate_element_prototype(&proto_val);
+        super::element::install_node_defaults(&mut proto_rc.borrow_mut(), document.clone());
         proto_val.set_property("requestFullscreen".into(),
             native_fn("requestFullscreen", super::media::fullscreen::enter));
     }

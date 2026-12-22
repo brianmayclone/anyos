@@ -116,7 +116,9 @@ fn compute_sibling_ids(
 /// prototype rather than per-instance.  The methods read `vm.current_this`
 /// at call time, so they work identically whether found on instance or prototype.
 pub fn populate_element_prototype(proto: &JsValue) {
-    install_tree_getters(proto, true);
+    if let JsValue::Object(obj) = proto {
+        install_tree_getters(&mut obj.borrow_mut(), true, true);
+    }
     use libjs::vm::native_fn;
     proto.set_property(String::from("isConnected"), JsValue::Bool(true));
     install_event_handler_accessors_value(proto);
@@ -314,7 +316,9 @@ pub fn populate_node_prototype(proto: &JsValue) {
     }
     proto.set_property("compareDocumentPosition".into(), native_fn("compareDocumentPosition", position::compare));
     proto.set_property("hasChildNodes".into(), native_fn("hasChildNodes", has_child_nodes));
-    install_tree_getters(proto, false);
+    if let JsValue::Object(obj) = proto {
+        install_tree_getters(&mut obj.borrow_mut(), false, true);
+    }
     proto.set_property("contains".into(), native_fn("contains", el_contains));
     proto.set_property("getRootNode".into(), native_fn("getRootNode", el_get_root_node));
     proto.set_property("isEqualNode".into(), native_fn("isEqualNode", el_is_equal_node));
@@ -342,9 +346,7 @@ pub fn populate_node_prototype(proto: &JsValue) {
 
 // DOM libraries save descriptors before installing their own accessors.
 // getter.call(node) has no current property name, so bind it per descriptor.
-fn install_tree_getters(proto: &JsValue, element: bool) {
-    let JsValue::Object(obj) = proto else { return };
-    let mut obj = obj.borrow_mut();
+fn install_tree_getters(obj: &mut JsObject, element: bool, parent: bool) {
     macro_rules! getter {
         ($name:literal, $read:ident) => {{
             let f = native_fn(concat!("get ", $name), |vm, _| {
@@ -361,12 +363,16 @@ fn install_tree_getters(proto: &JsValue, element: bool) {
         }};
     }
     if element {
+        getter!("previousElementSibling", el_tree_link);
+        getter!("nextElementSibling", el_tree_link);
+        if !parent {
+            obj.invalidate_shape();
+            return;
+        }
         getter!("children", el_lazy_children);
         getter!("childElementCount", el_lazy_children);
         getter!("firstElementChild", el_lazy_children);
         getter!("lastElementChild", el_lazy_children);
-        getter!("previousElementSibling", el_tree_link);
-        getter!("nextElementSibling", el_tree_link);
     } else {
         getter!("childNodes", el_lazy_children);
         getter!("firstChild", el_lazy_children);
@@ -418,8 +424,16 @@ pub(super) fn defer_children(obj: &mut JsObject) {
 /// both collections and selectors. Mutations can splice these arrays in place.
 pub(super) fn ensure_children(vm: &mut Vm, parent: &JsValue) {
     let JsValue::Object(obj) = parent else { return };
-    if !obj.borrow().properties.get("childNodes").is_some_and(Property::is_accessor) {
-        return;
+    {
+        // Nodes inherit the collections until something materializes them.
+        let obj = obj.borrow();
+        let lazy = match obj.properties.get("childNodes") {
+            Some(property) => property.is_accessor(),
+            None => obj.has_own("__nodeId") && obj.prototype.is_some(),
+        };
+        if !lazy {
+            return;
+        }
     }
     let ids = read_all_child_node_ids(vm, extract_node_id(parent));
     let nodes: Vec<_> = ids.into_iter().map(|id| make_element(vm, id)).collect();
@@ -516,6 +530,7 @@ fn el_tree_link(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 /// functions and reflected accessors per node. These functions read their
 /// receiver at call time, so one set belongs to the realm's prototype.
 pub(super) fn populate_character_data_prototype(obj: &mut JsObject) {
+    install_tree_getters(obj, true, false);
     install_element_views(obj);
     install_direct_node_methods(obj);
     install_reflected_accessors(obj, INSTANCE_REFLECTED_PROPERTIES);
@@ -704,11 +719,6 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     let tag_name = read_tag_name(vm, node_id);
     let is_template = tag_name.eq_ignore_ascii_case("template");
     let node_type = read_node_type(vm, node_id);
-    let class_name = match read_attribute(vm, node_id, "class") {
-        JsValue::String(s) => s,
-        _ => String::new(),
-    };
-
     // Helper to read a string attribute or empty string.
     let attr_or_empty = |vm: &mut Vm, name: &str| -> String {
         match read_attribute(vm, node_id, name) {
@@ -717,11 +727,8 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         }
     };
 
-    let type_val = attr_or_empty(vm, "type");
     let checked = !matches!(read_attribute(vm, node_id, "checked"), JsValue::Null);
     let disabled = !matches!(read_attribute(vm, node_id, "disabled"), JsValue::Null);
-
-    let child_count = read_child_ids(vm, node_id).len();
 
     // Build the element object.
     let mut obj = JsObject::new();
@@ -750,8 +757,8 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     if node_type == 1.0 {
         if !shared_methods {
             obj.set("attachShadow".into(), native_fn("attachShadow", components::attach_shadow));
+            obj.set("shadowRoot".into(), JsValue::Null);
         }
-        obj.set("shadowRoot".into(), JsValue::Null);
     }
     // nodeName: W3C DOM §4.4 — Element→tagName, Text→"#text", Comment→"#comment",
     // Document→"#document", DocumentFragment→"#document-fragment".
@@ -806,16 +813,14 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     if !matches!(selected_index, JsValue::Null) {
         obj.set(String::from("selectedIndex"), selected_index);
     }
-    obj.set(
-        String::from("namespaceURI"),
-        JsValue::String(String::from("http://www.w3.org/1999/xhtml")),
-    );
     if matches!(node_type as u32, 3 | 8) {
         let text = read_text_content(vm, node_id);
         obj.set(String::from("length"), JsValue::Number(text.encode_utf16().count() as f64));
     }
 
-    if node_id >= 0 || child_count > 0 || read_parent_id(vm, node_id) != -9999 {
+    // Tree links, geometry and constant defaults are inherited from the DOM
+    // prototypes. Copies on each node made large collections expensive.
+    if !shared_methods {
         defer_children(&mut obj);
         let link = native_fn("get tree link", el_tree_link);
         for name in [
@@ -823,19 +828,6 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
             "previousElementSibling", "nextElementSibling",
         ] {
             obj.properties.insert(name.into(), Property::accessor(Some(link.clone()), None));
-        }
-    } else {
-        // Fresh virtual nodes are detached. Their collections are live even
-        // before the first DOM commit.
-        obj.set("children".into(), make_array(Vec::new()));
-        obj.set("childNodes".into(), make_array(Vec::new()));
-        obj.set("childElementCount".into(), JsValue::Number(0.0));
-        for name in [
-            "firstChild", "lastChild", "firstElementChild", "lastElementChild",
-            "parentNode", "parentElement", "previousSibling", "nextSibling",
-            "previousElementSibling", "nextElementSibling",
-        ] {
-            obj.set(name.into(), JsValue::Null);
         }
     }
     if matches!(
@@ -853,56 +845,13 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
 
     // Node properties (W3C DOM §4.4).
     obj.set(String::from("isConnected"), JsValue::Bool(node_id != -9999));
-    // ownerDocument: W3C DOM §4.4 — returns the Document that owns this node.
-    // React 19 relies on ownerDocument.defaultView to find the window object.
-    obj.set(String::from("ownerDocument"), vm.get_global("document"));
+    if !shared_methods {
+        let document = vm.get_global("document");
+        install_node_defaults(&mut obj, document);
+    }
 
     // outerHTML (W3C DOM Parsing §3) is a reflected property — see
     // INSTANCE_REFLECTED_PROPERTIES / el_reflected_property_get.
-
-    // Geometry (W3C CSSOM View §6).
-    let (offset_w, offset_h) =
-        estimate_box_size(vm, node_id, &tag_name, &class_name, child_count, &type_val);
-    obj.set(
-        String::from("offsetWidth"),
-        JsValue::Number(offset_w as f64),
-    );
-    obj.set(
-        String::from("offsetHeight"),
-        JsValue::Number(offset_h as f64),
-    );
-    obj.set(String::from("offsetTop"), JsValue::Number(0.0));
-    obj.set(String::from("offsetLeft"), JsValue::Number(0.0));
-    obj.set(String::from("offsetParent"), JsValue::Null);
-    obj.set(
-        String::from("clientWidth"),
-        JsValue::Number(offset_w.saturating_sub(2) as f64),
-    );
-    obj.set(
-        String::from("clientHeight"),
-        JsValue::Number(offset_h.saturating_sub(2) as f64),
-    );
-    obj.set(String::from("clientTop"), JsValue::Number(0.0));
-    obj.set(String::from("clientLeft"), JsValue::Number(0.0));
-    obj.set(
-        String::from("scrollWidth"),
-        JsValue::Number(offset_w as f64),
-    );
-    obj.set(
-        String::from("scrollHeight"),
-        JsValue::Number(offset_h as f64),
-    );
-    // A cached wrapper outlives its first layout. Keep the estimates as
-    // fallbacks for detached nodes, but consult committed layout on reads.
-    let dimension = native_fn("get dimension", el_dimension);
-    for name in ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight"] {
-        let fallback = obj.get(name);
-        let mut prop = Property::accessor(Some(dimension.clone()), None);
-        prop.value = fallback;
-        obj.properties.insert(String::from(name), prop);
-    }
-    obj.set(String::from("scrollTop"), JsValue::Number(0.0));
-    obj.set(String::from("scrollLeft"), JsValue::Number(0.0));
 
     // Intrinsic canvas dimensions are independent of CSS presentation size.
     if tag_name == "CANVAS" {
@@ -3940,7 +3889,40 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     if let Some(value) = get_bridge(vm).and_then(|b| b.revealed_dimension(node_id, &name)) {
         return JsValue::Number(value as f64);
     }
-    vm.current_this.get_property(&name)
+    // Detached nodes have no layout. Keep the rough size scripts relied on.
+    let fallback = vm.current_this.get_property(&name);
+    if !fallback.is_undefined() || node_id == -9999 {
+        return fallback;
+    }
+    let tag = read_tag_name(vm, node_id);
+    let text = |value| if let JsValue::String(s) = value { s } else { String::new() };
+    let class = text(read_attribute(vm, node_id, "class"));
+    let kind = text(read_attribute(vm, node_id, "type"));
+    let children = read_child_ids(vm, node_id).len();
+    let (w, h) = estimate_box_size(vm, node_id, &tag, &class, children, &kind);
+    let size = if width { w } else { h };
+    JsValue::Number(if name.starts_with("client") { size.saturating_sub(2) } else { size } as f64)
+}
+
+/// State every node starts with. Script and layout writes create own
+/// properties that take precedence.
+pub(super) fn install_node_defaults(obj: &mut JsObject, document: JsValue) {
+    // React 19 relies on ownerDocument.defaultView to find the window object.
+    obj.properties.insert("ownerDocument".into(), Property::hidden(document));
+    obj.properties.insert("offsetParent".into(), Property::hidden(JsValue::Null));
+    for name in ["offsetTop", "offsetLeft", "clientTop", "clientLeft", "scrollTop", "scrollLeft"] {
+        obj.properties.insert(name.into(), Property::hidden(JsValue::Number(0.0)));
+    }
+    obj.properties.insert("shadowRoot".into(), Property::hidden(JsValue::Null));
+    obj.properties.insert("namespaceURI".into(),
+        Property::hidden(JsValue::String("http://www.w3.org/1999/xhtml".into())));
+    // A cached wrapper outlives its first layout, so reads consult the
+    // committed layout.
+    let dimension = native_fn("get dimension", el_dimension);
+    for name in ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight"] {
+        obj.properties.insert(name.into(), Property::accessor(Some(dimension.clone()), None));
+    }
+    obj.invalidate_shape();
 }
 
 fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -3954,25 +3936,19 @@ fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         get_bridge(vm).and_then(|b| b.revealed_size(id))
     } {
         (0.0, 0.0, w as f64, h as f64)
-    } else if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        let top = match o.get("offsetTop") {
+    } else if vm.current_this.is_object() {
+        let mut size = |name: &str| {
+            let saved = core::mem::replace(&mut vm.current_property_name, name.into());
+            let value = el_dimension(vm, &[]).to_number();
+            vm.current_property_name = saved;
+            if value.is_nan() { 0.0 } else { value }
+        };
+        let (width, height) = (size("offsetWidth"), size("offsetHeight"));
+        let offset = |name| match vm.current_this.get_property(name) {
             JsValue::Number(n) => n,
             _ => 0.0,
         };
-        let left = match o.get("offsetLeft") {
-            JsValue::Number(n) => n,
-            _ => 0.0,
-        };
-        let width = match o.get("offsetWidth") {
-            JsValue::Number(n) => n,
-            _ => 0.0,
-        };
-        let height = match o.get("offsetHeight") {
-            JsValue::Number(n) => n,
-            _ => 0.0,
-        };
-        (top, left, width, height)
+        (offset("offsetTop"), offset("offsetLeft"), width, height)
     } else {
         (0.0, 0.0, 0.0, 0.0)
     };
@@ -5078,15 +5054,14 @@ pub(super) fn refresh_element_children_metadata(parent: &JsValue) {
     let (first, last) = get_first_last(&children);
     if let JsValue::Object(obj) = parent {
         let mut o = obj.borrow_mut();
-        o.set(String::from("firstChild"), first);
-        o.set(String::from("lastChild"), last);
-        o.set(String::from("childNodes"), children.clone());
+        set_link(&mut o, "firstChild", first);
+        set_link(&mut o, "lastChild", last);
+        set_link(&mut o, "childNodes", children.clone());
         let child_element_count = ordered_children
             .iter()
             .filter(|child| child.get_property("nodeType").to_number() == 1.0)
             .count() as f64;
-        o.set(
-            String::from("childElementCount"),
+        set_link(&mut o, "childElementCount",
             JsValue::Number(child_element_count),
         );
     }
@@ -5105,10 +5080,10 @@ pub(super) fn refresh_element_children_metadata(parent: &JsValue) {
             };
             let mut c = cobj.borrow_mut();
             set_js_parent(&mut c, parent);
-            c.set(String::from("previousSibling"), prev.clone());
-            c.set(String::from("nextSibling"), next.clone());
-            c.set(String::from("previousElementSibling"), prev);
-            c.set(String::from("nextElementSibling"), next);
+            set_link(&mut c, "previousSibling", prev.clone());
+            set_link(&mut c, "nextSibling", next.clone());
+            set_link(&mut c, "previousElementSibling", prev);
+            set_link(&mut c, "nextElementSibling", next);
         }
     }
 }
@@ -5117,18 +5092,36 @@ pub(super) fn clear_js_parent_links(child: &JsValue) {
     if let JsValue::Object(cobj) = child {
         let mut c = cobj.borrow_mut();
         set_js_parent(&mut c, &JsValue::Null);
-        c.set(String::from("previousSibling"), JsValue::Null);
-        c.set(String::from("nextSibling"), JsValue::Null);
-        c.set(String::from("previousElementSibling"), JsValue::Null);
-        c.set(String::from("nextElementSibling"), JsValue::Null);
+        set_link(&mut c, "previousSibling", JsValue::Null);
+        set_link(&mut c, "nextSibling", JsValue::Null);
+        set_link(&mut c, "previousElementSibling", JsValue::Null);
+        set_link(&mut c, "nextElementSibling", JsValue::Null);
     }
 }
 
 fn set_js_parent(child: &mut JsObject, parent: &JsValue) {
     // A shallow wrapper can still have a getter reading the pre-commit DOM.
     let element = if is_element(parent) { parent.clone() } else { JsValue::Null };
-    child.properties.insert("parentNode".into(), Property::hidden(parent.clone()));
-    child.properties.insert("parentElement".into(), Property::hidden(element));
+    set_link(child, "parentNode", parent.clone());
+    set_link(child, "parentElement", element);
+}
+
+/// Record a tree link. Getters inherited from the prototype read the
+/// committed DOM until then, and links never show up among script's own keys.
+fn set_link(node: &mut JsObject, name: &str, value: JsValue) {
+    match node.properties.get_mut(name) {
+        Some(link) if !link.is_accessor() => link.value = value,
+        _ => {
+            node.properties.insert(name.into(), Property::hidden(value));
+            node.invalidate_shape();
+        }
+    }
+}
+
+fn link(node: &JsValue, name: &str, value: JsValue) {
+    if let JsValue::Object(node) = node {
+        set_link(&mut node.borrow_mut(), name, value);
+    }
 }
 
 fn is_element(child: &JsValue) -> bool {
@@ -5150,7 +5143,7 @@ fn js_children(parent: &JsValue) -> (JsValue, JsValue) {
                     .cloned()
                     .collect(),
             );
-            parent.set_property("children".into(), filtered.clone());
+            link(parent, "children", filtered.clone());
             (nodes, filtered)
         }
         (JsValue::Array(_), _) => (nodes, elements),
@@ -5213,20 +5206,20 @@ fn splice_child(
         (prev, next, a.length)
     };
     if let Some(child) = insert {
-        child.set_property(prev_key.into(), prev.clone());
-        child.set_property(next_key.into(), next.clone());
+        link(child, prev_key, prev.clone());
+        link(child, next_key, next.clone());
     }
     if !prev.is_null() {
-        prev.set_property(next_key.into(), insert.unwrap_or(&next).clone());
+        link(&prev, next_key, insert.unwrap_or(&next).clone());
     }
     if !next.is_null() {
-        next.set_property(prev_key.into(), insert.unwrap_or(&prev).clone());
+        link(&next, prev_key, insert.unwrap_or(&prev).clone());
     }
     let (first, last) = get_first_last(array);
-    parent.set_property(first_key.into(), first);
-    parent.set_property(last_key.into(), last);
+    link(parent, first_key, first);
+    link(parent, last_key, last);
     if elements {
-        parent.set_property("childElementCount".into(), JsValue::Number(length as f64));
+        link(parent, "childElementCount", JsValue::Number(length as f64));
     }
 }
 
@@ -5253,6 +5246,10 @@ fn js_detach_from_old_parent(vm: &mut Vm, child: &JsValue) {
     } else {
         extract_node_id(&link)
     };
+    if link.is_undefined() && id == -9999 {
+        // A fresh node has neither a parent nor links to clear.
+        return;
+    }
     let parent = get_bridge(vm)
         .and_then(|b| b.element_wrappers.get(&id).cloned())
         .unwrap_or_else(|| if id >= 0 { make_element(vm, id) } else { link });
@@ -5538,9 +5535,9 @@ fn js_replace_children(vm: &mut Vm, parent: &JsValue, new_children: &[JsValue]) 
         "firstElementChild",
         "lastElementChild",
     ] {
-        parent.set_property(key.into(), JsValue::Null);
+        link(parent, key, JsValue::Null);
     }
-    parent.set_property("childElementCount".into(), JsValue::Number(0.0));
+    link(parent, "childElementCount", JsValue::Number(0.0));
     for child in new_children {
         js_append_child(vm, parent, child.clone());
     }
