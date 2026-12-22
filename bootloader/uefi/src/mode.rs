@@ -8,6 +8,41 @@ pub fn panel(edid: &[u8; 128]) -> Option<(usize, usize)> {
     Some((pixels(56), pixels(59)))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FramebufferFormat {
+    Rgb,
+    Bgr,
+}
+
+/// Only accept bitmasks that describe our complete 32-bit pixel layout.
+pub fn masked_format(channels: [u32; 4]) -> Option<FramebufferFormat> {
+    match channels {
+        [0xff, 0xff00, 0xff0000, 0xff000000] => Some(FramebufferFormat::Rgb),
+        [0xff0000, 0xff00, 0xff, 0xff000000] => Some(FramebufferFormat::Bgr),
+        _ => None,
+    }
+}
+
+/// Validate the active framebuffer, including firmware fallback modes which
+/// never passed through rank(). Account for scanline padding on every row.
+pub fn active_pitch(
+    (w, h): (usize, usize),
+    stride: usize,
+    base: u64,
+    capacity: usize,
+) -> Option<u32> {
+    if w < 640 || h < 480 || stride < w || base == 0 || base & 3 != 0 {
+        return None;
+    }
+    let pitch = stride.checked_mul(4)?;
+    let bytes = pitch.checked_mul(h)?;
+    if bytes > capacity || bytes > 64 << 20 {
+        return None;
+    }
+    base.checked_add(bytes as u64)?;
+    u32::try_from(pitch).ok()
+}
+
 pub fn rank(
     intel: bool,
     native: Option<(usize, usize)>,
@@ -108,5 +143,30 @@ mod tests {
         assert_eq!(candidates(false, panel, modes.into_iter()), [None, Some(0), None]);
         assert_eq!(candidates(true, None, modes.into_iter()), [None, Some(2), Some(0)]);
         assert_eq!(candidates(true, Some((1920, 1080)), modes.into_iter()), [Some(2), Some(3), Some(0)]);
+    }
+
+    #[test]
+    fn firmware_fallback_must_fit_the_actual_padded_buffer() {
+        let bytes = 832 * 600 * 4;
+        let size = (800, 600);
+        assert_eq!(active_pitch(size, 832, 0x100000000, bytes), Some(3328));
+        assert_eq!(active_pitch(size, 832, 0x1000, bytes - 1), None);
+        for bad in [0, 2, u64::MAX - 3] {
+            assert_eq!(active_pitch(size, 832, bad, bytes), None);
+        }
+        for stride in [799, usize::MAX, usize::MAX / 4] {
+            assert_eq!(active_pitch(size, stride, 0x1000, usize::MAX), None);
+        }
+        assert_eq!(active_pitch((800, 100), 832, 0x1000, bytes), None);
+        assert_eq!(active_pitch(size, 32768, 0x1000, usize::MAX), None);
+    }
+
+    #[test]
+    fn masked_pixels_require_known_channel_positions_and_stride() {
+        use FramebufferFormat::*;
+        assert_eq!(masked_format([0xff, 0xff00, 0xff0000, 0xff000000]), Some(Rgb));
+        assert_eq!(masked_format([0xff0000, 0xff00, 0xff, 0xff000000]), Some(Bgr));
+        assert_eq!(masked_format([0xff, 0xff00, 0xff0000, 0]), None);
+        assert_eq!(masked_format([0xf800, 0x07e0, 0x001f, 0]), None);
     }
 }

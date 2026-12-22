@@ -35,7 +35,7 @@ use core::{arch::asm, fmt::Write, time::Duration};
 use uefi::boot::{self, AllocateType, MemoryType};
 use uefi::mem::memory_map::{MemoryAttribute, MemoryMap};
 use uefi::prelude::*;
-use uefi::proto::console::gop::{GraphicsOutput, PixelFormat};
+use uefi::proto::console::gop::{GraphicsOutput, ModeInfo, PixelFormat};
 use uefi::proto::console::text::{Key, ScanCode};
 use uefi::proto::media::file::{File, FileAttribute, FileInfo, FileMode};
 use uefi::proto::loaded_image::LoadedImage;
@@ -167,11 +167,8 @@ struct KernelImage {
     size: usize,
 }
 
-#[derive(Copy, Clone)]
-enum FramebufferFormat {
-    Rgb,
-    Bgr,
-}
+use mode::FramebufferFormat;
+type Framebuffer = (u64, u32, u32, u32, u8, FramebufferFormat);
 
 struct BootEntry {
     title: &'static str,
@@ -363,9 +360,13 @@ fn main() -> Status {
 
     // -- Step 1: Set up GOP framebuffer ---------------------------------------
     serial_print("[UEFI] Querying GOP...\n");
-    let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>().expect("GOP not available");
+    let Ok(gop_handle) = boot::get_handle_for_protocol::<GraphicsOutput>() else {
+        return display_error();
+    };
     let (gop_handle, gop_pci, intel) = display_owner(gop_handle);
-    let (fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format) = setup_gop(gop_handle, intel);
+    let Some((fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format)) = setup_gop(gop_handle, intel) else {
+        return display_error();
+    };
     serial_print("[UEFI] Framebuffer: ");
     serial_print_hex(fb_addr);
     serial_print(" ");
@@ -750,16 +751,48 @@ fn pci_location(io: &PciIo) -> Option<[u8; 3]> {
     Some([0xb7, bus as u8, (slot << 3 | function) as u8])
 }
 
-fn setup_gop(gop_handle: Handle, intel: bool) -> (u64, u32, u32, u32, u8, FramebufferFormat) {
-    let native = if intel { active_edid(gop_handle).as_ref().and_then(mode::panel) } else { None };
-    let mut gop =
-        boot::open_protocol_exclusive::<GraphicsOutput>(gop_handle).expect("Failed to open GOP");
+fn display_error() -> Status {
+    let message = "anyOS requires a usable 32-bit UEFI framebuffer. Check firmware display settings.\r\n";
+    serial_print(message);
+    // with_stdout asserts on headless systems. Boot services and the
+    // firmware system table are still live here.
+    if uefi::table::system_table_raw().is_some_and(|st| unsafe { !st.as_ref().stdout.is_null() }) {
+        system::with_stdout(|out| {
+            let _ = out.write_str(message);
+        });
+    }
+    Status::UNSUPPORTED
+}
 
+fn pixel_layout(info: &ModeInfo) -> Option<FramebufferFormat> {
+    match info.pixel_format() {
+        PixelFormat::Rgb => Some(FramebufferFormat::Rgb),
+        PixelFormat::Bgr => Some(FramebufferFormat::Bgr),
+        PixelFormat::Bitmask => {
+            let m = info.pixel_bitmask()?;
+            mode::masked_format([m.red, m.green, m.blue, m.reserved])
+        }
+        PixelFormat::BltOnly => None,
+    }
+}
+
+fn active_framebuffer(gop: &mut GraphicsOutput) -> Option<Framebuffer> {
+    let info = gop.current_mode_info();
+    // The UEFI wrapper panics on frame_buffer() in a BltOnly mode.
+    let format = pixel_layout(&info)?;
+    let mut fb = gop.frame_buffer();
+    let base = fb.as_mut_ptr() as u64;
+    let (w, h) = info.resolution();
+    let pitch = mode::active_pitch((w, h), info.stride(), base, fb.size())?;
+    Some((base, w as u32, h as u32, pitch, 32, format))
+}
+
+fn setup_gop(gop_handle: Handle, intel: bool) -> Option<Framebuffer> {
+    let native = if intel { active_edid(gop_handle).as_ref().and_then(mode::panel) } else { None };
+    let mut gop = boot::open_protocol_exclusive::<GraphicsOutput>(gop_handle).ok()?;
     let modes = gop.modes().filter_map(|m| {
         let info = m.info();
-        if !matches!(info.pixel_format(), PixelFormat::Bgr | PixelFormat::Rgb) {
-            return None;
-        }
+        pixel_layout(info)?;
         Some((info.resolution(), info.stride(), m))
     });
     for candidate in mode::candidates(intel, native, modes).into_iter().flatten() {
@@ -767,27 +800,20 @@ fn setup_gop(gop_handle: Handle, intel: bool) -> (u64, u32, u32, u32, u8, Frameb
         let requested = candidate.info();
         if current.resolution() == requested.resolution()
             && current.stride() == requested.stride()
-            && current.pixel_format() == requested.pixel_format()
+            && pixel_layout(&current) == pixel_layout(requested)
         {
-            break;
+            if let Some(fb) = active_framebuffer(&mut gop) {
+                return Some(fb);
+            }
         }
         if gop.set_mode(&candidate).is_ok() {
-            break;
+            if let Some(fb) = active_framebuffer(&mut gop) {
+                return Some(fb);
+            }
         }
-        serial_print("[UEFI] GOP rejected advertised mode\n");
+        serial_print("[UEFI] GOP rejected mode or returned unusable framebuffer\n");
     }
-
-    let mode_info = gop.current_mode_info();
-    let (w, h) = mode_info.resolution();
-    let stride = mode_info.stride();
-    let fb_base = gop.frame_buffer().as_mut_ptr() as u64;
-    let bpp = 32u8;
-    let format = match mode_info.pixel_format() {
-        PixelFormat::Rgb => FramebufferFormat::Rgb,
-        _ => FramebufferFormat::Bgr,
-    };
-
-    (fb_base, w as u32, h as u32, stride as u32 * 4, bpp, format)
+    active_framebuffer(&mut gop)
 }
 
 // -- Boot menu ----------------------------------------------------------------
