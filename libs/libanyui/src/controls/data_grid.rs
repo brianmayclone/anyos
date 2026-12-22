@@ -945,6 +945,15 @@ impl DataGrid {
 }
 
 impl Control for DataGrid {
+    fn recolor(&mut self, change: &crate::theme::PaletteChange) {
+        for color in &mut self.cell_colors {
+            *color = change.text(*color);
+        }
+        for color in &mut self.cell_bg_colors {
+            *color = change.fill(*color);
+        }
+    }
+
     fn base(&self) -> &ControlBase {
         &self.base
     }

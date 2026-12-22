@@ -531,3 +531,38 @@ fn docked_content_never_needs_a_horizontal_scrollbar() {
         assert_eq!(controls::scroll_view::background(&all, 0), Some(0xff123456));
     }
 }
+
+#[test]
+fn stored_colours_follow_a_theme_change() {
+    let dark = *theme::colors();
+    let mut light = dark;
+    light.window_bg = 0xFFF5F5F7;
+    light.card_bg = 0xFFFFFFFF;
+    light.text = 0xFF1D1D1F;
+    light.accent = 0xFF112233;
+    let there = theme::PaletteChange { old: dark, new: light };
+    let back = theme::PaletteChange { old: light, new: dark };
+    let mut base = ControlBase::new(1, 0, 0, 0, 100, 20);
+    base.color = dark.card_bg;
+    base.color_set = true;
+    let mut text = TextControlBase::new(base);
+    text.text_style.text_color = dark.text;
+    let mut group = groupbox::GroupBox::new(text);
+    control::apply_palette(&mut group, &there);
+    assert_eq!(group.base().color, light.card_bg);
+    assert_eq!(group.text_base().unwrap().text_style.text_color, light.text);
+    control::apply_palette(&mut group, &back);
+    assert_eq!(group.base().color, dark.card_bg);
+    assert_eq!(group.text_base().unwrap().text_style.text_color, dark.text);
+    // Own colours, "theme default" and transparency survive.
+    assert_eq!(there.fill(0xFF123457), 0xFF123457);
+    assert_eq!(there.text(0), 0);
+    assert_eq!(there.text(0x80000000 | dark.text & 0xFFFFFF), 0x80000000 | light.text & 0xFFFFFF);
+    // Single-colour symbols follow, pictures stay.
+    let mut symbol = [0, 0x40000000 | dark.text & 0xFFFFFF, dark.text];
+    there.symbol(&mut symbol);
+    assert_eq!(symbol, [0, 0x40000000 | light.text & 0xFFFFFF, light.text]);
+    let mut picture = [dark.text, 0xFF00FF00];
+    there.symbol(&mut picture);
+    assert_eq!(picture, [dark.text, 0xFF00FF00]);
+}

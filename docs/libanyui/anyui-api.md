@@ -411,6 +411,10 @@ Changing the theme is asynchronous. Once the compositor publishes the palette,
 anyUI invalidates the control tree and sends `EVENT_THEME_CHANGED` (28) to each
 open window, including inactive ones. Use `on_theme_changed` for colors the app
 has assigned explicitly and for images rasterized from the previous palette.
+Palette colours that were passed to controls (background, text, tree, grid and
+single-colour symbols) move to the new palette before the callback runs. Only
+canvases and colours an app mixes itself need work here.
+
 Read `ui::theme::colors()` inside the callback. Default control colors refresh
 automatically. Keep current input, focus and progress when recoloring.
 

@@ -57,6 +57,10 @@ impl ImageView {
 }
 
 impl Control for ImageView {
+    fn recolor(&mut self, change: &crate::theme::PaletteChange) {
+        change.symbol(&mut self.pixels);
+    }
+
     fn base(&self) -> &ControlBase {
         &self.base
     }

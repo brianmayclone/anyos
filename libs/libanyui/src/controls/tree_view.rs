@@ -308,6 +308,17 @@ impl TreeView {
 }
 
 impl Control for TreeView {
+    fn recolor(&mut self, change: &crate::theme::PaletteChange) {
+        for node in &mut self.nodes {
+            node.text_color = change.text(node.text_color);
+            if let Some(icon) = node.icon_pixels.as_mut() {
+                let mut pixels = icon.to_vec();
+                change.symbol(&mut pixels);
+                *icon = pixels.into();
+            }
+        }
+    }
+
     fn base(&self) -> &ControlBase {
         &self.base
     }

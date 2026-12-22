@@ -74,6 +74,10 @@ impl IconButton {
 }
 
 impl Control for IconButton {
+    fn recolor(&mut self, change: &crate::theme::PaletteChange) {
+        change.symbol(&mut self.icon_pixels);
+    }
+
     fn base(&self) -> &ControlBase {
         &self.text_base.base
     }

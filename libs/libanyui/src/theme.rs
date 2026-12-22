@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 /// Each field is an ARGB `u32` (`0xAARRGGBB`).  Controls reference these
 /// values on every `render()` so that theme switches take effect immediately.
 #[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct ThemeColors {
     pub window_bg: u32,
     pub text: u32,
@@ -439,6 +440,134 @@ pub fn lighten(color: u32, amount: u32) -> u32 {
 #[inline(always)]
 pub fn with_alpha(color: u32, alpha: u32) -> u32 {
     (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24)
+}
+
+// ── Theme changes ─────────────────────────────────────────────────────
+
+/// What a stored colour is used for. The same value can mean different things.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ColorUse {
+    Text,
+    Fill,
+}
+
+/// Palette entries a text or symbol can use, most likely ones first.
+fn text_entries(c: &ThemeColors) -> [u32; 8] {
+    [c.text, c.text_secondary, c.text_disabled, c.accent, c.accent_hover, c.destructive, c.success, c.warning]
+}
+
+/// Palette entries a surface can use, most likely ones first.
+fn fill_entries(c: &ThemeColors) -> [u32; 34] {
+    [
+        c.window_bg,
+        c.card_bg,
+        c.sidebar_bg,
+        c.toolbar_bg,
+        c.control_bg,
+        c.control_hover,
+        c.control_pressed,
+        c.input_bg,
+        c.input_border,
+        c.input_focus,
+        c.separator,
+        c.selection,
+        c.card_border,
+        c.badge_red,
+        c.toggle_on,
+        c.toggle_off,
+        c.scrollbar,
+        c.scrollbar_track,
+        c.tab_inactive_bg,
+        c.tab_hover_bg,
+        c.tab_border_active,
+        c.editor_bg,
+        c.editor_line_hl,
+        c.editor_selection,
+        c.alt_row_bg,
+        c.placeholder_bg,
+        c.accent,
+        c.accent_hover,
+        c.destructive,
+        c.success,
+        c.warning,
+        c.text,
+        c.text_secondary,
+        c.text_disabled,
+    ]
+}
+
+/// The step from one palette to another. Programs pass palette values to
+/// controls as plain colours; this finds them again after a theme change.
+pub struct PaletteChange {
+    pub old: ThemeColors,
+    pub new: ThemeColors,
+}
+
+impl PaletteChange {
+    /// Translate a colour of the old palette. Own colours of a program stay.
+    /// `slot` remembers the entry, because two entries may share one value.
+    pub fn map(&self, color: u32, usage: ColorUse, slot: &mut u8) -> u32 {
+        if color >> 24 == 0 {
+            return color;
+        }
+        let rgb = color & 0x00FF_FFFF;
+        let pick = |old: &[u32], new: &[u32], slot: &mut u8| {
+            let same = |i: &usize| old.get(*i).is_some_and(|v| v & 0x00FF_FFFF == rgb);
+            let index = (*slot as usize)
+                .checked_sub(1)
+                .filter(same)
+                .or_else(|| (0..old.len()).find(same));
+            match index {
+                Some(i) => {
+                    *slot = i as u8 + 1;
+                    (color & 0xFF00_0000) | (new[i] & 0x00FF_FFFF)
+                }
+                None => {
+                    *slot = 0;
+                    color
+                }
+            }
+        };
+        match usage {
+            ColorUse::Text => pick(&text_entries(&self.old), &text_entries(&self.new), slot),
+            ColorUse::Fill => pick(&fill_entries(&self.old), &fill_entries(&self.new), slot),
+        }
+    }
+
+    pub fn text(&self, color: u32) -> u32 {
+        self.map(color, ColorUse::Text, &mut 0)
+    }
+
+    pub fn fill(&self, color: u32) -> u32 {
+        self.map(color, ColorUse::Fill, &mut 0)
+    }
+
+    /// Recolour a symbol drawn in one single palette colour. Pictures stay.
+    pub fn symbol(&self, pixels: &mut [u32]) {
+        let Some(first) = pixels.iter().find(|p| **p >> 24 != 0).copied() else {
+            return;
+        };
+        let rgb = first & 0x00FF_FFFF;
+        if pixels.iter().any(|p| p >> 24 != 0 && p & 0x00FF_FFFF != rgb) {
+            return;
+        }
+        let new = self.text(first | 0xFF00_0000) & 0x00FF_FFFF;
+        if new != rgb {
+            for p in pixels.iter_mut().filter(|p| **p >> 24 != 0) {
+                *p = (*p & 0xFF00_0000) | new;
+            }
+        }
+    }
+}
+
+/// Palette the stored colours of all controls belong to.
+static mut APPLIED: Option<ThemeColors> = None;
+
+/// Take the change since the last call, if the palette differs.
+pub fn take_change() -> Option<PaletteChange> {
+    let new = *colors();
+    let old = unsafe { (*core::ptr::addr_of_mut!(APPLIED)).replace(new) }?;
+    (old != new).then_some(PaletteChange { old, new })
 }
 
 // ── DPI Scale Factor ──────────────────────────────────────────────────

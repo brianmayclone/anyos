@@ -468,6 +468,8 @@ pub struct ControlBase {
     pub visible: bool,
     pub color: u32,
     pub color_set: bool,
+    /// Palette entry behind `color`, kept across theme changes. 0 = unknown.
+    pub color_slot: u8,
     pub state: u32,
     pub style: ControlStyle,
 
@@ -548,6 +550,7 @@ impl ControlBase {
             visible: true,
             color: 0,
             color_set: false,
+            color_slot: 0,
             state: 0,
             style: ControlStyle::default(),
             dirty: true,
@@ -772,6 +775,9 @@ pub trait Control {
     fn advance_motion(&mut self, _now: u32) -> crate::motion::Step {
         crate::motion::Step::default()
     }
+
+    /// Move colours and symbols stored in this control to a new palette.
+    fn recolor(&mut self, _change: &crate::theme::PaletteChange) {}
 
     /// Whether this control accepts mouse/keyboard input.
     fn is_interactive(&self) -> bool {
@@ -1331,4 +1337,24 @@ pub fn abs_position(controls: &[Box<dyn Control>], id: ControlId) -> (i32, i32) 
         }
     }
     (ax, ay)
+}
+
+/// Follow a theme change: colours taken from the old palette become those of
+/// the new one, own colours of a program stay as they are.
+pub fn apply_palette(ctrl: &mut dyn Control, change: &crate::theme::PaletteChange) {
+    use crate::theme::ColorUse;
+    let base = ctrl.base_mut();
+    base.color = change.map(base.color, ColorUse::Fill, &mut base.color_slot);
+    let style = &mut base.style;
+    for color in [&mut style.bg, &mut style.border, &mut style.active_bg, &mut style.inactive_bg,
+        &mut style.hover_bg, &mut style.accent] {
+        *color = change.fill(*color);
+    }
+    for color in [&mut style.active_text, &mut style.inactive_text] {
+        *color = change.text(*color);
+    }
+    if let Some(text) = ctrl.text_base_mut() {
+        text.text_style.text_color = change.text(text.text_style.text_color);
+    }
+    ctrl.recolor(change);
 }

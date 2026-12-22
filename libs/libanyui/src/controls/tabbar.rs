@@ -285,6 +285,12 @@ impl TabBar {
 }
 
 impl Control for TabBar {
+    fn recolor(&mut self, change: &crate::theme::PaletteChange) {
+        for icon in self.icons.iter_mut().flatten() {
+            change.symbol(&mut icon.pixels);
+        }
+    }
+
     fn base(&self) -> &ControlBase {
         &self.text_base.base
     }

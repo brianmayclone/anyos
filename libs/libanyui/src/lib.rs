@@ -580,6 +580,9 @@ pub extern "C" fn anyui_init() -> u32 {
         theme::load_from_disk();
     }
 
+    // Later theme changes are measured against this palette.
+    let _ = theme::take_change();
+
     // Read the current DPI scale factor from the shared page so that
     // scale()/scale_i32() return correct values from the very first call
     // (before the event loop starts refreshing the cache every frame).

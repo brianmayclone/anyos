@@ -404,6 +404,11 @@ pub fn run_once() -> u32 {
             // EVT_THEME_CHANGED (0x0050): mark all windows dirty so every
             // control re-renders with the new theme palette.
             0x0050 => {
+                if let Some(change) = crate::theme::take_change() {
+                    for ctrl in st.controls.iter_mut() {
+                        control::apply_palette(ctrl.as_mut(), &change);
+                    }
+                }
                 for &win_id in &st.windows {
                     if let Some(idx) = crate::control::find_idx(&st.controls, win_id) {
                         mark_tree_dirty(&mut st.controls, idx);
