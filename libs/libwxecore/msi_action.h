@@ -248,6 +248,75 @@ unsigned API MsiDoActionW(unsigned session, const Unit *name) {
     return dispatch_action(session, name, 0);
 }
 
+// Some packages declare optional tables without storing any rows. Check
+// the catalog and stream directory first, without materializing the table.
+static int action_has_rows(struct Database *db, const Unit *table) {
+    if (!table_id(db, table))
+        return 0;
+    for (unsigned off = 128; off < db->dir.n; off += 128) {
+        const Byte *e = db->dir.p + off;
+        if (e[66] == 2 && stream_name(e, table, 1))
+            return u32(e + 120) || u32(e + 124);
+    }
+    return 0;
+}
+
+static unsigned launch_conditions(unsigned session, unsigned db) {
+    unsigned view = 0;
+    unsigned status = MsiDatabaseOpenViewW(db, L"SELECT * FROM `LaunchCondition`", &view);
+    if (!status)
+        status = MsiViewExecute(view, 0);
+    while (!status) {
+        unsigned row = 0;
+        status = MsiViewFetch(view, &row);
+        if (status == NO_MORE) {
+            status = 0;
+            break;
+        }
+        if (status)
+            break;
+        Unit expression[256];
+        unsigned count = 256;
+        status = MsiRecordGetStringW(row, 1, expression, &count);
+        if (!status && MsiEvaluateConditionW(session, expression) != 1) {
+            Unit description[256];
+            count = 256;
+            unsigned message = MsiCreateRecord(0);
+            if (message && !MsiRecordGetStringW(row, 2, description, &count) &&
+                !MsiRecordSetStringW(message, 0, description))
+                MsiProcessMessage(session, 0x01000000, message);
+            MsiCloseHandle(message);
+            status = ACTION_FAILED;
+        }
+        MsiCloseHandle(row);
+    }
+    MsiCloseHandle(view);
+    return status;
+}
+
+static unsigned validate_ui_action(unsigned session, unsigned db, struct Database *package,
+                                   const Unit *name) {
+    if (same_property(name, L"AppSearch"))
+        return session_search(session);
+    if (same_property(name, L"LaunchConditions"))
+        return action_has_rows(package, L"LaunchCondition") ? launch_conditions(session, db) : 0;
+    if (same_property(name, L"FindRelatedProducts") || same_property(name, L"MigrateFeatureStates"))
+        return action_has_rows(package, L"Upgrade") ? NOT_SUPPORTED : 0;
+    if (same_property(name, L"IsolateComponents"))
+        return action_has_rows(package, L"IsolatedComponent") ? NOT_SUPPORTED : 0;
+    if (same_property(name, L"ValidateProductID")) {
+        unsigned size = 0;
+        unsigned result = MsiGetPropertyW(session, L"ProductID", NULL, &size);
+        if (result || size)
+            return result;
+        // An unvalidated key never creates a ProductID. Packages without
+        // a key may prompt later, as specified for ValidateProductID.
+        result = MsiGetPropertyW(session, L"PIDKEY", NULL, &size);
+        return result ? result : size ? NOT_SUPPORTED : 0;
+    }
+    return NO_MORE;
+}
+
 static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kind) {
     if (!name || !*name)
         return NOT_SUPPORTED;
@@ -261,8 +330,8 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     slot->action_running = 1;
     struct Session *state = slot->session;
     finish(0);
-    if (!kind && same_property(name, L"AppSearch")) {
-        unsigned status = session_search(session);
+    unsigned status = kind ? NO_MORE : validate_ui_action(session, db, slot->db, name);
+    if (status != NO_MORE) {
         MsiCloseHandle(db);
         lock_slots();
         slot->action_running = 0;

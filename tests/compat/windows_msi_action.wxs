@@ -4,6 +4,7 @@
            Language="1033" Version="1.0.0" Manufacturer="anyOS"
            UpgradeCode="F45F0243-140F-41DE-B0B5-96FE9FA0D87E">
     <Package InstallerVersion="200" Compressed="yes"/>
+    <Condition Message="Seed must equal three">Seed = 3</Condition>
     <Binary Id="Probe" SourceFile="probe.dll"/>
     <CustomAction Id="SetFlag" BinaryKey="Probe" DllEntry="SetFlag"/>
     <CustomAction Id="CancelAction" BinaryKey="Probe" DllEntry="CancelAction"/>

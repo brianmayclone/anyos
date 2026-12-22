@@ -40,8 +40,23 @@ void mainCRTStartup(void) {
         if (path[i] != expected[i])
             ExitProcess(15);
 #endif
+#ifdef VERIFY_FLAG
+    if (MsiDoActionW(package, L"LaunchConditions") != 1603)
+        ExitProcess(17);
+#endif
     if (MsiSetPropertyW(package, L"Seed", L"3"))
         ExitProcess(16);
+#ifdef VERIFY_FLAG
+    if (MsiDoActionW(package, L"LaunchConditions") ||
+        MsiDoActionW(package, L"FindRelatedProducts") ||
+        MsiDoActionW(package, L"MigrateFeatureStates") ||
+        MsiDoActionW(package, L"IsolateComponents") ||
+        MsiDoActionW(package, L"ValidateProductID"))
+        ExitProcess(18);
+    if (MsiSetPropertyW(package, L"ProductID", L"existing") ||
+        MsiDoActionW(package, L"ValidateProductID"))
+        ExitProcess(19);
+#endif
 #if defined(_M_IX86) && defined(VERIFY_FLAG)
     status = MsiDoActionA(package, "SetFlag");
 #else
