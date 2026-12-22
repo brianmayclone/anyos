@@ -72,6 +72,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
 
 pub fn build() {
     println!("cargo:rerun-if-changed=win32");
+    println!("cargo:rerun-if-changed=../../third_party/minimp3");
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let run = |cmd: &mut Command| {
         let status = cmd.status().expect("running the PE32 runtime toolchain");
@@ -114,6 +115,7 @@ pub fn build() {
         "d3d9_32",
         "ddraw",
         "dsound32",
+        "quartz",
         "dinput32",
         "dxgi32",
         "venus32",
@@ -255,6 +257,7 @@ pub fn build() {
                 "d3d9_3232.obj",
                 "ddraw32.obj",
                 "dsound3232.obj",
+                "quartz32.obj",
                 "dinput3232.obj",
                 "dxgi3232.obj",
                 "venus3232.obj",

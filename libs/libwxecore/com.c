@@ -609,6 +609,8 @@ static u32 inproc_class(const Guid *, const Guid *, void **, u32);
 
 #ifdef _M_IX86
 #include "win32/dxdiag.h"
+int wxe_graph_class(const void *id);
+u32 wxe_graph_factory(const void *iid, void **out);
 #endif
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
@@ -675,6 +677,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
 #ifdef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &dx_class))
         return dx_make(DX_FACTORY, iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_graph_class(id))
+        return wxe_graph_factory(iid, out);
 #endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &schema_cache60))
         return wxe_xml_schema_factory(iid->bytes, out);

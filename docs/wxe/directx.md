@@ -119,6 +119,16 @@ The Steam installer exercises PE32 startup and window creation. Reaching an
 installer dialog alone gives no evidence of D3D draws, shader execution or a
 usable client login window.
 
+## DirectShow audio (PE32)
+
+`CLSID_FilterGraph` plays MPEG audio and PCM WAV files through DirectSound.
+`RenderFile`, `IMediaControl`, `IMediaEventEx`, `IMediaSeeking`,
+`IMediaPosition` and `IBasicAudio` are available. A graph holds one file.
+There are no pins, custom filters, video renderers or type information. The
+decoder is [minimp3](../../third_party/minimp3), built into the PE32 runtime,
+because a 32-bit process cannot load the [native codecs](../video-codecs.md).
+`tests/compat/build-pe-quartz32.sh` builds the probe.
+
 ## DirectSound (PE32)
 
 `dsound.dll` offers `IDirectSound8` playback for PE32. One worker thread per

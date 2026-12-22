@@ -6,6 +6,7 @@ Below are the upstream URLs and the commit hashes they were pinned to.
 | Directory | Upstream | Commit |
 |-----------|----------|--------|
 | bearssl | https://www.bearssl.org/git/BearSSL | `3d9be2f60b7764e46836514bcd6e453abdfa864a` |
+| minimp3 (CC0) | https://github.com/lieff/minimp3 | `0dd168c43a4168a5954a8931d0c60f41ddf25322` |
 | quake | https://github.com/id-Software/Quake | `bf4ac424ce754894ac8f1dae6a3981954bc9852d` |
 
 ## NVIDIA kernel driver
