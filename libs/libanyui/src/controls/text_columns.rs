@@ -1,0 +1,110 @@
+//! Where a byte of a UTF-8 line stands on screen in a fixed-width font.
+
+/// Screen column of the byte `col`. Tabs reach to the next multiple of `tab`.
+pub(crate) fn screen_column(line: &[u8], col: usize, tab: usize) -> usize {
+    let end = col.min(line.len());
+    let shown = line[..end].iter().fold(0, |x, b| x + width(*b, x, tab));
+    shown + col - end
+}
+
+/// The byte whose character covers the screen column, or the line's end.
+pub(crate) fn byte_at(line: &[u8], column: usize, tab: usize) -> usize {
+    let mut x = 0;
+    for (i, b) in line.iter().enumerate() {
+        x += width(*b, x, tab);
+        if x > column {
+            return i;
+        }
+    }
+    line.len()
+}
+
+fn width(b: u8, x: usize, tab: usize) -> usize {
+    match b {
+        b'\t' => tab.max(1) - x % tab.max(1),
+        _ => !continues(b) as usize,
+    }
+}
+
+fn continues(b: u8) -> bool {
+    b & 0xC0 == 0x80
+}
+
+pub(crate) fn previous_char(line: &[u8], col: usize) -> usize {
+    (0..col.min(line.len())).rev().find(|i| !continues(line[*i])).unwrap_or(0)
+}
+
+pub(crate) fn next_char(line: &[u8], col: usize) -> usize {
+    (col + 1..line.len()).find(|i| !continues(line[*i])).unwrap_or(line.len())
+}
+
+/// Letters, spaces and signs each form their own words.
+pub(crate) fn class(b: u8) -> u8 {
+    match b {
+        b' ' | b'\t' => 0,
+        b'_' | 0x80.. => 1,
+        _ if b.is_ascii_alphanumeric() => 1,
+        _ => 2,
+    }
+}
+
+pub(crate) fn previous_word(line: &[u8], col: usize) -> usize {
+    let mut i = col.min(line.len());
+    while i > 0 && class(line[i - 1]) == 0 {
+        i -= 1;
+    }
+    let kind = if i > 0 { class(line[i - 1]) } else { 0 };
+    while i > 0 && class(line[i - 1]) == kind {
+        i -= 1;
+    }
+    i
+}
+
+pub(crate) fn next_word(line: &[u8], col: usize) -> usize {
+    let mut i = col.min(line.len());
+    let kind = line.get(i).map_or(0, |b| class(*b));
+    while i < line.len() && class(line[i]) == kind {
+        i += 1;
+    }
+    while i < line.len() && class(line[i]) == 0 {
+        i += 1;
+    }
+    i
+}
+
+pub(crate) fn indentation(line: &[u8]) -> usize {
+    line.iter().take_while(|b| class(**b) == 0).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_and_umlauts_have_their_width() {
+        let line = "\ta\tüb".as_bytes();
+        let at: Vec<usize> = [0, 1, 2, 3, 5, 6, 8].iter().map(|c| screen_column(line, *c, 4)).collect();
+        assert_eq!(at, [0, 4, 5, 8, 9, 10, 12]);
+        let back: Vec<usize> = [0, 3, 4, 5, 7, 8, 9, 10].iter().map(|c| byte_at(line, *c, 4)).collect();
+        assert_eq!(back, [0, 0, 1, 2, 2, 3, 5, 6]);
+    }
+
+    #[test]
+    fn steps_never_split_a_character() {
+        let line = "aü€".as_bytes();
+        assert_eq!((next_char(line, 0), next_char(line, 1), next_char(line, 3), next_char(line, 6)), (1, 3, 6, 6));
+        assert_eq!((previous_char(line, 6), previous_char(line, 3), previous_char(line, 0)), (3, 1, 0));
+    }
+
+    #[test]
+    fn words() {
+        let line = "  let grün = a_b(1);".as_bytes();
+        let mut stops = vec![0];
+        while *stops.last().unwrap() < line.len() {
+            stops.push(next_word(line, *stops.last().unwrap()));
+        }
+        assert_eq!(stops, [0, 2, 6, 12, 14, 17, 18, 19, 21]);
+        assert_eq!((previous_word(line, 14), previous_word(line, 12), previous_word(line, 2)), (12, 6, 0));
+        assert_eq!(indentation(line), 2);
+    }
+}

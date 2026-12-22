@@ -49,6 +49,7 @@ pub mod tabbar;
 pub mod table_layout;
 pub mod table_view;
 pub mod tag;
+pub(crate) mod text_columns;
 pub mod text_editor;
 pub mod rich_text_doc;
 pub mod rich_text_img;

@@ -1,6 +1,9 @@
 //! TextEditor — code editor control with syntax highlighting, line numbers,
 //! auto-indent, and smooth scrolling.
 
+use super::text_columns::{
+    byte_at, class, indentation, next_char, next_word, previous_char, previous_word, screen_column,
+};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -213,6 +216,11 @@ pub struct TextEditor {
     pub(crate) suggesting: bool,
     /// Last pointer position within the control.
     pointer: (i32, i32),
+    /// Screen column that moving up and down keeps to.
+    goal: Option<usize>,
+    /// Where the last typed character ended, and its kind. Typing on there
+    /// belongs to the same undo step.
+    typed: Option<(usize, usize, u8)>,
 }
 
 impl TextEditor {
@@ -244,6 +252,34 @@ impl TextEditor {
             read_only: false,
             suggesting: false,
             pointer: (0, 0),
+            goal: None,
+            typed: None,
+        }
+    }
+
+    fn screen_column(&self, row: usize, col: usize) -> usize {
+        self.lines.get(row).map_or(0, |line| screen_column(line, col, self.tab_width as usize))
+    }
+
+    /// Text without its tabs, each part at its place.
+    fn draw_run(
+        &self,
+        surface: &crate::draw::Surface,
+        row: usize,
+        range: core::ops::Range<usize>,
+        (x, y): (i32, i32),
+        char_width: u32,
+        size: u16,
+        color: u32,
+    ) {
+        let line = &self.lines[row];
+        let mut start = range.start;
+        for part in line[range].split(|b| *b == b'\t') {
+            if !part.is_empty() {
+                let x = x + (self.screen_column(row, start) as u32 * char_width) as i32;
+                crate::draw::draw_text_ex(surface, x, y, color, part, self.font_id, size);
+            }
+            start += part.len() + 1;
         }
     }
 
@@ -255,7 +291,8 @@ impl TextEditor {
             return None;
         }
         let (row, _) = self.pixel_to_cursor(x, y);
-        let column = ((x - left + self.scroll_x) / self.char_width.max(1) as i32) as usize;
+        let shown = ((x - left + self.scroll_x) / self.char_width.max(1) as i32) as usize;
+        let column = byte_at(&self.lines[row], shown, self.tab_width as usize);
         (column < self.lines[row].len()).then_some((row, column))
     }
 
@@ -263,7 +300,8 @@ impl TextEditor {
     pub fn caret_position(&self) -> (i32, i32) {
         let row = self.visible_index_for_row(self.cursor_row) as i32 + 1;
         (
-            1 + self.gutter_width as i32 + self.cursor_col as i32 * self.char_width as i32
+            1 + self.gutter_width as i32
+                + self.screen_column(self.cursor_row, self.cursor_col) as i32 * self.char_width as i32
                 - self.scroll_x,
             1 + row * self.line_height as i32 - self.scroll_y,
         )
@@ -299,10 +337,12 @@ impl TextEditor {
         });
         // Any new edit clears the redo history.
         self.redo_stack.clear();
+        self.typed = None;
     }
 
     /// Undo the last edit.
     fn undo(&mut self) -> bool {
+        self.typed = None;
         if let Some(state) = self.undo_stack.pop() {
             // Save current state to redo stack.
             self.redo_stack.push(UndoState {
@@ -362,6 +402,8 @@ impl TextEditor {
         self.folded_ranges.clear();
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.typed = None;
+        self.goal = None;
         self.update_gutter_width();
         self.base.mark_dirty();
     }
@@ -462,6 +504,8 @@ impl TextEditor {
     pub fn set_cursor(&mut self, row: usize, col: usize) {
         self.cursor_row = row.min(self.lines.len().saturating_sub(1));
         self.cursor_col = col.min(self.lines[self.cursor_row].len());
+        self.goal = None;
+        self.typed = None;
         self.ensure_cursor_visible();
         self.base.mark_dirty();
     }
@@ -471,17 +515,15 @@ impl TextEditor {
     }
 
     pub fn insert_text_at_cursor(&mut self, text: &[u8]) {
-        for &b in text {
-            if b == b'\n' {
-                let rest = self.lines[self.cursor_row].split_off(self.cursor_col);
-                self.cursor_row += 1;
-                self.lines.insert(self.cursor_row, rest);
-                self.cursor_col = 0;
-            } else {
-                self.lines[self.cursor_row].insert(self.cursor_col, b);
-                self.cursor_col += 1;
-            }
-        }
+        let rest = self.lines[self.cursor_row].split_off(self.cursor_col);
+        let mut parts = text.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+        self.lines[self.cursor_row].extend_from_slice(parts.next().unwrap_or(b""));
+        let added: Vec<Vec<u8>> = parts.map(<[u8]>::to_vec).collect();
+        let below = self.cursor_row + 1;
+        self.cursor_row += added.len();
+        self.lines.splice(below..below, added);
+        self.cursor_col = self.lines[self.cursor_row].len();
+        self.lines[self.cursor_row].extend_from_slice(&rest);
         self.update_gutter_width();
         self.ensure_cursor_visible();
         self.base.mark_dirty();
@@ -544,7 +586,8 @@ impl TextEditor {
         if cursor_y + self.line_height as i32 > self.scroll_y + visible_h {
             self.scroll_y = cursor_y + self.line_height as i32 - visible_h;
         }
-        let cursor_x = (self.cursor_col as i32) * self.char_width as i32;
+        let cursor_x =
+            self.screen_column(self.cursor_row, self.cursor_col) as i32 * self.char_width as i32;
         let text_area_w = self.base.w as i32 - self.gutter_width as i32 - 10;
         if cursor_x < self.scroll_x {
             self.scroll_x = cursor_x;
@@ -574,9 +617,138 @@ impl TextEditor {
         let visible_row = ((ly - 1 + self.scroll_y) / self.line_height as i32).max(0) as usize;
         let row = self.row_for_visible_index(visible_row);
         let text_lx = lx - self.gutter_width as i32 - 1 + self.scroll_x;
-        let col = (text_lx / self.char_width as i32).max(0) as usize;
-        let col = col.min(self.lines[row].len());
-        (row, col)
+        let line = &self.lines[row];
+        let shown = (text_lx / self.char_width as i32).max(0) as usize;
+        let col = byte_at(line, shown, self.tab_width as usize);
+        // The caret goes to the nearer side of the character.
+        let next = next_char(line, col);
+        let side = |col| (self.screen_column(row, col) as i32 * self.char_width as i32 - text_lx).abs();
+        (row, if side(next) < side(col) { next } else { col })
+    }
+
+    /// The place one character or word to the left or right of the caret.
+    fn beside(&self, keycode: u32, word: bool) -> (usize, usize) {
+        let (row, col) = (self.cursor_row, self.cursor_col);
+        let line = &self.lines[row];
+        if keycode == crate::control::KEY_LEFT {
+            match col {
+                0 if row > 0 => (row - 1, self.lines[row - 1].len()),
+                _ if word => (row, previous_word(line, col)),
+                _ => (row, previous_char(line, col)),
+            }
+        } else if col >= line.len() && row + 1 < self.lines.len() {
+            (row + 1, 0)
+        } else if word {
+            (row, next_word(line, col))
+        } else {
+            (row, next_char(line, col))
+        }
+    }
+
+    fn move_caret(&mut self, keycode: u32, ctrl: bool, extend: bool) {
+        use crate::control::*;
+        self.typed = None;
+        self.clamp_cursor();
+        let (row, col) = (self.cursor_row, self.cursor_col);
+        let page = (self.base.h / self.line_height).max(1) as usize;
+        let selected = self.selection.as_ref().filter(|s| !s.is_empty()).map(Selection::ordered);
+        let up_or_down = match keycode {
+            KEY_UP if row > 0 => Some(self.previous_visible_row(row)),
+            KEY_DOWN if row + 1 < self.lines.len() => Some(self.next_visible_row(row)),
+            KEY_PAGE_UP => {
+                Some(self.row_for_visible_index(self.visible_index_for_row(row).saturating_sub(page)))
+            }
+            KEY_PAGE_DOWN => {
+                let last = self.visible_line_count().saturating_sub(1);
+                Some(self.row_for_visible_index((self.visible_index_for_row(row) + page).min(last)))
+            }
+            KEY_UP | KEY_DOWN => Some(row),
+            _ => None,
+        };
+        let (to_row, to_col) = if let Some(to) = up_or_down {
+            let column = self.goal.unwrap_or_else(|| self.screen_column(row, col));
+            self.goal = Some(column);
+            (to, byte_at(&self.lines[to], column, self.tab_width as usize))
+        } else {
+            self.goal = None;
+            match (keycode, selected) {
+                // The first press only leaves the selection, on that side.
+                (KEY_LEFT, Some((r, c, _, _))) if !extend && !ctrl => (r, c),
+                (KEY_RIGHT, Some((_, _, r, c))) if !extend && !ctrl => (r, c),
+                (KEY_LEFT | KEY_RIGHT, _) => self.beside(keycode, ctrl),
+                (KEY_HOME, _) if ctrl => (0, 0),
+                (KEY_HOME, _) => {
+                    let text = indentation(&self.lines[row]);
+                    (row, if col == text { 0 } else { text })
+                }
+                _ if ctrl => (self.lines.len() - 1, self.lines[self.lines.len() - 1].len()),
+                _ => (row, self.lines[row].len()),
+            }
+        };
+        if extend {
+            let sel = self.selection.get_or_insert(Selection {
+                start_row: row,
+                start_col: col,
+                end_row: row,
+                end_col: col,
+            });
+            sel.end_row = to_row;
+            sel.end_col = to_col;
+            if sel.is_empty() {
+                self.selection = None;
+            }
+        } else {
+            self.selection = None;
+        }
+        self.cursor_row = to_row;
+        self.cursor_col = to_col;
+        self.ensure_cursor_visible();
+        self.base.mark_dirty();
+    }
+
+    /// The Tab key: moves selected lines, otherwise fills up to the next stop.
+    /// Files that indent with tabs, such as a Makefile, get tabs.
+    fn indent(&mut self, back: bool) {
+        let tab = self.tab_width.max(1) as usize;
+        let tabs = self
+            .lines
+            .iter()
+            .find(|l| l.starts_with(b"\t") || l.starts_with(b"  "))
+            .is_some_and(|l| l[0] == b'\t');
+        let rows = match self.selection.as_ref().map(Selection::ordered) {
+            Some((first, _, last, end)) if last > first => first..last + (end > 0) as usize,
+            _ if back => self.cursor_row..self.cursor_row + 1,
+            _ => {
+                self.delete_selection();
+                let column = self.screen_column(self.cursor_row, self.cursor_col);
+                let space = if tabs { vec![b'\t'] } else { vec![b' '; tab - column % tab] };
+                self.insert_text_at_cursor(&space);
+                return;
+            }
+        };
+        for row in rows {
+            let line = &mut self.lines[row];
+            let (old, added) = if back {
+                let spaces = line.iter().take(tab).take_while(|b| **b == b' ').count();
+                (if line.starts_with(b"\t") { 1 } else { spaces }, Vec::new())
+            } else if line.is_empty() {
+                continue;
+            } else {
+                (0, if tabs { vec![b'\t'] } else { vec![b' '; tab] })
+            };
+            let grown = added.len();
+            line.splice(..old, added);
+            let shift = |r: usize, c: &mut usize| {
+                if r == row && *c > 0 {
+                    *c = (*c + grown).saturating_sub(old);
+                }
+            };
+            shift(self.cursor_row, &mut self.cursor_col);
+            if let Some(sel) = &mut self.selection {
+                shift(sel.start_row, &mut sel.start_col);
+                shift(sel.end_row, &mut sel.end_col);
+            }
+        }
     }
 
     fn is_line_hidden(&self, row: usize) -> bool {
@@ -910,13 +1082,9 @@ impl Control for TextEditor {
                             line_len
                         };
                         if sel_start < sel_end || (row > sr && row < er) {
-                            let sx =
-                                text_x_base + (sel_start as i32) * s_char_w as i32 - s_scroll_x;
-                            let sel_chars = if sel_end > sel_start {
-                                sel_end - sel_start
-                            } else {
-                                0
-                            };
+                            let from = self.screen_column(row, sel_start);
+                            let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
+                            let sel_chars = self.screen_column(row, sel_end).saturating_sub(from);
                             // For middle lines of multiline selection, extend to edge
                             let sw = if row > sr && row < er && sel_chars == 0 {
                                 w.saturating_sub(s_gutter_w).saturating_sub(2)
@@ -981,39 +1149,22 @@ impl Control for TextEditor {
 
             // Text content
             let line = &self.lines[row];
+            let text_at = (text_x_base - s_scroll_x, row_y + s_text_pad);
             if !line.is_empty() {
                 if let Some(ref syn) = self.syntax {
                     let (spans, still_in) = tokenize_line(line, in_block_comment, syn);
                     in_block_comment = still_in;
                     for span in &spans {
-                        let text_slice = &line[span.start..span.end];
-                        let span_x =
-                            text_x_base + (span.start as i32) * s_char_w as i32 - s_scroll_x;
-                        crate::draw::draw_text_ex(
-                            &clipped,
-                            span_x,
-                            row_y + s_text_pad,
-                            span.color,
-                            text_slice,
-                            self.font_id,
-                            s_font_size,
-                        );
+                        self.draw_run(&clipped, row, span.start..span.end, text_at, s_char_w, s_font_size, span.color);
                     }
                 } else {
-                    let text_x = text_x_base - s_scroll_x;
-                    crate::draw::draw_text_ex(
-                        &clipped,
-                        text_x,
-                        row_y + s_text_pad,
-                        tc.text,
-                        line,
-                        self.font_id,
-                        s_font_size,
-                    );
+                    self.draw_run(&clipped, row, 0..line.len(), text_at, s_char_w, s_font_size, tc.text);
                 }
                 if let Some(range) = self.folded_range_at_start(row) {
                     let suffix = b"  ...";
-                    let suffix_x = text_x_base + (line.len() as i32) * s_char_w as i32 - s_scroll_x;
+                    let suffix_x = text_x_base
+                        + self.screen_column(row, line.len()) as i32 * s_char_w as i32
+                        - s_scroll_x;
                     crate::draw::draw_text_ex(
                         &clipped,
                         suffix_x,
@@ -1062,8 +1213,10 @@ impl Control for TextEditor {
                     line_len.max(start_col + 1)
                 };
                 let mark_color = diagnostic_color(diag.severity);
-                let mark_x = text_x_base + (start_col as i32) * s_char_w as i32 - s_scroll_x;
-                let mark_w = ((end_col - start_col).max(1) as u32) * s_char_w;
+                let from = self.screen_column(row, start_col);
+                let to = self.screen_column(row, end_col).max(from + 1);
+                let mark_x = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
+                let mark_w = (to - from) as u32 * s_char_w;
                 let mark_h = crate::theme::scale(2);
                 let mark_y = row_y + s_line_h as i32 - mark_h as i32 - 1;
                 crate::draw::fill_rect(&clipped, mark_x, mark_y, mark_w, mark_h, mark_color);
@@ -1085,8 +1238,8 @@ impl Control for TextEditor {
 
             // Cursor
             if row == self.cursor_row && self.focused {
-                let cursor_x =
-                    text_x_base + (self.cursor_col as i32) * s_char_w as i32 - s_scroll_x;
+                let column = self.screen_column(row, self.cursor_col);
+                let cursor_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
                 let cursor_w = crate::theme::scale(2);
                 crate::draw::fill_rect(
                     &clipped,
@@ -1144,6 +1297,8 @@ impl Control for TextEditor {
         if button & 1 != 0 {
             // Left button: start selection
             let (row, col) = self.pixel_to_cursor(lx, ly);
+            self.goal = None;
+            self.typed = None;
             self.cursor_row = row;
             self.cursor_col = col;
             self.selection = Some(Selection {
@@ -1286,96 +1441,15 @@ impl Control for TextEditor {
                 self.base.mark_dirty();
                 return EventResponse::CONSUMED;
             }
-            // Don't process Ctrl+key as printable
-            return EventResponse::IGNORED;
-        }
-
-        // ── Arrow keys with Shift: extend selection ──
-        if has_shift
-            && matches!(
+            // Ctrl+key is a command of the application, not text.
+            if !matches!(
                 keycode,
-                KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN | KEY_HOME | KEY_END
-            )
-        {
-            // Start selection at current cursor if none exists
-            if self.selection.is_none() {
-                self.selection = Some(Selection {
-                    start_row: self.cursor_row,
-                    start_col: self.cursor_col,
-                    end_row: self.cursor_row,
-                    end_col: self.cursor_col,
-                });
-            }
-            // Move cursor
-            match keycode {
-                KEY_LEFT => {
-                    if self.cursor_col > 0 {
-                        self.cursor_col -= 1;
-                    } else if self.cursor_row > 0 {
-                        self.cursor_row -= 1;
-                        self.cursor_col = self.lines[self.cursor_row].len();
-                    }
-                }
-                KEY_RIGHT => {
-                    if self.cursor_col < self.lines[self.cursor_row].len() {
-                        self.cursor_col += 1;
-                    } else if self.cursor_row + 1 < self.lines.len() {
-                        self.cursor_row += 1;
-                        self.cursor_col = 0;
-                    }
-                }
-                KEY_UP => {
-                    if self.cursor_row > 0 {
-                        self.cursor_row = self.previous_visible_row(self.cursor_row);
-                        self.cursor_col = self.cursor_col.min(self.lines[self.cursor_row].len());
-                    }
-                }
-                KEY_DOWN => {
-                    if self.cursor_row + 1 < self.lines.len() {
-                        self.cursor_row = self.next_visible_row(self.cursor_row);
-                        self.cursor_col = self.cursor_col.min(self.lines[self.cursor_row].len());
-                    }
-                }
-                KEY_HOME => {
-                    self.cursor_col = 0;
-                }
-                KEY_END => {
-                    self.cursor_col = self.lines[self.cursor_row].len();
-                }
-                _ => {}
-            }
-            // Update selection endpoint
-            if let Some(ref mut sel) = self.selection {
-                sel.end_row = self.cursor_row;
-                sel.end_col = self.cursor_col;
-                if sel.is_empty() {
-                    self.selection = None;
-                }
-            }
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-
-        // ── Read-only: block all text mutations ──
-        if self.read_only {
-            if (char_code >= 0x20 && char_code < 0x7F)
-                || matches!(keycode, KEY_ENTER | KEY_TAB | KEY_BACKSPACE | KEY_DELETE)
-            {
-                return EventResponse::CONSUMED;
+                KEY_LEFT | KEY_RIGHT | KEY_HOME | KEY_END | KEY_BACKSPACE | KEY_DELETE
+            ) {
+                return EventResponse::IGNORED;
             }
         }
 
-        // ── Backspace / Delete with selection: delete selection ──
-        if keycode == KEY_BACKSPACE || keycode == KEY_DELETE {
-            if self.selection.as_ref().map_or(false, |s| !s.is_empty()) {
-                self.push_undo();
-                self.delete_selection();
-                return EventResponse::CHANGED;
-            }
-        }
-
-        // ── Clear selection on arrow keys without Shift ──
         if matches!(
             keycode,
             KEY_LEFT
@@ -1387,182 +1461,70 @@ impl Control for TextEditor {
                 | KEY_PAGE_UP
                 | KEY_PAGE_DOWN
         ) {
-            self.selection = None;
+            self.move_caret(keycode, has_ctrl, has_shift);
+            return EventResponse::CONSUMED;
         }
+        self.goal = None;
 
-        // ── Push undo before any text mutation ──
-        if (char_code >= 0x20 && char_code < 0x7F)
-            || keycode == KEY_ENTER
-            || keycode == KEY_TAB
-            || keycode == KEY_BACKSPACE
-            || keycode == KEY_DELETE
-        {
+        let typed = char::from_u32(char_code).filter(|c| !has_ctrl && !c.is_control() && *c != '\0');
+        if typed.is_none() && !matches!(keycode, KEY_ENTER | KEY_TAB | KEY_BACKSPACE | KEY_DELETE) {
+            return EventResponse::IGNORED;
+        }
+        if self.read_only {
+            return EventResponse::CONSUMED;
+        }
+        self.clamp_cursor();
+        let selected = self.selection.as_ref().is_some_and(|s| !s.is_empty());
+
+        if let Some(c) = typed {
+            let mut buf = [0u8; 4];
+            let text = c.encode_utf8(&mut buf).as_bytes();
+            let kind = class(text[0]);
+            // One undo step per word, with the spaces behind it.
+            let goes_on = self.typed.is_some_and(|(row, col, last)| {
+                (row, col) == (self.cursor_row, self.cursor_col) && (kind == last || kind == 0)
+            });
+            if selected || !goes_on {
+                self.push_undo();
+            }
+            self.delete_selection();
+            let at = self.cursor_col;
+            self.lines[self.cursor_row].splice(at..at, text.iter().copied());
+            self.cursor_col += text.len();
+            self.typed = Some((self.cursor_row, self.cursor_col, kind));
+        } else if keycode == KEY_TAB {
             self.push_undo();
-        }
-
-        // ── Delete selection before inserting text ──
-        if char_code >= 0x20 && char_code < 0x7F {
+            self.indent(has_shift);
+        } else if keycode == KEY_ENTER {
+            self.push_undo();
             self.delete_selection();
-        }
-        if keycode == KEY_ENTER || keycode == KEY_TAB {
-            self.delete_selection();
-        }
-
-        // Printable ASCII
-        if char_code >= 0x20 && char_code < 0x7F {
-            self.clamp_cursor();
-            self.lines[self.cursor_row].insert(self.cursor_col, char_code as u8);
-            self.cursor_col += 1;
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CHANGED;
-        }
-        // Enter
-        if keycode == KEY_ENTER {
-            self.clamp_cursor();
-            let indent = self.lines[self.cursor_row]
-                .iter()
-                .take_while(|&&b| b == b' ')
-                .count();
-            let rest = self.lines[self.cursor_row].split_off(self.cursor_col);
+            let line = &mut self.lines[self.cursor_row];
+            let mut next = line[..indentation(line).min(self.cursor_col)].to_vec();
+            self.cursor_col = {
+                let rest = line.split_off(self.cursor_col);
+                let col = next.len();
+                next.extend_from_slice(&rest);
+                col
+            };
             self.cursor_row += 1;
-            let mut new_line = Vec::new();
-            for _ in 0..indent {
-                new_line.push(b' ');
-            }
-            new_line.extend_from_slice(&rest);
-            self.cursor_col = indent;
-            self.lines.insert(self.cursor_row, new_line);
+            self.lines.insert(self.cursor_row, next);
             self.update_gutter_width();
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CHANGED;
-        }
-        // Backspace
-        if keycode == KEY_BACKSPACE {
-            self.clamp_cursor();
-            if self.cursor_col > 0 {
-                self.cursor_col -= 1;
-                self.lines[self.cursor_row].remove(self.cursor_col);
-            } else if self.cursor_row > 0 {
-                let current_line = self.lines.remove(self.cursor_row);
-                self.cursor_row -= 1;
-                self.cursor_col = self.lines[self.cursor_row].len();
-                self.lines[self.cursor_row].extend_from_slice(&current_line);
-                self.update_gutter_width();
+        } else {
+            self.push_undo();
+            if !selected {
+                let (row, col) = (self.cursor_row, self.cursor_col);
+                let key = if keycode == KEY_BACKSPACE { KEY_LEFT } else { KEY_RIGHT };
+                let (end_row, end_col) = self.beside(key, has_ctrl);
+                self.selection = Some(Selection { start_row: row, start_col: col, end_row, end_col });
             }
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CHANGED;
-        }
-        // Delete
-        if keycode == KEY_DELETE {
-            self.clamp_cursor();
-            if self.cursor_col < self.lines[self.cursor_row].len() {
-                self.lines[self.cursor_row].remove(self.cursor_col);
-            } else if self.cursor_row + 1 < self.lines.len() {
-                let next_line = self.lines.remove(self.cursor_row + 1);
-                self.lines[self.cursor_row].extend_from_slice(&next_line);
-                self.update_gutter_width();
+            if !self.delete_selection() {
+                self.undo_stack.pop();
+                return EventResponse::CONSUMED;
             }
-            self.base.mark_dirty();
-            return EventResponse::CHANGED;
         }
-        // Tab
-        if keycode == KEY_TAB {
-            self.clamp_cursor();
-            for _ in 0..self.tab_width {
-                self.lines[self.cursor_row].insert(self.cursor_col, b' ');
-                self.cursor_col += 1;
-            }
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CHANGED;
-        }
-        // Left arrow
-        if keycode == KEY_LEFT {
-            if self.cursor_col > 0 {
-                self.cursor_col -= 1;
-            } else if self.cursor_row > 0 {
-                self.cursor_row -= 1;
-                self.cursor_col = self.lines[self.cursor_row].len();
-            }
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        // Right arrow
-        if keycode == KEY_RIGHT {
-            if self.cursor_col < self.lines[self.cursor_row].len() {
-                self.cursor_col += 1;
-            } else if self.cursor_row + 1 < self.lines.len() {
-                self.cursor_row += 1;
-                self.cursor_col = 0;
-            }
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        // Up arrow
-        if keycode == KEY_UP {
-            if self.cursor_row > 0 {
-                self.cursor_row = self.previous_visible_row(self.cursor_row);
-                self.cursor_col = self.cursor_col.min(self.lines[self.cursor_row].len());
-            }
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        // Down arrow
-        if keycode == KEY_DOWN {
-            if self.cursor_row + 1 < self.lines.len() {
-                self.cursor_row = self.next_visible_row(self.cursor_row);
-                self.cursor_col = self.cursor_col.min(self.lines[self.cursor_row].len());
-            }
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        // Home
-        if keycode == KEY_HOME {
-            self.cursor_col = 0;
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        // End
-        if keycode == KEY_END {
-            self.cursor_col = self.lines[self.cursor_row].len();
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        // Page Up
-        if keycode == KEY_PAGE_UP {
-            self.selection = None;
-            let page = (self.base.h / self.line_height).max(1) as usize;
-            let visible = self
-                .visible_index_for_row(self.cursor_row)
-                .saturating_sub(page);
-            self.cursor_row = self.row_for_visible_index(visible);
-            self.cursor_col = self.cursor_col.min(self.lines[self.cursor_row].len());
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        // Page Down
-        if keycode == KEY_PAGE_DOWN {
-            self.selection = None;
-            let page = (self.base.h / self.line_height).max(1) as usize;
-            let visible = (self.visible_index_for_row(self.cursor_row) + page)
-                .min(self.visible_line_count().saturating_sub(1));
-            self.cursor_row = self.row_for_visible_index(visible);
-            self.cursor_col = self.cursor_col.min(self.lines[self.cursor_row].len());
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            return EventResponse::CONSUMED;
-        }
-        EventResponse::IGNORED
+        self.ensure_cursor_visible();
+        self.base.mark_dirty();
+        EventResponse::CHANGED
     }
 
     fn handle_scroll(&mut self, delta: i32) -> EventResponse {
