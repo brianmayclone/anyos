@@ -42,6 +42,7 @@ enum Target {
 pub struct Player {
     target: Target,
     overlay: Option<Canvas>,
+    page_scroll: Option<(i32, i32)>,
     growing: Option<Growing>,
     decoder: Decoder,
     audio: Option<AudioDecoder>,
@@ -69,6 +70,10 @@ pub struct Player {
 }
 
 impl Player {
+    pub(crate) fn has_overlay(&self) -> bool {
+        self.overlay.is_some()
+    }
+
     pub fn full_tab(&self) -> bool {
         matches!(self.target, Target::Document(_))
     }
@@ -82,6 +87,7 @@ impl Player {
         Self {
             target,
             overlay: None,
+            page_scroll: None,
             growing: None,
             clock: Playback::new(decoder.fps_milli(), decoder.duration_ms()),
             decoder,

@@ -1699,7 +1699,12 @@ fn resize_active_webview_now() {
     if w <= 0 || h <= 0 || st.active_tab >= st.tabs.len() {
         return;
     }
-    st.tabs[st.active_tab].webview.resize(w, h);
+    // Fullscreen video uses its own canvas. Relayout of the hidden page
+    // can collapse its scroll range while the script worker owns the DOM.
+    let tab = &mut st.tabs[st.active_tab];
+    if !tab.media.as_ref().is_some_and(media::Player::has_overlay) {
+        tab.webview.resize(w, h);
+    }
     media::fullscreen::repaint();
 }
 

@@ -9,6 +9,15 @@ pub(crate) fn repaint() {
     }
 }
 
+fn restore_page(saved: Option<(i32, i32)>, view: &mut libwebview::WebView) {
+    view.scroll_view().set_visible(true);
+    if let Some((x, y)) = saved {
+        view.scroll_view().set_scroll_offsets(x, y);
+        let (_, clamped) = view.scroll_view().scroll_offsets();
+        view.render_viewport_at(clamped);
+    }
+}
+
 pub(crate) fn toggle() {
     let st = state();
     if st.fullscreen {
@@ -73,7 +82,7 @@ pub(crate) fn leave() {
         if let Some(player) = tab.media.as_mut() {
             if let Some(canvas) = player.overlay.take() {
                 canvas.remove();
-                tab.webview.scroll_view().set_visible(true);
+                restore_page(player.page_scroll.take(), &mut tab.webview);
                 player.notify(&mut tab.webview, VideoEvent::Fullscreen(Some(false)));
                 crate::schedule_js_runtime_timer();
             }
@@ -129,6 +138,7 @@ pub(crate) fn changed(active: bool) {
                         frame.copy_from_slice(current);
                     }
                 }
+                player.page_scroll = Some(tab.webview.scroll_view().scroll_offsets());
                 tab.webview.scroll_view().set_visible(false);
                 let canvas = Canvas::new(player.decoder.width(), player.decoder.height());
                 canvas.set_dock(libanyui_client::DOCK_FILL);
@@ -138,7 +148,7 @@ pub(crate) fn changed(active: bool) {
                 player.overlay = Some(canvas);
             } else if let Some(canvas) = player.overlay.take() {
                 canvas.remove();
-                tab.webview.scroll_view().set_visible(true);
+                restore_page(player.page_scroll.take(), &mut tab.webview);
                 if player.clock.visible() {
                     tab.webview.present_video_frame(
                         *node,
