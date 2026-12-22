@@ -60,6 +60,7 @@ struct Device {
     void *depth_data;
     DepthSurface *attached;
     u32 depth_kind, depth_stride, explicit_count;
+    struct Texture *textures[8];
 };
 _Static_assert(sizeof(Params) == 56, "D3DPRESENT_PARAMETERS");
 static void *const factory_vt[17], *const device_vt[119], *const surface_vt[17];
@@ -105,6 +106,8 @@ static void detach_depth(Device *d) {
     d->attached = NULL;
     if (s && !__atomic_load_n(&s->base.refs, __ATOMIC_ACQUIRE)) free(s);
 }
+static void clear_textures(Device *d);
+static u32 tex_unit(u32 fmt);
 static u32 CALL release(Object *o) {
     Device *device = o->vt == surface_vt ? owner(o) : NULL;
     int explicit = device && o != &device->depth && o != &device->back;
@@ -123,6 +126,7 @@ static u32 CALL release(Object *o) {
         if (o->vt == device_vt) {
             Device *d = (Device *)o;
             detach_depth(d);
+            clear_textures(d);
             restore_window(d);
             DeleteCriticalSection(d->guard);
             free(d->pixels);
@@ -232,6 +236,7 @@ static u32 CALL depth_match(Object *o, u32 adapter, u32 type, u32 mode, u32 colo
 }
 static u32 CALL format(Object *o, u32 adapter, u32 type, u32 mode, u32 usage, u32 resource,
                        u32 color) {
+    if (resource == 3 && !usage && tex_unit(color)) return check(o, adapter, type, mode, 22, 1);
     if (resource == 1 && usage == 2) // D3DRTYPE_SURFACE, D3DUSAGE_DEPTHSTENCIL
         return depth_match(o, adapter, type, mode, mode, color);
     if (resource != 1 || !color || usage != 1)
@@ -261,6 +266,7 @@ static u32 CALL caps(Object *o, u32 adapter, u32 type, u32 *out) {
     out[10] = 0xff;      // all eight depth comparisons
     out[34] = 0xff;      // all single-sided stencil operations
     out[14] = 8;         // Gouraud RGB
+    out[22] = out[23] = 8192; // maximum texture dimensions
     out[45] = 65535;     // MaxPrimitiveCount
     out[47] = 1;
     out[48] = 2048;
@@ -351,7 +357,7 @@ static u32 CALL desc(Object *s, u32 *out) {
 }
 typedef struct {
     u32 pitch;
-    u32 *bits;
+    void *bits;
 } Locked;
 static u32 CALL lock_rect(Object *s, Locked *out, const Rect *rect, u32 flags) {
     GUARD(owner(s));
@@ -435,6 +441,7 @@ static u32 CALL reset(Device *d, Params *params) {
         free(d->pixels);
     d->pixels = pixels;
     detach_depth(d);
+    clear_textures(d);
     d->depth_kind = p.depth_format;
     d->depth_stride = p.width;
     d->depth_data = p.depth ? pixels + p.width * p.height : NULL;
@@ -829,6 +836,7 @@ static u32 CALL no9(ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG) { return UNAVAI
 static u32 CALL no10(ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG) { return UNAVAILABLE; }
 #pragma clang diagnostic pop
 #undef ARG
+#include "d3d9_texture32.h"
 static void *const factory_vt[17] = {query,       retain,    release, no2,     one,    identifier,
                                      modes,       enumerate, display, check,   format, samples,
                                      depth_match, no5,       caps,    monitor, create};
@@ -839,11 +847,11 @@ static void *const surface_vt[17] = {query, retain,    release,     get_device, 
 static void *const device_vt[119]={
     /*   0 */ query,retain,release,cooperative,zero1,no1,parent,device_caps,display,creation,
     /*  10 */ no4,no4,zero2,no3,no3,one,reset,present,back,no3,
-    /*  20 */ no2,no4,no3,no9,no10,no8,no7,no7,no9,create_depth,
+    /*  20 */ no2,no4,no3,create_texture,no10,no8,no7,no7,no9,create_depth,
     /*  30 */ no5,no3,no3,no3,no6,no4,no7,no3,target,set_depth,
     /*  40 */ get_depth,begin,end,clear,no3,no3,no3,set_view,get_view,no2,
     /*  50 */ no2,no3,no3,no3,no3,no3,no3,set_state,get_state,no3,
-    /*  60 */ no1,no2,no2,no2,no3,no3,no4,no4,no4,no4,
+    /*  60 */ no1,no2,no2,no2,get_texture,set_texture,no4,no4,no4,no4,
     /*  70 */ no2,no3,no3,no2,no2,no2,no2,no2,one,no2,
     /*  80 */ no_patch,no4,no7,draw,no9,no7,no3,no2,no2,set_fvf,
     /*  90 */ get_fvf,no3,no2,no2,no4,no4,no4,no4,no4,no4,

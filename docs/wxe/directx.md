@@ -8,7 +8,7 @@ including its connection to WXE. A native building block can exist independently
 | Windows API | PE32 | PE32+ | Native anyOS path | Remaining work | Probe |
 |---|---|---|---|---|---|
 | DirectDraw | Missing | Missing | GDI bitmap storage and window DC | Surface ownership, lock, palette, blit and flip semantics in WXE | Need palette and color-key pixels |
-| D3D9 / 9Ex | Missing | D3D9 windowed fixed-function subset | System32 WGL provider through GDI, optional VirGL | 9Ex, shaders, device loss, multiple devices and texture stages | windows_d3d9.c |
+| D3D9 / 9Ex | Software device, diffuse triangles, depth and stencil, 2D texture storage without sampling | D3D9 windowed fixed-function subset | System32 WGL provider through GDI, optional VirGL | 9Ex, shaders, device loss, multiple devices and texture stages | windows_d3d9.c, windows_d3d9_32.c, windows_d3d9_texture32.c |
 | D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
 | D3D11 | Missing | Single-sample BGRA8, BGRX8 and RGBA8 UNORM and sRGB textures, RTV, SRV descriptors, clear, update, copy and staging map | Process memory, optional GPU_FILL for clears | Draw, shader execution, depth, resource arrays and mip chains | windows_d3d11.h |
 | D3D12 | Missing | Missing | libgpu offers driver operations | Need explicit queue, barrier, fence and descriptor lifetime contracts across WXE and the driver | Need queue, copy and fence test |

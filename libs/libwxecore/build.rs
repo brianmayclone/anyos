@@ -20,6 +20,7 @@ mod anchors;
 fn main() {
     println!("cargo:rerun-if-changed=win32/private_fonts.h");
     println!("cargo:rerun-if-changed=win32/dpnhpast.h");
+    println!("cargo:rerun-if-changed=win32/d3d9_texture32.h");
     println!("cargo:rerun-if-changed=win32/sta_proxy.h");
     println!("cargo:rerun-if-changed=win32/advpack.h");
     println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");

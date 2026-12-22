@@ -66,7 +66,7 @@ void mainCRTStartup(void) {
         ExitProcess(7);
     if (METHOD(d, 6, Object **)(d, &other) || other != f || DROP(other) != 2 || DROP(f) != 1)
         ExitProcess(8);
-    if (METHOD(d, 23, U, U, U, U, U, U, Object **, U)(d, 1, 1, 1, 0, 21, 1, &other, 0) !=
+    if (METHOD(d, 23, U, U, U, U, U, U, Object **, U)(d, 1, 1, 1, 0, 111, 1, &other, 0) !=
             UNAVAILABLE ||
         METHOD(d, 89, U)(d, 0x44) || METHOD(d, 57, U, U)(d, 22, 1) ||
         METHOD(d, 43, U, U, U, U, float, U)(d, 0, 0, 1, 0xff123456, 1.f, 0))
