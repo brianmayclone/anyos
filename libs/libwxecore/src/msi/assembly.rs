@@ -1,5 +1,5 @@
-//! Package-owned .NET assembly identities for MsiProvideAssemblyW.
-//! Publication uses the caller's existing Registry transaction, never the host GAC.
+//! Package-owned managed key paths and native manifest paths. These are
+//! transactional installer records, independent of loader activation contexts.
 use super::{registry::Value, sequence::identifier, word, ComponentPaths, Streams};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -9,9 +9,31 @@ use alloc::{
 };
 
 const INDEX: &str = r"Software\anyOS\WXE\Installer\Assemblies";
+const WIN32_INDEX: &str = r"Software\anyOS\WXE\Installer\Win32Assemblies";
 
-fn display(fields: &BTreeMap<&str, &str>) -> Option<String> {
-    let name = *fields.get("name")?;
+fn display(fields: &BTreeMap<&str, &str>, native: bool) -> Option<String> {
+    let name = match (fields.get("name"), fields.get("Name")) {
+        (Some(name), None) => *name,
+        (None, Some(name)) if native => *name,
+        _ => return None,
+    };
+    if native {
+        // Only fully qualified Win32 identities with an external manifest.
+        // Reject extra fields rather than dropping part of the identity.
+        if fields.len() != 5
+            || *fields.get("type")? != "win32"
+            || !matches!(
+                *fields.get("processorArchitecture")?,
+                "x86" | "amd64" | "arm64"
+            )
+            || !fields.contains_key("publicKeyToken")
+            || name.split('.').any(str::is_empty)
+        {
+            return None;
+        }
+    } else if fields.contains_key("type") {
+        return None;
+    }
     let version = *fields.get("version")?;
     if version.split('.').count() != 4 || !version.split('.').all(|v| v.parse::<u16>().is_ok()) {
         return None;
@@ -31,6 +53,9 @@ fn display(fields: &BTreeMap<&str, &str>) -> Option<String> {
             result.push_str(&format!(", {label}={value}"));
         }
     }
+    if native {
+        result.push_str(", Type=win32");
+    }
     Some(result)
 }
 
@@ -39,6 +64,7 @@ struct Entry<'a> {
     feature: &'a str,
     manifest: &'a str,
     application: &'a str,
+    native: bool,
     display: String,
 }
 
@@ -57,6 +83,8 @@ fn entries<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Entry<'a>>> {
         if !matches!(
             field,
             "name"
+                | "Name"
+                | "type"
                 | "version"
                 | "culture"
                 | "publicKeyToken"
@@ -88,8 +116,12 @@ fn entries<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Entry<'a>>> {
     for r in 0..n {
         let text = |c: usize| pool.get(word(table, 2 * (c * n + r))?).copied();
         let (component, feature, manifest, application) = (text(0)?, text(1)?, text(2)?, text(3)?);
+        let native = match word(table, 2 * (4 * n + r))? {
+            0 | 0x8000 => false,
+            0x8001 if !manifest.is_empty() => true,
+            _ => return None,
+        };
         if !members.contains(&(feature, component))
-            || !matches!(word(table, 2 * (4 * n + r))?, 0 | 0x8000)
             || [manifest, application]
                 .iter()
                 .any(|id| !id.is_empty() && !identifier(id))
@@ -101,10 +133,31 @@ fn entries<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Entry<'a>>> {
             feature,
             manifest,
             application,
-            display: display(&fields.remove(component)?)?,
+            native,
+            display: display(&fields.remove(component)?, native)?,
         });
     }
     fields.is_empty().then_some(result)
+}
+
+// The active file map contains paths only. Check both file references against
+// the package before selection so an inactive row cannot hide a foreign owner.
+fn file_owners<'a>(db: &Streams, pool: &[&'a str]) -> Option<BTreeMap<&'a str, &'a str>> {
+    let table = db.get("!File")?;
+    let width = super::table_width(db, pool, "File")?;
+    if !matches!(width, 18 | 20) || table.len() % width != 0 {
+        return None;
+    }
+    let rows = table.len() / width;
+    let mut owners = BTreeMap::new();
+    for r in 0..rows {
+        let id = *pool.get(word(table, 2 * r)?)?;
+        let owner = *pool.get(word(table, 2 * (rows + r))?)?;
+        if owners.insert(id, owner).is_some() {
+            return None;
+        }
+    }
+    Some(owners)
 }
 
 // Registry component escaping leaves 248 units after the value prefix.
@@ -144,21 +197,44 @@ pub(super) fn publish(
         _ => return None,
     };
     let mut used = BTreeSet::new();
-    for v in values
-        .iter()
-        .filter(|v| v.root == root && v.key.eq_ignore_ascii_case(INDEX))
-    {
-        used.insert(v.name.to_ascii_uppercase());
+    for v in values.iter().filter(|v| v.root == root) {
+        for key in [INDEX, WIN32_INDEX] {
+            if v.key.eq_ignore_ascii_case(key) {
+                used.insert((key, v.name.to_ascii_uppercase()));
+            }
+        }
     }
-    for entry in entries(db, pool)? {
-        let (_, key, active, _) = paths.get(entry.component)?;
-        if !active || !*selected.get(entry.feature)? {
+    let entries = entries(db, pool)?;
+    let mut owners = BTreeMap::new();
+    if entries.iter().any(|e| e.native) {
+        owners = file_owners(db, pool)?;
+    }
+    for entry in entries {
+        let (_, key, active, flags) = paths.get(entry.component)?;
+        if entry.native
+            && (flags & super::REG_KEY != 0
+                || !identifier(key)
+                || owners.get(key)? != &entry.component
+                || owners.get(entry.manifest)? != &entry.component)
+        {
+            return None;
+        }
+        if !*selected.get(entry.feature)? || !active {
             continue;
         }
-        let path = files.get(key)?;
-        if !entry.manifest.is_empty() {
-            files.get(entry.manifest)?;
-        }
+        let key_path = files.get(key)?;
+        let (branch, path) = if entry.native {
+            let manifest = files.get(entry.manifest)?;
+            if !manifest.to_ascii_lowercase().ends_with(".manifest") {
+                return None;
+            }
+            (WIN32_INDEX, manifest)
+        } else {
+            if !entry.manifest.is_empty() {
+                files.get(entry.manifest)?;
+            }
+            (INDEX, key_path)
+        };
         let mut name = entry.display;
         if !entry.application.is_empty() {
             name.push('|');
@@ -166,7 +242,7 @@ pub(super) fn publish(
         }
         let compact = index_name(&name);
         let index = compact.as_ref().unwrap_or(&name);
-        if name.len() >= 480 || !used.insert(index.to_ascii_uppercase()) {
+        if name.len() >= 480 || !used.insert((branch, index.to_ascii_uppercase())) {
             return None;
         }
         let prefix = compact.as_ref().map(|_| name.as_str());
@@ -179,7 +255,7 @@ pub(super) fn publish(
             .collect();
         values.push(Value {
             root,
-            key: INDEX.into(),
+            key: branch.into(),
             kind: if compact.is_some() { 3 } else { 1 },
             name: compact.unwrap_or(name),
             data,
@@ -191,6 +267,120 @@ pub(super) fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_manifest_registration() {
+        let mut pool = [
+            "",
+            "Main",
+            "Feature",
+            "Key",
+            "Manifest",
+            "Name",
+            "Probe.Native",
+            "version",
+            "1.2.3.4",
+            "publicKeyToken",
+            "0123456789abcdef",
+            "processorArchitecture",
+            "x86",
+            "type",
+            "win32",
+            "File",
+            "Other",
+        ];
+        let mut db = Streams::new();
+        let words = |v: &[u16]| v.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>();
+        db.insert("!MsiAssembly".into(), words(&[1, 2, 4, 0, 0x8001]));
+        db.insert(
+            "!MsiAssemblyName".into(),
+            words(&[1, 1, 1, 1, 1, 5, 7, 9, 11, 13, 6, 8, 10, 12, 14]),
+        );
+        db.insert("!FeatureComponents".into(), words(&[2, 1]));
+        let mut table = words(&[3, 4, 1, 1]);
+        table.resize(36, 0);
+        db.insert("!File".into(), table);
+        // File has seven two-byte columns and one four-byte size field.
+        db.insert(
+            "!_Columns".into(),
+            words(&[
+                15, 15, 15, 15, 15, 15, 15, 15, 0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006,
+                0x8007, 0x8008, 0, 0, 0, 0, 0, 0, 0, 0, 0xad48, 0x8d48, 0x8dff, 0x8104, 0x9d48,
+                0x9d14, 0x9102, 0x8102,
+            ]),
+        );
+        let paths = ComponentPaths::from([("Main", (String::new(), "Key", true, 0))]);
+        let mut files = BTreeMap::from([
+            ("Key", String::from(r"C:\lib.dll")),
+            ("Manifest", String::from(r"C:\lib.Manifest")),
+        ]);
+        let run = |db: &Streams, pool: &[&str], files: &BTreeMap<&str, String>, enabled: bool| {
+            let mut values = Vec::new();
+            publish(
+                db,
+                pool,
+                Some("1"),
+                &paths,
+                &BTreeMap::from([("Feature", enabled)]),
+                files,
+                &mut values,
+            )?;
+            Some(values)
+        };
+        let mut values = run(&db, &pool, &files, true).unwrap();
+        assert_eq!(values.len(), 1);
+        let value = &values[0];
+        assert_eq!(value.root, 2);
+        assert_eq!(value.key, WIN32_INDEX);
+        assert_eq!(value.name,"Probe.Native, Version=1.2.3.4, PublicKeyToken=0123456789abcdef, ProcessorArchitecture=x86, Type=win32");
+        assert_eq!(value.kind, 1);
+        assert_eq!(
+            value.data,
+            "C:\\lib.Manifest\0"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+        assert!(publish(
+            &db,
+            &pool,
+            Some("1"),
+            &paths,
+            &BTreeMap::from([("Feature", true)]),
+            &files,
+            &mut values
+        )
+        .is_none());
+        for (i, bad) in [
+            (6, ".invalid"),
+            (8, "1.2.3.65536"),
+            (10, "000000000000000x"),
+            (12, "any"),
+            (13, "name"),
+            (14, "managed"),
+        ] {
+            let original = pool[i];
+            pool[i] = bad;
+            assert!(run(&db, &pool, &files, true).is_none(), "{bad}");
+            pool[i] = original;
+        }
+        for (table, offset, bad) in [
+            ("!File", 4, 16),
+            ("!File", 6, 16),
+            ("!MsiAssembly", 4, 0),
+            ("!MsiAssembly", 8, 0x8000),
+            ("!MsiAssembly", 8, 0x8003),
+        ] {
+            let bytes = &mut db.get_mut(table).unwrap()[offset..offset + 2];
+            let original = bytes.to_vec();
+            bytes.copy_from_slice(&(bad as u16).to_le_bytes());
+            assert!(run(&db, &pool, &files, false).is_none());
+            db.get_mut(table).unwrap()[offset..offset + 2].copy_from_slice(&original);
+        }
+        files.remove("Manifest");
+        assert!(run(&db, &pool, &files, true).is_none());
+        assert!(run(&db, &pool, &files, false).unwrap().is_empty());
+    }
+
     #[test]
     fn escaped_registry_boundary() {
         let fitting = format!("{}abc", ".".repeat(49));
