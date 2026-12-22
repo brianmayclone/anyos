@@ -400,5 +400,17 @@
   ],
   "apps/default": [
     "sysroot/System/media/icons/apps/default.ico"
+  ],
+  "providers/microsoft": [
+    "sysroot/System/media/icons/providers/microsoft.ico"
+  ],
+  "providers/exchange": [
+    "sysroot/System/media/icons/providers/exchange.ico"
+  ],
+  "providers/gmail": [
+    "sysroot/System/media/icons/providers/gmail.ico"
+  ],
+  "providers/other": [
+    "sysroot/System/media/icons/providers/other.ico"
   ]
 }

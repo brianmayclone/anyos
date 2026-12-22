@@ -138,25 +138,27 @@ pub(crate) fn welcome() {
     win.add(&style::text(t("Choose a mailbox to get started."), 105, 58, 420, 14, tc.text_secondary, false));
 
     let providers = [
-        ("cloud", "Microsoft 365", "Exchange Online with Microsoft Entra", Some(AccountProvider::MicrosoftGraph)),
-        ("server", "Exchange Server", "Connect to your organization with EWS", Some(AccountProvider::ExchangeEws)),
-        ("mail", "Gmail", "Google and Google Workspace", Some(AccountProvider::Gmail)),
-        ("world", "Other accounts", "iCloud, Outlook, IMAP and POP3", None),
+        ("microsoft", "Microsoft 365", "Exchange Online with Microsoft Entra", Some(AccountProvider::MicrosoftGraph)),
+        ("exchange", "Exchange Server", "Connect to your organization with EWS", Some(AccountProvider::ExchangeEws)),
+        ("gmail", "Gmail", "Google and Google Workspace", Some(AccountProvider::Gmail)),
+        ("other", "Other accounts", "iCloud, Outlook, IMAP and POP3", None),
     ];
     for (i,(icon,title,note,provider)) in providers.into_iter().enumerate() {
         let y = 106 + i as i32 * 60;
         let row = style::rounded(508, 56, 12, tc.card_bg);
         row.set_position(28, y);
         win.add(&row);
-        let glyph = anyui::ImageView::new(24, 24);
-        if let Some(ic) = anyui::Icon::system(icon, anyui::IconType::Outline, tc.accent, 24) {
-            glyph.set_pixels(&ic.pixels, 24, 24);
+        let glyph = anyui::ImageView::new(28, 28);
+        let size = anyui::dpi::scale_size(28, anyui::theme::get_scale_factor());
+        let path = alloc::format!("/System/media/icons/providers/{}.ico", icon);
+        if let Some(ic) = anyui::Icon::load_scaled(&path, size) {
+            glyph.set_pixels(&ic.pixels, ic.width, ic.height);
         }
-        glyph.set_position(46, y + 16);
+        glyph.set_position(44, y + 14);
         win.add(&glyph);
-        win.add(&style::text(t(title), 86, y + 5, 400, 15, tc.text, true));
-        win.add(&style::text(t(note), 86, y + 26, 400, 12, tc.text_secondary, false));
-        win.add(&style::text("›", 504, y + 11, 20, 20, tc.text_secondary, false));
+        win.add(&style::text(t(title), 88, y + 9, 400, 15, tc.text, true));
+        win.add(&style::text(t(note), 88, y + 30, 400, 12, tc.text_secondary, false));
+        win.add(&style::text("›", 504, y + 15, 20, 20, tc.text_secondary, false));
         let hit = style::text("", 28, y, 508, 12, tc.text, false);
         hit.set_size(508, 56);
         let source = win.clone();

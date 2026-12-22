@@ -15,6 +15,12 @@ faces, no emoji and no letters as decoration. Only applications sit on a tile,
 see below. Trademarks and logos of other vendors are not drawn. That includes
 connector and radio logos, so Bluetooth shows an adapter with radio waves.
 
+The only exception are the mail services in `providers`. People look for the
+sign of their own mailbox when they add an account, so these four files show
+Microsoft, Exchange and Gmail as themselves. They are used for nothing else.
+The signs are trademarks of Microsoft and Google and are not covered by the
+licence of anyOS. anyOS is not affiliated with either company.
+
 ## Grid
 
 | Drawing | Grid | Used for |
