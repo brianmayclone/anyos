@@ -36,6 +36,55 @@ API int SendMessageA(U, U, U, U);
 API U GetWindowLongW(U, int);
 API U SetWindowLongW(U, int, U);
 API int CallWindowProcW(U, U, U, U, U);
+#ifdef PROGRESS_TEST
+// build-pe-sent32.sh progress.exe --progress
+// Compare 0x0127 service timestamps for totals 4096 and 16384 in fresh
+// guests. The 12,288 intervening pairs exclude dialog startup and shutdown.
+// The benchmark never gates correctness on the speed of the host.
+static U original, observed;
+static int __stdcall subclass(U h, U msg, U w, U l) {
+    if (msg == 0x402) ++observed;
+    return CallWindowProcW(original, h, msg, w, l);
+}
+static int __stdcall callback(U h, U msg, U w, U l) {
+    (void)w;
+    (void)l;
+    if (msg != 0x110) return 0; // WM_INITDIALOG
+    U bar = GetDlgItem(h, 1000);
+    if (!bar || SendMessageW(bar, 0x402, 12, 0)) ExitProcess(10);
+    for (U i = 0; i < 16384; ++i) {
+        U child = GetDlgItem(h, 1000);
+        if (child != bar || SendMessageA(child, 0x402, 12, 0) != 12)
+            ExitProcess(11);
+    }
+    if (SendMessageW(bar, 0x402, 89, 0) != 12 ||
+        SendMessageW(bar, 0x402, 89, 0) != 89) ExitProcess(12);
+    // PBM_SETRANGE32 clamps 89 to 50. Both subsequent writes return 50.
+    SendMessageW(bar, 0x409, 0, 50);
+    if (SendMessageW(bar, 0x402, 89, 0) != 50 ||
+        SendMessageW(bar, 0x402, 89, 0) != 50) ExitProcess(13);
+    if (SendMessageW(bar, 0x402, 20, 0) != 50 ||
+        SendMessageW(bar, 0x403, 1, 0) != 20 ||
+        SendMessageW(bar, 0x402, 20, 0) != 21 ||
+        SendMessageW(bar, 0x404, 3, 0) != 10 ||
+        SendMessageW(bar, 0x405, 0, 0) != 20 ||
+        SendMessageW(bar, 0x402, 20, 0) != 23) ExitProcess(14);
+    original = SetWindowLongW(bar, -4, (U)subclass);
+    if (!original) ExitProcess(15);
+    for (U i = 0; i < 100; ++i)
+        if (SendMessageW(bar, 0x402, 20, 0) != 20) ExitProcess(16);
+    if (observed != 100 || !SetWindowLongW(bar, -4, original)) ExitProcess(17);
+    if (GetDlgItem(h, 1000) != bar || !DestroyWindow(bar) || GetDlgItem(h, 1000))
+        ExitProcess(18);
+    EndDialog(h, 42);
+    return 1;
+}
+
+void mainCRTStartup(void) {
+    int rc = DialogBoxParamW(GetModuleHandleA(0), (const uint16_t *)101, 0, callback, 0);
+    ExitProcess(rc == 42 ? 0 : 19);
+}
+#else
 static U original, replacements;
 static int __stdcall subclass(U h, U msg, U w, U l) {
     if (msg == 0xc2) ++replacements;
@@ -204,3 +253,4 @@ void mainCRTStartup(void) {
     CloseHandle(thread);
     ExitProcess(0);
 }
+#endif

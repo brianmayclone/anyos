@@ -394,6 +394,10 @@ pub struct Surface {
     pub show_request: AtomicU32,
     /// Height reserved by the client for a system menu and caption buttons.
     pub caption_height: AtomicU32,
+    // Appended snapshots. Each value carries the full child handle in its
+    // upper half. Zero (including an older host) always takes the IPC path.
+    root_item: AtomicU64,
+    progress_pos: AtomicU64,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -521,6 +525,58 @@ fn asynchronous_state_consumes_only_press_edges() {
 }
 
 #[test]
+fn repeated_dialog_commands_require_exact_host_confirmations() {
+    let s: Surface = unsafe { core::mem::zeroed() };
+    let get = |parent, id| s.repeated_control_reply(44, 512, parent, GET_DLG_ITEM, [id, 0, 0]);
+    let set = |child, value| s.repeated_control_reply(44, 512, child, SEND_W, [0x402, value, 0]);
+    assert_eq!(get(44, 0), None);
+    assert_eq!(set(512, 0), None);
+    s.publish_root_item(1002, 513);
+    s.publish_progress_pos(513, 25);
+    assert_eq!(get(44, 1002), Some(513));
+    assert_eq!(get(513, 1002), None);
+    assert_eq!(get(44, (1 << 32) + 1002), None);
+    assert_eq!(set(513, 25), Some(25));
+    assert_eq!(set(513, 26), None);
+    assert_eq!(set(514, 25), None);
+    assert_eq!(set(513, (1 << 32) + 25), None);
+    assert_eq!(s.repeated_control_reply(44, 512, 513, SEND_A, [0x402, 25, 1]), None);
+    s.command.op.store(DESTROY, Ordering::Release);
+    assert_eq!(get(44, 1002), None);
+    s.command.op.store(0, Ordering::Release);
+    s.closed.store(1, Ordering::Release);
+    assert_eq!(set(513, 25), None);
+}
+
+#[test]
+fn dialog_mutation_invalidates_even_if_the_child_handle_is_reused() {
+    let s: Surface = unsafe { core::mem::zeroed() };
+    let get = || s.repeated_control_reply(44, 512, 44, GET_DLG_ITEM, [1002, 0, 0]);
+    let same = || s.repeated_control_reply(44, 512, 513, SEND_A, [0x402, 25, 0]);
+    for (op, msg) in [
+        (CREATE_CONTROL, 0), (DESTROY, 0), (REPARENT_CHILD, 0),
+        (SEND_W, 0x401), (SEND_W, 0x403), (SEND_W, 0x405), (SEND_W, 0x409),
+        (u32::MAX, 0),
+    ] {
+        s.publish_root_item(1002, 513);
+        s.publish_progress_pos(513, 25);
+        s.command.set_args(&[0x402, 25, 0]);
+        s.begin_control_command(SEND_W);
+        s.begin_control_command(GET_DLG_ITEM);
+        assert_eq!(get(), Some(513));
+        assert_eq!(same(), Some(25));
+        s.command.set_args(&[msg]);
+        s.begin_control_command(op);
+        assert_eq!(get(), None);
+        assert_eq!(same(), None);
+    }
+    for invalid in [0, 511, 512 + CONTROL_LIMIT, u32::MAX] {
+        s.publish_root_item(1002, invalid);
+        assert_eq!(get(), None);
+    }
+}
+
+#[test]
 fn child_bounds_preserve_signed_coordinates_and_fall_back_on_overflow() {
     // Surface is a zero-initialized shared-memory layout of integer fields.
     let s: Surface = unsafe { core::mem::zeroed() };
@@ -538,6 +594,49 @@ fn child_bounds_preserve_signed_coordinates_and_fall_back_on_overflow() {
 }
 
 impl Surface {
+    // The host is the sole publisher. Only a GET_DLG_ITEM / PBM_SETPOS
+    // sequence can reuse a reply. All other commands, including future
+    // ID changes, reparenting, range changes and destruction, break it.
+    pub fn begin_control_command(&self, op: u32) {
+        if op != GET_DLG_ITEM && !(op == SEND_W && self.command.args()[0] == 0x402) {
+            self.root_item.store(0, Ordering::Release);
+            self.progress_pos.store(0, Ordering::Release);
+        }
+    }
+
+    pub fn publish_root_item(&self, id: u32, hwnd: u32) {
+        self.root_item.store((u64::from(hwnd) << 32) | u64::from(id), Ordering::Release);
+    }
+
+    pub fn publish_progress_pos(&self, hwnd: u32, pos: i32) {
+        self.progress_pos.store((u64::from(hwnd) << 32) | u64::from(pos as u32), Ordering::Release);
+    }
+
+    /// Called only after the normal process, window and subclass dispatch.
+    /// The caller supplies the actual window handle range, never guest data.
+    pub fn repeated_control_reply(
+        &self, root: u32, base: u32, target: u32, op: u32, args: [u64; 3],
+    ) -> Option<u64> {
+        if self.command.op.load(Ordering::Acquire) != 0 || self.closed.load(Ordering::Acquire) != 0 {
+            return None;
+        }
+        let valid = |h: u32| h != 0 && h.checked_sub(base).is_some_and(|slot| slot < CONTROL_LIMIT);
+        match (op, args) {
+            (GET_DLG_ITEM, [id, 0, 0]) if target == root => {
+                let pair = self.root_item.load(Ordering::Acquire);
+                let child = (pair >> 32) as u32;
+                (valid(child) && id == u64::from(pair as u32)).then_some(u64::from(child))
+            }
+            (SEND_W | SEND_A, [0x402, pos, 0]) if valid(target) && pos <= u32::MAX as u64 => {
+                // PBM_SETPOS returns the old position. Only an exact repeat
+                // of a confirmed, clamped value can return its input here.
+                let pair = self.progress_pos.load(Ordering::Acquire);
+                (pair == ((u64::from(target) << 32) | pos)).then_some(pos)
+            }
+            _ => None,
+        }
+    }
+
     pub fn publish_child_rect(&self, hwnd: u32, x: i32, y: i32, w: u32, h: u32) {
         let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
         let Some(rect) = self.child_rects.get(slot) else { return };

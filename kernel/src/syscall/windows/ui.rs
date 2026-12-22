@@ -694,6 +694,11 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
         return None;
     }
     let (a, b, c) = (regs.rdx, regs.r8, regs.r9);
+    if matches!(nr, GET_DLG_ITEM | SEND_W | SEND_A) {
+        if let Some(reply) = surface.repeated_control_reply(s.shm, s.control_base, target, nr, [a, b, c]) {
+            return Some(reply);
+        }
+    }
     let send =
         |op, args: &[u32], text: &str| request(surface, target, op, args, text).map(u64::from);
     match nr {

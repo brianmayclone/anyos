@@ -35,6 +35,8 @@ flags=()
 if [[ ${2:-} == --idle ]]; then
     subsystem=windows
     flags=(-DIDLE_TEST)
+elif [[ ${2:-} == --progress ]]; then
+    flags=(-DPROGRESS_TEST)
 fi
 clang "${flags[@]}" --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_sent32.c" -o "$work/sent.obj"

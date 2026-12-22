@@ -321,6 +321,9 @@ impl Controls {
         }
         let cmd = &surface.command;
         let op = cmd.op.load(Ordering::Acquire);
+        if op != 0 {
+            surface.begin_control_command(op);
+        }
         if matches!(op, OPEN_FILE_W | SAVE_FILE_W) {
             let default = cmd.read_text(&mut self.buf).map(String::from);
             if cmd.target.load(Ordering::Relaxed) != self.parent || default.is_none() {
@@ -551,11 +554,15 @@ impl Controls {
             return Some(a);
         }
         if op == GET_DLG_ITEM {
-            return self
+            let hwnd = self
                 .children
                 .iter()
                 .find(|ch| ch.parent == target && ch.id == a)
-                .map(|ch| ch.hwnd);
+                .map(|ch| ch.hwnd)?;
+            if target == self.parent {
+                surface.publish_root_item(a, hwnd);
+            }
+            return Some(hwnd);
         }
         if op == CREATE_CONTROL && self.children.len() < CONTROL_LIMIT as usize {
             // CW_USEDEFAULT applies to overlapped windows only. For child
@@ -1241,6 +1248,7 @@ impl Controls {
                 *pos = (*pos).clamp(*low, *high);
                 let ratio = (*pos as i64 - *low as i64) * 100 / (*high as i64 - *low as i64);
                 ctrl.set_state(ratio as u32);
+                surface.publish_progress_pos(target, *pos);
                 return Some(old);
             }
             REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx, surface),
