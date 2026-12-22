@@ -54,6 +54,7 @@ pub fn resolve_styles_prepared_with_state(
         inline_style_cache,
         None,
         selector_state,
+        None,
     )
 }
 
@@ -93,6 +94,31 @@ pub fn resolve_styles_prepared_budgeted_with_state(
         inline_style_cache,
         Some(node_budget),
         selector_state,
+        None,
+    )
+}
+
+/// A compact measurement tree has different node IDs from the document
+/// that supplied the stylesheets. Resolve sheet ownership against the
+/// original document and translate shadow roots into the measured tree.
+pub(crate) fn resolve_measurement_styles(
+    dom: &Dom,
+    source: &Dom,
+    map: &BTreeMap<i64, usize>,
+    prepared: &PreparedStylesheets,
+    width: i32,
+    height: i32,
+) -> (Vec<ComputedStyle>, PseudoStyles) {
+    let scopes = prepared.rule_scopes(source, |id| map.get(&(id as i64)).copied());
+    resolve_styles_prepared_impl(
+        dom,
+        prepared,
+        width,
+        height,
+        &mut Vec::new(),
+        None,
+        &SelectorState::default(),
+        Some(scopes),
     )
 }
 
@@ -104,6 +130,7 @@ fn resolve_styles_prepared_impl(
     inline_style_cache: &mut Vec<Option<Vec<Declaration>>>,
     node_budget: Option<usize>,
     selector_state: &SelectorState,
+    scopes: Option<Vec<RuleScope>>,
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     set_viewport_size(viewport_width, viewport_height);
 
@@ -135,7 +162,7 @@ fn resolve_styles_prepared_impl(
     let mut root_font_size: i32 = 16;
 
     let all_rules = prepared.as_rule_refs();
-    let rule_scopes = prepared.rule_scopes(dom, Some);
+    let rule_scopes = scopes.unwrap_or_else(|| prepared.rule_scopes(dom, Some));
     let selector_context =
         SelectorContext::new(dom, selector_state, &prepared.attr_features, budgeted);
     crate::debug_surf!(

@@ -204,7 +204,7 @@ impl DomBridge {
         }
         let (w, h) = (self.measurement.width, self.measurement.height);
         let (styles, mut pseudo) =
-            crate::style::resolve_styles_prepared(&dom, css, w, h, &mut Vec::new());
+            crate::style::resolve_measurement_styles(&dom, self.dom(), &map, css, w, h);
         let layout =
             crate::layout::layout(&dom, &styles, &mut pseudo, w, h, &crate::ImageCache::new());
         let mut sizes = alloc::vec![[0,0];dom.nodes.len()];
@@ -287,4 +287,21 @@ fn connected_virtual_subtree_measures_before_any_dom_commit() {
     "#,
     )]);
     assert_eq!(page.js_console().join(" "), "700 305 700 547");
+}
+
+#[test]
+fn revealed_panel_keeps_rules_owned_outside_the_measurement_tree() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js(r#"<!doctype html><body>
+        <main><p>one</p><p>two</p><p>three</p></main>
+        <section style="display:none"><div></div></section>
+        <style>section{position:fixed;top:0;width:100%} section div{height:72px}</style>
+    </body>"#);
+    page.relayout();
+    page.execute_js(&[String::from(r#"
+        const panel = document.querySelector("section");
+        panel.style.display = "block";
+        console.log(panel.offsetHeight, panel.getBoundingClientRect().height);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "72 72");
 }
