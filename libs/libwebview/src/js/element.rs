@@ -776,6 +776,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     // unmute playback without removing that attribute.
     if tag_name == "DIALOG" { dialog::install(&mut obj); }
     if matches!(tag_name.as_str(), "VIDEO" | "AUDIO") {
+        install_reflected_accessors(&mut obj, &["loop"]);
         super::media::install_volume(&mut obj, !read_attribute(vm, node_id, "muted").is_null());
     }
     // Additional form properties (HTML §4.10).
@@ -1364,6 +1365,9 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
         }
         return JsValue::String(String::new());
     }
+    if name == "loop" {
+        return el_has_attribute(vm, &[JsValue::String(name)]);
+    }
     if name == "async" {
         if vm.current_this.get_property("__forceAsync").to_boolean() {
             return JsValue::Bool(true);
@@ -1429,7 +1433,7 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
     if name == "src" {
         super::media::source::attach(vm, &value.to_js_string());
     }
-    if name == "noModule" || name == "async" {
+    if matches!(name.as_str(), "noModule" | "async" | "loop") {
         if name == "async" {
             vm.current_this.delete_property("__forceAsync");
         }

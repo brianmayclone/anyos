@@ -117,6 +117,7 @@ pub enum VideoEvent {
     Playing,
     Paused,
     TimeUpdate,
+    LoopSeek,
     Seeked { paused: bool },
     Ended,
     Failed,
@@ -151,6 +152,10 @@ impl VideoFrames {
         }
         if self.displayed == 0 {
             return 1;
+        }
+        // The last picture remains available while the decoder refills.
+        if event == VideoEvent::LoopSeek {
+            return 2;
         }
         match self.growing_until_ms {
             Some(end) if end <= position => 2,
@@ -382,6 +387,13 @@ impl WebView {
         }
     }
 
+    /// Sample at a completed script checkpoint. A timer may reach EOF while
+    /// the DOM is temporarily held by the script worker.
+    pub fn video_loops(&self, id: usize) -> bool {
+        self.dom().is_some_and(|dom| dom.nodes.get(id).is_some()
+            && dom.tag(id) == Some(crate::dom::Tag::Video) && dom.attr(id, "loop").is_some())
+    }
+
     pub fn video_muted(&self, id: usize) -> bool {
         self.video_volume(id) == 0.
     }
@@ -477,7 +489,7 @@ impl JsRuntime {
         // Snapshot before invoking page code. A playing listener can start
         // another playback whose promise belongs to a later decoder update.
         let mut pending = Vec::new();
-        if !matches!(event, VideoEvent::TimeUpdate | VideoEvent::Seeked { .. }) {
+        if !matches!(event, VideoEvent::TimeUpdate | VideoEvent::LoopSeek | VideoEvent::Seeked { .. }) {
             let keys: Vec<_> = self
                 .media
                 .borrow()
@@ -497,7 +509,10 @@ impl JsRuntime {
         let ready = update.frames.ready_state(update.position_ms, event);
         let mut previous = 0;
         let mut was_paused = true;
+        let mut loop_ready = false;
         if let Some(video) = self.element_wrappers.get(&(id as i64)) {
+            loop_ready = matches!(event, VideoEvent::Seeked { .. }) && ready >= 3
+                && video.get_property("seeking").to_boolean();
             was_paused = !matches!(video.get_property("paused"), JsValue::Bool(false));
             previous = video.get_property("readyState").to_number() as u8;
             update.frames.apply(video);
@@ -517,9 +532,12 @@ impl JsRuntime {
                 "paused".into(),
                 JsValue::Bool(!matches!(
                     event,
-                    VideoEvent::Playing | VideoEvent::TimeUpdate | VideoEvent::Seeked { paused: false }
+                    VideoEvent::Playing | VideoEvent::TimeUpdate | VideoEvent::LoopSeek | VideoEvent::Seeked { paused: false }
                 )),
             );
+            if matches!(event, VideoEvent::LoopSeek | VideoEvent::Seeked { .. } | VideoEvent::Failed | VideoEvent::Ended) {
+                video.set_property("seeking".into(), JsValue::Bool(event == VideoEvent::LoopSeek));
+            }
             video.set_property("ended".into(), JsValue::Bool(event == VideoEvent::Ended));
             video.set_property("readyState".into(), JsValue::Number(ready as f64));
             if ready > 0 {
@@ -528,7 +546,7 @@ impl JsRuntime {
             }
         }
         for (threshold, name) in [(1, "loadedmetadata"), (2, "loadeddata"), (3, "canplay")] {
-            if previous < threshold && ready >= threshold {
+            if previous < threshold && ready >= threshold && !(threshold == 3 && loop_ready) {
                 self.dispatch_event(dom, id, name, &EventData::None);
             }
         }
@@ -541,6 +559,7 @@ impl JsRuntime {
             VideoEvent::Playing => "playing",
             VideoEvent::Paused => "pause",
             VideoEvent::TimeUpdate => "timeupdate",
+            VideoEvent::LoopSeek => "seeking",
             VideoEvent::Seeked { .. } => {
                 self.dispatch_event(dom, id, "timeupdate", &EventData::None);
                 "seeked"
@@ -550,6 +569,12 @@ impl JsRuntime {
             VideoEvent::Fullscreen(_) => return,
         };
         self.dispatch_event(dom, id, name, &EventData::None);
+        if loop_ready {
+            self.dispatch_event(dom, id, "canplay", &EventData::None);
+            if matches!(event, VideoEvent::Seeked { paused: false }) {
+                self.dispatch_event(dom, id, "playing", &EventData::None);
+            }
+        }
         self.settle_video(pending, event);
     }
 }
@@ -637,6 +662,59 @@ mod tests {
         assert!(page.video_muted(id));
         page.execute_js(&[String::from("v.muted=false")]);
         assert_eq!(page.video_volume(id), 0.5);
+    }
+
+    #[test]
+    fn loop_is_a_live_boolean_media_attribute() {
+        let mut page = WebView::new(256, 200);
+        page.set_html_no_js("<video loop='false' src='clip.webm'></video><audio></audio>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from(r#"
+            var v = document.querySelector("video"), a = document.querySelector("audio");
+            console.log(v.loop, a.loop);
+            v.loop = false;
+            a.loop = true;
+            console.log(v.hasAttribute("loop"), a.getAttribute("loop") === "");
+            v.setAttribute("loop", "false");
+            a.removeAttribute("loop");
+            console.log(v.loop, a.loop);
+            v.play();
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "true false false true true false");
+        let id = page.take_video_commands()[0].0;
+        assert!(page.video_loops(id));
+        page.execute_js(&[String::from("v.loop=false")]);
+        assert!(!page.video_loops(id));
+    }
+
+    #[test]
+    fn loop_rewind_keeps_playing_through_worker_transfer() {
+        let mut page = WebView::new(256, 200);
+        page.set_html_no_js("<video loop src='clip.webm'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from(r#"
+            var v = document.querySelector("video");
+            v.addEventListener("canplay", () => console.log("ready"));
+            v.addEventListener("playing", () => console.log("playing"));
+            v.addEventListener("seeking", () => console.log("seek", v.currentTime, v.seeking, v.ended, v.paused));
+            v.addEventListener("seeked", () => console.log("done", v.seeking, v.ended, v.paused));
+            v.addEventListener("ended", () => console.log("ended"));
+            v.addEventListener("pause", () => console.log("paused"));
+            v.play();
+        "#)]);
+        let id = page.take_video_commands()[0].0;
+        for (event, position_ms) in [(VideoEvent::Playing, 980), (VideoEvent::LoopSeek, 0),
+            (VideoEvent::Seeked { paused: false }, 0)] {
+            page.queue_video_update(VideoUpdate {
+                id, event, position_ms, duration_ms: 1000,
+                frames: VideoFrames { width: 320, height: 180, displayed: 1, ..VideoFrames::default() },
+            });
+            let mut worker = page.take_js_execution_state().unwrap();
+            worker.run_timers_with_budget(5, 8);
+            page.finish_js_execution_state(worker);
+        }
+        assert_eq!(page.js_console().join(" "), "ready playing seek 0 true false false done false false false ready playing");
+        assert_eq!(page.take_video_seek(id), None);
     }
 
     #[test]

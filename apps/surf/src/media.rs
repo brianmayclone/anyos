@@ -53,6 +53,7 @@ pub struct Player {
     available: usize,
     samples: u64,
     seeking: bool,
+    looping: bool,
     audio_floor: u64,
     audio_eof: bool,
     frame: [Vec<u32>; 2],
@@ -94,6 +95,7 @@ impl Player {
             available: 0,
             samples: 0,
             seeking: false,
+            looping: false,
             audio_floor: 0,
             audio_eof: false,
             columns: Vec::new(),
@@ -180,6 +182,13 @@ impl Player {
             return;
         }
         let Some(ms) = view.take_video_seek(node) else { return };
+        // An explicit seek after playback completed stays paused. A loop
+        // rewinds the same video and audio decoders while still playing.
+        self.paused |= self.clock.ended;
+        self.seek_to(view, ms);
+    }
+
+    fn seek_to(&mut self, view: &mut WebView, ms: u64) {
         let target = self.clock.seek_target(ms);
         if !self.decoder.seek_ms(target)
             || self.audio.as_mut().is_some_and(|track| !track.seek_ms(target))
@@ -197,7 +206,6 @@ impl Player {
         self.audio_floor = target;
         self.audio_eof = false;
         self.last_update = target;
-        self.paused |= self.clock.ended;
         self.clock.seek(target);
         self.seeking = true;
         self.visible(self.visible);
@@ -287,6 +295,15 @@ impl Player {
             crate::surf_log!("[surf-media] audio decode failed");
         }
         if change == Update::End {
+            // The final picture has had its full display interval. Only
+            // rewind complete sources, never a partial streaming prefix.
+            if self.looping && !self.paused && !self.seeking && self.growing.is_none() {
+                self.seek_to(view, 0);
+                if self.seeking {
+                    self.notify(view, VideoEvent::LoopSeek);
+                }
+                return Ok(());
+            }
             self.notify(view, VideoEvent::Ended);
             self.visible(true);
             crate::surf_log!(
@@ -588,6 +605,7 @@ pub fn drain_commands(index: usize) {
     let tab = &mut state().tabs[index];
     if let Some(player) = tab.media.as_mut() {
         if let Target::Embedded(node, _, _) = &player.target {
+            player.looping = tab.webview.video_loops(*node);
             player.audio_authorized |= recent_activation(tab.video_activation);
             player.gain = if player.audio_authorized {
                 tab.webview.video_volume(*node)
@@ -800,6 +818,7 @@ fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>, au
         );
         player.audio_authorized = authorized || recent_activation(activation);
         player.gain = if player.audio_authorized { volume } else { 0. };
+        player.looping = st.tabs[index].webview.video_loops(node_id);
         player.growing = growing;
         player.visible(index == st.active_tab);
         st.tabs[index].media = Some(player);

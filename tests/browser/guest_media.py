@@ -41,7 +41,7 @@ def stage(args):
     return disk
 
 
-def check_audio(path, seek, stall, volume, silent_autoplay):
+def check_audio(path, seek, stall, volume, silent_autoplay, loop=False):
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:3] == (2, 2, 48000), "expected 48 kHz stereo S16")
         samples = array.array("h", wav.readframes(wav.getnframes()))[::2]
@@ -65,12 +65,14 @@ def check_audio(path, seek, stall, volume, silent_autoplay):
         check(levels[1] > 100 and .46 < levels[2] / levels[1] < .54, "wrong half-volume level")
         check(all(.9 < a / levels[1] < 1.1 for a in levels[4:]), "failed to restore volume")
         tone = samples[-72000:-24000]
-    elif seek or stall:
+    elif seek or stall or loop:
         gaps = [b - a for a, b in zip(active, active[1:]) if b - a > 480]
         # AC97 halts DMA after draining its last descriptor. QEMU's WAV
         # backend omits the stopped interval, so measure it live below.
         check(len(gaps) <= 1, f"extra dropout around intentional pause, gap samples {gaps[:8]}")
-        if seek:
+        if loop:
+            check(1195 <= len(active) <= 1205, "loop audio duration mismatch")
+        elif seek:
             check(390 <= len(active) <= 440, "seek audio duration mismatch")
         else:
             check(595 <= len(active) <= 605, "tone duration mismatch after buffering")
@@ -87,7 +89,7 @@ def check_audio(path, seek, stall, volume, silent_autoplay):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob, loop=False):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -126,6 +128,14 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                         console.log("clip-end", v.paused, v.currentTime);
                     });
                     console.log("clip-ready", v.canPlayType("video/webm"));
+                    </script>"""
+                if loop:
+                    body = body.replace(b"<video ", b"<video loop ") + b"""<script>
+                    v.addEventListener("seeking", () => console.log("clip-loop", v.seeking, v.ended, v.paused));
+                    v.addEventListener("seeked", () => {
+                        v.loop = false;
+                        console.log("clip-restart", v.seeking, v.paused, v.hasAttribute("loop"));
+                    });
                     </script>"""
                 if mse:
                     body = body.replace(b'<source src="media.webm" type="video/webm">', b'')
@@ -342,7 +352,13 @@ def main():
                         help="Ensure a script cannot unmute a playing clip without a user click")
     parser.add_argument("--page-fullscreen", action="store_true",
                         help="Enter an already playing video through a trusted DOM click")
+    parser.add_argument("--loop", action="store_true", help="Repeat once, disable loop in seeked and verify both passes")
     args = parser.parse_args()
+    if args.loop:
+        if any((args.volume, args.seek, args.silent_autoplay, args.progressive, args.stall, args.blob,
+                args.mse, args.late_end, args.fullscreen, args.page_fullscreen)):
+            parser.error("--loop requires the ordinary embedded clip")
+        args.javascript = True
     if args.blob and (args.progressive or args.stall):
         parser.error("--blob reads complete responses")
     args.mse |= args.blob
@@ -365,7 +381,7 @@ def main():
         qmp = str(args.output / "qmp") if args.embedded else None
         origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
                              args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay,
-                             args.page_fullscreen, args.blob)
+                             args.page_fullscreen, args.blob, args.loop)
                   if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -425,6 +441,9 @@ def main():
                 if args.mse:
                     guest.wait(rb"clip-reset abort,emptied,timeupdate 0 closed 0 0 true", 5)
                 log = guest.log.read_bytes()
+                if args.loop:
+                    check(log.count(b"clip-loop true false false") == 1
+                          and log.count(b"clip-restart false false false") == 1, "incorrect loop events")
                 shown, dropped = map(int, match.groups()[:2])
                 check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
                       "decoder dimensions or frame counters disagree with the native clock")
@@ -467,12 +486,12 @@ def main():
             check(117 <= shown <= 132 and 187200 <= frames <= 211200, "seek did not skip 2 seconds")
             check(dropped <= 2 and gap <= 100, "stutter outside seek")
         else:
-            check(shown + dropped == 180 and dropped <= 2, "video frame loss")
+            check(shown + dropped == (360 if args.loop else 180) and dropped <= 2, "video frame loss")
             if args.stall:
                 check(500 <= gap <= 2200, "expected one buffering pause")
             else:
                 check(gap <= 100, "video stutter")
-            check(frames == 288000, "audio frame count mismatch")
+            check(frames == (576000 if args.loop else 288000), "audio frame count mismatch")
         if args.fullscreen:
             full, restored, resized = [
                 Image.open(args.output / f"verify-{name}.png").convert("RGB")
@@ -490,7 +509,7 @@ def main():
         a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in shots]
         diff = ImageChops.difference(a, b).convert("L").histogram()
         check(sum(diff[30:]) > 2000, "no visible motion")
-        check_audio(args.audio_capture, args.seek, args.stall, args.volume, args.silent_autoplay)
+        check_audio(args.audio_capture, args.seek, args.stall, args.volume, args.silent_autoplay, args.loop)
 
 
 if __name__ == "__main__":

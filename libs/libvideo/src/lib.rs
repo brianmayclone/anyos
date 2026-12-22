@@ -116,6 +116,34 @@ impl AudioDecoder {
     }
 
     pub fn seek_ms(&mut self, time: u64) -> bool {
+        // Flushing at zero can leave codec startup padding (e.g. Opus
+        // pre-skip) in the PCM stream on every repeat. Reopen complete
+        // in-memory audio on the same provider to replay its initial trim.
+        // Keep the old handle and its callback storage intact on failure.
+        if time == 0 {
+            if let Some(data) = self.decoder.input.bytes.as_ref()
+                .filter(|data| data.len() as u64 == self.decoder.length)
+            {
+                let mut input = Box::new(FileInput {
+                    file: None,
+                    bytes: Some(data.clone()),
+                    offset: 0,
+                });
+                let source = Source {
+                    user: core::ptr::from_mut(&mut *input).cast(),
+                    length: self.decoder.length,
+                    read_at,
+                };
+                let _guard = ProviderGuard::lock();
+                let Some(handle) = NonNull::new((self.api.open_audio)(&source)) else {
+                    return false;
+                };
+                (self.decoder.api.close)(self.decoder.handle.as_ptr());
+                self.decoder.handle = handle;
+                self.decoder.input = input;
+                return true;
+            }
+        }
         self.decoder.seek_ms(time)
     }
 
