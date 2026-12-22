@@ -216,10 +216,16 @@ int WIN(QueryPerformanceFrequency, 4) QueryPerformanceFrequency(int64_t *f) {
     return f && wxe_call(8, U(&now), U(f), 0, 0) == 0;
 }
 void WIN(GetSystemTimeAsFileTime, 4) GetSystemTimeAsFileTime(int64_t *t) { wxe_call(7, U(t), 0, 0, 0); }
-void WIN(Sleep, 4) Sleep(u32 ms) {
-    int64_t interval = -(int64_t)ms * 10000;
-    wxe_call(6, 0, U(&interval), 0, 0);
+u32 WIN(SleepEx, 8) SleepEx(u32 ms, int alertable) {
+    // No user APC queue yet. Preserve alertability at the NT boundary.
+    do {
+        int64_t interval = -(int64_t)(ms == UINT32_MAX ? 3600000 : ms) * 10000;
+        u32 status = wxe_call(6, !!alertable, U(&interval), 0, 0);
+        if (alertable && status == 0xc0) return 0xc0; // WAIT_IO_COMPLETION
+    } while (ms == UINT32_MAX);
+    return 0;
 }
+void WIN(Sleep, 4) Sleep(u32 ms) { SleepEx(ms, 0); }
 int WIN(SwitchToThread, 0) SwitchToThread(void) {
     return wxe_call(0x309, 0, 0, 0, 0) == 1;
 }
