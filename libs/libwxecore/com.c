@@ -379,6 +379,7 @@ uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **o
 static Object *detach(Registration *r);
 #ifdef _M_IX86
 #include "local_activation.h"
+static u32 registered_class(const Guid *, const Guid *, void **);
 #endif
 
 uint32_t WIN(CoRegisterClassObject, 20)
@@ -571,7 +572,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return INVALID_ARG;
     if (server || (!(context & INPROC_SERVER)
 #ifdef _M_IX86
-                   && context != 4
+                   && context != LOCAL_SERVER && context != (LOCAL_SERVER | 0x10)
 #endif
                    ))
         return NOT_IMPL;
@@ -596,7 +597,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
             return hr;
     }
 #ifdef _M_IX86
-    if (context == LOCAL_SERVER) return local_get(id, iid, out);
+    if (context == LOCAL_SERVER || context == (LOCAL_SERVER | 0x10))
+        return registered_class(id, iid, out);
 #endif
     Registration *match = NULL;
     hr = CLASS_NOT_REG;
@@ -646,10 +648,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
 #ifdef _M_IX86
     // CLSCTX_SERVER and CLSCTX_ALL allow local activation too. Prefer in-process
     // classes and preserve denials, apartment errors and unsupported modifiers.
-    // The local broker only resolves already-published, same-user factories.
+    // Try a same-user factory, then a registered local service via SCM.
     if (!match && hr == (uint32_t)CLASS_NOT_REG && (context & LOCAL_SERVER) &&
         !(context & ~0x17u))
-        return local_get(id, iid, out);
+        return registered_class(id, iid, out);
 #endif
     if (!match)
         return hr;
@@ -829,6 +831,9 @@ static int progid_char(uint16_t c, unsigned at) {
 }
 
 int API StringFromGUID2(const uint8_t *, uint16_t *, int);
+#ifdef _M_IX86
+#include "win32/com_service.h"
+#endif
 uint32_t API SHStrDupW(const uint16_t *, uint16_t **);
 
 // Look up the class's versioned ProgID, without activating a server,
