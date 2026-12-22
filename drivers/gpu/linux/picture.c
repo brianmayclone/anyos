@@ -15,6 +15,22 @@
 #include <drm/drm_modes.h>
 #include <drm/drm_vblank.h>
 
+/* One buffer per screen, given back when the card goes away. */
+struct picture {
+	struct drm_client_dev client;
+	struct drm_client_buffer *buffers[8];
+	int screens;
+};
+static void unregister(struct drm_client_dev *client)
+{
+	struct picture *p = container_of(client, struct picture, client);
+	for (int i = 0; i < p->screens; i++)
+		drm_client_framebuffer_delete(p->buffers[i]);
+	drm_client_release(client);
+	kfree(p);
+}
+static const struct drm_client_funcs functions = { .unregister = unregister };
+
 /* Grey frame, eight colour bars and a ramp below them. */
 static u32 colour(int x, int y, int w, int h)
 {
@@ -43,13 +59,17 @@ static struct drm_client_buffer *paint(struct drm_client_dev *client, int w, int
 }
 void drm_client_setup(struct drm_device *dev, const struct drm_format_info *format)
 {
-	struct drm_client_dev *client = kzalloc(sizeof(*client), GFP_KERNEL);
-	int error = drm_client_init(dev, client, "anyos", NULL);
+	struct picture *p = kzalloc(sizeof(*p), GFP_KERNEL);
+	if (p == NULL)
+		return;
+	struct drm_client_dev *client = &p->client;
+	int error = drm_client_init(dev, client, "anyos", &functions);
 	if (error != 0) {
 		printf("picture: no access to the card (%d)\n", error);
-		kfree(client);
+		kfree(p);
 		return;
 	}
+	drm_client_register(client);
 	struct drm_connector *connector;
 	struct drm_connector_list_iter list;
 	error = drm_client_modeset_probe(client, 0, 0);
@@ -60,10 +80,9 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 	drm_connector_list_iter_end(&list);
 
 	struct drm_mode_set *set;
-	int screens = 0;
 	mutex_lock(&client->modeset_mutex);
 	drm_client_for_each_modeset(set, client) {
-		if (set->mode == NULL || set->num_connectors == 0)
+		if (set->mode == NULL || set->num_connectors == 0 || p->screens == ARRAY_SIZE(p->buffers))
 			continue;
 		struct drm_client_buffer *buffer = paint(client, set->mode->hdisplay, set->mode->vdisplay);
 		if (IS_ERR(buffer)) {
@@ -72,10 +91,10 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 		}
 		set->fb = buffer->fb;
 		set->x = set->y = 0;
-		screens++;
+		p->buffers[p->screens++] = buffer;
 	}
 	mutex_unlock(&client->modeset_mutex);
-	if (screens == 0) {
+	if (p->screens == 0) {
 		printf("picture: no screen (%d)\n", error);
 		return;
 	}
