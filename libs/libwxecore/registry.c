@@ -1366,7 +1366,9 @@ long API(RegDeleteKeyW, 8) RegDeleteKeyW(Handle h, const Unit *name) {
     return delete_subkey(h, name, 0, 0);
 }
 long API(RegDeleteKeyExW, 16) RegDeleteKeyExW(Handle h, const Unit *name, unsigned view, unsigned reserved) {
-    if (reserved || (view && view != VIEW_32 && view != VIEW_64))
+    // A full access mask is allowed here. Only its view matters.
+    view &= VIEW_32 | VIEW_64;
+    if (reserved || view == (VIEW_32 | VIEW_64))
         return INVALID;
     return delete_subkey(h, name, view, 0);
 }

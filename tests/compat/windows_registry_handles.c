@@ -127,7 +127,10 @@ static void check_views(void) {
         if (view == 32) break;
         if (RegOpenKeyExW(machine, path, 0, 0x200 | 1, &direct)) ExitProcess(33);
     }
-    if (RegDeleteKeyExW(machine, path, 0x100, 0) || RegDeleteKeyExW(machine, path, 0x200, 0) ||
+    // The deletion takes a whole access mask and uses the view in it.
+    if (RegDeleteKeyExW(machine, path, 0x300, 0) != 87 || RegDeleteKeyExW(machine, path, 0x100, 1) != 87 ||
+        RegDeleteKeyExW(machine, path, 0x2011f, 0) || RegOpenKeyExW(machine, path, 0, 0x101, &direct) != 2 ||
+        RegDeleteKeyExW(machine, path, 0x200, 0) ||
         RegCloseKey(wide) || RegCloseKey(narrow) || RegCloseKey(software)) ExitProcess(34);
 }
 
