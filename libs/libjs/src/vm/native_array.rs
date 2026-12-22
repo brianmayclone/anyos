@@ -114,6 +114,10 @@ fn coerce_array_like_this(vm: &mut Vm) -> Option<JsValue> {
 }
 
 pub(super) fn array_like_length(vm: &mut Vm, this_obj: &JsValue) -> Option<usize> {
+    // An array always owns its length as a data property.
+    if let JsValue::Array(array) = this_obj {
+        return Some(array.borrow().len());
+    }
     let len_val = vm.get_property_invoking_getter(this_obj, "length");
     if let Some(exc) = vm.last_exception.take() {
         vm.pending_exception = Some(exc);
@@ -130,6 +134,25 @@ pub(super) fn array_like_length(vm: &mut Vm, this_obj: &JsValue) -> Option<usize
 
 fn array_like_has_index(vm: &mut Vm, this_obj: &JsValue, idx: usize) -> Option<bool> {
     has_concat_property(vm, this_obj, &alloc::format!("{}", idx))
+}
+
+/// The element at `idx`, or `None` for a hole or a pending exception.
+fn present_element(vm: &mut Vm, this_obj: &JsValue, idx: usize) -> Option<JsValue> {
+    // Indexed descriptors are kept among the named properties.
+    if let JsValue::Array(array) = this_obj {
+        let array = array.borrow();
+        if array.properties.is_empty() && array.has(idx) {
+            return Some(array.get(idx));
+        }
+    }
+    if !array_like_has_index(vm, this_obj, idx).unwrap_or(false) {
+        return None;
+    }
+    let element = vm.get_property_invoking_getter(this_obj, &alloc::format!("{}", idx));
+    if let Some(exc) = vm.last_exception.take() {
+        vm.pending_exception = Some(exc);
+    }
+    vm.pending_exception.is_none().then_some(element)
 }
 
 pub(crate) fn array_effective_proto_value(vm: &Vm, arr: &JsArray) -> JsValue {
@@ -1706,19 +1729,12 @@ pub fn array_map(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => return JsValue::Undefined,
     };
     for idx in 0..len {
-        if !array_like_has_index(vm, &this_obj, idx).unwrap_or(false) {
+        let Some(el) = present_element(vm, &this_obj, idx) else {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
             continue;
-        }
-        let el = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
+        };
         let val = call_callback_with_this(
             vm,
             &callback,
@@ -1752,19 +1768,12 @@ pub fn array_filter(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let mut to = 0usize;
     for idx in 0..len {
-        if !array_like_has_index(vm, &this_obj, idx).unwrap_or(false) {
+        let Some(el) = present_element(vm, &this_obj, idx) else {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
             continue;
-        }
-        let el = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
+        };
         let val = call_callback_with_this(
             vm,
             &callback,
@@ -1796,19 +1805,12 @@ pub fn array_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for idx in 0..len {
-        if !array_like_has_index(vm, &this_obj, idx).unwrap_or(false) {
+        let Some(el) = present_element(vm, &this_obj, idx) else {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
             continue;
-        }
-        let el = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
+        };
         call_callback_with_this(
             vm,
             &callback,
@@ -1918,19 +1920,12 @@ pub fn array_find(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for idx in 0..len {
-        if !array_like_has_index(vm, &this_obj, idx).unwrap_or(false) {
+        let Some(el) = present_element(vm, &this_obj, idx) else {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
             continue;
-        }
-        let el = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
+        };
         let val = call_callback_with_this(
             vm,
             &callback,
@@ -1958,19 +1953,12 @@ pub fn array_find_index(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for idx in 0..len {
-        if !array_like_has_index(vm, &this_obj, idx).unwrap_or(false) {
+        let Some(el) = present_element(vm, &this_obj, idx) else {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
             continue;
-        }
-        let el = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
+        };
         let val = call_callback_with_this(
             vm,
             &callback,
@@ -1998,19 +1986,12 @@ pub fn array_some(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for idx in 0..len {
-        if !array_like_has_index(vm, &this_obj, idx).unwrap_or(false) {
+        let Some(el) = present_element(vm, &this_obj, idx) else {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
             continue;
-        }
-        let el = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
+        };
         let val = call_callback_with_this(
             vm,
             &callback,
@@ -2038,19 +2019,12 @@ pub fn array_every(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for idx in 0..len {
-        if !array_like_has_index(vm, &this_obj, idx).unwrap_or(false) {
+        let Some(el) = present_element(vm, &this_obj, idx) else {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
             continue;
-        }
-        let el = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
+        };
         let val = call_callback_with_this(
             vm,
             &callback,

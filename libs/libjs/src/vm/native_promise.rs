@@ -103,7 +103,7 @@ fn make_bound_native(
     bound_args: Vec<JsValue>,
 ) -> JsValue {
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
-        name: Some(String::from(name)),
+        name: Some(String::from(name).into()),
         params: Vec::new(),
         kind: FnKind::Native(native),
         object_proto: None,
@@ -368,7 +368,7 @@ fn enqueue_promise_reaction(
 ) {
     // Create a native wrapper that calls the callback and settles the chained promise
     let wrapper_fn = JsFunction {
-        name: Some(String::from("__promise_reaction__")),
+        name: Some(String::from("__promise_reaction__").into()),
         params: Vec::new(),
         kind: FnKind::Native(promise_reaction_runner),
         object_proto: None,

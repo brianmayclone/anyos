@@ -37,7 +37,7 @@ pub fn ctor_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let stack_str = {
         let mut s = alloc::format!("Error: {}", message);
         for frame in vm.frames.iter().rev().take(8) {
-            let fname = frame.chunk.name.as_deref().unwrap_or("<anonymous>");
+            let fname = frame.chunk.name.as_ref().map_or("<anonymous>", |n| n.as_str());
             s.push_str("\n    at ");
             s.push_str(fname);
         }
@@ -92,7 +92,7 @@ fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsVal
     let stack_str = {
         let mut s = alloc::format!("{}: {}", type_name, message);
         for frame in vm.frames.iter().rev().take(8) {
-            let fname = frame.chunk.name.as_deref().unwrap_or("<anonymous>");
+            let fname = frame.chunk.name.as_ref().map_or("<anonymous>", |n| n.as_str());
             s.push_str("\n    at ");
             s.push_str(fname);
         }

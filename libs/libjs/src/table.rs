@@ -235,6 +235,13 @@ impl<V> Table<V> {
         None
     }
 
+    /// Insert under a name known to be missing.
+    pub(crate) fn insert_new(&mut self, key: JsStr, value: V) {
+        let hash = key.key_hash();
+        debug_assert!(self.find_hashed(&key, hash).is_none());
+        self.push(key, hash, value);
+    }
+
     pub fn get_or_insert_with(&mut self, key: String, value: impl FnOnce() -> V) -> &mut V {
         let hash = hash(&key);
         let at = match self.find_hashed(&key, hash) {

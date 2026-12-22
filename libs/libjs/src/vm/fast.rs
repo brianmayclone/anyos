@@ -449,7 +449,7 @@ impl Vm {
                     }
                     let [.., JsValue::Object(receiver), value] = &mut stack[base..] else { break };
                     if matches!(code.get(pc + 1), Some(Op::Pop)) {
-                        if !fusion::store(receiver, key, value, &self.object_proto) {
+                        if !fusion::store(receiver, key, value) {
                             break;
                         }
                         discard(stack);

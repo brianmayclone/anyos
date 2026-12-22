@@ -593,7 +593,7 @@ fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
     // "object.slice() is not a function" on every string method).
     let wrapper = JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
         crate::value::JsFunction {
-            name: Some(String::from("Function")),
+            name: Some(String::from("Function").into()),
             params: alloc::vec::Vec::new(),
             kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
             object_proto: None,

@@ -30,7 +30,7 @@ pub fn console_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // Add call stack for debugging
     let mut stack = String::from(" [at: ");
     for (fi, frame) in vm.frames.iter().rev().take(6).enumerate() {
-        let fname = frame.chunk.name.as_deref().unwrap_or("(anon)");
+        let fname = frame.chunk.name.as_ref().map_or("(anon)", |n| n.as_str());
         if fi > 0 {
             stack.push_str(" <- ");
         }

@@ -3038,7 +3038,7 @@ impl Compiler {
         self.binding_is_global = false;
 
         let mut func_scope = Scope::new();
-        func_scope.chunk.name = name.cloned();
+        func_scope.chunk.name = name.cloned().map(Into::into);
         func_scope.chunk.is_generator = is_generator;
         func_scope.chunk.is_arrow = is_arrow;
         func_scope.chunk.is_async = is_async;

@@ -598,7 +598,7 @@ pub fn expr_summary(expr: &Expr, depth: usize) -> String {
         ),
         Expr::FunctionExpr { name, params, .. } => alloc::format!(
             "FunctionExpr({}, {} params)",
-            name.as_deref().unwrap_or("anon"),
+            name.as_ref().map_or("anon", |n| n.as_str()),
             params.len()
         ),
         Expr::Arrow { params, .. } => alloc::format!("Arrow({} params)", params.len()),

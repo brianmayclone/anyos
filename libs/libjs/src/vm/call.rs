@@ -364,7 +364,7 @@ impl Vm {
                         FnKind::Bytecode(chunk) => {
                             let captured_upvalues = func_rc.borrow().upvalues.clone();
                             let captured_with_scopes = func_rc.borrow().with_scopes.clone();
-                            let locals = Vm::make_call_locals(&chunk, args);
+                            let locals = self.call_locals(&chunk, args);
                             let ctor_ref = JsValue::Function(func_rc.clone());
                             let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
                             let frame = CallFrame {
@@ -633,6 +633,42 @@ impl Vm {
     /// bounded in call_value to protect the much smaller Rust stack.
     const MAX_CALL_DEPTH: usize = 768;
 
+    fn invoke_native(
+        &mut self,
+        native_fn: fn(&mut Vm, &[JsValue]) -> JsValue,
+        args: &[JsValue],
+        effective_this: JsValue,
+    ) {
+        let saved_current_this = core::mem::replace(&mut self.current_this, effective_this);
+        let frame_depth_before_native = self.frames.len();
+        let result = native_fn(self, args);
+        // Check if the native function signalled an exception.
+        if let Some(exc) = self.pending_exception.take() {
+            if !self.handle_exception(exc) {
+                self.stack.push(JsValue::Undefined);
+            } else {
+                // Control transferred into a JS catch handler.
+                // Internal helpers must stop normal execution
+                // without disturbing the handler-prepared stack.
+                self.control_flow_restored = true;
+            }
+        } else {
+            if matches!(result, JsValue::Empty) {
+                // Some native helpers (notably Function.prototype.call/apply
+                // dispatching to bytecode) push a new frame and return Empty as
+                // a control-transfer marker. A plain native call still needs a
+                // JavaScript completion value, otherwise expression evaluation
+                // silently consumes values from the caller's stack.
+                if self.frames.len() == frame_depth_before_native {
+                    self.stack.push(JsValue::Undefined);
+                }
+            } else {
+                self.stack.push(result);
+            }
+        }
+        self.current_this = saved_current_this;
+    }
+
     /// Invoke a function value with the given arguments and this binding.
     pub(super) fn invoke_function(
         &mut self,
@@ -650,6 +686,21 @@ impl Vm {
         }
         match callee {
             JsValue::Function(func_rc) => {
+                let native = {
+                    let function = func_rc.borrow();
+                    match &function.kind {
+                        FnKind::Native(native)
+                            if function.bound_args.is_empty() && function.this_binding.is_none() =>
+                        {
+                            Some(*native)
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(native) = native {
+                    self.invoke_native(native, args, this_val);
+                    return;
+                }
                 // Extract what we need before any mutable VM operations
                 let kind = func_rc.borrow().kind.clone();
                 let this_bind = func_rc.borrow().this_binding.clone();
@@ -712,34 +763,7 @@ impl Vm {
 
                 match kind {
                     FnKind::Native(native_fn) => {
-                        let saved_current_this = core::mem::replace(&mut self.current_this, effective_this);
-                        let frame_depth_before_native = self.frames.len();
-                        let result = native_fn(self, args);
-                        // Check if the native function signalled an exception.
-                        if let Some(exc) = self.pending_exception.take() {
-                            if !self.handle_exception(exc) {
-                                self.stack.push(JsValue::Undefined);
-                            } else {
-                                // Control transferred into a JS catch handler.
-                                // Internal helpers must stop normal execution
-                                // without disturbing the handler-prepared stack.
-                                self.control_flow_restored = true;
-                            }
-                        } else {
-                            if matches!(result, JsValue::Empty) {
-                                // Some native helpers (notably Function.prototype.call/apply
-                                // dispatching to bytecode) push a new frame and return Empty as
-                                // a control-transfer marker. A plain native call still needs a
-                                // JavaScript completion value, otherwise expression evaluation
-                                // silently consumes values from the caller's stack.
-                                if self.frames.len() == frame_depth_before_native {
-                                    self.stack.push(JsValue::Undefined);
-                                }
-                            } else {
-                                self.stack.push(result);
-                            }
-                        }
-                        self.current_this = saved_current_this;
+                        self.invoke_native(native_fn, args, effective_this);
                     }
                     FnKind::Bytecode(chunk) => {
                         // Native callbacks (including Array.sort comparators)
@@ -756,13 +780,13 @@ impl Vm {
                         {
                             eprintln!(
                                 "[libjs-call] invoke bytecode name={} ops={} args={} this={}",
-                                chunk.name.as_deref().unwrap_or("<anon>"),
+                                chunk.name.as_ref().map_or("<anon>", |n| n.as_str()),
                                 chunk.code.len(),
                                 args.len(),
                                 effective_this.type_of()
                             );
                         }
-                        let locals = Vm::make_call_locals(&chunk, args);
+                        let locals = self.call_locals(&chunk, args);
 
                         // Generator function: return a GeneratorObject instead of executing
                         if chunk.is_generator {
@@ -930,7 +954,7 @@ impl Vm {
                 }
                 let mut stack = alloc::string::String::new();
                 for (fi, frame) in self.frames.iter().rev().take(6).enumerate() {
-                    let fname = frame.chunk.name.as_deref().unwrap_or("(anon)");
+                    let fname = frame.chunk.name.as_ref().map_or("(anon)", |n| n.as_str());
                     if fi > 0 {
                         stack.push_str(" <- ");
                     }
@@ -1333,7 +1357,7 @@ impl Vm {
             _ => {
                 let mut stack_info = alloc::string::String::new();
                 for (fi, frame) in self.frames.iter().rev().take(6).enumerate() {
-                    let fname = frame.chunk.name.as_deref().unwrap_or("(anon)");
+                    let fname = frame.chunk.name.as_ref().map_or("(anon)", |n| n.as_str());
                     if fi > 0 {
                         stack_info.push_str(" <- ");
                     }

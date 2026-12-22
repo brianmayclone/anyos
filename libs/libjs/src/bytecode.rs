@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use crate::value::JsObject;
+use crate::value::{JsObject, JsStr};
 
 /// Per-bytecode inline cache slot used by `GetPropNamed`.
 ///
@@ -410,7 +410,7 @@ pub struct Chunk {
     /// Zero keeps the complete prologue for dynamic scopes and rest parameters.
     pub call_entry: usize,
     /// Function name (for debugging).
-    pub name: Option<String>,
+    pub name: Option<JsStr>,
     /// Upvalue capture descriptors — one entry per upvalue the function closes over.
     pub upvalues: Vec<UpvalueRef>,
     /// True if this chunk was compiled under `"use strict"` mode.

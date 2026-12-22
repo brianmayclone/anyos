@@ -890,11 +890,16 @@ impl JsObject {
             existing.value = value;
             return;
         }
+        self.add_key(key, value);
+    }
+
+    /// Append a data property known to be missing.
+    pub(crate) fn add_key(&mut self, key: JsStr, value: JsValue) {
         // New own key — structural change.  Invalidate inline caches.
         let mut property = Property::data(value);
         property.order = self.next_property_order;
         self.next_property_order = self.next_property_order.saturating_add(1);
-        self.properties.insert_key(key, property);
+        self.properties.insert_new(key, property);
         self.shape_id = next_shape_id();
     }
 
@@ -1321,7 +1326,7 @@ pub type Captures = Rc<Vec<Rc<CapturedCell>>>;
 /// Compiled or native JavaScript function.
 #[derive(Clone)]
 pub struct JsFunction {
-    pub name: Option<String>,
+    pub name: Option<JsStr>,
     pub params: Vec<String>,
     pub kind: FnKind,
     /// The function object's own `[[Prototype]]` for static inheritance
@@ -1680,7 +1685,7 @@ impl JsValue {
             JsValue::Bool(_) => {
                 if key == "toString" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
-                        name: Some(String::from("toString")),
+                        name: Some(String::from("toString").into()),
                         params: Vec::new(),
                         kind: FnKind::Native(crate::vm::native_globals::boolean_to_string),
                         object_proto: None,
@@ -1697,7 +1702,7 @@ impl JsValue {
                 }
                 if key == "valueOf" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
-                        name: Some(String::from("valueOf")),
+                        name: Some(String::from("valueOf").into()),
                         params: Vec::new(),
                         kind: FnKind::Native(crate::vm::native_globals::boolean_value_of),
                         object_proto: None,
@@ -1718,7 +1723,7 @@ impl JsValue {
                 // BigInt primitive auto-boxing: provide toString/valueOf.
                 if key == "toString" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
-                        name: Some(String::from("toString")),
+                        name: Some(String::from("toString").into()),
                         params: Vec::new(),
                         kind: FnKind::Native(bigint_to_string_native),
                         object_proto: None,
@@ -1735,7 +1740,7 @@ impl JsValue {
                 }
                 if key == "valueOf" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
-                        name: Some(String::from("valueOf")),
+                        name: Some(String::from("valueOf").into()),
                         params: Vec::new(),
                         kind: FnKind::Native(bigint_value_of_native),
                         object_proto: None,

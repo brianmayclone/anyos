@@ -729,7 +729,7 @@ pub fn reflect_metadata(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     bound_args.push(metadata_key);
     bound_args.push(metadata_value);
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
-        name: Some(String::from("metadata")),
+        name: Some(String::from("metadata").into()),
         params: Vec::new(),
         kind: FnKind::Native(reflect_metadata_decorator),
         object_proto: None,

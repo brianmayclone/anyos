@@ -94,7 +94,7 @@ pub fn function_bind(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 name: original.name.as_ref().map(|n| {
                     let mut s = String::from("bound ");
                     s.push_str(n);
-                    s
+                    s.into()
                 }),
                 params: original.params.clone(),
                 kind: original.kind.clone(),
@@ -130,7 +130,7 @@ pub fn function_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
                     return JsValue::String(String::from(text).into());
                 }
             }
-            let name = func.name.as_deref().unwrap_or("");
+            let name = func.name.as_deref().map_or("", |name| name.as_str());
             JsValue::String(format!("function {}() {{ [native code] }}", name).into())
         }
         _ => JsValue::String(String::from("function() { [native code] }").into()),
@@ -193,7 +193,7 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
                     if crate::debug_flag!("LIBJS_DEBUG_CALLS") && chunk.code.len() > 1000 {
                         eprintln!(
                             "[libjs-call] function.call/apply bytecode name={} ops={} args={} this={}",
-                            chunk.name.as_deref().unwrap_or("<anon>"),
+                            chunk.name.as_ref().map_or("<anon>", |n| n.as_str()),
                             chunk.code.len(),
                             args.len(),
                             effective_this.type_of()

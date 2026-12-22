@@ -157,7 +157,7 @@ impl JsEngine {
             compiler.compile(&program)
         };
         if let Some(name) = name {
-            chunk.name = Some(alloc::string::String::from(name));
+            chunk.name = Some(alloc::string::String::from(name).into());
         }
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_PARSE").is_some() {
@@ -279,7 +279,7 @@ fn debug_chunk_functions(chunk: &bytecode::Chunk, depth: usize, remaining: usize
                 "[libjs-parse] {}fn_const#{} name={} ops={} constants={} locals={} params={} strict={} generator={} async={} upvalues={:?} local_names={:?}",
                 indent,
                 idx,
-                func.name.as_deref().unwrap_or("<anon>"),
+                func.name.as_ref().map_or("<anon>", |n| n.as_str()),
                 func.code.len(),
                 func.constants.len(),
                 func.local_names.len(),
@@ -292,7 +292,7 @@ fn debug_chunk_functions(chunk: &bytecode::Chunk, depth: usize, remaining: usize
             );
             if std::env::var_os("LIBJS_DEBUG_BYTECODE").is_some() && func.code.len() > 1000 {
                 let mut label = String::from("fn:");
-                label.push_str(func.name.as_deref().unwrap_or("<anon>"));
+                label.push_str(func.name.as_ref().map_or("<anon>", |n| n.as_str()));
                 debug_chunk_ops(func, &label, 96);
             }
             debug_chunk_functions(func, depth + 1, remaining - 1);

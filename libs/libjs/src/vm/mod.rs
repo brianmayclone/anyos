@@ -465,7 +465,7 @@ impl Vm {
         bound_args: Vec<JsValue>,
     ) -> JsValue {
         JsValue::Function(Rc::new(RefCell::new(JsFunction {
-            name: Some(String::from(name)),
+            name: Some(String::from(name).into()),
             params: Vec::new(),
             kind: FnKind::Native(native),
             object_proto: None,
@@ -732,6 +732,13 @@ impl Vm {
         locals
     }
 
+    /// As `make_call_locals`, reusing the storage of a finished call.
+    fn call_locals(&mut self, chunk: &Chunk, args: &[JsValue]) -> Vec<LocalSlot> {
+        let mut locals = self.spare_locals.pop().unwrap_or_default();
+        Self::init_locals(&mut locals, chunk, args.iter().cloned());
+        locals
+    }
+
     /// Signal an exception from a native Rust function.
     ///
     /// The exception is stored in `pending_exception` and processed by
@@ -749,7 +756,7 @@ impl Vm {
                 .map(|frame| {
                     alloc::format!(
                         "{}@{}",
-                        frame.chunk.name.as_deref().unwrap_or("<script>"),
+                        frame.chunk.name.as_ref().map_or("<script>", |n| n.as_str()),
                         frame.ip
                     )
                 })
@@ -867,7 +874,7 @@ impl Vm {
     fn make_stack_trace(&self, error_name: &str, message: &str) -> String {
         let mut s = format!("{}: {}", error_name, message);
         for frame in self.frames.iter().rev().take(10) {
-            let fname = frame.chunk.name.as_deref().unwrap_or("<anonymous>");
+            let fname = frame.chunk.name.as_ref().map_or("<anonymous>", |n| n.as_str());
             s.push_str("\n    at ");
             s.push_str(fname);
             // Append line number if available from the line_map.
@@ -884,7 +891,7 @@ impl Vm {
     fn frame_stack_summary(&self, max_frames: usize) -> String {
         let mut stack_info = String::new();
         for (fi, frame) in self.frames.iter().rev().take(max_frames).enumerate() {
-            let fname = frame.chunk.name.as_deref().unwrap_or("(anon)");
+            let fname = frame.chunk.name.as_ref().map_or("(anon)", |n| n.as_str());
             if fi > 0 {
                 stack_info.push_str(" <- ");
             }
@@ -1277,7 +1284,7 @@ impl Vm {
 
     pub fn register_native(&mut self, name: &str, func: fn(&mut Vm, &[JsValue]) -> JsValue) {
         let f = JsFunction {
-            name: Some(String::from(name)),
+            name: Some(String::from(name).into()),
             params: Vec::new(),
             kind: FnKind::Native(func),
             object_proto: None,
@@ -2963,7 +2970,7 @@ impl Vm {
                                     alloc::format!(
                                         "#{}:{}@{} len={} {} locals=[{}] ops=[{}]",
                                         depth,
-                                        f.chunk.name.as_deref().unwrap_or("<script>"),
+                                        f.chunk.name.as_ref().map_or("<script>", |n| n.as_str()),
                                         f.ip,
                                         f.chunk.code.len(),
                                         op,
@@ -2976,7 +2983,7 @@ impl Vm {
                             std::eprintln!(
                                 "[libjs-debug] nullish.{} frame={} ip={} context: {} local0={} local2={} locals=[{}] callers=[{}]",
                                 name,
-                                frame.chunk.name.as_deref().unwrap_or("<script>"),
+                                frame.chunk.name.as_ref().map_or("<script>", |n| n.as_str()),
                                 ip,
                                 ctx,
                                 local0,
@@ -4346,7 +4353,7 @@ impl Vm {
         for (depth, frame) in self.frames.iter().enumerate().rev().take(8) {
             let chunk = &frame.chunk;
             let ip = frame.ip.min(chunk.code.len());
-            let name = chunk.name.as_deref().unwrap_or("<script>");
+            let name = chunk.name.as_ref().map_or("<script>", |n| n.as_str());
             let line = if ip == 0 {
                 chunk.line_map.get(0).copied().unwrap_or(0)
             } else {
@@ -4417,7 +4424,7 @@ impl Vm {
         std::eprintln!(
             "[libjs-stack] {} frame={} ip={} base={} len={} op={} tail=[{}]",
             label,
-            frame.chunk.name.as_deref().unwrap_or("<script>"),
+            frame.chunk.name.as_ref().map_or("<script>", |n| n.as_str()),
             ip,
             frame.stack_base,
             self.stack.len(),
@@ -4498,7 +4505,7 @@ impl Vm {
                     format!(
                         "LoadConst({}) <fn {}>",
                         idx,
-                        f.name.as_deref().unwrap_or("<anon>")
+                        f.name.as_ref().map_or("<anon>", |n| n.as_str())
                     )
                 }
                 Some(_) => format!("LoadConst({}) <const>", idx),
@@ -5652,7 +5659,7 @@ impl Vm {
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_TRACE_EXCEPTIONS").is_some() {
             let callers = self.frames.iter().rev().take(12).map(|frame| {
-                alloc::format!("{}@{}", frame.chunk.name.as_deref().unwrap_or("<script>"), frame.ip)
+                alloc::format!("{}@{}", frame.chunk.name.as_ref().map_or("<script>", |n| n.as_str()), frame.ip)
             }).collect::<Vec<_>>().join(" <- ");
             eprintln!("[libjs] exception {} [{callers}]", self.describe_exception(&val));
             if std::env::var_os("LIBJS_TRACE_EXCEPTIONS").is_some_and(|mode| mode == "code") {
@@ -6017,7 +6024,7 @@ pub fn try_parse_index(s: &str) -> Option<usize> {
 /// Helper to create a native JsValue::Function.
 pub fn native_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
-        name: Some(String::from(name)),
+        name: Some(String::from(name).into()),
         params: Vec::new(),
         kind: FnKind::Native(f),
         object_proto: None,
@@ -6078,7 +6085,7 @@ pub fn native_fn_with_length(
     length: usize,
 ) -> JsValue {
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
-        name: Some(String::from(name)),
+        name: Some(String::from(name).into()),
         params: Vec::new(),
         kind: FnKind::Native(f),
         object_proto: None,

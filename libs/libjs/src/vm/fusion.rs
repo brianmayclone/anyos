@@ -12,7 +12,6 @@ pub(super) fn store(
     receiver: &Rc<RefCell<JsObject>>,
     key: &JsStr,
     value: &mut JsValue,
-    object_proto: &Rc<RefCell<JsObject>>,
 ) -> bool {
     let mut obj = receiver.borrow_mut();
     if obj.set_hook.is_some() || obj.internal_tag.is_some() {
@@ -28,19 +27,23 @@ pub(super) fn store(
     if obj.properties.contains_key("__non_extensible__") {
         return false;
 }
-    if let Some(proto) = obj.prototype.as_ref() {
-        if !Rc::ptr_eq(proto, object_proto) {
+    // An inherited descriptor or exotic prototype may intercept the write.
+    let hash = key.key_hash();
+    let mut next = obj.prototype.clone();
+    let mut depth = 0;
+    while let Some(proto) = next {
+        let proto = proto.borrow();
+        if depth == 16
+            || proto.internal_tag.is_some()
+            || proto.set_hook.is_some()
+            || proto.properties.get_hashed(key, hash).is_some()
+        {
             return false;
         }
-        let base = proto.borrow();
-        if base.prototype.is_some() || base.properties.get_key(key).is_some() {
-            return false;
-        }
-}
-    obj.set_key(
-        key.clone(),
-        core::mem::replace(value, JsValue::Undefined),
-    );
+        depth += 1;
+        next = proto.prototype.clone();
+    }
+    obj.add_key(key.clone(), core::mem::replace(value, JsValue::Undefined));
     true
 }
 
@@ -144,7 +147,7 @@ impl Vm {
         key: &JsStr,
         value: &mut JsValue,
     ) -> bool {
-        store(receiver, key, value, &self.object_proto)
+        store(receiver, key, value)
     }
 
     /// Predictable numeric loop/branch tests do not need temporary values.

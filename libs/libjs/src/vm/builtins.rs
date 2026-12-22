@@ -1874,7 +1874,7 @@ fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> J
     let result = vm.call_value(
         &JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
             crate::value::JsFunction {
-                name: Some(String::from(name)),
+                name: Some(String::from(name).into()),
                 params: alloc::vec::Vec::new(),
                 kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
                 object_proto: None,
@@ -2104,7 +2104,7 @@ fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsV
         // Execute the module body.
         let module_fn = JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
             crate::value::JsFunction {
-                name: Some(alloc::format!("<module:{}>", specifier)),
+                name: Some(alloc::format!("<module:{}>", specifier).into()),
                 params: alloc::vec::Vec::new(),
                 kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
                 object_proto: None,
