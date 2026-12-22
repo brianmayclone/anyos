@@ -332,6 +332,11 @@ static unsigned exchange(Frame *f, const WxeRpcSyntax *iid) {
 
 extern void __stdcall RaiseException(unsigned, unsigned, unsigned, const Word *);
 
+#ifndef _M_IX86
+// PE32 needs a marked raise site for its explicit stubs, see ndr_explicit.c.
+__declspec(dllexport) void RpcRaiseException(uint32_t status) { RaiseException(status, 1, 0, NULL); }
+#endif
+
 __declspec(dllexport) Word __cdecl NdrClientCall2(const Stub *stub, const uint8_t *fmt, ...) {
     Frame f;
     unsigned error = describe(&f, stub, fmt);

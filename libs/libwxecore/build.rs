@@ -407,8 +407,7 @@ fn build_graphics() {
             .args(match source {
                 // A failed reference cast unwinds through both the C++
                 // throw site and the C implementation of __RTDynamicCast.
-                "rtti_throw" => &["-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-sized-deallocation"][..],
-                "exception" => &["-funwind-tables"],
+                "rtti_throw" => &["-fexceptions", "-fno-rtti", "-fno-sized-deallocation"][..],
                 "wintrust" | "schannel" | "authenticode" | "bcrypt" | "packages" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
@@ -419,6 +418,10 @@ fn build_graphics() {
                 "-ffreestanding",
                 "-fno-stack-protector",
                 "-fwrapv",
+                // Win64 requires unwind data for every non-leaf function. An
+                // exception has to cross WXE frames, for example from a
+                // failed RPC or a window procedure, to reach its handler.
+                "-funwind-tables",
                 "-O2",
                 "-Wall",
                 "-Wextra",

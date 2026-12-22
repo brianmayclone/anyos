@@ -1557,6 +1557,7 @@ rpcrt4.dll!RpcMgmtWaitServerListen=forward:wxegdi.dll!RpcMgmtWaitServerListen
 rpcrt4.dll!RpcServerListen=forward:wxegdi.dll!RpcServerListen
 rpcrt4.dll!RpcMgmtStopServerListening=forward:wxegdi.dll!RpcMgmtStopServerListening
 rpcrt4.dll!NdrClientCall2=forward:wxegdi.dll!NdrClientCall2
+rpcrt4.dll!RpcRaiseException=forward:wxegdi.dll!RpcRaiseException
 rpcrt4.dll!NdrServerCall2=forward:wxegdi.dll!NdrServerCall2
 version.dll!GetFileVersionInfoSizeW=forward:wxegdi.dll!GetFileVersionInfoSizeW
 version.dll!GetFileVersionInfoSizeA=forward:wxegdi.dll!GetFileVersionInfoSizeA
