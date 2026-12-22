@@ -101,6 +101,33 @@ impl Options {
     pub(super) fn rejections(&self, remove: bool) -> impl Iterator<Item = &str> {
         self.values.iter().filter_map(move |(key, value)| {
             let valid = match key.as_str() {
+                // InstallShield passes the bootstrapper directory as a public
+                // property, including just the drive for a root-level setup.
+                // Keep it as guest metadata, never a native extraction target.
+                "SETUPEXEDIR" if !remove => {
+                    value.is_empty()
+                        || value
+                            .strip_prefix("C:")
+                            .or_else(|| value.strip_prefix("c:"))
+                            .is_some_and(|tail| {
+                                tail.is_empty()
+                                    || tail == "\\"
+                                    || (tail.starts_with('\\')
+                                        && value.len() < 260
+                                        && tail[1..]
+                                            .strip_suffix('\\')
+                                            .unwrap_or(&tail[1..])
+                                            .split('\\')
+                                            .all(|part| {
+                                                !part.is_empty()
+                                                    && !part.ends_with(['.', ' '])
+                                                    && !part.contains([
+                                                        '/', ':', '*', '?', '"', '<', '>', '|',
+                                                        '\t',
+                                                    ])
+                                            }))
+                            })
+                }
                 "REBOOT" => matches!(value.as_bytes().first(), Some(b'R' | b'r' | b'S' | b's')),
                 "MSIRESTARTMANAGERCONTROL" => {
                     value.eq_ignore_ascii_case("Disable")
@@ -150,6 +177,29 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn setup_directory_is_only_guest_metadata() {
+        for dir in ["", "C:", "c:\\", "C:\\Setup Files\\Demo\\"] {
+            let o = Options::parse(&alloc::format!(
+                "SETUPEXEDIR=\"{dir}\" ARPSYSTEMCOMPONENT=1 ARPNOMODIFY=1 ARPNOREMOVE=1 ISSETUPDRIVEN=1"
+            )).unwrap();
+            assert_eq!(o.validate_install(false), Ok(()));
+            assert_eq!(o.get("SETUPEXEDIR"), Some(dir));
+            assert!(o.validate_install(true).is_err());
+        }
+        for dir in [
+            "C:relative",
+            "C:\\..\\x",
+            "C:\\a:b",
+            "/tmp",
+            "\\\\host\\x",
+            "C:\\a//b",
+        ] {
+            let o = Options::parse(&alloc::format!("SETUPEXEDIR={dir}")).unwrap();
+            assert_eq!(o.validate_install(false), Err(1639));
+        }
+    }
+
     #[test]
     fn feature_advertisement_and_validation_categories() {
         let options = Options::parse("ADDLOCAL=Main ADVERTISE=Tools,Extras").unwrap();

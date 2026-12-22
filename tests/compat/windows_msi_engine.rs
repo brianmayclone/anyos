@@ -1169,7 +1169,12 @@ fn streamed_worker_rejects_unsupported_async_trial_prefix() {
     let base = root.join("Program Files (x86)");
     std::fs::create_dir(&base).unwrap();
     fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
-    let reply = worker_pipe(10, size as u32, file, "");
+    let reply = worker_pipe(
+        10,
+        size as u32,
+        file,
+        "SETUPEXEDIR=C: ARPSYSTEMCOMPONENT=1 ARPNOMODIFY=1 ARPNOREMOVE=1 ISSETUPDRIVEN=1",
+    );
     // The second row is an asynchronous DLL action (type 193). No
     // action from a partially supported prefix may be dispatched.
     assert_eq!(reply.len(), size.div_ceil(65536) as usize + 1);
