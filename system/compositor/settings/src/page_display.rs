@@ -386,7 +386,8 @@ fn build_theme_card(panel: &ui::View) {
         label.set_size(78, 20);
         label.set_font_size(12);
         label.set_text_color(layout::text_dim());
-        label.set_position(196 + [0, 61, 167, 238][i], 31);
+        // Only aligned captions are centred in their height.
+        label.set_position(196 + [0, 61, 167, 238][i], if i == 0 { 34 } else { 31 });
         if i > 0 {
             label.set_text_align(if i == 3 { ui::TEXT_ALIGN_RIGHT } else { ui::TEXT_ALIGN_CENTER });
         }
@@ -419,25 +420,24 @@ fn build_theme_card(panel: &ui::View) {
             style.dark_accent
         };
 
-        let swatch = ui::Canvas::new(24, 24);
-        swatch.set_size(24, 24);
-        swatch.set_margin(2, 2, 2, 2);
-        swatch.set_interactive(true);
-
-        // Build pixel buffer with optional selection border
-        let is_selected = style.name == current_style;
-        let border_color = layout::text();
-        let mut pixels = vec![swatch_color; 24 * 24];
-        if is_selected {
-            for y in 0u32..24 {
-                for x in 0u32..24 {
-                    if x < 2 || x >= 22 || y < 2 || y >= 22 {
-                        pixels[(y * 24 + x) as usize] = border_color;
-                    }
-                }
-            }
+        // A ring in the text colour marks the current one.
+        let disc = |size: u32, inset: i32, color: u32| {
+            let view = ui::View::new();
+            view.set_size(size, size);
+            view.set_position(inset, inset);
+            view.set_style(ui::STYLE_RADIUS, size / 2);
+            view.set_color(color);
+            view
+        };
+        let swatch = disc(28, 0, if style.name == current_style { layout::text() } else { 0 });
+        swatch.set_margin(0, 2, 8, 2);
+        if style.name == current_style {
+            swatch.add(&disc(24, 2, ui::theme::colors().card_bg));
         }
-        swatch.copy_pixels_from(&pixels);
+        swatch.add(&disc(20, 4, swatch_color));
+        let hit = ui::Label::new("");
+        hit.set_size(28, 28);
+        swatch.add(&hit);
 
         // Capture values for closure
         let da = style.dark_accent;
@@ -446,7 +446,7 @@ fn build_theme_card(panel: &ui::View) {
         let lh = style.light_hover;
         let name = style.name.clone();
 
-        swatch.on_click(move |_| {
+        hit.on_click(move |_| {
             if libconf_schema::profile("settings")
                 .write_string("accent", &name)
                 .is_err()
