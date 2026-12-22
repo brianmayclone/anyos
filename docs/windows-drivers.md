@@ -2,9 +2,9 @@
 
 Status: disk and Ethernet drivers work in a VM, with the unmodified
 `viostor.sys`, `vioscsi.sys` and `netkvm.sys` from virtio-win 0.1.302 and
-Intel's `e1i63x64.sys`. There
-is no installation yet, and no wireless or Bluetooth driver. Progress is
-tracked in [#2034](https://github.com/brianmayclone/anyos/issues/2034).
+Intel's `e1i63x64.sys`. The Windows Wi-Fi driver of the RTL8922AE runs on the
+physical card. There is no installation in anyOS yet, and no Bluetooth driver.
+Progress is tracked in [#2034](https://github.com/brianmayclone/anyos/issues/2034).
 
 anyOS starts with its own drivers. Once the system volume is mounted it may
 replace a basic driver, or fill a gap, with a Windows driver package the user
@@ -194,11 +194,31 @@ completed.
 Intel's `e1i63x64.sys` served the emulated 82574L in the same way: DHCP and
 repeated 64 MiB downloads. It has not run on a physical card.
 
-## Framework drivers (next step)
+## Framework and Wi-Fi drivers
 
-Current vendor drivers are written against WDF (KMDF), often with a class
-extension on top. They call it through function tables. Entries that show up in
-the machine code of each driver:
+`class=wdf` loads drivers that are written against KMDF. So far they have to be
+WiFiCx drivers. The Realtek RTL8922AE driver `rtwlane711.sys` runs unmodified
+on the physical card, passed through to a VM:
+
+- It loads its firmware, scans 2.4 and 5 GHz and connects with WPA2.
+- DHCP, ping, and downloads of 20 MiB in 0.5 to 1.2 seconds
+- Three connections in a row, each after a disconnect
+- A downloaded archive passed its checksum. A copy with one changed bit failed.
+
+| Layer | File | Content |
+| --- | --- | --- |
+| KMDF 1.x | `wdf.rs` | Objects, device start, interrupts, timers, work items, DMA buffers |
+| NetAdapterCx 2.x, WiFiCx 1.x | `cx.rs` | Adapter, packet rings, settings, message requests |
+| Wi-Fi messages | `wdi.rs` | Scan, connect, keys, link to the anyOS Wi-Fi interface |
+| Trace | `trace.rs` | `trace=1` to `trace=5` in `driver.conf` shows what a driver reports to its developers |
+
+The driver associates and encrypts. anyOS runs the key handshake with
+`wpa_core` and hands the keys to the driver. The driver reads files only from
+its own package folder. If it fails, the built-in Wi-Fi driver takes the card.
+
+A driver calls the framework through function tables. An entry that anyOS lacks
+stops the driver and logs the table and number. Vendor drivers use a fraction
+of the entries. The counts come from pattern matching and are lower bounds:
 
 | Driver | KMDF, of 458 | NetAdapterCx | WiFiCx |
 | --- | --- | --- | --- |
@@ -207,14 +227,16 @@ the machine code of each driver:
 | Intel I225 Ethernet `e2fn.sys` (KMDF 1.31) | 55 | 67 of 124 | |
 | Realtek Bluetooth filter `RtkBtFilter2.sys` (KMDF 1.15) | 107 | | |
 
-The counts come from pattern matching and are lower bounds.
+Not implemented: WPA3, WPA2 with protected management frames, 6 GHz, roaming,
+Wi-Fi Direct, access point, power saving, offloads, more than one transmit
+queue, NDIS drivers with KMDF, Ethernet drivers on NetAdapterCx, USB, unload.
 
-Decision: anyOS implements the entries itself, in Rust, and an entry it lacks
-stops the driver with the name of the function. Microsoft publishes KMDF and
+Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)
 under the MIT license, but building them needs headers of the Windows Driver
-Kit, which are not free. The sources serve as the reference for behaviour.
-WiFiCx is closed, only its documentation is public.
+Kit, which are not free. anyOS therefore has its own implementation. The
+sources and the kit's headers served as reference for behaviour, numbers and
+layouts. No code or file from the kit is part of anyOS.
 
 ### Wireless drivers come in three models
 
@@ -228,15 +250,14 @@ registration function and the class extensions that a driver names:
 | Older NDIS miniport without either, presumably native 802.11 | Atheros AR9485. Broadcom BCM4352, BCM4360 |
 
 This is a sample of packages from the Microsoft Update Catalog, not a complete
-list. None of these drivers runs on anyOS yet. All of them also import WDF.
+list. Only the RTL8922AE driver has been run. All of them also import WDF.
 
 anyOS therefore gets one Wi-Fi interface above the drivers and one adapter per
 model below it. Scan, connect, keys and link state are the same for all.
 WiFiCx passes the same kind of WDI messages as the WDI model, so their encoder
 and decoder are shared. Nothing in these layers may depend on a chip or vendor.
 
-Order: KMDF core, WDI messages, WDI drivers and WiFiCx drivers, then the older
-NDIS model, the Realtek 8168 and the Intel I225. Only the RTL8922AE is at hand
+Next: other WiFiCx drivers, WDI drivers, then the older NDIS model, the Realtek 8168 and the Intel I225. Only the RTL8922AE is at hand
 as a physical card. Other chips can be checked for loading, and need a computer
 that has them for everything else. Bluetooth also needs USB targets and an
 anyOS Bluetooth stack above the driver.

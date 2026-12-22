@@ -9,9 +9,10 @@
 //! it hands over more.
 use super::{
     context::Context,
-    memory::{self, Run},
+    memory::Run,
     objects,
     storport::{field, set},
+    wdi,
     wdf::{self, call, create, hand_out, host, object, Host, DISPATCH, INVALID, NOT_FOUND, NO_MEMORY, OK},
 };
 use alloc::{string::String, vec::Vec};
@@ -33,6 +34,8 @@ const FRAGMENT: usize = 0x40;
 const VIRTUAL: usize = 0x08;
 const LOGICAL: usize = 0x10;
 const RETURN: usize = 0x18;
+/// Extension of a packet: whether it may leave without encryption
+const EXEMPTION: usize = 0x20;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -42,6 +45,7 @@ pub(super) struct State {
     pub(super) queues: Vec<u64>,
     pub(super) indications: Vec<(u16, Vec<u8>)>,
     transaction: u32,
+    pub(super) wdi: wdi::State,
 }
 pub(super) enum Kind {
     AdapterInit { datapath: [u64; 2] },
@@ -61,6 +65,8 @@ pub(super) struct Adapter {
     own_buffers: bool,
     give_back: u64,
     frame: usize,
+    /// Bytes the driver wants free in front of a packet
+    backfill: usize,
 }
 pub(super) struct Queue {
     receive: bool,
@@ -72,6 +78,11 @@ pub(super) struct Queue {
     /// First element the system has not looked at yet
     seen: [u32; 2],
     notified: bool,
+    running: bool,
+    /// The last round moved packets, so another one follows.
+    active: bool,
+    /// Memory for packets to send, one per element
+    buffers: Vec<Run>,
 }
 pub(super) struct Request {
     id: u16,
@@ -129,10 +140,11 @@ unsafe extern "win64" fn adapter_start(_: u64, handle: u64) -> u32 {
     crate::serial_println!("NT driver: network adapter started");
     OK
 }
-unsafe extern "win64" fn set_datapath_limits(_: u64, handle: u64, _tx: *const u8, rx: *const u8) {
+unsafe extern "win64" fn set_datapath_limits(_: u64, handle: u64, tx: *const u8, rx: *const u8) {
     let a = adapter(handle);
     a.own_buffers = field::<u32>(rx, 0x08) != 0;
     a.frame = field::<usize>(rx, 0x10);
+    a.backfill = field::<usize>(tx, 0x08).min(FRAME / 4);
     a.give_back = if a.own_buffers || field::<u32>(rx, 0x04) != 0 { field(rx, 0x20) } else { 0 };
     crate::serial_verbose_println!(
         "NT driver: receive buffers of the {}, {} bytes",
@@ -247,7 +259,23 @@ unsafe extern "win64" fn queue_create(
     for (i, f) in run.iter_mut().enumerate() {
         *f = field(config, 8 + i * 8);
     }
-    let new = Queue { receive, run, rings, packets, fragments, seen: [0; 2], notified: false };
+    let count = if receive { 0 } else { RING };
+    let buffers: Vec<Run> = (0..count).map_while(|_| Run::new(4096)).collect();
+    if buffers.len() < count as usize {
+        return NO_MEMORY;
+    }
+    let new = Queue {
+        receive,
+        run,
+        rings,
+        packets,
+        fragments,
+        seen: [0; 2],
+        notified: true,
+        running: false,
+        active: false,
+        buffers,
+    };
     let s = host().state();
     let result = create(wdf::Kind::Cx(Kind::Queue(new)), attributes, s.cx.adapter);
     if let Ok(handle) = result {
@@ -273,7 +301,7 @@ unsafe extern "win64" fn queue_extension(_: u64, handle: u64, query: *const u8, 
         "ms_fragment_returncontext" => Some((&q.fragments, FRAGMENT, RETURN)),
         "ms_packet_checksum" => Some((&q.packets, PACKET, 0x10)),
         "ms_packet_gso" => Some((&q.packets, PACKET, 0x18)),
-        "ms_packet_wifiexemptionaction" => Some((&q.packets, PACKET, 0x20)),
+        "ms_packet_wifiexemptionaction" => Some((&q.packets, PACKET, EXEMPTION)),
         "ms_packet_ieee8021q" => Some((&q.packets, PACKET, 0x24)),
         "ms_packet_hash" => Some((&q.packets, PACKET, 0x28)),
         _ => None,
@@ -316,8 +344,7 @@ unsafe extern "win64" fn wifi_initialize(_: u64, _device: u64, config: *const u8
 unsafe extern "win64" fn wifi_indication(_: u64, _device: u64, id: u16, data: u64) {
     if let wdf::Kind::Memory { data, bytes, .. } = object(data).kind {
         let message = core::slice::from_raw_parts(data as *const u8, bytes).to_vec();
-        crate::serial_verbose_println!("NT driver: Wi-Fi indication {} with {} bytes", id, bytes);
-        host().state().cx.indications.push((id, message));
+        host().state().cx.indications.push((wdi::report(id), message));
     }
 }
 unsafe extern "win64" fn adapter_kind(_: u64, _adapter: u64) -> u32 {
@@ -345,15 +372,20 @@ unsafe extern "win64" fn request_complete(_: u64, handle: u64, status: u32, byte
 }
 /// Send a message and wait for its answer. The body follows the header of 16
 /// bytes. An answer may name an error of its own.
-pub(super) unsafe fn command(h: &'static Host, id: u16, body: &[u8]) -> Result<Vec<u8>, u32> {
+pub(super) unsafe fn command(h: &'static Host, id: u16, device: bool, body: &[u8]) -> Result<Vec<u8>, u32> {
     let s = h.state();
     let send = s.cx.wifi.ok_or(NOT_FOUND)?[1];
     let buffer = Run::new(64 * 1024).ok_or(NO_MEMORY)?;
     s.cx.transaction += 1;
+    // Port of the station, or the device as a whole
+    set(buffer.ptr, 0x00, if device { u16::MAX } else { 0 });
     set(buffer.ptr, 0x08, s.cx.transaction);
     buffer.ptr.add(16).copy_from_nonoverlapping(body.as_ptr(), body.len());
     let new = Request { id, buffer, input: 16 + body.len() as u32, output: 0, done: None };
     let device = s.device;
+    if 16 + body.len() > 64 * 1024 {
+        return Err(INVALID);
+    }
     let handle = create(wdf::Kind::Cx(Kind::Request(new)), core::ptr::null(), device)?;
     call!(send, device, handle);
     if !super::context::wait(Some(10_000), || request(handle).done.is_some()) {
@@ -487,13 +519,166 @@ pub(super) unsafe fn start(h: &'static Host) -> Result<(), String> {
     crate::serial_println!("NT driver: Wi-Fi adapter created");
     Ok(())
 }
-pub(super) unsafe fn control(_h: &'static Host) {}
-pub(super) unsafe fn serve(_h: &'static Host, _context: &Context) -> bool {
-    false
+/// The first round creates the queues, on the control thread.
+pub(super) unsafe fn control(h: &'static Host) {
+    let s = h.state();
+    if s.cx.queues.is_empty() && adapter(s.cx.adapter).started {
+        let own = s.cx.adapter;
+        for (i, receive) in [(0, false), (1, true)] {
+            let init = create(wdf::Kind::Cx(Kind::QueueInit { receive }), core::ptr::null(), 0);
+            let Ok(init) = init else { return };
+            let status = call!(adapter(own).datapath[i], own, init) as u32;
+            if status != 0 {
+                crate::serial_println!("NT driver: packet queue failed with {:#x}", status);
+            }
+        }
+        for handle in h.state().cx.queues.clone() {
+            call!(queue(handle).run[0], handle);
+            queue(handle).running = true;
+        }
+    }
+    wdi::control(h);
 }
-pub(super) fn deliver(_h: &'static Host) {}
-pub(super) fn quarantine(_h: &Host) {}
-#[allow(dead_code)]
-fn unused() -> (u8, *mut u8) {
-    (DISPATCH, memory::allocate(0))
+fn index(run: &Run, at: usize) -> u32 {
+    unsafe { (run.ptr.add(at) as *const u32).read_volatile() }
+}
+fn move_to(run: &Run, at: usize, value: u32) {
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    unsafe { (run.ptr.add(at) as *mut u32).write_volatile(value) };
+}
+fn element(run: &Run, stride: usize, i: u32) -> *mut u8 {
+    unsafe { run.ptr.add(ELEMENTS + stride * i as usize) }
+}
+const WRAP: u32 = RING - 1;
+
+/// Nothing handed to the driver for sending is unfinished.
+pub(super) fn sent(h: &Host) -> bool {
+    h.state().cx.queues.iter().map(|q| queue(*q)).filter(|q| !q.receive).all(|q| {
+        index(&q.packets, BEGIN) == index(&q.packets, END)
+    })
+}
+/// One round of the packet rings on the service thread
+pub(super) unsafe fn serve(h: &'static Host, context: &Context) -> bool {
+    let mut busy = false;
+    for i in 0.. {
+        let Some(handle) = h.state().cx.queues.get(i).copied() else { break };
+        let q = queue(handle);
+        if !q.running {
+            continue;
+        }
+        let moved = if q.receive { false } else { send(h, q) };
+        if !moved && !core::mem::replace(&mut q.notified, false) && !q.active {
+            continue;
+        }
+        if q.receive {
+            // All elements but one belong to the driver.
+            move_to(&q.packets, END, q.seen[0].wrapping_sub(1) & WRAP);
+            move_to(&q.fragments, END, q.seen[1].wrapping_sub(1) & WRAP);
+        }
+        context.at(DISPATCH, || call!(q.run[2], handle));
+        let q = queue(handle);
+        q.active = moved || q.receive && receive(h, q, context);
+        busy |= q.active;
+        if !q.active {
+            context.at(DISPATCH, || call!(q.run[3], handle, 1));
+        }
+    }
+    busy
+}
+unsafe fn send(h: &Host, q: &mut Queue) -> bool {
+    let backfill = adapter(h.state().cx.adapter).backfill;
+    let mut moved = false;
+    loop {
+        let i = index(&q.packets, END);
+        let next = (i + 1) & WRAP;
+        if next == index(&q.packets, BEGIN) {
+            break;
+        }
+        let Some((frame, handshake)) = h.radio.next() else { break };
+        let Some(room) = q.buffers.get(i as usize) else { break };
+        if backfill + frame.len() > room.bytes {
+            continue;
+        }
+        room.ptr.add(backfill).copy_from_nonoverlapping(frame.as_ptr(), frame.len());
+        let f = element(&q.fragments, FRAGMENT, i);
+        f.write_bytes(0, FRAGMENT);
+        // Length, capacity and offset share one word.
+        set(f, 0, frame.len() as u64 | (room.bytes as u64) << 26 | (backfill as u64) << 52);
+        set(f, VIRTUAL, room.ptr as u64);
+        set(f, LOGICAL, room.physical());
+        let p = element(&q.packets, PACKET, i);
+        p.write_bytes(0, PACKET);
+        set(p, 0, i);
+        set(p, 4, 1u16);
+        // 802.11 and its protocol field, upper layers not described
+        set(p, 6, 32u16);
+        set(p, 9, 3u8);
+        // Handshake frames may leave without a key for their peer.
+        set(p, EXEMPTION, if handshake { 2u8 } else { 0 });
+        move_to(&q.fragments, END, next);
+        move_to(&q.packets, END, next);
+        moved = true;
+    }
+    moved
+}
+unsafe fn receive(h: &Host, q: &mut Queue, context: &Context) -> bool {
+    let own = h.state().cx.adapter;
+    let end = index(&q.packets, BEGIN);
+    let some = q.seen[0] != end;
+    while q.seen[0] != end {
+        let p = element(&q.packets, PACKET, q.seen[0]);
+        let (first, count): (u32, u16) = (field(p, 0), field(p, 4));
+        let mut frame = Vec::new();
+        for k in 0..u32::from(count).min(RING) {
+            let f = element(&q.fragments, FRAGMENT, (first + k) & WRAP);
+            let word = field::<u64>(f, 0);
+            let (n, offset) = (word as usize & 0x3ff_ffff, (word >> 52) as usize & 0x3ff);
+            let data = field::<u64>(f, VIRTUAL);
+            if data != 0 && frame.len() + n <= 16 * 1024 {
+                frame.extend_from_slice(core::slice::from_raw_parts((data as *const u8).add(offset), n));
+            }
+            let give_back = adapter(own).give_back;
+            context.at(DISPATCH, || call!(give_back, own, field::<u64>(f, RETURN)));
+        }
+        let (ignored, kind) = (field::<u8>(p, 11) & 1 != 0, field::<u8>(p, 9) & 15);
+        if !ignored {
+            // Without a kind the medium decides, and that is 802.11 here.
+            let frame = if kind == 2 { Some(frame) } else { ethernet(&frame) };
+            if let Some(frame) = frame {
+                h.radio.received(frame);
+            }
+        }
+        p.write_bytes(0, PACKET);
+        q.seen[0] = (q.seen[0] + 1) & WRAP;
+    }
+    q.seen[1] = index(&q.fragments, BEGIN);
+    some
+}
+/// An 802.11 data frame from the access point as an Ethernet frame
+fn ethernet(f: &[u8]) -> Option<Vec<u8>> {
+    if f.len() < 32 || f[0] & 0x0c != 8 || f[0] & 0x40 != 0 || f[1] & 3 != 2 {
+        return None;
+    }
+    let header = 24 + if f[0] & 0x80 != 0 { 2 + usize::from(f[1] >> 7) * 4 } else { 0 };
+    let body = f.get(header..)?;
+    let body = body.strip_prefix(&[0xaa, 0xaa, 3, 0, 0, 0])?;
+    let mut out = f[4..10].to_vec();
+    out.extend_from_slice(&f[16..22]);
+    out.extend_from_slice(body);
+    Some(out)
+}
+/// Outside the gate: hand received packets to the network.
+pub(super) fn deliver(h: &'static Host) {
+    if h.radio.waiting() {
+        crate::net::poll_rx();
+    }
+}
+impl State {
+    /// Version of the messages the driver speaks
+    pub(super) fn version(&self) -> u32 {
+        self.wifi.map_or(0, |w| w[0] as u32)
+    }
+    pub(super) fn mac(&self) -> [u8; 6] {
+        adapter(self.adapter).mac
+    }
 }

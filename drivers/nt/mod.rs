@@ -14,6 +14,7 @@ mod objects;
 mod storport;
 mod trace;
 mod wdf;
+mod wdi;
 
 pub(crate) use context::{intercept, uses_fpu};
 pub(crate) use memory::tick;

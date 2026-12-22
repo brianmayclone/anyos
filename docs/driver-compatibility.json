@@ -1764,6 +1764,27 @@
     ]
   },
   {
+    "id": "wlan.windows-wificx",
+    "name": "Windows WiFiCx drivers",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:8922"
+    ],
+    "classes": [],
+    "models": [
+      "rtwlane711.sys"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Loads unmodified 64-bit WiFiCx drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. No WPA3, 6 GHz or power saving. anyOS ships no Windows driver.",
+    "source": "drivers/nt/wdi.rs",
+    "evidence": [
+      "tests/drivers/nt/image.rs"
+    ]
+  },
+  {
     "id": "net.rtl8188eu",
     "name": "Realtek USB WLAN",
     "category": "network",

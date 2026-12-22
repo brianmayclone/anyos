@@ -11,7 +11,7 @@ use super::{
     interrupt::{self, Message},
     kernel,
     memory::{self, Run},
-    ndis, objects,
+    ndis, objects, wdi,
     storport::{field, set},
 };
 use crate::{
@@ -69,6 +69,7 @@ pub(super) struct Host {
     pub(super) domain: Domain,
     pub(super) device: PciDevice,
     pub(super) name: String,
+    pub(super) radio: wdi::Adapter,
     state: UnsafeCell<State>,
     pub(super) values: UnsafeCell<Vec<(String, String)>>,
 }
@@ -94,7 +95,7 @@ pub(super) fn host() -> &'static Host {
 pub(super) fn quarantine(domain: &Domain) {
     let host = HOSTS.lock().iter().copied().find(|h| core::ptr::eq(&h.domain, domain));
     if let Some(h) = host {
-        cx::quarantine(h);
+        wdi::detach(h);
     }
 }
 pub(super) fn prepare(device: &PciDevice, service: &str, values: &[(String, String)]) -> &'static Host {
@@ -102,6 +103,7 @@ pub(super) fn prepare(device: &PciDevice, service: &str, values: &[(String, Stri
         domain: Domain::new(),
         device: device.clone(),
         name: alloc::format!("Windows: {}", service),
+        radio: wdi::Adapter::new(),
         state: Default::default(),
         values: UnsafeCell::new(values.to_vec()),
     }));
@@ -914,7 +916,7 @@ pub(super) fn control(h: &'static Host) -> String {
     }
     while !h.domain.dead() {
         unsafe { cx::control(h) };
-        context::outside(|| context::pause(20));
+        context::outside(|| context::pause(5));
     }
     "device stopped".into()
 }
