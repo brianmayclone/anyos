@@ -16,6 +16,7 @@ use super::element::{el_get_attribute, el_remove_attribute, el_set_attribute};
 use super::native_fn;
 
 mod digest;
+mod modules;
 #[cfg(all(test, feature = "host"))]
 mod tests;
 
@@ -211,6 +212,7 @@ pub(super) fn interface_of(tag: &str) -> Option<&'static str> {
 
 /// Install everything of this module on a new window.
 pub(super) fn install(vm: &mut Vm, window: &JsValue) {
+    modules::install(vm);
     let element = owner(vm, window, "HTMLElement.prototype");
     if let Some(element) = &element {
         for name in ELEMENTS.split_whitespace() {

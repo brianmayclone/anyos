@@ -348,6 +348,12 @@ pub struct Vm {
     pub module_base_stack: Vec<String>,
     /// The language's own globals as they were before any script ran.
     pub intrinsics: Vec<(String, JsValue)>,
+    /// Asked by `import()` for a module's absolute address. The host answers
+    /// with a promise for the namespace when parts have to be loaded first.
+    pub module_loader: Option<fn(&mut Vm, &str) -> Option<JsValue>>,
+    pub(crate) module_jobs: Vec<Option<modules::Job>>,
+    /// For each module being linked, the unfinished ones it imports.
+    pub(crate) module_waits: Vec<Vec<JsValue>>,
     /// Text of the last regular expression call, see `Subject`.
     pub(crate) last_subject: Option<Rc<crate::regexp::Subject>>,
     /// The page's import map: specifiers (or prefixes ending in `/`) and
@@ -477,6 +483,9 @@ impl Vm {
             module_base_stack: Vec::new(),
             import_map: None,
             last_subject: None,
+            module_loader: None,
+            module_jobs: Vec::new(),
+            module_waits: Vec::new(),
             intrinsics: Vec::new(),
             module_metas: BTreeMap::new(),
             native_constructor_depth: 0,
@@ -512,7 +521,7 @@ impl Vm {
         self.native_constructor_depth > 0
     }
 
-    fn make_bound_native_callback(
+    pub(super) fn make_bound_native_callback(
         name: &str,
         native: fn(&mut Vm, &[JsValue]) -> JsValue,
         bound_args: Vec<JsValue>,
@@ -1227,7 +1236,7 @@ impl Vm {
 
     fn is_vm_intrinsic_global(name: &str) -> bool {
         name.starts_with("__") && matches!(name, "__import__" | "__dynamic_import__" | "__import_from__"
-            | "__import_meta__" | "__reexport__" | "__exports__")
+            | "__import_meta__" | "__import_wait__" | "__reexport__" | "__exports__")
     }
 
     fn browser_window_global_set(&mut self, name: &str, value: &JsValue) {

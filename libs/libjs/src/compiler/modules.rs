@@ -36,6 +36,13 @@ impl Compiler {
             }
         }
         self.export_bindings(program, |name| imported.contains_key(name));
+        if program.body.iter().any(|stmt| matches!(stmt, Stmt::Import { .. } | Stmt::Export(ExportDecl::ReExport { .. }))) {
+            // Leaves the module here when an import has not finished. It
+            // starts again later, and nothing of its body has run yet.
+            self.load_named_global("__import_wait__");
+            self.emit(Op::Call(0));
+            self.emit(Op::Pop);
+        }
     }
 
     fn export_bindings(&mut self, program: &Program, wanted: impl Fn(&str) -> bool) {

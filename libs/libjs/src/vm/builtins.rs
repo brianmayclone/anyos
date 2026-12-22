@@ -1239,6 +1239,7 @@ impl Vm {
         );
         self.set_global("__exports__", JsValue::new_object());
         self.set_global("__import_from__", native_fn("__import_from__", modules::import_from));
+        self.set_global("__import_wait__", native_fn("__import_wait__", modules::import_wait));
         self.set_global("__import_meta__", native_fn("__import_meta__", modules::import_meta));
         self.set_global("__reexport__", native_fn("__reexport__", modules::reexport));
 
@@ -2201,15 +2202,8 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
         for name in &names {
             vm.module_registry.insert(name.clone(), module_exports.clone());
         }
-        vm.module_base_stack.push(module_base);
-        vm.call_value(&module_fn, &[], JsValue::Undefined);
-        vm.module_base_stack.pop();
-
-        if let Some(exc) = vm
-            .pending_exception
-            .take()
-            .or_else(|| vm.last_exception.take())
-        {
+        let job = modules::Job::new(module_fn, module_base, module_exports.clone(), names);
+        if let Err(exc) = modules::start(vm, job) {
             #[cfg(feature = "host")]
             if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
                 std::eprintln!(
@@ -2219,9 +2213,6 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
                 );
             }
             vm.set_global("__exports__", prev_exports);
-            for name in &names {
-                vm.module_registry.remove(name);
-            }
             return Err(exc);
         }
 
@@ -2272,7 +2263,10 @@ fn module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     match resolve_module_namespace(vm, &specifier) {
-        Ok(ns) => ns,
+        Ok(ns) => {
+            modules::note_import(vm, &ns);
+            ns
+        }
         Err(err) => {
             vm.throw_native(err);
             JsValue::Undefined
@@ -2281,12 +2275,10 @@ fn module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn dynamic_module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let specifier = match args.first() {
-        Some(JsValue::String(s)) => s.clone(),
-        _ => {
-            let err = vm.make_type_error("import() requires a string specifier");
-            return native_promise::make_rejected_promise(vm, err);
-        }
+    let specifier = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let Some(specifier) = native_string::arg_to_text_checked(vm, &specifier) else {
+        let error = vm.pending_exception.take().unwrap_or(JsValue::Undefined);
+        return native_promise::make_rejected_promise(vm, error);
     };
 
     #[cfg(feature = "host")]
@@ -2294,8 +2286,22 @@ pub(super) fn dynamic_module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue
         std::eprintln!("[libjs-module] dynamic import {}", specifier);
     }
 
-    match resolve_module_namespace(vm, &specifier) {
-        Ok(ns) => native_promise::promise_resolve(vm, &[ns]),
+    // The importing module may be long finished, so use its address and not
+    // the module that happens to run now.
+    let address = modules::address_of(vm, &specifier);
+    if let (Some(loader), Some(address)) = (vm.module_loader, &address) {
+        if let Some(promise) = loader(vm, address) {
+            return promise;
+        }
+    }
+    let known = address.filter(|address| {
+        vm.module_registry.contains_key(address) || vm.module_sources.contains_key(address)
+    });
+    match resolve_module_namespace(vm, known.as_deref().unwrap_or(&specifier)) {
+        Ok(ns) => {
+            let ns = modules::when_ready(vm, ns);
+            native_promise::promise_resolve(vm, &[ns])
+        }
         Err(err) => native_promise::make_rejected_promise(vm, err),
     }
 }

@@ -368,8 +368,10 @@ impl Compiler {
         let prev = (self.top_level_bindings_global, self.is_strict);
         self.top_level_bindings_global = false;
         self.is_strict = true;
-        let chunk = self.compile_program(program, false);
+        let mut chunk = self.compile_program(program, false);
         (self.top_level_bindings_global, self.is_strict) = prev;
+        // Top-level await suspends the module like an async function.
+        chunk.is_async = chunk.code.iter().any(|op| matches!(op, Op::Await));
         chunk
     }
 
