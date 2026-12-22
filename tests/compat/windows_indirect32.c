@@ -15,6 +15,7 @@ API int DialogBoxIndirectParamA(U, const uint16_t *, U, Proc, U);
 API int DialogBoxIndirectParamW(U, const uint16_t *, U, Proc, U);
 API U GetDlgItem(U, int);
 API int GetWindowTextW(U, uint16_t *, int);
+API int MapDialogRect(U, int *);
 API int EndDialog(U, int);
 API int DestroyWindow(U);
 API int IsWindow(U);
@@ -60,6 +61,11 @@ static int __stdcall callback(U h, U msg, U w, U l) {
         if (window != h || state != (msg == 2 ? 1u : 2u)) ExitProcess(base + 5);
         ++state;
     }
+    return 0;
+}
+
+static int __stdcall empty_proc(U h, U msg, U w, U l) {
+    (void)h; (void)msg; (void)w; (void)l;
     return 0;
 }
 
@@ -114,5 +120,13 @@ void mainCRTStartup(void) {
         if (state != 3 || IsWindow(h) || IsWindow(child)) ExitProcess(base + 8);
         if (!!IsWindow(owner) != (base == 50)) ExitProcess(base + 9);
     }
+    static _Alignas(4) uint16_t legacy[] = {
+        0x40, 0x80c8, 0, 0, 0, 0, 0, 120, 80, 0, 0, 0, 8,
+        'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0
+    };
+    U h = CreateDialogIndirectParamW(instance, legacy, 0, empty_proc, 0);
+    int rect[4] = {-4, -8, 40, 80};
+    if (!h || !MapDialogRect(h, rect) || rect[0] != -6 || rect[1] != -13 ||
+        rect[2] != 60 || rect[3] != 130 || !DestroyWindow(h)) ExitProcess(76);
     ExitProcess(0);
 }

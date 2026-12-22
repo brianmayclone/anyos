@@ -11,7 +11,7 @@ def() {
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 def kernel32 ExitProcess@4 GetModuleHandleW@4 GetProcessHeap@0 HeapAlloc@12 HeapFree@12
-def user32 CreateDialogIndirectParamA@20 CreateDialogIndirectParamW@20 \
+def user32 MapDialogRect@8 CreateDialogIndirectParamA@20 CreateDialogIndirectParamW@20 \
     DialogBoxIndirectParamA@20 DialogBoxIndirectParamW@20 GetDlgItem@8 \
     GetWindowTextW@12 EndDialog@8 DestroyWindow@4 IsWindow@4 IsIconic@4 IsZoomed@4 \
     RegisterClassExW@4 DefWindowProcW@16 CreateWindowExW@48 GetParent@4 GetFocus@0 SetFocus@4 GetClassNameA@12 GetClassNameW@12

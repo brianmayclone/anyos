@@ -10,7 +10,7 @@ typedef struct {
     int result;
     DialogProc proc;
     u32 default_id, focus, parent, owner;
-    int unit;
+    int unit_x, unit_y;
 } Session;
 
 extern void *malloc(size_t);
@@ -40,7 +40,7 @@ int WIN(MapDialogRect, 8) MapDialogRect(u32 hwnd, int *rect) {
         return 0;
     }
     for (unsigned i = 0; i < 4; ++i)
-        rect[i] = MulDiv(rect[i], s->unit, 8);
+        rect[i] = MulDiv(rect[i], (i & 1) ? s->unit_y : s->unit_x, 8);
     return 1;
 }
 static u32 class_atom;
@@ -614,13 +614,23 @@ int WIN(IsDialogMessageA, 8) IsDialogMessageA(u32 window, const u32 *msg) {
 }
 
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
-    // Default dialog units approximate the average advance and line height
-    // of an 8pt system font. Scale once at the process's effective DPI.
     int dpi = GetDpiForSystem();
-    int unit = MulDiv(t->font * 2, dpi ? dpi : 96, 96);
-    s->unit = unit;
+    if (!dpi) dpi = 96;
+    // Keep eighths on both axes. Legacy MS Sans Serif at 8 pt has a
+    // 6 x 13 dialog base, unlike the default 8 x 16 fixed-width face.
+    int ux = MulDiv(t->font * 2, dpi, 96), uy = ux;
+    if (t->face && t->font == 8) {
+        const u16 *face = t->face, *name = L"ms sans serif";
+        while (*name && (*face | 32) == *name) { ++face; ++name; }
+        if (!*face && !*name) {
+            ux = 2 * MulDiv(6, dpi, 96);
+            uy = MulDiv(13, dpi, 96);
+        }
+    }
+    s->unit_x = ux;
+    s->unit_y = uy;
     Item *f = &t->frame;
-    int width = MulDiv(f->w, unit, 8), height = MulDiv(f->h, unit, 8);
+    int width = MulDiv(f->w, ux, 8), height = MulDiv(f->h, uy, 8);
     if (width < 1 || height < 1 || width > 4096 || height > 4096)
         return -1;
     if (!class_atom) {
@@ -632,8 +642,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         if (!class_atom)
             return -1;
     }
-    u32 x = s->parent ? MulDiv(f->x, unit, 8) : 0x80000000u;
-    u32 y = s->parent ? MulDiv(f->y, unit, 8) : 0x80000000u;
+    u32 x = s->parent ? MulDiv(f->x, ux, 8) : 0x80000000u;
+    u32 y = s->parent ? MulDiv(f->y, uy, 8) : 0x80000000u;
     u32 parent = s->parent ? s->parent : s->owner;
     u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, x, y,
                             width, height, parent, 0, instance, 0);
@@ -647,11 +657,11 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     u32 focus = 0, def = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
-        int width = MulDiv(i->w, unit, 8), height = MulDiv(i->h, unit, 8);
+        int width = MulDiv(i->w, ux, 8), height = MulDiv(i->h, uy, 8);
         if (i->image_id && (i->style & 31) == 3 && !(i->style & 0x40)) // SS_REALSIZECONTROL
             width = height = 32;
         u32 child = create_window(1, i->extended, U(i->class_name), U(i->title), i->style | 0x40000000,
-                                  MulDiv(i->x, unit, 8), MulDiv(i->y, unit, 8), width, height,
+                                  MulDiv(i->x, ux, 8), MulDiv(i->y, uy, 8), width, height,
                                   window, i->id, instance, 0);
         if (!child)
             return -1;
