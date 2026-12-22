@@ -13,8 +13,9 @@ pub enum Listener {
 }
 
 impl Listener {
-    pub fn socket(path: &str) -> Option<Self> {
-        net::LxeStream::listen_for_siblings(path).ok().map(Self::Socket)
+    pub fn socket(path: &str, siblings: bool) -> Option<Self> {
+        let listen = if siblings { net::LxeStream::listen_for_siblings } else { net::LxeStream::listen };
+        listen(path).ok().map(Self::Socket)
     }
 
     pub fn port(port: u16) -> Option<Self> {

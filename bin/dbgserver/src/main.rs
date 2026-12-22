@@ -20,6 +20,9 @@ Usage: dbgserver CONNECTION PROGRAM [ARGUMENTS]
        dbgserver CONNECTION --attach ID
 
   --socket PATH   Wait at a socket in the Linux environment
+  --sibling-socket PATH
+                  The same, also for debuggers that the parent process has
+                  started and not only for those that descend from dbgserver
   --port NUMBER   Wait on the network. Everyone who can reach the port
                   controls the program, so use it only in trusted networks.
   --linux NAME    Debug the Linux program NAME that PROGRAM starts
@@ -34,7 +37,8 @@ fn main() {
     while let Some((option, tail)) = rest.split_once(' ').filter(|o| o.0.starts_with("--")) {
         let (value, tail) = tail.trim_start().split_once(' ').unwrap_or((tail.trim(), ""));
         match option {
-            "--socket" => listener = Listener::socket(value),
+            "--socket" => listener = Listener::socket(value, false),
+            "--sibling-socket" => listener = Listener::socket(value, true),
             "--port" => listener = value.parse().ok().and_then(Listener::port),
             "--linux" => linux = Some(value),
             "--attach" => attach = value.parse().ok(),

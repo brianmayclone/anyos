@@ -112,7 +112,7 @@ impl Debugger {
             return None;
         }
         let name = path::basename(program);
-        let mut arguments = format!("--socket {socket} ");
+        let mut arguments = format!("--sibling-socket {socket} ");
         match target {
             Target::Launch { arguments: own, folder, .. } => {
                 let folder = workspace::relative(folder, workspace::LINUX)?;
