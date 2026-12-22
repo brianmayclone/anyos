@@ -234,6 +234,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::memory::vma::init_process(pd_phys, mmap_start);
+    let environment = environment.map(|vars| wow64_environment(vars, info.i386));
     let loaded = if info.i386 {
         pe32::load(data, pd_phys, info, path, args, environment)
     } else {
@@ -841,6 +842,48 @@ fn write_env_w(
 
 fn default_environment_entries(wow64: bool) -> Vec<String> {
     profile_environment(wow64, true)
+}
+
+/// The unqualified program directories and the processor names describe the
+/// process itself. A child of the other architecture gets its own values
+/// from the qualified names, for an inherited and an explicit block alike.
+fn wow64_environment(mut vars: Vec<String>, wow64: bool) -> Vec<String> {
+    fn name(entry: &str) -> &str {
+        entry.split_once('=').map_or(entry, |(name, _)| name)
+    }
+    let marked = vars.iter().any(|v| name(v).eq_ignore_ascii_case("PROCESSOR_ARCHITEW6432"));
+    // A block without the processor names was built by the caller. It keeps
+    // its contents, as does one that already fits the child.
+    let Some(at) = vars.iter().position(|v| name(v).eq_ignore_ascii_case("PROCESSOR_ARCHITECTURE")) else {
+        return vars;
+    };
+    if marked == wow64 {
+        return vars;
+    }
+    let sources = if wow64 {
+        [("ProgramFiles", "ProgramFiles(x86)"), ("CommonProgramFiles", "CommonProgramFiles(x86)")]
+    } else {
+        [("ProgramFiles", "ProgramW6432"), ("CommonProgramFiles", "CommonProgramW6432")]
+    };
+    for (target, source) in sources {
+        let value = vars.iter().find(|v| name(v).eq_ignore_ascii_case(source))
+            .and_then(|v| v.split_once('=')).map(|(_, value)| alloc::format!("{target}={value}"));
+        let slot = vars.iter_mut().find(|v| name(v).eq_ignore_ascii_case(target));
+        if let (Some(value), Some(slot)) = (value, slot) {
+            *slot = value;
+        }
+    }
+    if wow64 {
+        vars[at] = String::from("PROCESSOR_ARCHITECTURE=x86");
+        // The process block holds 63 variables on both architectures.
+        if vars.len() < 63 {
+            vars.insert(at + 1, String::from("PROCESSOR_ARCHITEW6432=AMD64"));
+        }
+    } else {
+        vars[at] = String::from("PROCESSOR_ARCHITECTURE=AMD64");
+        vars.retain(|v| !name(v).eq_ignore_ascii_case("PROCESSOR_ARCHITEW6432"));
+    }
+    vars
 }
 
 /// Machine defaults, optionally including the provisioned local profile.
