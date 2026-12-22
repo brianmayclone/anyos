@@ -224,6 +224,7 @@ fn link(
                 match raw & 0x7fff_ffff {
                     2 => exports.get("SysAllocString"),
                     4 => exports.get("SysAllocStringLen"),
+                    5 => exports.get("SysReAllocStringLen"),
                     6 => exports.get("SysFreeString"),
                     7 => exports.get("SysStringLen"),
                     8 => exports.get("VariantInit"),
