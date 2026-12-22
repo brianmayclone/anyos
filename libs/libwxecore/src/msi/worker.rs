@@ -7,6 +7,8 @@ use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 
 const MAX_PACKAGE: usize = super::compound::MAX_INPUT;
+// Digest, feature lists and caller-selected directories.
+const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384;
 const INVALID: u32 = 87;
 const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
@@ -107,7 +109,7 @@ fn cached(drive: &str, code: &str) -> Result<Option<(String, PackageSource, Stri
         } else {
             PackageSource::Memory(read(&path, MAX_PACKAGE).ok_or(FAILED)?)
         };
-        let stored = read(&format!("{dir}/{RECEIPT}"), 32 + 512 * 129).ok_or(FAILED)?;
+        let stored = read(&format!("{dir}/{RECEIPT}"), MAX_RECEIPT).ok_or(FAILED)?;
         let selection =
             core::str::from_utf8(stored.get(32..).ok_or(FAILED)?).map_err(|_| FAILED)?;
         if stored
@@ -348,7 +350,14 @@ fn run_early(
     terminal.1 = finish.into_iter().map(String::from).collect();
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
-        if options.get(&key) == Some(value.as_str()) {
+        let same = |old: &str| {
+            old == value
+                || (matches!(key.as_str(), "INSTALLDIR" | "TARGETDIR")
+                    && old
+                        .trim_end_matches('\\')
+                        .eq_ignore_ascii_case(value.trim_end_matches('\\')))
+        };
+        if options.get(&key).is_some_and(same) {
             continue;
         }
         if matches!(
@@ -666,7 +675,15 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         }
         let (dir, data, selected) = cached(&drive, code)?.ok_or(UNKNOWN)?;
         options.values.clear();
-        let (local, advertised) = selected.split_once(';').unwrap_or((&selected, ""));
+        let mut fields = selected.split(';');
+        let local = fields.next().unwrap_or("");
+        let advertised = fields.next().unwrap_or("");
+        for field in fields {
+            let (id, path) = field.split_once('=').ok_or(FAILED)?;
+            options
+                .values
+                .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
+        }
         if !local.is_empty() {
             options.values.insert("ADDLOCAL".into(), local.into());
         }
@@ -750,6 +767,13 @@ fn prepare(
 ) -> Result<super::options::Options, u32> {
     if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
         options.search = Some(super::appsearch::query(db, &options, query_registry)?);
+    }
+    if op == 1 {
+        let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+        if super::folders::overrides(db, &pool, &options.values).is_none() {
+            fs::write(2, b"[wxe-msi] unusable target directory\n");
+            return Err(1639);
+        }
     }
     if op == 1 && !options.values.is_empty() {
         let selection = super::sequence::with_options(db, &options).ok_or(BAD_PACKAGE)?;
@@ -867,6 +891,12 @@ fn complete<T: super::staged::Source>(
     if !package.advertised.is_empty() {
         selected.push(';');
         selected.push_str(&package.advertised.join(","));
+    } else if !package.overrides.is_empty() {
+        selected.push(';');
+    }
+    // Repair, queries and removal have to find the same destination.
+    for (id, path) in &package.overrides {
+        selected.push_str(&format!(";{id}={path}"));
     }
     let mut verify = false;
     if let Some((dir, code, stored)) = existing {

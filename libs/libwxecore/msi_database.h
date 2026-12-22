@@ -247,6 +247,7 @@ enum {
     SESSION,
     SLOTS = 512
 };
+struct Override;
 struct Column {
     unsigned name, offset, width, text, binary, primary;
 };
@@ -255,12 +256,16 @@ struct View {
     Unit *literal;
     unsigned *order;
     unsigned filter, bound; // one-based physical column and string pool ID
+    // A temporary _Property view owns the rows from its last execution.
+    unsigned live;
+    struct Override *properties, *next_property;
     struct Stream data;
     struct Column columns[MAX_FIELDS];
     unsigned projection[MAX_FIELDS];
 };
 // Fetched rows retain their immutable view. Only allocate an override
 // array on the first write, and keep it local to this record handle.
+struct Slot;
 struct RecordField {
     Unit *text;
     int number;
@@ -268,6 +273,11 @@ struct RecordField {
 };
 struct Session;
 static void release_session(struct Session *session);
+static void free_overrides(struct Override *head);
+static struct Session *share_properties(struct Session *session);
+static int prepare_properties(struct View *, const Unit *query);
+static unsigned execute_properties(struct Slot *, const Unit *filter);
+static unsigned fetch_property(struct Slot *, unsigned *out);
 struct Cursor {
     struct Cursor *next;
     struct Stream data;
@@ -326,6 +336,7 @@ static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, uns
     return 0;
 }
 static void free_view(struct View *v) {
+    free_overrides(v->properties);
     discard(v->order);
     discard(v->literal);
     discard(v->data.p);
@@ -849,13 +860,20 @@ unsigned API MsiDatabaseOpenViewW(unsigned h, const Unit *query, unsigned *out) 
     struct View *v = allocate(sizeof(*v));
     if (!v)
         return finish(NO_MEMORY);
-    if (!prepare(s->db, v, query)) {
+    if (!(s->session && prepare_properties(v, query)) && !prepare(s->db, v, query)) {
         free_view(v);
         return finish(BAD_QUERY);
     }
-    *out = add_slot(VIEW, s->db, v, 0);
-    if (!*out)
+    // The view can outlive both the database handle and the session.
+    struct Session *session = v->live ? share_properties(s->session) : NULL;
+    if (!v->live || session)
+        *out = add_slot(VIEW, s->db, v, 0);
+    if (*out)
+        slots[*out % SLOTS].session = session;
+    else {
         free_view(v);
+        release_session(session);
+    }
     return finish(*out ? 0 : NO_MEMORY);
 }
 static unsigned read_field(struct Slot *, unsigned, struct RecordField *, Unit **);
@@ -883,7 +901,9 @@ unsigned API MsiViewExecute(unsigned h, unsigned params) {
                 result = NOT_SUPPORTED;
         }
         v->bound = 0;
-        if (!result && value.text && *value.text) {
+        if (!result && v->live) {
+            result = execute_properties(s, value.text ? value.text : L"");
+        } else if (!result && value.text && *value.text) {
             // Compare bytes in the database code page, including non-ASCII
             // values. A substitution during conversion cannot be a match.
             unsigned n = 0;
@@ -919,6 +939,11 @@ unsigned API MsiViewExecute(unsigned h, unsigned params) {
             return finish(result);
     } else if (params)
         return finish(NOT_SUPPORTED);
+    else if (v->live) {
+        unsigned result = execute_properties(s, NULL);
+        if (result)
+            return finish(result);
+    }
     s->view->executed = 1;
     s->view->position = 0;
     return finish(0);
@@ -934,6 +959,8 @@ unsigned API MsiViewFetch(unsigned h, unsigned *out) {
     struct View *v = s->view;
     if (!v->executed)
         return finish(1627);
+    if (v->live)
+        return finish(fetch_property(s, out));
     if (v->filter) {
         if (!v->bound)
             return finish(NO_MORE);

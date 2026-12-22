@@ -177,6 +177,7 @@ mod tests {
             code: "{11111111-2222-3333-4444-555555555555}".into(),
             features: vec![],
             advertised: vec![],
+            overrides: vec![],
             directory: "Demo".into(),
             folders: vec!["Empty".into()],
             files: vec![("sub/data".into(), b"payload".to_vec())],

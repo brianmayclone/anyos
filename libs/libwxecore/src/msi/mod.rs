@@ -131,6 +131,8 @@ pub struct Package<T = Vec<u8>> {
     pub code: String,
     pub features: Vec<(String, bool)>,
     pub advertised: Vec<String>,
+    /// Directory identifiers with a caller-selected path below C:.
+    pub overrides: Vec<(String, String)>,
     pub directory: String,
     pub folders: Vec<String>,
     pub files: Vec<(String, T)>,
@@ -427,10 +429,24 @@ fn strings(db: &Streams) -> Option<Vec<&str>> {
 
 /// Resolve under the guest C: drive, never relative to an arbitrary MSI
 /// property. Standard folders come only from the virtual shell namespace.
-fn drive_dir(tree: &BTreeMap<&str, (&str, &str)>, aliases: &folders::Aliases, dir: &str) -> Option<String> {
+fn drive_dir(
+    tree: &BTreeMap<&str, (&str, &str)>,
+    aliases: &folders::Aliases,
+    overrides: &folders::Overrides,
+    dir: &str,
+) -> Option<String> {
     let mut parts = Vec::new();
     let mut current = dir;
     for _ in 0..32 {
+        // A folder action runs after the command line has been applied.
+        if let Some(path) = overrides.get(current).filter(|_| !aliases.contains_key(current)) {
+            tree.get(current)?;
+            if !path.is_empty() {
+                parts.extend(path.rsplit('/'));
+            }
+            parts.reverse();
+            return Some(parts.join("/"));
+        }
         if current == "TARGETDIR" {
             parts.reverse();
             return Some(parts.join("/"));
@@ -495,6 +511,7 @@ fn targets<'a>(
     selected: &BTreeMap<&str, bool>,
     components: &[(&str, Option<bool>)],
     aliases: &folders::Aliases,
+    overrides: &folders::Overrides,
     multi_root: bool,
 ) -> Option<(String, ComponentPaths<'a>, Vec<String>)> {
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
@@ -554,7 +571,7 @@ fn targets<'a>(
     }
     let mut root = None;
     let resolve = |dir: &'a str, root: &mut Option<&'a str>| {
-        if multi_root { drive_dir(&tree, aliases, dir) }
+        if multi_root { drive_dir(&tree, aliases, overrides, dir) }
         else { relative_dir(&tree, dir, root, aliases) }
     };
     let mut paths = BTreeMap::new();
@@ -885,8 +902,12 @@ fn plan_with<T: Content>(
                 .values
                 .insert("ADVERTISE".into(), preview.advertised.join(","));
         }
+        for (id, path) in &preview.overrides {
+            replay.values.insert((*id).into(), alloc::format!("C:\\{}", path.replace('/', "\\")));
+        }
         let replayed = sequence::cost(db, &replay, true)?;
         if replayed.aliases != preview.aliases
+            || replayed.overrides != preview.overrides
             || replayed.components != preview.components
             || replayed.advertised != preview.advertised
             || replayed
@@ -900,13 +921,17 @@ fn plan_with<T: Content>(
     if db.get("!CreateFolder").is_some_and(|t| !t.is_empty()) && !(remove_folders && create_folders) {
         return None;
     }
-    let (directory, paths, folders, multi_root) = if let Some((directory, paths, folders)) =
-        targets(db, &pool, &selection, &preview.components, &preview.aliases, false)
-    {
+    // A selected destination is independent of the single application root.
+    let single = if preview.overrides.is_empty() {
+        targets(db, &pool, &selection, &preview.components, &preview.aliases, &preview.overrides, false)
+    } else {
+        None
+    };
+    let (directory, paths, folders, multi_root) = if let Some((directory, paths, folders)) = single {
         (directory, paths, folders, false)
     } else {
         if !options.registry { return None; }
-        let (_, paths, folders) = targets(db, &pool, &selection, &preview.components, &preview.aliases, true)?;
+        let (_, paths, folders) = targets(db, &pool, &selection, &preview.components, &preview.aliases, &preview.overrides, true)?;
         (alloc::format!("MSI-{}", &code[1..37]), paths, folders, true)
     };
     let registry_rows = db.get("!Registry").is_some_and(|t| !t.is_empty());
@@ -1054,7 +1079,7 @@ fn plan_with<T: Content>(
     if files.is_empty() || !missing.is_empty() || !hashes.is_empty() {
         return None;
     }
-    duplicate::append(db, &pool, &paths, &preview.aliases,
+    duplicate::append(db, &pool, &paths, &preview.aliases, &preview.overrides,
         if multi_root { None } else { Some(directory.as_str()) },
         duplicate_files, &folders, rows, &mut files)?;
     let mut selfreg = Vec::new();
@@ -1096,7 +1121,7 @@ fn plan_with<T: Content>(
             );
         }
         for &id in tree.keys() {
-            if let Some(path) = drive_dir(&tree, &preview.aliases, id) {
+            if let Some(path) = drive_dir(&tree, &preview.aliases, &preview.overrides, id) {
                 let mut value = alloc::format!("C:\\{}", path.replace('/', "\\"));
                 if !value.ends_with('\\') {
                     value.push('\\');
@@ -1169,6 +1194,11 @@ fn plan_with<T: Content>(
         name: name.into(),
         code: code.into(),
         advertised: preview.advertised.into_iter().map(String::from).collect(),
+        overrides: preview
+            .overrides
+            .into_iter()
+            .map(|(id, path)| (id.into(), path))
+            .collect(),
         features: selection
             .into_iter()
             .map(|(id, active)| (id.into(), active))
@@ -1360,6 +1390,13 @@ mod cabinet_tests {
 #[cfg(all(wxe_native_lzx, not(feature = "host")))]
 #[ignore = "WXE_STREAM_MSI must point to the original trial MSI"]
 fn trial_transaction_plan() {
+    trial_plan(None, r"C:\Age of Empires III\");
+    let selected = r"C:\Program Files (x86)\Microsoft Games\Age of Empires III Trial\";
+    trial_plan(Some(selected), selected);
+}
+
+#[cfg(all(test, wxe_native_lzx, not(feature = "host")))]
+fn trial_plan(install: Option<&str>, location: &str) {
     use std::cell::RefCell;
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(std::env::var("WXE_STREAM_MSI").unwrap()).unwrap();
@@ -1371,7 +1408,10 @@ fn trial_transaction_plan() {
     options.deferred = true;
     options.immediate = true;
     options.cost_action = Some("SetARPINSTALLLOCATION".into());
-    options.values.insert("ARPINSTALLLOCATION".into(), r"C:\Age of Empires III\".into());
+    options.values.insert("ARPINSTALLLOCATION".into(), location.into());
+    if let Some(dir) = install {
+        options.values.insert("INSTALLDIR".into(), dir.into());
+    }
     for name in ["CostingComplete", "ISSETUPFILESCOMPLETED", "CLEANUPUNINSTALLROLLBACK"] {
         options.values.insert(name.into(), "1".into());
     }
@@ -1402,8 +1442,10 @@ fn trial_transaction_plan() {
         },
     ).unwrap();
     assert_eq!(package.files.len(), 305);
+    let game = alloc::format!("{}/age3.exe", folders::guest_path(location).unwrap());
     assert_eq!(package.selfreg, [r"C:\Windows\SysWOW64\msxml4.dll"]);
     assert_eq!(package.readonly.len(), 9);
     assert_eq!(package.script.len(), 6);
-    assert!(package.files.iter().any(|(path, _)| path.eq_ignore_ascii_case("Age of Empires III/age3.exe")));
+    assert!(package.files.iter().any(|(path, _)| path.eq_ignore_ascii_case(&game)));
+    assert_eq!(package.overrides.len(), install.is_some() as usize);
 }

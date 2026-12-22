@@ -77,6 +77,24 @@ Run them sequentially in a disposable WXE drive. They additionally
 exercise static ordinals 179 and 205, patch path length queries,
 short buffers and invalid upgrade or patch registrations.
 
+## Session properties and destinations
+
+A database from `MsiGetActiveDatabase` provides the temporary `_Property`
+table. Every `MsiViewExecute` reads the current session values. Fetched
+records keep their values. Projections and one equality condition are
+supported. Directory targets that only follow from the `Directory` table
+are not listed. A database opened from a file has no `_Property` table.
+
+The command line of an installation can assign any `Directory` identifier
+except the standard folders, for example `INSTALLDIR`. The value must be an
+absolute path on drive C. The receipt records the selected paths, so
+repeats, queries and removal use the same destination. WXE cannot move an
+installed product and returns `ERROR_PRODUCT_VERSION` for a different path.
+
+Build the probes with `tests/compat/build-pe-msi-properties.sh OUT.exe i386`
+or `x64` and put the package from `windows_msi_payload.wxs` at
+`C:\Session.msi`.
+
 ## Windows Installer service
 
 WXE provisions `msiserver` as a demand-start service in the shared Windows

@@ -30,6 +30,17 @@ struct Session {
     unsigned script_mode, invoked;
 };
 
+// A database handle from a session reads that session's properties. It has
+// no DLL modules, cost plan or handle state of its own.
+static struct Session *share_properties(struct Session *session) {
+    struct Session *shared = allocate(sizeof(*shared));
+    if (shared) {
+        shared->props = session->props;
+        __atomic_add_fetch(&shared->props->refs, 1, __ATOMIC_RELAXED);
+    }
+    return shared;
+}
+
 static struct Session *new_session(void) {
     struct Session *session = allocate(sizeof(*session));
     if (session) {
@@ -167,7 +178,15 @@ unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
 unsigned API MsiGetActiveDatabase(unsigned handle) {
     lock_slots();
     struct Slot *s = lookup(handle, SESSION);
-    return finish(s && !s->session->script_mode ? add_slot(DATABASE, s->db, NULL, 0) : 0);
+    if (!s || s->session->script_mode)
+        return finish(0);
+    struct Session *shared = share_properties(s->session);
+    unsigned db = shared ? add_slot(DATABASE, s->db, NULL, 0) : 0;
+    if (db)
+        slots[db % SLOTS].session = shared;
+    else
+        release_session(shared);
+    return finish(db);
 }
 
 int API MsiGetMode(unsigned handle, int mode) {
@@ -243,26 +262,26 @@ static int same_property(const Unit *a, const Unit *b) {
 
 // Match the logical directories used by MSI costing, without creating
 // folders or requiring the targets to be present in a new user profile.
+static const struct {
+    const Unit *name;
+    unsigned folder;
+} property_folders[] = {
+    {L"WindowsFolder", 36}, {L"SystemFolder", 41}, {L"System64Folder", 37},
+    {L"ProgramFilesFolder", 42}, {L"ProgramFiles64Folder", 38},
+    {L"CommonFilesFolder", 44}, {L"CommonFiles64Folder", 43},
+    {L"CommonAppDataFolder", 35}, {L"AppDataFolder", 26}, {L"LocalAppDataFolder", 28},
+    {L"DesktopFolder", 16}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
+    {L"ProgramMenuFolder", 2}, {L"StartMenuFolder", 11}
+};
 static const Unit *standard_property(const Unit *name, Unit *dir) {
-    static const struct {
-        const Unit *name;
-        unsigned folder;
-    } directories[] = {
-        {L"WindowsFolder", 36}, {L"SystemFolder", 41}, {L"System64Folder", 37},
-        {L"ProgramFilesFolder", 42}, {L"ProgramFiles64Folder", 38},
-        {L"CommonFilesFolder", 44}, {L"CommonFiles64Folder", 43},
-        {L"CommonAppDataFolder", 35}, {L"AppDataFolder", 26}, {L"LocalAppDataFolder", 28},
-        {L"DesktopFolder", 16}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
-        {L"ProgramMenuFolder", 2}, {L"StartMenuFolder", 11}
-    };
     if (same_property(name, L"WindowsVolume"))
         return L"C:\\";
     if (same_property(name, L"VersionNT") || same_property(name, L"VersionNT64"))
         return L"603";
-    for (unsigned i = 0; i < sizeof directories / sizeof directories[0]; ++i) {
-        if (!same_property(name, directories[i].name))
+    for (unsigned i = 0; i < sizeof property_folders / sizeof property_folders[0]; ++i) {
+        if (!same_property(name, property_folders[i].name))
             continue;
-        const Unit *path = native_folder_path(directories[i].folder);
+        const Unit *path = native_folder_path(property_folders[i].folder);
         unsigned n = 0;
         while (path && path[n] && n < 258) {
             dir[n] = path[n];

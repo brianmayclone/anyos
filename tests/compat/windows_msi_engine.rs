@@ -1078,6 +1078,43 @@ fn memory_worker_round_trip() {
 }
 
 #[test]
+fn selected_destination_round_trip() {
+    use std::io::Cursor;
+    let path = std::env::var("WXE_TEST_MSI").unwrap();
+    let size = std::fs::metadata(&path).unwrap().len() as u32;
+    let root = std::env::temp_dir().join(format!("wxe-destination-{}", std::process::id()));
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir_all(&base).unwrap();
+    fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
+    let install = |line: &str| {
+        worker_pipe(1, size, std::fs::File::open(&path).unwrap(), line)
+    };
+    let query = |op| {
+        worker_pipe(op, 38, Cursor::new(b"{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}"), "")
+    };
+    for bad in [r"C:\..\Demo", r"D:\Demo", "Demo", r"\\host\Demo", ""] {
+        assert_eq!(install(&format!("INSTALLDIR=\"{bad}\"")), [1639], "{bad}");
+    }
+    assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
+    // Installers forward unrelated session properties with the destination.
+    let line = r#"INSTALLDIR="C:\Program Files (x86)\My Games\Demo 2\" NOTE="any text; x=1""#;
+    let target = base.join("My Games/Demo 2");
+    for _ in 0..2 {
+        assert_eq!(install(line), [0]);
+        assert!(target.join("hello.txt").is_file() && target.join("second.txt").is_file());
+        assert!(!base.join("MsiDemo").exists());
+    }
+    // A product has one destination. A repeat cannot silently move it.
+    assert_eq!(install(r"INSTALLDIR=C:\Other"), [1638]);
+    assert!(!root.join("Other").exists());
+    assert_eq!(query(3)[0], 0);
+    assert_eq!(query(2), [0]);
+    assert_eq!(query(3), [1605]);
+    assert!(!target.join("hello.txt").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "WXE_LARGE_DEMO requires a large wixl package"]
 fn streamed_worker_round_trip() {
     run_wix_worker(&std::env::var("WXE_LARGE_DEMO").unwrap(), true);

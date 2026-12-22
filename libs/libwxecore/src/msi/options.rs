@@ -73,7 +73,7 @@ impl Options {
                     _ => value.push(c),
                 }
             }
-            if quoted || result.values.len() >= 128 {
+            if quoted || result.values.len() >= 512 {
                 return Err(if quoted { "quote" } else { "count" });
             }
             result.values.insert(key, value);
@@ -86,7 +86,7 @@ impl Options {
     }
 
     /// Keep execution narrower than inspection. The current file engine
-    /// cannot repair an existing installation or override target directories.
+    /// cannot repair an existing installation.
     pub fn validate_install(&self, remove: bool) -> Result<(), u32> {
         match self.invalid_key(remove) {
             Some("REINSTALL") => Err(50),
@@ -152,13 +152,20 @@ impl Options {
                 }
                 "REMOVE" if remove => value.eq_ignore_ascii_case("ALL"),
                 "REINSTALL" => false,
+                // The planner validates all other Directory identifiers once
+                // the package is available.
+                "TARGETDIR" | "INSTALLDIR" if !remove => {
+                    super::folders::guest_path(value).is_some()
+                }
+                "ROOTDRIVE" if !remove => value.eq_ignore_ascii_case("C:\\"),
                 "TRANSFORMS" | "PATCH" | "TARGETDIR" | "INSTALLDIR" | "ROOTDRIVE" | "ALLUSERS"
                 | "ADDSOURCE" | "ADVERTISE" | "ADDDEFAULT" | "COMPADDLOCAL" | "COMPADDSOURCE" => {
                     false
                 }
-                // Boolean public flags can participate in costing. Never
-                // interpret them as target paths, actions or launch commands.
-                _ if matches!(value.as_str(), "0" | "1") => true,
+                // A public property is package data for conditions and
+                // callbacks. Installers forward their complete session, so
+                // the value is free. It is never a command or host path.
+                _ if !remove || matches!(value.as_str(), "0" | "1") => true,
                 _ => return Some("other"),
             };
             if !valid {
@@ -209,7 +216,8 @@ mod tests {
         let bad = Options::parse("ADVERTISE=Extra, TRANSFORMS=file CUSTOM=value").unwrap();
         assert!(bad
             .rejections(false)
-            .eq(["ADVERTISE", "other", "TRANSFORMS"]));
+            .eq(["ADVERTISE", "TRANSFORMS"]));
+        assert!(bad.rejections(true).any(|key| key == "other"));
     }
 
     #[test]
@@ -219,7 +227,7 @@ mod tests {
         assert_eq!(o.get("EMPTY"), Some(""));
         assert_eq!(o.get("A"), Some("a \"quoted\" value"));
         assert_eq!(o.get("ADDLOCAL"), Some("Main,Extra"));
-        assert!(o.validate_install(false).is_err());
+        assert_eq!(o.validate_install(false), Ok(()));
         let o = Options::parse(concat!(
             "PUBLIC_FLAG=1 REBOOT=ReallySuppress MSIRESTARTMANAGERCONTROL=Disable ",
             "MSIFASTINSTALL=7 ADDLOCAL=Main REINSTALLMODE=o"
@@ -228,7 +236,9 @@ mod tests {
         assert_eq!(o.validate_install(false), Ok(()));
         assert_eq!(o.validate_install(true), Err(1639));
         for (line, reason) in [
-            ("PRIVATE_NAME=private", "other"),
+            (r"INSTALLDIR=C:\..\Demo", "INSTALLDIR"),
+            (r"TARGETDIR=D:\Demo", "TARGETDIR"),
+            ("ROOTDRIVE=D:\\", "ROOTDRIVE"),
             ("ADDLOCAL=One,", "ADDLOCAL-trailing-comma"),
             (r#"ADDLOCAL="""#, "ADDLOCAL-empty"),
             (r#"ADDLOCAL="One, Two""#, "ADDLOCAL-spaces"),

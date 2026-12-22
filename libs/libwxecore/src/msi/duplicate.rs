@@ -14,6 +14,7 @@ pub(super) fn append<T: super::Content>(
     pool: &[&str],
     paths: &ComponentPaths,
     aliases: &folders::Aliases,
+    overrides: &folders::Overrides,
     root: Option<&str>,
     scheduled: bool,
     folders: &[String],
@@ -95,7 +96,7 @@ pub(super) fn append<T: super::Content>(
             "" => String::from(parent),
             id => match root {
                 Some(base) => relative_dir(&tree, id, &mut Some(base), aliases)?,
-                None => drive_dir(&tree, aliases, id)?,
+                None => drive_dir(&tree, aliases, overrides, id)?,
             },
         };
         let path = if dir.is_empty() {
@@ -176,6 +177,7 @@ mod tests {
             &pool,
             &components,
             &folders::Aliases::new(),
+            &folders::Overrides::new(),
             Some("Demo"),
             scheduled,
             &[],

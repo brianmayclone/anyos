@@ -216,6 +216,7 @@ pub fn destinations(
         &selected,
         &preview.components,
         &preview.aliases,
+        &preview.overrides,
         true,
     )?;
     let table = db.get("!File")?;

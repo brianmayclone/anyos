@@ -376,6 +376,7 @@ pub struct Preview<'a> {
     pub(super) script: Vec<super::deferred::Action>,
     pub(super) aliases: folders::Aliases<'a>,
     pub(super) assignments: folders::Aliases<'a>,
+    pub(super) overrides: folders::Overrides<'a>,
     pub(super) handled_actions: Vec<&'a str>,
     pub actions: usize,
     pub custom_actions: usize,
@@ -450,6 +451,11 @@ fn cost_for_user<'a>(
             props.entry(key).or_insert(value);
         }
     }
+    let overrides = match folders::overrides(db, &pool, &options.values) {
+        Some(overrides) => overrides,
+        None if strict => return None,
+        None => folders::Overrides::new(),
+    };
     for (key, value) in &options.values {
         props.insert(key.as_str(), value.as_str());
     }
@@ -681,6 +687,7 @@ fn cost_for_user<'a>(
         script: Vec::new(),
         aliases,
         assignments,
+        overrides,
         advertised,
         handled_actions,
         actions: actions.len(),
@@ -849,7 +856,7 @@ fn cost_for_user<'a>(
                                 return None;
                             }
                         }
-                        let path = super::drive_dir(&tree, &result.aliases, id)?;
+                        let path = super::drive_dir(&tree, &result.aliases, &result.overrides, id)?;
                         let mut expected = alloc::format!("C:\\{}", path.replace('/', "\\"));
                         if !expected.ends_with('\\') {
                             expected.push('\\');

@@ -550,6 +550,7 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #endif
 #include "msi_database.h"
 #include "msi_session.h"
+#include "msi_properties.h"
 #include "msi_io.h"
 #include "msi_host.h"
 #include "msi_message.h"

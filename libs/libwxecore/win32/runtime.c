@@ -799,6 +799,7 @@ static const char *msi_export(u32 ordinal) {
     case 8: return "MsiCloseHandle";
     case 17: return "MsiCreateRecord";
     case 31: return "MsiDatabaseOpenViewA";
+    case 32: return "MsiDatabaseOpenViewW";
     case 33: return "MsiDoActionA";
     case 34: return "MsiDoActionW";
     case 37: return "MsiEnumClientsW";
@@ -818,6 +819,7 @@ static const char *msi_export(u32 ordinal) {
     case 87: return "MsiInstallProductA";
     case 88: return "MsiInstallProductW";
     case 91: return "MsiOpenDatabaseA";
+    case 92: return "MsiOpenDatabaseW";
     case 93: return "MsiOpenPackageA";
     case 94: return "MsiOpenPackageW";
     case 95: return "MsiOpenProductA";
@@ -825,10 +827,13 @@ static const char *msi_export(u32 ordinal) {
     case 103: return "MsiProcessMessage";
     case 112: return "MsiQueryProductStateA";
     case 113: return "MsiQueryProductStateW";
+    case 115: return "MsiRecordGetFieldCount";
     case 116: return "MsiRecordGetInteger";
     case 117: return "MsiRecordGetStringA";
+    case 118: return "MsiRecordGetStringW";
     case 120: return "MsiRecordReadStream";
     case 124: return "MsiRecordSetStringA";
+    case 125: return "MsiRecordSetStringW";
     case 136: return "MsiSetExternalUIA";
     case 137: return "MsiSetExternalUIW";
     case 141: return "MsiSetInternalUI";

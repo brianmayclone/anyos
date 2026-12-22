@@ -1,8 +1,50 @@
 //! Type 51 folder references are WXE logical properties. They never refer
 //! to the host environment, raw package paths or caller-provided paths.
-use alloc::collections::BTreeMap;
+use alloc::{collections::BTreeMap, string::String};
 
 pub(super) type Aliases<'a> = BTreeMap<&'a str, &'static str>;
+
+/// Destinations selected by the caller, as slash-separated paths below C:.
+/// Only existing Directory identifiers can have one.
+pub(super) type Overrides<'a> = BTreeMap<&'a str, String>;
+
+/// Accept an absolute guest directory on C:. Every component has to satisfy
+/// the same rules as a target name in the package.
+pub(super) fn guest_path(value: &str) -> Option<String> {
+    let tail = value
+        .strip_prefix("C:")
+        .or_else(|| value.strip_prefix("c:"))?
+        .strip_prefix('\\')?;
+    let tail = tail.strip_suffix('\\').unwrap_or(tail);
+    if tail.is_empty() {
+        return Some(String::new());
+    }
+    (tail.len() < 200 && tail.split('\\').all(super::safe)).then(|| tail.replace('\\', "/"))
+}
+
+/// Read the overrides from properties. A value with an unusable path makes
+/// the whole selection invalid instead of falling back to the default.
+pub(super) fn overrides<'a>(
+    db: &super::Streams,
+    pool: &[&'a str],
+    values: &BTreeMap<String, String>,
+) -> Option<Overrides<'a>> {
+    let mut result = Overrides::new();
+    let Some(table) = db.get("!Directory") else {
+        return Some(result);
+    };
+    for row in 0..table.len() / 6 {
+        let id = *pool.get(super::word(table, 2 * row)?)?;
+        // Standard folders always follow the virtual shell namespace.
+        if canonical(id).is_some() {
+            continue;
+        }
+        if let Some(value) = values.get(id).filter(|v| !v.is_empty()) {
+            result.insert(id, guest_path(value)?);
+        }
+    }
+    Some(result)
+}
 
 fn module_suffix(s: &str) -> bool {
     s.len() == 36
@@ -70,6 +112,21 @@ const STANDARD: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn caller_destinations_stay_below_the_guest_drive() {
+        assert_eq!(guest_path("C:\\").as_deref(), Some(""));
+        assert_eq!(
+            guest_path(r"c:\Program Files (x86)\Demo\").as_deref(),
+            Some("Program Files (x86)/Demo")
+        );
+        for bad in [
+            "", "C:", "C:demo", r"D:\Demo", r"\\host\share", r"C:\..\x", r"C:\a\\b",
+            r"C:\a/b", r"C:\a:b", r"C:\NUL\x", r"C:\a \x", "/tmp",
+        ] {
+            assert_eq!(guest_path(bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn only_logical_references_are_folder_aliases() {
         assert_eq!(
