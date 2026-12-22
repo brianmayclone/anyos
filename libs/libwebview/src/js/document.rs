@@ -309,6 +309,12 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
 
     // Properties.
     obj.properties.insert(
+        "fullscreenEnabled".into(),
+        Property::accessor(Some(native_fn("fullscreenEnabled", super::media::fullscreen::enabled)), None),
+    );
+    obj.set("onfullscreenchange".into(), JsValue::Null);
+    obj.set("onfullscreenerror".into(), JsValue::Null);
+    obj.properties.insert(
         "fullscreenElement".into(),
         Property::accessor(Some(native_fn("fullscreenElement", super::media::fullscreen::current)), None),
     );

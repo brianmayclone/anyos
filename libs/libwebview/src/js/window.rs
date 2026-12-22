@@ -885,6 +885,8 @@ pub fn make_window(
     if let Some(ref proto_rc) = element_proto {
         let proto_val = JsValue::Object(proto_rc.clone());
         super::element::populate_element_prototype(&proto_val);
+        proto_val.set_property("requestFullscreen".into(),
+            native_fn("requestFullscreen", super::media::fullscreen::enter));
     }
     let html_element_ctor =
         make_native_constructor(vm, "HTMLElement", super::element::components::html_constructor, element_proto.clone());
@@ -1347,8 +1349,6 @@ fn install_html_element_constructor(
                     super::element::install_reflected_accessors_value(&proto_val, &["src"]);
                 }
                 "HTMLVideoElement" => {
-                    proto_val.set_property("requestFullscreen".into(),
-                        native_fn("requestFullscreen", super::media::fullscreen::enter));
                     super::element::install_reflected_accessors_value(&proto_val, &["poster"]);
                     if let JsValue::Object(o) = &proto_val {
                         for (key, getter) in [
