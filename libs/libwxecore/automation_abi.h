@@ -66,6 +66,9 @@ static inline int wxe_abi_method_valid_for(const WxeMethod *m, int local) {
     for (unsigned i = 0; i < WXE_ABI_MAX_ARGS; ++i) {
         const WxeParam *p = &m->args[i];
         if (i < m->count) {
+            // Only the broker has a copy-in/copy-out codec for LONG*.
+            if (!local && p->vt == 3 && p->flags == 3 && p->pointers == 1 && p->words == 1)
+                continue;
             if (local && m->args[0].vt == 72) {
                 if (i < 2) {
                     if (p->vt != 72 || p->flags != 1 || p->pointers != 1 || p->words != 1) return 0;

@@ -118,6 +118,10 @@ static uint32_t wxe_wire_encode(const WxeMethod *m, const uintptr_t *values,
         const WxeParam *p = &m->args[i];
         if (!(p->flags & (reply ? 2 : 1))) continue;
         uintptr_t value = values[i];
+        // Requests carry the caller's initial LONG. Replies already contain
+        // the updated value in the server's private output cell.
+        if (!reply && p->vt == 3 && p->flags == 3)
+            value = wxe_wire_get((const uint8_t *)value, 4);
         if (p->vt == 29 && value) return WXE_WIRE_TYPE;
         unsigned n = wxe_wire_width(p->vt);
         if (limit - pos < n) return WXE_WIRE_SHORT;

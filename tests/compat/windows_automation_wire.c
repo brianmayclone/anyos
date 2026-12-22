@@ -155,6 +155,42 @@ static int bounds(void) {
     return 0;
 }
 
+static int inout_long(void) {
+    WxeMethod m = {20, 26, 1, 4, 4, {
+        {3,1,0,1}, {3,1,0,1}, {8,2,1,1}, {3,3,1,1}
+    }};
+    CHECK(!wxe_abi_method_valid_for(&m, 1));
+    uint16_t *out = NULL;
+    uint32_t count = 0x80000005, hr, len = sizeof(bytes);
+    uint32_t args[] = {7, 8, (uint32_t)&out, 0};
+    CHECK(wxe_wire_encode_request(&m, args, bytes, &len) == WXE_WIRE_POINTER);
+    args[3] = args[2];
+    CHECK(wxe_wire_encode_request(&m, args, bytes, &len) == WXE_WIRE_INVALID);
+    args[3] = (uint32_t)&count;
+    CHECK(!wxe_wire_encode_request(&m, args, bytes, &len));
+    CHECK(len == 32 && wxe_wire_get(bytes + 28, 4) == count);
+    WxeDecodedArgs d;
+    CHECK(!wxe_wire_decode_request(&m, bytes, len, &d));
+    CHECK(d.args[3] != args[3] && *(uint32_t *)d.args[3] == count);
+    CHECK(!*(uint16_t **)d.args[2]);
+    *(uint16_t **)d.args[2] = SysAllocStringByteLen("a\0b", 3);
+    *(uint32_t *)d.args[3] = 3;
+    len = sizeof(bytes);
+    CHECK(!wxe_wire_encode_reply(&m, &d, 0x80004005, bytes, &len));
+    CHECK(!wxe_wire_decode_reply(&m, bytes, len, args, &hr) && hr == 0x80004005);
+    CHECK(!out && count == 0x80000005);
+    len = sizeof(bytes);
+    CHECK(!wxe_wire_encode_reply(&m, &d, 0, bytes, &len));
+    wxe_wire_free(&d);
+    CHECK(wxe_wire_decode_reply(&m, bytes, len - 1, args, &hr) == WXE_WIRE_INVALID);
+    CHECK(!out && count == 0x80000005 && !allocations);
+    CHECK(!wxe_wire_decode_reply(&m, bytes, len, args, &hr) && !hr);
+    CHECK(count == 3 && SysStringByteLen(out) == 3 && ((char *)out)[2] == 'b');
+    SysFreeString(out);
+    CHECK(!allocations);
+    return 0;
+}
+
 static int service_contract(void) {
     static unsigned char blob[144] = {
         'W','X','L',2,1, [20]=6,3,
@@ -178,6 +214,7 @@ static int service_contract(void) {
 
 int main(void) {
     int result = roundtrip();
+    if (!result) result = inout_long();
     if (!result) result = service_contract();
     return result ? result : bounds();
 }

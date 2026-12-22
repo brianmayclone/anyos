@@ -127,6 +127,25 @@ mod typelib;
 
 #[test]
 #[ignore = "set WXE_IDRIVER_EXE to the original InstallShield 11 driver"]
+fn installshield_msi_server() {
+    let image = std::fs::read(std::env::var("WXE_IDRIVER_EXE").unwrap()).unwrap();
+    let lib = typelib::resource(&image).unwrap();
+    let iid = [
+        0x77, 0xe6, 0x02, 0xa3, 0x0f, 0x93, 0x5f, 0x44,
+        0x95, 0x1c, 0xd1, 0x6c, 0x11, 0x9a, 0xe2, 0xc2,
+    ];
+    let info = sltg::lookup(lib, &iid).unwrap();
+    assert_eq!(info.name, "IMsiServer");
+    let bytes = encode(&iid, &info).unwrap();
+    assert_eq!(&bytes[20..22], &[31, 24]);
+    for (slot, index) in [(24, 1), (24, 2), (25, 1), (25, 2), (26, 3), (30, 2)] {
+        let pos = 24 + (slot - 7) * 40 + 8 + index * 4;
+        assert_eq!(&bytes[pos..pos + 4], &[3, 3, 1, 1]);
+    }
+}
+
+#[test]
+#[ignore = "set WXE_IDRIVER_EXE to the original InstallShield 11 driver"]
 fn installshield_window_interfaces() {
     let image = std::fs::read(std::env::var("WXE_IDRIVER_EXE").unwrap()).unwrap();
     let lib = typelib::resource(&image).unwrap();

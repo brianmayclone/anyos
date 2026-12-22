@@ -23,6 +23,9 @@ fn supported(p: &Param, format: Format) -> bool {
     }
     let local = format != Format::Broker;
     match p.vt {
+        // The broker copies a LONG into its own call frame and commits the
+        // updated value only after validating a successful reply.
+        3 if format == Format::Broker && p.flags == 3 => p.pointers == 1,
         // Only direct ITypeInfo::Invoke may handle writable Automation values.
         // Never expose these pointer shapes to either proxy transport.
         12 if format == Format::TypeInfo => p.pointers == 1 && matches!(p.flags, 3 | 10 | 17),
@@ -242,6 +245,17 @@ mod local_tests {
                 callconv: 4,
                 result: param(25, 0, 0),
             }],
+        }
+    }
+
+    #[test]
+    fn broker_inout_long_is_a_single_pointer() {
+        let t = shape(alloc::vec![param(8, 1, 2), param(3, 1, 3)]);
+        let bytes = encode(&IID, &t).unwrap();
+        assert_eq!(&bytes[HEADER + 8..HEADER + 16], &[8, 2, 1, 1, 3, 3, 1, 1]);
+        assert!(encode_local(&IID, &t).is_none());
+        for p in [param(3, 0, 3), param(3, 2, 3), param(8, 1, 3), param(2, 1, 3)] {
+            assert!(encode(&IID, &shape(alloc::vec![p])).is_none());
         }
     }
 
