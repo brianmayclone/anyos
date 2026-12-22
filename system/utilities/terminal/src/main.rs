@@ -2211,7 +2211,7 @@ fn restore_scrollback_into(buf: &mut TerminalBuffer, scrollback: &str) {
     let saved_fg = buf.current_fg;
     buf.current_fg = 0xFF606060; // dim gray for old output
 
-    buf.write_str("── Vorherige Sitzung ──\n");
+    buf.write_str(anyos_std::i18n::t("── Previous session ──\n"));
 
     // Only show last visible_rows lines
     let all_lines: Vec<&str> = scrollback.lines().collect();
@@ -3450,7 +3450,7 @@ impl TerminalApp {
 
         // Welcome message for new tabs
         session.buf.current_fg = self.active_profile.color_dim;
-        session.buf.write_str("New tab\n\n");
+        session.buf.write_str(anyos_std::i18n::t("New tab\n\n"));
         session.show_prompt();
 
         let tab = Tab {
@@ -4058,7 +4058,7 @@ impl Shell {
                     .unwrap_or(1);
                 if libshellcommon::shift_positional_args(count) != 0 {
                     buf.current_fg = COLOR_FG;
-                    buf.write_str("shift: can't shift that many\n");
+                    buf.write_str(anyos_std::i18n::t("shift: can't shift that many\n"));
                 }
             }
             "alias" => self.cmd_alias(args, buf),
@@ -4087,7 +4087,7 @@ impl Shell {
             "sh" | "source" | "." => {
                 if tokens.is_empty() {
                     buf.current_fg = COLOR_FG;
-                    buf.write_str("sh: missing script path\n");
+                    buf.write_str(anyos_std::i18n::t("sh: missing script path\n"));
                     return (true, None, None);
                 }
                 let script_path = tokens[0].clone();
@@ -4154,7 +4154,7 @@ impl Shell {
                     );
                 } else {
                     buf.current_fg = COLOR_FG;
-                    buf.write_str("fg: no current job\n");
+                    buf.write_str(anyos_std::i18n::t("fg: no current job\n"));
                 }
             }
             "bg" => {
@@ -4174,7 +4174,7 @@ impl Shell {
                     buf.write_str(&msg);
                 } else {
                     buf.current_fg = COLOR_FG;
-                    buf.write_str("bg: no stopped job\n");
+                    buf.write_str(anyos_std::i18n::t("bg: no stopped job\n"));
                 }
             }
             "profile" => cmd_profile(args, buf),
@@ -4188,7 +4188,7 @@ impl Shell {
             }
             "shutdown" | "poweroff" => {
                 buf.current_fg = COLOR_FG;
-                buf.write_str("Shutting down...\n");
+                buf.write_str(anyos_std::i18n::t("Shutting down...\n"));
                 process::shutdown();
             }
             _ => {
@@ -4224,7 +4224,7 @@ impl Shell {
                     if background {
                         buf.current_fg = COLOR_DIM;
                         buf.write_str(
-                            "[bg] script background not supported, running in foreground\n",
+                            anyos_std::i18n::t("[bg] script background not supported, running in foreground\n"),
                         );
                     }
                     return self.execute_shell_script(bg_cmd, &bg_tokens, buf);
@@ -4281,7 +4281,7 @@ impl Shell {
                     };
                     if tid == u32::MAX {
                         buf.current_fg = COLOR_FG;
-                        buf.write_str("Unknown command: ");
+                        buf.write_str(anyos_std::i18n::t("Unknown command: "));
                         buf.write_str(bg_cmd);
                         buf.write_str("\n");
                     } else {
@@ -4307,9 +4307,9 @@ impl Shell {
                     let tid = process::launch_app(&path, full_args);
                     if tid == u32::MAX {
                         buf.current_fg = COLOR_FG;
-                        buf.write_str("Unknown command: ");
+                        buf.write_str(anyos_std::i18n::t("Unknown command: "));
                         buf.write_str(bg_cmd);
-                        buf.write_str("\nType 'help' for available commands.\n");
+                        buf.write_str(anyos_std::i18n::t("\nType 'help' for available commands.\n"));
                     }
                 } else {
                     // Foreground: capture output via pipe, poll in main loop
@@ -4330,9 +4330,9 @@ impl Shell {
                         ipc::pipe_close(pipe_id);
                         ipc::pipe_close(stdin_pipe);
                         buf.current_fg = COLOR_FG;
-                        buf.write_str("Unknown command: ");
+                        buf.write_str(anyos_std::i18n::t("Unknown command: "));
                         buf.write_str(bg_cmd);
-                        buf.write_str("\nType 'help' for available commands.\n");
+                        buf.write_str(anyos_std::i18n::t("\nType 'help' for available commands.\n"));
                     } else {
                         // If there's input redirection, write file contents to stdin pipe
                         if let Some(ref data) = input_data {
@@ -4490,7 +4490,7 @@ impl Shell {
     ) -> (bool, Option<ForegroundProcess>, Option<String>) {
         if self.script_depth >= MAX_SCRIPT_DEPTH {
             buf.current_fg = COLOR_FG;
-            buf.write_str("sh: maximum script recursion depth reached\n");
+            buf.write_str(anyos_std::i18n::t("sh: maximum script recursion depth reached\n"));
             return (true, None, None);
         }
 
@@ -4534,7 +4534,7 @@ impl Shell {
             libshellcommon::ScriptControl::Exit => (false, None, None),
             libshellcommon::ScriptControl::Break | libshellcommon::ScriptControl::Continue => {
                 buf.current_fg = COLOR_FG;
-                buf.write_str("sh: break/continue outside loop\n");
+                buf.write_str(anyos_std::i18n::t("sh: break/continue outside loop\n"));
                 (true, None, None)
             }
             libshellcommon::ScriptControl::Return => (true, None, None),
@@ -4618,7 +4618,7 @@ impl Shell {
             }),
             Err(failed_cmd) => {
                 buf.current_fg = COLOR_FG;
-                buf.write_str(&format!("{}: command not found\n", failed_cmd));
+                buf.write_str(&anyos_std::i18n::tf("{}: command not found\n", &[&(failed_cmd)]));
                 None
             }
         }
@@ -4667,14 +4667,14 @@ impl Shell {
             let marker = if job.job_id == last_id { "+" } else { "-" };
             let (status, suffix) = if job.finished {
                 if job.exit_code == 0 {
-                    ("Fertig", "")
+                    (anyos_std::i18n::t("Done"), "")
                 } else {
-                    ("Beendet", "")
+                    (anyos_std::i18n::t("Exited"), "")
                 }
             } else if job.stopped {
-                ("Angehalten", "")
+                (anyos_std::i18n::t("Suspended"), "")
             } else {
-                ("Läuft", " &")
+                (anyos_std::i18n::t("Running"), " &")
             };
             let cmd_display = if job.command.is_empty() {
                 format!("TID {}", job.tid)
@@ -4693,54 +4693,54 @@ impl Shell {
 
     fn cmd_help(&self, buf: &mut TerminalBuffer) {
         buf.current_fg = COLOR_TITLE;
-        buf.write_str(".anyOS Terminal - Befehle:\n");
+        buf.write_str(anyos_std::i18n::t(".anyOS Terminal - Commands:\n"));
         buf.current_fg = COLOR_FG;
         buf.write_str("\n");
-        buf.write_str("  Eingebaut:\n");
-        buf.write_str("    help     Diese Hilfe\n");
-        buf.write_str("    echo     Text ausgeben\n");
-        buf.write_str("    clear    Bildschirm loeschen\n");
-        buf.write_str("    cd       Verzeichnis wechseln\n");
-        buf.write_str("    pwd      Aktuelles Verzeichnis\n");
-        buf.write_str("    set      Umgebungsvariable setzen\n");
-        buf.write_str("    export   Variable exportieren\n");
-        buf.write_str("    unset    Variable loeschen\n");
-        buf.write_str("    sh       Shell-Script ausfuehren\n");
-        buf.write_str("    true     Erfolgreichen Status liefern\n");
-        buf.write_str("    false    Fehlerstatus liefern\n");
-        buf.write_str("    alias    Alias definieren/auflisten\n");
-        buf.write_str("    eval     Argumente ausfuehren\n");
-        buf.write_str("    uname    Systemidentifikation\n");
-        buf.write_str("    profile  Profile verwalten\n");
-        buf.write_str("    theme    Farbschema aendern\n");
-        buf.write_str("    opacity  Transparenz einstellen (0-100)\n");
-        buf.write_str("    jobs     Hintergrund-Jobs auflisten\n");
-        buf.write_str("    fg       Job in Vordergrund bringen\n");
-        buf.write_str("    bg       Gestoppten Job fortsetzen\n");
-        buf.write_str("    exit     Terminal beenden\n");
+        buf.write_str(anyos_std::i18n::t("  Built in:\n"));
+        buf.write_str(anyos_std::i18n::t("    help     This help\n"));
+        buf.write_str(anyos_std::i18n::t("    echo     Print text\n"));
+        buf.write_str(anyos_std::i18n::t("    clear    Clear the screen\n"));
+        buf.write_str(anyos_std::i18n::t("    cd       Change directory\n"));
+        buf.write_str(anyos_std::i18n::t("    pwd      Current directory\n"));
+        buf.write_str(anyos_std::i18n::t("    set      Set an environment variable\n"));
+        buf.write_str(anyos_std::i18n::t("    export   Export a variable\n"));
+        buf.write_str(anyos_std::i18n::t("    unset    Remove a variable\n"));
+        buf.write_str(anyos_std::i18n::t("    sh       Run a shell script\n"));
+        buf.write_str(anyos_std::i18n::t("    true     Return success\n"));
+        buf.write_str(anyos_std::i18n::t("    false    Return failure\n"));
+        buf.write_str(anyos_std::i18n::t("    alias    Define or list aliases\n"));
+        buf.write_str(anyos_std::i18n::t("    eval     Run the arguments\n"));
+        buf.write_str(anyos_std::i18n::t("    uname    System identification\n"));
+        buf.write_str(anyos_std::i18n::t("    profile  Manage profiles\n"));
+        buf.write_str(anyos_std::i18n::t("    theme    Change the colour scheme\n"));
+        buf.write_str(anyos_std::i18n::t("    opacity  Set the opacity (0-100)\n"));
+        buf.write_str(anyos_std::i18n::t("    jobs     List background jobs\n"));
+        buf.write_str(anyos_std::i18n::t("    fg       Bring a job to the foreground\n"));
+        buf.write_str(anyos_std::i18n::t("    bg       Resume a stopped job\n"));
+        buf.write_str(anyos_std::i18n::t("    exit     Quit the terminal\n"));
         buf.write_str("\n");
-        buf.write_str("  Shortcuts:\n");
-        buf.write_str("    Ctrl+Z        Prozess anhalten\n");
-        buf.write_str("    Ctrl+Shift+W  Tab schliessen\n");
-        buf.write_str("    Ctrl+Shift+R  Tab umbenennen\n");
-        buf.write_str("    Ctrl+Shift+F  Suchen\n");
-        buf.write_str("    Ctrl+R        Verlauf durchsuchen\n");
-        buf.write_str("    Ctrl+Tab      Naechster Tab\n");
-        buf.write_str("    Ctrl+Shift+O  Horizontal teilen\n");
-        buf.write_str("    Ctrl+Shift+E  Vertikal teilen\n");
-        buf.write_str("    Ctrl+Shift+X  Pane schliessen\n");
-        buf.write_str("    Ctrl+Plus     Schrift vergroessern\n");
-        buf.write_str("    Ctrl+Minus    Schrift verkleinern\n");
-        buf.write_str("    Ctrl+0        Schrift zuruecksetzen\n");
-        buf.write_str("    PageUp/Down   Scrollback navigieren\n");
-        buf.write_str("    Alt+Klick     Datei oeffnen\n");
-        buf.write_str("    Ctrl+,        Einstellungen\n");
-        buf.write_str("    Ctrl+Klick    URL oeffnen\n");
-        buf.write_str("    Doppelklick   Tab umbenennen\n");
+        buf.write_str(anyos_std::i18n::t("  Shortcuts:\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Z        Suspend the process\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+W  Close tab\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+R  Rename tab\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+F  Find\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+R        Search the history\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Tab      Next tab\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+O  Split horizontally\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+E  Split vertically\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+X  Close pane\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Plus     Larger text\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Minus    Smaller text\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+0        Reset text size\n"));
+        buf.write_str(anyos_std::i18n::t("    PageUp/Down   Scroll back\n"));
+        buf.write_str(anyos_std::i18n::t("    Alt+Click     Open file\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+,        Settings\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Click    Open URL\n"));
+        buf.write_str(anyos_std::i18n::t("    Double-click  Rename tab\n"));
         buf.write_str("\n");
-        buf.write_str("  Tip: & fuer Hintergrundprozesse\n");
-        buf.write_str("  Tip: | fuer Pipes: ls | cat\n");
-        buf.write_str("  Tip: > fuer Redirect: echo hello > file\n");
+        buf.write_str(anyos_std::i18n::t("  Tip: & runs a command in the background\n"));
+        buf.write_str(anyos_std::i18n::t("  Tip: | connects commands: ls | cat\n"));
+        buf.write_str(anyos_std::i18n::t("  Tip: > writes to a file: echo hello > file\n"));
     }
 
     fn cmd_alias(&mut self, args: &str, buf: &mut TerminalBuffer) {
@@ -4749,7 +4749,7 @@ impl Shell {
             // List all aliases
             buf.current_fg = COLOR_FG;
             if self.aliases.is_empty() {
-                buf.write_str("No aliases defined.\n");
+                buf.write_str(anyos_std::i18n::t("No aliases defined.\n"));
             } else {
                 for (name, val) in &self.aliases {
                     buf.write_str("alias ");
@@ -4773,7 +4773,7 @@ impl Shell {
             }
             if name.is_empty() {
                 buf.current_fg = COLOR_FG;
-                buf.write_str("alias: invalid name\n");
+                buf.write_str(anyos_std::i18n::t("alias: invalid name\n"));
                 return;
             }
             // Update existing or add new
@@ -4795,7 +4795,7 @@ impl Shell {
                 buf.current_fg = COLOR_FG;
                 buf.write_str("alias: '");
                 buf.write_str(args);
-                buf.write_str("' not found\n");
+                buf.write_str(anyos_std::i18n::t("' not found\n"));
             }
         }
     }
@@ -4818,7 +4818,7 @@ impl Shell {
             buf.current_fg = COLOR_FG;
             buf.write_str("unalias: '");
             buf.write_str(name);
-            buf.write_str("' not found\n");
+            buf.write_str(anyos_std::i18n::t("' not found\n"));
         }
     }
 
@@ -4852,7 +4852,7 @@ impl Shell {
             let value = &args[eq_pos + 1..];
             if key.is_empty() {
                 buf.current_fg = COLOR_FG;
-                buf.write_str("set: invalid variable name\n");
+                buf.write_str(anyos_std::i18n::t("set: invalid variable name\n"));
                 return;
             }
             anyos_std::env::set(key, value);
@@ -4870,7 +4870,7 @@ impl Shell {
             } else {
                 buf.write_str("set: '");
                 buf.write_str(args);
-                buf.write_str("' not set\n");
+                buf.write_str(anyos_std::i18n::t("' not set\n"));
             }
         }
     }
@@ -4922,7 +4922,7 @@ impl Shell {
         let key = args.trim();
         if key.is_empty() {
             buf.current_fg = COLOR_FG;
-            buf.write_str("Usage: unset VARIABLE\n");
+            buf.write_str(anyos_std::i18n::t("Usage: unset VARIABLE\n"));
             return;
         }
         anyos_std::env::unset(key);
@@ -4967,7 +4967,7 @@ impl Shell {
             buf.current_fg = COLOR_FG;
             buf.write_str("cd: ");
             buf.write_str(&new_path);
-            buf.write_str(": No such directory\n");
+            buf.write_str(anyos_std::i18n::t(": No such directory\n"));
             return;
         }
         // stat_buf[0] = type: 0=regular file, 1=directory
@@ -5016,11 +5016,11 @@ impl Shell {
                 let home = format!("/Users/{}", username);
                 anyos_std::env::set("HOME", &home);
             }
-            buf.write_str("Switched to user '");
+            buf.write_str(anyos_std::i18n::t("Switched to user '"));
             buf.write_str(username);
             buf.write_str("'.\n");
         } else {
-            buf.write_str("su: authentication failed for '");
+            buf.write_str(anyos_std::i18n::t("su: authentication failed for '"));
             buf.write_str(username);
             buf.write_str("'\n");
         }
@@ -5079,7 +5079,7 @@ impl<'a> libshellcommon::ScriptExecutor for TerminalScriptExecutor<'a> {
             let status = libshellcommon::shift_positional_args(count);
             if status != 0 {
                 self.buf.current_fg = COLOR_FG;
-                self.buf.write_str("shift: can't shift that many\n");
+                self.buf.write_str(anyos_std::i18n::t("shift: can't shift that many\n"));
             }
             return libshellcommon::ScriptExecResult {
                 status,
@@ -5235,7 +5235,7 @@ fn cmd_theme(args: &str, buf: &mut TerminalBuffer) {
     let a = app();
     if name.is_empty() || name == "list" {
         buf.current_fg = a.active_profile.color_title;
-        buf.write_str("Verfuegbare Themes:\n");
+        buf.write_str(anyos_std::i18n::t("Available themes:\n"));
         buf.current_fg = a.active_profile.color_fg;
         for theme in THEMES {
             buf.write_str("  ");
@@ -5247,7 +5247,7 @@ fn cmd_theme(args: &str, buf: &mut TerminalBuffer) {
             buf.write_str(theme.name);
             buf.write_char('\n');
         }
-        buf.write_str("\nUsage: theme <name>\n");
+        buf.write_str(anyos_std::i18n::t("\nUsage: theme <name>\n"));
         return;
     }
     // Find theme (case-insensitive)
@@ -5286,9 +5286,9 @@ fn cmd_theme(args: &str, buf: &mut TerminalBuffer) {
         redraw();
     } else {
         buf.current_fg = a.active_profile.color_fg;
-        buf.write_str("Unbekanntes Theme: ");
+        buf.write_str(anyos_std::i18n::t("Unknown theme: "));
         buf.write_str(name);
-        buf.write_str("\nVerwende 'theme list' fuer eine Liste.\n");
+        buf.write_str(anyos_std::i18n::t("\nUse 'theme list' for a list.\n"));
     }
 }
 
@@ -5299,7 +5299,7 @@ fn cmd_opacity(args: &str, buf: &mut TerminalBuffer) {
         buf.current_fg = a.active_profile.color_fg;
         let pct = (a.bg_alpha as u32 * 100) / 255;
         buf.write_str(&format!("Opacity: {}% ({})\n", pct, a.bg_alpha));
-        buf.write_str("Usage: opacity <0-100>\n");
+        buf.write_str(anyos_std::i18n::t("Usage: opacity <0-100>\n"));
         return;
     }
     if let Ok(pct) = val.parse::<u32>() {
@@ -5311,7 +5311,7 @@ fn cmd_opacity(args: &str, buf: &mut TerminalBuffer) {
         redraw();
     } else {
         buf.current_fg = a.active_profile.color_fg;
-        buf.write_str("Usage: opacity <0-100>\n");
+        buf.write_str(anyos_std::i18n::t("Usage: opacity <0-100>\n"));
     }
 }
 
@@ -5334,7 +5334,7 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
 
     if args.is_empty() || args == "list" {
         buf.current_fg = prof.color_title;
-        buf.write_str("Terminal Profile:\n");
+        buf.write_str(anyos_std::i18n::t("Terminal profiles:\n"));
         buf.current_fg = prof.color_fg;
         for p in a.profiles.iter() {
             buf.write_str("  ");
@@ -5346,12 +5346,12 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
             buf.write_str(&p.name);
             let mut info = String::new();
             if p.is_default {
-                info.push_str(" (Standard)");
+                info.push_str(anyos_std::i18n::t(" (default)"));
             }
             if !p.saved_tabs.is_empty() {
                 let tab_count = p.saved_tabs.len();
                 let pane_count: usize = p.saved_tabs.iter().map(|t| count_panes(&t.layout)).sum();
-                info.push_str(&format!(" [{} Tabs, {} Panes]", tab_count, pane_count));
+                info.push_str(&anyos_std::i18n::tf(" [{} tabs, {} panes]", &[&(tab_count), &(pane_count)]));
             }
             if !info.is_empty() {
                 buf.current_fg = prof.color_dim;
@@ -5362,13 +5362,13 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
         }
         buf.write_str("\n");
         buf.current_fg = prof.color_dim;
-        buf.write_str("Befehle:\n");
-        buf.write_str("  profile save [name]      Aktuelles Layout speichern\n");
-        buf.write_str("  profile use <name>       Profil laden (stellt Tabs wieder her)\n");
-        buf.write_str("  profile new <name>       Neues Profil erstellen\n");
-        buf.write_str("  profile delete <name>    Profil loeschen\n");
-        buf.write_str("  profile default <name>   Standardprofil setzen\n");
-        buf.write_str("  profile set [key] [val]  Einstellung aendern\n");
+        buf.write_str(anyos_std::i18n::t("Commands:\n"));
+        buf.write_str(anyos_std::i18n::t("  profile save [name]      Save the current layout\n"));
+        buf.write_str(anyos_std::i18n::t("  profile use <name>       Load a profile (restores tabs)\n"));
+        buf.write_str(anyos_std::i18n::t("  profile new <name>       Create a profile\n"));
+        buf.write_str(anyos_std::i18n::t("  profile delete <name>    Delete a profile\n"));
+        buf.write_str(anyos_std::i18n::t("  profile default <name>   Set the default profile\n"));
+        buf.write_str(anyos_std::i18n::t("  profile set [key] [val]  Change a setting\n"));
         buf.current_fg = prof.color_fg;
         return;
     }
@@ -5381,7 +5381,7 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
         "use" => {
             if rest.is_empty() {
                 buf.current_fg = prof.color_fg;
-                buf.write_str("Usage: profile use <name>\n");
+                buf.write_str(anyos_std::i18n::t("Usage: profile use <name>\n"));
                 return;
             }
             let a = app();
@@ -5401,19 +5401,16 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
                     update_tab_labels();
                 }
                 buf.current_fg = a.active_profile.color_fg;
-                buf.write_str("Profil geladen: ");
+                buf.write_str(anyos_std::i18n::t("Profile loaded: "));
                 buf.write_str(rest);
                 if !profile.saved_tabs.is_empty() {
-                    buf.write_str(&format!(
-                        " ({} Tabs wiederhergestellt)",
-                        profile.saved_tabs.len()
-                    ));
+                    buf.write_str(&anyos_std::i18n::tf(" ({} tabs restored)", &[&(profile.saved_tabs.len())]));
                 }
                 buf.write_char('\n');
                 redraw();
             } else {
                 buf.current_fg = prof.color_fg;
-                buf.write_str("Profil nicht gefunden: ");
+                buf.write_str(anyos_std::i18n::t("Profile not found: "));
                 buf.write_str(rest);
                 buf.write_char('\n');
             }
@@ -5442,29 +5439,25 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
             }
             save_profiles(&a.profiles);
             buf.current_fg = a.active_profile.color_fg;
-            buf.write_str("Profil gespeichert: ");
+            buf.write_str(anyos_std::i18n::t("Profile saved: "));
             buf.write_str(name);
-            buf.write_str(&format!(
-                " ({} Tabs, {} Panes)",
-                a.active_profile.saved_tabs.len(),
-                a.active_profile
+            buf.write_str(&anyos_std::i18n::tf(" ({} tabs, {} panes)", &[&(a.active_profile.saved_tabs.len()), &(a.active_profile
                     .saved_tabs
                     .iter()
                     .map(|t| count_panes(&t.layout))
-                    .sum::<usize>()
-            ));
+                    .sum::<usize>())]));
             buf.write_char('\n');
         }
         "new" => {
             if rest.is_empty() {
                 buf.current_fg = prof.color_fg;
-                buf.write_str("Usage: profile new <name>\n");
+                buf.write_str(anyos_std::i18n::t("Usage: profile new <name>\n"));
                 return;
             }
             let a = app();
             if a.profiles.iter().any(|p| p.name == rest) {
                 buf.current_fg = a.active_profile.color_fg;
-                buf.write_str("Profil existiert bereits: ");
+                buf.write_str(anyos_std::i18n::t("Profile already exists: "));
                 buf.write_str(rest);
                 buf.write_char('\n');
                 return;
@@ -5478,7 +5471,7 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
             a.active_profile = new_p;
             save_profiles(&a.profiles);
             buf.current_fg = a.active_profile.color_fg;
-            buf.write_str("Profil erstellt: ");
+            buf.write_str(anyos_std::i18n::t("Profile created: "));
             buf.write_str(rest);
             buf.write_char('\n');
             redraw();
@@ -5486,13 +5479,13 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
         "delete" => {
             if rest.is_empty() {
                 buf.current_fg = prof.color_fg;
-                buf.write_str("Usage: profile delete <name>\n");
+                buf.write_str(anyos_std::i18n::t("Usage: profile delete <name>\n"));
                 return;
             }
             let a = app();
             if a.profiles.len() <= 1 {
                 buf.current_fg = a.active_profile.color_fg;
-                buf.write_str("Letztes Profil kann nicht geloescht werden.\n");
+                buf.write_str(anyos_std::i18n::t("The last profile cannot be deleted.\n"));
                 return;
             }
             if let Some(pos) = a.profiles.iter().position(|p| p.name == rest) {
@@ -5503,12 +5496,12 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
                 }
                 save_profiles(&a.profiles);
                 buf.current_fg = a.active_profile.color_fg;
-                buf.write_str("Profil geloescht: ");
+                buf.write_str(anyos_std::i18n::t("Profile deleted: "));
                 buf.write_str(rest);
                 buf.write_char('\n');
             } else {
                 buf.current_fg = prof.color_fg;
-                buf.write_str("Profil nicht gefunden: ");
+                buf.write_str(anyos_std::i18n::t("Profile not found: "));
                 buf.write_str(rest);
                 buf.write_char('\n');
             }
@@ -5516,7 +5509,7 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
         "default" => {
             if rest.is_empty() {
                 buf.current_fg = prof.color_fg;
-                buf.write_str("Usage: profile default <name>\n");
+                buf.write_str(anyos_std::i18n::t("Usage: profile default <name>\n"));
                 return;
             }
             let a = app();
@@ -5530,12 +5523,12 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
             if found {
                 save_profiles(&a.profiles);
                 buf.current_fg = a.active_profile.color_fg;
-                buf.write_str("Standardprofil: ");
+                buf.write_str(anyos_std::i18n::t("Default profile: "));
                 buf.write_str(rest);
                 buf.write_char('\n');
             } else {
                 buf.current_fg = prof.color_fg;
-                buf.write_str("Profil nicht gefunden: ");
+                buf.write_str(anyos_std::i18n::t("Profile not found: "));
                 buf.write_str(rest);
                 buf.write_char('\n');
             }
@@ -5548,7 +5541,7 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
                 let a = app();
                 let p = &a.active_profile;
                 buf.current_fg = p.color_title;
-                buf.write_str("Aktuelle Einstellungen:\n");
+                buf.write_str(anyos_std::i18n::t("Current settings:\n"));
                 buf.current_fg = p.color_fg;
                 buf.write_str(&format!("  color_bg       {:08X}\n", p.color_bg));
                 buf.write_str(&format!("  color_fg       {:08X}\n", p.color_fg));
@@ -5563,7 +5556,7 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
                 buf.write_str(&format!("  tabs           {}\n", p.saved_tabs.len()));
                 buf.write_str("\n");
                 buf.current_fg = p.color_dim;
-                buf.write_str("Usage: profile set <key> <value>\n");
+                buf.write_str(anyos_std::i18n::t("Usage: profile set <key> <value>\n"));
                 buf.current_fg = p.color_fg;
                 return;
             }
@@ -5622,7 +5615,7 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
                 }
                 _ => {
                     buf.current_fg = p.color_fg;
-                    buf.write_str("Unbekannte Einstellung: ");
+                    buf.write_str(anyos_std::i18n::t("Unknown setting: "));
                     buf.write_str(key);
                     buf.write_char('\n');
                     return;
@@ -5638,9 +5631,9 @@ fn cmd_profile(args: &str, buf: &mut TerminalBuffer) {
         }
         _ => {
             buf.current_fg = prof.color_fg;
-            buf.write_str("Unbekannter Befehl: ");
+            buf.write_str(anyos_std::i18n::t(anyos_std::i18n::t("Unknown command: ")));
             buf.write_str(subcmd);
-            buf.write_str("\nUsage: profile <list|use|save|new|delete|default|set>\n");
+            buf.write_str(anyos_std::i18n::t("\nUsage: profile <list|use|save|new|delete|default|set>\n"));
         }
     }
 }
@@ -6241,16 +6234,11 @@ fn render_to_canvas(app: &TerminalApp, canvas: &anyui::Canvas) {
             bar_h,
             0xE0333333,
         );
-        let label = format!(
-            "Suche: {}  ({}/{})",
-            app.search.query,
-            if app.search.matches.is_empty() {
+        let label = anyos_std::i18n::tf("Find: {}  ({}/{})", &[&(app.search.query), &(if app.search.matches.is_empty() {
                 0
             } else {
                 app.search.current_match + 1
-            },
-            app.search.matches.len()
-        );
+            }), &(app.search.matches.len())]);
         canvas.draw_text(
             4,
             bar_y as i32 + 2,
@@ -6436,7 +6424,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
 
         if exit_code != 0 && exit_code != u32::MAX {
             sess.buf.current_fg = COLOR_DIM;
-            let msg = format!("Process exited with code {}\n", exit_code);
+            let msg = anyos_std::i18n::tf("Process exited with code {}\n", &[&(exit_code)]);
             sess.buf.write_str(&msg);
         }
 
@@ -6464,7 +6452,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
 
         // Notify when command finishes (only when window is in background)
         if !focused {
-            anyui::show_notification("Terminal", "Befehl abgeschlossen", None, 3000);
+            anyui::show_notification("Terminal", anyos_std::i18n::t("Command finished"), None, 3000);
         }
     }
 }
@@ -6615,7 +6603,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                             ipc::pipe_close(pipe_id);
                             ipc::pipe_close(stdin_pipe);
                             sess.buf.current_fg = COLOR_FG;
-                            sess.buf.write_str("Unknown command: ");
+                            sess.buf.write_str(anyos_std::i18n::t("Unknown command: "));
                             sess.buf.write_str(prog);
                             sess.buf.write_char('\n');
                             sess.show_prompt();
@@ -7075,7 +7063,7 @@ fn show_rename_tab_dialog(win_id: u32) {
     let current_title = a.tabs[a.active_tab].title.clone();
 
     let dlg = anyui::Window::new_with_flags(
-        "Tab umbenennen",
+        anyos_std::i18n::t("Rename Tab"),
         -1,
         -1,
         320,
@@ -7084,7 +7072,7 @@ fn show_rename_tab_dialog(win_id: u32) {
     );
     dlg.set_modal(&window_from_id(win_id));
 
-    let label = anyui::Label::new("Neuer Tab-Name:");
+    let label = anyui::Label::new(anyos_std::i18n::t("New tab name:"));
     label.set_position(10, 10);
     label.set_size(300, 20);
     dlg.add(&label);
@@ -7101,7 +7089,7 @@ fn show_rename_tab_dialog(win_id: u32) {
     btn_ok.set_size(80, 28);
     dlg.add(&btn_ok);
 
-    let btn_cancel = anyui::Button::new("Abbrechen");
+    let btn_cancel = anyui::Button::new(anyos_std::i18n::t("Cancel"));
     btn_cancel.set_position(230, 76);
     btn_cancel.set_size(80, 28);
     dlg.add(&btn_cancel);
@@ -7235,7 +7223,7 @@ fn open_settings_dialog(win_id: u32) {
     let dlg_h = 480;
 
     let dlg = anyui::Window::new_with_flags(
-        "Einstellungen",
+        anyos_std::i18n::t("Settings"),
         -1,
         -1,
         dlg_w,
@@ -7246,7 +7234,7 @@ fn open_settings_dialog(win_id: u32) {
     let dlg_id = dlg.id();
 
     // ── Tab selector (top) ──
-    let tabs = anyui::SegmentedControl::new("Allgemein|Themes|Profile|Aliase|Umgebung");
+    let tabs = anyui::SegmentedControl::new(anyos_std::i18n::t("General|Themes|Profiles|Aliases|Environment"));
     tabs.set_dock(anyui::DOCK_TOP);
     tabs.set_size(dlg_w, 32);
     dlg.add(&tabs);
@@ -7276,7 +7264,7 @@ fn open_settings_dialog(win_id: u32) {
     let field_w = 200u32;
 
     // Font size
-    let lbl_font = anyui::Label::new("Schriftgroesse:");
+    let lbl_font = anyui::Label::new(anyos_std::i18n::t("Text size:"));
     lbl_font.set_position(16, y);
     lbl_font.set_size(lbl_w, 24);
     p_general.add(&lbl_font);
@@ -7295,7 +7283,7 @@ fn open_settings_dialog(win_id: u32) {
     y += 36;
 
     // Opacity
-    let lbl_opacity = anyui::Label::new("Transparenz:");
+    let lbl_opacity = anyui::Label::new(anyos_std::i18n::t("Opacity:"));
     lbl_opacity.set_position(16, y);
     lbl_opacity.set_size(lbl_w, 24);
     p_general.add(&lbl_opacity);
@@ -7318,7 +7306,7 @@ fn open_settings_dialog(win_id: u32) {
     y += 36;
 
     // Scrollback
-    let lbl_scroll = anyui::Label::new("Scrollback:");
+    let lbl_scroll = anyui::Label::new(anyos_std::i18n::t("Scrollback:"));
     lbl_scroll.set_position(16, y);
     lbl_scroll.set_size(lbl_w, 24);
     p_general.add(&lbl_scroll);
@@ -7329,7 +7317,7 @@ fn open_settings_dialog(win_id: u32) {
     tf_scroll.set_text(&format!("{}", a.active_profile.scrollback));
     p_general.add(&tf_scroll);
 
-    let lbl_scroll_hint = anyui::Label::new("Zeilen");
+    let lbl_scroll_hint = anyui::Label::new(anyos_std::i18n::t("Lines"));
     lbl_scroll_hint.set_position(16 + lbl_w as i32 + 110, y + 2);
     lbl_scroll_hint.set_size(60, 20);
     lbl_scroll_hint.set_text_color(0xFF888888);
@@ -7337,7 +7325,7 @@ fn open_settings_dialog(win_id: u32) {
     y += 36;
 
     // Cursor blink
-    let lbl_blink = anyui::Label::new("Cursor-Blinken:");
+    let lbl_blink = anyui::Label::new(anyos_std::i18n::t("Cursor blink:"));
     lbl_blink.set_position(16, y);
     lbl_blink.set_size(lbl_w, 24);
     p_general.add(&lbl_blink);
@@ -7348,7 +7336,7 @@ fn open_settings_dialog(win_id: u32) {
     tf_blink.set_text(&format!("{}", a.active_profile.cursor_blink_ms));
     p_general.add(&tf_blink);
 
-    let lbl_blink_hint = anyui::Label::new("ms (0=aus)");
+    let lbl_blink_hint = anyui::Label::new(anyos_std::i18n::t("ms (0 = off)"));
     lbl_blink_hint.set_position(16 + lbl_w as i32 + 90, y + 2);
     lbl_blink_hint.set_size(100, 20);
     lbl_blink_hint.set_text_color(0xFF888888);
@@ -7356,7 +7344,7 @@ fn open_settings_dialog(win_id: u32) {
     y += 36;
 
     // Window size
-    let lbl_win = anyui::Label::new("Fenstergroesse:");
+    let lbl_win = anyui::Label::new(anyos_std::i18n::t("Window size:"));
     lbl_win.set_position(16, y);
     lbl_win.set_size(lbl_w, 24);
     p_general.add(&lbl_win);
@@ -7381,12 +7369,12 @@ fn open_settings_dialog(win_id: u32) {
 
     // Color fields
     let color_fields = [
-        ("Hintergrund:", a.active_profile.color_bg),
-        ("Vordergrund:", a.active_profile.color_fg),
-        ("Prompt:", a.active_profile.color_prompt),
-        ("Titel:", a.active_profile.color_title),
-        ("Auswahl Hgr:", a.active_profile.color_select_bg),
-        ("Auswahl Text:", a.active_profile.color_select_fg),
+        (anyos_std::i18n::t("Background:"), a.active_profile.color_bg),
+        (anyos_std::i18n::t("Foreground:"), a.active_profile.color_fg),
+        (anyos_std::i18n::t("Prompt:"), a.active_profile.color_prompt),
+        (anyos_std::i18n::t("Title:"), a.active_profile.color_title),
+        (anyos_std::i18n::t("Selection:"), a.active_profile.color_select_bg),
+        (anyos_std::i18n::t("Selected text:"), a.active_profile.color_select_fg),
     ];
 
     let mut color_field_ids: Vec<u32> = Vec::new();
@@ -7421,7 +7409,7 @@ fn open_settings_dialog(win_id: u32) {
     p_themes.set_dock(anyui::DOCK_FILL);
     p_themes.set_padding(16, 16, 16, 16);
 
-    let lbl_theme = anyui::Label::new("Theme waehlen:");
+    let lbl_theme = anyui::Label::new(anyos_std::i18n::t("Choose a theme:"));
     lbl_theme.set_position(16, 12);
     lbl_theme.set_size(200, 24);
     p_themes.add(&lbl_theme);
@@ -7459,14 +7447,14 @@ fn open_settings_dialog(win_id: u32) {
     preview_lbl3.set_text_color(preview_theme.fg);
     preview_box.add(&preview_lbl3);
 
-    let preview_lbl4 = anyui::Label::new("-- Ausgewaehlter Text --");
+    let preview_lbl4 = anyui::Label::new(anyos_std::i18n::t("-- Selected text --"));
     preview_lbl4.set_position(12, 86);
     preview_lbl4.set_size(200, 20);
     preview_lbl4.set_text_color(preview_theme.select_fg);
     preview_lbl4.set_color(preview_theme.select_bg);
     preview_box.add(&preview_lbl4);
 
-    let preview_lbl5 = anyui::Label::new("Gedimmter Text");
+    let preview_lbl5 = anyui::Label::new(anyos_std::i18n::t("Dimmed text"));
     preview_lbl5.set_position(12, 116);
     preview_lbl5.set_size(200, 20);
     preview_lbl5.set_text_color(preview_theme.dim);
@@ -7502,7 +7490,7 @@ fn open_settings_dialog(win_id: u32) {
     p_profiles.set_dock(anyui::DOCK_FILL);
     p_profiles.set_padding(16, 16, 16, 16);
 
-    let lbl_prof = anyui::Label::new("Profile verwalten:");
+    let lbl_prof = anyui::Label::new(anyos_std::i18n::t("Manage profiles:"));
     lbl_prof.set_position(16, 12);
     lbl_prof.set_size(200, 24);
     p_profiles.add(&lbl_prof);
@@ -7521,28 +7509,28 @@ fn open_settings_dialog(win_id: u32) {
     }
     p_profiles.add(&dd_prof);
 
-    let btn_prof_use = anyui::Button::new("Laden");
+    let btn_prof_use = anyui::Button::new(anyos_std::i18n::t("Load"));
     btn_prof_use.set_position(16, 78);
     btn_prof_use.set_size(90, 28);
     p_profiles.add(&btn_prof_use);
 
-    let btn_prof_save = anyui::Button::new("Speichern");
+    let btn_prof_save = anyui::Button::new(anyos_std::i18n::t("Save"));
     btn_prof_save.set_position(116, 78);
     btn_prof_save.set_size(90, 28);
     p_profiles.add(&btn_prof_save);
 
-    let btn_prof_default = anyui::Button::new("Standard");
+    let btn_prof_default = anyui::Button::new(anyos_std::i18n::t("Default"));
     btn_prof_default.set_position(216, 78);
     btn_prof_default.set_size(90, 28);
     p_profiles.add(&btn_prof_default);
 
-    let btn_prof_delete = anyui::Button::new("Loeschen");
+    let btn_prof_delete = anyui::Button::new(anyos_std::i18n::t("Delete"));
     btn_prof_delete.set_position(316, 78);
     btn_prof_delete.set_size(90, 28);
     p_profiles.add(&btn_prof_delete);
 
     // New profile
-    let lbl_new_prof = anyui::Label::new("Neues Profil:");
+    let lbl_new_prof = anyui::Label::new(anyos_std::i18n::t("New profile:"));
     lbl_new_prof.set_position(16, 120);
     lbl_new_prof.set_size(100, 24);
     p_profiles.add(&lbl_new_prof);
@@ -7550,10 +7538,10 @@ fn open_settings_dialog(win_id: u32) {
     let tf_new_prof = anyui::TextField::new();
     tf_new_prof.set_position(120, 118);
     tf_new_prof.set_size(200, 28);
-    tf_new_prof.set_placeholder("Profilname");
+    tf_new_prof.set_placeholder(anyos_std::i18n::t("Profile name"));
     p_profiles.add(&tf_new_prof);
 
-    let btn_prof_new = anyui::Button::new("Erstellen");
+    let btn_prof_new = anyui::Button::new(anyos_std::i18n::t("Create"));
     btn_prof_new.set_position(330, 118);
     btn_prof_new.set_size(90, 28);
     p_profiles.add(&btn_prof_new);
@@ -7588,7 +7576,7 @@ fn open_settings_dialog(win_id: u32) {
                 update_tab_labels();
             }
             anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&format!("Profil geladen: {}", profile.name));
+                .set_text(&anyos_std::i18n::tf("Profile loaded: {}", &[&(profile.name)]));
             redraw();
         }
     });
@@ -7608,7 +7596,7 @@ fn open_settings_dialog(win_id: u32) {
             a.profiles[idx].name = name.clone();
             save_profiles(&a.profiles);
             anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&format!("Profil gespeichert: {}", name));
+                .set_text(&anyos_std::i18n::tf("Profile saved: {}", &[&(name)]));
         }
     });
 
@@ -7626,7 +7614,7 @@ fn open_settings_dialog(win_id: u32) {
             let items = build_profile_items(&a.profiles);
             anyui::Control::from_id(dd_prof_id).set_text(&items);
             anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&format!("Standardprofil: {}", name));
+                .set_text(&anyos_std::i18n::tf("Default profile: {}", &[&(name)]));
         }
     });
 
@@ -7635,7 +7623,7 @@ fn open_settings_dialog(win_id: u32) {
         let a = app();
         if a.profiles.len() <= 1 {
             anyui::Control::from_id(lbl_prof_status_id)
-                .set_text("Letztes Profil kann nicht geloescht werden.");
+                .set_text(anyos_std::i18n::t("The last profile cannot be deleted."));
             return;
         }
         let idx = anyui::Control::from_id(dd_prof_id).get_state() as usize;
@@ -7650,7 +7638,7 @@ fn open_settings_dialog(win_id: u32) {
             anyui::Control::from_id(dd_prof_id).set_text(&items);
             anyui::Control::from_id(dd_prof_id).set_state(0);
             anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&format!("Profil geloescht: {}", name));
+                .set_text(&anyos_std::i18n::tf("Profile deleted: {}", &[&(name)]));
             redraw();
         }
     });
@@ -7659,12 +7647,12 @@ fn open_settings_dialog(win_id: u32) {
     btn_prof_new.on_click(move |_| {
         let name = read_ctrl_text(tf_new_prof_id);
         if name.is_empty() {
-            anyui::Control::from_id(lbl_prof_status_id).set_text("Bitte einen Namen eingeben.");
+            anyui::Control::from_id(lbl_prof_status_id).set_text(anyos_std::i18n::t("Enter a name."));
             return;
         }
         let a = app();
         if a.profiles.iter().any(|p| p.name == name) {
-            anyui::Control::from_id(lbl_prof_status_id).set_text("Profil existiert bereits.");
+            anyui::Control::from_id(lbl_prof_status_id).set_text(anyos_std::i18n::t("Profile already exists."));
             return;
         }
         let mut new_p = Profile::default_profile();
@@ -7678,7 +7666,7 @@ fn open_settings_dialog(win_id: u32) {
         anyui::Control::from_id(dd_prof_id).set_text(&items);
         anyui::Control::from_id(dd_prof_id).set_state((a.profiles.len() - 1) as u32);
         anyui::Control::from_id(tf_new_prof_id).set_text("");
-        anyui::Control::from_id(lbl_prof_status_id).set_text(&format!("Profil erstellt: {}", name));
+        anyui::Control::from_id(lbl_prof_status_id).set_text(&anyos_std::i18n::tf("Profile created: {}", &[&(name)]));
         redraw();
     });
 
@@ -7691,7 +7679,7 @@ fn open_settings_dialog(win_id: u32) {
     p_aliases.set_dock(anyui::DOCK_FILL);
     p_aliases.set_padding(16, 16, 16, 16);
 
-    let lbl_alias = anyui::Label::new("Aliase verwalten:");
+    let lbl_alias = anyui::Label::new(anyos_std::i18n::t("Manage aliases:"));
     lbl_alias.set_position(16, 12);
     lbl_alias.set_size(200, 24);
     p_aliases.add(&lbl_alias);
@@ -7713,7 +7701,7 @@ fn open_settings_dialog(win_id: u32) {
     dd_alias.set_size(300, 28);
     p_aliases.add(&dd_alias);
 
-    let btn_alias_del = anyui::Button::new("Entfernen");
+    let btn_alias_del = anyui::Button::new(anyos_std::i18n::t("Remove"));
     btn_alias_del.set_position(326, 40);
     btn_alias_del.set_size(90, 28);
     p_aliases.add(&btn_alias_del);
@@ -7744,7 +7732,7 @@ fn open_settings_dialog(win_id: u32) {
     });
 
     // New alias
-    let lbl_new_alias = anyui::Label::new("Neuer Alias:");
+    let lbl_new_alias = anyui::Label::new(anyos_std::i18n::t("New alias:"));
     lbl_new_alias.set_position(16, 112);
     lbl_new_alias.set_size(100, 24);
     p_aliases.add(&lbl_new_alias);
@@ -7763,10 +7751,10 @@ fn open_settings_dialog(win_id: u32) {
     let tf_alias_val = anyui::TextField::new();
     tf_alias_val.set_position(180, 138);
     tf_alias_val.set_size(220, 28);
-    tf_alias_val.set_placeholder("Befehl");
+    tf_alias_val.set_placeholder(anyos_std::i18n::t("Command"));
     p_aliases.add(&tf_alias_val);
 
-    let btn_alias_add = anyui::Button::new("Hinzufuegen");
+    let btn_alias_add = anyui::Button::new(anyos_std::i18n::t("Add"));
     btn_alias_add.set_position(410, 138);
     btn_alias_add.set_size(100, 28);
     p_aliases.add(&btn_alias_add);
@@ -7786,7 +7774,7 @@ fn open_settings_dialog(win_id: u32) {
         let name = read_ctrl_text(tf_alias_name_id);
         let val = read_ctrl_text(tf_alias_val_id);
         if name.is_empty() || val.is_empty() {
-            anyui::Control::from_id(lbl_alias_status_id).set_text("Name und Befehl eingeben.");
+            anyui::Control::from_id(lbl_alias_status_id).set_text(anyos_std::i18n::t("Enter a name and a command."));
             return;
         }
         let a = app();
@@ -7805,7 +7793,7 @@ fn open_settings_dialog(win_id: u32) {
             anyui::Control::from_id(tf_alias_name_id).set_text("");
             anyui::Control::from_id(tf_alias_val_id).set_text("");
             anyui::Control::from_id(lbl_alias_status_id)
-                .set_text(&format!("Alias hinzugefuegt: {}={}", name, val));
+                .set_text(&anyos_std::i18n::tf("Alias added: {}", &[&(format!("{}={}", name, val))]));
         }
     });
 
@@ -7826,7 +7814,7 @@ fn open_settings_dialog(win_id: u32) {
                 anyui::Control::from_id(dd_alias_id).set_state(0);
                 anyui::Control::from_id(lbl_alias_val_id).set_text("");
                 anyui::Control::from_id(lbl_alias_status_id)
-                    .set_text(&format!("Alias entfernt: {}", name));
+                    .set_text(&anyos_std::i18n::tf("Alias removed: {}", &[&(name)]));
             }
         }
     });
@@ -7840,7 +7828,7 @@ fn open_settings_dialog(win_id: u32) {
     p_env.set_dock(anyui::DOCK_FILL);
     p_env.set_padding(16, 16, 16, 16);
 
-    let lbl_env = anyui::Label::new("Umgebungsvariablen:");
+    let lbl_env = anyui::Label::new(anyos_std::i18n::t("Environment variables:"));
     lbl_env.set_position(16, 12);
     lbl_env.set_size(200, 24);
     p_env.add(&lbl_env);
@@ -7855,7 +7843,7 @@ fn open_settings_dialog(win_id: u32) {
     dd_env.set_size(300, 28);
     p_env.add(&dd_env);
 
-    let btn_env_del = anyui::Button::new("Entfernen");
+    let btn_env_del = anyui::Button::new(anyos_std::i18n::t("Remove"));
     btn_env_del.set_position(326, 40);
     btn_env_del.set_size(90, 28);
     p_env.add(&btn_env_del);
@@ -7882,7 +7870,7 @@ fn open_settings_dialog(win_id: u32) {
     });
 
     // New env var
-    let lbl_new_env = anyui::Label::new("Neue Variable:");
+    let lbl_new_env = anyui::Label::new(anyos_std::i18n::t("New variable:"));
     lbl_new_env.set_position(16, 112);
     lbl_new_env.set_size(100, 24);
     p_env.add(&lbl_new_env);
@@ -7901,10 +7889,10 @@ fn open_settings_dialog(win_id: u32) {
     let tf_env_val = anyui::TextField::new();
     tf_env_val.set_position(180, 138);
     tf_env_val.set_size(220, 28);
-    tf_env_val.set_placeholder("Wert");
+    tf_env_val.set_placeholder(anyos_std::i18n::t("Value"));
     p_env.add(&tf_env_val);
 
-    let btn_env_add = anyui::Button::new("Setzen");
+    let btn_env_add = anyui::Button::new(anyos_std::i18n::t("Set"));
     btn_env_add.set_position(410, 138);
     btn_env_add.set_size(90, 28);
     p_env.add(&btn_env_add);
@@ -7924,7 +7912,7 @@ fn open_settings_dialog(win_id: u32) {
         let key = read_ctrl_text(tf_env_key_id);
         let val = read_ctrl_text(tf_env_val_id);
         if key.is_empty() {
-            anyui::Control::from_id(lbl_env_status_id).set_text("KEY eingeben.");
+            anyui::Control::from_id(lbl_env_status_id).set_text(anyos_std::i18n::t("Enter a variable name."));
             return;
         }
         anyos_std::env::set(&key, &val);
@@ -7936,7 +7924,7 @@ fn open_settings_dialog(win_id: u32) {
         });
         anyui::Control::from_id(tf_env_key_id).set_text("");
         anyui::Control::from_id(tf_env_val_id).set_text("");
-        anyui::Control::from_id(lbl_env_status_id).set_text(&format!("Gesetzt: {}={}", key, val));
+        anyui::Control::from_id(lbl_env_status_id).set_text(&anyos_std::i18n::tf("Set: {}", &[&(format!("{}={}", key, val))]));
     });
 
     // Env: Remove
@@ -7954,7 +7942,7 @@ fn open_settings_dialog(win_id: u32) {
             });
             anyui::Control::from_id(dd_env_id).set_state(0);
             anyui::Control::from_id(lbl_env_val_id).set_text("");
-            anyui::Control::from_id(lbl_env_status_id).set_text(&format!("Entfernt: {}", key));
+            anyui::Control::from_id(lbl_env_status_id).set_text(&anyos_std::i18n::tf("Removed: {}", &[&(key)]));
         }
     });
 
@@ -8058,6 +8046,7 @@ fn main() {
         anyos_std::println!("terminal: failed to init anyui");
         return;
     }
+    anyos_std::i18n::init();
 
     // Create a well-known keyboard pipe that pager programs (more, less) can
     // open by name to receive user keypresses even when their stdin is a pipe.
@@ -8221,7 +8210,7 @@ fn main() {
                 sess.buf.write_str("\n");
                 sess.buf.current_fg = color_dim;
                 sess.buf
-                    .write_str("Type 'help' for available commands.\n\n");
+                    .write_str(anyos_std::i18n::t("Type 'help' for available commands.\n\n"));
                 sess.show_prompt();
             }
         }
@@ -8270,7 +8259,7 @@ fn main() {
     });
 
     // Right-click context menu on canvas
-    let ctx_menu = anyui::ContextMenu::new("Kopieren|Einfuegen|-|Horizontal teilen|Vertikal teilen|Pane schliessen|-|Neuer Tab|Tab schliessen|Tab umbenennen|-|Suchen|Schrift +|Schrift -|-|Einstellungen");
+    let ctx_menu = anyui::ContextMenu::new(anyos_std::i18n::t("Copy|Paste|-|Split horizontally|Split vertically|Close pane|-|New Tab|Close Tab|Rename Tab|-|Find|Larger text|Smaller text|-|Settings"));
     canvas.set_context_menu(&ctx_menu);
     ctx_menu.on_item_click(|e| {
         let a = app();

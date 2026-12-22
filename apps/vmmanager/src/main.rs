@@ -882,7 +882,7 @@ fn rebuild_sidebar() {
     a.sidebar_tree.clear();
     a.node_map.clear();
 
-    let root = a.sidebar_tree.add_root("My Machines");
+    let root = a.sidebar_tree.add_root(anyos_std::i18n::t("My Machines"));
     a.tree_root = root;
     a.sidebar_tree.set_node_style(root, anyui::STYLE_BOLD);
     a.sidebar_tree.set_expanded(root, true);
@@ -955,32 +955,8 @@ fn update_status_bar() {
     let a = app();
     let running_count = a.vms.iter().filter(|e| e.state == VmState::Running).count();
 
-    let mut buf = [0u8; 64];
-    let mut p = 0;
-    let prefix = b"Ready | ";
-    for &b in prefix {
-        if p < 63 {
-            buf[p] = b;
-            p += 1;
-        }
-    }
-    let mut tmp = [0u8; 12];
-    let s = fmt_u32(&mut tmp, running_count as u32);
-    for &b in s.as_bytes() {
-        if p < 63 {
-            buf[p] = b;
-            p += 1;
-        }
-    }
-    let suffix = b" VM running";
-    for &b in suffix {
-        if p < 63 {
-            buf[p] = b;
-            p += 1;
-        }
-    }
-    let text = unsafe { core::str::from_utf8_unchecked(&buf[..p]) };
-    a.status_label.set_text(text);
+    a.status_label
+        .set_text(&anyos_std::i18n::tf("Ready | {} VM running", &[&running_count]));
 }
 
 // ── VM info panel ──────────────────────────────────────────────────────
@@ -1009,7 +985,7 @@ fn update_info_labels() {
     let a = app();
 
     if a.selected_vm >= a.vms.len() {
-        a.info.label.set_text(" No VM selected");
+        a.info.label.set_text(anyos_std::i18n::t(" No VM selected"));
         a.info.label.set_text_color(0xFF666680);
         return;
     }
@@ -1017,9 +993,9 @@ fn update_info_labels() {
     let entry = &a.vms[a.selected_vm];
 
     let state_str = match entry.state {
-        VmState::Running => "Running",
-        VmState::Paused => "Paused",
-        VmState::Stopped => "Stopped",
+        VmState::Running => anyos_std::i18n::t("Running"),
+        VmState::Paused => anyos_std::i18n::t("Paused"),
+        VmState::Stopped => anyos_std::i18n::t("Stopped"),
     };
     let color = match entry.state {
         VmState::Running => 0xFF88CCAA,
@@ -1075,7 +1051,7 @@ fn start_selected_vm() {
 
     if cmd_pipe == 0 || status_pipe == 0 {
         anyos_std::println!("vmmanager: failed to create IPC pipes");
-        a.status_label.set_text("Error: failed to create IPC pipes");
+        a.status_label.set_text(anyos_std::i18n::t("Error: failed to create IPC pipes"));
         a.status_label.set_text_color(0xFFFF4040);
         return;
     }
@@ -1084,7 +1060,7 @@ fn start_selected_vm() {
     let vmd_tid = anyos_std::process::spawn("/System/bin/vmd", "");
     if vmd_tid == u32::MAX {
         anyos_std::println!("vmmanager: failed to spawn vmd");
-        a.status_label.set_text("Error: failed to spawn vmd");
+        a.status_label.set_text(anyos_std::i18n::t("Error: failed to spawn vmd"));
         a.status_label.set_text_color(0xFFFF4040);
         ipc::pipe_close(cmd_pipe);
         ipc::pipe_close(status_pipe);
@@ -1114,7 +1090,7 @@ fn start_selected_vm() {
     }
     if !vmd_ready {
         anyos_std::println!("vmmanager: WARNING: vmd did not become ready (100 polls exhausted)");
-        a.status_label.set_text("Error: vmd timeout");
+        a.status_label.set_text(anyos_std::i18n::t("Error: vmd timeout"));
         a.status_label.set_text_color(0xFFFF4040);
         return;
     }
@@ -1665,7 +1641,7 @@ fn open_create_disk_dialog(disk_field_id: u32) {
         close_create_disk_dialog();
     }
 
-    let win = anyui::Window::new("Create Disk Image", -1, -1, 420, 210);
+    let win = anyui::Window::new(anyos_std::i18n::t("Create Disk Image"), -1, -1, 420, 210);
     if let Some(ref settings) = a.settings {
         win.set_modal(&settings.win);
     } else {
@@ -1677,7 +1653,7 @@ fn open_create_disk_dialog(disk_field_id: u32) {
     content.set_color(0xFF1E1E1E);
 
     // Path row.
-    let path_lbl = anyui::Label::new("Path:");
+    let path_lbl = anyui::Label::new(anyos_std::i18n::t("Path:"));
     path_lbl.set_position(16, 18);
     path_lbl.set_size(70, 24);
     path_lbl.set_text_color(0xFFE6E6E6);
@@ -1689,13 +1665,13 @@ fn open_create_disk_dialog(disk_field_id: u32) {
     path_field.set_placeholder("/Users/Shared/vmmanager/disk.img");
     content.add(&path_field);
 
-    let path_browse = anyui::Button::new("Browse…");
+    let path_browse = anyui::Button::new(anyos_std::i18n::t("Browse…"));
     path_browse.set_position(320, 14);
     path_browse.set_size(80, 28);
     content.add(&path_browse);
 
     // Size row.
-    let size_lbl = anyui::Label::new("Size:");
+    let size_lbl = anyui::Label::new(anyos_std::i18n::t("Size:"));
     size_lbl.set_position(16, 60);
     size_lbl.set_size(70, 24);
     size_lbl.set_text_color(0xFFE6E6E6);
@@ -1707,7 +1683,7 @@ fn open_create_disk_dialog(disk_field_id: u32) {
     size_field.set_text("512");
     content.add(&size_field);
 
-    let unit_lbl = anyui::Label::new("MB (sparse, not pre-allocated)");
+    let unit_lbl = anyui::Label::new(anyos_std::i18n::t("MB (sparse, not pre-allocated)"));
     unit_lbl.set_position(196, 60);
     unit_lbl.set_size(210, 24);
     unit_lbl.set_text_color(0xFF888888);
@@ -1715,12 +1691,12 @@ fn open_create_disk_dialog(disk_field_id: u32) {
     content.add(&unit_lbl);
 
     // Buttons.
-    let create_btn = anyui::Button::new("Create");
+    let create_btn = anyui::Button::new(anyos_std::i18n::t("Create"));
     create_btn.set_position(218, 162);
     create_btn.set_size(80, 30);
     content.add(&create_btn);
 
-    let cancel_btn = anyui::Button::new("Cancel");
+    let cancel_btn = anyui::Button::new(anyos_std::i18n::t("Cancel"));
     cancel_btn.set_position(308, 162);
     cancel_btn.set_size(80, 30);
     content.add(&cancel_btn);
@@ -1873,7 +1849,7 @@ fn open_settings_dialog() {
 
     let config = a.vms[a.selected_vm].config.clone();
 
-    let win = anyui::Window::new("VM Settings", -1, -1, 500, 440);
+    let win = anyui::Window::new(anyos_std::i18n::t("VM Settings"), -1, -1, 500, 440);
     win.set_modal(&a.win);
 
     // Outer content container.
@@ -1882,7 +1858,7 @@ fn open_settings_dialog() {
     content.set_color(0xFF1E1E1E);
 
     // ── Tab selector ────────────────────────────────────────────────
-    let tab_seg = anyui::SegmentedControl::new("General|Devices|Boot");
+    let tab_seg = anyui::SegmentedControl::new(anyos_std::i18n::t("General|Devices|Boot"));
     tab_seg.set_position(16, 12);
     tab_seg.set_size(468, 28);
     content.add(&tab_seg);
@@ -1896,7 +1872,7 @@ fn open_settings_dialog() {
     content.add(&general_panel);
 
     // Name
-    settings_label(&general_panel, "Name:", 16, 8);
+    settings_label(&general_panel, anyos_std::i18n::t("Name:"), 16, 8);
     let name_field = anyui::TextField::new();
     name_field.set_position(120, 4);
     name_field.set_size(360, 28);
@@ -1920,8 +1896,8 @@ fn open_settings_dialog() {
     general_panel.add(&ram_value_label);
 
     // RAM allocation
-    settings_label(&general_panel, "RAM Alloc:", 16, 88);
-    let ram_alloc_seg = anyui::SegmentedControl::new("On-Demand|Pre-allocate");
+    settings_label(&general_panel, anyos_std::i18n::t("RAM Alloc:"), 16, 88);
+    let ram_alloc_seg = anyui::SegmentedControl::new(anyos_std::i18n::t("On-Demand|Pre-allocate"));
     ram_alloc_seg.set_position(120, 84);
     ram_alloc_seg.set_size(240, 28);
     ram_alloc_seg.set_state(match config.ram_alloc {
@@ -1942,7 +1918,7 @@ fn open_settings_dialog() {
     general_panel.add(&bios_seg);
 
     // CPU cores
-    settings_label(&general_panel, "CPU Cores:", 16, 168);
+    settings_label(&general_panel, anyos_std::i18n::t("CPU Cores:"), 16, 168);
     let cores_seg = anyui::SegmentedControl::new("1|2|4|8");
     cores_seg.set_position(120, 164);
     cores_seg.set_size(240, 28);
@@ -1959,14 +1935,14 @@ fn open_settings_dialog() {
 
     // GPU
     settings_label(&devices_panel, "GPU:", 16, 8);
-    let gpu_seg = anyui::SegmentedControl::new("SVGA Framebuffer");
+    let gpu_seg = anyui::SegmentedControl::new(anyos_std::i18n::t("SVGA Framebuffer"));
     gpu_seg.set_position(120, 4);
     gpu_seg.set_size(240, 28);
     gpu_seg.set_state(0);
     devices_panel.add(&gpu_seg);
 
     // ── Network section ─────────────────────────────────────────────
-    let net_header = anyui::Label::new("Network Adapter");
+    let net_header = anyui::Label::new(anyos_std::i18n::t("Network Adapter"));
     net_header.set_position(16, 48);
     net_header.set_size(200, 20);
     net_header.set_text_color(0xFF8888CC);
@@ -1974,15 +1950,15 @@ fn open_settings_dialog() {
     devices_panel.add(&net_header);
 
     // Network enabled
-    settings_label(&devices_panel, "Enabled:", 16, 76);
+    settings_label(&devices_panel, anyos_std::i18n::t("Enabled:"), 16, 76);
     let net_toggle = anyui::Toggle::new(config.net_enabled);
     net_toggle.set_position(120, 76);
     net_toggle.set_size(48, 24);
     devices_panel.add(&net_toggle);
 
     // Network mode
-    settings_label(&devices_panel, "Mode:", 16, 116);
-    let net_mode_seg = anyui::SegmentedControl::new("NAT|Bridge");
+    settings_label(&devices_panel, anyos_std::i18n::t("Mode:"), 16, 116);
+    let net_mode_seg = anyui::SegmentedControl::new(anyos_std::i18n::t("NAT|Bridge"));
     net_mode_seg.set_position(120, 112);
     net_mode_seg.set_size(200, 28);
     net_mode_seg.set_state(match config.net_mode {
@@ -1992,7 +1968,7 @@ fn open_settings_dialog() {
     devices_panel.add(&net_mode_seg);
 
     // Host NIC (for bridged mode)
-    settings_label(&devices_panel, "Host NIC:", 16, 156);
+    settings_label(&devices_panel, anyos_std::i18n::t("Host NIC:"), 16, 156);
     let net_host_field = anyui::TextField::new();
     net_host_field.set_position(120, 152);
     net_host_field.set_size(240, 28);
@@ -2002,7 +1978,7 @@ fn open_settings_dialog() {
 
     // MAC address mode
     settings_label(&devices_panel, "MAC:", 16, 196);
-    let mac_mode_seg = anyui::SegmentedControl::new("Dynamic|Static");
+    let mac_mode_seg = anyui::SegmentedControl::new(anyos_std::i18n::t("Dynamic|Static"));
     mac_mode_seg.set_position(120, 192);
     mac_mode_seg.set_size(200, 28);
     mac_mode_seg.set_state(match config.mac_mode {
@@ -2012,7 +1988,7 @@ fn open_settings_dialog() {
     devices_panel.add(&mac_mode_seg);
 
     // MAC address (static)
-    settings_label(&devices_panel, "MAC Addr:", 16, 236);
+    settings_label(&devices_panel, anyos_std::i18n::t("MAC Addr:"), 16, 236);
     let mac_field = anyui::TextField::new();
     mac_field.set_position(120, 232);
     mac_field.set_size(240, 28);
@@ -2029,8 +2005,8 @@ fn open_settings_dialog() {
     content.add(&boot_panel);
 
     // Boot order
-    settings_label(&boot_panel, "Boot Order:", 16, 8);
-    let boot_seg = anyui::SegmentedControl::new("Disk|CD|Floppy");
+    settings_label(&boot_panel, anyos_std::i18n::t("Boot Order:"), 16, 8);
+    let boot_seg = anyui::SegmentedControl::new(anyos_std::i18n::t("Disk|CD|Floppy"));
     boot_seg.set_position(120, 4);
     boot_seg.set_size(360, 28);
     boot_seg.set_state(match config.boot_order {
@@ -2041,7 +2017,7 @@ fn open_settings_dialog() {
     boot_panel.add(&boot_seg);
 
     // Disk image
-    settings_label(&boot_panel, "Disk Image:", 16, 52);
+    settings_label(&boot_panel, anyos_std::i18n::t("Disk Image:"), 16, 52);
     let disk_field = anyui::TextField::new();
     disk_field.set_position(120, 48);
     disk_field.set_size(210, 28);
@@ -2049,18 +2025,18 @@ fn open_settings_dialog() {
     disk_field.set_placeholder("/path/to/disk.img");
     boot_panel.add(&disk_field);
 
-    let disk_browse = anyui::Button::new("Browse...");
+    let disk_browse = anyui::Button::new(anyos_std::i18n::t("Browse..."));
     disk_browse.set_position(334, 48);
     disk_browse.set_size(66, 28);
     boot_panel.add(&disk_browse);
 
-    let disk_create = anyui::Button::new("New...");
+    let disk_create = anyui::Button::new(anyos_std::i18n::t("New..."));
     disk_create.set_position(404, 48);
     disk_create.set_size(68, 28);
     boot_panel.add(&disk_create);
 
     // ISO image
-    settings_label(&boot_panel, "ISO Image:", 16, 96);
+    settings_label(&boot_panel, anyos_std::i18n::t("ISO Image:"), 16, 96);
     let iso_field = anyui::TextField::new();
     iso_field.set_position(120, 92);
     iso_field.set_size(210, 28);
@@ -2068,7 +2044,7 @@ fn open_settings_dialog() {
     iso_field.set_placeholder("/path/to/boot.iso");
     boot_panel.add(&iso_field);
 
-    let iso_browse = anyui::Button::new("Browse...");
+    let iso_browse = anyui::Button::new(anyos_std::i18n::t("Browse..."));
     iso_browse.set_position(334, 92);
     iso_browse.set_size(66, 28);
     boot_panel.add(&iso_browse);
@@ -2077,12 +2053,12 @@ fn open_settings_dialog() {
     tab_seg.connect_panels(&[&general_panel, &devices_panel, &boot_panel]);
 
     // ── Save / Cancel buttons ───────────────────────────────────────
-    let save_btn = anyui::Button::new("Save");
+    let save_btn = anyui::Button::new(anyos_std::i18n::t("Save"));
     save_btn.set_position(300, 398);
     save_btn.set_size(80, 30);
     content.add(&save_btn);
 
-    let cancel_btn = anyui::Button::new("Cancel");
+    let cancel_btn = anyui::Button::new(anyos_std::i18n::t("Cancel"));
     cancel_btn.set_position(390, 398);
     cancel_btn.set_size(80, 30);
     content.add(&cancel_btn);
@@ -2357,7 +2333,7 @@ fn vm_tick() {
                 }
                 if line.starts_with("state 0 halted") {
                     entry.state = VmState::Stopped;
-                    a.status_label.set_text("VM halted");
+                    a.status_label.set_text(anyos_std::i18n::t("VM halted"));
                     a.status_label.set_text_color(0xFF999999);
                 } else if line.starts_with("state 0 stopped") {
                     entry.state = VmState::Stopped;
@@ -2447,7 +2423,7 @@ fn vm_tick() {
                 if entry.state == VmState::Running {
                     entry.state = VmState::Stopped;
                     if shm_state == 2 {
-                        a.status_label.set_text("VM halted");
+                        a.status_label.set_text(anyos_std::i18n::t("VM halted"));
                         a.status_label.set_text_color(0xFF999999);
                     }
                 }
@@ -2473,13 +2449,14 @@ fn main() {
     if !anyui::init() {
         return;
     }
+    anyos_std::i18n::init();
 
     // VM execution is now handled by the vmd daemon process.
     // No libcorevm initialization needed in vmmanager.
 
     // ── Main window ────────────────────────────────────────────────
 
-    let win = anyui::Window::new("VM Manager", -1, -1, WIN_W, WIN_H);
+    let win = anyui::Window::new(anyos_std::i18n::t("VM Manager"), -1, -1, WIN_W, WIN_H);
 
     // ── Toolbar (DOCK_TOP) ─────────────────────────────────────────
 
@@ -2491,7 +2468,7 @@ fn main() {
     toolbar.set_color(tc.sidebar_bg);
     toolbar.set_padding(4, 4, 4, 4);
 
-    let title_lbl = toolbar.add_label("VM Manager");
+    let title_lbl = toolbar.add_label(anyos_std::i18n::t("VM Manager"));
     title_lbl.set_text_color(0xFF00C8FF);
     title_lbl.set_size(110, 34);
     title_lbl.set_font_size(14);
@@ -2502,46 +2479,46 @@ fn main() {
     let btn_new = toolbar.add_icon_button("");
     btn_new.set_size(34, 34);
     btn_new.set_system_icon("circle-plus", anyui::IconType::Outline, tc.text, 24);
-    btn_new.set_tooltip("New VM");
+    btn_new.set_tooltip(anyos_std::i18n::t("New VM"));
 
     let btn_start = toolbar.add_icon_button("");
     btn_start.set_size(34, 34);
     btn_start.set_system_icon("player-play", anyui::IconType::Outline, tc.check_mark, 24);
     btn_start.set_color(tc.success);
-    btn_start.set_tooltip("Start VM");
+    btn_start.set_tooltip(anyos_std::i18n::t("Start VM"));
 
     let btn_stop = toolbar.add_icon_button("");
     btn_stop.set_size(34, 34);
     btn_stop.set_system_icon("player-stop", anyui::IconType::Outline, tc.text, 24);
-    btn_stop.set_tooltip("Stop VM");
+    btn_stop.set_tooltip(anyos_std::i18n::t("Stop VM"));
 
     toolbar.add_separator();
 
     let btn_settings = toolbar.add_icon_button("");
     btn_settings.set_size(34, 34);
     btn_settings.set_system_icon("settings", anyui::IconType::Outline, tc.text, 24);
-    btn_settings.set_tooltip("VM Settings");
+    btn_settings.set_tooltip(anyos_std::i18n::t("VM Settings"));
 
     let btn_delete = toolbar.add_icon_button("");
     btn_delete.set_size(34, 34);
     btn_delete.set_system_icon("trash", anyui::IconType::Outline, tc.text, 24);
-    btn_delete.set_tooltip("Delete VM");
+    btn_delete.set_tooltip(anyos_std::i18n::t("Delete VM"));
 
     win.add(&toolbar);
 
     // ── Menu bar ───────────────────────────────────────────────────
 
     let mut mb = anyui::MenuBarBuilder::new()
-        .menu("File")
-        .item(1, "New VM", 0)
+        .menu(anyos_std::i18n::t("File"))
+        .item(1, anyos_std::i18n::t("New VM"), 0)
         .separator()
-        .item(2, "Quit", 0)
+        .item(2, anyos_std::i18n::t("Quit"), 0)
         .end_menu()
         .menu("VM")
-        .item(10, "Start", 0)
-        .item(11, "Stop", 0)
+        .item(10, anyos_std::i18n::t("Start"), 0)
+        .item(11, anyos_std::i18n::t("Stop"), 0)
         .separator()
-        .item(12, "Settings", 0)
+        .item(12, anyos_std::i18n::t("Settings"), 0)
         .end_menu();
     let menu_data = mb.build();
 
@@ -2562,7 +2539,7 @@ fn main() {
     status_bar.set_size(WIN_W, 24);
     status_bar.set_color(0xFF1A1A2E);
 
-    let status_label = anyui::Label::new("Ready | 0 VM running");
+    let status_label = anyui::Label::new(anyos_std::i18n::t("Ready | 0 VM running"));
     status_label.set_position(10, 3);
     status_label.set_size(WIN_W - 20, 18);
     status_label.set_text_color(0xFF8888AA);
@@ -2585,7 +2562,7 @@ fn main() {
     sidebar_tree.set_indent_width(16);
     sidebar.add(&sidebar_tree);
 
-    let sidebar_ctx_menu = anyui::ContextMenu::new("New VM|-|Start|Stop|Settings|-|Delete");
+    let sidebar_ctx_menu = anyui::ContextMenu::new(anyos_std::i18n::t("New VM|-|Start|Stop|Settings|-|Delete"));
     sidebar_tree.set_context_menu(&sidebar_ctx_menu);
     sidebar.add(&sidebar_ctx_menu);
 
@@ -2603,7 +2580,7 @@ fn main() {
     info_bar.set_size(700, INFO_BAR_H);
     info_bar.set_color(0xFF12121A);
 
-    let info_label = anyui::Label::new(" No VM selected");
+    let info_label = anyui::Label::new(anyos_std::i18n::t(" No VM selected"));
     info_label.set_dock(anyui::DOCK_FILL);
     info_label.set_text_color(0xFF666680);
     info_label.set_font_size(11);

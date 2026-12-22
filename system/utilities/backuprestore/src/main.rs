@@ -88,7 +88,7 @@ fn main() {
     let _ = history_schema().register();
 
     let tc = ui::theme::colors();
-    let win = ui::Window::new("Backup & Restore", -1, -1, WIN_W, WIN_H);
+    let win = ui::Window::new(anyos_std::i18n::t("Backup & Restore"), -1, -1, WIN_W, WIN_H);
     win.set_color(tc.window_bg);
 
     let status_bar = ui::View::new();
@@ -98,7 +98,7 @@ fn main() {
     status_bar.set_padding(10, 6, 10, 6);
     win.add(&status_bar);
 
-    let status = ui::Label::new("Ready.");
+    let status = ui::Label::new(anyos_std::i18n::t("Ready."));
     status.set_position(10, 6);
     status.set_size(WIN_W - 20, 16);
     status.set_text_color(tc.text_secondary);
@@ -110,7 +110,7 @@ fn main() {
     root.set_color(tc.window_bg);
     win.add(&root);
 
-    let title = ui::Label::new("Backup & Restore");
+    let title = ui::Label::new(anyos_std::i18n::t("Backup & Restore"));
     title.set_position(28, 28);
     title.set_size(360, 34);
     title.set_font_size(24);
@@ -118,7 +118,7 @@ fn main() {
     root.add(&title);
 
     let subtitle = ui::Label::new(
-        "Create a backup of your configuration and app data references, or restore a previous one.",
+        anyos_std::i18n::t("Create a backup of your configuration and app data references, or restore a previous one."),
     );
     subtitle.set_position(28, 68);
     subtitle.set_size(640, 22);
@@ -126,7 +126,7 @@ fn main() {
     subtitle.set_text_color(tc.text_secondary);
     root.add(&subtitle);
 
-    let note = ui::Label::new("Restoring will restart the system when finished.");
+    let note = ui::Label::new(anyos_std::i18n::t("Restoring will restart the system when finished."));
     note.set_position(28, 94);
     note.set_size(420, 18);
     note.set_font_size(12);
@@ -139,7 +139,7 @@ fn main() {
     card.set_color(tc.card_bg);
     root.add(&card);
 
-    let card_title = ui::Label::new("Choose an action");
+    let card_title = ui::Label::new(anyos_std::i18n::t("Choose an action"));
     card_title.set_position(24, 22);
     card_title.set_size(240, 24);
     card_title.set_font_size(16);
@@ -147,19 +147,19 @@ fn main() {
     card.add(&card_title);
 
     let card_text =
-        ui::Label::new("Backups include the confd database and all reachable ExternalRef targets.");
+        ui::Label::new(anyos_std::i18n::t("Backups include the confd database and all reachable ExternalRef targets."));
     card_text.set_position(24, 50);
     card_text.set_size(560, 20);
     card_text.set_font_size(12);
     card_text.set_text_color(tc.text_secondary);
     card.add(&card_text);
 
-    let btn_backup = ui::Button::new("Create Backup");
+    let btn_backup = ui::Button::new(anyos_std::i18n::t("Create Backup"));
     btn_backup.set_position(24, 90);
     btn_backup.set_size(184, 40);
     card.add(&btn_backup);
 
-    let btn_restore = ui::Button::new("Restore Backup");
+    let btn_restore = ui::Button::new(anyos_std::i18n::t("Restore Backup"));
     btn_restore.set_position(222, 90);
     btn_restore.set_size(184, 40);
     card.add(&btn_restore);
@@ -196,7 +196,7 @@ fn main() {
 }
 
 fn set_status(text: &str) {
-    app().status.set_text(text);
+    app().status.set_text(i18n::t(text));
 }
 
 fn refresh_ui() {
@@ -223,15 +223,15 @@ fn refresh_ui() {
 
     app()
         .last_backup
-        .set_text(&history_line("Last backup", &backup_at, &backup_path));
+        .set_text(&history_line(i18n::t("Last backup"), &backup_at, &backup_path));
     app()
         .last_restore
-        .set_text(&history_line("Last restore", &restore_at, &restore_path));
+        .set_text(&history_line(i18n::t("Last restore"), &restore_at, &restore_path));
 }
 
 fn history_line(prefix: &str, at: &str, path: &str) -> String {
     if at.is_empty() {
-        format!("{}: Never", prefix)
+        i18n::tf("{}: Never", &[&prefix])
     } else if path.is_empty() {
         format!("{}: {}", prefix, at)
     } else {
@@ -248,7 +248,7 @@ fn do_backup() {
     if fs::stat(CONF_DB_PATH, &mut stat) != 0 {
         ui::MessageBox::show(
             ui::MessageBoxType::Warning,
-            "The configuration database could not be found.",
+            anyos_std::i18n::t("The configuration database could not be found."),
             Some("OK"),
         );
         refresh_ui();
@@ -268,7 +268,7 @@ fn do_backup() {
                 set_status("Backup completed.");
                 ui::MessageBox::show(
                     ui::MessageBoxType::Info,
-                    "Backup created successfully.",
+                    anyos_std::i18n::t("Backup created successfully."),
                     Some("OK"),
                 );
             } else {
@@ -284,7 +284,7 @@ fn do_backup() {
             set_status("Backup failed.");
             ui::MessageBox::show(
                 ui::MessageBoxType::Alert,
-                &format!("Backup failed.\n\n{}", err),
+                &anyos_std::i18n::tf("Backup failed.\n\n{}", &[&(err)]),
                 Some("OK"),
             );
         }
@@ -304,7 +304,7 @@ fn do_restore() {
     if !run_svc_command("stop", "confd") {
         ui::MessageBox::show(
             ui::MessageBoxType::Alert,
-            "Could not stop confd for restore.",
+            anyos_std::i18n::t("Could not stop confd for restore."),
             Some("OK"),
         );
         return;
@@ -315,7 +315,7 @@ fn do_restore() {
         Ok(summary) => {
             record_restore(&path);
             set_status("Restore completed. Restarting system...");
-            ui::MessageBox::show(ui::MessageBoxType::Info, &summary, Some("Restart"));
+            ui::MessageBox::show(ui::MessageBoxType::Info, &summary, Some(i18n::t("Restart")));
             process::sleep(200);
             process::reboot();
         }
@@ -326,7 +326,7 @@ fn do_restore() {
             set_status("Restore failed.");
             ui::MessageBox::show(
                 ui::MessageBoxType::Alert,
-                &format!("Restore failed.\n\n{}", err),
+                &anyos_std::i18n::tf("Restore failed.\n\n{}", &[&(err)]),
                 Some("OK"),
             );
         }
@@ -359,19 +359,19 @@ fn now_string() -> String {
 fn create_backup_archive(path: &str) -> Result<BackupOutcome, String> {
     let (refs, skipped_refs) = collect_external_refs()?;
     let db_bytes = fs::read_to_vec(CONF_DB_PATH)
-        .map_err(|_| String::from("Could not read the configuration database."))?;
+        .map_err(|_| String::from(i18n::t("Could not read the configuration database.")))?;
     let writer = libzip_client::TarWriter::new()
-        .ok_or_else(|| String::from("Could not create the backup archive."))?;
+        .ok_or_else(|| String::from(i18n::t("Could not create the backup archive.")))?;
 
     if !writer.add_file(DB_ARCHIVE_ENTRY, &db_bytes) {
         return Err(String::from(
-            "Could not add the configuration database to the backup.",
+            i18n::t("Could not add the configuration database to the backup."),
         ));
     }
 
     if !refs.is_empty() && !writer.add_dir("external/") {
         return Err(String::from(
-            "Could not prepare the external data section in the backup.",
+            i18n::t("Could not prepare the external data section in the backup."),
         ));
     }
 
@@ -381,11 +381,11 @@ fn create_backup_archive(path: &str) -> Result<BackupOutcome, String> {
 
     let manifest = build_manifest(&refs);
     if !writer.add_file(MANIFEST_ARCHIVE_ENTRY, manifest.as_bytes()) {
-        return Err(String::from("Could not add the backup manifest."));
+        return Err(String::from(i18n::t("Could not add the backup manifest.")));
     }
 
     if !writer.write_to_file(path, true) {
-        return Err(String::from("Could not write the backup file."));
+        return Err(String::from(i18n::t("Could not write the backup file.")));
     }
 
     Ok(BackupOutcome {
@@ -413,22 +413,22 @@ fn restore_archive(archive_path: &str) -> Result<String, String> {
     cleanup_restore_artifacts();
 
     let reader = libzip_client::TarReader::open(archive_path)
-        .ok_or_else(|| String::from("Could not open the selected backup."))?;
+        .ok_or_else(|| String::from(i18n::t("Could not open the selected backup.")))?;
     let db_index = find_archive_entry(&reader, DB_ARCHIVE_ENTRY)
-        .ok_or_else(|| String::from("The selected backup is incomplete."))?;
+        .ok_or_else(|| String::from(i18n::t("The selected backup is incomplete.")))?;
     let manifest_index = find_archive_entry(&reader, MANIFEST_ARCHIVE_ENTRY)
-        .ok_or_else(|| String::from("The selected backup is incomplete."))?;
+        .ok_or_else(|| String::from(i18n::t("The selected backup is incomplete.")))?;
 
     let manifest_bytes = reader
         .extract(manifest_index)
-        .ok_or_else(|| String::from("Could not read the backup manifest."))?;
+        .ok_or_else(|| String::from(i18n::t("Could not read the backup manifest.")))?;
     let manifest_text = core::str::from_utf8(&manifest_bytes)
-        .map_err(|_| String::from("The backup manifest is invalid."))?;
+        .map_err(|_| String::from(i18n::t("The backup manifest is invalid.")))?;
     let refs = parse_manifest(manifest_text)?;
 
     if !reader.extract_to_file(db_index, RESTORE_TMP_PATH) {
         return Err(String::from(
-            "Could not extract the configuration database from the backup.",
+            i18n::t("Could not extract the configuration database from the backup."),
         ));
     }
 
@@ -443,7 +443,7 @@ fn restore_archive(archive_path: &str) -> Result<String, String> {
         had_existing_config = fs::stat(CONF_DB_PATH, &mut stat) == 0;
         if had_existing_config && fs::rename(CONF_DB_PATH, PRE_RESTORE_PATH) != 0 {
             return Err(String::from(
-                "Could not prepare the current configuration for restore.",
+                i18n::t("Could not prepare the current configuration for restore."),
             ));
         }
 
@@ -452,7 +452,7 @@ fn restore_archive(archive_path: &str) -> Result<String, String> {
                 let _ = fs::rename(PRE_RESTORE_PATH, CONF_DB_PATH);
             }
             return Err(String::from(
-                "Could not replace the current configuration database.",
+                i18n::t("Could not replace the current configuration database."),
             ));
         }
         config_replaced = true;
@@ -479,7 +479,7 @@ fn restore_archive(archive_path: &str) -> Result<String, String> {
     let _ = remove_tree(RESTORE_STAGE_DIR);
 
     Ok(String::from(
-        "Restore completed.\n\nThe selected backup was restored successfully.\nThe system will restart now.",
+        i18n::t("Restore completed.\n\nThe selected backup was restored successfully.\nThe system will restart now."),
     ))
 }
 
@@ -488,7 +488,7 @@ fn ensure_libraries() -> bool {
         set_status("libzip.so unavailable.");
         ui::MessageBox::show(
             ui::MessageBoxType::Alert,
-            "libzip.so could not be loaded.",
+            anyos_std::i18n::t("libzip.so could not be loaded."),
             Some("OK"),
         );
         return false;
@@ -497,7 +497,7 @@ fn ensure_libraries() -> bool {
         set_status("libdb.so unavailable.");
         ui::MessageBox::show(
             ui::MessageBoxType::Alert,
-            "libdb.so could not be loaded.",
+            anyos_std::i18n::t("libdb.so could not be loaded."),
             Some("OK"),
         );
         return false;
@@ -507,7 +507,7 @@ fn ensure_libraries() -> bool {
 
 fn collect_external_refs() -> Result<(Vec<ExternalRefEntry>, Vec<SkippedExternalRef>), String> {
     let db = Database::open(CONF_DB_PATH)
-        .ok_or_else(|| String::from("Could not open the configuration database."))?;
+        .ok_or_else(|| String::from(i18n::t("Could not open the configuration database.")))?;
     let result = db
         .query(&format!(
             "SELECT logical_path, value_text FROM registry WHERE value_type = {} ORDER BY logical_path",
@@ -559,7 +559,7 @@ fn add_external_ref_to_archive(
         let root_dir = format!("{}/", entry.archive_path);
         if !writer.add_dir(&root_dir) {
             return Err(String::from(
-                "Could not prepare a referenced file for backup.",
+                i18n::t("Could not prepare a referenced file for backup."),
             ));
         }
         let bytes = fs::read_to_vec(&entry.target_path)
@@ -583,7 +583,7 @@ fn add_dir_tree_to_archive(
     let archive_entry = format!("{}/", archive_dir);
     if !writer.add_dir(&archive_entry) {
         return Err(String::from(
-            "Could not prepare a referenced folder for backup.",
+            i18n::t("Could not prepare a referenced folder for backup."),
         ));
     }
 
@@ -628,7 +628,7 @@ fn parse_manifest(text: &str) -> Result<Vec<ExternalRefEntry>, String> {
     let mut lines = text.lines();
     match lines.next() {
         Some("ANYOS-BACKUP-V2") => {}
-        _ => return Err(String::from("The backup manifest has an unknown format.")),
+        _ => return Err(String::from(i18n::t("The backup manifest has an unknown format."))),
     }
 
     let mut refs = Vec::new();
@@ -643,18 +643,18 @@ fn parse_manifest(text: &str) -> Result<Vec<ExternalRefEntry>, String> {
         let logical_path = fields
             .next()
             .map(unescape_manifest_field)
-            .ok_or_else(|| String::from("The backup manifest is incomplete."))?;
+            .ok_or_else(|| String::from(i18n::t("The backup manifest is incomplete.")))?;
         let kind = fields
             .next()
-            .ok_or_else(|| String::from("The backup manifest is incomplete."))?;
+            .ok_or_else(|| String::from(i18n::t("The backup manifest is incomplete.")))?;
         let target_path = fields
             .next()
             .map(unescape_manifest_field)
-            .ok_or_else(|| String::from("The backup manifest is incomplete."))?;
+            .ok_or_else(|| String::from(i18n::t("The backup manifest is incomplete.")))?;
         let archive_path = fields
             .next()
             .map(unescape_manifest_field)
-            .ok_or_else(|| String::from("The backup manifest is incomplete."))?;
+            .ok_or_else(|| String::from(i18n::t("The backup manifest is incomplete.")))?;
 
         refs.push(ExternalRefEntry {
             logical_path,
@@ -684,7 +684,7 @@ fn extract_external_stage(reader: &libzip_client::TarReader) -> Result<(), Strin
         ensure_parent_dirs(&stage_path);
         if !reader.extract_to_file(index, &stage_path) {
             return Err(String::from(
-                "Could not extract external app data from the backup.",
+                i18n::t("Could not extract external app data from the backup."),
             ));
         }
     }
@@ -713,7 +713,7 @@ fn apply_external_restore(
         ensure_parent_dirs(&backup_path);
         if fs::rename(&entry.target_path, &backup_path) != 0 {
             return Err(String::from(
-                "Could not prepare current app data for restore.",
+                i18n::t("Could not prepare current app data for restore."),
             ));
         }
     }
@@ -723,7 +723,7 @@ fn apply_external_restore(
         if had_existing {
             let _ = fs::rename(&backup_path, &entry.target_path);
         }
-        return Err(String::from("Could not restore referenced app data."));
+        return Err(String::from(i18n::t("Could not restore referenced app data.")));
     }
 
     applied.push(AppliedRestore {

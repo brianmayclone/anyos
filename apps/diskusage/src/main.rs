@@ -246,7 +246,7 @@ impl DirTree {
 
         // Progress indication for top-level dirs
         if depth == 1 {
-            status.set_text(&format!("Scanning {}...", name));
+            status.set_text(&anyos_std::i18n::tf("Scanning {}...", &[&(name)]));
         }
 
         if depth > 30 {
@@ -698,7 +698,7 @@ fn show_mount_selection() {
     a.progress.set_visible(false);
     a.btn_back.set_enabled(false);
     a.btn_up.set_enabled(false);
-    a.lbl_path.set_text("Select a volume to analyze:");
+    a.lbl_path.set_text(anyos_std::i18n::t("Select a volume to analyze:"));
     a.lbl_info.set_text("");
 
     let count = a.mounts.len();
@@ -717,7 +717,7 @@ fn show_mount_selection() {
             a.mount_grid.set_cell(row, 5, "-");
         }
     }
-    a.status_label.set_text("Double-click a volume to analyze.");
+    a.status_label.set_text(anyos_std::i18n::t("Double-click a volume to analyze."));
 }
 
 // ── Full volume scan (builds cached tree) ───────────────────────────────────
@@ -731,9 +731,9 @@ fn start_full_scan(mount_path: &str) {
     a.progress.set_state(10);
     a.btn_back.set_enabled(false);
     a.btn_up.set_enabled(false);
-    a.lbl_path.set_text(&format!("Analyzing {}...", mount_path));
+    a.lbl_path.set_text(&anyos_std::i18n::tf("Analyzing {}...", &[&(mount_path)]));
     a.lbl_info
-        .set_text("Building directory tree — this may take a moment...");
+        .set_text(anyos_std::i18n::t("Building directory tree — this may take a moment..."));
 
     // Build complete tree
     let tree = DirTree::build(mount_path, &a.status_label, &a.progress);
@@ -767,12 +767,7 @@ fn show_view() {
 
     // Summary
     let total = node.total_size;
-    a.lbl_info.set_text(&format!(
-        "Total: {} — {} files, {} dirs",
-        format_size(total),
-        node.file_count,
-        node.dir_count,
-    ));
+    a.lbl_info.set_text(&anyos_std::i18n::tf("Total: {} — {} files, {} dirs", &[&(format_size(total)), &(node.file_count), &(node.dir_count)]));
 
     // Fill DataGrid from children
     let children = a.tree.children_of(cur);
@@ -822,7 +817,7 @@ fn show_view() {
     a.last_tooltip_node = -1;
 
     a.status_label
-        .set_text(&format!("{} items — {}", count, format_size(total)));
+        .set_text(&anyos_std::i18n::tf("{} items — {}", &[&(count), &(format_size(total))]));
 }
 
 // ── Navigation (instant, from cache) ────────────────────────────────────────
@@ -923,11 +918,7 @@ fn update_chart_tooltip(mx: i32, my: i32) {
             a.chart.set_tooltip("");
             let children = a.tree.children_of(a.current_node);
             let total = a.tree.node(a.current_node).total_size;
-            a.status_label.set_text(&format!(
-                "{} items — {}",
-                children.len(),
-                format_size(total)
-            ));
+            a.status_label.set_text(&anyos_std::i18n::tf("{} items — {}", &[&(children.len()), &(format_size(total))]));
         }
     }
 }
@@ -938,9 +929,10 @@ fn main() {
     if !anyui::init() {
         return;
     }
+    anyos_std::i18n::init();
     init_trig();
 
-    let win = anyui::Window::new("Disk Usage", -1, -1, WIN_W, WIN_H);
+    let win = anyui::Window::new(anyos_std::i18n::t("Disk Usage"), -1, -1, WIN_W, WIN_H);
     let tc = anyui::theme::colors();
 
     // Toolbar
@@ -950,16 +942,16 @@ fn main() {
     toolbar.set_color(tc.toolbar_bg);
     toolbar.set_padding(4, 4, 4, 4);
 
-    let btn_back = toolbar.add_icon_button("Back");
-    btn_back.set_size(60, 28);
+    let btn_back = toolbar.add_icon_button(anyos_std::i18n::t("Back"));
+    btn_back.set_size(66, 28);
     btn_back.set_enabled(false);
-    let btn_up = toolbar.add_icon_button("Up");
-    btn_up.set_size(45, 28);
+    let btn_up = toolbar.add_icon_button(anyos_std::i18n::t("Up"));
+    btn_up.set_size(54, 28);
     btn_up.set_enabled(false);
-    let btn_refresh = toolbar.add_icon_button("Refresh");
-    btn_refresh.set_size(70, 28);
-    let btn_home = toolbar.add_icon_button("Volumes");
-    btn_home.set_size(75, 28);
+    let btn_refresh = toolbar.add_icon_button(anyos_std::i18n::t("Refresh"));
+    btn_refresh.set_size(100, 28);
+    let btn_home = toolbar.add_icon_button(anyos_std::i18n::t("Volumes"));
+    btn_home.set_size(86, 28);
 
     win.add(&toolbar);
 
@@ -992,7 +984,7 @@ fn main() {
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(WIN_W, 24);
     status_bar.set_color(tc.toolbar_bg);
-    let status_label = anyui::Label::new("Ready");
+    let status_label = anyui::Label::new(anyos_std::i18n::t("Ready"));
     status_label.set_dock(anyui::DOCK_FILL);
     status_label.set_text_color(tc.text);
     status_label.set_font_size(11);
@@ -1012,21 +1004,21 @@ fn main() {
     mount_grid.set_dock(anyui::DOCK_FILL);
     mount_grid.set_row_height(26);
     mount_grid.set_columns(&[
-        anyui::ColumnDef::new("Mount Point").width(200),
-        anyui::ColumnDef::new("Type").width(100),
-        anyui::ColumnDef::new("Total")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Mount Point")).width(200),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Type")).width(100),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Total"))
             .width(100)
             .align(anyui::ALIGN_RIGHT)
             .numeric(),
-        anyui::ColumnDef::new("Used")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Used"))
             .width(100)
             .align(anyui::ALIGN_RIGHT)
             .numeric(),
-        anyui::ColumnDef::new("Free")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Free"))
             .width(100)
             .align(anyui::ALIGN_RIGHT)
             .numeric(),
-        anyui::ColumnDef::new("Usage")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Usage"))
             .width(80)
             .align(anyui::ALIGN_RIGHT),
     ]);
@@ -1045,16 +1037,16 @@ fn main() {
     grid.set_dock(anyui::DOCK_FILL);
     grid.set_row_height(24);
     grid.set_columns(&[
-        anyui::ColumnDef::new("Name").width(220),
-        anyui::ColumnDef::new("Size")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Name")).width(220),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Size"))
             .width(90)
             .align(anyui::ALIGN_RIGHT)
             .numeric(),
         anyui::ColumnDef::new("%")
             .width(60)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Contents").width(120),
-        anyui::ColumnDef::new("Modified").width(80),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Contents")).width(120),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Modified")).width(80),
     ]);
     split.add(&grid);
 
@@ -1126,6 +1118,15 @@ fn main() {
         let chart_h = if ch > 0 { ch } else { 450 };
         a.chart_segments =
             draw_ring_chart(&a.chart, &a.tree, cur, a.selected_row, chart_w, chart_h);
+    });
+
+    app().win.on_theme_changed(|_| {
+        let a = app();
+        let (w, h) = (a.chart.get_stride(), a.chart.get_height());
+        if w > 0 && h > 0 {
+            a.chart_segments =
+                draw_ring_chart(&a.chart, &a.tree, a.current_node, a.selected_row, w, h);
+        }
     });
 
     // Grid: double-click → navigate

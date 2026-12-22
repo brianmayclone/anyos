@@ -200,6 +200,7 @@ fn main() {
     }
     let a = app();
     w.on_close(|_| ui::quit());
+    w.on_theme_changed(|_| app().show_disk());
     a.disk_picker.on_selection_changed(|e| {
         let a = app();
         if a.busy() {

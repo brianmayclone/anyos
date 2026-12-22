@@ -69,7 +69,7 @@ impl AiPanel {
         header_label.set_text_color(tc.text_secondary);
         header.add(&header_label);
 
-        let provider_label = ui::Label::new("OpenAI");
+        let provider_label = ui::Label::new(anyos_std::i18n::t("OpenAI"));
         provider_label.set_position(140, 4);
         provider_label.set_font_size(11);
         provider_label.set_text_color(tc.accent);
@@ -246,7 +246,7 @@ impl AiPanel {
 
     /// Clear the chat.
     pub fn clear_chat(&self) {
-        self.chat_area.set_text("Chat cleared.\n\n");
+        self.chat_area.set_text(anyos_std::i18n::t("Chat cleared.\n\n"));
     }
 
     /// Update the provider label.

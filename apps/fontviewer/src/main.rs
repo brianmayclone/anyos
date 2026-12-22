@@ -8,11 +8,6 @@ use ui::Widget;
 anyos_std::entry!(main);
 
 // ---- Colors ----
-const BG: u32 = 0xFF1E1E1E;
-const TEXT: u32 = 0xFFE0E0E0;
-const TEXT_DIM: u32 = 0xFF808080;
-const DIVIDER: u32 = 0xFF3A3A3C;
-const CELL_BG: u32 = 0xFF2A2A2C;
 
 // ---- Sample text ----
 const SAMPLE: &str = "The quick brown fox jumps over the lazy dog";
@@ -42,6 +37,9 @@ fn basename(path: &str) -> &str {
 }
 
 fn render() {
+    let tc = ui::theme::colors();
+    let (bg, text, text_dim, divider, cell_bg) =
+        (tc.window_bg, tc.text, tc.text_secondary, tc.separator, tc.card_bg);
     let a = app();
     let canvas = &a.canvas;
     let font_id = a.font_id;
@@ -52,80 +50,80 @@ fn render() {
     let ww: i32 = 640; // We'll use a reasonable default; canvas width is set at creation
     let wh = canvas_h as i32;
 
-    canvas.clear(BG);
+    canvas.clear(bg);
 
     let mut y: i32 = 12 - scroll_y;
 
     // Font name header
     let name = if a.font_name.is_empty() {
-        "System Font (Inter)"
+        anyos_std::i18n::t("System Font (Inter)")
     } else {
         &a.font_name
     };
-    canvas.draw_text(16, y, TEXT, 1, 18, name); // font_id 1 = bold
+    canvas.draw_text(16, y, text, 1, 18, name); // font_id 1 = bold
     y += 28;
 
     if !a.font_path.is_empty() {
-        canvas.draw_text(16, y, TEXT_DIM, 0, 13, &a.font_path);
+        canvas.draw_text(16, y, text_dim, 0, 13, &a.font_path);
         y += 20;
     }
 
     // Divider
-    canvas.fill_rect(16, y, (ww - 32) as u32, 1, DIVIDER);
+    canvas.fill_rect(16, y, (ww - 32) as u32, 1, divider);
     y += 12;
 
     // Sample text at different sizes
     for &sz in &SIZES {
         let label = format!("{}px", sz);
-        canvas.draw_text(16, y, TEXT_DIM, 0, 11, &label);
+        canvas.draw_text(16, y, text_dim, 0, 11, &label);
         y += 14;
 
         if y > -60 && y < wh + 60 {
-            canvas.draw_text(16, y, TEXT, font_id, sz, SAMPLE);
+            canvas.draw_text(16, y, text, font_id, sz, SAMPLE);
         }
         let (_, th) = ui::measure_text(SAMPLE, font_id as u16, sz);
         y += th as i32 + 16;
     }
 
     // Divider
-    canvas.fill_rect(16, y, (ww - 32) as u32, 1, DIVIDER);
+    canvas.fill_rect(16, y, (ww - 32) as u32, 1, divider);
     y += 16;
 
     // Character sets
-    canvas.draw_text(16, y, TEXT_DIM, 0, 13, "Uppercase");
+    canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Uppercase"));
     y += 18;
     if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, TEXT, font_id, 24, SAMPLE_UPPER);
+        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_UPPER);
     }
     y += 34;
 
-    canvas.draw_text(16, y, TEXT_DIM, 0, 13, "Lowercase");
+    canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Lowercase"));
     y += 18;
     if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, TEXT, font_id, 24, SAMPLE_LOWER);
+        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_LOWER);
     }
     y += 34;
 
-    canvas.draw_text(16, y, TEXT_DIM, 0, 13, "Digits");
+    canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Digits"));
     y += 18;
     if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, TEXT, font_id, 24, SAMPLE_DIGITS);
+        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_DIGITS);
     }
     y += 34;
 
-    canvas.draw_text(16, y, TEXT_DIM, 0, 13, "Symbols");
+    canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Symbols"));
     y += 18;
     if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, TEXT, font_id, 24, SAMPLE_SYMBOLS);
+        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_SYMBOLS);
     }
     y += 34;
 
     // Divider
-    canvas.fill_rect(16, y, (ww - 32) as u32, 1, DIVIDER);
+    canvas.fill_rect(16, y, (ww - 32) as u32, 1, divider);
     y += 16;
 
     // Character grid (ASCII 33-126)
-    canvas.draw_text(16, y, TEXT_DIM, 0, 13, "Character Grid");
+    canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Character Grid"));
     y += 20;
 
     let cell_sz: i32 = 40;
@@ -136,14 +134,14 @@ fn render() {
         let cy = y;
 
         if cy > -cell_sz && cy < wh + cell_sz {
-            canvas.fill_rect(cx, cy, cell_sz as u32, cell_sz as u32, CELL_BG);
+            canvas.fill_rect(cx, cy, cell_sz as u32, cell_sz as u32, cell_bg);
 
             let mut buf = [0u8; 4];
             let s = (ch as char).encode_utf8(&mut buf);
             let (tw, th) = ui::measure_text(s, font_id as u16, 20);
             let tx = cx + (cell_sz - tw as i32) / 2;
             let ty = cy + (cell_sz - th as i32) / 2;
-            canvas.draw_text(tx, ty, TEXT, font_id, 20, s);
+            canvas.draw_text(tx, ty, text, font_id, 20, s);
         }
 
         col += 1;
@@ -161,7 +159,7 @@ fn open_font() {
             a.font_id = fid;
             a.font_name = String::from(basename(&path));
             a.scroll_y = 0;
-            a.win.set_title(&format!("Font Viewer - {}", &a.font_name));
+            a.win.set_title(&anyos_std::i18n::tf("Font Viewer - {}", &[&(&a.font_name)]));
             a.font_path = path;
             a.needs_redraw = true;
         }
@@ -172,19 +170,20 @@ fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
 
-    let win = ui::Window::new("Font Viewer", -1, -1, 640, 500);
-    win.set_color(BG);
+    let win = ui::Window::new(anyos_std::i18n::t("Font Viewer"), -1, -1, 640, 500);
+    win.set_color(ui::theme::colors().window_bg);
 
     // Menu
     let mut mb = ui::MenuBarBuilder::new()
-        .menu("Font Viewer")
-        .item(100, "About Font Viewer", 0)
+        .menu(anyos_std::i18n::t("Font Viewer"))
+        .item(100, anyos_std::i18n::t("About Font Viewer"), 0)
         .separator()
-        .item(199, "Quit", 0)
+        .item(199, anyos_std::i18n::t("Quit"), 0)
         .end_menu()
-        .menu("File")
-        .item(200, "Open Font...", 0)
+        .menu(anyos_std::i18n::t("File"))
+        .item(200, anyos_std::i18n::t("Open Font..."), 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = ui::MenuBar::set(win.id(), menu_data);
@@ -214,7 +213,7 @@ fn main() {
                 font_id = fid;
                 font_path = String::from(path);
                 font_name = String::from(basename(path));
-                win.set_title(&format!("Font Viewer - {}", basename(path)));
+                win.set_title(&anyos_std::i18n::tf("Font Viewer - {}", &[&(basename(path))]));
             }
         }
     }
@@ -273,6 +272,7 @@ fn main() {
         }
     });
 
+    app().win.on_theme_changed(|_| render());
     app().win.on_close(|_| {
         ui::quit();
     });

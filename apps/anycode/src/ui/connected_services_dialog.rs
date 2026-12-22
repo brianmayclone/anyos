@@ -38,7 +38,7 @@ pub fn show() {
     subtitle.set_text_color(tc.text_secondary);
     header.add(&subtitle);
 
-    let tab_bar = ui::TabBar::new("Installed|Add Service|Preview");
+    let tab_bar = ui::TabBar::new(anyos_std::i18n::t("Installed|Add Service|Preview"));
     tab_bar.set_dock(ui::DOCK_TOP);
     tab_bar.set_size(DLG_W, 32);
     tab_bar.set_color(tc.toolbar_bg);
@@ -90,7 +90,7 @@ pub fn show() {
 
 fn build_installed_page(page: &ui::View) {
     let tc = ui::theme::colors();
-    let title = ui::Label::new("Installed");
+    let title = ui::Label::new(anyos_std::i18n::t("Installed"));
     title.set_position(22, 16);
     title.set_size(240, 22);
     title.set_font_size(14);
@@ -113,23 +113,23 @@ fn build_installed_page(page: &ui::View) {
         .as_ref()
         .map(connected_services::discover_service_contracts)
         .unwrap_or_default();
-    let root = tree.add_root(&format!("Connected Services ({})", services.len()));
+    let root = tree.add_root(&anyos_std::i18n::tf("Connected Services ({})", &[&(services.len())]));
     tree.set_node_style(root, 1);
     tree.set_expanded(root, true);
     if services.is_empty() {
-        tree.add_child(root, "No connected services generated yet");
+        tree.add_child(root, anyos_std::i18n::t("No connected services generated yet"));
     }
     for service in &services {
         let node = tree.add_child(
             root,
             &format!("{} ({})", service.name, service.kind.display_name()),
         );
-        tree.add_child(node, &format!("Module: {}", service.module_name));
-        tree.add_child(node, &format!("Endpoint/spec: {}", service.endpoint));
-        tree.add_child(node, &format!("Output: {}", service.output_dir));
+        tree.add_child(node, &anyos_std::i18n::tf("Module: {}", &[&(service.module_name)]));
+        tree.add_child(node, &anyos_std::i18n::tf("Endpoint/spec: {}", &[&(service.endpoint)]));
+        tree.add_child(node, &anyos_std::i18n::tf("Output: {}", &[&(service.output_dir)]));
         tree.set_expanded(node, false);
     }
-    let discovered_root = tree.add_root(&format!("Discovered Contracts ({})", discovered.len()));
+    let discovered_root = tree.add_root(&anyos_std::i18n::tf("Discovered Contracts ({})", &[&(discovered.len())]));
     tree.set_node_style(discovered_root, 1);
     for service in &discovered {
         tree.add_child(
@@ -144,20 +144,20 @@ fn build_installed_page(page: &ui::View) {
     }
     tree.set_expanded(discovered_root, false);
 
-    let hint = ui::Label::new("Generated clients live under src/generated/services/<module>.");
+    let hint = ui::Label::new(anyos_std::i18n::t("Generated clients live under src/generated/services/<module>."));
     hint.set_position(22, 386);
     hint.set_size(690, 18);
     hint.set_font_size(11);
     hint.set_text_color(tc.text_secondary);
     page.add(&hint);
 
-    let btn_regenerate = ui::Button::new("Regenerate All");
+    let btn_regenerate = ui::Button::new(anyos_std::i18n::t("Regenerate All"));
     btn_regenerate.set_position(22, 414);
     btn_regenerate.set_size(132, 30);
     btn_regenerate.set_color(tc.accent);
     page.add(&btn_regenerate);
 
-    let btn_remove = ui::Button::new("Remove First");
+    let btn_remove = ui::Button::new(anyos_std::i18n::t("Remove First"));
     btn_remove.set_position(166, 414);
     btn_remove.set_size(112, 30);
     btn_remove.set_color(0xff7f1d1d);
@@ -173,14 +173,14 @@ fn build_installed_page(page: &ui::View) {
 
 fn build_add_page(page: &ui::View, win_id: u32) {
     let tc = ui::theme::colors();
-    let title = ui::Label::new("Add Connected Service");
+    let title = ui::Label::new(anyos_std::i18n::t("Add Connected Service"));
     title.set_position(22, 16);
     title.set_size(280, 22);
     title.set_font_size(14);
     title.set_text_color(tc.text);
     page.add(&title);
 
-    let kind = ui::DropDown::new("OpenAPI / REST|WSDL / SOAP|gRPC / Protobuf|REST Endpoint");
+    let kind = ui::DropDown::new(anyos_std::i18n::t("OpenAPI / REST|WSDL / SOAP|gRPC / Protobuf|REST Endpoint"));
     kind.set_position(22, 52);
     kind.set_size(240, 30);
     page.add(&kind);
@@ -188,7 +188,7 @@ fn build_add_page(page: &ui::View, win_id: u32) {
     let name = ui::TextField::new();
     name.set_position(282, 52);
     name.set_size(200, 30);
-    name.set_placeholder("Service name");
+    name.set_placeholder(anyos_std::i18n::t("Service name"));
     name.set_color(tc.control_bg);
     name.set_text_color(tc.text);
     page.add(&name);
@@ -210,14 +210,14 @@ fn build_add_page(page: &ui::View, win_id: u32) {
     endpoint.set_text_color(tc.text);
     page.add(&endpoint);
 
-    let btn_generate = ui::Button::new("Generate Rust Client");
+    let btn_generate = ui::Button::new(anyos_std::i18n::t("Generate Rust Client"));
     btn_generate.set_position(22, 154);
     btn_generate.set_size(180, 32);
     btn_generate.set_color(tc.accent);
     page.add(&btn_generate);
 
     let status =
-        ui::Label::new("Creates a transport-neutral Rust client stub and service manifest.");
+        ui::Label::new(anyos_std::i18n::t("Creates a transport-neutral Rust client stub and service manifest."));
     status.set_position(218, 160);
     status.set_size(504, 22);
     status.set_font_size(11);
@@ -229,13 +229,13 @@ fn build_add_page(page: &ui::View, win_id: u32) {
     details.set_indent_width(18);
     details.set_row_height(22);
     page.add(&details);
-    let root = details.add_root("Generator plan");
-    details.add_child(root, "OpenAPI / REST: DTO and request client skeleton");
-    details.add_child(root, "WSDL / SOAP: SOAP envelope client skeleton");
-    details.add_child(root, "gRPC / Protobuf: protobuf client skeleton");
+    let root = details.add_root(anyos_std::i18n::t("Generator plan"));
+    details.add_child(root, anyos_std::i18n::t("OpenAPI / REST: DTO and request client skeleton"));
+    details.add_child(root, anyos_std::i18n::t("WSDL / SOAP: SOAP envelope client skeleton"));
+    details.add_child(root, anyos_std::i18n::t("gRPC / Protobuf: protobuf client skeleton"));
     details.add_child(
         root,
-        "Regeneration keeps service metadata in .anycode-connected-services",
+        anyos_std::i18n::t("Regeneration keeps service metadata in .anycode-connected-services"),
     );
     details.set_expanded(root, true);
 
@@ -265,7 +265,7 @@ fn build_add_page(page: &ui::View, win_id: u32) {
 
 fn build_preview_page(page: &ui::View) {
     let tc = ui::theme::colors();
-    let title = ui::Label::new("Generated Shape");
+    let title = ui::Label::new(anyos_std::i18n::t("Generated Shape"));
     title.set_position(22, 16);
     title.set_size(240, 22);
     title.set_font_size(14);
@@ -275,7 +275,7 @@ fn build_preview_page(page: &ui::View) {
     let preview = ui::TextEditor::new(700, 320);
     preview.set_position(22, 48);
     preview.set_text(
-        "src/generated/services/<module>/\n  mod.rs\n  client.rs\n  models.rs\n  README.md\n\nclient.rs contains <Service>Client::default() plus a typed error enum.\nThe transport layer is intentionally explicit so generated code stays auditable.",
+        anyos_std::i18n::t("src/generated/services/<module>/\n  mod.rs\n  client.rs\n  models.rs\n  README.md\n\nclient.rs contains <Service>Client::default() plus a typed error enum.\nThe transport layer is intentionally explicit so generated code stays auditable."),
     );
     page.add(&preview);
 }

@@ -681,6 +681,7 @@ fn main() {
     });
 
     a.win.on_resize(|_| app().layout());
+    a.win.on_theme_changed(|_| app().redraw());
     a.win.on_key_down(|e| {
         let a = app();
         if e.keycode == ui::KEY_ESCAPE {

@@ -19,11 +19,11 @@ pub fn fmt_u64(val: u64) -> String {
 /// Thread state as human-readable string.
 pub fn thread_state_str(state: u8) -> &'static str {
     match state {
-        0 => "Ready",
-        1 => "Running",
-        2 => "Blocked",
-        3 => "Terminated",
-        _ => "Unknown",
+        0 => anyos_std::i18n::t("Ready"),
+        1 => anyos_std::i18n::t("Running"),
+        2 => anyos_std::i18n::t("Blocked"),
+        3 => anyos_std::i18n::t("Terminated"),
+        _ => anyos_std::i18n::t("Unknown"),
     }
 }
 

@@ -25,7 +25,7 @@ pub fn show() {
     header.set_color(tc.sidebar_bg);
     win.add(&header);
 
-    let title = ui::Label::new("Project Properties");
+    let title = ui::Label::new(anyos_std::i18n::t("Project Properties"));
     title.set_position(22, 12);
     title.set_size(420, 24);
     title.set_font_size(18);
@@ -40,7 +40,7 @@ pub fn show() {
     header.add(&subtitle);
 
     let tabs = ui::TabBar::new(
-        "Application|Build|Run|Debug|Dependencies|Connected Services|Designer/UI|AI/Codex",
+        anyos_std::i18n::t("Application|Build|Run|Debug|Dependencies|Connected Services|Designer/UI|AI/Codex"),
     );
     tabs.set_dock(ui::DOCK_TOP);
     tabs.set_size(DLG_W, 34);
@@ -77,7 +77,7 @@ pub fn show() {
     footer.set_color(tc.sidebar_bg);
     win.add(&footer);
 
-    let btn_close = ui::Button::new("Close");
+    let btn_close = ui::Button::new(anyos_std::i18n::t("Close"));
     btn_close.set_position((DLG_W as i32) - 112, 11);
     btn_close.set_size(90, 30);
     btn_close.set_color(tc.control_bg);
@@ -120,7 +120,7 @@ fn application_page() -> ui::View {
     let storyboards = storyboard::discover_storyboards(&project.root);
     let storyboard_items = storyboard_dropdown_items(&project.root, &storyboards);
 
-    let label = ui::Label::new("Application");
+    let label = ui::Label::new(anyos_std::i18n::t("Application"));
     label.set_position(24, 18);
     label.set_size(360, 22);
     label.set_font_size(15);
@@ -129,28 +129,18 @@ fn application_page() -> ui::View {
 
     let editor = ui::TextEditor::new(740, 170);
     editor.set_position(24, 54);
-    editor.set_text(&format!(
-        "Name: {}\nRoot: {}\nType: {}\nWorkspace: {}\nProjects: {}\nStartup project: {}\nStartup form: {}\nStartup storyboard: {}\nMetadata: .anycode-workspace\n",
-        project.name,
-        project.root,
-        project.project_type.display_name(),
-        if project.is_workspace { "yes" } else { "no" },
-        project_count,
-        startup_project,
-        if startup_form.is_empty() {
+    editor.set_text(&anyos_std::i18n::tf("Name: {}\nRoot: {}\nType: {}\nWorkspace: {}\nProjects: {}\nStartup project: {}\nStartup form: {}\nStartup storyboard: {}\nMetadata: .anycode-workspace\n", &[&(project.name), &(project.root), &(project.project_type.display_name()), &(if project.is_workspace { "yes" } else { "no" }), &(project_count), &(startup_project), &(if startup_form.is_empty() {
             "not set"
         } else {
             startup_form
-        },
-        if startup_storyboard.is_empty() {
+        }), &(if startup_storyboard.is_empty() {
             "not set"
         } else {
             startup_storyboard
-        }
-    ));
+        })]));
     page.add(&editor);
 
-    let lbl_storyboard = ui::Label::new("Startup Storyboard");
+    let lbl_storyboard = ui::Label::new(anyos_std::i18n::t("Startup Storyboard"));
     lbl_storyboard.set_position(24, 250);
     lbl_storyboard.set_size(150, 18);
     lbl_storyboard.set_font_size(11);
@@ -163,14 +153,14 @@ fn application_page() -> ui::View {
     dropdown.set_selected_index(selected_storyboard_index(&storyboards, startup_storyboard));
     page.add(&dropdown);
 
-    let btn_save = ui::Button::new("Set Startup");
+    let btn_save = ui::Button::new(anyos_std::i18n::t("Set Startup"));
     btn_save.set_position(584, 244);
     btn_save.set_size(120, 28);
     btn_save.set_color(tc.accent);
     page.add(&btn_save);
 
     let hint = ui::Label::new(
-        "Generates src/main.rs only if it does not exist. Existing entry points are preserved.",
+        anyos_std::i18n::t("Generates src/main.rs only if it does not exist. Existing entry points are preserved."),
     );
     hint.set_position(190, 282);
     hint.set_size(560, 18);

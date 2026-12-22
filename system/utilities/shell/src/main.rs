@@ -751,7 +751,7 @@ fn main() {
     let alias_defs = libshellcommon::load_dotenv();
 
     // Create window
-    let win_id = window::create("Shell", 80, 80, 720, 450);
+    let win_id = window::create(anyos_std::i18n::t("Shell"), 80, 80, 720, 450);
     if win_id == u32::MAX {
         anyos_std::println!("shell: failed to create window");
         return;
@@ -759,15 +759,15 @@ fn main() {
 
     // Menu bar
     let mut mb = window::MenuBarBuilder::new()
-        .menu("Shell")
-        .item(1, "Clear", 0)
+        .menu(anyos_std::i18n::t("Shell"))
+        .item(1, anyos_std::i18n::t("Clear"), 0)
         .separator()
-        .item(2, "Close", 0)
+        .item(2, anyos_std::i18n::t("Close"), 0)
         .end_menu()
-        .menu("View")
-        .item(10, "Increase Font Size", 0)
-        .item(11, "Decrease Font Size", 0)
-        .item(12, "Reset Font Size", 0)
+        .menu(anyos_std::i18n::t("View"))
+        .item(10, anyos_std::i18n::t("Increase Font Size"), 0)
+        .item(11, anyos_std::i18n::t("Decrease Font Size"), 0)
+        .item(12, anyos_std::i18n::t("Reset Font Size"), 0)
         .end_menu();
     let data = mb.build();
     window::set_menu(win_id, data);

@@ -114,15 +114,11 @@ impl SearchPanel {
 
         if results.is_empty() {
             self.status_label
-                .set_text(&format!("No results for \"{}\"", query));
+                .set_text(&anyos_std::i18n::tf("No results for \"{}\"", &[&(query)]));
             return;
         }
 
-        self.status_label.set_text(&format!(
-            "{} results in {} files",
-            results.len(),
-            count_unique_files(results),
-        ));
+        self.status_label.set_text(&anyos_std::i18n::tf("{} results in {} files", &[&(results.len()), &(count_unique_files(results))]));
 
         // Group results by file
         let mut current_file = String::new();

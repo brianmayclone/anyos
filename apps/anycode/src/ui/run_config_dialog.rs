@@ -56,14 +56,14 @@ pub fn show() {
     y += 42;
 
     add_label(&content, t("Target Kind"), y + 5, tc);
-    let kind = ui::DropDown::new("Binary|Example|Test|Bench");
+    let kind = ui::DropDown::new(anyos_std::i18n::t("Binary|Example|Test|Bench"));
     kind.set_position(FIELD_X, y);
     kind.set_size(150, 28);
     kind.set_state(defaults.kind_index);
     content.add(&kind);
 
     add_label(&content, t("Profile"), y + 47, tc);
-    let profile = ui::DropDown::new("Debug|Release");
+    let profile = ui::DropDown::new(anyos_std::i18n::t("Debug|Release"));
     profile.set_position(FIELD_X, y + 42);
     profile.set_size(150, 28);
     profile.set_state(defaults.profile_index);

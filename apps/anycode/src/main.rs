@@ -326,7 +326,7 @@ fn build_and_run(
     }
 
     if let Some(ref proj) = app().current_project {
-        win.set_title(&format!("{}  —  AnyCode Studio", proj.name));
+        win.set_title(&anyos_std::i18n::tf("{}  —  AnyCode Studio", &[&(proj.name)]));
         if app().config.last_project != proj.entry_path
             || app().config.recent_projects.first() != Some(&proj.entry_path)
         {

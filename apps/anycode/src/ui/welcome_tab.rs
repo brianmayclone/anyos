@@ -116,7 +116,7 @@ impl WelcomeTab {
             mark.set_margin(27, 24, 16, 20);
             header.add(&mark);
         }
-        let title = ui::Label::new("AnyCode Studio");
+        let title = ui::Label::new(anyos_std::i18n::t("AnyCode Studio"));
         title.set_dock(ui::DOCK_TOP);
         title.set_size(480, 36);
         title.set_margin(0, 17, 0, 0);

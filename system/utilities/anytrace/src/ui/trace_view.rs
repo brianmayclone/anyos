@@ -20,7 +20,7 @@ impl TraceView {
             ColumnDef::new("#").width(60),
             ColumnDef::new("TID").width(50),
             ColumnDef::new("RIP").width(180),
-            ColumnDef::new("Instruction").width(300),
+            ColumnDef::new(anyos_std::i18n::t("Instruction")).width(300),
         ]);
         Self { grid }
     }

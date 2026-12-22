@@ -106,7 +106,7 @@ impl AppToolbar {
         label.set_font_size(13);
         label.set_text_color(tc.text);
         quick_open.add(&label);
-        let hint = ui::Label::new("Ctrl + P");
+        let hint = ui::Label::new(anyos_std::i18n::t("Ctrl + P"));
         hint.set_dock(ui::DOCK_FILL);
         hint.set_margin(0, 8, 0, 0);
         hint.set_font_size(12);
@@ -124,7 +124,7 @@ impl AppToolbar {
         let btn_split = right("layout-columns", t("Split Editor Right"));
         let btn_commands = right("command", t("Command Palette"));
 
-        let shortcuts = ui::Label::new("Ctrl + Shift + P");
+        let shortcuts = ui::Label::new(anyos_std::i18n::t("Ctrl + Shift + P"));
         shortcuts.set_dock(ui::DOCK_RIGHT);
         shortcuts.set_size(98, 26);
         shortcuts.set_margin(0, 10, 4, 7);

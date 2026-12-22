@@ -56,7 +56,7 @@ impl DesignerSurface {
         toolbox_header.set_color(tc.sidebar_bg);
         toolbox_panel.add(&toolbox_header);
 
-        let toolbox_title = ui::Label::new("Toolbox");
+        let toolbox_title = ui::Label::new(anyos_std::i18n::t("Toolbox"));
         toolbox_title.set_position(12, 8);
         toolbox_title.set_size(150, 20);
         toolbox_title.set_font_size(13);
@@ -67,7 +67,7 @@ impl DesignerSurface {
         btn_toggle_toolbox.set_position(178, 5);
         btn_toggle_toolbox.set_size(26, 24);
         btn_toggle_toolbox.set_system_icon("chevron-left", ui::IconType::Outline, tc.text, 16);
-        btn_toggle_toolbox.set_tooltip("Collapse Toolbox");
+        btn_toggle_toolbox.set_tooltip(anyos_std::i18n::t("Collapse Toolbox"));
         toolbox_header.add(&btn_toggle_toolbox);
 
         let toolbox = ui::TreeView::new(210, SURFACE_H - 34);
@@ -76,7 +76,7 @@ impl DesignerSurface {
         toolbox.set_row_height(22);
         toolbox.set_draggable(true);
         toolbox_panel.add(&toolbox);
-        let toolbox_root = toolbox.add_root("Controls");
+        let toolbox_root = toolbox.add_root(anyos_std::i18n::t("Controls"));
         toolbox.set_node_text_color(toolbox_root, tc.text);
         toolbox.set_node_style(toolbox_root, ui::STYLE_BOLD);
         toolbox.set_expanded(toolbox_root, true);
@@ -116,7 +116,7 @@ impl DesignerSurface {
                 toggle_tree.set_visible(true);
                 toggle_btn.set_position(178, 5);
                 toggle_btn.set_system_icon("chevron-left", ui::IconType::Outline, tc.text, 16);
-                toggle_btn.set_tooltip("Collapse Toolbox");
+                toggle_btn.set_tooltip(anyos_std::i18n::t("Collapse Toolbox"));
             } else {
                 toggle_panel.set_size(34, SURFACE_H);
                 toggle_header.set_size(34, 34);
@@ -124,7 +124,7 @@ impl DesignerSurface {
                 toggle_tree.set_visible(false);
                 toggle_btn.set_position(4, 5);
                 toggle_btn.set_system_icon("chevron-right", ui::IconType::Outline, tc.text, 16);
-                toggle_btn.set_tooltip("Expand Toolbox");
+                toggle_btn.set_tooltip(anyos_std::i18n::t("Expand Toolbox"));
             }
         });
 
@@ -142,7 +142,7 @@ impl DesignerSurface {
         let btn_zoom_out = ui::PlainButton::new("-");
         btn_zoom_out.set_position(10, 4);
         btn_zoom_out.set_size(28, 24);
-        btn_zoom_out.set_tooltip("Zoom out");
+        btn_zoom_out.set_tooltip(anyos_std::i18n::t("Zoom out"));
         zoom_bar.add(&btn_zoom_out);
 
         let zoom_label = ui::Label::new("100%");
@@ -155,13 +155,13 @@ impl DesignerSurface {
         let btn_zoom_in = ui::PlainButton::new("+");
         btn_zoom_in.set_position(102, 4);
         btn_zoom_in.set_size(28, 24);
-        btn_zoom_in.set_tooltip("Zoom in");
+        btn_zoom_in.set_tooltip(anyos_std::i18n::t("Zoom in"));
         zoom_bar.add(&btn_zoom_in);
 
         let btn_zoom_reset = ui::PlainButton::new("100");
         btn_zoom_reset.set_position(136, 4);
         btn_zoom_reset.set_size(42, 24);
-        btn_zoom_reset.set_tooltip("Reset zoom");
+        btn_zoom_reset.set_tooltip(anyos_std::i18n::t("Reset zoom"));
         zoom_bar.add(&btn_zoom_reset);
 
         let scroll = ui::ScrollView::new();
@@ -181,7 +181,7 @@ impl DesignerSurface {
         canvas.set_size(DESIGNER_CONTENT_W, DESIGNER_CONTENT_H);
         canvas.set_interactive(true);
         canvas.set_drop_target(true);
-        let context_menu = ui::ContextMenu::new("Copy|Paste|-|Delete");
+        let context_menu = ui::ContextMenu::new(anyos_std::i18n::t("Copy|Paste|-|Delete"));
         canvas.set_context_menu(&context_menu);
         content.add(&canvas);
         content.add(&context_menu);
@@ -714,8 +714,8 @@ fn create_anyui_preview_control(control: &DesignerControl) -> Option<ui::Control
         "DataGrid" => {
             let c = ui::DataGrid::new(control.width, control.height);
             c.set_columns(&[
-                ui::ColumnDef::new("Property").width(120),
-                ui::ColumnDef::new("Value").width(120),
+                ui::ColumnDef::new(anyos_std::i18n::t("Property")).width(120),
+                ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(120),
             ]);
             c.id()
         }

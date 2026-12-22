@@ -100,22 +100,22 @@ impl Panel {
         self.email.set_enabled(selected.is_none());
         self.remove.set_enabled(selected.is_some());
         self.apply.set_text(if selected.is_some() {
-            "Save changes"
+            anyos_std::i18n::t("Save changes")
         } else {
-            "Sign in"
+            anyos_std::i18n::t("Sign in")
         });
         for (i, c) in self.checks.iter().enumerate() {
             ui::Control::from_id(c.id()).set_state(((mask >> i) & 1) as u32);
         }
         self.status
-            .set_text("Only selected apps can access this account.");
+            .set_text(anyos_std::i18n::t("Only selected apps can access this account."));
         self.confirm = false;
-        self.remove.set_text("Remove");
+        self.remove.set_text(anyos_std::i18n::t("Remove"));
     }
     fn reload(&mut self, focus: &str) {
         let Some(s) = load() else {
             self.status
-                .set_text("Internet Accounts is unavailable. Try again later.");
+                .set_text(anyos_std::i18n::t("Internet Accounts is unavailable. Try again later."));
             self.apply.set_enabled(false);
             self.remove.set_enabled(false);
             return;
@@ -150,12 +150,12 @@ impl Panel {
             }
         }
         if !valid_email(&email) {
-            self.status.set_text("Enter a valid email address.");
+            self.status.set_text(anyos_std::i18n::t("Enter a valid email address."));
             return;
         }
         if mask == 0 {
             self.status
-                .set_text("Select a service or remove this account.");
+                .set_text(anyos_std::i18n::t("Select a service or remove this account."));
             return;
         }
         if let Some((_, _, prior)) = self.selection() {
@@ -169,7 +169,7 @@ impl Panel {
             .any(|e| e.1.eq_ignore_ascii_case(&email))
         {
             self.status
-                .set_text("Already connected. Select the account above.");
+                .set_text(anyos_std::i18n::t("Already connected. Select the account above."));
             return;
         }
         let provider = Provider::MicrosoftServices {
@@ -179,17 +179,17 @@ impl Panel {
         };
         if !libentra::is_configured(provider) {
             self.status
-                .set_text("Microsoft sign-in needs an Entra application ID.");
+                .set_text(anyos_std::i18n::t("Microsoft sign-in needs an Entra application ID."));
             return;
         }
         if libentra::start_login(provider, &email).is_err() {
-            self.status.set_text("Could not start Microsoft sign-in.");
+            self.status.set_text(anyos_std::i18n::t("Could not start Microsoft sign-in."));
             return;
         }
         self.pending = Some((email, mask));
         self.busy(true);
         self.status
-            .set_text("Finish signing in through your browser.");
+            .set_text(anyos_std::i18n::t("Finish signing in through your browser."));
     }
     fn busy(&self, b: bool) {
         self.select.set_enabled(!b);
@@ -202,7 +202,7 @@ impl Panel {
     }
     fn commit(&mut self, email: String, mask: u8, refresh: Option<String>) {
         self.status
-            .set_text("Account changed or storage unavailable. Try again.");
+            .set_text(anyos_std::i18n::t("Account changed or storage unavailable. Try again."));
         let Some(mut s) = load() else { return };
         if let Some((id, _, prior)) = self.selection() {
             let Some(e) = s
@@ -237,9 +237,9 @@ impl Panel {
         if save(&s).is_some() {
             self.reload(&email);
             self.status.set_text(if mask == 0 {
-                "Account removed from this device."
+                anyos_std::i18n::t("Account removed from this device.")
             } else {
-                "Account saved."
+                anyos_std::i18n::t("Account saved.")
             });
         }
     }
@@ -254,22 +254,23 @@ fn main() {
     if !ui::init() || !libhttp_client::init() {
         return;
     }
-    let win = ui::Window::new("Internet Accounts", -1, -1, 484, 370);
+    anyos_std::i18n::init();
+    let win = ui::Window::new(anyos_std::i18n::t("Internet Accounts"), -1, -1, 484, 370);
     let title = label(&win, "Microsoft 365", 26, 20, 400);
     title.set_size(400, 29);
     title.set_font_size(21);
     title.set_text_color(ui::theme::colors().text);
-    let select = ui::DropDown::new("Add Microsoft 365 account");
+    let select = ui::DropDown::new(anyos_std::i18n::t("Add Microsoft 365 account"));
     select.set_position(26, 64);
     select.set_size(432, 30);
     win.add(&select);
     let email = field(&win, 26, 108, 432);
-    email.set_placeholder("Email address");
-    label(&win, "Use this account with", 26, 161, 420);
+    email.set_placeholder(anyos_std::i18n::t("Email address"));
+    label(&win, anyos_std::i18n::t("Use this account with"), 26, 161, 420);
     let checks = [
-        ui::Checkbox::new("Mail"),
-        ui::Checkbox::new("Calendar"),
-        ui::Checkbox::new("Contacts"),
+        ui::Checkbox::new(anyos_std::i18n::t("Mail")),
+        ui::Checkbox::new(anyos_std::i18n::t("Calendar")),
+        ui::Checkbox::new(anyos_std::i18n::t("Contacts")),
     ];
     for (i, c) in checks.iter().enumerate() {
         c.set_position(26 + 143 * i as i32, 191);
@@ -278,8 +279,8 @@ fn main() {
     }
     let status = label(&win, "", 26, 247, 432);
     status.set_size(432, 36);
-    let remove = button(&win, "Remove", 26, 310, 148);
-    let apply = button(&win, "Sign in", 308, 310, 150);
+    let remove = button(&win, anyos_std::i18n::t("Remove"), 26, 310, 148);
+    let apply = button(&win, anyos_std::i18n::t("Sign in"), 308, 310, 150);
     unsafe {
         PANEL = Some(Panel {
             select,
@@ -302,9 +303,9 @@ fn main() {
             p.commit(String::new(), 0, None)
         } else {
             p.confirm = true;
-            p.remove.set_text("Confirm removal");
+            p.remove.set_text(anyos_std::i18n::t("Confirm removal"));
             p.status
-                .set_text("Disconnect all three apps on this device?");
+                .set_text(anyos_std::i18n::t("Disconnect all three apps on this device?"));
         }
     });
     ui::set_timer(250, || {
@@ -321,7 +322,7 @@ fn main() {
             libentra::Poll::Failed(_) => {
                 p.pending = None;
                 p.busy(false);
-                p.status.set_text("Sign-in failed. Please try again.");
+                p.status.set_text(anyos_std::i18n::t("Sign-in failed. Please try again."));
             }
             _ => {}
         }

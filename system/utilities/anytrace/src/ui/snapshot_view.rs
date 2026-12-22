@@ -18,10 +18,10 @@ impl SnapshotView {
         grid.set_dock(ui::DOCK_FILL);
         grid.set_columns(&[
             ColumnDef::new("#").width(40),
-            ColumnDef::new("Timestamp").width(100),
+            ColumnDef::new(anyos_std::i18n::t("Timestamp")).width(100),
             ColumnDef::new("TID").width(60),
             ColumnDef::new("RIP").width(180),
-            ColumnDef::new("Label").width(200),
+            ColumnDef::new(anyos_std::i18n::t("Label")).width(200),
         ]);
         Self { grid }
     }

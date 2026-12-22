@@ -47,13 +47,13 @@ pub fn sidebar() {
     panel.clear();
     glyph(&panel, "arrows-exchange", 17, 18, 24, tc.accent);
     panel.add(&label("anyZilla", 49, 15, 126, 20, tc.text, true));
-    panel.add(&label("Orte", 18, 70, 150, 12, tc.text_secondary, true));
+    panel.add(&label(anyos_std::i18n::t("Places"), 18, 70, 150, 12, tc.text_secondary, true));
     let home = get_home_dir();
     let mut y = 96;
     for (name, glyph, path) in [
-        ("Persönlich", "home", home.clone()),
+        (anyos_std::i18n::t("Personal"), "home", home.clone()),
         (
-            "Schreibtisch",
+            anyos_std::i18n::t("Desktop"),
             "device-desktop",
             format!("{}/Desktop", home.trim_end_matches('/')),
         ),
@@ -80,7 +80,7 @@ pub fn sidebar() {
     }
     y += 20;
     panel.add(&label(
-        "Verbindungen",
+        anyos_std::i18n::t("Connections"),
         18,
         y,
         150,
@@ -89,7 +89,7 @@ pub fn sidebar() {
         true,
     ));
     y += 26;
-    item(&panel, y, "plus", "Neuer Server", || {
+    item(&panel, y, "plus", anyos_std::i18n::t("New Server"), || {
         if app().is_connected {
             show_connect_dialog();
             return;
@@ -106,7 +106,7 @@ pub fn sidebar() {
         &panel,
         y,
         "address-book",
-        "Server verwalten",
+        anyos_std::i18n::t("Manage Servers"),
         show_site_manager,
     );
     y += 34;
@@ -137,14 +137,14 @@ pub fn form() -> anyui::View {
     form.set_size(276, 330);
     form.set_color(tc.window_bg);
     glyph(&form, "server", 117, 0, 42, tc.accent);
-    let title = label("Server verbinden", 0, 53, 276, 20, tc.text, true);
+    let title = label(anyos_std::i18n::t("Connect to Server"), 0, 53, 276, 20, tc.text, true);
     title.set_text_align(anyui::TEXT_ALIGN_CENTER);
     form.add(&title);
     for (name, x, y, w) in [
         ("Server", 0, 95, 190),
         ("Port", 214, 95, 62),
-        ("Benutzername", 0, 158, 276),
-        ("Passwort", 0, 220, 276),
+        (anyos_std::i18n::t("Username"), 0, 158, 276),
+        (anyos_std::i18n::t("Password"), 0, 220, 276),
     ] {
         form.add(&label(name, x, y, w, 12, tc.text_secondary, true));
     }
@@ -201,7 +201,7 @@ pub fn connection(prefs: &Prefs, secondary: &str) -> Connection {
     qc_bar.add(&qc_user);
 
     let qc_pass = anyui::TextField::new();
-    qc_pass.set_placeholder("Optional für Gäste");
+    qc_pass.set_placeholder(anyos_std::i18n::t("Optional for guests"));
     qc_pass.set_password_mode(true);
     if !prefs.last_pass.is_empty() {
         qc_pass.set_text(&prefs.last_pass);
@@ -210,7 +210,7 @@ pub fn connection(prefs: &Prefs, secondary: &str) -> Connection {
     qc_pass.set_size(276, 31);
     qc_bar.add(&qc_pass);
 
-    let qc_btn = anyui::Button::new("Verbinden");
+    let qc_btn = anyui::Button::new(anyos_std::i18n::t("Connect"));
     qc_btn.set_position(125, 292);
     qc_btn.set_size(151, 31);
     qc_bar.add(&qc_btn);

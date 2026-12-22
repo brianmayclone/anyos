@@ -64,7 +64,7 @@ impl EditorView {
         breadcrumb_accent.set_color(tc.separator);
         breadcrumb_bar.add(&breadcrumb_accent);
 
-        let breadcrumb_label = ui::Label::new("No file open");
+        let breadcrumb_label = ui::Label::new(anyos_std::i18n::t("No file open"));
         breadcrumb_label.set_dock(ui::DOCK_FILL);
         breadcrumb_label.set_margin(16, 7, 12, 7);
         breadcrumb_label.set_size(560, 15);
@@ -73,7 +73,7 @@ impl EditorView {
         breadcrumb_bar.add(&breadcrumb_label);
 
         let context_menu = ui::ContextMenu::new(
-            "Complete Word|Go to Definition|Peek Symbol|Fold Block|Cut|Copy|Paste|Select All|Explain with AI",
+            anyos_std::i18n::t("Complete Word|Go to Definition|Peek Symbol|Fold Block|Cut|Copy|Paste|Select All|Explain with AI"),
         );
         panel.add(&context_menu);
 
@@ -90,7 +90,7 @@ impl EditorView {
         completion_accent.set_color(tc.accent);
         completion_panel.add(&completion_accent);
 
-        let completion_title = ui::Label::new("Code Intelligence");
+        let completion_title = ui::Label::new(anyos_std::i18n::t("Code Intelligence"));
         completion_title.set_dock(ui::DOCK_TOP);
         completion_title.set_size(380, 30);
         completion_title.set_font_size(12);

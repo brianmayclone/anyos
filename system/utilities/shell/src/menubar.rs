@@ -29,7 +29,7 @@ impl Menubar {
             | anyui::WIN_FLAG_NOT_RESIZABLE
             | anyui::WIN_FLAG_ALWAYS_ON_TOP;
         let win = anyui::Window::new_with_flags(
-            "Menubar", 0, 0, screen_width, MENUBAR_HEIGHT, flags,
+            anyos_std::i18n::t("Menubar"), 0, 0, screen_width, MENUBAR_HEIGHT, flags,
         );
         let canvas = anyui::Canvas::new(screen_width, MENUBAR_HEIGHT);
         canvas.set_dock(anyui::DOCK_FILL);

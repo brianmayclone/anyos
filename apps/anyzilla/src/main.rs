@@ -1058,21 +1058,21 @@ fn worker_entry() {
                 let mut ip = [0u8; 4];
                 if net::dns(&host, &mut ip) != 0 {
                     unsafe {
-                        write_result_str(&format!("DNS-Fehler: {}", host));
+                        write_result_str(&anyos_std::i18n::tf("DNS error: {}", &[&(host)]));
                     }
                     WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                 } else {
                     match FtpClient::connect(&ip, port) {
                         None => {
                             unsafe {
-                                write_result_str(&format!("Verbindungsfehler: {}:{}", host, port));
+                                write_result_str(&anyos_std::i18n::tf("Connection failed: {}:{}", &[&(host), &(port)]));
                             }
                             WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                         }
                         Some(mut ftp) => {
                             if !ftp.login(&user, &pass) {
                                 unsafe {
-                                    write_result_str("Login fehlgeschlagen");
+                                    write_result_str(anyos_std::i18n::t("Sign-in failed"));
                                 }
                                 ftp.disconnect();
                                 WORKER_RESULT.store(RES_ERROR, Ordering::Release);
@@ -1103,7 +1103,7 @@ fn worker_entry() {
                         WORKER_RESULT.store(RES_OK, Ordering::Release);
                     } else {
                         unsafe {
-                            write_result_str("Verzeichniswechsel fehlgeschlagen");
+                            write_result_str(anyos_std::i18n::t("Could not open the folder"));
                         }
                         WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                     }
@@ -1117,16 +1117,13 @@ fn worker_entry() {
                     let bytes = ftp.download(&remote_name, &local_path);
                     if bytes > 0 {
                         unsafe {
-                            write_result_str(&format!(
-                                "OK Download: {} ({} Bytes)",
-                                remote_name, bytes
-                            ));
+                            write_result_str(&anyos_std::i18n::tf("Downloaded: {} ({} bytes)", &[&(remote_name), &(bytes)]));
                         }
                         do_list_in_worker();
                         WORKER_RESULT.store(RES_OK, Ordering::Release);
                     } else {
                         unsafe {
-                            write_result_str(&format!("FEHLER Download: {}", remote_name));
+                            write_result_str(&anyos_std::i18n::tf("Download failed: {}", &[&(remote_name)]));
                         }
                         WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                     }
@@ -1140,16 +1137,13 @@ fn worker_entry() {
                     let bytes = ftp.upload(&local_path, &remote_name);
                     if bytes > 0 {
                         unsafe {
-                            write_result_str(&format!(
-                                "OK Upload: {} ({} Bytes)",
-                                remote_name, bytes
-                            ));
+                            write_result_str(&anyos_std::i18n::tf("Uploaded: {} ({} bytes)", &[&(remote_name), &(bytes)]));
                         }
                         do_list_in_worker();
                         WORKER_RESULT.store(RES_OK, Ordering::Release);
                     } else {
                         unsafe {
-                            write_result_str(&format!("FEHLER Upload: {}", remote_name));
+                            write_result_str(&anyos_std::i18n::tf("Upload failed: {}", &[&(remote_name)]));
                         }
                         WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                     }
@@ -1162,13 +1156,13 @@ fn worker_entry() {
                     let ok = ftp.mkdir(&name);
                     if ok {
                         unsafe {
-                            write_result_str(&format!("Ordner erstellt: {}", name));
+                            write_result_str(&anyos_std::i18n::tf("Folder created: {}", &[&(name)]));
                         }
                         do_list_in_worker();
                         WORKER_RESULT.store(RES_OK, Ordering::Release);
                     } else {
                         unsafe {
-                            write_result_str(&format!("Ordner erstellen fehlgeschlagen: {}", name));
+                            write_result_str(&anyos_std::i18n::tf("Could not create folder: {}", &[&(name)]));
                         }
                         WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                     }
@@ -1186,13 +1180,13 @@ fn worker_entry() {
                     };
                     if ok {
                         unsafe {
-                            write_result_str(&format!("Geloescht: {}", name));
+                            write_result_str(&anyos_std::i18n::tf("Deleted: {}", &[&(name)]));
                         }
                         do_list_in_worker();
                         WORKER_RESULT.store(RES_OK, Ordering::Release);
                     } else {
                         unsafe {
-                            write_result_str(&format!("Löschen fehlgeschlagen: {}", name));
+                            write_result_str(&anyos_std::i18n::tf("Could not delete: {}", &[&(name)]));
                         }
                         WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                     }
@@ -1206,13 +1200,13 @@ fn worker_entry() {
                     let ok = ftp.rename(&old, &new);
                     if ok {
                         unsafe {
-                            write_result_str(&format!("Umbenannt: {} -> {}", old, new));
+                            write_result_str(&anyos_std::i18n::tf("Renamed: {} → {}", &[&(old), &(new)]));
                         }
                         do_list_in_worker();
                         WORKER_RESULT.store(RES_OK, Ordering::Release);
                     } else {
                         unsafe {
-                            write_result_str(&format!("Umbenennen fehlgeschlagen: {}", old));
+                            write_result_str(&anyos_std::i18n::tf("Could not rename: {}", &[&(old)]));
                         }
                         WORKER_RESULT.store(RES_ERROR, Ordering::Release);
                     }
@@ -1224,7 +1218,7 @@ fn worker_entry() {
                     ftp.disconnect();
                 }
                 unsafe {
-                    write_result_str("Verbindung getrennt");
+                    write_result_str(anyos_std::i18n::t("Disconnected"));
                 }
                 WORKER_RESULT.store(RES_OK, Ordering::Release);
             }
@@ -1418,7 +1412,7 @@ fn populate_grid(grid: &anyui::DataGrid, files: &[FileEntry]) {
 
     let tc = anyui::theme::colors();
     for entry in files {
-        let name = if entry.name == ".." { "Eine Ebene höher" } else { &entry.name };
+        let name = if entry.name == ".." { anyos_std::i18n::t("Parent folder") } else { &entry.name };
         data.extend_from_slice(name.as_bytes());
         data.push(0x1F);
         if !entry.is_dir && entry.name != ".." {
@@ -1444,7 +1438,7 @@ fn refresh_local() {
     let col = a.local_sort_col;
     let order = a.local_sort_order;
     sort_entries(&mut a.local_files, col, order);
-    let label = format!("Lokal · {}", a.local_dir);
+    let label = anyos_std::i18n::tf("Local · {}", &[&(a.local_dir)]);
     a.local_path_label.set_text(&label);
     let files = a.local_files.clone();
     populate_grid(&a.local_grid, &files);
@@ -1494,11 +1488,11 @@ fn cycle_sort(pane: u8, col: SortColumn) {
     };
     let col_name = match col {
         SortColumn::Name => "Name",
-        SortColumn::Size => "Größe",
-        SortColumn::Date => "Datum",
+        SortColumn::Size => anyos_std::i18n::t("Size"),
+        SortColumn::Date => anyos_std::i18n::t("Date"),
     };
-    let side = if pane == 0 { "Lokal" } else { "Remote" };
-    log_line(&format!("{}: Sortiert nach {} {}", side, col_name, arrow));
+    let side = if pane == 0 { anyos_std::i18n::t("Local") } else { "Server" };
+    log_line(&anyos_std::i18n::tf("{}: sorted by {} {}", &[&(side), &(col_name), &(arrow)]));
 }
 
 fn toggle_path_editing(pane: u8) {
@@ -1533,12 +1527,9 @@ fn update_status() {
     let text = if a.is_connected {
         let rc = a.remote_files.len().saturating_sub(1);
         let lc = a.local_files.len().saturating_sub(1);
-        format!(
-            "Verbunden: {} | Remote: {} | Lokal: {}",
-            a.remote_host, rc, lc
-        )
+        anyos_std::i18n::tf("Connected: {} | Server: {} | Local: {}", &[&(a.remote_host), &(rc), &(lc)])
     } else {
-        format!("{} Objekte   ·   Offline", a.local_files.iter().filter(|f| f.name != "..").count())
+        anyos_std::i18n::tf("{} items   ·   Offline", &[&(a.local_files.iter().filter(|f| f.name != "..").count())])
     };
     a.status_label.set_text(&text);
 }
@@ -1602,11 +1593,7 @@ fn poll_worker() {
                         .unwrap_or("/")
                         .to_string()
                 };
-                log_line(&format!(
-                    "Verzeichnis empfangen: {} ({} Eintraege)",
-                    pwd,
-                    files.len()
-                ));
+                log_line(&anyos_std::i18n::tf("Folder received: {} ({} entries)", &[&(pwd), &(files.len())]));
                 let a = app();
                 a.remote_dir = pwd.clone();
                 a.remote_files = files;
@@ -1617,10 +1604,10 @@ fn poll_worker() {
                 a.remote_path_label.set_text(&label);
                 let sorted_files = a.remote_files.clone();
                 populate_grid(&a.remote_grid, &sorted_files);
-                log_line("Verzeichnisbaum aktualisiert");
+                log_line(anyos_std::i18n::t("Folder tree updated"));
                 if !a.is_connected {
                     set_connected_state(true);
-                    log_line("Verbindung hergestellt");
+                    log_line(anyos_std::i18n::t("Connected"));
                     // After first connect, navigate to initial remote dir if set
                     let init_dir = a.initial_remote_dir.clone();
                     if !init_dir.is_empty() && init_dir != "/" {
@@ -1653,17 +1640,14 @@ fn poll_worker() {
             refresh_local();
         }
         RES_ERROR => {
-            app().status_label.set_text(&format!("Fehler · {}", msg));
-            log_line(&format!("Fehler: {}", msg));
+            app().status_label.set_text(&anyos_std::i18n::tf("Error · {}", &[&(msg)]));
+            log_line(&anyos_std::i18n::tf("Error: {}", &[&(msg)]));
             // Check if this is a connection loss while connected → try reconnect
             let a = app();
             if a.is_connected && !a.last_host.is_empty() && a.reconnect_attempts < 3 {
                 a.reconnect_attempts += 1;
                 let attempt = a.reconnect_attempts;
-                log_line(&format!(
-                    "Verbindung verloren. Reconnect-Versuch {}/3...",
-                    attempt
-                ));
+                log_line(&anyos_std::i18n::tf("Connection lost. Reconnecting {}/3 …", &[&(attempt)]));
                 set_connected_state(false);
                 a.is_connected = false;
                 unsafe {
@@ -1690,7 +1674,7 @@ fn do_connect(host: &str, port: u16, user: &str, pass: &str) {
         return;
     }
     if host.is_empty() {
-        anyui::MessageBox::show(anyui::MessageBoxType::Alert, "Bitte Host eingeben.", None);
+        anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t("Enter a host."), None);
         return;
     }
     let user = if user.is_empty() { "anonymous" } else { user };
@@ -1725,8 +1709,8 @@ fn do_connect(host: &str, port: u16, user: &str, pass: &str) {
         last_pass: a.last_pass.clone(),
     });
 
-    a.status_label.set_text(&format!("Verbindung mit {} …", host));
-    log_line(&format!("Verbinde mit {}:{}...", host, port));
+    a.status_label.set_text(&anyos_std::i18n::tf("Connecting to {} …", &[&(host)]));
+    log_line(&anyos_std::i18n::tf("Connecting to {}:{} …", &[&(host), &(port)]));
     WORKER_CMD.store(CMD_CONNECT, Ordering::Release);
     spawn_worker();
 }
@@ -1738,7 +1722,7 @@ fn do_quick_connect() {
     let user = get_field_text(&a.qc_user);
     let pass = get_field_text(&a.qc_pass);
     let Some(port) = port_str.parse::<u16>().ok().filter(|p| *p != 0) else {
-        a.status_label.set_text("Bitte einen Port von 1 bis 65535 eingeben.");
+        a.status_label.set_text(anyos_std::i18n::t("Enter a port from 1 to 65535."));
         a.qc_port.focus();
         return;
     };
@@ -1751,7 +1735,7 @@ fn do_quick_connect() {
 fn show_site_manager() {
     let sites = load_sites();
     let dlg = anyui::Window::new_with_flags(
-        "Server verwalten",
+        anyos_std::i18n::t("Manage Servers"),
         -1,
         -1,
         540,
@@ -1777,7 +1761,7 @@ fn show_site_manager() {
         anyui::ColumnDef::new("Port")
             .width(50)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Benutzer").width(130),
+        anyui::ColumnDef::new(anyos_std::i18n::t("User")).width(130),
     ]);
     panel.add(&grid);
 
@@ -1800,28 +1784,28 @@ fn show_site_manager() {
     populate_site_grid(&grid, &sites);
 
     // Buttons
-    let btn_connect = anyui::Button::new("Verbinden");
+    let btn_connect = anyui::Button::new(anyos_std::i18n::t("Connect"));
     btn_connect.set_color(anyui::theme::colors().accent);
     btn_connect.set_size(100, 30);
     btn_connect.set_position(332, 310);
     panel.add(&btn_connect);
 
-    let btn_add = anyui::Button::new("Hinzufügen");
+    let btn_add = anyui::Button::new(anyos_std::i18n::t("Add"));
     btn_add.set_size(100, 30);
     btn_add.set_position(10, 310);
     panel.add(&btn_add);
 
-    let btn_edit = anyui::Button::new("Bearbeiten");
+    let btn_edit = anyui::Button::new(anyos_std::i18n::t("Edit"));
     btn_edit.set_size(100, 30);
     btn_edit.set_position(116, 310);
     panel.add(&btn_edit);
 
-    let btn_delete = anyui::Button::new("Löschen");
+    let btn_delete = anyui::Button::new(anyos_std::i18n::t("Delete"));
     btn_delete.set_size(100, 30);
     btn_delete.set_position(222, 310);
     panel.add(&btn_delete);
 
-    let btn_close = anyui::Button::new("Schließen");
+    let btn_close = anyui::Button::new(anyos_std::i18n::t("Close"));
     btn_close.set_size(100, 30);
     btn_close.set_position(434, 310);
     panel.add(&btn_close);
@@ -1916,9 +1900,9 @@ fn show_site_manager() {
 fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid) {
     let editing = edit_index.is_some();
     let title = if editing {
-        "Profil bearbeiten"
+        anyos_std::i18n::t("Edit Profile")
     } else {
-        "Neuer Server"
+        anyos_std::i18n::t("New Server")
     };
     let dlg = anyui::Window::new_with_flags(
         title,
@@ -1941,7 +1925,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     let fld_name = anyui::TextField::new();
     fld_name.set_size(290, 26);
     fld_name.set_position(112, 18);
-    fld_name.set_placeholder("Mein Server");
+    fld_name.set_placeholder(anyos_std::i18n::t("My Server"));
     panel.add(&fld_name);
 
     let lbl_host = anyui::Label::new("Host:");
@@ -1964,7 +1948,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     fld_port.set_text("21");
     panel.add(&fld_port);
 
-    let lbl_user = anyui::Label::new("Benutzer:");
+    let lbl_user = anyui::Label::new(anyos_std::i18n::t("User:"));
     lbl_user.set_size(90, 24);
     lbl_user.set_position(16, 134);
     panel.add(&lbl_user);
@@ -1974,7 +1958,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     fld_user.set_placeholder("anonymous");
     panel.add(&fld_user);
 
-    let lbl_pass = anyui::Label::new("Passwort:");
+    let lbl_pass = anyui::Label::new(anyos_std::i18n::t("Password:"));
     lbl_pass.set_size(90, 24);
     lbl_pass.set_position(16, 172);
     panel.add(&lbl_pass);
@@ -1984,7 +1968,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     fld_pass.set_password_mode(true);
     panel.add(&fld_pass);
 
-    let lbl_rdir = anyui::Label::new("Remote-Pfad:");
+    let lbl_rdir = anyui::Label::new(anyos_std::i18n::t("Remote path:"));
     lbl_rdir.set_size(90, 24);
     lbl_rdir.set_position(16, 210);
     panel.add(&lbl_rdir);
@@ -2011,12 +1995,12 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
         }
     }
 
-    let btn_cancel = anyui::Button::new("Abbrechen");
+    let btn_cancel = anyui::Button::new(anyos_std::i18n::t("Cancel"));
     btn_cancel.set_size(120, 32);
     btn_cancel.set_position(16, 260);
     panel.add(&btn_cancel);
 
-    let btn_ok = anyui::Button::new("Speichern");
+    let btn_ok = anyui::Button::new(anyos_std::i18n::t("Save"));
     btn_ok.set_size(120, 32);
     btn_ok.set_position(282, 260);
     panel.add(&btn_ok);
@@ -2045,7 +2029,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
         if host.is_empty() {
             anyui::MessageBox::show(
                 anyui::MessageBoxType::Alert,
-                "Host darf nicht leer sein.",
+                anyos_std::i18n::t("The host cannot be empty."),
                 None,
             );
             return;
@@ -2109,11 +2093,11 @@ fn show_connect_dialog() {
         return;
     }
     let dlg = anyui::Window::new_with_flags(
-        "Neue Verbindung", -1, -1, 332, 368,
+        anyos_std::i18n::t("New Connection"), -1, -1, 332, 368,
         anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MAXIMIZE,
     );
     let quick::Connection { panel, host: fld_host, port: fld_port, user: fld_user,
-        pass: fld_pass, primary: btn_ok, secondary: btn_cancel } = quick::connection(&default_prefs(), "Abbrechen");
+        pass: fld_pass, primary: btn_ok, secondary: btn_cancel } = quick::connection(&default_prefs(), anyos_std::i18n::t("Cancel"));
     panel.set_position(28, 20);
     dlg.add(&panel);
     let dlg_c = dlg.clone();
@@ -2153,7 +2137,7 @@ fn show_connect_dialog() {
 
 fn show_rename_dialog(current_name: String, is_remote: bool) {
     let dlg = anyui::Window::new_with_flags(
-        "Umbenennen",
+        anyos_std::i18n::t("Rename"),
         -1,
         -1,
         380,
@@ -2165,7 +2149,7 @@ fn show_rename_dialog(current_name: String, is_remote: bool) {
     panel.set_color(anyui::theme::colors().window_bg);
     dlg.add(&panel);
 
-    let lbl = anyui::Label::new("Neuer Name:");
+    let lbl = anyui::Label::new(anyos_std::i18n::t("New name:"));
     lbl.set_size(95, 24);
     lbl.set_position(12, 16);
     panel.add(&lbl);
@@ -2176,12 +2160,12 @@ fn show_rename_dialog(current_name: String, is_remote: bool) {
     fld.set_text(&current_name);
     panel.add(&fld);
 
-    let btn_cancel = anyui::Button::new("Abbrechen");
+    let btn_cancel = anyui::Button::new(anyos_std::i18n::t("Cancel"));
     btn_cancel.set_size(110, 30);
     btn_cancel.set_position(12, 54);
     panel.add(&btn_cancel);
 
-    let btn_ok = anyui::Button::new("Umbenennen");
+    let btn_ok = anyui::Button::new(anyos_std::i18n::t("Rename"));
     btn_ok.set_size(110, 30);
     btn_ok.set_position(252, 54);
     panel.add(&btn_ok);
@@ -2215,12 +2199,12 @@ fn show_rename_dialog(current_name: String, is_remote: bool) {
             let op = join_path(&a.local_dir, &old);
             let np = join_path(&a.local_dir, &new_name);
             if fs::rename(&op, &np) == 0 {
-                log_line(&format!("Umbenannt: {} -> {}", old, new_name));
+                log_line(&anyos_std::i18n::tf("Renamed: {} → {}", &[&(old), &(new_name)]));
                 refresh_local();
             } else {
                 anyui::MessageBox::show(
                     anyui::MessageBoxType::Alert,
-                    "Umbenennen fehlgeschlagen.",
+                    anyos_std::i18n::t("Rename failed."),
                     None,
                 );
             }
@@ -2234,7 +2218,7 @@ fn show_rename_dialog(current_name: String, is_remote: bool) {
 
 fn show_new_folder_dialog(is_remote: bool) {
     let dlg = anyui::Window::new_with_flags(
-        "Neuer Ordner",
+        anyos_std::i18n::t("New Folder"),
         -1,
         -1,
         360,
@@ -2246,7 +2230,7 @@ fn show_new_folder_dialog(is_remote: bool) {
     panel.set_color(anyui::theme::colors().window_bg);
     dlg.add(&panel);
 
-    let lbl = anyui::Label::new("Ordnername:");
+    let lbl = anyui::Label::new(anyos_std::i18n::t("Folder name:"));
     lbl.set_size(95, 24);
     lbl.set_position(12, 16);
     panel.add(&lbl);
@@ -2254,15 +2238,15 @@ fn show_new_folder_dialog(is_remote: bool) {
     let fld = anyui::TextField::new();
     fld.set_size(230, 26);
     fld.set_position(112, 14);
-    fld.set_placeholder("Neuer Ordner");
+    fld.set_placeholder(anyos_std::i18n::t("New Folder"));
     panel.add(&fld);
 
-    let btn_cancel = anyui::Button::new("Abbrechen");
+    let btn_cancel = anyui::Button::new(anyos_std::i18n::t("Cancel"));
     btn_cancel.set_size(100, 30);
     btn_cancel.set_position(12, 50);
     panel.add(&btn_cancel);
 
-    let btn_ok = anyui::Button::new("Erstellen");
+    let btn_ok = anyui::Button::new(anyos_std::i18n::t("Create"));
     btn_ok.set_size(100, 30);
     btn_ok.set_position(244, 50);
     panel.add(&btn_ok);
@@ -2293,12 +2277,12 @@ fn show_new_folder_dialog(is_remote: bool) {
             let a = app();
             let path = join_path(&a.local_dir, &name);
             if fs::mkdir(&path) == 0 {
-                log_line(&format!("Ordner erstellt: {}", name));
+                log_line(&anyos_std::i18n::tf("Folder created: {}", &[&(name)]));
                 refresh_local();
             } else {
                 anyui::MessageBox::show(
                     anyui::MessageBoxType::Alert,
-                    "Erstellen fehlgeschlagen.",
+                    anyos_std::i18n::t("Create failed."),
                     None,
                 );
             }
@@ -2403,12 +2387,12 @@ fn do_delete() {
         }
         let path = join_path(&a.local_dir, &entry.name);
         if fs::unlink(&path) == 0 {
-            log_line(&format!("Geloescht: {}", entry.name));
+            log_line(&anyos_std::i18n::tf("Deleted: {}", &[&(entry.name)]));
             refresh_local();
         } else {
             anyui::MessageBox::show(
                 anyui::MessageBoxType::Alert,
-                "Löschen fehlgeschlagen.",
+                anyos_std::i18n::t("Delete failed."),
                 None,
             );
         }
@@ -2449,6 +2433,7 @@ fn main() {
     if !anyui::init() {
         return;
     }
+    anyos_std::i18n::init();
 
     let prefs = load_prefs();
     let win = anyui::Window::new(
@@ -2474,7 +2459,7 @@ fn main() {
     toolbar.set_color(tc.window_bg);
     toolbar.set_padding(9, 5, 9, 5);
 
-    let heading = toolbar.add_label("Dateien");
+    let heading = toolbar.add_label(anyos_std::i18n::t("Files"));
     heading.set_size(132, 32);
     heading.set_font_size(18);
     heading.set_font(1);
@@ -2483,24 +2468,24 @@ fn main() {
     swap.set_size(34, 32);
     swap.set_flat_style(true);
     swap.set_system_icon("arrows-exchange", IconType::Outline, tc.accent, 19);
-    swap.set_tooltip("Lokale Dateien oder Server anzeigen");
+    swap.set_tooltip(anyos_std::i18n::t("Show local files or server"));
     let btn_sites = toolbar.add_icon_button("");
     btn_sites.set_size(34, 32);
     btn_sites.set_flat_style(true);
     btn_sites.set_system_icon("server", IconType::Outline, tc.text, 19);
-    btn_sites.set_tooltip("Server verwalten");
+    btn_sites.set_tooltip(anyos_std::i18n::t("Manage Servers"));
 
     let btn_connect = toolbar.add_icon_button("");
     btn_connect.set_size(34, 32);
     btn_connect.set_flat_style(true);
     btn_connect.set_system_icon("plug", IconType::Outline, tc.text, 19);
-    btn_connect.set_tooltip("Verbinden");
+    btn_connect.set_tooltip(anyos_std::i18n::t("Connect"));
 
     let btn_disconnect = toolbar.add_icon_button("");
     btn_disconnect.set_size(34, 32);
     btn_disconnect.set_flat_style(true);
     btn_disconnect.set_system_icon("plug-x", IconType::Outline, tc.text, 19);
-    btn_disconnect.set_tooltip("Trennen");
+    btn_disconnect.set_tooltip(anyos_std::i18n::t("Disconnect"));
     btn_disconnect.set_enabled(false);
 
     toolbar.add_label("").set_size(10, 32);
@@ -2509,14 +2494,14 @@ fn main() {
     btn_upload.set_size(34, 32);
     btn_upload.set_flat_style(true);
     btn_upload.set_system_icon("upload", IconType::Outline, tc.accent, 19);
-    btn_upload.set_tooltip("Hochladen (lokal -> remote)");
+    btn_upload.set_tooltip(anyos_std::i18n::t("Upload (local → server)"));
     btn_upload.set_enabled(false);
 
     let btn_download = toolbar.add_icon_button("");
     btn_download.set_size(34, 32);
     btn_download.set_flat_style(true);
     btn_download.set_system_icon("download", IconType::Outline, tc.accent, 19);
-    btn_download.set_tooltip("Herunterladen (remote -> lokal)");
+    btn_download.set_tooltip(anyos_std::i18n::t("Download (server → local)"));
     btn_download.set_enabled(false);
 
     toolbar.add_label("").set_size(10, 32);
@@ -2525,21 +2510,21 @@ fn main() {
     btn_delete.set_size(34, 32);
     btn_delete.set_flat_style(true);
     btn_delete.set_system_icon("trash", IconType::Outline, tc.destructive, 19);
-    btn_delete.set_tooltip("Löschen (Entf)");
+    btn_delete.set_tooltip(anyos_std::i18n::t("Delete (Del)"));
     btn_delete.set_enabled(false);
 
     let btn_rename = toolbar.add_icon_button("");
     btn_rename.set_size(34, 32);
     btn_rename.set_flat_style(true);
     btn_rename.set_system_icon("pencil", IconType::Outline, tc.text, 19);
-    btn_rename.set_tooltip("Umbenennen (F2)");
+    btn_rename.set_tooltip(anyos_std::i18n::t("Rename (F2)"));
     btn_rename.set_enabled(false);
 
     let btn_newfolder = toolbar.add_icon_button("");
     btn_newfolder.set_size(34, 32);
     btn_newfolder.set_flat_style(true);
     btn_newfolder.set_system_icon("folder-plus", IconType::Outline, tc.text, 19);
-    btn_newfolder.set_tooltip("Neuer Ordner (F7)");
+    btn_newfolder.set_tooltip(anyos_std::i18n::t("New folder (F7)"));
     btn_newfolder.set_enabled(false);
 
     toolbar.add_label("").set_size(10, 32);
@@ -2548,7 +2533,7 @@ fn main() {
     btn_refresh.set_size(34, 32);
     btn_refresh.set_flat_style(true);
     btn_refresh.set_system_icon("refresh", IconType::Outline, tc.text, 19);
-    btn_refresh.set_tooltip("Aktualisieren");
+    btn_refresh.set_tooltip(anyos_std::i18n::t("Refresh"));
 
     toolbar.add_label("").set_size(10, 32);
 
@@ -2556,7 +2541,7 @@ fn main() {
     btn_log_toggle.set_size(34, 32);
     btn_log_toggle.set_flat_style(true);
     btn_log_toggle.set_system_icon("terminal", IconType::Outline, tc.text, 19);
-    btn_log_toggle.set_tooltip("Log ein-/ausblenden");
+    btn_log_toggle.set_tooltip(anyos_std::i18n::t("Show or hide the log"));
 
     toolbar.add_label("").set_size(10, 32);
 
@@ -2564,31 +2549,31 @@ fn main() {
     btn_hidden.set_size(34, 32);
     btn_hidden.set_flat_style(true);
     btn_hidden.set_system_icon("eye", IconType::Outline, tc.text, 19);
-    btn_hidden.set_tooltip("Versteckte Dateien ein-/ausblenden");
+    btn_hidden.set_tooltip(anyos_std::i18n::t("Show or hide hidden files"));
 
     win.add(&toolbar);
 
     // ── Menu Bar ─────────────────────────────────────────────────────────────
     let mut mb = anyui::MenuBarBuilder::new()
-        .menu("Datei")
-        .item(1, "Server verwalten", 0)
+        .menu(anyos_std::i18n::t("File"))
+        .item(1, anyos_std::i18n::t("Manage Servers"), 0)
         .separator()
-        .item(2, "Beenden", 0)
+        .item(2, anyos_std::i18n::t("Quit"), 0)
         .end_menu()
         .menu("Server")
-        .item(10, "Verbinden", 0)
-        .item(11, "Trennen", 0)
+        .item(10, anyos_std::i18n::t("Connect"), 0)
+        .item(11, anyos_std::i18n::t("Disconnect"), 0)
         .separator()
-        .item(12, "Aktualisieren", 0)
+        .item(12, anyos_std::i18n::t("Refresh"), 0)
         .end_menu()
         .menu("Transfer")
-        .item(20, "Upload", 0)
-        .item(21, "Download", 0)
+        .item(20, anyos_std::i18n::t("Upload"), 0)
+        .item(21, anyos_std::i18n::t("Download"), 0)
         .end_menu()
-        .menu("Sortieren")
+        .menu(anyos_std::i18n::t("Sort"))
         .item(30, "Name", 0)
-        .item(31, "Größe", 0)
-        .item(32, "Datum", 0)
+        .item(31, anyos_std::i18n::t("Size"), 0)
+        .item(32, anyos_std::i18n::t("Date"), 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = anyui::MenuBar::set(win.id(), menu_data);
@@ -2615,7 +2600,7 @@ fn main() {
             a.remote_files = Vec::new();
             let empty: Vec<FileEntry> = Vec::new();
             populate_grid(&a.remote_grid, &empty);
-            a.remote_path_label.set_text("Remote: (nicht verbunden)");
+            a.remote_path_label.set_text(anyos_std::i18n::t("Server: (not connected)"));
             set_connected_state(false);
             update_status();
         }
@@ -2637,13 +2622,13 @@ fn main() {
 
     // ── Quick Connect Bar ────────────────────────────────────────────────────
     let quick::Connection { panel: qc_bar, host: qc_host, port: qc_port, user: qc_user,
-        pass: qc_pass, primary: qc_btn, secondary: qc_btn_save } = quick::connection(&prefs, "Speichern");
+        pass: qc_pass, primary: qc_btn, secondary: qc_btn_save } = quick::connection(&prefs, anyos_std::i18n::t("Save"));
     // ── Status bar ────────────────────────────────────────────────────────────
     let status_bar = anyui::View::new();
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(960, 24);
     status_bar.set_color(tc.sidebar_bg);
-    let status_label = anyui::Label::new("Nicht verbunden");
+    let status_label = anyui::Label::new(anyos_std::i18n::t("Not connected"));
     status_label.set_dock(anyui::DOCK_FILL);
     status_label.set_color(tc.sidebar_bg);
     status_label.set_text_color(tc.text_secondary);
@@ -2678,7 +2663,7 @@ fn main() {
     local_path_bar.set_dock(anyui::DOCK_TOP);
     local_path_bar.set_size(500, 34);
     local_path_bar.set_color(tc.sidebar_bg);
-    let local_path_label = anyui::Label::new("Lokal: /");
+    let local_path_label = anyui::Label::new(anyos_std::i18n::t("Local: /"));
     local_path_label.set_dock(anyui::DOCK_FILL);
     local_path_label.set_color(tc.sidebar_bg);
     local_path_label.set_text_color(tc.text);
@@ -2696,10 +2681,10 @@ fn main() {
     local_grid.set_row_height(34);
     local_grid.set_columns(&[
         anyui::ColumnDef::new("Name").width(206),
-        anyui::ColumnDef::new("Größe")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Size"))
             .width(80)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Datum").width(94),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Date")).width(94),
     ]);
     local_pane.add(&local_grid);
     split.add(&local_pane);
@@ -2711,7 +2696,7 @@ fn main() {
     remote_path_bar.set_dock(anyui::DOCK_TOP);
     remote_path_bar.set_size(500, 34);
     remote_path_bar.set_color(tc.sidebar_bg);
-    let remote_path_label = anyui::Label::new("Remote: (nicht verbunden)");
+    let remote_path_label = anyui::Label::new(anyos_std::i18n::t("Server: (not connected)"));
     remote_path_label.set_dock(anyui::DOCK_FILL);
     remote_path_label.set_color(tc.sidebar_bg);
     remote_path_label.set_text_color(tc.text);
@@ -2729,10 +2714,10 @@ fn main() {
     remote_grid.set_row_height(34);
     remote_grid.set_columns(&[
         anyui::ColumnDef::new("Name").width(206),
-        anyui::ColumnDef::new("Größe")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Size"))
             .width(80)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new("Datum").width(94),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Date")).width(94),
     ]);
     remote_grid.set_visible(false);
     remote_path_bar.set_visible(false);
@@ -2788,9 +2773,9 @@ fn main() {
     });
 
     // Context menus (extended with sort options)
-    let local_menu = anyui::ContextMenu::new("Hochladen|Umbenennen|Löschen|Neuer Ordner|Aktualisieren|-|Sort: Name|Sort: Größe|Sort: Datum|Pfad bearbeiten");
+    let local_menu = anyui::ContextMenu::new(anyos_std::i18n::t("Upload|Rename|Delete|New Folder|Refresh|-|Sort by Name|Sort by Size|Sort by Date|Edit Path"));
     local_grid.set_context_menu(&local_menu);
-    let remote_menu = anyui::ContextMenu::new("Herunterladen|Umbenennen|Löschen|Neuer Ordner|Aktualisieren|-|Sort: Name|Sort: Größe|Sort: Datum|Pfad bearbeiten");
+    let remote_menu = anyui::ContextMenu::new(anyos_std::i18n::t("Download|Rename|Delete|New Folder|Refresh|-|Sort by Name|Sort by Size|Sort by Date|Edit Path"));
     remote_grid.set_context_menu(&remote_menu);
 
     // ── Initialize App State ──────────────────────────────────────────────────
@@ -2884,13 +2869,13 @@ fn main() {
         if host.is_empty() {
             anyui::MessageBox::show(
                 anyui::MessageBoxType::Alert,
-                "Host darf nicht leer sein.",
+                anyos_std::i18n::t("The host cannot be empty."),
                 None,
             );
             return;
         }
         let Some(port) = port_str.parse::<u16>().ok().filter(|v| *v > 0) else {
-            anyui::MessageBox::show(anyui::MessageBoxType::Alert, "Ungültiger Port", None);
+            anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t("Invalid port"), None);
             return;
         };
         let profile = SiteProfile {
@@ -2905,7 +2890,7 @@ fn main() {
         a.sites.push(profile);
         save_sites(&a.sites);
         quick::sidebar();
-        log_line(&format!("Profil gespeichert: {}", host));
+        log_line(&anyos_std::i18n::tf("Profile saved: {}", &[&(host)]));
     });
 
     btn_disconnect.on_click(|_| {
@@ -2918,7 +2903,7 @@ fn main() {
         a.remote_files = Vec::new();
         let empty: Vec<FileEntry> = Vec::new();
         populate_grid(&a.remote_grid, &empty);
-        a.remote_path_label.set_text("Remote: (nicht verbunden)");
+        a.remote_path_label.set_text(anyos_std::i18n::t("Server: (not connected)"));
         set_connected_state(false);
         update_status();
     });
@@ -2951,7 +2936,7 @@ fn main() {
     btn_log_toggle.on_click(|_| {
         let a = app();
         if !a.log_visible && !a.is_connected && a.win.get_size().1 < 510 {
-            a.status_label.set_text("Für das Protokoll das Fenster höher ziehen.");
+            a.status_label.set_text(anyos_std::i18n::t("Make the window taller to see the log."));
             return;
         }
         a.log_visible = !a.log_visible;
@@ -2964,7 +2949,7 @@ fn main() {
         a.show_hidden = !a.show_hidden;
         SHOW_HIDDEN.store(a.show_hidden, Ordering::Relaxed);
         let state = if a.show_hidden { "an" } else { "aus" };
-        log_line(&format!("Versteckte Dateien: {}", state));
+        log_line(&anyos_std::i18n::tf("Hidden files: {}", &[&(state)]));
         refresh_local();
         if !WORKER_BUSY.load(Ordering::Relaxed) && a.is_connected {
             WORKER_CMD.store(CMD_LIST, Ordering::Release);
@@ -3049,7 +3034,7 @@ fn main() {
         }
         let entry = a.remote_files[row].clone();
         if entry.is_dir {
-            log_line(&format!("Wechsle in Verzeichnis: {}", entry.name));
+            log_line(&anyos_std::i18n::tf("Opening folder: {}", &[&(entry.name)]));
             unsafe {
                 write_param(&mut PARAM1, &entry.name);
             }
@@ -3206,7 +3191,7 @@ fn main() {
         app().startup_timer_id = 0;
         first();
         refresh_local();
-        log_line("Bereit für eine Verbindung.");
+        log_line(anyos_std::i18n::t("Ready to connect."));
     });
     app().startup_timer_id = startup_timer_id;
 

@@ -19,7 +19,7 @@ impl Desktop {
     pub fn new(screen_width: u32, screen_height: u32) -> Self {
         let flags = anyui::WIN_FLAG_BORDERLESS | anyui::WIN_FLAG_NOT_RESIZABLE;
         let win = anyui::Window::new_with_flags(
-            "Desktop", 0, 0, screen_width, screen_height, flags,
+            anyos_std::i18n::t("Desktop"), 0, 0, screen_width, screen_height, flags,
         );
         let canvas = anyui::Canvas::new(screen_width, screen_height);
         canvas.set_dock(anyui::DOCK_FILL);

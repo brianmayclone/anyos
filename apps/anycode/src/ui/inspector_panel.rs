@@ -38,21 +38,21 @@ impl InspectorPanel {
         header.set_color(tc.sidebar_bg);
         panel.add(&header);
 
-        let title = ui::Label::new("Properties");
+        let title = ui::Label::new(anyos_std::i18n::t("Properties"));
         title.set_position(12, 10);
         title.set_size(210, 20);
         title.set_font_size(13);
         title.set_text_color(tc.text);
         header.add(&title);
 
-        let subtitle = ui::Label::new("No selection");
+        let subtitle = ui::Label::new(anyos_std::i18n::t("No selection"));
         subtitle.set_position(12, 32);
         subtitle.set_size(210, 16);
         subtitle.set_font_size(10);
         subtitle.set_text_color(tc.text_secondary);
         header.add(&subtitle);
 
-        let tabs = ui::TabBar::new("Properties|Events");
+        let tabs = ui::TabBar::new(anyos_std::i18n::t("Properties|Events"));
         tabs.set_dock(ui::DOCK_TOP);
         tabs.set_size(240, 30);
         tabs.set_color(tc.toolbar_bg);
@@ -87,8 +87,8 @@ impl InspectorPanel {
         let property_grid = ui::DataGrid::new(240, 320);
         property_grid.set_dock(ui::DOCK_FILL);
         property_grid.set_columns(&[
-            ui::ColumnDef::new("Property").width(94),
-            ui::ColumnDef::new("Value").width(146),
+            ui::ColumnDef::new(anyos_std::i18n::t("Property")).width(94),
+            ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(146),
         ]);
         property_grid.set_row_height(22);
         property_grid.set_header_height(24);
@@ -100,8 +100,8 @@ impl InspectorPanel {
         let event_grid = ui::DataGrid::new(240, 320);
         event_grid.set_dock(ui::DOCK_FILL);
         event_grid.set_columns(&[
-            ui::ColumnDef::new("Event").width(94),
-            ui::ColumnDef::new("Handler").width(142),
+            ui::ColumnDef::new(anyos_std::i18n::t("Event")).width(94),
+            ui::ColumnDef::new(anyos_std::i18n::t("Handler")).width(142),
         ]);
         event_grid.set_row_height(22);
         event_grid.set_header_height(24);
@@ -117,7 +117,7 @@ impl InspectorPanel {
         property_editor.set_visible(false);
         property_page.add(&property_editor);
 
-        let property_title = ui::Label::new("Value");
+        let property_title = ui::Label::new(anyos_std::i18n::t("Value"));
         property_title.set_position(12, 8);
         property_title.set_size(210, 18);
         property_title.set_font_size(11);
@@ -125,7 +125,7 @@ impl InspectorPanel {
         property_title.set_visible(false);
         property_editor.add(&property_title);
 
-        let property_dropdown = ui::DropDown::new("Text|X|Y|Width|Height");
+        let property_dropdown = ui::DropDown::new(anyos_std::i18n::t("Text|X|Y|Width|Height"));
         property_dropdown.set_position(12, 2);
         property_dropdown.set_size(1, 1);
         property_dropdown.set_visible(false);
@@ -139,7 +139,7 @@ impl InspectorPanel {
         property_value.set_visible(false);
         property_editor.add(&property_value);
 
-        let btn_apply_property = ui::Button::new("Apply");
+        let btn_apply_property = ui::Button::new(anyos_std::i18n::t("Apply"));
         btn_apply_property.set_position(12, 66);
         btn_apply_property.set_size(104, 28);
         btn_apply_property.set_color(tc.accent);
@@ -150,11 +150,11 @@ impl InspectorPanel {
         btn_pick_color.set_position(12, 7);
         btn_pick_color.set_size(28, 28);
         btn_pick_color.set_system_icon("palette", ui::IconType::Outline, tc.text, 18);
-        btn_pick_color.set_tooltip("Pick color");
+        btn_pick_color.set_tooltip(anyos_std::i18n::t("Pick color"));
         btn_pick_color.set_visible(false);
         property_editor.add(&btn_pick_color);
 
-        let btn_delete_control = ui::Button::new("Delete Control");
+        let btn_delete_control = ui::Button::new(anyos_std::i18n::t("Delete Control"));
         btn_delete_control.set_position(46, 7);
         btn_delete_control.set_size(182, 28);
         btn_delete_control.set_color(0xff7f1d1d);
@@ -185,31 +185,31 @@ impl InspectorPanel {
 
     pub fn show_empty(&self) {
         let tc = ui::theme::colors();
-        self.title.set_text("Properties");
-        self.subtitle.set_text("No selection");
+        self.title.set_text(anyos_std::i18n::t("Properties"));
+        self.subtitle.set_text(anyos_std::i18n::t("No selection"));
         self.tabs.set_visible(false);
         self.property_page.set_visible(true);
         self.event_page.set_visible(false);
         self.property_grid.set_visible(false);
         self.property_editor.set_visible(false);
         self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text("Delete Control");
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
         self.btn_delete_control.set_visible(false);
         self.tree.set_dock(ui::DOCK_FILL);
         self.tree.set_visible(true);
         self.tree.clear();
-        let root = self.tree.add_root("Inspector");
+        let root = self.tree.add_root(anyos_std::i18n::t("Inspector"));
         self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.text_secondary);
-        self.tree.add_child(root, "Open a UI .Designer file");
+        self.tree.add_child(root, anyos_std::i18n::t("Open a UI .Designer file"));
         self.tree
-            .add_child(root, "or select a designer surface item");
+            .add_child(root, anyos_std::i18n::t("or select a designer surface item"));
         self.tree.set_expanded(root, true);
     }
 
     pub fn show_file(&self, file_path: &str) {
         let tc = ui::theme::colors();
-        self.title.set_text("Properties");
+        self.title.set_text(anyos_std::i18n::t("Properties"));
         self.subtitle.set_text(file_path);
         self.tabs.set_visible(false);
         self.property_page.set_visible(true);
@@ -217,21 +217,21 @@ impl InspectorPanel {
         self.property_grid.set_visible(false);
         self.property_editor.set_visible(false);
         self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text("Delete Control");
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
         self.btn_delete_control.set_visible(false);
         self.tree.set_dock(ui::DOCK_FILL);
         self.tree.set_visible(true);
         self.tree.clear();
-        let root = self.tree.add_root("File");
+        let root = self.tree.add_root(anyos_std::i18n::t("File"));
         self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.text);
-        self.tree.add_child(root, &format!("Path: {}", file_path));
+        self.tree.add_child(root, &anyos_std::i18n::tf("Path: {}", &[&(file_path)]));
         self.tree.set_expanded(root, true);
     }
 
     pub fn show_designer(&self, doc: &DesignerDocument) {
         let tc = ui::theme::colors();
-        self.title.set_text("Designer Properties");
+        self.title.set_text(anyos_std::i18n::t("Designer Properties"));
         self.subtitle.set_text(&doc.form_name);
         self.tabs.set_visible(true);
         self.property_page.set_visible(self.tabs.get_state() == 0);
@@ -240,7 +240,7 @@ impl InspectorPanel {
         self.property_grid.set_visible(true);
         self.btn_delete_control.set_visible(false);
         self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text("Delete Control");
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
         self.property_dropdown.set_items(&doc.form_property_items());
         self.property_dropdown.set_state(0);
         self.property_value
@@ -252,15 +252,15 @@ impl InspectorPanel {
         self.tree.set_visible(true);
         self.tree.clear();
 
-        let form = self.tree.add_root(&format!("Form: {}", doc.form_name));
+        let form = self.tree.add_root(&anyos_std::i18n::tf("Form: {}", &[&(doc.form_name)]));
         self.tree.set_node_style(form, STYLE_BOLD);
         self.tree.set_node_text_color(form, tc.text);
-        self.tree.add_child(form, &format!("Title: {}", doc.title));
+        self.tree.add_child(form, &anyos_std::i18n::tf("Title: {}", &[&(doc.title)]));
         self.tree
-            .add_child(form, &format!("Size: {} x {}", doc.width, doc.height));
+            .add_child(form, &anyos_std::i18n::tf("Size: {} x {}", &[&(doc.width), &(doc.height)]));
         self.tree.set_expanded(form, true);
 
-        let controls = self.tree.add_root("Controls");
+        let controls = self.tree.add_root(anyos_std::i18n::t("Controls"));
         self.tree.set_node_style(controls, STYLE_BOLD);
         self.tree.set_node_text_color(controls, tc.text);
         for control in &doc.controls {
@@ -269,16 +269,13 @@ impl InspectorPanel {
                 &format!("{}: {}", control.name, control.kind.as_str()),
             );
             self.tree
-                .add_child(node, &format!("Text: {}", control.text));
+                .add_child(node, &anyos_std::i18n::tf("Text: {}", &[&(control.text)]));
             self.tree.add_child(
                 node,
-                &format!(
-                    "Bounds: {}, {}, {}, {}",
-                    control.x, control.y, control.width, control.height
-                ),
+                &anyos_std::i18n::tf("Bounds: {}, {}, {}, {}", &[&(control.x), &(control.y), &(control.width), &(control.height)]),
             );
             self.tree
-                .add_child(node, &format!("Event: {}", control.event_name()));
+                .add_child(node, &anyos_std::i18n::tf("Event: {}", &[&(control.event_name())]));
         }
         self.tree.set_expanded(controls, true);
     }
@@ -293,7 +290,7 @@ impl InspectorPanel {
 
     pub fn show_storyboard_segue(&self, storyboard_name: &str, segue: &StoryboardSegue) {
         let tc = ui::theme::colors();
-        self.title.set_text("Segue Properties");
+        self.title.set_text(anyos_std::i18n::t("Segue Properties"));
         self.subtitle
             .set_text(&format!("{} -> {}", segue.from_control, segue.to_form));
         self.tabs.set_visible(false);
@@ -301,7 +298,7 @@ impl InspectorPanel {
         self.event_page.set_visible(false);
         self.property_editor.set_visible(false);
         self.property_grid.set_visible(true);
-        self.btn_delete_control.set_text("Delete Segue");
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Segue"));
         self.btn_delete_control.set_position(12, 7);
         self.btn_delete_control.set_size(216, 28);
         self.btn_delete_control.set_visible(true);
@@ -312,26 +309,26 @@ impl InspectorPanel {
         self.populate_storyboard_segue_grid(segue);
         self.tree.clear();
 
-        let root = self.tree.add_root(&format!("Segue: {}", segue.id));
+        let root = self.tree.add_root(&anyos_std::i18n::tf("Segue: {}", &[&(segue.id)]));
         self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.accent);
         self.tree
-            .add_child(root, &format!("Storyboard: {}", storyboard_name));
+            .add_child(root, &anyos_std::i18n::tf("Storyboard: {}", &[&(storyboard_name)]));
         self.tree.add_child(
             root,
-            &format!("From: {}.{}", segue.from_form, segue.from_control),
+            &anyos_std::i18n::tf("From: {}.{}", &[&(segue.from_form), &(segue.from_control)]),
         );
         self.tree
-            .add_child(root, &format!("Trigger: {}", segue.trigger_event));
+            .add_child(root, &anyos_std::i18n::tf("Trigger: {}", &[&(segue.trigger_event)]));
         self.tree.add_child(root, &format!("To: {}", segue.to_form));
         self.tree
-            .add_child(root, &format!("Mode: {}", segue.navigation_mode));
+            .add_child(root, &anyos_std::i18n::tf("Mode: {}", &[&(segue.navigation_mode)]));
         self.tree.set_expanded(root, true);
     }
 
     fn show_control_properties(&self, doc: &DesignerDocument, control: &DesignerControl) {
         let tc = ui::theme::colors();
-        self.title.set_text("Properties");
+        self.title.set_text(anyos_std::i18n::t("Properties"));
         self.subtitle
             .set_text(&format!("{} / {}", doc.form_name, control.name));
         self.tabs.set_visible(true);
@@ -339,7 +336,7 @@ impl InspectorPanel {
         self.event_page.set_visible(self.tabs.get_state() == 1);
         self.property_editor.set_visible(true);
         self.property_grid.set_visible(true);
-        self.btn_delete_control.set_text("Delete Control");
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
         self.btn_delete_control.set_visible(true);
         self.tree.set_dock(ui::DOCK_BOTTOM);
         self.tree.set_size(240, 150);
@@ -357,28 +354,28 @@ impl InspectorPanel {
         self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.accent);
         self.tree
-            .add_child(root, &format!("Type: {}", control.kind.as_str()));
+            .add_child(root, &anyos_std::i18n::tf("Type: {}", &[&(control.kind.as_str())]));
         self.tree
-            .add_child(root, &format!("Name: {}", control.name));
+            .add_child(root, &anyos_std::i18n::tf("Name: {}", &[&(control.name)]));
         self.tree
-            .add_child(root, &format!("Text: {}", control.text));
+            .add_child(root, &anyos_std::i18n::tf("Text: {}", &[&(control.text)]));
         self.tree.add_child(root, &format!("X: {}", control.x));
         self.tree.add_child(root, &format!("Y: {}", control.y));
         self.tree
-            .add_child(root, &format!("Width: {}", control.width));
+            .add_child(root, &anyos_std::i18n::tf("Width: {}", &[&(control.width)]));
         self.tree
-            .add_child(root, &format!("Height: {}", control.height));
+            .add_child(root, &anyos_std::i18n::tf("Height: {}", &[&(control.height)]));
         for property in &control.properties {
             self.tree
                 .add_child(root, &format!("{}: {}", property.name, property.value));
         }
         self.tree.set_expanded(root, true);
 
-        let events = self.tree.add_root("Events");
+        let events = self.tree.add_root(anyos_std::i18n::t("Events"));
         self.tree.set_node_style(events, STYLE_BOLD);
         self.tree.set_node_text_color(events, tc.text);
         self.tree
-            .add_child(events, &format!("Default: {}", control.event_name()));
+            .add_child(events, &anyos_std::i18n::tf("Default: {}", &[&(control.event_name())]));
         self.tree.set_expanded(events, true);
     }
 

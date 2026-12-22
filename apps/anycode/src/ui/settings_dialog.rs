@@ -280,7 +280,7 @@ fn open(initial: usize) {
     prov_label.set_text_color(tc.text);
     page_ai.add(&prov_label);
 
-    let ai_provider = ui::DropDown::new("OpenAI|Anthropic (Claude)");
+    let ai_provider = ui::DropDown::new(anyos_std::i18n::t("OpenAI|Anthropic (Claude)"));
     ai_provider.set_position(FIELD_X, y);
     ai_provider.set_size(FIELD_W, 28);
     ai_provider.set_state(match ai_config.provider {
@@ -304,7 +304,7 @@ fn open(initial: usize) {
     ai_key.set_font_size(12);
     ai_key.set_color(tc.control_bg);
     ai_key.set_text_color(tc.text);
-    ai_key.set_placeholder("sk-... or anthropic key");
+    ai_key.set_placeholder(anyos_std::i18n::t("sk-... or anthropic key"));
     if !ai_config.api_key.is_empty() {
         ai_key.set_text(&ai_config.api_key);
     }

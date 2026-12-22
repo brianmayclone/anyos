@@ -72,6 +72,7 @@ fn main() {
         anyos_std::println!("Failed to load libanyui.so");
         return;
     }
+    anyos_std::i18n::init();
 
     let tc = anyui::theme::colors();
 
@@ -114,7 +115,7 @@ fn main() {
     let top_container = anyui::View::new();
     top_container.set_dock(anyui::DOCK_FILL);
 
-    let top_tabs = anyui::TabBar::new("Disassembly|Registers|Memory|Snapshots");
+    let top_tabs = anyui::TabBar::new(anyos_std::i18n::t("Disassembly|Registers|Memory|Snapshots"));
     top_tabs.set_dock(anyui::DOCK_TOP);
     top_container.add(&top_tabs);
 
@@ -156,7 +157,7 @@ fn main() {
     let bottom_container = anyui::View::new();
     bottom_container.set_dock(anyui::DOCK_FILL);
 
-    let bottom_tabs = anyui::TabBar::new("Call Stack|Timeline|Output|Traces");
+    let bottom_tabs = anyui::TabBar::new(anyos_std::i18n::t("Call Stack|Timeline|Output|Traces"));
     bottom_tabs.set_dock(anyui::DOCK_TOP);
     bottom_container.add(&bottom_tabs);
 
@@ -229,24 +230,24 @@ fn main() {
 
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()
-        .menu("File")
-        .item(1, "Quit", 0)
+        .menu(anyos_std::i18n::t("File"))
+        .item(1, anyos_std::i18n::t("Quit"), 0)
         .end_menu()
-        .menu("Debug")
-        .item(10, "Attach", 0)
-        .item(11, "Detach", 0)
+        .menu(anyos_std::i18n::t("Debug"))
+        .item(10, anyos_std::i18n::t("Attach"), 0)
+        .item(11, anyos_std::i18n::t("Detach"), 0)
         .separator()
-        .item(12, "Continue", 0)
-        .item(13, "Step Over", 0)
-        .item(14, "Step Into", 0)
-        .item(15, "Break", 0)
+        .item(12, anyos_std::i18n::t("Continue"), 0)
+        .item(13, anyos_std::i18n::t("Step Over"), 0)
+        .item(14, anyos_std::i18n::t("Step Into"), 0)
+        .item(15, anyos_std::i18n::t("Break"), 0)
         .end_menu()
-        .menu("View")
-        .item(20, "Registers", 0)
-        .item(21, "Stack", 0)
-        .item(22, "Memory", 0)
-        .item(23, "Disassembly", 0)
-        .item(24, "Timeline", 0)
+        .menu(anyos_std::i18n::t("View"))
+        .item(20, anyos_std::i18n::t("Registers"), 0)
+        .item(21, anyos_std::i18n::t("Stack"), 0)
+        .item(22, anyos_std::i18n::t("Memory"), 0)
+        .item(23, anyos_std::i18n::t("Disassembly"), 0)
+        .item(24, anyos_std::i18n::t("Timeline"), 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = anyui::MenuBar::set(win.id(), menu_data);
@@ -380,7 +381,7 @@ fn on_detach() {
     s.sampler.stop();
     s.debugger.detach();
     s.output_panel.log("Detached.");
-    s.status_bar.set_state("Detached");
+    s.status_bar.set_state(anyos_std::i18n::t("Detached"));
     update_toolbar_state();
 }
 
@@ -585,9 +586,9 @@ fn status_timer_callback() {
     if s.debugger.is_attached() {
         let tid = s.debugger.target_tid;
         let state_str = if s.debugger.is_suspended() {
-            "Suspended"
+            anyos_std::i18n::t("Suspended")
         } else {
-            "Running"
+            anyos_std::i18n::t("Running")
         };
         s.status_bar
             .set_state(&format!("TID {} — {}", tid, state_str));

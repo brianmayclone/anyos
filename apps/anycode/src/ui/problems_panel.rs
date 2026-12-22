@@ -63,25 +63,25 @@ impl ProblemsPanel {
         accent.set_color(tc.accent);
         header.add(&accent);
 
-        let error_label = ui::Label::new("0 Errors");
+        let error_label = ui::Label::new(anyos_std::i18n::t("0 Errors"));
         error_label.set_position(12, 4);
         error_label.set_font_size(11);
         error_label.set_text_color(0xFFF44747); // Red
         header.add(&error_label);
 
-        let warning_label = ui::Label::new("0 Warnings");
+        let warning_label = ui::Label::new(anyos_std::i18n::t("0 Warnings"));
         warning_label.set_position(124, 4);
         warning_label.set_font_size(11);
         warning_label.set_text_color(0xFFCCA700); // Yellow
         header.add(&warning_label);
 
-        let visible_label = ui::Label::new("0 Visible");
+        let visible_label = ui::Label::new(anyos_std::i18n::t("0 Visible"));
         visible_label.set_position(244, 4);
         visible_label.set_font_size(11);
         visible_label.set_text_color(tc.text);
         header.add(&visible_label);
 
-        let summary_label = ui::Label::new("No problems");
+        let summary_label = ui::Label::new(anyos_std::i18n::t("No problems"));
         summary_label.set_position(340, 4);
         summary_label.set_font_size(11);
         summary_label.set_text_color(tc.text_secondary);
@@ -155,21 +155,13 @@ impl ProblemsPanel {
             .filter(|d| self.filter_accepts(d.severity, &d.file_path))
             .count();
 
-        self.error_label.set_text(&format!(
-            "{} Error{}",
-            errors,
-            if errors == 1 { "" } else { "s" }
-        ));
-        self.warning_label.set_text(&format!(
-            "{} Warning{}",
-            warnings,
-            if warnings == 1 { "" } else { "s" }
-        ));
+        self.error_label.set_text(&anyos_std::i18n::tf("{} Error{}", &[&(errors), &(if errors == 1 { "" } else { "s" })]));
+        self.warning_label.set_text(&anyos_std::i18n::tf("{} Warning{}", &[&(warnings), &(if warnings == 1 { "" } else { "s" })]));
         self.visible_label
-            .set_text(&format!("{} Visible", visible_count,));
+            .set_text(&anyos_std::i18n::tf("{} Visible", &[&(visible_count)]));
 
         if diagnostics.diagnostics.is_empty() {
-            self.summary_label.set_text("No problems");
+            self.summary_label.set_text(anyos_std::i18n::t("No problems"));
             let t = anyos_std::i18n::t;
             let node = self.tree.add_root(t("No problems detected"));
             self.tree.set_node_text_color(node, tc.text_secondary);
@@ -178,8 +170,8 @@ impl ProblemsPanel {
         }
 
         if visible_count == 0 {
-            self.summary_label.set_text("No matching problems");
-            let node = self.tree.add_root("No problems match the current filter");
+            self.summary_label.set_text(anyos_std::i18n::t("No matching problems"));
+            let node = self.tree.add_root(anyos_std::i18n::t("No problems match the current filter"));
             self.tree.set_node_text_color(node, tc.text_secondary);
             self.remember_location(node, "", 0, 0);
             return;
@@ -205,7 +197,7 @@ impl ProblemsPanel {
         if !visible_globals.is_empty() {
             let root = self
                 .tree
-                .add_root(&format!("Build messages ({})", visible_globals.len()));
+                .add_root(&anyos_std::i18n::tf("Build messages ({})", &[&(visible_globals.len())]));
             self.tree.set_node_style(root, STYLE_BOLD);
             self.tree.set_node_text_color(root, tc.text);
             self.remember_location(root, "", 0, 0);
@@ -292,10 +284,10 @@ impl ProblemsPanel {
     pub fn clear(&mut self) {
         self.tree.clear();
         self.file_locations.clear();
-        self.error_label.set_text("0 Errors");
-        self.warning_label.set_text("0 Warnings");
-        self.visible_label.set_text("0 Visible");
-        self.summary_label.set_text("No problems");
+        self.error_label.set_text(anyos_std::i18n::t("0 Errors"));
+        self.warning_label.set_text(anyos_std::i18n::t("0 Warnings"));
+        self.visible_label.set_text(anyos_std::i18n::t("0 Visible"));
+        self.summary_label.set_text(anyos_std::i18n::t("No problems"));
     }
 
     /// Get the file path and line for a tree node selection.

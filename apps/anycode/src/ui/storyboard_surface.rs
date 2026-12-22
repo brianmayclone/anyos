@@ -38,7 +38,7 @@ impl StoryboardSurface {
         header.set_color(tc.toolbar_bg);
         panel.add(&header);
 
-        let title = ui::Label::new(&format!("Storyboard: {}", doc.name));
+        let title = ui::Label::new(&anyos_std::i18n::tf("Storyboard: {}", &[&(doc.name)]));
         title.set_position(12, 7);
         title.set_size(360, 18);
         title.set_font_size(12);
@@ -48,7 +48,7 @@ impl StoryboardSurface {
         let btn_zoom_out = ui::PlainButton::new("-");
         btn_zoom_out.set_position(380, 4);
         btn_zoom_out.set_size(28, 24);
-        btn_zoom_out.set_tooltip("Zoom out");
+        btn_zoom_out.set_tooltip(anyos_std::i18n::t("Zoom out"));
         header.add(&btn_zoom_out);
 
         let zoom_label = ui::Label::new("100%");
@@ -61,26 +61,26 @@ impl StoryboardSurface {
         let btn_zoom_in = ui::PlainButton::new("+");
         btn_zoom_in.set_position(472, 4);
         btn_zoom_in.set_size(28, 24);
-        btn_zoom_in.set_tooltip("Zoom in");
+        btn_zoom_in.set_tooltip(anyos_std::i18n::t("Zoom in"));
         header.add(&btn_zoom_in);
 
         let btn_zoom_reset = ui::PlainButton::new("100");
         btn_zoom_reset.set_position(506, 4);
         btn_zoom_reset.set_size(42, 24);
-        btn_zoom_reset.set_tooltip("Reset zoom");
+        btn_zoom_reset.set_tooltip(anyos_std::i18n::t("Reset zoom"));
         header.add(&btn_zoom_reset);
 
-        let hint = ui::Label::new("Drag from a control anchor to another form to create a segue");
+        let hint = ui::Label::new(anyos_std::i18n::t("Drag from a control anchor to another form to create a segue"));
         hint.set_position(562, 7);
         hint.set_size(350, 18);
         hint.set_font_size(11);
         hint.set_text_color(tc.text_secondary);
         header.add(&hint);
 
-        let btn_sync = ui::PlainButton::new("Sync Forms");
+        let btn_sync = ui::PlainButton::new(anyos_std::i18n::t("Sync Forms"));
         btn_sync.set_position(920, 4);
         btn_sync.set_size(92, 24);
-        btn_sync.set_tooltip("Add newly created Forms to this Storyboard");
+        btn_sync.set_tooltip(anyos_std::i18n::t("Add newly created Forms to this Storyboard"));
         header.add(&btn_sync);
 
         let scroll = ui::ScrollView::new();
@@ -99,7 +99,7 @@ impl StoryboardSurface {
         canvas.set_position(0, 0);
         canvas.set_size(CANVAS_W, CANVAS_H);
         canvas.set_interactive(true);
-        let context_menu = ui::ContextMenu::new("Delete Segue");
+        let context_menu = ui::ContextMenu::new(anyos_std::i18n::t("Delete Segue"));
         canvas.set_context_menu(&context_menu);
         content.add(&canvas);
         content.add(&context_menu);
@@ -187,7 +187,7 @@ impl StoryboardSurface {
             };
             *drag_ref.borrow_mut() = source;
             if drag_ref.borrow().is_some() {
-                ui::Control::from_id(canvas_id).set_tooltip("Drag the connector to a target form");
+                ui::Control::from_id(canvas_id).set_tooltip(anyos_std::i18n::t("Drag the connector to a target form"));
             } else if let Some(segue_id) = segue_at(&doc, logical_x, logical_y) {
                 *selected_ref.borrow_mut() = Some(segue_id.clone());
                 render_storyboard(&canvas_down, &doc, zoom, Some(&segue_id));
@@ -278,7 +278,7 @@ impl StoryboardSurface {
                 (target, options)
             };
             let Some(to_form) = target_form else {
-                ui::Control::from_id(canvas_id_up).set_tooltip("Drop on a form to create a segue");
+                ui::Control::from_id(canvas_id_up).set_tooltip(anyos_std::i18n::t("Drop on a form to create a segue"));
                 return;
             };
 
@@ -302,12 +302,12 @@ impl StoryboardSurface {
                         &to_form_apply,
                     ) {
                         Ok(Some(_)) => {
-                            ui::Control::from_id(canvas_id_up).set_tooltip("Segue created");
+                            ui::Control::from_id(canvas_id_up).set_tooltip(anyos_std::i18n::t("Segue created"));
                             render_storyboard(&canvas_up, &doc, zoom, None);
                             true
                         }
                         Ok(None) => {
-                            ui::Control::from_id(canvas_id_up).set_tooltip("Segue already exists");
+                            ui::Control::from_id(canvas_id_up).set_tooltip(anyos_std::i18n::t("Segue already exists"));
                             true
                         }
                         Err(err) => {
@@ -381,10 +381,10 @@ impl StoryboardSurface {
                     );
                     if added == 0 {
                         ui::Control::from_id(canvas.id())
-                            .set_tooltip("Storyboard already up to date");
+                            .set_tooltip(anyos_std::i18n::t("Storyboard already up to date"));
                     } else {
                         ui::Control::from_id(canvas.id())
-                            .set_tooltip(&format!("Added {} form(s)", added));
+                            .set_tooltip(&anyos_std::i18n::tf("Added {} form(s)", &[&(added)]));
                     }
                 }
                 Err(err) => ui::Control::from_id(canvas.id()).set_tooltip(err),

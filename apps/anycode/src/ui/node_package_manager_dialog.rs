@@ -119,7 +119,7 @@ fn build_installed_page(page: &ui::View, packages: &[node_packages::NodePackage]
 
     let remove_name = text_row(page, "Remove", "", 286);
 
-    let btn_remove = ui::Button::new("Remove");
+    let btn_remove = ui::Button::new(anyos_std::i18n::t("Remove"));
     btn_remove.set_position(430, 286);
     btn_remove.set_size(120, 30);
     btn_remove.set_color(tc.destructive);
@@ -131,7 +131,7 @@ fn build_installed_page(page: &ui::View, packages: &[node_packages::NodePackage]
     });
 
     let hint = ui::Label::new(
-        "Browse adds packages, Updates runs npm outdated/update, Install/Restore runs npm install.",
+        anyos_std::i18n::t("Browse adds packages, Updates runs npm outdated/update, Install/Restore runs npm install."),
     );
     hint.set_position(22, 336);
     hint.set_size(600, 18);
@@ -145,12 +145,12 @@ fn build_browse_page(page: &ui::View) {
     let name = text_row(page, "Package", "", 22);
     let version = text_row(page, "Version", "latest", 68);
 
-    let kind = ui::DropDown::new("Dependencies|Dev Dependencies|Optional Dependencies");
+    let kind = ui::DropDown::new(anyos_std::i18n::t("Dependencies|Dev Dependencies|Optional Dependencies"));
     kind.set_position(130, 114);
     kind.set_size(280, 28);
     page.add(&kind);
 
-    let btn_add = ui::Button::new("Add / Update");
+    let btn_add = ui::Button::new(anyos_std::i18n::t("Add / Update"));
     btn_add.set_position(430, 114);
     btn_add.set_size(120, 30);
     btn_add.set_color(tc.accent);
@@ -169,14 +169,14 @@ fn build_browse_page(page: &ui::View) {
     });
 
     let note =
-        ui::Label::new("Quick packages write package.json safely; run Install/Restore afterwards.");
+        ui::Label::new(anyos_std::i18n::t("Quick packages write package.json safely; run Install/Restore afterwards."));
     note.set_position(130, 158);
     note.set_size(470, 18);
     note.set_font_size(10);
     note.set_text_color(tc.text_secondary);
     page.add(&note);
 
-    let quick_title = ui::Label::new("Common packages");
+    let quick_title = ui::Label::new(anyos_std::i18n::t("Common packages"));
     quick_title.set_position(24, 196);
     quick_title.set_size(220, 18);
     quick_title.set_text_color(tc.text);
@@ -198,14 +198,14 @@ fn build_updates_page(page: &ui::View, packages: &[node_packages::NodePackage]) 
     page.add(&text);
 
     let hint =
-        ui::Label::new("Use npm outdated/update once the project has restored node_modules.");
+        ui::Label::new(anyos_std::i18n::t("Use npm outdated/update once the project has restored node_modules."));
     hint.set_position(22, 54);
     hint.set_size(600, 18);
     hint.set_font_size(10);
     hint.set_text_color(tc.text_secondary);
     page.add(&hint);
 
-    let btn_check = ui::Button::new("Check Updates");
+    let btn_check = ui::Button::new(anyos_std::i18n::t("Check Updates"));
     btn_check.set_position(22, 92);
     btn_check.set_size(130, 30);
     btn_check.set_color(tc.control_bg);
@@ -214,7 +214,7 @@ fn build_updates_page(page: &ui::View, packages: &[node_packages::NodePackage]) 
         crate::logic::commands::check_node_package_updates();
     });
 
-    let btn_update = ui::Button::new("Update Packages");
+    let btn_update = ui::Button::new(anyos_std::i18n::t("Update Packages"));
     btn_update.set_position(166, 92);
     btn_update.set_size(140, 30);
     btn_update.set_color(tc.accent);

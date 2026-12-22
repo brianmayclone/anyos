@@ -237,14 +237,26 @@ fn handle_key(ke: &ui::KeyEvent) {
     }
 }
 
+/// The calculator has no file access by design, so it cannot read the system
+/// translations. Its three texts travel with it.
+fn text(key: &'static str) -> &'static str {
+    match (anyos_std::i18n::lang(), key) {
+        ("de", "Calculator") => "Taschenrechner",
+        ("de", "About Calculator") => "Über Taschenrechner",
+        ("de", "Quit Calculator") => "Taschenrechner beenden",
+        _ => anyos_std::i18n::t(key),
+    }
+}
+
 // ---- Main ----
 fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
 
     let win = ui::Window::new_with_flags(
-        "Calculator",
+        text("Calculator"),
         -1,
         -1,
         WIN_W,
@@ -254,10 +266,10 @@ fn main() {
 
     // Menu
     let mut mb = ui::MenuBarBuilder::new()
-        .menu("Calculator")
-        .item(100, "About Calculator", 0)
+        .menu(text("Calculator"))
+        .item(100, text("About Calculator"), 0)
         .separator()
-        .item(101, "Quit Calculator", 0)
+        .item(101, text("Quit Calculator"), 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = ui::MenuBar::set(win.id(), menu_data);

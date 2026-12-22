@@ -130,7 +130,7 @@ impl RunPanel {
         let debug_heading = section_label(t("DEBUGGER"));
         panel.add(&debug_heading);
 
-        let debug_status_label = ui::Label::new("Debugger: Idle");
+        let debug_status_label = ui::Label::new(anyos_std::i18n::t("Debugger: Idle"));
         debug_status_label.set_dock(ui::DOCK_TOP);
         debug_status_label.set_size(200, 20);
         debug_status_label.set_font_size(11);
@@ -138,7 +138,7 @@ impl RunPanel {
         debug_status_label.set_margin(10, 0, 8, 0);
         panel.add(&debug_status_label);
 
-        let breakpoint_label = ui::Label::new("0 breakpoints");
+        let breakpoint_label = ui::Label::new(anyos_std::i18n::t("0 breakpoints"));
         breakpoint_label.set_dock(ui::DOCK_TOP);
         breakpoint_label.set_size(200, 18);
         breakpoint_label.set_font_size(11);
@@ -271,23 +271,15 @@ impl RunPanel {
         // Update run config label
         if let Some(run_task) = task_mgr.selected_run() {
             self.run_config_label
-                .set_text(&format!("Run: {}", run_task.name));
+                .set_text(&anyos_std::i18n::tf("Run: {}", &[&(run_task.name)]));
             self.run_command_label.set_text(&run_task.display_label);
-            self.toolchain_label.set_text(&format!(
-                "Toolchain: {} ({})",
-                run_task.toolchain_label(),
-                path::basename(&run_task.command)
-            ));
+            self.toolchain_label.set_text(&anyos_std::i18n::tf("Toolchain: {} ({})", &[&(run_task.toolchain_label()), &(path::basename(&run_task.command))]));
         } else {
             self.run_config_label.set_text(t("Select a run target"));
             if let Some(build_task) = task_mgr.selected_build() {
                 self.run_command_label
-                    .set_text(&format!("Build: {}", build_task.display_label));
-                self.toolchain_label.set_text(&format!(
-                    "Toolchain: {} ({})",
-                    build_task.toolchain_label(),
-                    path::basename(&build_task.command)
-                ));
+                    .set_text(&anyos_std::i18n::tf("Build: {}", &[&(build_task.display_label)]));
+                self.toolchain_label.set_text(&anyos_std::i18n::tf("Toolchain: {} ({})", &[&(build_task.toolchain_label()), &(path::basename(&build_task.command))]));
             } else {
                 self.run_command_label
                     .set_text(t("No runnable target detected."));
@@ -383,32 +375,32 @@ impl RunPanel {
         };
         self.debug_status_label.set_text_color(status_color);
         self.breakpoint_label
-            .set_text(&format!("{} breakpoints", debug.breakpoint_count()));
+            .set_text(&anyos_std::i18n::tf("{} breakpoints", &[&(debug.breakpoint_count())]));
 
         self.debug_tree.clear();
-        let session = self.debug_tree.add_root("Debug Session");
+        let session = self.debug_tree.add_root(anyos_std::i18n::t("Debug Session"));
         self.debug_tree.set_node_style(session, STYLE_BOLD);
         self.debug_tree.set_node_text_color(session, status_color);
         set_node_icon(&self.debug_tree, session, "bug", status_color);
         self.debug_tree.set_expanded(session, true);
         self.debug_tree
-            .add_child(session, &format!("State: {}", debug.status_label()));
+            .add_child(session, &anyos_std::i18n::tf("State: {}", &[&(debug.status_label())]));
         if !debug.paused_reason.is_empty() {
             self.debug_tree
-                .add_child(session, &format!("Reason: {}", debug.paused_reason));
+                .add_child(session, &anyos_std::i18n::tf("Reason: {}", &[&(debug.paused_reason)]));
         }
         if !debug.target.is_empty() {
             self.debug_tree
-                .add_child(session, &format!("Target: {}", debug.target));
+                .add_child(session, &anyos_std::i18n::tf("Target: {}", &[&(debug.target)]));
         }
         if debug.target_tid != 0 {
             self.debug_tree
-                .add_child(session, &format!("Thread: {}", debug.target_tid));
+                .add_child(session, &anyos_std::i18n::tf("Thread: {}", &[&(debug.target_tid)]));
         }
 
         let bps = self
             .debug_tree
-            .add_root(&format!("Breakpoints ({})", debug.breakpoint_count()));
+            .add_root(&anyos_std::i18n::tf("Breakpoints ({})", &[&(debug.breakpoint_count())]));
         self.debug_tree.set_node_style(bps, STYLE_BOLD);
         set_node_icon(&self.debug_tree, bps, "circle-dot", tc.destructive);
         self.debug_tree.set_expanded(bps, true);
@@ -426,7 +418,7 @@ impl RunPanel {
 
         let frames = self
             .debug_tree
-            .add_root(&format!("Call Stack ({})", debug.call_stack.len()));
+            .add_root(&anyos_std::i18n::tf("Call Stack ({})", &[&(debug.call_stack.len())]));
         self.debug_tree.set_node_style(frames, STYLE_BOLD);
         set_node_icon(&self.debug_tree, frames, "layers", tc.text_secondary);
         self.debug_tree.set_expanded(frames, true);
@@ -448,7 +440,7 @@ impl RunPanel {
 
         let vars = self
             .debug_tree
-            .add_root(&format!("Variables ({})", debug.variables.len()));
+            .add_root(&anyos_std::i18n::tf("Variables ({})", &[&(debug.variables.len())]));
         self.debug_tree.set_node_style(vars, STYLE_BOLD);
         set_node_icon(&self.debug_tree, vars, "braces", tc.text_secondary);
         for var in &debug.variables {
@@ -461,7 +453,7 @@ impl RunPanel {
 
         let regs = self
             .debug_tree
-            .add_root(&format!("Registers ({})", debug.registers.len()));
+            .add_root(&anyos_std::i18n::tf("Registers ({})", &[&(debug.registers.len())]));
         self.debug_tree.set_node_style(regs, STYLE_BOLD);
         set_node_icon(&self.debug_tree, regs, "cpu", tc.text_secondary);
         for reg in &debug.registers {
@@ -473,7 +465,7 @@ impl RunPanel {
 
         let disasm = self
             .debug_tree
-            .add_root(&format!("Disassembly ({})", debug.disassembly.len()));
+            .add_root(&anyos_std::i18n::tf("Disassembly ({})", &[&(debug.disassembly.len())]));
         self.debug_tree.set_node_style(disasm, STYLE_BOLD);
         set_node_icon(&self.debug_tree, disasm, "terminal", tc.text_secondary);
         self.debug_tree.set_expanded(disasm, true);
@@ -496,7 +488,7 @@ impl RunPanel {
 
         let memory = self
             .debug_tree
-            .add_root(&format!("Stack Memory ({})", debug.memory_rows.len()));
+            .add_root(&anyos_std::i18n::tf("Stack Memory ({})", &[&(debug.memory_rows.len())]));
         self.debug_tree.set_node_style(memory, STYLE_BOLD);
         set_node_icon(&self.debug_tree, memory, "memory-stick", tc.text_secondary);
         for row in &debug.memory_rows {
@@ -524,18 +516,13 @@ impl RunPanel {
             TestStatus::Failed => tc.destructive,
             TestStatus::NotRun => tc.text_secondary,
         };
-        self.test_status_label.set_text(&format!(
-            "{} tests | {} | {} failed",
-            total,
-            tests.last_status.label(),
-            failed
-        ));
+        self.test_status_label.set_text(&anyos_std::i18n::tf("{} tests | {} | {} failed", &[&(total), &(tests.last_status.label()), &(failed)]));
         self.test_status_label.set_text_color(status_color);
 
         if tests.projects.is_empty() {
             let node = self
                 .test_tree
-                .add_root("Open a Rust project to discover tests");
+                .add_root(anyos_std::i18n::t("Open a Rust project to discover tests"));
             self.test_tree.set_node_text_color(node, tc.text_secondary);
             return;
         }
@@ -549,7 +536,7 @@ impl RunPanel {
             self.test_tree.set_expanded(root, true);
 
             if project.cases.is_empty() {
-                let node = self.test_tree.add_child(root, "No tests discovered");
+                let node = self.test_tree.add_child(root, anyos_std::i18n::t("No tests discovered"));
                 self.test_tree.set_node_text_color(node, tc.text_secondary);
                 continue;
             }
@@ -562,10 +549,7 @@ impl RunPanel {
         }
 
         if let Some(last) = tests.history.last() {
-            let history = self.test_tree.add_root(&format!(
-                "Last Run: exit {} | {} passed | {} failed",
-                last.exit_code, last.passed, last.failed
-            ));
+            let history = self.test_tree.add_root(&anyos_std::i18n::tf("Last Run: exit {} | {} passed | {} failed", &[&(last.exit_code), &(last.passed), &(last.failed)]));
             self.test_tree.set_node_style(history, STYLE_BOLD);
             set_node_icon(&self.test_tree, history, "history", status_color);
             for line in last.output_excerpt.split('\n') {
@@ -594,8 +578,8 @@ impl RunPanel {
             .set_text(t("Open a workspace or configure build tools."));
         self.toolchain_label
             .set_text(t("Toolchain: not configured"));
-        self.debug_status_label.set_text("Debugger: Idle");
-        self.breakpoint_label.set_text("0 breakpoints");
+        self.debug_status_label.set_text(anyos_std::i18n::t("Debugger: Idle"));
+        self.breakpoint_label.set_text(anyos_std::i18n::t("0 breakpoints"));
         self.debug_tree.clear();
         self.test_status_label.set_text(t("No tests discovered"));
         self.test_tree.clear();

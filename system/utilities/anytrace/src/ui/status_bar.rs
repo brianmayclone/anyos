@@ -21,22 +21,22 @@ impl StatusBar {
         view.set_size(1400, 24);
         view.set_color(tc.sidebar_bg);
 
-        let lbl_state = ui::Label::new("Detached");
+        let lbl_state = ui::Label::new(anyos_std::i18n::t("Detached"));
         lbl_state.set_position(8, 3);
         lbl_state.set_size(250, 18);
         view.add(&lbl_state);
 
-        let lbl_cpu = ui::Label::new("CPU: -");
+        let lbl_cpu = ui::Label::new(anyos_std::i18n::t("CPU: -"));
         lbl_cpu.set_position(270, 3);
         lbl_cpu.set_size(120, 18);
         view.add(&lbl_cpu);
 
-        let lbl_memory = ui::Label::new("Memory: -");
+        let lbl_memory = ui::Label::new(anyos_std::i18n::t("Memory: -"));
         lbl_memory.set_position(400, 3);
         lbl_memory.set_size(150, 18);
         view.add(&lbl_memory);
 
-        let lbl_uptime = ui::Label::new("Uptime: -");
+        let lbl_uptime = ui::Label::new(anyos_std::i18n::t("Uptime: -"));
         lbl_uptime.set_position(560, 3);
         lbl_uptime.set_size(150, 18);
         view.add(&lbl_uptime);
@@ -61,7 +61,14 @@ impl StatusBar {
         let secs = ms / 1000;
         let mins = secs / 60;
         let hours = mins / 60;
-        let text = alloc::format!("Uptime: {:02}:{:02}:{:02}", hours, mins % 60, secs % 60);
+        let text = anyos_std::i18n::tf(
+            "Uptime: {}:{}:{}",
+            &[
+                &alloc::format!("{:02}", hours),
+                &alloc::format!("{:02}", mins % 60),
+                &alloc::format!("{:02}", secs % 60),
+            ],
+        );
         self.lbl_uptime.set_text(&text);
     }
 }

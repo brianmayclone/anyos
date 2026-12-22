@@ -215,14 +215,14 @@ impl Sidebar {
             .cloned()
             .unwrap_or_else(|| crate::logic::solution::SolutionMetadata::load(project));
         let tc = ui::theme::colors();
-        let root = self.tree.add_child(parent, "Solution");
+        let root = self.tree.add_child(parent, anyos_std::i18n::t("Solution"));
         self.remember_path(root, "anycode://solution", true);
         self.tree.set_node_text_color(root, tc.text);
         self.set_system_icon(root, "layout-dashboard", tc.text_secondary);
 
         let startup = self.tree.add_child(
             root,
-            &format!("Startup Project: {}", solution.startup_project),
+            &anyos_std::i18n::tf("Startup Project: {}", &[&(solution.startup_project)]),
         );
         self.remember_virtual(startup);
         self.set_system_icon(startup, "rocket", tc.success);
@@ -230,7 +230,7 @@ impl Sidebar {
         if !solution.startup_form.is_empty() {
             let form = self
                 .tree
-                .add_child(root, &format!("Startup Form: {}", solution.startup_form));
+                .add_child(root, &anyos_std::i18n::tf("Startup Form: {}", &[&(solution.startup_form)]));
             self.remember_virtual(form);
             self.set_system_icon(form, "panel-top", tc.text_secondary);
         }
@@ -238,10 +238,7 @@ impl Sidebar {
         if !solution.startup_storyboard.is_empty() {
             let storyboard = self.tree.add_child(
                 root,
-                &format!(
-                    "Startup Storyboard: {}",
-                    crate::util::path::basename(&solution.startup_storyboard)
-                ),
+                &anyos_std::i18n::tf("Startup Storyboard: {}", &[&(crate::util::path::basename(&solution.startup_storyboard))]),
             );
             self.remember_virtual(storyboard);
             self.set_system_icon(storyboard, "route", tc.accent);
@@ -249,7 +246,7 @@ impl Sidebar {
 
         let order = self.tree.add_child(
             root,
-            &format!("Build Order ({})", solution.build_order.len()),
+            &anyos_std::i18n::tf("Build Order ({})", &[&(solution.build_order.len())]),
         );
         self.remember_virtual(order);
         self.set_system_icon(order, "list-ordered", tc.text_secondary);
@@ -271,12 +268,12 @@ impl Sidebar {
         let tc = ui::theme::colors();
         let crates_node = self
             .tree
-            .add_child(parent, &format!("Crates ({})", deps.len()));
+            .add_child(parent, &anyos_std::i18n::tf("Crates ({})", &[&(deps.len())]));
         self.remember_path(crates_node, "anycode://crates", true);
         self.tree.set_node_style(crates_node, STYLE_BOLD);
         self.tree.set_node_text_color(crates_node, tc.accent);
         self.set_system_icon(crates_node, "package", tc.accent);
-        let manage_node = self.tree.add_child(crates_node, "Manage Crates...");
+        let manage_node = self.tree.add_child(crates_node, anyos_std::i18n::t("Manage Crates..."));
         self.remember_path(manage_node, "anycode://manage-crates", true);
         self.set_system_icon(manage_node, "package-search", tc.text_secondary);
 
@@ -306,12 +303,12 @@ impl Sidebar {
         let tc = ui::theme::colors();
         let packages_node = self
             .tree
-            .add_child(parent, &format!("NPM Packages ({})", packages.len()));
+            .add_child(parent, &anyos_std::i18n::tf("NPM Packages ({})", &[&(packages.len())]));
         self.remember_path(packages_node, "anycode://crates", true);
         self.tree.set_node_style(packages_node, STYLE_BOLD);
         self.tree.set_node_text_color(packages_node, tc.accent);
         self.set_system_icon(packages_node, "package", tc.accent);
-        let manage_node = self.tree.add_child(packages_node, "Manage NPM Packages...");
+        let manage_node = self.tree.add_child(packages_node, anyos_std::i18n::t("Manage NPM Packages..."));
         self.remember_path(manage_node, "anycode://manage-crates", true);
         self.set_system_icon(manage_node, "package-search", tc.text_secondary);
 
@@ -340,12 +337,12 @@ impl Sidebar {
         let tc = ui::theme::colors();
         let root = self
             .tree
-            .add_child(parent, &format!("Connected Services ({})", services.len()));
+            .add_child(parent, &anyos_std::i18n::tf("Connected Services ({})", &[&(services.len())]));
         self.remember_path(root, "anycode://connected-services", true);
         self.tree.set_node_text_color(root, tc.text);
         self.set_system_icon(root, "cloud", tc.text_secondary);
 
-        let add_node = self.tree.add_child(root, "Add Connected Service...");
+        let add_node = self.tree.add_child(root, anyos_std::i18n::t("Add Connected Service..."));
         self.remember_path(add_node, "anycode://connected-services", true);
         self.set_system_icon(add_node, "plug", tc.accent);
         self.tree.set_node_text_color(add_node, tc.accent);
@@ -360,7 +357,7 @@ impl Sidebar {
             self.tree.set_node_text_color(node, tc.text_secondary);
             let module = self
                 .tree
-                .add_child(node, &format!("module {}", service.module_name));
+                .add_child(node, &anyos_std::i18n::tf("module {}", &[&(service.module_name)]));
             self.remember_virtual(module);
             let endpoint = self.tree.add_child(node, &service.endpoint);
             self.remember_virtual(endpoint);
@@ -786,7 +783,7 @@ impl Sidebar {
 
     fn add_config_nodes(&mut self, project_node: u32, project: &Project) {
         let tc = ui::theme::colors();
-        let root = self.tree.add_child(project_node, "Configurations");
+        let root = self.tree.add_child(project_node, anyos_std::i18n::t("Configurations"));
         self.remember_path(root, "anycode://configurations", true);
         self.tree.set_node_text_color(root, tc.text);
         self.set_system_icon(root, "settings", tc.text_secondary);

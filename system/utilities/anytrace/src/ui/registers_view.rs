@@ -18,9 +18,9 @@ impl RegistersView {
         let grid = ui::DataGrid::new(420, 600);
         grid.set_dock(ui::DOCK_FILL);
         grid.set_columns(&[
-            ColumnDef::new("Register").width(80),
-            ColumnDef::new("Hex").width(180),
-            ColumnDef::new("Decimal").width(160),
+            ColumnDef::new(anyos_std::i18n::t("Register")).width(80),
+            ColumnDef::new(anyos_std::i18n::t("Hex")).width(180),
+            ColumnDef::new(anyos_std::i18n::t("Decimal")).width(160),
         ]);
 
         Self {

@@ -61,7 +61,7 @@ impl CommandPalette {
         title_bar.set_color(tc.editor_bg);
         palette.add(&title_bar);
 
-        let title_label = ui::Label::new("Command Palette");
+        let title_label = ui::Label::new(anyos_std::i18n::t("Command Palette"));
         title_label.set_position(14, 9);
         title_label.set_font_size(14);
         title_label.set_text_color(tc.text);
@@ -75,7 +75,7 @@ impl CommandPalette {
         input_field.set_font_size(14);
         input_field.set_color(tc.control_bg);
         input_field.set_text_color(tc.text);
-        input_field.set_placeholder("> Type a command...");
+        input_field.set_placeholder(anyos_std::i18n::t("> Type a command..."));
         palette.add(&input_field);
 
         let hint_bar = ui::View::new();
@@ -84,7 +84,7 @@ impl CommandPalette {
         hint_bar.set_color(tc.sidebar_bg);
         palette.add(&hint_bar);
 
-        let hint_label = ui::Label::new("Ctrl+Shift+P for commands");
+        let hint_label = ui::Label::new(anyos_std::i18n::t("Ctrl+Shift+P for commands"));
         hint_label.set_position(14, 6);
         hint_label.set_font_size(11);
         hint_label.set_text_color(tc.text_secondary);
@@ -203,10 +203,10 @@ impl CommandPalette {
         self.mode = PaletteMode::Commands;
         self.visible = true;
         self.overlay.set_visible(true);
-        self.title_label.set_text("Command Palette");
+        self.title_label.set_text(anyos_std::i18n::t("Command Palette"));
         self.hint_label
-            .set_text("Run editor, workspace and AI commands");
-        self.input_field.set_placeholder("> Type a command...");
+            .set_text(anyos_std::i18n::t("Run editor, workspace and AI commands"));
+        self.input_field.set_placeholder(anyos_std::i18n::t("> Type a command..."));
         self.input_field.set_text("");
         self.input_field.focus();
         self.update_list("");
@@ -216,11 +216,11 @@ impl CommandPalette {
         self.mode = PaletteMode::Files;
         self.visible = true;
         self.overlay.set_visible(true);
-        self.title_label.set_text("Quick Open");
+        self.title_label.set_text(anyos_std::i18n::t("Quick Open"));
         self.hint_label
-            .set_text("Jump to files in the current workspace");
+            .set_text(anyos_std::i18n::t("Jump to files in the current workspace"));
         self.input_field
-            .set_placeholder("Type a file name or path...");
+            .set_placeholder(anyos_std::i18n::t("Type a file name or path..."));
         self.input_field.set_text("");
         self.files.clear();
         if let Some(root) = root {
@@ -234,10 +234,10 @@ impl CommandPalette {
         self.mode = PaletteMode::Projects;
         self.visible = true;
         self.overlay.set_visible(true);
-        self.title_label.set_text("Open Recent");
+        self.title_label.set_text(anyos_std::i18n::t("Open Recent"));
         self.hint_label
-            .set_text("Switch between recently used workspaces");
-        self.input_field.set_placeholder("Type a workspace path...");
+            .set_text(anyos_std::i18n::t("Switch between recently used workspaces"));
+        self.input_field.set_placeholder(anyos_std::i18n::t("Type a workspace path..."));
         self.input_field.set_text("");
         self.projects.clear();
         for project in projects {

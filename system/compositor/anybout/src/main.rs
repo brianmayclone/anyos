@@ -38,10 +38,11 @@ fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
 
     let tc = ui::theme::colors();
     let flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE;
-    let win = ui::Window::new_with_flags("About anyOS", -1, -1, WIN_W, WIN_H, flags);
+    let win = ui::Window::new_with_flags(anyos_std::i18n::t("About anyOS"), -1, -1, WIN_W, WIN_H, flags);
 
     // ── Root view ────────────────────────────────────────────────────
     let root = ui::View::new();
@@ -88,7 +89,7 @@ fn main() {
     // Info rows inside the card
     add_info_row(
         &card,
-        "Kernel",
+        anyos_std::i18n::t("Kernel"),
         "anyOS Kernel",
         0,
         tc.text,
@@ -97,7 +98,7 @@ fn main() {
     add_info_row_divider(&card, 35);
     add_info_row(
         &card,
-        "Architecture",
+        anyos_std::i18n::t("Architecture"),
         "x86_64",
         36,
         tc.text,
@@ -110,7 +111,7 @@ fn main() {
     add_info_row_divider(&card, 107);
 
     let mem = format_memory(memory_bytes());
-    add_info_row(&card, "Memory", &mem, 108, tc.text, tc.text_secondary);
+    add_info_row(&card, anyos_std::i18n::t("Memory"), &mem, 108, tc.text, tc.text_secondary);
 
     // ── Copyright ────────────────────────────────────────────────────
     let copyright1 = ui::Label::new("Copyright 2024-2026");

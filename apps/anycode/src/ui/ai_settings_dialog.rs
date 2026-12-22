@@ -101,7 +101,7 @@ impl AiSettingsDialog {
         prov_label.set_text_color(tc.text);
         content.add(&prov_label);
 
-        let provider_dropdown = ui::DropDown::new("OpenAI|Anthropic (Claude)");
+        let provider_dropdown = ui::DropDown::new(anyos_std::i18n::t("OpenAI|Anthropic (Claude)"));
         provider_dropdown.set_position(FIELD_X, y);
         provider_dropdown.set_size(FIELD_W, 28);
         let prov_idx = match config.provider {
@@ -127,7 +127,7 @@ impl AiSettingsDialog {
         api_key_field.set_font_size(12);
         api_key_field.set_color(tc.control_bg);
         api_key_field.set_text_color(tc.text);
-        api_key_field.set_placeholder("sk-... or anthropic key");
+        api_key_field.set_placeholder(anyos_std::i18n::t("sk-... or anthropic key"));
         if !config.api_key.is_empty() {
             api_key_field.set_text(&config.api_key);
         }

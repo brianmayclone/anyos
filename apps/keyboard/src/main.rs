@@ -288,9 +288,10 @@ fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
     let tc = ui::theme::colors();
 
-    let win = ui::Window::new("Keyboard", -1, -1, WIN_W, WIN_H);
+    let win = ui::Window::new(anyos_std::i18n::t("Keyboard"), -1, -1, WIN_W, WIN_H);
 
     // ── Toolbar with layout selector ──
     let toolbar = ui::Toolbar::new();
@@ -338,7 +339,7 @@ fn main() {
     status.set_color(ui::theme::darken(tc.window_bg, 6));
     win.add(&status);
 
-    let status_label = ui::Label::new("Press a key to see raw scancode bytes");
+    let status_label = ui::Label::new(anyos_std::i18n::t("Press a key to see raw scancode bytes"));
     status_label.set_position(10, 4);
     status_label.set_size(WIN_W - 20, 16);
     status_label.set_font_size(11);

@@ -60,9 +60,10 @@ fn main() {
         anyos_std::println!("amiconsole: failed to load libanyui.so");
         return;
     }
+    anyos_std::i18n::init();
 
     let tc = ui::theme::colors();
-    let win = ui::Window::new("AMI Console", -1, -1, WIN_W, WIN_H);
+    let win = ui::Window::new(anyos_std::i18n::t("AMI Console"), -1, -1, WIN_W, WIN_H);
 
     let toolbar = ui::Toolbar::new();
     toolbar.set_dock(ui::DOCK_TOP);
@@ -73,11 +74,11 @@ fn main() {
     let btn_refresh = toolbar.add_icon_button("");
     btn_refresh.set_icon(ui::ICON_REFRESH);
     btn_refresh.set_size(32, 28);
-    btn_refresh.set_tooltip("Refresh AMI snapshot");
+    btn_refresh.set_tooltip(anyos_std::i18n::t("Refresh AMI snapshot"));
 
     toolbar.add_separator();
 
-    let title = toolbar.add_label("AMI Console");
+    let title = toolbar.add_label(anyos_std::i18n::t("AMI Console"));
     title.set_font_size(14);
     title.set_text_color(tc.text);
     title.set_size(136, 26);
@@ -85,11 +86,11 @@ fn main() {
     toolbar.add_separator();
 
     let search = ui::SearchField::new();
-    search.set_placeholder("Search keys, values, types...");
+    search.set_placeholder(anyos_std::i18n::t("Search keys, values, types..."));
     search.set_size(300, 28);
     toolbar.add(&search);
 
-    let connection = toolbar.add_label("Connecting...");
+    let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
     connection.set_text_color(tc.warning);
     connection.set_size(132, 22);
@@ -101,28 +102,28 @@ fn main() {
     summary.set_padding(14, 8, 14, 8);
     win.add(&summary);
 
-    let summary_total = ui::Label::new("Keys\n-");
+    let summary_total = ui::Label::new(anyos_std::i18n::t("Keys\n-"));
     summary_total.set_position(14, 8);
     summary_total.set_size(132, 36);
     summary_total.set_font_size(12);
     summary_total.set_text_color(tc.text);
     summary.add(&summary_total);
 
-    let summary_visible = ui::Label::new("Visible\n-");
+    let summary_visible = ui::Label::new(anyos_std::i18n::t("Visible\n-"));
     summary_visible.set_position(160, 8);
     summary_visible.set_size(132, 36);
     summary_visible.set_font_size(12);
     summary_visible.set_text_color(tc.text);
     summary.add(&summary_visible);
 
-    let summary_changed = ui::Label::new("Changes\n-");
+    let summary_changed = ui::Label::new(anyos_std::i18n::t("Changes\n-"));
     summary_changed.set_position(306, 8);
     summary_changed.set_size(160, 36);
     summary_changed.set_font_size(12);
     summary_changed.set_text_color(tc.text);
     summary.add(&summary_changed);
 
-    let summary_hint = ui::Label::new("Live runtime state from amid");
+    let summary_hint = ui::Label::new(anyos_std::i18n::t("Live runtime state from amid"));
     summary_hint.set_position(500, 16);
     summary_hint.set_size(280, 20);
     summary_hint.set_font_size(12);
@@ -141,7 +142,7 @@ fn main() {
     status_bar.set_padding(10, 6, 10, 6);
     win.add(&status_bar);
 
-    let status = ui::Label::new("Waiting for amid...");
+    let status = ui::Label::new(anyos_std::i18n::t("Waiting for amid..."));
     status.set_position(10, 6);
     status.set_size(WIN_W - 20, 16);
     status.set_text_color(tc.text_secondary);
@@ -155,14 +156,14 @@ fn main() {
     detail_view.set_padding(14, 10, 14, 10);
     win.add(&detail_view);
 
-    let heading = ui::Label::new("All Keys");
+    let heading = ui::Label::new(anyos_std::i18n::t("All Keys"));
     heading.set_position(14, 10);
     heading.set_size(320, 18);
     heading.set_text_color(tc.text_secondary);
     heading.set_font_size(11);
     detail_view.add(&heading);
 
-    let detail = ui::Label::new("Select a key to inspect its live AMI value.");
+    let detail = ui::Label::new(anyos_std::i18n::t("Select a key to inspect its live AMI value."));
     detail.set_position(14, 34);
     detail.set_size(WIN_W - 28, DETAIL_H - 44);
     detail.set_text_color(tc.text);
@@ -185,7 +186,7 @@ fn main() {
     sidebar.set_padding(8, 8, 8, 8);
     win.add(&sidebar);
 
-    let sidebar_title = ui::Label::new("Namespaces");
+    let sidebar_title = ui::Label::new(anyos_std::i18n::t("Namespaces"));
     sidebar_title.set_dock(ui::DOCK_TOP);
     sidebar_title.set_size(SIDEBAR_W - 20, 22);
     sidebar_title.set_text_color(tc.text_secondary);
@@ -213,14 +214,14 @@ fn main() {
     grid.set_header_height(26);
     grid.set_font_size(12);
     let cols = alloc::vec![
-        ui::ColumnDef::new("Key").width(318),
-        ui::ColumnDef::new("Value").width(300),
-        ui::ColumnDef::new("Type").width(70),
-        ui::ColumnDef::new("Version")
+        ui::ColumnDef::new(anyos_std::i18n::t("Key")).width(318),
+        ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(300),
+        ui::ColumnDef::new(anyos_std::i18n::t("Type")).width(70),
+        ui::ColumnDef::new(anyos_std::i18n::t("Version"))
             .width(72)
             .align(ui::ALIGN_RIGHT)
             .numeric(),
-        ui::ColumnDef::new("Updated")
+        ui::ColumnDef::new(anyos_std::i18n::t("Updated"))
             .width(90)
             .align(ui::ALIGN_RIGHT)
             .numeric(),
@@ -293,13 +294,13 @@ fn reload_snapshot() {
         match AmiClient::connect("ami-console") {
             Ok(client) => {
                 a.client = Some(client);
-                a.connection.set_text("Live");
+                a.connection.set_text(anyos_std::i18n::t("Live"));
                 a.connection.set_text_color(tc.success);
             }
             Err(_) => {
-                a.connection.set_text("Disconnected");
+                a.connection.set_text(anyos_std::i18n::t("Disconnected"));
                 a.connection.set_text_color(tc.destructive);
-                a.status.set_text("amid is not reachable yet.");
+                a.status.set_text(anyos_std::i18n::t("amid is not reachable yet."));
                 a.grid.set_row_count(0);
                 a.tree.clear();
                 a.tree_nodes.clear();
@@ -317,10 +318,10 @@ fn reload_snapshot() {
         Ok(items) => items,
         Err(_) => {
             a.client = None;
-            a.connection.set_text("Retrying...");
+            a.connection.set_text(anyos_std::i18n::t("Retrying..."));
             a.connection.set_text_color(tc.warning);
             a.status
-                .set_text("Lost connection to amid. Will retry automatically.");
+                .set_text(anyos_std::i18n::t("Lost connection to amid. Will retry automatically."));
             return;
         }
     };
@@ -341,7 +342,7 @@ fn rebuild_tree(a: &mut App) {
     a.tree.clear();
     a.tree_nodes.clear();
 
-    let root = a.tree.add_root("All Keys");
+    let root = a.tree.add_root(anyos_std::i18n::t("All Keys"));
     a.tree.set_node_style(root, ui::STYLE_BOLD);
     a.tree_nodes.push(TreeNode {
         id: root,
@@ -351,7 +352,7 @@ fn rebuild_tree(a: &mut App) {
     let roots = collect_roots(&a.items);
     for root_name in &roots {
         if root_name == "svc" {
-            let node = a.tree.add_root("Services");
+            let node = a.tree.add_root(anyos_std::i18n::t("Services"));
             a.tree.set_node_style(node, ui::STYLE_BOLD);
             a.tree_nodes.push(TreeNode {
                 id: node,
@@ -431,16 +432,11 @@ fn populate_grid(a: &App) {
     a.grid.set_cell_colors(&text_colors);
     a.grid.set_cell_bg_colors(&bg_colors);
     a.grid.set_minimap_colors(&minimap_colors);
-    a.status.set_text(&format!(
-        "{} keys visible, {} total, prefix '{}'",
-        a.visible.len(),
-        a.items.len(),
-        if a.namespace_filter.is_empty() {
+    a.status.set_text(&anyos_std::i18n::tf("{} keys visible, {} total, prefix '{}'", &[&(a.visible.len()), &(a.items.len()), &(if a.namespace_filter.is_empty() {
             "all"
         } else {
             a.namespace_filter.as_str()
-        }
-    ));
+        })]));
 }
 
 fn restore_scroll(a: &App, previous_scroll: u32) {
@@ -454,11 +450,11 @@ fn restore_scroll(a: &App, previous_scroll: u32) {
 
 fn update_summary(a: &App, changed_count: usize) {
     a.summary_total
-        .set_text(&format!("Keys\n{}", a.items.len()));
+        .set_text(&anyos_std::i18n::tf("Keys\n{}", &[&(a.items.len())]));
     a.summary_visible
-        .set_text(&format!("Visible\n{}", a.visible.len()));
+        .set_text(&anyos_std::i18n::tf("Visible\n{}", &[&(a.visible.len())]));
     a.summary_changed
-        .set_text(&format!("Changes\n{}", changed_count));
+        .set_text(&anyos_std::i18n::tf("Changes\n{}", &[&(changed_count)]));
 }
 
 fn restore_selection(a: &mut App) {
@@ -467,7 +463,7 @@ fn restore_selection(a: &mut App) {
             a.grid.set_selected_row(0);
             show_detail(0);
         } else {
-            a.detail.set_text("No AMI keys match the current filter.");
+            a.detail.set_text(anyos_std::i18n::t("No AMI keys match the current filter."));
         }
         return;
     }
@@ -484,29 +480,21 @@ fn restore_selection(a: &mut App) {
         a.grid.set_selected_row(0);
         show_detail(0);
     } else {
-        a.detail.set_text("No AMI keys match the current filter.");
+        a.detail.set_text(anyos_std::i18n::t("No AMI keys match the current filter."));
     }
 }
 
 fn show_detail(row_index: u32) {
     let a = app();
     if (row_index as usize) >= a.visible.len() {
-        a.detail.set_text("No AMI keys match the current filter.");
+        a.detail.set_text(anyos_std::i18n::t("No AMI keys match the current filter."));
         return;
     }
 
     let idx = a.visible[row_index as usize];
     let item = &a.items[idx];
     a.selected_key = item.key.clone();
-    a.detail.set_text(&format!(
-        "Key:      {}\nType:     {}\nValue:    {}\nVersion:  {}\nUpdated:  {} ms\nPrefix:   {}",
-        item.key,
-        ami_value_type(&item.value),
-        ami_value_to_string(&item.value),
-        item.version,
-        item.updated_at,
-        namespace_prefix(&item.key)
-    ));
+    a.detail.set_text(&anyos_std::i18n::tf("Key:      {}\nType:     {}\nValue:    {}\nVersion:  {}\nUpdated:  {} ms\nPrefix:   {}", &[&(item.key), &(ami_value_type(&item.value)), &(ami_value_to_string(&item.value)), &(item.version), &(item.updated_at), &(namespace_prefix(&item.key))]));
 }
 
 fn collect_roots(items: &[AmiItem]) -> Vec<String> {
@@ -587,7 +575,7 @@ fn ami_value_type(value: &AmiValue) -> &'static str {
 
 fn namespace_heading(prefix: &str) -> String {
     if prefix.is_empty() {
-        String::from("All Keys")
+        String::from(anyos_std::i18n::t("All Keys"))
     } else {
         format!("Namespace: {}", prefix)
     }
@@ -612,10 +600,10 @@ fn first_segment(key: &str) -> String {
 fn friendly_root_label(root: &str) -> String {
     match root {
         "dns" => String::from("DNS"),
-        "svc" => String::from("Services"),
-        "net" => String::from("Network"),
-        "system" => String::from("System"),
-        "update" => String::from("Updates"),
+        "svc" => String::from(anyos_std::i18n::t("Services")),
+        "net" => String::from(anyos_std::i18n::t("Network")),
+        "system" => String::from(anyos_std::i18n::t("System")),
+        "update" => String::from(anyos_std::i18n::t("Updates")),
         _ => format!("{}.", root),
     }
 }

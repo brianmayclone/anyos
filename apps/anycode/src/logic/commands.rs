@@ -511,7 +511,7 @@ pub fn search_in_project() {
 pub fn about() {
     libanyui_client::MessageBox::show(
         libanyui_client::MessageBoxType::Info,
-        "AnyCode Studio\n\nDevelop and debug apps for anyOS with the editor, visual designer, terminal and Git tools.",
+        anyos_std::i18n::t("AnyCode Studio\n\nDevelop and debug apps for anyOS with the editor, visual designer, terminal and Git tools."),
         Some("OK"),
     );
 }
@@ -631,7 +631,7 @@ pub fn ai_chat() {
     }
     s.ai_panel.clear_input();
     s.ai_panel.append_user_message(&input);
-    s.ai_panel.set_status("Thinking...");
+    s.ai_panel.set_status(anyos_std::i18n::t("Thinking..."));
 
     match s.ai_client.chat(&input) {
         Ok(response) => {
@@ -640,7 +640,7 @@ pub fn ai_chat() {
         }
         Err(err) => {
             s.ai_panel.append_error(&err);
-            s.ai_panel.set_status("Error");
+            s.ai_panel.set_status(anyos_std::i18n::t("Error"));
         }
     }
 }
@@ -703,7 +703,7 @@ pub fn ai_action(action: ai::CodeAction) {
         }
         Err(err) => {
             s.ai_panel.append_error(&err);
-            s.ai_panel.set_status("Error");
+            s.ai_panel.set_status(anyos_std::i18n::t("Error"));
         }
     }
 }
@@ -3803,14 +3803,14 @@ pub fn refresh_run_config_selector() {
     let s = app();
     let dropdown = &s.toolbar.run_config;
     if let Some(targets) = s.current_project.as_ref().and_then(|p| p.dotnet.as_ref()) {
-        dropdown.set_tooltip("Choose a .NET solution to build or a project to build and run");
+        dropdown.set_tooltip(anyos_std::i18n::t("Choose a .NET solution to build or a project to build and run"));
         dropdown.set_items(&targets.items());
         dropdown.set_selected_index(targets.selected_index());
         return;
     }
-    dropdown.set_tooltip("Active run configuration");
+    dropdown.set_tooltip(anyos_std::i18n::t("Active run configuration"));
     if s.current_project.is_none() {
-        dropdown.set_text("No project open");
+        dropdown.set_text(anyos_std::i18n::t("No project open"));
         dropdown.set_state(0);
     } else {
         dropdown.set_text(&s.task_mgr.run_config_labels());
@@ -3919,7 +3919,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     s.sidebar.populate_project(&proj, &s.task_mgr);
     s.status.set_project_type(&project_context);
     libanyui_client::Window::from_id(s.window)
-        .set_title(&format!("{}  —  AnyCode Studio", proj.name));
+        .set_title(&anyos_std::i18n::tf("{}  —  AnyCode Studio", &[&(proj.name)]));
 
     s.status.set_branch("");
     s.output.set_expanded(false);

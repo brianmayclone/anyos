@@ -69,9 +69,10 @@ fn main() {
         anyos_std::println!("servicemanager: failed to load libanyui.so");
         return;
     }
+    anyos_std::i18n::init();
 
     let tc = ui::theme::colors();
-    let win = ui::Window::new("Service Manager", -1, -1, WIN_W, WIN_H);
+    let win = ui::Window::new(anyos_std::i18n::t("Service Manager"), -1, -1, WIN_W, WIN_H);
 
     let toolbar = ui::Toolbar::new();
     toolbar.set_dock(ui::DOCK_TOP);
@@ -84,18 +85,18 @@ fn main() {
     btn_refresh.set_size(32, 28);
 
     toolbar.add_separator();
-    let title = toolbar.add_label("Service Manager");
+    let title = toolbar.add_label(anyos_std::i18n::t("Service Manager"));
     title.set_font_size(15);
     title.set_text_color(tc.text);
     title.set_size(180, 26);
 
     toolbar.add_separator();
     let search = ui::SearchField::new();
-    search.set_placeholder("Search services, state, executable...");
+    search.set_placeholder(anyos_std::i18n::t("Search services, state, executable..."));
     search.set_size(300, 28);
     toolbar.add(&search);
 
-    let connection = toolbar.add_label("Connecting...");
+    let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
     connection.set_text_color(tc.warning);
     connection.set_size(180, 22);
@@ -107,7 +108,7 @@ fn main() {
     status_bar.set_padding(10, 6, 10, 6);
     win.add(&status_bar);
 
-    let status = ui::Label::new("Waiting for confd and amid...");
+    let status = ui::Label::new(anyos_std::i18n::t("Waiting for confd and amid..."));
     status.set_position(10, 6);
     status.set_size(WIN_W - 20, 16);
     status.set_text_color(tc.text_secondary);
@@ -121,14 +122,14 @@ fn main() {
     detail.set_padding(12, 10, 12, 10);
     win.add(&detail);
 
-    let heading = ui::Label::new("Service Details");
+    let heading = ui::Label::new(anyos_std::i18n::t("Service Details"));
     heading.set_position(12, 10);
     heading.set_size(360, 18);
     heading.set_text_color(tc.text_secondary);
     heading.set_font_size(11);
     detail.add(&heading);
 
-    let name_label = ui::Label::new("Name");
+    let name_label = ui::Label::new(anyos_std::i18n::t("Name"));
     name_label.set_position(12, 36);
     name_label.set_size(80, 16);
     detail.add(&name_label);
@@ -139,7 +140,7 @@ fn main() {
     name_field.set_placeholder("httpd");
     detail.add(&name_field);
 
-    let timeout_label = ui::Label::new("Startup Timeout");
+    let timeout_label = ui::Label::new(anyos_std::i18n::t("Startup Timeout"));
     timeout_label.set_position(244, 36);
     timeout_label.set_size(120, 16);
     detail.add(&timeout_label);
@@ -150,7 +151,7 @@ fn main() {
     timeout_field.set_placeholder("5000");
     detail.add(&timeout_field);
 
-    let autostart_label = ui::Label::new("Auto-start");
+    let autostart_label = ui::Label::new(anyos_std::i18n::t("Auto-start"));
     autostart_label.set_position(378, 36);
     autostart_label.set_size(90, 16);
     detail.add(&autostart_label);
@@ -159,7 +160,7 @@ fn main() {
     autostart_toggle.set_position(378, 58);
     detail.add(&autostart_toggle);
 
-    let exec_label = ui::Label::new("Executable");
+    let exec_label = ui::Label::new(anyos_std::i18n::t("Executable"));
     exec_label.set_position(12, 92);
     exec_label.set_size(90, 16);
     detail.add(&exec_label);
@@ -170,7 +171,7 @@ fn main() {
     exec_field.set_placeholder("/System/bin/httpd");
     detail.add(&exec_field);
 
-    let args_label = ui::Label::new("Arguments");
+    let args_label = ui::Label::new(anyos_std::i18n::t("Arguments"));
     args_label.set_position(444, 92);
     args_label.set_size(90, 16);
     detail.add(&args_label);
@@ -181,7 +182,7 @@ fn main() {
     args_field.set_placeholder("--foreground");
     detail.add(&args_field);
 
-    let depends_label = ui::Label::new("Depends");
+    let depends_label = ui::Label::new(anyos_std::i18n::t("Depends"));
     depends_label.set_position(12, 148);
     depends_label.set_size(80, 16);
     detail.add(&depends_label);
@@ -192,7 +193,7 @@ fn main() {
     depends_field.set_placeholder("networkd,logd");
     detail.add(&depends_field);
 
-    let wants_label = ui::Label::new("Wants");
+    let wants_label = ui::Label::new(anyos_std::i18n::t("Wants"));
     wants_label.set_position(254, 148);
     wants_label.set_size(80, 16);
     detail.add(&wants_label);
@@ -203,7 +204,7 @@ fn main() {
     wants_field.set_placeholder("logd");
     detail.add(&wants_field);
 
-    let after_label = ui::Label::new("After");
+    let after_label = ui::Label::new(anyos_std::i18n::t("After"));
     after_label.set_position(496, 148);
     after_label.set_size(80, 16);
     detail.add(&after_label);
@@ -214,60 +215,60 @@ fn main() {
     after_field.set_placeholder("networkd");
     detail.add(&after_field);
 
-    let runtime_label = ui::Label::new("Runtime: unknown");
+    let runtime_label = ui::Label::new(anyos_std::i18n::t("Runtime: unknown"));
     runtime_label.set_position(12, 206);
     runtime_label.set_size(360, 18);
     runtime_label.set_text_color(tc.text);
     detail.add(&runtime_label);
 
-    let error_label = ui::Label::new("Last error: -");
+    let error_label = ui::Label::new(anyos_std::i18n::t("Last error: -"));
     error_label.set_position(12, 228);
     error_label.set_size(560, 18);
     error_label.set_text_color(tc.text_secondary);
     error_label.set_font_size(11);
     detail.add(&error_label);
 
-    let btn_apply = ui::Button::new("Apply");
+    let btn_apply = ui::Button::new(anyos_std::i18n::t("Apply"));
     btn_apply.set_position(770, 30);
     btn_apply.set_size(110, 30);
     detail.add(&btn_apply);
 
-    let btn_install = ui::Button::new("Install");
+    let btn_install = ui::Button::new(anyos_std::i18n::t("Install"));
     btn_install.set_position(892, 30);
     btn_install.set_size(110, 30);
     detail.add(&btn_install);
 
-    let btn_remove = ui::Button::new("Remove");
+    let btn_remove = ui::Button::new(anyos_std::i18n::t("Remove"));
     btn_remove.set_position(1014, 30);
     btn_remove.set_size(110, 30);
     detail.add(&btn_remove);
 
-    let btn_enable = ui::Button::new("Enable");
+    let btn_enable = ui::Button::new(anyos_std::i18n::t("Enable"));
     btn_enable.set_position(770, 72);
     btn_enable.set_size(110, 30);
     detail.add(&btn_enable);
 
-    let btn_disable = ui::Button::new("Disable");
+    let btn_disable = ui::Button::new(anyos_std::i18n::t("Disable"));
     btn_disable.set_position(892, 72);
     btn_disable.set_size(110, 30);
     detail.add(&btn_disable);
 
-    let btn_restart = ui::Button::new("Restart");
+    let btn_restart = ui::Button::new(anyos_std::i18n::t("Restart"));
     btn_restart.set_position(1014, 72);
     btn_restart.set_size(110, 30);
     detail.add(&btn_restart);
 
-    let btn_start = ui::Button::new("Start");
+    let btn_start = ui::Button::new(anyos_std::i18n::t("Start"));
     btn_start.set_position(770, 114);
     btn_start.set_size(110, 30);
     detail.add(&btn_start);
 
-    let btn_stop = ui::Button::new("Stop");
+    let btn_stop = ui::Button::new(anyos_std::i18n::t("Stop"));
     btn_stop.set_position(892, 114);
     btn_stop.set_size(110, 30);
     detail.add(&btn_stop);
 
-    let btn_new = ui::Button::new("New");
+    let btn_new = ui::Button::new(anyos_std::i18n::t("New"));
     btn_new.set_position(1014, 114);
     btn_new.set_size(110, 30);
     detail.add(&btn_new);
@@ -283,11 +284,11 @@ fn main() {
     grid.set_header_height(26);
     grid.set_font_size(12);
     grid.set_columns(&[
-        ui::ColumnDef::new("Service").width(180),
-        ui::ColumnDef::new("State").width(120),
-        ui::ColumnDef::new("Startup").width(90),
-        ui::ColumnDef::new("Executable").width(420),
-        ui::ColumnDef::new("Args").width(280),
+        ui::ColumnDef::new(anyos_std::i18n::t("Service")).width(180),
+        ui::ColumnDef::new(anyos_std::i18n::t("State")).width(120),
+        ui::ColumnDef::new(anyos_std::i18n::t("Startup")).width(90),
+        ui::ColumnDef::new(anyos_std::i18n::t("Executable")).width(420),
+        ui::ColumnDef::new(anyos_std::i18n::t("Args")).width(280),
     ]);
     win.add(&grid);
 
@@ -335,7 +336,7 @@ fn main() {
 
     btn_apply.on_click(|_| {
         if save_current_service(false) {
-            set_status("Service configuration saved.");
+            set_status(anyos_std::i18n::t("Service configuration saved."));
             reload_snapshot();
         }
     });
@@ -346,7 +347,7 @@ fn main() {
             if !name.is_empty() {
                 run_svc_command("install", &name);
             }
-            set_status("Service installed or enabled.");
+            set_status(anyos_std::i18n::t("Service installed or enabled."));
             reload_snapshot();
         }
     });
@@ -355,7 +356,7 @@ fn main() {
         let name = current_service_name();
         if !name.is_empty() {
             run_svc_command("remove", &name);
-            set_status("Service removed.");
+            set_status(anyos_std::i18n::t("Service removed."));
             reload_snapshot();
         }
     });
@@ -364,7 +365,7 @@ fn main() {
         let name = current_service_name();
         if !name.is_empty() {
             run_svc_command("enable", &name);
-            set_status("Auto-start enabled.");
+            set_status(anyos_std::i18n::t("Auto-start enabled."));
             reload_snapshot();
         }
     });
@@ -373,7 +374,7 @@ fn main() {
         let name = current_service_name();
         if !name.is_empty() {
             run_svc_command("disable", &name);
-            set_status("Auto-start disabled.");
+            set_status(anyos_std::i18n::t("Auto-start disabled."));
             reload_snapshot();
         }
     });
@@ -382,7 +383,7 @@ fn main() {
         let name = current_service_name();
         if !name.is_empty() {
             run_svc_command("start", &name);
-            set_status("Start requested.");
+            set_status(anyos_std::i18n::t("Start requested."));
             reload_snapshot();
         }
     });
@@ -391,7 +392,7 @@ fn main() {
         let name = current_service_name();
         if !name.is_empty() {
             run_svc_command("stop", &name);
-            set_status("Stop requested.");
+            set_status(anyos_std::i18n::t("Stop requested."));
             reload_snapshot();
         }
     });
@@ -400,7 +401,7 @@ fn main() {
         let name = current_service_name();
         if !name.is_empty() {
             run_svc_command("restart", &name);
-            set_status("Restart requested.");
+            set_status(anyos_std::i18n::t("Restart requested."));
             reload_snapshot();
         }
     });
@@ -418,9 +419,9 @@ fn reload_snapshot() {
         match ConfClient::connect("servicemanager") {
             Ok(client) => a.conf = Some(client),
             Err(err) => {
-                a.connection.set_text("confd offline");
+                a.connection.set_text(anyos_std::i18n::t("confd offline"));
                 a.connection.set_text_color(tc.destructive);
-                a.status.set_text(&format!("confd unavailable: {:?}", err));
+                a.status.set_text(&anyos_std::i18n::tf("confd unavailable: {}", &[&format!("{:?}", err)]));
                 a.grid.set_row_count(0);
                 return;
             }
@@ -435,11 +436,15 @@ fn reload_snapshot() {
 
     match load_services() {
         Ok(services) => {
+            if a.services.is_empty() {
+                a.status
+                    .set_text(&anyos_std::i18n::tf("{} services", &[&services.len()]));
+            }
             a.services = services;
             a.connection.set_text(if a.ami.is_some() {
-                "Live"
+                anyos_std::i18n::t("Live")
             } else {
-                "confd only"
+                anyos_std::i18n::t("confd only")
             });
             a.connection.set_text_color(if a.ami.is_some() {
                 tc.success
@@ -456,7 +461,7 @@ fn reload_snapshot() {
         }
         Err(message) => {
             a.conf = None;
-            a.connection.set_text("Retrying...");
+            a.connection.set_text(anyos_std::i18n::t("Retrying..."));
             a.connection.set_text_color(tc.warning);
             a.status.set_text(&message);
         }
@@ -466,12 +471,12 @@ fn reload_snapshot() {
 fn load_services() -> Result<Vec<ServiceEntry>, String> {
     let a = app();
     let Some(client) = a.conf.as_mut() else {
-        return Err(String::from("confd client missing"));
+        return Err(String::from(anyos_std::i18n::t("confd client missing")));
     };
 
     let items = client
         .list(RegistryScope::System, "services")
-        .map_err(|err| format!("Failed to load services: {:?}", err))?;
+        .map_err(|err| anyos_std::i18n::tf("Failed to load services: {}", &[&format!("{:?}", err)]))?;
     let runtime = load_runtime_entries();
     let mut services = Vec::new();
     let mut names = Vec::new();
@@ -681,14 +686,14 @@ fn refresh_visible() {
     for (row, service_idx) in a.visible.iter().enumerate() {
         let service = &a.services[*service_idx];
         a.grid.set_cell(row as u32, 0, &service.name);
-        a.grid.set_cell(row as u32, 1, &service.state);
+        a.grid.set_cell(row as u32, 1, anyos_std::i18n::t(&service.state));
         a.grid.set_cell(
             row as u32,
             2,
             if service.enabled {
-                "Enabled"
+                anyos_std::i18n::t("Enabled")
             } else {
-                "Disabled"
+                anyos_std::i18n::t("Disabled")
             },
         );
         a.grid.set_cell(row as u32, 3, &service.exec);
@@ -732,7 +737,7 @@ fn show_selected_service() {
         .find(|service| service.name == a.selected_name)
     {
         a.heading
-            .set_text(&format!("Service Details — {}", service.name));
+            .set_text(&anyos_std::i18n::tf("Service Details — {}", &[&(service.name)]));
         a.name_field.set_text(&service.name);
         a.exec_field.set_text(&service.exec);
         a.args_field.set_text(&service.args);
@@ -743,17 +748,13 @@ fn show_selected_service() {
             .set_text(&format!("{}", service.startup_timeout_ms));
         a.autostart_toggle
             .set_state(if service.enabled { 1 } else { 0 });
-        a.runtime_label.set_text(&format!(
-            "Runtime: {} | Startup: {}",
-            service.state,
-            if service.enabled {
+        a.runtime_label.set_text(&anyos_std::i18n::tf("Runtime: {} | Startup: {}", &[&(anyos_std::i18n::t(&service.state)), &(anyos_std::i18n::t(if service.enabled {
                 "enabled"
             } else {
                 "disabled"
-            }
-        ));
+            }))]));
         let error_text = if service.error.is_empty() {
-            String::from("Last error: -")
+            String::from(anyos_std::i18n::t("Last error: -"))
         } else {
             format!("Last error: {}", service.error)
         };
@@ -766,7 +767,7 @@ fn show_selected_service() {
 fn clear_editor_for_new_service() {
     let a = app();
     a.selected_name.clear();
-    a.heading.set_text("Service Details — New Service");
+    a.heading.set_text(anyos_std::i18n::t("Service Details — New Service"));
     a.name_field.set_text("");
     a.exec_field.set_text("");
     a.args_field.set_text("");
@@ -775,20 +776,20 @@ fn clear_editor_for_new_service() {
     a.after_field.set_text("");
     a.timeout_field.set_text("5000");
     a.autostart_toggle.set_state(1);
-    a.runtime_label.set_text("Runtime: not installed");
-    a.error_label.set_text("Last error: -");
+    a.runtime_label.set_text(anyos_std::i18n::t("Runtime: not installed"));
+    a.error_label.set_text(anyos_std::i18n::t("Last error: -"));
 }
 
 fn save_current_service(force_enable: bool) -> bool {
     let name = read_field(&app().name_field);
     if name.is_empty() {
-        set_status("Service name is required.");
+        set_status(anyos_std::i18n::t("Service name is required."));
         return false;
     }
 
     let exec = read_field(&app().exec_field);
     if exec.is_empty() {
-        set_status("Executable path is required.");
+        set_status(anyos_std::i18n::t("Executable path is required."));
         return false;
     }
 
@@ -802,7 +803,7 @@ fn save_current_service(force_enable: bool) -> bool {
 
     let a = app();
     let Some(client) = a.conf.as_mut() else {
-        set_status("confd is not connected.");
+        set_status(anyos_std::i18n::t("confd is not connected."));
         return false;
     };
 
@@ -817,7 +818,7 @@ fn save_current_service(force_enable: bool) -> bool {
                 .unwrap_or(false)
                 == false
         {
-            set_status("Failed to create service directory.");
+            set_status(anyos_std::i18n::t("Failed to create service directory."));
             return false;
         }
     }
@@ -883,7 +884,7 @@ fn save_current_service(force_enable: bool) -> bool {
     if ok {
         app().selected_name = name;
     } else {
-        set_status("Failed to save service configuration.");
+        set_status(anyos_std::i18n::t("Failed to save service configuration."));
     }
     ok
 }
@@ -894,7 +895,7 @@ fn run_svc_command(command: &str, name: &str) {
     if tid != 0 && tid != u32::MAX {
         let _ = process::detach(tid);
     } else {
-        set_status("Failed to launch /System/bin/svc.");
+        set_status(anyos_std::i18n::t("Failed to launch /System/bin/svc."));
     }
 }
 

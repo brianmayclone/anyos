@@ -227,11 +227,11 @@ fn refresh_position_labels() {
     let (ww, wh) = win.get_size();
 
     s.lbl_win_pos
-        .set_text(&format!("Window pos: ({}, {})", wx, wy));
+        .set_text(&anyos_std::i18n::tf("Window pos: ({}, {})", &[&(wx), &(wy)]));
     s.lbl_win_size
-        .set_text(&format!("Window size: {}x{}", ww, wh));
+        .set_text(&anyos_std::i18n::tf("Window size: {}x{}", &[&(ww), &(wh)]));
     s.lbl_canvas_pos
-        .set_text(&format!("Canvas-local: ({}, {})", s.cur_x, s.cur_y));
+        .set_text(&anyos_std::i18n::tf("Canvas-local: ({}, {})", &[&(s.cur_x), &(s.cur_y)]));
 
     // Desktop coords via libanyui's get_abs_position — includes the
     // window's frame offset (titlebar + borders) plus the canvas's
@@ -239,7 +239,7 @@ fn refresh_position_labels() {
     // drag or resize is picked up automatically.
     let (dx, dy) = canvas_to_desktop(s, s.cur_x, s.cur_y);
     s.lbl_desktop_pos
-        .set_text(&format!("Desktop: ({}, {})", dx, dy));
+        .set_text(&anyos_std::i18n::tf("Desktop: ({}, {})", &[&(dx), &(dy)]));
 
     // Note: ui::Screen::at falls back to the primary when no screen
     // contains the point — useless for the "is the cursor visible
@@ -252,21 +252,18 @@ fn refresh_position_labels() {
         let lx = dx - scr.virtual_x;
         let ly = dy - scr.virtual_y;
         let primary = if scr.primary { " primary" } else { "" };
-        s.lbl_monitor.set_text(&format!(
-            "Monitor: M{} ({}x{}{})",
-            scr.id, scr.width, scr.height, primary
-        ));
+        s.lbl_monitor.set_text(&anyos_std::i18n::tf("Monitor: M{} ({}x{}{})", &[&(scr.id), &(scr.width), &(scr.height), &(primary)]));
         s.lbl_monitor_local
-            .set_text(&format!("Monitor-local: ({}, {})", lx, ly));
+            .set_text(&anyos_std::i18n::tf("Monitor-local: ({}, {})", &[&(lx), &(ly)]));
     } else {
         // Cursor sits outside every output — typical when the window
         // has been dragged so the canvas extends past a monitor edge.
         // Surface this clearly instead of silently reporting the
         // primary monitor's coords (which would be misleading).
         s.lbl_monitor
-            .set_text("Monitor: (outside any output — window past screen edge?)");
+            .set_text(anyos_std::i18n::t("Monitor: (outside any output — window past screen edge?)"));
         s.lbl_monitor_local
-            .set_text(&format!("Monitor-local: n/a (desktop=({}, {}))", dx, dy));
+            .set_text(&anyos_std::i18n::tf("Monitor-local: n/a (desktop=({}, {}))", &[&(dx), &(dy)]));
     }
 }
 
@@ -274,14 +271,8 @@ fn refresh_button_labels() {
     let s = app();
     let btn = button_label(s.click.button);
     let count = click_count_word(s.click.consecutive);
-    s.lbl_button.set_text(&format!(
-        "Last: {} ({}, x{})",
-        btn, count, s.click.consecutive
-    ));
-    s.lbl_wheel.set_text(&format!(
-        "Wheel up: {}  down: {}",
-        s.wheel_up_events, s.wheel_down_events
-    ));
+    s.lbl_button.set_text(&anyos_std::i18n::tf("Last: {} ({}, x{})", &[&(btn), &(count), &(s.click.consecutive)]));
+    s.lbl_wheel.set_text(&anyos_std::i18n::tf("Wheel up: {}  down: {}", &[&(s.wheel_up_events), &(s.wheel_down_events)]));
 }
 
 fn handle_mouse_move(cx: i32, cy: i32) {
@@ -415,8 +406,9 @@ fn main() {
     if !ui::init() {
         return;
     }
+    anyos_std::i18n::init();
 
-    let win = ui::Window::new("Mouse Test", WIN_INITIAL_X, WIN_INITIAL_Y, WIN_W, WIN_H);
+    let win = ui::Window::new(anyos_std::i18n::t("Mouse Test"), WIN_INITIAL_X, WIN_INITIAL_Y, WIN_W, WIN_H);
     win.set_color(COL_BG);
 
     // ── Top info card ─────────────────────────────────────────
@@ -426,37 +418,37 @@ fn main() {
     info.set_color(0xFF252526);
     info.set_padding(12, 8, 12, 8);
 
-    let lbl_win_pos = ui::Label::new("Window pos: (?, ?)");
+    let lbl_win_pos = ui::Label::new(anyos_std::i18n::t("Window pos: (?, ?)"));
     lbl_win_pos.set_position(0, 0);
     lbl_win_pos.set_size(380, 18);
     lbl_win_pos.set_text_color(COL_TEXT);
     info.add(&lbl_win_pos);
 
-    let lbl_win_size = ui::Label::new("Window size: ? x ?");
+    let lbl_win_size = ui::Label::new(anyos_std::i18n::t("Window size: ? x ?"));
     lbl_win_size.set_position(390, 0);
     lbl_win_size.set_size(380, 18);
     lbl_win_size.set_text_color(COL_TEXT);
     info.add(&lbl_win_size);
 
-    let lbl_canvas_pos = ui::Label::new("Canvas-local: (?, ?)");
+    let lbl_canvas_pos = ui::Label::new(anyos_std::i18n::t("Canvas-local: (?, ?)"));
     lbl_canvas_pos.set_position(0, 22);
     lbl_canvas_pos.set_size(380, 18);
     lbl_canvas_pos.set_text_color(COL_TEXT);
     info.add(&lbl_canvas_pos);
 
-    let lbl_desktop_pos = ui::Label::new("Desktop: (?, ?)");
+    let lbl_desktop_pos = ui::Label::new(anyos_std::i18n::t("Desktop: (?, ?)"));
     lbl_desktop_pos.set_position(390, 22);
     lbl_desktop_pos.set_size(380, 18);
     lbl_desktop_pos.set_text_color(COL_TEXT);
     info.add(&lbl_desktop_pos);
 
-    let lbl_monitor = ui::Label::new("Monitor: ?");
+    let lbl_monitor = ui::Label::new(anyos_std::i18n::t("Monitor: ?"));
     lbl_monitor.set_position(0, 44);
     lbl_monitor.set_size(380, 18);
     lbl_monitor.set_text_color(COL_TEXT);
     info.add(&lbl_monitor);
 
-    let lbl_monitor_local = ui::Label::new("Monitor-local: (?, ?)");
+    let lbl_monitor_local = ui::Label::new(anyos_std::i18n::t("Monitor-local: (?, ?)"));
     lbl_monitor_local.set_position(390, 44);
     lbl_monitor_local.set_size(380, 18);
     lbl_monitor_local.set_text_color(COL_TEXT);
@@ -464,7 +456,7 @@ fn main() {
 
     // Hint
     let hint = ui::Label::new(
-        "Move / click / scroll over the grid below. Positions are logged to serial every second.",
+        anyos_std::i18n::t("Move / click / scroll over the grid below. Positions are logged to serial every second."),
     );
     hint.set_position(0, 70);
     hint.set_size(WIN_W - 24, 18);
@@ -481,13 +473,13 @@ fn main() {
     status.set_color(0xFF252526);
     status.set_padding(12, 8, 12, 8);
 
-    let lbl_button = ui::Label::new("Last: (no click)");
+    let lbl_button = ui::Label::new(anyos_std::i18n::t("Last: (no click)"));
     lbl_button.set_position(0, 0);
     lbl_button.set_size(420, 20);
     lbl_button.set_text_color(COL_TEXT);
     status.add(&lbl_button);
 
-    let lbl_wheel = ui::Label::new("Wheel up: 0  down: 0");
+    let lbl_wheel = ui::Label::new(anyos_std::i18n::t("Wheel up: 0  down: 0"));
     lbl_wheel.set_position(430, 0);
     lbl_wheel.set_size(280, 20);
     lbl_wheel.set_text_color(COL_TEXT);

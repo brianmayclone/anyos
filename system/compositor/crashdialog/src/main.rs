@@ -148,17 +148,17 @@ fn signal_name(sig: u32) -> &'static str {
         135 => "SIGBUS",
         136 => "SIGFPE",
         139 => "SIGSEGV",
-        _ => "Signal",
+        _ => anyos_std::i18n::t("Signal"),
     }
 }
 
 fn signal_detail(sig: u32) -> &'static str {
     match sig {
-        132 => "Invalid opcode",
-        135 => "Device not available",
-        136 => "Floating-point exception",
-        139 => "Segmentation fault",
-        _ => "Unknown fault",
+        132 => anyos_std::i18n::t("Invalid opcode"),
+        135 => anyos_std::i18n::t("Device not available"),
+        136 => anyos_std::i18n::t("Floating-point exception"),
+        139 => anyos_std::i18n::t("Segmentation fault"),
+        _ => anyos_std::i18n::t("Unknown fault"),
     }
 }
 
@@ -356,8 +356,8 @@ fn main() {
     };
 
     let crash_signal = report.map(|r| r.signal).unwrap_or(signal);
-    let problem_title = format!("Problem Report for {}", thread_name);
-    let headline_text = format!("{} quit unexpectedly.", thread_name);
+    let problem_title = anyos_std::i18n::tf("Problem Report for {}", &[&thread_name]);
+    let headline_text = anyos_std::i18n::tf("{} quit unexpectedly.", &[&thread_name]);
     let detail_text = if report.is_some() {
         format_problem_details(report, tid, signal, rip, thread_name)
     } else {
@@ -368,6 +368,7 @@ fn main() {
         println!("crashdialog: failed to init anyui");
         return;
     }
+    anyos_std::i18n::init();
 
     let palette = DialogPalette::current_dark();
     unsafe {
@@ -413,7 +414,7 @@ fn main() {
     headline.set_text_color(palette.text);
     root.add(&headline);
 
-    let message = anyui::Label::new("anyOS captured a diagnostic report for this process.");
+    let message = anyui::Label::new(anyos_std::i18n::t("anyOS captured a diagnostic report for this process."));
     message.set_position(CONTENT_X, 70);
     message.set_size(CONTENT_W, 22);
     message.set_font_size(14);
@@ -432,7 +433,7 @@ fn main() {
     signal_label.set_text_color(palette.secondary);
     root.add(&signal_label);
 
-    let comments_header = anyui::Label::new("Comments");
+    let comments_header = anyui::Label::new(anyos_std::i18n::t("Comments"));
     comments_header.set_position(CONTENT_X, 132);
     comments_header.set_size(CONTENT_W, 24);
     comments_header.set_font_size(15);
@@ -449,7 +450,7 @@ fn main() {
     root.add(&comments);
 
     let comment_placeholder =
-        anyui::Label::new("Provide any steps necessary to reproduce the problem.");
+        anyui::Label::new(anyos_std::i18n::t("Provide any steps necessary to reproduce the problem."));
     comment_placeholder.set_position(CONTENT_X + 10, 168);
     comment_placeholder.set_size(CONTENT_W - 20, 20);
     comment_placeholder.set_font_size(14);
@@ -465,7 +466,7 @@ fn main() {
         });
     }
 
-    let details_label = anyui::Label::new("Problem Details and System Configuration");
+    let details_label = anyui::Label::new(anyos_std::i18n::t("Problem Details and System Configuration"));
     details_label.set_position(CONTENT_X, 274);
     details_label.set_size(CONTENT_W, 24);
     details_label.set_font_size(15);
@@ -506,7 +507,7 @@ fn main() {
     help.set_text_color(palette.accent);
     footer.add(&help);
 
-    let details_toggle = anyui::Button::new("Hide Details");
+    let details_toggle = anyui::Button::new(anyos_std::i18n::t("Hide Details"));
     details_toggle.set_position(CONTENT_X, 17);
     details_toggle.set_size(124, 30);
     details_toggle.set_color(palette.control);
@@ -537,12 +538,12 @@ fn main() {
             if visible {
                 footer_rule.set_position(0, FOOTER_Y_EXPANDED - 12);
                 footer.set_position(0, FOOTER_Y_EXPANDED);
-                details_toggle.set_text("Hide Details");
+                details_toggle.set_text(anyos_std::i18n::t("Hide Details"));
                 win.resize(DIALOG_W, DIALOG_H_EXPANDED);
             } else {
                 footer_rule.set_position(0, FOOTER_Y_COLLAPSED - 12);
                 footer.set_position(0, FOOTER_Y_COLLAPSED);
-                details_toggle.set_text("Show Details");
+                details_toggle.set_text(anyos_std::i18n::t("Show Details"));
                 win.resize(DIALOG_W, DIALOG_H_COLLAPSED);
             }
         });

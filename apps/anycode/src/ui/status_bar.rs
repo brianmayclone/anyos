@@ -98,7 +98,7 @@ impl StatusBar {
         self.problems.set_visible(errors + warnings > 0);
         if errors + warnings > 0 {
             self.problems
-                .set_text(&format!("{} errors  {} warnings", errors, warnings));
+                .set_text(&anyos_std::i18n::tf("{} errors  {} warnings", &[&(errors), &(warnings)]));
         }
     }
     pub fn analysis_status(&self) -> String {

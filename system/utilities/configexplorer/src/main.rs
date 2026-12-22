@@ -56,9 +56,10 @@ fn main() {
         anyos_std::println!("configexplorer: failed to load libanyui.so");
         return;
     }
+    anyos_std::i18n::init();
 
     let tc = ui::theme::colors();
-    let win = ui::Window::new("Config Explorer", -1, -1, WIN_W, WIN_H);
+    let win = ui::Window::new(anyos_std::i18n::t("Config Explorer"), -1, -1, WIN_W, WIN_H);
 
     let toolbar = ui::Toolbar::new();
     toolbar.set_dock(ui::DOCK_TOP);
@@ -71,22 +72,22 @@ fn main() {
     btn_refresh.set_size(32, 28);
 
     toolbar.add_separator();
-    let title = toolbar.add_label("Config Explorer");
+    let title = toolbar.add_label(anyos_std::i18n::t("Config Explorer"));
     title.set_font_size(15);
     title.set_text_color(tc.text);
     title.set_size(170, 26);
 
     toolbar.add_separator();
-    let scope_picker = ui::DropDown::new("System|User");
+    let scope_picker = ui::DropDown::new(anyos_std::i18n::t("System|User"));
     scope_picker.set_size(120, 28);
     toolbar.add(&scope_picker);
 
     let search = ui::SearchField::new();
-    search.set_placeholder("Search path, value, kind...");
+    search.set_placeholder(anyos_std::i18n::t("Search path, value, kind..."));
     search.set_size(280, 28);
     toolbar.add(&search);
 
-    let connection = toolbar.add_label("Connecting...");
+    let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
     connection.set_text_color(tc.warning);
     connection.set_size(180, 22);
@@ -98,7 +99,7 @@ fn main() {
     status_bar.set_padding(10, 6, 10, 6);
     win.add(&status_bar);
 
-    let status = ui::Label::new("Waiting for confd...");
+    let status = ui::Label::new(anyos_std::i18n::t("Waiting for confd..."));
     status.set_position(10, 6);
     status.set_size(WIN_W - 20, 16);
     status.set_text_color(tc.text_secondary);
@@ -112,14 +113,14 @@ fn main() {
     detail_view.set_padding(12, 10, 12, 10);
     win.add(&detail_view);
 
-    let heading = ui::Label::new("System Root");
+    let heading = ui::Label::new(anyos_std::i18n::t("System Root"));
     heading.set_position(12, 10);
     heading.set_size(420, 18);
     heading.set_text_color(tc.text_secondary);
     heading.set_font_size(11);
     detail_view.add(&heading);
 
-    let path_label = ui::Label::new("Path");
+    let path_label = ui::Label::new(anyos_std::i18n::t("Path"));
     path_label.set_position(12, 34);
     path_label.set_size(60, 16);
     detail_view.add(&path_label);
@@ -127,30 +128,30 @@ fn main() {
     let path_field = ui::TextField::new();
     path_field.set_position(12, 54);
     path_field.set_size(430, 28);
-    path_field.set_placeholder("services/httpd/config/log");
+    path_field.set_placeholder(anyos_std::i18n::t("services/httpd/config/log"));
     detail_view.add(&path_field);
 
-    let type_label = ui::Label::new("Type");
+    let type_label = ui::Label::new(anyos_std::i18n::t("Type"));
     type_label.set_position(454, 34);
     type_label.set_size(60, 16);
     detail_view.add(&type_label);
 
-    let type_picker = ui::DropDown::new("Directory|String|Int|Bool");
+    let type_picker = ui::DropDown::new(anyos_std::i18n::t("Directory|String|Int|Bool"));
     type_picker.set_position(454, 54);
     type_picker.set_size(120, 28);
     detail_view.add(&type_picker);
 
-    let btn_save = ui::Button::new("Save");
+    let btn_save = ui::Button::new(anyos_std::i18n::t("Save"));
     btn_save.set_position(588, 52);
     btn_save.set_size(96, 30);
     detail_view.add(&btn_save);
 
-    let btn_delete = ui::Button::new("Delete");
+    let btn_delete = ui::Button::new(anyos_std::i18n::t("Delete"));
     btn_delete.set_position(692, 52);
     btn_delete.set_size(96, 30);
     detail_view.add(&btn_delete);
 
-    let value_label = ui::Label::new("Value");
+    let value_label = ui::Label::new(anyos_std::i18n::t("Value"));
     value_label.set_position(12, 92);
     value_label.set_size(60, 16);
     detail_view.add(&value_label);
@@ -160,7 +161,7 @@ fn main() {
     value_editor.set_editor_font(4, 12);
     detail_view.add(&value_editor);
 
-    let audit_label = ui::Label::new("Audit");
+    let audit_label = ui::Label::new(anyos_std::i18n::t("Audit"));
     audit_label.set_position(566, 92);
     audit_label.set_size(60, 16);
     detail_view.add(&audit_label);
@@ -183,7 +184,7 @@ fn main() {
     sidebar.set_padding(8, 8, 8, 8);
     win.add(&sidebar);
 
-    let sidebar_title = ui::Label::new("Namespaces");
+    let sidebar_title = ui::Label::new(anyos_std::i18n::t("Namespaces"));
     sidebar_title.set_dock(ui::DOCK_TOP);
     sidebar_title.set_size(SIDEBAR_W - 20, 22);
     sidebar_title.set_text_color(tc.text_secondary);
@@ -208,14 +209,14 @@ fn main() {
     grid.set_header_height(26);
     grid.set_font_size(12);
     let cols = alloc::vec![
-        ui::ColumnDef::new("Entry").width(240),
-        ui::ColumnDef::new("Kind").width(80),
-        ui::ColumnDef::new("Value").width(360),
-        ui::ColumnDef::new("Version")
+        ui::ColumnDef::new(anyos_std::i18n::t("Entry")).width(240),
+        ui::ColumnDef::new(anyos_std::i18n::t("Kind")).width(80),
+        ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(360),
+        ui::ColumnDef::new(anyos_std::i18n::t("Version"))
             .width(72)
             .align(ui::ALIGN_RIGHT)
             .numeric(),
-        ui::ColumnDef::new("Updated")
+        ui::ColumnDef::new(anyos_std::i18n::t("Updated"))
             .width(90)
             .align(ui::ALIGN_RIGHT)
             .numeric(),
@@ -333,7 +334,7 @@ fn reload_snapshot(mode: RefreshMode) {
             Ok(client) => {
                 anyos_std::println!("configexplorer: connect OK scope={}", scope_name(scope));
                 a.client = Some(client);
-                a.connection.set_text("Live");
+                a.connection.set_text(anyos_std::i18n::t("Live"));
                 a.connection.set_text_color(tc.success);
             }
             Err(err) => {
@@ -342,9 +343,9 @@ fn reload_snapshot(mode: RefreshMode) {
                     scope_name(scope),
                     error_summary(&err)
                 );
-                a.connection.set_text("Disconnected");
+                a.connection.set_text(anyos_std::i18n::t("Disconnected"));
                 a.connection.set_text_color(tc.destructive);
-                a.status.set_text("confd is not reachable yet.");
+                a.status.set_text(anyos_std::i18n::t("confd is not reachable yet."));
                 a.grid.set_row_count(0);
                 if mode == RefreshMode::Rebuild {
                     a.tree.clear();
@@ -388,23 +389,23 @@ fn reload_snapshot(mode: RefreshMode) {
             }
             match err {
                 ConfError::Remote(message) if message == "forbidden" => {
-                    a.connection.set_text("Live");
+                    a.connection.set_text(anyos_std::i18n::t("Live"));
                     a.connection.set_text_color(tc.success);
                     a.status
-                        .set_text("SYSTEM scope is forbidden for the current identity.");
+                        .set_text(anyos_std::i18n::t("SYSTEM scope is forbidden for the current identity."));
                 }
                 ConfError::Timeout => {
-                    a.connection.set_text("Slow");
+                    a.connection.set_text(anyos_std::i18n::t("Slow"));
                     a.connection.set_text_color(tc.warning);
                     a.status
-                        .set_text("Registry snapshot timed out. Retrying automatically.");
+                        .set_text(anyos_std::i18n::t("Registry snapshot timed out. Retrying automatically."));
                 }
                 _ => {
                     a.client = None;
-                    a.connection.set_text("Retrying...");
+                    a.connection.set_text(anyos_std::i18n::t("Retrying..."));
                     a.connection.set_text_color(tc.warning);
                     a.status
-                        .set_text("Lost connection to confd. Will retry automatically.");
+                        .set_text(anyos_std::i18n::t("Lost connection to confd. Will retry automatically."));
                 }
             }
         }
@@ -417,9 +418,9 @@ fn rebuild_tree(a: &mut App) {
     a.tree_nodes.clear();
 
     let root_label = if scope_from_ui() == RegistryScope::System {
-        "System Registry"
+        anyos_std::i18n::t("System Registry")
     } else {
-        "User Registry"
+        anyos_std::i18n::t("User Registry")
     };
     let root = a.tree.add_root(root_label);
     a.tree.set_node_style(root, ui::STYLE_BOLD);
@@ -530,20 +531,15 @@ fn populate_grid(a: &App) {
 
     a.grid.set_cell_colors(&text_colors);
     a.grid.set_cell_bg_colors(&bg_colors);
-    a.status.set_text(&format!(
-        "{} entries in {}{}",
-        a.visible.len(),
-        if a.current_dir.is_empty() {
+    a.status.set_text(&anyos_std::i18n::tf("{} entries in {}{}", &[&(a.visible.len()), &(if a.current_dir.is_empty() {
             "/"
         } else {
             a.current_dir.as_str()
-        },
-        if a.search_text.is_empty() {
+        }), &(if a.search_text.is_empty() {
             ""
         } else {
             " (filtered)"
-        }
-    ));
+        })]));
 }
 
 fn restore_selection(a: &mut App) {
@@ -597,7 +593,7 @@ fn load_audit(path: &str) {
         match client.audit(scope_from_ui(), path, 8) {
             Ok(entries) => {
                 if entries.is_empty() {
-                    String::from("No audit records yet.")
+                    String::from(anyos_std::i18n::t("No audit records yet."))
                 } else {
                     let mut out = String::new();
                     for entry in &entries {
@@ -609,10 +605,10 @@ fn load_audit(path: &str) {
                     out
                 }
             }
-            Err(_) => String::from("Audit unavailable."),
+            Err(_) => String::from(anyos_std::i18n::t("Audit unavailable.")),
         }
     } else {
-        String::from("Audit unavailable.")
+        String::from(anyos_std::i18n::t("Audit unavailable."))
     };
     a.audit_editor.set_text(&text);
 }
@@ -620,7 +616,7 @@ fn load_audit(path: &str) {
 fn save_current() {
     let path = read_text_field(&app().path_field);
     if path.is_empty() {
-        app().status.set_text("Path is required.");
+        app().status.set_text(anyos_std::i18n::t("Path is required."));
         return;
     }
 
@@ -628,7 +624,7 @@ fn save_current() {
     let result = {
         let a = app();
         let Some(client) = a.client.as_mut() else {
-            a.status.set_text("confd is not connected.");
+            a.status.set_text(anyos_std::i18n::t("confd is not connected."));
             return;
         };
         match a.type_picker.selected_index() {
@@ -641,19 +637,19 @@ fn save_current() {
             2 => match parse_i64(&read_text_editor(&a.value_editor)) {
                 Some(value) => client.set(scope, &path, ConfValue::Int(value)),
                 None => {
-                    a.status.set_text("Invalid integer value.");
+                    a.status.set_text(anyos_std::i18n::t("Invalid integer value."));
                     return;
                 }
             },
             3 => match parse_bool(&read_text_editor(&a.value_editor)) {
                 Some(value) => client.set(scope, &path, ConfValue::Bool(value)),
                 None => {
-                    a.status.set_text("Boolean must be true/false/1/0/yes/no.");
+                    a.status.set_text(anyos_std::i18n::t("Boolean must be true/false/1/0/yes/no."));
                     return;
                 }
             },
             _ => {
-                a.status.set_text("Unsupported type.");
+                a.status.set_text(anyos_std::i18n::t("Unsupported type."));
                 return;
             }
         }
@@ -663,24 +659,24 @@ fn save_current() {
         Ok(_) => {
             let a = app();
             a.selected_path = path;
-            a.status.set_text("Saved.");
+            a.status.set_text(anyos_std::i18n::t("Saved."));
             reload_snapshot(RefreshMode::Rebuild);
         }
-        Err(_) => app().status.set_text("Save failed."),
+        Err(_) => app().status.set_text(anyos_std::i18n::t("Save failed.")),
     }
 }
 
 fn delete_current() {
     let path = read_text_field(&app().path_field);
     if path.is_empty() {
-        app().status.set_text("Select a key or directory first.");
+        app().status.set_text(anyos_std::i18n::t("Select a key or directory first."));
         return;
     }
 
     let result = {
         let a = app();
         let Some(client) = a.client.as_mut() else {
-            a.status.set_text("confd is not connected.");
+            a.status.set_text(anyos_std::i18n::t("confd is not connected."));
             return;
         };
         client.del(scope_from_ui(), &path)
@@ -690,10 +686,10 @@ fn delete_current() {
         Ok(_) => {
             let a = app();
             a.selected_path.clear();
-            a.status.set_text("Deleted.");
+            a.status.set_text(anyos_std::i18n::t("Deleted."));
             reload_snapshot(RefreshMode::Rebuild);
         }
-        Err(_) => app().status.set_text("Delete failed."),
+        Err(_) => app().status.set_text(anyos_std::i18n::t("Delete failed.")),
     }
 }
 
@@ -769,9 +765,13 @@ fn heading_for_scope(scope: RegistryScope, dir: &str) -> String {
         "User"
     };
     if dir.is_empty() {
-        format!("{} Root", scope_name)
+        String::from(anyos_std::i18n::t(if scope == RegistryScope::System {
+            "System Root"
+        } else {
+            "User Root"
+        }))
     } else {
-        format!("{}: {}", scope_name, dir)
+        format!("{}: {}", anyos_std::i18n::t(scope_name), dir)
     }
 }
 

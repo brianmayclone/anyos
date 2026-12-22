@@ -31,12 +31,12 @@ impl DebugToolbar {
         let btn_attach = toolbar.add_icon_button("");
         btn_attach.set_size(34, 34);
         btn_attach.set_system_icon("plug", IconType::Outline, tc.success, ICON_SZ);
-        btn_attach.set_tooltip("Attach to Process");
+        btn_attach.set_tooltip(anyos_std::i18n::t("Attach to Process"));
 
         let btn_detach = toolbar.add_icon_button("");
         btn_detach.set_size(34, 34);
         btn_detach.set_system_icon("plug-off", IconType::Outline, tc.destructive, ICON_SZ);
-        btn_detach.set_tooltip("Detach");
+        btn_detach.set_tooltip(anyos_std::i18n::t("Detach"));
         btn_detach.set_enabled(false);
 
         toolbar.add_separator();
@@ -44,31 +44,31 @@ impl DebugToolbar {
         let btn_suspend = toolbar.add_icon_button("");
         btn_suspend.set_size(34, 34);
         btn_suspend.set_system_icon("player-pause", IconType::Outline, tc.warning, ICON_SZ);
-        btn_suspend.set_tooltip("Suspend");
+        btn_suspend.set_tooltip(anyos_std::i18n::t("Suspend"));
         btn_suspend.set_enabled(false);
 
         let btn_resume = toolbar.add_icon_button("");
         btn_resume.set_size(34, 34);
         btn_resume.set_system_icon("player-play", IconType::Outline, tc.success, ICON_SZ);
-        btn_resume.set_tooltip("Resume");
+        btn_resume.set_tooltip(anyos_std::i18n::t("Resume"));
         btn_resume.set_enabled(false);
 
         let btn_step_into = toolbar.add_icon_button("");
         btn_step_into.set_size(34, 34);
         btn_step_into.set_system_icon("arrow-down", IconType::Outline, tc.text, ICON_SZ);
-        btn_step_into.set_tooltip("Step Into (F11)");
+        btn_step_into.set_tooltip(anyos_std::i18n::t("Step Into (F11)"));
         btn_step_into.set_enabled(false);
 
         let btn_step_over = toolbar.add_icon_button("");
         btn_step_over.set_size(34, 34);
         btn_step_over.set_system_icon("arrow-right", IconType::Outline, tc.text, ICON_SZ);
-        btn_step_over.set_tooltip("Step Over (F10)");
+        btn_step_over.set_tooltip(anyos_std::i18n::t("Step Over (F10)"));
         btn_step_over.set_enabled(false);
 
         let btn_step_out = toolbar.add_icon_button("");
         btn_step_out.set_size(34, 34);
         btn_step_out.set_system_icon("arrow-up", IconType::Outline, tc.text, ICON_SZ);
-        btn_step_out.set_tooltip("Step Out (Shift+F11)");
+        btn_step_out.set_tooltip(anyos_std::i18n::t("Step Out (Shift+F11)"));
         btn_step_out.set_enabled(false);
 
         toolbar.add_separator();
@@ -76,7 +76,7 @@ impl DebugToolbar {
         let btn_snapshot = toolbar.add_icon_button("");
         btn_snapshot.set_size(34, 34);
         btn_snapshot.set_system_icon("camera", IconType::Outline, tc.accent, ICON_SZ);
-        btn_snapshot.set_tooltip("Take Snapshot");
+        btn_snapshot.set_tooltip(anyos_std::i18n::t("Take Snapshot"));
         btn_snapshot.set_enabled(false);
 
         Self {

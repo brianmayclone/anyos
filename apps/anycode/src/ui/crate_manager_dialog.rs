@@ -38,7 +38,7 @@ pub fn show() {
     subtitle.set_text_color(tc.text_secondary);
     header.add(&subtitle);
 
-    let tab_bar = ui::TabBar::new("Installed|Browse|Updates");
+    let tab_bar = ui::TabBar::new(anyos_std::i18n::t("Installed|Browse|Updates"));
     tab_bar.set_dock(ui::DOCK_TOP);
     tab_bar.set_size(DLG_W, 32);
     tab_bar.set_color(tc.toolbar_bg);
@@ -96,7 +96,7 @@ pub fn show() {
 
 fn build_installed_page(page: &ui::View, deps: &[crates::CrateDependency]) {
     let tc = ui::theme::colors();
-    let title = ui::Label::new("Installed");
+    let title = ui::Label::new(anyos_std::i18n::t("Installed"));
     title.set_position(22, 16);
     title.set_size(240, 22);
     title.set_font_size(14);
@@ -110,7 +110,7 @@ fn build_installed_page(page: &ui::View, deps: &[crates::CrateDependency]) {
     page.add(&tree);
     populate_dependencies_tree(&tree, deps);
 
-    let hint = ui::Label::new("Installed crates are read from Cargo.toml dependency sections.");
+    let hint = ui::Label::new(anyos_std::i18n::t("Installed crates are read from Cargo.toml dependency sections."));
     hint.set_position(22, 386);
     hint.set_size(620, 18);
     hint.set_font_size(11);
@@ -120,7 +120,7 @@ fn build_installed_page(page: &ui::View, deps: &[crates::CrateDependency]) {
 
 fn build_browse_page(page: &ui::View, win_id: u32) {
     let tc = ui::theme::colors();
-    let title = ui::Label::new("Browse");
+    let title = ui::Label::new(anyos_std::i18n::t("Browse"));
     title.set_position(22, 16);
     title.set_size(240, 22);
     title.set_font_size(14);
@@ -130,10 +130,10 @@ fn build_browse_page(page: &ui::View, win_id: u32) {
     let search = ui::SearchField::new();
     search.set_position(22, 48);
     search.set_size(420, 30);
-    search.set_placeholder("Search crates.io...");
+    search.set_placeholder(anyos_std::i18n::t("Search crates.io..."));
     page.add(&search);
 
-    let btn_search = ui::Button::new("Search");
+    let btn_search = ui::Button::new(anyos_std::i18n::t("Search"));
     btn_search.set_position(454, 48);
     btn_search.set_size(92, 30);
     btn_search.set_color(tc.accent);
@@ -147,12 +147,12 @@ fn build_browse_page(page: &ui::View, win_id: u32) {
     version.set_text("1.0");
     page.add(&version);
 
-    let kind = ui::DropDown::new("Dependencies|Dev Dependencies|Build Dependencies");
+    let kind = ui::DropDown::new(anyos_std::i18n::t("Dependencies|Dev Dependencies|Build Dependencies"));
     kind.set_position(194, 96);
     kind.set_size(210, 28);
     page.add(&kind);
 
-    let btn_add = ui::Button::new("Add to Project");
+    let btn_add = ui::Button::new(anyos_std::i18n::t("Add to Project"));
     btn_add.set_position(416, 96);
     btn_add.set_size(130, 28);
     btn_add.set_color(tc.success);
@@ -163,10 +163,10 @@ fn build_browse_page(page: &ui::View, win_id: u32) {
     results.set_row_height(22);
     page.add(&results);
     let root = results.add_root("crates.io");
-    results.add_child(root, "Search backend placeholder");
+    results.add_child(root, anyos_std::i18n::t("Search backend placeholder"));
     results.set_expanded(root, true);
 
-    let status = ui::Label::new("Use Browse to add a crate by name and version.");
+    let status = ui::Label::new(anyos_std::i18n::t("Use Browse to add a crate by name and version."));
     status.set_position(22, 374);
     status.set_size(690, 20);
     status.set_font_size(11);
@@ -195,7 +195,7 @@ fn build_browse_page(page: &ui::View, win_id: u32) {
 
 fn build_updates_page(page: &ui::View, deps: &[crates::CrateDependency]) {
     let tc = ui::theme::colors();
-    let title = ui::Label::new("Updates");
+    let title = ui::Label::new(anyos_std::i18n::t("Updates"));
     title.set_position(22, 16);
     title.set_size(240, 22);
     title.set_font_size(14);
@@ -207,10 +207,10 @@ fn build_updates_page(page: &ui::View, deps: &[crates::CrateDependency]) {
     tree.set_indent_width(18);
     tree.set_row_height(22);
     page.add(&tree);
-    let root = tree.add_root("Available Updates");
+    let root = tree.add_root(anyos_std::i18n::t("Available Updates"));
     tree.add_child(
         root,
-        "Online crates.io version lookup is prepared but not connected yet",
+        anyos_std::i18n::t("Online crates.io version lookup is prepared but not connected yet"),
     );
     for dep in deps {
         tree.add_child(
@@ -225,7 +225,7 @@ fn build_updates_page(page: &ui::View, deps: &[crates::CrateDependency]) {
     update_name.set_size(180, 28);
     update_name.set_color(tc.control_bg);
     update_name.set_text_color(tc.text);
-    update_name.set_placeholder("crate name");
+    update_name.set_placeholder(anyos_std::i18n::t("crate name"));
     page.add(&update_name);
 
     let update_version = ui::TextField::new();
@@ -236,12 +236,12 @@ fn build_updates_page(page: &ui::View, deps: &[crates::CrateDependency]) {
     update_version.set_placeholder("version");
     page.add(&update_version);
 
-    let kind = ui::DropDown::new("Dependencies|Dev Dependencies|Build Dependencies");
+    let kind = ui::DropDown::new(anyos_std::i18n::t("Dependencies|Dev Dependencies|Build Dependencies"));
     kind.set_position(346, 342);
     kind.set_size(210, 28);
     page.add(&kind);
 
-    let btn_update = ui::Button::new("Update");
+    let btn_update = ui::Button::new(anyos_std::i18n::t("Update"));
     btn_update.set_position(568, 342);
     btn_update.set_size(92, 28);
     btn_update.set_color(tc.success);
@@ -267,9 +267,9 @@ fn build_updates_page(page: &ui::View, deps: &[crates::CrateDependency]) {
 }
 
 fn populate_dependencies_tree(tree: &ui::TreeView, deps: &[crates::CrateDependency]) {
-    let root = tree.add_root("Cargo Dependencies");
+    let root = tree.add_root(anyos_std::i18n::t("Cargo Dependencies"));
     if deps.is_empty() {
-        tree.add_child(root, "No dependencies found");
+        tree.add_child(root, anyos_std::i18n::t("No dependencies found"));
     }
     for kind in [
         DependencyKind::Normal,
