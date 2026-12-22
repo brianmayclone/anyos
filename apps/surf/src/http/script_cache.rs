@@ -1,6 +1,6 @@
-//! Private memory cache for credential-free, default same-origin script GETs.
+//! Separate private caches for default script GETs and classic script elements.
 //! Script responses must never be confused with navigation or cookie-bearing
-//! subresource responses. Only store complete, identity-encoded bodies.
+//! subresource responses. Classic scripts also retain the original response headers.
 extern crate alloc;
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
@@ -16,6 +16,7 @@ pub(super) struct Entry {
     stored_secs: u32,
     stored_ms: u32,
     ttl: u32,
+    classic: Option<(Box<str>, Arc<str>)>,
 }
 
 impl Entry {
@@ -35,23 +36,82 @@ impl Entry {
         {
             return None;
         }
-        let ttl = freshness(headers, received_bytes, now, request_ms)?;
+        let ttl = freshness(headers, received_bytes, now, request_ms, false)?;
         Some(Self {
             key: key.into(),
             text: text.into(),
             stored_secs: now,
             stored_ms: now_ms,
             ttl,
+            classic: None,
+        })
+    }
+
+    /// The transport has already checked framing and decoded the body.
+    /// Keep a strict subset of script MIME types and explicit expiry only.
+    /// WebView rechecks CORS and MIME on each use, including cache hits.
+    pub(super) fn classic(
+        key: &str,
+        origin: &str,
+        body: &[u8],
+        headers: &str,
+        wire_len: usize,
+        now: u32,
+        now_ms: u32,
+        request_ms: u32,
+    ) -> Option<Self> {
+        if key.len() > MAX_KEY
+            || origin.len() > MAX_KEY
+            || headers.len() > 32768
+            || body.is_empty()
+            || body.len() > MAX_BODY
+            || wire_len > MAX_BODY
+        {
+            return None;
+        }
+        let mut mime = None;
+        let mut allow_origin = None;
+        for (name, value) in headers.lines().filter_map(|line| line.split_once(':')) {
+            if name.eq_ignore_ascii_case("content-type") {
+                if mime.replace(value.split(';').next()?.trim()).is_some() {
+                    return None;
+                }
+            } else if name.eq_ignore_ascii_case("access-control-allow-origin")
+                && allow_origin.replace(value.trim()).is_some()
+            {
+                return None;
+            }
+        }
+        if !matches!(
+            mime?.to_ascii_lowercase().as_str(),
+            "text/javascript" | "application/javascript" | "application/x-javascript"
+        ) || (!origin.is_empty() && allow_origin? != "*" && allow_origin? != origin)
+        {
+            return None;
+        }
+        Some(Self {
+            key: key.into(),
+            text: core::str::from_utf8(body).ok()?.into(),
+            stored_secs: now,
+            stored_ms: now_ms,
+            ttl: freshness(headers, wire_len, now, request_ms, true)?,
+            classic: Some((origin.into(), headers.into())),
         })
     }
 
     fn bytes(&self) -> usize {
-        self.key.len() + self.text.len()
+        self.key.len()
+            + self.text.len()
+            + self
+                .classic
+                .as_ref()
+                .map_or(0, |(origin, headers)| origin.len() + headers.len())
     }
 }
 
 pub(super) struct Cache {
     entries: Vec<Entry>,
+    epoch: u64,
     bytes: usize,
 }
 
@@ -59,11 +119,29 @@ impl Cache {
     pub(super) const fn new() -> Self {
         Self {
             entries: Vec::new(),
+            epoch: 0,
             bytes: 0,
         }
     }
 
     pub(super) fn get(&mut self, key: &str, now: u32, now_ms: u32) -> Option<Arc<str>> {
+        let e = self.lookup(key, now, now_ms)?;
+        e.classic.is_none().then(|| e.text.clone())
+    }
+
+    pub(super) fn get_classic(
+        &mut self,
+        key: &str,
+        origin: &str,
+        now: u32,
+        now_ms: u32,
+    ) -> Option<(Arc<str>, Arc<str>)> {
+        let e = self.lookup(key, now, now_ms)?;
+        let (partition, headers) = e.classic.as_ref()?;
+        (partition.as_ref() == origin).then(|| (e.text.clone(), headers.clone()))
+    }
+
+    fn lookup(&mut self, key: &str, now: u32, now_ms: u32) -> Option<&Entry> {
         let i = self.entries.iter().position(|e| &*e.key == key)?;
         let entry = &self.entries[i];
         // Check both clocks to reject RTC rollback and uptime wraparound.
@@ -74,22 +152,44 @@ impl Cache {
             self.remove(i);
             return None;
         }
-        Some(entry.text.clone())
+        Some(&self.entries[i])
     }
 
     fn remove(&mut self, i: usize) {
         self.bytes -= self.entries.remove(i).bytes();
     }
 
+    // A POST or explicit reload must invalidate even an outstanding
+    // miss. A concurrent invalidation for another URL costs just a miss.
+    pub(super) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub(super) fn put_if_current(&mut self, epoch: u64, entry: Entry) {
+        if self.epoch == epoch {
+            self.put(entry);
+        }
+    }
+
     pub(super) fn invalidate(&mut self, key: &str) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.remove_key(key);
+    }
+
+    fn remove_key(&mut self, key: &str) {
         if let Some(i) = self.entries.iter().position(|e| &*e.key == key) {
             self.remove(i);
         }
     }
 
     pub(super) fn put(&mut self, entry: Entry) {
-        self.invalidate(&entry.key);
-        while self.entries.len() >= MAX_ENTRIES || self.bytes + entry.bytes() > MAX_BYTES {
+        self.remove_key(&entry.key);
+        let limit = if entry.classic.is_some() {
+            256
+        } else {
+            MAX_ENTRIES
+        };
+        while self.entries.len() >= limit || self.bytes + entry.bytes() > MAX_BYTES {
             self.remove(0);
         }
         self.bytes += entry.bytes();
@@ -106,10 +206,11 @@ fn decimal(s: &str) -> Option<u32> {
 
 // RFC 9111 §§4.2.1–4.2.3. Conservative subset: a malformed or unsupported
 // policy forces a normal GET. Never fall back to a heuristic for explicit expiry.
-fn freshness(headers: &str, size: usize, now: u32, request_ms: u32) -> Option<u32> {
+fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: bool) -> Option<u32> {
     if now == 0 {
         return None;
     }
+    let mut encoded = false;
     let mut length = None;
     let mut age = None;
     let mut max_age = None;
@@ -133,7 +234,10 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32) -> Option<u3
         if name.eq_ignore_ascii_case("Cache-Control") {
             for part in value.split(',') {
                 let part = part.trim();
-                if part.eq_ignore_ascii_case("public") || part.eq_ignore_ascii_case("immutable") {
+                if part.eq_ignore_ascii_case("public")
+                    || part.eq_ignore_ascii_case("immutable")
+                    || (classic && part.eq_ignore_ascii_case("no-transform"))
+                {
                     continue;
                 }
                 let (directive, seconds) = part.split_once('=')?;
@@ -151,6 +255,13 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32) -> Option<u3
             }) {
                 return None;
             }
+        } else if classic && name.eq_ignore_ascii_case("content-encoding") {
+            if encoded
+                || !(value.eq_ignore_ascii_case("gzip") || value.eq_ignore_ascii_case("deflate"))
+            {
+                return None;
+            }
+            encoded = true;
         } else if [
             "Set-Cookie",
             "Set-Cookie2",
@@ -186,7 +297,7 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32) -> Option<u3
             }
         }
     }
-    if length? as usize != size {
+    if length? as usize != size || (classic && max_age.is_none() && expires.is_none()) {
         return None;
     }
     let date = date?;

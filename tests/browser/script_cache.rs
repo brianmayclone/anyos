@@ -94,3 +94,40 @@ fn count_byte_limits_and_invalidation() {
     c.invalidate("b");
     assert!(c.get("b", NOW, 1000).is_none());
 }
+
+#[test]
+fn classic_scripts_recheck_origin_headers_wire_length_and_expiry() {
+    let url = "https://cdn.test/widget.js?v=1";
+    let origin = "https://example.test";
+    let headers = format!("HTTP/1.1 200 OK\r\nDate: {DATE}\r\nContent-Type: text/javascript; charset=utf-8\r\nAccess-Control-Allow-Origin: {origin}\r\nCache-Control: public, max-age=10, immutable, no-transform\r\nContent-Length: 21\r\nContent-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+    let entry = |h: &str, len| Entry::classic(url, origin, b"1", h, len, NOW, 1000, 40);
+    let mut c = Cache::new();
+    c.put(entry(&headers, 21).unwrap());
+    assert!(c.get(url, NOW, 1000).is_none());
+    assert!(c.get_classic(url, "", NOW, 1000).is_none());
+    assert!(c.get_classic(url, "https://other.test", NOW, 1000).is_none());
+    assert!(c.get_classic("https://cdn.test/widget.js?v=2", origin, NOW, 1000).is_none());
+    let (text, raw) = c.get_classic(url, origin, NOW + 8, 9999).unwrap();
+    assert_eq!(text.as_ref(), "1");
+    assert_eq!(raw.as_ref(), headers);
+    assert!(c.get_classic(url, origin, NOW + 9, 10000).is_none());
+    let miss = c.epoch();
+    c.invalidate(url);
+    c.put_if_current(miss, entry(&headers, 21).unwrap());
+    assert!(c.get_classic(url, origin, NOW, 1000).is_none());
+    assert!(entry(&headers, 1).is_none());
+    for invalid in [
+        headers.replace("text/javascript", "text/html"),
+        headers.replace(origin, "https://other.test"),
+        headers.replace("max-age=10", "no-store"),
+        headers.replace("max-age=10", "private"),
+        headers.replace("max-age=10, ", ""),
+        headers.replace("gzip", "unknown"),
+        format!("{headers}Set-Cookie: x=1\r\n"),
+        format!("{headers}Content-Type: text/javascript\r\n"),
+        format!("{headers}Access-Control-Allow-Origin: *\r\n"),
+        format!("{headers}Content-Encoding: deflate\r\n"),
+    ] {
+        assert!(entry(&invalid, 21).is_none(), "{invalid}");
+    }
+}

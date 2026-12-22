@@ -13,6 +13,13 @@ use std::time::{Duration, Instant};
 
 #[path = "../../apps/surf/src/http.rs"]
 mod http;
+mod event_source {
+    pub enum Notice {
+        Headers { url: super::http::Url, headers: String },
+        Open,
+        Data(Vec<u8>),
+    }
+}
 
 #[macro_export]
 macro_rules! println {
@@ -161,6 +168,7 @@ fn repeated_gets_and_cache_bypasses() {
                     assert!(fields.iter().any(|line| line == "Origin: https://example.test"));
                     ("206 Partial Content", "Content-Range: bytes 0-5/10\r\nAccess-Control-Allow-Origin: https://example.test\r\n")
                 }
+                "/app.js" | "/other.js" => ("200 OK", "Content-Type: text/javascript; charset=utf-8\r\nCache-Control: public, max-age=900, immutable, no-transform\r\nAccess-Control-Allow-Origin: *\r\nVary: Accept-Encoding\r\n"),
                 "/private" => ("200 OK", "Cache-Control: no-store\r\n"),
                 "/cookie" => ("200 OK", "Set-Cookie: id=abc\r\n"),
                 "/vary" => ("200 OK", "Vary: Cookie\r\n"),
@@ -256,6 +264,7 @@ fn repeated_gets_and_cache_bypasses() {
         origin: Some("https://example.test".into()),
         cross_origin: true,
         no_cors: false,
+        classic_script: false,
     };
     let response = http::script_request(&request).unwrap();
     assert_eq!(response.status, 404);
@@ -290,6 +299,33 @@ fn repeated_gets_and_cache_bypasses() {
         http::script_request(&request).unwrap();
         http::cached_script_get(&request.url).unwrap();
         assert_eq!(count() - initial, 2);
+    }
+    request.classic_script = true;
+    request.cross_origin = true;
+    request.origin = Some("https://a.test".into());
+    request.headers = vec![("accept".into(), "text/javascript, application/javascript".into())];
+    request.url = format!("{base}/app.js");
+    let before = count();
+    for _ in 0..2 {
+        let response = http::script_request(&request).unwrap();
+        assert_eq!(response.body, b"/app.js");
+        assert!(response.headers.iter().any(|(k, v)| k == "content-type" && v.starts_with("text/javascript")));
+        assert!(response.headers.iter().any(|(k, v)| k == "access-control-allow-origin" && v == "*"));
+    }
+    assert_eq!(count() - before, 1, "same origin partition should reuse a script");
+    request.origin = Some("https://b.test".into());
+    http::script_request(&request).unwrap();
+    request.classic_script = false;
+    http::script_request(&request).unwrap();
+    assert_eq!(count() - before, 3, "different initiator and explicit Fetch must miss");
+    request.classic_script = true;
+    for path in ["/private", "/cookie", "/vary", "/unknown"] {
+        request.url = format!("{base}{path}");
+        let before = count();
+        for _ in 0..2 {
+            http::script_request(&request).unwrap();
+        }
+        assert_eq!(count() - before, 2, "unexpected script cache hit for {path}");
     }
     http::script_get(&format!("{base}/stop"));
     worker.join().unwrap();

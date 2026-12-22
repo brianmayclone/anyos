@@ -14,6 +14,7 @@ use crate::deflate;
 
 #[path = "http/target.rs"]
 mod target;
+#[path = "http/event_stream.rs"]
 mod event_stream;
 pub(crate) use event_stream::event_stream;
 pub(crate) use target::form_get_url;
@@ -46,6 +47,8 @@ pub struct Response {
 pub struct RequestTiming {
     /// Final network status. Zero for transport errors or local cache hits.
     pub response_status: u16,
+    /// Exact pre-decompression size, only on strict decoding success.
+    pub(crate) cacheable_bytes: Option<usize>,
     pub request_id: u32,
     pub submitted_ms: u32,
     pub dequeued_ms: u32,
@@ -365,6 +368,7 @@ static mut GLOBAL_CONN_POOL: Option<Vec<PoolEntry>> = None;
 static mut GLOBAL_DNS_CACHE: Option<Vec<DnsCacheEntry>> = None;
 // Protected by GLOBAL_POOL_LOCK. Only reference-counted text is cloned
 // under the lock. Header parsing, clocks and text copies run outside.
+static mut CLASSIC_CACHE: script_cache::Cache = script_cache::Cache::new();
 static mut SCRIPT_CACHE: script_cache::Cache = script_cache::Cache::new();
 
 /// Maximum number of cached DNS entries.
@@ -733,7 +737,8 @@ fn response_says_close(headers: &str) -> bool {
 
 /// Reject failed compressed transfers before returning the socket to the pool.
 /// Preserve compatibility with servers that mislabel plain text.
-fn decompress_body(raw: Vec<u8>, encoding: Option<&str>) -> Option<Vec<u8>> {
+fn decompress_body(raw: Vec<u8>, encoding: Option<&str>, timing: &mut RequestTiming) -> Option<Vec<u8>> {
+    timing.cacheable_bytes = Some(raw.len());
     let Some(encoding) = encoding else { return Some(raw) };
     if encoding.eq_ignore_ascii_case("gzip") {
         if let Some(decoded) = deflate::decompress_gzip(&raw) {
@@ -748,6 +753,7 @@ fn decompress_body(raw: Vec<u8>, encoding: Option<&str>) -> Option<Vec<u8>> {
     } else {
         return Some(raw);
     }
+    timing.cacheable_bytes = None;
     anyos_std::println!("[http] decompression failed ({}B)", raw.len());
     (!raw.is_empty() && !raw.starts_with(&[0x1f, 0x8b]) && looks_like_text(&raw)).then_some(raw)
 }
@@ -949,17 +955,22 @@ fn script_key(url: &Url) -> String {
 
 fn invalidate_script(key: &str) {
     acquire_global_pool();
-    unsafe { SCRIPT_CACHE.invalidate(key) };
+    unsafe {
+        SCRIPT_CACHE.invalidate(key);
+        CLASSIC_CACHE.invalidate(key);
+    }
     release_global_pool();
 }
 
 fn script_get_inner(address: &str, allow_cache: bool) -> Option<(u16, Vec<u8>)> {
     let url = parse_url(address).ok()?;
     let key = script_key(&url);
+    let mut epoch = 0;
     if allow_cache {
         let now = crate::net_worker::current_unix_secs();
         let now_ms = anyos_std::sys::uptime_ms();
         acquire_global_pool();
+        epoch = unsafe { SCRIPT_CACHE.epoch() };
         let hit = unsafe { SCRIPT_CACHE.get(&key, now, now_ms) };
         release_global_pool();
         if let Some(text) = hit {
@@ -986,7 +997,7 @@ fn script_get_inner(address: &str, allow_cache: bool) -> Option<(u16, Vec<u8>)> 
             )
         ) {
             acquire_global_pool();
-            unsafe { SCRIPT_CACHE.put(entry) };
+            unsafe { SCRIPT_CACHE.put_if_current(epoch, entry) };
             release_global_pool();
         }
     }
@@ -1008,9 +1019,29 @@ pub(crate) fn script_request(
     request: &libwebview::js::ScriptRequest,
 ) -> Option<libwebview::js::ScriptResponse> {
     let url = parse_url(&request.url).ok()?;
-    if request.method == "GET" && !request.cross_origin {
+    // Only the engine marks classic script fetches. An author-specified
+    // Accept header on fetch/XHR cannot opt in or reuse this response.
+    let classic = request.classic_script && request.method == "GET"
+        && !request.no_cors && request.body.is_empty()
+        && request.cross_origin == request.origin.is_some()
+        && matches!(request.headers.as_slice(), [(name, value)]
+            if name.eq_ignore_ascii_case("accept") && value == "text/javascript, application/javascript");
+    let origin = request.origin.as_deref().unwrap_or("");
+    let key = script_key(&url);
+    let mut epoch = 0;
+    if classic {
+        let now = crate::net_worker::current_unix_secs();
+        let now_ms = anyos_std::sys::uptime_ms();
+        acquire_global_pool();
+        epoch = unsafe { CLASSIC_CACHE.epoch() };
+        let hit = unsafe { CLASSIC_CACHE.get_classic(&key, origin, now, now_ms) };
+        release_global_pool();
+        if let Some((text, headers)) = hit {
+            return Some(script_response(200, &headers, text.as_bytes().to_vec()));
+        }
+    } else if request.method == "GET" && !request.cross_origin {
         // Explicit request headers bypass the default GET cache.
-        invalidate_script(&script_key(&url));
+        invalidate_script(&key);
     }
     let mut pool = ConnPool::new();
     let result = fetch_inner(
@@ -1023,24 +1054,35 @@ pub(crate) fn script_request(
     pool.close_all();
     let response = result.ok()?;
     if request.method == "POST" && (200..400).contains(&response.status) {
-        invalidate_script(&script_key(&url));
+        invalidate_script(&key);
     }
-    let status_text = String::from(parse_status_line(&response.headers).1);
-    let headers = response
-        .headers
-        .lines()
+    if classic && response.status == 200 {
+        let now_ms = anyos_std::sys::uptime_ms();
+        if let Some(entry) = response.timing.cacheable_bytes.and_then(|size| {
+            script_cache::Entry::classic(
+                &key, origin, &response.body, &response.headers, size,
+                crate::net_worker::current_unix_secs(), now_ms,
+                now_ms.wrapping_sub(response.timing.start_ms),
+            )
+        }) {
+            acquire_global_pool();
+            unsafe { CLASSIC_CACHE.put_if_current(epoch, entry) };
+            release_global_pool();
+        }
+    }
+    Some(script_response(response.status, &response.headers, response.body))
+}
+
+fn script_response(status: u16, raw: &str, body: Vec<u8>) -> libwebview::js::ScriptResponse {
+    let status_text = String::from(parse_status_line(raw).1);
+    let headers = raw.lines()
         .skip(1)
         .filter_map(|line| {
             let (key, value) = line.split_once(':')?;
             Some((key.trim().to_ascii_lowercase(), String::from(value.trim())))
         })
         .collect();
-    Some(libwebview::js::ScriptResponse {
-        status: response.status,
-        status_text,
-        headers,
-        body: response.body,
-    })
+    libwebview::js::ScriptResponse { status, status_text, headers, body }
 }
 
 fn fetch_inner(
@@ -1241,6 +1283,10 @@ fn fetch_inner(
         }
 
         timing.fetch_done_ms = anyos_std::sys::uptime_ms();
+        if retry_body {
+            // The retry negotiated identity rather than the original encoding.
+            timing.cacheable_bytes = None;
+        }
 
         return Ok(Response {
             status,
@@ -1452,7 +1498,7 @@ fn read_response_body(
     if should_log_body_details(url) {
         anyos_std::println!("[http] body read done: raw={}B", raw.len());
     }
-    let body = decompress_body(raw, find_header_value(headers, "content-encoding"));
+    let body = decompress_body(raw, find_header_value(headers, "content-encoding"), timing);
     timing.decode_ms = timing
         .decode_ms
         .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(decode_start));

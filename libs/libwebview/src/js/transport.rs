@@ -11,6 +11,9 @@ pub struct ScriptRequest {
     pub origin: Option<String>,
     pub cross_origin: bool,
     pub no_cors: bool,
+    /// Only external classic scripts use the executable resource cache.
+    /// This flag cannot be set by author-supplied request headers.
+    pub classic_script: bool,
 }
 
 #[derive(Default)]

@@ -5462,7 +5462,7 @@ fn prepare_external_script(vm: &mut Vm, url: &JsValue) -> Option<super::http::Pr
     get_bridge(vm)?.http_get.as_ref()?.request?;
     let headers = JsValue::new_object();
     headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
-    super::http::prepare_request(vm, super::http::RequestOptions {
+    let mut prepared = super::http::prepare_request(vm, super::http::RequestOptions {
         needs_response_headers: true,
         method: String::from("GET"),
         url: url.to_js_string(),
@@ -5471,7 +5471,11 @@ fn prepare_external_script(vm: &mut Vm, url: &JsValue) -> Option<super::http::Pr
         mode: "cors",
         include_credentials: false,
         allow_cache: false,
-    })
+    })?;
+    if let super::http::Prepared::Full { request, .. } = &mut prepared {
+        request.classic_script = true;
+    }
+    Some(prepared)
 }
 
 fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {

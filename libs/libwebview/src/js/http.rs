@@ -426,6 +426,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         url,
         headers,
         cross_origin,
+        classic_script: false,
         no_cors,
     };
     Some(Prepared::Full {
