@@ -569,3 +569,25 @@ fn stored_colours_follow_a_theme_change() {
     there.symbol(&mut picture);
     assert_eq!(picture, [dark.text, 0xFF00FF00]);
 }
+
+/// Programs without file access use the built-in palette. It must look the
+/// same as the theme files that every other program reads.
+#[test]
+fn built_in_palettes_match_the_theme_files() {
+    let source = include_str!("../libs/libanyui/src/theme.rs");
+    for (name, file) in [
+        ("DARK", include_str!("../sysroot/System/compositor/themes/dark.conf")),
+        ("LIGHT", include_str!("../sysroot/System/compositor/themes/light.conf")),
+    ] {
+        let start = source.find(&format!("static mut {name}: ThemeColors")).unwrap();
+        let block = &source[start..start + source[start..].find("};").unwrap()];
+        let mut seen = 0;
+        for line in file.lines().filter(|l| !l.starts_with('#')) {
+            let Some((key, value)) = line.trim().split_once('=') else { continue };
+            let entry = format!(" {}: {},", key.to_lowercase(), value);
+            assert!(block.contains(&entry), "{name}: {entry}");
+            seen += 1;
+        }
+        assert!(seen > 30);
+    }
+}
