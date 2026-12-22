@@ -192,6 +192,48 @@ mod tests {
     };
 
     #[test]
+    fn intermediate_page_navigates_once_after_a_valid_classic_script() {
+        let url = "https://example.test/next";
+        for path in ["denied", "html", "allowed"] {
+            let dom = html::parse("<html><head></head><body></body></html>");
+            let mut rt = JsRuntime::new();
+            rt.set_script_transport(url, |req| {
+                assert!(req.classic_script && req.cross_origin);
+                assert_eq!(req.origin.as_deref(), Some("https://example.test"));
+                let origin = if req.url.ends_with("/denied") { "https://other.test" } else { "*" };
+                let mime = if req.url.ends_with("/html") { "text/html" } else { "text/javascript" };
+                Some(ScriptResponse {
+                    status: 200,
+                    headers: vec![
+                        ("content-type".into(), mime.into()),
+                        ("access-control-allow-origin".into(), origin.into()),
+                    ],
+                    body: b"location.replace('/images/search?first=1&q=rust')".to_vec(),
+                    ..Default::default()
+                })
+            });
+            rt.set_xhr_worker(XhrJob::run);
+            rt.execute_script_sources(&dom, url, &[format!(r#"
+                var s = document.createElement('script');
+                s.src = 'https://cdn.test/{path}';
+                document.head.appendChild(s);
+            "#)]);
+            assert!(rt.take_pending_navigation_requests().is_empty());
+            rt.tick_with_budget(&dom, 16, 2);
+            let nav = rt.take_pending_navigation_requests();
+            if path == "allowed" {
+                assert_eq!(nav.len(), 1);
+                assert!(nav[0].replace);
+                assert_eq!(nav[0].url, "/images/search?first=1&q=rust");
+            } else {
+                assert!(nav.is_empty());
+            }
+            rt.tick_with_budget(&dom, 16, 2);
+            assert!(rt.take_pending_navigation_requests().is_empty());
+        }
+    }
+
+    #[test]
     fn short_transport_bursts_leave_room_for_due_timers() {
         let dom = html::parse("<body></body>");
         let mut rt = JsRuntime::new();
