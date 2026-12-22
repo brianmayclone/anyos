@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! QuZ TFH queues. API 77 uses SCD_QUEUE_CFG v2 and TX_CMD v9,
+//! QuZ TFH queues. API 77 uses SCD_QUEUE_CONFIG v3 and TX_CMD v9,
 //! with dword byte counts (unlike AX210). Intel Linux v6.8 iwlwifi
 //! fw/api/{tx,txq,rs}.h, queue/tx.c, mvm/{sta,tx}.c.
 use super::{scan::owned, Block, Bus, Result, CLOCK, GP, RF_ON, SLEEP};
@@ -44,14 +44,15 @@ impl Buffers {
         })
     }
 
-    pub(super) fn request(&self, data: bool) -> [u8; 24] {
+    pub(super) fn request(&self, data: bool) -> [u8; 36] {
         let i = usize::from(data);
-        let mut b = [0; 24];
-        b[1] = if data { 0 } else { 15 }; // non-QoS / management, STA 0
-        b[2] = 1;
-        b[4] = if data { 5 } else { 1 }; // log2(slots) - 3
-        b[8..16].copy_from_slice(&self.bc[i].address.to_le_bytes());
-        b[16..24].copy_from_slice(&self.ring[i].address.to_le_bytes());
+        let mut b = [0; 36];
+        // Operation ADD is zero.
+        b[4] = 1; // station mask, STA 0
+        b[8] = if data { 0 } else { 15 }; // non-QoS / management
+        b[16] = if data { 5 } else { 1 }; // log2(slots) - 3
+        b[20..28].copy_from_slice(&self.bc[i].address.to_le_bytes());
+        b[28..36].copy_from_slice(&self.ring[i].address.to_le_bytes());
         b
     }
 }

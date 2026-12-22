@@ -528,142 +528,142 @@ impl<'a> Transport<'a> {
                 return Err("Intel WLAN invalid scan buffer");
             }
             self.next = (self.next + 1) % 256;
-            let ptr = self.receiver.buffers[id - 1];
-            let header: [u8; 8] = core::array::from_fn(|i| unsafe { ptr.add(i).read_volatile() });
-            let len = word(&header, 0) as usize & 0x3fff;
-            if !(4..=PAGE - 4).contains(&len) {
-                return Err("Intel WLAN malformed scan packet");
-            }
-            let mut data = [0u8; PAGE];
-            let data = &mut data[..len - 4];
-            for (i, byte) in data.iter_mut().enumerate() {
-                *byte = unsafe { ptr.add(i + 8).read_volatile() }
-            }
-            let seq = u16::from_le_bytes([header[6], header[7]]);
-            let id_group = (header[4], header[5]);
-            if matches!(id_group, (0x1c, 0 | 1)) && self.bound.is_some() {
-                self.delivered = Some(self.queues.complete(data)?);
-            } else if seq & 0x8000 != 0 {
-                match id_group {
-                    // MCC_CHUB_UPDATE proposes a country. It only takes
-                    // effect once the host confirms it with MCC_UPDATE.
-                    // An associated station ignores hints from beacons.
-                    (0xc9, 0 | 1) if data.len() >= 4 => {
-                        if !(self.associated && data[2] == FROM_WIFI) {
-                            self.country = Some([data[0], data[1], data[2]]);
-                        }
-                    }
-                    (SESSION_EVENT, 3) if data.len() == 16 && word(data, 0) == 0 => {
-                        self.window = match (word(data, 4), word(data, 8)) {
-                            (1, 1) => Window::Open,
-                            (_, 1) | (0, _) => Window::Failed,
-                            _ => Window::Closed,
-                        };
-                        if self.setup.as_ref().is_some_and(|(_, step)| *step == OPENING) {
-                            advance = true
-                        }
-                    }
-                    // Consecutive count, reset whenever a beacon arrives.
-                    (MISSED, 0 | 1) if data.len() >= 12 && word(data, 0) == 0 => {
-                        self.missed = word(data, 8)
-                    }
-                    (0xfe, 4) => return Err("Intel WLAN thermal shutdown"),
-                    (MPDU, 0) if self.bound.is_some() => {
-                        if let Some(ch) = self.bound.filter(|ch| data.get(34) == Some(ch)) {
-                            if let Some(frame) = downlink(data) {
-                                // Beacon transmitter and BSSID must both identify our AP.
-                                // For downlink data address 3 is the original source.
-                                if self.selected.is_some_and(|p| {
-                                    frame[10..16] == p && (frame[0] != 0x80 || frame[16..22] == p)
-                                }) {
-                                    report(frame, i8::MIN, ch)
-                                }
+            let page = self.receiver.buffers[id - 1];
+            let mut offset = 0;
+            // One receive buffer may hold a reply next to notifications.
+            while let Some((header, len, next)) = unsafe { super::packet(page, offset)? } {
+                let ptr = unsafe { page.add(core::mem::replace(&mut offset, next)) };
+                let mut data = [0u8; PAGE];
+                let data = &mut data[..len - 4];
+                for (i, byte) in data.iter_mut().enumerate() {
+                    *byte = unsafe { ptr.add(i + 8).read_volatile() }
+                }
+                let seq = u16::from_le_bytes([header[6], header[7]]);
+                let id_group = (header[4], header[5]);
+                if matches!(id_group, (0x1c, 0 | 1)) && self.bound.is_some() {
+                    self.delivered = Some(self.queues.complete(data)?);
+                } else if seq & 0x8000 != 0 {
+                    match id_group {
+                        // MCC_CHUB_UPDATE proposes a country. It only takes
+                        // effect once the host confirms it with MCC_UPDATE.
+                        // An associated station ignores hints from beacons.
+                        (0xc9, 0 | 1) if data.len() >= 4 => {
+                            if !(self.associated && data[2] == FROM_WIFI) {
+                                self.country = Some([data[0], data[1], data[2]]);
                             }
                         }
-                    }
-                    (MPDU, 0) if self.scanning => {
-                        if let Some((frame, rssi, ch)) = beacon(&self.channels, data) {
-                            if !self.station.is_some_and(|mac| mac == frame[10..16]) {
-                                if self
-                                    .selected
-                                    .as_ref()
-                                    .is_some_and(|peer| peer[..] == frame[10..16])
-                                {
-                                    self.candidate = Target::parse(frame, ch, word(data, 36));
-                                    self.advertisement.clear();
-                                    if self.candidate.is_some() {
-                                        self.advertisement.extend_from_slice(frame);
+                        (SESSION_EVENT, 3) if data.len() == 16 && word(data, 0) == 0 => {
+                            self.window = match (word(data, 4), word(data, 8)) {
+                                (1, 1) => Window::Open,
+                                (_, 1) | (0, _) => Window::Failed,
+                                _ => Window::Closed,
+                            };
+                            if self.setup.as_ref().is_some_and(|(_, step)| *step == OPENING) {
+                                advance = true
+                            }
+                        }
+                        // Consecutive count, reset whenever a beacon arrives.
+                        (MISSED, 0 | 1) if data.len() >= 12 && word(data, 0) == 0 => {
+                            self.missed = word(data, 8)
+                        }
+                        (0xfe, 4) => return Err("Intel WLAN thermal shutdown"),
+                        (MPDU, 0) if self.bound.is_some() => {
+                            if let Some(ch) = self.bound.filter(|ch| data.get(34) == Some(ch)) {
+                                if let Some(frame) = downlink(data) {
+                                    // Beacon transmitter and BSSID must both identify our AP.
+                                    // For downlink data address 3 is the original source.
+                                    if self.selected.is_some_and(|p| {
+                                        frame[10..16] == p && (frame[0] != 0x80 || frame[16..22] == p)
+                                    }) {
+                                        report(frame, i8::MIN, ch)
                                     }
                                 }
-                                report(frame, rssi, ch)
                             }
                         }
-                    }
-                    (COMPLETE, 0 | 1) => {
-                        if !self.scanning
-                            || self.done
-                            || data.len() != 16
-                            || word(data, 0) != UID
-                            || data[6] != 1
-                        {
-                            return Err("Intel WLAN scan incomplete");
+                        (MPDU, 0) if self.scanning => {
+                            if let Some((frame, rssi, ch)) = beacon(&self.channels, data) {
+                                if !self.station.is_some_and(|mac| mac == frame[10..16]) {
+                                    if self
+                                        .selected
+                                        .as_ref()
+                                        .is_some_and(|peer| peer[..] == frame[10..16])
+                                    {
+                                        self.candidate = Target::parse(frame, ch, word(data, 36));
+                                        self.advertisement.clear();
+                                        if self.candidate.is_some() {
+                                            self.advertisement.extend_from_slice(frame);
+                                        }
+                                    }
+                                    report(frame, rssi, ch)
+                                }
+                            }
                         }
-                        self.done = true;
-                    }
-                    (1, 0 | 1) => return Err("Intel WLAN unexpected firmware restart"),
-                    _ => {}
-                }
-            } else {
-                let Some((command, group, index)) = self.outstanding.take() else {
-                    return Err("Intel WLAN unexpected scan reply");
-                };
-                // Legacy commands may be answered in either legacy group.
-                let group_ok = header[5] == group || group == 1 && header[5] == 0;
-                if seq != u16::from(index) || header[4] != command || !group_ok {
-                    return Err("Intel WLAN unmatched scan reply");
-                }
-                if let Some((step, _)) = &mut self.startup {
-                    if !data.is_empty() && data != [0; 4] {
-                        return Err("Intel WLAN startup command rejected");
-                    }
-                    *step += 1;
-                    advance = true;
-                } else if let Some((_, step)) = &mut self.setup {
-                    let ok = match *step {
-                        QUEUE_MANAGEMENT | QUEUE_DATA => {
-                            self.queues.assign(*step == QUEUE_DATA, data)?;
-                            true
+                        (COMPLETE, 0 | 1) => {
+                            if !self.scanning
+                                || self.done
+                                || data.len() != 16
+                                || word(data, 0) != UID
+                                || data[6] != 1
+                            {
+                                return Err("Intel WLAN scan incomplete");
+                            }
+                            self.done = true;
                         }
-                        BINDING => data == [0; 4],
-                        // ADD_STA_SUCCESS, upper bits describe aggregation
-                        STATION => data.len() == 4 && data[0] == 1,
-                        // The regional reply may name the selected profile.
-                        REGIONAL => data.len() <= 4,
-                        _ => data.is_empty() || data == [0; 4],
+                        (1, 0 | 1) => return Err("Intel WLAN unexpected firmware restart"),
+                        _ => {}
+                    }
+                } else {
+                    let Some((command, group, index)) = self.outstanding.take() else {
+                        return Err("Intel WLAN unexpected scan reply");
                     };
-                    if !ok {
-                        return Err("Intel WLAN station context rejected");
+                    // Legacy commands may be answered in either legacy group.
+                    let group_ok = header[5] == group || group == 1 && header[5] == 0;
+                    if seq != u16::from(index) || header[4] != command || !group_ok {
+                        return Err("Intel WLAN unmatched scan reply");
                     }
-                    *step += 1;
-                    advance = true;
-                } else if self.bound.is_some() && command == 0x28 {
-                    if !data.is_empty() && data != [0; 4] {
-                        return Err("Intel WLAN association rejected");
-                    }
-                    self.associated = true;
-                } else if command == MCC {
-                    if core::mem::take(&mut self.scan_next) {
-                        self.channels.current(data)?;
-                        start = true
-                    } else {
-                        // Keep the profile in force if the new one is bad.
-                        let mut next = self.channels;
-                        if next.current(data).is_ok() {
-                            self.channels = next
+                    if let Some((step, _)) = &mut self.startup {
+                        if !data.is_empty() && data != [0; 4] {
+                            return Err("Intel WLAN startup command rejected");
                         }
+                        *step += 1;
+                        advance = true;
+                    } else if let Some((_, step)) = &mut self.setup {
+                        let ok = match *step {
+                            QUEUE_MANAGEMENT | QUEUE_DATA => {
+                                self.queues.assign(*step == QUEUE_DATA, data)?;
+                                true
+                            }
+                            BINDING => data == [0; 4],
+                            // ADD_STA_SUCCESS, upper bits describe aggregation
+                            STATION => data.len() == 4 && data[0] == 1,
+                            // The regional reply may name the selected profile.
+                            REGIONAL => data.len() <= 4,
+                            _ => data.is_empty() || data == [0; 4],
+                        };
+                        if !ok {
+                            return Err("Intel WLAN station context rejected");
+                        }
+                        *step += 1;
+                        advance = true;
+                    } else if self.bound.is_some() && command == 0x28 {
+                        if !data.is_empty() && data != [0; 4] {
+                            return Err("Intel WLAN association rejected");
+                        }
+                        self.associated = true;
+                    } else if command == MCC {
+                        if core::mem::take(&mut self.scan_next) {
+                            self.channels.current(data)?;
+                            start = true
+                        } else {
+                            // Keep the profile in force if the new one is bad.
+                            let mut next = self.channels;
+                            if next.current(data).is_ok() {
+                                self.channels = next
+                            }
+                        }
+                    } else if !data.is_empty() && data != [0; 4] {
+                        return Err("Intel WLAN scan command rejected");
                     }
-                } else if !data.is_empty() && data != [0; 4] {
-                    return Err("Intel WLAN scan command rejected");
                 }
             }
             self.recycle(bus, id - 1)?;
@@ -779,7 +779,7 @@ impl Transport<'_> {
                     .as_ref()
                     .ok_or("Intel WLAN no queue memory")?
                     .request(*step == QUEUE_DATA);
-                return self.submit(bus, 0x1d, 1, 0, &queue);
+                return self.submit(bus, 0x17, 5, 0, &queue);
             }
             // SESSION_PROTECTION v1 for MAC 0: add, CONF_ASSOC, 900 ms. The
             // firmware drops it as soon as the MAC becomes associated.

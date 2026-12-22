@@ -87,7 +87,8 @@ impl Bus for Device {
                 assert_eq!(val, self.commands.len() as u32);
                 let closed = match val {
                     1 => 2,
-                    2 if self.scenario == 8 => 3,
+                    2 if matches!(self.scenario, 8 | 17) => 3,
+                    3 if self.scenario == 17 => 4,
                     2 => 4,
                     3 => 5,
                     _ => unreachable!(),
@@ -166,6 +167,13 @@ fn run(
         6 => nvm[32] = 111,
         7 => nvm[8] = 1,
         9 => c.pins.swap(DATA + 2, DATA + 3),
+        // NVM_ACCESS_COMPLETE and INIT_COMPLETE arrive in one buffer.
+        17 => {
+            let second: [u8; 12] = c.pins[DATA + 3].data[..12].try_into().unwrap();
+            c.pins[DATA + 2].data[64..76].copy_from_slice(&second);
+            let page = c.pins[DATA + 4].data.clone();
+            c.pins[DATA + 3].data.copy_from_slice(&page);
+        }
         10 => nvm[0] = 4,
         11 => c.pins[DATA].data[10] = 1,
         12 => c.pins[DATA + 1].data[4] = 0,
@@ -269,9 +277,9 @@ fn quz_hr_dqa_boot_and_failure_paths() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
     let bytes = std::fs::read(dir.join(Family::Ax201.file().0)).unwrap();
     let parts = verify(Family::Ax201, &bytes).unwrap().sections.unwrap();
-    for scenario in 0..=16 {
+    for scenario in 0..=17 {
         let (result, sent) = run(&parts, scenario, 0x351);
-        if matches!(scenario, 0 | 9) {
+        if matches!(scenario, 0 | 9 | 17) {
             assert_eq!(
                 result,
                 Ok(Some(Info {
@@ -387,6 +395,42 @@ impl Bus for Scanner {
     }
 }
 impl Scanner {
+    /// Append another packet to the most recently published buffer.
+    fn append(&mut self, rx: &Receiver, id: u8, group: u8, seq: u16, data: &[u8]) {
+        let page = rx.buffers[(self.closed - 1) % POSTED];
+        let mut offset = 0;
+        unsafe {
+            while let Some((_, _, next)) = packet(page, offset).unwrap() {
+                offset = next;
+            }
+            let p = page.add(offset);
+            p.cast::<u32>().write_unaligned(4 + data.len() as u32);
+            p.add(4).write(id);
+            p.add(5).write(group);
+            p.add(6).cast::<u16>().write_unaligned(seq);
+            core::ptr::copy_nonoverlapping(data.as_ptr(), p.add(8), data.len());
+        }
+        self.finish(page);
+    }
+    /// The device terminates the packets of a buffer with a marker.
+    fn finish(&self, page: *mut u8) {
+        unsafe {
+            let length = |at: usize| page.add(at).cast::<u32>().read_unaligned() as usize & 0x3fff;
+            let mut at = 0;
+            loop {
+                let next = at + (length(at) + 4).next_multiple_of(64);
+                if next > 4096 - 12 {
+                    return;
+                }
+                let status = page.add(next).cast::<u32>().read_unaligned();
+                if status == 0x55550000 || status == 0 || status == 0xaaaaaaaa {
+                    page.add(next).cast::<u32>().write_unaligned(0x55550000);
+                    return;
+                }
+                at = next;
+            }
+        }
+    }
     fn reply(&mut self, rx: &Receiver, id: u8, group: u8, seq: u16, data: &[u8]) {
         let buffer = self.closed % POSTED;
         unsafe {
@@ -396,6 +440,8 @@ impl Scanner {
             p.add(5).write(group);
             p.add(6).cast::<u16>().write_unaligned(seq);
             core::ptr::copy_nonoverlapping(data.as_ptr(), p.add(8), data.len());
+            let end = (8 + data.len()).next_multiple_of(64);
+            p.add(end).cast::<u32>().write_unaligned(0x55550000);
             rx.used
                 .cast::<u32>()
                 .add(self.closed % 256)
@@ -534,6 +580,51 @@ fn api77_scan_respects_board_and_mcc_checks_completion_and_wraps() {
         assert!(!rings.busy());
     }
     assert_eq!(bus.returned, bus.closed / 8 * 8);
+}
+
+#[test]
+fn packed_receive_buffer_delivers_every_packet_once() {
+    let live = Cell::new(0);
+    let mut ctx = scanner_context(&live, false);
+    let rx = ctx.receiver().unwrap();
+    let mut bus = Scanner::default();
+    let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+    rings.begin(&mut bus).unwrap();
+    let mut beacon = [0u8; 48 + 39];
+    beacon[0] = 39;
+    beacon[12] = 3;
+    beacon[32..35].copy_from_slice(&[50, 39, 6]);
+    beacon[48] = 0x80;
+    beacon[52..58].fill(0xff);
+    beacon[84..].copy_from_slice(&[3, 1, 6]);
+    // Reply, two beacons and the completion share a single buffer.
+    bus.ack(&rx, 13, &[]);
+    bus.append(&rx, 0xc1, 0, 0x8000, &beacon);
+    bus.append(&rx, 0xc1, 0, 0x8000, &beacon);
+    let mut end = [0u8; 16];
+    end[6] = 1;
+    bus.append(&rx, 15, 0, 0x8000, &end);
+    let mut seen = 0;
+    rings.pump(&mut bus, |_, _, _| seen += 1).unwrap();
+    assert_eq!(seen, 2);
+    assert!(!rings.busy());
+    // Stale bytes behind the last packet end the walk without an error,
+    // while a broken first packet is a fault.
+    let mut page = vec![0u8; 4096];
+    page[0] = 4;
+    page[64..68].copy_from_slice(&0x3fffu32.to_le_bytes());
+    unsafe {
+        let (_, size, next) = packet(page.as_ptr(), 0).unwrap().unwrap();
+        assert_eq!((size, next), (4, 64));
+        assert_eq!(packet(page.as_ptr(), 64), Ok(None));
+        page[0] = 3;
+        assert!(packet(page.as_ptr(), 0).is_err());
+        page[..4].copy_from_slice(&0x55550000u32.to_le_bytes());
+        assert!(packet(page.as_ptr(), 0).is_err());
+        page[..4].copy_from_slice(&4092u32.to_le_bytes());
+        assert_eq!(packet(page.as_ptr(), 0).unwrap().unwrap().1, 4092);
+        assert_eq!(packet(page.as_ptr(), 4096), Ok(None));
+    }
 }
 
 #[test]
@@ -845,8 +936,8 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             (0x18, 48, 1, 0),
             (4, 20, 4, 0),
             (0xa9, 40, 1, 0),
-            (0x1d, 24, 1, 0),
-            (0x1d, 24, 1, 0),
+            (0x17, 36, 5, 0),
+            (0x17, 36, 5, 0),
             (5, 24, 3, 0),
         ]
         .into_iter()
@@ -879,7 +970,13 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
                 7 => assert_eq!(&bytes[8..14], &peer),
                 8 => assert_eq!(bytes, [0; 20]),
                 9 => assert_eq!(&bytes[4..8], &[0, 0, 25, 0]),
-                10 | 11 => assert_eq!(bytes[1], if i == 10 { 15 } else { 0 }),
+                10 | 11 => {
+                    let management = i == 10;
+                    assert_eq!(&bytes[..8], &[0, 0, 0, 0, 1, 0, 0, 0]);
+                    assert_eq!(bytes[8], if management { 15 } else { 0 });
+                    assert_eq!(bytes[16], if management { 1 } else { 5 });
+                    assert_eq!(&bytes[9..16], &[0; 7]);
+                }
                 12 => {
                     assert_eq!(bytes[..16], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 110, 3, 0, 0])
                 }

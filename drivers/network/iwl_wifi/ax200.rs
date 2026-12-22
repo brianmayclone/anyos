@@ -23,6 +23,10 @@ const PAGE: usize = 4096;
 // Queue 0 posts complete batches of eight buffers. Keep at least one
 // descriptor unused so that the producer never catches the consumer.
 const RX_LOG: usize = 8;
+/// Adapters before AX210 pack several packets into one receive buffer.
+/// Each starts on a 64-byte boundary and a marker follows the last one.
+const FRAME_ALIGN: usize = 64;
+const FRAME_END: u32 = 0x55550000;
 const RX_COUNT: usize = 1 << RX_LOG;
 pub(super) const POSTED: usize = RX_COUNT - 8;
 const COMMAND_LOG: usize = 5;
@@ -294,26 +298,27 @@ impl Receiver {
             }
             context.next += 1;
             let ptr = self.buffers[id - 1];
-            let header: [u8; 12] = core::array::from_fn(|i| ptr.add(i).read_volatile());
-            let size = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize & 0x3fff;
-            if !(4..=PAGE - 4).contains(&size) {
-                return Err("Intel WLAN invalid RX length");
-            }
             if let Some(init) = &mut context.quz {
-                advance |= init.consume(header, size, || {
-                    core::array::from_fn(|i| ptr.add(8 + i).read_volatile())
-                })?;
-                if init.info.is_some() {
-                    let prefix: [u8; 28] = core::array::from_fn(|i| ptr.add(i + 8).read_volatile());
-                    init.channels = scan::Channels::nvm(&prefix, |idx| {
-                        u32::from_le_bytes(core::array::from_fn(|j| {
-                            ptr.add(36 + 4 * idx + j).read_volatile()
-                        }))
-                    });
-                    return Ok(true);
+                let mut offset = 0;
+                while let Some((header, size, next)) = packet(ptr, offset)? {
+                    let ptr = ptr.add(core::mem::replace(&mut offset, next));
+                    advance |= init.consume(header, size, || {
+                        core::array::from_fn(|i| ptr.add(8 + i).read_volatile())
+                    })?;
+                    if init.info.is_some() {
+                        let prefix: [u8; 28] = core::array::from_fn(|i| ptr.add(i + 8).read_volatile());
+                        init.channels = scan::Channels::nvm(&prefix, |idx| {
+                            u32::from_le_bytes(core::array::from_fn(|j| {
+                                ptr.add(36 + 4 * idx + j).read_volatile()
+                            }))
+                        });
+                        return Ok(true);
+                    }
                 }
                 continue;
             }
+            let (header, size, _) =
+                packet(ptr, 0)?.ok_or("Intel WLAN empty receive buffer")?;
             if header[4..6] == [0xfe, 0x0c] {
                 if size != 8
                     || header[7] & 0x80 == 0
@@ -415,6 +420,36 @@ pub(super) fn restartable(why: &str) -> bool {
                 | "Intel WLAN already in use or RF blocked"
                 | "another radio already selected"
         )
+}
+
+/// Offset, header with four payload bytes, and length of the packet that
+/// starts at `offset`. `None` ends the walk through a receive buffer. The
+/// length counts from after the four-byte status word.
+///
+/// The caller owns `ptr` for one page and the device is done writing it.
+unsafe fn packet(ptr: *const u8, offset: usize) -> Result<Option<([u8; 12], usize, usize)>> {
+    if offset > PAGE - 12 {
+        return Ok(None);
+    }
+    let header: [u8; 12] = core::array::from_fn(|i| ptr.add(offset + i).read_volatile());
+    let status = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    if status == FRAME_END {
+        return if offset == 0 {
+            Err("Intel WLAN empty receive buffer")
+        } else {
+            Ok(None)
+        };
+    }
+    let length = status as usize & 0x3fff;
+    if length < 4 || length > PAGE - 4 - offset {
+        // Memory behind the last packet is not guaranteed to be cleared.
+        return if offset == 0 {
+            Err("Intel WLAN invalid RX length")
+        } else {
+            Ok(None)
+        };
+    }
+    Ok(Some((header, length, offset + (length + 4).next_multiple_of(FRAME_ALIGN))))
 }
 
 const RF_ON: u32 = 1 << 27;

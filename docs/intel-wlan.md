@@ -67,6 +67,10 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
   radio keeps the limits from its own NVM. EWRD, PPAG and WTAS are not
   applied: they select alternative profiles, raise the antenna gain or
   relax the static limit. A malformed WRDS table still blocks transmission.
+- Receive buffers may hold several packets. The driver walks all of them up
+  to the end marker.
+- Transmit queues are created with SCD_QUEUE_CONFIG v3, the version listed by
+  the packaged images.
 - SESSION_PROTECTION reserves 900 ms on the channel of the access point.
   Authentication starts only after the firmware reports that the window
   is open.
