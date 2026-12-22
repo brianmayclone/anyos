@@ -36,7 +36,7 @@ was not operated for this list.
 | Projects | New driver, new kernel workspace | missing | |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
-| Tool setup | Sources matching the running system | missing | builds do not record their commit |
+| Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). Git in LXE fetched exactly this commit in a guest. anyCode does not offer it yet |
 | Debugger | Breakpoints, stepping, stack, locals, watch | missing | the panels exist, the backend does not |
 | Debugger | Conditional breakpoints, attach, crash dumps | missing | |
 | Debugger | Drivers and kernel in a test VM | missing | AVM has no debug port |
@@ -61,3 +61,35 @@ was not operated for this list.
 6. **Tracing and profiling.** Nothing is slowed down without a recording.
 7. **Daily work.** Tests with coverage, merge view, symbol search, input of all
    characters, window layout.
+
+## Loading and unloading driver modules (stage 4)
+
+New C drivers use `drivers/module/include/anyos_module.h`. The interface is not
+stable between builds: a driver is compiled for one kernel. Modules have no
+package or signature yet, so the template is for development only.
+
+- **Closed by default.** A system call loads and unloads by name from
+  `/System/Drivers/modules`. It needs UID 0, `CAP_DEVICE` and a boot parameter
+  that only the test VM sets. Without the parameter it does nothing.
+- **Matching kernel.** The header puts the commit into the module. The kernel
+  reads the file once, checks and loads the same bytes, and refuses another
+  commit. Modules from `modules.conf` stay as they are.
+- **Optional `anyos_module_exit`.** Without it a module stays loaded.
+- **Nothing may point into removed code.** Callbacks are recognised by their
+  address in the module image: threads from registration until the kernel has
+  returned from them, interrupts including a handler still running on another
+  processor, devices, open files, mappings, late closes, calls in progress,
+  backlight and power. New opens are refused before exit runs.
+- **Leftovers.** If exit fails or something remains, the module is reported as
+  defective, stays loaded and its name cannot be loaded again. Memory and
+  semaphores that were not released are reported as leaks.
+- **Memory.** Unmap, flush all processors, then free the frames. Addresses are
+  never reused.
+- **Start.** `window::prepare()` has to run with the boot parameter as well.
+  Unloading waits for `anyos_module_init`; a failed init can be unloaded.
+- **Output.** Log lines carry the module name, without a lock, because
+  interrupts log too.
+
+Tests use the QEMU device `edu`: load and unload in a loop under interrupt load,
+refusal with an open file, thread or interrupt, a wrong commit, and no boot
+parameter.
