@@ -116,7 +116,8 @@ void mainCRTStartup(void) {
         IsBadWritePtr(p + 4096, 1) || !IsBadWritePtr(p + 8192, 1))
         ExitProcess(18);
     p[4096] = 123;
-    if (VirtualProtect(p, 12289, 4, &old) || VirtualProtect(p, 4096, 0x40, &old) ||
+    if (VirtualProtect(p, 12289, 4, &old) || !VirtualProtect(p, 4096, 0x40, &old) || old != 0x20 ||
+        IsBadWritePtr(p, 1) || !VirtualProtect(p, 4096, 0x20, &old) || old != 0x40 ||
         !VirtualProtect(p + 4096, 4096, 0x20, &old) || old != 4 ||
         !IsBadWritePtr(p + 4096, 1) || p[4096] != 123 ||
         !VirtualQuery(p, &info, sizeof info) || info.size != 12288 || info.protection != 0x20 ||
@@ -218,13 +219,18 @@ void mainCRTStartup(void) {
         info.initial != 1 || info.protection != 0x40 || info.state != 0x1000)
         ExitProcess(36);
     if (!VirtualProtect(p + 4096, 0x3b000, 0x20, &old) || old != 0x40 ||
-        VirtualAlloc(p, 8192, 0x1000, 0x40) || VirtualAlloc(p + 4096, 4096, 0x1000, 0x40) ||
-        !VirtualQuery(p + 4096, &info, sizeof info) || info.protection != 0x20 ||
+        VirtualAlloc(p + 4096, 4096, 0x1000, 0x40) != p + 4096 ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.protection != 0x40 || info.size != 4096 ||
+        !VirtualQuery(p + 8192, &info, sizeof info) || info.protection != 0x20 ||
         !VirtualQuery(p, &info, sizeof info) || info.state != 0x2000 ||
         !VirtualFree(p, 0, 0x8000))
         ExitProcess(37);
     p = VirtualAlloc(0, 0x10000, 0x2000, 4);
-    if (!p || VirtualAlloc(p, 4096, 0x1000, 0x40) || !VirtualFree(p, 0, 0x8000))
+    // PAGE_TARGETS_INVALID is accepted with executable protections only.
+    if (!p || VirtualAlloc(p, 4096, 0x1000, 0x40000004) || VirtualAlloc(p, 4096, 0x1000, 0x40000040) != p ||
+        !VirtualQuery(p, &info, sizeof info) || info.protection != 0x40 || p[0] || (p[0] = 9) != 9 ||
+        VirtualAlloc(p, 4096, 0x1000, 4) != p || p[0] != 9 ||
+        VirtualAlloc(p, 4096, 0x1000, 0x99) || GetLastError() != 87 || !VirtualFree(p, 0, 0x8000))
         ExitProcess(38);
     // Reserve-and-commit with PAGE_NOACCESS keeps the entire region
     // inaccessible until individual pages are granted access.
@@ -237,7 +243,11 @@ void mainCRTStartup(void) {
         IsBadWritePtr(p + 4096, 1) || p[4096] || !IsBadReadPtr(p, 1) ||
         !IsBadWritePtr(p + 8192, 1)) ExitProcess(40);
     p[4096] = 77;
-    if (VirtualAlloc(p + 4096, 4096, 0x1000, 1) || p[4096] != 77 ||
+    // Repeated commits withdraw and restore access without losing data.
+    if (VirtualAlloc(p + 4096, 4096, 0x1000, 1) != p + 4096 || !IsBadReadPtr(p + 4096, 1) ||
+        VirtualAlloc(p + 4096, 4096, 0x1000, 4) != p + 4096 || p[4096] != 77 ||
+        !VirtualProtect(p + 4096, 4096, 1, &old) || old != 4 || !IsBadReadPtr(p + 4096, 1) ||
+        !VirtualProtect(p + 4096, 4096, 4, &old) || old != 1 || p[4096] != 77 ||
         !VirtualQuery(p + 8192, &info, sizeof info) || info.protection != 1 ||
         info.size != 0x5e000 || !VirtualFree(p, 0, 0x8000)) ExitProcess(41);
     // A null-base commit gets a fresh allocation. Check metadata, data

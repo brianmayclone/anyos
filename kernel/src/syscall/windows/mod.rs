@@ -1137,7 +1137,16 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_NT_QUERY_SYSTEM_INFORMATION => nt_query_system_information(a1 as u32, a2, a3 as u32, a4),
         WXE_NT_QUERY_SYSTEM_TIME => nt_query_system_time(a1),
         WXE_NT_QUERY_PERFORMANCE_COUNTER => nt_query_performance_counter(a1, a2),
-        WXE_NT_ALLOCATE_VIRTUAL_MEMORY => nt_allocate_virtual_memory(regs, a1, a2, a3, a4),
+        WXE_NT_ALLOCATE_VIRTUAL_MEMORY => {
+            let status = nt_allocate_virtual_memory(regs, a1, a2, a3, a4);
+            if status != STATUS_SUCCESS {
+                crate::serial_verbose_println!(
+                    "wxe: NtAllocateVirtualMemory base={:x?} size={:x?} type={:x?} protect={:x?} -> {:#x}",
+                    read_user_u64(a2), read_user_u64(a4), stack_arg(regs, 5), stack_arg(regs, 6), status
+                );
+            }
+            status
+        }
         WXE_NT_FREE_VIRTUAL_MEMORY => nt_free_virtual_memory(a1, a2, a3, a4),
         WXE_NT_PROTECT_VIRTUAL_MEMORY => nt_protect_virtual_memory(regs, a1, a2, a3, a4),
         WXE_NT_QUERY_INFORMATION_PROCESS => nt_query_information_process(a1, a2, a3, a4),
@@ -1363,6 +1372,14 @@ fn nt_query_performance_counter(counter_ptr: u64, frequency_ptr: u64) -> u32 {
     STATUS_SUCCESS
 }
 
+/// PAGE_TARGETS_INVALID (PAGE_TARGETS_NO_UPDATE for VirtualProtect) only
+/// describes Control Flow Guard targets of executable pages. WXE has no such
+/// table, so the page protection alone remains.
+fn page_protection(value: u32) -> u32 {
+    const TARGETS: u32 = 0x4000_0000;
+    if value & TARGETS != 0 && matches!(value & !TARGETS, 0x10 | 0x20 | 0x40) { value & !TARGETS } else { value }
+}
+
 fn nt_allocate_virtual_memory(
     regs: &SyscallRegs,
     process_handle: u64,
@@ -1375,7 +1392,7 @@ fn nt_allocate_virtual_memory(
     }
     use crate::memory::vma::reservation;
     let kind = stack_arg(regs, 5).unwrap_or(0) as u32;
-    let protect = stack_arg(regs, 6).unwrap_or(0) as u32;
+    let protect = page_protection(stack_arg(regs, 6).unwrap_or(0) as u32);
     let (Some(base), Some(size)) = (read_user_u64(base_address_ptr), read_user_u64(region_size_ptr)) else {
         return STATUS_ACCESS_VIOLATION;
     };
@@ -1402,17 +1419,13 @@ fn nt_allocate_virtual_memory(
     // Win64 runtimes can seal initialized private pages by re-committing
     // them as PAGE_READONLY. The reservation layer updates both resident
     // page permissions and the policy used on subsequent demand faults.
-    let can_commit = matches!(protect, 4 | 0x20)
-        || (!narrow && protect == 2)
-        // PAGE_NOACCESS starts with no resident pages. The VMA fault
-        // path denies access until VirtualProtect grants it. Restrict
-        // this to new reservations so no existing mapping is affected.
-        || (kind == 0x3000 && matches!(protect, 1 | 0x40))
-        // The reservation layer checks that all pages are still uncommitted.
-        || (!narrow && kind == 0x1000 && base != 0 && protect == 0x40);
-    if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
-        (kind & 0x1000 != 0 && !can_commit) ||
-        (kind == 0x2000 && protect == 0x40) {
+    let supported = if narrow {
+        protect == 4 || (kind == 0x2000 || kind == 0x3000) && protect == 1 || kind == 0x2000 && protect == 2
+    } else {
+        // PAGE_WRITECOPY belongs to mapped views, not to private memory.
+        matches!(protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40)
+    };
+    if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) || !supported {
         return STATUS_INVALID_PARAMETER;
     }
     let start = if kind & 0x2000 != 0 { base & !0xffff } else { base & !(PAGE_SIZE - 1) };
@@ -1657,6 +1670,7 @@ fn nt_protect_virtual_memory(
         return STATUS_ACCESS_VIOLATION;
     };
     let old_protect_ptr = stack_arg(regs, 5).unwrap_or(0);
+    let new_protect = u64::from(page_protection(new_protect as u32));
     // PE images have private frames. Allow a caller to change write access
     // within a single image, preserving the execute bit of every page.
     #[cfg(target_arch = "x86_64")]
@@ -1699,7 +1713,7 @@ fn nt_protect_virtual_memory(
             return STATUS_INVALID_HANDLE;
         };
         if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
-            if size == 0 || !matches!(new_protect, 2 | 4 | 0x20 | 0x40) {
+            if size == 0 || !matches!(new_protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40) {
                 return STATUS_INVALID_PARAMETER;
             }
             if bad_pointer(old_protect_ptr, 4, true) {

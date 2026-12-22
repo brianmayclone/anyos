@@ -101,7 +101,7 @@ fn access(protection: u32) -> u8 {
     match protection {
         2 => 1,
         4 => 3,
-        0x20 => 5,
+        0x10 | 0x20 => 5, // x86 cannot execute without reading
         0x40 => 7,
         _ => 0,
     }
@@ -319,13 +319,10 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
         }
         return true;
     }
-    // Match the initial Win64 reserve+commit policy only for fresh pages
-    // in a private PAGE_NOACCESS reservation. Reject the entire request
-    // on even a partial overlap, before changing any resident permission.
+    // The protection of the reservation does not limit its commits, and a
+    // repeated commit changes the protection of resident pages. Script
+    // engines switch their code pages this way.
     let repeated = overlap(&r.committed, start, end);
-    if protection == 0x40 && (r.initial != 1 || repeated != 0) {
-        return false;
-    }
     if r.committed.0.try_reserve(2).is_err() || !r.set_protection(start, end, protection) {
         return false;
     }
@@ -343,11 +340,9 @@ pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Op
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let r = proc.reservations.iter_mut().find(|r| r.base <= start && end <= r.end)?;
-    // An executable allocation may restore its original write permission.
-    // Do not grant simultaneous write and execute to any other reservation.
     if r.releasing || r.shared.is_some()
         || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi)
-        || !(matches!(protection, 2 | 4 | 0x20) || protection == 0x40 && r.initial == 0x40)
+        || !matches!(protection, 1 | 2 | 4 | 0x10 | 0x20 | 0x40)
     {
         return None;
     }
