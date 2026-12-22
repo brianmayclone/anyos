@@ -225,3 +225,24 @@ pub(super) fn sequential(mut bytes: &[u8]) -> Option<u64> {
     }
     None
 }
+
+/// Width and height in a single AVC visual sample entry. Track display
+/// dimensions can include a transform and are not the coded frame size.
+pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let moov = child(bytes, b"moov")?;
+    let track = unique(moov, b"trak")?;
+    let media = unique(track, b"mdia")?;
+    let table = unique(unique(media, b"minf")?, b"stbl")?;
+    let descriptions = unique(table, b"stsd")?;
+    if word(descriptions)? != 0 || word(descriptions.get(4..)?)? != 1 {
+        return None;
+    }
+    let (b"avc1" | b"avc3", entry, []) = atom(descriptions.get(8..)?)? else { return None };
+    let config = unique(entry.get(78..)?, b"avcC")?;
+    if config.len() < 7 || config[0] != 1 {
+        return None;
+    }
+    let size = word(&entry[24..])?;
+    let (w, h) = (size >> 16, size & 65535);
+    (w > 0 && h > 0 && w * h <= 4096 * 2304).then_some((w, h))
+}

@@ -3933,6 +3933,7 @@ impl JsRuntime {
 
     fn has_pending_media_events(&self) -> bool {
         !self.video_events.is_empty() || !self.media.borrow().volume_events.is_empty()
+            || self.media.borrow().metadata_pending()
     }
 
     pub fn has_pending_js_work(&self) -> bool {
@@ -4117,6 +4118,9 @@ impl JsRuntime {
                 elapsed >= timer.delay_ms && timer.kind.idle_timeout(elapsed) != Some(false)
             });
         let event_budget = max_callbacks - usize::from(reserve_timer);
+        while fired < event_budget && self.dispatch_metadata(dom) {
+            fired += 1;
+        }
         while fired < event_budget {
             let Some(event) = self.video_events.pop_front() else { break };
             self.dispatch_video_update(dom, event);

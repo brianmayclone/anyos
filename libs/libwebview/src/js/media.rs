@@ -525,6 +525,9 @@ impl JsRuntime {
             // that case there is no duration or playable frame to expose.
             let duration = if ready > 0 && update.duration_ms > 0 {
                 update.duration_ms as f64 / 1000.
+            } else if ready > 0 && previous > 0 {
+                // An unindexed MSE stream has no duration in the decoder.
+                video.get_property("duration").to_number()
             } else {
                 f64::NAN
             };

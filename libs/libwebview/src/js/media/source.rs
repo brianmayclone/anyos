@@ -22,6 +22,7 @@ pub(super) struct Store {
 }
 
 struct Source {
+    metadata_pending: bool,
     object: JsValue,
     url: Option<String>,
     node: Option<i64>,
@@ -46,6 +47,7 @@ struct Track {
 }
 
 pub(in crate::js) mod ranges;
+mod metadata;
 mod webm;
 mod mp4;
 mod eviction;
@@ -264,6 +266,7 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 }
             }
             if activated {
+                source.metadata_pending = true;
                 list(vm, source);
             }
             if !removed && complete {
@@ -305,6 +308,7 @@ fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         }
     }
     store.sources.push(Source {
+        metadata_pending: false,
         object: object.clone(),
         url: None,
         node: None,
@@ -345,6 +349,7 @@ pub(in crate::js) fn revoke(vm: &mut Vm, url: &str) {
 }
 
 fn close(vm: &mut Vm, source: &mut Source) {
+    source.metadata_pending = false;
     source.node = None;
     source.ended = false;
     source.waiting = false;

@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT
+//! An attached MSE player may wait for loadedmetadata before ever calling
+//! play(). Parse intrinsic dimensions from the initialization segment, but
+//! leave loadeddata, canplay and promise settlement to the native decoder.
+use super::{mp4, Source};
+use crate::{
+    dom::Dom,
+    js::{
+        media::{Queue, VideoFrames},
+        EventData, JsRuntime,
+    },
+};
+use libjs::JsValue;
+
+impl Queue {
+    pub(in crate::js) fn metadata_pending(&self) -> bool {
+        self.store
+            .borrow()
+            .sources
+            .iter()
+            .any(|s| s.metadata_pending)
+    }
+}
+
+impl Source {
+    fn take_metadata(&mut self) -> Option<(i64, VideoFrames, f64)> {
+        self.metadata_pending = false;
+        let key = self.node?;
+        if self.tracks.iter().any(|t| !t.initialized) {
+            return None;
+        }
+        let video = self.tracks.iter().find(|t| !t.audio && !t.webm)?;
+        let (width, height) = mp4::dimensions(&video.bytes)?;
+        let duration = self.object.get_property("duration").to_number();
+        let frames = VideoFrames {
+            width,
+            height,
+            ..VideoFrames::default()
+        };
+        Some((key, frames, duration))
+    }
+}
+
+impl JsRuntime {
+    pub(in crate::js) fn dispatch_metadata(&mut self, dom: &Dom) -> bool {
+        let entry = {
+            let queue = self.media.borrow();
+            let mut store = queue.store.borrow_mut();
+            let Some(source) = store.sources.iter_mut().find(|s| s.metadata_pending) else {
+                return false;
+            };
+            source.take_metadata()
+        };
+        let Some((key, frames, duration)) = entry else {
+            return true;
+        };
+        let Some(id) = self.resolve_style_node(key) else {
+            return true;
+        };
+        if id >= dom.nodes.len() || dom.tag(id) != Some(crate::dom::Tag::Video) {
+            return true;
+        }
+        let Some(video) = self.element_wrappers.get(&(id as i64)) else {
+            return true;
+        };
+        if video.get_property("readyState").to_number() != 0.
+            || !matches!(video.get_property("error"), JsValue::Null)
+        {
+            return true;
+        }
+        frames.apply(video);
+        if duration >= 0. {
+            video.set_property("duration".into(), JsValue::Number(duration));
+        }
+        video.set_property("readyState".into(), JsValue::Number(1.));
+        self.dispatch_event(dom, id, "loadedmetadata", &EventData::None);
+        true
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+    use crate::{
+        js::media::{VideoEvent, VideoUpdate},
+        WebView,
+    };
+    use alloc::{vec, vec::Vec};
+
+    fn atom(tag: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
+        let mut out = ((8 + bytes.len()) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(tag);
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    fn init() -> Vec<u8> {
+        let mut entry = vec![0; 78];
+        entry[24..28].copy_from_slice(&[1, 224, 1, 14]);
+        entry.extend(atom(b"avcC", &[1, 66, 0, 30, 255, 224, 0]));
+        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        stsd.extend(atom(b"avc1", &entry));
+        let mut media = atom(b"hdlr", b"\0\0\0\0\0\0\0\0vide");
+        media.extend(atom(b"minf", &atom(b"stbl", &atom(b"stsd", &stsd))));
+        atom(b"moov", &atom(b"trak", &atom(b"mdia", &media)))
+    }
+
+    fn page(remove: bool) -> WebView {
+        let mut view = WebView::new(300, 240);
+        view.set_html_no_js("<video></video>");
+        view.enable_video_playback(true);
+        view.execute_js(&[alloc::format!(
+            r#"
+            const s=new MediaSource(), v=document.querySelector('video');
+            v.addEventListener("loadedmetadata",()=>{{
+                console.log("meta",v.readyState,v.videoWidth,v.videoHeight,v.paused,v.duration);
+                v.play().then(()=>console.log("resolved"));
+            }});
+            v.addEventListener("loadeddata",()=>console.log("data",v.duration));
+            s.onsourceopen=()=>{{
+                const b=s.addSourceBuffer('video/mp4; codecs="avc1.42C01E"');
+                s.duration=14;
+                b.onupdateend=()=>{{ if ({remove}) v.src='other.mp4'; }};
+                b.appendBuffer(new Uint8Array({:?}));
+            }};
+            v.src=URL.createObjectURL(s);
+        "#,
+            init()
+        )]);
+        view.run_timers_with_budget(5, 8);
+        view
+    }
+
+    #[test]
+    fn metadata_can_trigger_play_before_the_first_frame() {
+        let mut view = page(false);
+        assert_eq!(view.js_console().join(" "), "meta 1 480 270 true 14");
+        let commands = view.take_video_commands();
+        assert_eq!(commands.len(), 1);
+        assert!(commands[0].1);
+        view.queue_video_update(VideoUpdate {
+            id: commands[0].0,
+            event: VideoEvent::Playing,
+            position_ms: 0,
+            duration_ms: 0,
+            frames: VideoFrames {
+                width: 480,
+                height: 270,
+                displayed: 1,
+                dropped: 0,
+                growing_until_ms: Some(3000),
+            },
+        });
+        view.run_timers_with_budget(5, 8);
+        assert_eq!(
+            view.js_console().join(" "),
+            "meta 1 480 270 true 14 data 14 resolved"
+        );
+    }
+
+    #[test]
+    fn replacing_source_before_metadata_dispatch_cancels_the_event() {
+        let mut view = page(true);
+        assert!(view.js_console().is_empty());
+        assert!(view.take_video_commands().is_empty());
+        let bytes = init();
+        assert!(mp4::dimensions(&bytes[..bytes.len() - 1]).is_none());
+    }
+}
