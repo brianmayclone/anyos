@@ -37,6 +37,7 @@ struct Track {
     webm: bool,
     bytes: Arc<Vec<u8>>,
     updating: bool,
+    append_id: u32,
     initialized: bool,
     checkpoint: usize,
     range_end: Option<f64>,
@@ -172,7 +173,7 @@ fn notify(vm: &mut Vm, object: &JsValue, name: &str) {
 }
 
 fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let [object, JsValue::String(name)] = args else {
+    let [object, JsValue::String(name), ..] = args else {
         return JsValue::Undefined;
     };
     if name == "update" {
@@ -188,7 +189,11 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         else {
             return JsValue::Undefined;
         };
-        if !track.updating {
+        // An abort followed immediately by appendBuffer reuses the object.
+        // Only the completion for this append may commit bytes and wake playback.
+        if !track.updating
+            || !matches!(args.get(2), Some(JsValue::Number(id)) if *id == track.append_id as f64)
+        {
             return JsValue::Undefined;
         }
         track.updating = false;
@@ -293,6 +298,9 @@ fn close(vm: &mut Vm, source: &mut Source) {
     source.node = None;
     source.ended = false;
     source.waiting = false;
+    for track in &mut source.tracks {
+        cancel_append(vm, track);
+    }
     source.tracks.clear();
     list(vm, source);
     source
@@ -480,6 +488,7 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .is_some_and(|ty| ty.trim().to_ascii_lowercase().ends_with("/webm")),
         bytes: Arc::new(Vec::new()),
         updating: false,
+        append_id: 0,
         initialized: false,
         checkpoint: 0,
         range_end: None,
@@ -508,8 +517,10 @@ fn remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     else {
         return fail(vm, "NotFoundError");
     };
+    cancel_append(vm, &mut source.tracks[index]);
     source.tracks.remove(index);
     list(vm, source);
+    source.wake(vm);
     JsValue::Undefined
 }
 
@@ -558,9 +569,16 @@ fn append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     track
         .object
         .set_property("updating".into(), JsValue::Bool(true));
-    for name in ["updatestart", "update"] {
-        notify(vm, &track.object, name);
-    }
+    track.append_id = track.append_id.wrapping_add(1);
+    notify(vm, &track.object, "updatestart");
+    vm.enqueue_microtask(
+        native_fn("mediaEvent", dispatch),
+        vec![
+            track.object.clone(),
+            JsValue::String("update".into()),
+            JsValue::Number(track.append_id as f64),
+        ],
+    );
     JsValue::Undefined
 }
 
@@ -572,15 +590,23 @@ fn abort(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let Some(track) = store
         .sources
         .iter_mut()
+        .filter(|s| !s.ended)
         .flat_map(|s| s.tracks.iter_mut())
         .find(|t| t.object.strict_eq(&vm.current_this))
     else {
         return fail(vm, "InvalidStateError");
     };
+    cancel_append(vm, track);
+    track.object.set_property("appendWindowStart".into(), JsValue::Number(0.));
+    track.object.set_property("appendWindowEnd".into(), JsValue::Number(f64::INFINITY));
+    JsValue::Undefined
+}
+
+fn cancel_append(vm: &mut Vm, track: &mut Track) {
     if track.updating {
-        if let Some(bytes) = Arc::get_mut(&mut track.bytes) {
-            bytes.truncate(track.checkpoint);
-        }
+        // The decoder keeps its immutable, pre-append snapshot. Roll back
+        // the producer even if an additional reader holds the current Arc.
+        Arc::make_mut(&mut track.bytes).truncate(track.checkpoint);
         track.updating = false;
         track
             .object
@@ -588,7 +614,6 @@ fn abort(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         notify(vm, &track.object, "abort");
         notify(vm, &track.object, "updateend");
     }
-    JsValue::Undefined
 }
 
 /// Before any track metadata, either MSE error reason means the resource
@@ -740,6 +765,101 @@ impl WebView {
                 .map(|t| t.bytes.clone()),
         }
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_cancels_only_the_interrupted_append() {
+    let mut page = WebView::new(300, 200);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[String::from(r#"
+        const v=document.querySelector("video"), s=new MediaSource(), seq=[];
+        s.onsourceopen=()=>{
+            const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            b.onupdatestart=()=>seq.push('start');
+            b.onabort=()=>seq.push('abort');
+            b.onupdate=()=>seq.push('update');
+            b.onupdateend=()=>seq.push('end');
+            b.appendBuffer(new Uint8Array([1,2]));
+            b.abort();
+            b.appendBuffer(new Uint8Array([3,4]));
+        };
+        v.src=URL.createObjectURL(s);
+    "#)]);
+    page.eval_js_for_devtools("console.log(seq.join(','));s.endOfStream();v.play()");
+    let output = page.js_console().join(" ");
+    assert!(output.contains("start,abort,end,start,update,end"), "{output}");
+    let id = page.take_video_commands()[0].0;
+    let MediaInput::Ready { video, .. } = page.media_input(id, page.video_source(id).unwrap()) else {
+        panic!("no replacement bytes")
+    };
+    assert_eq!(&video[..], &[3, 4]);
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_abort_preserves_decoder_snapshot_and_committed_prefix() {
+    let mut page = WebView::new(300, 200);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[String::from(r#"
+        const v=document.querySelector("video"), s=new MediaSource();
+        s.onsourceopen=()=>{
+            const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            b.appendBuffer(new Uint8Array([0x1a,0x45,0xdf,0xa3,0x80,0x18,0x53,0x80,0x67,0x8a,
+                0x16,0x54,0xae,0x6b,0x85,0xae,0x83,0x83,0x81,1]));
+        };
+        v.src=URL.createObjectURL(s);
+        v.play();
+    "#)]);
+    let id = page.take_video_commands()[0].0;
+    let snapshot = |page: &WebView| {
+        let url = page.video_source(id).unwrap();
+        let MediaInput::Ready { video, .. } = page.media_snapshot(id, url, false) else {
+            panic!("missing committed data")
+        };
+        video
+    };
+    let before = snapshot(&page);
+    page.eval_js_for_devtools(r#"
+        const b=s.sourceBuffers[0];
+        b.appendWindowStart=2;b.appendWindowEnd=9;
+        b.appendBuffer(new Uint8Array([2,3]));
+        b.abort();
+        console.log(b.updating,b.appendWindowStart,b.appendWindowEnd);
+    "#);
+    assert!(page.js_console().join(" ").contains("false 0 Infinity"));
+    let after = snapshot(&page);
+    assert_eq!(before.len(), 20);
+    assert_eq!(before.last(), Some(&1));
+    assert_eq!(before, after);
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_removal_finishes_interrupted_append() {
+    let mut page = WebView::new(300, 200);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[String::from(r#"
+        const v=document.querySelector("video"), s=new MediaSource(), seq=[];
+        s.onsourceopen=()=>{
+            const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            b.onabort=()=>seq.push('abort');
+            b.onupdate=()=>seq.push('unexpected');
+            b.onupdateend=()=>seq.push('end');
+            s.sourceBuffers.onremovesourcebuffer=()=>seq.push('removed');
+            b.appendBuffer(new Uint8Array([1]));
+            s.removeSourceBuffer(b);
+            seq.push(b.updating,s.sourceBuffers.length);
+            try { b.abort(); } catch(e) { seq.push(e.name); }
+        };
+        v.src=URL.createObjectURL(s);
+    "#)]);
+    page.eval_js_for_devtools("console.log(seq.join(','))");
+    let output = page.js_console().join(" ");
+    assert!(output.contains("false,0,InvalidStateError,abort,end,removed"), "{output}");
 }
 
 #[cfg(all(test, feature = "host"))]
