@@ -112,6 +112,34 @@ static U64 next_table;
 static void lock_tables(void) {
     while (__atomic_test_and_set(&tables_busy, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
 }
+static void unlock_tables(void);
+
+EXPORT U32 RtlAddGrowableFunctionTable(void **, Function *, U32, U32, U64, U64);
+// The range of a fixed table ends with its last function and unwind data.
+// The table pointer identifies the registration.
+EXPORT Byte RtlAddFunctionTable(Function *entries, U32 count, U64 base) {
+    if (!entries || !count || count > (1u << 20) ||
+        !dynamic_access((U64)entries, (U64)count * sizeof(Function), 0)) return 0;
+    U32 end = 4;
+    for (U32 i = 0; i < count; ++i) {
+        if (entries[i].unwind > UINT32_MAX - 4) return 0;
+        if (entries[i].end > end) end = entries[i].end;
+        if (entries[i].unwind + 4 > end) end = entries[i].unwind + 4;
+    }
+    void *handle;
+    return !RtlAddGrowableFunctionTable(&handle, entries, count, count, base, base + end);
+}
+EXPORT Byte RtlDeleteFunctionTable(Function *entries) {
+    int found = 0;
+    lock_tables();
+    for (unsigned i = 0; entries && i < TABLE_LIMIT && !found; ++i) {
+        if (!tables[i].id || tables[i].image.functions != entries) continue;
+        tables[i] = (GrowableTable){0};
+        found = 1;
+    }
+    unlock_tables();
+    return found;
+}
 static void unlock_tables(void) {
     __atomic_clear(&tables_busy, __ATOMIC_RELEASE);
 }

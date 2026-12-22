@@ -44,9 +44,26 @@ struct Work {
     Handle idle;
     u32 pending, running, waiters;
     int closed;
+    // Timer and wait objects are work objects that the scheduler submits.
+    int kind, armed;
+    u32 period, result;
+    uint64_t due;
+    Handle target;
 };
+enum { WORK, TIMER, WAIT, SIMPLE };
+typedef void (*WaitProc)(void *, void *, Work *, u32);
+typedef void (*SimpleProc)(void *, void *);
+// Actions that a callback requests for the moment it returns.
+typedef struct {
+    Work *work;
+    Handle event;
+    uintptr_t module;
+    void *section;
+} Instance;
+DISPATCH_IMPORT int FreeLibrary(uintptr_t);
+DISPATCH_IMPORT void LeaveCriticalSection(void *);
 
-enum { NPOOL = 32, NGROUP = 64, NWORK = 256 };
+enum { NPOOL = 32, NGROUP = 64, NWORK = 1024 };
 static Pool pools[NPOOL]; // slot zero is the default process pool
 static Group groups[NGROUP];
 static Work works[NWORK];
@@ -135,10 +152,21 @@ static u32 run(void *arg) {
         }
         leave();
         // Each invocation has a distinct callback-instance lifetime.
-        Work *instance = w;
-        w->callback(&instance, w->context, w);
+        Instance instance = {.work = w};
+        if (w->kind == WAIT)
+            ((WaitProc)w->callback)(&instance, w->context, w, w->result);
+        else if (w->kind == SIMPLE)
+            ((SimpleProc)w->callback)(&instance, w->context);
+        else
+            w->callback(&instance, w->context, w);
         if (w->finalize)
             w->finalize(&instance, w->context);
+        if (instance.section)
+            LeaveCriticalSection(instance.section);
+        if (instance.event)
+            SetEvent(instance.event);
+        if (instance.module)
+            FreeLibrary(instance.module);
         enter();
         --p->busy;
         --w->running;
@@ -267,23 +295,24 @@ __declspec(dllexport) Work *CreateThreadpoolWork(Callback fn, void *ctx, const E
     SetLastError(8);
     return NULL;
 }
-__declspec(dllexport) void SubmitThreadpoolWork(Work *w) {
-    enter();
-    if (!available(w)) {
-        leave();
-        SetLastError(87);
-        return;
-    }
+static int submit(Work *w) {
     Pool *p = w->pool;
-    if (p->threads == p->busy && p->threads < p->max && !start(p) && !p->threads) {
-        leave();
-        return;
-    }
+    if (p->threads == p->busy && p->threads < p->max && !start(p) && !p->threads)
+        return 0;
     if (!w->pending && !w->running)
         ResetEvent(w->idle);
     ++w->pending;
     SetEvent(p->wake);
+    return 1;
+}
+__declspec(dllexport) void SubmitThreadpoolWork(Work *w) {
+    enter();
+    int ok = available(w) && w->kind == WORK;
+    if (ok)
+        submit(w);
     leave();
+    if (!ok)
+        SetLastError(87);
 }
 static void wait_work(Work *w, int cancel) {
     if (cancel)
@@ -309,6 +338,7 @@ __declspec(dllexport) void CloseThreadpoolWork(Work *w) {
     enter();
     if (available(w)) {
         w->closed = 1;
+        w->armed = 0;
         w->group = NULL;
         settle(w);
     }
@@ -364,7 +394,10 @@ __declspec(dllexport) void CloseThreadpoolCleanupGroupMembers(Group *g, int canc
     g->draining = 1;
     // Cancel across the whole group before waiting for any running member.
     for (u32 i = 0; i < NWORK; ++i) {
-        if (works[i].group == g && cancel)
+        if (works[i].group != g)
+            continue;
+        works[i].armed = 0;
+        if (cancel)
             works[i].pending = 0;
     }
     for (u32 i = 0; i < NWORK; ++i) {
@@ -372,6 +405,9 @@ __declspec(dllexport) void CloseThreadpoolCleanupGroupMembers(Group *g, int canc
         if (w->group != g)
             continue;
         wait_work(w, 0);
+        // A simple callback releases itself after its last run.
+        if (w->group != g)
+            continue;
         Cleanup cleanup = w->cleanup;
         void *object = w->context;
         w->closed = 1;
@@ -401,6 +437,8 @@ __declspec(dllexport) void CloseThreadpoolCleanupGroup(Group *g) {
     leave();
 }
 
+#include "threadpool_timer.h"
+
 // A registration owns one wait worker. The caller retains the target and
 // completion handles. A one-shot worker can exit before it is unregistered.
 typedef void (*WaitCallback)(void *, unsigned char);
@@ -414,7 +452,6 @@ typedef struct {
 static Registration registrations[64];
 static u32 generation;
 DISPATCH_IMPORT u32 GetCurrentThreadId(void);
-u32 WaitForMultipleObjectsEx(u32, const Handle *, int, u32, int);
 
 static u32 watch(void *arg) {
     Registration *r = arg;

@@ -190,6 +190,7 @@ CRT double ldexp(double x, int n) {
                      : "=m"(out) : "m"(x), "m"(n) : "st", "st(1)");
     return out == 0 || __builtin_isinf(out) ? range(out) : out;
 }
+CRT double scalbn(double x, int n) { return ldexp(x, n); }
 
 static double logarithm(double x, int base) {
     if (x < 0)
@@ -229,6 +230,43 @@ static double integral(double x, u16 mode) {
 }
 CRT double ceil(double x) { return integral(x, 0x800); }
 CRT double floor(double x) { return integral(x, 0x400); }
+
+// Round with the active mode of the SSE unit. Adding 2^52 leaves no room for
+// a fraction; copysign keeps the sign of a zero result.
+CRT double nearbyint(double x) {
+    volatile double big = 0x1p52;
+    double size = __builtin_fabs(x);
+    if (!(size < big)) return x;
+    volatile double sum = x < 0 ? x - big : x + big;
+    return __builtin_copysign(x < 0 ? sum + big : sum - big, x);
+}
+CRT float nearbyintf(float x) { return (float)nearbyint(x); }
+CRT double fabs(double x) { return __builtin_fabs(x); }
+
+// Neighbouring values differ by one in their magnitude bits.
+CRT double nextafter(double x, double y) {
+    if (x != x || y != y) return x + y;
+    if (x == y) return y;
+    Real r = {.x = x};
+    if (x == 0) {
+        r.bits = 1 | ((Real){.x = y}.bits & SIGN);
+        return r.x;
+    }
+    r.bits += (x < y) == (x > 0) ? 1 : -1;
+    return (r.bits & ~SIGN) == INF ? range(r.x) : r.x;
+}
+CRT float nextafterf(float x, float y) {
+    union { float x; uint32_t bits; } r = {x}, to = {y};
+    if (x != x || y != y) return x + y;
+    if (x == y) return y;
+    if (x == 0) {
+        r.bits = 1 | (to.bits & 0x80000000u);
+        return r.x;
+    }
+    r.bits += (x < y) == (x > 0) ? 1 : -1;
+    if ((r.bits & 0x7fffffff) == 0x7f800000) *_errno() = 34;
+    return r.x;
+}
 CRT int _isnan(double x) { return ((Real){.x = x}.bits & ~SIGN) > INF; }
 CRT int _finite(double x) { return ((Real){.x = x}.bits & ~SIGN) < INF; }
 CRT double sqrt(double x) {
@@ -440,3 +478,15 @@ CRT float fmaxf(float x, float y) {
     return x > y || (x == y && !__builtin_signbit(x)) ? x : y;
 }
 CRT float fmodf(float x, float y) { return (float)fmod(x, y); }
+
+// long has 32 bits; out of range and NaN give the indefinite integer.
+CRT long lrint(double x) {
+    x = nearbyint(x);
+    return x >= -2147483648.0 && x <= 2147483647.0 ? (long)x : (long)0x80000000;
+}
+// FP_INFINITE 1, FP_NAN 2, FP_NORMAL -1, FP_SUBNORMAL -2, FP_ZERO 0.
+CRT short _ldclass(double x) {
+    uint64_t bits = (Real){.x = x}.bits & ~SIGN;
+    return bits > INF ? 2 : bits == INF ? 1 : !bits ? 0 : bits >> 52 ? -1 : -2;
+}
+CRT int _ldsign(double x) { return (Real){.x = x}.bits >> 63 ? 0x8000 : 0; }

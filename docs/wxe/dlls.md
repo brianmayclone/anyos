@@ -458,3 +458,19 @@ This profile controls:
 
 The profile is a compatibility contract for WXE's own DLLs, not a promise that
 every Windows 10 syscall number used by arbitrary raw-syscall binaries works.
+
+## Thread pool timers, waits and views at an address (PE32+)
+
+`CreateThreadpoolTimer` and `CreateThreadpoolWait` create work objects of the
+same pools and cleanup groups as `CreateThreadpoolWork`
+(`libs/libwxecore/threadpool_timer.h`). One scheduler thread per process waits
+for the nearest deadline or a signalled object and then submits the callback.
+A periodic timer keeps its phase and skips periods that elapsed while its
+callback was still queued. One `SetThreadpoolWait` serves one callback.
+
+`MapViewOfFileEx` maps at the requested address or fails: an address off the
+64 KiB granularity gives `ERROR_MAPPED_ALIGNMENT`, an occupied one
+`ERROR_INVALID_ADDRESS`. `RtlAddFunctionTable` registers a fixed unwind table
+for generated code. Loaded modules take precedence in the lookup.
+
+`tests/compat/build-pe-kernel64.sh OUT.exe` builds the test, exit code 0.

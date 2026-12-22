@@ -985,7 +985,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             });
         }
         #[cfg(target_arch = "x86_64")]
-        sections::MAP => return sections::map(regs).unwrap_or(0),
+        sections::MAP => return sections::map(regs, 0).unwrap_or(0),
+        #[cfg(target_arch = "x86_64")]
+        sections::MAP_AT => return sections::map(regs, stack_arg(regs, 6).unwrap_or(1)).unwrap_or(0),
         #[cfg(target_arch = "x86_64")]
         0x02f5 => return sections::flush(a1, a2, false),
         #[cfg(target_arch = "x86_64")]

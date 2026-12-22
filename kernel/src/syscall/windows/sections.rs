@@ -15,6 +15,8 @@ pub(super) const CREATE_A: u32 = 0x02f7;
 pub(super) const OPEN: u32 = 0x02f8;
 pub(super) const OPEN_A: u32 = 0x02f9;
 pub(super) const MAP: u32 = 0x026e;
+/// MapViewOfFileEx: MapViewOfFile with a required base address as argument 6.
+pub(super) const MAP_AT: u32 = 0x0315;
 pub(super) const UNMAP: u32 = 0x026f;
 const GRANULARITY: u64 = 65536;
 const SEC_FILE: u32 = 0x0080_0000;
@@ -301,6 +303,12 @@ fn unmap(base: u64, size: u64) -> bool {
     }
 }
 
+fn with_modules<T>(f: impl FnOnce(&[WxeProcessModule]) -> T) -> Option<T> {
+    let pd = current_process_pd()?;
+    let processes = WXE_PROCESSES.lock();
+    Some(f(&processes.iter().find(|p| p.pd == pd)?.modules))
+}
+
 fn with_views<T>(f: impl FnOnce(&mut Vec<View>) -> T) -> Option<T> {
     let pd = current_process_pd()?;
     let mut processes = WXE_PROCESSES.lock();
@@ -331,7 +339,7 @@ pub(super) fn overlaps(base: u64, size: u64) -> bool {
     .unwrap_or(false)
 }
 
-pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
+pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     let Some(handles::Object::Section(section, access)) = handles::lookup(regs.r10) else {
         write_user_u32(last_error_address(), 6);
         return None;
@@ -363,6 +371,11 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
         return None;
     }
     let size = align_up(bytes, PAGE_SIZE);
+    if wanted % GRANULARITY != 0 {
+        write_user_u32(last_error_address(), 1132); // ERROR_MAPPED_ALIGNMENT
+        return None;
+    }
+    let wanted = (wanted != 0).then_some(wanted);
     // Large read-only snapshots retain their existing writable-view limit.
     if mode == ViewMode::Copy && size > vfs::shm::MAX_SHM_BYTES {
         write_user_u32(last_error_address(), 8);
@@ -371,13 +384,14 @@ pub(super) fn map(regs: &SyscallRegs) -> Option<u64> {
     let pd = scheduler::current_thread_page_directory()?;
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let base = match &section.data {
-        Backing::Fixed(data) => map_fixed(pd, size, data, offset, mode, narrow),
+        Backing::Fixed(data) => map_fixed(pd, size, data, offset, mode, narrow, wanted),
         Backing::Reserved(_, pages) => vma::reservation::map_shared(
-            pd, size, pages.clone(), offset, mode == ViewMode::SharedWrite, narrow,
+            pd, wanted, size, pages.clone(), offset, mode == ViewMode::SharedWrite, narrow,
         ),
     }
     .or_else(|| {
-        write_user_u32(last_error_address(), 8);
+        // An occupied address is ERROR_INVALID_ADDRESS; nothing moves there.
+        write_user_u32(last_error_address(), if wanted.is_some() { 487 } else { 8 });
         None
     })?;
     let view = View {
@@ -411,18 +425,35 @@ fn map_fixed(
     offset: u64,
     mode: ViewMode,
     narrow: bool,
+    wanted: Option<u64>,
 ) -> Option<u64> {
     let total = size + GRANULARITY - PAGE_SIZE;
     // A PE32 view must be addressable by the caller. Truncating a
     // high mapping would also leak its reservation and frame references.
-    let start = if narrow {
-        vma::alloc_region(pd, u32::try_from(total).ok()?).map(u64::from)
+    let base = if let Some(base) = wanted {
+        let end = base.checked_add(size)?;
+        let image = with_modules(|modules| {
+            modules.iter().any(|m| m.base < end && base < m.base + u64::from(m.size))
+        })?;
+        if image || !vma::alloc_fixed_region64(pd, base, size) {
+            return None;
+        }
+        if virtual_mem::first_occupied_user_page(base, end) != end {
+            vma::free_region64(pd, base, size);
+            return None;
+        }
+        base
     } else {
-        vma::alloc_region64(pd, total)
-    }?;
-    let base = align_up(start, GRANULARITY);
-    vma::free_region64(pd, start, base - start);
-    vma::free_region64(pd, base + size, start + total - (base + size));
+        let start = if narrow {
+            vma::alloc_region(pd, u32::try_from(total).ok()?).map(u64::from)
+        } else {
+            vma::alloc_region64(pd, total)
+        }?;
+        let base = align_up(start, GRANULARITY);
+        vma::free_region64(pd, start, base - start);
+        vma::free_region64(pd, base + size, start + total - (base + size));
+        base
+    };
 
     // retain_shared_frame uses the same reference count as the fault
     // handler. The section keeps a separate pin while the first write

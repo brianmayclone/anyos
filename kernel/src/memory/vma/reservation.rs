@@ -178,6 +178,7 @@ impl Region {
 
 pub(crate) fn map_shared(
     pd: PhysAddr,
+    preferred: Option<u64>,
     size: u64,
     pages: Arc<SharedPages>,
     offset: u64,
@@ -190,7 +191,7 @@ pub(crate) fn map_shared(
     }
     reserve_region(
         pd,
-        None,
+        preferred,
         size,
         if writable { 4 } else { 2 },
         false,
