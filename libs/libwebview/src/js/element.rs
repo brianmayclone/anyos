@@ -894,7 +894,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     // A cached wrapper outlives its first layout. Keep the estimates as
     // fallbacks for detached nodes, but consult committed layout on reads.
     let dimension = native_fn("get dimension", el_dimension);
-    for name in ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight"] {
+    for name in ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight"] {
         let fallback = obj.get(name);
         let mut prop = Property::accessor(Some(dimension.clone()), None);
         prop.value = fallback;
@@ -3916,6 +3916,13 @@ pub(super) fn measure_element_text(el:&JsValue, text:&str) -> (f64,f64) {
 fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
     let width = name.ends_with("Width");
+    if !name.starts_with("offset") {
+        let node = this_node_id(vm);
+        if let Some(sizes) = get_bridge(vm).and_then(|b| b.geometry.scroll_sizes.get(&b.resolve_node_id(node)?)) {
+            let axis = usize::from(!width) + 2 * usize::from(name.starts_with("scroll"));
+            return JsValue::Number(sizes[axis] as f64);
+        }
+    }
     // Measuring a run of glyphs commonly happens in the very same script
     // turn as setting textContent. That change is not in the last layout.
     if let Some((w, h)) = detached_text_size(&vm.current_this) {
@@ -3925,8 +3932,8 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         return JsValue::Number(if width { w } else { h } as f64);
     }
     let node_id = this_node_id(vm);
-    if let Some([w, h]) = get_bridge(vm).and_then(|b| b.revealed_size(node_id)) {
-        return JsValue::Number(if width { w } else { h } as f64);
+    if let Some(value) = get_bridge(vm).and_then(|b| b.revealed_dimension(node_id, &name)) {
+        return JsValue::Number(value as f64);
     }
     vm.current_this.get_property(&name)
 }
@@ -4543,18 +4550,18 @@ fn el_get_validity(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 /// Sets both scrollTop and scrollLeft on the element via DomMutations.
 fn el_scroll_to(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    if nid < 0 {
+    let Some(nid) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) else {
         return JsValue::Undefined;
-    }
+    };
     let (sx, sy, smooth) = parse_scroll_args(args);
     if let Some(bridge) = get_bridge(vm) {
         bridge.mutations.push(DomMutation::SetScrollTop {
-            node_id: nid as usize,
+            node_id: nid,
             value: sy.max(0.0) as i32,
             smooth,
         });
         bridge.mutations.push(DomMutation::SetScrollLeft {
-            node_id: nid as usize,
+            node_id: nid,
             value: sx.max(0.0) as i32,
             smooth,
         });
@@ -4564,16 +4571,12 @@ fn el_scroll_to(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `element.scrollBy(x, y)` or `element.scrollBy({ top, left })`.
 /// Adjusts scrollTop/scrollLeft relative to current values.
-/// Since we don't have the current scroll position in JS, we approximate
-/// by emitting an additive mutation.  The host will clamp to valid range.
+/// The UI synchronizes the retained wrapper when a scroll step commits.
 fn el_scroll_by(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    // scrollBy is equivalent to scrollTo with the deltas added to current.
-    // Since the JS property objects report 0 for scrollTop/scrollLeft,
-    // we read the current values from the property and add.
     let nid = this_node_id(vm);
-    if nid < 0 {
+    let Some(nid) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) else {
         return JsValue::Undefined;
-    }
+    };
     let (dx, dy, smooth) = parse_scroll_args(args);
 
     // Read current scrollTop/scrollLeft from the JS object.
@@ -4607,12 +4610,12 @@ fn el_scroll_by(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if let Some(bridge) = get_bridge(vm) {
         bridge.mutations.push(DomMutation::SetScrollTop {
-            node_id: nid as usize,
+            node_id: nid,
             value: new_top,
             smooth,
         });
         bridge.mutations.push(DomMutation::SetScrollLeft {
-            node_id: nid as usize,
+            node_id: nid,
             value: new_left,
             smooth,
         });

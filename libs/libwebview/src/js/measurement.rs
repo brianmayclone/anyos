@@ -16,6 +16,7 @@ pub(super) struct PendingLayout {
     revision: usize,
     passes: usize,
     sizes: BTreeMap<i64, [i32; 2]>,
+    scroll_sizes: BTreeMap<i64, [i32; 4]>,
 }
 
 impl PendingLayout {
@@ -43,6 +44,18 @@ fn target(m: &DomMutation) -> Option<i64> {
 }
 
 impl DomBridge {
+    pub(super) fn revealed_dimension(&mut self, node: i64, name: &str) -> Option<i32> {
+        let size = self.revealed_size(node)?;
+        let key = self.resolve_node_id(node).map_or(node, |id| id as i64);
+        let axis = usize::from(name.ends_with("Height"));
+        if !name.starts_with("offset") {
+            if let Some(scroll) = self.measurement.scroll_sizes.get(&key) {
+                return Some(scroll[axis + 2 * usize::from(name.starts_with("scroll"))]);
+            }
+        }
+        Some(size[axis])
+    }
+
     pub(super) fn revealed_size(&mut self, node: i64) -> Option<[i32; 2]> {
         let key = self.resolve_node_id(node).map_or(node, |i| i as i64);
         let revision = self.mutations.len();
@@ -52,6 +65,7 @@ impl DomBridge {
             }
         } else {
             self.measurement.sizes.clear();
+            self.measurement.scroll_sizes.clear();
             self.measurement.revision = revision;
         }
         // Never allow a script to cause unbounded synchronous layout work.
@@ -207,18 +221,16 @@ impl DomBridge {
             crate::style::resolve_measurement_styles(&dom, self.dom(), &map, css, w, h);
         let layout =
             crate::layout::layout(&dom, &styles, &mut pseudo, w, h, &crate::ImageCache::new());
-        let mut sizes = alloc::vec![[0,0];dom.nodes.len()];
-        let mut boxes = alloc::vec![&layout];
-        while let Some(b) = boxes.pop() {
-            if let Some(slot) = b.node_id.and_then(|i| sizes.get_mut(i)) {
-                *slot = [b.width.max(0), b.height.max(0)];
-            }
-            boxes.extend(b.children.iter().rev());
-        }
+        let mut geometry = super::Geometry::default();
+        geometry.measure(&layout, dom.nodes.len());
         let start = map[&root];
         for (original, copy) in map {
             if copy >= start {
-                self.measurement.sizes.insert(original, sizes[copy]);
+                let [_, _, width, height] = geometry.rects[copy].unwrap_or_default();
+                self.measurement.sizes.insert(original, [width, height]);
+                if let Some(&size) = geometry.scroll_sizes.get(&copy) {
+                    self.measurement.scroll_sizes.insert(original, size);
+                }
             }
         }
         Some(())
@@ -287,6 +299,20 @@ fn connected_virtual_subtree_measures_before_any_dom_commit() {
     "#,
     )]);
     assert_eq!(page.js_console().join(" "), "700 305 700 547");
+}
+
+#[test]
+fn revealed_scroller_measures_overflow_before_first_committed_frame() {
+    let mut page = crate::WebView::new_headless(300, 180);
+    page.set_html_no_js("<main class='off'><section><div></div></section></main>");
+    page.add_stylesheet(".off{display:none}section{width:120px;height:40px;overflow:hidden}section div{width:420px;height:80px}");
+    page.relayout();
+    page.execute_js(&[String::from(r#"
+        const pane=document.querySelector('section');
+        document.querySelector('main').className='';
+        globalThis.dims=[pane.clientWidth,pane.scrollWidth,pane.scrollHeight].join('/');
+    "#)]);
+    assert_eq!(page.js_runtime.engine().vm().get_global("dims").to_js_string(), "120/420/80");
 }
 
 #[test]

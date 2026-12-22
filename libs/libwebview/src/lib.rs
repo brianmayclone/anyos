@@ -1520,6 +1520,9 @@ impl WebView {
     /// Reattach a completed JavaScript execution state and apply DOM mutations.
     /// Returns true when layout/paint changed.
     pub fn finish_js_execution_state(&mut self, mut state: JsExecutionState) -> bool {
+        for (id, (top, left)) in core::mem::take(&mut self.js_runtime.scroll_events) {
+            state.runtime.record_scroll(id, top, left);
+        }
         self.js_runtime = state.runtime;
         self.js_runtime.intersection_scroll(self.last_render_scroll_y);
         let mut changed = false;
@@ -4169,6 +4172,11 @@ impl WebView {
     }
 
     fn set_scroll_offsets_for_node(&mut self, node_id: usize, top: i32, left: i32) {
+        let (top, left) = (top.max(0), left.max(0));
+        if self.current_scroll_offsets_for_node(node_id) == (top, left) {
+            return;
+        }
+        self.js_runtime.record_scroll(node_id, top, left);
         if let Some(entry) = self
             .scroll_offsets
             .iter_mut()
@@ -5058,6 +5066,20 @@ impl WebView {
         bx.is_fixed || bx.children.iter().any(Self::needs_viewport_alignment)
     }
 
+    // The local reflow path assumes the previous layout child participates
+    // in block flow and the structural rebuild only iterates DOM children.
+    // Generated boxes break both assumptions. Let the normal block pass
+    // position them, even if a class change just removed the pseudo style.
+    fn needs_generated_child_layout(
+        parent: &LayoutBox,
+        id: usize,
+        pseudo: &style::PseudoStyles,
+    ) -> bool {
+        pseudo.before.get(id).is_some_and(Option::is_some)
+            || pseudo.after.get(id).is_some_and(Option::is_some)
+            || parent.children.iter().any(|b| b.is_out_of_flow || b.is_fixed)
+    }
+
     fn reflow_target_child_in_parent(
         &mut self,
         dom: &dom::Dom,
@@ -5067,7 +5089,9 @@ impl WebView {
         parent_node: usize,
         target_node: usize,
     ) -> bool {
-        if !Self::parent_supports_incremental_child_reflow(dom, styles, parent_node) {
+        if Self::needs_generated_child_layout(parent_box, parent_node, pseudo_styles)
+            || !Self::parent_supports_incremental_child_reflow(dom, styles, parent_node)
+        {
             return false;
         }
 
@@ -5265,7 +5289,9 @@ impl WebView {
         parent_box: &mut LayoutBox,
         parent_node: usize,
     ) -> bool {
-        if !Self::parent_supports_incremental_child_reflow(dom, styles, parent_node) {
+        if Self::needs_generated_child_layout(parent_box, parent_node, pseudo_styles)
+            || !Self::parent_supports_incremental_child_reflow(dom, styles, parent_node)
+        {
             return false;
         }
 
@@ -7749,6 +7775,27 @@ mod tests {
             wv.resolved_style_ref(panel).expect("panel after").display,
             Display::Block
         ));
+    }
+
+    #[test]
+    fn out_of_flow_generated_backplate_does_not_push_siblings_on_button_update() {
+        let mut view = WebView::new_headless(400, 240);
+        view.set_html_no_js(r#"<style>body{margin:0}
+            #row{position:relative;height:136px}
+            #row::before{content:'';position:absolute;inset:0;background:red;z-index:-1}
+            #prev{position:absolute;top:50%;height:20px;width:20px}
+            #prev.off{pointer-events:none}
+            #pane{height:136px;overflow:hidden}
+        </style><body><div id=row><div id=nav><div id=prev class=off></div></div><div id=pane></div></div></body>"#);
+        let pane = find_node_by_id(view.dom().unwrap(), "pane");
+        let check = |view: &WebView| {
+            let root = view.layout_root.as_ref().unwrap();
+            assert_eq!(find_layout_box_by_node(root, pane).unwrap().y, 0);
+            assert_eq!(view.hit_test_node_viewport(80, 60, 0), Some(pane));
+        };
+        check(&view);
+        assert!(view.execute_js(&[String::from("document.getElementById('prev').className='on'")]));
+        check(&view);
     }
 
     #[test]

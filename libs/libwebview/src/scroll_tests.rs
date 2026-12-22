@@ -582,3 +582,46 @@ fn frame_background_composites_once_over_the_parent_page() {
     assert_eq!(screen[20 * 120 + 60], 0xffffffff);
     assert!(matches!(screen[10], 0xff80007f | 0xff7f0080));
 }
+
+#[test]
+fn js_scroll_sizes_follow_retained_wrappers_and_clip_nested_scrollers() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        #pane{width:100px;height:50px;overflow:hidden;border:2px solid black}
+        #strip{width:320px;height:90px;overflow:auto}
+        #wide{width:600px;height:120px}
+        aside{position:fixed;left:650px;top:800px;width:300px;height:100px}
+        </style><body><main id=pane><div><div id=strip><div id=wide></div></div></div><aside></aside></main></body>"#);
+    view.execute_js(&[String::from(r#"
+        const pane=document.getElementById('pane'),strip=document.getElementById('strip');
+        globalThis.initial=[pane.offsetWidth,pane.clientWidth,pane.clientHeight,pane.scrollWidth,
+            pane.scrollHeight,strip.scrollWidth,strip.scrollHeight].join('/');
+        strip.style.width='400px';
+    "#)]);
+    view.execute_js(&[String::from("globalThis.after=pane.scrollWidth;")]);
+    let vm = view.js_runtime.engine().vm();
+    assert_eq!(vm.get_global("initial").to_js_string(), "104/100/50/320/90/600/120");
+    assert_eq!(vm.get_global("after").to_number(), 400.0);
+}
+
+#[test]
+fn smooth_element_scroll_reports_position_once_across_worker_handoff() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<body><div id=pane style="width:100px;height:40px;overflow:hidden">
+        <div style="width:480px;height:40px"></div></div></body>"#);
+    view.execute_js(&[String::from(r#"
+        const pane=document.getElementById('pane');
+        globalThis.seen=[];
+        pane.addEventListener('scroll',function(e) {seen.push([e.target===pane,pane.scrollLeft].join('/'));});
+        pane.scrollBy({left:140,behavior:'smooth'});
+    "#)]);
+    let worker = view.take_js_execution_state().unwrap();
+    view.advance_smooth_scrolls(100);
+    view.advance_smooth_scrolls(1000);
+    view.finish_js_execution_state(worker);
+    let mut worker = view.take_js_execution_state().unwrap();
+    worker.run_timers_with_budget(1, 10);
+    view.finish_js_execution_state(worker);
+    view.execute_js(&[String::from("globalThis.result=seen.join(',');")]);
+    assert_eq!(view.js_runtime.engine().vm().get_global("result").to_js_string(), "true/140");
+}

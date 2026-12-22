@@ -1697,6 +1697,7 @@ pub struct JsRuntime {
     window_load_pending: bool,
     window_load_fired: bool,
     pub(super) video_events: alloc::collections::VecDeque<media::VideoUpdate>,
+    pub(super) scroll_events: BTreeMap<usize, (i32, i32)>,
     image_events: alloc::collections::VecDeque<usize>,
     image_outcomes: BTreeMap<usize, (String, &'static str)>,
     http_get: Option<HttpTransport>,
@@ -1798,11 +1799,60 @@ pub(super) struct Geometry {
     rects: Vec<Option<[i32; 4]>>,
     fixed: Vec<bool>,
     displays: Vec<crate::style::Display>,
+    /// [client width, client height, scroll width, scroll height] in CSS px.
+    /// Boxes where all sizes match their border box need no extra storage.
+    scroll_sizes: BTreeMap<usize, [i32; 4]>,
 }
 
 impl core::ops::Deref for Geometry {
     type Target = [Option<[i32; 4]>];
     fn deref(&self) -> &Self::Target { &self.rects }
+}
+
+impl Geometry {
+    fn measure(&mut self, root: &crate::LayoutBox, node_count: usize) {
+        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry) -> (i32, i32) {
+            let fixed = fixed || b.is_fixed;
+            let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
+            let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
+            let first = b.node_id.filter(|&id| id < out.rects.len() && out.rects[id].is_none());
+            if let Some(id) = first {
+                out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
+                out.fixed[id] = fixed;
+            }
+            let width = b.width.saturating_sub(b.border_left_width).saturating_sub(b.border_right_width).max(0);
+            let height = b.height.saturating_sub(b.border_top_width).saturating_sub(b.border_bottom_width).max(0);
+            let (mut sw, mut sh) = (width, height);
+            for child in &b.children {
+                let (right, bottom) = visit(child, x.saturating_sub(b.scroll_left),
+                    y.saturating_sub(b.scroll_top), fixed, out);
+                // Extents are local to the unscrolled padding box. A nested
+                // scroller clips its own contents, and fixed layers escape.
+                if !child.is_fixed {
+                    sw = sw.max(child.x.saturating_add(right).saturating_sub(b.border_left_width));
+                    sh = sh.max(child.y.saturating_add(bottom).saturating_sub(b.border_top_width));
+                }
+            }
+            if let Some(id) = first {
+                if (width, height) != (b.width, b.height) || (sw, sh) != (width, height) {
+                    out.scroll_sizes.insert(id, [width, height, sw, sh]);
+                }
+            }
+            if b.overflow_hidden {
+                (b.width, b.height)
+            } else {
+                (b.width.max(sw.saturating_add(b.border_left_width)),
+                 b.height.max(sh.saturating_add(b.border_top_width)))
+            }
+        }
+        let out = &mut self.rects;
+        out.clear();
+        out.resize(node_count, None);
+        self.fixed.clear();
+        self.scroll_sizes.clear();
+        self.fixed.resize(node_count, false);
+        visit(root, 0, 0, false, self);
+    }
 }
 
 impl JsRuntime {
@@ -1811,27 +1861,10 @@ impl JsRuntime {
     pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize, styles: &[crate::style::ComputedStyle], css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
         self.intersections.borrow_mut().invalidate();
-        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry) {
-            let fixed = fixed || b.is_fixed;
-            let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
-            let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
-            if let Some(id) = b.node_id.filter(|&id| id < out.rects.len() && out.rects[id].is_none()) {
-                out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
-                out.fixed[id] = fixed;
-            }
-            for child in &b.children {
-                visit(child, x.saturating_sub(b.scroll_left), y.saturating_sub(b.scroll_top), fixed, out);
-            }
-        }
         let snapshot = Arc::make_mut(&mut self.geometry);
         snapshot.displays.clear();
         snapshot.displays.extend(styles.iter().map(|style| style.display));
-        let out = &mut snapshot.rects;
-        out.clear();
-        out.resize(node_count, None);
-        snapshot.fixed.clear();
-        snapshot.fixed.resize(node_count, false);
-        visit(root, 0, 0, false, snapshot);
+        snapshot.measure(root, node_count);
     }
 
     pub fn push_console_line(&mut self, msg: String) {
@@ -1899,6 +1932,7 @@ impl JsRuntime {
             window_load_pending: false,
             window_load_fired: false,
             video_events: Default::default(),
+            scroll_events: BTreeMap::new(),
             image_events: Default::default(),
             image_outcomes: BTreeMap::new(),
             http_get: None,
@@ -2976,6 +3010,7 @@ impl JsRuntime {
         self.window_load_pending = false;
         self.window_load_fired = false;
         self.video_events.clear();
+        self.scroll_events.clear();
         self.media.borrow_mut().reset();
         self.history = Rc::default();
         self.abort_links = Rc::default();
@@ -3884,8 +3919,26 @@ impl JsRuntime {
         });
     }
 
+    // Update retained element references after layout actually scrolled.
+    // Mutating existing data values avoids invoking the JS setter hook and
+    // feeding the movement back to the renderer as another request.
+    pub(super) fn record_scroll(&mut self, node: usize, top: i32, left: i32) {
+        if let Some(JsValue::Object(element)) = self.element_wrappers.get(&(node as i64)) {
+            let mut element = element.borrow_mut();
+            for (name, value) in [("scrollTop", top), ("scrollLeft", left)] {
+                if let Some(prop) = element.properties.get_mut(name) {
+                    if prop.getter.is_none() && prop.setter.is_none() && prop.writable {
+                        prop.value = JsValue::Number(value as f64);
+                    }
+                }
+            }
+        }
+        self.scroll_events.insert(node, (top, left));
+    }
+
     pub fn has_pending_js_work(&self) -> bool {
         self.intersections.borrow().dirty || self.xhr_queue().is_some_and(|queue| queue.pending())
+            || !self.scroll_events.is_empty()
             || self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
@@ -4059,7 +4112,7 @@ impl JsRuntime {
         // one slot for an already-due timer, while still allowing media
         // callbacks to advance. Untimed idle work does not reserve a slot.
         let reserve_timer = max_callbacks.saturating_sub(fired) > 1
-            && (!self.image_events.is_empty() || !self.video_events.is_empty())
+            && (!self.image_events.is_empty() || !self.video_events.is_empty() || !self.scroll_events.is_empty())
             && self.timers.iter().any(|timer| {
                 let elapsed = timer.elapsed_ms.saturating_add(delta_ms);
                 elapsed >= timer.delay_ms && timer.kind.idle_timeout(elapsed) != Some(false)
@@ -4069,6 +4122,13 @@ impl JsRuntime {
             let Some(event) = self.video_events.pop_front() else { break };
             self.dispatch_video_update(dom, event);
             fired += 1;
+        }
+        while fired < event_budget {
+            let Some((id, _)) = self.scroll_events.pop_first() else { break };
+            if id < dom.nodes.len() && self.has_event_listener_for_node_path(dom, id, "scroll") {
+                self.dispatch_event(dom, id, "scroll", &EventData::None);
+                fired += 1;
+            }
         }
         // Share the detached worker's short burst with image completions.
         // Coalescing their DOM writes saves full style and layout passes.
@@ -4327,7 +4387,8 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.intersections.borrow().dirty || self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() {
+        if self.intersections.borrow().dirty || self.window_load_pending || !self.video_events.is_empty()
+            || !self.image_events.is_empty() || !self.scroll_events.is_empty() {
             return Some(0);
         }
         self.timers
