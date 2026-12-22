@@ -309,26 +309,71 @@ u32 WIN(RpcBindingInqOption, 12) RpcBindingInqOption(Handle id, u32 option, Hand
     *out = b.timeout;
     return 0;
 }
-u32 WIN(RpcBindingSetAuthInfoW, 24)
-    RpcBindingSetAuthInfoW(Handle id, const u16 *principal, u32 level, u32 service, void *identity, u32 authz) {
-    // ncalrpc always uses transport security. Foreign credentials and
-    // name-based authentication would require a separate security provider.
-    if ((principal && *principal) || identity || authz)
+// The kernel only connects endpoints and clients of the same anyOS user.
+// A named server is therefore either that user's own account, or SYSTEM if
+// the user runs the WXE services. Any other name can never be reached.
+int __stdcall LookupAccountSidW(const u16 *, const void *, u16 *, u32 *, u16 *, u32 *, u32 *);
+static u16 fold(u16 c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+static const u16 *skip(const u16 *text, const u16 *part) {
+    while (*part && fold(*text) == fold(*part))
+        ++text, ++part;
+    return *part ? NULL : text;
+}
+static int local_server(const u16 *principal) {
+    u32 identity;
+    if (!WxeCurrentPrincipal(&identity))
+        return 0;
+    const u32 ids[2][4] = {{0x201, 22u << 24, 1, identity & 65535}, {0x101, 5u << 24, 18, 0}};
+    for (unsigned i = 0; i < (identity & 65535 ? 1u : 2u); ++i) {
+        u16 name[257], domain[257];
+        u32 n = 257, m = 257, use;
+        if (!LookupAccountSidW(NULL, ids[i], name, &n, domain, &m, &use))
+            continue;
+        const u16 *rest = skip(principal, domain);
+        if (!rest || *rest++ != '\\')
+            rest = principal;
+        rest = skip(rest, name);
+        if (rest && !*rest)
+            return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    u32 version, capabilities, tracking, impersonation;
+} SecurityQos;
+u32 WIN(RpcBindingSetAuthInfoExW, 28)
+    RpcBindingSetAuthInfoExW(Handle id, const u16 *principal, u32 level, u32 service, void *identity, u32 authz,
+                             const SecurityQos *qos) {
+    // ncalrpc always uses transport security. Foreign credentials would
+    // require a separate security provider.
+    if (identity)
         return UNSUPPORTED;
+    if (qos && (!qos->version || qos->version > 5 || qos->tracking > 1 || qos->impersonation > 4))
+        return INVALID;
     // ncalrpc has only the local transport provider. Negotiate can
     // select it for the signed-in user, never a named domain principal.
     if (service == UINT32_MAX || service == NEGOTIATE)
         service = WINNT;
     if (service && service != WINNT)
         return BAD_AUTH;
+    // WINNT has no authorization service and ignores this parameter.
+    if (authz && service != WINNT)
+        return UNSUPPORTED;
     if (level > PRIVACY)
         return 1748;
+    if (principal && *principal && !local_server(principal))
+        return UNSUPPORTED;
     enter();
     Binding *b = lookup(id);
     if (b)
         b->service = service;
     leave();
     return b ? 0 : BAD_HANDLE;
+}
+u32 WIN(RpcBindingSetAuthInfoW, 24)
+    RpcBindingSetAuthInfoW(Handle id, const u16 *principal, u32 level, u32 service, void *identity, u32 authz) {
+    return RpcBindingSetAuthInfoExW(id, principal, level, service, identity, authz, NULL);
 }
 u32 WIN(RpcMgmtIsServerListening, 4) RpcMgmtIsServerListening(Handle id) {
     Binding b;

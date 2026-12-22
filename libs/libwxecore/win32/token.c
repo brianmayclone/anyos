@@ -485,6 +485,10 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
 
 #ifdef _M_IX86
 #include "../identity.h"
+#else
+DISPATCH_IMPORT int GetUserNameW(u16 *, u32 *);
+DISPATCH_IMPORT int GetComputerNameW(u16 *, u32 *);
+#endif
 
 // Resolve only identities that WXE can establish locally. Reporting a
 // well-known SID's name does not make the caller a member of that group.
@@ -552,7 +556,6 @@ LookupAccountSidW(const u16 *system, const u8 *id, u16 *name, u32 *name_len,
     *use = type;
     return 1;
 }
-#endif
 
 // Binary SID, ACL and security descriptor builders for both Windows ABIs.
 // All data belongs to the caller. These APIs never modify anyOS permissions.

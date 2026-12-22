@@ -199,6 +199,17 @@ static int test_rpc(void) {
         RpcBindingSetAuthInfoW(rpc_binding, L"", 6, 9, NULL, 0) ||
         !rpc_exchange(rpc_binding, 2, 1745) || !rpc_exchange(rpc_binding, 0, 0))
         return 2378;
+    // A named server must be the account that owns local endpoints here.
+    typedef unsigned (__stdcall *AuthEx)(uintptr_t, const uint16_t *, unsigned, unsigned, void *, unsigned,
+                                         const unsigned *);
+    AuthEx auth_ex = GetProcAddress(GetModuleHandleA("Rpcrt4.dll"), "RpcBindingSetAuthInfoExW");
+    unsigned qos[] = {1, 0, 0, 3}, bad_qos[] = {0, 0, 0, 3};
+    if (!auth_ex || auth_ex(rpc_binding, NULL, 6, 10, NULL, 10, qos) ||
+        auth_ex(rpc_binding, NULL, 6, 10, NULL, 0, bad_qos) != 87 ||
+        !auth_ex(rpc_binding, L"unverified", 6, 10, NULL, 0, qos) ||
+        !auth_ex(rpc_binding, L"NT AUTHORITY\\SYSTEMS", 6, 10, NULL, 0, qos) ||
+        !rpc_exchange(rpc_binding, 0, 0))
+        return 2375;
     typedef unsigned (__stdcall *Register3)(RPC_SERVER_INTERFACE *, const void *, void *,
                                            unsigned, unsigned, unsigned, RpcCheck, const void *);
     Register3 register3 = GetProcAddress(GetModuleHandleA("Rpcrt4.dll"), "RpcServerRegisterIf3");
