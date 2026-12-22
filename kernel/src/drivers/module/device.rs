@@ -43,6 +43,8 @@ pub struct Device {
     pub major: u32,
     pub minor: u32,
     pub mode: u32,
+    /// The card behind it, described in /sys.
+    pub pci: Option<services::Pci>,
     id: u32,
     open: Open,
     context: usize,
@@ -64,7 +66,7 @@ impl Device {
 }
 
 pub(super) unsafe extern "C" fn ak_device_new(
-    path: *const c_char, major: u32, minor: u32, mode: u32, open: Open, context: *mut c_void,
+    path: *const c_char, major: u32, minor: u32, mode: u32, pci: *const services::Pci, open: Open, context: *mut c_void,
     ops: &'static Ops,
 ) -> u32 {
     let Ok(path) = CStr::from_ptr(path).to_str() else { return 0 };
@@ -77,7 +79,11 @@ pub(super) unsafe extern "C" fn ak_device_new(
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let path = String::from(path);
-    list.push(Arc::new(Device { path, major, minor, mode, id, open, context: context as usize, ops }));
+    let pci = pci.as_ref().cloned();
+    let device = Arc::new(Device { path, major, minor, mode, pci, id, open, context: context as usize, ops });
+    list.push(device.clone());
+    drop(list);
+    crate::fs::vfs::tmpfs::sysfs::appeared(&device);
     id
 }
 pub(super) extern "C" fn ak_device_free(id: u32) {

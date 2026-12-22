@@ -30,6 +30,8 @@ static inline void raw_unlock(struct raw_lock *l) { __sync_lock_release(&l->take
 /* sync.c */
 void sync_start(void);
 struct thread *thread_new(const char *name);
+/* The card behind a device, NULL for others. */
+const struct ak_pci *pci_function(void *device);
 /* Every call from a program lies between these two. Calls may nest. */
 struct thread *program_enter(void);
 void program_leave(struct thread *own);

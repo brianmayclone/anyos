@@ -309,21 +309,23 @@ pub(super) unsafe extern "C" fn ak_up(s: *const Semaphore) {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Bar {
+pub struct Bar {
     address: u64,
     bytes: u64,
 }
+/// `struct ak_pci`
+#[derive(Clone)]
 #[repr(C)]
-struct Pci {
-    bus: u8,
-    slot: u8,
-    function: u8,
-    revision: u8,
-    vendor: u16,
-    device: u16,
-    subsystem_vendor: u16,
-    subsystem_device: u16,
-    class_code: u32,
+pub struct Pci {
+    pub bus: u8,
+    pub slot: u8,
+    pub function: u8,
+    pub revision: u8,
+    pub vendor: u16,
+    pub device: u16,
+    pub subsystem_vendor: u16,
+    pub subsystem_device: u16,
+    pub class_code: u32,
     bar: [Bar; 6],
 }
 const _: () = assert!(core::mem::size_of::<Pci>() == 112);

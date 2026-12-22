@@ -279,6 +279,10 @@ Abgebildete Seiten füllt der Treiber erst beim Zugriff. Er kann sie jederzeit i
 allen Prozessen zurücknehmen, danach hat kein Prozessor mehr eine alte
 Übersetzung. Signale beenden das Warten im Treiber.
 
+Unter `/sys` stehen Hersteller, Gerät und PCI-Adresse der Karte an den Stellen,
+an denen libdrm sie sucht (`/sys/dev/char/226:128/device`,
+[`sysfs.rs`](../kernel/src/fs/vfs/tmpfs/sysfs.rs)).
+
 ```bash
 python3 tests/drivers/module_boot.py --log build/module.log
 python3 tests/drivers/intel_gpu.py --socket /tmp/gpu.sock --trace build/gpu.trace &
@@ -294,7 +298,7 @@ Nachbildung: Es legt Puffer an, bildet sie ab, lässt 1 MiB kopieren, wartet üb
 einen Zaun, teilt einen Puffer und einen Speicherbereich mit einem Kindprozess
 und beendet ein Kind mitten im Warten. Auf echter Hardware ist das nicht geprüft.
 
-Es fehlen: `/sys`-Einträge für libdrm, `userptr`, Abbildungen geteilter Puffer
+Es fehlen: `userptr`, Abbildungen geteilter Puffer
 über deren eigenen Deskriptor, 32-Bit-Programme sowie Mesa für OpenGL und Vulkan.
 Bei geteilten Puffern meldet `poll` immer Bereitschaft. Der alte Aufruf
 `I915_GEM_MMAP` ist abgeschaltet, Programme nutzen `I915_GEM_MMAP_OFFSET`.

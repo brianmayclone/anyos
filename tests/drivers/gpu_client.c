@@ -28,6 +28,46 @@ static uint32_t *map(uint32_t handle, unsigned kind)
 	return p > 0 ? (uint32_t *)p : NULL;
 }
 
+/* The path below /sys from which libdrm learns what kind of card this is. */
+#define CARD "/sys/dev/char/226:128/device/"
+static int same(const char *a, const char *b, int n)
+{
+	for (int i = 0; i < n; i++) {
+		if (a[i] != b[i])
+			return 0;
+	}
+	return 1;
+}
+static void r_only(const char *path)
+{
+	long r = SYS(open, path, O_RDWR, 0);
+	check("cannot be written", r, r == -13 || r == -30);
+}
+static void describe(void)
+{
+	char text[256];
+	struct stat st;
+	OK("card's directory", SYS(stat, CARD "drm", &st, 0));
+	check("is a directory", st.st_mode, (st.st_mode & 0170000) == 0040000);
+	long n = SYS(readlink, CARD "subsystem", text, sizeof(text));
+	check("subsystem", n, n > 4 && same(text + n - 4, "/pci", 4));
+	int fd = OK("vendor", SYS(open, CARD "vendor", O_RDONLY, 0));
+	n = SYS(read, fd, text, sizeof(text));
+	check("vendor is Intel", n, n == 7 && same(text, "0x8086\n", 7));
+	SYS(close, fd, 0, 0);
+	fd = OK("uevent", SYS(open, CARD "uevent", O_RDONLY, 0));
+	n = SYS(read, fd, text, sizeof(text));
+	int found = 0;
+	for (int i = 0; i + 26 <= n; i++)
+		found |= same(text + i, "PCI_SLOT_NAME=0000:00:02.0", 26);
+	check("address", n, found);
+	SYS(close, fd, 0, 0);
+	r_only(CARD "vendor");
+	fd = OK("directory", SYS(open, "/sys/class/drm", O_RDONLY | O_DIRECTORY, 0));
+	check("both nodes", 0, SYS(getdents64, fd, text, sizeof(text)) >= 4 * 24);
+	SYS(close, fd, 0, 0);
+}
+
 /* Copies 1 MiB as a picture of 256 lines with 1024 pixels. */
 static int copy(uint32_t from, uint32_t to, uint32_t commands)
 {
@@ -86,6 +126,8 @@ __attribute__((force_align_arg_pointer)) void _start(void)
 	struct drm_i915_getparam param = {.param = I915_PARAM_CHIPSET_ID, .value = &id};
 	OK("chip", request(DRM_IOCTL_I915_GETPARAM, &param));
 	say("chip number", id);
+
+	describe();
 
 	/* What must fail, with Linux' numbers. */
 	long r = request(DRM_IOW(0x99, int), &id);

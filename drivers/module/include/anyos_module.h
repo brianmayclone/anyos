@@ -120,9 +120,11 @@ struct ak_file_ops {
 	int (*fault)(void *context, uint64_t offset);
 	void (*unmap)(void *context);
 };
-/* A name below /dev, 0 on failure. open gives a file with one reference. */
+/* A name below /dev, 0 on failure. Below /dev/dri, /sys describes the card, if
+ * given. open gives a file with one reference. */
 uint32_t ak_device_new(const char *path, unsigned major, unsigned minor, unsigned mode,
-    int64_t (*open)(void *context, int flags, void **file), void *context, const struct ak_file_ops *);
+    const struct ak_pci *card, int64_t (*open)(void *context, int flags, void **file), void *context,
+    const struct ak_file_ops *);
 void ak_device_free(uint32_t device);
 /* Descriptors of the calling process. ak_fd_new takes over a reference, also
  * when it fails, and ak_fd_file returns one, NULL for files of others. */

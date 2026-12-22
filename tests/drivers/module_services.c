@@ -261,10 +261,10 @@ static void device_file(void)
 	check(ak_pages_alloc(1, 0, &page[0]) && ak_pages_alloc(1, 0, &page[1]), "pages of the device");
 	fill(0, 1);
 	fill(1, 3);
-	uint32_t other = ak_device_new("/dev/modgone", 240, 1, 0600, file_open, &files, &file_ops);
-	check(other && !ak_device_new("/dev/modgone", 240, 1, 0600, file_open, &files, &file_ops), "names once");
+	uint32_t other = ak_device_new("/dev/modgone", 240, 1, 0600, 0, file_open, &files, &file_ops);
+	check(other && !ak_device_new("/dev/modgone", 240, 1, 0600, 0, file_open, &files, &file_ops), "names once");
 	ak_device_free(other);
-	check(ak_device_new("/dev/modtest", 240, 0, 0600, file_open, &files, &file_ops), "device file");
+	check(ak_device_new("/dev/modtest", 240, 0, 0600, 0, file_open, &files, &file_ops), "device file");
 	check(!ak_process(0) && !ak_interrupted() && !ak_user_present(4096, 4, 0), "no program");
 }
 

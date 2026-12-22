@@ -1,0 +1,12 @@
+diff --git a/drivers/gpu/drm/drm_os_freebsd.c b/drivers/gpu/drm/drm_os_freebsd.c
+index 1a0cca7..e2b5ea7 100644
+--- a/drivers/gpu/drm/drm_os_freebsd.c
++++ b/drivers/gpu/drm/drm_os_freebsd.c
+@@ -139,6 +139,7 @@ drm_dev_alias(struct device *ldev, struct drm_minor *minor, const char *minor_st
+ 	if (cdevp == NULL)
+ 		return (-ENXIO);
+ 	minor->bsd_device = cdevp->cdev;
++	cdevp->cdev->si_drv2 = dev; /* anyOS describes the card in /sys */
+ 
+ 	/*
+ 	 * MAKEDEV_CHECKNAME: make_dev_alias() panics on an existing name.

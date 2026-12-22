@@ -189,6 +189,11 @@ static int set_power(device_t bus, device_t dev, int state)
 	}
 	return 0;
 }
+const struct ak_pci *pci_function(void *device)
+{
+	device_t dev = device;
+	return dev != NULL && dev->class == &classes[2] ? &dev->pci : NULL;
+}
 static int release_msi(device_t bus, device_t dev) { return 0; }
 static int msi_count(device_t bus, device_t dev) { return 1; }
 static int read_ivar(device_t bus, device_t dev, int which, uintptr_t *out)

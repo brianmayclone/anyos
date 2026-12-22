@@ -932,7 +932,14 @@ pub(super) fn linux_readlink_translated(path: &str, buf_ptr: u64, buf_size: u64)
     if socket::unix::metadata(path).is_some() || fifo::metadata(path).is_some() {
         return linux_err(EINVAL);
     }
-    match crate::fs::vfs::readlink(path) {
+    let mut result = crate::fs::vfs::readlink(path);
+    if matches!(result, Err(crate::fs::vfs::FsError::NotADirectory)) {
+        // Volumes in memory do not follow links on the way themselves.
+        if let Ok(direct) = linux_resolve_translated_path(path, false, true) {
+            result = crate::fs::vfs::readlink(&direct);
+        }
+    }
+    match result {
         Ok(target) => linux_copy_readlink_target(&linux_strip_rootfs(&target), buf_ptr, buf_size),
         Err(e) => linux_fs_err(e),
     }

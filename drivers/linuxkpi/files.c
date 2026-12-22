@@ -392,7 +392,8 @@ int make_dev_alias_p(int flags, struct cdev **out, struct cdev *of, const char *
 	/* Everybody may calculate, but only root changes the picture. */
 	unsigned mode = strstr(path, "/renderD") != NULL ? 0666 : 0660;
 	dev_t number = ((struct linux_cdev *)of->si_drv1)->dev;
-	uintptr_t id = ak_device_new(path, major(number), minor(number), mode, do_open, vp, &program_ops);
+	uintptr_t id = ak_device_new(path, major(number), minor(number), mode,
+	    pci_function(of->si_drv2), do_open, vp, &program_ops);
 	if (id == 0) {
 		free(vp, M_TEMP);
 		free(alias, M_TEMP);
