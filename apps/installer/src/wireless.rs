@@ -27,7 +27,8 @@ fn candidates() -> Vec<net::BssInfo> {
     list.sort_by_key(|ap| core::cmp::Reverse(ap.rssi));
     let mut choices = Vec::<net::BssInfo>::new();
     for ap in list {
-        if !(1..=11).contains(&ap.channel)
+        // The driver decides which of the reported channels it may use.
+        if ap.channel == 0
             || !matches!(
                 ap.security,
                 net::WifiSecurity::Wpa2Personal | net::WifiSecurity::Open

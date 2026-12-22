@@ -42,7 +42,7 @@ impl wifi::Radio for Adapter {
     }
     fn join(&self, id: u64, bss: &wifi::BssInfo, credential: &[u8]) -> bool {
         if !bss.security.accepts(credential)
-            || !(1..=11).contains(&bss.channel)
+            || !libwifi::client_channel(bss.channel)
             || !self.supports(bss.security)
         {
             return false;

@@ -97,10 +97,10 @@ pub(super) struct Channels {
     factory_active: u32,
     current_active: u32,
 }
-// Single legacy 2.4 GHz station. Never select indoor-only, DFS or
-// passive-only channels. Per Intel iwl-nvm-parse.c NVM_CHANNEL_*.
+// Never select DFS or passive-only channels. An ordinary client may join an
+// AP on an indoor channel. Per Intel iwl-nvm-parse.c NVM_CHANNEL_*.
 fn active20(ch: u8, flags: u32) -> bool {
-    (1..=11).contains(&ch) && flags & 0x139 == 0x109
+    libwifi::client_channel(ch) && flags & 0x119 == 0x109
 }
 
 impl Channels {
@@ -151,6 +151,13 @@ impl Channels {
             }
         }
         Ok(())
+    }
+
+    fn active(&self, channel: u8) -> bool {
+        CHANNELS
+            .iter()
+            .position(|&(_, ch)| ch == channel)
+            .is_some_and(|i| self.current_active & (1 << i) != 0)
     }
 
     fn allows(&self, channel: u8) -> bool {
@@ -296,7 +303,8 @@ pub(crate) struct Transport<'a> {
     country: Option<[u8; 3]>,
     window: Window,
     missed: u32,
-    delivered: Option<bool>,
+    // Lost and acknowledged frames since the last query.
+    delivered: [u32; 2],
     candidate: Option<Target>,
     advertisement: alloc::vec::Vec<u8>,
     selected: Option<[u8; 6]>,
@@ -332,7 +340,7 @@ impl<'a> Transport<'a> {
             country: None,
             window: Window::Closed,
             missed: 0,
-            delivered: None,
+            delivered: [0; 2],
             candidate: None,
             advertisement: alloc::vec::Vec::new(),
             selected: None,
@@ -362,11 +370,11 @@ impl<'a> Transport<'a> {
         libwifi::Beacon::parse(u16::from_le_bytes([bytes[0], bytes[1]]), &bytes[2..])
     }
     pub(crate) fn active_candidate(&self, channel: u8) -> bool {
-        !self.busy()
+        // Frames in flight do not change what the profile permits.
+        !self.commanding()
             && self.done
             && self.station.is_some()
-            && (1..=11).contains(&channel)
-            && self.channels.current_active & (1 << (channel - 1)) != 0
+            && self.channels.active(channel)
     }
 
     fn recycle(&mut self, bus: &mut impl Bus, index: usize) -> Result<()> {
@@ -522,11 +530,14 @@ impl<'a> Transport<'a> {
     }
 
     pub(crate) fn busy(&self) -> bool {
+        self.commanding() || self.queues.busy()
+    }
+    /// A firmware command or the setup built from several is unfinished.
+    pub(crate) fn commanding(&self) -> bool {
         self.outstanding.is_some()
             || self.scanning
             || self.setup.is_some()
             || self.startup.is_some()
-            || self.queues.busy()
     }
     pub(crate) fn pump(
         &mut self,
@@ -580,7 +591,8 @@ impl<'a> Transport<'a> {
                 let seq = u16::from_le_bytes([header[6], header[7]]);
                 let id_group = (header[4], header[5]);
                 if matches!(id_group, (0x1c, 0 | 1)) && self.bound.is_some() {
-                    self.delivered = Some(self.queues.complete(data)?);
+                    let delivered = self.queues.complete(data)?;
+                    self.delivered[usize::from(delivered)] += 1;
                 } else if seq & 0x8000 != 0 {
                     match id_group {
                         // MCC_CHUB_UPDATE proposes a country. It only takes
@@ -741,9 +753,9 @@ impl<'a> Transport<'a> {
 const REGIONAL: u8 = 2;
 const BINDING: u8 = 6;
 const STATION: u8 = 7;
-const QUEUE_MANAGEMENT: u8 = 10;
-const QUEUE_DATA: u8 = 11;
-const OPENING: u8 = 13;
+const QUEUE_MANAGEMENT: u8 = 11;
+const QUEUE_DATA: u8 = 12;
+const OPENING: u8 = 14;
 
 // A directed selection always requires a fresh *passive* scan. No hidden
 // SSID probes, cross-channel BSS reuse or fallback from protected to open.
@@ -817,6 +829,7 @@ impl Transport<'_> {
             // Enable the firmware thermal cutoff before admitting traffic.
             8 => (4, 4, 0, &[0; 20]),
             9 => (0xa9, 1, 0, &cfg.keepalive),
+            10 => (0x0f, 5, 0, &cfg.rates),
             QUEUE_MANAGEMENT | QUEUE_DATA => {
                 let queue = self
                     .receiver
@@ -828,7 +841,7 @@ impl Transport<'_> {
             }
             // SESSION_PROTECTION v1 for MAC 0: add, CONF_ASSOC, 900 ms. The
             // firmware drops it as soon as the MAC becomes associated.
-            12 => {
+            13 => {
                 let mut request = [0u8; 24];
                 put(&mut request, 4, 1);
                 put(&mut request, 12, 878);
@@ -873,9 +886,13 @@ impl Transport<'_> {
             .mac(self.station.ok_or("Intel WLAN missing MAC")?, Some(aid))?;
         self.submit(bus, 0x28, 1, 0, &cfg)
     }
-    /// Outcome of the last submitted frame, reported once.
-    pub(crate) fn delivered(&mut self) -> Option<bool> {
-        self.delivered.take()
+    /// Lost and acknowledged frames since the previous call.
+    pub(crate) fn delivered(&mut self) -> [u32; 2] {
+        core::mem::take(&mut self.delivered)
+    }
+    /// Another data packet fits next to those in flight.
+    pub(crate) fn room(&self) -> bool {
+        self.associated && !self.commanding() && self.queues.room()
     }
     /// Reason why a bound station can no longer use its link. An associated
     /// MAC does not forward beacons, the firmware counts missing ones.
@@ -889,8 +906,7 @@ impl Transport<'_> {
         if self.missed > MISSED_LIMIT {
             return Some("Intel WLAN beacons lost");
         }
-        (self.channels.current_active & (1 << (channel - 1)) == 0)
-            .then_some("Intel WLAN channel no longer permitted")
+        (!self.channels.active(channel)).then_some("Intel WLAN channel no longer permitted")
     }
     pub(crate) fn transmit(&mut self, bus: &mut impl Bus, mpdu: &[u8]) -> Result<()> {
         let channel = self.bound.ok_or("Intel WLAN unbound")?;

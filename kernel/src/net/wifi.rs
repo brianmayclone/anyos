@@ -454,6 +454,7 @@ pub fn build_assoc_request(
     our_mac: &[u8; 6],
     ssid: &[u8],
     security_ies: &[u8],
+    channel: u8,
     seq: u16,
 ) -> Option<Vec<u8>> {
     let ssid_len = ssid.len();
@@ -472,10 +473,14 @@ pub fn build_assoc_request(
     let seq_ctrl = (seq << 4) & 0xFFF0;
     frame.extend_from_slice(&seq_ctrl.to_le_bytes());
 
-    // Capability Information: ESS(bit0) | Privacy(bit4) | ShortPreamble(bit5) | ShortSlotTime(bit10)
-    // = 0x0431
-    frame.push(if security_ies.is_empty() { 0x21 } else { 0x31 });
-    frame.push(0x04);
+    // Capability Information: ESS(bit0) | Privacy(bit4), and in 2.4 GHz
+    // also ShortPreamble(bit5) | ShortSlotTime(bit10)
+    let ofdm_only = channel > 14;
+    let mut caps = if security_ies.is_empty() { 1u16 } else { 0x11 };
+    if !ofdm_only {
+        caps |= 0x0420;
+    }
+    frame.extend_from_slice(&caps.to_le_bytes());
 
     // Listen Interval: 10 TBTT
     frame.push(0x0A);
@@ -486,15 +491,12 @@ pub fn build_assoc_request(
     frame.push(ssid_len as u8); // Length
     frame.extend_from_slice(ssid);
 
-    // Supported Rates (same as probe request)
-    frame.push(0x01); // Element ID
-    frame.push(0x08); // Length = 8
-    frame.extend_from_slice(&[0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24]);
-
-    // Extended Supported Rates (54 Mbps, etc.)
-    frame.push(0x32); // Element ID: Extended Supported Rates
-    frame.push(0x04); // Length = 4
-    frame.extend_from_slice(&[0x30, 0x48, 0x60, 0x6C]); // 24, 36, 48, 54 Mbps
+    // 5 GHz has no CCK rates, an AP may reject a request that lists them.
+    frame.extend_from_slice(if ofdm_only {
+        &[1, 8, 0x8c, 18, 0x98, 36, 0xb0, 72, 96, 108][..]
+    } else {
+        &[1, 8, 0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36, 50, 4, 48, 72, 96, 108]
+    });
 
     frame.extend_from_slice(security_ies);
     Some(frame)
@@ -541,7 +543,7 @@ pub(crate) mod open_station {
                 || bss.bssid[0] & 1 != 0
                 || bss.security != WifiSecurity::Open
                 || !(1..=32).contains(&bss.ssid_len)
-                || !(1..=11).contains(&bss.channel)
+                || !libwifi::client_channel(bss.channel)
             {
                 return None;
             }
@@ -594,6 +596,7 @@ pub(crate) mod open_station {
                         &self.mac,
                         &self.bss.ssid[..self.bss.ssid_len],
                         &[],
+                        self.bss.channel,
                         seq,
                     );
                     if let Some(request) = request {

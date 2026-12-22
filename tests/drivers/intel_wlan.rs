@@ -1,6 +1,15 @@
 //! Offline PCI configuration, identity and transport preflight. No hardware I/O.
 extern crate alloc;
 extern crate self as libwifi;
+// Same rule as libs/libwifi/src/lib.rs, compared by a test below.
+pub fn client_channel(channel: u8) -> bool {
+    matches!(channel, 1..=13 | 36 | 40 | 44 | 48 | 149 | 153 | 157 | 161 | 165)
+}
+#[test]
+fn channel_rule_matches_the_library() {
+    let library = include_str!("../../libs/libwifi/src/lib.rs");
+    assert!(library.contains("matches!(channel, 1..=13 | 36 | 40 | 44 | 48 | 149 | 153 | 157 | 161 | 165)"));
+}
 pub const SCAN_LIMIT: usize = 128;
 mod sync {
     pub mod spinlock {

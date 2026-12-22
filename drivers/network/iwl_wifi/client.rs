@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! QuZ-HR API 77 managed station, 2.4 GHz legacy 20 MHz only.
+//! API 77 managed station, 2.4 and 5 GHz, legacy rates in 20 MHz.
 //! Layout references: Intel iwlwifi Linux v6.8 fw/api/{power,phy-ctxt,
 //! datapath,mac,binding,sta,txq,tx}.h. No use of monitor-mode commands.
 use super::{Info, Result};
@@ -22,6 +22,8 @@ pub(in super::super) struct Target {
     tsf: u64,
     gp2: u32,
     rates: u16,
+    /// Every rate the AP receives, basic or not.
+    supported: u16,
     pub(super) tx_rate: u32,
     caps: u16,
 }
@@ -36,7 +38,7 @@ impl Target {
             || frame[10..16] != frame[16..22]
             || frame[10] & 1 != 0
             || frame[10..16] == [0; 6]
-            || !(1..=11).contains(&channel)
+            || !libwifi::client_channel(channel)
         {
             return None;
         }
@@ -58,6 +60,7 @@ impl Target {
         let mut tim = None;
         let mut supported = false;
         let mut rates = 0u16;
+        let mut all = 0u16;
         const LEGACY: [u8; 12] = [2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108];
         while !ies.is_empty() {
             let item = ies.get(2..2 + usize::from(*ies.get(1)?))?;
@@ -76,9 +79,13 @@ impl Target {
                         supported = true;
                     }
                     for &r in item {
+                        // Membership selectors such as "HT only" are no rates.
+                        // A required one keeps a legacy station out.
+                        let index = LEGACY.iter().position(|&rate| rate == r & 127);
                         if r & 128 != 0 {
-                            rates |= 1 << LEGACY.iter().position(|&rate| rate == r & 127)?;
+                            rates |= 1 << index?;
                         }
+                        all |= index.map_or(0, |i| 1 << i);
                     }
                 }
                 37 | 60 => return None, // channel switch pending
@@ -88,6 +95,10 @@ impl Target {
             ies = &ies[item.len() + 2..];
         }
         let (count, period) = tim?;
+        if channel > 14 {
+            all &= !15;
+        }
+        rates &= all;
         if !supported || rates == 0 {
             return None;
         }
@@ -114,6 +125,7 @@ impl Target {
             tsf: u64::from_le_bytes(frame[24..32].try_into().ok()?),
             gp2,
             rates,
+            supported: all,
             tx_rate,
             caps,
         })
@@ -140,7 +152,16 @@ impl Target {
         le32(&mut b, 8, 5); // infrastructure station
         b[16..22].copy_from_slice(&local);
         b[24..30].copy_from_slice(&self.peer);
-        le32(&mut b, 32, u32::from(self.rates & 15));
+        // Acknowledgement rates: every mandatory rate below the lowest basic
+        // one has to be available as well.
+        let cck = u32::from(self.rates & 15);
+        let below = match cck.trailing_zeros() {
+            0 | 1 => 1,
+            2 => 3,
+            3 => 7,
+            _ => 15,
+        };
+        le32(&mut b, 32, cck | below);
         let ofdm = u32::from(self.rates >> 4);
         let mandatory = match ofdm.trailing_zeros() {
             0..=2 => 1,
@@ -199,6 +220,7 @@ pub(super) struct Config {
     pub power: Option<([u8; 112], usize)>,
     pub regional: Option<([u8; 104], usize)>,
     pub keepalive: [u8; 40],
+    pub rates: [u8; 28],
     pub phy: [u8; 32],
     pub rlc: [u8; 32],
     pub mac: [u8; 148],
@@ -216,6 +238,7 @@ impl Config {
             power: None,
             regional: None,
             keepalive: [0; 40],
+            rates: [0; 28],
             phy: [0; 32],
             rlc: [0; 32],
             mac: bss.mac(local, None)?,
@@ -257,10 +280,14 @@ impl Config {
         // MAC_PM_POWER_TABLE v1, MAC 0, power save off. The firmware uses
         // the keep-alive period even for a constantly awake station.
         cmd.keepalive[6] = 25;
+        // TLC_MNG_CONFIG v4: the firmware picks data rates among the legacy
+        // rates of the AP. Station 0, 20 MHz, all valid transmit chains.
+        cmd.rates[6] = info.tx as u8;
+        cmd.rates[10..12].copy_from_slice(&bss.supported.to_le_bytes());
         // PHY_CONTEXT v4 uses a separate DATA_PATH RLC_CONFIG v2.
         le32(&mut cmd.phy, 4, 1);
         le32(&mut cmd.phy, 8, u32::from(bss.channel));
-        cmd.phy[12] = 1;
+        cmd.phy[12] = u8::from(bss.channel <= 14); // PHY_BAND_24 or PHY_BAND_5
         let chains = info.rx.count_ones();
         le32(&mut cmd.rlc, 4, info.rx << 1 | chains << 10 | chains << 12);
         // Binding 0 connects MAC 0 and PHY 0. No second MAC or LMAC.

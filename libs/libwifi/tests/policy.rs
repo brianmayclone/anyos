@@ -267,6 +267,7 @@ mod station {
                 ccmp: true,
                 pmf: true,
                 tkip: true,
+                ofdm_only: false,
             },
             beacon,
         }

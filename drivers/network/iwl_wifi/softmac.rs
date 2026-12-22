@@ -100,7 +100,10 @@ impl Session {
                     peer: bss.bssid,
                     ssid: &bss.ssid[..bss.ssid_len],
                     beacon: advert,
-                    radio: Capabilities::default(),
+                    radio: Capabilities {
+                        ofdm_only: bss.channel > 14,
+                        ..Default::default()
+                    },
                 };
                 let worker =
                     Worker::start(target, credential, source, id, now, &mut pending).ok()?;
@@ -113,6 +116,10 @@ impl Session {
 
     pub(super) fn next(&mut self) -> Option<Event> {
         self.pending.queue.pop_front()
+    }
+    /// A handshake or management step waits for the radio.
+    pub(super) fn waiting(&self) -> bool {
+        !self.pending.queue.is_empty()
     }
     pub(super) fn tick(&mut self, now: u64) -> bool {
         if let Client::Protected(worker) = &mut self.client {

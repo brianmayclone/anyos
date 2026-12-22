@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! WPA2 SoftMAC station worker. One owner serializes events on one tuned
-//! 2.4 GHz infrastructure channel. No host firmware or OS networking calls.
+//! infrastructure channel. No host firmware or OS networking calls.
 use super::{Error, Prepared, Station, Target};
 use alloc::vec::Vec;
 use wpa_core::{Action, AssociationId, NonceSource, Submission};
@@ -15,6 +15,15 @@ pub trait Radio {
     fn associated(&mut self, generation: u64, aid: u16) -> bool;
     fn authorize(&mut self, generation: u64) -> bool;
     fn close(&mut self, generation: u64);
+}
+
+/// Supported rate elements of an association request.
+pub fn rates(ofdm_only: bool) -> &'static [u8] {
+    if ofdm_only {
+        &[1, 8, 0x8c, 18, 0x98, 36, 0xb0, 72, 96, 108]
+    } else {
+        &[1, 8, 0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36, 50, 4, 48, 72, 96, 108]
+    }
 }
 
 enum Phase {
@@ -34,6 +43,7 @@ pub struct Worker<R> {
     generation: u64,
     sequence: u16,
     started: u64,
+    ofdm_only: bool,
 }
 
 impl<R: NonceSource> Worker<R> {
@@ -47,6 +57,7 @@ impl<R: NonceSource> Worker<R> {
         now: u64,
         radio: &mut impl Radio,
     ) -> Result<Self, Error> {
+        let ofdm_only = target.radio.ofdm_only;
         let prepared = target.software_wpa2(credential, || true)?;
         let mut worker = Self {
             station: Station::new(source)?,
@@ -57,6 +68,7 @@ impl<R: NonceSource> Worker<R> {
             generation,
             sequence: 0,
             started: now,
+            ofdm_only,
         };
         let mut frame = worker.header(0xb0, 0);
         frame.extend_from_slice(&[0, 0, 1, 0, 0, 0]);
@@ -190,11 +202,12 @@ impl<R: NonceSource> Worker<R> {
                         return Err(self.close(radio));
                     }
                     let mut frame = self.header(0, 0);
-                    frame.extend_from_slice(&[0x31, 4, 10, 0, 0, self.ssid.len() as u8]);
+                    // Short preamble and short slot time belong to 2.4 GHz.
+                    let caps: [u8; 2] = if self.ofdm_only { [0x11, 0] } else { [0x31, 4] };
+                    frame.extend_from_slice(&caps);
+                    frame.extend_from_slice(&[10, 0, 0, self.ssid.len() as u8]);
                     frame.extend_from_slice(&self.ssid);
-                    frame.extend_from_slice(&[
-                        1, 8, 0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36, 50, 4, 48, 72, 96, 108,
-                    ]);
+                    frame.extend_from_slice(rates(self.ofdm_only));
                     let Phase::Authenticating(attempt) =
                         core::mem::replace(&mut self.phase, Phase::Closed)
                     else {

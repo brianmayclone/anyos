@@ -6,10 +6,12 @@
 use super::{scan::owned, Block, Bus, Result, CLOCK, GP, RF_ON, SLEEP};
 use core::sync::atomic::{fence, Ordering};
 
-// Two queue rings, two byte-count tables and a single staging page.
-// A second packet cannot be submitted until the first is reclaimed.
+// Two queue rings, two byte-count tables and a staging area with a fixed
+// slot per frame in flight.
+const STAGE: usize = 2048;
+const IN_FLIGHT: u16 = 32;
 pub(super) fn pages(gen3: bool) -> [usize; 5] {
-    [if gen3 { 8 } else { 1 }, 16, 1, 1, 1]
+    [if gen3 { 8 } else { 1 }, 16, 1, 1, STAGE * IN_FLIGHT as usize / 4096]
 }
 
 struct Region {
@@ -79,6 +81,8 @@ pub(super) struct Queues {
     id: [u16; 2],
     producer: [u16; 2],
     gen3: bool,
+    consumer: [u16; 2],
+    // Queue of all frames in flight. Management and data never overlap.
     pending: Option<usize>,
 }
 impl Queues {
@@ -95,11 +99,29 @@ impl Queues {
         }
         self.id[i] = short(reply, 0);
         self.producer[i] = short(reply, 4);
+        self.consumer[i] = self.producer[i];
         self.gen3 = gen3;
         Ok(())
     }
     pub(super) fn busy(&self) -> bool {
         self.pending.is_some()
+    }
+    fn mask(&self) -> u16 {
+        // The older scheduler counts modulo 256.
+        if self.gen3 {
+            u16::MAX
+        } else {
+            255
+        }
+    }
+    fn in_flight(&self, i: usize) -> u16 {
+        self.producer[i].wrapping_sub(self.consumer[i]) & self.mask()
+    }
+    pub(super) fn room(&self) -> bool {
+        match self.pending {
+            None => true,
+            Some(i) => i == 1 && self.in_flight(1) < IN_FLIGHT,
+        }
     }
 
     // One non-aggregated TX response v7, followed by scheduler SSN. The
@@ -107,16 +129,19 @@ impl Queues {
     // a lost packet is ordinary radio weather, not a firmware failure.
     pub(super) fn complete(&mut self, reply: &[u8]) -> Result<bool> {
         let i = self.pending.ok_or("Intel WLAN unsolicited TX completion")?;
-        if reply.len() != 48
-            || reply[0] != 1
-            || short(reply, 36) != self.id[i]
-            || !self.gen3 && reply[44] != self.producer[i] as u8
-            || self.gen3 && short(reply, 44) != self.producer[i]
-        {
+        if reply.len() != 48 || reply[0] != 1 || short(reply, 36) != self.id[i] {
+            return Err("Intel WLAN mismatched TX completion");
+        }
+        // Every frame is answered in order, so exactly one becomes free.
+        let next = self.consumer[i].wrapping_add(1) & self.mask();
+        if short(reply, 44) & self.mask() != next {
             return Err("Intel WLAN mismatched TX completion");
         }
         fence(Ordering::Acquire);
-        self.pending = None;
+        self.consumer[i] = next;
+        if self.in_flight(i) == 0 {
+            self.pending = None;
+        }
         // TX_STATUS_SUCCESS or TX_STATUS_DIRECT_DONE
         Ok(matches!(reply[40], 1 | 2))
     }
@@ -131,7 +156,7 @@ impl Queues {
         target: &super::client::Target,
         frame: &[u8],
     ) -> Result<()> {
-        if self.busy() || !(25..=1548).contains(&frame.len()) || !matches!(chain, 1 | 2) {
+        if !(25..=1548).contains(&frame.len()) || !matches!(chain, 1 | 2) {
             return Err("Intel WLAN invalid TX submission");
         }
         let i = match (frame[0], frame[1]) {
@@ -139,6 +164,9 @@ impl Queues {
             (8, 1 | 0x41) => 1,      // associated non-QoS ToDS
             _ => return Err("Intel WLAN unsupported station frame"),
         };
+        if self.pending.is_some() && (i == 0 || !self.room()) {
+            return Err("Intel WLAN transmit queue full");
+        }
         let queue = self.id[i];
         if queue == 0 {
             return Err("Intel WLAN no TX queue");
@@ -147,7 +175,16 @@ impl Queues {
         // Version 10 swaps flags and offload field and adds eight reserved
         // bytes before the MAC header. Both keep the rate at offset 20.
         let mut command = [0u8; 56];
-        let flags = if i == 0 { 7 } else { 3 }; // explicit basic rate, no device key
+        // Encryption happens in the host. Management and key exchange use the
+        // lowest basic rate, the firmware selects the rate for other data.
+        let exchange = i == 1
+            && frame[1] & 0x40 == 0
+            && target.security != libwifi::WifiSecurity::Open;
+        let (flags, rate) = match (i, exchange) {
+            (0, _) => (7, (chain << 14) | target.tx_rate),
+            (_, true) => (3, (chain << 14) | target.tx_rate),
+            _ => (2, 0),
+        };
         let mac_words = 12; // MAC header, 16-bit words
         let header = if mem.gen3 { 32 } else { 24 };
         let total = header + 24;
@@ -160,12 +197,13 @@ impl Queues {
             command[7] = mac_words;
             command[8] = flags;
         }
-        command[20..24].copy_from_slice(&((chain << 14) | target.tx_rate).to_le_bytes());
+        command[20..24].copy_from_slice(&rate.to_le_bytes());
         command[header..total].copy_from_slice(&frame[..24]);
 
         let mut tfd = [0; 256];
         tfd[0] = 3;
-        let base = mem.packet.address;
+        let stage = usize::from(self.producer[i] % IN_FLIGHT) * STAGE;
+        let base = mem.packet.address + stage as u64;
         for (j, (size, addr)) in [(20, base), (total - 20, base + 64), (frame.len() - 24, base + 128)]
             .into_iter()
             .enumerate()
@@ -187,7 +225,7 @@ impl Queues {
         // Pages belong to the same pinned boot context as the command ring.
         // Slot mask and fixed region lengths bound every pointer below.
         unsafe {
-            let p = mem.packet.ptr;
+            let p = mem.packet.ptr.add(stage);
             core::ptr::copy_nonoverlapping(command.as_ptr(), p, 20);
             core::ptr::copy_nonoverlapping(command.as_ptr().add(20), p.add(64), total - 20);
             core::ptr::copy_nonoverlapping(frame.as_ptr().add(24), p.add(128), frame.len() - 24);
@@ -207,8 +245,7 @@ impl Queues {
             return Err("Intel WLAN radio unavailable before TX doorbell");
         }
         owned(bus)?;
-        // The older scheduler counts modulo 256.
-        self.producer[i] = self.producer[i].wrapping_add(1) & if mem.gen3 { u16::MAX } else { 255 };
+        self.producer[i] = self.producer[i].wrapping_add(1) & self.mask();
         self.pending = Some(i);
         bus.write(
             0x460,

@@ -35,8 +35,8 @@ applies to the current boot.
 
 On the welcome screen, wait for the diagnostics. An AX200, AX210, AX211 or an
 AX201 on a listed board that passes the firmware and board
-checks can enable the Wi-Fi button. Choose a visible 2.4 GHz
-network on channels 1 through 11. The dialog offers WPA2-Personal
+checks can enable the Wi-Fi button. Choose a visible network
+on a supported 2.4 or 5 GHz channel. The dialog offers WPA2-Personal
 and open networks and does not save a profile. Open networks have
 no link encryption. Use Scan again if the initial list is empty.
 No disk installation is needed for this test.
@@ -74,6 +74,14 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
   to the end marker.
 - Transmit queues are created with SCD_QUEUE_CONFIG v3, the version listed by
   the packaged images.
+- The station joins channels 1 to 13, 36 to 48 and 149 to 165 when the
+  current profile marks them active. Channels with radar detection stay
+  out until the driver follows channel switches of the access point.
+- TLC_MNG_CONFIG hands the legacy rates of the access point to the firmware,
+  which selects up to 54 Mbit/s for data. Management and key exchange use
+  the lowest basic rate. Up to 32 data frames are in flight.
+- 802.11n and newer rates, aggregation, WPA3 and protected management
+  frames are not implemented.
 - SESSION_PROTECTION reserves 900 ms on the channel of the access point.
   Authentication starts only after the firmware reports that the window
   is open.

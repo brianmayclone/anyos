@@ -1515,7 +1515,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–11, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -1538,7 +1538,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX201: firmware start, scan, channels 1–11, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -1561,7 +1561,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–11, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -1588,7 +1588,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–11, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",

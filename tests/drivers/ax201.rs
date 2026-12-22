@@ -762,7 +762,7 @@ fn station_candidate_follows_active_flags_and_confirms_proposed_country() {
         rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
         // Country name, source and factory bitmap do not matter, only the
         // current channel flags and a known station address do.
-        let usable = !matches!(case, 2 | 6..=8);
+        let usable = !matches!(case, 2 | 6 | 7);
         if case == 9 {
             assert_eq!(&bus.command(&rx, 0xc8, 28)[..4], &[0, 0, 0, 0]);
             assert!(!rings.active_candidate(6));
@@ -770,7 +770,8 @@ fn station_candidate_follows_active_flags_and_confirms_proposed_country() {
             rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
         }
         assert_eq!(rings.active_candidate(6), usable);
-        for ch in [0, 1, 12, 36, 255] {
+        assert_eq!((rings.active_candidate(12), rings.active_candidate(36)), (usable, usable));
+        for ch in [0, 1, 13, 14, 40, 52, 255] {
             assert!(!rings.active_candidate(ch))
         }
         // A beacon taught the firmware its location. The host confirms
@@ -963,7 +964,7 @@ fn station_uses_bss_basic_rate_in_tx_v9() {
 }
 
 fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::Range<usize>) {
-    run_station_on(0x351, None, rates, extended, expected, cases)
+    run_station_on(0x351, None, 6, rates, extended, expected, cases)
 }
 
 #[test]
@@ -974,20 +975,22 @@ fn gen3_station_uses_newer_descriptors_and_commands() {
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
         let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
         let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
-        run_station_on(revision, extra, &[130], &[], 0, 0..24);
-        run_station_on(revision, extra, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1);
+        run_station_on(revision, extra, 6, &[130], &[], 0, 0..24);
+        run_station_on(revision, extra, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1);
     }
 }
 
 fn run_station_on(
     revision: u32,
     extra: Option<(&[u8], &[u8])>,
+    channel: u8,
     rates: &[u8],
     extended: &[u8],
     expected: u32,
     cases: core::ops::Range<usize>,
 ) {
     let gen3 = extra.is_some();
+    let five = channel > 14;
     use libwifi::WifiSecurity;
     for case in cases {
         let live = Cell::new(0);
@@ -1012,6 +1015,10 @@ fn run_station_on(
         prefix[24] = 51;
         ctx.quz.as_mut().unwrap().channels = scan::Channels::nvm(&prefix, |_| 0x109);
         let rx = ctx.receiver().unwrap();
+        let staged = ctx.pins[DATA + POSTED + 5].data.as_ptr();
+        let rate = |slot: usize| unsafe {
+            staged.add(slot * 2048 + 64).cast::<u32>().read_unaligned()
+        };
         let mut bus = Scanner::default();
         let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
         let local = [2, 0, 0, 0, 0, 1];
@@ -1022,13 +1029,14 @@ fn run_station_on(
         profile[16] = 51;
         profile[12] = 2;
         profile[4..6].copy_from_slice(b"ED");
-        profile[40..44].copy_from_slice(&0x109u32.to_le_bytes());
+        let flags = 20 + 4 * if five { 14 } else { 5 };
+        profile[flags..flags + 4].copy_from_slice(&0x109u32.to_le_bytes());
         bus.ack(&rx, 0xc8, &profile);
         rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
         bus.ack(&rx, 13, &[]);
         let mut mpdu = vec![0u8; 48 + 36];
         mpdu[12] = 3;
-        mpdu[34] = 6;
+        mpdu[34] = channel;
         mpdu[36..40].copy_from_slice(&(u32::MAX - 1000).to_le_bytes());
         mpdu[48] = 0x80;
         mpdu[52..58].fill(255);
@@ -1038,7 +1046,7 @@ fn run_station_on(
         mpdu[82] = if case == 1 { 17 } else { 1 };
         mpdu.extend_from_slice(&[0, 2, b'a', b'p', 1, rates.len() as u8]);
         mpdu.extend_from_slice(rates);
-        mpdu.extend_from_slice(&[3, 1, 6, 5, 4, 1, 2, 0, 0]);
+        mpdu.extend_from_slice(&[3, 1, channel, 5, 4, 1, 2, 0, 0]);
         if !extended.is_empty() {
             mpdu.extend_from_slice(&[50, extended.len() as u8]);
             mpdu.extend_from_slice(extended);
@@ -1047,7 +1055,7 @@ fn run_station_on(
             for invalid in [2, 0xff] {
                 let mut bad = mpdu[48..].to_vec();
                 bad[42] = invalid;
-                assert!(client::Target::parse(&bad, 6, 0).is_none());
+                assert!(client::Target::parse(&bad, channel, 0).is_none());
             }
         }
         mpdu[0] = (mpdu.len() - 48) as u8;
@@ -1064,7 +1072,7 @@ fn run_station_on(
             channels: 51,
         };
         assert_eq!(rings.advertisement().unwrap().ssid, Some(b"ap".as_slice()));
-        assert!(!rings.selected_profile(peer, 6, b"ap", WifiSecurity::Wpa2Personal));
+        assert!(!rings.selected_profile(peer, channel, b"ap", WifiSecurity::Wpa2Personal));
         let result = rings.prepare_station(
             &mut bus,
             info,
@@ -1074,7 +1082,7 @@ fn run_station_on(
                 board()
             },
             peer,
-            6,
+            channel,
             if case == 3 { b"xx" } else { b"ap" },
             WifiSecurity::Open,
         );
@@ -1095,6 +1103,7 @@ fn run_station_on(
             (0x18, 48, 1, 0),
             (4, 20, 4, 0),
             (0xa9, 40, 1, 0),
+            (0x0f, 28, 5, 0),
             (0x17, 36, 5, 0),
             (0x17, 36, 5, 0),
             (5, 24, 3, 0),
@@ -1125,7 +1134,7 @@ fn run_station_on(
                         assert_eq!(&bytes[64..], &[66, 0, 67, 68, 1, 0, 0, 0]);
                     }
                 }
-                3 => assert_eq!(&bytes[8..13], &[6, 0, 0, 0, 1]),
+                3 => assert_eq!(&bytes[8..13], &[channel, 0, 0, 0, u8::from(!five)]),
                 4 => assert_eq!(&bytes[4..6], &[6, 40]),
                 5 => {
                     assert_eq!(&bytes[16..22], &local);
@@ -1137,15 +1146,24 @@ fn run_station_on(
                 7 => assert_eq!(&bytes[8..14], &peer),
                 8 => assert_eq!(bytes, [0; 20]),
                 9 => assert_eq!(&bytes[4..8], &[0, 0, 25, 0]),
-                10 | 11 => {
-                    let management = i == 10;
+                10 => {
+                    assert_eq!(&bytes[..10], &[0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+                    let all = u16::from_le_bytes([bytes[10], bytes[11]]);
+                    if rates == [130] {
+                        assert_eq!(all, 1);
+                    }
+                    // No CCK rate is ever offered in 5 GHz.
+                    assert!(all != 0 && (!five || all & 15 == 0) && bytes[12..].iter().all(|&b| b == 0));
+                }
+                11 | 12 => {
+                    let management = i == 11;
                     assert_eq!(&bytes[..8], &[0, 0, 0, 0, 1, 0, 0, 0]);
                     assert_eq!(bytes[8], if management { 15 } else { 0 });
                     let small = if gen3 { 4 } else { 1 };
                     assert_eq!(bytes[16], if management { small } else { 5 });
                     assert_eq!(&bytes[9..16], &[0; 7]);
                 }
-                12 => {
+                13 => {
                     assert_eq!(bytes[..16], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 110, 3, 0, 0])
                 }
                 _ => unreachable!(),
@@ -1163,9 +1181,9 @@ fn run_station_on(
                 u8::from(matches!(i, 2 | 7))
             };
             let index = bus.write;
-            let response = if matches!(i, 10 | 11) {
+            let response = if matches!(i, 11 | 12) {
                 // Start right before the write pointer wraps.
-                vec![i as u8 - 2, 0, 1, 0, 255, if gen3 { 255 } else { 0 }, 0, 0]
+                vec![i as u8 - 3, 0, 1, 0, 255, if gen3 { 255 } else { 0 }, 0, 0]
             } else {
                 vec![status, 0, 0, 0]
             };
@@ -1227,7 +1245,7 @@ fn run_station_on(
                     bssid: peer,
                     ssid,
                     ssid_len: 2,
-                    channel: 6,
+                    channel,
                     rssi: -41,
                     security: WifiSecurity::Open,
                 },
@@ -1249,6 +1267,8 @@ fn run_station_on(
             assert!(rings.busy());
             assert!(rings.transmit(&mut bus, &auth).is_err());
             assert_eq!(bus.txwrite, Some(8 << 16));
+            // Management keeps the lowest basic rate on one antenna.
+            assert_eq!(rate(31), expected | (1 << 14));
             let mut ack = [0u8; 48];
             ack[0] = 1;
             ack[36] = 8;
@@ -1273,8 +1293,8 @@ fn run_station_on(
             }
             result.unwrap();
             // A frame lost on the air leaves the queue usable for a retry.
-            assert_eq!(rings.delivered(), Some(case != 22));
-            assert_eq!(rings.delivered(), None);
+            assert_eq!(rings.delivered(), if case == 22 { [1, 0] } else { [0, 1] });
+            assert_eq!(rings.delivered(), [0, 0]);
             if case == 22 {
                 rings.transmit(&mut bus, &auth).unwrap();
                 assert_eq!(bus.txwrite, Some((8 << 16) | 1));
@@ -1282,14 +1302,14 @@ fn run_station_on(
                 ack[44] = 1;
                 bus.reply(&rx, 0x1c, 0, 0x8000, &ack);
                 rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
-                assert_eq!(rings.delivered(), Some(true));
+                assert_eq!(rings.delivered(), [0, 1]);
                 continue;
             }
             ack[40] = 1;
             let mut response = [0u8; 48 + 30];
             response[0] = 30;
             response[12] = 3;
-            response[34] = 6;
+            response[34] = channel;
             response[48] = 0xb0;
             response[52..58].copy_from_slice(&local);
             response[58..64].copy_from_slice(&peer);
@@ -1388,10 +1408,29 @@ fn run_station_on(
                 bus.reply(&rx, 0x1c, 1, 0x8000, &ack);
                 rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
             }
+            // Several data frames may be on their way, but never management
+            // next to them, and completions have to arrive in order.
+            assert!(rings.room());
+            for _ in 0..32 {
+                assert!(rings.room());
+                rings.transmit(&mut bus, &data).unwrap();
+            }
+            assert!(!rings.room() && rings.busy() && !rings.commanding());
+            assert!(rings.transmit(&mut bus, &data).is_err());
+            let _ = rings.delivered();
+            for i in 300..332u32 {
+                let index = if gen3 { i } else { i & 255 };
+                ack[44..46].copy_from_slice(&(index as u16).to_le_bytes());
+                ack[40] = if i == 310 { 0x83 } else { 1 };
+                bus.reply(&rx, 0x1c, 1, 0x8000, &ack);
+            }
+            rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+            assert_eq!(rings.delivered(), [1, 31]);
+            assert!(!rings.busy());
             let mut down = [0u8; 112];
             down[0] = 64;
             down[12] = 3;
-            down[34] = 6;
+            down[34] = channel;
             down[48..].copy_from_slice(&data);
             down[49] = 2;
             down[52..58].copy_from_slice(&local);
@@ -1418,12 +1457,14 @@ fn run_station_on(
             assert_eq!(&pins[3].data[..2], &[if gen3 { 64 } else { 16 }, 0]);
             let header = if gen3 { 32 } else { 24 };
             assert_eq!(pins[1].data[12], header + 4);
-            assert_eq!(pins[4].data[if gen3 { 9 } else { 7 }], 12);
-            assert_eq!(pins[4].data[if gen3 { 6 } else { 8 }], 3);
+            let stage = &pins[4].data[331 % 32 * 2048..];
+            assert_eq!(stage[if gen3 { 9 } else { 7 }], 12);
+            // The firmware picks the rate, the host has encrypted.
+            assert_eq!(stage[if gen3 { 6 } else { 8 }], 2);
+            assert_eq!(&stage[64..68], &[0; 4]);
             let mac = 64 + usize::from(header) - 20;
-            assert_eq!(&pins[4].data[mac..mac + 24], &data[..24]);
-            assert_eq!(&pins[4].data[64..68], &(expected | (1 << 14)).to_le_bytes());
-            assert_eq!(&pins[4].data[128..168], &data[24..]);
+            assert_eq!(&stage[mac..mac + 24], &data[..24]);
+            assert_eq!(&stage[128..168], &data[24..]);
             assert_eq!(&pins[1].data[..4], &[3, 0, 20, 0]);
         }
     }

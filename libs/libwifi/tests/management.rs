@@ -517,15 +517,20 @@ fn association_limits_apply_to_the_raw_ssid_and_negotiated_elements() {
         .unwrap()
         .rsn
         .unwrap();
-    let frame = wifi::build_assoc_request(&AP, &station, &[b'a'; 32], ies, 0).unwrap();
+    let frame = wifi::build_assoc_request(&AP, &station, &[b'a'; 32], ies, 6, 0).unwrap();
     assert!(frame.ends_with(ies));
     assert_eq!(frame[24] & 0x10, 0x10);
-    let open = wifi::build_assoc_request(&AP, &station, NAME, &[], 0).unwrap();
+    let five = wifi::build_assoc_request(&AP, &station, NAME, &[], 36, 0).unwrap();
+    assert_eq!(five[24..26], [1, 0]); // neither short slot nor preamble
+    let rates = five.windows(2).position(|w| w == [1, 8]).unwrap();
+    assert_eq!(five[rates + 2..rates + 10], [0x8c, 18, 0x98, 36, 0xb0, 72, 96, 108]);
+    assert_eq!(five.len(), rates + 10);
+    let open = wifi::build_assoc_request(&AP, &station, NAME, &[], 6, 0).unwrap();
     assert_eq!(open[24] & 0x10, 0);
     for name in [&[][..], &[b'a'; 33]] {
-        assert!(wifi::build_assoc_request(&AP, &station, name, &[], 0).is_none());
+        assert!(wifi::build_assoc_request(&AP, &station, name, &[], 6, 0).is_none());
     }
-    assert!(wifi::build_assoc_request(&AP, &station, NAME, &[0; 513], 0).is_none());
+    assert!(wifi::build_assoc_request(&AP, &station, NAME, &[0; 513], 6, 0).is_none());
 }
 
 #[test]

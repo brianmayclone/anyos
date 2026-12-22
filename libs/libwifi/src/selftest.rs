@@ -74,6 +74,7 @@ pub fn run(case: &str) -> Result<(), &'static str> {
             ccmp: true,
             pmf: true,
             tkip: true,
+            ofdm_only: false,
         },
     };
     if case == "ccmp" {

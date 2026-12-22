@@ -28,6 +28,8 @@ pub struct Capabilities {
     pub pmf: bool,
     /// Requires MIC failure reporting and TKIP countermeasures.
     pub tkip: bool,
+    /// The selected channel is in a band without CCK rates (5 GHz).
+    pub ofdm_only: bool,
 }
 
 #[derive(Clone, Copy)]

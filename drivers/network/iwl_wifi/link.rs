@@ -26,7 +26,7 @@ fn now() -> u64 {
 }
 
 const NAME: &str = "Intel Wi-Fi 6";
-const MAX: usize = 64;
+const MAX: usize = 256;
 // Consecutive unacknowledged frames, each already retried by the radio.
 const UNANSWERED: u32 = 48;
 struct Data {
@@ -171,7 +171,9 @@ fn run(
     // retries in the radio. A lost data packet is left to upper layers.
     let mut handshake: Option<(Vec<u8>, u8)> = None;
     let mut unanswered = 0u32;
-    let mut submitted = clock;
+    // Reports not yet acted on, and the last time the radio made progress.
+    let mut report = [0u32; 2];
+    let mut progress = clock;
     loop {
         if DATA.lock().active != Some(id) {
             return ended("Intel WLAN connection ended");
@@ -206,18 +208,30 @@ fn run(
         if lost || !station.tick(now()) {
             return ended("Intel WLAN AP disconnected or changed");
         }
-        if rings.busy() {
-            if elapsed(submitted, 1500) {
-                return Err("Intel WLAN TX timeout");
-            }
+        let [failed, answered] = rings.delivered();
+        report[0] += failed;
+        report[1] += answered;
+        if failed + answered > 0 {
+            unanswered = if answered > 0 { 0 } else { unanswered + failed };
+        }
+        if failed + answered > 0 || !rings.busy() {
+            progress = pit::elapsed_100ns();
+        } else if elapsed(progress, 1500) {
+            return Err("Intel WLAN TX timeout");
+        }
+        // Handshake steps, association changes and their retries run alone.
+        // Data may join frames that are still on their way.
+        let alone = station.waiting() || handshake.is_some() || confirm || !online;
+        if rings.commanding() || rings.busy() && (alone || !rings.room()) {
             pause(1);
             continue;
         }
         if let Some(why) = rings.link_lost() {
             return ended(why);
         }
-        if let Some(delivered) = rings.delivered() {
-            unanswered = if delivered { 0 } else { unanswered + 1 };
+        let [failed, answered] = core::mem::take(&mut report);
+        if failed + answered > 0 {
+            let delivered = failed == 0;
             if unanswered >= UNANSWERED {
                 return ended("Intel WLAN AP no longer answers");
             }
@@ -233,7 +247,6 @@ fn run(
                     rings.transmit(bus, &frame)?;
                     drop(q);
                     handshake = Some((frame, left - 1));
-                    submitted = pit::elapsed_100ns();
                     continue;
                 }
                 _ => {}
@@ -291,7 +304,6 @@ fn run(
                 rings.transmit(bus, &frame)?;
             }
         }
-        submitted = pit::elapsed_100ns();
     }
 }
 
@@ -307,7 +319,7 @@ pub(super) fn connect(
 ) -> Result<()> {
     if !network::try_register_wifi(Box::new(Card(local))) {
         cancel(id);
-        return Err("Intel WLAN Wi-Fi data slot occupied");
+        return Err("Intel WLAN data slot occupied");
     }
     let result = run(bus, rings, id, bss, local, info, board, credential);
     cancel(id);
