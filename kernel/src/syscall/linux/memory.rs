@@ -337,6 +337,16 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             super::shared_mmap::note_initial_fill_complete(mapped, len);
         }
     }
+    // Small mappings are populated right away through writable pages. Take
+    // the write permission back, as the demand pager does for large ones.
+    #[cfg(target_arch = "x86_64")]
+    if private && !stream && !demand_zero && prot & LINUX_PROT_WRITE == 0 {
+        let end = align_page_up(len).and_then(|n| mapped.checked_add(n));
+        if !end.is_some_and(|end| crate::memory::virtual_mem::protect_user_pages(mapped, end, prot)) {
+            let _ = linux_munmap(mapped, len);
+            return linux_err(ENOMEM);
+        }
+    }
     // Rust and other allocators can issue tens of thousands of mappings
     // per invocation. Resolve diagnostic paths and format COM1 lines only
     // when the explicit lxe_trace boot switch is set.
