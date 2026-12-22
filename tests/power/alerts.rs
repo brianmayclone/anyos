@@ -77,3 +77,36 @@ fn zero_has_no_fill_and_unknown_is_not_empty() {
     p.percent = None;
     assert_eq!(level(p), Normal);
 }
+
+#[test]
+fn missing_poll_keeps_only_the_slot_until_recovery_or_explicit_removal() {
+    use policy::tray_sample;
+    assert!(tray_sample(None, None).is_none());
+    let mut latest = tray_sample(None, Some(battery(5)));
+    for _ in 0..3 {
+        latest = tray_sample(latest, None);
+        let unknown = latest.unwrap();
+        assert_eq!(unknown.slots, 1);
+        assert_eq!(unknown.present, None);
+        assert_eq!(unknown.plugged_in, None);
+        assert_eq!(unknown.state, None);
+        assert_eq!(unknown.percent, None);
+        assert_eq!(level(unknown), Normal);
+    }
+    let recovered = tray_sample(latest, Some(battery(8)));
+    assert_eq!(recovered.unwrap().percent, Some(8));
+    for (slots, present) in [(0, None), (1, Some(0))] {
+        let absent = PowerSources {
+            slots,
+            present,
+            ..battery(0)
+        };
+        let removed = tray_sample(recovered, Some(absent));
+        assert!(removed.is_none());
+        assert!(tray_sample(removed, None).is_none());
+        let mut alerts = Alerts::default();
+        assert_eq!(alerts.update(battery(5)), Some(Critical));
+        assert_eq!(alerts.update(absent), None);
+        assert_eq!(alerts.update(battery(5)), Some(Critical));
+    }
+}

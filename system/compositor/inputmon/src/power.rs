@@ -1,5 +1,5 @@
 //! The login tray owns keyboard and power status across the whole session.
-use super::power_policy::{fill_width, level, Alerts, Level};
+use super::power_policy::{fill_width, level, tray_sample, Alerts, Level};
 use super::tray::{Popup, Surface};
 use anyos_std::{
     format,
@@ -165,7 +165,7 @@ impl Monitor {
         } else {
             session.and(sample).and_then(|p| self.alerts.update(p))
         };
-        let next = sample.filter(|p| p.slots > 0 && p.present != Some(0));
+        let next = tray_sample(self.latest, sample);
         if !theme_changed && self.latest == next && alert.is_none() {
             return;
         }

@@ -10,6 +10,25 @@ pub enum Level {
     Critical,
 }
 
+/// Preserve a known tray item across a failed poll without displaying stale
+/// telemetry. Only a successful sample can establish or remove a battery.
+pub fn tray_sample(
+    previous: Option<PowerSources>,
+    sample: Option<PowerSources>,
+) -> Option<PowerSources> {
+    match sample {
+        Some(p) if p.slots == 0 || p.present == Some(0) => None,
+        Some(p) => Some(p),
+        None => previous.map(|p| PowerSources {
+            slots: p.slots,
+            present: None,
+            plugged_in: None,
+            state: None,
+            percent: None,
+        }),
+    }
+}
+
 pub fn fill_width(percent: u32) -> u32 {
     if percent == 0 {
         0
@@ -42,7 +61,7 @@ pub struct Alerts(Level);
 impl Alerts {
     pub fn update(&mut self, p: PowerSources) -> Option<Level> {
         let next = level(p);
-        if p.present == Some(0) {
+        if p.slots == 0 || p.present == Some(0) {
             self.0 = Level::Normal;
         } else if next > self.0 {
             self.0 = next;
