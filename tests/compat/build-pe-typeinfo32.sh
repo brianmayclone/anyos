@@ -18,11 +18,12 @@ from struct import pack_into
 # Two SLTG directory entries. The type block physically precedes the library.
 ty = 36 + 16 + 24 + 9
 ref = ty + 34
-base = br"*\Rb*#4"  # IDispatch in stdole, import at names offset 0xb
+base = br"*\R12*#4"  # IDispatch in stdole, import at names offset 0x12
 members = ref + 79 + 8 + 2 + len(base) + 1
 body = members + 9
 method = body + 22
-tail = method + 38
+option = method + 38
+tail = option + 26
 lib = tail + 54
 data = bytearray(lib + 112)
 def put(at, fmt, *values):
@@ -46,13 +47,17 @@ data[members - 1] = 0xdf
 put(body - 4, "I", tail - body)
 put(body, "HH", 0x4a, 0xffff)
 # HRESULT Read([in] LONG, [in] VARIANT_BOOL, [out, retval] LONG*).
-put(method, "BBHHI", 0x4c, 0x12, 0xffff, 6, 42)
+put(method, "BBHHI", 0x4c, 0x12, option - body, 6, 42)
 put(method + 14, "HBBHH", 44, 3 * 8 + 4, 128, 25, 7 * 4)
 put(method + 22, "8H", 0xffff, 3, 0xffff, 11, 0xfffe, 56, 0x4080 | 26, 3)
-put(tail, "H", 1)
+# HRESULT Option([in, optional] VARIANT*).
+put(option, "BBHHI", 0x4c, 0x12, 0xffff, 11, 43)
+put(option + 14, "HBBHH", option + 22 - body, 1 * 8 + 4, 128 | 2, 25, 8 * 4)
+put(option + 22, "HH", 0xffff, 0xe00 | 12)
+put(tail, "H", 2)
 put(tail + 4, "H", 1)
 put(tail + 8, "H", method - body)
-put(tail + 40, "H", 8 * 4)
+put(tail + 40, "H", 9 * 4)
 put(lib, "H", 0x51cc)
 put(lib + 6, "3H", 0xffff, 0xffff, 0xffff)
 put(lib + 16, "H", 1)
@@ -61,7 +66,7 @@ put(lib + 110, "H", 1)
 data.extend(bytes(162 + 2 + 0x216 - 112))
 put(lib + 112, "H10sH", 10, b"ABCDEFGHIJ", 0xffff)
 put(lib + 140, "4IHIH", 0x45585762, 0, 0xc0, 0x46000000, 4, 162, 0xffff)
-data.extend(b"ITest\0Read\0")
+data.extend(b"ITest\0Read\0Option\0")
 data.extend(br"*\G{00020430-0000-0000-C000-000000000046}#1.0#" + b"\0")
 put(36, "I", len(data) - lib)
 Path("test.tlb").write_bytes(data)

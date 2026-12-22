@@ -329,11 +329,24 @@ static u32 sta_call(AutomationProxy *self, u32 slot, const u32 *args) {
     StaRequest r = {.method = m};
     void **destination = NULL;
     Guid service_ids[2];
+    Variant optional[WXE_ABI_MAX_ARGS] = {0};
     StaProxy *wrapped[WXE_ABI_MAX_ARGS] = {0};
     u32 hr = NOT_IMPL;
     sta_add(p);
     for (unsigned i = 0; i < m->count; ++i) {
         const WxeParam *param = m->args + i;
+        if (param->vt == VT_VARIANT) {
+            const Variant *v = PTR(args[i]);
+            if (v) {
+                if (!sta_scalar(v->type)) goto done;
+                u32 status = VariantCopy(&optional[i], v);
+                if (status) { hr = status; goto done; }
+            } else {
+                optional[i] = (Variant){.type=10, .number=(int32_t)0x80020004};
+            }
+            r.args[i] = U(&optional[i]);
+            continue;
+        }
         if (param->vt == 72) {
             if (i >= 2 || !args[i]) { hr = BAD_PTR; goto done; }
             service_ids[i] = *(const Guid *)PTR(args[i]);
@@ -386,8 +399,10 @@ static u32 sta_call(AutomationProxy *self, u32 slot, const u32 *args) {
 done:
     if (r.bound) *destination = r.result;
     else if (r.result) free(r.result);
-    for (unsigned i = 0; i < m->count; ++i)
+    for (unsigned i = 0; i < m->count; ++i) {
         if (wrapped[i]) sta_release(wrapped[i]);
+        if (optional[i].type) VariantClear(&optional[i]);
+    }
     sta_release(p);
     return hr;
 }

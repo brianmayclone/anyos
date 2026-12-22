@@ -17,6 +17,7 @@ fn supported(p: &Param, local: bool) -> bool {
     match p.vt {
         // An in-process apartment can transfer references directly. Neither
         // form has a process wire representation.
+        12 if local => p.pointers == 1 && p.flags == 17,
         13 if local => p.pointers == 0 && p.flags == 1,
         29 if local && p.pointers == 2 => p.flags == 10,
         // A typed interface pointer may only be marshalled as null by the codec.
@@ -205,8 +206,8 @@ mod local_tests {
     }
 
     #[test]
-    fn interface_references_require_local_metadata() {
-        for p in [param(13, 0, 1)] {
+    fn interface_references_and_optional_variants_require_local_metadata() {
+        for p in [param(13, 0, 1), param(12, 1, 17)] {
             let t = shape(alloc::vec![p]);
             assert!(encode(&IID, &t).is_none());
             let local = encode_local(&IID, &t).unwrap();
@@ -278,6 +279,9 @@ mod local_tests {
     #[test]
     fn local_does_not_allow_arbitrary_pointer_shapes() {
         for p in [
+            param(12, 0, 17),
+            param(12, 2, 17),
+            param(12, 1, 18),
             param(13, 1, 1),
             param(13, 0, 2),
             param(29, 1, 10),

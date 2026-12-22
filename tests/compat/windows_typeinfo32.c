@@ -43,6 +43,7 @@ struct Dual {
     const struct Methods {
         void *unknown[3], *dispatch[4];
         U (__stdcall *read)(Dual *, int32_t, int16_t, int32_t *);
+        U (__stdcall *option)(Dual *, Variant *);
     } *v;
 };
 static Dual instance;
@@ -54,8 +55,43 @@ static U __stdcall read_value(Dual *self, int32_t number, int16_t enabled, int32
     *out = number + 17;
     return 0;
 }
-static const struct Methods methods = {.read = read_value};
+static U options;
+static U __stdcall option_value(Dual *self, Variant *value) {
+    ++options;
+    if (self != &instance || !value) return 0x80070057;
+    if (options == 1 && value->vt == 10 && (U)value->number == 0x80020004)
+        return 0; // Missing argument arrives as VT_ERROR / DISP_E_PARAMNOTFOUND.
+    if (options == 2 && value->vt == 3 && value->number == -4567) return 0;
+    return 0x80070057;
+}
+static const struct Methods methods = {.read = read_value, .option = option_value};
 static Dual instance = {&methods};
+
+static void check_optional(TypeInfo *info) {
+    const W *name = L"Option";
+    U member = 0, bad = UINT32_MAX;
+    if (info->v->ids(info, &name, 1, &member) || member != 43) ExitProcess(20);
+    Params params = {0};
+    if (info->v->invoke(info, &instance, member, 1, &params, NULL, NULL, &bad) ||
+        options != 1) ExitProcess(21);
+    Variant arg = {.vt = 3, .number = -4567};
+    params.args = &arg;
+    params.count = 1;
+    if (info->v->invoke(info, &instance, member, 1, &params, NULL, NULL, &bad) ||
+        options != 2 || arg.vt != 3 || arg.number != -4567) ExitProcess(22);
+    int32_t number = 7;
+    Variant unsupported[] = {
+        {.vt = 0x4003, .number = (int32_t)(uintptr_t)&number},
+        {.vt = 13, .number = (int32_t)(uintptr_t)info},
+        {.vt = 9, .number = (int32_t)(uintptr_t)&instance}
+    };
+    for (U i = 0; i < 3; ++i) {
+        bad = UINT32_MAX;
+        params.args = &unsupported[i];
+        if (info->v->invoke(info, &instance, member, 1, &params, NULL, NULL, &bad)
+            != 0x80020005 || bad != 0 || options != 2) ExitProcess(23 + i);
+    }
+}
 
 void mainCRTStartup(void) {
     TypeLib *lib = (TypeLib *)1;
@@ -84,6 +120,7 @@ void mainCRTStartup(void) {
     bad = UINT32_MAX;
     if (info->v->invoke(info, &instance, member, 1, &params, &result, NULL, &bad)
         != 0x80020005 || bad != 1 || calls != 1) ExitProcess(17);
+    check_optional(info);
     info->v->release(info);
     ExitProcess(0);
 }

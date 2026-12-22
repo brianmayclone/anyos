@@ -40,6 +40,7 @@ static inline int wxe_abi_valid_param(const WxeParam *p) {
 
 static inline int wxe_abi_valid_param_local(const WxeParam *p) {
     if (!p || p->words != 1) return 0;
+    if (p->vt == 12) return p->flags == 17 && p->pointers == 1;
     if (p->vt == 13) return p->flags == 1 && !p->pointers;
     if (p->vt == 29 && p->pointers == 2) return p->flags == 10;
     return wxe_abi_valid_param(p);

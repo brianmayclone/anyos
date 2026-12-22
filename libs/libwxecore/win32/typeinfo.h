@@ -105,14 +105,35 @@ static u32 API ti_invoke(LocalTypeInfo *info, Object *instance, int member, u16 
         params->named[0] == (u32)-3 && (method->invoke & 12))) return 0x80020007;
     u32 count = method->count;
     int retval = count && method->args[count - 1].flags == 10;
-    if (params->count != count - retval) return 0x8002000e;
+    u32 inputs = count - retval;
+    if (params->count > inputs) return 0x8002000e;
+    for (u32 i = params->count; i < inputs; ++i)
+        if (method->args[i].flags != 17) return 0x8002000e;
     Variant converted[WXE_ABI_MAX_ARGS] = {0}, value = {0};
     uintptr_t args[WXE_ABI_MAX_ARGS];
     u32 hr = 0;
     for (u32 i = 0; i < count; ++i) {
         const WxeParam *p = &method->args[i];
+        if (p->vt == VT_VARIANT) {
+            // Omitted positional arguments use VT_ERROR / DISP_E_PARAMNOTFOUND.
+            if (i >= params->count) {
+                converted[i] = (Variant){.type=10, .number=(int32_t)0x80020004};
+            } else {
+                u32 index = params->count - i - 1;
+                const Variant *arg = &params->values[index];
+                if (!sta_scalar(arg->type)) {
+                    if (bad) *bad = index;
+                    hr = 0x80020005;
+                    goto done;
+                }
+                hr = VariantCopy(&converted[i], arg);
+                if (hr) goto done;
+            }
+            args[i] = U(&converted[i]);
+            continue;
+        }
         if (!sta_scalar(p->vt)) { hr = NOT_IMPL; goto done; }
-        if (i == params->count) {
+        if (i == inputs) {
             value.type = p->vt;
             args[i] = U(&value.bits);
         } else {
