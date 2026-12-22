@@ -84,6 +84,10 @@ sleep and takes new address space for its image. With less than a quarter of
 that left, the computer uses the lighter sleep until it restarts.
 
 A mounted USB disk prevents S3.
+A second graphics card that nobody drives does not, and neither do the other
+functions of that card, such as sound for its screens. In QEMU, an unknown
+display with a sound device in the same slot slept and woke twice. The same
+sound device in a slot of its own still prevented S3.
 A display that only the firmware has set up is not enough, so notebooks
 still use the lighter sleep. The exception is a display whose driver is a module
 that registers with `ak_power`, such as i915. That has only been run against a

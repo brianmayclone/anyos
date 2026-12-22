@@ -225,6 +225,17 @@ fn spare_display(at: (u8, u8, u8), bound: &[(u8, u8, u8)]) -> bool {
     idle && (bound.contains(&owner) || module::power::covers(owner))
 }
 
+/// Sound for the screens of such a card, for example. Firmware may have let it
+/// write to memory although nobody drives it.
+fn spare_part(at: (u8, u8, u8), bound: &[(u8, u8, u8)]) -> bool {
+    !module::power::touched(at)
+        && pci::devices().iter().any(|d| {
+            d.class_code == 3
+                && (d.bus, d.device) == (at.0, at.1)
+                && spare_display((d.bus, d.device, d.function), bound)
+        })
+}
+
 impl Set {
     /// Everything in use, or the name of the device that stands in the way
     pub(crate) fn collect() -> Result<Self, String> {
@@ -257,7 +268,7 @@ impl Set {
             let used = if d.class_code == 3 {
                 !spare_display(at, &bound)
             } else {
-                pci::pci_config_read16(at.0, at.1, at.2, 4) & 4 != 0
+                pci::pci_config_read16(at.0, at.1, at.2, 4) & 4 != 0 && !spare_part(at, &bound)
             };
             if module::power::covers(at) {
                 wanted.push(MODULES);
