@@ -81,6 +81,9 @@ void mainCRTStartup(void) {
     if (!HeapDestroy(second) || HeapFree(second, 0, p) || !HeapDestroy(first))
         ExitProcess(12);
     volatile U count = UINT32_MAX;
+    U (__stdcall *add)(volatile U *, U) = GetProcAddress(LoadLibraryA("kernel32.dll"), "InterlockedExchangeAdd");
+    if (!add || add(&count, 2) != UINT32_MAX || count != 1 ||
+        add(&count, (U)-2) != 1 || count != UINT32_MAX) ExitProcess(40);
     if (InterlockedIncrement(&count) != 0 || count ||
         InterlockedDecrement(&count) != UINT32_MAX || count != UINT32_MAX ||
         InterlockedExchange(&count, 123) != UINT32_MAX || count != 123 ||
