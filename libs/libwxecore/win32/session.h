@@ -169,7 +169,7 @@ int WIN(WTSQueryUserToken, 8) WTSQueryUserToken(u32 id, uintptr_t *out) {
     Desktop desktop;
     if (!desktop_query(&desktop) || desktop.id != id)
         return error(2);
-    return allocate(desktop.principal, TOKEN_LOGON_RIGHTS, 1, 0, out);
+    return allocate(desktop.principal, TOKEN_LOGON_RIGHTS, 1, 0, id, out);
 }
 
 int WIN(DuplicateTokenEx, 24)
@@ -198,7 +198,7 @@ DuplicateTokenEx(uintptr_t handle, u32 access, const void *attributes, u32 level
         access = (access & ~0x2000000u) | TOKEN_LOGON_RIGHTS;
     if (access & ~(u32)TOKEN_LOGON_RIGHTS)
         return error(5);
-    return allocate(token.principal, access, type, type == 2 ? level : 0, out);
+    return allocate(token.principal, access, type, type == 2 ? level : 0, token.session, out);
 }
 
 // anyOS has no per-thread user. A thread can therefore only take the
@@ -208,7 +208,7 @@ static int impersonate(const Token *token, u32 level) {
     u32 current;
     if (!WxeCurrentPrincipal(&current) || current != token->principal)
         return error(5);
-    *thread_level() = level;
+    *thread_level() = level | token->session << SESSION_SHIFT;
     return 1;
 }
 int WIN(ImpersonateLoggedOnUser, 4) ImpersonateLoggedOnUser(uintptr_t handle) {

@@ -134,6 +134,7 @@ void start(void) {
     CHECK(!WTSQueryUserToken(0, &user) && GetLastError() == 1008 && !user);
     CHECK(WTSQueryUserToken(mine, &user));
     CHECK(GetTokenInformation(user, 8, &value, 4, &size) && value == 1);
+    CHECK(GetTokenInformation(user, 12, &value, 4, &size) && size == 4 && value == mine);
     CHECK(DuplicateTokenEx(user, 14, 0, 2, 2, &copy));
     CHECK(GetTokenInformation(copy, 8, &value, 4, &size) && value == 2);
     CHECK(GetTokenInformation(copy, 9, &value, 4, &size) && value == 2);
@@ -146,6 +147,7 @@ void start(void) {
     CHECK(SetThreadToken(0, copy));
     CHECK(OpenThreadToken(thread, 12, 1, &seen));
     CHECK(GetTokenInformation(seen, 9, &value, 4, &size) && value == 2);
+    CHECK(GetTokenInformation(seen, 12, &value, 4, &size) && value == mine);
     CHECK(CloseHandle(seen) && SetThreadToken(0, 0));
     CHECK(!OpenThreadToken(thread, 12, 1, &seen) && GetLastError() == 1008);
     CHECK(ImpersonateLoggedOnUser(user) && OpenThreadToken(thread, 8, 1, &seen));

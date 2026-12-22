@@ -22,7 +22,9 @@ static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 
 extern int wxe_rpc_thread_identity(u32 *out);
 extern void wxe_rpc_revert(void);
-// TEB.IsImpersonating holds the impersonation level of this thread, or 0.
+// TEB.IsImpersonating holds the impersonation level of this thread, or 0,
+// and above it the session of the token.
+enum { SESSION_SHIFT = 2 };
 static volatile u32 *thread_level(void) {
 #ifdef _M_IX86
     return (volatile u32 *)(teb() + 0xf9c);
@@ -32,12 +34,15 @@ static volatile u32 *thread_level(void) {
     return (volatile u32 *)(block + 0x179c);
 #endif
 }
-static int thread_identity(u32 *out, u32 *level) {
+static u32 own_session(void);
+static int thread_identity(u32 *out, u32 *level, u32 *session) {
     if (wxe_rpc_thread_identity(out)) {
         *level = 1;
+        *session = own_session();
         return 1;
     }
-    *level = *thread_level();
+    *level = *thread_level() & 3;
+    *session = *thread_level() >> SESSION_SHIFT;
     return *level && WxeCurrentPrincipal(out);
 }
 
@@ -47,7 +52,7 @@ typedef struct {
 } SidAttributes;
 typedef struct {
     uintptr_t handle;
-    u32 principal, rights, type, level;
+    u32 principal, rights, type, level, session;
 } Token;
 
 enum { MAX_TOKENS = 32 };
@@ -93,7 +98,7 @@ int WIN(CredEnumerateA, 16) CredEnumerateA(const char *filter, u32 flags, u32 *c
     return empty_credentials(filter, flags, count, entries);
 }
 
-static int allocate(u32 identity, u32 rights, u32 type, u32 level, uintptr_t *out) {
+static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, uintptr_t *out) {
     enter();
     for (unsigned i = 0; i < MAX_TOKENS; i++) {
         uintptr_t handle = DISPATCH_TOKEN | (generation++ & DISPATCH_ID_MASK);
@@ -104,6 +109,7 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, uintptr_t *ou
         tokens[idx].rights = rights;
         tokens[idx].type = type;
         tokens[idx].level = level;
+        tokens[idx].session = session;
         tokens[idx].handle = handle;
         leave();
         *out = handle;
@@ -112,6 +118,8 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, uintptr_t *ou
     leave();
     return error(4);
 }
+extern int __stdcall ProcessIdToSessionId(u32, u32 *);
+DISPATCH_IMPORT u32 __stdcall GetProcessId(uintptr_t);
 int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, uintptr_t *out) {
     if (!out)
         return error(87);
@@ -128,7 +136,10 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     u32 identity;
     if (!WxeCurrentPrincipal(&identity))
         return error(5);
-    return allocate(identity, rights, 1, 0, out);
+    u32 session = own_session();
+    if (process != UINTPTR_MAX && !ProcessIdToSessionId(GetProcessId(process), &session))
+        return 0;
+    return allocate(identity, rights, 1, 0, session, out);
 }
 // Both levels describe the local caller for SID and membership queries.
 // No duplicate carries TOKEN_IMPERSONATE, TOKEN_DUPLICATE or delegation.
@@ -146,7 +157,7 @@ int WIN(DuplicateToken, 12) DuplicateToken(uintptr_t handle, u32 level, uintptr_
     u32 current;
     if (!WxeCurrentPrincipal(&current) || current != token.principal)
         return error(5);
-    return allocate(current, 8, 2, level, out);
+    return allocate(current, 8, 2, level, token.session, out);
 }
 int close_token(uintptr_t handle) {
     unsigned idx = handle % MAX_TOKENS;
@@ -222,8 +233,8 @@ void WIN(RtlFreeUnicodeString, 4) RtlFreeUnicodeString(TokenString *path) {
 int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 *out, u32 cap, u32 *length) {
     if (!length)
         return error(87);
-    u32 value, type, level = 1;
-    if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && thread_identity(&value, &level)) {
+    u32 value, type, level = 1, session = own_session();
+    if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && thread_identity(&value, &level, &session)) {
         type = 2;
     } else if (h == (uintptr_t)-5) {
         return error(1008);
@@ -241,6 +252,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         value = token.principal;
         type = token.type;
         level = token.level;
+        session = token.session;
     }
     u32 uid = value & 65535, gid = value >> 16;
     int authenticated = kind == 2 && desktop_member(value);
@@ -268,6 +280,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         break;
     case 3:
     case 8:
+    case 12: // TokenSessionId
     case 18:
     case 20:
     case 29:
@@ -324,6 +337,9 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         break;
     case 9:
         out[0] = level;
+        break;
+    case 12:
+        out[0] = session;
         break;
     case 18:
         out[0] = 1;
@@ -387,12 +403,12 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     *out = 0;
     if (thread != UINTPTR_MAX - 1)
         return error(6);
-    u32 identity, level;
-    if (!thread_identity(&identity, &level))
+    u32 identity, level, session;
+    if (!thread_identity(&identity, &level, &session))
         return error(1008);
     if (!(access & 14) || (access & ~0x2000eu))
         return error(5);
-    return allocate(identity, access, 2, level, out);
+    return allocate(identity, access, 2, level, session, out);
 }
 int WIN(RevertToSelf, 0) RevertToSelf(void) {
     wxe_rpc_revert();
