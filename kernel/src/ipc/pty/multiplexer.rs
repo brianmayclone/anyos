@@ -155,6 +155,7 @@ impl Endpoint {
             cols: 80,
             read_buf,
             line_buf,
+            foreground: 0,
             dynamic: Some(State {
                 output,
                 uid,

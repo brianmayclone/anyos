@@ -496,6 +496,15 @@ pub(crate) fn linux_job(tid: u32) -> Option<LinuxJob> {
     (t.abi.is_linux() && t.state != ThreadState::Terminated).then_some(t.linux_job)
 }
 
+/// A group lives as long as any member. Its leader can be gone, or be the
+/// native launcher that started the first Linux process.
+pub(crate) fn linux_group_exists(pgid: u32) -> bool {
+    let guard = SCHEDULER.lock();
+    pgid != 0 && guard.as_ref().is_some_and(|sched| sched.threads.iter().any(|t| {
+        t.linux_job.pgid == pgid && t.abi.is_linux() && t.state != ThreadState::Terminated
+    }))
+}
+
 pub(crate) enum LinuxJobError {
     Missing,
     Denied,

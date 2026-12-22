@@ -1636,8 +1636,18 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, 4) {
                 return linux_err(EFAULT);
             }
+            // Without job control the caller is in the foreground. A shell
+            // stops itself with SIGTTIN if this differs from its own group.
+            use crate::task::scheduler;
+            let set = linux_fd_pty_id(fd).map_or(0, crate::ipc::pty::foreground);
+            let group = if scheduler::linux_group_exists(set) {
+                set
+            } else {
+                scheduler::linux_job(scheduler::linux_process_id())
+                    .map_or_else(scheduler::current_tid, |job| job.pgid)
+            };
             unsafe {
-                write_u32(arg, 0, crate::task::scheduler::current_tid());
+                write_u32(arg, 0, scheduler::linux_pid_visible(group));
             }
             0
         }
@@ -1645,8 +1655,18 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             if !linux_fd_is_tty(fd) {
                 return linux_err(EBADF);
             }
-            if arg != 0 && !handlers::helpers::is_user_range_accessible(arg, 4) {
+            use crate::task::scheduler;
+            let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
                 return linux_err(EFAULT);
+            };
+            let group = u32::from_ne_bytes(bytes[..4].try_into().unwrap());
+            let Some(group) = scheduler::linux_pid_native(group)
+                .filter(|&group| scheduler::linux_group_exists(group))
+            else {
+                return linux_err(ESRCH);
+            };
+            if let Some(pty) = linux_fd_pty_id(fd) {
+                crate::ipc::pty::set_foreground(pty, group);
             }
             0
         }

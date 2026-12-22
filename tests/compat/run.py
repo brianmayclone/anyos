@@ -51,7 +51,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
-                "linux_exec_shared", "linux_crash_wait"):
+                "linux_exec_shared", "linux_crash_wait", "linux_foreground"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     if pressure:
         repo = HERE.parents[1]
@@ -548,6 +548,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         retry = f"AHCI: retrying command (cmd={command}, lba={swap_error_lba},"
                         check(data.count(retry.encode()) == 1, f"expected one {retry}")
                     print(f"SWAP_RECOVERY_OK lba={swap_error_lba}", flush=True)
+                check(b"linux_foreground: PASS" in guest.command("lxe run /opt/linux_foreground"),
+                      "foreground process group of the terminal")
                 errors = guest_diagnostics(data)
                 # Both crash children on purpose, so run them after the log check.
                 check(b"linux_exec_shared: PASS" in guest.command("lxe run /opt/linux_exec_shared"),

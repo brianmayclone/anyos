@@ -55,6 +55,9 @@ struct Pty {
     cols: u16,
     read_buf: VecDeque<u8>,
     line_buf: Vec<u8>,
+    /// Foreground process group set by a shell, 0 until then. Terminals
+    /// with a Linux master keep it with their session in `dynamic`.
+    foreground: u32,
     dynamic: Option<multiplexer::State>,
 }
 
@@ -75,9 +78,20 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         cols: 80,
         read_buf: VecDeque::new(),
         line_buf: Vec::new(),
+        foreground: 0,
         dynamic: None,
     });
     id
+}
+
+pub fn foreground(id: u32) -> u32 {
+    PTYS.lock().iter().find(|pty| pty.id == id).map_or(0, |pty| pty.foreground)
+}
+
+pub fn set_foreground(id: u32, group: u32) {
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id) {
+        pty.foreground = group;
+    }
 }
 
 pub fn destroy(id: u32) {
