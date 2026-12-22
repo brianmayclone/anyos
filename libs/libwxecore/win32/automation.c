@@ -63,6 +63,16 @@ void __stdcall SysFreeString(u16 *s) {
     if (s)
         free((u32 *)s - 1);
 }
+int __stdcall SysReAllocStringLen(u16 **dest, const u16 *source, u32 length) {
+    if (!dest) return 0;
+    // The source may point into the old BSTR. Keep it alive until copied.
+    u16 *next = SysAllocStringLen(source, length);
+    if (!next) return 0;
+    SysFreeString(*dest);
+    *dest = next;
+    return 1;
+}
+
 u32 __stdcall SysStringByteLen(const u16 *s) { return s ? ((const u32 *)s)[-1] : 0; }
 u32 __stdcall SysStringLen(const u16 *s) { return SysStringByteLen(s) / 2; }
 

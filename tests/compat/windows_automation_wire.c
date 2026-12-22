@@ -37,6 +37,20 @@ void *memcpy(void *dst, const void *src, size_t n) {
 }
 
 static int roundtrip(void) {
+    const uint16_t src[] = {'x', 'a', 0, 'b'};
+    uint16_t *value = NULL;
+    CHECK(SysReAllocStringLen(&value, src, 4));
+    CHECK(SysReAllocStringLen(&value, value + 1, 3));
+    CHECK(SysStringLen(value) == 3 && value[0] == 'a' && !value[1] && value[2] == 'b' && !value[3]);
+    uint16_t *old = value;
+    fail_after = 0;
+    CHECK(!SysReAllocStringLen(&value, src, 4) && value == old);
+    fail_after = -1;
+    CHECK(!SysReAllocStringLen(&value, NULL, UINT32_MAX) && value == old);
+    CHECK(SysReAllocStringLen(&value, NULL, 0) && value && !SysStringLen(value));
+    SysFreeString(value);
+    CHECK(!allocations);
+
     WxeMethod m = {-3, 7, 1, 8, 8, {
         {8,1,0,1}, {11,1,0,1}, {3,1,0,1}, {8,1,0,1},
         {8,1,0,1}, {11,2,1,1}, {3,2,1,1}, {8,10,1,1}

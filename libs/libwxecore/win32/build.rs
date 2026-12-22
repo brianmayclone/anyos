@@ -342,6 +342,7 @@ pub fn build() {
                 "automation32.obj",
                 "/export:SysAllocString=_SysAllocString@4,@2",
                 "/export:SysAllocStringLen=_SysAllocStringLen@8,@4",
+                "/export:SysReAllocStringLen=_SysReAllocStringLen@12,@5",
                 "/export:SysFreeString=_SysFreeString@4,@6",
                 "/export:SysStringLen=_SysStringLen@4,@7",
                 "/export:VariantInit=_VariantInit@4,@8",

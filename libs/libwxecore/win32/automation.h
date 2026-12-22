@@ -29,6 +29,7 @@ _Static_assert(sizeof(Variant) == (sizeof(void *) == 8 ? 24 : 16) &&
 
 u16 *__stdcall SysAllocStringByteLen(const char *, u32);
 u16 *__stdcall SysAllocStringLen(const u16 *, u32);
+int __stdcall SysReAllocStringLen(u16 **, const u16 *, u32);
 u16 *__stdcall SysAllocString(const u16 *);
 void __stdcall SysFreeString(u16 *);
 u32 __stdcall SysStringLen(const u16 *);
