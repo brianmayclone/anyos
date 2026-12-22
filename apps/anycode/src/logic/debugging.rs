@@ -1,0 +1,667 @@
+//! What the debug commands do, and how the session shows in the window.
+use alloc::{format, string::String, vec::Vec};
+use anyos_std::i18n::{t, tf};
+use libanyui_client as ui;
+
+use super::debugger::{self, Debugger, Target};
+use super::gdb::{Breakpoint, Event, Gdb, Outcome, State};
+use super::{assist, build, commands, lsp, tasks::TaskCategory, workloads};
+use crate::app;
+use crate::ui::{debug_target_dialog, input_dialog, workloads_dialog};
+use crate::util::path;
+
+const TICK: u32 = 40;
+/// Data of one stop is shown together, unless an answer takes this many ticks.
+const PATIENCE: u32 = 12;
+
+/// What to debug in a project.
+#[derive(Clone)]
+pub struct Choice {
+    pub root: String,
+    pub program: String,
+    pub arguments: String,
+}
+
+#[derive(Default)]
+pub struct Debugging {
+    pub breakpoints: Vec<Breakpoint>,
+    pub watches: Vec<String>,
+    pub session: Option<Debugger>,
+    /// Why the program stands still.
+    pub reason: String,
+    choices: Vec<Choice>,
+    /// Start when the build is done. True stops at the first line.
+    after_build: Option<bool>,
+    timer: u32,
+    /// The window does not show the newest data, since this many ticks.
+    stale: Option<u32>,
+    /// The place of the stop was not shown yet.
+    arrived: bool,
+    /// Lines of the open files, to move breakpoints along with the text.
+    lines: Vec<(String, u32)>,
+}
+
+impl Debugging {
+    pub fn active(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub fn state(&self) -> Option<State> {
+        self.session.as_ref().map(|s| s.gdb.state)
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.state() == Some(State::Stopped)
+    }
+
+    pub fn outcome(&self, breakpoint: &Breakpoint) -> Outcome {
+        match &self.session {
+            Some(session) if session.gdb.state != State::Starting => session.gdb.outcome(breakpoint),
+            // Nothing is wrong with it before the program runs.
+            _ => Outcome::Set(breakpoint.line),
+        }
+    }
+
+    pub fn choice(&self, root: &str) -> Option<&Choice> {
+        self.choices.iter().find(|c| c.root == root)
+    }
+}
+
+fn status(text: &str) {
+    app().status.set_analysis_status(text);
+}
+
+fn note(text: &str) {
+    app().output.append_debug_line(text);
+}
+
+// ── Start and end ──────────────────────────────────────────────
+
+pub fn start(stop_at_main: bool) {
+    let s = app();
+    if s.debug.active() {
+        resume();
+        return;
+    }
+    if s.build_process.is_some() {
+        return;
+    }
+    let Some(project) = s.current_project.as_ref() else {
+        status(t("Open a project before debugging"));
+        return;
+    };
+    if !debugger::supports(project) {
+        status(t("Debugging is not available for this project yet"));
+        return;
+    }
+    if !debugger::available() {
+        status(t("Install the debugger first"));
+        workloads_dialog::offer(if project.project_type == super::project::ProjectType::Cargo {
+            workloads::RUST_TOOLS
+        } else {
+            workloads::C_TOOLS
+        });
+        return;
+    }
+    if let Some(task) = s.task_mgr.selected_build().cloned() {
+        commands::execute_task_direct(&task);
+        if s.build_process.is_some() {
+            s.debug.after_build = Some(stop_at_main);
+        }
+    } else {
+        launch(stop_at_main);
+    }
+}
+
+/// Goes on after the build that `start` began.
+pub fn build_finished(good: bool) {
+    if let Some(stop_at_main) = app().debug.after_build.take() {
+        if good {
+            launch(stop_at_main);
+        } else {
+            status(t("The build failed, so debugging did not start"));
+        }
+    }
+}
+
+fn launch(stop_at_main: bool) {
+    let s = app();
+    let Some(project) = s.current_project.as_ref() else { return };
+    let programs = debugger::programs(project);
+    let chosen = s.debug.choice(&project.root).filter(|c| programs.contains(&c.program));
+    match (chosen.cloned(), programs.len()) {
+        (Some(choice), _) => run(&choice, stop_at_main),
+        (None, 0) => {
+            status(t("No program found to debug"));
+            note(t("The build made no Linux program in this project."));
+            s.output.show_debug_console();
+        }
+        (None, 1) => {
+            let choice = Choice {
+                root: project.root.clone(),
+                program: programs[0].clone(),
+                arguments: String::new(),
+            };
+            run(&choice, stop_at_main);
+        }
+        _ => choose_target(Some(stop_at_main)),
+    }
+}
+
+/// Asks for program and arguments. Starts it when `start` is given.
+pub fn choose_target(start: Option<bool>) {
+    let s = app();
+    let Some(project) = s.current_project.as_ref() else {
+        status(t("Open a project before debugging"));
+        return;
+    };
+    let programs = debugger::programs(project);
+    if programs.is_empty() {
+        status(t("Build the project first"));
+        return;
+    }
+    let old = s.debug.choice(&project.root).cloned();
+    let root = project.root.clone();
+    debug_target_dialog::show(&root.clone(), programs, old, start.is_some(), move |program, arguments| {
+        let choice = Choice { root: root.clone(), program, arguments };
+        let choices = &mut app().debug.choices;
+        choices.retain(|c| c.root != choice.root);
+        choices.push(choice.clone());
+        if let Some(stop_at_main) = start {
+            run(&choice, stop_at_main);
+        }
+    });
+}
+
+fn run(choice: &Choice, stop_at_main: bool) {
+    let s = app();
+    if s.build_process.is_some() || s.debug.active() {
+        return;
+    }
+    let target = Target::Launch {
+        program: &choice.program,
+        arguments: &choice.arguments,
+        folder: &choice.root,
+        stop_at_main,
+    };
+    let Some((session, arguments)) = Debugger::start(target, &s.debug.breakpoints) else {
+        status(t("The debugger cannot start. The path or the arguments may be too long."));
+        return;
+    };
+    s.output.clear();
+    s.output.clear_debug_console();
+    s.build_output_buffer.clear();
+    s.build_process = build::BuildProcess::spawn(Debugger::SERVER, &arguments);
+    if s.build_process.is_none() {
+        session.close();
+        status(t("The debugger cannot start"));
+        return;
+    }
+    s.active_task_category = Some(TaskCategory::Run);
+    note(&tf("Debugging {}", &[&session.name]));
+    s.debug.session = Some(session);
+    if let Some(session) = &mut s.debug.session {
+        session.gdb.low_level = s.output.shows_machine();
+        for watch in &s.debug.watches {
+            session.gdb.watch(watch);
+        }
+    }
+    s.debug.timer = ui::set_timer(TICK, poll);
+    crate::start_build_timer();
+    s.output.show_output();
+    commands::switch_sidebar_view(3);
+    status(t("Starting the program"));
+    refresh();
+}
+
+/// Also forgets a start that waits for the build.
+pub fn cancel() {
+    app().debug.after_build = None;
+    end();
+}
+
+/// Ends the session. The caller ends the server and with it the program.
+pub fn end() {
+    let s = app();
+    let Some(session) = s.debug.session.take() else { return };
+    session.close();
+    ui::kill_timer(s.debug.timer);
+    s.debug.stale = None;
+    s.debug.reason.clear();
+    refresh();
+}
+
+/// The program and its server are gone, maybe before GDB has said so.
+pub fn exited(code: u32) {
+    if app().debug.active() {
+        end();
+        let text = tf("The program ended with code {}", &[&code]);
+        note(&text);
+        status(&text);
+    }
+}
+
+pub fn restart() {
+    if app().debug.active() {
+        commands::stop();
+        start(false);
+    }
+}
+
+// ── Running ────────────────────────────────────────────────────
+
+fn with(action: impl FnOnce(&mut Gdb) -> bool) -> bool {
+    app().debug.session.as_mut().is_some_and(|s| action(&mut s.gdb))
+}
+
+pub fn resume() {
+    with(Gdb::resume);
+}
+
+pub fn pause() {
+    with(Gdb::pause);
+}
+
+pub fn step_over() {
+    if app().debug.active() {
+        with(Gdb::step_over);
+    } else {
+        start(true);
+    }
+}
+
+pub fn step_into() {
+    if app().debug.active() {
+        with(Gdb::step_into);
+    } else {
+        start(true);
+    }
+}
+
+pub fn step_out() {
+    if app().debug.stopped() && !with(Gdb::step_out) {
+        status(t("This is the outermost function"));
+    }
+}
+
+pub fn run_to_cursor() {
+    let s = app();
+    let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else { return };
+    let (line, _) = s.editor_view.get_cursor(s.file_mgr.active);
+    if !with(|gdb| gdb.run_to(&file, line)) {
+        status(t("Pause the program first"));
+    }
+}
+
+fn poll() {
+    let s = app();
+    let Some(session) = &mut s.debug.session else { return };
+    let (events, gone) = session.poll();
+    let mut show = false;
+    let mut over = None;
+    for event in events {
+        match event {
+            Event::Stopped(reason) => {
+                s.debug.reason = String::from(t(&reason));
+                s.debug.arrived = true;
+                status(&s.debug.reason);
+                show = true;
+            }
+            Event::Running => {
+                s.debug.reason.clear();
+                status(t("The program runs"));
+                show = true;
+            }
+            Event::Changed => show = true,
+            Event::Console(text) => s.output.append_debug(&text),
+            Event::Ended(code) => {
+                over = Some(match code {
+                    Some(code) => tf("The program ended with code {}", &[&code]),
+                    None => String::from(t("The program was ended")),
+                })
+            }
+            Event::Failed(text) => {
+                s.output.show_debug_console();
+                over = Some(tf("Debugging failed: {}", &[&text]));
+            }
+        }
+    }
+    if over.is_none() && gone {
+        s.output.show_debug_console();
+        over = Some(String::from(t("The debugger ended unexpectedly")));
+    }
+    if let Some(text) = over {
+        note(&text);
+        status(&text);
+        // The server ends by itself after the program. Its last output is
+        // still to come, only a failed session has to be ended here.
+        let running = session.gdb.state != State::Ended || gone;
+        end();
+        if running {
+            commands::stop();
+        }
+        return;
+    }
+    if show && s.debug.stale.is_none() {
+        s.debug.stale = Some(0);
+    }
+    let busy = s.debug.stopped() && s.debug.session.as_ref().is_some_and(|d| d.gdb.busy());
+    match &mut s.debug.stale {
+        Some(ticks) if busy && *ticks < PATIENCE => *ticks += 1,
+        Some(_) => {
+            s.debug.stale = None;
+            if core::mem::take(&mut s.debug.arrived) && s.debug.stopped() {
+                arrive();
+            }
+            refresh();
+        }
+        None => {}
+    }
+}
+
+// ── Showing ────────────────────────────────────────────────────
+
+/// Shows where the program stopped. In a library without source text the
+/// first caller with source is more useful.
+fn arrive() {
+    let s = app();
+    let Some(session) = &mut s.debug.session else { return };
+    let known = |f: &&super::gdb::Frame| !f.file_path.is_empty() && path::exists(&f.file_path);
+    if let Some(frame) = session.gdb.frames.iter().find(known).cloned() {
+        if frame.level != session.gdb.frame {
+            session.gdb.select_frame(frame.level);
+        }
+        open(&frame.file_path, frame.line);
+    }
+}
+
+fn open(file: &str, line: u32) {
+    assist::open_at(file, lsp::Position { line, column: 0 });
+}
+
+pub fn show_frame(level: u32) {
+    let s = app();
+    let Some(session) = &mut s.debug.session else { return };
+    session.gdb.select_frame(level);
+    if let Some(frame) = session.gdb.current_frame().cloned() {
+        if path::exists(&frame.file_path) {
+            open(&frame.file_path, frame.line);
+        } else {
+            status(t("There is no source text for this function"));
+        }
+    }
+    refresh_marks();
+}
+
+pub fn show_thread(id: u32) {
+    let s = app();
+    if let Some(session) = &mut s.debug.session {
+        session.gdb.select_thread(id);
+        s.debug.arrived = true;
+        s.debug.stale = Some(0);
+    }
+}
+
+pub fn show_breakpoint(index: usize) {
+    if let Some(b) = app().debug.breakpoints.get(index).cloned() {
+        open(&b.file_path, b.line);
+    }
+}
+
+pub fn refresh() {
+    let s = app();
+    s.run_panel.update_debug(&s.debug);
+    s.machine_panel.update(s.debug.session.as_ref().map(|d| &d.gdb));
+    refresh_marks();
+    commands::update_action_state();
+}
+
+pub fn refresh_marks() {
+    let s = app();
+    for (files, view) in [(&s.file_mgr, &s.editor_view), (&s.side_file_mgr, &s.side_editor_view)] {
+        for (index, file) in files.files.iter().enumerate() {
+            if let Some(editor) = view.editor_widget(index) {
+                editor.set_marks(&marks(&s.debug, &file.path));
+            }
+        }
+    }
+}
+
+fn marks(debug: &Debugging, file: &str) -> Vec<(u32, u32)> {
+    let mut marks = Vec::new();
+    for b in debug.breakpoints.iter().filter(|b| b.file_path == file) {
+        let outcome = debug.outcome(b);
+        let mut kind = ui::MARK_SET;
+        if !b.enabled || !matches!(outcome, Outcome::Set(_)) {
+            kind |= ui::MARK_IDLE;
+        }
+        if !b.condition.is_empty() {
+            kind |= ui::MARK_CONDITION;
+        }
+        marks.push((b.line, kind));
+    }
+    if let Some(gdb) = debug.session.as_ref().map(|s| &s.gdb).filter(|g| g.is_stopped()) {
+        if let Some(frame) = gdb.current_frame().filter(|f| f.file_path == file) {
+            let kind = if frame.level == 0 { ui::MARK_HERE } else { ui::MARK_CALLER };
+            marks.push((frame.line, kind));
+        }
+    }
+    marks
+}
+
+// ── Breakpoints ────────────────────────────────────────────────
+
+fn breakpoints_changed() {
+    let s = app();
+    if let Some(session) = &mut s.debug.session {
+        session.gdb.set_breakpoints(&s.debug.breakpoints);
+    }
+    refresh();
+}
+
+pub fn toggle_breakpoint(file: &str, line: u32) {
+    let list = &mut app().debug.breakpoints;
+    match list.iter().position(|b| b.file_path == file && b.line == line) {
+        Some(i) => {
+            list.remove(i);
+        }
+        None => list.push(Breakpoint {
+            file_path: String::from(file),
+            line,
+            enabled: true,
+            condition: String::new(),
+        }),
+    }
+    breakpoints_changed();
+}
+
+fn caret() -> Option<(String, u32)> {
+    let s = app();
+    let file = s.file_mgr.active_file().filter(|f| !f.is_untitled)?;
+    s.editor_view.editor_widget(s.file_mgr.active)?;
+    Some((file.path.clone(), s.editor_view.get_cursor(s.file_mgr.active).0))
+}
+
+pub fn toggle_breakpoint_at_cursor() {
+    match caret() {
+        Some((file, line)) => toggle_breakpoint(&file, line),
+        None => status(t("Save the file before setting a breakpoint")),
+    }
+}
+
+pub fn edit_condition_at_cursor() {
+    let Some((file, line)) = caret() else {
+        status(t("Save the file before setting a breakpoint"));
+        return;
+    };
+    let find = |b: &Breakpoint| b.file_path == file && b.line == line;
+    if !app().debug.breakpoints.iter().any(find) {
+        toggle_breakpoint(&file, line);
+    }
+    if let Some(index) = app().debug.breakpoints.iter().position(find) {
+        edit_condition(index);
+    }
+}
+
+pub fn edit_condition(index: usize) {
+    let Some(b) = app().debug.breakpoints.get(index).cloned() else { return };
+    let old = b.condition.clone();
+    input_dialog::show(
+        input_dialog::Text {
+            title: t("Condition"),
+            label: t("Stop only when this expression is true:"),
+            value: &old,
+            accept: t("Apply"),
+        },
+        move |text| {
+            let list = &mut app().debug.breakpoints;
+            if let Some(found) = list.iter_mut().find(|x| **x == b) {
+                found.condition = String::from(text);
+                found.enabled = true;
+                breakpoints_changed();
+            }
+        },
+    );
+}
+
+pub fn enable_breakpoint(index: usize) {
+    if let Some(b) = app().debug.breakpoints.get_mut(index) {
+        b.enabled = !b.enabled;
+        breakpoints_changed();
+    }
+}
+
+pub fn remove_breakpoint(index: usize) {
+    let list = &mut app().debug.breakpoints;
+    if index < list.len() {
+        list.remove(index);
+        breakpoints_changed();
+    }
+}
+
+pub fn remove_all_breakpoints() {
+    app().debug.breakpoints.clear();
+    breakpoints_changed();
+}
+
+/// Keeps breakpoints at their text when lines come or go above them.
+pub fn text_changed(index: usize) {
+    let s = app();
+    let Some(file) = s.file_mgr.files.get(index).map(|f| f.path.clone()) else { return };
+    let Some(editor) = s.editor_view.editor_widget(index) else { return };
+    let count = editor.line_count();
+    let Some(known) = s.debug.lines.iter_mut().find(|l| l.0 == file) else { return };
+    let before = core::mem::replace(&mut known.1, count);
+    if before == count {
+        return;
+    }
+    let (row, column) = editor.cursor();
+    // Enter at the very start of a line pushes its text down.
+    let pushed = count > before && column == 0 && {
+        let start = (row + before).saturating_sub(count) as usize;
+        let text = assist::editor_text(index);
+        text.is_some_and(|t| t.split('\n').nth(start).is_some_and(|l| l.trim().is_empty()))
+    };
+    let mut changed = false;
+    for b in s.debug.breakpoints.iter_mut().filter(|b| b.file_path == file) {
+        let line = b.moved(before, count, row, pushed);
+        changed |= line != b.line;
+        b.line = line;
+    }
+    if changed {
+        let mut seen: Vec<(String, u32)> = Vec::new();
+        s.debug.breakpoints.retain(|b| {
+            let key = (b.file_path.clone(), b.line);
+            let new = !seen.contains(&key);
+            seen.push(key);
+            new
+        });
+        breakpoints_changed();
+    }
+}
+
+/// An editor shows this file from now on.
+pub fn opened(index: usize) {
+    let s = app();
+    let Some(file) = s.file_mgr.files.get(index).map(|f| f.path.clone()) else { return };
+    let Some(editor) = s.editor_view.editor_widget(index) else { return };
+    let count = editor.line_count();
+    s.debug.lines.retain(|l| l.0 != file);
+    s.debug.lines.push((file.clone(), count));
+    editor.set_marks(&marks(&s.debug, &file));
+}
+
+// ── Values ─────────────────────────────────────────────────────
+
+pub fn add_watch(expression: &str) {
+    let s = app();
+    let expression = expression.trim();
+    if expression.is_empty() || s.debug.watches.iter().any(|w| w == expression) {
+        return;
+    }
+    s.debug.watches.push(String::from(expression));
+    if let Some(session) = &mut s.debug.session {
+        session.gdb.watch(expression);
+    }
+    refresh();
+}
+
+pub fn remove_watch(expression: &str) {
+    let s = app();
+    s.debug.watches.retain(|w| w != expression);
+    if let Some(session) = &mut s.debug.session {
+        session.gdb.unwatch(expression);
+    }
+    refresh();
+}
+
+pub fn set_open(path: &str, open: bool) {
+    if let Some(session) = &mut app().debug.session {
+        session.gdb.set_open(path, open);
+    }
+}
+
+pub fn change_value(path: &str, name: &str, value: &str) {
+    let path = String::from(path);
+    input_dialog::show(
+        input_dialog::Text {
+            title: t("Change Value"),
+            label: &tf("New value for {}", &[&name]),
+            value,
+            accept: t("Change"),
+        },
+        move |text| {
+            if !text.is_empty() {
+                with(|gdb| gdb.assign(&path, text));
+            }
+        },
+    );
+}
+
+pub fn command(text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    note(&format!("> {text}"));
+    match &mut app().debug.session {
+        Some(session) => session.gdb.command(text),
+        None => note(t("No program is being debugged.")),
+    }
+}
+
+pub fn show_machine(visible: bool) {
+    let s = app();
+    if let Some(session) = &mut s.debug.session {
+        if session.gdb.low_level != visible {
+            session.gdb.low_level = visible;
+            session.gdb.look_closer();
+        }
+    }
+}
+
+pub fn show_memory(at: &str) {
+    if let Some(session) = &mut app().debug.session {
+        session.gdb.show_memory(at);
+    }
+}

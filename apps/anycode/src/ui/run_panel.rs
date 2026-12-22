@@ -1,9 +1,11 @@
 use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use libanyui_client as ui;
 use ui::IconType;
 
-use crate::logic::debug_session::{DebugSession, DebugSessionStatus};
+use crate::logic::debugging::Debugging;
+use crate::logic::gdb::{Outcome, State, Variable};
 use crate::logic::tasks::{TaskCategory, TaskManager};
 use crate::logic::test_explorer::{TestExplorerState, TestStatus};
 use crate::util::path;
@@ -19,9 +21,6 @@ pub struct RunPanel {
     pub tree: ui::TreeView,
     pub btn_run: ui::PlainButton,
     pub btn_debug: ui::PlainButton,
-    pub btn_continue: ui::PlainButton,
-    pub btn_pause: ui::PlainButton,
-    pub btn_step_over: ui::PlainButton,
     pub btn_build: ui::PlainButton,
     pub btn_test: ui::PlainButton,
     pub btn_stop: ui::PlainButton,
@@ -29,20 +28,63 @@ pub struct RunPanel {
     pub run_config_label: ui::Label,
     pub run_command_label: ui::Label,
     pub toolchain_label: ui::Label,
-    pub debug_status_label: ui::Label,
-    pub breakpoint_label: ui::Label,
+    /// Shown while nothing is debugged.
+    idle: ui::View,
+    /// Shown for a debug session.
+    session: ui::View,
+    debug_status_label: ui::Label,
     pub debug_tree: ui::TreeView,
+    pub watch_input: ui::TextField,
+    pub btn_target: ui::LinkLabel,
+    pub breakpoints: ui::TreeView,
+    breakpoints_view: ui::View,
+    pub nodes: Vec<Node>,
+    /// Set once the panel is wired.
+    pub menus: Option<DebugMenus>,
+    /// Which rows were open when the user last changed that.
+    opened: Vec<bool>,
+    collapsed: Vec<Section>,
     pub test_status_label: ui::Label,
     pub test_tree: ui::TreeView,
     task_indices: Vec<Option<usize>>, // maps tree node → task index
 }
 
+/// Context menus of the rows in the debug tree.
+pub struct DebugMenus {
+    pub variable: ui::ContextMenu,
+    pub watch: ui::ContextMenu,
+    pub place: ui::ContextMenu,
+    pub breakpoint: ui::ContextMenu,
+    pub breakpoints: ui::ContextMenu,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Section {
+    Variables,
+    Watch,
+    Stack,
+    Threads,
+    Breakpoints,
+}
+
+/// What a row of the debug tree stands for.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Node {
+    Section(Section),
+    Variable { path: String, name: String, value: String },
+    Watch { path: String, name: String, value: String },
+    Frame(u32),
+    Thread(u32),
+    Breakpoint(usize),
+    Text,
+}
+
 impl RunPanel {
     pub fn new() -> Self {
         let tc = ui::theme::colors();
-        let panel = ui::View::new();
-        panel.set_dock(ui::DOCK_FILL);
-        panel.set_color(tc.sidebar_bg);
+        let outer = ui::View::new();
+        outer.set_dock(ui::DOCK_FILL);
+        outer.set_color(tc.sidebar_bg);
 
         let t = anyos_std::i18n::t;
 
@@ -52,7 +94,17 @@ impl RunPanel {
         header.set_font_size(11);
         header.set_text_color(tc.text_secondary);
         header.set_margin(10, 8, 0, 2);
-        panel.add(&header);
+        outer.add(&header);
+
+        let session = ui::View::new();
+        session.set_dock(ui::DOCK_FILL);
+        session.set_color(tc.sidebar_bg);
+        session.set_visible(false);
+        outer.add(&session);
+        let panel = ui::View::new();
+        panel.set_dock(ui::DOCK_FILL);
+        panel.set_color(tc.sidebar_bg);
+        outer.add(&panel);
 
         let active_heading = section_label(t("ACTIVE TARGET"));
         panel.add(&active_heading);
@@ -83,7 +135,7 @@ impl RunPanel {
 
         let configure_bar = ui::FlowPanel::new();
         configure_bar.set_dock(ui::DOCK_TOP);
-        configure_bar.set_size(200, 28);
+        configure_bar.set_size(200, 54);
         configure_bar.set_color(tc.sidebar_bg);
         configure_bar.set_padding(6, 0, 6, 0);
         panel.add(&configure_bar);
@@ -92,6 +144,10 @@ impl RunPanel {
         btn_configure.set_size(168, 24);
         btn_configure.set_font_size(11);
         configure_bar.add(&btn_configure);
+        let btn_target = ui::LinkLabel::new(t("Program and Arguments..."));
+        btn_target.set_size(200, 24);
+        btn_target.set_font_size(11);
+        configure_bar.add(&btn_target);
 
         let action_heading = section_label(t("STARTUP ACTIONS"));
         panel.add(&action_heading);
@@ -127,68 +183,46 @@ impl RunPanel {
         btn_stop.set_tooltip(t("Stop current process"));
         btn_bar.add(&btn_stop);
 
-        let debug_heading = section_label(t("DEBUGGER"));
-        panel.add(&debug_heading);
-
-        let debug_status_label = ui::Label::new(anyos_std::i18n::t("Debugger: Idle"));
+        // ── Debug session ──
+        let debug_status_label = ui::Label::new("");
         debug_status_label.set_dock(ui::DOCK_TOP);
-        debug_status_label.set_size(200, 20);
-        debug_status_label.set_font_size(11);
-        debug_status_label.set_text_color(tc.text_secondary);
-        debug_status_label.set_margin(10, 0, 8, 0);
-        panel.add(&debug_status_label);
-
-        let breakpoint_label = ui::Label::new(anyos_std::i18n::t("0 breakpoints"));
-        breakpoint_label.set_dock(ui::DOCK_TOP);
-        breakpoint_label.set_size(200, 18);
-        breakpoint_label.set_font_size(11);
-        breakpoint_label.set_text_color(tc.text_secondary);
-        breakpoint_label.set_margin(10, 0, 8, 0);
-        panel.add(&breakpoint_label);
-
-        let control_bar = ui::FlowPanel::new();
-        control_bar.set_dock(ui::DOCK_TOP);
-        control_bar.set_size(200, 30);
-        control_bar.set_color(tc.sidebar_bg);
-        control_bar.set_padding(6, 0, 6, 0);
-        panel.add(&control_bar);
-
-        let btn_continue = plain_icon_button("player-skip-forward", tc.text, t("Continue"));
-        control_bar.add(&btn_continue);
-
-        let btn_pause = plain_icon_button("player-pause", tc.text, t("Pause"));
-        control_bar.add(&btn_pause);
-
-        let btn_step_over = plain_icon_button("corner-down-right", tc.text, t("Step Over"));
-        control_bar.add(&btn_step_over);
-
-        let content_split = ui::SplitView::new();
-        content_split.set_dock(ui::DOCK_FILL);
-        content_split.set_orientation(ui::ORIENTATION_VERTICAL);
-        content_split.set_split_ratio(48);
-        content_split.set_min_split(35);
-        content_split.set_max_split(82);
-        panel.add(&content_split);
-
-        let debug_section = ui::View::new();
-        debug_section.set_color(tc.sidebar_bg);
-        content_split.add(&debug_section);
-
-        let debug_details_heading = section_label(t("DEBUG DETAILS"));
-        debug_section.add(&debug_details_heading);
-
+        debug_status_label.set_size(200, 24);
+        debug_status_label.set_font_size(13);
+        debug_status_label.set_margin(10, 4, 8, 4);
+        session.add(&debug_status_label);
+        let watch_input = ui::TextField::new();
+        watch_input.set_dock(ui::DOCK_BOTTOM);
+        watch_input.set_size(200, 30);
+        watch_input.set_margin(8, 6, 8, 8);
+        watch_input.set_placeholder(t("Add expression to watch"));
+        session.add(&watch_input);
         let debug_tree = ui::TreeView::new(200, 320);
         debug_tree.set_dock(ui::DOCK_FILL);
-        debug_tree.set_indent_width(16);
-        debug_tree.set_row_height(18);
-        debug_section.add(&debug_tree);
+        debug_tree.set_indent_width(14);
+        debug_tree.set_row_height(22);
+        session.add(&debug_tree);
+
+        // Breakpoints stay visible without a session, once there are any.
+        let breakpoints_view = ui::View::new();
+        breakpoints_view.set_dock(ui::DOCK_BOTTOM);
+        breakpoints_view.set_size(200, 130);
+        breakpoints_view.set_color(tc.sidebar_bg);
+        breakpoints_view.set_visible(false);
+        breakpoints_view.add(&section_label(t("BREAKPOINTS")));
+        let breakpoints = ui::TreeView::new(200, 100);
+        breakpoints.set_dock(ui::DOCK_FILL);
+        breakpoints.set_indent_width(8);
+        breakpoints.set_row_height(22);
+        breakpoints_view.add(&breakpoints);
+        panel.add(&breakpoints_view);
 
         let lower_split = ui::SplitView::new();
+        lower_split.set_dock(ui::DOCK_FILL);
         lower_split.set_orientation(ui::ORIENTATION_VERTICAL);
         lower_split.set_split_ratio(50);
         lower_split.set_min_split(25);
         lower_split.set_max_split(75);
-        content_split.add(&lower_split);
+        panel.add(&lower_split);
 
         let test_section = ui::View::new();
         test_section.set_color(tc.sidebar_bg);
@@ -226,13 +260,12 @@ impl RunPanel {
         task_section.add(&tree);
 
         Self {
-            panel,
+            panel: outer,
+            idle: panel,
+            session,
             tree,
             btn_run,
             btn_debug,
-            btn_continue,
-            btn_pause,
-            btn_step_over,
             btn_build,
             btn_test,
             btn_stop,
@@ -241,8 +274,15 @@ impl RunPanel {
             run_command_label,
             toolchain_label,
             debug_status_label,
-            breakpoint_label,
             debug_tree,
+            watch_input,
+            btn_target,
+            breakpoints,
+            breakpoints_view,
+            nodes: Vec::new(),
+            menus: None,
+            opened: Vec::new(),
+            collapsed: Vec::new(),
             test_status_label,
             test_tree,
             task_indices: Vec::new(),
@@ -364,145 +404,197 @@ impl RunPanel {
         self.task_indices.get(node as usize).copied().flatten()
     }
 
-    pub fn update_debug_session(&self, debug: &DebugSession) {
+    pub fn update_debug(&mut self, debug: &Debugging) {
         let tc = ui::theme::colors();
-        self.debug_status_label.set_text(&debug.status_label());
-        let status_color = match debug.status {
-            DebugSessionStatus::Running => tc.success,
-            DebugSessionStatus::Launching => tc.warning,
-            DebugSessionStatus::Stopped => tc.text,
-            DebugSessionStatus::Idle => tc.text_secondary,
+        let t = anyos_std::i18n::t;
+        self.session.set_visible(debug.active());
+        self.idle.set_visible(!debug.active());
+        self.breakpoints_view.set_visible(!debug.breakpoints.is_empty());
+        self.breakpoints.clear();
+        for i in 0..debug.breakpoints.len() {
+            breakpoint_row(&self.breakpoints, u32::MAX, debug, i);
+        }
+        let Some(gdb) = debug.session.as_ref().map(|s| &s.gdb) else {
+            self.nodes.clear();
+            return;
         };
-        self.debug_status_label.set_text_color(status_color);
-        self.breakpoint_label
-            .set_text(&anyos_std::i18n::tf("{} breakpoints", &[&(debug.breakpoint_count())]));
+        let (text, color) = match gdb.state {
+            State::Starting => (t("Starting the program"), tc.text_secondary),
+            State::Running => (t("The program runs"), tc.success),
+            State::Stopped => (debug.reason.as_str(), tc.warning),
+            State::Ended => (t("The program was ended"), tc.text_secondary),
+        };
+        self.debug_status_label.set_text(text);
+        self.debug_status_label.set_text_color(color);
 
+        let scroll = self.debug_tree.scroll();
         self.debug_tree.clear();
-        let session = self.debug_tree.add_root(anyos_std::i18n::t("Debug Session"));
-        self.debug_tree.set_node_style(session, STYLE_BOLD);
-        self.debug_tree.set_node_text_color(session, status_color);
-        set_node_icon(&self.debug_tree, session, "bug", status_color);
-        self.debug_tree.set_expanded(session, true);
-        self.debug_tree
-            .add_child(session, &anyos_std::i18n::tf("State: {}", &[&(debug.status_label())]));
-        if !debug.paused_reason.is_empty() {
-            self.debug_tree
-                .add_child(session, &anyos_std::i18n::tf("Reason: {}", &[&(debug.paused_reason)]));
-        }
-        if !debug.target.is_empty() {
-            self.debug_tree
-                .add_child(session, &anyos_std::i18n::tf("Target: {}", &[&(debug.target)]));
-        }
-        if debug.target_tid != 0 {
-            self.debug_tree
-                .add_child(session, &anyos_std::i18n::tf("Thread: {}", &[&(debug.target_tid)]));
-        }
-
-        let bps = self
-            .debug_tree
-            .add_root(&anyos_std::i18n::tf("Breakpoints ({})", &[&(debug.breakpoint_count())]));
-        self.debug_tree.set_node_style(bps, STYLE_BOLD);
-        set_node_icon(&self.debug_tree, bps, "circle-dot", tc.destructive);
-        self.debug_tree.set_expanded(bps, true);
-        for bp in &debug.breakpoints {
-            let marker = if bp.enabled { "enabled" } else { "disabled" };
-            let label = format!(
-                "{}:{} ({})",
-                path::basename(&bp.file_path),
-                bp.line + 1,
-                marker
-            );
-            let node = self.debug_tree.add_child(bps, &label);
-            set_node_icon(&self.debug_tree, node, "circle", tc.destructive);
-        }
-
-        let frames = self
-            .debug_tree
-            .add_root(&anyos_std::i18n::tf("Call Stack ({})", &[&(debug.call_stack.len())]));
-        self.debug_tree.set_node_style(frames, STYLE_BOLD);
-        set_node_icon(&self.debug_tree, frames, "layers", tc.text_secondary);
-        self.debug_tree.set_expanded(frames, true);
-        for frame in &debug.call_stack {
-            let label = format!(
-                "{} - {}:{}",
-                frame.function,
-                path::basename(&frame.file_path),
-                frame.line + 1
-            );
-            let node = self.debug_tree.add_child(frames, &label);
-            set_node_icon(
-                &self.debug_tree,
-                node,
-                "corner-down-right",
-                tc.text_secondary,
-            );
-        }
-
-        let vars = self
-            .debug_tree
-            .add_root(&anyos_std::i18n::tf("Variables ({})", &[&(debug.variables.len())]));
-        self.debug_tree.set_node_style(vars, STYLE_BOLD);
-        set_node_icon(&self.debug_tree, vars, "braces", tc.text_secondary);
-        for var in &debug.variables {
-            let node = self.debug_tree.add_child(
-                vars,
-                &format!("{}: {} = {}", var.name, var.type_name, var.value),
-            );
-            set_node_icon(&self.debug_tree, node, "equal", tc.text_secondary);
-        }
-
-        let regs = self
-            .debug_tree
-            .add_root(&anyos_std::i18n::tf("Registers ({})", &[&(debug.registers.len())]));
-        self.debug_tree.set_node_style(regs, STYLE_BOLD);
-        set_node_icon(&self.debug_tree, regs, "cpu", tc.text_secondary);
-        for reg in &debug.registers {
-            let node = self
-                .debug_tree
-                .add_child(regs, &format!("{} = {}", reg.name, reg.value));
-            set_node_icon(&self.debug_tree, node, "binary", tc.text_secondary);
-        }
-
-        let disasm = self
-            .debug_tree
-            .add_root(&anyos_std::i18n::tf("Disassembly ({})", &[&(debug.disassembly.len())]));
-        self.debug_tree.set_node_style(disasm, STYLE_BOLD);
-        set_node_icon(&self.debug_tree, disasm, "terminal", tc.text_secondary);
-        self.debug_tree.set_expanded(disasm, true);
-        for line in &debug.disassembly {
-            let marker = if line.current { "=>" } else { "  " };
-            let node = self.debug_tree.add_child(
-                disasm,
-                &format!(
-                    "{} {}  {:<14} {}",
-                    marker,
-                    compact_hex(&line.address),
-                    line.bytes,
-                    line.text
-                ),
-            );
-            if line.current {
-                self.debug_tree.set_node_text_color(node, tc.accent);
+        self.nodes.clear();
+        let stopped = gdb.is_stopped();
+        if stopped {
+            let section = self.section(Section::Variables, t("Variables"), "variable");
+            for variable in &gdb.locals {
+                self.variable(section, variable, false);
+            }
+            if gdb.locals.is_empty() {
+                self.text(section, t("No variables here"));
             }
         }
-
-        let memory = self
-            .debug_tree
-            .add_root(&anyos_std::i18n::tf("Stack Memory ({})", &[&(debug.memory_rows.len())]));
-        self.debug_tree.set_node_style(memory, STYLE_BOLD);
-        set_node_icon(&self.debug_tree, memory, "memory-stick", tc.text_secondary);
-        for row in &debug.memory_rows {
-            let node = self.debug_tree.add_child(
-                memory,
-                &format!(
-                    "{}  {:<24} {}",
-                    compact_hex(&row.address),
-                    row.bytes,
-                    row.ascii
-                ),
-            );
-            set_node_icon(&self.debug_tree, node, "rows-3", tc.text_secondary);
+        if !debug.watches.is_empty() {
+            let section = self.section(Section::Watch, t("Watch"), "eye");
+            if stopped {
+                for watch in &gdb.watches {
+                    self.variable(section, watch, true);
+                }
+            } else {
+                for name in &debug.watches {
+                    let node = self.debug_tree.add_child(section, name);
+                    self.debug_tree.set_node_text_color(node, tc.text_secondary);
+                    self.nodes.push(Node::Watch {
+                        path: String::new(),
+                        name: name.clone(),
+                        value: String::new(),
+                    });
+                }
+            }
         }
+        if stopped {
+            let section = self.section(Section::Stack, t("Call Stack"), "stack-2");
+            for frame in &gdb.frames {
+                let known = !frame.file_path.is_empty();
+                let label = if known {
+                    format!("{}  {}:{}", frame.function, path::basename(&frame.file_path), frame.line + 1)
+                } else {
+                    frame.function.clone()
+                };
+                let node = self.debug_tree.add_child(section, &label);
+                self.nodes.push(Node::Frame(frame.level));
+                let current = frame.level == gdb.frame;
+                self.debug_tree.set_node_text_color(node, if known { tc.text } else { tc.text_secondary });
+                if current {
+                    self.debug_tree.set_node_style(node, STYLE_BOLD);
+                    set_node_icon(&self.debug_tree, node, "arrow-narrow-right", tc.warning);
+                }
+            }
+            if gdb.threads.len() > 1 {
+                let section = self.section(Section::Threads, t("Threads"), "arrows-split");
+                for thread in &gdb.threads {
+                    let label = format!("{}  {}  {}", thread.id, thread.name, thread.frame.function);
+                    let node = self.debug_tree.add_child(section, &label);
+                    self.nodes.push(Node::Thread(thread.id));
+                    if thread.id == gdb.thread {
+                        self.debug_tree.set_node_style(node, STYLE_BOLD);
+                        set_node_icon(&self.debug_tree, node, "arrow-narrow-right", tc.warning);
+                    }
+                }
+            }
+        }
+        if !debug.breakpoints.is_empty() {
+            let section = self.section(Section::Breakpoints, t("Breakpoints"), "circle-dot");
+            for i in 0..debug.breakpoints.len() {
+                breakpoint_row(&self.debug_tree, section, debug, i);
+                self.nodes.push(Node::Breakpoint(i));
+            }
+        }
+        self.opened = self.expanded();
+        if let Some(menus) = &self.menus {
+            for (i, node) in self.nodes.iter().enumerate() {
+                let menu = match node {
+                    Node::Variable { .. } => &menus.variable,
+                    Node::Watch { .. } => &menus.watch,
+                    Node::Frame(_) | Node::Thread(_) => &menus.place,
+                    Node::Breakpoint(_) => &menus.breakpoint,
+                    Node::Section(Section::Breakpoints) => &menus.breakpoints,
+                    _ => continue,
+                };
+                self.debug_tree.set_node_menu(i as u32, menu);
+            }
+        }
+        self.debug_tree.set_scroll(scroll);
+    }
+
+    fn section(&mut self, section: Section, title: &str, icon: &str) -> u32 {
+        let tc = ui::theme::colors();
+        let node = self.debug_tree.add_root(title);
+        self.debug_tree.set_node_style(node, STYLE_BOLD);
+        set_node_icon(&self.debug_tree, node, icon, tc.text_secondary);
+        self.debug_tree.set_expanded(node, !self.collapsed.contains(&section));
+        self.nodes.push(Node::Section(section));
+        node
+    }
+
+    fn text(&mut self, parent: u32, text: &str) {
+        let node = self.debug_tree.add_child(parent, text);
+        self.debug_tree.set_node_text_color(node, ui::theme::colors().text_secondary);
+        self.nodes.push(Node::Text);
+    }
+
+    fn variable(&mut self, parent: u32, variable: &Variable, watch: bool) {
+        let tc = ui::theme::colors();
+        let t = anyos_std::i18n::t;
+        let label = if variable.missing {
+            format!("{}  {}", variable.name, t("not available"))
+        } else {
+            format!("{} = {}", variable.name, variable.value)
+        };
+        let node = self.debug_tree.add_child(parent, &label);
+        self.debug_tree.set_node_text_color(
+            node,
+            match () {
+                _ if variable.missing => tc.text_secondary,
+                _ if variable.changed => tc.destructive,
+                _ => tc.text,
+            },
+        );
+        let (path, name, value) = (variable.path.clone(), variable.name.clone(), variable.value.clone());
+        self.nodes.push(if watch {
+            Node::Watch { path, name, value }
+        } else {
+            Node::Variable { path, name, value }
+        });
+        if variable.parts {
+            for child in &variable.children {
+                self.variable(node, child, false);
+            }
+            if variable.children.is_empty() {
+                // The row shows that there is something to open.
+                self.text(node, t("Loading"));
+            }
+            self.debug_tree.set_expanded(node, variable.open);
+        }
+    }
+
+    /// The chosen row of the debug tree.
+    pub fn chosen(&self) -> Option<Node> {
+        self.nodes.get(self.debug_tree.selected() as usize).cloned()
+    }
+
+    /// Takes over what the user opened or closed. The arrow does not choose
+    /// its row, so compare all rows. False if nothing changed.
+    pub fn toggled(&mut self) -> bool {
+        let open: Vec<bool> = self.expanded();
+        let Some(row) = open.iter().zip(&self.opened).position(|(now, before)| now != before) else {
+            return false;
+        };
+        let now = open[row];
+        self.opened = open;
+        match self.nodes[row].clone() {
+            Node::Section(section) => {
+                self.collapsed.retain(|s| *s != section);
+                if !now {
+                    self.collapsed.push(section);
+                }
+            }
+            Node::Variable { path, .. } | Node::Watch { path, .. } => {
+                crate::logic::debugging::set_open(&path, now)
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn expanded(&self) -> Vec<bool> {
+        (0..self.nodes.len() as u32).map(|i| self.debug_tree.is_expanded(i)).collect()
     }
 
     pub fn update_tests(&self, tests: &TestExplorerState) {
@@ -578,20 +670,38 @@ impl RunPanel {
             .set_text(t("Open a workspace or configure build tools."));
         self.toolchain_label
             .set_text(t("Toolchain: not configured"));
-        self.debug_status_label.set_text(anyos_std::i18n::t("Debugger: Idle"));
-        self.breakpoint_label.set_text(anyos_std::i18n::t("0 breakpoints"));
-        self.debug_tree.clear();
         self.test_status_label.set_text(t("No tests discovered"));
         self.test_tree.clear();
     }
 }
 
-fn compact_hex(value: &str) -> &str {
-    if value.len() > 10 {
-        &value[value.len() - 8..]
-    } else {
-        value
+fn breakpoint_row(tree: &ui::TreeView, parent: u32, debug: &Debugging, index: usize) {
+    let tc = ui::theme::colors();
+    let b = &debug.breakpoints[index];
+    let mut label = format!("{}:{}", path::basename(&b.file_path), b.line + 1);
+    if !b.condition.is_empty() {
+        label.push_str("  ");
+        label.push_str(&b.condition);
     }
+    let outcome = debug.outcome(b);
+    let note = match &outcome {
+        Outcome::Failed(_) => anyos_std::i18n::t("not possible here"),
+        Outcome::Waiting if b.enabled => anyos_std::i18n::t("code not loaded"),
+        _ => "",
+    };
+    if !note.is_empty() {
+        label.push_str("  ");
+        label.push_str(note);
+    }
+    let node = if parent == u32::MAX { tree.add_root(&label) } else { tree.add_child(parent, &label) };
+    let active = b.enabled && matches!(outcome, Outcome::Set(_));
+    set_node_icon(
+        tree,
+        node,
+        if active { "circle-dot" } else { "circle" },
+        if active { tc.destructive } else { tc.text_secondary },
+    );
+    tree.set_node_text_color(node, if active { tc.text } else { tc.text_secondary });
 }
 
 fn section_label(text: &str) -> ui::Label {

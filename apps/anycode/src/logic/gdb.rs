@@ -1,0 +1,1430 @@
+//! Talks to GDB through its machine interface. This part only turns requests
+//! into text and answers into state, the caller moves the bytes.
+use alloc::{format, string::String, vec::Vec};
+
+const MAX_FRAMES: u32 = 200;
+const MAX_CHILDREN: u32 = 200;
+
+/// A value in an answer. Names inside lists only repeat the kind of entry.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Text(String),
+    Tuple(Vec<(String, Item)>),
+    List(Vec<Item>),
+}
+
+impl Item {
+    fn get(&self, key: &str) -> Option<&Item> {
+        match self {
+            Self::Tuple(fields) => fields.iter().find(|f| f.0 == key).map(|f| &f.1),
+            _ => None,
+        }
+    }
+
+    fn text(&self, key: &str) -> &str {
+        match self.get(key) {
+            Some(Self::Text(text)) => text,
+            _ => "",
+        }
+    }
+
+    fn string(&self, key: &str) -> String {
+        String::from(self.text(key))
+    }
+
+    fn number(&self, key: &str) -> u32 {
+        self.text(key).parse().unwrap_or(0)
+    }
+
+    fn list(&self, key: &str) -> &[Item] {
+        match self.get(key) {
+            Some(Self::List(items)) => items,
+            _ => &[],
+        }
+    }
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn peek(&self) -> u8 {
+        self.data.get(self.at).copied().unwrap_or(0)
+    }
+
+    fn take(&mut self, c: u8) -> bool {
+        let found = self.peek() == c;
+        self.at += found as usize;
+        found
+    }
+
+    fn word(&mut self) -> String {
+        let start = self.at;
+        while !matches!(self.peek(), 0 | b'=' | b',' | b'{' | b'}' | b'[' | b']' | b'"') {
+            self.at += 1;
+        }
+        String::from_utf8_lossy(&self.data[start..self.at]).into_owned()
+    }
+
+    fn quoted(&mut self) -> String {
+        let mut out = Vec::new();
+        self.take(b'"');
+        while self.at < self.data.len() {
+            let c = self.data[self.at];
+            self.at += 1;
+            match c {
+                b'"' => break,
+                b'\\' => {
+                    let next = self.peek();
+                    self.at += 1;
+                    match next {
+                        b'n' => out.push(b'\n'),
+                        b't' => out.push(b'\t'),
+                        b'r' => out.push(b'\r'),
+                        b'e' => out.push(27),
+                        b'0'..=b'7' => {
+                            // Other bytes come as three octal digits.
+                            let mut value = (next - b'0') as u32;
+                            for _ in 0..2 {
+                                if let digit @ b'0'..=b'7' = self.peek() {
+                                    value = value * 8 + (digit - b'0') as u32;
+                                    self.at += 1;
+                                }
+                            }
+                            out.push(value as u8);
+                        }
+                        other => out.push(other),
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn value(&mut self, depth: u32) -> Item {
+        match self.peek() {
+            b'{' if depth < 32 => {
+                self.at += 1;
+                let fields = self.fields(depth + 1);
+                self.take(b'}');
+                Item::Tuple(fields)
+            }
+            b'[' if depth < 32 => {
+                self.at += 1;
+                let mut items = Vec::new();
+                while !matches!(self.peek(), b']' | 0) {
+                    let start = self.at;
+                    if !matches!(self.peek(), b'"' | b'{' | b'[') {
+                        self.word();
+                        self.take(b'=');
+                    }
+                    items.push(self.value(depth + 1));
+                    self.take(b',');
+                    if self.at == start {
+                        break;
+                    }
+                }
+                self.take(b']');
+                Item::List(items)
+            }
+            _ => Item::Text(self.quoted()),
+        }
+    }
+
+    fn fields(&mut self, depth: u32) -> Vec<(String, Item)> {
+        let mut fields = Vec::new();
+        while !matches!(self.peek(), b'}' | 0) {
+            let start = self.at;
+            let name = self.word();
+            self.take(b'=');
+            fields.push((name, self.value(depth)));
+            self.take(b',');
+            if self.at == start {
+                break;
+            }
+        }
+        fields
+    }
+}
+
+fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' | '\r' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Loads symbols and waits for the program.
+    Starting,
+    Running,
+    Stopped,
+    Ended,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Breakpoint {
+    pub file_path: String,
+    /// Counted from zero, as in the editor.
+    pub line: u32,
+    pub enabled: bool,
+    pub condition: String,
+}
+
+impl Breakpoint {
+    /// The line after an edit that changed the number of lines and left the
+    /// caret in `row`. `pushed` when the text of the first line moved too.
+    pub fn moved(&self, before: u32, after: u32, row: u32, pushed: bool) -> u32 {
+        if after > before {
+            let added = after - before;
+            let start = row.saturating_sub(added);
+            self.line + if self.line > start || (pushed && self.line == start) { added } else { 0 }
+        } else {
+            let gone = before - after;
+            if self.line > row + gone { self.line - gone } else { self.line.min(row) }
+        }
+    }
+}
+
+/// A breakpoint as the debugger knows it.
+#[derive(Clone, Debug)]
+struct Placed {
+    wanted: Breakpoint,
+    number: Option<u32>,
+    outcome: Outcome,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// Not sent yet, or its code is not loaded.
+    Waiting,
+    /// Set at this line, counted from zero.
+    Set(u32),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Frame {
+    pub level: u32,
+    pub function: String,
+    /// Empty without debug information.
+    pub file_path: String,
+    pub line: u32,
+    pub address: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Thread {
+    pub id: u32,
+    pub name: String,
+    pub frame: Frame,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Variable {
+    pub name: String,
+    pub type_name: String,
+    pub value: String,
+    /// The expression has no value in this frame.
+    pub missing: bool,
+    /// Has parts that can be shown.
+    pub parts: bool,
+    pub open: bool,
+    pub changed: bool,
+    pub children: Vec<Variable>,
+    /// Name of the object in the debugger, empty when it has none.
+    pub object: String,
+    /// Stays the same between stops.
+    pub path: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Instruction {
+    pub address: String,
+    pub bytes: String,
+    pub text: String,
+    pub current: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// The program stopped. The text names the reason for the user.
+    Stopped(String),
+    Running,
+    /// Some shown data is new.
+    Changed,
+    Console(String),
+    /// Exit code, None if the program was ended or left alone.
+    Ended(Option<u32>),
+    /// The session cannot go on.
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum Ask {
+    Ignore,
+    Program,
+    Connect,
+    Resume,
+    Break(Breakpoint),
+    Threads,
+    Frames,
+    Locals,
+    Create { path: String },
+    Children { object: String },
+    Assign,
+    RegisterNames,
+    Registers,
+    Code,
+    Memory(String),
+    Console,
+}
+
+pub struct Gdb {
+    pub outgoing: Vec<u8>,
+    pub state: State,
+    pub threads: Vec<Thread>,
+    pub thread: u32,
+    pub frames: Vec<Frame>,
+    pub frame: u32,
+    pub locals: Vec<Variable>,
+    pub watches: Vec<Variable>,
+    pub registers: Vec<(String, String)>,
+    pub code: Vec<Instruction>,
+    /// Start address and bytes.
+    pub memory: Option<(u64, Vec<u8>)>,
+    pub memory_error: String,
+    pub memory_at: String,
+    /// Registers, instructions and memory are only read while they are shown.
+    pub low_level: bool,
+    /// Where the Linux files are for this system.
+    mount: String,
+    input: Vec<u8>,
+    token: u32,
+    pending: Vec<(u32, u32, Ask)>,
+    /// Counts the stops. Answers for an earlier one are dropped.
+    stop: u32,
+    placed: Vec<Placed>,
+    wanted: Vec<Breakpoint>,
+    /// Stopped only to change breakpoints, goes on by itself.
+    silent: bool,
+    open: Vec<String>,
+    before: Vec<(String, String)>,
+    objects: u32,
+    register_names: Vec<String>,
+    attached: bool,
+    stop_at_main: bool,
+    socket: String,
+    symbols: bool,
+    waiting: bool,
+}
+
+impl Gdb {
+    /// `program` and `socket` are paths in the Linux environment.
+    pub fn new(mount: &str, program: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
+        let mut gdb = Self {
+            outgoing: Vec::new(),
+            state: State::Starting,
+            threads: Vec::new(),
+            thread: 0,
+            frames: Vec::new(),
+            frame: 0,
+            locals: Vec::new(),
+            watches: Vec::new(),
+            registers: Vec::new(),
+            code: Vec::new(),
+            memory: None,
+            memory_error: String::new(),
+            memory_at: String::from("$sp"),
+            low_level: false,
+            mount: String::from(mount),
+            input: Vec::new(),
+            token: 0,
+            pending: Vec::new(),
+            stop: 0,
+            placed: Vec::new(),
+            wanted: breakpoints.to_vec(),
+            silent: false,
+            open: Vec::new(),
+            before: Vec::new(),
+            objects: 0,
+            register_names: Vec::new(),
+            attached: false,
+            stop_at_main: false,
+            socket: String::from(socket),
+            symbols: false,
+            waiting: false,
+        };
+        for option in [
+            "mi-async on",
+            "confirm off",
+            "pagination off",
+            "width 0",
+            "debuginfod enabled off",
+            // The debugger sees the same files as the program.
+            "sysroot /",
+            "print elements 200",
+            "disassembly-flavor intel",
+        ] {
+            gdb.send(Ask::Ignore, &format!("-gdb-set {option}"));
+        }
+        gdb.send(Ask::Ignore, "-enable-pretty-printing");
+        gdb.send(Ask::Program, &format!("-file-exec-and-symbols {}", quote(program)));
+        gdb
+    }
+
+    /// Leave the program running at the end instead of ending it.
+    pub fn attached(mut self) -> Self {
+        self.attached = true;
+        self
+    }
+
+    /// Stop at the first line of the program.
+    pub fn stop_at_main(mut self) -> Self {
+        self.stop_at_main = true;
+        self
+    }
+
+    /// Readable Rust collections. The folder comes with the toolchain.
+    pub fn rust_printers(&mut self, folder: &str) {
+        let script = format!(
+            "python import sys; sys.path.insert(0, '{folder}'); import gdb_lookup; gdb_lookup.register_printers(gdb)"
+        );
+        self.send(Ask::Ignore, &format!("-interpreter-exec console {}", quote(&script)));
+    }
+
+    fn send(&mut self, ask: Ask, command: &str) {
+        self.token += 1;
+        self.pending.push((self.token, self.stop, ask));
+        self.outgoing
+            .extend_from_slice(format!("{}{command}\n", self.token).as_bytes());
+    }
+
+    /// The program waits at the socket.
+    pub fn program_waits(&mut self) {
+        self.waiting = true;
+        self.connect();
+    }
+
+    fn connect(&mut self) {
+        if !self.waiting || !self.symbols || self.state != State::Starting {
+            return;
+        }
+        self.waiting = false;
+        self.place_breakpoints();
+        if self.stop_at_main {
+            self.send(Ask::Ignore, "-break-insert -t main");
+        }
+        let command = format!("-target-select remote {}", self.socket);
+        self.send(Ask::Connect, &command);
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.state == State::Stopped
+    }
+
+    /// Whether answers are still to come.
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    // ── Running ────────────────────────────────────────────────
+
+    fn run(&mut self, command: &str) -> bool {
+        if self.state != State::Stopped {
+            return false;
+        }
+        self.remember();
+        let command = format!("{command} --thread {}", self.thread);
+        self.send(Ask::Resume, &command);
+        true
+    }
+
+    pub fn resume(&mut self) -> bool {
+        self.run("-exec-continue")
+    }
+
+    pub fn step_over(&mut self) -> bool {
+        self.run(if self.has_lines() { "-exec-next" } else { "-exec-next-instruction" })
+    }
+
+    pub fn step_into(&mut self) -> bool {
+        self.run(if self.has_lines() { "-exec-step" } else { "-exec-step-instruction" })
+    }
+
+    /// Steps work on instructions where the source is unknown.
+    fn has_lines(&self) -> bool {
+        self.frames.first().is_some_and(|f| !f.file_path.is_empty())
+    }
+
+    pub fn step_out(&mut self) -> bool {
+        if self.frames.len() < 2 {
+            return false;
+        }
+        self.run("-exec-finish")
+    }
+
+    pub fn run_to(&mut self, path: &str, line: u32) -> bool {
+        let Some(place) = self.place(path, line).filter(|_| self.is_stopped()) else {
+            return false;
+        };
+        self.send(Ask::Ignore, &format!("-break-insert -t {place}"));
+        self.resume()
+    }
+
+    pub fn pause(&mut self) -> bool {
+        if self.state != State::Running {
+            return false;
+        }
+        self.silent = false;
+        self.send(Ask::Ignore, "-exec-interrupt --all");
+        true
+    }
+
+    /// Ends the session. An attached program goes on without the debugger.
+    pub fn finish(&mut self) {
+        if self.state == State::Stopped {
+            // There is no machine command to end a program.
+            let command = match self.attached {
+                true => "-target-detach",
+                false => "-interpreter-exec console \"kill\"",
+            };
+            self.send(Ask::Ignore, command);
+        }
+        self.send(Ask::Ignore, "-gdb-exit");
+    }
+
+    // ── Breakpoints ────────────────────────────────────────────
+
+    pub fn set_breakpoints(&mut self, wanted: &[Breakpoint]) {
+        self.wanted = wanted.to_vec();
+        match self.state {
+            State::Stopped => self.place_breakpoints(),
+            // The program has to stand still for the change.
+            State::Running if self.differs() && !self.silent => {
+                self.silent = true;
+                self.send(Ask::Ignore, "-exec-interrupt --all");
+            }
+            _ => {}
+        }
+    }
+
+    fn differs(&self) -> bool {
+        self.wanted.len() != self.placed.len()
+            || self.wanted.iter().any(|w| !self.placed.iter().any(|p| p.wanted == *w))
+    }
+
+    fn place(&self, path: &str, line: u32) -> Option<String> {
+        let path = path.strip_prefix(self.mount.as_str())?;
+        Some(quote(&format!("{path}:{}", line + 1)))
+    }
+
+    fn place_breakpoints(&mut self) {
+        let mut kept = Vec::new();
+        for placed in core::mem::take(&mut self.placed) {
+            if self.wanted.contains(&placed.wanted) {
+                kept.push(placed);
+            } else if let Some(number) = placed.number {
+                self.send(Ask::Ignore, &format!("-break-delete {number}"));
+            }
+        }
+        self.placed = kept;
+        for wanted in self.wanted.clone() {
+            if self.placed.iter().any(|p| p.wanted == wanted) {
+                continue;
+            }
+            let place = self.place(&wanted.file_path, wanted.line);
+            self.placed.push(Placed {
+                wanted: wanted.clone(),
+                number: None,
+                outcome: Outcome::Waiting,
+            });
+            let Some(place) = place else { continue };
+            let mut command = String::from("-break-insert -f");
+            if !wanted.enabled {
+                command.push_str(" -d");
+            }
+            if !wanted.condition.is_empty() {
+                command.push_str(" -c ");
+                command.push_str(&quote(&wanted.condition));
+            }
+            command.push(' ');
+            command.push_str(&place);
+            self.send(Ask::Break(wanted), &command);
+        }
+    }
+
+    pub fn outcome(&self, breakpoint: &Breakpoint) -> Outcome {
+        self.placed
+            .iter()
+            .find(|p| p.wanted == *breakpoint)
+            .map_or(Outcome::Waiting, |p| p.outcome.clone())
+    }
+
+    fn placed_at(&mut self, answer: &Item) {
+        let Some(info) = answer.get("bkpt") else { return };
+        let number = info.number("number");
+        if let Some(placed) = self.placed.iter_mut().find(|p| p.number == Some(number)) {
+            placed.outcome = outcome(info);
+        }
+    }
+
+    // ── Looking at the program ─────────────────────────────────
+
+    pub fn select_thread(&mut self, id: u32) {
+        if self.is_stopped() && self.threads.iter().any(|t| t.id == id) {
+            self.remember();
+            self.thread = id;
+            self.frame = 0;
+            self.look();
+        }
+    }
+
+    pub fn select_frame(&mut self, level: u32) {
+        if self.is_stopped() && self.frames.iter().any(|f| f.level == level) {
+            self.remember();
+            self.frame = level;
+            self.look();
+        }
+    }
+
+    pub fn current_frame(&self) -> Option<&Frame> {
+        self.frames.iter().find(|f| f.level == self.frame)
+    }
+
+    fn here(&self) -> String {
+        format!("--thread {} --frame {}", self.thread, self.frame)
+    }
+
+    /// Asks for everything that is shown for the chosen thread and frame.
+    fn look(&mut self) {
+        self.stop += 1;
+        self.send(Ask::Threads, "-thread-info");
+        let frames = format!("-stack-list-frames --thread {} 0 {MAX_FRAMES}", self.thread);
+        self.send(Ask::Frames, &frames);
+        let mut old = Vec::new();
+        for variable in self.locals.iter().chain(&self.watches) {
+            if !variable.object.is_empty() {
+                old.push(variable.object.clone());
+            }
+        }
+        for object in old {
+            self.send(Ask::Ignore, &format!("-var-delete {object}"));
+        }
+        self.locals.clear();
+        let locals = format!("-stack-list-variables {} --no-values", self.here());
+        self.send(Ask::Locals, &locals);
+        for i in 0..self.watches.len() {
+            let name = self.watches[i].name.clone();
+            self.watches[i] = Variable { path: watch_path(&name), name: name.clone(), ..Default::default() };
+            self.create(watch_path(&name), &name);
+        }
+        self.look_closer();
+    }
+
+    /// Registers, instructions and memory.
+    pub fn look_closer(&mut self) {
+        if !self.low_level || !self.is_stopped() {
+            return;
+        }
+        let here = self.here();
+        if self.register_names.is_empty() {
+            self.send(Ask::RegisterNames, "-data-list-register-names");
+        }
+        let registers: Vec<String> = (0..24).map(|n| format!("{n}")).collect();
+        self.send(
+            Ask::Registers,
+            &format!("-data-list-register-values {here} --skip-unavailable x {}", registers.join(" ")),
+        );
+        self.send(Ask::Code, &format!("-data-disassemble {here} -s $pc -e \"$pc + 96\" -- 2"));
+        self.read_memory();
+    }
+
+    pub fn show_memory(&mut self, at: &str) {
+        self.memory_at = String::from(at.trim());
+        if self.is_stopped() {
+            self.read_memory();
+        }
+    }
+
+    fn read_memory(&mut self) {
+        if self.memory_at.is_empty() {
+            return;
+        }
+        let command = format!(
+            "-data-read-memory-bytes {} {} 256",
+            self.here(),
+            quote(&self.memory_at)
+        );
+        self.send(Ask::Memory(self.memory_at.clone()), &command);
+    }
+
+    /// Runs a command as typed at the debugger's own prompt.
+    pub fn command(&mut self, text: &str) {
+        let command = if self.thread != 0 && self.is_stopped() {
+            format!("-interpreter-exec {} console {}", self.here(), quote(text))
+        } else {
+            format!("-interpreter-exec console {}", quote(text))
+        };
+        self.send(Ask::Console, &command);
+    }
+
+    // ── Variables ──────────────────────────────────────────────
+
+    fn create(&mut self, path: String, expression: &str) {
+        self.objects += 1;
+        let command = format!(
+            "-var-create {} v{} * {}",
+            self.here(),
+            self.objects,
+            quote(expression)
+        );
+        self.send(Ask::Create { path }, &command);
+    }
+
+    pub fn watch(&mut self, expression: &str) {
+        let expression = expression.trim();
+        if expression.is_empty() || self.watches.iter().any(|w| w.name == expression) {
+            return;
+        }
+        self.watches.push(Variable {
+            name: String::from(expression),
+            path: watch_path(expression),
+            ..Default::default()
+        });
+        if self.is_stopped() {
+            self.create(watch_path(expression), expression);
+        }
+    }
+
+    pub fn unwatch(&mut self, expression: &str) {
+        if let Some(i) = self.watches.iter().position(|w| w.name == expression) {
+            let object = self.watches.remove(i).object;
+            if !object.is_empty() && self.is_stopped() {
+                self.send(Ask::Ignore, &format!("-var-delete {object}"));
+            }
+        }
+    }
+
+    pub fn set_open(&mut self, path: &str, open: bool) {
+        self.open.retain(|p| p != path);
+        if open {
+            self.open.push(String::from(path));
+        }
+        let stopped = self.is_stopped();
+        let Some(variable) = self.variable(|v| v.path == path) else {
+            return;
+        };
+        variable.open = open;
+        if open && stopped && variable.children.is_empty() && !variable.object.is_empty() {
+            let object = variable.object.clone();
+            self.children(object);
+        }
+    }
+
+    pub fn assign(&mut self, path: &str, value: &str) -> bool {
+        let object = match self.variable(|v| v.path == path) {
+            Some(v) if !v.object.is_empty() => v.object.clone(),
+            _ => return false,
+        };
+        self.is_stopped() && {
+            self.send(Ask::Assign, &format!("-var-assign {object} {}", quote(value)));
+            true
+        }
+    }
+
+    fn children(&mut self, object: String) {
+        let command = format!("-var-list-children --all-values {object} 0 {MAX_CHILDREN}");
+        self.send(Ask::Children { object }, &command);
+    }
+
+    fn variable(&mut self, test: impl Fn(&Variable) -> bool) -> Option<&mut Variable> {
+        fn find<'a>(
+            list: &'a mut [Variable],
+            test: &dyn Fn(&Variable) -> bool,
+        ) -> Option<&'a mut Variable> {
+            for variable in list {
+                if test(variable) {
+                    return Some(variable);
+                }
+                if let Some(found) = find(&mut variable.children, test) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        match find(&mut self.locals, &test) {
+            Some(found) => Some(found),
+            None => find(&mut self.watches, &test),
+        }
+    }
+
+    /// Keeps the values to mark what the next step changes.
+    fn remember(&mut self) {
+        fn collect(list: &[Variable], prefix: &str, out: &mut Vec<(String, String)>) {
+            for v in list {
+                out.push((format!("{prefix}{}", v.path), v.value.clone()));
+                collect(&v.children, prefix, out);
+            }
+        }
+        let mut before = Vec::new();
+        let scope = self.scope();
+        collect(&self.locals, &scope, &mut before);
+        collect(&self.watches, &scope, &mut before);
+        self.before = before;
+    }
+
+    fn scope(&self) -> String {
+        let function = self.current_frame().map_or("", |f| f.function.as_str());
+        format!("{} {function} ", self.thread)
+    }
+
+    fn fill(&mut self, info: &Item, path: String, name: String) -> Variable {
+        let value = info.string("value");
+        let key = format!("{}{path}", self.scope());
+        let changed = self.before.iter().any(|b| b.0 == key && b.1 != value);
+        let dynamic = info.text("dynamic") == "1";
+        Variable {
+            name,
+            type_name: info.string("type"),
+            parts: info.number("numchild") > 0
+                || (dynamic && info.text("displayhint") != "string" && info.text("has_more") != "0"),
+            open: self.open.contains(&path),
+            changed,
+            children: Vec::new(),
+            object: info.string("name"),
+            missing: false,
+            path,
+            value,
+        }
+    }
+
+    // ── Answers ────────────────────────────────────────────────
+
+    pub fn feed(&mut self, data: &[u8]) -> Vec<Event> {
+        self.input.extend_from_slice(data);
+        let mut events = Vec::new();
+        while let Some(end) = self.input.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.input.drain(..=end).collect();
+            let line = line.trim_ascii();
+            if !line.is_empty() {
+                self.line(line, &mut events);
+            }
+        }
+        events
+    }
+
+    fn line(&mut self, line: &[u8], events: &mut Vec<Event>) {
+        let digits = line.iter().take_while(|b| b.is_ascii_digit()).count();
+        let token = core::str::from_utf8(&line[..digits]).unwrap_or("").parse::<u32>().ok();
+        let Some(&kind) = line.get(digits) else { return };
+        let mut reader = Reader { data: line, at: digits + 1 };
+        match kind {
+            b'~' | b'&' => {
+                let text = reader.quoted();
+                // The echo of commands and the chatter at the start stay hidden.
+                if self.pending.iter().any(|p| matches!(p.2, Ask::Console)) && kind == b'~' {
+                    events.push(Event::Console(text));
+                }
+            }
+            b'^' | b'*' | b'=' => {
+                let name = reader.word();
+                reader.take(b',');
+                let answer = Item::Tuple(reader.fields(0));
+                match kind {
+                    b'^' => self.result(token, &name, &answer, events),
+                    b'*' if name == "stopped" => self.stopped(&answer, events),
+                    b'*' if name == "running" && self.state == State::Stopped => {
+                        self.state = State::Running;
+                        self.stop += 1;
+                        events.push(Event::Running);
+                    }
+                    b'=' if name == "breakpoint-modified" => {
+                        self.placed_at(&answer);
+                        events.push(Event::Changed);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn result(&mut self, token: Option<u32>, name: &str, answer: &Item, events: &mut Vec<Event>) {
+        let Some(i) = self.pending.iter().position(|p| Some(p.0) == token) else {
+            return;
+        };
+        let (_, stop, ask) = self.pending.remove(i);
+        let failed = name == "error";
+        let message = answer.string("msg");
+        match ask {
+            Ask::Ignore => return,
+            Ask::Program if failed => return self.fail(message, events),
+            Ask::Program => {
+                self.symbols = true;
+                self.connect();
+                return;
+            }
+            Ask::Connect if failed => return self.fail(message, events),
+            Ask::Connect => {
+                // The stop at the very first instruction is not interesting.
+                if self.state == State::Starting {
+                    self.state = State::Running;
+                    self.send(Ask::Resume, "-exec-continue");
+                    events.push(Event::Running);
+                }
+                return;
+            }
+            Ask::Resume if failed => {
+                events.push(Event::Console(format!("{message}\n")));
+                return;
+            }
+            Ask::Resume => return,
+            Ask::Break(wanted) => {
+                if let Some(placed) = self.placed.iter_mut().find(|p| p.wanted == wanted) {
+                    if failed {
+                        placed.outcome = Outcome::Failed(message);
+                    } else if let Some(info) = answer.get("bkpt") {
+                        placed.number = Some(info.number("number"));
+                        placed.outcome = outcome(info);
+                    }
+                } else if let Some(info) = answer.get("bkpt") {
+                    // Removed again before the answer came.
+                    let command = format!("-break-delete {}", info.number("number"));
+                    self.send(Ask::Ignore, &command);
+                }
+                events.push(Event::Changed);
+                return;
+            }
+            Ask::Console => {
+                if failed {
+                    events.push(Event::Console(format!("{message}\n")));
+                } else if self.is_stopped() {
+                    self.remember();
+                    self.look();
+                }
+                return;
+            }
+            Ask::RegisterNames => {
+                self.register_names = texts(answer.list("register-names"));
+                return;
+            }
+            _ => {}
+        }
+        if stop != self.stop || !self.is_stopped() {
+            return;
+        }
+        match ask {
+            Ask::Threads => {
+                let threads = answer.list("threads").iter().map(|t| Thread {
+                    id: t.number("id"),
+                    name: match t.text("name") {
+                        "" => t.string("target-id"),
+                        name => String::from(name),
+                    },
+                    frame: t.get("frame").map_or_else(Frame::default, |f| self.read_frame(f)),
+                });
+                self.threads = threads.collect();
+            }
+            Ask::Frames => {
+                self.frames = answer.list("stack").iter().map(|f| self.read_frame(f)).collect();
+            }
+            Ask::Locals => {
+                let mut names: Vec<String> = Vec::new();
+                for variable in answer.list("variables") {
+                    // Inner variables hide outer ones of the same name.
+                    let name = variable.string("name");
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                for name in names {
+                    self.locals.push(Variable {
+                        name: name.clone(),
+                        path: name.clone(),
+                        ..Default::default()
+                    });
+                    self.create(name.clone(), &name);
+                }
+            }
+            Ask::Create { path } => {
+                let Some(old) = self.variable(|v| v.path == path) else { return };
+                let name = old.name.clone();
+                let new = if failed {
+                    Variable { name, missing: true, path: path.clone(), ..Default::default() }
+                } else {
+                    self.fill(answer, path.clone(), name)
+                };
+                let load = (new.open && new.parts).then(|| new.object.clone());
+                if let Some(old) = self.variable(|v| v.path == path) {
+                    *old = new;
+                }
+                if let Some(object) = load {
+                    self.children(object);
+                }
+            }
+            Ask::Children { object } => self.read_children(&object, answer),
+            Ask::Assign => {
+                if failed {
+                    events.push(Event::Console(format!("{message}\n")));
+                }
+                self.remember();
+                self.look();
+            }
+            Ask::Registers if !failed => {
+                self.registers = answer
+                    .list("register-values")
+                    .iter()
+                    .filter_map(|r| {
+                        let name = self.register_names.get(r.number("number") as usize)?;
+                        Some((name.clone(), r.string("value")))
+                    })
+                    .collect();
+            }
+            Ask::Code => {
+                self.code = answer
+                    .list("asm_insns")
+                    .iter()
+                    .enumerate()
+                    .map(|(i, line)| Instruction {
+                        address: line.string("address"),
+                        bytes: line.string("opcodes"),
+                        text: line.string("inst"),
+                        current: i == 0,
+                    })
+                    .collect();
+            }
+            Ask::Memory(at) if at == self.memory_at => {
+                self.memory = answer.list("memory").first().and_then(|block| {
+                    let start = block.text("begin").strip_prefix("0x")?;
+                    Some((u64::from_str_radix(start, 16).ok()?, bytes(block.text("contents"))))
+                });
+                self.memory_error = message;
+            }
+            _ => {}
+        }
+        events.push(Event::Changed);
+    }
+
+    fn read_children(&mut self, object: &str, answer: &Item) {
+        // GDB groups the members of a class by their access. The groups have
+        // no type, their members belong directly under the object.
+        let group = |c: &Item| {
+            c.text("type").is_empty() && matches!(c.text("exp"), "public" | "private" | "protected")
+        };
+        let mut parent = object;
+        let mut target = self.variable(|v| v.object == parent).map(|v| v.path.clone());
+        if target.is_none() {
+            parent = object.rsplit_once('.').map_or("", |p| p.0);
+            target = self.variable(|v| v.object == parent).map(|v| v.path.clone());
+        }
+        let Some(path) = target else { return };
+        let mut list = Vec::new();
+        for child in answer.list("children") {
+            if group(child) {
+                self.children(child.string("name"));
+                continue;
+            }
+            let name = child.string("exp");
+            list.push(self.fill(child, format!("{path}/{name}"), name));
+        }
+        for child in &list {
+            if child.open && child.parts {
+                self.children(child.object.clone());
+            }
+        }
+        if let Some(variable) = self.variable(|v| v.path == path) {
+            if parent == object {
+                variable.children = list;
+            } else {
+                variable.children.extend(list);
+            }
+        }
+    }
+
+    fn read_frame(&self, info: &Item) -> Frame {
+        let file = info.text("fullname");
+        Frame {
+            level: info.number("level"),
+            function: match info.text("func") {
+                "" | "??" => info.string("addr"),
+                name => String::from(name),
+            },
+            file_path: if file.is_empty() { String::new() } else { format!("{}{file}", self.mount) },
+            line: info.number("line").saturating_sub(1),
+            address: info.string("addr"),
+        }
+    }
+
+    fn fail(&mut self, message: String, events: &mut Vec<Event>) {
+        self.state = State::Ended;
+        events.push(Event::Failed(message));
+    }
+
+    fn stopped(&mut self, answer: &Item, events: &mut Vec<Event>) {
+        if matches!(self.state, State::Starting | State::Ended) {
+            return;
+        }
+        let reason = answer.text("reason");
+        if reason.starts_with("exited") {
+            self.state = State::Ended;
+            // The exit code is written in octal.
+            let code = match reason {
+                "exited-normally" => Some(0),
+                "exited" => u32::from_str_radix(answer.text("exit-code"), 8).ok(),
+                _ => None,
+            };
+            events.push(Event::Ended(code));
+            return;
+        }
+        self.state = State::Stopped;
+        self.stop += 1;
+        let interrupted = reason == "signal-received"
+            && matches!(answer.text("signal-name"), "SIGINT" | "0");
+        if core::mem::take(&mut self.silent) && interrupted {
+            self.place_breakpoints();
+            self.send(Ask::Resume, "-exec-continue");
+            // The user does not see this stop.
+            self.state = State::Running;
+            return;
+        }
+        self.place_breakpoints();
+        self.thread = answer.number("thread-id").max(1);
+        self.frame = 0;
+        self.frames = answer.get("frame").map(|f| self.read_frame(f)).into_iter().collect();
+        let text = match reason {
+            "breakpoint-hit" => String::from("Breakpoint"),
+            "end-stepping-range" | "location-reached" => String::from("Step"),
+            "function-finished" => String::from("Function finished"),
+            "signal-received" if interrupted => String::from("Paused"),
+            "signal-received" => match answer.text("signal-name") {
+                "SIGSEGV" => String::from("Invalid memory access"),
+                "SIGFPE" => String::from("Arithmetic error"),
+                "SIGABRT" => String::from("The program aborted"),
+                "SIGILL" => String::from("Invalid instruction"),
+                name => String::from(name),
+            },
+            _ => String::from("Paused"),
+        };
+        self.look();
+        events.push(Event::Stopped(text));
+    }
+}
+
+fn watch_path(expression: &str) -> String {
+    format!("watch {expression}")
+}
+
+fn outcome(info: &Item) -> Outcome {
+    match info.text("addr") {
+        "<PENDING>" => Outcome::Waiting,
+        _ => {
+            // Code for several places has the line only in the places.
+            let line = match info.number("line") {
+                0 => info.list("locations").first().map_or(0, |l| l.number("line")),
+                line => line,
+            };
+            Outcome::Set(line.saturating_sub(1))
+        }
+    }
+}
+
+fn texts(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .map(|i| match i {
+            Item::Text(text) => text.clone(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    let digit = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
+    hex.as_bytes()
+        .chunks_exact(2)
+        .map(|c| digit(c[0]) << 4 | digit(c[1]))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_are_read_with_nesting_and_escapes() {
+        let text = br#"a="x\"\n\303\244",b={c="1",d=[]},e=[f={g="2"},f={g="3"}],h=["p","q"]"#;
+        let item = Item::Tuple(Reader { data: text, at: 0 }.fields(0));
+        assert_eq!(item.text("a"), "x\"\n\u{e4}");
+        assert_eq!(item.get("b").unwrap().number("c"), 1);
+        assert_eq!(item.list("e")[1].text("g"), "3");
+        assert_eq!(texts(item.list("h")), ["p", "q"]);
+    }
+
+    #[test]
+    fn breakpoints_stay_with_their_text() {
+        let at = |line| Breakpoint { line, ..Default::default() };
+        // Enter in line 4, at its end and at its start.
+        assert_eq!(at(4).moved(10, 11, 5, false), 4);
+        assert_eq!(at(4).moved(10, 11, 5, true), 5);
+        assert_eq!(at(7).moved(10, 11, 5, false), 8);
+        assert_eq!(at(3).moved(10, 11, 5, true), 3);
+        // Three lines gone below line 4.
+        assert_eq!(at(8).moved(10, 7, 4, false), 5);
+        assert_eq!(at(6).moved(10, 7, 4, false), 4);
+        assert_eq!(at(2).moved(10, 7, 4, false), 2);
+    }
+
+    #[test]
+    fn broken_answers_end() {
+        for text in ["a=[", "a={b", "]]]", "a=[x=[y={", "=,=,", "\"\\"] {
+            let _ = Reader { data: text.as_bytes(), at: 0 }.fields(0);
+        }
+        let mut gdb = Gdb::new("", "/p", "/s", &[]);
+        gdb.feed(b"^\n*\n99^done\n*stopped\n~\n\xff\xfe\n");
+        assert_eq!(gdb.state, State::Starting);
+    }
+
+    /// Debugs tests/compat/debuggee.c with the GDB of this computer.
+    #[cfg(target_os = "linux")]
+    mod real {
+        use super::*;
+        use std::io::{Read, Write};
+        use std::process::{Child, Command, Stdio};
+        use std::sync::mpsc::{channel, Receiver};
+        use std::time::{Duration, Instant};
+
+        struct Session {
+            gdb: Gdb,
+            child: Child,
+            output: Receiver<Vec<u8>>,
+            events: Vec<Event>,
+        }
+
+        const SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/compat/debuggee.c");
+
+        fn line(text: &str) -> u32 {
+            let source = std::fs::read_to_string(SOURCE).unwrap();
+            source.lines().position(|l| l.contains(text)).unwrap() as u32
+        }
+
+        fn at(text: &str, condition: &str) -> Breakpoint {
+            let path = std::fs::canonicalize(SOURCE).unwrap();
+            Breakpoint {
+                file_path: format!("/mnt{}", path.display()),
+                line: line(text),
+                enabled: true,
+                condition: String::from(condition),
+            }
+        }
+
+        impl Session {
+            fn new(name: &str, breakpoints: &[Breakpoint]) -> Option<Self> {
+                if Command::new("gdb").arg("--version").output().is_err() {
+                    std::eprintln!("gdb is missing, nothing was checked");
+                    return None;
+                }
+                let folder = std::env::temp_dir().join(format!("anycode-gdb-{name}-{}", std::process::id()));
+                std::fs::create_dir_all(&folder).unwrap();
+                let program = folder.join("debuggee");
+                let source = std::fs::canonicalize(SOURCE).unwrap();
+                let built = Command::new("cc").args(["-g", "-O0", "-pthread", "-o"])
+                    .arg(&program).arg(source).status().unwrap();
+                assert!(built.success());
+                let mut child = Command::new("gdb").args(["-q", "-nx", "--interpreter=mi3"])
+                    .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+                    .spawn().unwrap();
+                let mut stdout = child.stdout.take().unwrap();
+                let (send, output) = channel();
+                std::thread::spawn(move || {
+                    let mut buf = [0; 4096];
+                    while let Ok(n @ 1..) = stdout.read(&mut buf) {
+                        if send.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                });
+                let mut gdb = Gdb::new("/mnt", program.to_str().unwrap(), "/s", breakpoints);
+                gdb.low_level = true;
+                gdb.program_waits();
+                Some(Self { gdb, child, output, events: Vec::new() })
+            }
+
+            fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+                let end = Instant::now() + Duration::from_secs(20);
+                loop {
+                    let data = core::mem::take(&mut self.gdb.outgoing);
+                    let text = String::from_utf8(data).unwrap();
+                    if let Some(at) = text.find("-target-select") {
+                        // A program of this computer takes the place of the
+                        // one at the socket. It stops in main.
+                        let (first, rest) = text.split_at(at);
+                        let token = first.lines().last().unwrap();
+                        self.write(&first[..first.len() - token.len()]);
+                        self.write("-exec-run --start\n");
+                        let mut seen = Vec::new();
+                        while !String::from_utf8_lossy(&seen).contains("*stopped") {
+                            seen.extend(self.output.recv_timeout(Duration::from_secs(20)).unwrap());
+                        }
+                        let events = self.gdb.feed(&seen);
+                        self.events.extend(events);
+                        self.write(&format!("{token}-gdb-version\n"));
+                        self.write(rest.split_once('\n').unwrap().1);
+                    } else {
+                        self.write(&text);
+                    }
+                    if self.gdb.outgoing.is_empty() && done(self) {
+                        return;
+                    }
+                    assert!(Instant::now() < end, "{what}: {:?} {:?}", self.gdb.state, self.events);
+                    if let Ok(data) = self.output.recv_timeout(Duration::from_millis(50)) {
+                        let events = self.gdb.feed(&data);
+                        self.events.extend(events);
+                    }
+                }
+            }
+
+            fn write(&mut self, text: &str) {
+                self.child.stdin.as_mut().unwrap().write_all(text.as_bytes()).unwrap();
+            }
+
+            /// Waits for the next stop and all data that is shown for it.
+            fn stop(&mut self, reason: &str) {
+                self.until(reason, |s| {
+                    s.events.iter().any(|e| matches!(e, Event::Stopped(_))) && !s.gdb.busy()
+                });
+                assert!(self.events.contains(&Event::Stopped(reason.into())), "{:?}", self.events);
+                self.events.clear();
+            }
+
+            fn local(&self, name: &str) -> &Variable {
+                self.gdb.locals.iter().find(|v| v.name == name).unwrap()
+            }
+        }
+
+        impl Drop for Session {
+            fn drop(&mut self) {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
+        }
+
+        #[test]
+        fn a_program_is_debugged_from_start_to_end() {
+            let first = at("int sum = 0;", "");
+            let Some(mut s) = Session::new("whole", &[first.clone()]) else { return };
+            s.gdb.watch("a + b");
+            s.gdb.watch("nothing");
+            s.stop("Breakpoint");
+            assert_eq!(s.gdb.outcome(&first), Outcome::Set(first.line));
+            let frame = s.gdb.current_frame().unwrap().clone();
+            assert_eq!((frame.function.as_str(), frame.line), ("compute", first.line));
+            assert_eq!(frame.file_path, first.file_path);
+            assert_eq!(s.gdb.frames[1].function, "main");
+            assert_eq!(s.gdb.threads.len(), 3);
+            assert_eq!(s.local("a").value, "1");
+            assert_eq!(s.gdb.watches[0].value, "11");
+            assert!(s.gdb.watches[1].missing && !s.gdb.watches[0].missing);
+            assert!(s.gdb.registers.iter().any(|r| r.0 == "rip" && r.1.starts_with("0x")));
+            assert!(s.gdb.code[0].current && !s.gdb.code[0].text.is_empty());
+            assert_eq!(s.gdb.memory.as_ref().unwrap().1.len(), 256);
+
+            // Parts of a structure, which stay open for the next step.
+            assert!(s.local("p").parts);
+            s.gdb.set_open("p", true);
+            s.until("children", |s| !s.gdb.busy());
+            let parts: Vec<_> = s.local("p").children.iter().map(|c| c.name.clone()).collect();
+            assert_eq!(parts, ["x", "y", "name"]);
+            assert!(s.gdb.step_over());
+            s.stop("Step");
+            assert_eq!(s.local("sum").value, "0");
+            assert_eq!(s.local("p").children[1].value, "10");
+            assert!(!s.local("a").changed);
+
+            assert!(s.gdb.assign("sum", "5"));
+            s.until("assign", |s| !s.gdb.busy());
+            assert_eq!(s.local("sum").value, "5");
+            assert!(s.local("sum").changed);
+
+            s.gdb.select_frame(1);
+            s.until("frame", |s| !s.gdb.busy());
+            assert_eq!(s.local("argc").value, "1");
+            s.gdb.command("print argc + 1");
+            s.until("console", |s| !s.gdb.busy());
+            assert!(s.events.iter().any(|e| matches!(e, Event::Console(t) if t.contains("= 2"))));
+            s.events.clear();
+
+            assert!(s.gdb.step_out());
+            s.stop("Function finished");
+            assert_eq!(s.gdb.current_frame().unwrap().function, "main");
+
+            let second = at("int second", "");
+            s.gdb.set_breakpoints(&[second.clone()]);
+            s.gdb.resume();
+            s.stop("Breakpoint");
+            assert_eq!(s.gdb.current_frame().unwrap().line, second.line);
+            assert!(s.gdb.step_into());
+            s.stop("Step");
+            assert_eq!(s.gdb.current_frame().unwrap().function, "compute");
+            s.gdb.set_breakpoints(&[]);
+            s.gdb.resume();
+            s.stop("Invalid memory access");
+            s.gdb.resume();
+            s.until("end", |s| s.gdb.state == State::Ended);
+            assert!(s.events.contains(&Event::Ended(Some(42))), "{:?}", s.events);
+        }
+
+        #[test]
+        fn breakpoints_change_while_the_program_runs() {
+            let never = at("int sum = 0;", "a == 12345");
+            let wrong = at("p.x * i", "missing > 1");
+            let start = at("while (!ready)", "");
+            let Some(mut s) = Session::new("change", &[never.clone(), wrong.clone(), start]) else {
+                return;
+            };
+            s.stop("Breakpoint");
+            assert!(matches!(s.gdb.outcome(&wrong), Outcome::Failed(_)));
+            // Now main() stays in its loop, as with the argument "loop".
+            s.gdb.command("set var argc = 2");
+            s.gdb.command("set var argv[1] = \"loop\"");
+            s.until("commands", |s| !s.gdb.busy());
+            s.gdb.set_breakpoints(&[never]);
+            s.gdb.resume();
+            s.until("running", |s| s.gdb.state == State::Running && !s.gdb.busy());
+            s.events.clear();
+            let inside = at("return sum", "sum == 9");
+            s.gdb.set_breakpoints(&[inside.clone()]);
+            s.stop("Breakpoint");
+            assert_eq!(s.gdb.current_frame().unwrap().line, inside.line);
+            assert_eq!(s.local("sum").value, "9");
+            s.gdb.set_breakpoints(&[]);
+            s.gdb.resume();
+            s.until("running", |s| s.gdb.state == State::Running && !s.gdb.busy());
+            s.events.clear();
+            s.gdb.pause();
+            s.stop("Paused");
+        }
+
+        #[test]
+        fn a_missing_program_is_reported() {
+            let mut gdb = Gdb::new("", "/does/not/exist", "/s", &[]);
+            let answer = format!("{}^error,msg=\"No such file\"\n", gdb.token);
+            gdb.program_waits();
+            assert_eq!(gdb.feed(answer.as_bytes()), [Event::Failed("No such file".into())]);
+            assert_eq!(gdb.state, State::Ended);
+        }
+    }
+}

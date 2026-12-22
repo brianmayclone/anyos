@@ -24,7 +24,7 @@ use anyui::Widget;
 use libanyui_client as anyui;
 
 use crate::logic::{
-    ai, build, config, debug_backend, debug_session, diagnostic_pipeline, diagnostics,
+    ai, build, config, diagnostic_pipeline, diagnostics,
     file_manager, git, plugin, project, solution, symbol_index, tasks,
 };
 use crate::ui::{
@@ -199,7 +199,8 @@ fn build_and_run(
     side_editor_view.set_breadcrumb("Open a file to the side for reference");
     editor_groups_split.add(&side_editor_view.panel);
 
-    let output = output_panel::OutputPanel::new(&config, editor_split);
+    let (machine_panel, machine_view) = ui::machine_panel::MachinePanel::new();
+    let output = output_panel::OutputPanel::new(&config, editor_split, &machine_view);
     output.set_expanded(false);
 
     let problems_panel = problems_panel::ProblemsPanel::new();
@@ -258,8 +259,8 @@ fn build_and_run(
             assist: logic::assist::Assist::new(),
             active_completions: alloc::vec::Vec::new(),
             active_completion_prefix: String::new(),
-            debug_backend: debug_backend::DebugBackend::new(),
-            debug_session: debug_session::DebugSession::new(),
+            debug: Default::default(),
+            machine_panel,
             plugin_mgr,
             ai_client: ai::AiClient::new(),
             build_process: None,
@@ -268,7 +269,6 @@ fn build_and_run(
             active_task_category: None,
             build_rules,
             build_timer_id: 0,
-            debug_timer_id: 0,
             build_output_buffer: String::new(),
             live_check_process: None,
             live_check: diagnostic_pipeline::LiveCheckState::new(),
@@ -348,30 +348,30 @@ fn build_and_run(
         .item(1, t("New"), 0)
         .item(6, t("New Project..."), 0)
         .item(7, t("New Storyboard / Workflow..."), 0)
-        .item(2, t("Open Folder..."), 0)
+        .item_with_keys(2, t("Open Folder..."), &crate::ui::keys("Ctrl+O"), 0)
         .item(8, t("Open Project..."), 0)
         .separator()
-        .item(3, t("Save"), 0)
-        .item(4, t("Save All"), 0)
+        .item_with_keys(3, t("Save"), &crate::ui::keys("Ctrl+S"), 0)
+        .item_with_keys(4, t("Save All"), &crate::ui::keys("Ctrl+Shift+S"), 0)
         .separator()
         .item(5, t("Quit"), 0)
         .end_menu()
         .menu(t("Edit"))
-        .item(10, t("Cut"), 0)
-        .item(11, t("Copy"), 0)
-        .item(12, t("Paste"), 0)
+        .item_with_keys(10, t("Cut"), &crate::ui::keys("Ctrl+X"), 0)
+        .item_with_keys(11, t("Copy"), &crate::ui::keys("Ctrl+C"), 0)
+        .item_with_keys(12, t("Paste"), &crate::ui::keys("Ctrl+V"), 0)
         .separator()
-        .item(13, t("Select All"), 0)
-        .item(14, t("Find in Files..."), 0)
+        .item_with_keys(13, t("Select All"), &crate::ui::keys("Ctrl+A"), 0)
+        .item_with_keys(14, t("Find in Files..."), &crate::ui::keys("Ctrl+Shift+F"), 0)
         .end_menu()
         .menu(t("Code"))
-        .item(60, t("Complete Word"), 0)
-        .item(61, t("Quick Actions..."), 0)
+        .item_with_keys(60, t("Complete Word"), &crate::ui::keys("Ctrl+Space"), 0)
+        .item_with_keys(61, t("Quick Actions..."), &crate::ui::keys("Ctrl+."), 0)
         .separator()
-        .item(62, t("Go to Definition"), 0)
-        .item(63, t("Find All References"), 0)
+        .item_with_keys(62, t("Go to Definition"), &crate::ui::keys("F12"), 0)
+        .item_with_keys(63, t("Find All References"), &crate::ui::keys("Shift+F12"), 0)
         .separator()
-        .item(64, t("Rename..."), 0)
+        .item_with_keys(64, t("Rename..."), &crate::ui::keys("F2"), 0)
         .item(65, t("Format Document"), 0)
         .separator()
         .item(15, t("New UI Form..."), 0)
@@ -390,8 +390,8 @@ fn build_and_run(
         .item(29, t("Properties"), 0)
         .end_menu()
         .menu(t("Build"))
-        .item(30, t("Build"), 0)
-        .item(31, t("Run"), 0)
+        .item_with_keys(30, t("Build"), &crate::ui::keys("F7"), 0)
+        .item_with_keys(31, t("Run"), &crate::ui::keys("Ctrl+F5"), 0)
         .item(32, t("Test"), 0)
         .item(33, t("Check"), 0)
         .separator()
@@ -404,8 +404,24 @@ fn build_and_run(
         .separator()
         .item(66, t("Install Tools..."), 0)
         .end_menu()
+        .menu(t("Debug"))
+        .item_with_keys(70, t("Start or Continue"), &crate::ui::keys("F5"), 0)
+        .item(71, t("Pause"), 0)
+        .item_with_keys(34, t("Stop"), &crate::ui::keys("Shift+F5"), 0)
+        .item_with_keys(72, t("Restart"), &crate::ui::keys("Ctrl+Shift+F5"), 0)
+        .separator()
+        .item_with_keys(73, t("Step Over"), "F10", 0)
+        .item_with_keys(74, t("Step Into"), &crate::ui::keys("F11"), 0)
+        .item_with_keys(75, t("Step Out"), &crate::ui::keys("Shift+F11"), 0)
+        .item_with_keys(76, t("Run to Cursor"), &crate::ui::keys("Ctrl+F10"), 0)
+        .separator()
+        .item_with_keys(77, t("Toggle Breakpoint"), &crate::ui::keys("F9"), 0)
+        .item(78, t("Remove All Breakpoints"), 0)
+        .separator()
+        .item(79, t("Program and Arguments..."), 0)
+        .end_menu()
         .menu(t("AI"))
-        .item(50, t("AI Assistant"), 0)
+        .item_with_keys(50, t("AI Assistant"), &crate::ui::keys("Ctrl+Shift+A"), 0)
         .separator()
         .item(51, t("Explain Code"), 0)
         .item(52, t("Refactor Code"), 0)
@@ -418,7 +434,7 @@ fn build_and_run(
         .end_menu()
         .menu(t("Help"))
         .item(40, t("About AnyCode Studio"), 0)
-        .item(41, t("Command Palette"), 0)
+        .item_with_keys(41, t("Command Palette"), &crate::ui::keys("Ctrl+Shift+P"), 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = anyui::MenuBar::set(win.id(), menu_data);
@@ -481,7 +497,6 @@ fn build_and_run(
             s.run_panel.show_no_project();
             logic::commands::refresh_run_config_selector();
         }
-        s.run_panel.update_debug_session(&s.debug_session);
 
         s.extensions_panel.update(&s.plugin_mgr);
 
@@ -539,7 +554,17 @@ fn poll_build_output() {
         }
         if used > 0 {
             let visible = proc.output_filter.filter(&mut buf[..used]);
-            let text = String::from_utf8_lossy(&buf[..visible]);
+            let mut text = String::from_utf8_lossy(&buf[..visible]).into_owned();
+            if let Some(session) = &mut s.debug.session {
+                session.filter(&mut text);
+            }
+            // The exit code follows below, without the name of the launcher.
+            if text.contains("lxe run: ") {
+                text = text
+                    .split_inclusive('\n')
+                    .filter(|l| !(l.starts_with("[ERROR]") && l.contains("lxe run: ") && l.contains(" exited with status ")))
+                    .collect();
+            }
             s.output.append(&text);
             s.build_output_buffer.push_str(&text);
         }
@@ -582,16 +607,7 @@ fn poll_build_output() {
                 s.output.show_problems();
             }
 
-            if s.debug_session.status != debug_session::DebugSessionStatus::Idle {
-                if s.debug_backend.is_attached() {
-                    s.debug_backend.detach();
-                }
-                s.debug_session.stop();
-                s.output
-                    .append_debug_line(&format!("process exited with code {}", exit_code));
-                s.run_panel.update_debug_session(&s.debug_session);
-                stop_debug_timer();
-            }
+            logic::debugging::exited(exit_code);
 
             s.build_process = None;
             let cmake_built = exit_code == 0
@@ -609,59 +625,6 @@ fn poll_build_output() {
         }
     } else {
         stop_build_timer();
-    }
-}
-
-// ════════════════════════════════════════════════════════════════
-//  Debug timer
-// ════════════════════════════════════════════════════════════════
-
-pub fn start_debug_timer() {
-    let s = app();
-    if s.debug_timer_id == 0 {
-        s.debug_timer_id = anyui::set_timer(100, poll_debug_events);
-    }
-}
-
-pub fn stop_debug_timer() {
-    let s = app();
-    if s.debug_timer_id != 0 {
-        anyui::kill_timer(s.debug_timer_id);
-        s.debug_timer_id = 0;
-    }
-}
-
-fn poll_debug_events() {
-    let s = app();
-    if !s.debug_backend.is_attached() {
-        stop_debug_timer();
-        return;
-    }
-
-    if let Some(event) = s.debug_backend.poll_event() {
-        let label = debug_backend::event_label(event.event_type);
-        s.output.append_debug_line(&format!(
-            "{} @ {}",
-            label,
-            anyos_std::fmt::hex64(event.addr)
-        ));
-
-        match event.event_type {
-            anyos_std::debug::EVENT_BREAKPOINT => {
-                s.debug_session.pause("breakpoint");
-                logic::commands::refresh_debug_snapshot(s);
-            }
-            anyos_std::debug::EVENT_SINGLE_STEP => {
-                s.debug_session.pause("single step");
-                logic::commands::refresh_debug_snapshot(s);
-            }
-            anyos_std::debug::EVENT_EXIT => {
-                s.debug_session.stop();
-                stop_debug_timer();
-            }
-            _ => {}
-        }
-        s.run_panel.update_debug_session(&s.debug_session);
     }
 }
 

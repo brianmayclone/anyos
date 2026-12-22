@@ -117,12 +117,6 @@ pub struct Task {
 }
 
 impl Task {
-    /// The debugger attaches to programs of anyOS. It can neither look into
-    /// the Linux environment nor into the kernel.
-    pub fn debuggable(&self) -> bool {
-        !["/lxe", "/driverctl"].iter().any(|tool| self.command.ends_with(tool))
-    }
-
     /// Create a new task with all fields.
     pub fn new(
         name: &str,

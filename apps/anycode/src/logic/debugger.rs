@@ -1,0 +1,177 @@
+//! A debug session: the program under `dbgserver`, and GDB in LXE.
+use alloc::{format, string::String, vec::Vec};
+use anyos_std::process;
+
+use super::gdb::{Breakpoint, Event, Gdb};
+use super::language_server::RUST;
+use super::linux_tool::LinuxTool;
+use super::project::{Project, ProjectType};
+use super::workspace;
+use crate::util::path;
+
+const SERVER: &str = "/System/bin/dbgserver";
+/// Printed by the server once GDB can connect.
+const WAITING: &str = "Waiting for the debugger";
+const GDB: &str = "/usr/bin/gdb";
+
+pub struct Debugger {
+    pub gdb: Gdb,
+    tool: LinuxTool,
+    /// Shown name of the program.
+    pub name: String,
+    waiting: bool,
+}
+
+pub fn available() -> bool {
+    path::exists(SERVER) && path::exists(&format!("{}{GDB}", workspace::LINUX))
+}
+
+/// Projects whose programs GDB understands.
+pub fn supports(project: &Project) -> bool {
+    project.driver.is_none()
+        && project.dotnet.is_none()
+        && workspace::relative(&project.root, workspace::LINUX).is_some()
+        && matches!(
+            project.project_type,
+            ProjectType::Cargo | ProjectType::CMake | ProjectType::Make | ProjectType::Generic
+        )
+}
+
+/// Built programs of the project, the most likely one first.
+pub fn programs(project: &Project) -> Vec<String> {
+    let root = project.root.as_str();
+    let folders: &[(&str, u32)] = match project.project_type {
+        ProjectType::Cargo => &[("target/debug", 0), ("target/release", 0)],
+        ProjectType::CMake => &[("build", 5)],
+        _ => &[("", 0), ("build", 3), ("bin", 2), ("out", 2)],
+    };
+    let mut found = Vec::new();
+    for (folder, depth) in folders {
+        let folder = if folder.is_empty() { String::from(root) } else { path::join(root, folder) };
+        collect(&folder, *depth, &mut found);
+    }
+    found.sort_by_key(|p: &String| {
+        let name = path::basename(p);
+        (name != path::basename(root) && name != "anycode-app", p.clone())
+    });
+    found
+}
+
+fn collect(folder: &str, depth: u32, found: &mut Vec<String>) {
+    let Ok(entries) = anyos_std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries {
+        let name = entry.name.as_str();
+        if name.starts_with('.') || matches!(name, "CMakeFiles" | "deps" | "incremental") {
+            continue;
+        }
+        let file = path::join(folder, name);
+        if entry.is_dir() {
+            if depth > 0 {
+                collect(&file, depth - 1, found);
+            }
+        } else if !name.contains(".so") && !name.ends_with(".o") && is_program(&file) {
+            found.push(file);
+        }
+    }
+}
+
+/// An x86-64 ELF file that can be started.
+fn is_program(file: &str) -> bool {
+    let fd = anyos_std::fs::open(file, 0);
+    if fd == u32::MAX {
+        return false;
+    }
+    let mut head = [0u8; 32];
+    let n = anyos_std::fs::read(fd, &mut head);
+    anyos_std::fs::close(fd);
+    n == 32
+        && head.starts_with(b"\x7fELF\x02\x01")
+        && matches!(head[16], 2 | 3)
+        && head[18] == 62
+        && head[24..32] != [0; 8]
+}
+
+/// How the program is reached.
+pub enum Target<'a> {
+    Launch { program: &'a str, arguments: &'a str, folder: &'a str, stop_at_main: bool },
+    Attach { id: u32, program: &'a str },
+}
+
+impl Debugger {
+    /// Second, the arguments to start the server with.
+    pub fn start(target: Target, breakpoints: &[Breakpoint]) -> Option<(Self, String)> {
+        // Only this user may enter the folder, so nobody else can connect.
+        let socket = format!("/home/lxe-{}/.anycode-{}", process::getuid(), process::getpid());
+        let native = match target {
+            Target::Launch { program, .. } | Target::Attach { program, .. } => program,
+        };
+        let program = workspace::relative(native, workspace::LINUX)?;
+        if program.contains(' ') {
+            return None;
+        }
+        let name = path::basename(program);
+        let mut arguments = format!("--socket {socket} ");
+        match target {
+            Target::Launch { arguments: own, folder, .. } => {
+                let folder = workspace::relative(folder, workspace::LINUX)?;
+                arguments.push_str(&format!(
+                    "--linux {name} /System/bin/lxe run --user /usr/bin/env -C {folder} {program}"
+                ));
+                if !own.trim().is_empty() {
+                    arguments.push(' ');
+                    arguments.push_str(own.trim());
+                }
+            }
+            Target::Attach { id, .. } => arguments.push_str(&format!("--attach {id}")),
+        }
+        // The name of the server comes on top.
+        if arguments.len() > 240 {
+            return None;
+        }
+        // A project must not bring its own commands for GDB.
+        let tool = LinuxTool::start("gdb", &format!("run --user {GDB} -q -nx --interpreter=mi3"))?;
+        let mut gdb = Gdb::new(workspace::LINUX, program, &socket, breakpoints);
+        match target {
+            Target::Launch { stop_at_main: true, .. } => gdb = gdb.stop_at_main(),
+            Target::Attach { .. } => gdb = gdb.attached(),
+            _ => {}
+        }
+        let printers = format!("{RUST}/lib/rustlib/etc");
+        if path::exists(&format!("{}{printers}/gdb_lookup.py", workspace::LINUX)) {
+            gdb.rust_printers(&printers);
+        }
+        Some((Self { gdb, tool, name: String::from(name), waiting: false }, arguments))
+    }
+
+    pub const SERVER: &'static str = SERVER;
+
+    /// Looks for the server's own line in the output and takes it out.
+    pub fn filter(&mut self, text: &mut String) {
+        if self.waiting {
+            return;
+        }
+        if let Some(at) = text.find(WAITING) {
+            let end = text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
+            text.replace_range(at..end, "");
+            self.waiting = true;
+            self.gdb.program_waits();
+            self.tool.write(&mut self.gdb.outgoing);
+        }
+    }
+
+    /// Moves bytes both ways. Second, whether GDB is gone.
+    pub fn poll(&mut self) -> (Vec<Event>, bool) {
+        let data = self.tool.read();
+        let events = self.gdb.feed(&data);
+        self.tool.write(&mut self.gdb.outgoing);
+        (events, data.is_empty() && self.tool.ended())
+    }
+
+    pub fn close(mut self) {
+        self.gdb.finish();
+        self.tool.write(&mut self.gdb.outgoing);
+        self.tool.kill();
+    }
+}

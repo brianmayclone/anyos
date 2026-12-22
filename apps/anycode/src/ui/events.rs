@@ -4,7 +4,8 @@ use libanyui_client as anyui;
 
 use crate::app;
 use crate::logic::lsp::Request;
-use crate::logic::{ai, assist, commands, git, tasks};
+use crate::logic::{ai, assist, commands, debugging, git, tasks};
+use crate::ui::run_panel::{DebugMenus, Node};
 use crate::ui::sidebar::SidebarContextKind;
 use crate::ui::toolbar::AppToolbar;
 use crate::util::path;
@@ -146,21 +147,46 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
-        // Run: F5
+        // Debug or go on: F5. Run without the debugger: Ctrl+F5
         if !e.shift() && e.keycode == anyui::KEY_F5 {
-            commands::run();
+            let project = s.current_project.as_ref();
+            if e.ctrl() || !project.is_some_and(crate::logic::debugger::supports) {
+                commands::run();
+            } else {
+                debugging::start(false);
+            }
+            return;
+        }
+        if e.keycode == anyui::KEY_F10 {
+            if e.ctrl() {
+                debugging::run_to_cursor();
+            } else {
+                debugging::step_over();
+            }
+            return;
+        }
+        if e.keycode == anyui::KEY_F11 {
+            if e.shift() {
+                debugging::step_out();
+            } else {
+                debugging::step_into();
+            }
             return;
         }
 
-        // Stop: Shift+F5
+        // Stop: Shift+F5. Restart: Ctrl+Shift+F5
         if e.shift() && e.keycode == anyui::KEY_F5 {
-            commands::stop();
+            if e.ctrl() {
+                debugging::restart();
+            } else {
+                commands::stop();
+            }
             return;
         }
 
         // Toggle breakpoint: F9
         if e.keycode == anyui::KEY_F9 {
-            commands::toggle_breakpoint_at_cursor();
+            debugging::toggle_breakpoint_at_cursor();
             return;
         }
 
@@ -288,11 +314,13 @@ pub fn wire_toolbar(tb: &AppToolbar) {
             commands::set_build_configuration(crate::logic::project::BuildConfiguration::Debug);
         }
     });
-    tb.btn_debug.on_click(|_| commands::start_debugging());
-    tb.btn_debug_continue
-        .on_click(|_| commands::debug_continue());
-    tb.btn_debug_pause.on_click(|_| commands::debug_pause());
-    tb.btn_debug_step.on_click(|_| commands::debug_step_over());
+    tb.btn_debug.on_click(|_| debugging::start(false));
+    tb.btn_debug_continue.on_click(|_| debugging::resume());
+    tb.btn_debug_pause.on_click(|_| debugging::pause());
+    tb.btn_restart.on_click(|_| debugging::restart());
+    tb.btn_step_over.on_click(|_| debugging::step_over());
+    tb.btn_step_into.on_click(|_| debugging::step_into());
+    tb.btn_step_out.on_click(|_| debugging::step_out());
     tb.btn_stop.on_click(|_| commands::stop());
     tb.btn_settings.on_click(|_| commands::open_settings());
 }
@@ -381,6 +409,16 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         64 => assist::request_rename(),
         65 => format_document(),
         66 => crate::ui::workloads_dialog::show(),
+        70 => debugging::start(false),
+        71 => debugging::pause(),
+        72 => debugging::restart(),
+        73 => debugging::step_over(),
+        74 => debugging::step_into(),
+        75 => debugging::step_out(),
+        76 => debugging::run_to_cursor(),
+        77 => debugging::toggle_breakpoint_at_cursor(),
+        78 => debugging::remove_all_breakpoints(),
+        79 => debugging::choose_target(None),
         57 => commands::ai_settings(),
         _ => {}
     });
@@ -615,22 +653,9 @@ pub fn wire_search_panel() {
 
 pub fn wire_run_panel() {
     app().run_panel.btn_run.on_click(|_| commands::run());
-    app()
-        .run_panel
-        .btn_debug
-        .on_click(|_| commands::start_debugging());
-    app()
-        .run_panel
-        .btn_continue
-        .on_click(|_| commands::debug_continue());
-    app()
-        .run_panel
-        .btn_pause
-        .on_click(|_| commands::debug_pause());
-    app()
-        .run_panel
-        .btn_step_over
-        .on_click(|_| commands::debug_step_over());
+    app().run_panel.btn_debug.on_click(|_| debugging::start(false));
+    app().run_panel.btn_target.on_click(|_| debugging::choose_target(None));
+    wire_debug_tree();
     app().run_panel.btn_build.on_click(|_| commands::build());
     app().run_panel.btn_test.on_click(|_| commands::test());
     app().run_panel.btn_stop.on_click(|_| commands::stop());
@@ -651,7 +676,6 @@ pub fn wire_run_panel() {
             }
             s.run_panel.update(&s.task_mgr);
             s.run_panel.update_tests(&s.test_explorer);
-            s.run_panel.update_debug_session(&s.debug_session);
         }
     });
 
@@ -664,6 +688,124 @@ pub fn wire_run_panel() {
             }
         }
     });
+}
+
+/// The entry of the menu of the debug tree and what it is for.
+
+fn wire_debug_tree() {
+    let s = app();
+    s.run_panel.debug_tree.on_selection_changed(|_| {
+        if app().run_panel.toggled() {
+            return;
+        }
+        match app().run_panel.chosen() {
+            Some(Node::Frame(level)) => debugging::show_frame(level),
+            Some(Node::Thread(id)) => debugging::show_thread(id),
+            Some(Node::Breakpoint(index)) => debugging::show_breakpoint(index),
+            _ => {}
+        }
+    });
+    s.run_panel.debug_tree.on_enter(|_| {
+        if let Some(node) = app().run_panel.chosen() {
+            variable_menu(0, node);
+        }
+    });
+    // Every kind of row has its own commands.
+    let menu = |entries: &str, act: fn(u32, Node)| {
+        let menu = anyui::ContextMenu::new(anyos_std::i18n::t(entries));
+        app().run_panel.panel.add(&menu);
+        menu.on_item_click(move |e| {
+            if let Some(node) = app().run_panel.chosen() {
+                act(e.index, node);
+            }
+        });
+        menu
+    };
+    let variable = menu("Change Value...|Copy Value|Add to Watch", variable_menu);
+    let watch = menu("Change Value...|Copy Value|Remove", variable_menu);
+    let place = menu("Go to Source", |_, node| match node {
+        Node::Frame(level) => debugging::show_frame(level),
+        Node::Thread(id) => debugging::show_thread(id),
+        _ => {}
+    });
+    let breakpoint = menu(BREAKPOINT_MENU, |entry, node| {
+        if let Node::Breakpoint(index) = node {
+            breakpoint_menu(entry, index);
+        }
+    });
+    let breakpoints = menu("Remove All Breakpoints", |_, _| debugging::remove_all_breakpoints());
+    s.run_panel.debug_tree.on_context_menu(|_| {
+        let tree = &app().run_panel.debug_tree;
+        if tree.hovered() != u32::MAX {
+            tree.set_selected(tree.hovered());
+        }
+    });
+    s.run_panel.menus = Some(DebugMenus { variable, watch, place, breakpoint, breakpoints });
+
+    s.run_panel
+        .breakpoints
+        .on_selection_changed(|e| debugging::show_breakpoint(e.index as usize));
+    let menu = anyui::ContextMenu::new(anyos_std::i18n::t(BREAKPOINT_MENU));
+    s.run_panel.breakpoints.set_context_menu(&menu);
+    s.run_panel.panel.add(&menu);
+    s.run_panel.breakpoints.on_context_menu(|_| {
+        let tree = &app().run_panel.breakpoints;
+        if tree.hovered() != u32::MAX {
+            tree.set_selected(tree.hovered());
+        }
+    });
+    menu.on_item_click(|e| {
+        let index = app().run_panel.breakpoints.selected() as usize;
+        breakpoint_menu(e.index, index);
+    });
+
+    s.run_panel.watch_input.on_submit(|_| {
+        let mut buf = [0u8; 200];
+        let field = &app().run_panel.watch_input;
+        let n = field.get_text(&mut buf) as usize;
+        let text = String::from_utf8_lossy(&buf[..n.min(buf.len())]).into_owned();
+        field.set_text("");
+        debugging::add_watch(&text);
+    });
+    s.output.debug_input.on_submit(|_| {
+        let mut buf = [0u8; 256];
+        let field = &app().output.debug_input;
+        let n = field.get_text(&mut buf) as usize;
+        let text = String::from_utf8_lossy(&buf[..n.min(buf.len())]).into_owned();
+        field.set_text("");
+        debugging::command(&text);
+    });
+    s.machine_panel.address.on_submit(|_| {
+        let mut buf = [0u8; 200];
+        let n = app().machine_panel.address.get_text(&mut buf) as usize;
+        debugging::show_memory(&String::from_utf8_lossy(&buf[..n.min(buf.len())]));
+    });
+}
+
+const BREAKPOINT_MENU: &str = "Edit Condition...|Enable or Disable|Remove|-|Remove All Breakpoints";
+
+fn variable_menu(entry: u32, node: Node) {
+    match (entry, node) {
+        (0, Node::Variable { path, name, value } | Node::Watch { path, name, value }) => {
+            debugging::change_value(&path, &name, &value)
+        }
+        (1, Node::Variable { value, .. } | Node::Watch { value, .. }) => {
+            anyui::clipboard_set(&value);
+        }
+        (2, Node::Variable { path, .. }) => debugging::add_watch(&path.replace('/', ".")),
+        (2, Node::Watch { name, .. }) => debugging::remove_watch(&name),
+        _ => {}
+    }
+}
+
+fn breakpoint_menu(entry: u32, index: usize) {
+    match entry {
+        0 => debugging::edit_condition(index),
+        1 => debugging::enable_breakpoint(index),
+        2 => debugging::remove_breakpoint(index),
+        4 => debugging::remove_all_breakpoints(),
+        _ => {}
+    }
 }
 
 // ── Symbols panel ──────────────────────────────────────────────
@@ -1008,6 +1150,13 @@ pub fn wire_editor_text_changed(editor_index: usize) {
                 commands::update_editor_hover();
             }
         });
+        editor.on_mark_clicked(move |line| {
+            let s = app();
+            let index = s.editor_view.index_of(editor_id);
+            if let Some(file) = index.and_then(|i| s.file_mgr.files.get(i)).filter(|f| !f.is_untitled) {
+                debugging::toggle_breakpoint(&file.path.clone(), line);
+            }
+        });
         editor.on_text_changed(move |_| {
             let s = app();
             let Some(editor_index) = s.editor_view.index_of(editor_id) else {
@@ -1018,6 +1167,7 @@ pub fn wire_editor_text_changed(editor_index: usize) {
             };
             let first_edit = !file.modified;
             s.file_mgr.mark_modified(editor_index);
+            debugging::text_changed(editor_index);
             if first_edit {
                 s.editor_view
                     .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
@@ -1127,11 +1277,18 @@ fn execute_palette_command(cmd_id: u32) {
         142 => {
             commands::set_build_configuration(crate::logic::project::BuildConfiguration::Release)
         }
-        144 => commands::start_debugging(),
-        145 => commands::toggle_breakpoint_at_cursor(),
-        146 => commands::debug_continue(),
-        147 => commands::debug_pause(),
-        148 => commands::debug_step_over(),
+        144 => debugging::start(false),
+        145 => debugging::toggle_breakpoint_at_cursor(),
+        146 => debugging::resume(),
+        147 => debugging::pause(),
+        148 => debugging::step_over(),
+        180 => debugging::step_into(),
+        181 => debugging::step_out(),
+        182 => debugging::run_to_cursor(),
+        183 => debugging::edit_condition_at_cursor(),
+        184 => debugging::remove_all_breakpoints(),
+        185 => debugging::choose_target(None),
+        186 => debugging::restart(),
         116 => commands::analyze_active_file(),
         117 => commands::restart_live_analysis(),
         118 => commands::clear_problems(),

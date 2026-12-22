@@ -612,12 +612,13 @@ fn apply(files: &[FileEdit]) {
     }
 }
 
-fn open_at(file: &str, at: Position) {
+pub fn open_at(file: &str, at: Position) {
     commands::open_file(file);
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
-        editor.set_cursor(at.line, at.column);
+        // Centers a line outside the view, which moving the cursor does not.
         editor.ensure_line_visible(at.line);
+        editor.set_cursor(at.line, at.column);
         editor.focus();
     }
     commands::update_status();

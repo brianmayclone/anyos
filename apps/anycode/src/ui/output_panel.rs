@@ -72,6 +72,8 @@ pub struct OutputPanel {
     // Debug console sub-panel
     debug_console_panel: ui::View,
     debug_console_area: Console,
+    pub debug_input: ui::TextField,
+    machine_view: ui::View,
     // Shell process state
     pub shell_stdout_pipe: u32,
     pub shell_stdin_pipe: u32,
@@ -80,7 +82,7 @@ pub struct OutputPanel {
 
 impl OutputPanel {
     /// Create the bottom panel with Output + Problems + Terminal tabs.
-    pub fn new(config: &Config, split: ui::SplitView) -> Self {
+    pub fn new(config: &Config, split: ui::SplitView, machine: &ui::View) -> Self {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
         panel.set_color(tc.editor_bg);
@@ -88,11 +90,12 @@ impl OutputPanel {
         // Tab bar for switching Output / Problems / Terminal / Debug Console
         let t = anyos_std::i18n::t;
         let tabs = alloc::format!(
-            "{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}",
             t("Output"),
             t("Problems"),
             t("Terminal"),
-            t("Debug Console")
+            t("Debug Console"),
+            t("Machine Code")
         );
         let tab_bar = ui::TabBar::new(&tabs);
         tab_bar.set_dock(ui::DOCK_TOP);
@@ -168,15 +171,20 @@ impl OutputPanel {
         debug_console_area.set_font_size(config.terminal_font_size);
         debug_console_area.set_color(tc.editor_bg);
         debug_console_area.set_text_color(tc.text);
+        let debug_input = ui::TextField::new();
+        debug_input.set_dock(ui::DOCK_BOTTOM);
+        debug_input.set_size(400, 28);
+        debug_input.set_font(4);
+        debug_input.set_font_size(config.terminal_font_size);
+        debug_input.set_color(tc.tab_inactive_bg);
+        debug_input.set_text_color(tc.text);
+        debug_input.set_placeholder(t("Debugger command, such as print value"));
+        debug_console_panel.add(&debug_input);
         debug_console_panel.add(&debug_console_area);
+        machine.set_visible(false);
+        panel.add(machine);
 
-        // Wire tab switching (Output, Problems, Terminal, Debug Console)
-        tab_bar.connect_panels(&[
-            &output_panel_view,
-            &problems_panel_view,
-            &terminal_panel,
-            &debug_console_panel,
-        ]);
+        tab_bar.on_active_changed(|e| crate::app().output.select(e.index));
 
         split.on_split_changed(|e| {
             if (50..=85).contains(&e.value) {
@@ -197,6 +205,8 @@ impl OutputPanel {
             terminal_input,
             debug_console_panel,
             debug_console_area: Console::new(debug_console_area),
+            debug_input,
+            machine_view: ui::View::from_id(ui::Widget::id(machine)),
             shell_stdout_pipe: 0,
             shell_stdin_pipe: 0,
             shell_tid: 0,
@@ -246,12 +256,14 @@ impl OutputPanel {
             &self.problems_panel_view,
             &self.terminal_panel,
             &self.debug_console_panel,
+            &self.machine_view,
         ]
         .iter()
         .enumerate()
         {
             p.set_visible(index == i as u32);
         }
+        crate::logic::debugging::show_machine(index == 4);
     }
 
     pub fn show_output(&self) {
@@ -292,6 +304,14 @@ impl OutputPanel {
 
     pub fn append_debug_line(&self, text: &str) {
         self.debug_console_area.append(text, true);
+    }
+
+    pub fn append_debug(&self, text: &str) {
+        self.debug_console_area.append(text, false);
+    }
+
+    pub fn shows_machine(&self) -> bool {
+        self.tab_bar.get_state() == 4
     }
 
     // ── Terminal methods ──

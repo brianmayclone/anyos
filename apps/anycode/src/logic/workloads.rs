@@ -39,6 +39,7 @@ pub const ALL: &[Workload] = &[
         packages: &[
             ("gcc", "/usr/bin/gcc"),
             ("libc6-dev", "/usr/include/stdio.h"),
+            ("gdb", "/usr/bin/gdb"),
         ],
         rust: true,
     },
@@ -65,6 +66,8 @@ pub const ALL: &[Workload] = &[
     },
 ];
 
+pub const C_TOOLS: usize = 0;
+pub const RUST_TOOLS: usize = 1;
 /// Index of the tools for anyOS drivers.
 pub const DRIVERS: usize = 3;
 

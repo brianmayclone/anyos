@@ -250,10 +250,12 @@ fn run_text() -> String {
 
 fn debug_text() -> String {
     let s = app();
+    let choice = s.current_project.as_ref().and_then(|p| s.debug.choice(&p.root));
     format!(
-        "Breakpoints: {}\nSession: {:?}\nPanels: Call Stack, Registers, Memory and Disassembly are available in Run and Debug.\n",
-        s.debug_session.breakpoint_count(),
-        s.debug_session.status
+        "Breakpoints: {}\nProgram: {}\nArguments: {}\n",
+        s.debug.breakpoints.len(),
+        choice.map_or("The built program", |c| c.program.as_str()),
+        choice.map_or("", |c| c.arguments.as_str()),
     )
 }
 

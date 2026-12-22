@@ -16,7 +16,10 @@ pub struct AppToolbar {
     pub btn_debug: ui::PlainButton,
     pub btn_debug_continue: ui::PlainButton,
     pub btn_debug_pause: ui::PlainButton,
-    pub btn_debug_step: ui::PlainButton,
+    pub btn_step_over: ui::PlainButton,
+    pub btn_step_into: ui::PlainButton,
+    pub btn_step_out: ui::PlainButton,
+    pub btn_restart: ui::PlainButton,
     pub btn_stop: ui::PlainButton,
     pub btn_settings: ui::PlainButton,
     pub btn_inspector: ui::PlainButton,
@@ -83,11 +86,14 @@ impl AppToolbar {
         );
         let debug_profile = dropdown("Debug|Release", 98, t("Build profile for debugging"));
         let btn_run = left("player-play", t("Run"), tc.success);
-        let btn_debug = left("bug", t("Start Debugging"), tc.warning);
-        let btn_debug_continue = left("player-skip-forward", t("Continue"), tc.success);
-        let btn_debug_pause = left("player-pause", t("Pause"), tc.warning);
-        let btn_debug_step = left("corner-down-right", t("Step Over"), tc.text);
-        let btn_stop = left("player-stop", t("Stop"), tc.badge_red);
+        let btn_debug = left("bug", t("Start Debugging (F5)"), tc.warning);
+        let btn_debug_continue = left("player-play", t("Continue (F5)"), tc.success);
+        let btn_debug_pause = left("player-pause", t("Pause"), tc.text);
+        let btn_stop = left("player-stop", t("Stop (Shift+F5)"), tc.badge_red);
+        let btn_restart = left("rotate-clockwise", t("Restart"), tc.text);
+        let btn_step_over = left("arrow-bounce", t("Step Over (F10)"), tc.text);
+        let btn_step_into = left("step-into", t("Step Into (F11)"), tc.text);
+        let btn_step_out = left("step-out", t("Step Out (Shift+F11)"), tc.text);
 
         let quick_open = ui::View::new();
         quick_open.set_dock(ui::DOCK_LEFT);
@@ -147,7 +153,10 @@ impl AppToolbar {
             btn_debug,
             btn_debug_continue,
             btn_debug_pause,
-            btn_debug_step,
+            btn_step_over,
+            btn_step_into,
+            btn_step_out,
+            btn_restart,
             btn_stop,
             btn_settings,
             btn_inspector,
@@ -160,18 +169,29 @@ impl AppToolbar {
         }
     }
 
-    pub fn fit(&self, width: u32, workspace: bool, dotnet: bool, project: bool, running: bool) {
-        let project = project || dotnet;
+    /// While debugging the steps take the place of building and starting.
+    pub fn fit(
+        &self,
+        width: u32,
+        workspace: bool,
+        dotnet: bool,
+        project: bool,
+        running: bool,
+        debugging: Option<bool>,
+    ) {
+        let open = project || dotnet;
+        let project = open && debugging.is_none();
+        let dotnet = dotnet && project;
         self.btn_save.set_visible(workspace);
         self.btn_save_all.set_visible(workspace && width >= 660);
         self.separator.set_visible(workspace);
         self.quick_open
-            .set_visible(workspace && !project && !running && width >= 580);
+            .set_visible(workspace && !open && !running && width >= 580);
         self.btn_build.set_visible(project);
         self.btn_run.set_visible(project);
-        self.btn_debug.set_visible(
-            project && crate::app().task_mgr.selected_run().is_some_and(|task| task.debuggable()),
-        );
+        let s = crate::app();
+        let supported = s.current_project.as_ref().is_some_and(crate::logic::debugger::supports);
+        self.btn_debug.set_visible(project && supported && !running);
         self.run_config
             .set_visible(dotnet || (project && width >= if running { 874 } else { 734 }));
         self.debug_profile
@@ -179,15 +199,23 @@ impl AppToolbar {
         self.btn_run_config
             .set_visible(project && !dotnet && (!running || width >= 640));
         self.btn_stop.set_visible(running);
-        self.btn_debug_continue.set_visible(running && !dotnet);
-        self.btn_debug_pause.set_visible(running && !dotnet);
-        self.btn_debug_step.set_visible(running && !dotnet);
+        // Continue and pause share one place.
+        self.btn_debug_continue.set_visible(debugging == Some(true));
+        self.btn_debug_pause.set_visible(debugging == Some(false));
+        for button in [
+            &self.btn_restart,
+            &self.btn_step_over,
+            &self.btn_step_into,
+            &self.btn_step_out,
+        ] {
+            button.set_visible(debugging.is_some());
+        }
         self.btn_split.set_visible(workspace && width >= 680);
         self.btn_inspector.set_visible(workspace);
         self.btn_output.set_visible(workspace);
         self.shortcuts.set_visible(
             !workspace
-                || (!project && !running && width >= 685)
+                || (!open && !running && width >= 685)
                 || width >= if running { 1080 } else { 944 },
         );
     }

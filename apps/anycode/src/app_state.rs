@@ -2,7 +2,7 @@ use alloc::string::String;
 use libanyui_client as anyui;
 
 use crate::logic::{
-    ai, build, config, debug_backend, debug_session, designer, diagnostic_pipeline, diagnostics,
+    ai, build, config, debugging, designer, diagnostic_pipeline, diagnostics,
     file_manager, git, plugin, project, solution, symbol_index, tasks, test_explorer,
 };
 use crate::ui::{
@@ -26,8 +26,8 @@ pub struct AppState {
     pub assist: crate::logic::assist::Assist,
     pub active_completions: alloc::vec::Vec<crate::logic::intellisense::CompletionItem>,
     pub active_completion_prefix: String,
-    pub debug_backend: debug_backend::DebugBackend,
-    pub debug_session: debug_session::DebugSession,
+    pub debug: debugging::Debugging,
+    pub machine_panel: crate::ui::machine_panel::MachinePanel,
     pub plugin_mgr: plugin::PluginManager,
     pub ai_client: ai::AiClient,
 
@@ -40,7 +40,6 @@ pub struct AppState {
     pub active_task_category: Option<tasks::TaskCategory>,
     pub build_rules: build::BuildRules,
     pub build_timer_id: u32,
-    pub debug_timer_id: u32,
     pub build_output_buffer: String,
 
     // Live analysis
@@ -136,8 +135,8 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|p| p.project_type != crate::logic::project::ProjectType::Generic)
                 || !self.task_mgr.tasks.is_empty(),
-            self.build_process.is_some()
-                || self.debug_session.status != debug_session::DebugSessionStatus::Idle,
+            self.build_process.is_some(),
+            self.debug.active().then(|| self.debug.stopped()),
         );
         let inspect = self.config.inspector_visible;
         let width = self.config.inspector_width.clamp(16, 45);

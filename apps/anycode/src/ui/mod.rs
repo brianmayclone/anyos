@@ -34,3 +34,12 @@ pub mod toolchain;
 pub mod unsaved_dialog;
 pub mod welcome_tab;
 pub mod workloads_dialog;
+pub mod debug_target_dialog;
+pub mod input_dialog;
+pub mod machine_panel;
+
+/// Name of a key combination in the user's language.
+pub fn keys(combination: &str) -> anyos_std::String {
+    let parts: anyos_std::Vec<&str> = combination.split('+').map(anyos_std::i18n::t).collect();
+    parts.join("+")
+}

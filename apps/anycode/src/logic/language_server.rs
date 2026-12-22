@@ -1,15 +1,14 @@
 //! Runs language servers from LXE next to the editor. A server starts with the
 //! first open file it understands. Nothing is installed from here.
-use alloc::{format, string::String, vec, vec::Vec};
-use anyos_std::{ipc, json::Value, process};
+use alloc::{format, string::String, vec::Vec};
+use anyos_std::json::Value;
 
 use super::lsp::{self, Client, Event};
-use super::{language, language::LanguageId, workspace};
+use super::{language, language::LanguageId, linux_tool::LinuxTool, workspace};
 use crate::util::path;
 
 /// Where anyCode puts the official Rust toolchain inside LXE.
 pub const RUST: &str = "/opt/rust";
-const READ_LIMIT: usize = 1024 * 1024;
 const RESTARTS: u32 = 3;
 const MAX_SOURCES: usize = 1500;
 const MAX_INCLUDES: usize = 40;
@@ -165,9 +164,7 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
 pub struct Server {
     pub kind: Kind,
     pub client: Client,
-    tid: u32,
-    input: u32,
-    output: u32,
+    tool: LinuxTool,
 }
 
 impl Server {
@@ -177,86 +174,42 @@ impl Server {
             return None;
         }
         let command = kind.command()?;
-        let args = format!("lxe run --user /usr/bin/env -C {directory} {command}");
-        if args.len() > 255 {
-            return None;
-        }
-        // A second pipe of the same name would replace the first.
-        let owner = format!("anycode:{}:{}", process::getpid(), kind.name());
-        let input = ipc::pipe_create(&format!("{owner}:in"));
-        let output = ipc::pipe_create(&format!("{owner}:out"));
-        let tid = if input == 0 || output == 0 {
-            u32::MAX
-        } else {
-            process::spawn_streams("/System/bin/lxe", &args, output, input)
-        };
-        if tid == u32::MAX {
-            for pipe in [input, output] {
-                if pipe != 0 {
-                    ipc::pipe_close(pipe);
-                }
-            }
-            return None;
-        }
+        let tool = LinuxTool::start(
+            kind.name(),
+            &format!("run --user /usr/bin/env -C {directory} {command}"),
+        )?;
         let client = Client::new(
             workspace::LINUX,
             root,
             language_id,
             options(kind, root, allowed),
         );
-        Some(Self {
-            kind,
-            client,
-            tid,
-            input,
-            output,
-        })
+        Some(Self { kind, client, tool })
     }
 
     /// Moves bytes both ways. None when the server has ended.
     fn transfer(&mut self) -> Option<Vec<Event>> {
-        let mut data = Vec::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        while data.len() < READ_LIMIT {
-            let n = ipc::pipe_read(self.output, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            data.extend_from_slice(&buf[..n as usize]);
-        }
+        let data = self.tool.read();
         let events = if data.is_empty() {
             Vec::new()
         } else {
             self.client.feed(&data)
         };
         self.flush();
-        if data.is_empty() && process::try_waitpid(self.tid) != process::STILL_RUNNING {
+        if data.is_empty() && self.tool.ended() {
             return None;
         }
         Some(events)
     }
 
-    /// The pipe takes what fits. The rest follows with the next tick.
     pub fn flush(&mut self) {
-        let mut sent = 0;
-        while sent < self.client.outgoing.len() {
-            let end = (sent + 32 * 1024).min(self.client.outgoing.len());
-            let n = ipc::pipe_write(self.input, &self.client.outgoing[sent..end]);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            sent += n as usize;
-        }
-        self.client.outgoing.drain(..sent);
+        self.tool.write(&mut self.client.outgoing);
     }
 
     fn close(mut self) {
         self.client.shutdown();
         self.flush();
-        ipc::pipe_set_eof(self.input);
-        process::kill(self.tid);
-        ipc::pipe_close(self.input);
-        ipc::pipe_close(self.output);
+        self.tool.kill();
     }
 }
 
@@ -358,9 +311,7 @@ impl Servers {
                 events.extend(list.into_iter().map(|e| (kind, e)));
                 i += 1;
             } else {
-                let server = self.running.remove(i);
-                ipc::pipe_close(server.input);
-                ipc::pipe_close(server.output);
+                self.running.remove(i);
                 match self.crashes.iter_mut().find(|c| c.0 == kind) {
                     Some(c) => c.1 += 1,
                     None => self.crashes.push((kind, 1)),

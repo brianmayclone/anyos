@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
-    ai, assist, build, crates, debug_session, designer, diagnostics, driver_project, file_manager, git, intellisense,
+    ai, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense,
     language, language_service, live_analysis, lsp, suggest, node_packages, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -533,13 +533,10 @@ pub fn clean() {
 
 pub fn stop() {
     let s = app();
-    let had_debug = s.debug_backend.is_attached()
-        || s.debug_session.status != debug_session::DebugSessionStatus::Idle;
+    let had_debug = s.debug.active();
     let had_build = s.build_process.is_some();
     let had_live_check = s.live_check_process.is_some();
-    if s.debug_backend.is_attached() {
-        s.debug_backend.detach();
-    }
+    debugging::cancel();
     if let Some(ref mut proc) = s.build_process {
         proc.kill();
         s.output.append_line("\n[Process killed]");
@@ -553,14 +550,12 @@ pub fn stop() {
     s.active_task_category = None;
     s.live_check_process = None;
     s.live_check.reset();
-    s.debug_session.stop();
-    s.output.append_debug_line("stop");
-    s.run_panel.update_debug_session(&s.debug_session);
     crate::stop_build_timer();
-    crate::stop_debug_timer();
     crate::stop_live_check_timer();
-    if !had_debug && !had_build && !had_live_check {
-        s.status.set_analysis_status("Nothing is running");
+    if had_debug {
+        s.status.set_analysis_status(anyos_std::i18n::t("The program was ended"));
+    } else if !had_build && !had_live_check {
+        s.status.set_analysis_status(anyos_std::i18n::t("Nothing is running"));
     }
     update_action_state();
 }
@@ -658,7 +653,6 @@ pub fn save_run_configuration(
             s.task_mgr.select_run_by_name(&cfg.name);
             s.run_panel.update(&s.task_mgr);
             s.run_panel.update_tests(&s.test_explorer);
-            s.run_panel.update_debug_session(&s.debug_session);
             s.sidebar.populate_project(proj, &s.task_mgr);
             refresh_run_config_selector();
             s.status
@@ -1105,6 +1099,7 @@ pub fn open_file(file_path: &str) {
     let idx = s.file_mgr.add_file(file_path);
     s.editor_view
         .create_editor(file_path, Some(&content), &s.config);
+    debugging::opened(idx);
     s.file_mgr.set_active(idx);
     s.editor_view.set_active(idx);
     s.editor_view
@@ -2548,7 +2543,6 @@ pub fn refresh_project_metadata() {
         s.test_explorer.refresh_from_project(project);
         s.run_panel.update(&s.task_mgr);
         s.run_panel.update_tests(&s.test_explorer);
-        s.run_panel.update_debug_session(&s.debug_session);
         s.sidebar.populate_project(project, &s.task_mgr);
         s.status.set_project_type(&project.display_context());
         refresh_run_config_selector();
@@ -2851,364 +2845,6 @@ pub fn clear_problems() {
     refresh_problem_views();
     update_status();
     app().output.show_problems();
-}
-
-pub fn start_debugging() {
-    let task = {
-        let s = app();
-        if s.current_project.is_none() {
-            s.status
-                .set_analysis_status("Open a project before debugging");
-            update_action_state();
-            return;
-        }
-        match s.task_mgr.selected_run() {
-            Some(task) if !task.debuggable() => {
-                s.status
-                    .set_analysis_status(anyos_std::i18n::t("Debugging is not available for this project yet"));
-                return;
-            }
-            Some(task) => task.clone(),
-            None => {
-                s.status
-                    .set_analysis_status("No run configuration selected");
-                update_action_state();
-                return;
-            }
-        }
-    };
-
-    repair_node_generated_files_on_open();
-    let s = app();
-    s.output.clear();
-    s.output.clear_debug_console();
-    s.diagnostics.clear();
-    s.build_output_buffer.clear();
-    s.debug_session.start_launch(&task);
-    s.run_panel.update_debug_session(&s.debug_session);
-    s.output
-        .append_line(&format!("[Debug] Launching {}", task.display_label));
-    s.output
-        .append_debug_line(&format!("launch {}", task.display_label));
-    if s.debug_session.breakpoint_count() > 0 {
-        s.output.append_debug_line(&format!(
-            "{} breakpoint(s) armed",
-            s.debug_session.breakpoint_count()
-        ));
-    }
-    s.output.show_output();
-
-    if !task.working_dir.is_empty() {
-        anyos_std::fs::chdir(&task.working_dir);
-    }
-
-    s.build_process = build::BuildProcess::spawn(&task.command, &task.args);
-    s.active_task_category = Some(tasks::TaskCategory::Run);
-    if let Some(ref proc) = s.build_process {
-        let tid = proc.tid;
-        s.output
-            .append_debug_line(&format!("process started tid={}", tid));
-        if s.debug_backend.attach(tid) {
-            s.debug_session.mark_attached(tid, &s.debug_backend.regs);
-            refresh_debug_snapshot(s);
-            s.output.append_debug_line(&format!(
-                "attached tid={} rip={}",
-                tid,
-                anyos_std::fmt::hex64(s.debug_backend.regs.rip)
-            ));
-            if s.debug_session.breakpoint_count() > 0 {
-                s.output.append_debug_line(
-                    "source breakpoints recorded; address binding is pending symbol mapping",
-                );
-            }
-            if s.debug_backend.resume() {
-                s.debug_session.mark_running();
-                s.status
-                    .set_analysis_status("Debug session attached and running");
-                s.output.append_debug_line("target resumed");
-            } else {
-                s.status
-                    .set_analysis_status("Debug session attached and paused");
-                s.output.append_debug_line("target paused at attach");
-            }
-            crate::start_debug_timer();
-        } else {
-            s.debug_session.mark_running();
-            s.status
-                .set_analysis_status("Debug attach failed; process is running");
-            s.output.append_debug_line("debug attach failed");
-        }
-        crate::start_build_timer();
-    } else {
-        s.debug_session.stop();
-        s.status.set_analysis_status("Debug launch failed");
-        s.output.append_debug_line("launch failed");
-    }
-    s.run_panel.update_debug_session(&s.debug_session);
-    update_action_state();
-}
-
-pub fn debug_continue() {
-    let s = app();
-    if s.debug_backend.is_attached() {
-        if s.debug_backend.resume() {
-            s.debug_session.continue_execution();
-            s.status.set_analysis_status("Debug continue");
-            s.output.append_debug_line("continue");
-            crate::start_debug_timer();
-        } else {
-            s.status.set_analysis_status("Debug continue unavailable");
-            s.output.append_debug_line("continue failed");
-        }
-    } else {
-        s.debug_session.continue_execution();
-        s.status.set_analysis_status("Debug continue");
-        s.output.append_debug_line("continue");
-    }
-    s.run_panel.update_debug_session(&s.debug_session);
-    s.output.show_debug_console();
-}
-
-pub fn debug_pause() {
-    let s = app();
-    if s.debug_backend.is_attached() {
-        if s.debug_backend.suspend() {
-            s.debug_session.pause("user pause");
-            refresh_debug_snapshot(s);
-            s.status.set_analysis_status("Debug paused");
-            s.output.append_debug_line(&format!(
-                "pause rip={}",
-                anyos_std::fmt::hex64(s.debug_backend.regs.rip)
-            ));
-        } else {
-            s.status.set_analysis_status("Debug pause unavailable");
-            s.output.append_debug_line("pause failed");
-        }
-    } else {
-        s.debug_session.pause("user pause");
-        s.status.set_analysis_status("Debug paused");
-        s.output.append_debug_line("pause");
-    }
-    s.run_panel.update_debug_session(&s.debug_session);
-    s.output.show_debug_console();
-}
-
-pub fn debug_step_over() {
-    let s = app();
-    if s.debug_backend.is_attached() {
-        if s.debug_backend.is_suspended() && s.debug_backend.single_step() {
-            s.debug_session.step_started();
-            s.status.set_analysis_status("Debug step over");
-            s.output.append_debug_line("step over");
-            crate::start_debug_timer();
-        } else {
-            s.status
-                .set_analysis_status("Debug step requires a paused target");
-            s.output.append_debug_line("step over unavailable");
-        }
-    } else {
-        s.debug_session.step_started();
-        s.status.set_analysis_status("Debug step over");
-        s.output.append_debug_line("step over");
-    }
-    s.run_panel.update_debug_session(&s.debug_session);
-    s.output.show_debug_console();
-}
-
-pub fn refresh_debug_snapshot(s: &mut AppState) {
-    if !s.debug_backend.is_attached() {
-        return;
-    }
-
-    s.debug_backend.refresh_regs();
-    let regs = s.debug_backend.regs;
-    let disassembly = disassembly_preview(&s.debug_backend, regs.rip);
-    let memory_rows = memory_preview(&s.debug_backend, regs.rsp);
-
-    s.debug_session.apply_registers(&regs);
-    s.debug_session.disassembly = disassembly;
-    s.debug_session.memory_rows = memory_rows;
-}
-
-fn disassembly_preview(
-    backend: &crate::logic::debug_backend::DebugBackend,
-    rip: u64,
-) -> Vec<debug_session::DisassemblyLine> {
-    let mut buf = [0u8; 96];
-    let read = backend.read_mem(rip, &mut buf);
-    let mut lines = Vec::new();
-    let mut offset = 0usize;
-
-    while offset < read && lines.len() < 10 {
-        let addr = rip + offset as u64;
-        let (len, text) = decode_simple_instr(&buf[offset..read], addr);
-        let len = len.max(1).min(read - offset);
-        lines.push(debug_session::DisassemblyLine {
-            address: anyos_std::fmt::hex64(addr),
-            bytes: format_bytes(&buf[offset..offset + len]),
-            text,
-            current: offset == 0,
-        });
-        offset += len;
-    }
-
-    lines
-}
-
-fn memory_preview(
-    backend: &crate::logic::debug_backend::DebugBackend,
-    rsp: u64,
-) -> Vec<debug_session::MemoryRow> {
-    let mut buf = [0u8; 64];
-    let read = backend.read_mem(rsp, &mut buf);
-    let mut rows = Vec::new();
-    let mut offset = 0usize;
-
-    while offset < read && rows.len() < 8 {
-        let end = (offset + 8).min(read);
-        rows.push(debug_session::MemoryRow {
-            address: anyos_std::fmt::hex64(rsp + offset as u64),
-            bytes: format_bytes(&buf[offset..end]),
-            ascii: ascii_preview(&buf[offset..end]),
-        });
-        offset += 8;
-    }
-
-    rows
-}
-
-fn decode_simple_instr(bytes: &[u8], rip: u64) -> (usize, String) {
-    if bytes.is_empty() {
-        return (1, String::from("db ?"));
-    }
-
-    match bytes[0] {
-        0x55 => (1, String::from("push rbp")),
-        0x5D => (1, String::from("pop rbp")),
-        0x90 => (1, String::from("nop")),
-        0xC3 => (1, String::from("ret")),
-        0xCC => (1, String::from("int3")),
-        0xE8 if bytes.len() >= 5 => {
-            let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-            let target = (rip as i64 + 5 + rel as i64) as u64;
-            (5, format!("call {}", anyos_std::fmt::hex64(target)))
-        }
-        0xE9 if bytes.len() >= 5 => {
-            let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-            let target = (rip as i64 + 5 + rel as i64) as u64;
-            (5, format!("jmp {}", anyos_std::fmt::hex64(target)))
-        }
-        0xEB if bytes.len() >= 2 => {
-            let rel = bytes[1] as i8 as i64;
-            let target = (rip as i64 + 2 + rel) as u64;
-            (2, format!("jmp {}", anyos_std::fmt::hex64(target)))
-        }
-        0x0F if bytes.len() >= 2 && bytes[1] == 0x05 => (2, String::from("syscall")),
-        0x48 if bytes.len() >= 3 && bytes[1] == 0x89 && bytes[2] == 0xE5 => {
-            (3, String::from("mov rbp, rsp"))
-        }
-        0x48 if bytes.len() >= 4 && bytes[1] == 0x83 && bytes[2] == 0xEC => {
-            (4, format!("sub rsp, {:#x}", bytes[3]))
-        }
-        0x48 if bytes.len() >= 4 && bytes[1] == 0x83 && bytes[2] == 0xC4 => {
-            (4, format!("add rsp, {:#x}", bytes[3]))
-        }
-        0x48 if bytes.len() >= 10 && (0xB8..=0xBF).contains(&bytes[1]) => {
-            let imm = u64::from_le_bytes([
-                bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
-            ]);
-            let reg = reg_name((bytes[1] - 0xB8) as usize);
-            (10, format!("mov {}, {}", reg, anyos_std::fmt::hex64(imm)))
-        }
-        0xB8..=0xBF if bytes.len() >= 5 => {
-            let imm = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-            let reg = reg32_name((bytes[0] - 0xB8) as usize);
-            (5, format!("mov {}, 0x{:08x}", reg, imm))
-        }
-        b => (1, format!("db 0x{:02x}", b)),
-    }
-}
-
-fn reg_name(idx: usize) -> &'static str {
-    match idx {
-        0 => "rax",
-        1 => "rcx",
-        2 => "rdx",
-        3 => "rbx",
-        4 => "rsp",
-        5 => "rbp",
-        6 => "rsi",
-        7 => "rdi",
-        _ => "r?",
-    }
-}
-
-fn reg32_name(idx: usize) -> &'static str {
-    match idx {
-        0 => "eax",
-        1 => "ecx",
-        2 => "edx",
-        3 => "ebx",
-        4 => "esp",
-        5 => "ebp",
-        6 => "esi",
-        7 => "edi",
-        _ => "e?",
-    }
-}
-
-fn format_bytes(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::new();
-    for (idx, byte) in bytes.iter().enumerate() {
-        if idx > 0 {
-            out.push(' ');
-        }
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0F) as usize] as char);
-    }
-    out
-}
-
-fn ascii_preview(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for byte in bytes {
-        if (0x20..=0x7E).contains(byte) {
-            out.push(*byte as char);
-        } else {
-            out.push('.');
-        }
-    }
-    out
-}
-
-pub fn toggle_breakpoint_at_cursor() {
-    let s = app();
-    let file_path = match s.file_mgr.active_file() {
-        Some(file) if !file.is_untitled => file.path.clone(),
-        _ => {
-            s.status.set_analysis_status("No saved file for breakpoint");
-            return;
-        }
-    };
-    let (line, _col) = s.editor_view.get_cursor(s.file_mgr.active);
-    let enabled = s.debug_session.toggle_breakpoint(&file_path, line);
-    let action = if enabled { "Added" } else { "Removed" };
-    s.status
-        .set_analysis_status(&format!("{} breakpoint at line {}", action, line + 1));
-    s.output.append_line(&format!(
-        "[Debug] {} breakpoint: {}:{}",
-        action,
-        path::basename(&file_path),
-        line + 1
-    ));
-    s.output.append_debug_line(&format!(
-        "{} breakpoint {}:{}",
-        action,
-        path::basename(&file_path),
-        line + 1
-    ));
-    s.run_panel.update_debug_session(&s.debug_session);
 }
 
 pub fn set_problem_filter(filter: ProblemFilter) {
@@ -3604,6 +3240,7 @@ pub fn build_finished(good: bool) {
     if let Some(task) = app().run_after_build.take().filter(|_| good) {
         execute(&task, true);
     }
+    debugging::build_finished(good);
 }
 
 fn driver_sources_present() -> bool {
@@ -3612,7 +3249,7 @@ fn driver_sources_present() -> bool {
     })
 }
 
-fn execute_task_direct(task: &tasks::Task) {
+pub fn execute_task_direct(task: &tasks::Task) {
     execute(task, false);
 }
 
@@ -3732,14 +3369,8 @@ pub fn update_action_state() {
             .tasks
             .iter()
             .any(|task| task.category == tasks::TaskCategory::Test);
-    let debug_launching = s.debug_session.status == debug_session::DebugSessionStatus::Launching;
-    let debug_running = s.debug_session.status == debug_session::DebugSessionStatus::Running;
-    let debug_stopped = s.debug_session.status == debug_session::DebugSessionStatus::Stopped;
-    let debug_active = debug_launching || debug_running || debug_stopped;
-    let can_continue_debug = debug_stopped;
-    let can_pause_debug = debug_launching || debug_running;
-    let can_step_debug = debug_stopped;
-    let can_stop_debug = process_running || debug_active;
+    let debugging = s.debug.active();
+    let can_step = s.debug.stopped();
 
     s.fit_workspace();
     s.toolbar.btn_save.set_enabled(has_files);
@@ -3757,14 +3388,19 @@ pub fn update_action_state() {
         .debug_profile
         .set_enabled(has_project && !process_running);
     s.toolbar.btn_run.set_enabled(has_run && !process_running);
-    let debuggable = s.task_mgr.selected_run().is_some_and(tasks::Task::debuggable);
-    s.toolbar.btn_debug.set_visible(debuggable);
-    s.run_panel.btn_debug.set_visible(debuggable);
-    s.toolbar.btn_debug.set_enabled(has_run && !process_running);
-    s.toolbar.btn_debug_continue.set_enabled(can_continue_debug);
-    s.toolbar.btn_debug_pause.set_enabled(can_pause_debug);
-    s.toolbar.btn_debug_step.set_enabled(can_step_debug);
-    s.toolbar.btn_stop.set_enabled(can_stop_debug);
+    let supported = s.current_project.as_ref().is_some_and(super::debugger::supports);
+    s.run_panel.btn_debug.set_visible(supported);
+    s.run_panel.btn_target.set_visible(supported);
+    s.toolbar.btn_debug.set_enabled(!process_running);
+    for button in [
+        &s.toolbar.btn_debug_continue,
+        &s.toolbar.btn_step_over,
+        &s.toolbar.btn_step_into,
+        &s.toolbar.btn_step_out,
+    ] {
+        button.set_enabled(can_step);
+    }
+    s.toolbar.btn_stop.set_enabled(process_running || debugging);
 
     s.run_panel
         .btn_build
@@ -3773,13 +3409,8 @@ pub fn update_action_state() {
     s.run_panel
         .btn_test
         .set_enabled(has_tests && !process_running);
-    s.run_panel
-        .btn_debug
-        .set_enabled(has_run && !process_running);
-    s.run_panel.btn_continue.set_enabled(can_continue_debug);
-    s.run_panel.btn_pause.set_enabled(can_pause_debug);
-    s.run_panel.btn_step_over.set_enabled(can_step_debug);
-    s.run_panel.btn_stop.set_enabled(can_stop_debug);
+    s.run_panel.btn_debug.set_enabled(!process_running);
+    s.run_panel.btn_stop.set_enabled(process_running);
 }
 
 fn is_valid_project_name(name: &str) -> bool {
@@ -3924,7 +3555,6 @@ pub fn set_build_configuration(config: project::BuildConfiguration) {
         s.test_explorer.refresh_from_project(proj);
         s.run_panel.update(&s.task_mgr);
         s.run_panel.update_tests(&s.test_explorer);
-        s.run_panel.update_debug_session(&s.debug_session);
         s.sidebar.populate_project(proj, &s.task_mgr);
         s.status.set_project_type(&project_context);
         refresh_run_config_selector();
@@ -3986,7 +3616,6 @@ pub fn select_run_config_from_toolbar(index: usize) {
     if let Some(task_idx) = s.task_mgr.run_task_index_for_dropdown(index) {
         s.task_mgr.selected_run_task = task_idx;
         s.run_panel.update(&s.task_mgr);
-        s.run_panel.update_debug_session(&s.debug_session);
         refresh_run_config_selector();
         update_action_state();
     }
@@ -4047,7 +3676,6 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     s.test_explorer.refresh_from_project(&proj);
     s.run_panel.update(&s.task_mgr);
     s.run_panel.update_tests(&s.test_explorer);
-    s.run_panel.update_debug_session(&s.debug_session);
     s.sidebar.populate_project(&proj, &s.task_mgr);
     s.status.set_project_type(&project_context);
     libanyui_client::Window::from_id(s.window)
@@ -4198,12 +3826,7 @@ fn reset_workspace_views() {
     s.symbol_index.clear();
     s.solution = None;
     s.active_task_category = None;
-    if s.debug_backend.is_attached() {
-        s.debug_backend.detach();
-    }
-    s.debug_session.reset();
-    s.run_panel.update_debug_session(&s.debug_session);
-    crate::stop_debug_timer();
+    debugging::cancel();
 }
 
 pub fn refresh_symbols() {
