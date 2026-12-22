@@ -1409,7 +1409,7 @@ fn install_html_element_constructor(
                 }
                 "HTMLScriptElement" => {
                     super::element::install_reflected_accessors_value(
-                        &proto_val, &["src", "text", "noModule"],
+                        &proto_val, &["src", "text", "noModule", "async"],
                     );
                 }
                 _ => {}

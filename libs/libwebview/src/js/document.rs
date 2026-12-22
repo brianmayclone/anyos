@@ -765,6 +765,7 @@ fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         // Only a freshly created script is eligible. Parser-created
         // scripts and inert markup from innerHTML never enter this path.
         node.set_hidden_property("__freshScript".into(), JsValue::Bool(true));
+        node.set_hidden_property("__forceAsync".into(), JsValue::Bool(true));
     }
     element::components::upgrade(vm,&node,&tag);
     node

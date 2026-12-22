@@ -1363,6 +1363,12 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
         }
         return JsValue::String(String::new());
     }
+    if name == "async" {
+        if vm.current_this.get_property("__forceAsync").to_boolean() {
+            return JsValue::Bool(true);
+        }
+        return el_has_attribute(vm, &[JsValue::String(name)]);
+    }
     if name == "noModule" {
         return el_has_attribute(vm, &[JsValue::String("nomodule".into())]);
     }
@@ -1422,8 +1428,11 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
     if name == "src" {
         super::media::source::attach(vm, &value.to_js_string());
     }
-    if name == "noModule" {
-        let attr = JsValue::String("nomodule".into());
+    if name == "noModule" || name == "async" {
+        if name == "async" {
+            vm.current_this.delete_property("__forceAsync");
+        }
+        let attr = JsValue::String(name.to_ascii_lowercase());
         return if value.to_boolean() {
             el_set_attribute(vm, &[attr, JsValue::String(String::new())])
         } else {
@@ -1881,6 +1890,12 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.current_this.set_hidden_property("__noModuleAttribute".into(), JsValue::String(value.clone()));
     }
 
+    if name.eq_ignore_ascii_case("async") {
+        name.make_ascii_lowercase();
+        // Adding the attribute clears force-async. Removing an absent
+        // attribute alone must not change a new script's default.
+        vm.current_this.delete_property("__forceAsync");
+    }
     // Update virtual node if applicable.
     if let Some(bridge) = get_bridge(vm) {
         queue_attribute(bridge, nid, name.clone(), value.clone());
@@ -2710,6 +2725,8 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else if name.eq_ignore_ascii_case("hidden") {
         name.make_ascii_lowercase();
         vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::Null);
+    } else if name.eq_ignore_ascii_case("async") {
+        name.make_ascii_lowercase();
     } else if name.eq_ignore_ascii_case("nomodule") {
         name.make_ascii_lowercase();
         vm.current_this.set_hidden_property("__noModuleAttribute".into(), JsValue::Null);
@@ -5381,7 +5398,7 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         // Start fetching at insertion. A slow script must not occupy the
         // document worker while it waits for DNS, TLS or the response body.
         if let Some(queue) = super::xhr_async::queue(vm) {
-            let ordered = matches!(script.get_property("async"), JsValue::Bool(false));
+            let ordered = !script.get_property("__forceAsync").to_boolean() && attr("async").is_null();
             let target = super::xhr_async::Target::Script { script: script.clone(), ordered };
             let request = args.first().and_then(|url| prepare_external_script(vm, url));
             if queue.submit(target, request) {
@@ -5770,6 +5787,32 @@ mod input_attribute_tests {
 #[cfg(all(test, feature = "host"))]
 mod external_script_tests {
     use crate::{html, js::{JsRuntime, ScriptRequest, ScriptResponse}};
+
+    #[test]
+    fn script_async_preserves_forced_and_reflected_states() {
+        let dom = html::parse("<html><head><script id='parsed'>void 0</script></head></html>");
+        let mut rt = JsRuntime::new();
+        rt.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            var d = document.createElement('script');
+            var p = document.getElementById('parsed');
+            var states = ['async' in HTMLScriptElement.prototype, p.async, d.async, d.hasAttribute('async')];
+            d.removeAttribute('async');
+            states.push(d.async);
+            d.setAttribute('ASYNC', 'false');
+            states.push(d.async);
+            d.removeAttribute('async');
+            states.push(d.async);
+            d.async = 1;
+            states.push(d.getAttribute('async') === '');
+            d.async = 0;
+            states.push(d.async, d.hasAttribute('async'));
+            var e = document.createElement('script');
+            e.async = false;
+            states.push(e.async);
+        "#)]);
+        assert_eq!(rt.eval_with_dom("states.join(',')", &dom).to_js_string(),
+                   "true,false,true,false,true,true,false,true,false,false,false");
+    }
 
     #[test]
     fn inserted_scripts_do_not_block_timers_and_respect_explicit_order() {
