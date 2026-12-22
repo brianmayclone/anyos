@@ -391,6 +391,7 @@ pub fn install_worker() {
                         layout.as_bytes(),
                     )
                     .is_err()
+                    || fs::write_bytes("/mnt/target/System/settings/introduction", b"v1").is_err()
                 {
                     fail("Cannot save language and keyboard settings.");
                     return;

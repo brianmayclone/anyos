@@ -10,6 +10,7 @@ mod directory;
 mod domain;
 mod locator;
 mod gpo;
+mod introduction;
 mod sysvol;
 mod layout;
 mod module_loader;
@@ -93,6 +94,10 @@ fn main() {
     }
     if mode == "--directory-advanced" && anyos_std::process::getuid() == 0 {
         directory::run();
+        return;
+    }
+    if mode == "--introduction" {
+        introduction::run();
         return;
     }
     if mode == "--new-devices" {

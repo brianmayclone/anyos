@@ -1,0 +1,471 @@
+//! Guided start after the first sign-in on an installed system: welcome,
+//! Wi-Fi, drivers and appearance. Wi-Fi comes before the drivers because
+//! their download needs a network. The desktop appears when it closes.
+use crate::{layout, page_update::new_devices};
+use alloc::{string::String, vec::Vec};
+use anyos_std::{i18n::t, net::WifiState, process, sys};
+use libanyui_client as ui;
+use ui::{Transition, Widget};
+
+/// The radio also has a test double, see `tests/wifi`.
+#[cfg(not(netmon_test_radio))]
+use anyos_std::net as radio;
+#[cfg(netmon_test_radio)]
+#[path = "../../../../tests/wifi/panel_radio.rs"]
+mod radio;
+/// Joining and saved passwords are the same as in the network menu.
+#[allow(dead_code)]
+#[path = "../../netmon/src/wireless.rs"]
+mod wireless;
+use wireless::{View as Step, Wireless};
+/// The list scrolls by itself.
+const ROWS: usize = usize::MAX;
+
+const W: u32 = 560;
+const H: u32 = 580;
+/// Everything above the buttons
+const PAGE: u32 = H - 66;
+const HERO: u32 = 200;
+const BODY: u32 = HERO + 96;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Page {
+    Welcome,
+    Wifi,
+    Drivers,
+    Appearance,
+}
+
+struct Intro {
+    win: ui::Window,
+    page: ui::View,
+    back: ui::LinkLabel,
+    skip: ui::LinkLabel,
+    next: ui::Button,
+    current: Page,
+    seen: Vec<Page>,
+    wifi: Wireless,
+    /// Controls of the Wi-Fi page
+    list: Option<ui::Card>,
+    note: Option<ui::Label>,
+    ring: Option<ui::Spinner>,
+    password: Option<ui::TextField>,
+    /// The network being joined
+    joining: Option<anyos_std::net::BssInfo>,
+}
+static mut INTRO: Option<Intro> = None;
+fn intro() -> Option<&'static mut Intro> {
+    unsafe { (*core::ptr::addr_of_mut!(INTRO)).as_mut() }
+}
+
+/// The page after `current`. Wi-Fi follows the drivers when one of them made
+/// the adapter usable.
+fn following(current: Page, seen: &[Page], wifi: bool, drivers: bool) -> Option<Page> {
+    let new = |page| !seen.contains(&page);
+    match current {
+        Page::Appearance => None,
+        _ if wifi && new(Page::Wifi) => Some(Page::Wifi),
+        _ if drivers && new(Page::Drivers) => Some(Page::Drivers),
+        _ => Some(Page::Appearance),
+    }
+}
+
+pub fn run() {
+    let flags = ui::WIN_FLAG_BORDERLESS
+        | ui::WIN_FLAG_NOT_RESIZABLE
+        | ui::WIN_FLAG_SKIP_TASKBAR
+        | ui::WIN_FLAG_SHADOW;
+    let win = ui::Window::new_with_flags(t("Welcome to anyOS"), -1, -1, W, H, flags);
+    let page = ui::View::new();
+    page.set_position(0, 0);
+    page.set_size(W, PAGE);
+    win.add(&page);
+    let link = || {
+        let link = ui::LinkLabel::new("");
+        link.set_font_size(14);
+        win.add(&link);
+        link
+    };
+    let back = link();
+    let skip = link();
+    back.on_click(|_| go_back());
+    skip.on_click(|_| go_on());
+    let next = ui::Button::new("");
+    next.set_position((W as i32 - 220) / 2, PAGE as i32 + 14);
+    next.set_size(220, 34);
+    next.on_click(|_| primary());
+    win.add(&next);
+    win.on_close(|_| close());
+    win.on_theme_changed(|_| build());
+    win.on_key_down(|e| {
+        // The password field submits by itself.
+        if e.keycode == ui::KEY_ENTER && intro().is_some_and(|i| i.password.is_none()) {
+            primary();
+        }
+    });
+    let wifi = Wireless::new();
+    unsafe {
+        INTRO = Some(Intro {
+            win, page, back, skip, next, wifi,
+            current: Page::Welcome,
+            seen: alloc::vec![Page::Welcome],
+            list: None, note: None, ring: None, password: None, joining: None,
+        })
+    };
+    build();
+    ui::set_timer(250, poll);
+    ui::run();
+    // Drivers may still be on their way.
+    new_devices::finish();
+}
+
+fn close() {
+    let _ = libconf_schema::profile("settings").write_bool("introduced", true);
+    new_devices::detach();
+    if let Some(i) = unsafe { (*core::ptr::addr_of_mut!(INTRO)).take() } {
+        i.win.destroy();
+    }
+}
+
+fn go_on() {
+    let Some(i) = intro() else { return };
+    if i.current == Page::Drivers {
+        new_devices::detach();
+    }
+    i.wifi.cancel();
+    let drivers = process::getuid() == 0 && new_devices::needed();
+    match following(i.current, &i.seen, radio::wifi_available(), drivers) {
+        Some(page) => {
+            i.current = page;
+            i.seen.push(page);
+            show(Transition::Forward);
+        }
+        None => close(),
+    }
+}
+
+fn go_back() {
+    let Some(i) = intro() else { return };
+    if matches!(i.wifi.view, Step::Prompt { .. }) {
+        i.wifi.cancel();
+    } else if i.seen.len() > 1 {
+        i.seen.pop();
+        i.current = i.seen[i.seen.len() - 1];
+    }
+    show(Transition::Back);
+}
+
+fn primary() {
+    let Some(i) = intro() else { return };
+    if i.password.is_some() { join() } else { go_on() }
+}
+
+fn show(kind: Transition) {
+    if let Some(i) = intro() {
+        i.page.begin_transition(kind);
+    }
+    build();
+}
+
+fn label(parent: &ui::View, text: &str, y: u32, h: u32, size: u32, color: u32) -> ui::Label {
+    let label = ui::Label::new(text);
+    label.set_position(24, y as i32);
+    label.set_size(W - 48, h);
+    label.set_font_size(size);
+    label.set_text_align(ui::TEXT_ALIGN_CENTER);
+    label.set_text_color(color);
+    parent.add(&label);
+    label
+}
+
+/// Picture, title and explanation, the same on every page. Returns the note.
+fn heading(page: &ui::View, picture: &[u8], height: u32, title: &str, note: &str) -> ui::Label {
+    let tc = ui::theme::colors();
+    let hero = ui::ImageView::new(W, height);
+    hero.set_position(0, 0);
+    // Generated at twice the size, see `assets/icons/scenes`.
+    if let Some(picture) = ui::Icon::from_bytes(picture) {
+        picture.apply_to(&hero);
+    }
+    hero.set_scale_mode(ui::SCALE_STRETCH);
+    page.add(&hero);
+    label(page, title, height + 20, 34, 24, tc.text).set_font(1);
+    label(page, note, height + 58, 22, 14, tc.text_secondary)
+}
+
+fn build() {
+    let Some(i) = intro() else { return };
+    let tc = ui::theme::colors();
+    i.page.set_color(tc.window_bg);
+    i.next.set_color(tc.accent);
+    i.next.set_enabled(true);
+    (i.list, i.note, i.ring, i.password) = (None, None, None, None);
+    if i.current == Page::Drivers && new_devices::shown() {
+        // Only the palette changed.
+        new_devices::detach();
+    }
+    i.page.clear();
+    let mut skip = false;
+    let mut next = "Continue";
+    match i.current {
+        Page::Welcome => {
+            let height = 372;
+            heading(&i.page, include_bytes!("introduction/welcome.png"), height,
+                t("Welcome to anyOS"), t("Just a few steps and your computer is ready."));
+            let hello = label(&i.page, t("Hello"), 132, 96, 72, 0xFFFF_FFFF);
+            hello.set_font(2);
+            next = "Get started";
+        }
+        Page::Wifi => {
+            skip = !i.wifi.status.connected;
+            if let Step::Prompt { ap, .. } = &i.wifi.view {
+                let name = String::from_utf8_lossy(wireless::name(ap));
+                let note = if i.wifi.message.is_empty() {
+                    "Enter the password for this network."
+                } else {
+                    i.wifi.message
+                };
+                let note = heading(&i.page, include_bytes!("introduction/wifi.png"), HERO, &name, t(note));
+                if !i.wifi.message.is_empty() {
+                    note.set_text_color(tc.destructive);
+                }
+                let field = ui::TextField::new();
+                field.set_password_mode(true);
+                field.set_max_length(64);
+                field.set_placeholder(t("Password"));
+                field.set_position((W as i32 - 320) / 2, BODY as i32 + 18);
+                field.set_size(320, 34);
+                field.set_font_size(15);
+                field.on_submit(|_| join());
+                i.page.add(&field);
+                field.focus();
+                i.password = Some(field);
+                next = "Connect";
+            } else {
+                let note = heading(&i.page, include_bytes!("introduction/wifi.png"), HERO,
+                    t("Choose a Wi-Fi network"), "");
+                let scroll = ui::ScrollView::new();
+                scroll.set_position(0, BODY as i32 - 4);
+                scroll.set_size(W, PAGE - BODY - 4);
+                i.page.add(&scroll);
+                let panel = ui::View::new();
+                panel.set_dock(ui::DOCK_TOP);
+                panel.set_auto_size(true);
+                scroll.add(&panel);
+                let ring = ui::Spinner::new();
+                ring.set_size(28, 28);
+                ring.set_position((W as i32 - 28) / 2, BODY as i32 + 60);
+                ring.set_progress(None);
+                i.page.add(&ring);
+                i.ring = Some(ring);
+                i.note = Some(note);
+                i.list = Some(layout::build_auto_card(&panel));
+                networks();
+            }
+        }
+        Page::Drivers => new_devices::attach(&i.page, PAGE),
+        Page::Appearance => appearance(&i.page),
+    }
+    if i.current == Page::Appearance {
+        next = "Start using anyOS";
+    }
+    i.next.set_text(t(next));
+    let back = i.seen.len() > 1 && !i.seen[..i.seen.len() - 1].ends_with(&[Page::Drivers])
+        && i.current != Page::Drivers;
+    for (link, text, right) in [(&i.back, t("Back"), false), (&i.skip, t("Skip"), true)] {
+        let width = ui::measure_text(text, 0, 14).0 + 4;
+        link.set_text(text);
+        link.set_size(width, 22);
+        link.set_position(if right { (W - 24 - width) as i32 } else { 24 }, PAGE as i32 + 21);
+    }
+    i.skip.set_visible(skip);
+    i.back.set_visible(back);
+}
+
+/// Fill the list of the Wi-Fi page.
+fn networks() {
+    let Some(i) = intro() else { return };
+    let (Some(list), Some(note), Some(ring)) = (&i.list, &i.note, &i.ring) else { return };
+    let tc = ui::theme::colors();
+    let connected = i.wifi.status.connected;
+    note.set_text(t(match i.wifi.message {
+        "" if connected => "You are connected.",
+        "" if i.wifi.networks.is_empty() => "Searching for networks…",
+        "" => "anyOS uses it to load drivers and updates.",
+        message => message,
+    }));
+    note.set_text_color(if i.wifi.message.is_empty() { tc.text_secondary } else { tc.destructive });
+    list.clear();
+    list.set_visible(!i.wifi.networks.is_empty());
+    for (n, ap) in i.wifi.networks.iter().enumerate() {
+        if n > 0 {
+            layout::build_separator(list);
+        }
+        let row = ui::View::new();
+        row.set_dock(ui::DOCK_TOP);
+        row.set_size(W - 48, 44);
+        list.add(&row);
+        let usable = radio::wifi_supports(ap.security);
+        if let Some(image) = layout::symbol("wifi", 22) {
+            image.set_position(18, 11);
+            row.add(&image);
+        }
+        let text = |text: &str, x: i32, w: u32, align: u32, color: u32| {
+            let label = ui::Label::new(text);
+            label.set_position(x, 12);
+            label.set_size(w, 20);
+            label.set_font_size(14);
+            label.set_text_align(align);
+            label.set_text_color(color);
+            row.add(&label);
+        };
+        let name = String::from_utf8_lossy(wireless::name(ap));
+        text(&name, 52, 270, ui::TEXT_ALIGN_LEFT, if usable { tc.text } else { tc.text_disabled });
+        let joining = i.joining.as_ref().is_some_and(|j| wireless::same(j, ap));
+        let state = if i.wifi.current(ap) {
+            t("Connected")
+        } else if joining {
+            t("Connecting…")
+        } else if !usable {
+            t("Not supported")
+        } else if ap.security == anyos_std::net::WifiSecurity::Open {
+            t("Open network")
+        } else {
+            ""
+        };
+        text(state, 306, 172, ui::TEXT_ALIGN_RIGHT,
+            if i.wifi.current(ap) { tc.success } else { tc.text_secondary });
+        if usable && !connected && i.joining.is_none() {
+            let hit = ui::Label::new("");
+            hit.set_position(0, 0);
+            hit.set_size(W - 48, 44);
+            hit.on_click(move |_| choose(n));
+            row.add(&hit);
+        }
+    }
+    ring.set_visible(i.wifi.networks.is_empty());
+    i.next.set_enabled(connected);
+    i.skip.set_visible(!connected);
+}
+
+fn choose(index: usize) {
+    let Some(i) = intro() else { return };
+    i.wifi.select(index);
+    match &i.wifi.view {
+        Step::Prompt { .. } => show(Transition::Forward),
+        Step::Details(ap) => {
+            // Open or already known
+            i.joining = Some(ap.clone());
+            i.wifi.submit(sys::uptime_ms());
+            i.wifi.view = Step::List;
+            networks();
+        }
+        Step::List => {}
+    }
+}
+
+fn join() {
+    let Some(i) = intro() else { return };
+    let Some(field) = &i.password else { return };
+    let mut buf = [0u8; 64];
+    let len = (field.get_text(&mut buf) as usize).min(buf.len());
+    if let Step::Prompt { ap, key, .. } = &mut i.wifi.view {
+        *key = wireless::Secret::new();
+        core::str::from_utf8(&buf[..len]).unwrap_or("").chars().for_each(|c| key.push(c));
+        i.joining = Some(ap.clone());
+    }
+    for byte in &mut buf {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    i.wifi.message = "";
+    i.wifi.submit(sys::uptime_ms());
+    if matches!(i.wifi.view, Step::Prompt { .. }) {
+        // Refused at once, for example because the password is too short
+        i.joining = None;
+        build();
+    } else {
+        show(Transition::Back);
+    }
+}
+
+fn poll() {
+    let Some(i) = intro() else { return };
+    if i.current != Page::Wifi {
+        return;
+    }
+    let before = (i.wifi.status.state, i.wifi.networks.len(), i.joining.is_some());
+    let changed = i.wifi.poll(sys::uptime_ms(), true);
+    if !i.wifi.available {
+        // Unplugged
+        return go_on();
+    }
+    if i.wifi.status.connected {
+        i.joining = None;
+    } else if i.wifi.status.state == WifiState::Disconnected {
+        if let Some(ap) = i.joining.take() {
+            // Ask again, most likely the password was wrong.
+            let at = i.wifi.networks.iter().position(|other| wireless::same(other, &ap));
+            if let Some(at) = at.filter(|_| ap.security.personal() && !i.wifi.known(&ap)) {
+                i.wifi.select(at);
+                i.wifi.message = "The connection failed. Check the password.";
+                return show(Transition::Forward);
+            }
+            i.wifi.message = "The connection failed.";
+        }
+    }
+    let after = (i.wifi.status.state, i.wifi.networks.len(), i.joining.is_some());
+    if changed || before != after {
+        networks();
+    }
+}
+
+fn appearance(page: &ui::View) {
+    let tc = ui::theme::colors();
+    let light = ui::theme::is_light();
+    label(page, t("Choose your look"), 84, 34, 24, tc.text).set_font(1);
+    label(page, t("You can change it at any time in Settings under Display."), 122, 22, 14, tc.text_secondary);
+    const PICTURE: (u32, u32) = (220, 142);
+    let looks: [(&str, &[u8], bool); 2] = [
+        ("Light", include_bytes!("introduction/look-light.png"), true),
+        ("Dark", include_bytes!("introduction/look-dark.png"), false),
+    ];
+    for (n, (name, picture, value)) in looks.into_iter().enumerate() {
+        let x = 44 + n as i32 * 252;
+        let chosen = value == light;
+        // A ring around the chosen picture
+        let ring = ui::View::new();
+        ring.set_position(x - 5, 203);
+        ring.set_size(PICTURE.0 + 10, PICTURE.1 + 10);
+        ring.set_style(ui::STYLE_RADIUS, 14);
+        ring.set_color(if chosen { tc.accent } else { tc.window_bg });
+        page.add(&ring);
+        let gap = ui::View::new();
+        gap.set_position(x - 2, 206);
+        gap.set_size(PICTURE.0 + 4, PICTURE.1 + 4);
+        gap.set_style(ui::STYLE_RADIUS, 12);
+        gap.set_color(tc.window_bg);
+        page.add(&gap);
+        let image = ui::ImageView::new(PICTURE.0, PICTURE.1);
+        image.set_position(x, 208);
+        if let Some(picture) = ui::Icon::from_bytes(picture) {
+            picture.apply_to(&image);
+        }
+        image.set_scale_mode(ui::SCALE_STRETCH);
+        page.add(&image);
+        let name = label(page, t(name), 366, 24, 15, if chosen { tc.text } else { tc.text_secondary });
+        name.set_position(x, 366);
+        name.set_size(PICTURE.0, 24);
+        let hit = ui::Label::new("");
+        hit.set_position(x, 208);
+        hit.set_size(PICTURE.0, 182);
+        hit.on_click(move |_| {
+            if ui::theme::is_light() != value {
+                if let Some(i) = intro() {
+                    i.win.begin_transition(Transition::Fade);
+                }
+                ui::set_theme(value);
+            }
+        });
+        page.add(&hit);
+    }
+}

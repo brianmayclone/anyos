@@ -24,11 +24,12 @@ const CONNECT_MS: u32 = 8_000;
 const SETTLE_MS: u32 = 500;
 
 struct View {
-    win: ui::Window,
+    /// None as a page of the introduction, which has its own button
+    win: Option<ui::Window>,
     title: ui::Label,
     note: ui::Label,
     list: ui::Card,
-    button: ui::Button,
+    button: Option<ui::Button>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Stage {
@@ -48,6 +49,8 @@ struct Setup {
     view: Option<View>,
     /// The user closed the card, so it does not come back.
     dismissed: bool,
+    /// No network for a while
+    offline: bool,
 }
 static mut SETUP: Option<Setup> = None;
 fn setup() -> Option<&'static mut Setup> {
@@ -64,7 +67,11 @@ fn missing() -> Vec<sys::DriverTarget> {
     all
 }
 
-pub fn run() {
+pub fn needed() -> bool {
+    !missing().is_empty()
+}
+/// Collect the devices and start. False if there is nothing to do.
+fn start() -> bool {
     let devices: Vec<Item> = missing()
         .iter()
         .map(|t| {
@@ -81,18 +88,51 @@ pub fn run() {
         })
         .collect();
     if process::getuid() != 0 || devices.is_empty() {
-        return;
+        return false;
     }
     let since = sys::uptime_ms();
-    let view = Some(open((devices.len() as u32).min(ROWS)));
     unsafe {
-        SETUP = Some(Setup { stage: Stage::Connecting, since, online: None, devices, view, dismissed: false })
+        SETUP = Some(Setup { stage: Stage::Connecting, since, online: None, devices, view: None, dismissed: false, offline: false })
     };
     queue::open(changed);
-    render();
     ui::set_timer_raw(200, connect, 0);
+    true
+}
+pub fn run() {
+    if !start() {
+        return;
+    }
+    if let Some(s) = setup() {
+        s.view = Some(open((s.devices.len() as u32).min(ROWS)));
+    }
+    render();
     // Ends with the window.
     ui::run();
+    finish();
+}
+/// Show the search inside the introduction. It starts with the first call.
+pub fn attach(parent: &ui::View, height: u32) {
+    if setup().is_none() && !start() {
+        return;
+    }
+    if let Some(s) = setup() {
+        s.dismissed = false;
+        s.view = Some(fill(parent, height - HERO - 90));
+    }
+    render();
+}
+pub fn shown() -> bool {
+    setup().is_some_and(|s| s.view.is_some())
+}
+/// The introduction goes on. What runs already goes on without a page.
+pub fn detach() {
+    if let Some(s) = setup() {
+        s.view = None;
+        s.dismissed = !s.offline;
+    }
+}
+/// Complete the work after the last window closed.
+pub fn finish() {
     let Some(s) = setup() else { return };
     if s.stage == Stage::Connecting {
         // Look as soon as there is a network, and show it over the desktop.
@@ -131,8 +171,13 @@ extern "C" fn connect(timer: u32, _: u32, _: u64) {
             begin(s);
         }
     } else if now.wrapping_sub(s.since) >= CONNECT_MS {
-        ui::kill_timer(timer);
-        close();
+        s.offline = true;
+        if s.view.as_ref().is_some_and(|v| v.win.is_some()) {
+            ui::kill_timer(timer);
+            close();
+        } else {
+            render();
+        }
     }
 }
 fn begin(s: &mut Setup) {
@@ -154,7 +199,9 @@ fn remember() {
 /// Go on to the desktop. What runs already goes on without the card.
 fn close() {
     if let Some(v) = setup().and_then(|s| s.view.take()) {
-        v.win.destroy();
+        if let Some(win) = v.win {
+            win.destroy();
+        }
     }
 }
 
@@ -185,6 +232,8 @@ fn changed() {
                 item.state = i.state;
                 item.name = i.name.clone();
             }
+            // Without a catalog nobody knows whether there is a driver.
+            None if s.stage == Stage::Installing && q.error.is_some() => item.state = State::Failed,
             None if s.stage == Stage::Installing => item.state = State::Nothing,
             None => {}
         }
@@ -220,6 +269,10 @@ fn render() {
     let has = |state| s.devices.iter().any(|i| i.state == state);
     let working = s.stage != Stage::Installing || q.busy();
     let (title, note) = match s.stage {
+        Stage::Connecting if s.offline => (
+            "No network connection",
+            "anyOS looks for drivers as soon as you are connected.",
+        ),
         Stage::Connecting => ("Setting up your devices", "Connecting to the network…"),
         Stage::Searching => ("Setting up your devices", "Searching for drivers for your devices…"),
         _ if q.busy() => ("Setting up your devices", "anyOS found drivers and is installing them."),
@@ -238,18 +291,37 @@ fn render() {
     };
     v.title.set_text(t(title));
     v.note.set_text(t(note));
-    v.button.set_text(t(if working { "Continue in background" } else { "Done" }));
+    if let Some(button) = &v.button {
+        button.set_text(t(if working { "Continue in background" } else { "Done" }));
+    }
 }
 
 fn open(rows: u32) -> View {
     let body = rows * ROW + 24;
     let height = HERO + 96 + body + 66;
-    let tc = ui::theme::colors();
     let flags = ui::WIN_FLAG_BORDERLESS
         | ui::WIN_FLAG_NOT_RESIZABLE
         | ui::WIN_FLAG_SKIP_TASKBAR
         | ui::WIN_FLAG_SHADOW;
     let win = ui::Window::new_with_flags(t("New devices"), -1, -1, W, height, flags);
+    let page = ui::View::new();
+    page.set_position(0, 0);
+    page.set_size(W, height - 66);
+    win.add(&page);
+    let mut view = fill(&page, body);
+    let button = ui::Button::new("");
+    button.set_position((W as i32 - 220) / 2, height as i32 - 52);
+    button.set_size(220, 34);
+    button.set_color(ui::theme::colors().accent);
+    button.on_click(|_| dismiss());
+    win.add(&button);
+    win.on_close(|_| dismiss());
+    (view.win, view.button) = (Some(win), Some(button));
+    view
+}
+/// Picture, texts and list. `body` is the height of the list.
+fn fill(page: &ui::View, body: u32) -> View {
+    let tc = ui::theme::colors();
     let hero = ui::ImageView::new(W, HERO);
     hero.set_position(0, 0);
     // Generated at twice the size, see `assets/icons/scenes`.
@@ -257,7 +329,7 @@ fn open(rows: u32) -> View {
         picture.apply_to(&hero);
     }
     hero.set_scale_mode(ui::SCALE_STRETCH);
-    win.add(&hero);
+    page.add(&hero);
     let text = |y: u32, h: u32, size: u32, color: u32| {
         let label = ui::Label::new("");
         label.set_position(24, y as i32);
@@ -265,7 +337,7 @@ fn open(rows: u32) -> View {
         label.set_font_size(size);
         label.set_text_align(ui::TEXT_ALIGN_CENTER);
         label.set_text_color(color);
-        win.add(&label);
+        page.add(&label);
         label
     };
     let title = text(HERO + 20, 34, 24, tc.text);
@@ -274,18 +346,11 @@ fn open(rows: u32) -> View {
     let scroll = ui::ScrollView::new();
     scroll.set_position(0, (HERO + 90) as i32);
     scroll.set_size(W, body);
-    win.add(&scroll);
+    page.add(&scroll);
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
     scroll.add(&panel);
     let list = layout::build_auto_card(&panel);
-    let button = ui::Button::new("");
-    button.set_position((W as i32 - 220) / 2, height as i32 - 52);
-    button.set_size(220, 34);
-    button.set_color(tc.accent);
-    button.on_click(|_| dismiss());
-    win.add(&button);
-    win.on_close(|_| dismiss());
-    View { win, title, note, list, button }
+    View { win: None, title, note, list, button: None }
 }

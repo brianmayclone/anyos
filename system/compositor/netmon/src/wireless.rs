@@ -1,7 +1,7 @@
 //! Credentials are persisted only in the system keyring after a successful
 //! association. They never enter the config registry, shell history or IPC
 //! arguments.
-use crate::radio;
+use super::radio;
 use anyos_std::{
     net::{BssInfo, WifiSecurity, WifiState, WifiStatus},
     String, Vec,
@@ -329,7 +329,7 @@ impl Wireless {
         }
         self.offset = self
             .offset
-            .min(self.networks.len().saturating_sub(crate::ROWS));
+            .min(self.networks.len().saturating_sub(super::ROWS));
     }
 
     pub fn poll(&mut self, now: u32, open: bool) -> bool {
