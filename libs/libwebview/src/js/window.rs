@@ -1545,7 +1545,7 @@ fn win_custom_elements_define(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let lifecycle = vm.current_this.get_property("__lifecycle");
         let prototype = vm.get_property_invoking_getter(&ctor, "prototype");
         let hooks = JsValue::new_object();
-        for key in ["connectedCallback", "attributeChangedCallback"] {
+        for key in ["connectedCallback", "disconnectedCallback", "attributeChangedCallback"] {
             let handler = vm.get_property_invoking_getter(&prototype, key);
             hooks.set_hidden_property(key.into(), handler);
         }

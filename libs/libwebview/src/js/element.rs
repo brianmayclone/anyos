@@ -3758,6 +3758,7 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     js_remove_child(&vm.current_this, child_id);
     clear_js_parent_links(&child);
+    components::removed(vm, &child);
     child
 }
 
@@ -3828,6 +3829,7 @@ fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     js_insert_before(vm, &parent, new_node, &old_node);
     js_remove_child(&parent, old_id);
     clear_js_parent_links(&old_node);
+    components::removed(vm, &old_node);
     components::inserted(vm, &parent, new_id);
     old_node
 }
@@ -3879,7 +3881,9 @@ pub(super) fn el_remove(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             .mutations
             .push(DomMutation::RemoveNode { node_id: nid });
     }
-    js_detach_from_old_parent(vm, &vm.current_this.clone());
+    let node = vm.current_this.clone();
+    js_detach_from_old_parent(vm, &node);
+    components::removed(vm, &node);
     JsValue::Undefined
 }
 
@@ -4308,7 +4312,16 @@ fn el_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         })
         .collect();
     let parent = vm.current_this.clone();
+    let before = match js_children(&parent).0 {
+        JsValue::Array(nodes) => nodes.borrow().values_vec(),
+        _ => Vec::new(),
+    };
     js_replace_children(vm, &parent, &expanded);
+    for child in &before {
+        if !expanded.iter().any(|node| node.strict_eq(child)) {
+            components::removed(vm, child);
+        }
+    }
     for child in &expanded {
         components::inserted(vm, &parent, extract_node_id(child));
     }
@@ -4378,6 +4391,7 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
         }
         js_remove_child(&parent, child_id);
         clear_js_parent_links(&source);
+        components::removed(vm, &source);
     }
     for child in &children {
         components::inserted(vm, &parent, extract_node_id(child));

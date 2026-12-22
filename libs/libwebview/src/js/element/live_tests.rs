@@ -159,3 +159,26 @@ fn relative_lengths_use_the_final_font_size_of_the_element() {
     assert_eq!(style("c").width, Some(50));
     assert_eq!(style("d").width, Some(70));
 }
+
+#[test]
+fn custom_elements_learn_about_every_connection_change() {
+    assert_eq!(
+        run(
+            "<body><main id=m></main></body>",
+            r#"let log=[];
+            class Item extends HTMLElement {
+                constructor(){super();this.attachShadow({mode:'open'}).innerHTML='<button>x</button>';}
+                connectedCallback(){log.push('+'+this.isConnected)}
+                disconnectedCallback(){log.push('-'+this.isConnected)}
+            }
+            customElements.define('x-item',Item);
+            const step=run=>{log=[];run();console.log(log.join())};
+            const main=at('m'),box=document.createElement('div');let item=new Item();
+            step(()=>main.append(item)); step(()=>main.append(item)); step(()=>box.append(item));
+            step(()=>main.append(box)); step(()=>main.removeChild(box)); step(()=>main.replaceChildren(box));
+            step(()=>{main.innerHTML=''}); step(()=>{item=new Item();main.append(item);item.remove()});
+            step(()=>{main.append(item);item.replaceWith('text')});"#
+        ),
+        "+true\n-true,+true\n-false\n+true\n-false\n+true\n-false\n+true,-false\n+true,-false"
+    );
+}

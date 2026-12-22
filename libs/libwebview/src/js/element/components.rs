@@ -361,6 +361,8 @@ pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         dst.properties.append(&mut src.properties);
         dst.set_hook = src.set_hook;
         dst.set_hook_data = src.set_hook_data;
+        let hooks = registry.get_property("__lifecycle").get_property(&name);
+        dst.set_hidden("__lifecycle".into(), hooks);
         dst.set_hidden("__upgraded".into(), JsValue::Bool(true));
         if let Some(bridge) = get_bridge(vm) {
             bridge.element_wrappers.insert(id, target.clone());
@@ -479,17 +481,28 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     }
 }
 
+/// Without definitions there is no element to upgrade or notify.
+fn any_defined(vm: &mut Vm) -> bool {
+    matches!(vm.get_global("customElements").get_property("__entries"),
+        JsValue::Object(entries) if !entries.borrow().properties.is_empty())
+}
+
 /// Live JS parent links take precedence over a stale layout parent.
 pub(super) fn inserted(vm: &mut Vm, parent: &JsValue, id: i64) {
+    if !any_defined(vm) {
+        return;
+    }
     let mut node = parent.clone();
     let mut seen = BTreeSet::new();
     loop {
         let parent_id = extract_node_id(&node);
         if parent_id == 0 || node.strict_eq(&vm.get_global("document")) {
-            connected(vm, id);
+            react(vm, id, true, true);
             return;
         }
         if parent_id == -9999 || !seen.insert(parent_id) {
+            // Moved out of the document into a detached tree.
+            react(vm, id, true, false);
             return;
         }
         let host = node.get_property("__shadowHost");
@@ -498,43 +511,62 @@ pub(super) fn inserted(vm: &mut Vm, parent: &JsValue, id: i64) {
 }
 
 pub(super) fn connected(vm: &mut Vm, id: i64) {
+    react(vm, id, false, true);
+}
+
+pub(in crate::js) fn removed(vm: &mut Vm, node: &JsValue) {
+    if any_defined(vm) {
+        react(vm, extract_node_id(node), true, false);
+    }
+}
+
+/// Queue the reactions of a whole subtree before the first callback runs,
+/// as callbacks may change the tree (HTML spec §4.13.6).
+fn react(vm: &mut Vm, id: i64, leave: bool, enter: bool) {
     let mut seen = BTreeSet::new();
     let mut pending = alloc::vec![id];
+    let mut queue = Vec::new();
     while let Some(id) = pending.pop() {
-        if !seen.insert(id) {
+        if id == -9999 || !seen.insert(id) {
             continue;
         }
         let node = get_bridge(vm).and_then(|b| b.element_wrappers.get(&id).cloned());
-        if let Some(node) = node {
-            if !node.get_property("__upgraded").to_boolean() {
-                let tag = super::read_tag_name(vm, id);
-                upgrade(vm, &node, &tag);
-            }
-            if node.get_property("__upgraded").to_boolean()
-                && !node.get_property("__connected").to_boolean()
-            {
-                node.set_hidden_property("__connected".into(), JsValue::Bool(true));
-                #[cfg(feature = "host")]
-                if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
-                    eprintln!(
-                        "[frame] connected {} id={}",
-                        node.get_property("tagName").to_js_string(),
-                        id
-                    );
-                }
-                let callback = node.get_property("__lifecycle").get_property("connectedCallback");
-                if matches!(callback, JsValue::Function(_)) {
-                    vm.call_value(&callback, &[], node.clone());
-                }
-            }
-            pending.extend(read_all_child_ids(vm, id).into_iter().rev());
-            let shadow = extract_node_id(&node.get_property("shadowRoot"));
-            if shadow != -9999 {
-                pending.push(shadow);
-            }
-        } else {
-            pending.extend(read_all_child_ids(vm, id).into_iter().rev());
+        pending.extend(read_all_child_ids(vm, id).into_iter().rev());
+        let Some(node) = node else { continue };
+        let shadow = extract_node_id(&node.get_property("shadowRoot"));
+        if shadow != -9999 {
+            pending.push(shadow);
         }
+        let was = node.get_property("__connected").to_boolean();
+        if leave && was {
+            node.set_hidden_property("__connected".into(), JsValue::Bool(false));
+        }
+        let tag = super::read_tag_name(vm, id);
+        if tag.contains('-') && (enter && !was || leave && was) {
+            queue.push((node, tag, was));
+        }
+    }
+    for (node, tag, was) in queue {
+        if leave && was {
+            notify(vm, &node, "disconnectedCallback");
+        }
+        if !enter {
+            continue;
+        }
+        upgrade(vm, &node, &tag);
+        if node.get_property("__upgraded").to_boolean()
+            && !node.get_property("__connected").to_boolean()
+        {
+            node.set_hidden_property("__connected".into(), JsValue::Bool(true));
+            notify(vm, &node, "connectedCallback");
+        }
+    }
+}
+
+fn notify(vm: &mut Vm, node: &JsValue, name: &str) {
+    let callback = node.get_property("__lifecycle").get_property(name);
+    if matches!(callback, JsValue::Function(_)) {
+        vm.call_value(&callback, &[], node.clone());
     }
 }
 
