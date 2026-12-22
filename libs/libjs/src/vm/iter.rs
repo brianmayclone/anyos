@@ -162,7 +162,7 @@ impl Vm {
                 }
             }
             JsValue::String(s) => {
-                for idx in 0..crate::units::len(s) {
+                for idx in 0..s.unit_len() {
                     out.push(JsValue::String(idx.to_string().into()));
                 }
             }

@@ -1684,10 +1684,10 @@ impl JsValue {
                 if let Some(prim) = &o.primitive_value {
                     if let JsValue::String(s) = prim.as_ref() {
                         if key == "length" {
-                            return JsValue::Number(crate::units::len(s) as f64);
+                            return JsValue::Number(s.unit_len() as f64);
                         }
                         if let Some(idx) = parse_index(key) {
-                            if let Some(unit) = crate::units::char_at(s, idx) {
+                            if let Some(unit) = s.char_at(idx) {
                                 return JsValue::String(unit.into());
                             }
                         }
@@ -1720,10 +1720,10 @@ impl JsValue {
             }
             JsValue::String(s) => {
                 if key == "length" {
-                    return JsValue::Number(crate::units::len(s) as f64);
+                    return JsValue::Number(s.unit_len() as f64);
                 }
                 if let Some(idx) = parse_index(key) {
-                    if let Some(unit) = crate::units::char_at(s, idx) {
+                    if let Some(unit) = s.char_at(idx) {
                                 return JsValue::String(unit.into());
                             }
                 }

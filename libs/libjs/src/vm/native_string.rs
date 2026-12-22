@@ -108,7 +108,7 @@ fn this_string(vm: &Vm) -> String {
 /// RequireObjectCoercible + ToString. Throws TypeError for null/undefined.
 /// For Objects, calls Symbol.toPrimitive if present, otherwise falls back to basic coercion.
 /// Returns None if an exception was thrown.
-pub fn this_string_checked(vm: &mut Vm) -> Option<String> {
+pub fn this_string_checked(vm: &mut Vm) -> Option<JsStr> {
     let this = vm.current_this.clone();
     match &this {
         JsValue::Null | JsValue::Undefined => {
@@ -122,10 +122,10 @@ pub fn this_string_checked(vm: &mut Vm) -> Option<String> {
                 vm.throw_native(err);
                 None
             } else {
-                Some(s.clone().into())
+                Some(s.clone())
             }
         }
-        JsValue::Number(_) | JsValue::Bool(_) | JsValue::BigInt(_) => Some(this.to_js_string()),
+        JsValue::Number(_) | JsValue::Bool(_) | JsValue::BigInt(_) => Some(this.to_js_string().into()),
         JsValue::Object(obj) => {
             if let Some(prim) = obj.borrow().primitive_value.as_deref() {
                 if super::is_symbol_value(prim) {
@@ -133,7 +133,7 @@ pub fn this_string_checked(vm: &mut Vm) -> Option<String> {
                     vm.throw_native(err);
                     return None;
                 }
-                return Some(prim.to_js_string());
+                return Some(prim.to_js_string().into());
             }
             let prim = vm.to_primitive_for_op(this, "string");
             if vm.pending_exception.is_some() {
@@ -144,7 +144,7 @@ pub fn this_string_checked(vm: &mut Vm) -> Option<String> {
                 vm.throw_native(err);
                 return None;
             }
-            Some(prim.to_js_string())
+            Some(prim.to_js_string().into())
         }
         JsValue::Array(_) | JsValue::Function(_) => {
             let prim = vm.to_primitive_for_op(this, "string");
@@ -156,9 +156,9 @@ pub fn this_string_checked(vm: &mut Vm) -> Option<String> {
                 vm.throw_native(err);
                 return None;
             }
-            Some(prim.to_js_string())
+            Some(prim.to_js_string().into())
         }
-        _ => Some(this_string(vm)),
+        _ => Some(this_string(vm).into()),
     }
 }
 
@@ -230,6 +230,14 @@ pub(super) fn arg_to_string_checked(vm: &mut Vm, value: &JsValue) -> Option<Stri
     }
 }
 
+/// The same without copying what is a string already.
+pub(super) fn arg_to_text_checked(vm: &mut Vm, value: &JsValue) -> Option<JsStr> {
+    match value {
+        JsValue::String(text) if !super::is_symbol_value(value) => Some(text.clone()),
+        _ => arg_to_string_checked(vm, value).map(JsStr::from),
+    }
+}
+
 fn to_integer_or_infinity_for_index(vm: &mut Vm, value: Option<&JsValue>) -> Option<f64> {
     let Some(value) = value else {
         return Some(0.0);
@@ -287,22 +295,11 @@ pub fn string_char_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let chars = chars_vec(&s);
-    let idx = match to_integer_or_infinity_for_index(vm, args.first()) {
-        Some(n) => n,
-        None => return JsValue::Undefined,
+    let Some(idx) = to_integer_or_infinity_for_index(vm, args.first()) else {
+        return JsValue::Undefined;
     };
-    if idx.is_nan() || idx < 0.0 || !idx.is_finite() {
-        return JsValue::String(String::new().into());
-    }
-    let idx = idx as usize;
-    if idx < chars.len() {
-        let mut buf = String::new();
-        buf.push(chars[idx]);
-        JsValue::String(buf.into())
-    } else {
-        JsValue::String(String::new().into())
-    }
+    let unit = if idx < 0.0 || !idx.is_finite() { None } else { s.char_at(idx as usize) };
+    JsValue::String(unit.unwrap_or_default().into())
 }
 
 pub(super) fn scanner_method(vm: &Vm, key: &str) -> Option<JsValue> {
@@ -368,7 +365,7 @@ pub fn string_char_code_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if index >= text.len() {
         return JsValue::Number(f64::NAN);
     }
-    if scanned.unwrap_or_else(|| text.as_bytes()[..=index].is_ascii()) {
+    if scanned.unwrap_or_else(|| text.unit_len() == text.len()) {
         return JsValue::Number(text.as_bytes()[index] as f64);
     }
     if scanned == Some(false) {
@@ -380,7 +377,7 @@ pub fn string_char_code_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
     }
-    let unit = units::at(text, index);
+    let unit = text.unit_at(index);
     JsValue::Number(unit.map_or(f64::NAN, f64::from))
 }
 
@@ -389,7 +386,6 @@ pub fn string_code_point_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let chars = chars_vec(&s);
     let idx = match to_integer_or_infinity_for_index(vm, args.first()) {
         Some(n) => n,
         None => return JsValue::Undefined,
@@ -398,9 +394,9 @@ pub fn string_code_point_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let idx = idx as usize;
-    if idx < chars.len() {
-        let first = units::point(chars[idx]);
-        let second = chars.get(idx + 1).map_or(0, |&c| units::point(c));
+    if let Some(first) = s.unit_at(idx) {
+        let first = first as u32;
+        let second = s.unit_at(idx + 1).unwrap_or(0) as u32;
         JsValue::Number(if (0xD800..0xDC00).contains(&first) && (0xDC00..0xE000).contains(&second) {
             0x1_0000 + ((first - 0xD800) << 10) + (second - 0xDC00)
         } else {
@@ -420,30 +416,11 @@ pub fn string_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let s_chars = chars_vec(&s);
     let from = match to_integer_or_infinity_for_index(vm, args.get(1)) {
-        Some(n) => to_usize_clamped(n, s_chars.len()),
+        Some(n) => to_usize_clamped(n, s.unit_len()),
         None => return JsValue::Undefined,
     };
-
-    if search.is_empty() {
-        return JsValue::Number(from.min(s_chars.len()) as f64);
-    }
-
-    let search_chars = chars_vec(&search);
-    let s_len = s_chars.len();
-    let search_len = search_chars.len();
-
-    if search_len > s_len {
-        return JsValue::Number(-1.0);
-    }
-
-    for i in from..=s_len.saturating_sub(search_len) {
-        if s_chars[i..i + search_len] == search_chars[..] {
-            return JsValue::Number(i as f64);
-        }
-    }
-    JsValue::Number(-1.0)
+    JsValue::Number(s.unit_find(&search, from).map_or(-1.0, |at| at as f64))
 }
 
 pub fn string_last_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -455,14 +432,7 @@ pub fn string_last_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let s_chars = chars_vec(&s);
-    let search_chars = chars_vec(&search);
-    let s_len = s_chars.len();
-    let search_len = search_chars.len();
-
-    if search_len > s_len {
-        return JsValue::Number(-1.0);
-    }
+    let s_len = s.unit_len();
 
     let from = match args.get(1) {
         Some(v) => {
@@ -479,13 +449,7 @@ pub fn string_last_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => s_len,
     };
 
-    let max_start = from.min(s_len.saturating_sub(search_len));
-    for i in (0..=max_start).rev() {
-        if s_chars[i..i + search_len] == search_chars[..] {
-            return JsValue::Number(i as f64);
-        }
-    }
-    JsValue::Number(-1.0)
+    JsValue::Number(s.unit_rfind(&search, from).map_or(-1.0, |at| at as f64))
 }
 
 pub fn string_includes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -500,29 +464,11 @@ pub fn string_includes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-
-    let s_chars = chars_vec(&s);
     let from = match to_integer_or_infinity_for_index(vm, args.get(1)) {
-        Some(n) => to_usize_clamped(n, s_chars.len()),
+        Some(n) => to_usize_clamped(n, s.unit_len()),
         None => return JsValue::Undefined,
     };
-    let search_chars = chars_vec(&search);
-    let s_len = s_chars.len();
-    let search_len = search_chars.len();
-
-    if search_len == 0 {
-        return JsValue::Bool(true);
-    }
-    if search_len > s_len {
-        return JsValue::Bool(false);
-    }
-
-    for i in from..=s_len.saturating_sub(search_len) {
-        if s_chars[i..i + search_len] == search_chars[..] {
-            return JsValue::Bool(true);
-        }
-    }
-    JsValue::Bool(false)
+    JsValue::Bool(s.unit_find(&search, from).is_some())
 }
 
 pub fn string_starts_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -537,18 +483,11 @@ pub fn string_starts_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-
-    let s_chars = chars_vec(&s);
-    let search_chars = chars_vec(&search);
-    let pos = match to_integer_or_infinity_for_index(vm, args.get(1)) {
-        Some(n) => to_usize_clamped(n, s_chars.len()),
+    let from = match to_integer_or_infinity_for_index(vm, args.get(1)) {
+        Some(n) => to_usize_clamped(n, s.unit_len()),
         None => return JsValue::Undefined,
     };
-
-    if search_chars.len() > s_chars.len() || pos > s_chars.len() - search_chars.len() {
-        return JsValue::Bool(false);
-    }
-    JsValue::Bool(s_chars[pos..pos + search_chars.len()] == search_chars[..])
+    JsValue::Bool(s.unit_slice(from, from + units::len(&search)) == search)
 }
 
 pub fn string_ends_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -563,23 +502,22 @@ pub fn string_ends_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let s_chars = chars_vec(&s);
-    let search_chars = chars_vec(&search);
+    let (len, search_len) = (s.unit_len(), units::len(&search));
 
     let end_pos = match args.get(1) {
         Some(v) => match arg_to_number_checked(vm, v) {
-            Some(n) if n.is_nan() => s_chars.len(),
-            Some(n) => to_usize_clamped((n as i64) as f64, s_chars.len()),
+            Some(n) if n.is_nan() => len,
+            Some(n) => to_usize_clamped((n as i64) as f64, len),
             None => return JsValue::Undefined,
         },
-        None => s_chars.len(),
+        None => len,
     };
 
-    if search_chars.len() > end_pos {
+    if search_len > end_pos {
         return JsValue::Bool(false);
     }
-    let start = end_pos - search_chars.len();
-    JsValue::Bool(s_chars[start..end_pos] == search_chars[..])
+    let start = end_pos - search_len;
+    JsValue::Bool(s.unit_slice(start, end_pos) == search)
 }
 
 pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -623,8 +561,8 @@ pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         _ => return JsValue::Undefined,
     };
-    let ascii = scanned.unwrap_or_else(|| text.is_ascii());
-    let len = if ascii { text.len() } else { units::len(text) };
+    let ascii = scanned.unwrap_or_else(|| text.unit_len() == text.len());
+    let len = if ascii { text.len() } else { text.unit_len() };
     let start = resolve_index(start, len);
     let end = resolve_index(end, len);
     if start >= end {
@@ -633,7 +571,7 @@ pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if ascii {
         return JsValue::String(String::from(&text[start..end]).into());
     }
-    JsValue::String(units::slice(text, start, end).into())
+    JsValue::String(text.unit_slice(start, end).into())
 }
 
 pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -641,8 +579,7 @@ pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let chars = chars_vec(&s);
-    let len = chars.len();
+    let len = s.unit_len();
 
     let raw_start = match args.first() {
         Some(v) => match arg_to_number_checked(vm, v) {
@@ -671,7 +608,7 @@ pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
 
     let (start, end) = if s1 <= s2 { (s1, s2) } else { (s2, s1) };
-    let result = units::collect(&chars[start..end]);
+    let result = s.unit_slice(start, end);
     JsValue::String(result.into())
 }
 
@@ -680,8 +617,7 @@ pub fn string_substr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let chars = chars_vec(&s);
-    let len = chars.len();
+    let len = s.unit_len();
 
     let raw_start = match args.first() {
         Some(v) => match arg_to_number_checked(vm, v) {
@@ -713,7 +649,7 @@ pub fn string_substr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         },
     };
     let end = start.saturating_add(count).min(len);
-    let result = units::collect(&chars[start..end]);
+    let result = s.unit_slice(start, end);
     JsValue::String(result.into())
 }
 
@@ -859,6 +795,17 @@ pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::new_array(parts)
 }
 
+/// Append the replacement for `search` found at byte `at`, with its `$` patterns.
+fn substitute(out: &mut String, replacement: &str, text: &JsStr, at: usize, search: &str) {
+    if !replacement.contains('$') {
+        return units::append(out, replacement);
+    }
+    let start = units::len(&text[..at]);
+    let end = start + units::len(search);
+    let found = crate::regexp::Match { start, end, groups: vec![Some((start, end))], named_groups: Vec::new() };
+    super::native_regexp::apply_replacement(out, replacement, &found, text);
+}
+
 pub fn string_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // Per ES §22.1.3.17: GetMethod(searchValue, @@replace).
     if let Some(r) = dispatch_string_well_known(vm, args, super::native_symbol::WELL_KNOWN_REPLACE)
@@ -913,7 +860,11 @@ pub fn string_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         let mut result = String::with_capacity(s.len());
         result.push_str(&s[..idx]);
-        result.push_str(&replacement);
+        if replace_arg.is_function() {
+            units::append(&mut result, &replacement);
+        } else {
+            substitute(&mut result, &replacement, &s, idx, &search);
+        }
         result.push_str(&s[idx + search.len()..]);
         JsValue::String(result.into())
     } else {
@@ -966,7 +917,9 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // Helper: produce the replacement string for a match at byte index `pos`.
     let make_replacement = |vm: &mut Vm, pos: usize| -> Option<String> {
         if !functional {
-            return Some(static_replacement.clone());
+            let mut out = String::new();
+            substitute(&mut out, &static_replacement, &s, pos, &search);
+            return Some(out);
         }
         let call_args = [
             JsValue::String(search.clone().into()),
@@ -1116,7 +1069,7 @@ pub fn string_pad_end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let pad_chars = chars_vec(&pad_str);
     let needed = target_len - chars.len();
-    let mut result = s;
+    let mut result = String::from(s);
     let mut i = 0;
     while i < needed {
         units::push(&mut result, pad_chars[i % pad_chars.len()]);
@@ -1130,7 +1083,6 @@ pub fn string_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    let chars = chars_vec(&s);
     let idx = match args.first() {
         Some(v) => match arg_to_number_checked(vm, v) {
             Some(n) => n as i64,
@@ -1138,12 +1090,10 @@ pub fn string_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         },
         None => 0,
     };
-    let len = chars.len() as i64;
+    let len = s.unit_len() as i64;
     let actual = if idx < 0 { len + idx } else { idx };
     if actual >= 0 && actual < len {
-        let mut buf = String::new();
-        buf.push(chars[actual as usize]);
-        JsValue::String(buf.into())
+        s.char_at(actual as usize).map_or(JsValue::Undefined, |unit| JsValue::String(unit.into()))
     } else {
         JsValue::Undefined
     }
@@ -1151,7 +1101,7 @@ pub fn string_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub fn string_concat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut s = match this_string_checked(vm) {
-        Some(s) => s,
+        Some(s) => String::from(s),
         None => return JsValue::Undefined,
     };
     for arg in args {

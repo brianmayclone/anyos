@@ -579,7 +579,7 @@ pub(super) fn enumerable_own(vm: &mut Vm, source: &JsValue, symbols: bool) -> Ve
             keys
         }
         JsValue::String(text) if !super::is_symbol_value(source) => {
-            (0..crate::units::len(text)).map(|i| format_usize(i).into()).collect()
+            (0..text.unit_len()).map(|i| format_usize(i).into()).collect()
         }
         _ => Vec::new(),
     }

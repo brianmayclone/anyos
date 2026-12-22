@@ -14,6 +14,7 @@
 //! - Flags: `g`, `i`, `m`, `s`, `u`, `y`
 
 use alloc::string::String;
+use crate::text::JsStr;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -306,13 +307,33 @@ pub struct Match {
 }
 
 impl Match {
-    pub fn full_match(&self, input: &str) -> String {
-        crate::units::slice(input, self.start, self.end)
+    pub fn full_match(&self, input: &JsStr) -> String {
+        input.unit_slice(self.start, self.end)
     }
 
-    pub fn group(&self, index: usize, input: &str) -> Option<String> {
+    pub fn group(&self, index: usize, input: &JsStr) -> Option<String> {
         let (start, end) = (*self.groups.get(index)?)?;
-        Some(crate::units::slice(input, start, end))
+        Some(input.unit_slice(start, end))
+    }
+}
+
+/// Text taken apart for matching. Tokenizers call `exec` on the same text
+/// for every token, so the VM keeps the last one.
+pub struct Subject {
+    text: JsStr,
+    unicode: bool,
+    chars: Vec<char>,
+    offsets: Option<Vec<usize>>,
+}
+
+impl Subject {
+    pub fn new(text: JsStr, unicode: bool) -> Self {
+        let chars = subject(&text, unicode);
+        Self { offsets: unit_offsets(&chars, unicode), text, unicode, chars }
+    }
+
+    pub fn is(&self, text: &JsStr, unicode: bool) -> bool {
+        self.unicode == unicode && self.text.ptr_eq(text)
     }
 }
 
@@ -1357,10 +1378,14 @@ impl Regex {
 
     /// Execute the regex against the input, returning the first match from `start_index`.
     pub fn exec(&self, input: &str, start_index: usize) -> Option<Match> {
-        let chars = subject(input, self.flags.unicode);
-        let offsets = unit_offsets(&chars, self.flags.unicode);
+        self.exec_on(&Subject::new(input.into(), self.flags.unicode), start_index)
+    }
+
+    /// `exec` on text that was taken apart before.
+    pub fn exec_on(&self, subject: &Subject, start_index: usize) -> Option<Match> {
+        let Subject { chars, offsets, .. } = subject;
         let len = chars.len();
-        let start_index = match &offsets {
+        let start_index = match offsets {
             // An index inside a pair starts at that pair.
             Some(map) if start_index <= map[len] => map.partition_point(|&at| at <= start_index) - 1,
             _ => start_index,
@@ -1368,7 +1393,7 @@ impl Regex {
         if start_index > len {
             return None;
         }
-        let mut state = ExecState::new(&chars, self.flags, self.group_count, &self.named_groups);
+        let mut state = ExecState::new(chars, self.flags, self.group_count, &self.named_groups);
         let last = if self.flags.sticky { start_index } else { len };
         let last = if self.start.anchored { last.min(start_index) } else { last };
         for i in start_index..=last {

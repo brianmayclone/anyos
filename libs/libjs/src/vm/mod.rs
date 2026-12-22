@@ -346,6 +346,8 @@ pub struct Vm {
     /// browser finds elements by their id here.
     pub named_global: Option<fn(&mut Vm, &str) -> Option<JsValue>>,
     pub module_base_stack: Vec<String>,
+    /// Text of the last regular expression call, see `Subject`.
+    pub(crate) last_subject: Option<Rc<crate::regexp::Subject>>,
     /// The page's import map: specifiers (or prefixes ending in `/`) and
     /// the absolute addresses they stand for. `None` until it was read.
     pub import_map: Option<Vec<(String, String)>>,
@@ -472,6 +474,7 @@ impl Vm {
             named_global: None,
             module_base_stack: Vec::new(),
             import_map: None,
+            last_subject: None,
             module_metas: BTreeMap::new(),
             native_constructor_depth: 0,
             async_continuations: BTreeMap::new(),
@@ -4969,7 +4972,7 @@ impl Vm {
                 false
             }
             JsValue::String(s) => {
-                key == "length" || try_parse_index(key).is_some_and(|idx| idx < crate::units::len(s))
+                key == "length" || try_parse_index(key).is_some_and(|idx| idx < s.unit_len())
             }
             _ => false,
         };
@@ -5018,7 +5021,7 @@ impl Vm {
                 if let Some(prim) = o.borrow().primitive_value.as_deref() {
                     if let JsValue::String(s) = prim {
                         let is_index =
-                            try_parse_index(key).is_some_and(|idx| idx < crate::units::len(s));
+                            try_parse_index(key).is_some_and(|idx| idx < s.unit_len());
                         if key == "length" || is_index {
                             let err = self.make_type_error("Cannot assign to property");
                             self.throw_native(err);
@@ -5214,7 +5217,7 @@ impl Vm {
             // String exotic objects own length and in-bounds indices.
             // A prototype accessor must run with the original receiver
             // before a following method call evaluates its arguments.
-            if key == "length" || try_parse_index(key).is_some_and(|i| i < crate::units::len(text)) {
+            if key == "length" || try_parse_index(key).is_some_and(|i| i < text.unit_len()) {
                 return None;
             }
             return self.find_getter(&JsValue::Object(self.string_proto.clone()), key);
@@ -5408,10 +5411,10 @@ impl Vm {
                 if let Some(prim) = &o.primitive_value {
                     if let JsValue::String(s) = prim.as_ref() {
                         if key == "length" {
-                            return JsValue::Number(crate::units::len(s) as f64);
+                            return JsValue::Number(s.unit_len() as f64);
                         }
                         if let Some(idx) = try_parse_index(key) {
-                            if let Some(unit) = crate::units::char_at(s, idx) {
+                            if let Some(unit) = s.char_at(idx) {
                                 return JsValue::String(unit.into());
                             }
                             return JsValue::Undefined;
@@ -5483,10 +5486,10 @@ impl Vm {
                     return native_symbol::symbol_description_from_raw(s);
                 }
                 if key == "length" {
-                    return JsValue::Number(crate::units::len(s) as f64);
+                    return JsValue::Number(s.unit_len() as f64);
                 }
                 if let Some(idx) = try_parse_index(key) {
-                    if let Some(unit) = crate::units::char_at(s, idx) {
+                    if let Some(unit) = s.char_at(idx) {
                                 return JsValue::String(unit.into());
                             }
                 }

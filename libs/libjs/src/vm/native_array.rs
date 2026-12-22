@@ -1344,7 +1344,7 @@ fn has_concat_property(vm: &mut Vm, value: &JsValue, key: &str) -> Option<bool> 
                     return Some(
                         key == "length"
                             || super::try_parse_index(key)
-                                .is_some_and(|idx| idx < crate::units::len(s))
+                                .is_some_and(|idx| idx < s.unit_len())
                             || o.has(key),
                     );
                 }

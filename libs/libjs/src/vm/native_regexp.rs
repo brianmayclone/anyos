@@ -126,8 +126,28 @@ fn is_global_or_sticky(val: &JsValue) -> bool {
     }
 }
 
+fn subject_text(vm: &Vm) -> JsStr {
+    match &vm.current_this {
+        JsValue::String(text) => text.clone(),
+        other => other.to_js_string().into(),
+    }
+}
+
+/// `text` taken apart for `regex`, kept for the next call on the same text.
+fn subject(vm: &mut Vm, text: &JsStr, regex: &crate::regexp::Regex) -> Rc<crate::regexp::Subject> {
+    let unicode = regex.flags.unicode;
+    match &vm.last_subject {
+        Some(last) if last.is(text, unicode) => last.clone(),
+        _ => {
+            let subject = Rc::new(crate::regexp::Subject::new(text.clone(), unicode));
+            vm.last_subject = Some(subject.clone());
+            subject
+        }
+    }
+}
+
 /// Build a match result array (like `exec` returns).
-fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &str) -> JsValue {
+fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &JsStr) -> JsValue {
     let mut elems = Vec::new();
     // Index 0 = full match
     elems.push(JsValue::String(m.full_match(input).into()));
@@ -142,7 +162,7 @@ fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &str) -> JsValue
     let arr = JsArray::from_vec(elems);
     let arr_val = JsValue::Array(Rc::new(RefCell::new(arr)));
     arr_val.set_property(String::from("index"), JsValue::Number(m.start as f64));
-    arr_val.set_property(String::from("input"), JsValue::String(String::from(input).into()));
+    arr_val.set_property(String::from("input"), JsValue::String(input.clone()));
 
     // ES2018: named groups as .groups property
     if !m.named_groups.is_empty() {
@@ -167,7 +187,7 @@ fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &str) -> JsValue
 /// `RegExp.prototype.test(string)`
 pub fn regexp_test(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
-    let Some(input) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+    let Some(input) = super::native_string::arg_to_text_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
         else {return JsValue::Undefined;};
     let regex = match get_regex(&this) {
         Some(r) => r,
@@ -179,7 +199,7 @@ pub fn regexp_test(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         0
     };
-    let found = regex.exec(&input, start);
+    let found = regex.exec_on(&subject(vm, &input, &regex), start);
     if is_global_or_sticky(&this) {
         set_last_index(&this, found.as_ref().map_or(0, |m| m.end));
     }
@@ -189,7 +209,7 @@ pub fn regexp_test(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// `RegExp.prototype.exec(string)`
 pub fn regexp_exec(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
-    let Some(input) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+    let Some(input) = super::native_string::arg_to_text_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
         else {return JsValue::Undefined;};
     let regex = match get_regex(&this) {
         Some(r) => r,
@@ -201,7 +221,7 @@ pub fn regexp_exec(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         0
     };
-    match regex.exec(&input, start) {
+    match regex.exec_on(&subject(vm, &input, &regex), start) {
         Some(m) => {
             if is_global_or_sticky(&this) {
                 set_last_index(&this, m.end);
@@ -239,10 +259,11 @@ pub fn regexp_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 /// `RegExp.prototype[Symbol.replace](string, replaceValue)`.
 pub fn regexp_symbol_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let regexp = vm.current_this.clone();
-    let input = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let Some(input) = super::native_string::arg_to_text_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+        else { return JsValue::Undefined };
     let replacement = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let saved_this = vm.current_this.clone();
-    vm.current_this = JsValue::String(input.into());
+    vm.current_this = JsValue::String(input);
     let result = string_replace_regexp(vm, &[regexp, replacement]);
     vm.current_this = saved_this;
     result
@@ -251,7 +272,8 @@ pub fn regexp_symbol_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// `RegExp.prototype[Symbol.match](string)`.
 pub fn regexp_symbol_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let regexp = vm.current_this.clone();
-    let input = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let Some(input) = super::native_string::arg_to_text_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+        else { return JsValue::Undefined };
     let regex = match get_regex(&regexp) {
         Some(r) => r,
         None => return JsValue::Null,
@@ -283,10 +305,11 @@ fn with_subject(vm: &mut Vm, args: &[JsValue], run: fn(&mut Vm, &[JsValue]) -> J
         vm.throw_native(error);
         return JsValue::Undefined;
     }
-    let input = args.first().map_or_else(|| "undefined".into(), JsValue::to_js_string);
+    let Some(input) = super::native_string::arg_to_text_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+        else { return JsValue::Undefined };
     let mut call = vec![regexp.clone()];
     call.extend_from_slice(args.get(1..).unwrap_or(&[]));
-    vm.current_this = JsValue::String(input.into());
+    vm.current_this = JsValue::String(input);
     let result = run(vm, &call);
     vm.current_this = regexp;
     result
@@ -392,7 +415,7 @@ pub fn string_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(r) = dispatch_well_known(vm, args, super::native_symbol::WELL_KNOWN_MATCH) {
         return r;
     }
-    let this_str = vm.current_this.to_js_string();
+    let this_str = subject_text(vm);
     let arg = args.first().cloned().unwrap_or(JsValue::Undefined);
 
     let regex = match get_regex(&arg) {
@@ -432,7 +455,7 @@ pub fn string_search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_str = vm.current_this.to_js_string();
+    let this_str = subject_text(vm);
     let arg = args.first().cloned().unwrap_or(JsValue::Undefined);
 
     let regex = match &arg {
@@ -455,7 +478,7 @@ fn search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Implements `String.prototype.replace(searchValue, replaceValue)` with RegExp support.
 pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_str = vm.current_this.to_js_string();
+    let this_str = subject_text(vm);
     let search = args.first().cloned().unwrap_or(JsValue::Undefined);
     let replace_arg = args.get(1).cloned().unwrap_or(JsValue::Undefined);
 
@@ -528,7 +551,7 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Implements `String.prototype.split(separator)` with RegExp support.
 pub fn string_split_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_str = vm.current_this.to_js_string();
+    let this_str = subject_text(vm);
     let sep = args.first().cloned().unwrap_or(JsValue::Undefined);
     let limit = args.get(1).filter(|v| !v.is_undefined())
         .map_or(u32::MAX, |v| super::native_math::to_uint32(v.to_number())) as usize;
@@ -574,7 +597,11 @@ pub fn string_split_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// Apply $-substitution patterns in replacement string.
-fn apply_replacement(out: &mut String, replace: &str, m: &crate::regexp::Match, input: &str) {
+pub(super) fn apply_replacement(out: &mut String, replace: &str, m: &crate::regexp::Match, input: &JsStr) {
+    if !replace.contains('$') {
+        units::append(out, replace);
+        return;
+    }
     let chars: Vec<char> = replace.chars().collect();
     let len = chars.len();
     let mut i = 0;
@@ -592,12 +619,12 @@ fn apply_replacement(out: &mut String, replace: &str, m: &crate::regexp::Match, 
                 }
                 '`' => {
                     // Text before match
-                    units::append(out, &units::slice(input, 0, m.start));
+                    units::append(out, &input.unit_slice(0, m.start));
                     i += 2;
                 }
                 '\'' => {
                     // Text after match
-                    units::append(out, &units::slice(input, m.end, usize::MAX));
+                    units::append(out, &input.unit_slice(m.end, usize::MAX));
                     i += 2;
                 }
                 d if d >= '1' && d <= '9' => {
@@ -611,9 +638,22 @@ fn apply_replacement(out: &mut String, replace: &str, m: &crate::regexp::Match, 
                             i += 1;
                         }
                     }
-                    if let Some(s) = m.group(n, input) {
+                    // Without such a group the text stays as it is.
+                    if n == 0 || n >= m.groups.len() {
+                        out.push('$');
+                        out.extend(&chars[i - 1..i]);
+                    } else if let Some(s) = m.group(n, input) {
                         units::append(out, &s);
                     }
+                }
+                '<' if !m.named_groups.is_empty() && chars[i..].contains(&'>') => {
+                    let end = i + chars[i..].iter().position(|&c| c == '>').unwrap_or(0);
+                    let name: String = chars[i + 2..end].iter().collect();
+                    let group = m.named_groups.iter().find(|(known, _)| *known == name);
+                    if let Some(text) = group.and_then(|(_, n)| m.group(*n as usize, input)) {
+                        units::append(out, &text);
+                    }
+                    i = end + 1;
                 }
                 _ => {
                     out.push('$');
@@ -636,7 +676,7 @@ pub fn string_match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this_str = vm.current_this.to_js_string();
+    let this_str = subject_text(vm);
     let arg = args.first().cloned().unwrap_or(JsValue::Undefined);
 
     let regex = match &arg {
@@ -664,4 +704,18 @@ fn match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .map(|m| build_exec_result(vm, m, &this_str))
         .collect();
     vm.make_internal_iterator(elements)
+}
+
+#[cfg(test)]
+#[test]
+fn replacements_and_repeated_matching() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"
+        console.log('abc'.replace('b', "[$&|$`|$'|$$|$1]"), 'a.b.c'.replaceAll('.', '$&$&'));
+        console.log('2026-12'.replace(/(?<y>\d+)-(?<m>\d+)/, '$<m>/$<y>$<no>.'), 'ab'.replace(/(a)/, '$1$2$0'), 'ab'.replace(/a/, '$<x>'));
+        const text = '\u{1f600} eins zwei \u00e4 drei', word = /[a-z]+/g, found = [];
+        for (let m; (m = word.exec(text));) found.push(m[0] + m.index);
+        console.log(found.join(), word.lastIndex, /^\u{1f600}/u.exec(text)[0].length, /^./.exec(text)[0].length);
+    "#);
+    assert_eq!(engine.console_output(), ["a[b|a|c|$|$1]c a..b..c", "12/2026. a$2$0b $<x>b", "eins3,zwei8,drei15 0 2 1"]);
 }
