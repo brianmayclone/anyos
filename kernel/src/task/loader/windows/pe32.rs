@@ -220,8 +220,21 @@ fn link(
                 exports.get("SHCreateDirectory").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_02a8 {
                 exports.get("IsUserAnAdmin").copied()
-            } else if dll == "shlwapi.dll" && raw == 0x8000_00db {
-                exports.get("QISearch").copied()
+            } else if dll == "shlwapi.dll" {
+                // SHLWAPI Unicode wrappers have the same stdcall ABI as
+                // their targets. Keep in sync with win32/runtime.c.
+                match raw {
+                    0x8000_000c => exports.get("SHCreateMemStream"),
+                    0x8000_0026 => exports.get("CharLowerW"),
+                    0x8000_002d => exports.get("CompareStringW"),
+                    0x8000_0034 => exports.get("CreateFileW"),
+                    0x8000_0042 => exports.get("FindResourceW"),
+                    0x8000_0073 => exports.get("OutputDebugStringW"),
+                    0x8000_0096 => exports.get("wvsprintfW"),
+                    0x8000_00db => exports.get("QISearch"),
+                    _ => None,
+                }
+                .copied()
             } else if dll == "oleaut32.dll" {
                 match raw & 0x7fff_ffff {
                     2 => exports.get("SysAllocString"),

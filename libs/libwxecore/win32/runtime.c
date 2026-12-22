@@ -1156,10 +1156,22 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         }
         base = U(&__ImageBase);
     } else if (base == U(&shlwapi_module)) {
-        if (U(name) == 12) name = "SHCreateMemStream";
-        else if (U(name) <= 65535 && U(name) != 219) {
-            SetLastError(127);
-            return NULL;
+        // Match the loader's SHLWAPI table, never the core DLL's
+        // unrelated exports at the same ordinal (e.g. WSAStartup at 115).
+        if (U(name) <= 65535) {
+            switch (U(name)) {
+            case 12: name = "SHCreateMemStream"; break;
+            case 38: name = "CharLowerW"; break;
+            case 45: name = "CompareStringW"; break;
+            case 52: name = "CreateFileW"; break;
+            case 66: name = "FindResourceW"; break;
+            case 115: name = "OutputDebugStringW"; break;
+            case 150: name = "wvsprintfW"; break;
+            case 219: name = "QISearch"; break;
+            default:
+                SetLastError(127);
+                return NULL;
+            }
         }
         base = U(&__ImageBase);
     }
