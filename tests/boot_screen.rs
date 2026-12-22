@@ -1,0 +1,61 @@
+//! The UEFI start screen on an ordinary buffer. BOOT_SCREEN_DIR keeps pictures.
+#[path = "../bootloader/uefi/src/screen.rs"]
+mod screen;
+#[allow(dead_code)]
+#[path = "../bootloader/uefi/src/mode.rs"]
+mod mode;
+pub use mode::FramebufferFormat;
+use screen::*;
+
+const TITLES: [&str; 14] = ["Normal start"; 14];
+
+fn draw(w: u32, h: u32, paint: impl Fn(&Screen)) -> Vec<u32> {
+    // A longer row and a guard behind the last one
+    let pitch = w + 8;
+    let mut pixels = vec![0xDEAD_BEEFu32; (pitch * (h + 2)) as usize];
+    let format = FramebufferFormat::Bgr;
+    paint(&Screen { addr: pixels.as_mut_ptr() as u64, width: w, height: h, pitch: pitch * 4, format });
+    for (n, p) in pixels.iter().enumerate() {
+        let (x, y) = (n as u32 % pitch, n as u32 / pitch);
+        assert!(x < w && y < h || *p == 0xDEAD_BEEF, "outside at {x},{y}");
+    }
+    let rows: Vec<u32> = pixels.chunks(pitch as usize).take(h as usize)
+        .flat_map(|row| row[..w as usize].to_vec()).collect();
+    assert!(!rows.contains(&0xDEAD_BEEF));
+    rows
+}
+fn keep(name: &str, w: u32, h: u32, pixels: &[u32]) {
+    if let Ok(dir) = std::env::var("BOOT_SCREEN_DIR") {
+        let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+        out.extend(pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+        std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+    }
+}
+
+#[test]
+fn stays_inside_every_screen() {
+    for (w, h) in [(640, 480), (800, 600), (1024, 768), (1920, 1080), (3840, 2160)] {
+        let splash = draw(w, h, |s| { s.splash(); s.advance(60) });
+        let menu = draw(w, h, |s| s.menu(&TITLES, 2));
+        keep(&format!("splash-{w}"), w, h, &splash);
+        keep(&format!("menu-{w}"), w, h, &menu);
+    }
+}
+#[test]
+fn moving_the_selection_equals_a_new_menu() {
+    let moved = draw(1024, 768, |s| { s.menu(&TITLES, 2); s.select(&TITLES, 2, 11) });
+    assert!(moved == draw(1024, 768, |s| s.menu(&TITLES, 11)));
+}
+#[test]
+fn the_kernel_takes_over_the_same_logo() {
+    let left = draw(1024, 768, |s| { s.splash(); s.advance(100); s.leave() });
+    let lit: Vec<usize> = (0..left.len()).filter(|n| left[*n] != 0).collect();
+    let (top, bottom) = (lit[0] / 1024, lit[lit.len() - 1] / 1024);
+    // 46 rows in the middle of 768
+    assert!(top >= 361 && bottom < 407, "{top} to {bottom}");
+}
+#[test]
+fn text_fits_the_smallest_screen() {
+    assert!(measure("Up and Down to choose, Enter to start, Esc for the normal start") < 640);
+    assert!(measure("i") < measure("W"));
+}

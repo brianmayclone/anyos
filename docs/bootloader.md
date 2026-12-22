@@ -244,6 +244,10 @@ The UEFI bootloader (`bootloader/uefi/`) is a Rust application compiled as a PE/
 
 Press a key while the anyOS firmware splash is visible. **Esc** opens the
 menu. **Enter** or the timeout starts the graphical installer normally.
+A bar below the logo shows the remaining time. The screen itself only names
+Esc, all keys below work all the same. The font is generated from Inter with
+`tools/boot_font.py`, the drawing code in `bootloader/uefi/src/screen.rs` is
+tested on the host by `tests/boot_screen.rs`.
 
 | Key | Mode | Expected result |
 | --- | --- | --- |

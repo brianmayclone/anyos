@@ -94,6 +94,7 @@ const KERNEL_HIGH_MAP_SIZE: u64 = 128 * 1024 * 1024;
 const KERNEL_LOAD_CANDIDATES: [u64; 4] = [KERNEL_LOAD_ADDR, 0x0110_0000, 0x0210_0000, 0x0410_0000];
 
 mod mode;
+mod screen;
 
 /// Splash timeout before booting the default entry.
 const BOOT_TIMEOUT_SECONDS: u64 = 5;
@@ -108,14 +109,6 @@ const MAX_KERNEL_SIZE: usize = 64 * 1024 * 1024;
 
 /// Serial port for debug output.
 const COM1: u16 = 0x3F8;
-
-/// Embedded boot logo: u32 width, u32 height, then RGBA8888 pixels.
-const BOOT_LOGO: &[u8] = include_bytes!("../../../kernel/src/graphics/boot_logo.bin");
-
-/// 8x16 bitmap font for framebuffer-rendered boot menu text.
-const FONT_DATA: &[u8] = include_bytes!("../../../kernel/src/graphics/font_8x16.bin");
-const FONT_WIDTH: u32 = 8;
-const FONT_HEIGHT: u32 = 16;
 
 // -- E820 entry (matches kernel/src/boot_info.rs) -----------------------------
 
@@ -173,34 +166,6 @@ type Framebuffer = (u64, u32, u32, u32, u8, FramebufferFormat);
 struct BootEntry {
     title: &'static str,
     params: &'static [u8],
-}
-
-struct TextBuffer {
-    bytes: [u8; 128],
-    len: usize,
-}
-
-impl TextBuffer {
-    fn new() -> Self {
-        Self {
-            bytes: [0; 128],
-            len: 0,
-        }
-    }
-
-    fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
-    }
-}
-
-impl Write for TextBuffer {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let remaining = self.bytes.len().saturating_sub(self.len);
-        let copy_len = remaining.min(s.len());
-        self.bytes[self.len..self.len + copy_len].copy_from_slice(&s.as_bytes()[..copy_len]);
-        self.len += copy_len;
-        Ok(())
-    }
 }
 
 const BOOT_ENTRIES: [BootEntry; 14] = [
@@ -379,7 +344,13 @@ fn main() -> Status {
     serial_print_hex(u32::from_be_bytes([0, gop_pci[0], gop_pci[1], gop_pci[2]]) as u64);
     serial_print("\n");
 
-    let selected_entry = run_boot_menu(fb_addr, fb_width, fb_height, fb_pitch, fb_format);
+    let selected_entry = run_boot_menu(screen::Screen {
+        addr: fb_addr,
+        width: fb_width,
+        height: fb_height,
+        pitch: fb_pitch,
+        format: fb_format,
+    });
     serial_print("[UEFI] Boot entry: ");
     serial_print(BOOT_ENTRIES[selected_entry].title);
     if !BOOT_ENTRIES[selected_entry].params.is_empty() {
@@ -818,48 +789,27 @@ fn setup_gop(gop_handle: Handle, intel: bool) -> Option<Framebuffer> {
 
 // -- Boot menu ----------------------------------------------------------------
 
-fn run_boot_menu(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_height: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-) -> usize {
-    draw_boot_background(fb_addr, fb_width, fb_height, fb_pitch, fb_format);
-    draw_splash_text(
-        fb_addr,
-        fb_width,
-        fb_height,
-        fb_pitch,
-        fb_format,
-        BOOT_TIMEOUT_SECONDS,
-    );
+fn run_boot_menu(screen: screen::Screen) -> usize {
+    screen.splash();
     flush_keyboard();
-
-    match wait_for_splash_choice(fb_addr, fb_width, fb_height, fb_pitch, fb_format) {
+    let choice = match wait_for_splash_choice(&screen) {
         BootDecision::Default => 0,
         BootDecision::Entry(index) => index,
-        BootDecision::Menu => {
-            show_interactive_menu(fb_addr, fb_width, fb_height, fb_pitch, fb_format)
-        }
-    }
+        BootDecision::Menu => show_interactive_menu(&screen),
+    };
+    screen.leave();
+    choice
 }
 
-fn wait_for_splash_choice(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_height: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-) -> BootDecision {
-    for remaining in (1..=BOOT_TIMEOUT_SECONDS).rev() {
-        draw_splash_text(fb_addr, fb_width, fb_height, fb_pitch, fb_format, remaining);
-        for _ in 0..10 {
-            if let Some(decision) = poll_splash_key() {
-                return decision;
-            }
-            boot::stall(Duration::from_millis(100));
+fn wait_for_splash_choice(screen: &screen::Screen) -> BootDecision {
+    // Ten steps a second
+    let steps = BOOT_TIMEOUT_SECONDS as u32 * 10;
+    for step in 1..=steps {
+        if let Some(decision) = poll_splash_key() {
+            return decision;
         }
+        boot::stall(Duration::from_millis(100));
+        screen.advance(step * 100 / steps);
     }
 
     BootDecision::Default
@@ -888,31 +838,22 @@ fn poll_splash_key() -> Option<BootDecision> {
     })
 }
 
-fn show_interactive_menu(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_height: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-) -> usize {
+fn show_interactive_menu(screen: &screen::Screen) -> usize {
+    let titles = BOOT_ENTRIES.each_ref().map(|entry| entry.title);
     let mut selected = 0usize;
+    screen.menu(&titles, selected);
     loop {
-        draw_boot_background(fb_addr, fb_width, fb_height, fb_pitch, fb_format);
-        draw_menu_text(fb_addr, fb_width, fb_height, fb_pitch, fb_format, selected);
-
+        let previous = selected;
         match wait_for_menu_key() {
-            MenuKey::Up => {
-                selected = selected.saturating_sub(1);
-            }
-            MenuKey::Down => {
-                if selected + 1 < BOOT_ENTRIES.len() {
-                    selected += 1;
-                }
-            }
+            MenuKey::Up => selected = selected.saturating_sub(1),
+            MenuKey::Down => selected = (selected + 1).min(BOOT_ENTRIES.len() - 1),
             MenuKey::Select => return selected,
             MenuKey::Entry(index) => return index,
             MenuKey::Cancel => return 0,
             MenuKey::Ignored => {}
+        }
+        if selected != previous {
+            screen.select(&titles, previous, selected);
         }
     }
 }
@@ -958,303 +899,6 @@ fn flush_keyboard() {
         let had_key = system::with_stdin(|stdin| stdin.read_key().ok().flatten().is_some());
         if !had_key {
             break;
-        }
-    }
-}
-
-fn draw_boot_background(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_height: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-) {
-    clear_framebuffer(fb_addr, fb_width, fb_height, fb_pitch);
-    draw_logo(fb_addr, fb_width, fb_height, fb_pitch, fb_format);
-}
-
-fn clear_framebuffer(fb_addr: u64, fb_width: u32, fb_height: u32, fb_pitch: u32) {
-    for y in 0..fb_height as usize {
-        let row = (fb_addr as usize + y * fb_pitch as usize) as *mut u32;
-        for x in 0..fb_width as usize {
-            unsafe {
-                row.add(x).write_volatile(0);
-            }
-        }
-    }
-}
-
-fn draw_logo(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_height: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-) {
-    if BOOT_LOGO.len() < 8 {
-        return;
-    }
-
-    let logo_w = u32::from_le_bytes([BOOT_LOGO[0], BOOT_LOGO[1], BOOT_LOGO[2], BOOT_LOGO[3]]);
-    let logo_h = u32::from_le_bytes([BOOT_LOGO[4], BOOT_LOGO[5], BOOT_LOGO[6], BOOT_LOGO[7]]);
-    let pixel_bytes = logo_w as usize * logo_h as usize * 4;
-    if logo_w == 0 || logo_h == 0 || BOOT_LOGO.len() < 8 + pixel_bytes {
-        return;
-    }
-
-    let dst_x = fb_width.saturating_sub(logo_w) / 2;
-    let dst_y = (fb_height.saturating_sub(logo_h) / 2).saturating_sub(fb_height / 10);
-    let src = &BOOT_LOGO[8..8 + pixel_bytes];
-    let draw_w = logo_w.min(fb_width.saturating_sub(dst_x));
-    let draw_h = logo_h.min(fb_height.saturating_sub(dst_y));
-
-    for y in 0..draw_h as usize {
-        let dst_row = (fb_addr as usize + (dst_y as usize + y) * fb_pitch as usize) as *mut u32;
-        for x in 0..draw_w as usize {
-            let si = (y * logo_w as usize + x) * 4;
-            let r = src[si];
-            let g = src[si + 1];
-            let b = src[si + 2];
-            let a = src[si + 3];
-            if a == 0 {
-                continue;
-            }
-            let pixel = if a == 255 {
-                pack_pixel(fb_format, r, g, b)
-            } else {
-                pack_pixel(
-                    fb_format,
-                    blend_over_black(r, a),
-                    blend_over_black(g, a),
-                    blend_over_black(b, a),
-                )
-            };
-            unsafe {
-                dst_row.add(dst_x as usize + x).write_volatile(pixel);
-            }
-        }
-    }
-}
-
-fn blend_over_black(channel: u8, alpha: u8) -> u8 {
-    ((channel as u16 * alpha as u16) / 255) as u8
-}
-
-fn pack_pixel(format: FramebufferFormat, r: u8, g: u8, b: u8) -> u32 {
-    match format {
-        // UEFI RGB means byte order R,G,B,Reserved; as little-endian u32 that is
-        // 0x00BBGGRR. BGR is the reverse and matches the old VESA path.
-        FramebufferFormat::Rgb => ((b as u32) << 16) | ((g as u32) << 8) | r as u32,
-        FramebufferFormat::Bgr => ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
-    }
-}
-
-fn draw_splash_text(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_height: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-    remaining: u64,
-) {
-    let base_y = fb_height.saturating_sub(FONT_HEIGHT * 6);
-
-    draw_centered_text(
-        fb_addr,
-        fb_width,
-        fb_pitch,
-        fb_format,
-        base_y,
-        (0xD0, 0xD0, 0xD0),
-        "anyOS UEFI Bootloader",
-    );
-    draw_centered_text(
-        fb_addr,
-        fb_width,
-        fb_pitch,
-        fb_format,
-        base_y + FONT_HEIGHT * 2,
-        (0x68, 0x72, 0x80),
-        "Esc Menu  V Verbose  N Textmode  K Keyboard  P No PS/2  T No I2C pad  Enter Boot",
-    );
-
-    let countdown_y = base_y + FONT_HEIGHT * 3;
-    fill_rect(
-        fb_addr,
-        fb_pitch,
-        fb_format,
-        0,
-        countdown_y,
-        fb_width,
-        FONT_HEIGHT,
-        (0, 0, 0),
-    );
-    let mut text = TextBuffer::new();
-    let _ = write!(&mut text, "Booting default in {}s", remaining);
-    draw_centered_text(
-        fb_addr,
-        fb_width,
-        fb_pitch,
-        fb_format,
-        countdown_y,
-        (0x68, 0x72, 0x80),
-        text.as_str(),
-    );
-}
-
-fn draw_menu_text(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_height: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-    selected: usize,
-) {
-    let start_y = (fb_height / 2).min(
-        fb_height.saturating_sub((BOOT_ENTRIES.len() as u32 + 3) * FONT_HEIGHT),
-    );
-
-    draw_centered_text(
-        fb_addr,
-        fb_width,
-        fb_pitch,
-        fb_format,
-        start_y.saturating_sub(FONT_HEIGHT * 2),
-        (0xFF, 0xFF, 0xFF),
-        "anyOS Boot Menu",
-    );
-
-    for (index, entry) in BOOT_ENTRIES.iter().enumerate() {
-        let y = start_y + index as u32 * FONT_HEIGHT;
-        let mut label = TextBuffer::new();
-        let _ = write!(&mut label, "{}. {}", index + 1, entry.title);
-
-        if index == selected {
-            fill_rect(
-                fb_addr,
-                fb_pitch,
-                fb_format,
-                0,
-                y,
-                fb_width,
-                FONT_HEIGHT,
-                (0x00, 0xAA, 0xAA),
-            );
-            draw_centered_text(
-                fb_addr,
-                fb_width,
-                fb_pitch,
-                fb_format,
-                y,
-                (0x00, 0x00, 0x00),
-                label.as_str(),
-            );
-        } else {
-            draw_centered_text(
-                fb_addr,
-                fb_width,
-                fb_pitch,
-                fb_format,
-                y,
-                (0xD0, 0xD0, 0xD0),
-                label.as_str(),
-            );
-        }
-    }
-
-    draw_centered_text(
-        fb_addr,
-        fb_width,
-        fb_pitch,
-        fb_format,
-        fb_height.saturating_sub(FONT_HEIGHT * 2),
-        (0x68, 0x72, 0x80),
-        "Up/Down Select   Enter Boot   Esc Default",
-    );
-}
-
-fn draw_centered_text(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-    y: u32,
-    color: (u8, u8, u8),
-    text: &str,
-) {
-    let text_width = text.len() as u32 * FONT_WIDTH;
-    let x = fb_width.saturating_sub(text_width) / 2;
-    draw_text(fb_addr, fb_width, fb_pitch, fb_format, x, y, color, text);
-}
-
-fn draw_text(
-    fb_addr: u64,
-    fb_width: u32,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-    mut x: u32,
-    y: u32,
-    color: (u8, u8, u8),
-    text: &str,
-) {
-    for byte in text.bytes() {
-        if x + FONT_WIDTH > fb_width {
-            break;
-        }
-        draw_char(fb_addr, fb_pitch, fb_format, x, y, color, byte);
-        x += FONT_WIDTH;
-    }
-}
-
-fn draw_char(
-    fb_addr: u64,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-    x: u32,
-    y: u32,
-    color: (u8, u8, u8),
-    ch: u8,
-) {
-    if !(32..=126).contains(&ch) {
-        return;
-    }
-
-    let glyph_offset = (ch - 32) as usize * FONT_HEIGHT as usize;
-    if glyph_offset + FONT_HEIGHT as usize > FONT_DATA.len() {
-        return;
-    }
-
-    let pixel = pack_pixel(fb_format, color.0, color.1, color.2);
-    for row in 0..FONT_HEIGHT {
-        let bits = FONT_DATA[glyph_offset + row as usize];
-        let dst_row = (fb_addr as usize + (y + row) as usize * fb_pitch as usize) as *mut u32;
-        for col in 0..FONT_WIDTH {
-            if bits & (0x80 >> col) != 0 {
-                unsafe {
-                    dst_row.add((x + col) as usize).write_volatile(pixel);
-                }
-            }
-        }
-    }
-}
-
-fn fill_rect(
-    fb_addr: u64,
-    fb_pitch: u32,
-    fb_format: FramebufferFormat,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    color: (u8, u8, u8),
-) {
-    let pixel = pack_pixel(fb_format, color.0, color.1, color.2);
-    for row in 0..height {
-        let dst_row = (fb_addr as usize + (y + row) as usize * fb_pitch as usize) as *mut u32;
-        for col in 0..width {
-            unsafe {
-                dst_row.add((x + col) as usize).write_volatile(pixel);
-            }
         }
     }
 }

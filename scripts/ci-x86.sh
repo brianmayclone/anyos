@@ -9,7 +9,7 @@ if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; the
     exit 1
 fi
 mkdir -p build/ci-tests dist
-for file in apps/installer/src/progress.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update,init_retire_asl}.rs \
+for file in apps/installer/src/progress.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_modal,anyui_damage,anyui_transition,boot_screen,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update,init_retire_asl}.rs \
             tests/{run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations}.rs \
             drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
