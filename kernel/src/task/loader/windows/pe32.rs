@@ -241,6 +241,7 @@ fn link(
                     27 => exports.get("SafeArrayCopy"),
                     149 => exports.get("SysStringByteLen"),
                     150 => exports.get("SysAllocStringByteLen"),
+                    162 => exports.get("LoadRegTypeLib"),
                     200 => exports.get("GetErrorInfo"),
                     201 => exports.get("SetErrorInfo"),
                     202 => exports.get("CreateErrorInfo"),

@@ -767,6 +767,7 @@ static const char *automation_export(u32 ordinal) {
     case 147: return "VariantChangeTypeEx";
     case 149: return "SysStringByteLen";
     case 150: return "SysAllocStringByteLen";
+    case 162: return "LoadRegTypeLib";
     case 200: return "GetErrorInfo";
     case 201: return "SetErrorInfo";
     case 202: return "CreateErrorInfo";

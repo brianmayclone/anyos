@@ -9,6 +9,7 @@ API uintptr_t LoadLibraryA(const char *);
 API void *GetProcAddress(uintptr_t, const char *);
 API void SysFreeString(W *);
 API U SysStringLen(const W *);
+API U LoadRegTypeLib(const U *, W, W, U, Face **);
 API U CreateErrorInfo(Face **);
 API U SetErrorInfo(U, Face *);
 API U GetErrorInfo(U, Face **);
@@ -26,6 +27,12 @@ void mainCRTStartup(void) {
     uintptr_t dll = LoadLibraryA("oleaut32.dll");
     if (!dll || GetProcAddress(dll, "CreateErrorInfo") != CreateErrorInfo ||
         GetProcAddress(dll, (const char *)202) != CreateErrorInfo) ExitProcess(1);
+    if (GetProcAddress(dll, "LoadRegTypeLib") != LoadRegTypeLib ||
+        GetProcAddress(dll, (const char *)162) != LoadRegTypeLib) ExitProcess(30);
+    Face *lib = (Face *)1;
+    if (LoadRegTypeLib(guid, 1, 0, 0, &lib) != 0x8002801du || lib) ExitProcess(31);
+    if (LoadRegTypeLib(0, 1, 0, 0, &lib) != 0x80070057u || lib ||
+        LoadRegTypeLib(guid, 1, 0, 0, 0) != 0x80070057u) ExitProcess(32);
     if (!CreateErrorInfo(0) || CreateErrorInfo(&w) || !w ||
         CALL(w,0,Query,iid,&r) || !r || CALL(r,0,Query,writer,&other) || other != w) ExitProcess(2);
     DROP(other);

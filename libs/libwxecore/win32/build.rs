@@ -378,6 +378,7 @@ pub fn build() {
                 "/export:VariantChangeTypeEx=_VariantChangeTypeEx@20,@147",
                 "/export:SysStringByteLen=_SysStringByteLen@4,@149",
                 "/export:SysAllocStringByteLen=_SysAllocStringByteLen@8,@150",
+                "/export:LoadRegTypeLib=_LoadRegTypeLib@20,@162",
                 "/export:GetErrorInfo=_GetErrorInfo@8,@200",
                 "/export:SetErrorInfo=_SetErrorInfo@8,@201",
                 "/export:CreateErrorInfo=_CreateErrorInfo@4,@202",

@@ -10,6 +10,7 @@ LIBRARY oleaut32.dll
 EXPORTS
 SysFreeString@4 @6 NONAME
 SysStringLen@4 @7 NONAME
+LoadRegTypeLib@20 @162 NONAME
 GetErrorInfo@8 @200 NONAME
 SetErrorInfo@8 @201 NONAME
 CreateErrorInfo@4 @202 NONAME
@@ -31,7 +32,7 @@ llvm-readobj --coff-imports "$out" | awk '
         ++count
     }
     END {
-        n = split("6 7 200 201 202", ids)
+        n = split("6 7 162 200 201 202", ids)
         if (!pe32 || count != n) exit 1
         for (i = 1; i <= n; ++i) if (seen[ids[i]] != 1) exit 1
     }

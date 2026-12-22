@@ -6,9 +6,8 @@
 extern void *malloc(size_t);
 extern void free(void *);
 
-#ifdef _WIN64
-// WXE does not yet register Automation type libraries. A missing library
-// is a failed lookup, never S_OK with a null ITypeLib pointer.
+// Internal proxy metadata does not provide a public ITypeLib object.
+// Both ABIs report a failed lookup until that interface is available.
 u32 __stdcall LoadRegTypeLib(const void *id, u16 major, u16 minor, u32 locale, void **out) {
     (void)major;
     (void)minor;
@@ -19,6 +18,7 @@ u32 __stdcall LoadRegTypeLib(const void *id, u16 major, u16 minor, u32 locale, v
     return 0x8002801du; // TYPE_E_LIBNOTREGISTERED
 }
 
+#ifdef _WIN64
 int _fltused = 0;
 u32 __stdcall VarR8FromR4(float source, double *out) {
     if (!out) return 0x80070057u;
