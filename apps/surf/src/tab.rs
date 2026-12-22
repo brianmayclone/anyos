@@ -617,7 +617,7 @@ pub(crate) struct TabState {
     pub(crate) js_worker_busy: bool,
     pub(crate) pending_pointer: alloc::collections::VecDeque<crate::callbacks::CanvasInput>,
     pub(crate) pending_submit: Option<crate::callbacks::PendingSubmit>,
-    pub(crate) pending_keys: Vec<(libanyui_client::KeyEvent, bool)>,
+    pub(crate) pending_keys: Vec<crate::keyboard::PageInput>,
     pub(crate) timer_clock: crate::timer::TimerClock,
 }
 

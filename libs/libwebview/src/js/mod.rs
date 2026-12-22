@@ -1143,6 +1143,9 @@ fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_t
 pub enum EventData {
     /// Local dialog form submission. An implicit submission has no button.
     DialogSubmit { submitter: Option<i64> },
+    /// The user moved the focus to a control, or away from it. Fires the
+    /// focus events instead of the named one.
+    MoveFocus { to: bool },
     /// Plain Event — no extra properties.
     None,
     /// MouseEvent (click, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave).
@@ -3880,7 +3883,7 @@ forced: self.forced_turn(),
         } else { None };
         let html_click = dom.html_clicks && self.native_api_initialized && event_name == "click"
             && path.iter().any(|&id| click_attribute::source(dom, id).is_some());
-        if !html_click && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. }) {
+        if !html_click && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. } | EventData::MoveFocus { .. }) {
             return true;
         }
 
@@ -3968,7 +3971,9 @@ forced: self.forced_turn(),
             }
             !bridge.propagation_stopped && !bridge.immediate_stopped
         };
-        if entries.iter().skip(1).rev().all(|entry| deliver(entry, 1))
+        if let EventData::MoveFocus { to } = data {
+            element::move_focus(self.engine.vm(), entries[0].node.clone(), *to);
+        } else if entries.iter().skip(1).rev().all(|entry| deliver(entry, 1))
             && deliver(&entries[0], 2) && bubbles
         {
             for entry in entries.iter().skip(1) {
@@ -5294,7 +5299,7 @@ pub(super) fn build_event_object(
         EventData::Focus { .. } => "FocusEvent",
         EventData::Wheel { .. } => "WheelEvent",
         EventData::Pointer { .. } => "PointerEvent",
-        EventData::DialogSubmit { .. } => "Event",
+        EventData::DialogSubmit { .. } | EventData::MoveFocus { .. } => "Event",
         EventData::None => match event_name {
             "click" => "MouseEvent",
             "message" => "MessageEvent",
@@ -5348,7 +5353,7 @@ pub(super) fn build_event_object(
 
     // ── Type-specific properties ─────────────────────────────────────────
     match data {
-        EventData::None => {}
+        EventData::None | EventData::MoveFocus { .. } => {}
         EventData::DialogSubmit { submitter } => {
             let button = submitter.map(|id| element::make_element(vm, id)).unwrap_or(JsValue::Null);
             evt.set_property("submitter".into(), button);
@@ -9467,4 +9472,26 @@ fn a_control_keeps_its_text_when_the_default_changes() {
     }
     page.dom_val = Some(dom);
     assert_eq!(read(&mut page, "a.value, b.value, b.getAttribute('value')"), "third,,");
+}
+
+#[test]
+fn a_user_editing_a_field_fires_the_usual_events() {
+    let mut page = crate::WebView::new_headless(320, 180);
+    page.set_html_no_js("<body><input id='a'></body>");
+    page.execute_js(&[String::from(
+        "var a = document.getElementById('a'), log = [];
+         for (const n of ['focus', 'focusin', 'keydown', 'keypress', 'input', 'keyup', 'change', 'blur', 'focusout'])
+             a.addEventListener(n, e => log.push(e.type + (e.key || '') + (document.activeElement === a ? '+' : '-') + e.constructor.name));",
+    )]);
+    let node = (0..).find(|&id| page.dom_val.as_ref().unwrap().tag(id) == Some(Tag::Input)).unwrap();
+    page.renderer.form_controls.push(crate::renderer::FormControl::test_text(7, node));
+    let key = |down| crate::ControlInput::Key { down, data: EventData::Keyboard {
+        key: "h".into(), code: "KeyH".into(), key_code: 72, which: 72, char_code: 104,
+        ctrl_key: false, shift_key: false, alt_key: false, meta_key: false, repeat: false, is_composing: false,
+    } };
+    for input in [crate::ControlInput::Focus, key(true), crate::ControlInput::Text, key(false), crate::ControlInput::Blur, crate::ControlInput::Focus, crate::ControlInput::Blur] {
+        page.control_input(7, input);
+    }
+    let seen = page.js_runtime.engine.eval("log.join(' ')").to_js_string();
+    assert_eq!(seen, "focus+FocusEvent focusin+FocusEvent keydownh+KeyboardEvent keypressh+KeyboardEvent input+InputEvent keyuph+KeyboardEvent change+Event blur-FocusEvent focusout-FocusEvent focus+FocusEvent focusin+FocusEvent blur-FocusEvent focusout-FocusEvent");
 }

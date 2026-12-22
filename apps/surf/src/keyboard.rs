@@ -4,12 +4,56 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use libanyui_client as ui;
-use libwebview::js::EventData;
+use libwebview::{js::EventData, ControlInput};
 
 /// Keep the same Alt+Arrow combinations reserved on both event routes.
 pub(crate) fn history_shortcut(event: &ui::KeyEvent) -> bool {
     event.alt() && !event.ctrl() && !event.shift()
         && matches!(event.keycode, ui::KEY_LEFT | ui::KEY_RIGHT)
+}
+
+/// Input that waits until no worker owns the page.
+pub(crate) enum PageInput {
+    Canvas(ui::KeyEvent, bool),
+    /// Control, the node it belonged to, and what happened.
+    Control(u32, usize, ControlInput),
+}
+
+fn is_reserved(event: &ui::KeyEvent) -> bool {
+    let shortcut = char::from_u32(event.keycode).unwrap_or_default().to_ascii_uppercase();
+    history_shortcut(event)
+        || event.ctrl()
+            && (matches!(shortcut, 'B' | 'D' | 'L' | 'R' | 'T' | 'W')
+                || event.shift() && matches!(shortcut, 'I' | 'J'))
+}
+
+/// Pass on what happened in a native text control of the page.
+pub(crate) fn receive_control(control: u32, event_type: u32) -> bool {
+    let input = match event_type {
+        ui::EVENT_FOCUS => ControlInput::Focus,
+        ui::EVENT_BLUR => ControlInput::Blur,
+        ui::EVENT_CHANGE => ControlInput::Text,
+        ui::EVENT_KEY | ui::EVENT_KEY_UP => {
+            let event = ui::get_key_info();
+            if is_reserved(&event) {
+                return true;
+            }
+            let Some(data) = dom_key(event) else { return true };
+            ControlInput::Key { down: event_type == ui::EVENT_KEY, data }
+        }
+        _ => return false,
+    };
+    let st = crate::state();
+    let index = st.active_tab;
+    if let Some(tab) = st.tabs.get_mut(index) {
+        if let Some(node) = tab.webview.node_id_for_control(control) {
+            if tab.pending_keys.len() < 256 {
+                tab.pending_keys.push(PageInput::Control(control, node, input));
+            }
+            drain(index);
+        }
+    }
+    true
 }
 
 pub(crate) fn receive(control: u32, down: bool) {
@@ -38,14 +82,11 @@ pub(crate) fn receive(control: u32, down: bool) {
         tab.webview.select_all();
         return;
     }
-    if event.ctrl()
-        && (matches!(shortcut, 'B' | 'D' | 'L' | 'R' | 'T' | 'W')
-            || event.shift() && matches!(shortcut, 'I' | 'J'))
-    {
+    if is_reserved(&event) {
         return; // Reserved browser shortcuts, delivered separately to the window.
     }
     if tab.pending_keys.len() < 256 {
-        tab.pending_keys.push((event, down));
+        tab.pending_keys.push(PageInput::Canvas(event, down));
     }
     drain(index);
 }
@@ -62,9 +103,18 @@ pub(crate) fn drain(index: usize) {
     if tab.js_worker_busy || tab.pending_keys.is_empty() {
         return;
     }
-    for (event, down) in core::mem::take(&mut tab.pending_keys) {
-        if let Some(data) = dom_key(event) {
-            tab.webview.dispatch_canvas_key(down, data);
+    for input in core::mem::take(&mut tab.pending_keys) {
+        match input {
+            PageInput::Canvas(event, down) => {
+                if let Some(data) = dom_key(event) {
+                    tab.webview.dispatch_canvas_key(down, data);
+                }
+            }
+            PageInput::Control(control, node, input) => {
+                if tab.webview.node_id_for_control(control) == Some(node) {
+                    tab.webview.control_input(control, input);
+                }
+            }
         }
     }
     crate::callbacks::process_dom_event_side_effects(index);

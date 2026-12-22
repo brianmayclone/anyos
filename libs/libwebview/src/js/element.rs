@@ -3217,6 +3217,17 @@ fn el_focus(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// Focus or leave an element on behalf of the user.
+pub(super) fn move_focus(vm: &mut Vm, element: JsValue, to: bool) {
+    let saved = core::mem::replace(&mut vm.current_this, element);
+    if to {
+        el_focus(vm, &[]);
+    } else {
+        el_blur(vm, &[]);
+    }
+    vm.current_this = saved;
+}
+
 fn el_blur(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let doc = vm.get_global("document");
     let id = this_node_id(vm);

@@ -496,6 +496,14 @@ fn canvas_snapshot_key(node_id: usize) -> String {
     format!("__canvas_{}__", node_id)
 }
 
+/// What a user did in a native text control.
+pub enum ControlInput {
+    Focus,
+    Blur,
+    Key { down: bool, data: js::EventData },
+    Text,
+}
+
 pub fn iframe_snapshot_key(node_id: usize) -> String {
     format!("__iframe_{}__", node_id)
 }
@@ -585,6 +593,10 @@ pub struct WebView {
     /// Form submit callback (called when a submit button is clicked).
     submit_cb: Option<ui::Callback>,
     submit_cb_ud: u64,
+    /// Text control whose last change was not yet announced by `change`.
+    edited_node: Option<usize>,
+    /// Key that led to the next change of a text control.
+    last_key: String,
     /// JavaScript runtime for executing <script> tags.
     js_runtime: js::JsRuntime,
     /// Current page URL — exposed as `window.location` inside JS.
@@ -741,6 +753,8 @@ impl WebView {
             link_cb_ud: 0,
             submit_cb: None,
             submit_cb_ud: 0,
+            edited_node: None,
+            last_key: String::new(),
             js_runtime: js::JsRuntime::new(),
             current_url: String::new(),
             title_dirty: false,
@@ -3595,6 +3609,62 @@ impl WebView {
         }
     }
 
+    /// Tell the page what a user did in a native text control. The control
+    /// has already handled it, so a page cannot prevent the default action.
+    pub fn control_input(&mut self, control_id: u32, input: ControlInput) {
+        let Some((node, kind)) = self.renderer.form_controls.iter()
+            .find(|fc| fc.control_id == control_id).map(|fc| (fc.node_id, fc.kind)) else { return };
+        match input {
+            ControlInput::Focus => {
+                self.dispatch_dom_event_and_apply(node, "focus", &js::EventData::MoveFocus { to: true });
+            }
+            ControlInput::Blur => {
+                self.finish_edit(node);
+                self.dispatch_dom_event_and_apply(node, "blur", &js::EventData::MoveFocus { to: false });
+            }
+            ControlInput::Text => {
+                self.edited_node = Some(node);
+                let key = core::mem::take(&mut self.last_key);
+                let input_type = match key.as_str() {
+                    "Backspace" => "deleteContentBackward",
+                    "Delete" => "deleteContentForward",
+                    "Enter" => "insertLineBreak",
+                    _ => "insertText",
+                };
+                let data = (key.chars().count() == 1).then_some(key);
+                self.dispatch_dom_event_and_apply(node, "input", &js::EventData::Input {
+                    data, input_type: input_type.into(), is_composing: false,
+                });
+            }
+            ControlInput::Key { down, mut data } => {
+                let js::EventData::Keyboard { ref key, ref mut char_code, .. } = data else { return };
+                // Submitting a single line field reports this key itself.
+                if key == "Enter" && kind != FormFieldKind::Textarea {
+                    return;
+                }
+                if down {
+                    self.last_key = key.clone();
+                }
+                let printable = core::mem::take(char_code);
+                let allowed = self.dispatch_dom_event_and_apply(node, if down { "keydown" } else { "keyup" }, &data);
+                if down && allowed && printable != 0 {
+                    if let js::EventData::Keyboard { char_code, which, key_code, .. } = &mut data {
+                        (*char_code, *which, *key_code) = (printable, printable, printable);
+                    }
+                    self.dispatch_dom_event_and_apply(node, "keypress", &data);
+                }
+            }
+        }
+    }
+
+    /// Announce a completed change of a text control once.
+    fn finish_edit(&mut self, node: usize) {
+        if self.edited_node == Some(node) {
+            self.edited_node = None;
+            self.dispatch_dom_event_and_apply(node, "change", &js::EventData::None);
+        }
+    }
+
     /// Dispatch the keyboard events produced by pressing Enter in a native
     /// form control. Returns `true` when the default submit action may run.
     pub fn dispatch_enter_for_control(&mut self, control_id: u32) -> bool {
@@ -3617,6 +3687,9 @@ impl WebView {
         let keydown_allowed = self.dispatch_dom_event_and_apply(node_id, "keydown", &data);
         self.dispatch_dom_event_and_apply(node_id, "keypress", &data);
         self.dispatch_dom_event_and_apply(node_id, "keyup", &data);
+        if keydown_allowed {
+            self.finish_edit(node_id);
+        }
         keydown_allowed
     }
 
@@ -6267,7 +6340,13 @@ impl WebView {
                                 | FormFieldKind::Number
                                 | FormFieldKind::Textarea
                         ) {
-                            ui::Control::from_id(fc.control_id).set_text(value);
+                            // Setting the same text would move the cursor.
+                            let control = ui::Control::from_id(fc.control_id);
+                            let mut shown = [0u8; 8192];
+                            let length = control.get_text(&mut shown) as usize;
+                            if shown.get(..length) != Some(value.as_bytes()) {
+                                control.set_text(value);
+                            }
                         }
                     }
                 }

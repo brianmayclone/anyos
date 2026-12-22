@@ -323,6 +323,9 @@ pub(crate) fn drain_submit(index: usize) {
 /// Collects form fields, URL-encodes them, resolves the action URL, and
 /// navigates with either GET (query string) or POST (request body).
 pub(crate) extern "C" fn on_form_submit(ctrl_id: u32, _event_type: u32, _userdata: u64) {
+    if crate::keyboard::receive_control(ctrl_id, _event_type) {
+        return;
+    }
     let st = crate::state();
     let tab_index = st.active_tab;
 

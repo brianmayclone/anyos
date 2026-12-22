@@ -107,6 +107,7 @@ impl Renderer {
             parent.add(&tf);
             tf.id()
         };
+        self.watch_text(id);
 
         self.form_controls.push(FormControl {
             control_id: id,
@@ -170,6 +171,7 @@ impl Renderer {
         ta.set_enabled(!bx.form_disabled);
         parent.add(&ta);
         let id = ta.id();
+        self.watch_text(id);
 
         self.form_controls.push(FormControl {
             control_id: id,
@@ -184,6 +186,16 @@ impl Renderer {
             doc_w: w,
             doc_h: h,
         });
+    }
+
+    /// Report what a user does in a text control to the embedder, which
+    /// passes it on to `WebView::control_input`.
+    fn watch_text(&self, id: u32) {
+        let Some(callback) = self.submit_cb else { return };
+        let control = ui::Control::from_id(id);
+        for event in [ui::EVENT_FOCUS, ui::EVENT_BLUR, ui::EVENT_KEY, ui::EVENT_KEY_UP, ui::EVENT_CHANGE] {
+            control.on_event_raw(event, callback, self.submit_cb_ud);
+        }
     }
 
     fn emit_number_control(
@@ -241,6 +253,7 @@ impl Renderer {
         }
         parent.add(&tf);
         let id = tf.id();
+        self.watch_text(id);
 
         self.form_controls.push(FormControl {
             control_id: id,

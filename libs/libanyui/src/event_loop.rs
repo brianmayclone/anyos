@@ -1953,8 +1953,7 @@ pub fn run_once() -> u32 {
 
                     let key = [keycode, char_code, st.last_modifiers];
                     if let Some(id) = st.focused {
-                        if control::find_idx(&st.controls, id).is_some_and(|idx|
-                            st.controls[idx].kind() == ControlKind::Canvas)
+                        if control::find_idx(&st.controls, id).is_some()
                             && accepts_input(&st.controls, win_id, id)
                         {
                             fire_key_callback(&st.controls, id, control::EVENT_KEY_UP, key, &mut pending_cbs);

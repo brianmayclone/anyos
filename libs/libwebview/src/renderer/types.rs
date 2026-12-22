@@ -50,6 +50,16 @@ pub struct FormControl {
     pub doc_h: i32,
 }
 
+#[cfg(test)]
+impl FormControl {
+    pub(crate) fn test_text(control_id: u32, node_id: usize) -> Self {
+        Self {
+            control_id, node_id, kind: FormFieldKind::TextInput, name: String::new(),
+            seen: true, covered: false, transparent: false, doc_x: 0, doc_y: 0, doc_w: 100, doc_h: 20,
+        }
+    }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Display list — flat, Y-sorted draw commands
 // ═══════════════════════════════════════════════════════════════════════════
