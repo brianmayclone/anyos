@@ -244,14 +244,64 @@ void drm_panic_register(struct drm_device *dev) {}
 void drm_panic_unregister(struct drm_device *dev) {}
 void drm_panic_init(void) {}
 void drm_panic_exit(void) {}
+/* The first display that comes is the built-in one. */
+static struct backlight_device *built_in;
+static struct sx backlight_lock;
+SX_SYSINIT(backlight, &backlight_lock, "brightness");
+
+static uint32_t get_level(void)
+{
+	struct backlight_device *b = READ_ONCE(built_in);
+	if (b == NULL || b->props.max_brightness <= 0)
+		return UINT32_MAX;
+	return DIV_ROUND_CLOSEST((uint64_t)b->props.brightness * 100, b->props.max_brightness);
+}
+static int set_level(uint32_t percent)
+{
+	int error = -ENODEV;
+	linux_set_current(curthread);
+	sx_xlock(&backlight_lock);
+	struct backlight_device *b = built_in;
+	if (b != NULL) {
+		b->props.brightness = (uint64_t)b->props.max_brightness * MIN(percent, 100) / 100;
+		if (percent != 0 && b->props.brightness == 0)
+			b->props.brightness = 1;
+		error = b->ops->update_status(b);
+	}
+	sx_xunlock(&backlight_lock);
+	return error == 0;
+}
 struct backlight_device *linux_backlight_device_register(const char *name, struct device *dev, void *data,
     const struct backlight_ops *ops, struct backlight_properties *props)
 {
 	struct backlight_device *b = malloc(sizeof(*b), M_TEMP, M_WAITOK | M_ZERO);
 	*b = (struct backlight_device){ ops, *props, data, dev, NULL };
+	sx_xlock(&backlight_lock);
+	bool first = built_in == NULL;
+	if (first)
+		built_in = b;
+	sx_xunlock(&backlight_lock);
+	if (first) {
+		printf("brightness: %s, %u%%\n", name, get_level());
+		ak_backlight(get_level, set_level);
+	}
 	return b;
 }
-void linux_backlight_device_unregister(struct backlight_device *b) { free(b, M_TEMP); }
+/* The memory stays: the kernel may just be reading the level. */
+void linux_backlight_device_unregister(struct backlight_device *b)
+{
+	if (IS_ERR_OR_NULL(b))
+		return;
+	sx_xlock(&backlight_lock);
+	bool ours = built_in == b;
+	if (ours)
+		built_in = NULL;
+	sx_xunlock(&backlight_lock);
+	if (ours)
+		ak_backlight(NULL, NULL);
+	else
+		free(b, M_TEMP);
+}
 
 struct domainset domainset_prefer[MAXMEMDOM], domainset_roundrobin;
 

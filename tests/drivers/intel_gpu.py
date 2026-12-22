@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Register model of an Intel Gen9.5 graphics device for driver tests.
 
-    intel_gpu.py --socket /tmp/gpu.sock [--id 9b41] [--trace FILE] [--picture FILE.png]
+    intel_gpu.py --socket /tmp/gpu.sock [--id 9b41] [--trace FILE] [--picture FILE.png] [--panel]
     qemu ... -device '{"driver":"vfio-user-pci","addr":"2.0",
               "socket":{"type":"unix","path":"/tmp/gpu.sock"}}'
 
 A PCI function served over the vfio-user protocol. Registers keep what was
 written, and those a driver waits for answer as if the hardware had obeyed. A
-DisplayPort monitor with 1920x1080 is attached to port B, screens that are on
+DisplayPort monitor with 1920x1080 is attached to port B, with --panel it is the
+built-in display of a notebook at port A instead. Screens that are on
 count frames and raise interrupts. At the end it saves the
 picture that the first screen shows, read through the address table of the
 device, and lists the registers that were read most, which shows where a driver
@@ -62,11 +63,14 @@ def edid():
 
 class Monitor:
     """DisplayPort sink on the AUX channel"""
-    def __init__(self):
+    def __init__(self, panel):
         self.memory = bytearray(0x800)
         self.memory[0:16] = bytes([0x12, 0x0A, 0x84, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
         self.memory[0x200:0x208] = bytes([1, 0, 0x77, 0x77, 1, 1, 0, 0])  # link trained
         self.memory[0x600] = 1
+        if panel:
+            self.memory[0x0D] = 1  # embedded DisplayPort, other reset of the scrambler
+            self.memory[0x700] = 2  # version 1.3
         self.edid, self.offset = edid(), 0
 
     def transfer(self, request):
@@ -91,13 +95,14 @@ class Monitor:
 
 
 class Registers:
-    def __init__(self):
+    def __init__(self, panel):
         self.values = {0x42000: 0xF8000000,  # fuses of all power wells are read
                        0x9120: 0x02000000 | 7 << 20,
-                       0xC4000: 1 << 21,  # port B is plugged in
+                       0xC4000: 0 if panel else 1 << 21,  # port B is plugged in
+                       0x64000: 0x91 if panel else 0x90,  # port A: display found, idle, four lanes
                        0xC2014: 1 << 2 | 1 << 1 | 1}
         self.reads = collections.Counter()
-        self.monitor = Monitor()
+        self.monitor, self.port = Monitor(panel), 0x64010 if panel else 0x64110
         self.started, self.frames, self.flips = {}, {}, set()
         self.engines = {}
 
@@ -176,12 +181,17 @@ class Registers:
         elif 0x64000 <= at < 0x64500 and at & 0xFF == 0x40:
             v[at] = value
             v[at + 4] = 1 << 25  # idle pattern sent
+        elif at == 0xC7204:  # power of the panel, on and off at once
+            v[at] = value
+            v[0xC7200] = 1 << 31 | 8 if value & 1 else 0
         elif at == 0xC5104:  # I2C of the ports: nobody answers
             v[at] = value
             v[0xC5108] = 0 if value >> 31 else 0x400 if value >> 30 else 0
-        elif at in (p + 8 for p in PIPES):
+        elif at in (p + 8 for p in PIPES) or at == 0x7F008:
             v[at] = value & ~(1 << 30) | (value >> 31) << 30
             pipe = at - 8
+            if at == 0x7F008:  # built-in display, fed by any pipe
+                pipe = {5: PIPES[1], 6: PIPES[2]}.get(v.get(0x6F400, 0) >> 12 & 7, PIPES[0])
             if value >> 31 and pipe not in self.started:
                 self.started[pipe], self.frames[pipe] = time.monotonic(), 0
             elif not value >> 31:
@@ -205,7 +215,7 @@ class Registers:
         if not value >> 31:
             v[at] = v.get(at, 0) & ~(value & 0x72000000) & 0xFFF00000 | value & 0xFFFFF
             return
-        if at != 0x64110:  # only port B has a monitor
+        if at != self.port:  # no monitor
             v[at] = value & 0x7FFFFFFF & ~(1 << 25) | 3 << 28 & ~(1 << 29) | 1 << 30
             return
         size = value >> 20 & 31
@@ -218,9 +228,9 @@ class Registers:
 
 class Graphics:
     """The PCI function"""
-    def __init__(self, ident, trace):
+    def __init__(self, ident, trace, panel):
         self.trace = trace
-        self.registers = Registers()
+        self.registers = Registers(panel)
         self.shared = {}
         for bar, bytes_ in ((0, BARS[0]), (2, BARS[2])):
             fd = os.memfd_create(f"bar{bar}")
@@ -375,6 +385,7 @@ def main():
     p.add_argument("--id", type=lambda v: int(v, 16), default=0x9B41)
     p.add_argument("--socket", required=True)
     p.add_argument("--picture", help="save the picture on the screen at the end")
+    p.add_argument("--panel", action="store_true", help="built-in display instead of a monitor")
     p.add_argument("--trace", type=argparse.FileType("w"))
     args = p.parse_args()
     if os.path.exists(args.socket):
@@ -383,7 +394,7 @@ def main():
     listener.bind(args.socket)
     listener.listen(1)
     print("ready", flush=True)
-    device = Graphics(args.id, args.trace)
+    device = Graphics(args.id, args.trace, args.panel)
     connection = listener.accept()[0]
     try:
         while True:
@@ -397,6 +408,11 @@ def main():
         args.trace.close()
     if args.picture:
         device.picture(args.picture)
+    v = device.registers.values
+    if v.get(0xC8250, 0) >> 31 and v.get(0xC8254):
+        print(f"backlight: {100 * v.get(0xC8258, 0) / v[0xC8254]:.0f}%")
+    elif args.panel:
+        print("backlight: off")
     for engine in device.registers.engines.values():
         skipped = ", ".join(f"{code} ({n})" for code, n in engine.skipped.most_common(8))
         print(f"{engine.name}: {engine.done} contexts finished, skipped: {skipped or 'nothing'}")

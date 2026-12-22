@@ -37,7 +37,7 @@ exports! {
     ak_sleep_us ak_thread ak_thread_id ak_cpu ak_cpus ak_cpu_hz
     ak_semaphore_new ak_semaphore_free ak_down ak_try_down ak_up
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
-    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi
+    ak_file ak_random ak_from_user ak_to_user ak_memory ak_acpi ak_backlight
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -500,4 +500,26 @@ unsafe extern "C" fn ak_acpi(signature: *const [u8; 4], n: u32, bytes: *mut usiz
         bytes.write(table.len());
     }
     p
+}
+
+// ---- brightness ----
+
+type GetLevel = extern "C" fn() -> u32;
+type SetLevel = extern "C" fn(u32) -> i32;
+static LEVEL: Spinlock<Option<(GetLevel, SetLevel)>> = Spinlock::new(None);
+
+/// Tell the power management who sets the brightness of the built-in display.
+extern "C" fn ak_backlight(get: Option<GetLevel>, set: Option<SetLevel>) {
+    use crate::arch::x86::acpi_pm::backlight::{register, Driver};
+    fn read() -> Option<u32> {
+        let get = LEVEL.lock().map(|l| l.0)?;
+        Some(get()).filter(|l| *l <= 100)
+    }
+    fn write(percent: u32) -> bool {
+        let set = LEVEL.lock().map(|l| l.1);
+        set.is_some_and(|set| set(percent) != 0)
+    }
+    let level = get.zip(set);
+    *LEVEL.lock() = level;
+    register(level.map(|_| Driver { get: read, set: write }));
 }

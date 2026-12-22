@@ -255,7 +255,12 @@ Register und Sprünge betreffen
 ([`tests/drivers/intel_commands.py`](../tests/drivers/intel_commands.py)).
 Vor dem Testbild füllt und kopiert das Modul 4 MiB mit dem Kopierwerk und
 vergleicht jedes Wort (`copy engine: result 0, 0 of 1048576 words wrong`).
-Zeichenbefehle überspringt die Nachbildung, über 3D sagt sie also nichts aus. Zusätzlich zu AMD braucht der Treiber gemeinsamen
+Zeichenbefehle überspringt die Nachbildung, über 3D sagt sie also nichts aus.
+
+Mit `--panel` ist statt des Monitors das eingebaute Display eines Notebooks
+angeschlossen (eDP). Das Modul übernimmt dann über `ak_backlight` die Helligkeit
+von der Energieverwaltung. In der VM stellt ein Programm 40 % ein, und genau
+dieser Wert steht danach in den Registern. Zusätzlich zu AMD braucht der Treiber gemeinsamen
 Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.

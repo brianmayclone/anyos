@@ -96,3 +96,7 @@ int ak_to_user(uint64_t user, const void *, size_t);
 void ak_memory(uint64_t *total, uint64_t *unused);
 /* A copy of the n-th ACPI table with this signature, released with ak_free. */
 void *ak_acpi(const char signature[4], unsigned n, size_t *bytes);
+
+/* The driver sets the brightness of the built-in display, in percent, 0 is
+ * dark. get must not sleep, set may. NULL gives the brightness back. */
+void ak_backlight(uint32_t (*get)(void), int (*set)(uint32_t percent));

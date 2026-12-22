@@ -38,7 +38,7 @@ def compile_test(work, name):
     return module
 
 
-def build_image(work, build, modules, files):
+def build_image(work, build, modules, files, brightness=None):
     sysroot = work / "sysroot"
     store = sysroot / "System/Drivers/modules"
     store.mkdir(parents=True)
@@ -50,7 +50,8 @@ def build_image(work, build, modules, files):
     console = sysroot / "System/bin/textmode_console"
     console.parent.mkdir()
     subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
-                    "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none", ROOT / "tests/drivers/idle.S",
+                    "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none",
+                    *([f"-DBRIGHTNESS={brightness}"] if brightness else []), ROOT / "tests/drivers/idle.S",
                     "-o", console], check=True)
     for item in files:
         source, _, target = item.partition("=")
@@ -78,6 +79,7 @@ def main():
     parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
     parser.add_argument("--memory", type=int, default=2048, help="MiB")
     parser.add_argument("--shared-memory", action="store_true", help="for devices served over vfio-user")
+    parser.add_argument("--brightness", type=int, help="Percent that a program in the guest asks for")
     parser.add_argument("--expect", default="MODTEST PASS", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
     parser.add_argument("--log", type=Path, required=True)
@@ -88,7 +90,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
         modules = args.module or [compile_test(work, args.test)]
-        image = build_image(work, args.build, modules, args.file)
+        image = build_image(work, args.build, modules, args.file, args.brightness)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
                    "-m", str(args.memory), "-machine", "q35", "-display", "none", "-vga", "std",
                    "-nic", "none", "-no-reboot", "-serial", f"file:{args.log.resolve()}",
