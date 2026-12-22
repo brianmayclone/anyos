@@ -942,6 +942,11 @@ impl SmbFs {
 
             let next_offset = get_u32_le(&data[offset..offset + 4]) as usize;
             let file_name_length = get_u32_le(&data[offset + 60..offset + 64]) as usize;
+            // LastWriteTime counts 100 ns from 1601.
+            let written = (get_u64_le(&data[offset + 24..offset + 32]) / 10_000_000)
+                .checked_sub(11_644_473_600)
+                .and_then(|seconds| u32::try_from(seconds).ok())
+                .unwrap_or(0);
             let end_of_file = get_u64_le(&data[offset + 40..offset + 48]);
             let file_attributes = get_u32_le(&data[offset + 56..offset + 60]);
 
@@ -968,6 +973,7 @@ impl SmbFs {
                 };
 
                 entries.push(DirEntry {
+                    mtime: written,
                     dos_attrs: 0,
                     name,
                     file_type,

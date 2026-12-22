@@ -2151,6 +2151,7 @@ impl ExFatFs {
             let mode = if mode == 0 { 0xFFF } else { mode };
 
             entries.push(DirEntry {
+                mtime: timestamps::read(&buf[i..i + 32]).mtime,
                 dos_attrs: attributes as u8 & DOS_MASK,
                 name: name_str,
                 file_type,

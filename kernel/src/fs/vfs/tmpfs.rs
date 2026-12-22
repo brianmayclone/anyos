@@ -842,6 +842,7 @@ impl Volume {
         for entry in tree.entries.iter().filter(|e| e.parent == parent.ino) {
             let st = entry.node.stat();
             out.push(DirEntry {
+                mtime: st.times.mtime,
                 dos_attrs: 0,
                 name: entry.name.clone(),
                 file_type: st.file_type,
@@ -855,6 +856,7 @@ impl Volume {
         if let Some(instance) = self.quota.devpts {
             for (number, uid, gid) in instance.entries() {
                 out.push(DirEntry {
+                    mtime: 0,
                     dos_attrs: 0,
                     name: alloc::format!("{}", number),
                     file_type: FileType::Device,

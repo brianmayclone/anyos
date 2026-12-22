@@ -145,6 +145,8 @@ impl ReadAheadState {
 pub struct DirEntry {
     /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
     pub dos_attrs: u8,
+    /// Last write in Unix seconds, 0 if the file system does not list it.
+    pub mtime: u32,
     pub name: String,
     pub file_type: FileType,
     pub size: u64,

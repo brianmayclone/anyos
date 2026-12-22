@@ -1457,6 +1457,7 @@ impl Filesystem for CoreFsDriver {
                     continue;
                 }
                 entries.push(DirEntry {
+                    mtime: i.modified_at.as_secs() as u32,
                     dos_attrs: 0,
                     name: rest.to_string(),
                     file_type: kind_to_file_type(i.kind),

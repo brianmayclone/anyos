@@ -236,6 +236,7 @@ impl NtfsFs {
     fn index_entry_to_dir_entry(&self, ie: &index::IndexEntry) -> DirEntry {
         let is_dir = ie.file_name.flags & 0x10000000 != 0; // FILE_ATTR_DIRECTORY
         DirEntry {
+            mtime: 0,
             dos_attrs: 0,
             name: ie.file_name.name.clone(),
             file_type: if is_dir {

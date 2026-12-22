@@ -314,6 +314,7 @@ impl Iso9660Fs {
         Ok(records
             .into_iter()
             .map(|r| DirEntry {
+                mtime: 0,
                 dos_attrs: 0,
                 name: r.name,
                 file_type: if r.flags & 0x02 != 0 {

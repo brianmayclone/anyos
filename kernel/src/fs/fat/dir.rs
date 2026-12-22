@@ -317,6 +317,10 @@ impl FatFs {
             let file_size =
                 u32::from_le_bytes([buf[i + 28], buf[i + 29], buf[i + 30], buf[i + 31]]);
             entries.push(DirEntry {
+                mtime: dos_datetime_to_unix(
+                    u16::from_le_bytes([buf[i + 24], buf[i + 25]]),
+                    u16::from_le_bytes([buf[i + 22], buf[i + 23]]),
+                ),
                 dos_attrs: 0,
                 name,
                 file_type,

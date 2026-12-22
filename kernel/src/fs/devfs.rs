@@ -115,6 +115,7 @@ impl DevFs {
         self.devices
             .iter()
             .map(|d| DirEntry {
+                mtime: 0,
                 dos_attrs: 0,
                 name: d.name.clone(),
                 file_type: FileType::Device,
