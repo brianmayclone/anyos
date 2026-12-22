@@ -122,12 +122,13 @@ struct header { void *base; size_t bytes; };
 static void *take_heap(size_t bytes, size_t align)
 {
 	align = MAX(align, 16);
-	char *base = ak_alloc(bytes + align + 2 * sizeof(struct header));
+	/* Once for the header with the way to the boundary, once to leave a page's start. */
+	char *base = ak_alloc(bytes + 2 * align + sizeof(struct header));
 	if (base == NULL)
 		return NULL;
 	uintptr_t p = roundup2((uintptr_t)base + sizeof(struct header), align);
 	if ((p & PAGE_MASK) == 0)
-		p += align < PAGE_SIZE ? align : 0;
+		p += align;
 	((struct header *)p)[-1] = (struct header){ base, bytes };
 	return (void *)p;
 }
@@ -297,7 +298,8 @@ void uma_zfree_arg(uma_zone_t z, void *p, void *arg)
 }
 void *uma_zalloc_arg(uma_zone_t z, void *arg, int flags)
 {
-	void *p = must(take_heap(z->bytes, z->align), z->bytes, flags);
+	void *p = z->align < PAGE_SIZE ? take_heap(z->bytes, z->align) : take_pages(z->bytes, -1UL, z->align);
+	must(p, z->bytes, flags);
 	if (p == NULL)
 		return NULL;
 	if ((z->init != NULL && z->init(p, z->bytes, flags) != 0) ||

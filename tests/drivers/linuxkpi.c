@@ -46,6 +46,35 @@ static int failures;
 
 /* ---- memory ---- */
 
+/* Items of a cache are empty, aligned, and none reaches into another. */
+static void caches(void)
+{
+	enum { ITEMS = 400 };
+	static uint8_t *items[ITEMS];
+	static void *between[ITEMS]; /* 32 bytes in the kernel, so items get to all places in a page */
+	static const unsigned sizes[] = { 72, 640, 1240, 2000 };
+	unsigned dirty = 0, shared = 0, askew = 0;
+	for (unsigned round = 0; round < 4 * ARRAY_SIZE(sizes); round++) {
+		unsigned bytes = sizes[round % ARRAY_SIZE(sizes)];
+		struct kmem_cache *cache = kmem_cache_create("test", bytes, 0, SLAB_HWCACHE_ALIGN, NULL);
+		for (unsigned i = 0; i < ITEMS; i++) {
+			between[i] = ak_alloc(8);
+			items[i] = kmem_cache_zalloc(cache, GFP_KERNEL);
+			askew += ((uintptr_t)items[i] & 63) != 0;
+			dirty += memchr_inv(items[i], 0, bytes) != NULL;
+			memset(items[i], i | 1, bytes);
+		}
+		for (unsigned i = 0; i < ITEMS; i++) {
+			shared += memchr_inv(items[i], i | 1, bytes) != NULL;
+			kmem_cache_free(cache, items[i]);
+			ak_free(between[i]);
+		}
+		kmem_cache_destroy(cache);
+	}
+	printf("MODTEST caches: %u not empty, %u overwritten, %u not aligned\n", dirty, shared, askew);
+	CHECK(dirty == 0 && shared == 0 && askew == 0);
+}
+
 static void memory(void)
 {
 	static const size_t sizes[] = { 1, 24, 4080, 4096, 5000, 65536, 262144, 3 << 20, 40 << 20 };
@@ -379,6 +408,7 @@ static void test(void *arg)
 	memory();
 	for (int round = 0; round < 2; round++)
 		shared_memory(round);
+	caches();
 	printf("MODTEST memory checked\n");
 	threads();
 	printf("MODTEST threads checked\n");
