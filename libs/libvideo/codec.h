@@ -9,7 +9,9 @@ typedef struct {
     uint64_t duration_ms;
 } VideoInfo;
 /* The provider copies this descriptor, then calls read_at synchronously.
- * Return bytes read, zero for EOF and a negative value for a read error. */
+ * Return bytes read, zero for EOF and a negative value for a read error.
+ * Length zero selects a non-seekable source with unknown final length.
+ * For these sources -2 indicates a temporary boundary before another append. */
 typedef struct {
     void *user;
     uint64_t length;

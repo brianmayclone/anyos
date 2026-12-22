@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Contiguous fragmented ISO BMFF with a single global segment index.
+//! Contiguous fragmented ISO BMFF with a global segment index or explicit runs.
 //! No guessing a stream length from the currently available prefix.
 
 fn word(bytes: &[u8]) -> Option<u32> {
@@ -118,6 +118,110 @@ fn index(bytes: &[u8], cut: Option<f64>) -> Option<(usize, u64, Option<usize>)> 
         }
         let ms = ticks.checked_mul(1000)? / scale;
         return (ms > 0).then_some((length, ms, boundary));
+    }
+    None
+}
+
+// A transmuxer can append complete fragments without a global sidx.
+// Do not merge unrelated tracks, accept a missing sample or treat a
+// discontinuous timestamp as contiguous buffered media.
+fn unique<'a>(mut data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut found = None;
+    for _ in 0..128 {
+        if data.is_empty() {
+            return found;
+        }
+        let (tag, body, rest) = atom(data)?;
+        if tag == kind && found.replace(body).is_some() {
+            return None;
+        }
+        data = rest;
+    }
+    None
+}
+
+fn after_times(body: &[u8]) -> Option<u32> {
+    let pos = match body.first()? {
+        0 => 12,
+        1 => 20,
+        _ => return None,
+    };
+    word(body.get(pos..)?)
+}
+
+pub(super) fn sequential(mut bytes: &[u8]) -> Option<u64> {
+    let mut movie = None;
+    for _ in 0..16 {
+        let (tag, body, rest) = atom(bytes)?;
+        bytes = rest;
+        match tag {
+            b"ftyp" | b"free" => continue,
+            b"moov" => {
+                movie = Some(body);
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let movie = movie?;
+    let track = unique(movie, b"trak")?;
+    let id = after_times(unique(track, b"tkhd")?)?;
+    let scale = u64::from(after_times(unique(unique(track, b"mdia")?, b"mdhd")?)?);
+    let defaults = unique(unique(movie, b"mvex")?, b"trex")?;
+    if id == 0 || scale == 0 || word(defaults.get(4..)?)? != id {
+        return None;
+    }
+    let mut expected = None;
+    let mut ticks = 0u64;
+    for _ in 0..4096 {
+        let (b"moof", moof, rest) = atom(bytes)? else { return None };
+        let (b"mdat", samples, tail) = atom(rest)? else { return None };
+        let traf = unique(moof, b"traf")?;
+        let tfhd = unique(traf, b"tfhd")?;
+        if tfhd.len() != 8 || !matches!(word(tfhd)?, 0 | 0x020000) || word(&tfhd[4..])? != id {
+            return None;
+        }
+        let tfdt = unique(traf, b"tfdt")?;
+        let time = match (word(tfdt)?, tfdt.len()) {
+            (0, 8) => u64::from(word(&tfdt[4..])?),
+            (0x01000000, 12) => u64::from_be_bytes(tfdt[4..].try_into().ok()?),
+            _ => return None,
+        };
+        if expected.is_some_and(|next| time != next) {
+            return None;
+        }
+
+        // All sample fields explicit, offsets relative to this moof.
+        let run = unique(traf, b"trun")?;
+        let entries = run.get(12..)?;
+        if !matches!(word(run)?, 0xf01 | 0x01000f01)
+            || entries.is_empty() || entries.len() % 16 != 0
+            || word(&run[4..])? as usize != entries.len() / 16
+            || word(&run[8..])? as usize != bytes.len() - tail.len() - samples.len()
+        {
+            return None;
+        }
+        let mut size = 0usize;
+        let mut duration = 0u64;
+        for entry in entries.chunks_exact(16) {
+            let delta = word(entry)?;
+            let len = word(&entry[4..])?;
+            if delta == 0 || len == 0 {
+                return None;
+            }
+            duration = duration.checked_add(u64::from(delta))?;
+            size = size.checked_add(len as usize)?;
+        }
+        if size != samples.len() {
+            return None;
+        }
+        expected = Some(time.checked_add(duration)?);
+        ticks = ticks.checked_add(duration)?;
+        if tail.is_empty() {
+            let ms = ticks.checked_mul(1000)? / scale;
+            return (ms > 0).then_some(ms);
+        }
+        bytes = tail;
     }
     None
 }

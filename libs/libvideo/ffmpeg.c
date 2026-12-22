@@ -25,10 +25,12 @@ typedef struct {
 
 static int read_bytes(void *opaque, uint8_t *dst, int n) {
     Movie *m = opaque;
-    if (m->offset == m->size) return AVERROR_EOF;
+    if (m->size && m->offset == m->size) return AVERROR_EOF;
     if (n <= 0) return AVERROR(EINVAL);
-    if (n > m->size - m->offset) n = m->size - m->offset;
+    if (m->size && n > m->size - m->offset) n = m->size - m->offset;
     int got = m->source.read_at(m->source.user, m->offset, dst, n);
+    if (!m->size && !got) return AVERROR_EOF;
+    if (!m->size && got == -2) return AVERROR(EAGAIN);
     if (got <= 0 || got > n) return AVERROR(EIO);
     m->offset += got;
     return got;
@@ -67,7 +69,7 @@ static void movie_close(void *ctx) {
 static const AVRational ms = {1, 1000};
 
 static void *media_open(const VideoSource *source, VideoInfo *out, int audio) {
-    if (!source || !source->read_at || source->length < 4 ||
+    if (!source || !source->read_at || (source->length && source->length < 4) ||
         source->length > INT64_MAX || !out) return NULL;
     av_log_set_level(AV_LOG_QUIET);
     // Keep SIMD within the context saved by the x86-64 guest.
@@ -84,7 +86,7 @@ static void *media_open(const VideoSource *source, VideoInfo *out, int audio) {
     if (!m->format || !m->frame || !m->packet) goto fail;
     unsigned char *buf = av_malloc(131072);
     if (!buf) goto fail;
-    m->io = avio_alloc_context(buf, 131072, 0, m, read_bytes, NULL, seek_bytes);
+    m->io = avio_alloc_context(buf, 131072, 0, m, read_bytes, NULL, m->size ? seek_bytes : NULL);
     if (!m->io) { av_free(buf); goto fail; }
     m->format->pb = m->io;
     m->format->flags |= AVFMT_FLAG_CUSTOM_IO;
@@ -119,7 +121,7 @@ static void *media_open(const VideoSource *source, VideoInfo *out, int audio) {
     m->frame_ms = av_rescale(1, 1000000, fps);
     int64_t duration = s->duration > 0 ? av_rescale_q(s->duration, s->time_base, ms) :
         m->format->duration > 0 ? m->format->duration / 1000 : 0;
-    *out = (VideoInfo){m->width, m->height, fps, 0, duration > 0 ? duration : 0};
+    *out = (VideoInfo){m->width, m->height, fps, 0, m->size && duration > 0 ? duration : 0};
     return m;
 fail:
     movie_close(m);
@@ -235,7 +237,7 @@ static int movie_next(void *ctx, uint32_t *pixels, uint64_t capacity, uint64_t *
 
 static int movie_seek(void *ctx, uint64_t time) {
     Movie *m = ctx;
-    if (!m || time > INT64_MAX) return 0;
+    if (!m || !m->size || time > INT64_MAX) return 0;
     AVStream *s = m->format->streams[m->stream];
     int64_t ts = av_rescale_q(time, ms, s->time_base);
     if (m->origin != AV_NOPTS_VALUE) ts = av_sat_add64(ts, m->origin);

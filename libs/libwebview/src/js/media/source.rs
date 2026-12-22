@@ -54,6 +54,7 @@ use webm::complete as complete_webm;
 
 #[derive(Clone, Copy)]
 pub struct Growing {
+    /// Zero size indicates sequential MP4 without a declared final length.
     pub video_size: usize,
     pub audio_size: usize,
     pub buffered_ms: u64,
@@ -230,7 +231,8 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             };
         }
         if !track.webm && track.initialized {
-            let committed = mp4::buffered(&track.bytes);
+            let committed = mp4::buffered(&track.bytes)
+                .or_else(|| mp4::sequential(&track.bytes).map(|ms| (0, ms)));
             track.range_end = committed.map(|(_, ms)| ms as f64 / 1000.);
             track.progress = committed.and_then(|(size, ms)| {
                 if size == track.bytes.len() {
@@ -1187,5 +1189,87 @@ mod indexed_tests {
         let MediaInput::Ready { growing: Some(info), .. } = page.media_snapshot(id, &url, false)
             else { panic!("waiting for the final fragment") };
         assert_eq!((info.video_size, info.buffered_ms), (bytes.len(), 3000));
+    }
+
+    fn sequential_init() -> Vec<u8> {
+        let header = |n: u32| {
+            let mut out = vec![0; 20];
+            out[0] = 1;
+            out.extend(n.to_be_bytes());
+            out
+        };
+        let mut media = atom(b"mdhd", &header(90_000));
+        media.extend(atom(b"hdlr", b"\0\0\0\0\0\0\0\0vide"));
+        let mut track = atom(b"tkhd", &header(1));
+        track.extend(atom(b"mdia", &media));
+        let mut movie = atom(b"trak", &track);
+        movie.extend(atom(b"mvex", &atom(b"trex", &[0, 0, 0, 0, 0, 0, 0, 1])));
+        atom(b"moov", &movie)
+    }
+
+    fn sequential_fragment(time: u64) -> Vec<u8> {
+        let mut traf = atom(b"tfhd", &[0, 0, 0, 0, 0, 0, 0, 1]);
+        let mut tfdt = vec![1, 0, 0, 0];
+        tfdt.extend(time.to_be_bytes());
+        traf.extend(atom(b"tfdt", &tfdt));
+        let mut run = Vec::new();
+        for field in [0x01000f01u32, 1, 96, 180_000, 3, 0, 0] {
+            run.extend(field.to_be_bytes());
+        }
+        traf.extend(atom(b"trun", &run));
+        let mut bytes = atom(b"moof", &atom(b"traf", &traf));
+        bytes.extend(atom(b"mdat", &[1, 2, 3]));
+        bytes
+    }
+
+    #[test]
+    fn sequential_mp4_requires_complete_contiguous_track_data() {
+        let origin = 1u64 << 33;
+        let mut bytes = sequential_init();
+        bytes.extend(sequential_fragment(origin));
+        assert_eq!(mp4::sequential(&bytes), Some(2000));
+        for time in [origin, origin + 180_001, u64::MAX] {
+            let mut bad = bytes.clone();
+            bad.extend(sequential_fragment(time));
+            assert_eq!(mp4::sequential(&bad), None);
+        }
+        let start = bytes.len();
+        bytes.extend(sequential_fragment(origin + 180_000));
+        assert_eq!(mp4::sequential(&bytes), Some(4000));
+        for end in start + 1..bytes.len() {
+            assert_eq!(mp4::sequential(&bytes[..end]), None);
+        }
+        // Track ID, sample count, data offset, sample byte count.
+        for offset in [31, 67, 71, 79] {
+            let mut bad = bytes.clone();
+            bad[start + offset] ^= 1;
+            assert_eq!(mp4::sequential(&bad), None);
+        }
+    }
+
+    #[test]
+    fn sequential_mp4_offers_a_growing_snapshot_without_a_file_size() {
+        let mut bytes = sequential_init();
+        bytes.extend(sequential_fragment(0));
+        bytes.extend(sequential_fragment(180_000));
+        let mut page = WebView::new(300, 200);
+        page.set_html_no_js("<video></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[alloc::format!(r#"
+            const v=document.querySelector('video'), s=new MediaSource();
+            s.onsourceopen=()=>{{
+                const b=s.addSourceBuffer('video/mp4; codecs="avc1.42C01E"');
+                b.onupdateend=()=>console.log("range",b.buffered.end(0),v.buffered.end(0),s.readyState);
+                b.appendBuffer(new Uint8Array({bytes:?}));
+                v.play();
+            }};
+            v.src=URL.createObjectURL(s);
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "range 4 4 open");
+        let id = page.take_video_commands()[0].0;
+        let url = page.video_source(id).unwrap().to_string();
+        let MediaInput::Ready { growing: Some(info), .. } = page.media_snapshot(id, &url, false)
+            else { panic!("waiting for the final fragment") };
+        assert_eq!((info.video_size, info.buffered_ms), (0, 4000));
     }
 }

@@ -160,14 +160,20 @@ impl Player {
             if next.buffered_ms <= old.buffered_ms {
                 return Ok(());
             }
-        } else if video.len() != old.video_size
-            || audio.as_ref().unwrap_or(&video).len() != old.audio_size {
+        } else if (old.video_size != 0 && video.len() != old.video_size)
+            || (old.audio_size != 0 && audio.as_ref().unwrap_or(&video).len() != old.audio_size) {
             return Err(());
         }
         let audio = audio.unwrap_or_else(|| video.clone());
         if !self.decoder.extend_prefix(video)
             || self.audio.as_mut().is_some_and(|track| !track.extend_prefix(audio)) {
             return Err(());
+        }
+        if growing.is_none() {
+            self.decoder.finish_prefix();
+            if let Some(track) = self.audio.as_mut() {
+                track.finish_prefix();
+            }
         }
         self.growing = growing;
         if !self.clock.playing && !self.paused && self.visible {

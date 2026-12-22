@@ -25,6 +25,7 @@ struct FileInput {
     file: Option<fs::File>,
     bytes: Option<Arc<Vec<u8>>>,
     offset: u64,
+    streaming: bool,
 }
 
 #[repr(C)]
@@ -45,6 +46,7 @@ extern "C" fn read_at(ctx: *mut c_void, offset: u64, dst: *mut u8, count: i32) -
         let Some(tail) = data.get(offset as usize..) else {
             return -1;
         };
+        if tail.is_empty() && input.streaming { return -2; }
         let n = tail.len().min(count as usize);
         unsafe { core::ptr::copy_nonoverlapping(tail.as_ptr(), dst, n) };
         return n as i32;
@@ -110,6 +112,10 @@ impl AudioDecoder {
         self.decoder.extend_prefix(data)
     }
 
+    pub fn finish_prefix(&mut self) {
+        self.decoder.finish_prefix();
+    }
+
     fn wrap(decoder: Decoder) -> Option<Self> {
         let api = decoder.audio_api?;
         Some(Self { decoder, api })
@@ -128,6 +134,7 @@ impl AudioDecoder {
                     file: None,
                     bytes: Some(data.clone()),
                     offset: 0,
+                    streaming: false,
                 });
                 let source = Source {
                     user: core::ptr::from_mut(&mut *input).cast(),
@@ -214,6 +221,7 @@ impl Decoder {
                 file: Some(file),
                 bytes: None,
                 offset: 0,
+                streaming: false,
             },
             length,
             audio,
@@ -230,14 +238,16 @@ impl Decoder {
     }
 
     /// The caller must bound decoding by the available packet timestamps.
-    /// The declared file length remains constant for the entire provider session.
+    /// Length zero selects a non-seekable stream. Call finish_prefix after
+    /// the last extension to allow the decoder to drain the remaining frames.
     pub fn from_prefix(data: Arc<Vec<u8>>, length: usize) -> Option<Self> {
         Self::prefix(data, length, false)
     }
 
     pub fn extend_prefix(&mut self, data: Arc<Vec<u8>>) -> bool {
         let Some(old) = &self.input.bytes else { return false };
-        if data.len() as u64 > self.length || !data.starts_with(old) {
+        if (!self.input.streaming && data.len() as u64 > self.length)
+            || data.len() > i32::MAX as usize || !data.starts_with(old) {
             return false;
         }
         // Providers call read_at synchronously. Keep the FileInput allocation
@@ -246,9 +256,13 @@ impl Decoder {
         true
     }
 
+    pub fn finish_prefix(&mut self) {
+        self.input.streaming = false;
+    }
+
     fn prefix(data: Arc<Vec<u8>>, length: usize, audio: bool) -> Option<Self> {
         let length = length as u64;
-        if data.is_empty() || data.len() as u64 > length || length > i32::MAX as u64 {
+        if data.is_empty() || (length != 0 && data.len() as u64 > length) || data.len() > i32::MAX as usize || length > i32::MAX as u64 {
             return None;
         }
         Self::open_input(
@@ -256,6 +270,7 @@ impl Decoder {
                 file: None,
                 bytes: Some(data),
                 offset: 0,
+                streaming: length == 0,
             },
             length,
             audio,
