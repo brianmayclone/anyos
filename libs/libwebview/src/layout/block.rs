@@ -310,7 +310,10 @@ pub(super) fn build_block_internal(
     // scrollbars, we clip to prevent content from overlapping other boxes).
     bx.overflow_hidden = !matches!(style.overflow_x, OverflowVal::Visible)
         || !matches!(style.overflow_y, OverflowVal::Visible);
-    bx.visibility_hidden = matches!(style.visibility, Visibility::Hidden | Visibility::Collapse);
+    // A non-invertible scale suppresses painting and hit testing of the
+    // entire subtree, but the original dimensions still participate in flow.
+    bx.visibility_hidden = matches!(style.visibility, Visibility::Hidden | Visibility::Collapse)
+        || style.transform_sx == 0 || style.transform_sy == 0;
     bx.pointer_events_none = matches!(style.pointer_events, crate::style::PointerEventsVal::None);
     bx.opacity = style.opacity;
     bx.backdrop_filter_blur = style.backdrop_filter.blur_px;
@@ -1769,6 +1772,7 @@ pub(super) fn build_pseudo_element_box(
                 super::apply_transform_rotation(&mut ib, ps);
                 ib.transform_sx = ps.transform_sx;
                 ib.transform_sy = ps.transform_sy;
+                ib.visibility_hidden = ps.transform_sx == 0 || ps.transform_sy == 0;
             }
             return Some(ib);
         }
@@ -1781,6 +1785,7 @@ pub(super) fn build_pseudo_element_box(
     if is_block {
         // Build a block-level pseudo-element box.
         let mut pb = LayoutBox::new(None, BoxType::Block);
+        pb.visibility_hidden = ps.transform_sx == 0 || ps.transform_sy == 0;
         pb.color = ps.color;
         pb.bg_color = if ps.background_color_is_current {
             ps.color

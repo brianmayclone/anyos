@@ -891,6 +891,29 @@ fn window_load_uses_current_handler_once_and_counts_connected_images() {
 }
 
 #[test]
+fn noninvertible_scales_keep_flow_but_hide_descendants_and_links() {
+    for (transform, hidden) in [
+        ("scale(0)", true),
+        ("scaleX(0)", true),
+        ("scale(1,0)", true),
+        ("none", false),
+    ] {
+        let mut view = WebView::new_headless(160, 90);
+        view.set_html_no_js(&format!(
+            r#"<style>body{{margin:0;background:blue}} section{{height:40px;transform:{transform}}}
+            a{{display:block;background:lime;height:40px}}</style>
+            <body><section><a href="/news"></a></section><div id=next>more</div></body>"#
+        ));
+        let mut pixels = vec![0; 160 * 90];
+        view.snapshot_viewport_pixels(&mut pixels, 160, 90, 0);
+        assert_eq!(rect(&view, "next").1, 40, "{transform}");
+        let color = if hidden { 0xff0000ff } else { 0xff00ff00 };
+        assert_eq!(pixels[10 * 160 + 10], color, "{transform}");
+        assert_eq!(view.hit_test_link_viewport(10, 10, 0).is_none(), hidden, "{transform}");
+    }
+}
+
+#[test]
 fn nested_fixed_layers_preserve_tree_order_and_clip_hits() {
     for level in ["auto", "0"] {
         for (first, last, expected) in [
