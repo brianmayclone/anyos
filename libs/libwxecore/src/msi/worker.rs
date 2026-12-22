@@ -382,7 +382,7 @@ fn local_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
     if *iid == [0; 16] {
         payload.extend_from_slice(&count.to_le_bytes());
     } else {
-        let abi = crate::automation_abi::encode_sltg_local(iid, lib)?;
+        let abi = crate::automation_abi::encode_sltg_typeinfo(iid, lib)?;
         let shape = crate::sltg::lookup_local(lib, iid)?;
         payload.extend_from_slice(&(abi.len() as u32).to_le_bytes());
         payload.extend_from_slice(&abi);

@@ -9,7 +9,7 @@ typedef struct TypeLib TypeLib;
 typedef struct TypeInfo TypeInfo;
 typedef struct {
     W vt, reserved[3];
-    union { int32_t number; int16_t boolean; };
+    union { int32_t number; int16_t boolean; W *text; void *ref; };
     U high;
 } Variant;
 typedef struct { Variant *args; U *named; U count, named_count; } Params;
@@ -34,6 +34,10 @@ struct TypeInfo {
 };
 #define API __declspec(dllimport) __stdcall
 API U LoadRegTypeLib(const U *, W, W, U, TypeLib **);
+API W *SysAllocString(const W *);
+API void SysFreeString(W *);
+API U SysStringLen(const W *);
+API U VariantClear(Variant *);
 API __declspec(noreturn) void ExitProcess(U);
 
 static const U libid[] = {0x45585761, 0, 0xc0, 0x46000000};
@@ -44,6 +48,8 @@ struct Dual {
         void *unknown[3], *dispatch[4];
         U (__stdcall *read)(Dual *, int32_t, int16_t, int32_t *);
         U (__stdcall *option)(Dual *, Variant *);
+        U (__stdcall *result)(Dual *, Variant *);
+        U (__stdcall *update)(Dual *, W **, Variant *);
     } *v;
 };
 static Dual instance;
@@ -64,8 +70,63 @@ static U __stdcall option_value(Dual *self, Variant *value) {
     if (options == 2 && value->vt == 3 && value->number == -4567) return 0;
     return 0x80070057;
 }
-static const struct Methods methods = {.read = read_value, .option = option_value};
+static U updates;
+static U __stdcall result_value(Dual *self, Variant *out) {
+    if (self != &instance || !out) return 0x80070057;
+    *out = (Variant){.vt = 8, .text = SysAllocString(L"ok")};
+    return out->text ? 0 : 0x8007000e;
+}
+static U __stdcall update_value(Dual *self, W **text, Variant *value) {
+    ++updates;
+    if (self != &instance || !text || !*text || SysStringLen(*text) != 1 || **text != 'A' ||
+        !value || value->vt != 3 || value->number != 531) return 0x80070057;
+    W *next = SysAllocString(L"BC");
+    if (!next) return 0x8007000e;
+    SysFreeString(*text);
+    *text = next;
+    *value = (Variant){.vt = 11, .boolean = -1};
+    return 0;
+}
+static const struct Methods methods = {
+    .read = read_value, .option = option_value, .result = result_value, .update = update_value
+};
 static Dual instance = {&methods};
+
+static void check_variant(TypeInfo *info) {
+    const W *name = L"Result";
+    U member = 0, bad = UINT32_MAX;
+    if (info->v->ids(info, &name, 1, &member) || member != 44) ExitProcess(30);
+    Params params = {0};
+    Variant result = {0};
+    if (info->v->invoke(info, &instance, member, 1, &params, &result, NULL, &bad) ||
+        result.vt != 8 || !result.text || SysStringLen(result.text) != 2 ||
+        result.text[0] != 'o' || result.text[1] != 'k') ExitProcess(31);
+    if (VariantClear(&result) || result.vt) ExitProcess(32);
+
+    name = L"Update";
+    if (info->v->ids(info, &name, 1, &member) || member != 45) ExitProcess(33);
+    W *text = SysAllocString(L"A");
+    if (!text) ExitProcess(34);
+    Variant value = {.vt = 3, .number = 531};
+    Variant args[] = {{.vt = 0x400c, .ref = &value}, {.vt = 0x4008, .ref = &text}};
+    params = (Params){args, NULL, 2, 0};
+    // Neither input can be supplied by value. puArgErr indexes rgvarg.
+    for (U i = 0; i < 2; ++i) {
+        Variant saved = args[i];
+        args[i] = i ? (Variant){.vt = 8, .text = text} : value;
+        bad = UINT32_MAX;
+        if (info->v->invoke(info, &instance, member, 1, &params, NULL, NULL, &bad)
+            != 0x80020005 || bad != i || updates) ExitProcess(35 + i);
+        args[i] = saved;
+    }
+    if (info->v->invoke(info, &instance, member, 1, &params, NULL, NULL, &bad) ||
+        updates != 1) ExitProcess(37);
+    if (!text || SysStringLen(text) != 2 || text[0] != 'B' || text[1] != 'C' ||
+        value.vt != 11 || value.boolean != -1) ExitProcess(38);
+    if (args[0].vt != 0x400c || args[0].ref != &value ||
+        args[1].vt != 0x4008 || args[1].ref != &text) ExitProcess(39);
+    SysFreeString(text);
+}
 
 static void check_optional(TypeInfo *info) {
     const W *name = L"Option";
@@ -121,6 +182,7 @@ void mainCRTStartup(void) {
     if (info->v->invoke(info, &instance, member, 1, &params, &result, NULL, &bad)
         != 0x80020005 || bad != 1 || calls != 1) ExitProcess(17);
     check_optional(info);
+    check_variant(info);
     info->v->release(info);
     ExitProcess(0);
 }

@@ -10,11 +10,23 @@ const HEADER: usize = 24;
 const METHOD: usize = 40;
 const FIRST: usize = 7;
 
-fn supported(p: &Param, local: bool) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Broker,
+    Sta,
+    TypeInfo,
+}
+
+fn supported(p: &Param, format: Format) -> bool {
     if p.stack_bytes != Some(4) {
         return false;
     }
+    let local = format != Format::Broker;
     match p.vt {
+        // Only direct ITypeInfo::Invoke may handle writable Automation values.
+        // Never expose these pointer shapes to either proxy transport.
+        12 if format == Format::TypeInfo => p.pointers == 1 && matches!(p.flags, 3 | 10 | 17),
+        8 if format == Format::TypeInfo && p.flags == 3 => p.pointers == 1,
         // An in-process apartment can transfer references directly. Neither
         // form has a process wire representation.
         12 if local => p.pointers == 1 && p.flags == 17,
@@ -34,19 +46,38 @@ fn supported(p: &Param, local: bool) -> bool {
 /// method has a signed DISPID, slot, INVOKEKIND, argument and DWORD counts,
 /// then eight (VARTYPE, PARAMFLAG, pointer depth, DWORD width) descriptors.
 pub fn encode(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
-    encode_for(iid, info, false, FIRST, &[])
+    encode_for(iid, info, Format::Broker, FIRST, &[])
 }
 
 /// Metadata for PE32 in-process STA calls. Distinct magic prevents
 /// accidental use by the broker even for otherwise compatible signatures.
 pub fn encode_local(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
     let first = if service_provider(info) { 3 } else { FIRST };
-    encode_for(iid, info, true, first, &[])
+    encode_for(iid, info, Format::Sta, first, &[])
 }
 
 pub fn encode_sltg_local(iid: &[u8; 16], image: &[u8]) -> Option<Vec<u8>> {
     let shape = crate::sltg::lookup_local(image, iid)?;
-    encode_for(iid, &shape.info, true, shape.first as usize, &shape.results)
+    encode_for(
+        iid,
+        &shape.info,
+        Format::Sta,
+        shape.first as usize,
+        &shape.results,
+    )
+}
+
+/// Operation 12 describes a dual interface for direct ITypeInfo calls.
+/// Its metadata is not valid for inter-apartment or broker invocation.
+pub fn encode_sltg_typeinfo(iid: &[u8; 16], image: &[u8]) -> Option<Vec<u8>> {
+    let shape = crate::sltg::lookup_local(image, iid)?;
+    encode_for(
+        iid,
+        &shape.info,
+        Format::TypeInfo,
+        shape.first as usize,
+        &shape.results,
+    )
 }
 
 // VT_USERDEFINED alone does not identify a GUID. Only interpret these inputs
@@ -79,10 +110,14 @@ fn service_provider(info: &TypeInfo<'_>) -> bool {
 fn encode_for(
     iid: &[u8; 16],
     info: &TypeInfo<'_>,
-    local: bool,
+    format: Format,
     first: usize,
     results: &[(u16, [u8; 16])],
 ) -> Option<Vec<u8>> {
+    if format == Format::TypeInfo && first != FIRST {
+        return None;
+    }
+    let local = format != Format::Broker;
     let count = info.methods.len();
     let dual = info.flags & 0x40 != 0;
     let automation_dispatch = info.flags & 0x1100 == 0x1100;
@@ -110,7 +145,11 @@ fn encode_for(
         return None;
     }
     let mut blob = alloc::vec![0u8;size];
-    blob[..4].copy_from_slice(if local { b"WXL\x02" } else { b"WXA\x01" });
+    blob[..4].copy_from_slice(match format {
+        Format::Broker => b"WXA\x01",
+        Format::Sta => b"WXL\x02",
+        Format::TypeInfo => b"WXT\x02",
+    });
     blob[4..20].copy_from_slice(iid);
     blob[20] = info.vtable_slots as u8;
     blob[21] = count as u8;
@@ -136,7 +175,8 @@ fn encode_for(
         row[..4].copy_from_slice(&m.dispid.to_le_bytes());
         row[4..8].copy_from_slice(&[slot as u8, m.invoke, m.params, m.params]);
         for (i, p) in m.arguments.iter().enumerate() {
-            if (!service && !supported(p, local)) || (p.flags == 10 && i + 1 != m.arguments.len()) {
+            if (!service && !supported(p, format)) || (p.flags == 10 && i + 1 != m.arguments.len())
+            {
                 return None;
             }
             if p.vt == 29 && p.pointers == 2 {
@@ -222,13 +262,57 @@ mod local_tests {
     }
 
     #[test]
+    fn writable_automation_values_are_typeinfo_only() {
+        for args in [
+            alloc::vec![param(3, 0, 1), param(12, 1, 10)],
+            alloc::vec![param(8, 1, 3)],
+            alloc::vec![param(12, 1, 3), param(12, 1, 3)],
+        ] {
+            let t = shape(args);
+            assert!(encode(&IID, &t).is_none());
+            assert!(encode_local(&IID, &t).is_none());
+            let blob = encode_for(&IID, &t, Format::TypeInfo, FIRST, &[]).unwrap();
+            assert_eq!(&blob[..4], b"WXT\x02");
+            for (p, bytes) in t.methods[0]
+                .arguments
+                .iter()
+                .zip(blob[32..].chunks_exact(4))
+            {
+                assert_eq!(bytes, [p.vt as u8, p.flags as u8, p.pointers, 1]);
+            }
+        }
+        let t = shape(alloc::vec![param(3, 0, 1)]);
+        let blob = encode_for(&IID, &t, Format::TypeInfo, FIRST, &[]).unwrap();
+        assert_eq!(&blob[..4], b"WXT\x02");
+        assert_eq!(&blob[4..], &encode_local(&IID, &t).unwrap()[4..]);
+    }
+
+    #[test]
+    fn typeinfo_checks_pointer_depth_direction_and_retval_position() {
+        for args in [
+            alloc::vec![param(8, 0, 3)],
+            alloc::vec![param(8, 2, 3)],
+            alloc::vec![param(12, 0, 3)],
+            alloc::vec![param(12, 2, 10)],
+            alloc::vec![param(12, 1, 2)],
+            alloc::vec![param(12, 1, 10), param(3, 0, 1)],
+            alloc::vec![param(3, 1, 3)],
+        ] {
+            assert!(encode_for(&IID, &shape(args), Format::TypeInfo, FIRST, &[]).is_none());
+        }
+        let mut t = shape(alloc::vec![param(12, 1, 3)]);
+        t.methods[0].arguments[0].stack_bytes = Some(8);
+        assert!(encode_for(&IID, &t, Format::TypeInfo, FIRST, &[]).is_none());
+    }
+
+    #[test]
     fn typed_result_requires_matching_iid() {
         let t = shape(alloc::vec![param(29, 2, 10)]);
         assert!(encode(&IID, &t).is_none());
         assert!(encode_local(&IID, &t).is_none());
-        assert!(encode_for(&IID, &t, true, 7, &[(8, IID)]).is_none());
-        assert!(encode_for(&IID, &t, true, 7, &[(7, [0; 16])]).is_none());
-        let blob = encode_for(&IID, &t, true, 7, &[(7, IID)]).unwrap();
+        assert!(encode_for(&IID, &t, Format::Sta, 7, &[(8, IID)]).is_none());
+        assert!(encode_for(&IID, &t, Format::Sta, 7, &[(7, [0; 16])]).is_none());
+        let blob = encode_for(&IID, &t, Format::Sta, 7, &[(7, IID)]).unwrap();
         assert_eq!(blob[22], 1);
         assert_eq!(blob[64..], IID);
     }
@@ -245,21 +329,21 @@ mod local_tests {
         t.methods[0].slot = Some(3);
         t.methods[0].name = "QueryService";
         assert!(encode(&IID, &t).is_none());
-        let blob = encode_for(&IID, &t, true, 3, &[]).unwrap();
+        let blob = encode_for(&IID, &t, Format::Sta, 3, &[]).unwrap();
         assert_eq!(encode_local(&IID, &t).unwrap(), blob);
         assert_eq!(&blob[32..44], &[72, 1, 1, 1, 72, 1, 1, 1, 24, 2, 2, 1]);
         let m = &mut t.methods[0];
         m.arguments[2].flags = 10;
-        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        assert!(encode_for(&IID, &t, Format::Sta, 3, &[]).is_none());
         t.methods[0].arguments[2] = param(24, 2, 2);
         t.methods[0].arguments[0].stack_bytes = Some(8);
-        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        assert!(encode_for(&IID, &t, Format::Sta, 3, &[]).is_none());
         t.methods[0].arguments[0] = param(29, 1, 1);
         t.methods[0].invoke = 2;
-        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        assert!(encode_for(&IID, &t, Format::Sta, 3, &[]).is_none());
         t.methods[0].invoke = 1;
         t.methods[0].name = "QueryOther";
-        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        assert!(encode_for(&IID, &t, Format::Sta, 3, &[]).is_none());
     }
 
     #[test]
@@ -270,10 +354,10 @@ mod local_tests {
         t.vtable_slots = 4;
         assert!(encode(&IID, &t).is_none());
         assert!(encode_local(&IID, &t).is_none());
-        let blob = encode_for(&IID, &t, true, 3, &[]).unwrap();
+        let blob = encode_for(&IID, &t, Format::Sta, 3, &[]).unwrap();
         assert_eq!(blob[20] - blob[21], 3);
         t.methods[0].slot = Some(4);
-        assert!(encode_for(&IID, &t, true, 3, &[]).is_none());
+        assert!(encode_for(&IID, &t, Format::Sta, 3, &[]).is_none());
     }
 
     #[test]

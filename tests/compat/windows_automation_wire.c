@@ -37,6 +37,22 @@ void *memcpy(void *dst, const void *src, size_t n) {
 }
 
 static int roundtrip(void) {
+    // Writable TypeInfo arguments never cross a proxy boundary, even
+    // if a caller changes the metadata format tag.
+    uint8_t meta[64] = {'W','X','T',2,1, [20]=8,1, [28]=7,1,2,2,
+                        8,3,1,1, 12,10,1,1};
+    WxeInterface shape;
+    CHECK(wxe_abi_decode_for(&shape, meta+4, meta, sizeof meta, WXE_ABI_TYPEINFO));
+    CHECK(!wxe_abi_decode_local(&shape, meta+4, meta, sizeof meta));
+    CHECK(!wxe_abi_decode(&shape, meta+4, meta, sizeof meta));
+    meta[2] = 'L';
+    CHECK(!wxe_abi_decode_local(&shape, meta+4, meta, sizeof meta));
+    meta[2] = 'A'; meta[3] = 1;
+    CHECK(!wxe_abi_decode(&shape, meta+4, meta, sizeof meta));
+    meta[2] = 'T'; meta[3] = 2;
+    meta[32] = 12; meta[33] = 10; meta[37] = 3;
+    CHECK(!wxe_abi_decode_for(&shape, meta+4, meta, sizeof meta, WXE_ABI_TYPEINFO));
+
     const uint16_t src[] = {'x', 'a', 0, 'b'};
     uint16_t *value = NULL;
     CHECK(SysReAllocStringLen(&value, src, 4));

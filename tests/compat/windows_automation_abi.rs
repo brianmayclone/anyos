@@ -195,3 +195,30 @@ fn installshield_service_provider() {
         assert!(automation_abi::encode_sltg_local(&iid, &bad).is_none());
     }
 }
+
+#[test]
+#[ignore = "set WXE_IDRIVER_EXE to the original InstallShield 11 driver"]
+fn installshield_typeinfo_writable_values() {
+    let image = std::fs::read(std::env::var("WXE_IDRIVER_EXE").unwrap()).unwrap();
+    let lib = typelib::resource(&image).unwrap();
+    for (iid, name, count) in [
+        (
+            0x639e4e84_5a2c_f749_baed_0457599f4f1eu128.to_be_bytes(),
+            "ISetupInfo",
+            4,
+        ),
+        (
+            0xaabda94e_4fae_7d46_8ac0_325dca835d36u128.to_be_bytes(),
+            "ISetupTextSubstitution3",
+            11,
+        ),
+    ] {
+        let local = sltg::lookup_local(lib, &iid).unwrap();
+        assert_eq!(local.info.name, name);
+        assert!(encode(&iid, &local.info).is_none());
+        assert!(automation_abi::encode_sltg_local(&iid, lib).is_none());
+        let blob = automation_abi::encode_sltg_typeinfo(&iid, lib).unwrap();
+        assert_eq!(&blob[..4], b"WXT\x02");
+        assert_eq!(&blob[20..24], &[7 + count, count, 0, 0]);
+    }
+}

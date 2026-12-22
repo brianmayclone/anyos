@@ -55,7 +55,7 @@ static u32 API tl_info(LocalTypeLib *lib, const Guid *iid, LocalTypeInfo **out) 
     u32 bytes;
     __builtin_memcpy(&bytes, data + 20, 4);
     if (bytes > (u32)n - 24 ||
-        !wxe_abi_decode_local(&info->shape, iid, data + 24, bytes) ||
+        !wxe_abi_decode_for(&info->shape, iid, data + 24, bytes, WXE_ABI_TYPEINFO) ||
         wxe_abi_first_slot(&info->shape) != 7) goto missing;
     u32 at = 24 + bytes;
     for (u32 i = 0; i < info->shape.count; ++i) {
@@ -114,7 +114,24 @@ static u32 API ti_invoke(LocalTypeInfo *info, Object *instance, int member, u16 
     u32 hr = 0;
     for (u32 i = 0; i < count; ++i) {
         const WxeParam *p = &method->args[i];
-        if (p->vt == VT_VARIANT) {
+        if (p->flags == 3) {
+            // DISPPARAMS is reversed. Only borrow an exact BYREF argument,
+            // never a converted temporary whose updates would be lost.
+            u32 index = params->count - i - 1;
+            const Variant *arg = &params->values[index];
+            if (arg->type != (VT_BYREF | p->vt) || !arg->object) {
+                if (bad) *bad = index;
+                hr = 0x80020005;
+                goto done;
+            }
+            args[i] = U(arg->object);
+            continue;
+        }
+        if (p->vt == VT_VARIANT && p->flags == 10) {
+            args[i] = U(&value);
+            continue;
+        }
+        if (p->vt == VT_VARIANT && p->flags == 17) {
             // Omitted positional arguments use VT_ERROR / DISP_E_PARAMNOTFOUND.
             if (i >= params->count) {
                 converted[i] = (Variant){.type=10, .number=(int32_t)0x80020004};

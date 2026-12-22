@@ -5,7 +5,8 @@ out=${1:?output executable}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY oleaut32.dll' EXPORTS 'LoadRegTypeLib@20 @162 NONAME' >"$work/oleaut32.def"
+printf '%s\n' 'LIBRARY oleaut32.dll' EXPORTS 'LoadRegTypeLib@20 @162 NONAME' \
+    SysAllocString@4 SysFreeString@4 SysStringLen@4 VariantClear@4 >"$work/oleaut32.def"
 for dll in kernel32 oleaut32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done
@@ -18,12 +19,15 @@ from struct import pack_into
 # Two SLTG directory entries. The type block physically precedes the library.
 ty = 36 + 16 + 24 + 9
 ref = ty + 34
-base = br"*\R12*#4"  # IDispatch in stdole, import at names offset 0x12
+names = b"ITest\0Read\0Option\0Result\0Update\0"
+base = br"*\R%x*#4" % len(names)  # IDispatch in stdole
 members = ref + 79 + 8 + 2 + len(base) + 1
 body = members + 9
 method = body + 22
 option = method + 38
-tail = option + 26
+result = option + 26
+update = result + 26
+tail = update + 30
 lib = tail + 54
 data = bytearray(lib + 112)
 def put(at, fmt, *values):
@@ -51,13 +55,21 @@ put(method, "BBHHI", 0x4c, 0x12, option - body, 6, 42)
 put(method + 14, "HBBHH", 44, 3 * 8 + 4, 128, 25, 7 * 4)
 put(method + 22, "8H", 0xffff, 3, 0xffff, 11, 0xfffe, 56, 0x4080 | 26, 3)
 # HRESULT Option([in, optional] VARIANT*).
-put(option, "BBHHI", 0x4c, 0x12, 0xffff, 11, 43)
+put(option, "BBHHI", 0x4c, 0x12, result - body, 11, 43)
 put(option + 14, "HBBHH", option + 22 - body, 1 * 8 + 4, 128 | 2, 25, 8 * 4)
 put(option + 22, "HH", 0xffff, 0xe00 | 12)
-put(tail, "H", 2)
+# HRESULT Result([out, retval] VARIANT*).
+put(result, "BBHHI", 0x4c, 0x12, update - body, names.index(b"Result"), 44)
+put(result + 14, "HBBHH", result + 22 - body, 1 * 8 + 4, 128, 25, 9 * 4)
+put(result + 22, "HH", 0xffff, 0x4080 | 0xe00 | 12)
+# HRESULT Update([in, out] BSTR*, [in, out] VARIANT*).
+put(update, "BBHHI", 0x4c, 0x12, 0xffff, names.index(b"Update"), 45)
+put(update + 14, "HBBHH", update + 22 - body, 2 * 8 + 4, 128, 25, 10 * 4)
+put(update + 22, "4H", 0xffff, 0x8e00 | 8, 0xffff, 0x8e00 | 12)
+put(tail, "H", 4)
 put(tail + 4, "H", 1)
 put(tail + 8, "H", method - body)
-put(tail + 40, "H", 9 * 4)
+put(tail + 40, "H", 11 * 4)
 put(lib, "H", 0x51cc)
 put(lib + 6, "3H", 0xffff, 0xffff, 0xffff)
 put(lib + 16, "H", 1)
@@ -66,7 +78,7 @@ put(lib + 110, "H", 1)
 data.extend(bytes(162 + 2 + 0x216 - 112))
 put(lib + 112, "H10sH", 10, b"ABCDEFGHIJ", 0xffff)
 put(lib + 140, "4IHIH", 0x45585762, 0, 0xc0, 0x46000000, 4, 162, 0xffff)
-data.extend(b"ITest\0Read\0Option\0")
+data.extend(names)
 data.extend(br"*\G{00020430-0000-0000-C000-000000000046}#1.0#" + b"\0")
 put(36, "I", len(data) - lib)
 Path("test.tlb").write_bytes(data)

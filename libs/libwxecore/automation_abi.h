@@ -46,6 +46,8 @@ static inline int wxe_abi_valid_param_local(const WxeParam *p) {
     return wxe_abi_valid_param(p);
 }
 
+// Only embedded TypeInfo calls may directly borrow caller-owned in/out storage.
+enum { WXE_ABI_TYPEINFO = 2 };
 static inline int wxe_abi_method_valid_for(const WxeMethod *m, int local) {
     if (!m || m->slot < (local ? 3 : 7) || m->slot >= WXE_ABI_MAX_SLOTS ||
         m->count > WXE_ABI_MAX_ARGS || m->words != m->count) return 0;
@@ -71,6 +73,9 @@ static inline int wxe_abi_method_valid_for(const WxeMethod *m, int local) {
                 }
                 if (m->slot == 3) continue;
             }
+            if (local == WXE_ABI_TYPEINFO && p->words == 1 && p->pointers == 1 &&
+                ((p->flags == 3 && (p->vt == 8 || p->vt == 12)) ||
+                 (p->flags == 10 && p->vt == 12 && i + 1 == m->count))) continue;
             if (!(local ? wxe_abi_valid_param_local(p) : wxe_abi_valid_param(p))) return 0;
             if (p->flags == 10 && i + 1 != m->count) return 0;
         } else if (p->vt || p->flags || p->pointers || p->words) return 0;
@@ -104,8 +109,8 @@ static inline int wxe_abi_decode_for(WxeInterface *out, const void *iid,
     const unsigned char *b = (const unsigned char *)data;
     const unsigned char *id = (const unsigned char *)iid;
     if (!id || !b || len < 24 || len > WXE_ABI_MAX_BYTES ||
-        b[0] != 'W' || b[1] != 'X' || b[2] != (local ? 'L' : 'A') || b[3] != (local ? 2 : 1) ||
-        b[20] > WXE_ABI_MAX_SLOTS || !b[21] || (b[20] != b[21] + 7 && !(local && b[20] == b[21] + 3)) ||
+        b[0] != 'W' || b[1] != 'X' || b[2] != (local == WXE_ABI_TYPEINFO ? 'T' : local ? 'L' : 'A') || b[3] != (local ? 2 : 1) ||
+        b[20] > WXE_ABI_MAX_SLOTS || !b[21] || (b[20] != b[21] + 7 && !(local == 1 && b[20] == b[21] + 3)) ||
         (!local && b[22]) || b[23] || len != 24u + 40u * b[21] + 16u * b[22]) return 0;
     unsigned nonzero = 0;
     for (unsigned i = 0; i < 16; ++i) {
@@ -147,7 +152,7 @@ static inline int wxe_abi_decode_for(WxeInterface *out, const void *iid,
         if (!nonzero) return 0;
     }
     // Preserve the distinction when a validated shape is copied.
-    out->reserved[0] = local ? 1 : 0;
+    out->reserved[0] = (unsigned char)local;
     out->reserved[1] = (unsigned char)typed;
     out->slots = b[20];
     out->count = b[21];
