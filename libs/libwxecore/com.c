@@ -14,6 +14,24 @@ __declspec(dllimport) uint32_t GetCurrentThreadId(void);
 __declspec(dllimport) uint32_t WxeCurrentPrincipal(uint32_t *);
 static int principal(uint32_t *value) { return WxeCurrentPrincipal(value) == 1; }
 #endif
+#ifdef _M_IX86
+uintptr_t API LoadLibraryW(const uint16_t *);
+int API FreeLibrary(uintptr_t);
+#else
+__declspec(dllimport) uintptr_t LoadLibraryW(const uint16_t *);
+__declspec(dllimport) int FreeLibrary(uintptr_t);
+#endif
+
+uintptr_t WIN(CoLoadLibrary, 8) CoLoadLibrary(const uint16_t *name, int auto_free) {
+    // The automatic release flag belongs to 16-bit COM.
+    (void)auto_free;
+    return LoadLibraryW(name);
+}
+
+void WIN(CoFreeLibrary, 4) CoFreeLibrary(uintptr_t module) {
+    FreeLibrary(module);
+}
+
 uint32_t API CoGetApartmentType(int *, int *);
 
 enum {
