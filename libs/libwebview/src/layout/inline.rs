@@ -246,6 +246,7 @@ fn apply_inline_control_style(bx: &mut LayoutBox, style: Option<&ComputedStyle>)
 
     bx.color = style.color;
     bx.background_color_specified = style.background_color_specified;
+    bx.control_text_indent = style.text_indent;
     bx.bg_color = if style.background_color_is_current {
         style.color
     } else {

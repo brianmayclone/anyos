@@ -2164,3 +2164,24 @@ fn inline_input_advances_by_its_margin_box_and_keeps_border_geometry() {
     assert_eq!(rect(&view, "icon"), (492, 0, 76, 40));
     assert_eq!(rect(&view, "form"), (0, 0, 570, 46));
 }
+
+#[test]
+fn transparent_submit_with_indented_label_leaves_underlying_icon_visible() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>
+        body { margin:0; background:#123456 }
+        input { width:48px; height:40px; border:none; background:transparent; text-indent:-99em }
+        #block { display:block }
+    </style><body><input id="inline" type="submit" value="Search"><input id="block" type="submit" value="Search"></body>"#);
+    let mut pixels = vec![0; 300 * 180];
+    view.snapshot_viewport_pixels(&mut pixels, 300, 180, 0);
+    for id in ["inline", "block"] {
+        let (x, y, w, h) = rect(&view, id);
+        assert!(w >= 48 && h >= 40);
+        for row in y..y+h {
+            for col in x..x+w {
+                assert_eq!(pixels[(row * 300 + col) as usize], 0xff123456, "{id} ({col},{row})");
+            }
+        }
+    }
+}

@@ -7,7 +7,7 @@ impl DisplayList {
         };
 
         // Default web button bg + border if no CSS styling.
-        if bx.bg_color == 0 && bx.border_width == 0 {
+        if !bx.author_text_surface() && bx.border_width == 0 {
             self.push(
                 x,
                 y,
@@ -44,7 +44,13 @@ impl DisplayList {
         let text_color = self.default_control_fg(bx);
         let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
         let (tw, _) = libfont_client::measure(font_id, font_size, &label_text);
-        let tx = x + (bx.width - tw as i32) / 2;
+        // Indentation consumes inline space before centering. Keep an
+        // offscreen label in the form value, outside the button's paint.
+        let tx = x.saturating_add((bx.width - tw as i32).saturating_add(bx.control_text_indent) / 2);
+        if tx.saturating_add(tw as i32) <= x || tx >= x.saturating_add(bx.width) {
+            return;
+        }
+        self.push_clip((x, y, bx.width, bx.height), [0; 4]);
         let ty = y + (bx.height - font_size as i32) / 2;
         self.push(
             tx,
@@ -60,6 +66,7 @@ impl DisplayList {
                 text: label_text,
             },
         );
+        self.pop_clip();
     }
 
     /// Draw a text input / search / password field.

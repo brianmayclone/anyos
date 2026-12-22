@@ -77,6 +77,7 @@ pub struct LayoutBox {
     pub image_height: Option<i32>,
     /// Form field kind (for `<input>`, `<button>`, `<textarea>`, `<select>`).
     pub form_field: Option<FormFieldKind>,
+    pub control_text_indent: i32,
     /// Placeholder text for form text inputs.
     pub form_placeholder: Option<String>,
     /// True when this text-like input originated from `<input type="search">`.
@@ -579,6 +580,7 @@ impl LayoutBox {
             image_width: None,
             image_height: None,
             form_field: None,
+            control_text_indent: 0,
             form_placeholder: None,
             form_is_search: false,
             form_value: None,
