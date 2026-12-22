@@ -226,3 +226,87 @@ void dispatch_unwind(Saved *s) {
     if (ip)
         s->ret = ip;
 }
+
+// MSVC x86 SEH3. The registration starts at EBP-16. The word immediately
+// below it is the compiler's GetExceptionInformation() slot. Filter and
+// cleanup funclets address locals through the original function's EBP.
+typedef struct {
+    int parent;
+    int (__cdecl *filter)(Pointers *);
+    void (__cdecl *body)(void);
+} Seh3Scope;
+typedef struct {
+    Frame registration;
+    const Seh3Scope *table;
+    int level;
+    u32 saved_ebp;
+} Seh3Frame;
+_Static_assert(offsetof(Seh3Frame, saved_ebp) == 16 && sizeof(Seh3Scope) == 12, "SEH3 ABI");
+extern u32 __stdcall RtlUnwind(void *, void *, void *, u32);
+
+// A compiler funclet is allowed to use the containing function's saved
+// registers. Protect the dispatcher's registers on the returning paths.
+static __declspec(naked) int __cdecl seh3_call(u32 entry, u32 base, Pointers *info) {
+    __asm__ volatile(
+        "pushl %ebp; pushl %ebx; pushl %esi; pushl %edi\n"
+        "movl 24(%esp), %ebp\n"
+        "pushl 28(%esp)\n"
+        "call *24(%esp)\n"
+        "addl $4, %esp\n"
+        "popl %edi; popl %esi; popl %ebx; popl %ebp; retl");
+}
+
+static const Seh3Scope *seh3_scope(Seh3Frame *frame, int level) {
+    // Each enclosing scope precedes its children. Reject cycles instead
+    // of looping indefinitely in a damaged registration.
+    if (!frame->table || level < 0 ||
+        (u32)level >= (UINT32_MAX - U(frame->table)) / sizeof(Seh3Scope))
+        ExitProcess(0xc0000029);
+    const Seh3Scope *s = &frame->table[level];
+    if (s->parent < -1 || s->parent >= level || !s->body)
+        ExitProcess(0xc0000029);
+    return s;
+}
+
+static void seh3_unwind(Seh3Frame *frame, int stop) {
+    while (frame->level != stop) {
+        const Seh3Scope *s = seh3_scope(frame, frame->level);
+        // Advance before entering __finally so a second exception cannot
+        // run the same cleanup again.
+        frame->level = s->parent;
+        if (!s->filter)
+            seh3_call(U(s->body), U(&frame->saved_ebp), NULL);
+    }
+}
+
+CRT int __cdecl _except_handler3(Record *record, Frame *registration, Context *context, void *dispatcher) {
+    __asm__ volatile("cld" : : : "cc");
+    (void)dispatcher;
+    Seh3Frame *frame = (Seh3Frame *)registration;
+    if (record->flags & (2 | 4)) {
+        seh3_unwind(frame, -1);
+        return 1;
+    }
+    Pointers info = {record, context};
+    DWORD(U(frame) - 4) = U(&info);
+    for (int level = frame->level; level != -1;) {
+        const Seh3Scope *s = seh3_scope(frame, level);
+        if (s->filter) {
+            int result = seh3_call(U(s->filter), U(&frame->saved_ebp), &info);
+            if (result == -1)
+                return 0; // ExceptionContinueExecution
+            if (result == 1) {
+                // Use a separate unwind record to preserve the original
+                // exception seen by the catch block.
+                RtlUnwind(frame, NULL, NULL, 0);
+                seh3_unwind(frame, level);
+                frame->level = s->parent;
+                seh3_call(U(s->body), U(&frame->saved_ebp), NULL);
+                // __except transfers control into its enclosing function.
+                ExitProcess(0xc0000026);
+            }
+        }
+        level = s->parent;
+    }
+    return 1; // ExceptionContinueSearch
+}
