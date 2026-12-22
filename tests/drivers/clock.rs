@@ -10,7 +10,7 @@ macro_rules! serial_verbose_println {
     ($($t:tt)*) => {{ let _ = format!($($t)*); }};
 }
 #[path = "../../kernel/src/arch/x86/pit.rs"]
-mod pit;
+pub mod pit;
 mod arch {
     pub mod x86 {
         pub use crate::pit;
