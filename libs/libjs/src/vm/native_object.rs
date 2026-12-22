@@ -173,6 +173,16 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
         }
         JsValue::Function(fn_rc) => {
             let func = fn_rc.borrow();
+            let getter = func.own_props.get(&alloc::format!("__get_{key}")).cloned();
+            let setter = func.own_props.get(&alloc::format!("__set_{key}")).cloned();
+            if getter.is_some() || setter.is_some() {
+                // Class bodies store static accessors without flags; those
+                // are not enumerable but configurable.
+                let mut property = Property::accessor(getter, setter);
+                property.enumerable = function_descriptor_flag(&func, key, "enumerable", false);
+                property.configurable = function_descriptor_flag(&func, key, "configurable", true);
+                return Some(property);
+            }
             if let Some(val) = func.own_props.get(key) {
                 return Some(Property {
                     order: 0,
@@ -784,32 +794,26 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         let existing = existing_property_for_define(&target, &key);
         let prop = if has_get || has_set {
-            let getter = {
-                let v = desc.get("get");
-                if v.is_function() {
-                    Some(v)
+            // Fields the descriptor leaves out keep their current state
+            // (ECMAScript ValidateAndApplyPropertyDescriptor).
+            let accessor = |name: &str, current: Option<JsValue>| {
+                if desc.has_own(name) {
+                    Some(desc.get(name)).filter(|value| value.is_function())
                 } else {
-                    None
+                    current
                 }
             };
-            let setter = {
-                let v = desc.get("set");
-                if v.is_function() {
-                    Some(v)
+            let getter = accessor("get", existing.as_ref().and_then(|p| p.getter.clone()));
+            let setter = accessor("set", existing.as_ref().and_then(|p| p.setter.clone()));
+            let flag = |name: &str, current: Option<bool>| {
+                if desc.has_own(name) {
+                    desc.get(name).to_boolean()
                 } else {
-                    None
+                    current.unwrap_or(false)
                 }
             };
-            let enumerable = if desc.has_own("enumerable") {
-                desc.get("enumerable").to_boolean()
-            } else {
-                false
-            };
-            let configurable = if desc.has_own("configurable") {
-                desc.get("configurable").to_boolean()
-            } else {
-                false
-            };
+            let enumerable = flag("enumerable", existing.as_ref().map(|p| p.enumerable));
+            let configurable = flag("configurable", existing.as_ref().map(|p| p.configurable));
             let mut p = Property::accessor(getter, setter);
             p.enumerable = enumerable;
             p.configurable = configurable;
@@ -902,13 +906,16 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     // Store getter/setter as __get_key / __set_key pattern
                     let mut func = f.borrow_mut();
                     func.own_props.remove(&deleted_builtin_key);
-                    if let Some(ref g) = prop.getter {
-                        func.own_props
-                            .insert(alloc::format!("__get_{}", key), g.clone());
-                    }
-                    if let Some(ref s) = prop.setter {
-                        func.own_props
-                            .insert(alloc::format!("__set_{}", key), s.clone());
+                    for (prefix, accessor) in [("__get_", &prop.getter), ("__set_", &prop.setter)] {
+                        let slot = alloc::format!("{prefix}{key}");
+                        match accessor {
+                            Some(accessor) => {
+                                func.own_props.insert(slot, accessor.clone());
+                            }
+                            None => {
+                                func.own_props.remove(&slot);
+                            }
+                        }
                     }
                     func.own_props.insert(
                         function_desc_flag_key(&key, "enumerable"),

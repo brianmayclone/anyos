@@ -111,3 +111,29 @@ fn large_functions_resolve_shadowed_names_and_constants() {
     );
     check(&code, "in,s,in59,outer,3,outer3,9,3,v3,3,true,-Infinity");
 }
+
+#[test]
+fn redefining_an_accessor_keeps_unspecified_fields() {
+    let mut engine = libjs::JsEngine::new();
+    let value = engine.eval(
+        r#"(function() {
+            function K() {}
+            function flags(o, k) {
+                var d = Object.getOwnPropertyDescriptor(o, k);
+                return [typeof d.get, typeof d.set, d.enumerable, d.configurable].join();
+            }
+            [K.prototype, K].forEach(function(o) {
+                Object.defineProperties(o, {a: {configurable: true, enumerable: true, get: function() { return 7; }}});
+                Object.defineProperties(o, {a: {set: function(v) {}}});
+            });
+            var out = [new K().a, flags(K.prototype, 'a'), K.a, flags(K, 'a')];
+            Object.defineProperty(K, 'a', {get: undefined});
+            out.push(K.a, flags(K, 'a'));
+            return out.join('|');
+        })()"#,
+    );
+    assert_eq!(
+        value.to_js_string(),
+        "7|function,function,true,true|7|function,function,true,true||undefined,function,true,true"
+    );
+}

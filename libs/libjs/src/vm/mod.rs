@@ -5591,6 +5591,12 @@ impl Vm {
                 alloc::format!("{}@{}", frame.chunk.name.as_deref().unwrap_or("<script>"), frame.ip)
             }).collect::<Vec<_>>().join(" <- ");
             eprintln!("[libjs] exception {} [{callers}]", self.describe_exception(&val));
+            if std::env::var_os("LIBJS_TRACE_EXCEPTIONS").is_some_and(|mode| mode == "code") {
+                for frame in self.frames.iter().rev().take(6) {
+                    let text = frame.chunk.source.text().unwrap_or("");
+                    eprintln!("    {}", text.chars().take(400).collect::<String>().replace('\n', " "));
+                }
+            }
         }
         // Log boolean/null/number exceptions — unusual and likely a bug indicator
         if matches!(&val, JsValue::Bool(_) | JsValue::Null) {
