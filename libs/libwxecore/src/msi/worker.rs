@@ -311,6 +311,11 @@ fn run_early(
         // Strict planning will still reject any unhandled terminal DLL.
         return Ok(());
     }
+    let cost = super::schedule::cost_prefix(db, actions.last().unwrap(), |code| {
+        Some(!install || cached(drive, code).ok()?.is_none())
+    })
+    .ok_or(BAD_PACKAGE)?;
+    options.cost_action = cost.last().map(|name| String::from(*name));
     options.immediate = true;
     if !install {
         return Ok(());
@@ -326,7 +331,7 @@ fn run_early(
     let mut changes = super::options::Options::default();
     let names = super::schedule::terminal(db).ok_or(BAD_PACKAGE)?;
     terminal.0 = names.map(|name| name.map(String::from));
-    for name in actions {
+    for name in actions.into_iter().chain(cost) {
         changes = immediate_call(name, &initial)?;
         initial.clear();
     }

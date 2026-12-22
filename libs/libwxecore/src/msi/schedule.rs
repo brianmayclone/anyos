@@ -96,6 +96,161 @@ fn validate_dll(db: &Streams, pool: &[&str], table: &[u8], count: usize, row: us
     Some(())
 }
 
+// MsiDoActionW dispatches these built-ins before consulting CustomAction.
+fn builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "ResolveSource"
+            | "CostInitialize"
+            | "FileCost"
+            | "CostFinalize"
+            | "AppSearch"
+            | "LaunchConditions"
+            | "FindRelatedProducts"
+            | "MigrateFeatureStates"
+            | "IsolateComponents"
+            | "ValidateProductID"
+    )
+}
+
+fn product_code<'a>(db: &Streams, pool: &[&'a str]) -> Option<&'a str> {
+    let table = db.get("!Property")?;
+    let rows = table.len() / 4;
+    if table.len() != 4 * rows {
+        return None;
+    }
+    let mut code = None;
+    for row in 0..rows {
+        if *pool.get(word(table, 2 * row)?)? == "ProductCode" {
+            let value = *pool.get(word(table, 2 * (rows + row))?)?;
+            if !super::product_code(value) || code.replace(value).is_some() {
+                return None;
+            }
+        }
+    }
+    code
+}
+
+// Cost the live session only when the package actually needs its resolved
+// directory for an ARP property. Never replay a DLL action while bridging
+// from the early sequence to CostFinalize.
+pub(super) fn cost_prefix<'a>(
+    db: &'a Streams,
+    last_early: &str,
+    fresh: impl FnOnce(&str) -> Option<bool>,
+) -> Option<Vec<&'a str>> {
+    let Some(table) = db.get("!CustomAction") else {
+        return Some(Vec::new());
+    };
+    let pool = strings(db)?;
+    let actions = index(db, &pool, table)?;
+    let count = actions.len();
+    let field = |row, col| pool.get(word(table, 2 * (col * count + row))?).copied();
+    let steps = ordered_steps(db, &pool)?;
+    let at = |name| steps.iter().position(|s| s.order > 0 && s.name == name);
+    let mut target = None;
+    for (i, step) in steps.iter().enumerate() {
+        let Some(&(51, extra, row)) = actions.get(step.name) else {
+            continue;
+        };
+        if step.order <= 0 || field(row, 2)? != "ARPINSTALLLOCATION" {
+            continue;
+        }
+        let (Some(cost), Some(init)) = (at("CostFinalize"), at("InstallInitialize")) else {
+            return Some(Vec::new());
+        };
+        if i <= cost || i >= init {
+            continue;
+        }
+        if extra != 0
+            || !step.condition.trim().eq_ignore_ascii_case("Not Installed")
+            || target.replace(i).is_some()
+            || builtin(step.name)
+        {
+            return None;
+        }
+        let dir = field(row, 3)?.strip_prefix('[')?.strip_suffix(']')?;
+        let dirs = db.get("!Directory")?;
+        let rows = dirs.len() / 6;
+        if !identifier(dir) || rows > 4096 || rows * 6 != dirs.len() {
+            return None;
+        }
+        let mut found = false;
+        for r in 0..rows {
+            if *pool.get(word(dirs, 2 * r)?)? == dir {
+                if found {
+                    return None;
+                }
+                found = true;
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    let Some(end) = target else {
+        return Some(Vec::new());
+    };
+    if !fresh(product_code(db, &pool)?)? {
+        return None;
+    }
+    let start = at(last_early)?;
+    if start >= end
+        || !matches!(actions.get(last_early), Some((1 | 193 | 257, 0, _)))
+        || steps[..=end + 1]
+            .windows(2)
+            .any(|p| p[0].order > 0 && p[0].order == p[1].order)
+    {
+        return None;
+    }
+    let empty = |key: &str| db.get(key).is_none_or(|t| t.is_empty());
+    let mut plan = Vec::new();
+    let mut phase = 0;
+    for step in &steps[start + 1..end] {
+        if actions.contains_key(step.name) {
+            return None;
+        }
+        let cond = step.condition.trim();
+        let always = cond.is_empty() || cond == "1";
+        match step.name {
+            "AppSearch" | "ValidateProductID" if always && phase == 0 => (),
+            "LaunchConditions"
+                if phase == 0 && (always || cond.eq_ignore_ascii_case("Not Installed")) =>
+            {
+                ()
+            }
+            "FindRelatedProducts"
+                if phase == 0
+                    && empty("!Upgrade")
+                    && (always || cond.eq_ignore_ascii_case("NOT ISSETUPDRIVEN")) =>
+            {
+                continue
+            }
+            "CCPSearch" if phase == 0 && empty("!CCPSearch") && (always || cond == "CCP_TEST") => {
+                continue
+            }
+            "RMCCPSearch"
+                if phase == 0
+                    && empty("!CCPSearch")
+                    && (always || cond.eq_ignore_ascii_case("Not CCP_SUCCESS And CCP_TEST")) =>
+            {
+                continue
+            }
+            "CostInitialize" if always && phase == 0 => phase = 1,
+            "FileCost" if always && phase == 1 => phase = 2,
+            "IsolateComponents" if always && phase == 2 && empty("!IsolatedComponent") => (),
+            "CostFinalize" if always && phase == 2 => phase = 3,
+            _ => return None,
+        }
+        plan.push(step.name);
+    }
+    if phase != 3 {
+        return None;
+    }
+    plan.push(steps[end].name);
+    Some(plan)
+}
+
 // A terminal callback belongs to one outcome, never to the ordinary
 // prefix or deferred script. The PE host selects that outcome on exit.
 pub(super) fn terminal(db: &Streams) -> Option<[Option<&str>; 4]> {
@@ -119,20 +274,7 @@ pub(super) fn terminals<'a>(
         if !(-4..=-1).contains(&step.order) || !step.condition.is_empty() {
             return None;
         }
-        // MsiDoActionW dispatches these built-ins before consulting CustomAction.
-        if matches!(
-            step.name,
-            "ResolveSource"
-                | "CostInitialize"
-                | "FileCost"
-                | "CostFinalize"
-                | "AppSearch"
-                | "LaunchConditions"
-                | "FindRelatedProducts"
-                | "MigrateFeatureStates"
-                | "IsolateComponents"
-                | "ValidateProductID"
-        ) {
+        if builtin(step.name) {
             return None;
         }
         let slot = &mut result[(-step.order - 1) as usize];
@@ -193,21 +335,7 @@ pub(super) fn early_for(
             "" | "1" => (),
             condition if condition.eq_ignore_ascii_case("Not Installed") => {
                 if let Some(check) = is_new.take() {
-                    let table = db.get("!Property")?;
-                    let rows = table.len() / 4;
-                    if table.len() != 4 * rows {
-                        return None;
-                    }
-                    let mut code = None;
-                    for row in 0..rows {
-                        if *pool.get(word(table, 2 * row)?)? == "ProductCode" {
-                            let value = *pool.get(word(table, 2 * (rows + row))?)?;
-                            if !super::product_code(value) || code.replace(value).is_some() {
-                                return None;
-                            }
-                        }
-                    }
-                    if !check(code?)? {
+                    if !check(product_code(db, &pool)?)? {
                         return None;
                     }
                 }
@@ -332,6 +460,106 @@ mod tests {
         let prefix = early_for(&db, |_| Some(true)).unwrap();
         assert!(prefix.contains(&"ISMsiServerStartup"));
         assert!(!prefix.iter().any(|a| a.starts_with("ISCleanUp")));
+        assert_eq!(
+            cost_prefix(&db, prefix.last().unwrap(), |_| Some(true)).unwrap(),
+            [
+                "AppSearch",
+                "LaunchConditions",
+                "ValidateProductID",
+                "CostInitialize",
+                "FileCost",
+                "IsolateComponents",
+                "CostFinalize",
+                "SetARPINSTALLLOCATION",
+            ]
+        );
+        assert!(cost_prefix(&db, prefix.last().unwrap(), |_| Some(false)).is_none());
+    }
+
+    #[test]
+    fn cost_prefix_preserves_the_live_sequence_boundary() {
+        let mut db = Streams::new();
+        let mut pool = vec![0; 4];
+        let mut data = Vec::new();
+        let code = "{11111111-2222-3333-4444-555555555555}";
+        for s in [
+            "Start",
+            "FindRelatedProducts",
+            "CCPSearch",
+            "CostInitialize",
+            "FileCost",
+            "IsolateComponents",
+            "CostFinalize",
+            "SetLocation",
+            "InstallInitialize",
+            "ARPINSTALLLOCATION",
+            "[Folder]",
+            "Folder",
+            "Not Installed",
+            "ProductCode",
+            code,
+            "Other",
+        ] {
+            pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
+            pool.extend_from_slice(&1u16.to_le_bytes());
+            data.extend_from_slice(s.as_bytes());
+        }
+        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
+        db.insert("!_StringPool".into(), pool);
+        db.insert("!_StringData".into(), data);
+        db.insert("!Property".into(), words(&[14, 15]));
+        db.insert("!Directory".into(), words(&[12, 0, 12]));
+        db.insert(
+            "!CustomAction".into(),
+            words(&[1, 8, 0x8001, 0x8033, 1, 10, 1, 11, 0, 0, 0, 0]),
+        );
+        db.insert(
+            "!InstallExecuteSequence".into(),
+            words(&[
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0x8001, 0x8002, 0x8003,
+                0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8009,
+            ]),
+        );
+        let fresh = |id: &str| Some(id == code);
+        assert_eq!(
+            cost_prefix(&db, "Start", fresh).unwrap(),
+            [
+                "CostInitialize",
+                "FileCost",
+                "IsolateComponents",
+                "CostFinalize",
+                "SetLocation"
+            ]
+        );
+        assert!(cost_prefix(&db, "Start", |_| None).is_none());
+        assert!(cost_prefix(&db, "Start", |_| Some(false)).is_none());
+        assert!(cost_prefix(&db, "Other", fresh).is_none());
+        for table in ["!Upgrade", "!CCPSearch", "!IsolatedComponent"] {
+            let mut bad = db.clone();
+            bad.insert(table.into(), vec![1]);
+            assert!(cost_prefix(&bad, "Start", fresh).is_none(), "{table}");
+        }
+        for (table, offset, value) in [
+            ("!InstallExecuteSequence", 16, 0),      // missing fresh condition
+            ("!InstallExecuteSequence", 4, 16),      // unknown predecessor
+            ("!InstallExecuteSequence", 26, 0x8008), // tie at end
+            ("!InstallExecuteSequence", 21, 0x8006), // ambiguous cost order
+            ("!Directory", 0, 16),                   // missing directory
+            ("!CustomAction", 7, 12),                // literal instead of [key]
+            ("!CustomAction", 10, 1),                // extended action type
+            ("!Property", 1, 16),                    // invalid product code
+        ] {
+            let mut bad = db.clone();
+            bad.get_mut(table).unwrap()[2 * offset..2 * offset + 2]
+                .copy_from_slice(&(value as u16).to_le_bytes());
+            assert!(
+                cost_prefix(&bad, "Start", fresh).is_none(),
+                "{table} {offset}"
+            );
+        }
+        db.remove("!Property");
+        db.get_mut("!CustomAction").unwrap()[10] = 16;
+        assert!(cost_prefix(&db, "Start", |_| panic!()).unwrap().is_empty());
     }
 
     #[test]

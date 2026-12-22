@@ -761,6 +761,12 @@ fn plan_with<T: Content>(
             continue;
         }
         let custom_action = preview.handled_actions.contains(&step.name);
+        // The live cost prefix has already checked these discovery rows.
+        // Preflight rejects nonempty upgrade, CCP and isolation tables.
+        if options.cost_action.is_some() && !finalized && !custom_action && matches!(step.name,
+            "LaunchConditions" | "FindRelatedProducts" | "CCPSearch" | "RMCCPSearch" | "IsolateComponents") {
+            continue;
+        }
         // The preflight table allowlist excludes nonempty SelfReg and
         // all other unsupported data tables. Costing verifies InstallFiles
         // and ResolveSource conditions. The private assembly index follows
@@ -834,6 +840,7 @@ fn plan_with<T: Content>(
         let mut replay = options::Options::default();
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
+        replay.cost_action = options.cost_action.clone();
         replay.registry = options.registry;
         replay.deferred = options.deferred;
         replay.replay = true;

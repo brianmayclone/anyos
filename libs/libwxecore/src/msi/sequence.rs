@@ -703,9 +703,10 @@ fn cost_for_user<'a>(
     if strict {
         super::resources::inactive(db, &pool, &owners)?;
     }
-    if custom
-        .values()
-        .any(|(ty, _, _)| *ty == 35 || ((!strict || options.deferred) && ty & 1024 != 0))
+    if options.cost_action.is_some()
+        || custom
+            .values()
+            .any(|(ty, _, _)| *ty == 35 || ((!strict || options.deferred) && ty & 1024 != 0))
     {
         let states = owners
             .iter()
@@ -810,6 +811,36 @@ fn cost_for_user<'a>(
                 }
                 result.handled_actions.push(step.name);
             } else if ty == 51 {
+                // The live host has already resolved this property against
+                // the Directory table. Cross-check it with the file planner.
+                if strict && options.cost_action.as_deref() == Some(step.name) {
+                    if key != "ARPINSTALLLOCATION" || !options.immediate {
+                        return None;
+                    }
+                    if !options.replay {
+                        let id = value.strip_prefix('[')?.strip_suffix(']')?;
+                        let dirs = db.get("!Directory")?;
+                        let n = dirs.len() / 6;
+                        let mut tree = BTreeMap::new();
+                        for i in 0..n {
+                            let field =
+                                |col: usize| pool.get(word(dirs, 2 * (col * n + i))?).copied();
+                            if tree.insert(field(0)?, (field(1)?, field(2)?)).is_some() {
+                                return None;
+                            }
+                        }
+                        let path = super::drive_dir(&tree, &result.aliases, id)?;
+                        let mut expected = alloc::format!("C:\\{}", path.replace('/', "\\"));
+                        if !expected.ends_with('\\') {
+                            expected.push('\\');
+                        }
+                        if options.get(key)? != expected {
+                            return None;
+                        }
+                    }
+                    result.handled_actions.push(step.name);
+                    continue;
+                }
                 if strict {
                     // After CostFinalize, allow only data for a later DLL
                     // action or a condition proven inactive. An unresolved
