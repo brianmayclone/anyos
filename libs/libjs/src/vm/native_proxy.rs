@@ -70,10 +70,11 @@ pub fn proxy_target(proxy: &JsValue) -> Option<JsValue> {
 // Proxy constructor
 // ═══════════════════════════════════════════════════════════
 
-pub fn ctor_proxy(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn ctor_proxy(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     let handler = args.get(1).cloned().unwrap_or(JsValue::Undefined);
 
+    vm.proxies = true;
     let mut obj = JsObject::new();
     obj.internal_tag = Some(String::from(PROXY_TAG));
     obj.set_hidden(String::from("__target"), target);
@@ -106,42 +107,37 @@ fn proxy_revoke(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 /// `handler.get(target, property, receiver)` trap.
 pub fn proxy_get(vm: &mut Vm, proxy: &JsValue, key: &str) -> Option<JsValue> {
+    proxy_get_for(vm, proxy, key, proxy)
+}
+
+/// `[[Get]]` reached with another receiver, as from an inheriting object.
+pub fn proxy_get_for(vm: &mut Vm, proxy: &JsValue, key: &str, receiver: &JsValue) -> Option<JsValue> {
     let (target, handler) = get_target_handler(proxy)?;
-    match invoke_trap(
-        vm,
-        &handler,
-        "get",
-        &[
-            target.clone(),
-            JsValue::String(String::from(key)),
-            proxy.clone(),
-        ],
-    ) {
+    let args = [target.clone(), JsValue::String(String::from(key)), receiver.clone()];
+    match invoke_trap(vm, &handler, "get", &args) {
         Ok(Some(val)) => Some(val),
-        Ok(None) => Some(vm.get_property_invoking_getter(&target, key)),
+        Ok(None) => Some(vm.get_for_receiver(&target, key, receiver)),
         Err(()) => None,
     }
 }
 
 /// `handler.set(target, property, value, receiver)` trap. Returns true if set succeeded.
 pub fn proxy_set(vm: &mut Vm, proxy: &JsValue, key: &str, value: &JsValue) -> Option<bool> {
+    proxy_set_for(vm, proxy, key, value, proxy)
+}
+
+pub fn proxy_set_for(
+    vm: &mut Vm,
+    proxy: &JsValue,
+    key: &str,
+    value: &JsValue,
+    receiver: &JsValue,
+) -> Option<bool> {
     let (target, handler) = get_target_handler(proxy)?;
-    match invoke_trap(
-        vm,
-        &handler,
-        "set",
-        &[
-            target.clone(),
-            JsValue::String(String::from(key)),
-            value.clone(),
-            proxy.clone(),
-        ],
-    ) {
+    let args = [target.clone(), JsValue::String(String::from(key)), value.clone(), receiver.clone()];
+    match invoke_trap(vm, &handler, "set", &args) {
         Ok(Some(result)) => Some(result.to_boolean()),
-        Ok(None) => {
-            target.set_property(String::from(key), value.clone());
-            Some(true)
-        }
+        Ok(None) => vm.set_for_receiver(&target, key, value, receiver),
         Err(()) => None,
     }
 }
@@ -149,20 +145,9 @@ pub fn proxy_set(vm: &mut Vm, proxy: &JsValue, key: &str, value: &JsValue) -> Op
 /// `handler.has(target, property)` trap.
 pub fn proxy_has(vm: &mut Vm, proxy: &JsValue, key: &str) -> Option<bool> {
     let (target, handler) = get_target_handler(proxy)?;
-    match invoke_trap(
-        vm,
-        &handler,
-        "has",
-        &[target.clone(), JsValue::String(String::from(key))],
-    ) {
+    match invoke_trap(vm, &handler, "has", &[target.clone(), JsValue::String(String::from(key))]) {
         Ok(Some(result)) => Some(result.to_boolean()),
-        Ok(None) => {
-            if let JsValue::Object(t) = &target {
-                Some(t.borrow().has(key))
-            } else {
-                Some(false)
-            }
-        }
+        Ok(None) => vm.has_property(&target, key),
         Err(()) => None,
     }
 }
@@ -211,15 +196,7 @@ pub fn proxy_get_prototype_of(vm: &mut Vm, proxy: &JsValue) -> Option<JsValue> {
     match invoke_trap(vm, &handler, "getPrototypeOf", &[target.clone()]) {
         Ok(Some(val)) => Some(val),
         Ok(None) => {
-            if let JsValue::Object(t) = &target {
-                let o = t.borrow();
-                Some(match &o.prototype {
-                    Some(p) => JsValue::Object(p.clone()),
-                    None => JsValue::Null,
-                })
-            } else {
-                Some(JsValue::Null)
-            }
+            Some(native_object::object_get_prototype_of(vm, &[target]))
         }
         Err(()) => None,
     }
@@ -342,14 +319,19 @@ pub fn proxy_apply(
 }
 
 /// `handler.construct(target, argumentsList, newTarget)` trap.
-pub fn proxy_construct(vm: &mut Vm, proxy: &JsValue, args: &[JsValue]) -> Option<JsValue> {
+pub fn proxy_construct(
+    vm: &mut Vm,
+    proxy: &JsValue,
+    args: &[JsValue],
+    new_target: &JsValue,
+) -> Option<JsValue> {
     let (target, handler) = get_target_handler(proxy)?;
     let args_array = JsValue::new_array(args.to_vec());
     match invoke_trap(
         vm,
         &handler,
         "construct",
-        &[target.clone(), args_array, proxy.clone()],
+        &[target.clone(), args_array, new_target.clone()],
     ) {
         Ok(Some(val)) => Some(val),
         Ok(None) => None, // Let normal new() handle it
@@ -445,7 +427,8 @@ pub fn reflect_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(v) => v.to_js_string(),
         None => String::new(),
     };
-    vm.get_property_with_proto(&target, &key)
+    let receiver = args.get(2).unwrap_or(&target).clone();
+    vm.get_for_receiver(&target, &key, &receiver)
 }
 
 pub fn reflect_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -462,8 +445,8 @@ pub fn reflect_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => String::new(),
     };
     let value = args.get(2).cloned().unwrap_or(JsValue::Undefined);
-    target.set_property(key, value);
-    JsValue::Bool(true)
+    let receiver = args.get(3).unwrap_or(&target).clone();
+    JsValue::Bool(vm.set_for_receiver(&target, &key, &value, &receiver).unwrap_or(false))
 }
 
 pub fn reflect_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -479,10 +462,7 @@ pub fn reflect_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(v) => v.to_js_string(),
         None => String::new(),
     };
-    match &target {
-        JsValue::Object(obj) => JsValue::Bool(obj.borrow().has(&key)),
-        _ => JsValue::Bool(false),
-    }
+    JsValue::Bool(vm.has_property(&target, &key).unwrap_or(false))
 }
 
 pub fn reflect_delete_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {

@@ -83,3 +83,19 @@ fn boolean_wrappers_convert_to_their_value() {
     check("const b=Object(true),f=new Boolean(false);[b==true,b==1,b+1,f==0,Object.keys(f).length].join()",
         "true,true,2,true,0");
 }
+
+#[test]
+fn proxies_in_the_prototype_chain_take_over_lookups() {
+    // Component wrappers construct with a Proxy of the element as prototype.
+    check("class G{constructor(){this.a=1;this.b=this.m()}m(){return 'm'}}const el={tag:'t'};function X(){}\
+        X.prototype=new Proxy(el,{get:(t,k)=>k in t?t[k]:G.prototype[k],set(t,k,v){t[k]=v;return true}});\
+        const o=Reflect.construct(G,[],X);[el.a,el.b,Object.keys(o).length,o.tag].join()", "1,m,0,t");
+    check("const l=[],p=new Proxy({},{get(t,k,r){l.push('g'+k+(r===o));return 5},set(t,k,v,r){l.push('s'+k+(r===o));return true},\
+        has(t,k){l.push('h'+k);return true}});const o=Object.create(p);o.x+=1;o[2]=3;'q' in o;l.join()",
+        "gxtrue,sxtrue,s2true,hq");
+    check("const o=Object.create(new Proxy({get q(){return this.w},w:1},{}));o.w=3;o.q+Object.keys(o).join()", "3w");
+    check("class B{constructor(){this.n=new.target.name}m(){return 1}}const P=new Proxy(B,{});class C extends P{}\
+        const c=new C;[c.n,c.m(),c instanceof B].join()", "C,1,true");
+    check("const l=[];const p=new Proxy({a:1},{deleteProperty(t,k){l.push(k);return delete t[k]}});delete p.a;l.join()+('a' in p)",
+        "afalse");
+}

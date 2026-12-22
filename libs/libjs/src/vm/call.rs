@@ -391,7 +391,7 @@ impl Vm {
                     if obj_rc.borrow().internal_tag.as_deref()
                         == Some(super::native_proxy::PROXY_TAG) =>
                 {
-                    if let Some(result) = super::native_proxy::proxy_construct(self, &ctor, args) {
+                    if let Some(result) = super::native_proxy::proxy_construct(self, &ctor, args, new_target) {
                         self.stack.push(result);
                         return true;
                     }
@@ -1312,6 +1312,19 @@ impl Vm {
                             new_target,
                         };
                         self.frames.push(frame);
+                    }
+                }
+            }
+            ref proxy if super::native_proxy::is_proxy(proxy) => {
+                if let Some(result) = self.construct_value(proxy, &args, &new_target) {
+                    if let Some(frame) = self.frames.last_mut() {
+                        frame.this_val = result.clone();
+                    }
+                    self.current_this = result.clone();
+                    self.stack.push(result);
+                } else if let Some(exc) = self.pending_exception.take().or_else(|| self.last_exception.take()) {
+                    if !self.handle_exception(exc) {
+                        self.stack.push(JsValue::Undefined);
                     }
                 }
             }

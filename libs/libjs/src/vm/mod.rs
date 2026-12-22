@@ -229,6 +229,8 @@ pub struct Vm {
     pub console_output: Vec<String>,
     pub engine_log: Vec<String>,
     pub object_proto: Rc<RefCell<JsObject>>,
+    /// A script has created a Proxy, so prototype chains may contain one.
+    pub(crate) proxies: bool,
     pub array_proto: Rc<RefCell<JsObject>>,
     /// Indexed array access may omit prototype lookup only while both
     /// built-in prototypes still have their original property layouts.
@@ -311,12 +313,13 @@ impl Vm {
     /// propagates at the assignment site.
     fn proxy_assignment_error(
         &mut self,
-        receiver: &JsValue,
+        proxy: &JsValue,
         key: &str,
         value: &JsValue,
+        receiver: &JsValue,
         strict: bool,
     ) -> Option<JsValue> {
-        let written = native_proxy::proxy_set(self, receiver, key, value);
+        let written = native_proxy::proxy_set_for(self, proxy, key, value, receiver);
         if let Some(error) = self.pending_exception.take() {
             return Some(error);
         }
@@ -371,6 +374,7 @@ impl Vm {
             engine_log: Vec::new(),
             joining_arrays: Vec::new(),
             object_proto: Rc::new(RefCell::new(JsObject::new())),
+            proxies: false,
             array_proto: Rc::new(RefCell::new(JsObject::new())),
             initial_array_shapes: (0, 0),
             string_proto: Rc::new(RefCell::new(JsObject::new())),
@@ -2576,6 +2580,10 @@ impl Vm {
                             let val = native_proxy::proxy_get(self, &obj, &key_str)
                                 .unwrap_or(JsValue::Undefined);
                             self.stack.push(val);
+                        } else if let Some(proxy) = self.inherited_proxy(&obj, &key_str) {
+                            let val = native_proxy::proxy_get_for(self, &proxy, &key_str, &obj)
+                                .unwrap_or(JsValue::Undefined);
+                            self.stack.push(val);
                         } else if let Some(getter) = self.find_getter(&obj, &key_str) {
                             let previous_property_name =
                                 core::mem::replace(&mut self.current_property_name, key_str);
@@ -2704,9 +2712,12 @@ impl Vm {
                                 }
                             }
                         }
-                    } else if native_proxy::is_proxy(&obj) {
+                    } else if let Some(proxy) = native_proxy::is_proxy(&obj)
+                        .then(|| obj.clone())
+                        .or_else(|| self.inherited_proxy(&obj, &key_str))
+                    {
                         let strict = self.frames[frame_idx].chunk.strict;
-                        if let Some(exc) = self.proxy_assignment_error(&obj, &key_str, &val, strict) {
+                        if let Some(exc) = self.proxy_assignment_error(&proxy, &key_str, &val, &obj, strict) {
                             if !self.handle_exception(exc) { return JsValue::Undefined; }
                             continue;
                         }
@@ -2966,6 +2977,10 @@ impl Vm {
                                 }
                             }
                         }
+                    } else if let Some(proxy) = self.inherited_proxy(&obj, &name) {
+                        let val = native_proxy::proxy_get_for(self, &proxy, &name, &obj)
+                            .unwrap_or(JsValue::Undefined);
+                        self.stack.push(val);
                     } else if let JsValue::Object(ref o) = obj {
                         if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
                             let val = native_proxy::proxy_get(self, &obj, &name)
@@ -3201,9 +3216,12 @@ impl Vm {
                                 }
                             }
                         }
-                    } else if native_proxy::is_proxy(&obj) {
+                    } else if let Some(proxy) = native_proxy::is_proxy(&obj)
+                        .then(|| obj.clone())
+                        .or_else(|| self.inherited_proxy(&obj, &name))
+                    {
                         let strict = self.frames[frame_idx].chunk.strict;
-                        if let Some(exc) = self.proxy_assignment_error(&obj, &name, &val, strict) {
+                        if let Some(exc) = self.proxy_assignment_error(&proxy, &name, &val, &obj, strict) {
                             if !self.handle_exception(exc) { return JsValue::Undefined; }
                             continue;
                         }
@@ -3309,7 +3327,8 @@ impl Vm {
                     // ES2023 §15.7.11 ClassDefinitionEvaluation:
                     // SuperClass must be null or a constructable function.
                     if !matches!(super_val, JsValue::Null) {
-                        let is_ctor = matches!(super_val, JsValue::Function(_));
+                        let is_ctor = matches!(super_val, JsValue::Function(_))
+                            || self.is_constructable_value(&super_val);
                         if !is_ctor {
                             let exc = self.make_type_error(
                                 "Class extends value is not a constructor or null",
@@ -3340,7 +3359,7 @@ impl Vm {
                         // A subclass inherits both instance properties through
                         // its prototype and static members through the constructor.
                         let mut ctor = ctor_fn.borrow_mut();
-                        if super_val.is_function() {
+                        if !super_val.is_null() {
                             ctor.object_proto = Some(super_val.clone());
                         }
                         ctor.super_class = Some(super_val);
@@ -3378,7 +3397,18 @@ impl Vm {
                     let Some(key_str) = self.coerce_property_key(key) else {
                         return JsValue::Undefined;
                     };
-                    let success = obj.delete_property(&key_str);
+                    let success = if native_proxy::is_proxy(&obj) {
+                        let deleted = native_proxy::proxy_delete(self, &obj, &key_str);
+                        if let Some(exc) = self.pending_exception.take() {
+                            if !self.handle_exception(exc) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        }
+                        deleted.unwrap_or(false)
+                    } else {
+                        obj.delete_property(&key_str)
+                    };
                     // Strict mode: TypeError when deleting non-configurable property.
                     if !success && self.frames[frame_idx].chunk.strict {
                         let msg = alloc::format!(
@@ -4539,15 +4569,22 @@ impl Vm {
     /// calls the getter and returns its result. Exceptions from getters are propagated
     /// via `pending_exception` / `last_exception`.
     pub fn get_property_invoking_getter(&mut self, obj: &JsValue, key: &str) -> JsValue {
-        if let JsValue::Object(o) = obj {
-            if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
-                return native_proxy::proxy_get(self, obj, key).unwrap_or(JsValue::Undefined);
-            }
+        self.get_for_receiver(obj, key, obj)
+    }
+
+    /// `O.[[Get]](key, receiver)`.
+    pub fn get_for_receiver(&mut self, obj: &JsValue, key: &str, receiver: &JsValue) -> JsValue {
+        if native_proxy::is_proxy(obj) {
+            // A direct access reports the proxy itself to its trap.
+            return native_proxy::proxy_get_for(self, obj, key, receiver).unwrap_or(JsValue::Undefined);
+        }
+        if let Some(proxy) = self.inherited_proxy(obj, key) {
+            return native_proxy::proxy_get_for(self, &proxy, key, receiver).unwrap_or(JsValue::Undefined);
         }
         if let Some(getter) = self.find_getter(obj, key) {
             let previous_property_name =
                 core::mem::replace(&mut self.current_property_name, String::from(key));
-            let result = self.call_value(&getter, &[], obj.clone());
+            let result = self.call_value(&getter, &[], receiver.clone());
             self.current_property_name = previous_property_name;
             // Propagate unhandled exceptions from getter call
             if let Some(exc) = self.last_exception.take() {
@@ -4559,11 +4596,107 @@ impl Vm {
         }
     }
 
+    /// `O.[[Set]](key, value, receiver)`. None leaves an exception pending.
+    pub fn set_for_receiver(
+        &mut self,
+        obj: &JsValue,
+        key: &str,
+        value: &JsValue,
+        receiver: &JsValue,
+    ) -> Option<bool> {
+        if let Some(proxy) = native_proxy::is_proxy(obj)
+            .then(|| obj.clone())
+            .or_else(|| self.inherited_proxy(obj, key))
+        {
+            return native_proxy::proxy_set_for(self, &proxy, key, value, receiver);
+        }
+        if let Some(setter) = self.find_setter(obj, key) {
+            let previous = core::mem::replace(&mut self.current_property_name, String::from(key));
+            self.call_value(&setter, &[value.clone()], receiver.clone());
+            self.current_property_name = previous;
+            if let Some(exc) = self.last_exception.take() {
+                self.pending_exception = Some(exc);
+            }
+            return self.pending_exception.is_none().then_some(true);
+        }
+        if self.assignment_target_rejects_set(obj, key) {
+            return Some(false);
+        }
+        // Integer-indexed objects swallow writes outside their bounds.
+        if let (JsValue::Object(o), Some(index)) = (obj, try_parse_index(key)) {
+            let o = o.borrow();
+            if o.internal_tag.as_deref() == Some(native_typed_array::TYPED_ARRAY_TAG)
+                && native_typed_array::typed_array_get_index(&o, index).is_none_or(|v| v.is_undefined())
+            {
+                return Some(true);
+            }
+        }
+        // The property is created on the receiver. A receiving proxy without
+        // a defineProperty trap stores it on its target.
+        let mut target = receiver.clone();
+        while let Some(next) = native_proxy::proxy_target(&target) {
+            target = next;
+        }
+        if !matches!(target, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+            return Some(false);
+        }
+        target.set_property(String::from(key), value.clone());
+        Some(true)
+    }
+
+    /// The Proxy that takes over a lookup of `key` in the prototype chain,
+    /// unless an object before it owns the key.
+    pub(crate) fn inherited_proxy(&self, obj: &JsValue, key: &str) -> Option<JsValue> {
+        if !self.proxies {
+            return None;
+        }
+        let mut current = obj.clone();
+        for _ in 0..1024 {
+            let next = match &current {
+                JsValue::Object(o) => {
+                    let o = o.borrow();
+                    if o.internal_tag.as_deref() == Some(native_proxy::PROXY_TAG)
+                        || o.properties.contains_key(key)
+                    {
+                        return None;
+                    }
+                    JsValue::Object(o.prototype.clone()?)
+                }
+                JsValue::Array(a) => {
+                    let a = a.borrow();
+                    if key == "length"
+                        || a.properties.contains_key(key)
+                        || try_parse_index(key).is_some_and(|index| a.has(index))
+                    {
+                        return None;
+                    }
+                    native_array::array_effective_proto_value(self, &a)
+                }
+                JsValue::Function(f) => {
+                    let f = f.borrow();
+                    if native_object::function_has_own(&f, key) {
+                        return None;
+                    }
+                    f.object_proto.clone()?
+                }
+                _ => return None,
+            };
+            if native_proxy::is_proxy(&next) {
+                return Some(next);
+            }
+            current = next;
+        }
+        None
+    }
+
     pub fn has_property(&mut self, obj: &JsValue, key: &str) -> Option<bool> {
         if let JsValue::Object(o) = obj {
             if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
                 return native_proxy::proxy_has(self, obj, key);
             }
+        }
+        if let Some(proxy) = self.inherited_proxy(obj, key) {
+            return native_proxy::proxy_has(self, &proxy, key);
         }
         let has = match obj {
             JsValue::Object(o) => {
@@ -4641,6 +4774,17 @@ impl Vm {
             }
         }
 
+        if let Some(proxy) = self.inherited_proxy(obj, key) {
+            return match native_proxy::proxy_set_for(self, &proxy, key, &value, obj) {
+                Some(true) => true,
+                Some(false) => {
+                    let err = self.make_type_error("Cannot assign to property");
+                    self.throw_native(err);
+                    false
+                }
+                None => false,
+            };
+        }
         if let Some(setter) = self.find_setter(obj, key) {
             let previous_property_name =
                 core::mem::replace(&mut self.current_property_name, String::from(key));
