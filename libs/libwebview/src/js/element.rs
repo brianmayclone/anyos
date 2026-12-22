@@ -776,7 +776,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     // unmute playback without removing that attribute.
     if tag_name == "DIALOG" { dialog::install(&mut obj); }
     if matches!(tag_name.as_str(), "VIDEO" | "AUDIO") {
-        obj.set("muted".into(), JsValue::Bool(!read_attribute(vm, node_id, "muted").is_null()));
+        super::media::install_volume(&mut obj, !read_attribute(vm, node_id, "muted").is_null());
     }
     // Additional form properties (HTML §4.10).
     if matches!(tag_name.as_str(), "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON" | "FORM") {
@@ -1151,6 +1151,7 @@ const EVENT_HANDLER_PROPERTIES: &[&str] = &[
     "ontouchstart",
     "ontouchmove",
     "ontouchend",
+    "onvolumechange",
     "onwheel",
 ];
 

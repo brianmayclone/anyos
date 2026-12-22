@@ -30,6 +30,55 @@ pub(super) fn install_states(window: &libjs::value::JsObject) {
     }
 }
 
+pub(super) fn install_volume(element: &mut libjs::value::JsObject, muted: bool) {
+    use libjs::{value::Property, vm::native_fn};
+    for (name, initial) in [("muted", JsValue::Bool(muted)), ("volume", JsValue::Number(1.))] {
+        let mut prop = Property::accessor(
+            Some(native_fn("get media level", volume_get)),
+            Some(native_fn("set media level", volume_set)),
+        );
+        // Retain a data snapshot for native audio gain at the worker boundary.
+        prop.value = initial;
+        element.properties.insert(name.into(), prop);
+    }
+}
+
+fn volume_get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    vm.current_this.get_property(&vm.current_property_name)
+}
+
+fn volume_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = vm.current_property_name.clone();
+    let input = args.first().unwrap_or(&JsValue::Undefined);
+    let next = if name == "muted" {
+        JsValue::Bool(input.to_boolean())
+    } else {
+        let level = input.to_number();
+        if !level.is_finite() {
+            vm.throw_native(vm.make_type_error("Volume must be finite"));
+            return JsValue::Undefined;
+        }
+        if !(0.0..=1.0).contains(&level) {
+            let error = vm.make_range_error("Volume outside [0,1]");
+            error.set_property("name".into(), JsValue::String("IndexSizeError".into()));
+            vm.throw_native(error);
+            return JsValue::Undefined;
+        }
+        JsValue::Number(level)
+    };
+    if !vm.current_this.get_property(&name).strict_eq(&next) {
+        vm.current_this.set_property(name, next);
+        let id = this_node_id(vm);
+        if let Some(bridge) = get_bridge(vm) {
+            let mut queue = bridge.media.borrow_mut();
+            if queue.volume_events.len() < 256 {
+                queue.volume_events.push_back(id);
+            }
+        }
+    }
+    JsValue::Undefined
+}
+
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
@@ -40,6 +89,7 @@ pub(super) struct Queue {
     requests: Vec<(i64, bool)>,
     resets: Vec<i64>,
     seeks: BTreeMap<i64, u64>,
+    pub(super) volume_events: alloc::collections::VecDeque<i64>,
     pending: BTreeMap<i64, Vec<JsValue>>,
 }
 
@@ -51,6 +101,7 @@ impl Queue {
         self.requests.clear();
         self.resets.clear();
         self.seeks.clear();
+        self.volume_events.clear();
         self.pending.clear();
     }
 
@@ -547,6 +598,29 @@ mod tests {
             v.src=u;
         "#.into()]);
         assert_eq!(page.js_console().join(" "), "true,true,true,true");
+    }
+
+    #[test]
+    fn volume_change_is_queued_only_on_real_transitions() {
+        let mut page = WebView::new(300, 180);
+        page.set_html_no_js("<video muted></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from(r#"
+            var v = document.querySelector("video"), count = 0;
+            v.addEventListener("volumechange", () => { count++; });
+            v.muted = true;
+            v.volume = 1;
+            v.muted = false;
+            v.volume -= 0.25;
+            v.volume = 0.75;
+            try { v.volume = 1.1; } catch (e) { console.log(e.name); }
+            console.log("before", count, v.volume, v.muted);
+        "#)]);
+        let mut worker = page.take_js_execution_state().unwrap();
+        worker.run_timers_with_budget(5, 8);
+        page.finish_js_execution_state(worker);
+        page.execute_js(&[String::from("console.log('after',count)")]);
+        assert_eq!(page.js_console().join(" "), "IndexSizeError before 0 0.75 false after 2");
     }
 
     #[test]

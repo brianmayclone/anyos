@@ -3715,9 +3715,9 @@ impl JsRuntime {
         // (focus/blur/scroll/load do not bubble — they have focused-capture semantics.)
         let bubbles = !matches!(
             event_name,
-            "focus" | "blur" | "scroll" | "load" | "unload" | "error" | "mouseenter" | "mouseleave"
+            "focus" | "blur" | "scroll" | "load" | "unload" | "error" | "volumechange" | "mouseenter" | "mouseleave"
         );
-        let cancelable = !matches!(event_name, "scroll" | "load" | "unload");
+        let cancelable = !matches!(event_name, "scroll" | "load" | "unload" | "volumechange");
 
         // A standalone event gets its own execution budget. The preceding
         // script and older events may already have consumed theirs.
@@ -3954,10 +3954,14 @@ impl JsRuntime {
         self.scroll_events.insert(node, (top, left));
     }
 
+    fn has_pending_media_events(&self) -> bool {
+        !self.video_events.is_empty() || !self.media.borrow().volume_events.is_empty()
+    }
+
     pub fn has_pending_js_work(&self) -> bool {
         self.intersections.borrow().dirty || self.xhr_queue().is_some_and(|queue| queue.pending())
             || !self.scroll_events.is_empty()
-            || self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
+            || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
@@ -4130,7 +4134,7 @@ impl JsRuntime {
         // one slot for an already-due timer, while still allowing media
         // callbacks to advance. Untimed idle work does not reserve a slot.
         let reserve_timer = max_callbacks.saturating_sub(fired) > 1
-            && (!self.image_events.is_empty() || !self.video_events.is_empty() || !self.scroll_events.is_empty())
+            && (!self.image_events.is_empty() || self.has_pending_media_events() || !self.scroll_events.is_empty())
             && self.timers.iter().any(|timer| {
                 let elapsed = timer.elapsed_ms.saturating_add(delta_ms);
                 elapsed >= timer.delay_ms && timer.kind.idle_timeout(elapsed) != Some(false)
@@ -4139,6 +4143,15 @@ impl JsRuntime {
         while fired < event_budget {
             let Some(event) = self.video_events.pop_front() else { break };
             self.dispatch_video_update(dom, event);
+            fired += 1;
+        }
+        // Events queued from a listener belong to the next task turn.
+        let volume_count = self.media.borrow().volume_events.len();
+        for _ in 0..volume_count.min(event_budget.saturating_sub(fired)) {
+            let Some(key) = self.media.borrow_mut().volume_events.pop_front() else { break };
+            if let Some(id) = self.resolve_style_node(key).filter(|&id| id < dom.nodes.len()) {
+                self.dispatch_event(dom, id, "volumechange", &EventData::None);
+            }
             fired += 1;
         }
         while fired < event_budget {
@@ -4405,7 +4418,7 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.intersections.borrow().dirty || self.window_load_pending || !self.video_events.is_empty()
+        if self.intersections.borrow().dirty || self.window_load_pending || self.has_pending_media_events()
             || !self.image_events.is_empty() || !self.scroll_events.is_empty() {
             return Some(0);
         }
