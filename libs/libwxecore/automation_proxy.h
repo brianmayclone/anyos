@@ -12,6 +12,7 @@ typedef struct {
     void *slots[WXE_ABI_MAX_SLOTS];
 } AutomationProxy;
 
+enum { LOCAL_CALLBACK = 3 };
 int wxe_pump_activation(void);
 static u32 sta_call(AutomationProxy *, u32, const u32 *);
 static u32 automation_exchange(LocalProxy *p, LocalQuery *req, LocalResult *reply, u32 capacity) {
@@ -29,7 +30,7 @@ static u32 automation_exchange(LocalProxy *p, LocalQuery *req, LocalResult *repl
         // only after the server has actually taken this invocation.
         u32 elapsed = GetTickCount() - start;
         if (elapsed >= limit) {
-            if (limit != 30000 || req->operation != LOCAL_INVOKE ||
+            if (limit != 30000 || (req->operation != LOCAL_INVOKE && req->operation != LOCAL_CALLBACK) ||
                 local_call(17, ticket, 0) != 0)
                 break;
             limit = 30u * 60u * 1000u;
@@ -75,6 +76,13 @@ static u32 API automation_dispatch(AutomationProxy *self, u32 memid, const Guid 
     return NOT_IMPL;
 }
 
+// Single typed callback per invocation. The ordinary wire format continues
+// to require null for interface words. A separate trailer names a broker
+// ticket and parameter index, never an address or a peer-supplied vtable.
+typedef struct { u32 ticket, index; } CallbackRef;
+static u32 offer_callback(AutomationProxy *, u32, u32, Object *, u32 *);
+static void finish_callback(u32);
+
 static __declspec(noinline) u32 automation_call(AutomationProxy *self, u32 slot, const u32 *args) {
     if (!self->root) return sta_call(self, slot, args);
     const WxeMethod *method = wxe_abi_method(&self->shape, slot);
@@ -85,19 +93,39 @@ static __declspec(noinline) u32 automation_call(AutomationProxy *self, u32 slot,
     req->operation = LOCAL_INVOKE;
     req->iid = self->iid;
     u32 length = LOCAL_CAP + 4 - sizeof(*req);
-    u32 hr = wxe_wire_encode_request(method, args, req->payload, &length);
+    CallbackRef ref = {0};
+    u32 values[WXE_ABI_MAX_ARGS];
+    u32 hr = 0;
+    automation_add(self);
+    for (u32 i = 0; i < method->count; ++i) {
+        values[i] = args[i];
+        if (method->args[i].vt != 29 || !args[i]) continue;
+        if (ref.ticket) { hr = NOT_IMPL; goto done; }
+        ref.index = i;
+        hr = offer_callback(self, slot, i, PTR(args[i]), &ref.ticket);
+        if (hr) goto done;
+        values[i] = 0;
+        req->operation = LOCAL_CALLBACK;
+        length -= sizeof ref;
+    }
+    hr = wxe_wire_encode_request(method, values, req->payload, &length);
     if (!hr) {
+        if (ref.ticket) {
+            __builtin_memcpy(req->payload + length, &ref, sizeof ref);
+            length += sizeof ref;
+        }
         req->size = sizeof(*req) - 4 + length;
         LocalResult *reply = (LocalResult *)req;
-        automation_add(self);
         hr = automation_exchange(self->root, req, reply, LOCAL_CAP);
         if (!hr) {
             u32 status;
             hr = wxe_wire_decode_reply(method, reply->payload, reply->size - 4, args, &status);
             if (!hr) hr = status;
         }
-        automation_release(self);
     }
+done:
+    if (ref.ticket) finish_callback(ref.ticket);
+    automation_release(self);
     free(req);
     return hr;
 }
@@ -134,10 +162,11 @@ static void *const automation_entries[64][9] = {AUTOMATION_SLOTS(AUTOMATION_ROW)
 #undef AUTOMATION_ENTRY
 #undef AUTOMATION_SLOTS
 
-static u32 automation_attach(LocalProxy *p, const Guid *iid, LocalResult *reply, void **out) {
+static u32 automation_attach(LocalProxy *p, const Guid *iid, LocalResult *reply, void **out, const WxeInterface *expected) {
     AutomationProxy *self = malloc(sizeof(*self));
     if (!self) return 0x8007000e;
-    if (p->automation || !wxe_abi_lookup(&self->shape, iid, 0) ||
+    if (expected) self->shape = *expected;
+    if (p->automation || (!expected && !wxe_abi_lookup(&self->shape, iid, 0)) ||
         reply->size != 4 + shape_bytes(&self->shape)) goto unsupported;
     const u8 *bytes = (const u8 *)&self->shape;
     for (u32 i = 0; i < reply->size - 4; ++i)
@@ -164,7 +193,7 @@ unsupported:
     return LOCAL_NO_IID;
 }
 
-static u32 proxy_item_query(LocalProxy *p, const Guid *iid, void **out) {
+static u32 proxy_bound_query(LocalProxy *p, const Guid *iid, void **out, const WxeInterface *expected) {
     AutomationProxy *self = p->automation;
     if (self && equal_id(&self->iid, iid)) {
         proxy_add(&p->base);
@@ -176,8 +205,12 @@ static u32 proxy_item_query(LocalProxy *p, const Guid *iid, void **out) {
     if (!reply) return 0x8007000e;
     proxy_add(&p->base);
     u32 hr = automation_exchange(p, &req, reply, 4 + sizeof(WxeInterface));
-    if (!hr) hr = automation_attach(p, iid, reply, out);
+    if (!hr) hr = automation_attach(p, iid, reply, out, expected);
     free(reply);
     if (hr) proxy_release(&p->base);
     return hr;
+}
+
+static u32 proxy_item_query(LocalProxy *p, const Guid *iid, void **out) {
+    return proxy_bound_query(p, iid, out, NULL);
 }

@@ -195,19 +195,48 @@ static u32 rot_query_interface(RotLease held, RotLease *current, const Guid *iid
     reply->size += bytes;
     return 0;
 }
-static u32 rot_invoke(AutomationServer *server, LocalQuery *req, LocalResult *reply) {
+#ifdef _M_IX86
+static RotLease class_clients[MAX_CLASSES];
+#include "automation_callback.h"
+#endif
+static u32 rot_invoke(AutomationServer *server, LocalQuery *req, LocalResult *reply, u32 parent) {
     if (!server || !equal_id(&req->iid, &server->iid)) return LOCAL_NO_IID;
     u32 bytes = req->size + 4 - sizeof(*req);
     if (bytes < 8) return INVALID_ARG;
     const WxeMethod *method = wxe_abi_method(&server->shape, req->payload[0]);
     if (!method) return INVALID_ARG;
     WxeMethod signature = *method;
+#ifdef _M_IX86
+    CallbackRef ref = {0};
+    AutomationProxy *callback = NULL;
+    if (req->operation == LOCAL_CALLBACK) {
+        if (bytes < 8 + sizeof ref) return INVALID_ARG;
+        bytes -= sizeof ref;
+        __builtin_memcpy(&ref, req->payload + bytes, sizeof ref);
+    }
+#else
+    (void)parent;
+#endif
     WxeDecodedArgs args;
     u32 hr = wxe_wire_decode_request(&signature, req->payload, bytes, &args);
     if (hr) return hr;
     Object *obj = server->obj;
     obj->vt->add_ref(obj);
+#ifdef _M_IX86
+    if (req->operation == LOCAL_CALLBACK) {
+        hr = accept_callback(parent, &req->iid, &signature, ref, &callback);
+        if (hr) {
+            obj->vt->release(obj);
+            wxe_wire_free(&args);
+            return hr;
+        }
+        args.args[ref.index] = (uintptr_t)callback;
+    }
+#endif
     u32 status = automation_invoke(obj, &signature, args.args);
+#ifdef _M_IX86
+    if (callback) automation_release(callback);
+#endif
     obj->vt->release(obj);
     bytes = LOCAL_CAP - 4;
     hr = wxe_wire_encode_reply(&signature, &args, status, reply->payload, &bytes);
@@ -235,8 +264,12 @@ static u32 dispatch_automation_request(RotLease held, RotLease *current) {
         reply->status = INVALID_ARG;
         if (req->size == sizeof(LocalQuery)-4 && req->operation == LOCAL_QUERY)
             reply->status = rot_query_interface(held, current, &req->iid, reply);
-        else if (req->size > sizeof(LocalQuery)-4 && req->operation == LOCAL_INVOKE)
-            reply->status = rot_invoke(held.automation, req, reply);
+        else if (req->size > sizeof(LocalQuery)-4 && (req->operation == LOCAL_INVOKE
+#ifdef _M_IX86
+                 || req->operation == LOCAL_CALLBACK
+#endif
+                 ))
+            reply->status = rot_invoke(held.automation, req, reply, held.ticket);
         hr = local_call(15, (uintptr_t)reply, held.ticket);
         free(reply);
     } else hr = 0x8007000e;
@@ -257,7 +290,7 @@ static u32 class_dispatch(Registration *r) {
 
 // Each successful multiple-use activation owns a separate identity and
 // Automation binding. Revoking the factory only stops new activations.
-static RotLease class_clients[MAX_CLASSES];
+
 static u32 class_accept(Registration *r) {
     u32 ticket = local_call(12, r->ticket, 0);
     if (!ticket) return 0;
