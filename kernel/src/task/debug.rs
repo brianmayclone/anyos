@@ -755,7 +755,13 @@ pub fn detach(tid: u32) -> bool {
 
 pub fn pause(tid: u32) -> bool {
     session(tid, |s| {
-        if !s.stop {
+        // While one thread is stepped, the others are stopped already.
+        let mut free = false;
+        for t in s.threads.iter_mut().filter(|t| t.free && !t.stopped) {
+            (t.free, t.step) = (false, false);
+            free = true;
+        }
+        if !s.stop || free {
             s.stop = true;
             s.announce = true;
         }

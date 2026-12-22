@@ -108,8 +108,10 @@ pub(crate) fn waiting_registers(tid: u32) -> Option<crate::task::debug::Regs> {
             ((top - core::mem::size_of::<InterruptFrame>() as u64) as *const InterruptFrame).read(),
         )
     };
-    // SYSCALL leaves the flags in R11, and its entry stores R10 twice.
-    let fast = call.cs == 0x2b && call.r11 == call.rflags && call.rcx == call.r10;
+    // SYSCALL leaves the flags in R11, and its entry stores R10 twice. The
+    // trap flag of a step is gone from the frame by now.
+    let trap = 1 << 8;
+    let fast = call.cs == 0x2b && (call.r11 ^ call.rflags) & !trap == 0 && call.rcx == call.r10;
     let regs = if fast { Regs::from(&call) } else { Regs::from(&interrupt) };
     (regs.cs & 3 == 3 && regs.rip < 1 << 47 && regs.rsp < 1 << 47).then_some(regs)
 }
