@@ -7,11 +7,22 @@ pub mod crypto;
 #[path = "../../libs/stdlib/src/host/fs.rs"]
 mod host;
 mod fs {
-    pub use super::host::{close, lstat, mkdir, open, read, write, O_CREATE, O_WRITE};
+    pub use super::host::{close, lstat, mkdir, open, read, O_CREATE, O_WRITE};
     pub use std::fs::read_dir;
 
     thread_local! {
+        pub static FAIL_WRITES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         pub static FAIL_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    pub fn write(fd: u32, bytes: &[u8]) -> u32 {
+        if FAIL_WRITES.with(|fail| {
+            let n = fail.get();
+            fail.set(n.saturating_sub(1));
+            n != 0
+        }) {
+            return super::host::write(fd, &bytes[..bytes.len() / 2]);
+        }
+        super::host::write(fd, bytes)
     }
     pub fn unlink(path: &str) -> u32 {
         if FAIL_UNLINK.with(|fail| fail.replace(false)) {
@@ -489,5 +500,43 @@ fn staged_cleanup_failure_in_shared_folder_reports_incomplete_rollback() {
     assert!(!root.join(first).exists());
     assert!(!root.join("cache").exists());
     assert_eq!(std::fs::metadata(root.join(second)).unwrap().len(), 32768);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn memory_cleanup_failure_in_shared_folder_reports_incomplete_rollback() {
+    use msi::transaction::{transaction_at, ROLLBACK};
+    let root = std::env::temp_dir().join(format!("msi-partial-memory-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let files = vec![("app.dll".into(), b"payload".to_vec())];
+    fs::FAIL_WRITES.with(|fail| fail.set(1));
+    fs::FAIL_UNLINK.with(|fail| fail.set(true));
+    let result = transaction_at(root.to_str().unwrap(), Some("cache"), &files, &[], false,
+                                |_| true, || panic!("cannot publish"));
+    assert_eq!(result, Err(ROLLBACK));
+    assert_eq!(std::fs::read(root.join("app.dll")).unwrap(), b"pay");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn runtime_replacement_distinguishes_restored_from_missing_original() {
+    use msi::transaction::{transaction_at, IO, ROLLBACK};
+    let root = std::env::temp_dir().join(format!("msi-restore-memory-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("Windows/System32")).unwrap();
+    let dll = "Windows/System32/runtime.dll";
+    let files = vec![(dll.into(), b"native".to_vec())];
+    let path = root.join(dll);
+    std::fs::write(&path, b"generated").unwrap();
+    for (failures, expected) in [(1, IO), (2, ROLLBACK)] {
+        fs::FAIL_WRITES.with(|fail| fail.set(failures));
+        let result = transaction_at(root.to_str().unwrap(), Some("cache"), &files, &[], false,
+                                    |_| true, || panic!("cannot publish"));
+        assert_eq!(result, Err(expected));
+        if failures == 1 {
+            assert_eq!(std::fs::read(&path).unwrap(), b"generated");
+        } else {
+            assert!(!path.exists());
+        }
+    }
     std::fs::remove_dir_all(root).unwrap();
 }

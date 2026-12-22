@@ -41,24 +41,6 @@ pub(crate) fn read(path: &str, max: usize) -> Option<Vec<u8>> {
     (i == n).then_some(buf)
 }
 
-fn write(path: &str, bytes: &[u8]) -> bool {
-    let mut stat = [0; 7];
-    if fs::lstat(path, &mut stat) == 0 {
-        return false;
-    }
-    let fd = fs::open(path, fs::O_CREATE | fs::O_WRITE);
-    if fd == u32::MAX {
-        return false;
-    }
-    let ok = bytes.is_empty() || fs::write(fd, bytes) == bytes.len() as u32;
-    let closed = fs::close(fd) == 0;
-    if ok && closed && read(path, bytes.len()).as_deref() == Some(bytes) {
-        return true;
-    }
-    fs::unlink(path);
-    false
-}
-
 #[cfg(test)]
 pub(crate) fn transaction(
     dir: &str,
@@ -122,15 +104,17 @@ pub(crate) fn verify_at(
 
 // Replace only an exact checked image. If the second write fails, put
 // the previous contents back before rolling back earlier transaction steps.
-fn replace(path: &str, old: &[u8], new: &[u8]) -> bool {
-    if read(path, old.len()).as_deref() != Some(old) || fs::unlink(path) != 0 {
-        return false;
+fn replace(path: &str, old: &[u8], new: &[u8]) -> Result<(), &'static str> {
+    if !Input::Memory(old).matches(path) || fs::unlink(path) != 0 {
+        return Err(IO);
     }
-    if write(path, new) {
-        return true;
+    if let Err(error) = Input::Memory(new).create(path) {
+        // This item is not yet in the completed prefix. A failed restore
+        // cannot be fixed by unwinding the preceding files.
+        Input::Memory(old).create(path).map_err(|_| ROLLBACK)?;
+        return Err(error);
     }
-    let _ = write(path, old);
-    false
+    Ok(())
 }
 
 fn apply_at(
@@ -219,9 +203,6 @@ impl Input<'_> {
     }
 
     fn create(self, path: &str) -> Result<(), &'static str> {
-        if let Self::Memory(bytes) = self {
-            return write(path, bytes).then_some(()).ok_or(IO);
-        }
         if fs::lstat(path, &mut [0; 7]) == 0 {
             return Err(IO);
         }
@@ -229,7 +210,10 @@ impl Input<'_> {
         if fd == u32::MAX {
             return Err(IO);
         }
-        let ok = self.transfer(fd, false);
+        let ok = match self {
+            Self::Memory(bytes) => bytes.is_empty() || fs::write(fd, bytes) as usize == bytes.len(),
+            Self::Staged { .. } => self.transfer(fd, false),
+        };
         if fs::close(fd) == 0 && ok && self.matches(path) {
             return Ok(());
         }
@@ -386,21 +370,18 @@ pub(crate) fn apply_inputs(
                 return Err(CANCEL);
             }
             let path = format!("{dir}/{name}");
-            let ok =
-                if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), data) {
-                    if remove {
-                        replace(&path, data, builtin)
-                    } else {
-                        replace(&path, builtin, data)
-                    }
-                } else if remove {
-                    fs::unlink(&path) == 0
+            if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), data) {
+                if remove {
+                    replace(&path, data, builtin)?;
                 } else {
-                    data.create(&path)?;
-                    true
-                };
-            if !ok {
-                return Err(IO);
+                    replace(&path, builtin, data)?;
+                }
+            } else if remove {
+                if fs::unlink(&path) != 0 {
+                    return Err(IO);
+                }
+            } else {
+                data.create(&path)?;
             }
             done += 1;
         }
@@ -436,9 +417,9 @@ pub(crate) fn apply_inputs(
         restored &=
             if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), *data) {
                 if remove {
-                    replace(&path, builtin, data)
+                    replace(&path, builtin, data).is_ok()
                 } else {
-                    replace(&path, data, builtin)
+                    replace(&path, data, builtin).is_ok()
                 }
             } else if remove {
                 data.create(&path).is_ok()
