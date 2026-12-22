@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from run import Guest, check, stage_image
+from vm_process import vm_process
 
 HERE = Path(__file__).resolve().parent
 RED = bytes.fromhex("e11525")
@@ -189,28 +190,25 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                 cmd.append("-snapshot")
         from retention import session
         retain = install or scratch_partition is not None or getattr(args, "persistent_overlay", False)
-        with session(disk, retain), subprocess.Popen(cmd) as proc:
-            try:
-                for _ in range(100):
-                    if Path(monitor).exists() or proc.poll() is not None:
-                        break
-                    time.sleep(.1)
-                sock.settimeout(8)
-                sock.connect(monitor)
-                if gpu:
-                    guest = SharedGuest(proc, sock, log, False)
-                    with ram.open("rb") as backing:
-                        guest.ram = backing
-                        guest.framebuffer = None
-                        guest.login(not fresh, boot_keys=boot_keys, standard_user=standard_user)
-                        yield guest
-                else:
-                    guest = Guest(proc, sock, log, False)
-                    guest.login(not (install or fresh), boot_keys=boot_keys, standard_user=standard_user)
+        with session(disk, retain), vm_process(cmd) as proc:
+            for _ in range(100):
+                if Path(monitor).exists() or proc.poll() is not None:
+                    break
+                time.sleep(.1)
+            check(proc.poll() is None, f"VM exited before monitor connection (status {proc.returncode})")
+            sock.settimeout(8)
+            sock.connect(monitor)
+            if gpu:
+                guest = SharedGuest(proc, sock, log, False)
+                with ram.open("rb") as backing:
+                    guest.ram = backing
+                    guest.framebuffer = None
+                    guest.login(not fresh, boot_keys=boot_keys, standard_user=standard_user)
                     yield guest
-            finally:
-                proc.terminate()
-                proc.wait(timeout=10)
+            else:
+                guest = Guest(proc, sock, log, False)
+                guest.login(not (install or fresh), boot_keys=boot_keys, standard_user=standard_user)
+                yield guest
 
 
 def await_picture(guest, name, color, bulk=False):
