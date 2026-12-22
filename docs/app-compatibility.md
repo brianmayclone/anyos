@@ -129,12 +129,12 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [0 A.D. 0.28.0](https://github.com/brianmayclone/anyos/issues/1186) | Windows · WXE | ✓ | ✓ | Trained a worker, switched fullscreen modes and played stereo audio. Requires a separate [graphics provider and runtime DLLs](wxe/ui.md). |
 | [7-Zip 26.06](wxe/everyday-apps.md) | Windows · WXE | ✓ | ✓ | The EXE installed. File Manager, GUI worker and CLI packed and extracted identical bytes. File Manager needed a restart to show the archive. A close-time error and MSI failure remain. |
 | [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
-| [Age of Empires III Trial](https://github.com/brianmayclone/anyos/issues/1989) | Windows · WXE | ✗ | ? | The scripting runtime installs and survives a reboot. Setup launches `IDriver.exe` and registers two COM classes. [Running object lookup](https://github.com/brianmayclone/anyos/issues/1997) times out after 40 s (1608, `MK_E_UNAVAILABLE`). WXE verified all 306 files in the main MSI. |
+| [Age of Empires III Trial](https://github.com/brianmayclone/anyos/issues/1989) | Windows · WXE | ✗ | ? | The scripting runtime installs and survives a reboot. Setup launches `IDriver.exe` and registers two COM classes. [Running object lookup](https://github.com/brianmayclone/anyos/issues/1997) times out after 40 s (1608, `MK_E_UNAVAILABLE`). The [MSI host test](https://github.com/brianmayclone/anyos/issues/1994) staged 306 files and verified 305 active destinations in a temporary directory. |
 | [AirSim Blocks 1.8.1](wxe/directx.md) | Windows · WXE | ? | ✓ | Drove the car using DXVK 2.7.1 and Venus with separate Visual C++ libraries. Audio disabled. |
 | [Blender 4.5.18 LTS](../tests/compat/windows_blender.py) | Windows · WXE | ? | ✓ | The portable build rendered with Cycles on the CPU and reopened an edited project in background mode. [OpenGL 4.3 with VirGL](wxe/ui.md#blender-4518-lts-for-windows) displayed the editor and default cube. [Keyboard interaction](https://github.com/brianmayclone/anyos/issues/10) remains under test. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ? | ? | WXE checks for the Visual C++ runtime. A complete benchmark run remains unverified. |
 | [GIMP 2.10.34](wxe/cli.md) | Windows · WXE | ? | ✗ | The console reports its version. The GUI stops at DirectWrite initialization. |
-| [Godot 4.8](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Opened a 2D project and inspected a Label. Shader and UI errors remain. Saving is unverified. |
+| [Godot 4.8](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Selected a Label in the 2D scene and read its text in the Inspector. Missing icons, a blank alignment menu and shader errors remain. Saving is unverified. |
 | [gVim 9.2.1563](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved, edited and reloaded a text file. Menu and toolbar remain incomplete. |
 | [jq 1.8.2](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Extracted `[12, 30, 50]` from a local JSON file and exited successfully. |
 | [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
@@ -172,6 +172,16 @@ AXE needs a matching runtime profile to launch an APK. Google Play services are 
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
+
+## Test environments
+
+The [desktop and game checks](https://github.com/brianmayclone/anyos/issues/1991) used private snapshots of x86-64 build `ed7c0327fb4e`. [Krita and Warzone](lxe/everyday-apps.md#larger-applications-and-games) ran as a standard Linux user. [OpenTTD and Godot](wxe/everyday-apps.md#additional-applications-and-games) used portable Windows builds. Godot needed the project directory as its working directory and used Vulkan through Venus.
+
+The [AirSim Windows captures](wxe/directx.md#airsim-blocks-on-win64-1990) used build `7d95e555d8aa` with private WXE builds. UE4 selected the NVIDIA GeForce RTX 5090 through Venus for both runs. The guest also exposed VirGL. Use the matching serial log to verify which adapter the engine selected and require all 1,500 frames before excluding the first 500.
+
+```sh
+python3 tests/compat/airsim_frames.py frames.csv --expected-frames 1500 --warmup 500 --render-log verify.log
+```
 
 ## Updating this page
 

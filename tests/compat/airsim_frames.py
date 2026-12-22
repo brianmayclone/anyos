@@ -29,7 +29,19 @@ def camera_intervals(lines):
         yield frames, elapsed
 
 
-def capture(lines, warmup):
+def selected_adapter(lines):
+    """Use the selected UE4 adapter. Boot capabilities also list unused renderers."""
+    adapters = set()
+    for line in lines:
+        match = re.search(r"LogD3D11RHI:\s+Adapter Name:\s*(.+)", line)
+        if match and match[1].strip():
+            adapters.add(match[1].strip())
+    if len(adapters) != 1:
+        raise ValueError("need exactly one selected D3D11 adapter")
+    return adapters.pop()
+
+
+def capture(lines, warmup, expected=None):
     rows = csv.DictReader(lines)
     if 'FrameTime' not in (rows.fieldnames or []):
         raise ValueError("missing FrameTime column")
@@ -41,6 +53,8 @@ def capture(lines, warmup):
         if not math.isfinite(value) or value <= 0:
             raise ValueError("invalid frame time")
         times.append(value)
+    if expected is not None and len(times) != expected:
+        raise ValueError(f"expected {expected} frames, found {len(times)}")
     if not 0 <= warmup < len(times):
         raise ValueError("warmup leaves no samples")
     return len(times) - warmup, math.fsum(times[warmup:]) / 1000
@@ -50,14 +64,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--warmup", type=int, default=0, help="frames to skip in a CSV")
+    parser.add_argument("--expected-frames", type=int, help="require this many CSV frames before warmup")
+    parser.add_argument("--render-log", type=Path, help="matching WXE serial log for the selected D3D11 adapter")
     args = parser.parse_args()
     with args.path.open(encoding="utf-8-sig", errors="replace", newline="") as src:
         try:
             if args.path.suffix.lower() == ".csv":
-                samples = [capture(src, args.warmup)]
+                samples = [capture(src, args.warmup, args.expected_frames)]
+                if args.render_log:
+                    with args.render_log.open(encoding="utf-8", errors="replace") as log:
+                        print(f"D3D11 adapter={selected_adapter(log)}")
             else:
-                if args.warmup:
-                    parser.error("--warmup only applies to CSV")
+                if args.warmup or args.expected_frames is not None or args.render_log:
+                    parser.error("capture options only apply to CSV")
                 print("Assumes every F1 event was logged and each interval spans <1000 frames.")
                 samples = list(camera_intervals(src))
         except ValueError as exc:
