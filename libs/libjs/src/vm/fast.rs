@@ -507,7 +507,8 @@ impl Vm {
                     }
                     self.steps += (budget - left) as u64 + 1;
                     let mut locals = core::mem::take(&mut frame.locals);
-                    self.frames.pop();
+                    // Drop the frame in place rather than moving it out first.
+                    self.frames.truncate(depth - 1);
                     if self.spare_locals.len() < 16 && (1..=128).contains(&locals.capacity()) {
                         locals.clear();
                         self.spare_locals.push(locals);

@@ -16,10 +16,14 @@ use libjs::{
     JsValue, Vm,
 };
 
+/// The members that all other nodes, and all elements, have in common.
+pub(in crate::js) type NodeMembers = Rc<[JsObject; 2]>;
+
 pub(in crate::js) struct ParsedDocument {
     owner: Weak<RefCell<JsObject>>,
     dom: Dom,
     wrappers: BTreeMap<usize, Weak<RefCell<JsObject>>>,
+    members: NodeMembers,
 }
 
 fn install_accessors(obj: &mut JsObject, names: &[&str]) {
@@ -114,12 +118,16 @@ pub(super) fn parse(vm: &mut Vm, source: &str) -> JsValue {
     );
     install_queries(&mut doc);
     let owner = Rc::new(RefCell::new(doc));
+    let members = bridge
+        .element_wrappers
+        .parsed_members(|| Rc::new([node_members(false), node_members(true)]));
     bridge.parsed_docs.insert(
         Rc::as_ptr(&owner) as usize,
         ParsedDocument {
             owner: Rc::downgrade(&owner),
             dom: crate::html::parse(source),
             wrappers: BTreeMap::new(),
+            members,
         },
     );
     JsValue::Object(owner)
@@ -136,6 +144,70 @@ fn lookup(target: &JsValue) -> Option<(usize, Option<usize>)> {
     Some((Rc::as_ptr(&owner) as usize, id))
 }
 
+fn node_members(is_element: bool) -> JsObject {
+    let mut obj = JsObject::new();
+    obj.set(
+        "hasChildNodes".into(),
+        native_fn("hasChildNodes", super::has_child_nodes),
+    );
+    obj.set("remove".into(), native_fn("remove", remove));
+    obj.set("cloneNode".into(), native_fn("cloneNode", clone_node));
+    obj.set_hidden("__parsedIndex".into(), JsValue::Undefined);
+    obj.set("ownerDocument".into(), JsValue::Null);
+    install_accessors(
+        &mut obj,
+        &[
+            "parentNode",
+            "parentElement",
+            "childNodes",
+            "firstChild",
+            "lastChild",
+            "textContent",
+        ],
+    );
+    if is_element {
+        install_accessors(
+            &mut obj,
+            &[
+                "children",
+                "firstElementChild",
+                "lastElementChild",
+                "attributes",
+            ],
+        );
+        obj.properties.insert(
+            "innerHTML".into(),
+            Property::accessor(
+                Some(native_fn("get innerHTML", get)),
+                Some(native_fn("set innerHTML", set_inner_html)),
+            ),
+        );
+        obj.set("appendChild".into(), native_fn("appendChild", append_child));
+        install_queries(&mut obj);
+        obj.set("getAttribute".into(), native_fn("getAttribute", get_attr));
+        obj.set(
+            "getAttributeNode".into(),
+            native_fn("getAttributeNode", get_attr_node),
+        );
+        obj.set(
+            "hasAttribute".into(),
+            native_fn("hasAttribute", |vm, args| {
+                JsValue::Bool(!get_attr(vm, args).is_null())
+            }),
+        );
+        obj.set(
+            "removeAttribute".into(),
+            native_fn("removeAttribute", |vm, args| modify_attr(vm, args, false)),
+        );
+        obj.set(
+            "setAttribute".into(),
+            native_fn("setAttribute", |vm, args| modify_attr(vm, args, true)),
+        );
+        obj.set("removeChild".into(), native_fn("removeChild", remove_child));
+    }
+    obj
+}
+
 impl ParsedDocument {
     fn node(&mut self, id: usize) -> JsValue {
         if let Some(obj) = self.wrappers.get(&id).and_then(Weak::upgrade) {
@@ -147,26 +219,17 @@ impl ParsedDocument {
         let Some(node) = self.dom.nodes.get(id) else {
             return JsValue::Null;
         };
-        let mut obj = JsObject::new();
-        obj.set(
-            "hasChildNodes".into(),
-            native_fn("hasChildNodes", super::has_child_nodes),
-        );
-        obj.set("remove".into(), native_fn("remove", remove));
-        obj.set("cloneNode".into(), native_fn("cloneNode", clone_node));
-        obj.set_hidden("__parsedIndex".into(), JsValue::Number(id as f64));
-        obj.set("ownerDocument".into(), JsValue::Object(owner));
-        install_accessors(
-            &mut obj,
-            &[
-                "parentNode",
-                "parentElement",
-                "childNodes",
-                "firstChild",
-                "lastChild",
-                "textContent",
-            ],
-        );
+        let is_element = matches!(node.node_type, NodeType::Element { .. });
+        let mut obj = self.members[usize::from(is_element)].clone();
+        obj.invalidate_shape();
+        for (name, value) in [
+            ("__parsedIndex", JsValue::Number(id as f64)),
+            ("ownerDocument", JsValue::Object(owner)),
+        ] {
+            if let Some(property) = obj.properties.get_mut(name) {
+                property.value = value;
+            }
+        }
         match &node.node_type {
             NodeType::Element { tag, .. } => {
                 let name = self
@@ -183,44 +246,6 @@ impl ParsedDocument {
                         JsValue::String(self.dom.attr(id, attr).unwrap_or("").into()),
                     );
                 }
-                install_accessors(
-                    &mut obj,
-                    &[
-                        "children",
-                        "firstElementChild",
-                        "lastElementChild",
-                        "attributes",
-                    ],
-                );
-                obj.properties.insert(
-                    "innerHTML".into(),
-                    Property::accessor(
-                        Some(native_fn("get innerHTML", get)),
-                        Some(native_fn("set innerHTML", set_inner_html)),
-                    ),
-                );
-                obj.set("appendChild".into(), native_fn("appendChild", append_child));
-                install_queries(&mut obj);
-                obj.set("getAttribute".into(), native_fn("getAttribute", get_attr));
-                obj.set(
-                    "getAttributeNode".into(),
-                    native_fn("getAttributeNode", get_attr_node),
-                );
-                obj.set(
-                    "hasAttribute".into(),
-                    native_fn("hasAttribute", |vm, args| {
-                        JsValue::Bool(!get_attr(vm, args).is_null())
-                    }),
-                );
-                obj.set(
-                    "removeAttribute".into(),
-                    native_fn("removeAttribute", |vm, args| modify_attr(vm, args, false)),
-                );
-                obj.set(
-                    "setAttribute".into(),
-                    native_fn("setAttribute", |vm, args| modify_attr(vm, args, true)),
-                );
-                obj.set("removeChild".into(), native_fn("removeChild", remove_child));
             }
             NodeType::Comment(text) => {
                 obj.set("nodeType".into(), JsValue::Number(8.));

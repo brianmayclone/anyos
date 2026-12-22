@@ -45,6 +45,30 @@ fn async_await_reject_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// Append a frame, writing each field in place. Assembling the frame first and
+/// copying it takes longer than the rest of a call: the wide copy has to wait
+/// for all the small stores.
+macro_rules! push_frame {
+    ($frames:expr, { $($field:ident : $value:expr),* $(,)? }) => {{
+        // Nothing may fail between the first and the last write.
+        $(let $field = $value;)*
+        // Does not compile if a field is missing.
+        let _ = |frame: $crate::vm::CallFrame| { let $crate::vm::CallFrame { $($field: _),* } = frame; };
+        let frames: &mut Vec<$crate::vm::CallFrame> = &mut $frames;
+        if frames.len() == frames.capacity() {
+            frames.reserve(16);
+        }
+        // SAFETY: There is room for one more frame, and every field is
+        // written before the frame becomes part of the list.
+        unsafe {
+            let depth = frames.len();
+            let frame = frames.as_mut_ptr().add(depth);
+            $(core::ptr::addr_of_mut!((*frame).$field).write($field);)*
+            frames.set_len(depth + 1);
+        }
+    }};
+}
+
 pub mod builtins;
 pub mod call;
 pub mod event_loop;
@@ -434,7 +458,7 @@ impl Vm {
         vm.init_globals();
         // ES2023 §19: properties of the global object are not enumerable.
         vm.globals.borrow_mut().properties.values_mut().for_each(|p| p.enumerable = false);
-        vm.initial_array_shapes = (vm.array_proto.borrow().shape_id, vm.object_proto.borrow().shape_id);
+        vm.initial_array_shapes = (vm.array_proto.borrow().shape(), vm.object_proto.borrow().shape());
         vm.log_engine("[libjs] VM initialized");
         vm
     }
@@ -1099,8 +1123,8 @@ impl Vm {
     }
 
     fn update_global_ic(&self, frame_idx: usize, ip: usize, holder: &Rc<RefCell<JsObject>>) {
-        let recv_shape = self.globals.borrow().shape_id;
-        let holder_shape = holder.borrow().shape_id;
+        let recv_shape = self.globals.borrow().shape();
+        let holder_shape = holder.borrow().shape();
         let ic_table = self.frames[frame_idx].chunk.inline_caches.clone();
         let mut slots = ic_table.borrow_mut();
         if slots.is_empty() {
@@ -1429,7 +1453,7 @@ impl Vm {
                 // ── Stack operations ──
                 Op::LoadConst(idx) => {
                     let val = self.load_constant(frame_idx, idx);
-                    self.stack.push(val);
+                    val.push_to(&mut self.stack);
                     #[cfg(feature = "host")]
                     if self.debug_stack_ops {
                         self.debug_stack_op(frame_idx, ip, "LoadConst");
@@ -1439,7 +1463,7 @@ impl Vm {
                 Op::LoadUndefined => self.stack.push(JsValue::Undefined),
                 Op::LoadNull => {
                     if !self.compare_null_local(frame_idx) {
-                        self.stack.push(JsValue::Null);
+                        JsValue::Null.push_to(&mut self.stack);
                     }
                 }
                 Op::LoadTrue => self.stack.push(JsValue::Bool(true)),
@@ -1511,7 +1535,7 @@ impl Vm {
                             }
                         }
                         let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     }
                     #[cfg(feature = "host")]
                     if self.debug_stack_ops {
@@ -1530,8 +1554,8 @@ impl Vm {
                                 if let Some(receiver) = frame.locals.get_mut(slot as usize)
                                     .and_then(LocalSlot::scan_receiver)
                                 {
-                                    self.stack.push(receiver);
-                                    self.stack.push(method);
+                                    receiver.push_to(&mut self.stack);
+                                    method.push_to(&mut self.stack);
                                     frame.ip += 2;
                                     self.steps += 2;
                                     continue;
@@ -1552,7 +1576,7 @@ impl Vm {
                                 Some(Constant::String(key)) if key == "length")
                             {
                                 if let Some(len) = cell.scanned_length() {
-                                    self.stack.push(JsValue::Number(len as f64));
+                                    JsValue::Number(len as f64).push_to(&mut self.stack);
                                     self.frames[frame_idx].ip += 1;
                                     self.steps += 1;
                                     continue;
@@ -1563,7 +1587,7 @@ impl Vm {
                     let val = match local {
                         Some(LocalSlot::Direct(receiver @ (JsValue::Object(_) | JsValue::Array(_)))) => {
                             if let Some((value, count)) = self.read_local_member(frame_idx, receiver) {
-                                self.stack.push(value);
+                                value.push_to(&mut self.stack);
                                 self.frames[frame_idx].ip += count;
                                 self.steps += count as u64;
                                 continue;
@@ -1602,7 +1626,7 @@ impl Vm {
                         }
                         continue;
                     }
-                    self.stack.push(val);
+                    val.push_to(&mut self.stack);
                 }
                 Op::InitLocal(slot) => {
                     let val = self.assignment_value(frame_idx);
@@ -1657,7 +1681,7 @@ impl Vm {
                 Op::LoadName(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
                     if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
                         let val = self.frames[frame_idx]
                             .locals
@@ -1680,7 +1704,7 @@ impl Vm {
                             }
                             continue;
                         }
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(idx) = self.resolve_upvalue_name(frame_idx, &name) {
                         let val = self.frames[frame_idx]
                             .upvalue_cells
@@ -1703,16 +1727,16 @@ impl Vm {
                             }
                             continue;
                         }
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if name == "globalThis" {
                         self.stack.push(self.global_this_value());
                     } else if let Some(val) = self.browser_window_global_get(&name) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if self.globals.borrow().has(&name) {
                         let val = self.globals.borrow().get(&name);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else {
                         let msg = format!("{} is not defined", name);
                         let err = self.make_reference_error(&msg);
@@ -1723,7 +1747,7 @@ impl Vm {
                 }
                 Op::LoadGlobal(name_idx) => {
                     if let Some(value) = self.window_global(frame_idx, name_idx) {
-                        self.stack.push(value);
+                        value.push_to(&mut self.stack);
                         continue;
                     }
                     let name = self.get_const_string(frame_idx, name_idx);
@@ -1733,17 +1757,17 @@ impl Vm {
                         // otherwise fall back to the VM global object.
                         self.stack.push(self.global_this_value());
                     } else if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.browser_window_global_get(&name) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.try_load_global_ic(frame_idx, ip, name.as_str())
                     {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if self.globals.borrow().has(&name) {
                         let val = self.globals.borrow().get(&name);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else {
                         if name == "e" {
                             let chunk = &self.frames[frame_idx].chunk;
@@ -1770,7 +1794,7 @@ impl Vm {
                 Op::LoadNameSafe(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
                     if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(slot) = self.resolve_local_name(frame_idx, &name) {
                         let val = self.frames[frame_idx]
                             .locals
@@ -1793,7 +1817,7 @@ impl Vm {
                             }
                             continue;
                         }
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(idx) = self.resolve_upvalue_name(frame_idx, &name) {
                         let val = self.frames[frame_idx]
                             .upvalue_cells
@@ -1816,16 +1840,16 @@ impl Vm {
                             }
                             continue;
                         }
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if name == "globalThis" {
                         self.stack.push(self.global_this_value());
                     } else if let Some(val) = self.browser_window_global_get(&name) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else {
                         let val = self.globals.borrow().get(&name);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     }
                 }
                 Op::LoadGlobalSafe(name_idx) => {
@@ -1833,17 +1857,17 @@ impl Vm {
                     if name == "globalThis" {
                         self.stack.push(self.global_this_value());
                     } else if let Some(val) = self.with_scope_get(frame_idx, &name, false) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.with_scope_get(frame_idx, &name, true) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.browser_window_global_get(&name) {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let Some(val) = self.try_load_global_ic(frame_idx, ip, name.as_str())
                     {
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else {
                         let val = self.globals.borrow().get(&name);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     }
                 }
                 Op::StoreGlobal(name_idx) => {
@@ -2082,7 +2106,7 @@ impl Vm {
                             deleted = true;
                         }
                     }
-                    self.stack.push(JsValue::Bool(deleted));
+                    JsValue::Bool(deleted).push_to(&mut self.stack);
                 }
                 Op::DeclareGlobal(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
@@ -2110,8 +2134,8 @@ impl Vm {
                             // receivers keep the ordinary property access path.
                             if let Some(method) = native_string::scanner_method(self, key) {
                                 if let Some(receiver) = cell.string_receiver() {
-                                    self.stack.push(receiver);
-                                    self.stack.push(method);
+                                    receiver.push_to(&mut self.stack);
+                                    method.push_to(&mut self.stack);
                                     self.frames[frame_idx].ip += 2;
                                     continue;
                                 }
@@ -2145,7 +2169,7 @@ impl Vm {
                         }
                         continue;
                     }
-                    self.stack.push(val);
+                    val.push_to(&mut self.stack);
                 }
                 Op::StoreUpvalue(idx) => {
                     let empty = self.frames[frame_idx].upvalue_cells.get(idx as usize)
@@ -2205,7 +2229,7 @@ impl Vm {
                     let b = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
                     if let (JsValue::Number(an), JsValue::Number(bn)) = (&a, &b) {
-                        self.stack.push(JsValue::Number(an + bn));
+                        JsValue::Number(an + bn).push_to(&mut self.stack);
                         continue;
                     }
 
@@ -2290,7 +2314,7 @@ impl Vm {
                         }
                         (a, b) => JsValue::Number(a.to_number() + b.to_number()),
                     };
-                    self.stack.push(result);
+                    result.push_to(&mut self.stack);
                 }
                 Op::Sub | Op::Mul | Op::Div | Op::Mod | Op::Exp | Op::BitAnd | Op::BitOr
                 | Op::BitXor | Op::Shl | Op::Shr | Op::UShr => {
@@ -2313,7 +2337,7 @@ impl Vm {
                 Op::Neg | Op::Pos | Op::BitNot => {
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
                     if let (Op::Neg, JsValue::BigInt(bi)) = (&op, &a) {
-                        self.stack.push(JsValue::BigInt(bi.neg().into()));
+                        JsValue::BigInt(bi.neg().into()).push_to(&mut self.stack);
                         continue;
                     }
                     let n = native_array::to_number_vm(self, &a);
@@ -2326,7 +2350,7 @@ impl Vm {
                         Op::BitNot => (!native_math::to_uint32(n) as i32) as f64,
                         _ => n,
                     };
-                    self.stack.push(JsValue::Number(result));
+                    JsValue::Number(result).push_to(&mut self.stack);
                 }
 
                 // ── Comparison ──
@@ -2378,7 +2402,7 @@ impl Vm {
                                 Op::Gt => order.is_gt(),
                                 _ => order.is_ge(),
                             });
-                            self.stack.push(JsValue::Bool(holds));
+                            JsValue::Bool(holds).push_to(&mut self.stack);
                         }
                         Err(error) => {
                             if !self.handle_exception(error) {
@@ -2392,7 +2416,7 @@ impl Vm {
                 // ── Logical ──
                 Op::Not => {
                     let a = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    self.stack.push(JsValue::Bool(!a.to_boolean()));
+                    JsValue::Bool(!a.to_boolean()).push_to(&mut self.stack);
                 }
 
                 // ── Control flow ──
@@ -2513,7 +2537,7 @@ impl Vm {
                         locals.clear();
                         self.spare_locals.push(locals);
                     }
-                    self.stack.push(ret);
+                    ret.push_to(&mut self.stack);
                 }
                 Op::Closure(idx) => {
                     let chunk = match &self.frames[frame_idx].chunk.constants[idx as usize] {
@@ -2559,7 +2583,8 @@ impl Vm {
                     } else {
                         None
                     };
-                    let func_rc = Rc::new(RefCell::new(JsFunction {
+                    let mut slot = Rc::<RefCell<JsFunction>>::new_uninit();
+                    let function = RefCell::new(JsFunction {
                         name: chunk.name.clone(),
                         params: Vec::new(),
                         kind: FnKind::Bytecode(chunk.clone()),
@@ -2581,14 +2606,17 @@ impl Vm {
                         own_props: crate::table::Table::new(),
                         arity: Some(chunk.param_count as usize),
                         super_class: None,
-                    }));
+                    });
+                    Rc::get_mut(&mut slot).unwrap().write(function);
+                    // SAFETY: Written just before.
+                    let func_rc = unsafe { slot.assume_init() };
                     // Materialise the prototype only when used (construction,
                     // reflection or reading .prototype). Otherwise an unused
                     // constructor back-link retains every callback's captures.
                     if let Some(realm) = &mut self.realm_allocations {
                         realm.functions.remember(&func_rc);
                     }
-                    self.stack.push(JsValue::Function(func_rc));
+                    JsValue::Function(func_rc).push_to(&mut self.stack);
                 }
 
                 // ── Objects and Properties ──
@@ -2607,7 +2635,7 @@ impl Vm {
                     if matches!(obj, JsValue::Null | JsValue::Undefined) {
                         let key_str = Self::property_key_error_hint(&key);
                         if Self::is_nullish_safe_probe_key(&key_str) {
-                            self.stack.push(JsValue::Undefined);
+                            JsValue::Undefined.push_to(&mut self.stack);
                             continue;
                         }
                         let msg = alloc::format!(
@@ -2639,7 +2667,7 @@ impl Vm {
                                         continue;
                                     }
                                 } else if let Some(value) = inherited_data(&o, &key_str, key_str.key_hash()) {
-                                    self.stack.push(value);
+                                    value.push_to(&mut self.stack);
                                     continue;
                                 }
                             }
@@ -2649,11 +2677,11 @@ impl Vm {
                         {
                             let val = native_proxy::proxy_get(self, &obj, &key_str)
                                 .unwrap_or(JsValue::Undefined);
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                         } else if let Some(proxy) = self.inherited_proxy(&obj, &key_str) {
                             let val = native_proxy::proxy_get_for(self, &proxy, &key_str, &obj)
                                 .unwrap_or(JsValue::Undefined);
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                         } else if let Some(getter) = self.find_getter(&obj, &key_str) {
                             let previous_property_name =
                                 core::mem::replace(&mut self.current_property_name, key_str.into());
@@ -2666,7 +2694,7 @@ impl Vm {
                             self.current_property_name = previous_property_name;
                         } else {
                             let val = self.get_property_with_proto(&obj, &key_str);
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                         }
                     }
                 }
@@ -2679,7 +2707,7 @@ impl Vm {
                             let mut array = array.borrow_mut();
                             if self.plain_array(&array) {
                                 array.set(index, val.clone());
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                                 continue;
                             }
                         }
@@ -2689,7 +2717,7 @@ impl Vm {
                     };
                     if let JsValue::Object(receiver) = &obj {
                         if key_str != "__proto__" && receiver.borrow_mut().update_own_data(&key_str, &val) {
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                             continue;
                         }
                     }
@@ -2706,7 +2734,7 @@ impl Vm {
                                 key_str
                             );
                             let exc = self.make_type_error(&msg);
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                             if !self.handle_exception(exc) {
                                 return JsValue::Undefined;
                             }
@@ -2726,7 +2754,7 @@ impl Vm {
                                     key_str
                                 );
                                 let exc = self.make_type_error(&msg);
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
                                     return JsValue::Undefined;
                                 }
@@ -2744,7 +2772,7 @@ impl Vm {
                             if is_proxy && matches!(val, JsValue::Object(_) | JsValue::Null) {
                                 let _ = native_proxy::proxy_set_prototype_of(self, &obj, &val);
                                 if let Some(exc) = self.pending_exception.take() {
-                                    self.stack.push(val);
+                                    val.push_to(&mut self.stack);
                                     if !self.handle_exception(exc) {
                                         return JsValue::Undefined;
                                     }
@@ -2759,7 +2787,7 @@ impl Vm {
                                             Some(proto_rc.clone()),
                                         ) {
                                             let exc = self.make_type_error("Cannot set prototype");
-                                            self.stack.push(val);
+                                            val.push_to(&mut self.stack);
                                             if !self.handle_exception(exc) {
                                                 return JsValue::Undefined;
                                             }
@@ -2771,7 +2799,7 @@ impl Vm {
                                             self, obj_rc, None,
                                         ) {
                                             let exc = self.make_type_error("Cannot set prototype");
-                                            self.stack.push(val);
+                                            val.push_to(&mut self.stack);
                                             if !self.handle_exception(exc) {
                                                 return JsValue::Undefined;
                                             }
@@ -2801,7 +2829,7 @@ impl Vm {
                             continue;
                         }
                         if let Some(exc) = self.last_exception.take() {
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                             if !self.handle_exception(exc) {
                                 return JsValue::Undefined;
                             }
@@ -2812,7 +2840,7 @@ impl Vm {
                             let msg =
                                 alloc::format!("Cannot assign to read only property '{}'", key_str);
                             let exc = self.make_type_error(&msg);
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                             if !self.handle_exception(exc) {
                                 return JsValue::Undefined;
                             }
@@ -2821,7 +2849,7 @@ impl Vm {
                     } else {
                         obj.set_property(key_str.into(), val.clone());
                     }
-                    self.stack.push(val);
+                    val.push_to(&mut self.stack);
                 }
                 Op::GetPropNamed(name_idx) => {
                     let obj = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -2831,7 +2859,7 @@ impl Vm {
                         if matches!(&chunk.constants[name_idx as usize], Constant::String(key) if key == "length") {
                             let array = array.borrow();
                             if self.plain_array(&array) {
-                                self.stack.push(JsValue::Number(array.len() as f64));
+                                JsValue::Number(array.len() as f64).push_to(&mut self.stack);
                                 continue;
                             }
                         }
@@ -2841,7 +2869,7 @@ impl Vm {
                         if !Self::is_private_name(key) {
                             match self.find_key(&obj, key) {
                                 Found::Value(value) => {
-                                    self.stack.push(value);
+                                    value.push_to(&mut self.stack);
                                     continue;
                                 }
                                 Found::Getter(getter) => {
@@ -2860,7 +2888,7 @@ impl Vm {
                     let name = self.get_const_string(frame_idx, name_idx);
                     if matches!(obj, JsValue::Null | JsValue::Undefined) {
                         if Self::is_nullish_safe_probe_key(&name) {
-                            self.stack.push(JsValue::Undefined);
+                            JsValue::Undefined.push_to(&mut self.stack);
                             continue;
                         }
                         #[cfg(feature = "host")]
@@ -3020,7 +3048,7 @@ impl Vm {
                                 self.current_property_name = previous_property_name;
                             } else {
                                 let val = self.get_property_with_proto(&obj, &private_name);
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                             }
                         } else {
                             // Check prototype for private method/accessor (installed on proto)
@@ -3035,7 +3063,7 @@ impl Vm {
                                     self.invoke_function(&getter, &[], obj.clone());
                                     self.current_property_name = previous_property_name;
                                 } else {
-                                    self.stack.push(proto_val);
+                                    proto_val.push_to(&mut self.stack);
                                 }
                             } else {
                                 let msg = alloc::format!(
@@ -3051,12 +3079,12 @@ impl Vm {
                     } else if let Some(proxy) = self.inherited_proxy(&obj, &name) {
                         let val = native_proxy::proxy_get_for(self, &proxy, &name, &obj)
                             .unwrap_or(JsValue::Undefined);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     } else if let JsValue::Object(ref o) = obj {
                         if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
                             let val = native_proxy::proxy_get(self, &obj, &name)
                                 .unwrap_or(JsValue::Undefined);
-                            self.stack.push(val);
+                            val.push_to(&mut self.stack);
                         } else if let Some(getter) = self.find_getter(&obj, &name) {
                             let previous_property_name =
                                 core::mem::replace(&mut self.current_property_name, name.clone());
@@ -3065,7 +3093,7 @@ impl Vm {
                         } else {
                             let (val, holder) = lookup_property_with_holder(o, name.as_str());
                             if holder.is_some() {
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                             } else if name == "_DumpException" {
                                 self.stack
                                     .push(native_fn("_DumpException", dump_exception_noop));
@@ -3075,7 +3103,7 @@ impl Vm {
                                 // typed-array index access, etc.) that the IC
                                 // helper does not understand.
                                 let val = self.get_property_with_proto(&obj, name.as_str());
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                             }
                         }
                     } else if let Some(getter) = self.find_getter(&obj, &name) {
@@ -3085,7 +3113,7 @@ impl Vm {
                         self.current_property_name = previous_property_name;
                     } else {
                         let val = self.get_property_with_proto(&obj, &name);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                     }
                 }
                 Op::SetPropNamed(name_idx) => {
@@ -3105,7 +3133,7 @@ impl Vm {
                                     continue;
                                 }
                                 if receiver.borrow_mut().update_own_data(key, &val) {
-                                    self.stack.push(val);
+                                    val.push_to(&mut self.stack);
                                     continue;
                                 }
                             }
@@ -3124,7 +3152,7 @@ impl Vm {
                             name
                         );
                         let exc = self.make_type_error(&msg);
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                         if !self.handle_exception(exc) {
                             return JsValue::Undefined;
                         }
@@ -3161,7 +3189,7 @@ impl Vm {
                                 let msg =
                                     alloc::format!("Private method '{}' is not writable", name);
                                 let exc = self.make_type_error(&msg);
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
                                     return JsValue::Undefined;
                                 }
@@ -3175,7 +3203,7 @@ impl Vm {
                                     continue;
                                 }
                                 if let Some(exc) = self.last_exception.take() {
-                                    self.stack.push(val);
+                                    val.push_to(&mut self.stack);
                                     if !self.handle_exception(exc) {
                                         return JsValue::Undefined;
                                     }
@@ -3192,7 +3220,7 @@ impl Vm {
                                 let msg =
                                     alloc::format!("Private method '{}' is not writable", name);
                                 let exc = self.make_type_error(&msg);
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
                                     return JsValue::Undefined;
                                 }
@@ -3206,7 +3234,7 @@ impl Vm {
                                     continue;
                                 }
                                 if let Some(exc) = self.last_exception.take() {
-                                    self.stack.push(val);
+                                    val.push_to(&mut self.stack);
                                     if !self.handle_exception(exc) {
                                         return JsValue::Undefined;
                                     }
@@ -3218,14 +3246,14 @@ impl Vm {
                                     name
                                 );
                                 let exc = self.make_type_error(&msg);
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
                                     return JsValue::Undefined;
                                 }
                                 continue;
                             }
                         }
-                        self.stack.push(val);
+                        val.push_to(&mut self.stack);
                         continue;
                     }
                     // `__proto__` assignment updates the actual prototype chain.
@@ -3238,7 +3266,7 @@ impl Vm {
                             if is_proxy && matches!(val, JsValue::Object(_) | JsValue::Null) {
                                 let _ = native_proxy::proxy_set_prototype_of(self, &obj, &val);
                                 if let Some(exc) = self.pending_exception.take() {
-                                    self.stack.push(val);
+                                    val.push_to(&mut self.stack);
                                     if !self.handle_exception(exc) {
                                         return JsValue::Undefined;
                                     }
@@ -3253,7 +3281,7 @@ impl Vm {
                                             Some(proto_rc.clone()),
                                         ) {
                                             let exc = self.make_type_error("Cannot set prototype");
-                                            self.stack.push(val);
+                                            val.push_to(&mut self.stack);
                                             if !self.handle_exception(exc) {
                                                 return JsValue::Undefined;
                                             }
@@ -3265,7 +3293,7 @@ impl Vm {
                                             self, obj_rc, None,
                                         ) {
                                             let exc = self.make_type_error("Cannot set prototype");
-                                            self.stack.push(val);
+                                            val.push_to(&mut self.stack);
                                             if !self.handle_exception(exc) {
                                                 return JsValue::Undefined;
                                             }
@@ -3297,7 +3325,7 @@ impl Vm {
                                 continue;
                             }
                             if let Some(exc) = self.last_exception.take() {
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
                                     return JsValue::Undefined;
                                 }
@@ -3310,7 +3338,7 @@ impl Vm {
                                     name
                                 );
                                 let exc = self.make_type_error(&msg);
-                                self.stack.push(val);
+                                val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
                                     return JsValue::Undefined;
                                 }
@@ -3320,19 +3348,14 @@ impl Vm {
                             obj.set_property(name.into(), val.clone());
                         }
                     }
-                    self.stack.push(val);
+                    val.push_to(&mut self.stack);
                 }
                 Op::NewObject => {
-                    let obj = {
-                        let mut o = JsObject::new();
-                        o.prototype = Some(self.object_proto.clone());
-                        o
-                    };
-                    let object = Rc::new(RefCell::new(obj));
+                    let object = JsObject::allocate(Some(self.object_proto.clone()));
                     if let Some(realm) = &mut self.realm_allocations {
                         realm.objects.remember(&object);
                     }
-                    self.stack.push(JsValue::Object(object));
+                    JsValue::Object(object).push_to(&mut self.stack);
                 }
                 Op::NewArray(count) => {
                     let start = self.stack.len().saturating_sub(count as usize);
@@ -3341,7 +3364,7 @@ impl Vm {
                     if let Some(realm) = &mut self.realm_allocations {
                         realm.arrays.remember(&array);
                     }
-                    self.stack.push(JsValue::Array(array));
+                    JsValue::Array(array).push_to(&mut self.stack);
                 }
 
                 // ── Constructors ──
@@ -3434,7 +3457,7 @@ impl Vm {
                 }
                 Op::Void => {
                     self.stack.pop();
-                    self.stack.push(JsValue::Undefined);
+                    JsValue::Undefined.push_to(&mut self.stack);
                 }
                 Op::Delete => {
                     let key = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -3448,7 +3471,7 @@ impl Vm {
                         };
                         let msg = alloc::format!("Cannot convert {} to object", type_str);
                         let exc = self.make_type_error(&msg);
-                        self.stack.push(JsValue::Bool(false));
+                        JsValue::Bool(false).push_to(&mut self.stack);
                         if !self.handle_exception(exc) {
                             return JsValue::Undefined;
                         }
@@ -3481,13 +3504,13 @@ impl Vm {
                             }
                         );
                         let exc = self.make_type_error(&msg);
-                        self.stack.push(JsValue::Bool(false));
+                        JsValue::Bool(false).push_to(&mut self.stack);
                         if !self.handle_exception(exc) {
                             return JsValue::Undefined;
                         }
                         continue;
                     }
-                    self.stack.push(JsValue::Bool(success));
+                    JsValue::Bool(success).push_to(&mut self.stack);
                 }
                 Op::InstanceOf => {
                     let right = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -3502,7 +3525,7 @@ impl Vm {
                         continue;
                     }
                     let result = self.instance_of(&left, &right);
-                    self.stack.push(JsValue::Bool(result));
+                    JsValue::Bool(result).push_to(&mut self.stack);
                 }
                 Op::In => {
                     let obj = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -3534,7 +3557,7 @@ impl Vm {
                         }
                         continue;
                     }
-                    self.stack.push(JsValue::Bool(result));
+                    JsValue::Bool(result).push_to(&mut self.stack);
                 }
                 Op::ToPropertyKey => {
                     let val = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -3548,7 +3571,7 @@ impl Vm {
                         }
                         _ => JsValue::String(val.to_js_string().into()),
                     };
-                    self.stack.push(key);
+                    key.push_to(&mut self.stack);
                 }
 
                 // ── Iteration ──
@@ -3564,7 +3587,7 @@ impl Vm {
                         }
                         continue;
                     }
-                    self.stack.push(iter_obj);
+                    iter_obj.push_to(&mut self.stack);
                 }
                 Op::GetForInIterator => {
                     let val = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -3586,7 +3609,7 @@ impl Vm {
                     };
                     let more = key.is_some();
                     self.stack.push(key.map_or(JsValue::Undefined, |(_, k)| k));
-                    self.stack.push(JsValue::Bool(more));
+                    JsValue::Bool(more).push_to(&mut self.stack);
                 }
                 Op::IterNext => {
                     // Pop the iterator, advance it, push it back + value + has_more.
@@ -3602,9 +3625,9 @@ impl Vm {
                         }
                         continue;
                     }
-                    self.stack.push(iter);
-                    self.stack.push(value);
-                    self.stack.push(JsValue::Bool(has_more));
+                    iter.push_to(&mut self.stack);
+                    value.push_to(&mut self.stack);
+                    JsValue::Bool(has_more).push_to(&mut self.stack);
                 }
                 Op::IterCollectRest => {
                     let iter = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -3632,8 +3655,8 @@ impl Vm {
                     if resumed_via_exception {
                         continue;
                     }
-                    self.stack.push(iter);
-                    self.stack.push(JsValue::new_array(items));
+                    iter.push_to(&mut self.stack);
+                    JsValue::new_array(items).push_to(&mut self.stack);
                 }
                 Op::IteratorClose => {
                     let iter = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
@@ -3724,13 +3747,13 @@ impl Vm {
                         let index = self.stack.len().saturating_sub(size as usize);
                         self.stack.insert(index, old);
                     }
-                    self.stack.push(next);
+                    next.push_to(&mut self.stack);
                 }
 
                 // ── This ──
                 Op::LoadThis => {
                     let this_val = self.frame_this(frame_idx);
-                    self.stack.push(this_val);
+                    this_val.push_to(&mut self.stack);
                 }
 
                 // ── Spread / ArrayPush ──
@@ -3765,7 +3788,7 @@ impl Vm {
                                         tgt_a.push(src.get_property(&alloc::format!("{}", idx)));
                                     }
                                     drop(tgt_a);
-                                    self.stack.push(tgt);
+                                    tgt.push_to(&mut self.stack);
                                     continue;
                                 }
                                 // Use Symbol.iterator protocol
@@ -3776,7 +3799,7 @@ impl Vm {
                                 if matches!(iter_fn, JsValue::Function(_)) {
                                     let iterator = self.call_value(&iter_fn, &[], src.clone());
                                     if self.frames.len() < depth_before {
-                                        self.stack.push(tgt);
+                                        tgt.push_to(&mut self.stack);
                                         continue;
                                     }
                                     // Propagate unhandled exceptions from call_value
@@ -3855,7 +3878,7 @@ impl Vm {
                             _ => {}
                         }
                     }
-                    self.stack.push(tgt);
+                    tgt.push_to(&mut self.stack);
                 }
                 Op::ObjectSpread => {
                     // Stack: [..., target_object, source_object]
@@ -3895,13 +3918,13 @@ impl Vm {
                             tgt_rc.borrow_mut().push(val);
                         }
                     }
-                    self.stack.push(tgt);
+                    tgt.push_to(&mut self.stack);
                 }
                 Op::LoadArgsArray(start) => {
                     // Create an Array containing all call arguments from index `start` onward.
                     let all = self.frames[frame_idx].all_args.clone();
                     let elems: Vec<JsValue> = all.into_iter().skip(start as usize).collect();
-                    self.stack.push(JsValue::new_array(elems));
+                    JsValue::new_array(elems).push_to(&mut self.stack);
                 }
                 Op::LoadArgumentsObject => {
                     let all = self.frames[frame_idx].all_args.clone();
@@ -3919,11 +3942,11 @@ impl Vm {
                                 .insert(alloc::format!("{}", idx), Property::data(arg));
                         }
                     }
-                    self.stack.push(obj);
+                    obj.push_to(&mut self.stack);
                 }
                 Op::LoadSelf => {
                     let self_val = self.frames[frame_idx].self_ref.clone();
-                    self.stack.push(self_val);
+                    self_val.push_to(&mut self.stack);
                 }
                 Op::NewTarget => {
                     // Walk up call frames to find the nearest constructor call.
@@ -3950,7 +3973,7 @@ impl Vm {
                             break; // Non-arrow, non-constructor → new.target is undefined
                         }
                     }
-                    self.stack.push(target);
+                    target.push_to(&mut self.stack);
                 }
                 Op::CallSpread => {
                     // Stack: [..., callee, args_array]
@@ -3988,7 +4011,7 @@ impl Vm {
                         if promise.get_property("__state").to_js_string() == "rejected" {
                             self.pending_exception = Some(value);
                         } else {
-                            self.stack.push(value);
+                            value.push_to(&mut self.stack);
                         }
                         continue;
                     }
@@ -4022,7 +4045,7 @@ impl Vm {
                     if self.frames.len() <= self.run_target_depth {
                         return target;
                     }
-                    self.stack.push(target);
+                    target.push_to(&mut self.stack);
                 }
 
                 Op::Yield | Op::YieldDelegate => {
@@ -4032,7 +4055,7 @@ impl Vm {
                         match Delegate::start(self, value) {
                             Ok((delegate, Step::Yield(result))) => (result, Some(delegate)),
                             Ok((_, Step::Done(value))) => {
-                                self.stack.push(value);
+                                value.push_to(&mut self.stack);
                                 continue;
                             }
                             Err(error) => {
@@ -4067,7 +4090,7 @@ impl Vm {
                     self.frames.pop();
                     self.stack.truncate(stack_base);
                     self.pending_generator_start = Some((start_ip, start_locals, start_stack));
-                    self.stack.push(JsValue::Undefined);
+                    JsValue::Undefined.push_to(&mut self.stack);
                     return self.stack.pop().unwrap_or(JsValue::Undefined);
                 }
 
@@ -4166,7 +4189,7 @@ impl Vm {
                         }
                         _ => {}
                     }
-                    self.stack.push(result);
+                    result.push_to(&mut self.stack);
                 }
 
                 Op::CloneLocal(slot) | Op::ResetLocal(slot) => {
@@ -4188,7 +4211,7 @@ impl Vm {
                     let pattern = self.get_const_string(frame_idx, pattern_idx);
                     let flags = self.get_const_string(frame_idx, flags_idx);
                     let regexp = native_regexp::create_regexp_object(self, &pattern, &flags);
-                    self.stack.push(regexp);
+                    regexp.push_to(&mut self.stack);
                 }
                 Op::DefineGetter(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
@@ -4335,7 +4358,7 @@ impl Vm {
                             JsValue::Bool(true),
                         );
                     }
-                    self.stack.push(val);
+                    val.push_to(&mut self.stack);
                 }
             }
         }
@@ -5708,7 +5731,7 @@ impl Vm {
                 if let Some(frame) = self.frames.last_mut() {
                     frame.ip = handler.catch_ip;
                 }
-                self.stack.push(val);
+                val.push_to(&mut self.stack);
                 return true;
             }
         }
@@ -5768,7 +5791,7 @@ impl Vm {
         }
         if start_ip > 0 {
             // Not the first call — push the sent value as the yield expression result
-            self.stack.push(send_value);
+            send_value.push_to(&mut self.stack);
         }
 
         let frame = CallFrame {
@@ -5972,7 +5995,7 @@ fn named_data_property(
         return Some(prop.value.clone());
     }
     // Receiver does not own the key — fall through to the cached holder.
-    if cache.recv_shape == 0 || recv_b.shape_id != cache.recv_shape {
+    if !recv_b.has_shape(cache.recv_shape) {
         return None;
     }
     let holder = recv_b.prototype.as_ref()?;
@@ -5980,7 +6003,7 @@ fn named_data_property(
         return None;
     }
     let holder_b = holder.borrow();
-    if holder_b.shape_id != cache.holder_shape {
+    if !holder_b.has_shape(cache.holder_shape) {
         return None;
     }
     let prop = holder_b.properties.get(name)?;

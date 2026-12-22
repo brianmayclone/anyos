@@ -329,9 +329,7 @@ impl Vm {
                         existing.borrow_mut().prototype = ctor_proto;
                         JsValue::Object(existing.clone())
                     } else {
-                        let mut obj = JsObject::new();
-                        obj.prototype = ctor_proto;
-                        let instance = Rc::new(RefCell::new(obj));
+                        let instance = JsObject::allocate(ctor_proto);
                         if let Some(realm) = &mut self.realm_allocations {
                             realm.objects.remember(&instance);
                         }
@@ -367,11 +365,11 @@ impl Vm {
                             let locals = self.call_locals(&chunk, args);
                             let ctor_ref = JsValue::Function(func_rc.clone());
                             let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
-                            let frame = CallFrame {
-                                chunk,
-                                ip,
+                            push_frame!(self.frames, {
+                                chunk: chunk,
+                                ip: ip,
                                 stack_base: self.stack.len(),
-                                locals,
+                                locals: locals,
                                 upvalue_cells: captured_upvalues,
                                 with_scopes: captured_with_scopes,
                                 captured_with_scope_len: func_rc.borrow().with_scopes.len(),
@@ -379,11 +377,10 @@ impl Vm {
                                 global_this: false,
                                 is_constructor: true,
                                 bind_super_receiver: false,
-                                all_args,
+                                all_args: all_args,
                                 self_ref: ctor_ref,
                                 new_target: new_target.clone(),
-                            };
-                            self.frames.push(frame);
+                            });
                         }
                     }
                     return true;
@@ -448,7 +445,30 @@ impl Vm {
         let with_scopes = function.with_scopes.clone();
         drop(function);
 
-        Self::init_locals(&mut locals, &chunk, self.stack.drain(callee_index + 1..));
+        if chunk.plain_locals {
+            // Parameters move over as they are, all other slots are undefined.
+            let given = self.stack.len() - callee_index - 1;
+            let count = chunk.local_count as usize;
+            let taken = given.min(chunk.parameter_slots as usize).min(count);
+            locals.reserve(count);
+            self.stack.truncate(callee_index + 1 + taken);
+            // SAFETY: The arguments leave the stack by shortening it, and the
+            // reserved slots become their only owner.
+            unsafe {
+                self.stack.set_len(callee_index + 1);
+                let source = self.stack.as_ptr().add(callee_index + 1);
+                let target: *mut super::LocalSlot = locals.as_mut_ptr();
+                for at in 0..taken {
+                    target.add(at).write(super::LocalSlot::Direct(source.add(at).read()));
+                }
+                for at in taken..count {
+                    target.add(at).write(super::LocalSlot::Direct(JsValue::Undefined));
+                }
+                locals.set_len(count);
+            }
+        } else {
+            Self::init_locals(&mut locals, &chunk, self.stack.drain(callee_index + 1..));
+        }
         let self_ref = self.stack.pop().unwrap();
         let receiver = if method {
             self.stack.pop().unwrap()
@@ -458,20 +478,23 @@ impl Vm {
         };
         let this_val = bound_this.unwrap_or(receiver);
         let global_this = !chunk.is_arrow && !chunk.strict && this_val.is_nullish();
-        self.frames.push(CallFrame {
-            ip: chunk.call_entry,
-            chunk,
-            stack_base: self.stack.len(),
-            locals,
-            upvalue_cells,
-            captured_with_scope_len: with_scopes.len(),
-            with_scopes,
-            this_val,
-            global_this,
+        let stack_base = self.stack.len();
+        let ip = chunk.call_entry;
+        let captured_with_scope_len = with_scopes.len();
+        push_frame!(self.frames, {
+            chunk: chunk,
+            ip: ip,
+            stack_base: stack_base,
+            locals: locals,
+            upvalue_cells: upvalue_cells,
+            captured_with_scope_len: captured_with_scope_len,
+            with_scopes: with_scopes,
+            this_val: this_val,
+            global_this: global_this,
             is_constructor: false,
             bind_super_receiver: false,
             all_args: Vec::new(),
-            self_ref,
+            self_ref: self_ref,
             new_target: JsValue::Undefined,
         });
         self.last_exception = None;
@@ -825,11 +848,11 @@ impl Vm {
                             _ => Vec::new(),
                         };
                         let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
-                        let frame = CallFrame {
-                            chunk,
-                            ip,
+                        push_frame!(self.frames, {
+                            chunk: chunk,
+                            ip: ip,
                             stack_base: self.stack.len(),
-                            locals,
+                            locals: locals,
                             upvalue_cells: captured_upvalues,
                             with_scopes: captured_with_scopes,
                             captured_with_scope_len: match callee {
@@ -840,11 +863,10 @@ impl Vm {
                             global_this: false,
                             is_constructor: false,
                             bind_super_receiver: false,
-                            all_args,
+                            all_args: all_args,
                             self_ref: callee.clone(),
                             new_target: JsValue::Undefined,
-                        };
-                        self.frames.push(frame);
+                        });
                         self.current_this = saved_current_this;
                     }
                 }
@@ -1320,24 +1342,23 @@ impl Vm {
                         let captured_with_scopes = func_rc.borrow().with_scopes.clone();
                         let locals = Vm::make_call_locals(&chunk, &args);
                         let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
-                        let frame = CallFrame {
-                            chunk,
-                            ip,
+                        push_frame!(self.frames, {
+                            chunk: chunk,
+                            ip: ip,
                             stack_base: self.stack.len(),
-                            locals,
+                            locals: locals,
                             upvalue_cells: captured_upvalues,
                             with_scopes: captured_with_scopes,
                             captured_with_scope_len: func_rc.borrow().with_scopes.len(),
-                            this_val,
+                            this_val: this_val,
                             global_this: false,
                             is_constructor: true,
                             bind_super_receiver: true,
-                            all_args,
+                            all_args: all_args,
                             self_ref: JsValue::Function(func_rc.clone()),
                             // new.target is forwarded from the derived constructor.
-                            new_target,
-                        };
-                        self.frames.push(frame);
+                            new_target: new_target,
+                        });
                     }
                 }
             }

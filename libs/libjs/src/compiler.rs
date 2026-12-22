@@ -3310,6 +3310,8 @@ impl Compiler {
         }
         func_chunk.local_mutable = func_scope.locals.iter().map(|l| l.mutable).collect();
         func_chunk.local_starts_tdz = func_scope.locals.iter().map(|l| l.starts_tdz).collect();
+        func_chunk.plain_locals =
+            !func_chunk.captured_locals.contains(&true) && !func_chunk.local_starts_tdz.contains(&true);
         func_chunk.local_names = func_scope.locals.iter().map(|l| l.name.clone()).collect();
         // Copy upvalue descriptors into the chunk so the VM knows how to capture them.
         func_chunk.upvalue_names = func_scope

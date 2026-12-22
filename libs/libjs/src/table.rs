@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::text::JsStr;
+use crate::value::{JsValue, Property};
 
 const SMALL: usize = 8;
 /// Larger tables fill a gap with the last entry instead of moving the rest.
@@ -148,8 +149,13 @@ impl<V> Table<V> {
     }
 
     fn push(&mut self, key: JsStr, hash: u32, value: V) -> usize {
-        let at = self.entries.len();
         self.entries.push(Entry { key, hash, value });
+        self.index_last(hash)
+    }
+
+    /// Make the entry just appended known to lookups.
+    fn index_last(&mut self, hash: u32) -> usize {
+        let at = self.entries.len() - 1;
         if at < SMALL && self.index.is_empty() {
             self.tags[at] = tag(hash);
         } else if (at + 1) * 2 > self.index.len() {
@@ -233,13 +239,6 @@ impl<V> Table<V> {
         }
         self.push(key, hash, value);
         None
-    }
-
-    /// Insert under a name known to be missing.
-    pub(crate) fn insert_new(&mut self, key: JsStr, value: V) {
-        let hash = key.key_hash();
-        debug_assert!(self.find_hashed(&key, hash).is_none());
-        self.push(key, hash, value);
     }
 
     pub fn get_or_insert_with(&mut self, key: String, value: impl FnOnce() -> V) -> &mut V {
@@ -370,6 +369,38 @@ impl<V> Extend<(String, V)> for Table<V> {
         for (key, value) in items {
             self.insert(key, value);
         }
+    }
+}
+
+impl Table<Property> {
+    /// Append a plain data property under a name known to be missing. Its
+    /// fields are written in place: a copy of the finished entry would have
+    /// to wait for the preceding small stores.
+    pub(crate) fn push_data(&mut self, key: JsStr, value: JsValue, order: u32) {
+        use core::ptr::addr_of_mut;
+        let hash = key.key_hash();
+        debug_assert!(self.find_hashed(&key, hash).is_none());
+        if self.entries.len() == self.entries.capacity() {
+            self.entries.reserve(4);
+        }
+        // SAFETY: There is room for one more entry, and every field is
+        // written before the entry becomes part of the list.
+        unsafe {
+            let at = self.entries.len();
+            let entry = self.entries.as_mut_ptr().add(at);
+            addr_of_mut!((*entry).key).write(key);
+            addr_of_mut!((*entry).hash).write(hash);
+            let property = addr_of_mut!((*entry).value);
+            value.store(addr_of_mut!((*property).value));
+            addr_of_mut!((*property).order).write(order);
+            addr_of_mut!((*property).writable).write(true);
+            addr_of_mut!((*property).enumerable).write(true);
+            addr_of_mut!((*property).configurable).write(true);
+            addr_of_mut!((*property).getter).write(None);
+            addr_of_mut!((*property).setter).write(None);
+            self.entries.set_len(at + 1);
+        }
+        self.index_last(hash);
     }
 }
 

@@ -37,7 +37,8 @@ impl Protos<'_> {
         }
         let proto = self.array.borrow();
         let base = self.object.borrow();
-        (proto.shape_id, base.shape_id) == self.array_shapes
+        proto.has_shape(self.array_shapes.0)
+            && base.has_shape(self.array_shapes.1)
             && proto.prototype.as_ref().is_some_and(|p| Rc::ptr_eq(p, self.object))
             && base.prototype.is_none()
     }

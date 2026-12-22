@@ -66,6 +66,18 @@ impl JsValue {
         unsafe { [parts.read_volatile(), parts.add(1).read_volatile()] }
     }
 
+    /// Write tag and payload to a place without a valid value.
+    ///
+    /// # Safety
+    /// As for `core::ptr::write`.
+    #[inline(always)]
+    pub(crate) unsafe fn store(self, target: *mut JsValue) {
+        let [tag, payload] = core::mem::transmute::<JsValue, Halves>(self);
+        let target = target as *mut core::mem::MaybeUninit<u64>;
+        target.write_volatile(tag);
+        target.add(1).write_volatile(payload);
+    }
+
     /// Append to an operand stack, storing tag and payload in place.
     #[inline(always)]
     pub(crate) fn push_to(self, stack: &mut Vec<JsValue>) {
@@ -76,10 +88,7 @@ impl JsValue {
         // SAFETY: There is room for one more value. The stack becomes the
         // owner of what `self` owned.
         unsafe {
-            let [tag, payload] = core::mem::transmute::<JsValue, Halves>(self);
-            let slot = stack.as_mut_ptr().add(len) as *mut core::mem::MaybeUninit<u64>;
-            slot.write_volatile(tag);
-            slot.add(1).write_volatile(payload);
+            self.store(stack.as_mut_ptr().add(len));
             stack.set_len(len + 1);
         }
     }
@@ -636,7 +645,7 @@ impl fmt::Debug for JsValue {
 ///
 /// Value updates preserve the shape. Cache hits read the current value
 /// directly from the holder.
-pub(crate) fn next_shape_id() -> u32 {
+fn next_shape_id() -> u32 {
     use core::sync::atomic::{AtomicU32, Ordering};
     // Start at 1 — `0` is reserved as the "invalid / empty cache" sentinel.
     static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -684,7 +693,10 @@ pub struct JsObject {
     /// is preserved by the IC re-fetching the value from the cached
     /// holder via a fresh `BTreeMap::get` lookup on every hit, rather
     /// than trusting a snapshotted value clone.
-    pub shape_id: u32,
+    ///
+    /// Zero until somebody asks: most objects are never cached, and drawing
+    /// a number for each new property costs more than storing it.
+    shape_id: core::cell::Cell<u32>,
     next_property_order: u32,
 }
 
@@ -777,7 +789,7 @@ impl JsObject {
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
-            shape_id: next_shape_id(),
+            shape_id: core::cell::Cell::new(0),
             next_property_order: 1,
         }
     }
@@ -808,7 +820,7 @@ impl JsObject {
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
-            shape_id: next_shape_id(),
+            shape_id: core::cell::Cell::new(0),
             next_property_order: 1,
         }
     }
@@ -893,14 +905,23 @@ impl JsObject {
         self.add_key(key, value);
     }
 
+    /// A new object on the heap, written in place.
+    pub(crate) fn allocate(prototype: Option<Rc<RefCell<JsObject>>>) -> Rc<RefCell<JsObject>> {
+        let mut slot = Rc::<RefCell<JsObject>>::new_uninit();
+        Rc::get_mut(&mut slot).unwrap().write(RefCell::new(JsObject {
+            prototype,
+            ..JsObject::new()
+        }));
+        // SAFETY: Written just before.
+        unsafe { slot.assume_init() }
+    }
+
     /// Append a data property known to be missing.
     pub(crate) fn add_key(&mut self, key: JsStr, value: JsValue) {
         // New own key — structural change.  Invalidate inline caches.
-        let mut property = Property::data(value);
-        property.order = self.next_property_order;
+        self.properties.push_data(key, value, self.next_property_order);
         self.next_property_order = self.next_property_order.saturating_add(1);
-        self.properties.insert_new(key, property);
-        self.shape_id = next_shape_id();
+        self.shape_id.set(0);
     }
 
     pub fn set_hidden(&mut self, key: String, value: JsValue) {
@@ -933,6 +954,20 @@ impl JsObject {
         self.properties.contains_key(key)
     }
 
+    /// Number of the present structure, to be remembered by a cache.
+    pub(crate) fn shape(&self) -> u32 {
+        if self.shape_id.get() == 0 {
+            self.shape_id.set(next_shape_id());
+        }
+        self.shape_id.get()
+    }
+
+    /// Whether the structure still is the one with this number.
+    #[inline]
+    pub(crate) fn has_shape(&self, shape: u32) -> bool {
+        shape != 0 && self.shape_id.get() == shape
+    }
+
     /// Invalidate inline caches that may have observed this object's
     /// previous structural shape.
     ///
@@ -942,7 +977,7 @@ impl JsObject {
     /// stale prototype-walk results.
     #[inline]
     pub fn invalidate_shape(&mut self) {
-        self.shape_id = next_shape_id();
+        self.shape_id.set(0);
     }
 
     pub fn delete(&mut self, key: &str) -> bool {
@@ -953,7 +988,7 @@ impl JsObject {
         }
         if self.properties.remove(key).is_some() {
             // Structural change — invalidate inline caches.
-            self.shape_id = next_shape_id();
+            self.shape_id.set(0);
         }
         true
     }

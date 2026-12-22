@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Script objects of DOM nodes by node ID.
 
+use super::element::parsed::NodeMembers;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use alloc::string::String;
@@ -18,6 +19,7 @@ pub(crate) struct Wrappers {
     len: usize,
     /// The first element of each tag, see `element_from_template`.
     templates: BTreeMap<String, JsObject>,
+    parsed: Option<NodeMembers>,
 }
 
 /// Larger IDs do not come from a DOM arena.
@@ -85,6 +87,11 @@ impl Wrappers {
         // Cached lookups must not take the copy for the original.
         element.invalidate_shape();
         Some(element)
+    }
+
+    /// Members of nodes in documents without a browsing context.
+    pub fn parsed_members(&mut self, create: impl FnOnce() -> NodeMembers) -> NodeMembers {
+        self.parsed.get_or_insert_with(create).clone()
     }
 
     pub fn clear(&mut self) {

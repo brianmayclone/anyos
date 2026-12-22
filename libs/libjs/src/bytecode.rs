@@ -409,6 +409,9 @@ pub struct Chunk {
     /// First instruction for calls that need no copy of the arguments.
     /// Zero keeps the complete prologue for dynamic scopes and rest parameters.
     pub call_entry: usize,
+    /// No local is captured or starts uninitialized. Set together with
+    /// `call_entry` once the function is complete.
+    pub plain_locals: bool,
     /// Function name (for debugging).
     pub name: Option<JsStr>,
     /// Upvalue capture descriptors — one entry per upvalue the function closes over.
@@ -469,6 +472,7 @@ impl Chunk {
             param_count: 0,
             parameter_slots: 0,
             call_entry: 0,
+            plain_locals: false,
             name: None,
             upvalues: Vec::new(),
             strict: false,
