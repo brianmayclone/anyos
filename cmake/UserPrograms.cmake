@@ -1771,11 +1771,12 @@ foreach(_entry IN LISTS _wifi_entries)
   list(APPEND _wifi_sources "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/wifi/${_name}")
   list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/${_name}")
 endforeach()
-set(_intel_downloads
+set(_wifi_downloads
   "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/pnvm.sha256"
-  "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/ucode.sha256")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_intel_downloads})
-foreach(_manifest IN LISTS _intel_downloads)
+  "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/ucode.sha256"
+  "${CMAKE_SOURCE_DIR}/drivers/network/wlan/firmware.sha256")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_wifi_downloads})
+foreach(_manifest IN LISTS _wifi_downloads)
   file(STRINGS "${_manifest}" _entries)
   foreach(_entry IN LISTS _entries)
     string(REGEX REPLACE "^[a-f0-9]+ +" "" _name "${_entry}")
@@ -1791,7 +1792,7 @@ add_custom_command(
     "${SYSROOT_DIR}/.stamp"
     "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
     "${CMAKE_SOURCE_DIR}/kernel/src/drivers/network/rtw89/firmware.sha256"
-    "${_wifi_manifest}" ${_intel_downloads} ${_wifi_sources}
+    "${_wifi_manifest}" ${_wifi_downloads} ${_wifi_sources}
   COMMENT "Staging verified network firmware and licenses"
 )
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")

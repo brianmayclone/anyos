@@ -1,0 +1,10 @@
+[package]
+name = "wlan-station"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+libwifi = { path = "../../../../libs/libwifi", features = ["station"] }
+
+[workspace]

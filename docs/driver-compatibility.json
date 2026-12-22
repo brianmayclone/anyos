@@ -1691,6 +1691,28 @@
     ]
   },
   {
+    "id": "net.rtl8922ae",
+    "name": "Realtek Wi-Fi 7",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:8922"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8922AE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Station on 2.4 and 5 GHz with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. The driver code ran against a physical card from a user process. The kernel path has not run with a card yet.",
+    "source": "drivers/network/wlan/mod.rs",
+    "evidence": [
+      "tests/drivers/wlan/vfio.c",
+      "tests/drivers/wlan/station/src/main.rs"
+    ]
+  },
+  {
     "id": "net.rtl8188eu",
     "name": "Realtek USB WLAN",
     "category": "network",

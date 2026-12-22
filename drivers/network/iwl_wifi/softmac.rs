@@ -26,6 +26,7 @@ struct Pending {
     queue: VecDeque<Event>,
     authorized: bool,
     closed: bool,
+    farewell: bool,
 }
 
 impl Pending {
@@ -55,9 +56,14 @@ impl Radio for Pending {
     fn close(&mut self, id: u64) {
         if id == self.id {
             self.closed = true;
-            self.queue.clear();
+            if !self.farewell {
+                self.queue.clear();
+            }
             self.authorized = false;
         }
+    }
+    fn busy(&self) -> bool {
+        !self.queue.is_empty()
     }
 }
 
@@ -87,6 +93,7 @@ impl Session {
             queue: VecDeque::new(),
             authorized: false,
             closed: false,
+            farewell: false,
         };
         let client = match bss.security {
             WifiSecurity::Open => {
@@ -120,6 +127,15 @@ impl Session {
     /// A handshake or management step waits for the radio.
     pub(super) fn waiting(&self) -> bool {
         !self.pending.queue.is_empty()
+    }
+    /// End on request. A farewell frame stays in the queue for the caller.
+    #[allow(dead_code)]
+    pub(super) fn leave(&mut self) {
+        self.pending.queue.clear();
+        if let Client::Protected(worker) = &mut self.client {
+            self.pending.farewell = true;
+            worker.disconnect(&mut self.pending);
+        }
     }
     pub(super) fn tick(&mut self, now: u64) -> bool {
         if let Client::Protected(worker) = &mut self.client {

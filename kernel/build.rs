@@ -80,6 +80,87 @@ fn build_aml() {
     println!("cargo:rustc-link-lib=static=anyos_acpi");
 }
 
+/// Vendor wireless drivers with a permissive license, unmodified in
+/// `third_party`, plus their compatibility layer in `drivers/compat`.
+fn build_wlan() {
+    let compat = Path::new("../drivers/compat");
+    let rtw89 = Path::new("../third_party/rtw89");
+    for dir in [compat, rtw89] {
+        println!("cargo:rerun-if-changed={}", dir.display());
+    }
+    let mut sources = Vec::new();
+    for dir in [compat, &compat.join("linux"), rtw89] {
+        sources.extend(
+            fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|s| s == "c")),
+        );
+    }
+    sources.sort();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let object = |source: &Path| {
+        let folder = source.parent().unwrap().file_name().unwrap().to_string_lossy();
+        out.join(format!("wlan_{}_{}.o", folder, source.file_stem().unwrap().to_string_lossy()))
+    };
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(source) =
+                    sources.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let mut compiler = Command::new("clang");
+                    compiler.args([
+                        "--target=x86_64-unknown-none",
+                        "-std=gnu11",
+                        "-O2",
+                        "-ffreestanding",
+                        "-fms-extensions",
+                        "-fno-strict-aliasing",
+                        "-fwrapv",
+                        "-fno-stack-protector",
+                        "-fno-pic",
+                        "-mno-red-zone",
+                        "-mgeneral-regs-only",
+                        "-mcmodel=kernel",
+                        "-ffunction-sections",
+                        "-fdata-sections",
+                        // A worker has a bounded stack.
+                        "-Wframe-larger-than=8192",
+                        "-Werror=frame-larger-than",
+                    ]);
+                    if source.starts_with(rtw89) || source.parent() == Some(compat) {
+                        compiler.args(["-w", "-Werror=frame-larger-than"]);
+                    }
+                    let status = compiler
+                        .arg("-I")
+                        .arg(compat.join("include"))
+                        .arg("-c")
+                        .arg(source)
+                        .arg("-o")
+                        .arg(object(source))
+                        .status()
+                        .expect("clang for WLAN drivers");
+                    assert!(status.success(), "could not compile {}", source.display());
+                }
+            });
+        }
+    });
+    let archive = out.join("libanyos_wlan.a");
+    let _ = fs::remove_file(&archive);
+    assert!(Command::new("ar")
+        .arg("crs")
+        .arg(&archive)
+        .args(sources.iter().map(|s| object(s)))
+        .status()
+        .expect("archiver for WLAN drivers")
+        .success());
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=anyos_wlan");
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
@@ -120,6 +201,7 @@ fn main() {
         println!("cargo:rerun-if-changed=link_arm64.ld");
     } else {
         build_aml();
+        build_wlan();
         println!("cargo:rustc-link-arg=-T{}/link.ld", manifest_dir);
         println!("cargo:rerun-if-changed=link.ld");
     }

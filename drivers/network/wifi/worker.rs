@@ -7,6 +7,8 @@ use wpa_core::{Action, AssociationId, NonceSource, Submission};
 
 const EAPOL: [u8; 8] = [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];
 const SETUP_TIMEOUT_MS: u64 = 10_000;
+/// An unanswered authentication or association request is repeated.
+const RETRY_MS: u64 = 500;
 
 /// All operations must match the driver's current generation. The adapter
 /// checks RF policy and owns channel selection, TX completion and teardown.
@@ -15,6 +17,10 @@ pub trait Radio {
     fn associated(&mut self, generation: u64, aid: u16) -> bool;
     fn authorize(&mut self, generation: u64) -> bool;
     fn close(&mut self, generation: u64);
+    /// An earlier frame still waits for the radio. No repetition is due.
+    fn busy(&self) -> bool {
+        false
+    }
 }
 
 /// Supported rate elements of an association request.
@@ -43,6 +49,7 @@ pub struct Worker<R> {
     generation: u64,
     sequence: u16,
     started: u64,
+    asked: u64,
     ofdm_only: bool,
 }
 
@@ -68,14 +75,38 @@ impl<R: NonceSource> Worker<R> {
             generation,
             sequence: 0,
             started: now,
+            asked: now,
             ofdm_only,
         };
-        let mut frame = worker.header(0xb0, 0);
-        frame.extend_from_slice(&[0, 0, 1, 0, 0, 0]);
-        if !radio.transmit(generation, &frame) {
+        if !worker.ask(radio) {
             return Err(worker.close(radio));
         }
         Ok(worker)
+    }
+
+    /// Send the request that belongs to the current setup phase.
+    fn ask(&mut self, radio: &mut impl Radio) -> bool {
+        let ies = match &self.phase {
+            Phase::Authenticating(_) => None,
+            Phase::Associating(attempt) => Some(attempt.ies().to_vec()),
+            _ => return true,
+        };
+        let frame = if let Some(ies) = ies {
+            let mut frame = self.header(0, 0);
+            // Short preamble and short slot time belong to 2.4 GHz.
+            let caps: [u8; 2] = if self.ofdm_only { [0x11, 0] } else { [0x31, 4] };
+            frame.extend_from_slice(&caps);
+            frame.extend_from_slice(&[10, 0, 0, self.ssid.len() as u8]);
+            frame.extend_from_slice(&self.ssid);
+            frame.extend_from_slice(rates(self.ofdm_only));
+            frame.extend_from_slice(&ies);
+            frame
+        } else {
+            let mut frame = self.header(0xb0, 0);
+            frame.extend_from_slice(&[0, 0, 1, 0, 0, 0]);
+            frame
+        };
+        radio.transmit(self.generation, &frame)
     }
 
     fn header(&mut self, subtype: u8, flags: u8) -> Vec<u8> {
@@ -89,7 +120,18 @@ impl<R: NonceSource> Worker<R> {
         bytes
     }
 
+    /// Leave on request. The AP is told, so that it drops its session now
+    /// instead of rejecting the next attempt.
     pub fn disconnect(&mut self, radio: &mut impl Radio) {
+        if !matches!(self.phase, Phase::Closed | Phase::Authenticating(_)) {
+            let mut frame = self.header(0xc0, 0);
+            frame.extend_from_slice(&[3, 0]);
+            radio.transmit(self.generation, &frame);
+        }
+        self.end(radio);
+    }
+
+    fn end(&mut self, radio: &mut impl Radio) {
         if !matches!(self.phase, Phase::Closed) {
             self.phase = Phase::Closed;
             self.station.disconnect();
@@ -98,7 +140,7 @@ impl<R: NonceSource> Worker<R> {
     }
 
     fn close(&mut self, radio: &mut impl Radio) -> Error {
-        self.disconnect(radio);
+        self.end(radio);
         Error::Radio
     }
 
@@ -148,6 +190,15 @@ impl<R: NonceSource> Worker<R> {
         if !self.ready() && now.saturating_sub(self.started) >= SETUP_TIMEOUT_MS {
             return Err(self.close(radio));
         }
+        if matches!(self.phase, Phase::Authenticating(_) | Phase::Associating(_))
+            && now.saturating_sub(self.asked) >= RETRY_MS
+            && !radio.busy()
+        {
+            self.asked = now;
+            if !self.ask(radio) {
+                return Err(self.close(radio));
+            }
+        }
         if matches!(self.phase, Phase::Keys(_) | Phase::Online(_)) {
             if self.station.tick(now).is_err() {
                 return Err(self.close(radio));
@@ -193,6 +244,9 @@ impl<R: NonceSource> Worker<R> {
         }
         if mpdu[1] & 0xc7 == 0 {
             match mpdu[0] {
+                // An AP ends a session left over from before with the first
+                // frame of a new attempt. That says nothing about this one.
+                0xa0 | 0xc0 if matches!(self.phase, Phase::Authenticating(_)) => {}
                 0xa0 | 0xc0 if mpdu.len() >= 26 => return Err(self.close(radio)),
                 0xb0 if matches!(self.phase, Phase::Authenticating(_))
                     && mpdu.len() >= 30
@@ -201,21 +255,14 @@ impl<R: NonceSource> Worker<R> {
                     if mpdu[28..30] != [0, 0] {
                         return Err(self.close(radio));
                     }
-                    let mut frame = self.header(0, 0);
-                    // Short preamble and short slot time belong to 2.4 GHz.
-                    let caps: [u8; 2] = if self.ofdm_only { [0x11, 0] } else { [0x31, 4] };
-                    frame.extend_from_slice(&caps);
-                    frame.extend_from_slice(&[10, 0, 0, self.ssid.len() as u8]);
-                    frame.extend_from_slice(&self.ssid);
-                    frame.extend_from_slice(rates(self.ofdm_only));
                     let Phase::Authenticating(attempt) =
                         core::mem::replace(&mut self.phase, Phase::Closed)
                     else {
                         unreachable!()
                     };
-                    frame.extend_from_slice(attempt.ies());
                     self.phase = Phase::Associating(attempt);
-                    if !radio.transmit(generation, &frame) {
+                    self.asked = now;
+                    if !self.ask(radio) {
                         return Err(self.close(radio));
                     }
                 }

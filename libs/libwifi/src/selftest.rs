@@ -349,6 +349,20 @@ fn raw_exchange(target: Target<'_>) -> Result<(), &'static str> {
     if worker.tick(10_000, &mut radio).is_ok() || !radio.closed {
         return Err("raw timeout");
     }
+    // A lost request is repeated, and the end of an older session at the AP
+    // does not end the new attempt.
+    let mut radio = Adapter::default();
+    let mut worker = start(&mut radio)?;
+    radio.sent.clear();
+    let mut old = response(0xa0, &[8, 0]);
+    worker
+        .receive(1, 100, &mut old, &mut scratch, &mut radio)
+        .map_err(|_| "raw older session")?;
+    let quiet = radio.sent.is_empty();
+    worker.tick(500, &mut radio).map_err(|_| "raw repeat")?;
+    if !quiet || radio.closed || radio.sent.first() != Some(&0xb0) {
+        return Err("raw repeat");
+    }
     let mut radio = Adapter::default();
     let mut worker = start(&mut radio)?;
     radio.fail = true;

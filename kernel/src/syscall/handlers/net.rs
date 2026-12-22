@@ -1517,10 +1517,13 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             }
             n as u32
         }
-        // 11 — RTL8852BE stage and scan counters, UTF-8 bytes without NUL.
+        // 11 — Realtek adapter stage and scan counters, UTF-8 bytes without NUL.
         #[cfg(target_arch="x86_64")]
         11 => {
-            let Some(status) = crate::drivers::network::rtw89::diagnostic() else { return 0 };
+            let status = crate::drivers::network::rtw89::diagnostic();
+            #[cfg(not(test))]
+            let status = status.or_else(crate::drivers::network::wlan::diagnostic);
+            let Some(status) = status else { return 0 };
             if buf_ptr == 0 || status.len() > buf_len as usize ||
                 !copy_to_user_bytes(buf_ptr, status.as_bytes(), status.len()) {
                 return u32::MAX;

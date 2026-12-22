@@ -41,11 +41,15 @@ def stage(output: Path, root: Path = Path(__file__).resolve().parents[1]) -> Non
         files[name] = data
     for name, data in files.items():
         publish(output.parent / name, data)
-    for filename in ("pnvm.sha256", "ucode.sha256"):
-        manifest = root / "drivers/network/iwl_wifi" / filename
+    for filename, source in (
+        ("iwl_wifi/pnvm.sha256", "intel/iwlwifi"),
+        ("iwl_wifi/ucode.sha256", "intel/iwlwifi"),
+        ("wlan/firmware.sha256", "rtw89"),
+    ):
+        manifest = root / "drivers/network" / filename
         for entry in manifest.read_text().splitlines():
             expected, name = entry.split()
-            fetch(output.parent / name, BASE + f"intel/iwlwifi/{name}?format=TEXT", expected)
+            fetch(output.parent / name, BASE + f"{source}/{name}?format=TEXT", expected)
     fetch(output, URL, SHA256)
 
 

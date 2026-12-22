@@ -31,6 +31,9 @@ pub mod rtl8188eu;
 mod rtl_ring;
 pub mod rtw89;
 pub mod virtio_net;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+#[path = "../../../../drivers/network/wlan/mod.rs"]
+pub mod wlan;
 
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;

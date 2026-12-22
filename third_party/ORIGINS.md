@@ -36,6 +36,18 @@ unmodified [linux-firmware 20250917 release](https://kernel.googlesource.com/pub
 Its redistributable binary license is included as
 `sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt`.
 
+## rtw89
+
+`rtw89` holds files of the Realtek driver from
+[Linux v6.12](https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89).
+Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
+[BSD-3-Clause terms](rtw89/LICENSE). Two places are changed and marked with
+"anyOS:" in the source: the card address falls back to the card memory, and
+beacons report their signal level. `acpi.c` is left out.
+
+The image build downloads `rtw8922a_fw-1.bin` from the linux-firmware release
+above and verifies its [checksum](../drivers/network/wlan/firmware.sha256).
+
 ## FFmpeg
 
 `ffmpeg/ffmpeg-8.1.4.tar.xz` is the unmodified
