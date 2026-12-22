@@ -48,6 +48,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "private_file_cow_reaper",
             run: crate::memory::virtual_mem::file_cow::test_reaper,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "program_pages_shared",
+            run: crate::memory::virtual_mem::file_cow::test_image,
+        },
         TestCase {
             name: "heap_stats_nonzero",
             run: test_heap_stats_nonzero,

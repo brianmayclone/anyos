@@ -19,6 +19,24 @@ impl Drop for LinuxImage {
 }
 
 impl LinuxImage {
+    /// Same page tags as private file mappings (see file_cow). They only
+    /// find candidates: contents are always compared before sharing.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn page_tag(&self) -> Option<impl Fn(u64) -> u32> {
+        if !crate::memory::virtual_mem::file_cow::prepare() {
+            return None;
+        }
+        let (path, _, _) = vfs::file_mapping_source(self.fd)?;
+        let hash = path.bytes().fold(0x811c_9dc5u32, |hash, b| {
+            (hash ^ b as u32).wrapping_mul(0x0100_0193)
+        });
+        let start = self.start;
+        Some(move |offset: u64| {
+            let number = (start + offset) >> 12;
+            hash.wrapping_add(number as u32) ^ (number >> 32) as u32
+        })
+    }
+
     pub fn open(path: &str) -> Result<Self, &'static str> {
         let fd =
             vfs::open(path, FileFlags::READ_ONLY).map_err(|_| "Failed to read program file")?;

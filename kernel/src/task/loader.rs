@@ -596,6 +596,16 @@ fn load_elf_from(
         0x0000_8000_0000_0000
     };
     let mut total_pages: u32 = 0;
+    // Electron starts a dozen processes from one 220 MiB program. Share the
+    // whole file pages between them instead of copying the file each time.
+    #[cfg(target_arch = "x86_64")]
+    let page_tag = image
+        .filter(|_| whole_pages_disjoint(layout.segments(table)))
+        .and_then(|file| file.page_tag());
+    #[cfg(target_arch = "x86_64")]
+    let sharing = page_tag.is_some();
+    #[cfg(not(target_arch = "x86_64"))]
+    let sharing = false;
 
     // Iterate program headers and load PT_LOAD segments
     for phdr in layout.segments(table) {
@@ -672,9 +682,19 @@ fn load_elf_from(
 
         #[cfg(target_arch = "x86_64")]
         {
-            total_pages += virtual_mem::map_elf_pages_in_pd(
-                pd_phys, VirtAddr::new(page_start), num_pages, pte_flags | PAGE_WRITABLE,
-            )?;
+            // Whole file pages follow below, straight from the file.
+            let (first, last) = whole_file_pages(&phdr, sharing);
+            let (first, last) = (first + load_bias, last + load_bias);
+            let private = if first < last {
+                [(page_start, first), (last, page_end)]
+            } else {
+                [(page_start, page_end), (0, 0)]
+            };
+            for (start, end) in private {
+                total_pages += virtual_mem::map_elf_pages_in_pd(
+                    pd_phys, VirtAddr::new(start), (end - start) / PAGE_SIZE, pte_flags | PAGE_WRITABLE,
+                )?;
+            }
         }
         #[cfg(not(target_arch = "x86_64"))]
         for p in 0..num_pages {
@@ -718,10 +738,32 @@ fn load_elf_from(
         }
         // Segment address and file bounds were validated before mapping.
         let start = ph.p_vaddr + load_bias;
+        let (first, last) = whole_file_pages(&ph, sharing);
         let mut copied = 0;
         while copied < ph.p_filesz {
             let at = ph.p_offset + copied;
-            let n = (ph.p_filesz - copied).min(CHUNK as u64) as usize;
+            let mut n = (ph.p_filesz - copied).min(CHUNK as u64) as usize;
+            let vaddr = ph.p_vaddr + copied;
+            if vaddr < first {
+                n = n.min((first - vaddr) as usize);
+            }
+            #[cfg(target_arch = "x86_64")]
+            if let (Some(file), Some(tag), true) = (image, &page_tag, vaddr >= first && vaddr < last) {
+                n = n.min((last - vaddr) as usize) & !0xFFF;
+                file.read_exact(at, &mut scratch[..n])?;
+                let prot = (ph.p_flags & PF_W) as u64 | if ph.p_flags & PF_X != 0 { 4 } else { 0 };
+                let pages = (n as u64 / PAGE_SIZE) as u32;
+                let mut frames = physical::UserFrames::new(pages as u64);
+                if !virtual_mem::file_cow::map_image(
+                    pd_phys, start + copied, prot, |page| tag(at + page * PAGE_SIZE),
+                    &scratch[..n], &mut frames,
+                ) {
+                    return Err("Failed to allocate frame for ELF64 segment");
+                }
+                total_pages += pages;
+                copied += n as u64;
+                continue;
+            }
             let bytes = if let Some(file) = image {
                 file.read_exact(at, &mut scratch[..n])?;
                 &scratch[..n]
@@ -752,7 +794,19 @@ fn load_elf_from(
                 // permissions. Protect the rest in one range operation.
                 let shared = last_page == Some(page);
                 let flags = phdr.p_flags | if shared { last_flags } else { 0 };
-                let next = if shared { page + PAGE_SIZE } else { end };
+                let (first, last) = whole_file_pages(&phdr, sharing);
+                let (first, last) = (first + load_bias, last + load_bias);
+                if first < last && page == first {
+                    // Shared pages already carry their final protection.
+                    // They never coincide with a page of another segment.
+                    last_page = Some(last - PAGE_SIZE);
+                    last_flags = phdr.p_flags;
+                    page = last;
+                    continue;
+                }
+                let next = if shared { page + PAGE_SIZE }
+                    else if first < last && page < first { first }
+                    else { end };
                 let final_flags = PAGE_USER
                     | if flags & PF_W != 0 { PAGE_WRITABLE } else { 0 }
                     | if flags & PF_X == 0 { virtual_mem::page_nx_flag() } else { 0 };
@@ -793,6 +847,35 @@ fn load_elf_from(
         brk,
         pages_mapped: total_pages,
     })
+}
+
+/// Unbiased addresses of the pages filled completely by file contents, or
+/// an empty range if they cannot be shared with other processes.
+fn whole_file_pages(ph: &Elf64Phdr, sharing: bool) -> (u64, u64) {
+    if !sharing || (ph.p_vaddr ^ ph.p_offset) & 0xFFF != 0 {
+        return (0, 0);
+    }
+    let first = (ph.p_vaddr + 0xFFF) & !0xFFF;
+    let last = (ph.p_vaddr + ph.p_filesz) & !0xFFF;
+    if first < last { (first, last) } else { (0, 0) }
+}
+
+/// Segments may only meet in a partially filled boundary page. Damaged or
+/// unusual files with real overlaps keep using private copies.
+#[cfg(target_arch = "x86_64")]
+fn whole_pages_disjoint(segments: impl Iterator<Item = Elf64Phdr>) -> bool {
+    let mut end = 0u64;
+    for ph in segments {
+        if ph.p_type != PT_LOAD || ph.p_memsz == 0 {
+            continue;
+        }
+        let Some(next) = ph.p_vaddr.checked_add(ph.p_memsz) else { return false };
+        if ph.p_filesz > ph.p_memsz || ph.p_vaddr < end || next > 1 << 47 {
+            return false;
+        }
+        end = next;
+    }
+    true
 }
 
 /// Copy only while using the foreign page table. The caller must guarantee

@@ -171,16 +171,14 @@ fn lookup_in(index: &[Slot], data: &[u8], tag: u32) -> Option<PhysAddr> {
     })
 }
 
-/// Map one freshly read page. Never replace a PTE populated concurrently
-/// by another mapping, a demand fault, or an overlapping MAP_FIXED.
-pub(crate) fn map(
-    pd: PhysAddr,
-    va: u64,
+/// Obtain the frame and leaf flags for one freshly read page. The caller
+/// owns the returned reference until it has published the mapping.
+fn acquire(
     prot: u64,
     tag: u32,
     data: &[u8],
     frames: &mut physical::UserFrames,
-) -> Option<bool> {
+) -> Option<(PhysAddr, u64, bool)> {
     let mut flags = PAGE_USER;
     if prot & 4 == 0 {
         flags |= page_nx_flag();
@@ -212,6 +210,75 @@ pub(crate) fn map(
     } else if prot & 2 != 0 {
         flags |= PAGE_WRITABLE;
     }
+    Some((frame, flags, hit.is_some()))
+}
+
+/// Populate whole file pages of a program image that has never run. Read
+/// only and untouched writable pages share one frame between all processes.
+/// `data` holds complete pages, the target range must still be vacant.
+pub(crate) fn map_image(
+    pd: PhysAddr,
+    va: u64,
+    prot: u64,
+    tag: impl Fn(u64) -> u32,
+    data: &[u8],
+    frames: &mut physical::UserFrames,
+) -> bool {
+    const BATCH: usize = 64;
+    for (batch, bytes) in data.chunks(BATCH * FRAME_SIZE).enumerate() {
+        let base = (batch * BATCH) as u64;
+        // Compare and copy with interrupts enabled in the caller's address
+        // space. Only the short page table update uses the foreign one.
+        let mut ready = [(PhysAddr::new(0), 0u64); BATCH];
+        let mut count = 0;
+        for (i, page) in bytes.chunks_exact(FRAME_SIZE).enumerate() {
+            let Some((frame, flags, _)) = acquire(prot, tag(base + i as u64), page, frames) else {
+                break;
+            };
+            ready[i] = (frame, flags);
+            count += 1;
+        }
+        let mut done = 0;
+        if count == bytes.len() / FRAME_SIZE {
+            let saved = crate::arch::hal::save_and_disable_interrupts();
+            // SAFETY: both address spaces share the kernel half and this
+            // CPU cannot be preempted before the old one is restored.
+            unsafe {
+                let old = current_cr3();
+                asm!("mov cr3, {}", in(reg) pd.as_u64());
+                for &(frame, flags) in &ready[..count] {
+                    let virt = VirtAddr::new(va + (base + done as u64) * FRAME_SIZE as u64);
+                    if read_pte(virt) != 0 || !map_page(virt, frame, flags) {
+                        break;
+                    }
+                    done += 1;
+                }
+                asm!("mov cr3, {}", in(reg) old);
+            }
+            crate::arch::hal::restore_interrupt_state(saved);
+            if done == count {
+                continue;
+            }
+        }
+        for &(frame, flags) in &ready[done..count] {
+            release_user_frame(frame.as_u64() | flags | PAGE_PRESENT);
+        }
+        return false;
+    }
+    true
+}
+
+/// Map one freshly read page. Never replace a PTE populated concurrently
+/// by another mapping, a demand fault, or an overlapping MAP_FIXED.
+pub(crate) fn map(
+    pd: PhysAddr,
+    va: u64,
+    prot: u64,
+    tag: u32,
+    data: &[u8],
+    frames: &mut physical::UserFrames,
+) -> Option<bool> {
+    let (frame, flags, hit) = acquire(prot, tag, data, frames)?;
     let mapped = super::super::vma::with_live_mmap(pd, va, |_, shared| {
         if shared.is_some() { return None; }
         let virt = VirtAddr::new(va);
@@ -224,7 +291,7 @@ pub(crate) fn map(
         release_user_frame(frame.as_u64() | flags | PAGE_PRESENT);
         return None;
     }
-    Some(hit.is_some())
+    Some(hit)
 }
 
 #[cfg(feature = "kunit")]
@@ -359,4 +426,45 @@ pub(crate) fn test_reaper(ctx: &mut crate::kunit::TestContext) {
         );
     }
     ctx.expect_true(physical::free_frame_count() == before, "all test address spaces reclaimed");
+}
+
+/// Two processes started from one program share its pages. A batch that
+/// meets an occupied page must release every frame it did not map.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_image(ctx: &mut crate::kunit::TestContext) {
+    const PAGES: usize = 70; // more than one batch
+    const VA: u64 = 0x0040_0000;
+    if !prepare() {
+        ctx.expect_true(false, "file index allocated");
+        return;
+    }
+    let mut data = alloc::vec![0u8; PAGES * FRAME_SIZE];
+    for (i, page) in data.chunks_exact_mut(FRAME_SIZE).enumerate() {
+        page.fill(i as u8 + 1);
+    }
+    let load = |pd: PhysAddr, prot: u64| {
+        let mut frames = physical::UserFrames::new(PAGES as u64);
+        map_image(pd, VA, prot, |page| 0xabcd_0000 + page as u32, &data, &mut frames)
+    };
+    let before = physical::free_frame_count();
+    let spaces = [(); 3].map(|_| create_user_page_directory_no_low_identity());
+    if let [Some(a), Some(b), Some(c)] = spaces {
+        ctx.expect_true(load(a, 5), "first process loads the program");
+        let one = physical::free_frame_count();
+        ctx.expect_true(load(b, 5), "second process loads the program");
+        // Only page tables are new. The first copy took a frame per page.
+        ctx.expect_true(one - physical::free_frame_count() < 8, "second process shares the pages");
+        ctx.expect_true(before - one >= PAGES, "first process owns the pages");
+        let page = VirtAddr::new(VA + 66 * FRAME_SIZE as u64);
+        ctx.expect_true(is_mapped_in_pd(b, page), "pages beyond the first batch are mapped");
+        let used = physical::alloc_frame_with(physical::FrameAllocPolicy::Any);
+        ctx.expect_true(used.is_some_and(|f| map_page_in_pd(c, page, f, PAGE_USER)), "page occupied");
+        ctx.expect_true(!load(c, 3), "an occupied page is never replaced");
+    } else {
+        ctx.expect_true(false, "page tables allocated");
+    }
+    for pd in spaces.into_iter().flatten() {
+        destroy_user_page_directory(pd);
+    }
+    ctx.expect_true(physical::free_frame_count() == before, "every page released again");
 }
