@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Register model of an Intel Gen9.5 graphics device for driver tests.
 
-    intel_gpu.py --socket /tmp/gpu.sock [--id 9b41] [--trace FILE]
+    intel_gpu.py --socket /tmp/gpu.sock [--id 9b41] [--trace FILE] [--picture FILE.png]
     qemu ... -device '{"driver":"vfio-user-pci","addr":"2.0",
               "socket":{"type":"unix","path":"/tmp/gpu.sock"}}'
 
 A PCI function served over the vfio-user protocol. Registers keep what was
-written, and those a driver waits for answer as if the hardware had obeyed. It
-draws nothing and runs no commands. At the end it lists the registers that were
-read most, which shows where a driver waited in vain. It proves nothing about
-real hardware.
+written, and those a driver waits for answer as if the hardware had obeyed. A
+DisplayPort monitor with 1920x1080 is attached to port B, screens that are on
+count frames and raise interrupts. It runs no commands. At the end it saves the
+picture that the first screen shows, read through the address table of the
+device, and lists the registers that were read most, which shows where a driver
+waited in vain. The picture needs guest memory from a shared memory backend. It
+proves nothing about real hardware.
 """
 import argparse
 import array
@@ -17,11 +20,14 @@ import collections
 import json
 import mmap
 import os
+import select
 import socket
 import struct
 import sys
+import time
+import zlib
 
-from i2c_pad import (CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, SET_IRQS, VERSION, WRITE, answer)
+from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, SET_IRQS, VERSION, WRITE, answer
 
 MIB = 1 << 20
 REGISTERS, GTT = 8 * MIB, 8 * MIB
@@ -33,15 +39,104 @@ MASKED = {0x9C, 0xD0, 0x29C, 0x244, 0xC0, 0x20C0}
 PCODE, PCODE_DATA = 0x138124, 0x138128
 
 
+PIPES = (0x70000, 0x71000, 0x72000)
+CLOCKS = {0x46010: 0, 0x46014: 8, 0x46040: 16, 0x46060: 24}  # generator: its lock bit
+FLIP_DONE, VBLANK = 8, 1
+
+
+def edid():
+    """1920x1080 at 60 Hz"""
+    e = bytearray(128)
+    e[:8] = bytes([0, 255, 255, 255, 255, 255, 255, 0])
+    e[8:20] = struct.pack(">H", 1 << 10 | 14 << 5 | 25) + bytes([1, 0, 1, 0, 0, 0, 1, 36, 1, 4])
+    e[20:25] = bytes([0xA5, 52, 29, 120, 0x06])
+    e[25:35] = bytes.fromhex("ee91a3544c99260f5054")
+    e[38:54] = b"\1" * 16
+    e[54:72] = bytes.fromhex("023a801871382d40582c450008222100001e")
+    e[72:90] = bytes([0, 0, 0, 0xFC, 0]) + b"anyOS model\n".ljust(13)
+    e[90:108] = bytes([0, 0, 0, 0xFD, 0, 50, 75, 30, 90, 17, 0]) + b"\n".ljust(7)
+    e[108:126] = bytes([0, 0, 0, 0x10]) + bytes(14)
+    e[127] = -sum(e) & 255
+    return bytes(e)
+
+
+class Monitor:
+    """DisplayPort sink on the AUX channel"""
+    def __init__(self):
+        self.memory = bytearray(0x800)
+        self.memory[0:16] = bytes([0x12, 0x0A, 0x84, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.memory[0x200:0x208] = bytes([1, 0, 0x77, 0x77, 1, 1, 0, 0])  # link trained
+        self.memory[0x600] = 1
+        self.edid, self.offset = edid(), 0
+
+    def transfer(self, request):
+        """One request, returns the reply"""
+        command, address = request[0] >> 4, (request[0] & 15) << 16 | request[1] << 8 | request[2]
+        size = request[3] + 1 if len(request) > 3 else 0
+        if command == 9:
+            return b"\0" + bytes(self.memory[address:address + size]).ljust(size, b"\0")
+        if command == 8:
+            if address + size <= len(self.memory) and not 0x200 <= address < 0x208:
+                self.memory[address:address + size] = request[4:4 + size]
+            return b"\0"
+        if address != 0x50:
+            return b"\x40"  # nobody at this I2C address
+        if command & 3 == 1:
+            data = (self.edid * 2)[self.offset:self.offset + size]
+            self.offset = (self.offset + size) % 128
+            return b"\0" + data
+        if size and len(request) > 4:
+            self.offset = request[4] % 128
+        return b"\0"
+
+
 class Registers:
     def __init__(self):
-        self.values = {0x42000: 0xF8000000 >> 0,   # fuses of all power wells are read
-                       0x46010: 0, 0x9120: 0x02000000 | 7 << 20}
+        self.values = {0x42000: 0xF8000000,  # fuses of all power wells are read
+                       0x9120: 0x02000000 | 7 << 20,
+                       0xC4000: 1 << 21,  # port B is plugged in
+                       0xC2014: 1 << 2 | 1 << 1 | 1}
         self.reads = collections.Counter()
+        self.monitor = Monitor()
+        self.started, self.frames, self.flips = {}, {}, set()
+
+    def pending(self):
+        """Causes for the main interrupt register"""
+        v = self.values
+        bits = 0
+        for n in range(3):
+            bits |= (v.get(0x44408 + 16 * n, 0) & v.get(0x4440C + 16 * n, 0) != 0) << 16 + n
+        bits |= (v.get(0x44448, 0) & v.get(0x4444C, 0) != 0) << 20
+        bits |= (v.get(0xC4008, 0) & v.get(0xC400C, 0) != 0) << 23
+        return bits
+
+    def tick(self):
+        """Start of a new frame on each screen that is on"""
+        v = self.values
+        for n, pipe in enumerate(PIPES):
+            if pipe not in self.started:
+                continue
+            frame = int((time.monotonic() - self.started[pipe]) * 60)
+            if frame == self.frames[pipe]:
+                continue
+            self.frames[pipe] = frame
+            events = VBLANK
+            if pipe in self.flips:
+                self.flips.discard(pipe)
+                v[pipe + 0x1AC] = v.get(pipe + 0x19C, 0)
+                events |= FLIP_DONE
+            v[0x44408 + 16 * n] = v.get(0x44408 + 16 * n, 0) | events & ~v.get(0x44404 + 16 * n, 0)
 
     def read(self, at):
         self.reads[at] += 1
-        return self.values.get(at, 0)
+        v = self.values
+        pipe = at & ~0xFFF
+        if pipe in self.started and at - pipe in (0, 0x40):
+            t = (time.monotonic() - self.started[pipe]) * 60
+            return int(t % 1 * 1125) if at == pipe else int(t)
+        if at == 0x44200:
+            return v.get(at, 0) & 1 << 31 | self.pending()
+        return v.get(at, 0)
 
     def write(self, at, value):
         v = self.values
@@ -57,10 +152,34 @@ class Registers:
             v[at] = value & 0xAAAAAAAA | (value & 0xAAAAAAAA) >> 1
         elif at in (0x45008, 0x44FE8):  # display buffer
             v[at] = value & ~(1 << 30) | (value >> 31) << 30
-        elif at in (0x46010, 0x46014):  # clock generators lock
+        elif at in CLOCKS:  # clock generators lock
             v[at] = value & ~(1 << 30) | (value >> 31) << 30
-            bit = 0 if at == 0x46010 else 8
-            v[0x6C060] = v.get(0x6C060, 0) & ~(1 << bit) | (value >> 31) << bit
+            v[0x6C060] = v.get(0x6C060, 0) & ~(1 << CLOCKS[at]) | (value >> 31) << CLOCKS[at]
+        elif at in (0x44308, 0x44318, 0x44328, 0x44338, 0x44408, 0x44418, 0x44428, 0x44448, 0x44468,
+                    0x444E8, 0xC4008, 0x64838):  # interrupt causes, ones clear
+            v[at] = v.get(at, 0) & ~value
+        elif at in (0xC4000, 0x9120, 0x42000):
+            pass
+        elif 0x64000 <= at < 0x64500 and at & 0xFF == 0x10:
+            self.auxiliary(at, value)
+        elif 0x64000 <= at < 0x64500 and at & 0xFF == 0:  # port: idle while off
+            v[at] = value & ~0x80 | (~value >> 31 & 1) << 7
+        elif 0x64000 <= at < 0x64500 and at & 0xFF == 0x40:
+            v[at] = value
+            v[at + 4] = 1 << 25  # idle pattern sent
+        elif at == 0xC5104:  # I2C of the ports: nobody answers
+            v[at] = value
+            v[0xC5108] = 0 if value >> 31 else 0x400 if value >> 30 else 0
+        elif at in (p + 8 for p in PIPES):
+            v[at] = value & ~(1 << 30) | (value >> 31) << 30
+            pipe = at - 8
+            if value >> 31 and pipe not in self.started:
+                self.started[pipe], self.frames[pipe] = time.monotonic(), 0
+            elif not value >> 31:
+                self.started.pop(pipe, None)
+        elif at in (p + 0x19C for p in PIPES):
+            v[at] = value
+            self.flips.add(at - 0x19C)
         elif at & ~0xFFF in ENGINES and at & 0xFFF in MASKED:
             mask = value >> 16
             new = v.get(at, 0) & ~mask | value & mask
@@ -71,6 +190,21 @@ class Registers:
             v[at] = new
         else:
             v[at] = value
+
+    def auxiliary(self, at, value):
+        v = self.values
+        if not value >> 31:
+            v[at] = v.get(at, 0) & ~(value & 0x72000000) & 0xFFF00000 | value & 0xFFFFF
+            return
+        if at != 0x64110:  # only port B has a monitor
+            v[at] = value & 0x7FFFFFFF & ~(1 << 25) | 3 << 28 & ~(1 << 29) | 1 << 30
+            return
+        size = value >> 20 & 31
+        words = b"".join(v.get(at + 4 + 4 * i, 0).to_bytes(4, "big") for i in range(5))
+        reply = self.monitor.transfer(words[:size])
+        for i in range(5):
+            v[at + 4 + 4 * i] = int.from_bytes(reply[4 * i:4 * i + 4].ljust(4, b"\0"), "big")
+        v[at] = value & 0xFFFFF | 1 << 30 | len(reply) << 20
 
 
 class Graphics:
@@ -85,7 +219,7 @@ class Graphics:
             self.shared[bar] = fd
         self.table = mmap.mmap(self.shared[0], BARS[0])
         self.ram = []
-        self.irq = self.again = None
+        self.irq, self.raised = None, False
         c = bytearray(4096)
         struct.pack_into("<HHHHI", c, 0, 0x8086, ident, 0, 0x10, 0x030000 << 8 | 2)
         self.masks = {0x10: BARS[0], 0x18: BARS[2], 0x20: BARS[4]}
@@ -136,6 +270,55 @@ class Graphics:
             for i in range(0, len(data), 4):
                 self.registers.write(at + i, int.from_bytes(data[i:i + 4], "little"))
 
+    def update(self):
+        """Raises the interrupt for new causes. A message is sent once."""
+        self.registers.tick()
+        on = self.registers.values.get(0x44200, 0) >> 31 and self.registers.pending()
+        if on and not self.raised and self.irq is not None:
+            os.write(self.irq, struct.pack("<Q", 1))
+        self.raised = bool(on)
+
+    def memory(self, address, size):
+        for start, length, view in self.ram:
+            if start <= address and address + size <= start + length:
+                return view[address - start:address - start + size]
+        return None
+
+    def picture(self, path):
+        """What the first plane of the first active screen shows"""
+        v = self.registers.values
+        for pipe in PIPES:
+            control = v.get(pipe + 0x180, 0)
+            if pipe not in self.registers.started or not control >> 31:
+                continue
+            size, stride = v.get(pipe + 0x190, 0), v.get(pipe + 0x188, 0)
+            width, height = (size & 0xFFFF) + 1, (size >> 16) + 1
+            if control >> 10 & 7:
+                return print("picture: tiled, not read")
+            stride *= 64
+            start = v.get(pipe + 0x1AC, 0) & ~0xFFF
+            data = bytearray()
+            for page in range(start >> 12, (start + stride * height + 0xFFF) >> 12):
+                entry = struct.unpack_from("<Q", self.table, REGISTERS + 8 * page)[0]
+                part = self.memory(entry & 0x7FFFFFF000, 4096) if entry & 1 else None
+                if part is None:
+                    return print(f"picture: page {page:x} is not in memory, entry {entry:x}")
+                data += part
+            rows = b""
+            for y in range(height):
+                row = data[y * stride:y * stride + 4 * width]
+                rgb = bytearray(3 * width)
+                rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
+                rows += b"\0" + rgb
+
+            def chunk(name, body):
+                return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+            with open(path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                        + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
+            return print(f"picture: {width}x{height}")
+        print("picture: no screen is on")
+
     def message(self, command, body, fds):
         if command == VERSION:
             caps = {"capabilities": {"max_msg_fds": 8, "max_data_xfer_size": MIB}}
@@ -172,6 +355,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--id", type=lambda v: int(v, 16), default=0x9B41)
     p.add_argument("--socket", required=True)
+    p.add_argument("--picture", help="save the picture on the screen at the end")
     p.add_argument("--trace", type=argparse.FileType("w"))
     args = p.parse_args()
     if os.path.exists(args.socket):
@@ -183,10 +367,15 @@ def main():
     device = Graphics(args.id, args.trace)
     connection = listener.accept()[0]
     try:
-        while answer(connection, device):
-            pass
+        while True:
+            wait = .002 if device.registers.started else None
+            if select.select([connection], [], [], wait)[0] and not answer(connection, device):
+                break
+            device.update()
     except (EOFError, ConnectionError):
         pass
+    if args.picture:
+        device.picture(args.picture)
     print("most read:", ", ".join(f"{at:x} ({n})" for at, n in device.registers.reads.most_common(12)))
 
 

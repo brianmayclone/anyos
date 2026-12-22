@@ -265,7 +265,12 @@ static void wake(const void *channel, bool all)
 			return;
 	}
 }
-void sleepq_signal(const void *channel, int flags, int priority, int queue) { wake(channel, false); }
+void sleepq_signal(const void *channel, int flags, int priority, int queue)
+{
+	wake(channel, false);
+	if (flags & SLEEPQ_DROP)
+		sleepq_release(channel);
+}
 void sleepq_broadcast(const void *channel, int flags, int priority, int queue) { wake(channel, true); }
 struct sleepqueue *sleepq_lookup(const void *channel)
 {

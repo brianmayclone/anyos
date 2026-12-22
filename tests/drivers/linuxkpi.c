@@ -128,6 +128,19 @@ static int contend(void *arg)
 	wake_up(&queue);
 	return 0;
 }
+/* Two threads that want the same lock, one always waits for the other. */
+static struct ww_class contended_class = { "contended" };
+static struct ww_mutex contended;
+static int contend_ww(void *arg)
+{
+	for (int i = 0; i < 20; i++) {
+		ww_mutex_lock(&contended, NULL);
+		msleep(1);
+		ww_mutex_unlock(&contended);
+	}
+	atomic_inc(&done);
+	return 0;
+}
 static int until_stopped(void *arg)
 {
 	while (!kthread_should_stop()) {
@@ -155,6 +168,14 @@ static void threads(void)
 	start = jiffies;
 	schedule_timeout_uninterruptible(20);
 	CHECK(jiffies - start >= 18);
+
+	ww_mutex_init(&contended, &contended_class);
+	atomic_set(&done, 0);
+	for (int i = 0; i < 2; i++)
+		kthread_run(contend_ww, NULL, "contend-ww");
+	for (int i = 0; i < 200 && atomic_read(&done) != 2; i++)
+		msleep(10);
+	CHECK(atomic_read(&done) == 2);
 
 	static struct ww_class class = { "test" };
 	struct ww_mutex a, b;

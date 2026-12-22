@@ -77,6 +77,7 @@ def main():
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
     parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
     parser.add_argument("--memory", type=int, default=2048, help="MiB")
+    parser.add_argument("--shared-memory", action="store_true", help="for devices served over vfio-user")
     parser.add_argument("--expect", default="MODTEST PASS", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
     parser.add_argument("--log", type=Path, required=True)
@@ -96,6 +97,9 @@ def main():
                    "-device", "ide-hd,drive=os,bus=ide.0"]
         if not args.module and args.test == "services":
             args.device += ["edu", "pci-testdev,membar=32G"]
+        if args.shared_memory:
+            command[command.index("q35")] = "q35,memory-backend=ram"
+            command += ["-object", f"memory-backend-memfd,id=ram,size={args.memory}M,share=on"]
         for device in args.device:
             command += ["-device", device]
         for table in args.acpi:

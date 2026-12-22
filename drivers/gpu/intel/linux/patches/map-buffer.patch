@@ -1,0 +1,30 @@
+Lets a client in the kernel, here the test picture, write to a buffer.
+
+--- a/drivers/gpu/drm/i915/gem/i915_gem_object.c
++++ b/drivers/gpu/drm/i915/gem/i915_gem_object.c
+@@ -892,7 +892,25 @@
+ 	return 0;
+ }
+ 
++static int i915_gem_vmap(struct drm_gem_object *gem, struct iosys_map *map)
++{
++	void *vaddr = i915_gem_object_pin_map(to_intel_bo(gem), I915_MAP_WC);
++
++	if (IS_ERR(vaddr))
++		return PTR_ERR(vaddr);
++	iosys_map_set_vaddr(map, vaddr);
++	return 0;
++}
++
++static void i915_gem_vunmap(struct drm_gem_object *gem, struct iosys_map *map)
++{
++	i915_gem_object_flush_map(to_intel_bo(gem));
++	i915_gem_object_unpin_map(to_intel_bo(gem));
++}
++
+ static const struct drm_gem_object_funcs i915_gem_object_funcs = {
++	.vmap = i915_gem_vmap,
++	.vunmap = i915_gem_vunmap,
+ 	.free = i915_gem_free_object,
+ 	.close = i915_gem_close_object,
+ 	.export = i915_gem_prime_export,

@@ -40,7 +40,8 @@ drivers/gpu/drm/amd/include/ivsrcid/vcn/irqsrcs_vcn_5_0.h
 include/drm/drm_format_helper.h include/drm/drm_gem_ttm_helper.h""".split()
 # Beside those: screens for a Linux console, a panic screen and a console client.
 LEFT_OUT = {Path(p).name for p in GPL_ONLY} | {
-    "amdgpu_vkms.c", "drm_format_helper.c", "drm_panic.c", "drm_client_setup.c", "linux_fb.c", "vt_drmfb.c"}
+    "amdgpu_vkms.c", "drm_format_helper.c", "drm_panic.c", "drm_client_setup.c", "linux_fb.c", "vt_drmfb.c",
+    "intel_fbdev.c", "intel_fbdev_fb.c"}
 PARTS = {"drm": "drm", "ttm": "ttm", "dmabuf": "dmabuf"}
 KPI = """compat devres dmi domain firmware folio hdmi hrtimer idr kmod kobject kthread lock math radix
 schedule seq_buf seq_file shrinker simple_attr siphash slab tasklet timesub work xarray""".split()

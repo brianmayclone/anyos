@@ -246,8 +246,11 @@ python3 tests/drivers/module_boot.py --module build/amdgpu/i915.mod --memory 307
 Auf Intel-Hardware ist das Modul noch nicht gelaufen. Geprüft sind das Laden in
 einer VM ohne Intel-Grafik und der Startweg an einer Nachbildung der Register
 ([`tests/drivers/intel_gpu.py`](../tests/drivers/intel_gpu.py), Comet Lake,
-8086:9b41). Dort meldet der Treiber ein Gerät an. Die Nachbildung führt keine
-Befehle aus, deshalb schaltet er den Rechenteil ab. Zusätzlich zu AMD braucht der Treiber gemeinsamen
+8086:9b41). Dort meldet der Treiber ein Gerät an, liest über
+DisplayPort die Daten eines nachgebildeten Monitors und zeigt das Testbild mit
+1920x1080 und 60 Bildern je Sekunde. Das Bild wird dabei über die Adresstabelle
+der Grafik aus dem Speicher der VM gelesen. Die Nachbildung führt keine Befehle
+aus, deshalb schaltet der Treiber den Rechenteil ab. Zusätzlich zu AMD braucht der Treiber gemeinsamen
 Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.
