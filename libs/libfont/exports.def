@@ -10,3 +10,4 @@ EXPORTS
     font_line_height
     font_set_subpixel
     font_caption_center
+    font_probe_char

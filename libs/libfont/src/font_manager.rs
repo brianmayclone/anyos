@@ -729,6 +729,12 @@ pub fn set_subpixel(enabled: bool) {
     ManagerLock::acquire().manager().smoothing_override = Some(if enabled { 2 } else { 1 });
 }
 
+/// Do not substitute system fonts when testing a downloaded face.
+pub fn probe_char(font_id: u16) -> Option<char> {
+    let mut guard = ManagerLock::acquire();
+    guard.manager().get_font(font_id)?.probe_char()
+}
+
 /// Get line height for a font at a given size.
 pub fn line_height(font_id: u16, size: u16) -> u32 {
     let mut guard = ManagerLock::acquire();

@@ -316,14 +316,14 @@ impl TtfFont {
     // cmap: character -> glyph mapping (format 4 + format 12)
     // ------------------------------------------------------------------
 
-    pub fn char_to_glyph(&self, codepoint: u32) -> u16 {
+    fn cmap_subtables(&self) -> (Option<usize>, Option<usize>) {
         let d = &self.data;
         let cmap = self.cmap_offset;
 
-        if d.len() < cmap + 4 { return 0; }
+        if d.len() < cmap + 4 { return (None, None); }
 
         let num_subtables = read_u16_be(d, cmap + 2) as usize;
-        if d.len() < cmap + 4 + num_subtables * 8 { return 0; }
+        if d.len() < cmap + 4 + num_subtables * 8 { return (None, None); }
 
         // Scan subtables: prefer format 12 (full Unicode), fall back to format 4 (BMP)
         let mut fmt12_offset: Option<usize> = None;
@@ -350,6 +350,57 @@ impl TtfFont {
             }
         }
 
+        (fmt12_offset, fmt4_offset)
+    }
+
+    /// Find a test character within this face, including symbol-only webfonts.
+    /// Bound both segment visits and glyph lookups for sparse/untrusted cmaps.
+    pub fn probe_char(&self) -> Option<char> {
+        let d = &self.data;
+        let subtables = self.cmap_subtables();
+        for (format12, sub) in [(true, subtables.0), (false, subtables.1)] {
+            let Some(sub) = sub else { continue };
+            if d.len() < sub + 16 { continue; }
+            let groups = if format12 {
+                read_u32_be(d, sub + 12) as usize
+            } else {
+                read_u16_be(d, sub + 6) as usize / 2
+            };
+            let stride = if format12 { 12 } else { 8 };
+            if groups > (d.len() - sub - 16) / stride { continue; }
+            let mut remaining = 512;
+            for i in 0..groups.min(512) {
+                let (start, end) = if format12 {
+                    let pos = sub + 16 + i * 12;
+                    (read_u32_be(d, pos), read_u32_be(d, pos + 4))
+                } else {
+                    let pos = sub + 14 + i * 2;
+                    (read_u16_be(d, pos + 2 + groups * 2) as u32, read_u16_be(d, pos) as u32)
+                };
+                for cp in (start..=end.min(0x10ffff)).take(remaining) {
+                    remaining -= 1;
+                    let Some(ch) = char::from_u32(cp) else { continue };
+                    if ch.is_control() || ch.is_whitespace() { continue; }
+                    let gid = self.lookup_glyph(cp, subtables);
+                    if gid == 0 || gid >= self.num_glyphs || self.advance_width(gid) == 0 { continue; }
+                    if let Some(offset) = self.glyph_offset(gid) {
+                        let glyph = self.glyf_offset + offset;
+                        if d.len() >= glyph + 10 && read_i16_be(d, glyph) != 0 {
+                            return Some(ch);
+                        }
+                    }
+                }
+                if remaining == 0 { break; }
+            }
+        }
+        None
+    }
+
+    pub fn char_to_glyph(&self, codepoint: u32) -> u16 {
+        self.lookup_glyph(codepoint, self.cmap_subtables())
+    }
+
+    fn lookup_glyph(&self, codepoint: u32, (fmt12_offset, fmt4_offset): (Option<usize>, Option<usize>)) -> u16 {
         // Try format 12 first (supports all Unicode codepoints)
         if let Some(sub) = fmt12_offset {
             let gid = self.cmap_format12_lookup(sub, codepoint);
@@ -396,7 +447,8 @@ impl TtfFont {
         let start_glyph = read_u32_be(d, entry + 8);
 
         if codepoint >= start_char && codepoint <= end_char {
-            (start_glyph + (codepoint - start_char)) as u16
+            start_glyph.checked_add(codepoint - start_char)
+                .and_then(|id| u16::try_from(id).ok()).unwrap_or(0)
         } else {
             0
         }
@@ -859,3 +911,57 @@ impl TtfFont {
     }
 }
 
+
+#[cfg(all(test, feature = "host"))]
+mod probe_tests {
+    use super::*;
+
+    // Re-map the local face's A to a private character. The probe must
+    // discover it via cmap, without needing that character in a system face.
+    fn remap(code: u32) -> TtfFont {
+        let mut face = TtfFont::parse_static(include_bytes!("../../../sysroot/System/fonts/andale-mono.ttf")).unwrap();
+        let glyph = face.char_to_glyph('A' as u32);
+        assert_ne!(glyph, 0);
+        let mut bytes = face.data.to_vec();
+        face.cmap_offset = bytes.len();
+        let mut word = |n: u16| bytes.extend_from_slice(&n.to_be_bytes());
+        for v in [0, 1, 3, if code > 0xffff { 10 } else { 1 }, 0, 12] {
+            word(v);
+        }
+        if code > 0xffff {
+            for v in [12 << 16, 28, 0, 1, code, code, u32::from(glyph)] {
+                bytes.extend_from_slice(&v.to_be_bytes());
+            }
+        } else {
+            let code = code as u16;
+            for v in [4, 32, 0, 4, 4, 1, 0, code, 0xffff, 0, code, 0xffff,
+                      glyph.wrapping_sub(code), 1, 0, 0] {
+                word(v);
+            }
+        }
+        face.data = FontData::Owned(bytes);
+        face
+    }
+
+    #[test]
+    fn probes_private_characters_in_both_cmap_formats() {
+        for cp in [0xe813, 0xf0123] {
+            let face = remap(cp);
+            assert_eq!(face.char_to_glyph('A' as u32), 0);
+            assert_eq!(face.probe_char(), char::from_u32(cp));
+        }
+    }
+
+    #[test]
+    fn skips_surrogates_whitespace_and_incomplete_ranges() {
+        assert_eq!(remap(0xd809).probe_char(), None);
+        assert_eq!(remap(32).probe_char(), None);
+        for cp in [0xe813, 0xf0123] {
+            let mut face = remap(cp);
+            if let FontData::Owned(bytes) = &mut face.data {
+                bytes.pop();
+            }
+            assert_eq!(face.probe_char(), None);
+        }
+    }
+}

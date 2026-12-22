@@ -175,3 +175,10 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 pub extern "C" fn font_caption_center(font_id: u32, size: u16) -> i32 {
     font_manager::caption_center(font_id as u16, size)
 }
+
+/// A mapped test character, or UINT32_MAX when no suitable outline was found.
+#[no_mangle]
+pub extern "C" fn font_probe_char(font_id: u32) -> u32 {
+    u16::try_from(font_id).ok().and_then(font_manager::probe_char)
+        .map(|ch| ch as u32).unwrap_or(u32::MAX)
+}

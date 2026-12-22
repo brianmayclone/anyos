@@ -118,6 +118,7 @@ pub fn set_subpixel(enabled: bool) {
 #[cfg(feature = "host")]
 extern "C" {
     fn font_init();
+    fn font_probe_char(font_id: u32) -> u32;
     fn font_load(path_ptr: *const u8, path_len: u32) -> u32;
     fn font_load_data(data_ptr: *const u8, data_len: u32) -> u32;
     fn font_unload(font_id: u32);
@@ -235,4 +236,17 @@ pub fn set_subpixel(enabled: bool) {
     unsafe {
         font_set_subpixel(if enabled { 1 } else { 0 });
     }
+}
+
+/// Return a character backed by this face. Older system libraries lack this export.
+pub fn probe_char(font_id: u32) -> Option<char> {
+    #[cfg(not(feature = "host"))]
+    let probe = {
+        let raw = dynlink::dl_sym(&lib()._handle, "font_probe_char")?;
+        let probe: extern "C" fn(u32) -> u32 = unsafe { core::mem::transmute(raw) };
+        probe(font_id)
+    };
+    #[cfg(feature = "host")]
+    let probe = unsafe { font_probe_char(font_id) };
+    char::from_u32(probe)
 }
