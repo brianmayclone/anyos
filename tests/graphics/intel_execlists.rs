@@ -563,6 +563,31 @@ fn comet_lake_maps_only_scratch_above_a_fully_reserved_prefix() {
 }
 
 #[test]
+fn wide_ggtt_uses_spare_space_without_overwriting_firmware_pages() {
+    for device_id in [0x1616, 0x1916, 0x5916, 0x3e92, 0x9b41, 0x8a52] {
+        let dev = PciDevice { device_id, ..DEV };
+        let io = occupied_prefix();
+        let before = {
+            let mut m = io.0.lock().unwrap();
+            if device_id == 0x1616 {
+                m.regs.insert(0x70180, 0x98000000);
+                m.regs.insert(0x70188, FB.pitch);
+            }
+            m.gtt.clone()
+        };
+        let mut engine = probe(&dev, &FB, io.clone()).unwrap();
+        assert!(engine.fill(1, 1, 32, 32, 0xff012345));
+        assert!(engine.copy(1, 1, 100, 100, 32, 32));
+        assert_eq!(io.load(SCRATCH_PT, 6), 0x40002003);
+        drop(engine);
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.gtt, before);
+        assert_eq!(m.submissions, 5);
+        assert!(!m.retained);
+    }
+}
+
+#[test]
 fn high_ggtt_extension_is_bounded_and_never_relaxes_scanout_checks() {
     for case in 0..5 {
         let io = occupied_prefix();
@@ -574,7 +599,10 @@ fn high_ggtt_extension_is_bounded_and_never_relaxes_scanout_checks() {
                 0 => m.gtt.truncate(PTE_COUNT),
                 1 => m.gtt[PTE_COUNT..].fill(0x3_0000_0001),
                 2 => m.gtt[2 * PTE_COUNT - 1] = 0x40000001,
-                3 => dev = DEV,
+                3 => {
+                    dev = DEV;
+                    m.gtt.truncate(PTE_COUNT);
+                }
                 _ => fb.addr += u64::from(PREFIX),
             }
         }
@@ -586,7 +614,7 @@ fn high_ggtt_extension_is_bounded_and_never_relaxes_scanout_checks() {
                 "GGTT extension unavailable",
                 "no contiguous GGTT space",
                 "GGTT unreadable or aliases DMA pages",
-                "no contiguous GGTT space",
+                "GGTT extension unavailable",
                 "GOP layout outside linear aperture"
             ][case]
         );

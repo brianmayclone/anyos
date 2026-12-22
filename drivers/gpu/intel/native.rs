@@ -299,7 +299,13 @@ impl Device {
 
 impl execlists::LogicalIo for Device {
     fn extend_ggtt(&mut self) -> bool {
-        if self.grant.id >> 8 != 0x9b || self.grant.check().is_err() || self.ggtt_upper.is_some() {
+        // Only the admitted 64-bit GGTT layout places the table at BAR0+8 MiB.
+        // Recheck hardware ownership and configured table size before extending.
+        if self.ggtt64.is_none()
+            || self.ggtt_upper.is_some()
+            || Encoding::for_id(self.grant.id) != Some(Encoding::Wide)
+            || self.grant.check().is_err()
+        {
             return false;
         }
         let len = execlists::PTE_COUNT * 8;

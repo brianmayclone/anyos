@@ -278,7 +278,7 @@ impl<H: LogicalIo> Logical<H> {
         self.io.read(INVALIDATE) != u32::MAX
     }
 
-    fn reserve(&mut self, comet: bool) -> Result<u64, &'static str> {
+    fn reserve(&mut self) -> Result<u64, &'static str> {
         // Never change global PAT on a live display. Require coherent LLC WB.
         let pat = self.io.read(PRIVATE_PAT);
         if pat == u32::MAX || !matches!(pat & 15, 7 | 15) {
@@ -294,10 +294,10 @@ impl<H: LogicalIo> Logical<H> {
         let mut limit = PREFIX;
         for i in 0..2 * PTE_COUNT {
             if i == PTE_COUNT {
-                if self.ring != 0 || !comet {
+                if self.ring != 0 {
                     break;
                 }
-                // GGC.GGMS was checked at admission. Nonzero Comet Lake
+                // GGC.GGMS was checked at admission. Nonzero Gen8+ Core
                 // encodings provide at least 2 MiB of GGTT PTEs (1 GiB).
                 // We need only the first 256 KiB for 128 MiB of GPU VA.
                 if !self.io.extend_ggtt() {
@@ -696,7 +696,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     for candidate in 0..if gen9 { 6 } else { 3 } {
         q.plane = 0x70180 + (candidate % 3) * 0x1000 + (candidate / 3) * 0x100;
         if q.panel() {
-            let scratch_limit = q.reserve(dev.device_id >> 8 == 0x9b)?;
+            let scratch_limit = q.reserve()?;
             if !q.enable() {
                 return Err("BCS enable or status buffer failed");
             }

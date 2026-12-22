@@ -54,7 +54,7 @@ block and batch terminator before each submission. A pending surface flip
 or a changed live address invalidates the lease. Verify that a subsequent
 return to the old plane cannot reactivate it.
 
-**Comet Lake** can look for private queue space in a second 64 MiB window
+**Broadwell, Gen9 Core and Ice Lake** can look for private queue space in a second 64 MiB window
 of GPU addresses when the first window has no room. This maps an additional
 128 KiB of page-table entries through BAR0. It leaves the CPU-visible BAR2
 and scanout limits unchanged. The register tests cover an occupied first
