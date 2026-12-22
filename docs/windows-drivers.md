@@ -454,10 +454,12 @@ work:
 | Driver | Emulated controller |
 |---|---|
 | Built into anyOS | 8086:02E8 |
+| Built into anyOS | AMD, AMDI0010 in ACPI |
 | Intel `iaLPSS2_I2C_CNL.sys` 30.100.2132.2 | Comet Lake, 8086:02E8 |
 | Intel `iaLPSS2_I2C_ADL.sys` | Alder and Raptor Lake, 8086:51E8 |
 
 The emulation follows public register descriptions and the needs of the drivers,
-so this is no proof for a physical notebook. Not done yet: AMD controllers,
-which exist only in ACPI, Windows drivers for GPIO controllers (GpioClx), and
-touchpads on SMBus, which work as a PS/2 mouse meanwhile.
+so this is no proof for a physical notebook. Not done yet: Windows drivers for
+devices that exist only in ACPI, such as AMD controllers and special keys of
+notebooks, for GPIO controllers (GpioClx), and touchpads on SMBus, which work as
+a PS/2 mouse meanwhile.

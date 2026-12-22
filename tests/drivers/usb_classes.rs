@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+extern crate alloc;
 #[path = "../../drivers/usb/cdc_ecm/layout.rs"]
 mod cdc;
 #[path = "../../drivers/usb/hid/held.rs"]
@@ -572,4 +573,43 @@ fn acm_wraps_a_short_completion_across_the_end_of_the_ring() {
     ring.complete(b"abcdefghi", Ok(7));
     assert_eq!(ring.read_into(&mut out), 8);
     assert_eq!(&out[..8], b"\x07abcdefg");
+}
+
+#[path = "../../drivers/usb/hid/consumer.rs"]
+mod consumer;
+
+fn volume(keys: &mut consumer::Report, data: &[u8]) -> Vec<u8> {
+    let mut seen = Vec::new();
+    keys.input(data, |code| seen.push(code));
+    seen
+}
+#[test]
+fn volume_keys_from_a_list_and_from_bits() {
+    // Report 2: one usage of 16 bits. Behind a system control in report 1.
+    let list = [
+        5, 1, 9, 0x80, 0xa1, 1, 0x85, 1, 0x19, 0x81, 0x29, 0x83, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 3,
+        0x81, 2, 0x95, 5, 0x81, 1, 0xc0, 5, 12, 9, 1, 0xa1, 1, 0x85, 2, 0x19, 0, 0x2a, 0x3c, 2,
+        0x15, 0, 0x26, 0x3c, 2, 0x95, 1, 0x75, 16, 0x81, 0, 0xc0,
+    ];
+    let mut keys = consumer::Report::parse(&list).unwrap();
+    assert_eq!(volume(&mut keys, &[2, 0xe9, 0]), [0x30]);
+    assert!(volume(&mut keys, &[2, 0xe9, 0]).is_empty());
+    assert_eq!(volume(&mut keys, &[2, 0xea, 0]), [0xb0, 0x2e]);
+    assert!(volume(&mut keys, &[1, 7]).is_empty() && volume(&mut keys, &[2, 0]).is_empty());
+    assert_eq!(volume(&mut keys, &[2, 0, 0]), [0xae]);
+    // Without a report number: play, next, mute, louder, quieter
+    let bits = [
+        5, 12, 9, 1, 0xa1, 1, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 5, 9, 0xcd, 9, 0xb5, 9, 0xe2, 9,
+        0xe9, 9, 0xea, 0x81, 2, 0x95, 3, 0x81, 1, 0xc0,
+    ];
+    let mut keys = consumer::Report::parse(&bits).unwrap();
+    assert!(volume(&mut keys, &[3]).is_empty());
+    assert_eq!(volume(&mut keys, &[0x0c]), [0x30, 0x20]);
+    let mut seen = Vec::new();
+    keys.release(|code| seen.push(code));
+    assert_eq!(seen, [0xb0, 0xa0]);
+    for end in 0..list.len() {
+        let _ = consumer::Report::parse(&list[..end]);
+    }
+    assert!(consumer::Report::parse(&list[..27]).is_none());
 }

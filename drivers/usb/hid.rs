@@ -13,6 +13,7 @@ enum HidType {
     ReportKeyboard(keyboard::Report),
     Mouse,    // boot protocol=2, 3-4 byte relative reports
     Pointer,  // report protocol mouse, tablet or touchpad
+    Consumer, // only the volume keys of a keyboard
 }
 
 use crate::drivers::input::pointer::{Kind, Pointer};
@@ -88,6 +89,7 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize, desc: &[u8]
     Some(layout)
 }
 
+mod consumer;
 mod keyboard;
 mod held;
 pub(crate) use held::Keyboard as ExternalKeyboard;
@@ -111,6 +113,8 @@ struct HidDevice {
     int_max_packet: u16, // max packet size for interrupt endpoint
     data_toggle: u8,     // DATA0/DATA1 toggle for interrupt transfers
     keyboard: held::Keyboard,
+    /// Volume keys, beside whatever else the interface reports
+    consumer: Option<consumer::Report>,
 }
 
 static HID_DEVICES: Spinlock<Vec<HidDevice>> = Spinlock::new(Vec::new());
@@ -143,6 +147,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         return false;
     }
     let mut pointer = None;
+    let mut volume = None;
     // Determine device type
     let hid_type = match (iface.subclass, iface.protocol) {
         (1, 1) if int_ep.max_packet_size >= 8 => HidType::Keyboard,
@@ -161,11 +166,14 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         (0, 0) => {
             let Some(desc) = report_descriptor(dev, iface) else { return false };
             let max = usize::from(int_ep.max_packet_size);
+            volume = consumer::Report::parse(&desc);
             if let Some(keys) = keyboard::Report::parse(&desc, max) {
                 HidType::ReportKeyboard(keys)
             } else if let Some(layout) = report_pointer(dev, iface, max, &desc) {
                 pointer = Some(layout);
                 HidType::Pointer
+            } else if volume.is_some() {
+                HidType::Consumer
             } else {
                 return super::gamepad::probe(dev, iface, desc);
             }
@@ -183,6 +191,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     let type_name = match hid_type {
         HidType::Keyboard | HidType::ReportKeyboard(_) => "Keyboard",
         HidType::Mouse => "Mouse",
+        HidType::Consumer => "Volume keys",
         HidType::Pointer if pointer.as_ref().is_some_and(|p| p.kind == Kind::Touchpad) => {
             "Touchpad"
         }
@@ -239,6 +248,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         int_max_packet: int_ep.max_packet_size,
         data_toggle: 0,
         keyboard: held::Keyboard::default(),
+        consumer: volume,
     };
 
     {
@@ -274,6 +284,9 @@ pub(super) fn disconnect(dev: &UsbDevice) {
         }
         if matches!(d.hid_type, HidType::Keyboard | HidType::ReportKeyboard(_)) {
             HELD.lock().update(&mut d.keyboard, &[0; 8], emit_key);
+        }
+        if let Some(keys) = d.consumer.as_mut() {
+            keys.release(emit_extended);
         }
         false
     });
@@ -359,6 +372,9 @@ pub fn poll_all() {
                     .fold(0, |mask, (_, d)| mask | d.buttons);
                 let dev = &mut devs[idx];
                 let mut previous = others | dev.buttons;
+                if let Some(keys) = dev.consumer.as_mut() {
+                    keys.input(&buf[..n], emit_extended);
+                }
                 match dev.hid_type {
                     HidType::Keyboard if n >= 8 => {
                         HELD.lock().update(&mut dev.keyboard, &buf[..n], emit_key);
@@ -614,6 +630,11 @@ fn hid_usage_to_scancode(usage: u8) -> Option<(u8, bool)> {
     }
 }
 
+fn emit_extended(scancode: u8) {
+    use crate::drivers::input::keyboard::handle_scancode;
+    handle_scancode(0xE0);
+    handle_scancode(scancode);
+}
 fn emit_key(usage: u8, down: bool) {
     let code = if (224..=231).contains(&usage) {
         let bit = 1 << (usage - 224);

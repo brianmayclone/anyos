@@ -202,14 +202,17 @@ class Controller:
 
 class Function:
     """PCI function behind the vfio-user socket"""
-    def __init__(self, ident, controller, line):
+    def __init__(self, ident, controller, line, plain=False):
+        self.plain = plain  # a bare block of registers for ACPI
         self.controller = controller
         self.line = line
         c = bytearray(256)
         struct.pack_into("<HHHHI", c, 0, 0x8086, ident, 0, 0x10, 0x0C8000 << 8 | 0x10)
         if line:
             struct.pack_into("<HHHHI", c, 0, 0x1234, 0x5678, 0, 0x10, 0xFF0000 << 8)
-        struct.pack_into("<I", c, 0x10, 0 if line else 4)
+        if plain:
+            struct.pack_into("<HHHHI", c, 0, 0x1234, 0x5679, 0, 0x10, 0xFF0000 << 8)
+        struct.pack_into("<I", c, 0x10, 0 if line or plain else 4)
         struct.pack_into("<HH", c, 0x2C, 0x17AA, 0x22B1)
         c[0x34] = 0x80
         c[0x3D] = 1
@@ -224,11 +227,13 @@ class Function:
             a = at + i
             if a in (4, 5, 0x3C, 0x84, 0x85) or 0x10 <= a < 0x18:
                 self.config[a] = v
-        base = struct.unpack_from("<I", self.config, 0x10)[0] & ~(BAR - 1) | 4
+        base = struct.unpack_from("<I", self.config, 0x10)[0] & ~(BAR - 1) | (0 if self.plain else 4)
         if self.line:
             struct.pack_into("<Q", self.config, 0x10, 0)
         else:
             struct.pack_into("<I", self.config, 0x10, base)
+            if self.plain:
+                struct.pack_into("<I", self.config, 0x14, 0)
 
     def region_read(self, region, at, size):
         if region == CONFIG:
@@ -322,6 +327,7 @@ def main():
     p.add_argument("--id", type=lambda v: int(v, 16), default=0x02E8)
     p.add_argument("--socket", default="/tmp/anyos-pad.sock")
     p.add_argument("--control", type=int, default=18391)
+    p.add_argument("--plain", action="store_true", help="registers for a controller in ACPI")
     args = p.parse_args()
     listeners = {}
     for line in (False, True):
@@ -347,7 +353,7 @@ def main():
             elif ready in listeners:
                 if not functions:
                     controller = Controller(Pad())
-                functions[ready.accept()[0]] = Function(args.id, controller, listeners[ready])
+                functions[ready.accept()[0]] = Function(args.id, controller, listeners[ready], args.plain)
                 log("line" if listeners[ready] else "controller", "attached")
             elif ready is control:
                 clients.append(control.accept()[0])
