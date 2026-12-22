@@ -152,16 +152,22 @@ impl DomBridge {
     }
 
     fn snapshot_children(&self, id: i64, limit: usize) -> Option<Vec<i64>> {
-        if let Some(real) = self.resolve_node_id(id) {
-            let children = &self.dom().nodes.get(real)?.children;
-            return (children.len() < limit).then(|| children.iter().map(|&i| i as i64).collect());
-        }
+        // appendChild/insertBefore first materialize childNodes and update
+        // it synchronously. An existing container can therefore already hold
+        // virtual children while its committed DOM is still empty.
         if let Some(wrapper) = self.element_wrappers.get(&id) {
             if let JsValue::Array(items) = wrapper.get_property("childNodes") {
                 let list = items.borrow();
-                return (list.elements.len() < limit)
-                    .then(|| list.elements.values().map(node_id).collect());
+                return (list.elements.len() < limit).then(|| {
+                    list.elements.values().map(node_id)
+                        .map(|child| self.resolve_node_id(child).map_or(child, |n| n as i64))
+                        .collect()
+                });
             }
+        }
+        if let Some(real) = self.resolve_node_id(id) {
+            let children = &self.dom().nodes.get(real)?.children;
+            return (children.len() < limit).then(|| children.iter().map(|&i| i as i64).collect());
         }
         let children = &self.get_virtual(id)?.child_ids;
         (children.len() < limit).then(|| children.clone())
@@ -314,6 +320,22 @@ fn connected_virtual_subtree_measures_before_any_dom_commit() {
     "#,
     )]);
     assert_eq!(page.js_console().join(" "), "700 305 700 547");
+}
+
+#[test]
+fn revealed_scroller_includes_same_turn_inserts_in_existing_nodes() {
+    let mut page = crate::WebView::new_headless(300, 180);
+    page.set_html_no_js("<main class='off'><section><footer></footer></section></main>");
+    page.add_stylesheet(".off{display:none}section{width:120px;height:40px;overflow:hidden}article{width:420px;height:80px}footer{height:20px}");
+    page.relayout();
+    page.execute_js(&[String::from(r#"
+        const pane=document.querySelector('section');
+        const tile=document.createElement('article');
+        pane.insertBefore(tile, document.querySelector('footer'));
+        document.querySelector('main').className='';
+        globalThis.dims=[pane.clientWidth,pane.scrollWidth,pane.scrollHeight].join('/');
+    "#)]);
+    assert_eq!(page.js_runtime.engine().vm().get_global("dims").to_js_string(), "120/420/100");
 }
 
 #[test]
