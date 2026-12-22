@@ -169,3 +169,32 @@ fn conversion_reads_its_methods_through_getters() {
     check("var o={get valueOf(){return ()=>4}}; o*2", "8");
     check("var o={get valueOf(){throw new RangeError('no')}}; try { o*2 } catch (e) { e.name }", "RangeError");
 }
+
+#[test]
+fn a_nullish_base_ends_the_whole_optional_chain() {
+    for (source, expected) in [
+        ("e?.a?.b[0]", "undefined"),
+        ("n?.b.c[hit()].d", "undefined"),
+        ("n?.b(hit())[hit()].c(hit())", "undefined"),
+        ("n?.[hit()].x[1]?.y.z", "undefined"),
+        ("o.s?.c.map(x=>x+1)[0]", "8"),
+        ("o?.s?.c[0]", "7"),
+        ("o.m?.()[0].me()===o.list[0]", "true"),
+        ("o.none?.(hit())[0].x", "undefined"),
+        ("n?.m?.(hit())[0]", "undefined"),
+        ("o?.['m']?.().length", "1"),
+        ("o.m?.(...[1,2])[0].k", "3"),
+        ("e?.(hit())[0]", "undefined"),
+        ("delete n?.a.b[hit()]", "true"),
+        ("delete o?.gone + ',' + ('gone' in o)", "true,false"),
+        ("delete o.deep?.x.y + ',' + ('y' in o.deep.x)", "true,false"),
+        ("(()=>{try{return (n?.a).b}catch(x){return x.name}})()", "TypeError"),
+        ("(o?.m)()[0].k", "3"),
+        ("new (class{#p=[4];r(q){return q?.#p[0]}})().r(null)", "undefined"),
+        ("n?.a[0]===undefined ? 'ok' : 'no'", "ok"),
+        ("`${n?.a[0]?.b ?? 'def'}`", "def"),
+    ] {
+        check(&format!("var hits=0, hit=()=>{{hits++;return 0}}, e, n=null, o={{s:{{c:[7]}},gone:1,deep:{{x:{{y:1}}}},list:[{{k:3,me(){{return this}}}}],m(){{return this.list}}}};\
+            var r=String({source}); hits ? 'evaluated '+hits : r"), expected);
+    }
+}

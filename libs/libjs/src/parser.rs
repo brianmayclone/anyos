@@ -2296,8 +2296,13 @@ impl Parser {
                             index: Box::new(index),
                         };
                     } else {
-                        // Optional property access: expr?.prop
-                        let prop = self.ident_str();
+                        // Optional property access: expr?.prop, expr?.#field
+                        let prop = if let TokenKind::PrivateIdent(name) = self.peek().clone() {
+                            self.pos += 1;
+                            name
+                        } else {
+                            self.ident_str()
+                        };
                         expr = Expr::OptionalChain {
                             object: Box::new(expr),
                             property: prop,
@@ -2494,6 +2499,13 @@ impl Parser {
                 self.pos += 1;
                 let expr = self.parse_expression();
                 self.expect(&TokenKind::RParen);
+                if matches!(self.peek(), TokenKind::Dot | TokenKind::LBracket)
+                    && matches!(expr, Expr::OptionalChain { .. } | Expr::OptionalIndex { .. } | Expr::OptionalCall { .. }
+                        | Expr::Member { .. } | Expr::Index { .. } | Expr::Call { .. })
+                {
+                    // Parentheses end an optional chain: (a?.b).c may throw.
+                    return Expr::Sequence(vec![expr]);
+                }
                 expr
             }
             TokenKind::LBracket => self.parse_array_literal(),
