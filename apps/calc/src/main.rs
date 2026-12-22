@@ -310,7 +310,13 @@ fn main() {
         let label = if b.label == "." {
             calc.decimal_label()
         } else {
-            b.label
+            match b.label {
+                "/" => "\u{F7}",
+                "x" => "\u{D7}",
+                "-" => "\u{2212}",
+                "+/-" => "\u{B1}",
+                other => other,
+            }
         };
         let btn = ui::Button::new(label);
         btn.set_position(x, y);

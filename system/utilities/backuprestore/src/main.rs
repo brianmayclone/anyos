@@ -13,7 +13,7 @@ use libdb_client::Database;
 anyos_std::entry!(main);
 
 const WIN_W: u32 = 720;
-const WIN_H: u32 = 360;
+const WIN_H: u32 = 388;
 const STATUS_H: u32 = 28;
 
 const CONF_DB_PATH: &str = "/System/sysdb/config.db";
@@ -136,6 +136,7 @@ fn main() {
     let card = ui::View::new();
     card.set_position(28, 132);
     card.set_size(664, 150);
+    card.set_style(ui::STYLE_RADIUS, 12);
     card.set_color(tc.card_bg);
     root.add(&card);
 

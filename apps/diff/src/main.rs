@@ -3345,6 +3345,7 @@ fn main() {
 
     let status_label = anyui::Label::new("");
     status_label.set_position(8, 4);
+    status_label.set_size(580, 16);
     status_label.set_text_color(tc.text_secondary);
     status_label.set_font_size(12);
     status_bar.add(&status_label);

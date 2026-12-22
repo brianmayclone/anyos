@@ -960,6 +960,7 @@ fn main() {
     path_panel.set_dock(anyui::DOCK_TOP);
     path_panel.set_size(WIN_W, 28);
     path_panel.set_color(tc.window_bg);
+    path_panel.set_padding(12, 6, 12, 0);
     let lbl_path = anyui::Label::new("");
     lbl_path.set_dock(anyui::DOCK_FILL);
     lbl_path.set_text_color(tc.text);
@@ -971,7 +972,8 @@ fn main() {
     let info_panel = anyui::View::new();
     info_panel.set_dock(anyui::DOCK_TOP);
     info_panel.set_size(WIN_W, 22);
-    info_panel.set_color(tc.card_bg);
+    info_panel.set_color(tc.window_bg);
+    info_panel.set_padding(12, 2, 12, 0);
     let lbl_info = anyui::Label::new("");
     lbl_info.set_dock(anyui::DOCK_FILL);
     lbl_info.set_text_color(tc.text_secondary);
@@ -984,6 +986,7 @@ fn main() {
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(WIN_W, 24);
     status_bar.set_color(tc.toolbar_bg);
+    status_bar.set_padding(12, 5, 12, 0);
     let status_label = anyui::Label::new(anyos_std::i18n::t("Ready"));
     status_label.set_dock(anyui::DOCK_FILL);
     status_label.set_text_color(tc.text);

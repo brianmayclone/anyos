@@ -134,9 +134,8 @@ fn load_site_from_registry(client: &mut ConfClient, filename: &str) -> Option<Si
     let mut site = SiteConfig::new_default(filename);
     let base = format!("{}/{}", SITES_ROOT, filename);
 
-    if let Some(value) = conf_string(client, &format!("{}/name", base)) {
-        site.name = value;
-    }
+    // A folder without a name is not a website.
+    site.name = conf_string(client, &format!("{}/name", base))?;
     if let Some(value) = conf_string(client, &format!("{}/root", base)) {
         site.root = value;
     }
