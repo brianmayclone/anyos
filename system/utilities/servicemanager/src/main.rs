@@ -102,11 +102,8 @@ fn connect_events() {
         }
     });
     v.save.on_click(|_| {
-        let new = app().selected.is_empty();
+        // "svc install" would add the service to the startup whatever the switch says.
         if save_current_service() {
-            if new {
-                run_svc_command("install");
-            }
             set_status(t("Service configuration saved."));
             reload_snapshot();
             view::show_service();
