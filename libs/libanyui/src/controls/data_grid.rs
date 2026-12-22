@@ -1003,7 +1003,9 @@ impl Control for DataGrid {
         let scroll_x_s = crate::theme::scale_i32(self.scroll_x);
         let scroll_y_s = crate::theme::scale_i32(self.scroll_y);
         let cell_pad = crate::theme::scale_i32(8);
-        let icon_pad = crate::theme::scale_i32(4);
+        let icon_gap = crate::theme::scale_i32(8);
+        // The first column keeps clear of the edge and the rounded highlight.
+        let lead_pad = |column: usize| if column == 0 { crate::theme::scale_i32(12) } else { cell_pad };
         let logical_fs = if self.font_size > 0 {
             self.font_size
         } else {
@@ -1104,7 +1106,7 @@ impl Control for DataGrid {
                         if let Some(ref icon) = self.cell_icons[cell_idx] {
                             let iw = icon.width as i32;
                             let ih = icon.height as i32;
-                            let ix = col_x + icon_pad + row_indent;
+                            let ix = col_x + lead_pad(disp_col) + row_indent;
                             let iy = row_y + (rh_s - ih) / 2;
                             crate::draw::blit_argb(
                                 &cell_clip,
@@ -1114,7 +1116,7 @@ impl Control for DataGrid {
                                 icon.height as u32,
                                 &icon.pixels,
                             );
-                            icon_offset = row_indent + iw + icon_pad;
+                            icon_offset = row_indent + iw + icon_gap;
                         }
                     }
 
@@ -1179,7 +1181,7 @@ impl Control for DataGrid {
                             0
                         };
                         let text_x = match col.align {
-                            CellAlign::Left => col_x + cell_pad + icon_offset,
+                            CellAlign::Left => col_x + lead_pad(disp_col) + icon_offset,
                             CellAlign::Center => {
                                 let (tw, _) = crate::draw::text_size_at(text, fs);
                                 col_x + icon_offset + (col_w_s as i32 - icon_offset - tw as i32) / 2
@@ -1346,9 +1348,18 @@ impl Control for DataGrid {
             // Header text (clipped to column bounds)
 
             let hdr_clip = header_clip.with_clip(col_x, y, col_w_s, hdr_h);
+            // A caption stands over its values.
+            let header_x = if matches!(col.align, CellAlign::Right) {
+                let (tw, _) = crate::draw::text_size_at(col.header.as_slice(), hdr_fs);
+                // The sort arrow keeps its place at the right edge.
+                let arrow = if self.sort_column == Some(disp_col) { crate::theme::scale_i32(12) } else { 0 };
+                (col_x + col_w_s as i32 - cell_pad - arrow - tw as i32).max(col_x + cell_pad)
+            } else {
+                col_x + lead_pad(disp_col)
+            };
             crate::draw::draw_text_sized(
                 &hdr_clip,
-                col_x + cell_pad,
+                header_x,
                 text_y,
                 tc.text_secondary,
                 &col.header,
