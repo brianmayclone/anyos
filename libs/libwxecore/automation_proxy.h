@@ -2,12 +2,8 @@
 // PE32 early binding for dual interfaces. Never transfer server pointers.
 // Only local metadata selects the caller's stack layout and server method.
 #pragma once
-#include "win32/automation.h"
-#include "automation_wire.h"
+#include "automation_server.h"
 
-enum { LOCAL_QUERY = 1, LOCAL_INVOKE = 2, LOCAL_CAP = 16384, LOCAL_NO_IID = 0x80004002 };
-typedef struct { u32 size, operation; Guid iid; u8 payload[]; } LocalQuery;
-typedef struct { u32 size, status; u8 payload[]; } LocalResult;
 typedef struct {
     void **vt;
     LocalProxy *root;
@@ -15,15 +11,6 @@ typedef struct {
     WxeInterface shape;
     void *slots[WXE_ABI_MAX_SLOTS];
 } AutomationProxy;
-typedef struct {
-    Object *obj;
-    Guid iid;
-    WxeInterface shape;
-} AutomationServer;
-
-static u32 shape_bytes(const WxeInterface *shape) {
-    return offsetof(WxeInterface, methods) + shape->count * sizeof(WxeMethod);
-}
 
 int wxe_pump_activation(void);
 static u32 automation_exchange(LocalProxy *p, LocalQuery *req, LocalResult *reply, u32 capacity) {
@@ -144,23 +131,6 @@ static void *const automation_entries[64][9] = {AUTOMATION_SLOTS(AUTOMATION_ROW)
 #undef AUTOMATION_ENTRIES
 #undef AUTOMATION_ENTRY
 #undef AUTOMATION_SLOTS
-
-static u32 automation_invoke(Object *o, const WxeMethod *m, u32 *a) {
-    void *fn = ((void *const *)o->vt)[m->slot];
-    if (!fn) return NOT_IMPL;
-    switch (m->words) {
-    case 0: return ((u32 (API *)(Object *))fn)(o);
-    case 1: return ((u32 (API *)(Object *,u32))fn)(o,a[0]);
-    case 2: return ((u32 (API *)(Object *,u32,u32))fn)(o,a[0],a[1]);
-    case 3: return ((u32 (API *)(Object *,u32,u32,u32))fn)(o,a[0],a[1],a[2]);
-    case 4: return ((u32 (API *)(Object *,u32,u32,u32,u32))fn)(o,a[0],a[1],a[2],a[3]);
-    case 5: return ((u32 (API *)(Object *,u32,u32,u32,u32,u32))fn)(o,a[0],a[1],a[2],a[3],a[4]);
-    case 6: return ((u32 (API *)(Object *,u32,u32,u32,u32,u32,u32))fn)(o,a[0],a[1],a[2],a[3],a[4],a[5]);
-    case 7: return ((u32 (API *)(Object *,u32,u32,u32,u32,u32,u32,u32))fn)(o,a[0],a[1],a[2],a[3],a[4],a[5],a[6]);
-    case 8: return ((u32 (API *)(Object *,u32,u32,u32,u32,u32,u32,u32,u32))fn)(o,a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7]);
-    default: return INVALID_ARG;
-    }
-}
 
 static u32 automation_attach(LocalProxy *p, const Guid *iid, LocalResult *reply, void **out) {
     AutomationProxy *self = malloc(sizeof(*self));

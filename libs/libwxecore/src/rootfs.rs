@@ -2224,6 +2224,7 @@ kernelbase.dll!SizeofResource=forward:wxegdi.dll!SizeofResource
 kernelbase.dll!LockResource=forward:wxegdi.dll!LockResource
 kernel32.dll!WxeKeyboardLayout=win32:keyboard:layout
 kernel32.dll!WxeExpandProfileEnvironment=win32:env:profile-w
+kernel32.dll!WxeActivation=win32:com:activation
 kernel32.dll!WxeCurrentPrincipal=win32:security:principal
 kernel32.dll!WxeNamedPrincipal=win32:security:file-owner
 kernel32.dll!WxeRestartList=win32:restart-list

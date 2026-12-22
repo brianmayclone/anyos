@@ -556,7 +556,9 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #include "msi_install.h"
 #include "msi_ansi.h"
 #include "msi_condition.h"
+#ifdef _M_IX86
 #include "automation_reader.h"
+#endif
 #ifdef _M_X64
 #include "msi_assembly.h"
 #endif

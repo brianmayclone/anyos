@@ -3,9 +3,7 @@
 // surface queue is drained only by its owner. No user pointer crosses
 // the kernel boundary when another thread posts a message.
 #include "dispatcher.h"
-#ifdef _M_IX86
 int wxe_pump_activation(void);
-#endif
 
 enum { THREADS = 128, WINDOWS = 256, LIMIT = 512 };
 typedef struct {
@@ -1858,9 +1856,7 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
     }
 }
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
-#ifdef _M_IX86
     wxe_pump_activation();
-#endif
 #ifdef _M_X64
     refresh_list_labels();
 #endif
@@ -1971,9 +1967,8 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         }
 #ifdef _M_X64
         if ((mask & 0x40) && device_poll()) return n;
-#else
-        if ((mask & 0x40) && wxe_pump_activation()) return n;
 #endif
+        if ((mask & 0x40) && wxe_pump_activation()) return n;
         if ((mask & 0x40) && dispatch_sent()) // QS_SENDMESSAGE
             return n;
         if (mask) {

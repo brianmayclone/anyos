@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PE32 Automation request and response payloads. The broker supplies its own
+// Automation request and response payloads. The broker supplies its own
 // length prefix. No addresses, including BSTR and [out] pointers, cross it.
 // All integers are little endian. Each side must supply its local signature.
 #pragma once
@@ -16,8 +16,6 @@
 #define WXE_WIRE_BYTES SysStringByteLen
 #endif
 
-_Static_assert(sizeof(void *) == 4, "Automation wire arguments require PE32");
-
 #define WXE_WIRE_MAX 16384
 #define WXE_WIRE_INVALID 0x80070057u
 #define WXE_WIRE_SHORT 0x8007007au
@@ -29,15 +27,17 @@ _Static_assert(sizeof(void *) == 4, "Automation wire arguments require PE32");
 // arguments point inside this structure, which must stay at the same address
 // until wxe_wire_free. It owns both decoded input and returned output BSTRs.
 typedef struct {
-    uint32_t args[8];
-    uint32_t values[8];
+    // Only the local call frame is pointer-sized. HRESULT, lengths,
+    // VT_I4 and the null interface marker remain 32-bit on the wire.
+    uintptr_t args[8];
+    uintptr_t values[8];
     uint32_t strings;
 } WxeDecodedArgs;
 
 static void wxe_wire_free(WxeDecodedArgs *decoded) {
     for (unsigned i = 0; i < 8; ++i) {
         if (!(decoded->strings & (1u << i))) continue;
-        uint32_t value = decoded->values[i];
+        uintptr_t value = decoded->values[i];
         if (!value) continue;
         // A server might return the same allocation in multiple slots.
         for (unsigned j = i + 1; j < 8; ++j)
@@ -54,6 +54,8 @@ static unsigned wxe_wire_width(unsigned vt) {
     return 4;
 }
 
+// The vtable proxy is still PE32-only. The server may be PE32 or PE64.
+#if UINTPTR_MAX == UINT32_MAX
 static uint32_t wxe_wire_check_args(const WxeMethod *m, const uint32_t *args) {
     if (!wxe_abi_valid_method(m)) return WXE_WIRE_INVALID;
     if (m->count && !args) return WXE_WIRE_POINTER;
@@ -71,6 +73,8 @@ static uint32_t wxe_wire_check_args(const WxeMethod *m, const uint32_t *args) {
     }
     return 0;
 }
+
+#endif
 
 static void wxe_wire_put(uint8_t *p, uint32_t value, unsigned n) {
     for (unsigned i = 0; i < n; ++i) p[i] = (uint8_t)(value >> (8 * i));
@@ -97,7 +101,7 @@ static unsigned wxe_wire_header(const WxeMethod *m, unsigned reply, uint8_t *p) 
     return 8 + 3*m->count;
 }
 
-static uint32_t wxe_wire_encode(const WxeMethod *m, const uint32_t *values,
+static uint32_t wxe_wire_encode(const WxeMethod *m, const uintptr_t *values,
                                 unsigned reply, uint32_t hr, uint8_t *buf, uint32_t *len) {
     if (!buf || !len) return WXE_WIRE_POINTER;
     uint32_t limit = *len < WXE_WIRE_MAX ? *len : WXE_WIRE_MAX;
@@ -113,7 +117,7 @@ static uint32_t wxe_wire_encode(const WxeMethod *m, const uint32_t *values,
     for (unsigned i = 0; i < m->count && !(hr >> 31); ++i) {
         const WxeParam *p = &m->args[i];
         if (!(p->flags & (reply ? 2 : 1))) continue;
-        uint32_t value = values[i];
+        uintptr_t value = values[i];
         if (p->vt == 29 && value) return WXE_WIRE_TYPE;
         unsigned n = wxe_wire_width(p->vt);
         if (limit - pos < n) return WXE_WIRE_SHORT;
@@ -126,7 +130,7 @@ static uint32_t wxe_wire_encode(const WxeMethod *m, const uint32_t *values,
             if (s)
                 for (uint32_t j = 0; j < bytes; ++j) buf[pos++] = ((const uint8_t *)s)[j];
         } else {
-            wxe_wire_put(buf + pos, value, n);
+            wxe_wire_put(buf + pos, (uint32_t)value, n);
             pos += n;
         }
     }
@@ -153,18 +157,18 @@ static uint32_t wxe_wire_decode(const WxeMethod *m, const uint8_t *buf, uint32_t
     for (unsigned i = 0; i < m->count && !(hr >> 31); ++i) {
         const WxeParam *p = &m->args[i];
         if (p->vt == 8) d->strings |= 1u << i;
-        if (p->flags & 2) d->args[i] = (uint32_t)&d->values[i];
+        if (p->flags & 2) d->args[i] = (uintptr_t)&d->values[i];
         if (!(p->flags & (reply_hr ? 2 : 1))) continue;
         unsigned n = wxe_wire_width(p->vt);
         if (len - pos < n) goto fail;
-        uint32_t value = wxe_wire_get(buf + pos, n);
+        uintptr_t value = wxe_wire_get(buf + pos, n);
         pos += n;
         if (p->vt == 8) {
-            uint32_t bytes = value;
+            uint32_t bytes = (uint32_t)value;
             value = 0;
             if (bytes != UINT32_MAX) {
                 if (bytes > len - pos) goto fail;
-                value = (uint32_t)WXE_WIRE_ALLOC((const char *)buf + pos, bytes);
+                value = (uintptr_t)WXE_WIRE_ALLOC((const char *)buf + pos, bytes);
                 if (!value) {
                     status = WXE_WIRE_MEMORY;
                     goto fail;
@@ -190,12 +194,15 @@ fail:
     return status;
 }
 
+#if UINTPTR_MAX == UINT32_MAX
 static uint32_t wxe_wire_encode_request(const WxeMethod *m, const uint32_t *args,
                                         uint8_t *buf, uint32_t *len) {
     uint32_t status = wxe_wire_check_args(m, args);
     if (status) return status;
     return wxe_wire_encode(m, args, 0, 0, buf, len);
 }
+#endif
+
 static uint32_t wxe_wire_decode_request(const WxeMethod *m, const uint8_t *buf,
                                         uint32_t len, WxeDecodedArgs *d) {
     return wxe_wire_decode(m, buf, len, d, 0);
@@ -205,6 +212,7 @@ static uint32_t wxe_wire_encode_reply(const WxeMethod *m, const WxeDecodedArgs *
     if (!d) return WXE_WIRE_POINTER;
     return wxe_wire_encode(m, d->values, 1, hr, buf, len);
 }
+#if UINTPTR_MAX == UINT32_MAX
 static uint32_t wxe_wire_decode_reply(const WxeMethod *m, const uint8_t *buf,
                                       uint32_t len, const uint32_t *args, uint32_t *hr) {
     if (!hr) return WXE_WIRE_POINTER;
@@ -224,3 +232,4 @@ static uint32_t wxe_wire_decode_reply(const WxeMethod *m, const uint8_t *buf,
     wxe_wire_free(&d);
     return 0;
 }
+#endif

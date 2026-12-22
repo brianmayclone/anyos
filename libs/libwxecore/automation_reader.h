@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Read-only operations on the existing WXE worker pipes. The worker can ask
 // the client to read the registered PE but cannot load it or run an entrypoint.
-#ifdef _M_IX86
+#ifdef _M_X64
+IMPORT uintptr_t WxeFindResource(uintptr_t, uintptr_t, uintptr_t, unsigned *);
+#else
 #define WXE_TLB_FILE 0x544c4201u
 // A zero length is a rejected file. The worker replies with its normal error
 // status, so the caller must keep the response pipe open until it arrives.
@@ -37,14 +39,23 @@ static int automation_file(unsigned input, unsigned output) {
     CloseHandle(f);
     return ok;
 }
+#endif
 
 int wxe_automation_read(const void *iid, int server, void *target, unsigned capacity) {
+    if (!iid || !target || !capacity) return 0;
     unsigned in[2], out[2], len = 0;
     const Byte *resource = NULL;
+#ifdef _M_X64
+    // The PE64 server reads only its own embedded type library. Keep the
+    // resource address pointer-sized until its bytes enter the worker pipe.
+    if (!server) return 0;
+    resource = (const Byte *)WxeFindResource(0, (uintptr_t)L"TYPELIB", 1, &len);
+#else
     if (server) {
         resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
-        if (!resource || len < 32 || len > 1024 * 1024) return 0;
     }
+#endif
+    if (server && (!resource || len < 32 || len > 1024 * 1024)) return 0;
     if (WxePipe(in, 0x10)) return 0;
     if (WxePipe(out, 0x10)) {
         CloseHandle(in[0]);
@@ -57,12 +68,17 @@ int wxe_automation_read(const void *iid, int server, void *target, unsigned capa
     const unsigned header[2] = {server ? 6u : 7u, len};
     int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof header) &&
         send_bytes(in[1], iid, 16) && send_bytes(in[1], resource, len);
-    unsigned size = 0, requested = 0;
+    unsigned size = 0;
+#ifdef _M_IX86
+    unsigned requested = 0;
+#endif
     for (unsigned step = 0; ok && step < 16; ++step) {
         unsigned status;
         if (!read_bytes(out[0], &status, sizeof status)) break;
+#ifdef _M_IX86
         if (!server && !requested && status == REG_QUERY) {
             ok = registry_request(out[0], in[1], status);
+            continue;
         } else if (!server && !requested && status == WXE_TLB_FILE) {
             requested = 1;
             ok = automation_file(out[0], in[1]);
@@ -74,15 +90,16 @@ int wxe_automation_read(const void *iid, int server, void *target, unsigned capa
                 CloseHandle(out[0]);
                 return 0;
             }
-        } else {
-            if (!status && (server || requested) && read_bytes(out[0], &size, sizeof size) &&
-                size && size <= capacity && read_bytes(out[0], target, size)) break;
-            size = 0;
-            break;
+            continue;
         }
+        if (!server && !requested) break;
+#endif
+        if (!status && read_bytes(out[0], &size, sizeof size) &&
+            size && size <= capacity && read_bytes(out[0], target, size)) break;
+        size = 0;
+        break;
     }
     CloseHandle(in[1]);
     CloseHandle(out[0]);
     return (int)size;
 }
-#endif
