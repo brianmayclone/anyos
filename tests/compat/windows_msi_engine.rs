@@ -546,3 +546,229 @@ fn runtime_replacement_distinguishes_restored_from_missing_original() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn staged_worker_cache_and_receipt_are_atomic() {
+    use msi::transaction::{Input, Mode};
+    let data = std::fs::read(std::env::var("WXE_TEST_MSI").unwrap()).unwrap();
+    let expected = msi::parse(&data).unwrap();
+    let read = |at: usize, buf: &mut [u8]| {
+        buf.copy_from_slice(data.get(at..at + buf.len())?);
+        Some(())
+    };
+    let scratch = std::cell::RefCell::new(Vec::new());
+    let append = |buf: &[u8]| {
+        scratch.borrow_mut().extend_from_slice(buf);
+        Some(())
+    };
+    let staged = |at: usize, buf: &mut [u8]| {
+        assert!(buf.len() <= 32768);
+        buf.copy_from_slice(&scratch.borrow()[at..at + buf.len()]);
+        true
+    };
+    let package = msi::stream::plan_default(data.len(), read, 65536, append, |size| {
+        assert_eq!(size, scratch.borrow().len());
+        Some(&staged)
+    })
+    .expect("strict staged plan");
+    assert_eq!(package.code, expected.code);
+    assert_eq!(package.directory, expected.directory);
+    assert_eq!(package.files.len(), expected.files.len());
+    let root = std::env::temp_dir().join(format!("wxe-staged-cache-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir(&base).unwrap();
+    let dir = base.join(&package.directory);
+    let fail = std::cell::Cell::new(None::<usize>);
+    let source = |at: usize, buf: &mut [u8]| {
+        if let Some(n) = fail.get() {
+            if n == 0 {
+                return false;
+            }
+            fail.set(Some(n - 1));
+        }
+        read(at, buf).is_some()
+    };
+    let apply = |mode, publish: bool| {
+        msi::staged::apply(
+            &package,
+            root.to_str().unwrap(),
+            "",
+            Input::Staged {
+                at: 0,
+                len: data.len(),
+                read_at: &source,
+            },
+            mode,
+            || publish,
+        )
+    };
+    // Fail while hashing the input, then again at actual publication.
+    fail.set(Some(0));
+    assert!(apply(Mode::Install, true).is_err());
+    assert!(!dir.exists());
+    fail.set(Some(data.len().div_ceil(32768)));
+    assert!(apply(Mode::Install, true).is_err());
+    assert!(!dir.exists());
+    fail.set(None);
+    assert!(apply(Mode::Install, false).is_err());
+    assert!(!dir.exists());
+    apply(Mode::Install, true).unwrap();
+    assert_eq!(
+        std::fs::read(dir.join(".wxe-msi")).unwrap(),
+        msi::sha256::sha256(&data)
+    );
+    let cache = dir.join(format!(
+        "wxe-{}.msi",
+        package.code[1..37].to_ascii_lowercase()
+    ));
+    assert_eq!(std::fs::read(&cache).unwrap(), data);
+    for (name, bytes) in expected.files {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), bytes);
+    }
+    apply(Mode::Verify, false).unwrap();
+    std::fs::write(&cache, b"changed").unwrap();
+    assert!(apply(Mode::Remove, true).is_err());
+    assert!(dir.join(".wxe-msi").exists());
+    std::fs::write(&cache, &data).unwrap();
+    apply(Mode::Remove, true).unwrap();
+    assert!(!dir.exists());
+    std::fs::remove_dir(base).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+/// Generate WXE_LARGE_DEMO with wixl and windows_msi_payload.wxs, using
+/// random bytes (>16 MiB) for hello.txt. Keep both inputs beside the MSI.
+#[test]
+#[ignore = "WXE_LARGE_DEMO requires a large wixl package and its original files"]
+fn staged_worker_large_demo() {
+    use msi::transaction::{Input, Mode};
+    use std::{
+        cell::RefCell,
+        io::{Read, Seek, SeekFrom, Write},
+    };
+    let path = std::path::PathBuf::from(std::env::var("WXE_LARGE_DEMO").unwrap());
+    let file = std::fs::File::open(&path).unwrap();
+    let size = file.metadata().unwrap().len() as usize;
+    assert!(size > 16 * 1024 * 1024);
+    let load = |mut f: &std::fs::File, at: usize, buf: &mut [u8]| {
+        assert!(buf.len() <= 256 * 1024);
+        f.seek(SeekFrom::Start(at as u64)).is_ok() && f.read_exact(buf).is_ok()
+    };
+    let source = |at, buf: &mut [u8]| load(&file, at, buf);
+    let root = std::env::temp_dir().join(format!("wxe-large-cache-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let base = root.join("Program Files (x86)");
+    std::fs::create_dir(&base).unwrap();
+    let scratch = root.join("payload");
+    let writer = RefCell::new(std::fs::File::create_new(&scratch).unwrap());
+    let reader = std::fs::File::open(&scratch).unwrap();
+    std::fs::remove_file(scratch).unwrap();
+    let staged = |at, buf: &mut [u8]| {
+        assert!(buf.len() <= 32768);
+        load(&reader, at, buf)
+    };
+    let package = msi::stream::plan_default(
+        size,
+        |at, buf| source(at, buf).then_some(()),
+        128 * 1024 * 1024,
+        |chunk| writer.borrow_mut().write_all(chunk).ok(),
+        |n| {
+            writer.borrow_mut().flush().ok()?;
+            assert_eq!(reader.metadata().unwrap().len(), n as u64);
+            Some(&staged)
+        },
+    )
+    .expect("strict staged large MSI");
+    drop(writer);
+    let dir = base.join("MsiDemo");
+    let apply = |mode| {
+        msi::staged::apply(
+            &package,
+            root.to_str().unwrap(),
+            "",
+            Input::Staged {
+                at: 0,
+                len: size,
+                read_at: &source,
+            },
+            mode,
+            || true,
+        )
+    };
+    apply(Mode::Install).unwrap();
+    apply(Mode::Verify).unwrap();
+    for file in ["hello.txt", "second.txt"] {
+        let target = std::fs::read(dir.join(file)).unwrap();
+        assert!(target == std::fs::read(path.parent().unwrap().join(file)).unwrap());
+    }
+    apply(Mode::Remove).unwrap();
+    assert!(!dir.exists());
+    std::fs::remove_dir(base).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+#[ignore = "WXE_STREAM_MSI must be the trial MSI requiring InstallShield actions"]
+fn staged_worker_rejects_trial_requiring_actions() {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(std::env::var("WXE_STREAM_MSI").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len() as usize;
+    assert_eq!(size, 439_024_128);
+    let mut written = 0;
+    let mut flushed = None;
+    let rejected = msi::stream::plan_default(
+        size,
+        |at, buf| {
+            assert!(buf.len() <= 256 * 1024);
+            file.seek(SeekFrom::Start(at as u64)).ok()?;
+            file.read_exact(buf).ok()
+        },
+        usize::MAX,
+        |chunk| {
+            written += chunk.len();
+            Some(())
+        },
+        |size| {
+            flushed = Some(size);
+            Some(&|_, _| panic!("unavailable Binary actions must reject before scratch reads"))
+        },
+    );
+    assert!(written > 0);
+    assert_eq!(flushed, Some(written));
+    assert!(rejected.is_none());
+}
+
+#[test]
+fn staged_worker_rejects_bad_flush_and_changed_scratch() {
+    let data = std::fs::read(std::env::var("WXE_TEST_MSI").unwrap()).unwrap();
+    let scratch = std::cell::RefCell::new(Vec::new());
+    let load = |at: usize, buf: &mut [u8]| {
+        buf.copy_from_slice(&scratch.borrow()[at..at + buf.len()]);
+        true
+    };
+    for flush in [false, true] {
+        scratch.borrow_mut().clear();
+        let package = msi::stream::plan_default(
+            data.len(),
+            |at, buf| {
+                buf.copy_from_slice(data.get(at..at + buf.len())?);
+                Some(())
+            },
+            65536,
+            |buf| {
+                scratch.borrow_mut().extend_from_slice(buf);
+                Some(())
+            },
+            |_| {
+                if !flush {
+                    return None;
+                }
+                scratch.borrow_mut()[0] ^= 1;
+                Some(&load)
+            },
+        );
+        assert!(!scratch.borrow().is_empty());
+        assert!(package.is_none());
+    }
+}

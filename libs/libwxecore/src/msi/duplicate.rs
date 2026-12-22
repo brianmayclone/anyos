@@ -9,7 +9,7 @@ use alloc::{
     vec::Vec,
 };
 
-pub(super) fn append(
+pub(super) fn append<T: super::Content>(
     db: &Streams,
     pool: &[&str],
     paths: &ComponentPaths,
@@ -18,7 +18,7 @@ pub(super) fn append(
     scheduled: bool,
     folders: &[String],
     rows: usize,
-    files: &mut Vec<(String, Vec<u8>)>,
+    files: &mut Vec<(String, T)>,
 ) -> Option<()> {
     let Some(table) = db.get("!DuplicateFile").filter(|t| !t.is_empty()) else {
         return Some(());

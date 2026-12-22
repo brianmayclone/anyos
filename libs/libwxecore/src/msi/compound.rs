@@ -196,6 +196,7 @@ pub(super) struct Stream {
     pub(super) len: usize,
     sector: usize,
     extents: Vec<Extent>,
+    mini: Vec<u8>,
 }
 
 impl Stream {
@@ -227,6 +228,10 @@ impl Stream {
         if buf.is_empty() {
             return Some(());
         }
+        if !self.mini.is_empty() {
+            buf.copy_from_slice(self.mini.get(offset..offset + buf.len())?);
+            return Some(());
+        }
         let mut i = self
             .extents
             .partition_point(|r| r.logical as usize <= offset / self.sector)
@@ -251,16 +256,17 @@ impl Stream {
     }
 }
 
-/// Validate the entire storage before exposing any regular FAT stream.
-/// MiniFAT streams are intentionally left to the ordinary database reader.
+/// Validate the entire storage before exposing a stream. The ordinary
+/// MiniFAT reader can retain one small stream (strictly under 4096 bytes).
 pub(super) fn open_stream(size: usize, read_at: &mut ReadAt<'_>, name: &str) -> Option<Stream> {
     let mut stream = Stream {
         len: 0,
         sector: 0,
         extents: Vec::new(),
+        mini: Vec::new(),
     };
     decode_storage(size, false, Some((name, &mut stream)), read_at)?;
-    (stream.len >= 4096).then_some(stream)
+    (stream.len != 0).then_some(stream)
 }
 
 fn metadata_name(name: &str) -> bool {
@@ -317,13 +323,20 @@ fn decode_storage(
     if mini_size > MAX_INPUT || index_size > MAX_INPUT / 16 {
         return None;
     }
+    // Do not fetch the MiniFAT backing stream again for a regular CAB.
+    let need_mini = mapping.as_ref().is_none_or(|(wanted, _)| {
+        dir.chunks_exact(128).skip(1).any(|e| {
+            e[66] == 2 && long(e, 120).is_some_and(|len| len < 4096)
+                && stream_name(e).as_deref() == Some(*wanted)
+        })
+    });
     let mini = chain(
         &mut fat,
         sectors,
         sector,
         long(&dir, 116)?,
         Some(mini_size),
-        if mapping.is_none() {
+        if need_mini {
             Some(&mut read)
         } else {
             None
@@ -361,19 +374,27 @@ fn decode_storage(
         }
         let data = if let Some((_, stream)) = mapping.as_mut().filter(|(wanted, _)| name == *wanted)
         {
-            if len < 4096 {
-                return None;
-            }
             stream.len = len;
             stream.sector = sector;
-            walk_chain(
-                &mut fat,
-                sectors,
-                sector,
-                first,
-                Some(len),
-                |id, start, _| stream.record(id, start / sector),
-            )?;
+            if len < 4096 {
+                stream.mini = chain(
+                    &mut index,
+                    mini_size / 64,
+                    64,
+                    first,
+                    Some(len),
+                    Some(&mut read_mini),
+                )?;
+            } else {
+                walk_chain(
+                    &mut fat,
+                    sectors,
+                    sector,
+                    first,
+                    Some(len),
+                    |id, start, _| stream.record(id, start / sector),
+                )?;
+            }
             Vec::new()
         } else if len == 0 {
             Vec::new()

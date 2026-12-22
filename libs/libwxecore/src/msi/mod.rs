@@ -105,12 +105,17 @@ mod inflate;
 pub mod install;
 #[cfg(not(feature = "host"))]
 pub(crate) mod transaction;
+#[cfg(not(feature = "host"))]
+pub(crate) mod staged;
+#[cfg(all(test, not(feature = "host")))]
+#[path = "../../../libtls/src/crypto/sha256.rs"]
+pub(crate) mod sha256;
 #[cfg(not(any(feature = "host", test)))]
 pub(crate) mod worker;
 #[cfg(not(any(feature = "host", test)))]
 pub(crate) mod service;
 
-pub struct Package {
+pub struct Package<T = Vec<u8>> {
     multi_root: bool,
     script: Vec<deferred::Action>,
     registry: Vec<registry::Value>,
@@ -120,7 +125,7 @@ pub struct Package {
     pub advertised: Vec<String>,
     pub directory: String,
     pub folders: Vec<String>,
-    pub files: Vec<(String, Vec<u8>)>,
+    pub files: Vec<(String, T)>,
 }
 
 fn checksum(bytes: &[u8]) -> u32 {
@@ -599,18 +604,40 @@ fn product_code(code: &str) -> bool {
         })
 }
 
-// Some packages ship both Itanium and AMD64 builds at the same target.
-// Resolve only this exact pair, after checking both original payloads.
-fn select_architecture(files: &mut Vec<(String, Vec<u8>)>, versions: &[&str]) -> Option<()> {
-    fn machine(data: &[u8]) -> Option<usize> {
-        let pe = long(data, 0x3c)?;
-        let header = data.get(pe..)?;
-        if !data.starts_with(b"MZ") || !header.starts_with(b"PE\0\0")
-            || word(header, 24)? != 0x20b || word(header, 22)? & 2 == 0 {
+// Keep one execute-sequence planner for memory-backed cabinets and private
+// scratch streams. Architecture selection reads only the two PE headers.
+trait Content: Clone {
+    fn len(&self) -> usize;
+    fn read_at(&self, at: usize, out: &mut [u8]) -> Option<()>;
+    fn digest(&self) -> Option<[u8; 16]>;
+
+    fn machine(&self) -> Option<usize> {
+        let mut dos = [0; 64];
+        self.read_at(0, &mut dos)?;
+        let mut header = [0; 26];
+        self.read_at(long(&dos, 0x3c)?, &mut header)?;
+        if !dos.starts_with(b"MZ") || !header.starts_with(b"PE\0\0")
+            || word(&header, 24)? != 0x20b || word(&header, 22)? & 2 == 0 {
             return None;
         }
-        word(header, 4)
+        word(&header, 4)
     }
+}
+
+impl Content for Vec<u8> {
+    fn len(&self) -> usize { Vec::len(self) }
+
+    fn read_at(&self, at: usize, out: &mut [u8]) -> Option<()> {
+        out.copy_from_slice(self.get(at..)?.get(..out.len())?);
+        Some(())
+    }
+
+    fn digest(&self) -> Option<[u8; 16]> { Some(anyos_std::crypto::md5(self)) }
+}
+
+// Some packages ship both Itanium and AMD64 builds at the same target.
+// Resolve only this exact pair, after checking both original payloads.
+fn select_architecture<T: Content>(files: &mut Vec<(String, T)>, versions: &[&str]) -> Option<()> {
     let mut seen = BTreeMap::new();
     let mut discard = Vec::new();
     for (i, (name, data)) in files.iter().enumerate() {
@@ -621,7 +648,7 @@ fn select_architecture(files: &mut Vec<(String, Vec<u8>)>, versions: &[&str]) ->
         if version.is_empty() || version != *versions.get(j)? || name != &files[j].0 {
             return None;
         }
-        discard.push(match (machine(&files[j].1)?, machine(data)?) {
+        discard.push(match (files[j].1.machine()?, data.machine()?) {
             (0x0200, 0x8664) => j,
             (0x8664, 0x0200) => i,
             _ => return None,
@@ -634,6 +661,16 @@ fn select_architecture(files: &mut Vec<(String, Vec<u8>)>, versions: &[&str]) ->
 }
 
 fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
+    plan_with(db, options, |cab| {
+        Some(cabinet(db.get(cab)?)?.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    })
+}
+
+fn plan_with<T: Content>(
+    db: &Streams,
+    options: &options::Options,
+    source: impl FnOnce(&str) -> Option<BTreeMap<String, T>>,
+) -> Option<Package<T>> {
     for (key, value) in db {
         if !value.is_empty()
             && key.starts_with('!')
@@ -880,10 +917,10 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     if !safe(cab) {
         return None;
     }
-    let mut data = cabinet(db.get(cab)?)?;
+    let mut data = source(cab)?;
     let table = db.get("!File")?;
     let rows = data.len();
-    let width = table.len() / rows;
+    let width = table.len().checked_div(rows)?;
     if !matches!(width, 18 | 20) || table.len() != width * rows {
         return None;
     }
@@ -898,7 +935,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let mut hashes = file_hashes(db, &pool, rows)?;
     let require_hash = !hashes.is_empty();
     let mut seen = alloc::vec![false;rows];
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut files: Vec<(String, T)> = Vec::new();
     let mut versions = Vec::new();
     for r in 0..rows {
         let sequence = if width == 20 {
@@ -936,7 +973,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             return None;
         }
         if let Some(hash) = hashes.remove(id) {
-            if !matches_file_hash(bytes.len(), anyos_std::crypto::md5(&bytes), hash) {
+            if !matches_file_hash(bytes.len(), bytes.digest()?, hash) {
                 return None;
             }
         } else if require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {

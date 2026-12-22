@@ -251,3 +251,45 @@ pub fn destinations(
     }
     Some(result)
 }
+
+/// Only plan a fresh staging result, never a caller-provided destination
+/// preview or mutable index. Finish closes the writer and returns a reader
+/// for the same private snapshot. Binary payload streams are not retained
+/// by the metadata decoder, so they cannot authorize custom actions.
+#[cfg(not(feature = "host"))]
+pub(super) fn plan_staged<'a>(
+    size: usize,
+    read: impl FnMut(usize, &mut [u8]) -> Option<()>,
+    budget: usize,
+    append: impl FnMut(&[u8]) -> Option<()>,
+    finish: impl FnOnce(usize) -> Option<&'a dyn Fn(usize, &mut [u8]) -> bool>,
+    options: &super::options::Options,
+) -> Option<super::Package<super::transaction::Input<'a>>> {
+    let payload = stage(size, read, budget, append)?;
+    let read_at = finish(payload.bytes)?;
+    let db = &payload.metadata;
+    if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
+        return None;
+    }
+    // stage() validated the only Media row against this exact metadata.
+    super::plan_with(db, options, |_| {
+        Some(payload.files.into_iter().map(|(key, range)| {
+            (key, super::transaction::Input::Staged {
+                at: range.start,
+                len: range.len(),
+                read_at,
+            })
+        }).collect())
+    })
+}
+
+#[cfg(all(test, not(feature = "host")))]
+pub(crate) fn plan_default<'a>(
+    size: usize,
+    read: impl FnMut(usize, &mut [u8]) -> Option<()>,
+    budget: usize,
+    append: impl FnMut(&[u8]) -> Option<()>,
+    finish: impl FnOnce(usize) -> Option<&'a dyn Fn(usize, &mut [u8]) -> bool>,
+) -> Option<super::Package<super::transaction::Input<'a>>> {
+    plan_staged(size, read, budget, append, finish, &Default::default())
+}

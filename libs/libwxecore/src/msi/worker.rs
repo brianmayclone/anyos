@@ -1,6 +1,7 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
-use super::transaction::{check, read, transaction_at, RECEIPT};
+use super::staged::cache_name;
+use super::transaction::{check, read, Input, Mode, RECEIPT};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 
@@ -59,22 +60,6 @@ fn receive(mut dst: &mut [u8]) -> Result<(), u32> {
     Ok(())
 }
 
-fn cache_name(code: &str) -> String {
-    format!("wxe-{}.msi", code[1..37].to_ascii_lowercase())
-}
-
-// Single-feature receipts remain byte-compatible. For multiple features,
-// bind the exact selection to the package digest and keep it for removal.
-fn receipt(data: &[u8], selection: &str) -> Vec<u8> {
-    let mut result = libtls::crypto::sha256::sha256(data).to_vec();
-    if !selection.is_empty() {
-        result.extend_from_slice(selection.as_bytes());
-        let hash = libtls::crypto::sha256::sha256(&result);
-        result[..32].copy_from_slice(&hash);
-    }
-    result
-}
-
 fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u32> {
     let cache = cache_name(code);
     let mut found = None;
@@ -94,7 +79,7 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u
         let stored = read(&format!("{dir}/{RECEIPT}"), 32 + 512 * 129).ok_or(FAILED)?;
         let selection =
             core::str::from_utf8(stored.get(32..).ok_or(FAILED)?).map_err(|_| FAILED)?;
-        if stored != receipt(&data, selection) {
+        if stored != super::staged::receipt(Input::Memory(&data), selection).ok_or(FAILED)? {
             return Err(FAILED);
         }
         found = Some((entry.name, data, selection.into()));
@@ -535,7 +520,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
             .as_bytes(),
         );
     }
-    let mut package = super::plan(&db, &options).ok_or_else(|| {
+    let package = super::plan(&db, &options).ok_or_else(|| {
         if op == 1 && db.contains_key("!CustomAction") {
             if let Some(preview) = super::sequence::with_options(&db, &options) {
                 let d = preview.deferred;
@@ -606,25 +591,9 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         response[..path.len()].copy_from_slice(path.as_bytes());
         return Ok(());
     }
-    let dir = format!("{base}/{}", package.directory);
-    let cache_dir = format!("Program Files (x86)/{}", package.directory);
-    let cache = package.multi_root.then_some(cache_dir.as_str());
-    let in_cache = |name: &str| {
-        cache
-            .map(|c| format!("{c}/{name}"))
-            .unwrap_or_else(|| name.into())
-    };
-    package
-        .files
-        .push((in_cache(RECEIPT), receipt(&bytes, &selected)));
-    // Keep the source in the same transaction. Removal verifies every file,
-    // the product code, cache, installation directory and receipt before unlink.
-    package
-        .files
-        .push((in_cache(&cache_name(&package.code)), bytes));
-    let root = if package.multi_root { &drive } else { &dir };
+    let source = Input::Memory(&bytes);
     if verify {
-        super::transaction::verify_at(root, cache, &package.files, &package.folders)
+        super::staged::apply(&package, &drive, &selected, source, Mode::Verify, || false)
             .map_err(|_| FAILED)?;
         for v in &package.registry {
             let (kind, data) = registry_message(v.root, &v.key, &v.name, None, v.kind == 0)?
@@ -637,13 +606,12 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         return Ok(());
     }
     let mut failure = FAILED;
-    transaction_at(
-        root,
-        cache,
-        &package.files,
-        &package.folders,
-        op == 2,
-        |_| true,
+    super::staged::apply(
+        &package,
+        &drive,
+        &selected,
+        source,
+        if op == 2 { Mode::Remove } else { Mode::Install },
         || {
             let update = |v: &super::registry::Value, remove| {
                 // A "+" row creates a persistent key, never a value. Even
