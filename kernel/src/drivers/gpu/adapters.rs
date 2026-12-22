@@ -117,7 +117,9 @@ pub fn select(target: u64) -> bool {
             return false;
         }
     };
-    GPU_OWNERS.lock().choose(owner(), choice)
+    // Unlock before `devices`, which lets interrupts in again
+    let chosen = GPU_OWNERS.lock().choose(owner(), choice);
+    chosen
 }
 
 pub fn info(index: u16) -> Option<AdapterInfo> {

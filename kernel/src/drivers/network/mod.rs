@@ -235,7 +235,7 @@ fn each(mut visit: impl FnMut(&str, bool, bool, &mut dyn NetworkDriver)) {
     }
     if let Some(d) = WIFI.lock().as_mut() {
         visit("wlan0", true, *wifi, d.as_mut());
-    }
+    }; // Unlock before `wifi`, which lets interrupts in again
 }
 pub(crate) struct Adapter {
     pub name: alloc::string::String,
@@ -272,7 +272,9 @@ pub(crate) fn transmit_from(mac: [u8; 6], frame: &[u8]) -> bool {
     if let Some(d) = NET.lock().as_mut().filter(mine) {
         return d.transmit(frame);
     }
-    WIFI.lock().as_mut().filter(mine).is_some_and(|d| d.transmit(frame))
+    // Unlock before `_wifi`, which lets interrupts in again
+    let sent = WIFI.lock().as_mut().filter(mine).is_some_and(|d| d.transmit(frame));
+    sent
 }
 /// Frames of the adapters other than the preferred one
 pub(crate) fn poll_others(mut take: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {
@@ -297,7 +299,7 @@ pub(crate) fn poll_others(mut take: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {
     }
     for d in SPARE.lock().iter_mut() {
         poll(d.as_mut());
-    }
+    }; // Unlock before `wifi`, which lets interrupts in again
 }
 pub(crate) fn set_adapter_enabled(mac: [u8; 6], on: bool) -> bool {
     let mut found = false;
