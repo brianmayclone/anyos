@@ -7,10 +7,6 @@ extern uintptr_t wxe_class_info(uintptr_t, u32 *, uintptr_t *);
 extern void wxe_bind_icon(uintptr_t, uintptr_t);
 extern void *malloc(size_t);
 extern void free(void *);
-typedef struct {
-    int min, max, pos;
-    u32 page;
-} ScrollState;
 // Win64 WINDOWPLACEMENT contains only 32-bit coordinates and flags.
 // The current desktop has one work area and no independent icon positions.
 typedef struct {
