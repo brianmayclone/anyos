@@ -443,6 +443,7 @@ fn build_graphics() {
                 dll.arg("advapi32.lib");
                 println!("cargo:rerun-if-changed=msi_database.h");
                 println!("cargo:rerun-if-changed=msi_session.h");
+                println!("cargo:rerun-if-changed=msi_ansi.h");
                 println!("cargo:rerun-if-changed=msi_message.h");
                 println!("cargo:rerun-if-changed=msi_action.h");
                 println!("cargo:rerun-if-changed=msi_install.h");
