@@ -17,6 +17,64 @@ typedef void *ResourceData;
 static Resource resources[512];
 static u32 table_lock;
 
+#ifdef _M_IX86
+u32 __stdcall GetLastError(void);
+u32 __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
+u32 __stdcall CreateFileA(const char *, u32, u32, const u32 *, u32, u32, u32);
+u32 __stdcall CreateFileMappingW(u32, const u32 *, u32, u32, u32, const u16 *);
+void *__stdcall MapViewOfFile(u32, u32, u32, u32, u32);
+int __stdcall UnmapViewOfFile(const void *);
+
+// The loader serializes open/close. Only these mappings may be released
+// through FreeLibrary, never a caller's arbitrary tagged view.
+static u32 datafiles[128];
+static unsigned datafile_slot(u32 handle) {
+    for (unsigned i = 0; i < 128; ++i)
+        if (__atomic_load_n(&datafiles[i], __ATOMIC_ACQUIRE) == handle) return i;
+    return 128;
+}
+u32 wxe_open_datafile(const void *path, int wide) {
+    unsigned slot = datafile_slot(0);
+    if (slot == 128) {
+        SetLastError(8);
+        return 0;
+    }
+    u32 file = wide ? CreateFileW(path, 0x80000000, 7, NULL, 3, 0, 0)
+                    : CreateFileA(path, 0x80000000, 7, NULL, 3, 0, 0);
+    if (file == UINT32_MAX) return 0;
+    // SEC_IMAGE_NO_EXECUTE | PAGE_READONLY keeps the existing RVA-based
+    // kernel resource reader usable for dialogs, strings and FindResource.
+    u32 section = CreateFileMappingW(file, NULL, 0x11000002, 0, 0, NULL);
+    u32 view = section ? U(MapViewOfFile(section, 4, 0, 0, 0)) : 0;
+    u32 error = GetLastError();
+    if (section) CloseHandle(section);
+    CloseHandle(file);
+    if (!view) {
+        SetLastError(error ? error : 193);
+        return 0;
+    }
+    __atomic_store_n(&datafiles[slot], view | 1, __ATOMIC_RELEASE);
+    return view | 1;
+}
+
+int wxe_close_datafile(u32 handle) {
+    unsigned slot = datafile_slot(handle);
+    if (slot == 128) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!UnmapViewOfFile(PTR(handle & ~1u))) return 0;
+    while (__atomic_exchange_n(&table_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+    __atomic_store_n(&datafiles[slot], 0, __ATOMIC_RELEASE);
+    for (unsigned i = 0; i < 512; ++i)
+        if (resources[i].module == handle)
+            __atomic_store_n(&resources[i].address, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&table_lock, 0, __ATOMIC_RELEASE);
+    return 1;
+}
+#endif
+
 static Resource *resource(uintptr_t base, Resource *r) {
     if (!base)
         base = image();
@@ -66,19 +124,29 @@ static ResourceHandle find_resource(uintptr_t module, const u16 *name, const u16
     }
     while (__atomic_exchange_n(&table_lock, 1, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
+#ifdef _M_IX86
+    if ((module & 3) == 1 && datafile_slot(module) == 128) {
+        __atomic_store_n(&table_lock, 0, __ATOMIC_RELEASE);
+        SetLastError(6);
+        return NULL;
+    }
+#endif
+    Resource *empty = NULL;
     for (unsigned i = 0; i < 512; i++) {
         Resource *r = &resources[i];
-        if (!r->address) {
-            r->module = module;
-            r->length = len;
-            __atomic_store_n(&r->address, address, __ATOMIC_RELEASE);
-        }
+        if (!r->address && !empty) empty = r;
         if (r->address == address && r->module == module && r->length == len) {
             __atomic_store_n(&table_lock, 0, __ATOMIC_RELEASE);
             return r;
         }
     }
+    if (empty) {
+        empty->module = module;
+        empty->length = len;
+        __atomic_store_n(&empty->address, address, __ATOMIC_RELEASE);
+    }
     __atomic_store_n(&table_lock, 0, __ATOMIC_RELEASE);
+    if (empty) return empty;
     SetLastError(8);
     return NULL;
 }
@@ -109,9 +177,7 @@ ResourceData WIN(LoadResource, 8) LoadResource(uintptr_t module, Resource *r) {
 ResourceData WIN(LockResource, 4) LockResource(void *address) {
     for (unsigned i = 0; i < 512; i++) {
         uintptr_t ptr = __atomic_load_n(&resources[i].address, __ATOMIC_ACQUIRE);
-        if (!ptr)
-            break;
-        if (ptr == ID(address))
+        if (ptr && ptr == ID(address))
             return address;
     }
     SetLastError(6);

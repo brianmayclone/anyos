@@ -107,17 +107,34 @@ fn resource(
     } else {
         base
     };
+    // PE32 datafile handles tag the low bit of a read-only image view.
+    // Accept only the exact base of a mapped image in this process.
+    let (base, limit) = if base & 3 == 1 && base <= u32::MAX as u64 {
+        let start = base & !1;
+        let (mapped, end, protection, _, kind) = sections::query_fixed(start)?;
+        if mapped != start || protection != 2 || kind != 0x0100_0000 {
+            return None;
+        }
+        (start, end.checked_sub(start)?)
+    } else {
+        (base, u64::MAX)
+    };
     if read_user_u16(base)? != 0x5a4d {
         return None;
     }
-    let pe = base + read_user_u32(base + 60)? as u64;
+    let pe_offset = u64::from(read_user_u32(base + 60)?);
+    if pe_offset + 24 + 2 > limit {
+        return None;
+    }
+    let pe = base + pe_offset;
     let opt = pe + 24;
     let directories = match read_user_u16(opt)? {
         0x10b => 96,
         0x20b => 112,
         _ => return None,
     };
-    if read_user_u32(pe)? != 0x4550
+    if pe_offset + 24 + directories + 24 > limit
+        || read_user_u32(pe)? != 0x4550
         || u64::from(read_user_u16(pe + 20)?) < directories + 24
         || read_user_u32(opt + directories - 4)? < 3
     {
@@ -126,7 +143,7 @@ fn resource(
     let image_size = read_user_u32(opt + 56)? as u64;
     let rva = read_user_u32(opt + directories + 16)? as u64;
     let size = read_user_u32(opt + directories + 20)? as u64;
-    if rva == 0 || rva + size > image_size {
+    if image_size > limit || rva == 0 || rva + size > image_size {
         return None;
     }
     let root = base + rva;

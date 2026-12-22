@@ -1048,9 +1048,14 @@ static u32 map_plugin(const void *s, int wide) {
     return base;
 }
 
+// Read-only PE section views never participate in loader registration,
+// import resolution, executable mapping, TLS or DllMain callbacks.
+u32 wxe_open_datafile(const void *, int);
+int wxe_close_datafile(u32);
+
 // Resolve leaf names only against the executable directory. Never use
 // the mutable working directory or search PATH for application plug-ins.
-static u32 map_sibling(const void *raw, int wide) {
+static u32 map_sibling(const void *raw, int wide, int datafile) {
     u16 path[512];
     const u32 cap = sizeof path / sizeof *path;
     u32 pos = GetModuleFileNameW(0, path, cap);
@@ -1071,7 +1076,7 @@ static u32 map_sibling(const void *raw, int wide) {
                 path[pos++] = 'l';
             }
             path[pos] = 0;
-            return map_plugin(path, 1);
+            return datafile ? wxe_open_datafile(path, 1) : map_plugin(path, 1);
         }
         if (ch == '/' || ch == '\\' || ch == ':' || (!wide && ch > 127)) return 0;
         if (ch == '.') dot = 1;
@@ -1083,6 +1088,8 @@ static u32 map_sibling(const void *raw, int wide) {
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
     // LOAD_WITH_ALTERED_SEARCH_PATH is mutually exclusive with SEARCH_*.
     // The PE32 mapper receives an explicit path after directory selection.
+    int datafile = (flags & 2) != 0;
+    flags &= ~2u;
     if (!s || file || (flags != 8 && (flags & ~0x1f00u))) {
         SetLastError(87);
         return 0;
@@ -1100,11 +1107,11 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     int absolute = wide ? ((w[0] | 32) == 'c' && w[1] == ':' && (w[2] == '\\' || w[2] == '/'))
                         : ((a[0] | 32) == 'c' && a[1] == ':' && (a[2] == '\\' || a[2] == '/'));
     if (!loaded && absolute)
-        loaded = map_plugin(s, wide);
+        loaded = datafile ? wxe_open_datafile(s, wide) : map_plugin(s, wide);
     else if (!loaded && (search & 0x200))
-        loaded = map_sibling(s, wide);
+        loaded = map_sibling(s, wide, datafile);
     LeaveCriticalSection(&loader_lock);
-    if (!loaded && GetLastError() == 1114)
+    if (!loaded && (datafile || GetLastError() == 1114))
         return 0;
     if (!loaded) {
         // Only report simple module names. Never print paths or arguments.
@@ -1134,6 +1141,12 @@ u32 WIN(LoadLibraryExA, 12) LoadLibraryExA(const char *s, u32 file, u32 flags) {
 u32 WIN(LoadLibraryW, 4) LoadLibraryW(const u16 *s) { return load(s, 1, 0, 0); }
 u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); }
 int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
+    if ((base & 3) == 1) {
+        EnterCriticalSection(&loader_lock);
+        int result = wxe_close_datafile(base);
+        LeaveCriticalSection(&loader_lock);
+        return result;
+    }
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
         base == U(&oleaut32_module) || base == U(&msi_module) || application_module(base))
