@@ -250,6 +250,23 @@ pub fn quiesce(bus: &mut impl Bus) -> Result<()> {
     Err("PCH master requests still pending")
 }
 
+/// The disabled adapter may have lost its queue programming across a
+/// platform reset. Never restart DMA against changed or firmware-owned rings.
+pub fn owns_queues(bus: &impl Bus, rx: u64, tx: u64, len: u32) -> bool {
+    let ext = bus.read(EXT);
+    !management_busy(bus)
+        && ext != u32::MAX
+        && ext & (DRV_LOAD | 0x800) == DRV_LOAD
+        && bus.read(CTRL) & (0x84000000 | GIO_MASTER_DISABLE) == 0
+        && bus.read(STATUS) != u32::MAX
+        && [(RX, rx), (TX, tx)].iter().all(|&(q, base)| {
+            bus.read(q) == base as u32
+                && bus.read(q + 4) == (base >> 32) as u32
+                && bus.read(q + 8) == len
+                && bus.read(q + 0x108) == 0
+        })
+}
+
 fn queue(bus: &mut impl Bus, reg: u32, base: u64, len: u32) -> Result<()> {
     for (offset, value) in [
         (0, base as u32),

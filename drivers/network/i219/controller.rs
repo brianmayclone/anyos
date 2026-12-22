@@ -91,6 +91,16 @@ impl<B: Bus> Controller<B> {
         if on == self.enabled {
             return;
         }
+        if on
+            && !owns_queues(
+                &self.bus,
+                self.rx.dma_base(),
+                self.tx.dma_base(),
+                (N * 16) as u32,
+            )
+        {
+            return;
+        }
         let bit = if on { ENABLE } else { 0 };
         self.bus.update(TCTL, ENABLE, bit);
         self.bus.update(RCTL, ENABLE, bit);

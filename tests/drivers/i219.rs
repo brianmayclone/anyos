@@ -406,3 +406,31 @@ fn cnp_family_copper_tx_rx() {
         }
     }
 }
+
+#[test]
+fn resume_refuses_reset_or_foreign_queue_state_before_enabling_dma() {
+    for (reg, value) in [
+        (RX, 0),
+        (RX + 4, 1),
+        (TX, 0),
+        (TX + 4, 1),
+        (RX + 8, 0),
+        (TX + 8, 0),
+        (RX + 0x108, 1024),
+        (TX + 0x108, 1024),
+        (CTRL, GIO_MASTER_DISABLE),
+        (STATUS, u32::MAX),
+        (EXT, 0),
+        (0x5b54, 1 << 24),
+        (0x5820, 1 << 17),
+    ] {
+        let mut nic = running();
+        nic.enable(false);
+        // Model a register change outside the driver's ownership.
+        nic.bus.words[reg as usize / 4] = value;
+        nic.enable(true);
+        assert!(!nic.enabled, "unexpected resume after change at {reg:x}");
+        assert!(!nic.send(&[1; 64]));
+        assert_eq!((nic.bus.read(TCTL) | nic.bus.read(RCTL)) & ENABLE, 0);
+    }
+}
