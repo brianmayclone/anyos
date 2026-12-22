@@ -300,7 +300,7 @@ pub struct ThermalEntry {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `acpi_sleep` | `fn acpi_sleep(state: u32) -> Result<(), ()>` | Request ACPI sleep state (0=S0, 3=S3, 4=S4, 5=S5 power off). |
+| `acpi_sleep` | `fn acpi_sleep(state: u32) -> Result<(), ()>` | 0 = nothing, 3 = sleep in the deepest state this computer can leave again, 5 = power off. |
 | `acpi_perf_get` | `fn acpi_perf_get() -> Option<u8>` | Get current CPU P-state frequency ratio byte. |
 | `acpi_perf_set` | `fn acpi_perf_set(ratio: u8) -> Result<(), ()>` | Set CPU P-state frequency ratio. |
 

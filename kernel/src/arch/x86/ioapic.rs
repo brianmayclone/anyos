@@ -255,6 +255,26 @@ fn write_redir(index: u32, value: u64) {
     write_reg(reg + 1, (value >> 32) as u32);
 }
 
+/// All routes, across a loss of power
+pub(super) struct Saved(alloc::vec::Vec<u64>);
+impl Saved {
+    pub(super) fn new() -> Self {
+        Self(alloc::vec![0; unsafe { IOAPIC_MAX_ENTRIES } as usize])
+    }
+    pub(super) fn fill(&mut self) {
+        let _guard = REG_ACCESS.lock();
+        self.0.iter_mut().enumerate().for_each(|(i, v)| *v = read_redir(i as u32));
+    }
+    pub(super) fn restore(&self) {
+        let _guard = REG_ACCESS.lock();
+        for (i, v) in self.0.iter().enumerate() {
+            write_redir(i as u32, REDIR_MASKED);
+            write_reg(IOREDTBL + i as u32 * 2 + 1, (v >> 32) as u32);
+            write_reg(IOREDTBL + i as u32 * 2, *v as u32);
+        }
+    }
+}
+
 /// Disable the legacy 8259 PIC by masking all interrupts.
 /// This should be called after I/O APIC is initialized.
 pub fn disable_legacy_pic() {

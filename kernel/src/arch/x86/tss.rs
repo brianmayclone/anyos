@@ -111,6 +111,14 @@ pub fn init_for_cpu(cpu_id: usize) {
     }
 }
 
+/// The state segment of a CPU that lost its registers
+pub(super) fn load(cpu: usize) {
+    super::gdt::clear_tss_busy_bit_for_cpu(cpu);
+    unsafe {
+        asm!("ltr ax", in("ax") super::gdt::tss_sel_for(cpu), options(nostack, preserves_flags));
+    }
+}
+
 /// Load the TSS selector into TR on the current CPU (CPU 0).
 /// Called by APs after loading the kernel GDT — use init_for_cpu() instead for APs.
 pub fn reload_tr() {

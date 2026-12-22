@@ -112,6 +112,62 @@ unsafe fn write_tsc_aux(cpu_id: u32) {
     );
 }
 
+/// The number of this CPU for RDPID, after a loss of power
+pub(super) fn restore_index(cpu: u32) {
+    if aux_mode() != 0 {
+        unsafe { write_tsc_aux(cpu) };
+    }
+}
+/// Which CPU the trampoline has just started
+pub(super) fn trampoline_cpu() -> usize {
+    core::sync::atomic::fence(Ordering::SeqCst);
+    unsafe { core::ptr::read_volatile(AP_COMM_CPUID as *const u32) as usize }
+}
+/// The next CPU at the trampoline goes to `entry` on the page tables of the
+/// kernel. The caller runs on tables that contain low memory.
+pub(super) fn prepare_trampoline(cpu: usize, entry: u64, stack: u64) {
+    install_trampoline();
+    unsafe {
+        core::ptr::write_volatile(AP_COMM_STACK as *mut u64, stack);
+        core::ptr::write_volatile(AP_COMM_CR3 as *mut u64, crate::memory::virtual_mem::kernel_cr3());
+        core::ptr::write_volatile(AP_COMM_ENTRY as *mut u64, entry);
+        core::ptr::write_volatile(AP_COMM_CPUID as *mut u32, cpu as u32);
+    }
+    core::sync::atomic::fence(Ordering::SeqCst);
+}
+pub(super) fn wake_address() -> u32 {
+    AP_TRAMPOLINE_PHYS
+}
+/// Start CPUs that stopped for sleep, one after the other because they share
+/// a stack. Each reports in `back`. Returns those that did not.
+pub(super) fn start_again(mask: u64, entry: u64, stack: u64, back: &AtomicU64) -> u64 {
+    use crate::arch::x86::{apic, pit};
+    let mut missing = 0;
+    for cpu in (0..MAX_CPUS).filter(|c| mask & 1 << c != 0) {
+        prepare_trampoline(cpu, entry, stack);
+        let id = CPU_TO_LAPIC[cpu].load(Ordering::Relaxed);
+        apic::send_init(id);
+        delay_ms(10);
+        for _ in 0..2 {
+            apic::send_sipi(id, (AP_TRAMPOLINE_PHYS >> 12) as u8);
+            delay_ms(1);
+        }
+        let start = pit::rdtsc();
+        while back.load(Ordering::Acquire) & 1 << cpu == 0 {
+            if pit::rdtsc().wrapping_sub(start) > 2 * pit::tsc_hz() {
+                missing |= 1 << cpu;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if missing != 0 {
+            // It may still use the stack.
+            return mask & !back.load(Ordering::Acquire);
+        }
+    }
+    missing
+}
+
 /// Start all Application Processors.
 pub fn start_aps(processors: &[ProcessorInfo]) {
     // Copy AP trampoline to physical address 0x8000
@@ -331,6 +387,10 @@ fn install_trampoline() {
     // Copy to physical address 0x8000 (identity-mapped)
     let dest = AP_TRAMPOLINE_PHYS as *mut u8;
     unsafe {
+        // Kernel pages may use the no-execute bit, which is reserved until
+        // this CPU has been told about it.
+        let nx = (crate::arch::x86::cpuid::features().nx as u32) << 11;
+        core::ptr::write_volatile((AP_COMM_BASE + 32) as *mut u32, nx);
         core::ptr::copy_nonoverlapping(trampoline.as_ptr(), dest, trampoline.len());
     }
 }
@@ -813,6 +873,9 @@ pub fn register_halt_ipi() {
 /// IRQ 21 handler: halt this CPU permanently.
 /// Triggered by `halt_other_cpus()` via IPI during panic/fatal exception.
 fn halt_ipi_handler(_irq: u8) {
+    if super::s3::park() {
+        return;
+    }
     unsafe {
         core::arch::asm!("cli");
     }
@@ -830,7 +893,9 @@ pub fn halt_other_cpus() {
     if !crate::arch::x86::apic::is_initialized() {
         return; // Single CPU or APIC not ready
     }
-
+    interrupt_others(crate::arch::x86::apic::VECTOR_IPI_HALT);
+}
+pub(super) fn interrupt_others(vector: u8) {
     let my_cpu = current_cpu_id();
     let count = cpu_count();
 
@@ -839,7 +904,7 @@ pub fn halt_other_cpus() {
             continue;
         }
         let lapic_id = CPU_TO_LAPIC[i].load(Ordering::Relaxed);
-        crate::arch::x86::apic::send_ipi(lapic_id, crate::arch::x86::apic::VECTOR_IPI_HALT);
+        crate::arch::x86::apic::send_ipi(lapic_id, vector);
     }
 }
 

@@ -223,6 +223,17 @@ pub(crate) fn take_pci_driver(pci: &PciDevice) -> Option<Box<dyn Driver>> {
     })?;
     Some(devices.remove(index).driver)
 }
+/// Name and place of every driver in use
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn drivers() -> Vec<(String, Option<(u8, u8, u8)>)> {
+    let hal = HAL.lock();
+    hal.as_ref().map_or_else(Vec::new, |r| {
+        r.devices
+            .iter()
+            .map(|d| (d.driver.name().into(), d.pci.as_ref().map(|p| (p.bus, p.device, p.function))))
+            .collect()
+    })
+}
 /// Name of the driver that serves a function
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn pci_driver_name(pci: &PciDevice) -> Option<String> {

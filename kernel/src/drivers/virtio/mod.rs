@@ -588,15 +588,7 @@ impl VirtioDevice {
 
         // Allocate the queue
         let vq = virtqueue::VirtQueue::new(queue_size)?;
-
-        // Write physical addresses to device
-        self.write_queue_addresses(vq.desc_phys(), vq.avail_phys(), vq.used_phys());
-
-        // Disable MSI-X for this queue (use legacy interrupts)
-        mmio_write16(self.common_cfg + COMMON_QUEUE_MSIX_VECTOR as u64, 0xFFFF);
-
-        // Enable
-        self.enable_queue();
+        self.attach_queue(&vq);
 
         crate::serial_verbose_println!(
             "  VirtIO: queue {} enabled (size={})",
@@ -605,5 +597,24 @@ impl VirtioDevice {
         );
 
         Some(vq)
+    }
+
+    /// Give the device a queue it has lost with its power.
+    pub fn restart_queue(&self, queue_idx: u16, vq: &mut virtqueue::VirtQueue) {
+        vq.restart();
+        self.select_queue(queue_idx);
+        self.write_queue_size(vq.size());
+        self.attach_queue(vq);
+    }
+
+    fn attach_queue(&self, vq: &virtqueue::VirtQueue) {
+        // Write physical addresses to device
+        self.write_queue_addresses(vq.desc_phys(), vq.avail_phys(), vq.used_phys());
+
+        // Disable MSI-X for this queue (use legacy interrupts)
+        mmio_write16(self.common_cfg + COMMON_QUEUE_MSIX_VECTOR as u64, 0xFFFF);
+
+        // Enable
+        self.enable_queue();
     }
 }

@@ -38,6 +38,7 @@ static uacpi_bool optional_zero(uacpi_namespace_node *node, const char *name)
 #include "../../../../../drivers/platform/acpi_power.h"
 #ifndef UACPI_REDUCED_HARDWARE
 #include "../../../../../drivers/platform/acpi_events.h"
+#include "../../../../../drivers/platform/acpi_sleep.h"
 #endif
 
 /* Record only devices whose _INI ran successfully. The namespace itself is

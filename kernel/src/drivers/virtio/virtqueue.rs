@@ -145,6 +145,33 @@ impl VirtQueue {
         })
     }
 
+    pub fn size(&self) -> u16 {
+        self.queue_size
+    }
+    /// Forget everything the device had. It must have been reset.
+    pub fn restart(&mut self) {
+        let qs = self.queue_size as usize;
+        unsafe {
+            for i in 0..qs {
+                let more = i + 1 < qs;
+                *self.desc.add(i) = VirtqDesc {
+                    addr: 0,
+                    len: 0,
+                    flags: if more { VIRTQ_DESC_F_NEXT } else { 0 },
+                    next: if more { i as u16 + 1 } else { 0 },
+                };
+            }
+            // Index and entries. The flags in front of them stay.
+            core::ptr::write_bytes(self.avail.add(1), 0, 2 + qs);
+            core::ptr::write_bytes(self.used, 0, 6 + qs * 8);
+        }
+        self.free_head = 0;
+        self.last_used_idx = 0;
+        self.num_free = self.queue_size;
+        self.in_use.fill(false);
+        self.broken = false;
+    }
+
     /// Physical address of the descriptor table (for device config).
     pub fn desc_phys(&self) -> u64 {
         self.desc_phys

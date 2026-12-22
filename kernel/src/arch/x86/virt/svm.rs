@@ -458,6 +458,16 @@ pub fn per_cpu_init() {
     }
 }
 
+pub(super) fn per_cpu_restart() {
+    let area = unsafe { HSAVE_AREAS[crate::arch::x86::smp::current_cpu_id() as usize] };
+    if area != 0 {
+        unsafe { wrmsr(MSR_VM_HSAVE_PA, area) };
+    }
+}
+pub(super) fn in_use() -> bool {
+    VMS.lock().iter().any(Option::is_some)
+}
+
 // ── VM lifecycle ─────────────────────────────────────────────────────────
 
 pub fn create_vm() -> u32 {

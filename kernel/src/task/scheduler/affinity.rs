@@ -20,7 +20,7 @@ pub(super) fn request_balance(cpu: usize) {
 
 #[inline]
 pub(crate) fn user_boundary() {
-    while HANDOFF[get_cpu_id()].load(Ordering::Acquire) {
+    while HANDOFF[get_cpu_id()].load(Ordering::Acquire) || frost::active() {
         schedule_inner(ScheduleSource::Affinity);
     }
 }
@@ -40,6 +40,24 @@ pub(crate) fn avoid_first_cpu() {
     }
     // The next wait moves the thread.
     sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+}
+
+/// Move the calling worker to the first processor, or back to the mask that
+/// was returned before. The firmware wakes the computer on that processor.
+pub(crate) fn move_worker(mask: u64) -> u64 {
+    let previous = {
+        let mut guard = SCHEDULER.lock();
+        let Some(s) = guard.as_mut() else { return u64::MAX };
+        let Some(i) = s.current_idx(get_cpu_id()) else { return u64::MAX };
+        core::mem::replace(&mut s.threads[i].cpu_mask, mask)
+    };
+    for _ in 0..20 {
+        if mask & 1 << get_cpu_id() != 0 {
+            break;
+        }
+        sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+    }
+    previous
 }
 
 #[derive(Debug)]

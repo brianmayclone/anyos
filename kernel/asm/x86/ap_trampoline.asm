@@ -13,6 +13,7 @@
 ;   0x7F10: u64 — entry point (Rust function pointer, virtual address)
 ;   0x7F18: u8  — AP ready flag
 ;   0x7F1C: u32 — cpu_id
+;   0x7F20: u32 — additional bits of EFER
 ; =============================================================================
 
 [BITS 16]
@@ -58,6 +59,7 @@ ap_pm_entry:
     mov     ecx, 0xC0000080
     rdmsr
     or      eax, (1 << 8)
+    or      eax, [0x7F20]           ; NXE, if this CPU has it
     wrmsr
 
     ; Load PML4 from communication area into CR3

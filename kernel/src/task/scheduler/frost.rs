@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Applications stand still while the computer sleeps. A thread stops where it
 //! holds nothing of the kernel: interrupted in its own code, or waiting for a
-//! timer. One in the middle of a call finishes that call first.
+//! timer. One in the middle of a call finishes that call first, because it may
+//! hold a lock that others need.
 use super::*;
 use core::sync::atomic::AtomicU8;
 
@@ -19,16 +20,27 @@ pub(crate) fn freeze(stage: u8) {
     crate::arch::x86::smp::resched_others();
 }
 #[inline]
-pub(super) fn active() -> bool {
+pub(crate) fn active() -> bool {
     STAGE.load(Ordering::Relaxed) != 0
 }
 #[inline]
 pub(super) fn timers_wait() -> bool {
     STAGE.load(Ordering::Relaxed) == 2
 }
-/// The timer found this thread. Does it have to leave the CPU?
+/// Does a thread of an application have work and has not stopped yet?
+pub(crate) fn moving() -> bool {
+    SCHEDULER.lock().as_ref().is_some_and(|s| {
+        s.threads.iter().any(|t| {
+            t.is_user && !t.is_idle && !held(t)
+                && (t.state == ThreadState::Ready || t.state == ThreadState::Running)
+        })
+    })
+}
+/// The timer found this thread, or it is about to leave the kernel. Does it have to leave the CPU?
 pub(super) fn stops(thread: &mut Thread, cpu: usize, source: ScheduleSource) -> bool {
-    if active() && thread.is_user && source == ScheduleSource::Timer && timer_from_user(cpu) {
+    let outside = source == ScheduleSource::Affinity
+        || source == ScheduleSource::Timer && timer_from_user(cpu);
+    if active() && thread.is_user && outside {
         thread.frozen = true;
     }
     held(thread)

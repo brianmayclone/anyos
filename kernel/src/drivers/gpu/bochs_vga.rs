@@ -113,6 +113,13 @@ impl GpuDriver for BochsVgaGpu {
         self.vram
     }
 
+    fn power_back(&mut self) {
+        let page = self.front_page;
+        if self.set_mode(self.width, self.height, 32).is_some() && page != 0 {
+            self.flip();
+        }
+    }
+
     fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)> {
         if bpp != 32 || !(8..=4096).contains(&width) || width % 8 != 0
             || !(1..=4096).contains(&height) || width * height * 4 > self.vram

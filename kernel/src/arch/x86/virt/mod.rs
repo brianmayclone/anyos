@@ -52,6 +52,27 @@ pub fn per_cpu_init() {
     }
 }
 
+/// Leave virtualization before this CPU loses its power. There is no VM.
+pub(super) fn per_cpu_stop() {
+    if virt_type() == VirtType::Vmx {
+        vmx::per_cpu_stop();
+    }
+}
+pub(super) fn per_cpu_restart() {
+    match virt_type() {
+        VirtType::Vmx => vmx::per_cpu_restart(),
+        VirtType::Svm => svm::per_cpu_restart(),
+        VirtType::None => {}
+    }
+}
+pub(crate) fn in_use() -> bool {
+    match virt_type() {
+        VirtType::Vmx => vmx::in_use(),
+        VirtType::Svm => svm::in_use(),
+        VirtType::None => false,
+    }
+}
+
 /// Returns the detected virtualization type.
 pub fn virt_type() -> VirtType {
     unsafe { VIRT_TYPE }

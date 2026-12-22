@@ -18,6 +18,7 @@ pub mod pic;
 pub mod pit;
 pub mod port;
 pub mod power;
+pub(crate) mod s3;
 pub mod smp;
 pub mod syscall_msr;
 pub mod tss;

@@ -354,6 +354,36 @@ fn virtio_net_irq_handler(_irq: u8) {
     }
 }
 
+// ── Sleep ───────────────────────────────────────────────────────────────────
+
+const FEATURES: u64 = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS;
+
+pub(crate) fn stop() -> bool {
+    if let Some(net) = STATE.lock().as_mut() {
+        net.vdev.reset();
+    }
+    true
+}
+/// Frames that were under way are lost, as on any network.
+pub(crate) fn start() {
+    let mut state = STATE.lock();
+    let Some(net) = state.as_mut() else { return };
+    if net.vdev.init_device(FEATURES).is_err() {
+        crate::serial_println!("VirtIO Net: the device did not come back");
+        return;
+    }
+    net.vdev.restart_queue(0, &mut net.receiveq);
+    net.vdev.restart_queue(1, &mut net.transmitq);
+    net.vdev.set_driver_ok();
+    net.rx_desc_to_slot.fill(INVALID_BUFFER_SLOT);
+    net.tx_desc_to_slot.fill(INVALID_BUFFER_SLOT);
+    net.tx_free_slots.clear();
+    net.tx_free_slots.extend(0..NUM_TX_BUFFERS as u16);
+    net.tx_in_flight = 0;
+    net.rx_posted = 0;
+    net.post_rx_buffers();
+}
+
 // ── NetworkDriver Trait ─────────────────────────────────────────────────────
 
 pub struct VirtioNetDriver;
@@ -411,8 +441,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     ISR_ADDR.store(vdev.isr_addr, core::sync::atomic::Ordering::Relaxed);
 
     // 4. Negotiate features.
-    let desired_features = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS;
-    let negotiated = match vdev.init_device(desired_features) {
+    let negotiated = match vdev.init_device(FEATURES) {
         Ok(f) => f,
         Err(e) => {
             crate::serial_verbose_println!("VirtIO Net: init failed: {}", e);

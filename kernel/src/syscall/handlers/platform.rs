@@ -108,8 +108,7 @@ pub fn sys_thermal_cpu() -> u32 {
 ///
 /// `state`:
 /// - 0 = S0 (no-op, already running)
-/// - 3 = S3 (suspend to RAM)
-/// - 4 = S4 (suspend to disk / hibernate)
+/// - 3 = sleep, in the deepest state that this computer can leave again
 /// - 5 = S5 (power off)
 ///
 /// Returns 0 on success, `u32::MAX` if the state is unrecognized.
@@ -119,8 +118,7 @@ pub fn sys_acpi_sleep(state: u32) -> u32 {
         use crate::arch::x86::acpi_pm::SleepState;
         let s = match state {
             0 => SleepState::S0,
-            3 => SleepState::S3,
-            4 => SleepState::S4,
+            3 if sys_power(3, 0) == 0 => return 0,
             5 => SleepState::S5,
             _ => return u32::MAX,
         };

@@ -54,6 +54,8 @@ pub mod rsod;
 #[cfg(target_arch = "x86_64")]
 pub mod rtc;
 pub mod serial;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod suspend;
 pub mod shutdown_screen;
 #[cfg(target_arch = "x86_64")]
 pub mod smbus;

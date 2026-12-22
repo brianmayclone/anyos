@@ -610,10 +610,6 @@ pub fn request_sleep_state(state: SleepState) {
 pub enum SleepState {
     /// S0 — Normal running (no action).
     S0,
-    /// S3 — Suspend to RAM.
-    S3,
-    /// S4 — Suspend to disk (hibernate).
-    S4,
     /// S5 — Soft power off.
     S5,
 }
@@ -718,8 +714,6 @@ fn parse_s5_sleep_types(table: &[u8]) -> Option<(u16, u16)> {
 fn sleep_types_for_state(state: SleepState) -> Option<(u16, u16)> {
     match state {
         SleepState::S0 => None,
-        SleepState::S3 => Some((0b001, 0b001)),
-        SleepState::S4 => Some((0b010, 0b010)),
         SleepState::S5 => (*S5_TYPES.lock()).or(Some((0b101, 0b101))),
     }
 }
@@ -994,6 +988,7 @@ fn inspect_aml_table(data: &[u8]) {
 mod acpi_ec;
 pub(crate) mod events;
 pub(crate) mod backlight;
+mod deep;
 pub(crate) mod sleep;
 
 /// Only controllers declaring an unshared legacy port pair reach this path,

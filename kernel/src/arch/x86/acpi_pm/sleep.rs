@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Sleep with the memory and devices powered: applications stand still, the
-//! display is dark and the CPU stays in its deepest idle state. Every computer
-//! can do this. The power worker carries it out.
-use super::{backlight, events};
+//! Sleep. Only the memory keeps its power (S3) if the firmware offers that and
+//! every device in use can be brought back. Otherwise the devices stay on:
+//! applications stand still, the display is dark and the CPU remains in its
+//! deepest idle state. The power worker carries it out.
+use super::{backlight, deep, events};
 use crate::{
     arch::x86::{pit, power::quiet},
     drivers::input::{keyboard, mouse},
@@ -60,7 +61,18 @@ pub(super) fn work() {
     ASLEEP.store(true, Ordering::Release);
     backlight::dark(true);
     frost::freeze(1);
-    scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 4));
+    // Calls under way end first. Some never do, for example while a server
+    // waits for a connection.
+    let mut calm = 0;
+    while calm < 5 && pit::real_ms_since_boot().saturating_sub(start) < 1000 {
+        scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 50));
+        calm = if frost::moving() { 0 } else { calm + 1 };
+    }
+    // Before timers of applications stop: one of them may sleep in a call
+    // that holds a file system.
+    if deep::sleep() {
+        return woke(start);
+    }
     frost::freeze(2);
     quiet::set(true);
     let mut checked = pit::real_ms_since_boot();
@@ -81,6 +93,10 @@ pub(super) fn work() {
         }
     }
     quiet::set(false);
+    woke(start);
+}
+
+fn woke(start: u64) {
     // The last reading may be old. Applications expect a current one.
     super::sample(super::DYNAMIC.load(Ordering::Relaxed));
     // What was pressed to wake it is not meant for an application.

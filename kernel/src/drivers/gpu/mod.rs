@@ -183,6 +183,9 @@ pub trait GpuDriver: Send {
         "none"
     }
 
+    /// The device lost its power and is on again. Show the same picture mode.
+    fn power_back(&mut self) {}
+
     /// Set display resolution. Returns (width, height, pitch, fb_phys) on success.
     fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)>;
 
@@ -968,6 +971,11 @@ where
     F: FnOnce(&mut dyn GpuDriver) -> R,
 {
     access(Some(false), false, f)
+}
+
+/// After a sleep without power
+pub(crate) fn power_back() {
+    with_gpu(|gpu| gpu.power_back());
 }
 
 /// Render resources belong to one address space and one device for life.

@@ -1533,8 +1533,7 @@ impl Scheduler {
     fn ready_cpu_for_thread(&self, idx: usize) -> usize {
         let n = self.num_cpus();
         if self.migration_pinned(idx) {
-            let cpu = self.threads[idx].last_cpu;
-            return if cpu < n { cpu } else { 0 };
+            return self.continuation_cpu(idx);
         }
 
         let preferred = if self.threads[idx].affinity_cpu < n {
@@ -1593,6 +1592,21 @@ impl Scheduler {
         })?;
         let dest = self.allowed_cpu(t.cpu_mask, cpu);
         (dest != cpu && self.effective_cpu_load(dest) == 0).then_some(dest)
+    }
+
+    /// Where a thread that stopped inside the kernel goes on: on the same CPU.
+    /// A worker only changes its own mask and sleeps right after it, when
+    /// nothing on its stack belongs to the old CPU. Then it can move.
+    fn continuation_cpu(&self, idx: usize) -> usize {
+        let t = &self.threads[idx];
+        let cpu = if t.last_cpu < self.num_cpus() { t.last_cpu } else { 0 };
+        let mask = t.cpu_mask & (u64::MAX >> (64 - self.num_cpus().clamp(1, 64)));
+        if t.is_user || mask == 0 || mask & (1 << cpu) != 0 || !self.context_saved(idx) {
+            return cpu;
+        }
+        // The same answer every time, and not the same for every worker
+        let nth = t.tid % mask.count_ones();
+        (0..64).filter(|c| mask & (1 << c) != 0).nth(nth as usize).unwrap_or(cpu)
     }
 
     /// Pick a queue for a preempted thread.  If this CPU already has other
@@ -1899,7 +1913,7 @@ impl Scheduler {
                 }
                 let pinned = self.has_pinned_kernel_continuation(idx);
                 if pinned {
-                    let owner = if thread.last_cpu < self.num_cpus() { thread.last_cpu } else { 0 };
+                    let owner = self.continuation_cpu(idx);
                     if owner != cpu {
                         return Some(Action::Move(owner, thread.priority));
                     }

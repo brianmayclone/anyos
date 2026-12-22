@@ -781,8 +781,7 @@ pub fn thermal_cpu() -> Option<i32> {
 /// | `state` | Meaning           |
 /// |---------|-------------------|
 /// | 0       | S0 — no-op        |
-/// | 3       | S3 — suspend RAM  |
-/// | 4       | S4 — hibernate    |
+/// | 3       | Sleep             |
 /// | 5       | S5 — power off    |
 ///
 /// Returns `Ok(())` on success, `Err(())` for an unrecognised state.

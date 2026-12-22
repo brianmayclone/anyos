@@ -765,6 +765,9 @@ unsafe fn start_port(base: u64, port: u32) {
     port_write(base, port, PORT_CMD, cmd);
 }
 
+#[path = "power.rs"]
+pub(crate) mod power;
+
 // ── IRQ Handler ─────────────────────────────────────
 
 fn ahci_irq_handler(_irq: u8) {

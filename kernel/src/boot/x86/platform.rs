@@ -273,6 +273,10 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
         } else {
             drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage)
         };
+        if devices.is_some() {
+            let kind = if preserve { 1 } else if handoff { 2 } else { 3 };
+            LEGACY_START.store(kind, core::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(devices) = devices {
             detected = (devices.keyboard, devices.mouse.is_some());
             if devices.keyboard {
@@ -318,6 +322,46 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
     // A full IRQ chain can still use the timer-driven fallback.
     drivers::input::legacy::request_late_enable(!preserve && (requested && uefi || dynamic) && detected.0);
     drivers::input::legacy::service();
+}
+
+/// How the start talked to the keyboard controller: 1 firmware setup left
+/// alone, 2 handed over by the firmware, 3 normal
+static LEGACY_START: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// The controller lost its power in sleep. Set keyboard and mouse up again.
+pub(crate) fn wake_legacy_input() {
+    use arch::x86::ioapic;
+    let kind = LEGACY_START.load(core::sync::atomic::Ordering::Relaxed);
+    if kind < 2 {
+        return;
+    }
+    ioapic::mask_irq(1);
+    ioapic::mask_irq(12);
+    drivers::input::legacy::enable(false, false);
+    let devices = if kind == 2 {
+        drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |_| {})
+    } else {
+        drivers::input::ps2::probe(&mut Ps2Io, |_| {})
+    };
+    let Some(devices) = devices else {
+        serial_println!("[sleep] keyboard controller did not answer");
+        return;
+    };
+    if let Some(id) = devices.mouse {
+        drivers::input::mouse::set_device_id(id);
+    }
+    drivers::input::legacy::enable(devices.keyboard, devices.mouse.is_some());
+    if devices.keyboard {
+        ioapic::unmask_irq(1);
+    }
+    if devices.mouse.is_some() {
+        ioapic::unmask_irq(12);
+    }
+    drivers::input::legacy::service();
+    if drivers::input::vmmouse::is_active() {
+        // The host forgot that it should report positions.
+        drivers::input::vmmouse::init();
+    }
 }
 
 struct Ps2Io;

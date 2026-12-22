@@ -264,6 +264,41 @@ unsafe fn wait_icr_idle() {
     }
 }
 
+/// Registers across a loss of power: priority, destinations, spurious
+/// vector, local vectors, divider and count of the timer
+const KEPT: [u32; 11] = [
+    0x080, 0x0D0, 0x0E0, 0x0F0, 0x330, 0x340, LAPIC_LINT0, LAPIC_LINT1, 0x370,
+    LAPIC_TIMER_DIV, LAPIC_TIMER,
+];
+const APIC_BASE: u32 = 0x1B;
+#[derive(Clone, Copy)]
+pub(super) struct Saved {
+    base: u64,
+    kept: [u32; KEPT.len()],
+    count: u32,
+}
+impl Saved {
+    pub(super) const EMPTY: Self = Self { base: 0, kept: [0; KEPT.len()], count: 0 };
+}
+pub(super) fn save() -> Saved {
+    unsafe {
+        Saved {
+            base: super::virt::rdmsr(APIC_BASE),
+            kept: KEPT.map(|r| read(r)),
+            count: read(LAPIC_TIMER_INIT),
+        }
+    }
+}
+pub(super) fn restore(saved: &Saved) {
+    unsafe {
+        super::virt::wrmsr(APIC_BASE, saved.base);
+        for (r, v) in KEPT.iter().zip(saved.kept) {
+            write(*r, v);
+        }
+        write(LAPIC_TIMER_INIT, saved.count);
+    }
+}
+
 /// Read a LAPIC register.
 #[inline(always)]
 unsafe fn read(reg: u32) -> u32 {

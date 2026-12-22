@@ -61,12 +61,28 @@ Intel PWM have only been run against models, not on a notebook.
 
 ## Sleep
 
-Sleep keeps memory and devices powered (S0). Applications stand still,
-timers slow down to about 20 per second, the panel is dark and idle CPUs
-use their deepest MWAIT state. A key, the power button or opening the lid
-ends it. The battery is read once a minute. S3 and hibernation are not
-implemented, and devices do not enter low-power states, so a sleeping
-notebook uses noticeably more power than one in S3.
+The computer suspends to RAM (S3) if the firmware offers it, no virtual
+machine runs and every device in use is listed in
+`kernel/src/drivers/suspend.rs`. The log names what stands in the way
+(`[sleep] devices stay on: …`). All CPUs store their registers and stop, the
+devices are stopped one by one and brought back after waking. Uptime goes on
+by the time that the clock of the board counted.
+
+Listed so far: AHCI, virtio-net, the QEMU display, PS/2, SMBus and the serial
+port. A display that only the firmware has set up is not enough, so notebooks
+still use the lighter sleep. A computer that did not wake twice in a row uses
+the lighter sleep until the next version (`/System/sleep.unfinished`).
+
+The lighter sleep keeps memory and devices powered (S0). Applications stand
+still, timers slow down to about 20 per second, the panel is dark and idle
+CPUs use their deepest MWAIT state. The battery is read once a minute. Such a
+notebook uses noticeably more power than one in S3. Hibernation is not
+implemented.
+
+A key, the power button or opening the lid ends both. Try S3 with
+`system_wakeup` or `sendkey a` in the monitor of QEMU. `info status` shows
+`suspended` in between. On ThinkPads the sleep mode in the firmware setup has
+to be "Linux".
 
 The session is locked before it sleeps, unless "Password after waking" is
 off in Settings → Power. The menu, Super+L and the lock key lock it too. The

@@ -23,6 +23,11 @@ const PAT_VALUE: u64 = 0x00070406_00070106;
 /// Must be called on BSP before `virtual_mem::init()` maps the framebuffer,
 /// and on each AP during startup so all CPUs agree on memory types.
 pub fn init() {
+    program();
+    crate::serial_verbose_println!("[OK] PAT programmed (PAT1=WC)");
+}
+/// Without a message, for a CPU that comes back from sleep
+pub(super) fn program() {
     unsafe {
         core::arch::asm!(
             "wrmsr",
@@ -32,5 +37,4 @@ pub fn init() {
             options(nomem, nostack, preserves_flags),
         );
     }
-    crate::serial_verbose_println!("[OK] PAT programmed (PAT1=WC)");
 }

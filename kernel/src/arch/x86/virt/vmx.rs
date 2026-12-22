@@ -340,6 +340,30 @@ pub fn per_cpu_init() {
     }
 }
 
+/// CR4 has the enable bit again, or still.
+pub(super) fn per_cpu_stop() {
+    unsafe {
+        if VMXON_ACTIVE[crate::arch::x86::smp::current_cpu_id() as usize] {
+            core::arch::asm!("vmxoff", options(nostack));
+        }
+    }
+}
+pub(super) fn per_cpu_restart() {
+    let cpu = crate::arch::x86::smp::current_cpu_id() as usize;
+    unsafe {
+        if VMXON_ACTIVE[cpu] {
+            let control = rdmsr(IA32_FEATURE_CONTROL);
+            if control & 1 == 0 {
+                wrmsr(IA32_FEATURE_CONTROL, control | 1 | 1 << 2);
+            }
+            VMXON_ACTIVE[cpu] = control & 5 != 1 && vmxon(VMXON_REGIONS[cpu]);
+        }
+    }
+}
+pub(super) fn in_use() -> bool {
+    VMS.lock().iter().any(Option::is_some)
+}
+
 // ── VM lifecycle ─────────────────────────────────────────────────────────
 
 /// Create a new VM. Returns the VM ID or 0 on failure.

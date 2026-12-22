@@ -736,7 +736,7 @@ Hardware platform syscalls. Only functional on x86_64.
 |---|------|------|--------|-------------|
 | 320 | `thermal_read` | buf_ptr, max_count | entry_count | Read all thermal sensors. Each entry: 8 bytes [source_type:u8 (0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor), source_id:u8, pad:u16, temp_c_x10:i32 LE (0.1 C units)] |
 | 321 | `thermal_cpu` | — | temp or 0xFFFFFFFF | Read CPU temperature in 0.1 C units. Returns `u32::MAX` if no CPU thermal sensor |
-| 322 | `acpi_sleep` | state | 0 or error | Request ACPI sleep state. 0=S0 (no-op), 3=S3 (suspend to RAM), 4=S4 (hibernate), 5=S5 (power off) |
+| 322 | `acpi_sleep` | state | 0 or error | 0=nothing, 3=sleep in the deepest state this computer can leave again, 5=power off |
 | 323 | `acpi_perf` | cmd, arg | result | CPU P-state frequency ratio. cmd: 0=get current ratio (returns ratio), 1=set ratio to arg (returns 0) |
 | 324 | `i2c_read` | addr, reg | byte_value or error | Read byte from I2C device at 7-bit address, register offset. Returns 0-255 or `u32::MAX` on error |
 | 325 | `i2c_write` | addr, reg, value | 0 or error | Write byte to I2C device at 7-bit address, register offset |
