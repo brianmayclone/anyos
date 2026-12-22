@@ -731,6 +731,25 @@ int WIN(GetProcessShutdownParameters, 8) GetProcessShutdownParameters(u32 *level
     return 1;
 }
 
+#ifdef _M_IX86
+int WIN(SetPriorityClass, 8) SetPriorityClass(uintptr_t handle, u32 priority) {
+    if (handle != UINTPTR_MAX) {
+        SetLastError(6);
+        return 0;
+    }
+    if (priority != 0x20 && priority != 0x8000) {
+        SetLastError(priority == 0x40 || priority == 0x80 || priority == 0x100 ||
+                     priority == 0x4000 ? 50 : 87);
+        return 0;
+    }
+    if (wxe_call(0x2a0, 0, 0, 3, priority) != 1) {
+        SetLastError(50);
+        return 0;
+    }
+    return 1;
+}
+#endif
+
 // A process handle retains its original class after the child exits.
 // For the current process query its actual class, independent of any
 // relative priority applied to the calling thread.

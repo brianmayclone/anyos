@@ -659,6 +659,39 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a0 if a1 == 0 && a3 == 2 => {
             return if priority_boost(current_process_pd()) != 0 { 0x8000 } else { 0x20 };
         }
+        #[cfg(target_arch = "x86_64")]
+        0x02a0 if a1 == 0 && a3 == 3 => {
+            // Restrict changes to the caller and the same two priority
+            // classes supported by CreateProcess. Never trust a guest TID.
+            if !matches!(a4, 0x20 | 0x8000) { return 0; }
+            let Some(pd) = current_process_pd() else { return 0 };
+            let above = a4 == 0x8000;
+            let ids = {
+                let mut processes = WXE_PROCESSES.lock();
+                let Some(p) = processes.iter_mut().find(|p| p.pd == pd) else { return 0 };
+                let Some((pid, _)) = p.identity else { return 0 };
+                if p.above_normal == above { return 1; }
+                p.above_normal = above;
+                core::iter::once(pid).chain(p.workers.worker_ids()).collect::<Vec<_>>()
+            };
+            // Rebase relative priorities without moving IDLE or TIME_CRITICAL.
+            // Scheduler operations must run outside the process table lock.
+            use crate::task::scheduler;
+            let normal = threads::NORMAL_PRIORITY as i32;
+            for tid in ids {
+                if scheduler::thread_page_directory(tid).map(|p| p.as_u64()) != Some(pd) {
+                    continue;
+                }
+                if let Some(old) = scheduler::thread_priority(tid) {
+                    let relative = old as i32 - normal - if above { 0 } else { 2 };
+                    if (-2..=2).contains(&relative) {
+                        let base = normal + if above { 2 } else { 0 };
+                        scheduler::set_thread_priority(tid, (base + relative) as u8);
+                    }
+                }
+            }
+            return 1;
+        }
         // WxePollIdle(0, NULL) reports the caller's first empty message
         // wait. Windowless GUI threads never poll a native surface.
         #[cfg(target_arch = "x86_64")]
