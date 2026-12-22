@@ -719,6 +719,11 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     let tag_name = read_tag_name(vm, node_id);
     let is_template = tag_name.eq_ignore_ascii_case("template");
     let node_type = read_node_type(vm, node_id);
+    if node_type == 1.0 {
+        if let Some(element) = element_from_template(vm, node_id, &tag_name) {
+            return element;
+        }
+    }
     // Helper to read a string attribute or empty string.
     let attr_or_empty = |vm: &mut Vm, name: &str| -> String {
         match read_attribute(vm, node_id, name) {
@@ -788,19 +793,10 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     }
     // Additional form properties (HTML §4.10).
     if matches!(tag_name.as_str(), "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON" | "FORM") {
-        for (name, attr) in [("required", "required"), ("readOnly", "readonly"), ("multiple", "multiple")] {
-            obj.set(name.into(), JsValue::Bool(!read_attribute(vm, node_id, attr).is_null()));
-        }
         if matches!(tag_name.as_str(), "INPUT" | "TEXTAREA") {
             install_reflected_accessors(&mut obj, &["placeholder"]);
         }
-        for name in ["min", "max", "step", "pattern", "accept", "autocomplete"] {
-            obj.set(name.into(), JsValue::String(attr_or_empty(vm, name).into()));
-        }
-        for (name, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
-            let value = attr_or_empty(vm, attr).parse::<f64>().unwrap_or(-1.0);
-            obj.set(name.into(), JsValue::Number(value));
-        }
+        set_control_attributes(vm, node_id, &mut obj);
     }
     if tag_name.eq_ignore_ascii_case("select") {
         obj.properties.insert("options".into(), Property::accessor(
@@ -1023,11 +1019,86 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
 
     if node_id != -9999 {
         if let Some(bridge) = get_bridge(vm) {
+            if let (true, JsValue::Object(instance)) = (node_type == 1.0 && shared_methods, &result) {
+                let instance = instance.borrow();
+                if has_template(&tag_name) && !instance.properties.contains_key("selectedIndex") {
+                    bridge.element_wrappers.add_template(tag_name, instance.clone());
+                }
+            }
             bridge.element_wrappers.insert(node_id, result.clone());
         }
     }
 
     result
+}
+
+/// Elements whose own properties depend only on the tag, apart from those
+/// that `element_from_template` sets again.
+fn has_template(tag_name: &str) -> bool {
+    !matches!(
+        tag_name,
+        "TEMPLATE" | "DIALOG" | "VIDEO" | "AUDIO" | "FORM" | "CANVAS" | "STYLE" | "LINK" | "IFRAME"
+    )
+}
+
+/// Set a property that usually exists already.
+fn put(obj: &mut JsObject, name: &str, value: JsValue) {
+    match obj.properties.get_mut(name) {
+        Some(property) => property.value = value,
+        None => obj.set(name.into(), value),
+    }
+}
+
+/// Initial state of a form control from its content attributes.
+fn set_control_attributes(vm: &mut Vm, node_id: i64, obj: &mut JsObject) {
+    for (name, attr) in [("required", "required"), ("readOnly", "readonly"), ("multiple", "multiple")] {
+        put(obj, name, JsValue::Bool(!read_attribute(vm, node_id, attr).is_null()));
+    }
+    for name in ["min", "max", "step", "pattern", "accept", "autocomplete"] {
+        let value = match read_attribute(vm, node_id, name) {
+            value @ JsValue::String(_) => value,
+            _ => JsValue::string(""),
+        };
+        put(obj, name, value);
+    }
+    for (name, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
+        let value = match read_attribute(vm, node_id, attr) {
+            JsValue::String(text) => text.parse::<f64>().unwrap_or(-1.0),
+            _ => -1.0,
+        };
+        put(obj, name, JsValue::Number(value));
+    }
+}
+
+/// Collections and re-rendered lists create many equal elements. Copy the
+/// first one of its kind instead of assembling every property again.
+fn element_from_template(vm: &mut Vm, node_id: i64, tag_name: &str) -> Option<JsValue> {
+    if node_id == -9999 || !read_attribute(vm, node_id, "selectedIndex").is_null() {
+        return None;
+    }
+    let mut obj = get_bridge(vm)?.element_wrappers.template(tag_name)?;
+    let JsValue::Function(constructor) = vm.get_global(html_constructor_for_tag_name(tag_name)) else {
+        return None;
+    };
+    obj.prototype = Some(constructor.borrow().prototype.clone()?);
+    obj.set_hook = None;
+    put(&mut obj, "__nodeId", JsValue::Number(node_id as f64));
+    for name in ["checked", "disabled"] {
+        let set = !read_attribute(vm, node_id, name).is_null();
+        put(&mut obj, name, JsValue::Bool(set));
+    }
+    if matches!(tag_name, "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON") {
+        set_control_attributes(vm, node_id, &mut obj);
+    }
+    if matches!(tag_name, "INPUT" | "TEXTAREA" | "SELECT" | "BUTTON" | "FIELDSET" | "OUTPUT") {
+        let form = form_owner_element(vm, node_id);
+        put(&mut obj, "form", form);
+    }
+    obj.set_hook = Some(dom_property_hook);
+    obj.set_hook_data = node_id as usize as *mut u8;
+    let element = JsValue::Object(Rc::new(RefCell::new(obj)));
+    get_bridge(vm)?.element_wrappers.insert(node_id, element.clone());
+    Some(element)
 }
 
 fn html_constructor_for_tag_name(tag_name: &str) -> &'static str {
@@ -2074,6 +2145,10 @@ fn make_synthetic_iframe_context(vm: &mut Vm, srcdoc: &str) -> (JsValue, JsValue
         native_fn("querySelectorAll", frame_dom::query_selector_all),
     );
     document.set_property(
+        String::from("getElementsByTagName"),
+        native_fn("getElementsByTagName", frame_dom::get_elements_by_tag_name),
+    );
+    document.set_property(
         String::from("getElementById"),
         native_fn("getElementById", frame_dom::get_element_by_id),
     );
@@ -2561,6 +2636,10 @@ fn install_frame_methods(obj: &JsValue) {
     obj.set_property(
         String::from("querySelectorAll"),
         native_fn("querySelectorAll", frame_dom::query_selector_all),
+    );
+    obj.set_property(
+        String::from("getElementsByTagName"),
+        native_fn("getElementsByTagName", frame_dom::get_elements_by_tag_name),
     );
     obj.set_property(
         String::from("getBoundingClientRect"),

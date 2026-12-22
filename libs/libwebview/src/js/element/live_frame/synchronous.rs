@@ -543,6 +543,56 @@ fn projected_reads_match_fully_painted_child_pixels() {
 }
 
 #[test]
+fn projection_follows_moved_inserted_and_removed_nodes() {
+    let (mut page, id) = sparse_panel();
+    let (mut control, other) = panel();
+    let mut before = String::new();
+    let steps = [
+        "late = d.createElement('section'); late.style.height = '33px'; d.body.insertBefore(late, d.body.firstChild)",
+        "d.body.appendChild(d.querySelector('#panel'))",
+        "late.textContent = 'some words'; late.style.height = '51px'",
+        "d.body.removeChild(d.body.children[7]); d.body.removeChild(late)",
+        "d.body.children[5].innerHTML = '<p>one</p><p>two</p>'",
+        "sheet = d.createElement('style'); sheet.textContent = 'p {height: 70px}'; d.body.appendChild(sheet)",
+        "sheet.textContent = 'p {height: 20px}'; d.body.insertBefore(late, d.querySelector('#panel'))",
+    ];
+    // The child changes its own document, the parent reads all boxes.
+    let install = alloc::format!(
+        "var d = document, late, sheet, steps = [{}]; \
+         d.querySelector('span').addEventListener('click', function() {{ steps.shift()(); }});",
+        steps.map(|step| alloc::format!("function() {{ {step} }}")).join(",")
+    );
+    for (page, id) in [(&mut page, id), (&mut control, other)] {
+        let frame = page.js_runtime.live_frames.get_mut(&id).unwrap();
+        frame.page.execute_js(&[install.clone()]);
+    }
+    for step in steps {
+        let read = |page: &mut WebView| {
+            let script = "(function() { try { \
+                 var d = f.contentDocument, out = ''; \
+                 globalThis.trigger = globalThis.trigger || d.querySelector('span'); trigger.click(); \
+                 var all = d.querySelectorAll('*'); \
+                 for (var i = 0; i < all.length; i++) { \
+                     var r = all[i].getBoundingClientRect(); \
+                     out += all[i].tagName + [r.left, r.top, r.width, r.height] + ';'; \
+                 } return out; } catch (e) { return String(e); } })()";
+            page.js_runtime.eval_with_dom(script, page.dom_val.as_ref().unwrap()).to_js_string()
+        };
+        let boxes = read(&mut page);
+        assert!(boxes.len() > 1000, "{step}: {boxes}");
+        assert_eq!(boxes, read(&mut control), "{step}");
+        assert_ne!(boxes, before, "{step}");
+        before = boxes;
+        assert!(page.js_runtime.live_frames[&id].projection.is_some());
+    }
+    let frame = page.js_runtime.live_frames.get_mut(&id).unwrap();
+    frame.prepare_snapshot(id);
+    let reference = control.js_runtime.live_frames.get_mut(&other).unwrap();
+    reference.prepare_snapshot(other);
+    assert!(frame.prepared.as_ref().unwrap().pixels == reference.prepared.as_ref().unwrap().pixels);
+}
+
+#[test]
 #[ignore = "manual timing, run in release mode"]
 fn projected_geometry_timing() {
     let (mut page, id) = sparse_panel();

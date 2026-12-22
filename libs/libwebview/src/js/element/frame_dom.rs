@@ -160,6 +160,15 @@ pub(super) fn query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     )
 }
 
+/// Tag names and `*` are selectors already.
+pub(super) fn get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = arg_string(args, 0);
+    if name != "*" && !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+        return make_array(Vec::new());
+    }
+    query_selector_all(vm, args)
+}
+
 pub(super) fn get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(result) = super::live_frame::query(vm, &arg_string(args, 0), false, true) {
         return result;

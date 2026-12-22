@@ -940,6 +940,24 @@ impl WebView {
         sheets
     }
 
+    /// The cascade of the current sheets. A different address means that the
+    /// sheets changed.
+    pub(crate) fn current_stylesheets(&mut self) -> Option<Arc<style::PreparedStylesheets>> {
+        if self.inline_sheets_dirty {
+            let dom = self.dom_val.take()?;
+            self.prime_inline_stylesheets_from_dom(&dom);
+            self.dom_val = Some(dom);
+        }
+        if self.prepared_stylesheets.is_none() {
+            let vw = self.viewport_width;
+            let vh = if self.viewport_height > 0 { self.viewport_height as i32 } else { vw };
+            let sheets = self.ordered_sheets(vw, vh);
+            let prepared = style::PreparedStylesheets::prepare(&sheets, vw, vh);
+            self.prepared_stylesheets = Some(Arc::new(prepared));
+        }
+        self.prepared_stylesheets.clone()
+    }
+
     /// Return author font faces in document order.
     pub fn all_font_faces(&self) -> Vec<&css::FontFaceRule> {
         self.ordered_sheets(self.viewport_width, self.viewport_height as i32)

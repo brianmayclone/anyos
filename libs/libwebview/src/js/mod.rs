@@ -24,6 +24,8 @@ mod selector;
 pub use selector::find_first as query_selector;
 mod selection;
 mod storage;
+mod wrappers;
+use wrappers::Wrappers;
 mod transport;
 pub mod websocket;
 pub mod event_source;
@@ -717,7 +719,7 @@ struct DomBridge {
     intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
-    element_wrappers: BTreeMap<i64, JsValue>,
+    element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
@@ -1687,7 +1689,7 @@ pub struct JsRuntime {
     intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
-    element_wrappers: BTreeMap<i64, JsValue>,
+    element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
@@ -1948,7 +1950,7 @@ impl JsRuntime {
             intersections: Rc::default(),
             observers: Rc::default(),
             canvases: Rc::default(),
-            element_wrappers: BTreeMap::new(),
+            element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
             parent_messages: None,
             parsed_docs: BTreeMap::new(),
@@ -5668,6 +5670,40 @@ mod tests {
         assert_eq!(runtime.eval_with_dom(
             "(b instanceof Animation) + ':' + b.playState + ':' + trace", &dom
         ).to_js_string(), "true:idle:pfAbortErrorc");
+    }
+
+    #[test]
+    fn elements_of_one_kind_start_with_their_own_attributes() {
+        let dom = html::parse(
+            "<form id='one'><input required min='3' maxlength='9' checked><button disabled>a</button></form>\
+             <form id='two'><input pattern='x' multiple><button>b</button></form><p>c</p><p>d</p>",
+        );
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from("0")]);
+        let state = runtime.eval_with_dom(
+            r#"(function() { try {
+            var inputs = document.getElementsByTagName('input');
+            inputs[0].extra = 1;
+            inputs[0].checked = false;
+            var fields = ['required', 'min', 'maxLength', 'checked', 'pattern', 'multiple', 'extra'];
+            var out = [];
+            for (var i = 0; i < 2; i++) {
+                out.push(fields.map(name => String(inputs[i][name])).join() + ':' + inputs[i].form.id);
+            }
+            var buttons = document.getElementsByTagName('button');
+            out.push(String(buttons[0].disabled) + buttons[1].disabled + (buttons[0] !== buttons[1]));
+            var p = document.getElementsByTagName('p');
+            p[1].id = 'last';
+            out.push(p[0].id + p[1].id + p[0].textContent + p[1].textContent + Object.keys(p[1]).length);
+            out.push(String(p[1] instanceof HTMLParagraphElement) + (document.getElementById('last') === p[1]));
+            return out.join('|');
+            } catch (e) { return String(e); } })()"#,
+            &dom,
+        );
+        assert_eq!(
+            state.to_js_string(),
+            "true,3,9,false,,false,1:one|false,,-1,false,x,true,undefined:two|truefalsetrue|lastcd0|truetrue",
+        );
     }
 
     #[test]

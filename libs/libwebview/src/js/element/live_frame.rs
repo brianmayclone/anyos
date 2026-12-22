@@ -70,51 +70,99 @@ fn proxy_prototype() -> JsValue {
 /// Keep presentation IDs private and translate geometry back to script IDs.
 struct LayoutProjection {
     view: Box<WebView>,
+    /// Nodes of the page and their copies.
     ids: BTreeMap<usize, usize>,
+    /// The page's cascade this copy was made for.
+    sheets: alloc::sync::Arc<crate::style::PreparedStylesheets>,
 }
 
 const PROJECTION_THRESHOLD: usize = 4096;
 
+fn same_node(a: &NodeType, b: &NodeType) -> bool {
+    match (a, b) {
+        (NodeType::Element { tag, attrs }, NodeType::Element { tag: other, attrs: others }) => {
+            tag == other
+                && attrs.len() == others.len()
+                && attrs.iter().zip(others).all(|(a, b)| a.name == b.name && a.value == b.value)
+        }
+        (NodeType::Comment(a), NodeType::Comment(b)) | (NodeType::Text(a), NodeType::Text(b)) => a == b,
+        _ => false,
+    }
+}
+
 impl LayoutProjection {
-    fn build(page: &mut WebView, paint: bool) -> Option<Self> {
+    /// Copy the connected nodes of a document that mostly consists of
+    /// detached ones. An earlier copy is brought up to date instead, so its
+    /// styles and measurements can be reused.
+    fn build(previous: Option<Self>, page: &mut WebView, paint: bool) -> Option<Self> {
+        let nodes = page.dom()?.nodes.len();
+        if nodes < PROJECTION_THRESHOLD {
+            return None;
+        }
+        let order: alloc::vec::Vec<usize> = selector::tree_order(page.dom()?, 0, true).collect();
+        if order.len() > nodes / 2 {
+            return None;
+        }
+        let sheets = page.current_stylesheets()?;
+        let width = page.viewport_width.max(1);
+        let previous = previous.filter(|old| {
+            alloc::sync::Arc::ptr_eq(&old.sheets, &sheets)
+                && old.view.viewport_width == width
+                && old.view.viewport_height == page.viewport_height
+                && old.view.current_url == page.current_url
+                // Copies of removed nodes accumulate just like the originals.
+                && old.view.dom().is_some_and(|dom| dom.nodes.len() < order.len() * 2 + 512)
+        });
+        let (mut view, known) = match previous {
+            Some(old) => (old.view, old.ids),
+            None => {
+                let mut view = Box::new(WebView::new_headless(width as u32, page.viewport_height));
+                view.current_url = page.current_url.clone();
+                view.external_sheets = page.external_sheets.clone();
+                (view, BTreeMap::new())
+            }
+        };
+        view.renderer.frame_canvas = page.renderer.frame_canvas;
+        view.web_fonts = page.web_fonts.clone();
+
         let source = page.dom()?;
-        if source.nodes.len() < PROJECTION_THRESHOLD {
-            return None;
-        }
-        let connected = selector::tree_order(source, 0, true).count();
-        if connected > source.nodes.len() / 2 {
-            return None;
-        }
+        let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);
         let mut ids = BTreeMap::new();
-        let mut dom = Dom::new();
-        for old in selector::tree_order(source, 0, true) {
+        for old in order {
             let node = source.get(old);
             let parent = node.parent.and_then(|id| ids.get(&id).copied());
-            let kind = match &node.node_type {
-                NodeType::Element { tag, attrs } => NodeType::Element {
-                    tag: *tag,
-                    attrs: attrs
-                        .iter()
-                        .map(|a| crate::dom::Attr {
-                            name: a.name.clone(),
-                            value: a.value.clone(),
-                        })
-                        .collect(),
-                },
-                NodeType::Comment(text) => NodeType::Comment(text.clone()),
-                NodeType::Text(text) => NodeType::Text(text.clone()),
+            let copy = match known.get(&old) {
+                Some(&copy) => {
+                    let target = dom.get_mut(copy);
+                    if !same_node(&target.node_type, &node.node_type) {
+                        target.node_type = node.node_type.clone();
+                    }
+                    // The children follow in tree order and add themselves.
+                    target.children.clear();
+                    target.parent = parent;
+                    if let Some(parent) = parent {
+                        dom.get_mut(parent).children.push(copy);
+                    }
+                    copy
+                }
+                None => dom.add_node(node.node_type.clone(), parent),
             };
-            ids.insert(old, dom.add_node(kind, parent));
+            ids.insert(old, copy);
         }
-        let mut view = Box::new(WebView::new_headless(
-            page.viewport_width.max(1) as u32,
-            page.viewport_height,
-        ));
-        view.renderer.frame_canvas = page.renderer.frame_canvas;
-        view.current_url = page.current_url.clone();
-        view.external_sheets = page.external_sheets.clone();
-        view.web_fonts = page.web_fonts.clone();
+        for (old, &copy) in &known {
+            if !ids.contains_key(old) {
+                let node = dom.get_mut(copy);
+                node.parent = None;
+                node.children.clear();
+            }
+        }
+
         core::mem::swap(&mut view.images, &mut page.images);
+        // Nothing advances animations of the copy. As in a new document,
+        // changed values apply at once.
+        view.prev_styles = Default::default();
+        view.js_runtime.active_animations.clear();
+        view.js_runtime.completed_animations.clear();
         // A synchronous geometry read needs bounds now, but can leave
         // rasterization to the next snapshot, just as a regular child does.
         // Keep SVG sizing and progressive layout upgrades in this pass.
@@ -130,7 +178,7 @@ impl LayoutProjection {
             view.upgrade_deferred_layout();
         }
         core::mem::swap(&mut view.images, &mut page.images);
-        Some(Self { view, ids })
+        Some(Self { view, ids, sheets })
     }
 }
 
@@ -438,7 +486,7 @@ impl LiveFrame {
         }
         if self.layout_pending {
             self.layout_pending = false;
-            self.projection = LayoutProjection::build(&mut self.page, paint);
+            self.projection = LayoutProjection::build(self.projection.take(), &mut self.page, paint);
             self.paint_pending = self.projection.is_some() && !paint;
             if self.projection.is_none() {
                 let fonts = crate::font_generation();
