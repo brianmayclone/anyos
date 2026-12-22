@@ -11,10 +11,12 @@ build() {
     local machine=$1 target=$2 arch=$3 out=$4
     shift 4
     local kernel=(ExitProcess@4)
+    if [[ $machine == x86 ]]; then kernel+=(LoadLibraryA@4 GetProcAddress@8 FreeLibrary@4); fi
     local msi=('MsiSetExternalUIA@12 @136 NONAME' 'MsiCloseHandle@4 @8 NONAME' 'MsiGetActiveDatabase@4 @49 NONAME'
                'MsiGetPropertyW@16 @74 NONAME' 'MsiOpenPackageW@8 @94 NONAME'
                'MsiGetProductInfoA@16 @67 NONAME'
                'MsiSetPropertyW@12 @145 NONAME' 'MsiGetProductInfoW@16 @70 NONAME'
+               'MsiQueryProductStateA@4 @112 NONAME'
                'MsiQueryProductStateW@4 @113 NONAME')
     if [[ $machine == x64 ]]; then
         kernel=("${kernel[@]%@*}")

@@ -72,12 +72,28 @@ static void messages(unsigned package) {
 }
 API MsiGetProductInfoA(const char *, const char *, char *, unsigned *);
 API MsiGetProductInfoW(const W *, const W *, W *, unsigned *);
+__declspec(dllimport) int __stdcall MsiQueryProductStateA(const char *);
 __declspec(dllimport) int __stdcall MsiQueryProductStateW(const W *);
+#ifndef _WIN64
+API LoadLibraryA(const char *);
+API FreeLibrary(unsigned);
+__declspec(dllimport) void *__stdcall GetProcAddress(unsigned, const char *);
+#endif
 static void product_info(void) {
+#ifndef _WIN64
+    unsigned dll = LoadLibraryA("msi.dll");
+    if (!dll || GetProcAddress(dll, (const char *)112) != (void *)MsiQueryProductStateA ||
+        GetProcAddress(dll, "MsiQueryProductStateA") != (void *)MsiQueryProductStateA ||
+        GetProcAddress(dll, (const char *)113) != (void *)MsiQueryProductStateW ||
+        !FreeLibrary(dll)) ExitProcess(35);
+#endif
     W value[64];
     unsigned n = 64;
     const W *missing = L"{948A50A0-F8FF-41BE-B512-BB217101D335}";
     char text[64];
+    if (MsiQueryProductStateA(0) != -2 || MsiQueryProductStateA("bad") != -2 ||
+        MsiQueryProductStateA("{948A50A0-F8FF-41BE-B512-BB217101D335}") != -1)
+        ExitProcess(34);
     if (MsiGetProductInfoA("bad", "State", text, &n) != 87 ||
         MsiGetProductInfoA("{948A50A0-F8FF-41BE-B512-BB217101D335}", "State", text, &n) != 1605)
         ExitProcess(30);
@@ -99,7 +115,7 @@ static void product_info(void) {
         if (text[i] != "anyOS MSI Demo"[i]) ExitProcess(33);
     const W *product = L"{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
     n = 1;
-    if (MsiQueryProductStateW(product) != 5 ||
+    if (MsiQueryProductStateA(code) != 5 || MsiQueryProductStateW(product) != 5 ||
         MsiGetProductInfoW(product, L"InstalledProductName", value, &n) != 234 || n != 14)
         ExitProcess(27);
     n = 64;

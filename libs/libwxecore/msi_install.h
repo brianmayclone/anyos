@@ -466,6 +466,13 @@ int API MsiQueryProductStateW(const Unit *product) {
     return indexed_product(product) || !local_package(product, package) ? 5 : STATE_UNKNOWN;
 }
 
+int API MsiQueryProductStateA(const char *product) {
+    Unit code[39];
+    if (!product || !MultiByteToWideChar(0, 0, product, -1, code, 39))
+        return STATE_INVALID;
+    return MsiQueryProductStateW(code);
+}
+
 // Neither the package inventory nor the install worker registers personal
 // user, organization or serial information. A known product with no such
 // values is USERINFOSTATE_ABSENT, distinct from an unknown product.

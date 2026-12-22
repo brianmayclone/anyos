@@ -744,6 +744,55 @@ static unsigned system_prefix(const char *name) {
 // #20 overlaps CABINET, and #8 and #17 overlap MSI.
 static const u32 shlwapi_module = 0;
 static const u32 oleaut32_module = 1;
+static const u32 msi_module = 2;
+
+// Keep the MSI namespace separate from Winsock (notably ordinal 112).
+// Mirror the PE32 static import table, resolving by name in wxe32.dll.
+static const char *msi_export(u32 ordinal) {
+    switch (ordinal) {
+    case 7: return "MsiCloseAllHandles";
+    case 8: return "MsiCloseHandle";
+    case 17: return "MsiCreateRecord";
+    case 31: return "MsiDatabaseOpenViewA";
+    case 33: return "MsiDoActionA";
+    case 34: return "MsiDoActionW";
+    case 37: return "MsiEnumClientsW";
+    case 39: return "MsiEnumComponentQualifiersW";
+    case 45: return "MsiEnumProductsW";
+    case 46: return "MsiEvaluateConditionA";
+    case 47: return "MsiEvaluateConditionW";
+    case 49: return "MsiGetActiveDatabase";
+    case 66: return "MsiGetProductCodeW";
+    case 67: return "MsiGetProductInfoA";
+    case 70: return "MsiGetProductInfoW";
+    case 73: return "MsiGetPropertyA";
+    case 74: return "MsiGetPropertyW";
+    case 87: return "MsiInstallProductA";
+    case 91: return "MsiOpenDatabaseA";
+    case 93: return "MsiOpenPackageA";
+    case 94: return "MsiOpenPackageW";
+    case 103: return "MsiProcessMessage";
+    case 112: return "MsiQueryProductStateA";
+    case 113: return "MsiQueryProductStateW";
+    case 116: return "MsiRecordGetInteger";
+    case 117: return "MsiRecordGetStringA";
+    case 120: return "MsiRecordReadStream";
+    case 124: return "MsiRecordSetStringA";
+    case 136: return "MsiSetExternalUIA";
+    case 137: return "MsiSetExternalUIW";
+    case 141: return "MsiSetInternalUI";
+    case 144: return "MsiSetPropertyA";
+    case 145: return "MsiSetPropertyW";
+    case 159: return "MsiViewExecute";
+    case 160: return "MsiViewFetch";
+    case 173: return "MsiGetComponentPathW";
+    case 179: return "MsiGetPatchInfoW";
+    case 195: return "MsiGetFileVersionW";
+    case 203: return "MsiProvideQualifiedComponentExW";
+    case 205: return "MsiEnumRelatedProductsW";
+    default: return NULL;
+    }
+}
 
 static const char *automation_export(u32 ordinal) {
     switch (ordinal) {
@@ -846,6 +895,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "powrprof.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
+        if (equals(name, "msi.dll")) return U(&msi_module);
         if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
         return equals(name, "shlwapi.dll") ? U(&shlwapi_module) : U(&__ImageBase);
     }
@@ -1041,7 +1091,7 @@ u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); 
 int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
-        base == U(&oleaut32_module) || application_module(base))
+        base == U(&oleaut32_module) || base == U(&msi_module) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1051,9 +1101,9 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
     ExitThread(status);
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
-    if (base == U(&oleaut32_module)) {
+    if (base == U(&oleaut32_module) || base == U(&msi_module)) {
         if (U(name) <= 65535) {
-            name = automation_export(U(name));
+            name = base == U(&msi_module) ? msi_export(U(name)) : automation_export(U(name));
             if (!name) {
                 SetLastError(127);
                 return NULL;
