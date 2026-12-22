@@ -26,13 +26,14 @@ pub(super) fn token_list_constructor(vm: &Vm) -> JsValue {
         proto.set("remove".into(), native_fn("remove", cl_remove));
         proto.set("toggle".into(), native_fn("toggle", cl_toggle));
         proto.set("contains".into(), native_fn("contains", cl_contains));
+        proto.set("forEach".into(), native_fn("forEach", cl_for_each));
         proto.set("item".into(), native_fn("item", cl_item));
         proto.set("toString".into(), native_fn("toString", cl_to_string));
         proto.properties.insert(
             "length".into(),
             libjs::value::Property::accessor(
                 Some(native_fn("get length", |vm, _| {
-                    JsValue::Number(get_class_value(vm).split_ascii_whitespace().count() as f64)
+                    JsValue::Number(tokens(&get_class_value(vm)).len() as f64)
                 })),
                 None,
             ),
@@ -51,8 +52,8 @@ pub(super) fn token_list_constructor(vm: &Vm) -> JsValue {
             libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(),
             native_fn("[Symbol.iterator]", |vm, _| {
                 let text = get_class_value(vm);
-                let items = text
-                    .split_ascii_whitespace()
+                let items = tokens(&text)
+                    .into_iter()
                     .map(|s| JsValue::String(s.into()))
                     .collect();
                 vm.make_internal_iterator(items)
@@ -193,10 +194,59 @@ fn cl_contains(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(current.split_ascii_whitespace().any(|c| c == class))
 }
 
+/// DOMTokenList is an ordered set even for classes from an unnormalized
+/// HTML attribute. Keep the original attribute intact until a mutation.
+fn tokens(value: &str) -> Vec<&str> {
+    let mut seen = alloc::collections::BTreeSet::new();
+    value
+        .split_ascii_whitespace()
+        .filter(|s| seen.insert(*s))
+        .collect()
+}
+
+fn cl_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(callback) = args.first().filter(|f| f.is_function()) else {
+        vm.throw_native(vm.make_type_error("DOMTokenList.forEach requires a callback"));
+        return JsValue::Undefined;
+    };
+    let list = vm.current_this.clone();
+    let this_arg = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    // Like Array.forEach, snapshot the original length, but consult the live
+    // list for each index. Never keep a RefCell borrow during the callback.
+    let mut value = get_class_value(vm);
+    let mut parts = tokens(&value);
+    for index in 0..parts.len() {
+        let Some(&token) = parts.get(index) else {
+            break;
+        };
+        vm.call_value(
+            callback,
+            &[
+                JsValue::String(token.into()),
+                JsValue::Number(index as f64),
+                list.clone(),
+            ],
+            this_arg.clone(),
+        );
+        if let Some(exc) = vm.last_exception.take() {
+            vm.throw_native(exc);
+        }
+        if vm.pending_exception.is_some() {
+            break;
+        }
+        let current = get_class_value(vm);
+        if current != value {
+            value = current;
+            parts = tokens(&value);
+        }
+    }
+    JsValue::Undefined
+}
+
 fn cl_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let idx = args.first().map(|v| v.to_number() as usize).unwrap_or(0);
     let current = get_class_value(vm);
-    let parts: Vec<&str> = current.split_ascii_whitespace().collect();
+    let parts = tokens(&current);
     match parts.get(idx) {
         Some(s) => JsValue::String(String::from(*s)),
         None => JsValue::Null,
@@ -205,4 +255,35 @@ fn cl_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn cl_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::String(get_class_value(vm))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{html, js::JsRuntime};
+
+    #[test]
+    fn token_list_for_each_observes_reentrant_edits_and_callback_errors() {
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &html::parse("<body class='one one two three'></body>"),
+            "https://example.test/",
+            &[r#"
+            const c = document.body.classList, ctx = {}, log = [c.length];
+            const result = c.forEach(function (item, index, list) {
+                log.push(item, index, this === ctx, c === list);
+                if (index === 0) list.remove('one');
+                list.add('four');
+            }, ctx);
+            log.push(result === undefined, c.item(0), c.length);
+            try { c.forEach(null); } catch (e) { log.push(e.name); }
+            try { c.forEach(value => { throw value; }); } catch (e) { log.push(e); }
+            globalThis.observed = log.join("/");
+        "#
+            .into()],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "3/one/0/true/true/three/1/true/true/four/2/true/true/true/two/3/TypeError/two"
+        );
+    }
 }
