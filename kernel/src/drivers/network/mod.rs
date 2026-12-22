@@ -10,7 +10,7 @@
 pub mod ath_wifi;
 mod dma;
 #[path = "../../../../drivers/network/dma_domain.rs"]
-mod dma_domain;
+pub(crate) mod dma_domain;
 #[path = "../../../../drivers/network/e1000/mod.rs"]
 pub mod e1000;
 #[cfg(target_arch = "x86_64")]

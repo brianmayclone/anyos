@@ -34,8 +34,8 @@ struct Package {
     path: String,
     class: String,
     ids: Vec<(u16, u16)>,
-    /// Parameters of the driver, whole numbers only
-    values: Vec<(String, u32)>,
+    /// Parameters of the driver as text
+    values: Vec<(String, String)>,
     /// Chosen over the built-in driver
     replace: bool,
 }
@@ -61,8 +61,8 @@ fn parse(folder: &str, text: &str) -> Option<Package> {
             "class" => package.class = value.into(),
             "replace" => package.replace = value == "yes",
             "value" => {
-                let (name, number) = value.rsplit_once(':')?;
-                package.values.push((name.into(), number.parse().ok()?));
+                let (name, number) = value.split_once(':')?;
+                package.values.push((name.into(), number.into()));
             }
             "match" => {
                 let (vendor, device) = value.split_once(':')?;
@@ -103,12 +103,18 @@ impl Driver for Bound {
 static JOBS: Spinlock<Vec<(Package, PciDevice)>> = Spinlock::new(Vec::new());
 
 /// Called once after the system volume is mounted, before any process runs.
-pub(crate) fn start() {
+pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     if !memory::prepare() {
         crate::serial_println!("NT driver: address space unavailable");
         return;
     }
     let Ok(entries) = vfs::read_dir(FOLDER) else { return };
+    // Drivers get physical addresses for their devices.
+    let units = crate::drivers::network::dma_domain::Remappers::new(acpi);
+    if !units.is_some_and(|u| u.idle()) {
+        crate::serial_println!("NT driver: DMA remapping is active or unknown, none started");
+        return;
+    }
     let mut packages: Vec<Package> = entries
         .iter()
         .filter_map(|e| {
@@ -130,7 +136,7 @@ pub(crate) fn start() {
                 continue;
             }
         }
-        hal::register_pci_binding(Box::new(Bound(package.service.clone())), p.clone());
+        hal::register_pci_binding(Box::new(Bound(alloc::format!("Windows: {}", package.service))), p.clone());
         JOBS.lock().push((package.clone(), p.clone()));
         if scheduler::spawn_worker(worker, 60, "nt_driver") == 0 {
             JOBS.lock().pop();
@@ -227,6 +233,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
         "ntoskrnl.exe" | "hal.dll" => kernel::find(name),
         "storport.sys" => storport::find(name),
         "ndis.sys" => ndis::find(name),
+        "wpprecorder.sys" => kernel::recorder(name),
         _ => None,
     })?;
     drop(file);
@@ -234,7 +241,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     crate::serial_println!("NT driver {}: loaded at {:#x}", package.service, base);
     // DriverEntry runs under a context too, so that a fault in it is caught.
     static LOADING: context::Context = context::Context::new();
-    let nic = (package.class == "ndis").then(|| ndis::prepare(device, &package.values));
+    let nic = (package.class == "ndis").then(|| ndis::prepare(device, &package.service, &package.values));
     match nic {
         Some(nic) => {
             let tid = scheduler::current_tid();

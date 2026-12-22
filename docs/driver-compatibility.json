@@ -1745,16 +1745,18 @@
     "bus": "pci",
     "devices": [
       "1AF4:1000",
-      "1AF4:1041"
+      "1AF4:1041",
+      "8086:10D3"
     ],
     "classes": [],
     "models": [
-      "netkvm.sys"
+      "netkvm.sys",
+      "e1i63x64.sys"
     ],
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302. anyOS ships no Windows driver.",
+    "scope": "Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L. anyOS ships no Windows driver.",
     "source": "drivers/nt/ndis.rs",
     "evidence": [
       "tests/drivers/nt/image.rs",

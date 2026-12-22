@@ -3,16 +3,16 @@
 //! behaves as documented for its callers. Leave out what is not implemented.
 use super::context;
 use crate::{
-    arch::x86::{pit, smp},
+    arch::x86::pit,
     sync::spinlock::Spinlock,
     task::scheduler,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
 
-/// Drivers bring their own mapping size and expect zero-based numbers.
-extern "win64" fn processors(_group: u16) -> u32 {
-    smp::cpu_count() as u32
+/// Only one thread at a time runs a driver, so it sees one processor.
+pub(super) extern "win64" fn processors(_group: u16) -> u32 {
+    1
 }
 extern "win64" fn irql() -> u8 {
     context::irql()
@@ -22,7 +22,9 @@ extern "win64" fn physical_address(p: *const c_void) -> u64 {
 }
 /// Bounded text output of the C functions. `args` points to eight byte wide
 /// argument slots, as in a Windows variable argument list.
-unsafe fn expand(format: *const u8, mut args: *const u64, mut put: impl FnMut(u8)) {
+///
+/// Wide functions pass `wide_text`: `%s` then names UTF-16 text.
+unsafe fn expand(format: *const u8, mut args: *const u64, wide_text: bool, mut put: impl FnMut(u8)) {
     let mut f = format;
     let mut next = || {
         let v = args.read_unaligned();
@@ -65,7 +67,7 @@ unsafe fn expand(format: *const u8, mut args: *const u64, mut put: impl FnMut(u8
             f = f.add(1);
             limit = number(&mut f);
         }
-        let mut wide = false;
+        let (mut wide, mut long) = (false, false);
         loop {
             match *f {
                 b'l' if *f.add(1) == b'l' => {
@@ -78,7 +80,8 @@ unsafe fn expand(format: *const u8, mut args: *const u64, mut put: impl FnMut(u8
                 }
                 b'I' | b'z' | b'j' | b't' => wide = true,
                 // `long` has four bytes on Windows.
-                b'l' | b'h' | b'w' => {}
+                b'l' | b'w' => long = true,
+                b'h' => {}
                 _ => break,
             }
             f = f.add(1);
@@ -100,7 +103,18 @@ unsafe fn expand(format: *const u8, mut args: *const u64, mut put: impl FnMut(u8
                 put(next() as u8);
                 continue;
             }
-            b's' => {
+            b's' | b'S' if long || wide_text == (kind == b's') => {
+                let p = next() as *const u16;
+                let mut len = 0;
+                while !p.is_null() && len < limit.min(1024) && *p.add(len) != 0 {
+                    len += 1;
+                }
+                (len..width).filter(|_| !left).for_each(|_| put(b' '));
+                (0..len).for_each(|i| put(*p.add(i) as u8));
+                (len..width).filter(|_| left).for_each(|_| put(b' '));
+                continue;
+            }
+            b's' | b'S' => {
                 let mut p = next() as *const u8;
                 if p.is_null() {
                     p = b"(null)\0".as_ptr();
@@ -169,7 +183,7 @@ unsafe fn expand(format: *const u8, mut args: *const u64, mut put: impl FnMut(u8
 }
 unsafe extern "win64" fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: *const u64) -> i32 {
     let mut n = 0;
-    expand(format, args, |c| {
+    expand(format, args, false, |c| {
         if n < size {
             *out.add(n) = c;
         }
@@ -190,7 +204,7 @@ unsafe extern "win64" fn vsnprintf_s(
 ) -> i32 {
     let limit = size.saturating_sub(1).min(count);
     let mut n = 0;
-    expand(format, args, |c| {
+    expand(format, args, false, |c| {
         if n < limit {
             *out.add(n) = c;
         }
@@ -468,6 +482,200 @@ extern "win64" fn not_found() -> u32 {
     0xc000_0034
 }
 
+/// Up to twelve arguments of a C function with a variable number of them.
+macro_rules! variable {
+    ($name:ident, ($($p:ident: $t:ty),*), $body:expr) => {
+        #[allow(clippy::too_many_arguments)]
+        unsafe extern "win64" fn $name(
+            $($p: $t,)* a: u64, b: u64, c: u64, d: u64, e: u64, f: u64,
+            g: u64, h: u64, i: u64, j: u64, k: u64, l: u64,
+        ) -> i32 {
+            let args = [a, b, c, d, e, f, g, h, i, j, k, l, 0, 0, 0, 0];
+            #[allow(clippy::redundant_closure_call)]
+            ($body)(args.as_ptr())
+        }
+    };
+}
+variable!(sprintf_s, (out: *mut u8, size: usize, format: *const u8), |args| {
+    vsnprintf_s(out, size, usize::MAX, format, args)
+});
+variable!(snprintf, (out: *mut u8, size: usize, format: *const u8), |args| {
+    vsnprintf(out, size, format, args)
+});
+variable!(snprintf_s, (out: *mut u8, size: usize, count: usize, format: *const u8), |args| {
+    vsnprintf_s(out, size, count, format, args)
+});
+variable!(print_ex, (_component: u32, _level: u32, format: *const u8), |args: *const u64| {
+    print(format, *args, *args.add(1), *args.add(2), *args.add(3), *args.add(4))
+});
+unsafe extern "win64" fn vsprintf_s(out: *mut u8, size: usize, format: *const u8, args: *const u64) -> i32 {
+    vsnprintf_s(out, size, usize::MAX, format, args)
+}
+unsafe extern "win64" fn vsnwprintf(out: *mut u16, size: usize, format: *const u16, args: *const u64) -> i32 {
+    // The directives are ASCII in both forms.
+    let mut ascii = Vec::new();
+    while *format.add(ascii.len()) != 0 && ascii.len() < 4096 {
+        ascii.push(*format.add(ascii.len()) as u8);
+    }
+    ascii.push(0);
+    let mut n = 0;
+    expand(ascii.as_ptr(), args, true, |c| {
+        if n < size {
+            *out.add(n) = c.into();
+        }
+        n += 1;
+    });
+    if n < size {
+        *out.add(n) = 0;
+    }
+    if n <= size { n as i32 } else { -1 }
+}
+
+// ---- C library -------------------------------------------------------------------
+const RANGE: i32 = 34;
+unsafe extern "win64" fn strlen(p: *const u8) -> usize {
+    strnlen(p, usize::MAX)
+}
+unsafe extern "win64" fn strnlen(p: *const u8, limit: usize) -> usize {
+    let mut n = 0;
+    while n < limit && *p.add(n) != 0 {
+        n += 1;
+    }
+    n
+}
+unsafe extern "win64" fn wcslen(p: *const u16) -> usize {
+    let mut n = 0;
+    while *p.add(n) != 0 {
+        n += 1;
+    }
+    n
+}
+unsafe extern "win64" fn strncpy_s(out: *mut u8, size: usize, from: *const u8, count: usize) -> i32 {
+    if out.is_null() || size == 0 {
+        return 22;
+    }
+    let n = strnlen(from, count);
+    if n >= size && count != usize::MAX {
+        *out = 0;
+        return RANGE;
+    }
+    let n = n.min(size - 1);
+    core::ptr::copy(from, out, n);
+    *out.add(n) = 0;
+    0
+}
+unsafe extern "win64" fn strcpy_s(out: *mut u8, size: usize, from: *const u8) -> i32 {
+    strncpy_s(out, size, from, strlen(from))
+}
+unsafe extern "win64" fn strcat_s(out: *mut u8, size: usize, from: *const u8) -> i32 {
+    let n = strnlen(out, size);
+    strcpy_s(out.add(n), size - n, from)
+}
+unsafe extern "win64" fn memcpy_s(out: *mut u8, size: usize, from: *const u8, n: usize) -> i32 {
+    if n > size {
+        return RANGE;
+    }
+    core::ptr::copy(from, out, n);
+    0
+}
+unsafe extern "win64" fn compare_memory(a: *const u8, b: *const u8, n: usize) -> usize {
+    (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count()
+}
+unsafe extern "win64" fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+    for i in 0..n {
+        let (x, y) = (*a.add(i), *b.add(i));
+        if x != y || x == 0 {
+            return i32::from(x) - i32::from(y);
+        }
+    }
+    0
+}
+unsafe extern "win64" fn strcmp(a: *const u8, b: *const u8) -> i32 {
+    strncmp(a, b, usize::MAX)
+}
+
+// ---- memory -----------------------------------------------------------------------
+extern "win64" fn pool(_kind: u32, bytes: usize, _tag: u32) -> *mut u8 {
+    super::memory::allocate(bytes)
+}
+extern "win64" fn pool2(_flags: u64, bytes: usize, _tag: u32) -> *mut u8 {
+    super::memory::allocate(bytes)
+}
+unsafe extern "win64" fn pool_free(p: *mut u8, _tag: u32) {
+    super::memory::free(p);
+}
+
+// ---- strings with a length ----------------------------------------------------------
+unsafe extern "win64" fn append_unicode(out: *mut u8, from: *const u8) -> u32 {
+    let (used, room) = (*out.cast::<u16>(), *out.add(2).cast::<u16>());
+    let n = *from.cast::<u16>();
+    if u32::from(used) + u32::from(n) > room.into() {
+        return 0xc000_0023;
+    }
+    let target = out.add(8).cast::<*mut u8>().read().add(used.into());
+    core::ptr::copy(from.add(8).cast::<*const u8>().read(), target, n.into());
+    *out.cast::<u16>() = used + n;
+    if used + n + 2 <= room {
+        target.add(n.into()).cast::<u16>().write_unaligned(0);
+    }
+    0
+}
+unsafe extern "win64" fn copy_unicode(out: *mut u8, from: *const u8) {
+    *out.cast::<u16>() = 0;
+    if !from.is_null() {
+        let mut cut = [0u64; 2];
+        let p = cut.as_mut_ptr().cast::<u8>();
+        p.copy_from_nonoverlapping(from, 16);
+        *p.cast::<u16>() = (*p.cast::<u16>()).min(*out.add(2).cast::<u16>());
+        append_unicode(out, p);
+    }
+}
+
+// ---- system ---------------------------------------------------------------------------
+unsafe extern "win64" fn os_version(out: *mut u32) -> u32 {
+    for (i, v) in [10, 0, super::memory::BUILD, 2].into_iter().enumerate() {
+        out.add(i + 1).write(v);
+    }
+    0
+}
+unsafe extern "win64" fn performance_counter(frequency: *mut u64) -> u64 {
+    if !frequency.is_null() {
+        frequency.write(10_000_000);
+    }
+    pit::elapsed_100ns()
+}
+unsafe extern "win64" fn power_callback(_: u64, _: u64, _: u64, _: u64, out: *mut u64) -> u32 {
+    if !out.is_null() {
+        out.write(1);
+    }
+    0
+}
+unsafe extern "win64" fn lock_queued(_lock: u64, handle: *mut u8) {
+    handle.add(16).write(context::raise(2));
+}
+unsafe extern "win64" fn unlock_queued(handle: *const u8) {
+    context::lower(handle.add(16).read());
+}
+extern "win64" fn flush_dpcs() {
+    if context::irql() == 0 {
+        context::wait(Some(1000), context::idle);
+    }
+}
+unsafe extern "win64" fn affinity(_interrupt: u64, out: *mut u64) -> u32 {
+    out.write(1);
+    out.add(1).write(0);
+    0
+}
+extern "win64" fn unsupported() -> u32 {
+    0xc000_00bb
+}
+
+/// Trace recorder of the Windows driver kit. Nothing reads the messages.
+pub(super) fn recorder(name: &str) -> Option<u64> {
+    let known = name.starts_with("WppAutoLog") || name.starts_with("imp_WppRecorder");
+    known.then_some(nothing as *const () as usize as u64)
+}
+
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
         "DbgPrint" => print as *const () as usize,
@@ -494,6 +702,51 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeLowerIrql" => lower_irql as *const () as usize,
         "KeInitializeDpc" => init_dpc as *const () as usize,
         "KeInsertQueueDpc" => queue_dpc as *const () as usize,
+        "KeFlushQueuedDpcs" => flush_dpcs as *const () as usize,
+        "KeAcquireInStackQueuedSpinLock" => lock_queued as *const () as usize,
+        "KeReleaseInStackQueuedSpinLock" => unlock_queued as *const () as usize,
+        "KeAcquireInStackQueuedSpinLockAtDpcLevel"
+        | "KeReleaseInStackQueuedSpinLockFromDpcLevel"
+        | "KeQueryHighestNodeNumber"
+        | "EtwRegister"
+        | "EtwUnregister"
+        | "EtwWrite"
+        | "EtwWriteTransfer"
+        | "EtwSetInformation"
+        | "PoUnregisterPowerSettingCallback"
+        // No log entry: callers skip the message.
+        | "IoAllocateErrorLogEntry"
+        | "IoWriteErrorLogEntry"
+        | "ZwClose" => nothing as *const () as usize,
+        "PoRegisterPowerSettingCallback" => power_callback as *const () as usize,
+        "IoGetAffinityInterrupt" => affinity as *const () as usize,
+        "KeConvertAuxiliaryCounterToPerformanceCounter" | "ZwPowerInformation" => {
+            unsupported as *const () as usize
+        }
+        "KeQueryPerformanceCounter" => performance_counter as *const () as usize,
+        "ZwOpenFile" | "ZwCreateFile" => not_found as *const () as usize,
+        "ExAllocatePoolWithTag" | "ExAllocatePoolWithQuotaTag" => pool as *const () as usize,
+        "ExAllocatePool2" => pool2 as *const () as usize,
+        "ExFreePoolWithTag" | "ExFreePool" => pool_free as *const () as usize,
+        "RtlAppendUnicodeStringToString" => append_unicode as *const () as usize,
+        "RtlCopyUnicodeString" => copy_unicode as *const () as usize,
+        "RtlGetVersion" => os_version as *const () as usize,
+        "RtlCompareMemory" => compare_memory as *const () as usize,
+        "DbgPrintEx" => print_ex as *const () as usize,
+        "_vsnwprintf" => vsnwprintf as *const () as usize,
+        "sprintf_s" => sprintf_s as *const () as usize,
+        "vsprintf_s" => vsprintf_s as *const () as usize,
+        "_snprintf" => snprintf as *const () as usize,
+        "_snprintf_s" => snprintf_s as *const () as usize,
+        "strcpy_s" => strcpy_s as *const () as usize,
+        "strncpy_s" => strncpy_s as *const () as usize,
+        "strcat_s" => strcat_s as *const () as usize,
+        "strlen" => strlen as *const () as usize,
+        "strnlen" => strnlen as *const () as usize,
+        "wcslen" => wcslen as *const () as usize,
+        "strcmp" => strcmp as *const () as usize,
+        "strncmp" => strncmp as *const () as usize,
+        "memcpy_s" => memcpy_s as *const () as usize,
         "KeInitializeMutex" => init_mutex as *const () as usize,
         "KeReleaseMutex" => release_mutex as *const () as usize,
         "KeWaitForSingleObject" => wait_single as *const () as usize,

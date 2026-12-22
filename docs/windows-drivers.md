@@ -1,7 +1,8 @@
 # Windows kernel drivers
 
 Status: disk and Ethernet drivers work in a VM, with the unmodified
-`viostor.sys`, `vioscsi.sys` and `netkvm.sys` from virtio-win 0.1.302. There
+`viostor.sys`, `vioscsi.sys` and `netkvm.sys` from virtio-win 0.1.302 and
+Intel's `e1i63x64.sys`. There
 is no installation yet, and no wireless or Bluetooth driver. Progress is
 tracked in [#2034](https://github.com/brianmayclone/anyos/issues/2034).
 
@@ -52,9 +53,22 @@ Rules that follow from the choice:
   and the driver is marked as faulty. This helps with many crashes, not with
   memory a driver has already overwritten.
 
-The code lives in `drivers/nt`, separate from the WXE user libraries. The PE
-parser, relocation code, exception tables and registry format of WXE are
-reused where they apply.
+### Relation to WXE
+
+As on Windows there is a kernel side and a user side. `drivers/nt` offers the
+kernel functions that drivers import. WXE offers the libraries and system calls
+that programs import. A driver cannot call WXE libraries, and it starts before
+any process exists, so it must not depend on them.
+
+What both need has to exist once:
+
+| Part | State |
+| --- | --- |
+| Reported Windows build | Same value, 19041 |
+| Devices, disks, network, statistics | One anyOS layer. A Windows driver registers there like a built-in one. |
+| PE parser | Two. The driver loader has its own small one. To be merged with the WXE loader in the kernel. |
+| Registry | Two. Drivers read values from their package. Installed drivers have to appear under `HKLM\SYSTEM\CurrentControlSet` with step 3. |
+| Device interfaces (SetupAPI, `DeviceIoControl`) | Missing. Needed for vendor control programs in WXE. |
 
 ## Start order
 
@@ -150,7 +164,7 @@ management, and no exception handlers inside drivers (`__C_specific_handler`).
 `class=ndis` loads an NDIS 6 miniport driver. `replace=yes` lets a package take
 a device from the built-in driver, which stops the device first. If the
 Windows driver fails at any point, the built-in driver starts again. So far
-only the built-in virtio driver can hand its device over.
+the built-in virtio and Intel e1000 drivers can hand their device over.
 
 ```
 # /System/Drivers/nt/netkvm/driver.conf
@@ -160,20 +174,25 @@ class=ndis
 replace=yes
 match=1AF4:1000
 match=1AF4:1041
-# Optional whole numbers that the driver reads from its registry key
+# Optional values, whole numbers or text, that the driver reads from its
+# registry key
 value=*RSS:0
 ```
 
 One thread initializes the adapter. A second one runs its interrupts, deferred
 calls, sending and returned buffers. Threads that the driver starts share a
 gate with them: only one of them is inside the driver, and it leaves the gate
-while it waits. anyOS reports itself as NDIS 6.30. No offloads, no jumbo
-frames, no driver parameters as text, no polling mode, and no suspend.
+while it waits. anyOS reports itself as NDIS 6.30. Drivers see one
+processor. No offloads, no jumbo frames, no polling mode, and no suspend.
+The network settings show the active driver as `Windows: <service>`.
 
 In a VM `netkvm.sys` obtained DHCP and downloaded 64 MiB five times in a row at
 about 30 MB/s. After a driver that crashes in DriverEntry, and after one that
 registers no miniport, the built-in driver took over and the same download
 completed.
+
+Intel's `e1i63x64.sys` served the emulated 82574L in the same way: DHCP and
+repeated 64 MiB downloads. It has not run on a physical card.
 
 ## Drivers that ship with anyOS
 

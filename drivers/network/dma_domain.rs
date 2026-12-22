@@ -7,18 +7,18 @@ use alloc::borrow::Cow;
 // Inspect every remapping unit advertised by the validated DMAR table.
 // Reject unfamiliar topology or live translation rather than submitting raw
 // physical addresses to an unknown domain. No remapper registers are written.
-pub(super) fn identity_dma_available(acpi: Option<&AcpiInfo>) -> bool {
+pub(crate) fn identity_dma_available(acpi: Option<&AcpiInfo>) -> bool {
     Remappers::new(acpi).is_some_and(|units| units.idle())
 }
 
 // Save validated register locations only. A worker that outlives boot must
 // sample the live translation state again, never cache a successful result.
-pub(super) struct Remappers<'a> {
+pub(crate) struct Remappers<'a> {
     intel: Option<Cow<'a, [u64]>>,
     amd: Option<u64>,
 }
 impl<'a> Remappers<'a> {
-    pub(super) fn new(acpi: Option<&'a AcpiInfo>) -> Option<Self> {
+    pub(crate) fn new(acpi: Option<&'a AcpiInfo>) -> Option<Self> {
         let acpi = acpi?;
         if !acpi.dma_tables_complete {
             return None;
@@ -33,13 +33,13 @@ impl<'a> Remappers<'a> {
         };
         Some(Self { intel, amd })
     }
-    pub(super) fn into_owned(self) -> Remappers<'static> {
+    pub(crate) fn into_owned(self) -> Remappers<'static> {
         Remappers {
             intel: self.intel.map(|v| Cow::Owned(v.into_owned())),
             amd: self.amd,
         }
     }
-    pub(super) fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         if let Some(registers) = &self.intel {
             if !crate::arch::x86::vtd::all_units_idle(registers, |base| {
                 let mapping = DeviceMapping::new(base, 4096)?;

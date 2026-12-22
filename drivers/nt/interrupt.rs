@@ -43,6 +43,11 @@ fn handler(vector: u8) {
     }
 }
 
+/// Messages the device offers, as far as anyOS serves them
+pub(super) fn available(p: &pci::PciDevice) -> usize {
+    pci_msi::find_msix_cap(p).map_or(0, |cap| usize::from(cap.table_size).min(4))
+}
+
 /// Enable up to four messages. The table stays mapped while the device runs.
 pub(super) fn enable(
     p: &pci::PciDevice,

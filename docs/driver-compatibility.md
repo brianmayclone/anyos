@@ -865,10 +865,10 @@ Requires modern PCI capabilities including on transitional devices. Guest networ
 <a id="driver-net-windows-ndis"></a>
 ### Windows NDIS 6 drivers
 
-Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302. anyOS ships no Windows driver.
+Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L. anyOS ships no Windows driver.
 
-- **Models** `netkvm.sys`
-- **Device IDs** `1AF4:1000`, `1AF4:1041`
+- **Models** `netkvm.sys`, `e1i63x64.sys`
+- **Device IDs** `1AF4:1000`, `1AF4:1041`, `8086:10D3`
 - **Source** [drivers/nt/ndis.rs](../drivers/nt/ndis.rs)
 - **Evidence** [tests/drivers/nt/image.rs](../tests/drivers/nt/image.rs), [tests/drivers/nt/faulty.c](../tests/drivers/nt/faulty.c)
 

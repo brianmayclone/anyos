@@ -127,6 +127,11 @@ pub(super) fn defer(dpc: usize, a: u64, b: u64) -> bool {
     true
 }
 
+/// No deferred call is queued.
+pub(super) fn idle() -> bool {
+    domain().is_none_or(|d| d.calls.lock().is_empty())
+}
+
 /// Wait outside the gate. Above DISPATCH_LEVEL - 1 a driver may hold a spin
 /// lock, so the others have to stay out.
 pub(super) fn outside<T>(f: impl FnOnce() -> T) -> T {
@@ -204,6 +209,20 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         crate::serial_println!("NT driver: jump to {:#x} from {:#x}", *rip, caller);
     }
     crate::serial_println!("NT driver: exception {} (error {:#x}) at {:#x}", vector, error, *rip);
+    // Addresses in driver code on the stack, nearest call first. Some may be
+    // leftovers of earlier calls.
+    let mut shown = 0;
+    for i in 0..256 {
+        let at = *rsp & !7;
+        if (at + i * 8) & !4095 != at & !4095 && i > 64 {
+            break;
+        }
+        let value = unsafe { ((at + i * 8) as *const u64).read_volatile() };
+        if super::memory::in_image(value) && shown < 12 {
+            crate::serial_println!("NT driver:   called from {:#x}", value);
+            shown += 1;
+        }
+    }
     *rip = crashed as *const () as u64;
     // As after a call: the return address slot is misaligned by eight.
     *rsp = ((*rsp - 256) & !15) - 8;

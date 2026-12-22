@@ -152,6 +152,7 @@ struct E1000 {
     tx_errors: u64,
 }
 
+static RETIRED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static E1000_STATE: Spinlock<Option<E1000>> = Spinlock::new(None);
 
 // ──────────────────────────────────────────────
@@ -856,10 +857,37 @@ impl super::NetworkDriver for E1000NetworkDriver {
     fn driver_name(&self) -> &str {
         self.0.driver()
     }
+    fn retire(&mut self) -> bool {
+        let old = E1000_STATE.lock().take();
+        let Some(e) = old else { return false };
+        unsafe {
+            // Interrupts, receiver and transmitter off, then a reset. The
+            // device reads or writes no memory afterwards.
+            mmio_write(e.mmio_base, 0xd8, u32::MAX);
+            mmio_write(e.mmio_base, REG_RCTL, 0);
+            mmio_write(e.mmio_base, REG_TCTL, 0);
+            crate::arch::x86::pit::delay_ms(10);
+            let ctrl = mmio_read(e.mmio_base, REG_CTRL);
+            mmio_write(e.mmio_base, REG_CTRL, ctrl | CTRL_RST);
+            crate::arch::x86::pit::delay_ms(10);
+            mmio_write(e.mmio_base, 0xd8, u32::MAX);
+            mmio_read(e.mmio_base, REG_ICR);
+        }
+        crate::arch::x86::irq::unregister_handler(e.irq, e1000_irq_handler);
+        for page in 0..32 {
+            virtual_mem::unmap_page(VirtAddr::new(E1000_MMIO_VIRT + page * FRAME_SIZE as u64));
+        }
+        RETIRED.store(true, core::sync::atomic::Ordering::Release);
+        true
+    }
 }
 
 /// Probe: return a HAL driver wrapper for the E1000 Ethernet controller.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
+    // Back in service after another driver had the device
+    if RETIRED.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        init(None);
+    }
     if E1000_STATE.lock().as_ref()?.bdf != (pci.bus, pci.device, pci.function) {
         return None;
     }

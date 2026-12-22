@@ -140,6 +140,12 @@ struct SyscallPerCpu {
     scratch_rcx: u64,
     scratch_rdx: u64,
     i386_tls_selector: u16,
+    _gap: [u8; 0x188 - 50],
+    /// Windows drivers read these fields of their processor block through GS:
+    /// the current thread, and two copies of a processor number that stays
+    /// zero, at 0x184 and 0x1a4.
+    nt_thread: u64,
+    _nt: [u8; 0x70],
 }
 
 const _: () = {
@@ -149,6 +155,8 @@ const _: () = {
     assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rcx) == 32);
     assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rdx) == 40);
     assert!(core::mem::offset_of!(SyscallPerCpu, i386_tls_selector) == 48);
+    assert!(core::mem::offset_of!(SyscallPerCpu, nt_thread) == 0x188);
+    assert!(core::mem::size_of::<SyscallPerCpu>() == 0x200);
 };
 
 static mut PERCPU: [SyscallPerCpu; MAX_CPUS] = {
@@ -162,9 +170,19 @@ static mut PERCPU: [SyscallPerCpu; MAX_CPUS] = {
         scratch_rcx: 0,
         scratch_rdx: 0,
         i386_tls_selector: 0,
+        _gap: [0; 0x188 - 50],
+        nt_thread: 0,
+        _nt: [0; 0x70],
     };
     [INIT; MAX_CPUS]
 };
+
+/// Address that Windows drivers see as their current thread on every CPU.
+pub(crate) fn set_nt_thread(address: u64) {
+    for cpu in 0..MAX_CPUS {
+        unsafe { (&raw mut PERCPU[cpu].nt_thread).write_volatile(address) };
+    }
+}
 
 /// Publish only a selector backed by the current CPU's private GDT. The
 /// caller changes that GDT with interrupts disabled on this same CPU.

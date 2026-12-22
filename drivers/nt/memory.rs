@@ -37,14 +37,17 @@ fn map(at: u64, flags: u64) -> Option<*mut u8> {
     Some(p)
 }
 
+/// Windows build that drivers see. WXE reports the same one to programs by
+/// default (`child_nt_build` in the Windows syscalls); keep both equal.
+pub(super) const BUILD: u32 = 19041;
+
 /// Runs before the first process exists. Address spaces copy the top level
 /// of the kernel half once, so both windows have to be present by then.
 pub(super) fn prepare() -> bool {
     let nx = virtual_mem::page_nx_flag();
     let Some(shared) = map(SHARED, nx) else { return false };
     unsafe {
-        // Version of Windows 11 24H2, the generation the drivers target.
-        shared.add(0x260).cast::<u32>().write(26100);
+        shared.add(0x260).cast::<u32>().write(BUILD);
         shared.add(0x26c).cast::<u32>().write(10);
         shared.add(0x270).cast::<u32>().write(0);
     }
@@ -54,7 +57,12 @@ pub(super) fn prepare() -> bool {
     EPOCH.store((unix + 11_644_473_600) * 10_000_000 - now, Ordering::Relaxed);
     unsafe { shared.add(0x04).cast::<u32>().write(0x0fa0_0000) };
     CLOCKS.store(shared, Ordering::Relaxed);
-    map(BASE, nx).is_some()
+    // A readable page stands for the thread object.
+    if map(BASE, nx).is_none() {
+        return false;
+    }
+    crate::arch::x86::syscall_msr::set_nt_thread(BASE);
+    true
 }
 
 /// Driver threads run without the low memory that the kernel sees one to
