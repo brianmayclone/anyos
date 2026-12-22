@@ -269,6 +269,10 @@ pub(super) fn open_stream(size: usize, read_at: &mut ReadAt<'_>, name: &str) -> 
     (stream.len != 0).then_some(stream)
 }
 
+fn opaque_resource(name: &str) -> bool {
+    name.starts_with("Icon.") || name.starts_with("ISSetupFile.")
+}
+
 fn metadata_name(name: &str) -> bool {
     name.starts_with('!') || name == "\u{5}SummaryInformation"
 }
@@ -419,7 +423,7 @@ fn decode_storage(
         };
         // Preserve only existence for opaque installer resources. Payloads
         // are opened separately by name, never from this metadata marker.
-        let data = if metadata && len > 0 && name.starts_with("Icon.") {
+        let data = if metadata && len > 0 && opaque_resource(&name) {
             alloc::vec![1]
         } else {
             data
@@ -432,7 +436,7 @@ fn decode_storage(
         return Some(streams);
     }
     if metadata {
-        streams.retain(|name, _| metadata_name(name) || name.starts_with("Icon."));
+        streams.retain(|name, _| metadata_name(name) || opaque_resource(name));
     }
     normalize_pool(&mut streams)?;
     Some(streams)

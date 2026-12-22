@@ -302,6 +302,8 @@ fn run_early(
     // Product recovery validates the original fresh-install prefix but
     // returns below without issuing any callbacks. A new execution must
     // establish that the product is absent before a Not Installed action.
+    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    super::installshield::validate(db, &pool).ok_or(BAD_PACKAGE)?;
     let actions = super::schedule::early_for(db, |code| {
         Some(!install || cached(drive, code).ok()?.is_none())
     })

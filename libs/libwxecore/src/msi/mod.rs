@@ -7,6 +7,7 @@ mod compound;
 mod deferred;
 mod duplicate;
 mod folders;
+mod installshield;
 mod metadata;
 mod native_image;
 mod options;
@@ -680,6 +681,7 @@ fn plan_with<T: Content>(
         if !value.is_empty()
             && key.starts_with('!')
             && !(key == native_image::TABLE && options.empty_native_schedule)
+            && !(options.immediate && installshield::table(key))
             && !(key == "!SelfReg" && options.registry && options.deferred)
             && !(key == "!Binary" && (options.immediate || options.deferred))
             && !matches!(
@@ -732,6 +734,7 @@ fn plan_with<T: Content>(
     }
     let pool = strings(db)?;
     metadata::validate(db, &pool)?;
+    installshield::validate(db, &pool)?;
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
     let props = db.get("!Property")?;
     if props.len() % 4 != 0 {
