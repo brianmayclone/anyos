@@ -37,6 +37,13 @@ impl<T: Copy> Queue<T> {
         self.len
     }
 
+    /// Keyboard events precede pointer events in a batch. Keep room for
+    /// queued pointer input, but always leave at least half for typing.
+    /// Single-event callers keep the existing keyboard-first semantics.
+    pub(crate) fn keyboard_budget(&self, max: usize) -> usize {
+        max - self.len().min(max / 2)
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.len == 0
     }

@@ -158,3 +158,47 @@ fn backwards_clock_does_not_invent_delay() {
         })
     );
 }
+
+#[test]
+fn keyboard_flood_cannot_exclude_queued_pointer_events() {
+    let mut q = Queue::new();
+    assert_eq!(q.keyboard_budget(256), 256);
+    q.push_back(0);
+    assert_eq!(q.keyboard_budget(0), 0);
+    assert_eq!(q.keyboard_budget(1), 1);
+    assert_eq!(q.keyboard_budget(256), 255);
+    for n in 1..256 {
+        q.push_back(n);
+    }
+    let mut next = 0;
+    for limit in [2, 3, 5, 64, 256, 256] {
+        let keys = q.keyboard_budget(limit);
+        assert!(keys >= limit.div_ceil(2));
+        let pointers = limit - keys;
+        assert_eq!(pointers, (limit / 2).min(q.len()));
+        for _ in 0..pointers {
+            assert_eq!(q.pop_front(), Some(next));
+            next += 1;
+        }
+    }
+    assert!(q.is_empty());
+    assert_eq!(q.keyboard_budget(64), 64);
+}
+
+#[test]
+fn unused_keyboard_slots_remain_available_to_pointer_events() {
+    let mut q = Queue::new();
+    for n in 1..=8 {
+        q.push_back(n);
+    }
+    for keys in [1, 0] {
+        let limit = 5;
+        let key_count = q.keyboard_budget(limit).min(keys);
+        for _ in key_count..limit {
+            if q.pop_front().is_none() {
+                break;
+            }
+        }
+        assert_eq!(q.len(), if keys == 1 { 4 } else { 0 });
+    }
+}

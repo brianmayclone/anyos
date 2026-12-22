@@ -927,8 +927,45 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
     let mut events = [[0u32; 5]; 256];
     let mut count = 0usize;
 
+    // Poll absolute mouse position from hypervisor (VMMDev or SVGA cursor bypass).
+    // Do this before draining PS/2 events so absolute position is always fresh.
+    //
+    // Skip on multi-monitor: both sources report coordinates scoped to the
+    // primary scanout's framebuffer dimensions — there's no per-output
+    // tagging, so on a multi-head setup the cursor would get warped onto
+    // primary-relative positions every poll, fighting against the PS/2
+    // relative path that correctly traverses the virtual desktop. Same
+    // rationale as vmmouse::force_disable() in sys_register_compositor.
+    let multi_monitor = crate::drivers::gpu::with_gpu(|g| g.display_count()).unwrap_or(1) > 1;
+    if !multi_monitor {
+        if crate::drivers::vmmdev::is_available() {
+            if let Some((x, y, _btns)) = crate::drivers::vmmdev::poll_mouse() {
+                // Position-only: button state comes from IRQ-driven inject_absolute
+                crate::drivers::input::mouse::inject_position(x, y);
+            }
+        }
+        // VMware SVGA FIFO cursor bypass: host writes cursor pos to FIFO memory
+        if let Some((x, y)) = crate::drivers::gpu::vmware_svga::poll_cursor() {
+            // Position-only: button state comes from IRQ-driven inject_absolute
+            crate::drivers::input::mouse::inject_position(x, y);
+        }
+    }
+
+    // Snapshot once after polling absolute devices. Never hold the mouse
+    // lock while draining the keyboard. Any unused keyboard slots are
+    // available to the mouse in this same batch.
+    let (delay, keyboard_budget, first) = {
+        let mut mouse = crate::drivers::input::mouse::MOUSE_BUFFER.lock();
+        let delay = mouse.poll();
+        let budget = mouse.keyboard_budget(max);
+        // Only dequeue early when the batch guarantees a slot. Retain the
+        // single-lock idle path and preserve keyboard-first output order.
+        let first = if max >= 2 { mouse.pop_front() } else { None };
+        (delay, budget, first)
+    };
+
     // Drain keyboard events
-    while count < max {
+    while count < keyboard_budget {
         match crate::drivers::input::keyboard::read_event() {
             Some(key_evt) => {
                 let event_type: u32 = if key_evt.pressed { 1 } else { 2 };
@@ -965,40 +1002,13 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
         }
     }
 
-    // Poll absolute mouse position from hypervisor (VMMDev or SVGA cursor bypass).
-    // Do this before draining PS/2 events so absolute position is always fresh.
-    //
-    // Skip on multi-monitor: both sources report coordinates scoped to the
-    // primary scanout's framebuffer dimensions — there's no per-output
-    // tagging, so on a multi-head setup the cursor would get warped onto
-    // primary-relative positions every poll, fighting against the PS/2
-    // relative path that correctly traverses the virtual desktop. Same
-    // rationale as vmmouse::force_disable() in sys_register_compositor.
-    let multi_monitor = crate::drivers::gpu::with_gpu(|g| g.display_count()).unwrap_or(1) > 1;
-    if !multi_monitor {
-        if crate::drivers::vmmdev::is_available() {
-            if let Some((x, y, _btns)) = crate::drivers::vmmdev::poll_mouse() {
-                // Position-only: button state comes from IRQ-driven inject_absolute
-                crate::drivers::input::mouse::inject_position(x, y);
-            }
-        }
-        // VMware SVGA FIFO cursor bypass: host writes cursor pos to FIFO memory
-        if let Some((x, y)) = crate::drivers::gpu::vmware_svga::poll_cursor() {
-            // Position-only: button state comes from IRQ-driven inject_absolute
-            crate::drivers::input::mouse::inject_position(x, y);
-        }
-    }
-
-    // Sample the oldest queued event before the first dequeue. Even a batch
-    // filled entirely by keyboard events counts as a compositor poll.
-    let (delay, first) = {
-        let mut mouse = crate::drivers::input::mouse::MOUSE_BUFFER.lock();
-        let delay = mouse.poll();
-        (delay, if count < max { mouse.pop_front() } else { None })
-    };
     let mouse_start = count;
     while count < max {
-        let next = if count == mouse_start { first } else { crate::drivers::input::mouse::read_event() };
+        let next = if max >= 2 && count == mouse_start {
+            first
+        } else {
+            crate::drivers::input::mouse::read_event()
+        };
         match next {
             Some(mouse_evt) => {
                 use crate::drivers::input::mouse::MouseEventType;
