@@ -976,9 +976,6 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, void **out), s, a, b, c, out)
 #define FOUR(name, counter) COUNT_MISSING(name, counter, absent4, \
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out), s, a, b, c, d, out)
-ONE(no_rect, GS_GEOMETRY_RECT)
-ONE(no_round, GS_GEOMETRY_ROUNDED)
-ONE(no_ellipse, GS_GEOMETRY_ELLIPSE)
 THREE(no_stroke, GS_STROKE)
 THREE(no_bitmap_brush, GS_BRUSH_BITMAP)
 THREE(no_image_brush, GS_BRUSH_IMAGE)
@@ -990,9 +987,6 @@ ONE(no_color_source, GS_COLOR_CONTEXT)
 THREE(no_color_space, GS_COLOR_CONTEXT)
 ONE(no_subproperties, GS_SUBPROPERTIES)
 ONE(no_gdi_metafile, GS_METAFILE)
-THREE(no_group, GS_GEOMETRY)
-COUNT_MISSING(no_transformed_shape, GS_GEOMETRY, absent2,
-    (void *s, uintptr_t a, uintptr_t b, void **out), s, a, b, out)
 #undef ONE
 #undef THREE
 #undef FOUR
@@ -1090,8 +1084,7 @@ static const void *const device_methods[] = {
 static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
-    MISSING(no_rect, absent1), MISSING(no_round, absent1), MISSING(no_ellipse, absent1),
-    MISSING(no_group, absent3), MISSING(no_transformed_shape, absent2), path_create, MISSING(no_stroke, absent3), create_state,
+    shape_box, shape_rounded, shape_ellipse, shape_group, shape_transformed, path_create, MISSING(no_stroke, absent3), create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
     create_device, MISSING(no_stroke, absent3), path_create, create_state1, MISSING(no_gdi_metafile, absent1),

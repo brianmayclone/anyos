@@ -474,3 +474,14 @@ callback was still queued. One `SetThreadpoolWait` serves one callback.
 for generated code. Loaded modules take precedence in the lookup.
 
 `tests/compat/build-pe-kernel64.sh OUT.exe` builds the test, exit code 0.
+
+## Direct2D geometries (PE32+)
+
+Paths, rectangles, rounded rectangles, ellipses, groups and transformed
+geometries share one representation: flattened edges with a fill mode
+(`libs/libwxecore/d2d_path.h`, `d2d_geometry.h`). `AddArc` accepts rotated
+ellipses and scales radii that are too small. Bounds, widened bounds, hit
+tests, length, point at length, `Simplify` and `Stream` work on these edges.
+`Simplify` reports lines only. `CompareWithGeometry`, `CombineWithGeometry`,
+`Outline`, `Tessellate`, `ComputeArea`, `Widen` and stroke styles still
+return an error. The runtime test (`build-pe.sh`) covers the geometries.

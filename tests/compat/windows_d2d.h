@@ -18,6 +18,7 @@ typedef struct { unsigned width, height; } D2Size;
 #include "windows_d3d11.h"
 #include "windows_d3d10.h"
 #include "windows_swap.h"
+#include "windows_d2d_geometry.h"
 
 // Paint the green background used by the 3 x 3 readback assertions below.
 // The realization alone keeps the closed path alive after its caller lets go.
@@ -599,6 +600,8 @@ int test_d2d(int visible) {
     if (make(1, factory1, NULL, &other_factory) ||
         !test_factory_registration(f, other_factory) || D2_DROP(other_factory)) return 192;
     if (!test_factory_device(f)) return 191;
+    int geometry = test_geometries(f);
+    if (geometry) return 2500 + geometry;
     int surface_status = test_dxgi_surface(f);
     if (surface_status) return surface_status;
 
