@@ -7,6 +7,12 @@ typedef uint32_t U;
 typedef uint16_t W;
 typedef struct Stream Stream;
 typedef struct Storage Storage;
+typedef struct {
+    W *name;
+    U type;
+    uint64_t size;
+    U times[6], mode, locks, clsid[4], state, reserved;
+} Stat;
 struct Stream {
     const struct {
         void *query, *add;
@@ -14,7 +20,10 @@ struct Stream {
         U (__stdcall *read)(Stream *, void *, U, U *);
         U (__stdcall *write)(Stream *, const void *, U, U *);
         U (__stdcall *seek)(Stream *, int64_t, U, uint64_t *);
-        void *set_size, *copy_to, *commit, *revert, *lock, *unlock, *stat;
+        U (__stdcall *set_size)(Stream *, uint64_t);
+        U (__stdcall *copy_to)(Stream *, Stream *, uint64_t, uint64_t *, uint64_t *);
+        void *commit, *revert, *lock, *unlock;
+        U (__stdcall *stat)(Stream *, Stat *, U);
         U (__stdcall *clone)(Stream *, Stream **);
     } *v;
 };
@@ -23,7 +32,8 @@ struct Storage {
         void *query, *add;
         U (__stdcall *release)(Storage *);
         U (__stdcall *create)(Storage *, const W *, U, U, U, Stream **);
-        void *open, *create_storage, *open_storage, *copy, *move;
+        U (__stdcall *open)(Storage *, const W *, void *, U, U, Stream **);
+        void *create_storage, *open_storage, *copy, *move;
         U (__stdcall *commit)(Storage *, U);
     } *v;
 };
@@ -77,6 +87,45 @@ static void check_stream(Storage *file, const W *name, U size, U base) {
     s->v->release(s);
 }
 
+static void check_open(Storage *file) {
+    Stream *s = NULL, *clone = NULL, *bad = (Stream *)1;
+    if (file->v->open(file, L"Missing", NULL, 0x10, 0, &bad) != 0x80030002 || bad)
+        ExitProcess(60);
+    if (file->v->open(file, L"sMaLl", NULL, 0x10, 0, &s) || !s) ExitProcess(61);
+    U done = 1;
+    uint8_t bytes[2] = {0};
+    if (s->v->write(s, "!", 1, &done) != 0x80030005 || done ||
+        s->v->set_size(s, 1) != 0x80030005) ExitProcess(62);
+    if (s->v->read(s, bytes, 2, &done) || done != 2 || bytes[0] != 20 || bytes[1] != 27)
+        ExitProcess(63);
+    if (s->v->clone(s, &clone) || !clone) ExitProcess(64);
+    Stat info;
+    if (clone->v->stat(clone, &info, 1) || info.mode != 0x10) ExitProcess(72);
+    uint64_t written = 1;
+    if (clone->v->seek(clone, 0, 0, NULL) ||
+        s->v->copy_to(s, clone, 2, NULL, &written) != 0x80030005 || written) ExitProcess(73);
+    if (clone->v->read(clone, bytes, 2, &done) || done != 2 ||
+        bytes[0] != 20 || bytes[1] != 27) ExitProcess(74);
+    s->v->release(s);
+    if (clone->v->write(clone, "!", 1, &done) != 0x80030005 || done) ExitProcess(65);
+    bad = (Stream *)1;
+    if (file->v->open(file, L"SMALL", NULL, 0x12, 0, &bad) != 0x80030005 || bad)
+        ExitProcess(66);
+    clone->v->release(clone);
+    if (file->v->open(file, L"Small", NULL, 0x12, 0, &s) || !s) ExitProcess(67);
+    if (s->v->stat(s, &info, 1) || info.mode != 0x12) ExitProcess(75);
+    if (s->v->write(s, "!", 1, &done) || done != 1) ExitProcess(68);
+    s->v->release(s);
+    if (file->v->open(file, L"small", NULL, 0x12, 0, &s) || !s) ExitProcess(69);
+    if (s->v->read(s, bytes, 2, &done) || done != 2 || bytes[0] != '!' || bytes[1] != 27)
+        ExitProcess(70);
+    // Restore the original pattern for the independent CFB checks.
+    bytes[0] = 20;
+    if (s->v->seek(s, 0, 0, NULL) || s->v->write(s, bytes, 1, &done) || done != 1)
+        ExitProcess(71);
+    s->v->release(s);
+}
+
 static void check_file(void) {
     static const uint8_t signature[8] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
     U h = CreateFileW(path, 0x80000000u, 0, NULL, 3, 0, 0);
@@ -103,6 +152,7 @@ void mainCRTStartup(void) {
     // Both cursors are gone, so STGM_CREATE must now replace the stream.
     check_stream(file, L"Small", 73, 20);
     check_stream(file, L"Large", 4608, 30);
+    check_open(file);
     bad = (Stream *)1;
     if (file->v->create(file, L"small", 0x12, 0, 0, &bad) != 0x80030050 || bad)
         ExitProcess(14);

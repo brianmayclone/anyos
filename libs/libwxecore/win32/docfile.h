@@ -81,13 +81,13 @@ static u32 __stdcall cursor_release(Stream *s) {
 static u32 __stdcall cursor_commit(Stream *s, u32 flags) {
     return doc_commit(((DocCursor *)s)->doc, flags);
 }
-static u32 doc_cursor(Doc *d, Stream *base, Stream **out) {
+static u32 doc_cursor(Doc *d, Stream *base, const Methods *ops, Stream **out) {
     DocCursor *c = allocate(sizeof *c);
     if (!c) return NO_MEMORY;
     Block *b = base->block;
     lock(b);
     ++b->streams;
-    c->stream = (Stream){&cursor_methods, b, base->cursor, 1};
+    c->stream = (Stream){ops, b, base->cursor, 1};
     unlock(b);
     c->doc = d;
     doc_add(d);
@@ -97,11 +97,31 @@ static u32 doc_cursor(Doc *d, Stream *base, Stream **out) {
 static u32 __stdcall cursor_clone(Stream *s, Stream **out) {
     if (!out) return BAD_POINTER;
     *out = NULL;
-    return doc_cursor(((DocCursor *)s)->doc, s, out);
+    return doc_cursor(((DocCursor *)s)->doc, s, s->methods, out);
 }
+static u32 __stdcall cursor_stat(Stream *s, Stat *out, u32 flags) {
+    u32 hr = stat_stream(s, out, flags);
+    if (!hr) out->mode = s->methods == &cursor_methods ? 0x12 : 0x10;
+    return hr;
+}
+static u32 __stdcall readonly_write(Stream *s, const void *p, u32 n, u32 *done) {
+    (void)s; (void)p; (void)n;
+    if (done) *done = 0;
+    return 0x80030005;
+}
+static u32 __stdcall readonly_resize(Stream *s, U64 n) {
+    (void)s; (void)n;
+    return 0x80030005;
+}
+// A distinct table also keeps read-only destinations out of CopyTo's
+// same-block fast path, which writes directly to the shared byte buffer.
+static const Methods readonly_cursor = {
+    query, add, cursor_release, read_stream, readonly_write, seek, readonly_resize, copy_to,
+    cursor_commit, revert, unsupported_region, unsupported_region, cursor_stat, cursor_clone
+};
 static const Methods cursor_methods = {
     query, add, cursor_release, read_stream, write_stream, seek, set_size, copy_to,
-    cursor_commit, revert, unsupported_region, unsupported_region, stat_stream, cursor_clone
+    cursor_commit, revert, unsupported_region, unsupported_region, cursor_stat, cursor_clone
 };
 
 static int same_name(const u16 *a, const u16 *b) {
@@ -109,16 +129,42 @@ static int same_name(const u16 *a, const u16 *b) {
         if (wxe_uppercase(*a) != wxe_uppercase(*b)) return 0;
     return *a == *b;
 }
+static u32 doc_name_length(const u16 *name) {
+    if (!name) return 0;
+    u32 len = 0;
+    while (name[len]) {
+        u16 ch = name[len++];
+        if (len > 31 || ch == '/' || ch == 92 || ch == ':' || ch == '!') return 0;
+    }
+    return len;
+}
+static u32 __stdcall doc_open(Doc *d, const u16 *name, void *reserved, u32 mode, u32 r2, Stream **out) {
+    if (!out) return BAD_POINTER;
+    *out = NULL;
+    if (reserved || r2) return 0x80030057;
+    if (!doc_name_length(name)) return 0x800300fc;
+    if (mode != 0x10 && mode != 0x12) return 0x800300ff;
+    doc_lock(d);
+    u32 hr = 0x80030002;
+    for (u32 i = 0; i < d->count; ++i) {
+        if (!same_name(name, d->items[i].name)) continue;
+        Stream *base = d->streams[i];
+        lock(base->block);
+        int busy = base->block->streams > 1;
+        unlock(base->block);
+        hr = busy ? 0x80030005 : doc_cursor(d, base,
+            mode == 0x10 ? &readonly_cursor : &cursor_methods, out);
+        break;
+    }
+    doc_unlock(d);
+    return hr;
+}
 static u32 __stdcall doc_create(Doc *d, const u16 *name, u32 mode, u32 r1, u32 r2, Stream **out) {
     if (!out) return BAD_POINTER;
     *out = NULL;
     if (r1 || r2) return 0x80030057;
-    if (!name || !*name) return 0x800300fc;
-    u32 len = 0;
-    while (name[len]) {
-        u16 ch = name[len++];
-        if (len > 31 || ch == '/' || ch == 92 || ch == ':' || ch == '!') return 0x800300fc;
-    }
+    u32 len = doc_name_length(name);
+    if (!len) return 0x800300fc;
     if ((mode & ~0x1000u) != 0x12) return 0x800300ff;
     doc_lock(d);
     u32 i = 0;
@@ -135,7 +181,7 @@ static u32 __stdcall doc_create(Doc *d, const u16 *name, u32 mode, u32 r1, u32 r
     if (!hr) {
         Stream *base = NULL;
         hr = CreateStreamOnHGlobal(NULL, 1, &base);
-        if (!hr) hr = doc_cursor(d, base, out);
+        if (!hr) hr = doc_cursor(d, base, &cursor_methods, out);
         if (!hr) {
             if (i < d->count) release(d->streams[i]);
             else ++d->count;
@@ -164,7 +210,7 @@ static u32 __stdcall doc_no7(Doc *d, u32 a, u32 b, u32 c, u32 e, u32 f, void **o
     (void)f; return doc_no6(d, a, b, c, e, out);
 }
 static void *const doc_methods[] = {
-    doc_query, doc_add, doc_release, doc_create, doc_no6, doc_no6, doc_no7,
+    doc_query, doc_add, doc_release, doc_create, doc_open, doc_no6, doc_no7,
     doc_no5, doc_no5, doc_commit, doc_no1, doc_no5, doc_no2, doc_no3,
     doc_no5, doc_no2, doc_no3, doc_no3
 };
