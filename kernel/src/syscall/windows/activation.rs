@@ -290,6 +290,12 @@ impl Broker {
                         _ => 0,
                     }
                 }
+                // The registering STA can use its own factory directly. Consume
+                // a single-use ticket under the same lock as external claims.
+                19 if s.phase == Phase::Published && matches!(s.key, Key::Class(_)) => {
+                    self.slots.swap_remove(i);
+                    return 0;
+                }
                 4 if s.phase == Phase::Creating => {
                     s.phase = Phase::Ready(if hr == PENDING { 0x80004005 } else { hr });
                     return 0;
@@ -442,6 +448,31 @@ mod tests {
         assert_eq!(b.command(SERVER, 5, k, 0), 0);
         assert!(b.slots.is_empty());
     }
+    #[test]
+    fn owner_claim_competes_with_external_single_use_claims() {
+        let mut b = Broker::new();
+        let k = b.publish(SERVER, CLASS);
+        for peer in [CLIENT, Peer { tid: 99, ..SERVER }, Peer { uid: 8, ..SERVER }] {
+            assert_eq!(b.command(peer, 19, k, 0), OFFLINE);
+        }
+        assert_eq!(b.command(SERVER, 19, k, 0), 0);
+        assert_eq!(b.command(SERVER, 19, k, 0), OFFLINE);
+        assert_eq!(b.request(CLIENT, CLASS), UNREGISTERED);
+        assert!(b.slots.is_empty());
+
+        let k = b.publish(SERVER, CLASS);
+        assert_eq!(b.request(CLIENT, CLASS), k);
+        assert_eq!(b.command(SERVER, 19, k, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 8, k, 0), 0);
+        assert_eq!(b.command(SERVER, 19, k, 0), OFFLINE);
+        assert_eq!(b.command(SERVER, 3, k, 0), 1);
+        assert_eq!(b.command(SERVER, 4, k, 0), 0);
+        assert_eq!(b.command(CLIENT, 6, k, 0), 0);
+        let factory = b.insert(SERVER, Key::Factory(CLASS), None);
+        assert_eq!(b.command(SERVER, 19, factory, 0), OFFLINE);
+        assert_ne!(b.request(CLIENT, CLASS), UNREGISTERED);
+    }
+
     #[test]
     fn process_exit_invalidates_pending_calls() {
         let mut b = Broker::new();

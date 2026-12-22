@@ -164,7 +164,17 @@ static void pump(void) {
 }
 static U run(void) {
     owner = GetCurrentThreadId();
+    // Before publishing the test registry data, activate from the registering
+    // STA. A direct factory call needs no type library or message pump.
     U cookie = 0;
+    if (CoRegisterClassObject(cls, &server, CONTEXT, MODE, &cookie) || !cookie) return 50;
+    Obj *p = NULL;
+    if (CoCreateInstance(cls, NULL, 1, typed, &p) != 0x80040154 || p) return 51;
+    U local = check_activations();
+    if (local) return local;
+    if (creates != COUNT || reads != COUNT || instance.refs != 1) return 52;
+    if (CoRevokeClassObject(cookie) || server.refs != 1) return 53;
+    creates = reads = cookie = 0;
     if (CoRegisterClassObject(cls, &server, CONTEXT, MODE, &cookie) || !cookie) return 40;
     static W line[] = PATH L" /client";
     static U startup[17] = {68};

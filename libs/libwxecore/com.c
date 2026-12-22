@@ -417,6 +417,7 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
             return ticket ? ticket : NOT_IMPL;
         }
         r->ticket = ticket;
+        r->id = *id;
         r->local = mode == MULTIPLEUSE ? 2 : 1;
         r->apartment = apt;
         r->owner = owner;
@@ -563,6 +564,45 @@ uint32_t WIN(CoRegisterActivationFilter, 4) CoRegisterActivationFilter(Activatio
     return installed == filter ? 0 : 0x800401f1u; // CO_E_ALREADYINITIALIZED
 }
 
+#ifdef _M_IX86
+// A local server may itself be the client. Never hand a raw factory to
+// another apartment. Keep the cookie revocable after a single-use claim.
+static u32 local_class(const Guid *id, const Guid *iid, void **out, u32 apt, u32 owner) {
+    Registration *match = NULL;
+    enter();
+    for (Registration *r = classes; r != classes + MAX_CLASSES; ++r) {
+        if (r->local && r->cookie && r->ticket && r->apartment == apt &&
+            r->owner == owner && equal_id(&r->id, id) && (!match || r->cookie > match->cookie))
+            match = r;
+    }
+    if (match) ++match->readers;
+    leave();
+    if (!match) return registered_class(id, iid, out);
+
+    // Serialize with the broker before calling arbitrary application code.
+    // A competing external activation may already own this ticket.
+    u32 hr = 0;
+    if (match->local == 1) {
+        if (local_call(19, match->ticket, 0)) {
+            hr = CLASS_NOT_REG;
+        } else {
+            enter();
+            match->ticket = 0;
+            __atomic_sub_fetch(&local_count, 1, __ATOMIC_RELAXED);
+            leave();
+        }
+    }
+    Object *object = match->object;
+    if (!hr) hr = object->vt->query(object, iid, out);
+    enter();
+    --match->readers;
+    object = detach(match);
+    leave();
+    if (object) object->vt->release(object);
+    return hr;
+}
+#endif
+
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -598,7 +638,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     }
 #ifdef _M_IX86
     if (context == LOCAL_SERVER || context == (LOCAL_SERVER | 0x10))
-        return registered_class(id, iid, out);
+        return local_class(id, iid, out, apt, owner);
 #endif
     Registration *match = NULL;
     hr = CLASS_NOT_REG;
@@ -651,7 +691,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     // Try a same-user factory, then a registered local service via SCM.
     if (!match && hr == (uint32_t)CLASS_NOT_REG && (context & LOCAL_SERVER) &&
         !(context & ~0x17u))
-        return registered_class(id, iid, out);
+        return local_class(id, iid, out, apt, owner);
 #endif
     if (!match)
         return hr;
