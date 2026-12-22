@@ -8,13 +8,14 @@ mod amd_platform;
 mod designware;
 mod event;
 mod lpss;
+mod window;
 pub(crate) mod gpio;
 use super::pointer::{precision, Kind, Pointer};
 use crate::arch::x86::{ioapic, pad_aml, pit};
 use crate::drivers::{hal, nt::spb, pci, pci_msi};
 use crate::sync::spinlock::Spinlock;
 use crate::arch::x86::pad_host::DeviceMapping;
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // Diagnostic only. The boot hint never authorizes mapping or PCI writes.
@@ -196,28 +197,26 @@ impl designware::Registers for Controller {
     }
 }
 
-// Only reuse an existing UEFI assignment. Reject a page now claimed by
-// another BAR or forwarded to a child bus. Never resize active devices.
-fn conflicts(address: u64) -> bool {
-    pci::devices().iter().any(|d| {
+/// Start addresses of all memory registers and bridge windows
+fn used_addresses() -> Vec<u64> {
+    let mut used = Vec::new();
+    for d in pci::devices() {
         let read = |off| pci::pci_config_read32(d.bus, d.device, d.function, off);
         let count = match d.header_type & 127 {
             0 => 6,
             1 => {
-                if d.bus == 0 && read(4) & 2 != 0 {
-                    for off in [0x20, 0x24] {
-                        let window = read(off);
-                        let wide = off == 0x24 && window & 1 != 0;
-                        let base = u64::from(window & 0xfff0) << 16
-                            | if wide { u64::from(read(0x28)) << 32 } else { 0 };
-                        let end = u64::from(window | 0xfffff)
-                            | if wide { u64::from(read(0x2c)) << 32 } else { 0 };
-                        if (base..=end).contains(&address) { return true; }
-                    }
+                for off in [0x20, 0x24] {
+                    let window = read(off);
+                    let wide = off == 0x24 && window & 1 != 0;
+                    let base = u64::from(window & 0xfff0) << 16
+                        | if wide { u64::from(read(0x28)) << 32 } else { 0 };
+                    let end = u64::from(window | 0xfffff)
+                        | if wide { u64::from(read(0x2c)) << 32 } else { 0 };
+                    if base != 0 && base < end { used.push(base); }
                 }
                 2
             }
-            _ => return false,
+            _ => continue,
         };
         let mut i = 0;
         while i < count {
@@ -229,81 +228,100 @@ fn conflicts(address: u64) -> bool {
                 base |= u64::from(read(0x10 + 4 * i)) << 32;
                 i += 1;
             }
-            if base & !4095 == address { return true; }
+            if base != 0 { used.push(base); }
         }
-        false
-    })
+    }
+    used
 }
 
-fn controller(p: &pci::PciDevice, hz: u32) -> Option<Controller> {
-    if !designware::intel_i2c(p.vendor_id, p.device_id) {
+/// Firmware may leave the controller without an address and expect the
+/// system to choose one. Try places that nothing else can occupy.
+fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
+    let mut used = used_addresses();
+    used.extend(crate::arch::x86::pad_host::ecam_base());
+    // Intel host bridge: end of memory below (TOLUD) and above 4 GiB (TOUUD)
+    let host = |off| pci::pci_config_read32(0, 0, 0, off);
+    if host(0) as u16 != 0x8086 {
         return None;
     }
-    if (p.device_id, p.device, p.function) == (0x51e8, 0x15, 0)
-        && crate::boot::PROBE_PS2.load(Ordering::Relaxed)
-    {
-        let before = match FIRMWARE_BAR.load(Ordering::Relaxed) {
-            1 => "unassigned",
-            2 => "nonzero",
-            _ => "unknown",
+    let high = u64::from(host(0xac)) << 32 | u64::from(host(0xa8));
+    match FIRMWARE_BAR.load(Ordering::Relaxed) {
+        0 => {}
+        state => crate::serial_verbose_println!("LPSS BAR0 before UEFI exit={}",
+            if state == 1 { "unassigned" } else { "nonzero" }),
+    }
+    // What the firmware had used itself comes first, if it was recorded.
+    let earlier = crate::boot_info::lpss_bar()
+        .filter(|a| id == 0x51e8_8086 && cfg.slot == 0x15 && !used.iter().any(|u| u & !4095 == *a));
+    let free = window::candidates(used.iter().copied(), host(0xbc), high);
+    for address in earlier.into_iter().chain(free.into_iter().flatten()) {
+        let Some(mapping) = DeviceMapping::new(address, 4096) else {
+            crate::serial_verbose_println!("I2C-HID: {:#x} is not free", address);
+            continue;
         };
-        crate::serial_verbose_println!("LPSS BAR0 before UEFI exit={}", before);
+        let lease = match lpss::Lease::restore(cfg, id, address) {
+            Ok(lease) => lease,
+            Err(error) => {
+                crate::serial_verbose_println!("I2C-HID: address {:#x} refused {:?}", address, error);
+                continue;
+            }
+        };
+        let mut controller = Controller(mapping, Some(lease), None);
+        match wake_core(&mut controller) {
+            Ok(()) => {
+                crate::serial_verbose_println!("I2C-HID: assigned address {:#x}", address);
+                return Some(controller);
+            }
+            Err(reason) => {
+                crate::serial_verbose_println!("I2C-HID: no answer at {:#x}: {}", address, reason);
+            }
+        }
+    }
+    None
+}
+
+/// Release a core that is still in reset, and see whether it answers.
+fn wake_core(controller: &mut Controller) -> Result<(), &'static str> {
+    use designware::Registers;
+    if controller.read(0x204) == 0 {
+        controller.2 = Some(designware::start_lpss(controller)?);
+    }
+    if controller.read(0xfc) == 0x4457_0140 { Ok(()) } else { Err("wrong device type") }
+}
+
+fn controller(p: &pci::PciDevice) -> Option<Controller> {
+    if !designware::intel_i2c(p.vendor_id, p.device_id) {
+        return None;
     }
     let cfg = PciConfig { slot: p.device, function: p.function };
     crate::serial_verbose_println!("I2C-HID: LPSS {:04x} command={:04x} BAR={:08x}/{:08x}",
         p.device_id, pci::pci_config_read16(0, p.device, p.function, 4), p.bars[0], p.bars[1]);
     let id = u32::from(p.vendor_id) | (u32::from(p.device_id) << 16);
-    let restore = (p.bus, p.device, p.function, id) == (0, 0x15, 0, 0x51e8_8086)
-        && p.bars[..2] == [4, 0] && crate::boot::PROBE_PS2.load(Ordering::Relaxed);
-    let address = match lpss::checked_bar(&cfg, id, &p.bars) {
-        Err(lpss::AccessError::Bar) if restore => {
-            let Some(address) = crate::boot_info::lpss_bar() else {
-                crate::serial_verbose_println!("I2C-HID: missing validated UEFI BAR");
-                return None;
-            };
-            if conflicts(address) {
-                crate::serial_verbose_println!("I2C-HID: UEFI BAR conflict {:#x}", address);
-                return None;
-            }
-            address
-        }
-        Ok(address) => address,
-        Err(error) => {
-            crate::serial_verbose_println!("I2C-HID: LPSS PCI validation {:?} BAR0={:#x}/{:#x}",
-                error, p.bars[0], p.bars[1]);
-            return None;
-        }
-    };
-    let Some(mapping) = DeviceMapping::new(address, 4096) else {
-        crate::serial_verbose_println!("I2C-HID: LPSS BAR mapping denied {:#x}", address);
-        return None;
-    };
-    let result = if restore {
-        lpss::Lease::restore(cfg, address)
+    let mut controller = if p.bars[..2] == [4, 0] {
+        assign(cfg, id)?
     } else {
-        lpss::Lease::acquire(cfg, id, &p.bars)
-    };
-    let lease = match result {
-        Ok(lease) => lease,
-        Err(error) => {
-            crate::serial_verbose_println!("I2C-HID: LPSS PCI access failed {:?}", error);
-            return None;
-        }
-    };
-    crate::serial_verbose_println!("I2C-HID: LPSS PCI access enabled {:#x}", address);
-    let mut controller = Controller(mapping, Some(lease), None);
-    if restore && hz == 400_000 && controller.read(0x204) == 0 {
-        let caps = controller.read(0x2fc);
-        let state = match designware::start_lpss(&mut controller) {
-            Ok(state) => state,
-            Err(reason) => {
-                crate::serial_verbose_println!("I2C-HID: {} caps={:08x}", reason, caps);
+        let address = match lpss::checked_bar(&cfg, id, &p.bars) {
+            Ok(address) => address,
+            Err(error) => {
+                crate::serial_verbose_println!("I2C-HID: LPSS PCI validation {:?} BAR0={:#x}/{:#x}",
+                    error, p.bars[0], p.bars[1]);
                 return None;
             }
         };
-        controller.2 = Some(state);
-        crate::serial_verbose_println!("I2C-HID: LPSS reset released caps={:08x}", caps);
-    }
+        let Some(mapping) = DeviceMapping::new(address, 4096) else {
+            crate::serial_verbose_println!("I2C-HID: LPSS BAR mapping denied {:#x}", address);
+            return None;
+        };
+        let lease = match lpss::Lease::acquire(cfg, id, &p.bars) {
+            Ok(lease) => lease,
+            Err(error) => {
+                crate::serial_verbose_println!("I2C-HID: LPSS PCI access failed {:?}", error);
+                return None;
+            }
+        };
+        crate::serial_verbose_println!("I2C-HID: LPSS PCI access enabled {:#x}", address);
+        Controller(mapping, Some(lease), None)
+    };
     let dw = &mut controller;
     use designware::Registers;
     let (ty, en, status, dma, high, low, reset) = (dw.read(0xfc), dw.read(0x6c),
@@ -479,7 +497,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
             crate::serial_verbose_println!("I2C-HID: LPSS controller no longer unclaimed");
             return None;
         };
-        let bus = controller(&pci, t.hz)?;
+        let bus = controller(&pci)?;
         (Some(pci), Some(bus))
     };
     if let Some(bus) = bus.as_mut() {

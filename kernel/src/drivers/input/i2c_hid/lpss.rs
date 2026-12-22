@@ -72,7 +72,8 @@ pub(super) struct Lease<C: Config> {
     cfg: C,
     command: u16,
     changed_command: bool,
-    restored_bar: bool,
+    /// Identity of a function that got its address from us
+    restored_bar: Option<u32>,
     power: Option<(u8, u16)>,
 }
 
@@ -84,9 +85,9 @@ impl<C: Config> Lease<C> {
         Self::enable(cfg, id, bars, address, false)
     }
 
-    /// Caller validates the firmware assignment, memory map, BDF and ownership.
-    pub(super) fn restore(cfg: C, address: u64) -> Result<Self, AccessError> {
-        let id = 0x51e8_8086;
+    /// Give an unassigned function an address. The caller validates the
+    /// address, memory map, BDF and ownership.
+    pub(super) fn restore(cfg: C, id: u32, address: u64) -> Result<Self, AccessError> {
         if cfg.read(0) != id {
             return Err(AccessError::Identity);
         }
@@ -117,7 +118,7 @@ impl<C: Config> Lease<C> {
             cfg,
             command,
             changed_command: false,
-            restored_bar: false,
+            restored_bar: None,
             power: None,
         };
         if let Some(offset) = pm {
@@ -131,7 +132,8 @@ impl<C: Config> Lease<C> {
                     return Err(AccessError::Power);
                 }
                 // Do not risk losing firmware programming on a soft reset.
-                if value & 0x0008 == 0 {
+                // A function without an address has none to lose.
+                if value & 0x0008 == 0 && !restore {
                     return Err(AccessError::ResetRequired);
                 }
                 lease.power = Some((offset, value));
@@ -154,7 +156,7 @@ impl<C: Config> Lease<C> {
             {
                 return Err(AccessError::Bar);
             }
-            lease.restored_bar = true;
+            lease.restored_bar = Some(id);
             if !lease.cfg.write32(0x14, bars[1]) || !lease.cfg.write32(0x10, bars[0]) {
                 return Err(AccessError::Bar);
             }
@@ -181,13 +183,13 @@ impl<C: Config> Lease<C> {
 
 impl<C: Config> Drop for Lease<C> {
     fn drop(&mut self) {
-        if self.restored_bar && self.cfg.read(0) != 0x51e8_8086 {
+        if self.restored_bar.is_some_and(|id| self.cfg.read(0) != id) {
             return;
         }
         if self.changed_command {
             self.cfg.write16(4, self.command);
         }
-        if self.restored_bar {
+        if self.restored_bar.is_some() {
             // Never relocate live MMIO, including after a failed disable.
             if self.cfg.read(4) as u16 != 0 {
                 return;

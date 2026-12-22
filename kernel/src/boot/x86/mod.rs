@@ -5,7 +5,7 @@
 
 mod early;
 pub(crate) mod platform;
-pub(crate) use platform::retry_acpi_keyboard;
+pub(crate) use platform::{repeat_legacy_input, retry_acpi_keyboard};
 mod storage;
 mod userspace;
 

@@ -33,6 +33,10 @@ static ECAM: Spinlock<Option<McfgSegment>> = Spinlock::new(None);
 pub(crate) fn set_ecam(segment: McfgSegment) {
     *ECAM.lock() = Some(segment);
 }
+/// Start of the PCI Express configuration window
+pub(crate) fn ecam_base() -> Option<u64> {
+    ECAM.lock().as_ref().map(|s| s.base_address)
+}
 // CB-01 SSDT initialization stores GZ13. Suppress that one Preserve
 // transaction during discovery without mapping or programming the EC.
 use core::sync::atomic::{AtomicU8, Ordering};
@@ -76,6 +80,11 @@ extern "C" {
 fn loading_tables() -> bool {
     // UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED
     unsafe { uacpi_get_current_init_level() == 1 }
+}
+
+fn own_methods() -> bool {
+    use super::acpi_pm::events;
+    events::methods() || loading_tables() && events::wanted()
 }
 
 static FIRMWARE: Spinlock<Vec<E820Entry>> = Spinlock::new(Vec::new());
@@ -227,8 +236,9 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
         }
         // The firmware runs its own methods now, for keys and power. They
         // reach registers and firmware memory, never memory of anyOS.
-        _ if super::acpi_pm::events::methods() && device_range(phys, end) => 0x13,
-        Some((E820_TYPE_RESERVED, _)) if super::acpi_pm::events::methods() => 3,
+        // Tables already need them while they load.
+        _ if own_methods() && device_range(phys, end) => 0x13,
+        Some((E820_TYPE_RESERVED, _)) if own_methods() => 3,
         _ if phys == 0xfe0b0400 && len == 4096
             && EC_STORE.load(Ordering::Acquire) == EC_READY && loading_tables() =>
         {

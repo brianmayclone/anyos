@@ -808,7 +808,7 @@ Interrupt lines of touchpads, lids and buttons. Free source that may be ported. 
 <a id="driver-input-intel-lpss"></a>
 ### Intel Serial IO I2C touchpads
 
-Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. For a restored 51e8 in reset, K releases the I2C core and configures fast-mode timing. No general BAR allocator. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only.
+Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice is checked on the host only. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only.
 
 - **Models** `LPSS`, `DesignWare`, `I2C HID`, `Comet Lake LP`, `PNP0C50`
 - **Device IDs** `8086:02C5`, `8086:02C6`, `8086:02E8`, `8086:02E9`, `8086:02EA`, `8086:02EB`, `8086:9D60`, `8086:9D61`, `8086:9D62`, `8086:9D63`, `8086:9D64`, `8086:9D65`, `8086:A0C5`, `8086:A0C6`, `8086:A0D8`, `8086:A0D9`, `8086:A0E8`, `8086:A0E9`, `8086:A0EA`, `8086:A0EB`, `8086:43AD`, `8086:43AE`, `8086:43D8`, `8086:43E8`, `8086:43E9`, `8086:43EA`, `8086:43EB`, `8086:51C5`, `8086:51C6`, `8086:51D8`, `8086:51D9`, `8086:51E8`, `8086:51E9`, `8086:51EA`, `8086:51EB`, `8086:7A4C`, `8086:7A4D`, `8086:7A4E`, `8086:7A4F`, `8086:7A7C`, `8086:7A7D`, `8086:7ACC`, `8086:7ACD`, `8086:7ACE`, `8086:7ACF`, `8086:7AFC`, `8086:7AFD`
@@ -829,12 +829,12 @@ ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functio
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM.
+Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware.
 
 - **Models** `i8042`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/ps2.rs](../kernel/src/drivers/input/ps2.rs)
-- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/drivers/ps2_led.rs](../tests/drivers/ps2_led.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/compat/installer_boot.py](../tests/compat/installer_boot.py), [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/drivers/ps2_led.rs](../tests/drivers/ps2_led.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/compat/installer_boot.py](../tests/compat/installer_boot.py), [tests/power/README.md](../tests/power/README.md), [tests/power/controller.asl](../tests/power/controller.asl)
 
 <a id="driver-input-mouse"></a>
 ### PS/2 mouse
@@ -2043,12 +2043,12 @@ Passive firmware enumeration only. No fan control.
 <a id="driver-power-buttons"></a>
 ### Lid, power button and sleep button
 
-Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried.
+Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM.
 
 - **Models** `PNP0C0C`, `PNP0C0D`, `PNP0C0E`
 - **License** MIT
 - **Source** [drivers/platform/acpi_events.h](../drivers/platform/acpi_events.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/notebook.asl](../tests/power/notebook.asl), [tests/power/events.c](../tests/power/events.c)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/notebook.asl](../tests/power/notebook.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/partial.asl](../tests/power/partial.asl)
 
 <a id="driver-power-backlight"></a>
 ### Panel brightness

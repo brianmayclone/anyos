@@ -157,3 +157,11 @@ appears. Actual notebook EC access requires a separate hardware run.
 brightness key after 20 seconds and closes the lid after 45. The lid opens
 again with the next battery reading, one minute later. Use the monitor
 command `system_powerdown` for the power button and `sendkey a` to wake.
+
+## Firmware tables that fail in part
+
+[partial.asl](partial.asl) stops loading at a region in system memory.
+[controller.asl](controller.asl) adds an embedded controller. Compile both
+together with [notebook.asl](notebook.asl) and pass each with `-acpitable`.
+The serial log must report `events on` with `controller=1` and `PS/2
+keyboard set up again after ACPI`. Typing in Terminal must still work.

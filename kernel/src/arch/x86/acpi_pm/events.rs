@@ -161,6 +161,9 @@ pub(super) fn start() -> bool {
     let (found, lid) = unsafe { (anyos_events_summary(), anyos_lid_state()) };
     LID_STATE.store(lid, Ordering::Release);
     super::backlight::start();
+    if started && found >> 4 & 1 != 0 {
+        crate::boot::repeat_legacy_input();
+    }
     crate::serial_println!(
         "[ACPI] events {}: lid={} keys={} controller={} brightness levels={}",
         if started { "on" } else { "unavailable" },

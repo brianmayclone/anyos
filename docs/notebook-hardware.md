@@ -121,6 +121,13 @@ port and sends Caps Lock LED updates without waiting in an interrupt handler.
 The PIT and bootstrap CPU's local APIC timer share one rate-limited check
 for lost interrupts.
 
+Computers with an embedded controller repeat the setup of both ports once
+ACPI mode is on and the controller's events are served, unless a key has
+already arrived. An I²C controller that firmware leaves without an address
+gets a page below the lowest address in use, first above 4 GiB, then below.
+The driver keeps it only if the controller identifies itself there. Neither
+step has been confirmed on the LOQ.
+
 If the internal keyboard works in UEFI but fails in Setup, press **K** at
 the UEFI splash on the next boot. Where xHCI reports USB legacy support, K disables legacy SMIs after
 the OS obtains ownership and the BIOS releases its semaphore. The interrupt

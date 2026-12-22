@@ -515,7 +515,10 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     *found = UACPI_TRUE;
 done:
     /* The power worker is the sole namespace user after this handoff. */
-    if (power_bus.requested && !degraded) power_bus.retained = UACPI_TRUE;
+    /* A secondary table that failed does not take the main table with it.
+     * Without its methods the controller of a notebook stays unserved, and
+     * with it battery, lid and possibly the keyboard. */
+    if (power_bus.requested) power_bus.retained = UACPI_TRUE;
     else uacpi_state_reset();
     return st == UACPI_STATUS_OK ? st : discovery_failure(phase, st);
 }

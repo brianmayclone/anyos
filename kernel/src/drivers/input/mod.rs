@@ -76,6 +76,19 @@ pub(crate) mod legacy {
         PORTS.store(keyboard as u8 | ((mouse as u8) << 1), Ordering::Release);
     }
 
+    /// Keep the ports to the caller, which talks to the devices itself.
+    pub fn release() {
+        enable(false, false);
+        for _ in 0..1_000_000 {
+            if !READING.load(Ordering::Acquire) { break; }
+            core::hint::spin_loop();
+        }
+    }
+    /// Has the keyboard or mouse sent anything but replies?
+    pub fn received() -> bool {
+        OBSERVED.load(Ordering::Relaxed) & RECEIVED != 0
+    }
+
     // IRQ1 and IRQ12 share one output register. A delayed or missing edge
     // must not strand a byte from the other port at the front of the queue.
     pub fn service() {

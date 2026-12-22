@@ -3092,12 +3092,13 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried.",
+    "scope": "Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM.",
     "source": "drivers/platform/acpi_events.h",
     "evidence": [
       "tests/power/README.md",
       "tests/power/notebook.asl",
-      "tests/power/events.c"
+      "tests/power/events.c",
+      "tests/power/partial.asl"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3292,7 +3293,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM.",
+    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
@@ -3300,7 +3301,8 @@
       "tests/drivers/touchpad_aml.c",
       "tests/drivers/touchpad_dynamic_dsdt.asl",
       "tests/compat/installer_boot.py",
-      "tests/power/README.md"
+      "tests/power/README.md",
+      "tests/power/controller.asl"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3573,7 +3575,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. For a restored 51e8 in reset, K releases the I2C core and configures fast-mode timing. No general BAR allocator. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only.",
+    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice is checked on the host only. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only.",
     "source": "kernel/src/drivers/input/i2c_hid/designware.rs",
     "evidence": [
       "tests/drivers/i2c_hid.rs",

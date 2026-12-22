@@ -328,6 +328,18 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
 /// alone, 2 handed over by the firmware, 3 normal
 static LEGACY_START: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
+/// Notebook controllers may hold keys back until the system has switched to
+/// ACPI and answers their events. If no key has arrived by then, set the
+/// keyboard up once more, now in the usual order.
+pub(crate) fn repeat_legacy_input() {
+    if LEGACY_START.load(core::sync::atomic::Ordering::Relaxed) >= 2
+        && !drivers::input::legacy::received()
+    {
+        wake_legacy_input();
+        crate::serial_verbose_println!("[OK] PS/2 keyboard set up again after ACPI");
+    }
+}
+
 /// The controller lost its power in sleep. Set keyboard and mouse up again.
 pub(crate) fn wake_legacy_input() {
     use arch::x86::ioapic;
@@ -337,7 +349,7 @@ pub(crate) fn wake_legacy_input() {
     }
     ioapic::mask_irq(1);
     ioapic::mask_irq(12);
-    drivers::input::legacy::enable(false, false);
+    drivers::input::legacy::release();
     let devices = if kind == 2 {
         drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |_| {})
     } else {

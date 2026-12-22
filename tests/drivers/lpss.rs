@@ -180,7 +180,7 @@ fn assert_unassigned(cfg: &Fake) {
 #[test]
 fn restore_firmware_bar_enables_decode_and_rolls_back() {
     let cfg = unassigned_loq();
-    let lease = Lease::restore(cfg.clone(), LOQ_ADDRESS).unwrap();
+    let lease = Lease::restore(cfg.clone(), LOQ_ID, LOQ_ADDRESS).unwrap();
     assert_eq!(cfg.read(4) & 0xffff, 2);
     assert_eq!(cfg.read(0x10), 0x9000_0004);
     assert_eq!(cfg.read(0x14), 1);
@@ -192,7 +192,7 @@ fn restore_firmware_bar_enables_decode_and_rolls_back() {
 #[test]
 fn restore_low_address_preserves_bar_type() {
     let cfg = unassigned_loq();
-    let lease = Lease::restore(cfg.clone(), 0xfed0_0000).unwrap();
+    let lease = Lease::restore(cfg.clone(), LOQ_ID, 0xfed0_0000).unwrap();
     assert_eq!(cfg.read(0x10), 0xfed0_0004);
     assert_eq!(cfg.read(0x14), 0);
     drop(lease);
@@ -212,7 +212,7 @@ fn restore_rejects_wrong_identity_or_existing_assignment_or_command() {
     ] {
         let cfg = unassigned_loq();
         cfg.set(offset, value);
-        assert!(Lease::restore(cfg.clone(), LOQ_ADDRESS).is_err());
+        assert!(Lease::restore(cfg.clone(), LOQ_ID, LOQ_ADDRESS).is_err());
         assert!(cfg.0.borrow().writes.is_empty());
         assert!(cfg.0.borrow().bar_writes.is_empty());
     }
@@ -222,7 +222,7 @@ fn restore_rejects_wrong_identity_or_existing_assignment_or_command() {
 fn restore_rejects_invalid_firmware_addresses() {
     for address in [0, 0xff000, 0x100001, 1 << 52, u64::MAX] {
         let cfg = unassigned_loq();
-        assert!(Lease::restore(cfg.clone(), address).is_err());
+        assert!(Lease::restore(cfg.clone(), LOQ_ID, address).is_err());
         assert!(cfg.0.borrow().writes.is_empty());
         assert!(cfg.0.borrow().bar_writes.is_empty());
     }
@@ -233,7 +233,7 @@ fn restore_rolls_back_if_either_bar_dword_fails_readback() {
     for offset in [0x10, 0x14] {
         let cfg = unassigned_loq();
         cfg.0.borrow_mut().reject_bar = Some(offset);
-        assert!(Lease::restore(cfg.clone(), LOQ_ADDRESS).is_err());
+        assert!(Lease::restore(cfg.clone(), LOQ_ID, LOQ_ADDRESS).is_err());
         assert_unassigned(&cfg);
         assert!(cfg.0.borrow().writes.iter().all(|&(offset, value)| offset != 4 || value & 2 == 0));
     }
@@ -243,7 +243,7 @@ fn restore_rolls_back_if_either_bar_dword_fails_readback() {
 fn restore_rolls_back_after_decode_failure() {
     let cfg = unassigned_loq();
     cfg.0.borrow_mut().reject_decode = true;
-    assert!(Lease::restore(cfg.clone(), LOQ_ADDRESS).is_err());
+    assert!(Lease::restore(cfg.clone(), LOQ_ID, LOQ_ADDRESS).is_err());
     assert_unassigned(&cfg);
 }
 
@@ -251,7 +251,7 @@ fn restore_rolls_back_after_decode_failure() {
 fn restore_d3_wake_rollback_preserves_power_and_bar() {
     let cfg = unassigned_loq();
     cfg.set(0x44, 0x10b);
-    let lease = Lease::restore(cfg.clone(), LOQ_ADDRESS).unwrap();
+    let lease = Lease::restore(cfg.clone(), LOQ_ID, LOQ_ADDRESS).unwrap();
     assert_eq!(cfg.read(0x44) & 3, 0);
     drop(lease);
     assert_unassigned(&cfg);
@@ -260,22 +260,46 @@ fn restore_d3_wake_rollback_preserves_power_and_bar() {
 }
 
 #[test]
-fn restore_d3_requiring_reset_does_not_write_bar() {
+fn unassigned_function_may_lose_its_state_on_wake() {
     let cfg = unassigned_loq();
     cfg.set(0x44, 3);
-    assert!(matches!(Lease::restore(cfg.clone(), LOQ_ADDRESS), Err(AccessError::ResetRequired)));
-    assert!(cfg.0.borrow().writes.is_empty());
-    assert!(cfg.0.borrow().bar_writes.is_empty());
+    let lease = Lease::restore(cfg.clone(), LOQ_ID, LOQ_ADDRESS).unwrap();
+    assert_eq!(cfg.read(0x44) & 3, 0);
+    assert_eq!(cfg.read(4) & 2, 2);
+    drop(lease);
+    assert_unassigned(&cfg);
 }
 
 #[test]
 fn restore_drop_preserves_live_bar_when_decode_cannot_be_disabled() {
     let cfg = unassigned_loq();
-    let lease = Lease::restore(cfg.clone(), LOQ_ADDRESS).unwrap();
+    let lease = Lease::restore(cfg.clone(), LOQ_ID, LOQ_ADDRESS).unwrap();
     cfg.0.borrow_mut().reject_disable = true;
     drop(lease);
     assert_eq!(cfg.read(4) & 0xffff, 2);
     assert_eq!(cfg.read(0x10), 0x9000_0004);
     assert_eq!(cfg.read(0x14), 1);
     assert_eq!(cfg.0.borrow().bar_writes.len(), 2);
+}
+
+#[path = "../../kernel/src/drivers/input/i2c_hid/window.rs"]
+mod window;
+
+#[test]
+fn chosen_address_lies_below_everything_in_use() {
+    // Graphics, bridges and controllers of a notebook with 48 GiB
+    let used = [0x60_0000_0000u64, 0x40_0000_0000, 0x60_1a00_0000, 0x5200_0000, 0xc000_0000, 0x5000_0000];
+    let found = window::candidates(used.iter().copied(), 0x4c80_0001, 0xc_b380_0001);
+    assert_eq!(found, [Some(0x3f_fff0_0000), Some(0x4ff0_0000)]);
+}
+
+#[test]
+fn no_address_without_room() {
+    // Registers start right at the end of memory, and nothing lies above
+    let used = [0x4c80_0000u64];
+    assert_eq!(window::candidates(used.iter().copied(), 0x4c80_0000, 0x40_0010_0000 + (1 << 30))[1], None);
+    let found = window::candidates(used.iter().copied(), 0x4c80_0000, 0);
+    assert_eq!(found, [Some(0x40_3ff0_0000), None]);
+    // Unreadable host bridge
+    assert_eq!(window::candidates([].into_iter(), 0, 0)[1], None);
 }
