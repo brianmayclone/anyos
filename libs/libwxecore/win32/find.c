@@ -43,9 +43,10 @@ DISPATCH_IMPORT int GetFileInformationByHandle(uintptr_t, void *);
 #ifndef _M_IX86
 DISPATCH_IMPORT int FindNextFileW(uintptr_t, void *);
 DISPATCH_IMPORT int FindClose(uintptr_t);
-DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-DISPATCH_IMPORT u32 GetLastError(void);
+#endif
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 
 typedef struct { u32 fields[11]; u16 name[260], alternate[14]; } FindDataW;
 typedef struct { u32 fields[11]; char name[260], alternate[14]; } FindDataA;
@@ -88,7 +89,6 @@ int WIN(FindNextFileA, 8) FindNextFileA(uintptr_t h, FindDataA *data) {
     FindDataW wide;
     return FindNextFileW(h, &wide) && narrow_record(&wide, data);
 }
-#endif
 
 // FILETIME has DWORD alignment, even in a 64-bit process. Read all three
 // values from the same BY_HANDLE_FILE_INFORMATION snapshot.

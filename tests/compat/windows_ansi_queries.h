@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
-#ifdef _M_X64
 static int test_find_ansi(uintptr_t module, const char *dir) {
-    uintptr_t (*first)(const char *, void *) = GetProcAddress(module, "FindFirstFileA");
-    int (*next)(uintptr_t, void *) = GetProcAddress(module, "FindNextFileA");
-    int (*close)(uintptr_t) = GetProcAddress(module, "FindClose");
+    uintptr_t (__stdcall *first)(const char *, void *) = GetProcAddress(module, "FindFirstFileA");
+    int (__stdcall *next)(uintptr_t, void *) = GetProcAddress(module, "FindNextFileA");
+    int (__stdcall *close)(uintptr_t) = GetProcAddress(module, "FindClose");
     if (!first || !next || !close) return 0;
     char pattern[263];
     unsigned n = 0, seen = 0;
@@ -30,7 +29,6 @@ static int test_find_ansi(uintptr_t module, const char *dir) {
     unsigned error = GetLastError();
     return close(h) && seen == 3 && error == 18;
 }
-#endif
 static int test_ansi_queries(void) {
     uintptr_t module = GetModuleHandleA("kernel32.dll");
     int (__stdcall *locale)(unsigned, unsigned, char *, int) = GetProcAddress(module, "GetLocaleInfoA");
@@ -41,13 +39,14 @@ static int test_ansi_queries(void) {
         GetProcAddress(module, "GetTempFileNameA");
     int (__stdcall *remove_file)(const uint16_t *) = GetProcAddress(module, "DeleteFileW");
     if (!locale || !env || !temp || !create || !remove_file) return 0;
+    int (__stdcall *rmdir_w)(const uint16_t *) = GetProcAddress(module, "RemoveDirectoryW");
+    int (__stdcall *mkdir_a)(const char *, void *) = GetProcAddress(module, "CreateDirectoryA");
+    if (!mkdir_a || !rmdir_w) return 0;
 #ifdef _M_X64
     unsigned (*cwd)(unsigned, char *) = GetProcAddress(module, "GetCurrentDirectoryA");
-    int (*mkdir_a)(const char *, void *) = GetProcAddress(module, "CreateDirectoryA");
-    int (*rmdir_w)(const uint16_t *) = GetProcAddress(module, "RemoveDirectoryW");
     char here[512];
     unsigned needed = cwd ? cwd(0, NULL) : 0;
-    if (!mkdir_a || !rmdir_w || needed < 3 || needed > sizeof here ||
+    if (needed < 3 || needed > sizeof here ||
         cwd(needed - 1, here) != needed || cwd(needed, here) != needed - 1 || here[needed - 1])
         return 0;
 #endif
@@ -76,10 +75,8 @@ static int test_ansi_queries(void) {
     if (i == 260) return 0;
     wide[i] = 0;
     if (!remove_file(wide)) return 0;
-#ifdef _M_X64
     if (!mkdir_a(path, NULL) || mkdir_a(path, NULL) || GetLastError() != 183 ||
         !test_find_ansi(module, path) || !rmdir_w(wide)) return 0;
-#endif
     unsigned (__stdcall *create_wide)(const uint16_t *, const uint16_t *, unsigned, uint16_t *) =
         GetProcAddress(module, "GetTempFileNameW");
     uint16_t dir[64];
