@@ -122,10 +122,19 @@ pub const SYS_MENU_NOTIFICATIONS: u32 = 0xFFE7;
 pub struct MenuItem {
     pub item_id: u32,
     pub flags: u32,
+    /// Text, and after a tab the keys that do the same.
     pub label: String,
 }
 
 impl MenuItem {
+    pub fn text(&self) -> &str {
+        self.label.split('\t').next().unwrap_or("")
+    }
+
+    pub fn keys(&self) -> Option<&str> {
+        self.label.split_once('\t').map(|(_, keys)| keys)
+    }
+
     pub(super) fn height(&self) -> u32 {
         crate::desktop::theme::scale(if self.is_separator() { 9 } else { 26 })
     }

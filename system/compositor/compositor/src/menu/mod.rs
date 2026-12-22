@@ -69,6 +69,17 @@ impl MenuBar {
         self.system_items = Self::system_menu_items();
     }
 
+    /// Whether the visible menus name `keys` as the keys of an item. The
+    /// desktop then leaves them to the program.
+    pub fn names_keys(&self, keys: &str) -> bool {
+        self.window_menus
+            .iter()
+            .filter(|(id, _)| Some(*id) == self.active_window_id)
+            .flat_map(|(_, def)| &def.menus)
+            .flat_map(|menu| &menu.items)
+            .any(|item| item.keys() == Some(keys))
+    }
+
     // ── Menu Registration ────────────────────────────────────────────────
 
     /// Register/update menu bar for a window.
@@ -94,10 +105,10 @@ impl MenuBar {
             let translated = anyos_std::i18n::t(command);
             if items.iter().any(|item| {
                 item.item_id == item_id
-                    || item.label == command
-                    || item.label == translated
+                    || item.text() == command
+                    || item.text() == translated
                     || item
-                        .label
+                        .text()
                         .strip_prefix(command)
                         .and_then(|s| s.strip_prefix(' '))
                         == Some(app_name)

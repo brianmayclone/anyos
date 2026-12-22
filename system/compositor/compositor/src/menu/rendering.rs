@@ -186,8 +186,23 @@ impl MenuBar {
                     text_x,
                     text_y,
                     text_color,
-                    &item.label,
+                    item.text(),
                 );
+                if let Some(keys) = item.keys() {
+                    let (tw, _) = anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), keys);
+                    let quiet = dd.hover_idx != Some(i) || item.is_disabled();
+                    anyos_std::ui::window::font_render_buf(
+                        FONT_ID,
+                        scaled_font_size(),
+                        pixels,
+                        w,
+                        h,
+                        w as i32 - (tw + pad + scale(10)) as i32,
+                        text_y,
+                        if quiet { color_disabled_text() } else { text_color },
+                        keys,
+                    );
+                }
             }
         }
 

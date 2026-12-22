@@ -151,6 +151,13 @@ impl MenuBuilder {
         self
     }
 
+    /// Item with the keys that do the same, such as "Ctrl+S". They are only
+    /// shown. The program handles them itself, also F10, which otherwise
+    /// opens the menu bar.
+    pub fn item_with_keys(self, item_id: u32, label: &str, keys: &str, flags: u32) -> Self {
+        self.item(item_id, &alloc::format!("{label}\t{keys}"), flags)
+    }
+
     pub fn separator(self) -> Self {
         self.item(0, "", MENU_FLAG_SEPARATOR)
     }

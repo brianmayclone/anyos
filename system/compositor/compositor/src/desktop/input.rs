@@ -1609,8 +1609,13 @@ impl Desktop {
                 // Forward Escape to focused app (for dialog/popup dismiss)
             }
 
-            // F10: Activate menubar keyboard navigation
-            if key_code == KEY_F10 && !alt && !ctrl && self.menubar_effective_visible() {
+            // F10: Activate menubar keyboard navigation. A program that uses
+            // F10 itself keeps it, and the menu bar is on Alt+F10 instead.
+            if key_code == KEY_F10
+                && !ctrl
+                && self.menubar_effective_visible()
+                && alt == self.menu_bar.names_keys("F10")
+            {
                 self.activate_menubar_keyboard();
                 return;
             }

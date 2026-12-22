@@ -115,8 +115,11 @@ impl MenuBar {
             total_h += item.height();
             if !item.is_separator() {
                 let (tw, _) =
-                    anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), &item.label);
-                max_w = max_w.max(tw + scale(40));
+                    anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), item.text());
+                let keys = item.keys().map_or(0, |keys| {
+                    anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), keys).0 + scale(24)
+                });
+                max_w = max_w.max(tw + keys + scale(40));
             }
         }
         let dd_width = max_w + padding * 2;
