@@ -309,3 +309,7 @@ u32 __stdcall VariantChangeTypeEx(Variant *dest, const Variant *src, u32 lcid,
     (void)lcid;
     return VariantChangeType(dest, src, flags, target);
 }
+
+#ifdef _M_IX86
+#include "create_error.h"
+#endif

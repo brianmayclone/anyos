@@ -243,6 +243,7 @@ fn link(
                     150 => exports.get("SysAllocStringByteLen"),
                     200 => exports.get("GetErrorInfo"),
                     201 => exports.get("SetErrorInfo"),
+                    202 => exports.get("CreateErrorInfo"),
                     _ => None,
                 }
                 .copied()

@@ -380,6 +380,7 @@ pub fn build() {
                 "/export:SysAllocStringByteLen=_SysAllocStringByteLen@8,@150",
                 "/export:GetErrorInfo=_GetErrorInfo@8,@200",
                 "/export:SetErrorInfo=_SetErrorInfo@8,@201",
+                "/export:CreateErrorInfo=_CreateErrorInfo@4,@202",
                 "xml_parser32.obj",
                 "xml_dom32.obj",
                 "strings32.obj",

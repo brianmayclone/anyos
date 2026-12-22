@@ -769,6 +769,7 @@ static const char *automation_export(u32 ordinal) {
     case 150: return "SysAllocStringByteLen";
     case 200: return "GetErrorInfo";
     case 201: return "SetErrorInfo";
+    case 202: return "CreateErrorInfo";
     default: return NULL;
     }
 }
