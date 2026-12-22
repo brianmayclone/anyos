@@ -3372,14 +3372,41 @@ impl WebView {
         let mut changed = false;
         let dom_len = self.dom_val.as_ref().map(|d| d.nodes.len()).unwrap_or(0);
         if old_hovered != new_hovered {
+            // mouseenter/leave do not bubble. Snapshot both paths before
+            // callbacks mutate the DOM, then omit their common ancestors.
+            let mut departed = Vec::new();
+            let mut entered = Vec::new();
+            if self.js_runtime.event_listeners.iter()
+                .any(|l| matches!(l.event.as_str(), "mouseenter" | "mouseleave"))
+            {
+                if let Some(dom) = &self.dom_val {
+                    for (mut node, path) in [(old_hovered, &mut departed), (new_hovered, &mut entered)] {
+                        while let Some(id) = node {
+                            let Some(n) = dom.nodes.get(id) else { break };
+                            if matches!(n.node_type, dom::NodeType::Element { .. }) {
+                                path.push(id);
+                            }
+                            node = n.parent;
+                        }
+                    }
+                    while !departed.is_empty() && departed.last() == entered.last() {
+                        departed.pop();
+                        entered.pop();
+                    }
+                }
+            }
             if let Some(old_id) = old_hovered.filter(|id| *id < dom_len) {
                 changed |= self.dispatch_mouse_event_if_listened(old_id, "mouseout", data);
-                changed |= self.dispatch_mouse_event_if_listened(old_id, "mouseleave", data);
+            }
+            for id in departed {
+                changed |= self.dispatch_mouse_event_if_listened(id, "mouseleave", data);
             }
             changed |= self.set_hovered_node(new_hovered);
             if let Some(new_id) = new_hovered.filter(|id| *id < dom_len) {
                 changed |= self.dispatch_mouse_event_if_listened(new_id, "mouseover", data);
-                changed |= self.dispatch_mouse_event_if_listened(new_id, "mouseenter", data);
+            }
+            for id in entered.into_iter().rev() {
+                changed |= self.dispatch_mouse_event_if_listened(id, "mouseenter", data);
             }
         }
         if let Some(node_id) = new_hovered.filter(|id| *id < dom_len) {
@@ -7805,6 +7832,27 @@ mod tests {
         assert!(matches!(bx.form_field, Some(FormFieldKind::TextInput)));
         assert!(!bx.form_is_search);
         assert!(bx.height <= 40);
+    }
+
+    #[test]
+    fn nested_control_hover_enters_and_leaves_each_boundary_once() {
+        let mut view = WebView::new_headless(300, 240);
+        view.set_html_no_js(r#"<div id="bar"><span id="one">a</span><span id="two">b</span></div>"#);
+        view.execute_js(&[String::from(r#"
+            for (const id of ['bar','one','two']) {
+                const el = document.getElementById(id);
+                el.addEventListener('mouseenter', e => console.log('+'+e.target.id));
+                el.addEventListener('mouseleave', e => console.log('-'+e.target.id));
+            }
+        "#)]);
+        let dom = view.dom().unwrap();
+        let find = |name| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
+        let (one, two) = (Some(find("one")), Some(find("two")));
+        let data = WebView::mouse_data(1, 1, 0, false);
+        view.apply_hover_transition(None, one, &data);
+        view.apply_hover_transition(one, two, &data);
+        view.apply_hover_transition(two, None, &data);
+        assert_eq!(view.js_console().join(" "), "+bar +one -one +two -two -bar");
     }
 
     #[test]
