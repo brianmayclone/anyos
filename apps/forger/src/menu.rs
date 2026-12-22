@@ -51,7 +51,7 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
 
     let subtitle = ui::Label::new(t("Block World Edition"));
     subtitle.set_font_size(14);
-    subtitle.set_text_color(0xFFE0C97F);
+    subtitle.set_text_color(0xFFFFFFFF);
     subtitle.set_text_align(ui::TEXT_ALIGN_CENTER);
     subtitle.set_color(0x00000000);
     overlay.add(&subtitle);
