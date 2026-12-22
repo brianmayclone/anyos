@@ -348,26 +348,23 @@ fn analog_output(state: &mut HdaState, start: u16, count: u16) -> Option<(u16, u
         let Some(length) = codec_command(state, pin, VERB_GET_PARAM | PARAM_CONN_LIST_LEN) else {
             continue;
         };
-        if length & 0x80 != 0 {
-            continue; // the direct route uses short connection-list entries
-        }
-        for index in 0..length & 0x7f {
-            let Some(entries) = codec_command(state, pin, VERB_GET_CONN_LIST | (index & !3)) else {
-                break;
-            };
-            let entry = (entries >> ((index & 3) * 8)) & 0xff;
-            // Range encoding changes the connection selector indices.
-            if entry & 0x80 != 0 {
-                break;
-            }
-            let dac = entry as u16;
+        let mut nodes = [0; 256];
+        let Some(list) = intel_cavs::connections(
+            length,
+            |index| codec_command(state, pin, VERB_GET_CONN_LIST | index),
+            &mut nodes,
+        ) else {
+            continue;
+        };
+        for (index, &node) in list.iter().enumerate() {
+            let dac = u16::from(node);
             if dac < start || dac >= start + count {
                 continue;
             }
             if codec_command(state, dac, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP)
                 .is_some_and(|caps| (caps >> 20) & 15 == WIDGET_TYPE_AUDIO_OUTPUT && caps & (1 << 9) == 0)
             {
-                best = Some((priority, dac, pin, index));
+                best = Some((priority, dac, pin, index as u32));
                 break;
             }
         }
