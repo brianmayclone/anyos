@@ -8,6 +8,7 @@ mod deferred;
 mod duplicate;
 mod folders;
 mod installshield;
+mod lifecycle;
 mod metadata;
 mod native_image;
 mod options;

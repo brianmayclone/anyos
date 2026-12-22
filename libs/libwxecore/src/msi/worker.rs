@@ -221,7 +221,7 @@ fn run_deferred(action: &super::deferred::Action) -> Result<u32, u32> {
 // Only a live execute session owns terminal actions. Keep just the validated
 // names across the transaction, never borrowed package data or DLL paths.
 #[derive(Default)]
-struct Terminal([Option<String>; 4]);
+struct Terminal([Option<String>; 4], Vec<String>);
 
 impl Terminal {
     fn select(&self, status: u32) -> Option<&str> {
@@ -238,7 +238,7 @@ impl Terminal {
 #[test]
 fn selects_one_terminal_action_by_outcome() {
     let actions =
-        Terminal(["success", "cancel", "fatal", "suspend"].map(|s| Some(String::from(s))));
+        Terminal(["success", "cancel", "fatal", "suspend"].map(|s| Some(String::from(s))), Vec::new());
     for (status, name) in [
         (0, "success"),
         (3010, "success"),
@@ -318,6 +318,10 @@ fn run_early(
     })
     .ok_or(BAD_PACKAGE)?;
     options.cost_action = cost.last().map(|name| String::from(*name));
+    let [generate, finish] = super::lifecycle::callbacks(db, &pool).ok_or(BAD_PACKAGE)?;
+    if !generate.is_empty() {
+        super::lifecycle::gap(db, &pool, cost.last().ok_or(BAD_PACKAGE)?).ok_or(BAD_PACKAGE)?;
+    }
     options.immediate = true;
     if !install {
         return Ok(());
@@ -333,10 +337,13 @@ fn run_early(
     let mut changes = super::options::Options::default();
     let names = super::schedule::terminal(db).ok_or(BAD_PACKAGE)?;
     terminal.0 = names.map(|name| name.map(String::from));
-    for name in actions.into_iter().chain(cost) {
+    // Without InstallExecute the entire deferred script runs at
+    // InstallFinalize. Both generation hooks precede its first file change.
+    for name in actions.into_iter().chain(cost).chain(generate) {
         changes = immediate_call(name, &initial)?;
         initial.clear();
     }
+    terminal.1 = finish.into_iter().map(String::from).collect();
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         if options.get(&key) == Some(value.as_str()) {
@@ -984,7 +991,18 @@ fn complete<T: super::staged::Source>(
 pub(crate) fn run() {
     let mut response = Vec::new();
     let mut terminal = Terminal::default();
-    let status = request(&mut terminal, &mut response).err().unwrap_or(0);
+    let mut status = request(&mut terminal, &mut response).err().unwrap_or(0);
+    // Post-finalize failures cannot undo an already committed installation.
+    if status == 0 {
+        for name in &terminal.1 {
+            if let Err(error) = immediate_call(name, &[]) {
+                // Still run the setup-file cleanup after a failed reboot hook.
+                if status == 0 {
+                    status = error;
+                }
+            }
+        }
+    }
     // The transaction has already committed or rolled back. Dispatch just
     // one exit action in the caller's original session, preserving its result.
     if let Some(name) = terminal.select(status) {

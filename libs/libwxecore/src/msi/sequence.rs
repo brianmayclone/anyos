@@ -737,6 +737,11 @@ fn cost_for_user<'a>(
         for (key, state) in &states {
             after.insert(key.as_str(), *state);
         }
+        let callbacks = if strict && options.immediate && options.cost_action.is_some() {
+            super::lifecycle::callbacks(db, &pool)?
+        } else {
+            [Vec::new(), Vec::new()]
+        };
         let mut initialized = false;
         let mut paths_in_use = false;
         let mut folders_created = false;
@@ -768,6 +773,10 @@ fn cost_for_user<'a>(
                 continue;
             };
             if options.empty_native_schedule && super::native_image::action(step.name) {
+                continue;
+            }
+            if callbacks.iter().any(|names| names.contains(&step.name)) {
+                result.handled_actions.push(step.name);
                 continue;
             }
             if strict && super::resources::empty_scheduler(db, step.name, ty, key, value) {

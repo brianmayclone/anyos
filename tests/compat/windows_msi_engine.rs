@@ -1171,6 +1171,11 @@ fn streamed_worker_appsearch_metadata_only() {
 #[test]
 #[ignore = "WXE_STREAM_MSI must be the trial MSI requiring InstallShield actions"]
 fn streamed_worker_dispatches_trial_prefix_in_order() {
+    trial_cancel(false);
+    trial_cancel(true);
+}
+
+fn trial_cancel(generated: bool) {
     let path = std::env::var("WXE_STREAM_MSI").unwrap();
     let file = std::fs::File::open(path).unwrap();
     let size = file.metadata().unwrap().len();
@@ -1185,7 +1190,23 @@ fn streamed_worker_dispatches_trial_prefix_in_order() {
     // Supply synthetic callbacks instead of loading the package DLLs. Cancel
     // at the synchronous client and acknowledge its terminal cleanup.
     let props = "SETUPEXEDIR=C: ARPSYSTEMCOMPONENT=1 ARPNOMODIFY=1 ARPNOREMOVE=1 ISSETUPDRIVEN=1";
-    let replies = [0u32, 0, 0, 0, 1602, 0, 0, 0]
+    let mut expected_calls = vec![
+        "SystemFolder.21206420_6BA8_4CFB_A48C_C72A6BFE80C0",
+        "ISMsiServerStartup",
+        "ISStartup",
+    ];
+    if generated {
+        expected_calls.extend([
+            "ISSetupFilesExtract", "ISRollbackCleanup", "OnCheckSilentInstall",
+            "AppSearch", "LaunchConditions", "ValidateProductID", "CostInitialize",
+            "FileCost", "IsolateComponents", "CostFinalize", "SetARPINSTALLLOCATION",
+            "OnGeneratingMSIScript", "OnGeneratedMSIScript",
+        ]);
+    }
+    let mut results = vec![0u32; (expected_calls.len() - 1) * 2];
+    results.extend([1602, 0, 0, 0]);
+    expected_calls.push("ISCleanUpUserTerminate");
+    let replies = results
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect();
@@ -1194,12 +1215,7 @@ fn streamed_worker_dispatches_trial_prefix_in_order() {
     assert!(pulls
         .chunks_exact(4)
         .all(|n| n == 0x52564737u32.to_le_bytes()));
-    for expected in [
-        "SystemFolder.21206420_6BA8_4CFB_A48C_C72A6BFE80C0",
-        "ISMsiServerStartup",
-        "ISStartup",
-        "ISCleanUpUserTerminate",
-    ] {
+    for expected in expected_calls {
         assert_eq!(calls.get(..4), Some(0x52564735u32.to_le_bytes().as_slice()));
         let units = u32::from_le_bytes(calls[4..8].try_into().unwrap()) as usize;
         let values = u32::from_le_bytes(calls[8..12].try_into().unwrap()) as usize;
