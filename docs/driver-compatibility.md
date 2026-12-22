@@ -7,7 +7,7 @@ Open [the search page](driver-search.html) locally and select the [JSON catalog]
 
 Present means code exists for the described scope. Host tests use models or fixtures. VM tests exercise a guest. Hardware tests require a physical device. Evidence applies to the stated scope and may cover only part of a family. Unknown means no conclusion has been recorded.
 
-Hardware 0 · VM 15 · Host 67 · Unknown 41
+Hardware 0 · VM 15 · Host 68 · Unknown 40
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -38,7 +38,7 @@ HDA controller and codec routing. A controller match alone cannot confirm speake
 <a id="driver-audio-cavs"></a>
 ### Intel cAVS legacy HDA interface
 
-Routes selected multimedia controllers to the HDA probe. No DSP firmware support.
+Routes selected multimedia controllers to the HDA probe. Host tests cover converter selection from short and long connection lists. No DSP firmware support.
 
 - **Models** `Intel cAVS`, `Intel Smart Sound Technology`
 - **Device IDs** `8086:02C8`, `8086:51CA`
@@ -695,7 +695,7 @@ E1000 probe candidate. Device operation unverified.
 <a id="driver-net-i219"></a>
 ### Intel PCH Ethernet
 
-Generations 6 through 11. Host register and DMA checks, physical link unverified.
+Generations 6 through 11. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified.
 
 - **Models** `I219-LM`, `I219-V`
 - **Device IDs** `8086:15BD`, `8086:15BE`, `8086:15BB`, `8086:15BC`, `8086:15DF`, `8086:15E0`, `8086:15E1`, `8086:15E2`, `8086:0D4E`, `8086:0D4F`, `8086:0D4C`, `8086:0D4D`
@@ -1001,7 +1001,7 @@ Optional single, dual and quad UARTs with a compatible I/O BAR.
 | [LSI Logic Fusion-MPT 53C1030](#driver-storage-lsi) | PCI | Yes | unknown | Unknown |
 | [NVM Express](#driver-storage-nvme) | PCI | Yes | unknown | Unknown |
 | [NVMe over TCP](#driver-storage-nvme-tcp) | NETWORK | Yes | unknown | Unknown |
-| [Realtek RTS522A](#driver-storage-rts522a) | PCI | Yes | unknown | Unknown |
+| [Realtek RTS522A](#driver-storage-rts522a) | PCI | Yes | host | Unknown |
 | [SATA AHCI](#driver-storage-ahci) | PCI | Yes | unknown | Unknown |
 | [SD host controller](#driver-storage-sdhci) | PCI | Yes | unknown | Unknown |
 | [iSCSI block access](#driver-storage-iscsi) | NETWORK | Yes | unknown | Unknown |
@@ -1043,10 +1043,11 @@ Synchronous block initiator. Transport errors stop the session.
 <a id="driver-storage-rts522a"></a>
 ### Realtek RTS522A
 
-Read-only one-bit 3.3 V SDHC and SDXC using single-block reads.
+Read-only one-bit 3.3 V SDHC and SDXC. Host tests cover single-block transfers, overcurrent shutdown and invalidation of partial reads.
 
 - **Device IDs** `10EC:522A`
 - **Source** [drivers/storage/rts522a/mod.rs](../drivers/storage/rts522a/mod.rs)
+- **Evidence** [tests/drivers/rts522a.rs](../tests/drivers/rts522a.rs)
 
 <a id="driver-storage-ahci"></a>
 ### SATA AHCI
@@ -1156,7 +1157,7 @@ GET_VERSION on the matching command interface only. Fingerprint capture and auth
 
 - **Device IDs** `06CB:00BD`
 - **Source** [drivers/usb/synaptics.rs](../drivers/usb/synaptics.rs)
-- **Evidence** [tests/drivers/synaptics.rs](../tests/drivers/synaptics.rs)
+- **Evidence** [tests/drivers/synaptics.rs](../tests/drivers/synaptics.rs), [tests/drivers/synaptics_xhci.rs](../tests/drivers/synaptics_xhci.rs)
 
 <a id="driver-usb-uhci"></a>
 ### UHCI host controller

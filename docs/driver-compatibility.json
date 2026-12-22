@@ -1276,7 +1276,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Generations 6 through 11. Host register and DMA checks, physical link unverified.",
+    "scope": "Generations 6 through 11. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified.",
     "source": "drivers/network/i219/mod.rs",
     "evidence": [
       "tests/drivers/i219.rs"
@@ -1987,7 +1987,8 @@
     "scope": "GET_VERSION on the matching command interface only. Fingerprint capture and authentication are unavailable.",
     "source": "drivers/usb/synaptics.rs",
     "evidence": [
-      "tests/drivers/synaptics.rs"
+      "tests/drivers/synaptics.rs",
+      "tests/drivers/synaptics_xhci.rs"
     ]
   },
   {
@@ -2058,11 +2059,13 @@
     "classes": [],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "host",
     "stable": null,
-    "scope": "Read-only one-bit 3.3 V SDHC and SDXC using single-block reads.",
+    "scope": "Read-only one-bit 3.3 V SDHC and SDXC. Host tests cover single-block transfers, overcurrent shutdown and invalidation of partial reads.",
     "source": "drivers/storage/rts522a/mod.rs",
-    "evidence": []
+    "evidence": [
+      "tests/drivers/rts522a.rs"
+    ]
   },
   {
     "id": "storage.lsi",
@@ -2768,7 +2771,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Routes selected multimedia controllers to the HDA probe. No DSP firmware support.",
+    "scope": "Routes selected multimedia controllers to the HDA probe. Host tests cover converter selection from short and long connection lists. No DSP firmware support.",
     "source": "drivers/audio/intel_cavs.rs",
     "evidence": [
       "tests/drivers/intel_cavs.rs"
