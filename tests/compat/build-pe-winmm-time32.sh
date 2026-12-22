@@ -7,7 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 GetTickCount@0 Sleep@4 \
     LoadLibraryA@4 GetProcAddress@8 FreeLibrary@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY winmm.dll' EXPORTS timeGetTime@0 >"$work/winmm.def"
+printf '%s\n' 'LIBRARY winmm.dll' EXPORTS timeGetTime@0 timeGetDevCaps@8 timeBeginPeriod@4 timeEndPeriod@4 >"$work/winmm.def"
 for dll in kernel32 winmm; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done
