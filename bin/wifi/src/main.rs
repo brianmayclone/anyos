@@ -41,7 +41,7 @@ fn main() -> u32 {
                 if model == 9260 { "AC " } else { "AX" }, model,
                 if checked { "package verified" } else { "not verified" },
                 match blocked { Some(true) => "blocked", Some(false) => "unblocked", None => "unknown" });
-            if matches!(model, 200 | 201) {
+            if matches!(model, 200 | 201 | 210 | 211) {
                 let reason = match phase {
                     0 if !checked => "firmware unavailable or validation failed",
                     0 => "off (UEFI menu: Intel Wi-Fi client test)",

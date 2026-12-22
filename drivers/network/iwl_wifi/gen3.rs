@@ -70,6 +70,7 @@ pub(super) struct Boot<B> {
     pub iml_size: u32,
     boards: Vec<Board<B>>,
     pub requested: bool,
+    completed: bool,
 }
 
 fn platform<B: Block>(
@@ -176,6 +177,7 @@ impl<B: Block> Boot<B> {
             iml_size: iml.len() as u32,
             boards,
             requested: false,
+            completed: false,
         })
     }
     pub(super) fn iml_address(&self) -> u64 {
@@ -200,6 +202,15 @@ impl<B: Block> Boot<B> {
     }
     pub(super) fn config_ptr(&mut self) -> *mut u8 {
         self.scratch.bytes()[16..28].as_mut_ptr()
+    }
+
+    /// Acknowledges PNVM_INIT_COMPLETE exactly once per published record.
+    pub(super) fn complete(&mut self, header: &[u8; 12], size: usize) -> bool {
+        size == 8
+            && header[7] & 0x80 != 0
+            && header[8..12] == [0; 4]
+            && self.requested
+            && !core::mem::replace(&mut self.completed, true)
     }
 
     /// The caller retains the scratch allocation and passes the pointer

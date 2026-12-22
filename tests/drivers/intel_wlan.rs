@@ -407,6 +407,8 @@ fn qu_step_selects_image_and_chipset_selects_timing() {
     }
     assert_eq!(preflight::soc(0x02f0), [4, 500]);
     assert_eq!(preflight::soc(0x2723), [1, 0]);
+    assert_eq!(preflight::soc(0x2725), [4, 500]);
+    assert_eq!(preflight::soc(0x51f0), [10, 12000]);
 }
 
 #[test]
@@ -476,7 +478,7 @@ fn ax201_requires_explicit_unambiguous_scan_request() {
         (0x02f0, true),
         (0x06f0, true),
         (0x2723, true),
-        (0x2725, false),
+        (0x2725, true),
         (0x2526, false),
     ] {
         let mut pci = config(device);

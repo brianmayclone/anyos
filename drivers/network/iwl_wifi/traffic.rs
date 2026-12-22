@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 //! QuZ TFH queues. API 77 uses SCD_QUEUE_CONFIG v3 and TX_CMD v9,
-//! with dword byte counts (unlike AX210). Intel Linux v6.8 iwlwifi
+//! with dword byte counts. AX210 uses TX_CMD v10 with byte counts in bytes,
+//! a free-running 16-bit write pointer and at least 128 slots. Intel Linux v6.8 iwlwifi
 //! fw/api/{tx,txq,rs}.h, queue/tx.c, mvm/{sta,tx}.c.
 use super::{scan::owned, Block, Bus, Result, CLOCK, GP, RF_ON, SLEEP};
 use core::sync::atomic::{fence, Ordering};
 
 // Two queue rings, two byte-count tables and a single staging page.
 // A second packet cannot be submitted until the first is reclaimed.
-pub(super) const PAGES: [usize; 5] = [1, 16, 1, 1, 1];
+pub(super) fn pages(gen3: bool) -> [usize; 5] {
+    [if gen3 { 8 } else { 1 }, 16, 1, 1, 1]
+}
 
 struct Region {
     address: u64,
@@ -18,18 +21,20 @@ pub(super) struct Buffers {
     ring: [Region; 2],
     bc: [Region; 2],
     packet: Region,
+    gen3: bool,
 }
 
 impl Buffers {
-    pub(super) fn from<B: Block>(blocks: &mut [B]) -> Result<Self> {
-        if blocks.len() != PAGES.len() {
+    pub(super) fn from<B: Block>(blocks: &mut [B], gen3: bool) -> Result<Self> {
+        let pages = pages(gen3);
+        if blocks.len() != pages.len() {
             return Err("Intel WLAN missing TX buffers");
         }
         let mut region = |index: usize| -> Result<Region> {
             let b = &mut blocks[index];
             let address = b.address();
             let bytes = b.bytes();
-            if bytes.len() != 4096 * PAGES[index] {
+            if bytes.len() != 4096 * pages[index] {
                 return Err("Intel WLAN short TX allocation");
             }
             Ok(Region {
@@ -41,7 +46,16 @@ impl Buffers {
             ring: [region(0)?, region(1)?],
             bc: [region(2)?, region(3)?],
             packet: region(4)?,
+            gen3,
         })
+    }
+
+    fn slots(&self, data: bool) -> u16 {
+        match (data, self.gen3) {
+            (true, _) => 256,
+            (false, true) => 128,
+            (false, false) => 16,
+        }
     }
 
     pub(super) fn request(&self, data: bool) -> [u8; 36] {
@@ -50,7 +64,7 @@ impl Buffers {
         // Operation ADD is zero.
         b[4] = 1; // station mask, STA 0
         b[8] = if data { 0 } else { 15 }; // non-QoS / management
-        b[16] = if data { 5 } else { 1 }; // log2(slots) - 3
+        b[16] = self.slots(data).trailing_zeros() as u8 - 3;
         b[20..28].copy_from_slice(&self.bc[i].address.to_le_bytes());
         b[28..36].copy_from_slice(&self.ring[i].address.to_le_bytes());
         b
@@ -63,15 +77,16 @@ fn short(b: &[u8], i: usize) -> u16 {
 #[derive(Default)]
 pub(super) struct Queues {
     id: [u16; 2],
-    producer: [u8; 2],
+    producer: [u16; 2],
+    gen3: bool,
     pending: Option<usize>,
 }
 impl Queues {
-    pub(super) fn assign(&mut self, data: bool, reply: &[u8]) -> Result<()> {
+    pub(super) fn assign(&mut self, data: bool, gen3: bool, reply: &[u8]) -> Result<()> {
         let i = usize::from(data);
         if reply.len() != 8
             || !(1..512).contains(&short(reply, 0))
-            || short(reply, 4) >= 256
+            || !gen3 && short(reply, 4) >= 256
             || self.id[i] != 0
             || self.id[1 - i] == short(reply, 0)
             || data && self.id[0] == 0
@@ -79,7 +94,8 @@ impl Queues {
             return Err("Intel WLAN invalid firmware TX queue");
         }
         self.id[i] = short(reply, 0);
-        self.producer[i] = reply[4];
+        self.producer[i] = short(reply, 4);
+        self.gen3 = gen3;
         Ok(())
     }
     pub(super) fn busy(&self) -> bool {
@@ -94,7 +110,8 @@ impl Queues {
         if reply.len() != 48
             || reply[0] != 1
             || short(reply, 36) != self.id[i]
-            || reply[44] != self.producer[i]
+            || !self.gen3 && reply[44] != self.producer[i] as u8
+            || self.gen3 && short(reply, 44) != self.producer[i]
         {
             return Err("Intel WLAN mismatched TX completion");
         }
@@ -126,23 +143,30 @@ impl Queues {
         if queue == 0 {
             return Err("Intel WLAN no TX queue");
         }
-        let slot = if i == 0 {
-            self.producer[i] & 15
-        } else {
-            self.producer[i]
-        };
-        let mut command = [0u8; 48];
-        command[..4].copy_from_slice(&[0x1c, 0, slot, (queue & 31) as u8]);
+        let slot = self.producer[i] & (mem.slots(i == 1) - 1);
+        // Version 10 swaps flags and offload field and adds eight reserved
+        // bytes before the MAC header. Both keep the rate at offset 20.
+        let mut command = [0u8; 56];
+        let flags = if i == 0 { 7 } else { 3 }; // explicit basic rate, no device key
+        let mac_words = 12; // MAC header, 16-bit words
+        let header = if mem.gen3 { 32 } else { 24 };
+        let total = header + 24;
+        command[..4].copy_from_slice(&[0x1c, 0, slot as u8, (queue & 31) as u8]);
         command[4..6].copy_from_slice(&(frame.len() as u16).to_le_bytes());
-        command[7] = 12; // MAC header, 16-bit words
-        command[8] = if i == 0 { 7 } else { 3 }; // explicit BSS basic rate, no device key
+        if mem.gen3 {
+            command[6] = flags;
+            command[9] = mac_words;
+        } else {
+            command[7] = mac_words;
+            command[8] = flags;
+        }
         command[20..24].copy_from_slice(&((chain << 14) | target.tx_rate).to_le_bytes());
-        command[24..48].copy_from_slice(&frame[..24]);
+        command[header..total].copy_from_slice(&frame[..24]);
 
         let mut tfd = [0; 256];
         tfd[0] = 3;
         let base = mem.packet.address;
-        for (j, (size, addr)) in [(20, base), (28, base + 64), (frame.len() - 24, base + 128)]
+        for (j, (size, addr)) in [(20, base), (total - 20, base + 64), (frame.len() - 24, base + 128)]
             .into_iter()
             .enumerate()
         {
@@ -150,7 +174,8 @@ impl Queues {
             tfd[at..at + 2].copy_from_slice(&(size as u16).to_le_bytes());
             tfd[at + 2..at + 10].copy_from_slice(&addr.to_le_bytes());
         }
-        let bc = (frame.len().div_ceil(4) as u16).to_le_bytes();
+        let count = if mem.gen3 { frame.len() } else { frame.len().div_ceil(4) };
+        let bc = (count as u16).to_le_bytes();
         let radio = |bus: &dyn Bus| {
             let gp = bus.read(GP);
             gp != u32::MAX && gp & (CLOCK | RF_ON | SLEEP) == CLOCK | RF_ON
@@ -164,7 +189,7 @@ impl Queues {
         unsafe {
             let p = mem.packet.ptr;
             core::ptr::copy_nonoverlapping(command.as_ptr(), p, 20);
-            core::ptr::copy_nonoverlapping(command.as_ptr().add(20), p.add(64), 28);
+            core::ptr::copy_nonoverlapping(command.as_ptr().add(20), p.add(64), total - 20);
             core::ptr::copy_nonoverlapping(frame.as_ptr().add(24), p.add(128), frame.len() - 24);
             core::ptr::copy_nonoverlapping(
                 bc.as_ptr(),
@@ -182,7 +207,8 @@ impl Queues {
             return Err("Intel WLAN radio unavailable before TX doorbell");
         }
         owned(bus)?;
-        self.producer[i] = self.producer[i].wrapping_add(1);
+        // The older scheduler counts modulo 256.
+        self.producer[i] = self.producer[i].wrapping_add(1) & if mem.gen3 { u16::MAX } else { 255 };
         self.pending = Some(i);
         bus.write(
             0x460,

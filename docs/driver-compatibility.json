@@ -1561,10 +1561,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Gen3 firmware startup diagnostics. No working client connection verified.",
-    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–11, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
+    "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
-      "tests/drivers/intel_wlan.rs"
+      "tests/drivers/intel_wlan.rs",
+      "tests/drivers/ax201.rs",
+      "tests/drivers/ax201_board.c"
     ]
   },
   {
@@ -1586,10 +1588,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Shared CNVi IDs, MAC and RF checks, Gen3 diagnostics. No working client connection verified.",
-    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–11, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
+    "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
-      "tests/drivers/intel_wlan.rs"
+      "tests/drivers/intel_wlan.rs",
+      "tests/drivers/ax201.rs",
+      "tests/drivers/ax201_board.c"
     ]
   },
   {

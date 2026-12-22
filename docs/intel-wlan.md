@@ -33,7 +33,7 @@ Entry 13, **Intel Wi-Fi client test**, requests `ax201=client`.
 Earlier installers could silently drop the client flag. The selection
 applies to the current boot.
 
-On the welcome screen, wait for the diagnostics. A discrete AX200 or an
+On the welcome screen, wait for the diagnostics. An AX200, AX210, AX211 or an
 AX201 on a listed board that passes the firmware and board
 checks can enable the Wi-Fi button. Choose a visible 2.4 GHz
 network on channels 1 through 11. The dialog offers WPA2-Personal
@@ -46,11 +46,11 @@ exercised scanning, WPA2 selection, masked input, joining and
 disconnecting. The connected label reflects link state. Verify an IP
 lease and actual network traffic separately on physical hardware.
 
-### Station sequence on AX200 and AX201
+### Station sequence
 
-Both adapters use the same station code. The packaged images list identical
-command versions, including the Qu images for Ice, Tiger, Rocket and Jasper
-Lake. The MAC step selects the image, the chipset selects the crystal
+AX200, AX201, AX210 and AX211 use the same station code. The packaged AX200 and AX201
+images list identical command versions, including the Qu images for Ice,
+Tiger, Rocket and Jasper Lake. The MAC step selects the image, the chipset selects the crystal
 latency. The discrete AX200 is reset without the CNVi power path,
 takes its LTR value through a CSR and announces itself in the SoC
 configuration. Its ACPI tables are looked up at the slot device below the
@@ -67,7 +67,10 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
   radio keeps the limits from its own NVM. EWRD, PPAG and WTAS are not
   applied: they select alternative profiles, raise the antenna gain or
   relax the static limit. A malformed WRDS table still blocks transmission.
-- Receive buffers may hold several packets. The driver walks all of them up
+- AX210 and AX211 receive their platform NVM between ALIVE and the first
+  command. They use TX_CMD v10, RX_MPDU v5, REDUCE_TX_POWER v6 and
+  PER_CHAIN_LIMIT_OFFSET v5.
+- Before AX210 a receive buffer may hold several packets. The driver walks all of them up
   to the end marker.
 - Transmit queues are created with SCD_QUEUE_CONFIG v3, the version listed by
   the packaged images.

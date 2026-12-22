@@ -656,22 +656,22 @@ Opt-in client test shared with AX201: firmware start, scan, channels 1–11, ope
 <a id="driver-net-ax210"></a>
 ### Intel AX210
 
-Gen3 firmware startup diagnostics. No working client connection verified.
+Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–11, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.
 
 - **Models** `AX210`
 - **Device IDs** `8086:2725`
-- **Source** [drivers/network/iwl_wifi/preflight.rs](../drivers/network/iwl_wifi/preflight.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs)
+- **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
 
 <a id="driver-net-ax211"></a>
 ### Intel AX211
 
-Shared CNVi IDs, MAC and RF checks, Gen3 diagnostics. No working client connection verified.
+Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–11, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.
 
 - **Models** `AX211`
 - **Device IDs** `8086:51F0`, `8086:51F1`, `8086:54F0`, `8086:7A70`, `8086:7AF0`
-- **Source** [drivers/network/iwl_wifi/preflight.rs](../drivers/network/iwl_wifi/preflight.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs)
+- **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
 
 <a id="driver-net-e1000"></a>
 ### Intel Gigabit Ethernet

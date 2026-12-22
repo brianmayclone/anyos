@@ -432,6 +432,17 @@ impl Scanner {
         }
     }
     fn reply(&mut self, rx: &Receiver, id: u8, group: u8, seq: u16, data: &[u8]) {
+        // Tests describe frames with the version 1 descriptor.
+        let mut newer = Vec::new();
+        let data = if rx.gen3 && id == 0xc1 {
+            newer.resize(64, 0);
+            newer[..16].copy_from_slice(&data[..16]);
+            newer[40..48].copy_from_slice(&data[32..40]);
+            newer.extend_from_slice(&data[48..]);
+            &newer[..]
+        } else {
+            data
+        };
         let buffer = self.closed % POSTED;
         unsafe {
             let p = rx.buffers[buffer];
@@ -442,10 +453,16 @@ impl Scanner {
             core::ptr::copy_nonoverlapping(data.as_ptr(), p.add(8), data.len());
             let end = (8 + data.len()).next_multiple_of(64);
             p.add(end).cast::<u32>().write_unaligned(0x55550000);
-            rx.used
-                .cast::<u32>()
-                .add(self.closed % 256)
-                .write_volatile(buffer as u32 + 1);
+            if rx.gen3 {
+                let entry = rx.used.add(self.closed % 256 * 32);
+                entry.add(4).cast::<u16>().write_volatile(buffer as u16 + 1);
+                entry.add(6).write_volatile(0);
+            } else {
+                rx.used
+                    .cast::<u32>()
+                    .add(self.closed % 256)
+                    .write_volatile(buffer as u32 + 1);
+            }
             self.closed += 1;
             rx.status
                 .cast::<u16>()
@@ -458,7 +475,8 @@ impl Scanner {
     fn wire(&self, rx: &Receiver, id: u8, len: usize, group: u8, version: u8) -> Vec<u8> {
         let index = self.write.wrapping_sub(1);
         let desc = unsafe {
-            core::slice::from_raw_parts(rx.commands.add(256 * (index as usize % 32)), 256)
+            let slots = if rx.gen3 { 128 } else { 32 };
+            core::slice::from_raw_parts(rx.commands.add(256 * (index as usize % slots)), 256)
         };
         assert_eq!(desc[0], if len > 12 { 2 } else { 1 });
         let mut bytes = Vec::new();
@@ -809,15 +827,131 @@ fn only_clean_stops_are_restarted() {
 }
 
 fn board() -> client::Board {
-    let mut raw = [42u8; 59];
-    raw[10] = 2;
-    raw[11..].iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
+    let mut raw = [42u8; 95];
+    raw[22] = 2;
+    raw[23..].iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
     client::Board::from_acpi(&raw)
 }
 
 #[test]
 fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
     run_station(&[130], &[], 0, 0..24);
+}
+
+/// Releases one more receive buffer whenever the host rings a doorbell.
+struct Gen3Device {
+    csr: BTreeMap<u32, u32>,
+    status: *mut u8,
+    closed: u8,
+    rings: Vec<u32>,
+    limit: u8,
+}
+impl Bus for Gen3Device {
+    fn read(&self, reg: u32) -> u32 {
+        *self.csr.get(&reg).unwrap_or(&0)
+    }
+    fn write(&mut self, reg: u32, mut val: u32) {
+        match reg {
+            GP => val |= CLOCK,
+            0x44c if self.read(0x444) == 0x03d05c44 => {
+                self.csr.insert(INTA, 1);
+            }
+            0x44c | 0x1c80 | 0x460 => {
+                self.rings.push(reg);
+                // The second command is answered by its reply and, without
+                // another doorbell, by INIT_COMPLETE.
+                let packets = if reg == 0x460 && val == 2 { 2 } else { 1 };
+                self.closed = (self.closed + packets).min(self.limit);
+                unsafe { self.status.write_volatile(self.closed) }
+            }
+            RESET if val & 0x200 != 0 => val |= 0x100,
+            0x450.. | 0xd4 if reg != MASK => panic!("unexpected register {reg:x}"),
+            _ => {}
+        }
+        self.csr.insert(reg, val);
+    }
+    fn delay(&self, _: u64) {}
+    fn master(&mut self, _: bool) -> bool {
+        true
+    }
+}
+
+#[test]
+#[ignore = "requires Intel images and PNVM staged by the image build"]
+fn gen3_continues_from_platform_data_to_nvm() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
+    for (family, revision) in [(Family::Ax210, 0x420), (Family::Ax211, 0x370)] {
+        let image = std::fs::read(dir.join(family.file().0)).unwrap();
+        let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
+        let parts = verify(family, &image).unwrap().sections.unwrap();
+        let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
+        // 0 regular, 1 unprogrammed SKU needs no platform data,
+        // 2 unknown SKU, 3 repeated PNVM reply, 4 missing NVM reply
+        for case in 0..5 {
+            let live = Cell::new(0);
+            let mut c = Context::stage_mode(revision, &parts, extra, Mode::Scan, |n| {
+                let base = 0x140000000 + live.get() as u64 * 65536;
+                live.set(live.get() + 1);
+                Some(Run {
+                    base,
+                    live: &live,
+                    data: vec![0; n * 4096],
+                })
+            })
+            .unwrap();
+            assert!(c.is_station());
+            let mut replies = vec![
+                [148u8, 0, 0, 0, 1, 0, 0, 128, 0xfe, 0xca, 0, 0],
+                [8, 0, 0, 0, 0xfe, 12, 0, 128, 0, 0, 0, 0],
+                [4, 0, 0, 0, 3, 2, 0, 0, 0, 0, 0, 0],
+                [4, 0, 0, 0, 0, 12, 1, 0, 0, 0, 0, 0],
+                [4, 0, 0, 0, 4, 0, 0, 128, 0, 0, 0, 0],
+                [216, 1, 0, 0, 2, 12, 2, 0, 0, 0, 0, 0],
+            ];
+            match case {
+                1 => drop(replies.remove(1)),
+                3 => replies[2] = replies[1],
+                _ => {}
+            }
+            for (i, header) in replies.iter().enumerate() {
+                c.pins[USED].data[i * 32 + 4] = i as u8 + 1;
+                c.pins[DATA + i].data[..12].copy_from_slice(header);
+            }
+            if case != 1 {
+                c.pins[DATA].data[124..136].copy_from_slice(&pnvm[8..20]);
+            }
+            if case == 2 {
+                c.pins[DATA].data[125] ^= 1;
+            }
+            let nvm = &mut c.pins[DATA + replies.len() - 1].data;
+            for (i, val) in [(12, 1), (16, 3), (20, 3), (24, 3), (32, 51)] {
+                nvm[i] = val
+            }
+            let mut dev = Gen3Device {
+                csr: BTreeMap::from([(GP, RF_ON), (0x28, revision)]),
+                status: c.pins[STATUS].data.as_mut_ptr(),
+                closed: 0,
+                rings: vec![],
+                limit: replies.len() as u8 - u8::from(case == 4),
+            };
+            let result = diagnose(&mut dev, c);
+            assert_eq!(live.get(), 0);
+            let commands = [0x460; 3];
+            match case {
+                0 => assert_eq!(dev.rings, [&[0x1c80, 0x44c][..], &commands].concat()),
+                1 => assert_eq!(dev.rings, [&[0x1c80][..], &commands].concat()),
+                2 => assert_eq!(dev.rings, [0x1c80]),
+                3 => assert_eq!(dev.rings, [0x1c80, 0x44c, 0x460]),
+                _ => assert_eq!(dev.rings.len(), 5),
+            }
+            match case {
+                0 | 1 => assert_eq!(result.unwrap().unwrap().channels, 51),
+                2 => assert_eq!(result, Err("Intel PNVM SKU unavailable")),
+                3 => assert_eq!(result, Err("Intel WLAN unexpected PNVM completion")),
+                _ => assert_eq!(result, Err("Intel WLAN NVM_GET_INFO timeout")),
+            }
+        }
+    }
 }
 
 #[test]
@@ -829,6 +963,31 @@ fn station_uses_bss_basic_rate_in_tx_v9() {
 }
 
 fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::Range<usize>) {
+    run_station_on(0x351, None, rates, extended, expected, cases)
+}
+
+#[test]
+#[ignore = "requires Intel images and PNVM staged by the image build"]
+fn gen3_station_uses_newer_descriptors_and_commands() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
+    for (family, revision) in [(Family::Ax210, 0x420), (Family::Ax211, 0x370)] {
+        let image = std::fs::read(dir.join(family.file().0)).unwrap();
+        let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
+        let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
+        run_station_on(revision, extra, &[130], &[], 0, 0..24);
+        run_station_on(revision, extra, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1);
+    }
+}
+
+fn run_station_on(
+    revision: u32,
+    extra: Option<(&[u8], &[u8])>,
+    rates: &[u8],
+    extended: &[u8],
+    expected: u32,
+    cases: core::ops::Range<usize>,
+) {
+    let gen3 = extra.is_some();
     use libwifi::WifiSecurity;
     for case in cases {
         let live = Cell::new(0);
@@ -837,7 +996,7 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             umac: vec![&[2; 4]],
             paging: vec![&[3; 4]],
         };
-        let mut ctx = Context::stage_mode(0x351, &parts, None, Mode::Client, |n| {
+        let mut ctx = Context::stage_mode(revision, &parts, extra, Mode::Client, |n| {
             let base = 0x140000000 + live.get() as u64 * 65536;
             live.set(live.get() + 1);
             Some(Run {
@@ -927,8 +1086,8 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
         result.unwrap();
         for (i, (cmd, n, group, version)) in [
             (0x98, 4, 1, 0),
-            (0x9f, 44, 1, 0),
-            (5, 72, 4, 0),
+            (0x9f, if gen3 { 112 } else { 44 }, 1, 0),
+            (5, if gen3 { 104 } else { 72 }, 4, 0),
             (8, 32, 1, 0),
             (8, 32, 5, 2),
             (0x28, 148, 1, 0),
@@ -952,11 +1111,19 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
                 0 => assert_eq!(bytes, [1, 0, 0, 0]),
                 1 => {
                     assert_eq!(bytes[0], 2);
-                    assert_eq!(&bytes[16..36], &[42, 0].repeat(10))
+                    let bands = if gen3 { 22 } else { 10 };
+                    assert_eq!(&bytes[16..16 + 2 * bands], &[42, 0].repeat(bands));
+                    assert!(bytes[16 + 2 * bands..].iter().all(|&b| b == 0));
                 }
                 2 => {
                     assert_eq!(&bytes[..12], &[0, 0, 0, 0, 0, 0, 1, 2, 3, 0, 4, 5]);
-                    assert_eq!(&bytes[64..], &[45, 0, 46, 47, 1, 0, 0, 0]);
+                    if gen3 {
+                        assert_eq!(&bytes[12..16], &[6, 0, 7, 8]);
+                        assert_eq!(&bytes[96..], &[69, 0, 70, 71, 1, 0, 0, 0]);
+                    } else {
+                        assert_eq!(&bytes[12..16], &[9, 0, 10, 11]);
+                        assert_eq!(&bytes[64..], &[66, 0, 67, 68, 1, 0, 0, 0]);
+                    }
                 }
                 3 => assert_eq!(&bytes[8..13], &[6, 0, 0, 0, 1]),
                 4 => assert_eq!(&bytes[4..6], &[6, 40]),
@@ -974,7 +1141,8 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
                     let management = i == 10;
                     assert_eq!(&bytes[..8], &[0, 0, 0, 0, 1, 0, 0, 0]);
                     assert_eq!(bytes[8], if management { 15 } else { 0 });
-                    assert_eq!(bytes[16], if management { 1 } else { 5 });
+                    let small = if gen3 { 4 } else { 1 };
+                    assert_eq!(bytes[16], if management { small } else { 5 });
                     assert_eq!(&bytes[9..16], &[0; 7]);
                 }
                 12 => {
@@ -996,7 +1164,8 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             };
             let index = bus.write;
             let response = if matches!(i, 10 | 11) {
-                vec![i as u8 - 2, 0, 1, 0, 255, 0, 0, 0]
+                // Start right before the write pointer wraps.
+                vec![i as u8 - 2, 0, 1, 0, 255, if gen3 { 255 } else { 0 }, 0, 0]
             } else {
                 vec![status, 0, 0, 0]
             };
@@ -1212,9 +1381,10 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             for i in 0..300u32 {
                 data = client.transmit(&ethernet).unwrap();
                 rings.transmit(&mut bus, &data).unwrap();
-                assert_eq!(bus.txwrite, Some((9 << 16) | (i & 255)));
+                let index = if gen3 { i } else { i & 255 };
+                assert_eq!(bus.txwrite, Some((9 << 16) | index));
                 ack[36] = 9;
-                ack[44] = i as u8;
+                ack[44..46].copy_from_slice(&(index as u16).to_le_bytes());
                 bus.reply(&rx, 0x1c, 1, 0x8000, &ack);
                 rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
             }
@@ -1244,7 +1414,14 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
             drop(rings);
             drop(rx);
             let pins = &ctx.pins[DATA + POSTED + 1..];
-            assert_eq!(&pins[3].data[..2], &[16, 0]);
+            // Dwords before AX210, bytes from there on.
+            assert_eq!(&pins[3].data[..2], &[if gen3 { 64 } else { 16 }, 0]);
+            let header = if gen3 { 32 } else { 24 };
+            assert_eq!(pins[1].data[12], header + 4);
+            assert_eq!(pins[4].data[if gen3 { 9 } else { 7 }], 12);
+            assert_eq!(pins[4].data[if gen3 { 6 } else { 8 }], 3);
+            let mac = 64 + usize::from(header) - 20;
+            assert_eq!(&pins[4].data[mac..mac + 24], &data[..24]);
             assert_eq!(&pins[4].data[64..68], &(expected | (1 << 14)).to_le_bytes());
             assert_eq!(&pins[4].data[128..168], &data[24..]);
             assert_eq!(&pins[1].data[..4], &[3, 0, 20, 0]);
@@ -1283,7 +1460,7 @@ fn padded_software_qos_keeps_ccmp_envelope() {
     bytes[74..76].fill(0xff);
     bytes[76..108].fill(0x12);
     let mut copy = bytes;
-    let f = scan::downlink(&mut copy).unwrap();
+    let f = scan::downlink(scan::V1, &mut copy).unwrap();
     assert_eq!(f.len(), 58);
     assert_eq!(f[26..], [0x12; 32]);
     for (where_, val) in [
@@ -1298,6 +1475,6 @@ fn padded_software_qos_keeps_ccmp_envelope() {
     ] {
         let mut bad = bytes;
         bad[where_] = val;
-        assert!(scan::downlink(&mut bad).is_none());
+        assert!(scan::downlink(scan::V1, &mut bad).is_none());
     }
 }

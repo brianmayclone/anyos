@@ -17,6 +17,17 @@ fn ax201(p: &PciDeviceInfo) -> bool {
     }
 }
 
+/// Model reported by the wireless driver for boards it can operate. AX211
+/// shares its PCI IDs with other modules, so only a match shows details.
+fn wifi_model(p: &PciDeviceInfo) -> Option<u32> {
+    match (p.vendor, p.product) {
+        (0x8086, 0x2723) => Some(200),
+        (0x8086, 0x2725) => Some(210),
+        (0x8086, 0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0) => Some(211),
+        _ => ax201(p).then_some(201),
+    }
+}
+
 pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
     Some(match (p.vendor, p.product) {
         (0x8086, 0x9b41) => "Intel UHD Graphics",
@@ -24,6 +35,7 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
         (0x10ec, 0x522a) => "Realtek RTS522A SD",
         (0x8086, 0x15bf) => "Intel JHL6240 Thunderbolt 3",
         (0x8086, 0x2723) => "Intel Wi-Fi 6 AX200",
+        (0x8086, 0x2725) => "Intel Wi-Fi 6E AX210",
         (0x8086, _) if ax201(p) => "Intel Wi-Fi 6 AX201",
         (0x8086, 0x0d4f) => "Intel Ethernet I219-V",
         (0x8086, 0x02ef | 0x51ef) => "Intel PCH Shared SRAM",
@@ -38,8 +50,7 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
 }
 
 pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
-    if p.vendor == 0x8086 && (p.product == 0x2723 || ax201(p)) {
-        let model = if p.product == 0x2723 { 200 } else { 201 };
+    if let Some(model) = wifi_model(p) {
         use anyos_std::net;
         let mut buf = [0; 192];
         if let Some(reason) = net::wifi_ax201_reason(&mut buf) {

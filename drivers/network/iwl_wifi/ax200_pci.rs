@@ -53,7 +53,7 @@ pub(super) fn board(radio: &Radio) -> Result<ax200::client::Board> {
         return Err("Intel WLAN TX requires a supported board");
     }
     let (path, depth) = acpi_path(radio).ok_or("Intel WLAN TX board topology not resolved")?;
-    let mut limits = [0; 59];
+    let mut limits = [0; 95];
     match unsafe { anyos_quz_limits(path.as_ptr(), depth, limits.as_mut_ptr(), limits.len()) } {
         3 => Ok(ax200::client::Board::from_acpi(&limits)),
         4 => Ok(ax200::client::Board::default()),
@@ -153,10 +153,8 @@ fn prepare(
     if matches!(revision, 0x331 | 0x332 | 0x351) != radio.family.integrated() {
         return Err("Intel WLAN transport changed");
     }
-    let mut context = match extra {
-        Some(boot) => ax200::Context::prepare(revision, sections, Some(boot), Pages::allocate)?,
-        None => ax200::Context::stage_mode(revision, sections, None, mode, Pages::allocate)?,
-    };
+    let mut context =
+        ax200::Context::stage_mode(revision, sections, extra, mode, Pages::allocate)?;
     context.soc = preflight::soc(radio.device);
     crate::serial_verbose_println!("Intel WLAN: {} pinned DMA blocks", context.blocks());
     if preflight::loader_candidate(radio.device, config)? != radio.candidate
@@ -198,6 +196,7 @@ pub(super) fn start_scan(
     radio: &Radio,
     acpi: Option<&AcpiInfo>,
     sections: &Sections<'_>,
+    extra: Option<(&[u8], &[u8])>,
     client: bool,
 ) -> Result<()> {
     if !radio.candidate.station() || crate::net::wifi::available() {
@@ -207,7 +206,7 @@ pub(super) fn start_scan(
         .ok_or("Intel WLAN DMA topology unavailable")?
         .into_owned();
     let mode = if client { ax200::Mode::Client } else { ax200::Mode::Scan };
-    let work = prepare(radio, &domain, sections, None, mode)?;
+    let work = prepare(radio, &domain, sections, extra, mode)?;
     let mut slot = WORK.lock();
     if slot.is_some() {
         return Err("Intel WLAN worker queued");
@@ -280,7 +279,12 @@ fn sessions(mut work: Work, domain: &Remappers<'_>) -> Result<()> {
             .sections
             .as_ref()
             .ok_or("Intel WLAN missing restart image")?;
-        work = prepare(&radio, domain, sections, None, ax200::Mode::Client)?;
+        let platform = super::platform_data(radio.family)?;
+        let extra = match &platform {
+            Some(pnvm) => Some((super::gen3::loader(&bytes)?, pnvm.as_slice())),
+            None => None,
+        };
+        work = prepare(&radio, domain, sections, extra, ax200::Mode::Client)?;
     }
 }
 

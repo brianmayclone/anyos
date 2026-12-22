@@ -176,27 +176,28 @@ impl Target {
 /// firmware keeps the limits from its own NVM and regulatory database.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(in super::super) struct Board {
-    pub chains: Option<[u8; 10]>,
-    /// Table revision word followed by eight profiles of two bands.
-    pub regional: Option<(u32, [u8; 48])>,
+    /// Two chains of 11 sub-bands in units of 1/8 dBm.
+    pub chains: Option<[u8; 22]>,
+    /// Table revision word followed by eight profiles of three bands.
+    pub regional: Option<(u32, [u8; 72])>,
 }
 impl Board {
-    pub fn from_acpi(raw: &[u8; 59]) -> Self {
-        let mut chains = [0; 10];
-        chains.copy_from_slice(&raw[..10]);
-        let mut table = [0; 48];
-        table.copy_from_slice(&raw[11..]);
+    pub fn from_acpi(raw: &[u8; 95]) -> Self {
+        let mut chains = [0; 22];
+        chains.copy_from_slice(&raw[..22]);
+        let mut table = [0; 72];
+        table.copy_from_slice(&raw[23..]);
         Self {
             chains: Some(chains),
-            regional: (raw[10] != 0).then_some((u32::from(raw[10] == 2), table)),
+            regional: (raw[22] != 0).then_some((u32::from(raw[22] == 2), table)),
         }
     }
 }
 
 pub(super) struct Config {
     pub antenna: [u8; 4],
-    pub power: Option<[u8; 44]>,
-    pub regional: Option<[u8; 72]>,
+    pub power: Option<([u8; 112], usize)>,
+    pub regional: Option<([u8; 104], usize)>,
     pub keepalive: [u8; 40],
     pub phy: [u8; 32],
     pub rlc: [u8; 32],
@@ -206,7 +207,7 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub fn new(info: Info, board: Board, local: [u8; 6], bss: &Target) -> Result<Self> {
+    pub fn new(info: Info, board: Board, gen3: bool, local: [u8; 6], bss: &Target) -> Result<Self> {
         if !(1..=3).contains(&info.tx) || !(1..=3).contains(&info.rx) {
             return Err("Intel WLAN invalid chain limits");
         }
@@ -221,26 +222,37 @@ impl Config {
             binding: [0; 28],
             station: [0; 48],
         };
-        // TX_POWER v5, mode SET_CHAINS. Preserve BIOS units of 1/8 dBm.
+        // REDUCE_TX_POWER mode SET_CHAINS, BIOS units of 1/8 dBm. Version 5
+        // has five sub-bands, version 6 has eleven and a second table for
+        // concurrent dual-band that stays empty.
+        let (bands, size) = if gen3 { (11, 112) } else { (5, 44) };
         cmd.power = board.chains.map(|limits| {
-            let mut power = [0; 44];
+            let mut power = [0; 112];
             le32(&mut power, 0, 2);
-            for (i, limit) in limits.into_iter().enumerate() {
-                power[16 + i * 2] = limit
+            for (chain, limits) in limits.chunks_exact(11).enumerate() {
+                for (i, &limit) in limits[..bands].iter().enumerate() {
+                    power[16 + (chain * bands + i) * 2] = limit
+                }
             }
-            power
+            (power, size)
         });
-        // PER_CHAIN_LIMIT_OFFSET v4: SET_TABLES, eight profiles of two
-        // bands (le16 maximum, chain A, chain B), South Korea selector.
+        // PER_CHAIN_LIMIT_OFFSET v4 and v5: SET_TABLES, eight profiles of
+        // two or three bands (le16 maximum, chain A, chain B), then the
+        // South Korea selector.
         cmd.regional = board.chains.and(board.regional).map(|(korea, table)| {
-            let mut out = [0; 72];
-            for (i, band) in table.chunks_exact(3).enumerate() {
-                out[4 + i * 4] = band[0];
-                out[6 + i * 4] = band[1];
-                out[7 + i * 4] = band[2];
+            let mut out = [0; 104];
+            let bands = if gen3 { 3 } else { 2 };
+            for (profile, values) in table.chunks_exact(9).enumerate() {
+                for (i, band) in values.chunks_exact(3).take(bands).enumerate() {
+                    let at = 4 + (profile * bands + i) * 4;
+                    out[at] = band[0];
+                    out[at + 2] = band[1];
+                    out[at + 3] = band[2];
+                }
             }
-            le32(&mut out, 68, korea);
-            out
+            let end = 4 + 8 * bands * 4;
+            le32(&mut out, end, korea);
+            (out, end + 4)
         });
         // MAC_PM_POWER_TABLE v1, MAC 0, power save off. The firmware uses
         // the keep-alive period even for a constantly awake station.

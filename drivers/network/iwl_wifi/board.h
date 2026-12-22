@@ -7,13 +7,16 @@
 // values below the host bridge. A plug-in card sits below its root port,
 // where the platform attaches the tables to the slot device. Reuse the
 // existing AML worker and copy scalar values before it drops the namespace.
-#define QUZ_BOARD_BYTES 59
+/* Two chains of 11 sub-bands, state, eight profiles of three bands. */
+#define QUZ_CHAINS 22
+#define QUZ_REGIONS 72
+#define QUZ_BOARD_BYTES (QUZ_CHAINS + 1 + QUZ_REGIONS)
 #define QUZ_PATH 4
 static struct {
     uacpi_u32 path[QUZ_PATH];
     uacpi_size depth;
-    // Ten chain limits, the regional table state, then eight profiles of
-    // two bands with maximum power, chain A and chain B offsets.
+    // Each regional band has maximum power, chain A and chain B offset.
+    // Values the platform does not list stay zero as in the reference.
     uacpi_u8 limits[QUZ_BOARD_BYTES], requested, published;
 } quz_board;
 
@@ -74,9 +77,9 @@ static uacpi_u8 quz_parse_wrds(uacpi_object *obj)
         enabled = v & 1;
         for (unsigned j = 0; j < p.count - 2; ++j) {
             if (!quz_integer(p, j + 2, &v) || v > 255) return 0;
-            // REDUCE_TX_POWER v5 carries two chains, five sub-bands each.
-            if (j / bands < 2 && j % bands < 5)
-                quz_board.limits[5 * (j / bands) + j % bands] = (uacpi_u8)v;
+            // Concurrent dual-band chains three and four are not used.
+            if (j / bands < 2)
+                quz_board.limits[11 * (j / bands) + j % bands] = (uacpi_u8)v;
         }
     }
     return found && enabled ? 1 : 2;
@@ -88,7 +91,7 @@ static uacpi_bool quz_parse_wgds(uacpi_object *obj)
 {
     uacpi_object_array outer;
     uacpi_u64 rev;
-    uacpi_u8 table[48] = {0};
+    uacpi_u8 table[QUZ_REGIONS] = {0};
     if (!obj || uacpi_object_get_package(obj, &outer) != UACPI_STATUS_OK ||
         outer.count < 2 || outer.count > 16 || !quz_integer(outer, 0, &rev) || rev > 3)
         return UACPI_FALSE;
@@ -104,13 +107,14 @@ static uacpi_bool quz_parse_wgds(uacpi_object *obj)
         if (p.count != at + profiles * bands * 3) return UACPI_FALSE;
         for (unsigned n = 0; n < profiles * bands * 3; ++n) {
             if (!quz_integer(p, at + n, &v) || v > 255) return UACPI_FALSE;
-            // The firmware command carries 2.4 and 5 GHz, not 6 GHz.
-            unsigned band = n / 3 % bands;
-            if (band < 2) table[n / (3 * bands) * 6 + band * 3 + n % 3] = (uacpi_u8)v;
+            unsigned band = n / 3 % bands, at = n / (3 * bands) * 9 + n % 3;
+            table[at + band * 3] = (uacpi_u8)v;
+            // Older tables have no 6 GHz band, which then follows 5 GHz.
+            if (bands == 2 && band == 1) table[at + 6] = (uacpi_u8)v;
         }
         // Revision 1 selects the South Korea variant of the offsets.
-        quz_board.limits[10] = rev == 1 ? 2 : 1;
-        for (unsigned n = 0; n < sizeof table; ++n) quz_board.limits[11 + n] = table[n];
+        quz_board.limits[QUZ_CHAINS] = rev == 1 ? 2 : 1;
+        for (unsigned n = 0; n < sizeof table; ++n) quz_board.limits[QUZ_CHAINS + 1 + n] = table[n];
         return UACPI_TRUE;
     }
     return UACPI_FALSE;

@@ -359,6 +359,9 @@ pub(super) fn soc(device: u16) -> [u32; 2] {
         0x02f0 | 0x06f0 => [1 << 2, 500],
         0x34f0 | 0x3df0 | 0x4df0 => [3 << 2, 1820],
         0x43f0 | 0xa0f0 => [2 << 2 | LOW_LATENCY, 12000],
+        // The reference handles the AX210 card like the integrated MAC.
+        0x2725 | 0x7af0 => [1 << 2, 500],
+        0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 => [2 << 2 | LOW_LATENCY, 12000],
         _ => [DISCRETE, 0],
     }
 }
@@ -366,6 +369,6 @@ impl Candidate {
     /// Families whose packaged API 77 image offers the command versions
     /// implemented by the station. The subsystem was checked on inspection.
     pub fn station(&self) -> bool {
-        self.family == Family::Ax200 || self.family.integrated()
+        self.family != Family::Ac9260
     }
 }

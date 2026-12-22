@@ -97,11 +97,16 @@ impl<B: Block> Context<B> {
         // The station protocol runs on the integrated QuZ MAC and on the
         // discrete AX200. The latter also keeps its plain boot diagnostic.
         let discrete = (revision >> 4) & 0xfff == 0x34;
-        let station = extra.is_none() && (ax201::integrated(revision) || discrete && mode != Mode::Boot);
+        let station = if extra.is_some() || discrete {
+            mode != Mode::Boot
+        } else {
+            ax201::integrated(revision)
+        };
         if client && !station {
             return Err("Intel WLAN client requires a supported MAC");
         }
-        let tx_count = if client { traffic::PAGES.len() } else { 0 };
+        let tx = traffic::pages(extra.is_some());
+        let tx_count = if client { tx.len() } else { 0 };
         if !station
             && !matches!(
                 ((revision >> 4) & 0xfff, extra.is_some()),
@@ -176,7 +181,7 @@ impl<B: Block> Context<B> {
             ax201::stage(pins[CMD].bytes(), payload.bytes(), base);
             pins.push(payload);
             if client {
-                for n in traffic::PAGES {
+                for n in tx {
                     pins.push(pin(n).ok_or("Intel WLAN TX queue allocation")?);
                 }
             }
@@ -236,11 +241,15 @@ impl<B: Block> Context<B> {
             payload = self.pins[DATA + POSTED].bytes().as_mut_ptr();
         }
         let tx = if self.quz.is_some() && self.pins.len() > DATA + POSTED + 1 {
-            Some(traffic::Buffers::from(&mut self.pins[DATA + POSTED + 1..])?)
+            Some(traffic::Buffers::from(
+                &mut self.pins[DATA + POSTED + 1..],
+                self.gen3.is_some(),
+            )?)
         } else {
             None
         };
         Ok(Receiver {
+            gen3: self.gen3.is_some(),
             tx,
             free,
             commands,
@@ -255,6 +264,8 @@ impl<B: Block> Context<B> {
 }
 
 struct Receiver {
+    /// 32-byte completions, 16-byte free entries, one packet per buffer.
+    gen3: bool,
     tx: Option<traffic::Buffers>,
     free: *mut u64,
     commands: *mut u8,
@@ -302,6 +313,34 @@ impl Receiver {
                 let mut offset = 0;
                 while let Some((header, size, next)) = packet(ptr, offset)? {
                     let ptr = ptr.add(core::mem::replace(&mut offset, next));
+                    if let Some(boot) = context.gen3.as_mut() {
+                        // Gen3 firmware waits for its platform data between
+                        // ALIVE and the first command.
+                        offset = PAGE;
+                        match (header[4], header[5]) {
+                            (1, 0 | 1) => {
+                                init.consume(header, size, || unreachable!())?;
+                                let sku = core::array::from_fn(|i| ptr.add(124 + i).read_volatile());
+                                if sku == [0; 12] {
+                                    advance = true;
+                                } else {
+                                    boot.publish(sku, self.pnvm.ok_or("Intel PNVM mapping lost")?)?;
+                                    fence(Ordering::Release);
+                                    bus.write(0x444, 0x03d05c04);
+                                    bus.write(0x44c, 1 << 20);
+                                }
+                                continue;
+                            }
+                            (0xfe, 0x0c) => {
+                                if !boot.complete(&header, size) || advance {
+                                    return Err("Intel WLAN unexpected PNVM completion");
+                                }
+                                advance = true;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     advance |= init.consume(header, size, || {
                         core::array::from_fn(|i| ptr.add(8 + i).read_volatile())
                     })?;
@@ -320,11 +359,7 @@ impl Receiver {
             let (header, size, _) =
                 packet(ptr, 0)?.ok_or("Intel WLAN empty receive buffer")?;
             if header[4..6] == [0xfe, 0x0c] {
-                if size != 8
-                    || header[7] & 0x80 == 0
-                    || header[8..12] != [0; 4]
-                    || !context.gen3.as_ref().is_some_and(|g| g.requested)
-                {
+                if !context.gen3.as_mut().is_some_and(|g| g.complete(&header, size)) {
                     return Err("Intel WLAN unexpected PNVM completion");
                 }
                 return Ok(true);
@@ -339,7 +374,7 @@ impl Receiver {
                 return Err("Intel WLAN firmware rejected or radio blocked");
             }
             if let Some(boot) = context.gen3.as_mut() {
-                if size != 132 {
+                if !matches!(size, 132 | 148) {
                     return Err("Intel WLAN missing SKU");
                 }
                 // The device cannot complete our PNVM request before we
@@ -513,7 +548,10 @@ pub(super) fn diagnose<B: Block>(
             if !integrated {
                 bus.delay(200);
             }
-            ax201::configure(bus, context.revision)?;
+            // AX210 takes radio and latency settings from its scratch area.
+            if context.gen3.is_none() {
+                ax201::configure(bus, context.revision)?;
+            }
         }
         set(bus, 0xa8, 0x800fffff)?;
         let base = context.address();
@@ -546,6 +584,15 @@ pub(super) fn diagnose<B: Block>(
             bus.write(0x444, 0x03005c44);
         }
         bus.write(0x44c, 1);
+        if context.gen3.is_some() {
+            // The boot ROM does not program its latency tolerance. Keep the
+            // link busy while it fetches the loader, about 20 ms.
+            for _ in 0..60_000 {
+                if bus.read(0xdc) == u32::MAX || bus.read(INTA) & 1 != 0 {
+                    break;
+                }
+            }
+        }
         let mut posted = false;
         for _ in 0..if station { 80_000 } else { 10_000 } {
             if station {

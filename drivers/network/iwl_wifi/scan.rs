@@ -32,7 +32,27 @@ const SIZE: usize = 8 + 36 + (4 + 67 * 8) + 12 + (5 * 4 + 512 + 4 + 20 * 34 + 8 
 const _: () = assert!(SIZE == 1940);
 const BEGIN: usize = 256; // The first three 64-byte TBs belong to initialization.
 const SECOND: usize = BEGIN + 64;
-const RX_DESC: usize = 48;
+/// Receive descriptor of RX_MPDU: length and offsets of the energy pair,
+/// channel and on-air time. The status word is at 12 in both versions.
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    size: usize,
+    energy: usize,
+    channel: usize,
+    time: usize,
+}
+pub(super) const V1: Layout = Layout {
+    size: 48,
+    energy: 32,
+    channel: 34,
+    time: 36,
+};
+pub(super) const V3: Layout = Layout {
+    size: 64,
+    energy: 40,
+    channel: 42,
+    time: 44,
+};
 const UID: u32 = 0; // one regular scan, no scheduled or concurrent UIDs
 
 // Extended NVM indices. Keep a single sweep comfortably inside the 5s
@@ -166,13 +186,13 @@ impl Channels {
     }
 }
 
-fn beacon<'a>(channels: &Channels, data: &'a [u8]) -> Option<(&'a [u8], i8, u8)> {
-    if data.len() < RX_DESC + 36 || data[3] & 0x20 != 0 || word(data, 12) & 3 != 3 {
+fn beacon<'a>(channels: &Channels, rx: Layout, data: &'a [u8]) -> Option<(&'a [u8], i8, u8)> {
+    if data.len() < rx.size + 36 || data[3] & 0x20 != 0 || word(data, 12) & 3 != 3 {
         return None;
     }
     let len = u16::from_le_bytes([data[0], data[1]]) as usize;
-    let frame = data.get(RX_DESC..RX_DESC + len)?;
-    let channel = data[34];
+    let frame = data.get(rx.size..rx.size + len)?;
+    let channel = data[rx.channel];
     if len < 36
         || frame[0] != 0x80
         || frame[1] & 0x47 != 0
@@ -190,18 +210,18 @@ fn beacon<'a>(channels: &Channels, data: &'a [u8]) -> Option<(&'a [u8], i8, u8)>
         }
         ies = &ies[2 + n..];
     }
-    let energy = [data[32], data[33]]
+    let energy = [data[rx.energy], data[rx.energy + 1]]
         .into_iter()
         .filter(|v| matches!(v, 1..=127))
         .min();
     Some((frame, energy.map_or(i8::MIN, |e| -(e as i8)), channel))
 }
 
-// AX201 RX descriptor v1, fw/api/rx.h. We have no firmware keys. Keep
+// RX_MPDU descriptor, fw/api/rx.h. We have no firmware keys. Keep
 // the entire software CCMP envelope, skipping alignment after the MAC
 // header only. Reject aggregation and hardware-processed crypto.
-pub(super) fn downlink(data: &mut [u8]) -> Option<&[u8]> {
-    if data.len() < RX_DESC + 24 || data[3] & 0x40 != 0 {
+pub(super) fn downlink(rx: Layout, data: &mut [u8]) -> Option<&[u8]> {
+    if data.len() < rx.size + 24 || data[3] & 0x40 != 0 {
         return None;
     }
     let status = word(data, 12);
@@ -211,7 +231,7 @@ pub(super) fn downlink(data: &mut [u8]) -> Option<&[u8]> {
     let length = usize::from(u16::from_le_bytes([data[0], data[1]]));
     let trailer = usize::from((data[2] & 0xf0) >> 3);
     let aligned = data[3] & 0x20 != 0;
-    let frame = data.get_mut(RX_DESC..RX_DESC + length)?;
+    let frame = data.get_mut(rx.size..rx.size + length)?;
     let len = frame.len().checked_sub(trailer)?;
     if len < 24 {
         return None;
@@ -264,7 +284,9 @@ pub(crate) struct Transport<'a> {
     state: [bool; POSTED],
     pending: [usize; 8],
     addresses: [u64; POSTED],
-    cmd: u8,
+    // Free-running write pointer, modulo 256 before AX210.
+    cmd: u16,
+    rx: Layout,
     outstanding: Option<(u8, u8, u8)>,
     // Startup commands ahead of the first scan, then the antenna masks.
     startup: Option<(u8, [u8; 12])>,
@@ -303,6 +325,7 @@ impl<'a> Transport<'a> {
             pending: [0; 8],
             addresses: core::array::from_fn(|i| ctx.pins[DATA + i].address()),
             cmd: 3,
+            rx: if receiver.gen3 { V3 } else { V1 },
             outstanding: None,
             startup: None,
             scan_next: false,
@@ -351,10 +374,17 @@ impl<'a> Transport<'a> {
         let slot = self.tail;
         self.pending[slot % 8] = index;
         unsafe {
-            self.receiver
-                .free
-                .add(slot)
-                .write_volatile(self.addresses[index] | (index + 1) as u64)
+            let id = (index + 1) as u64;
+            if self.receiver.gen3 {
+                let entry = self.receiver.free.add(slot * 2);
+                entry.write_volatile(id);
+                entry.add(1).write_volatile(self.addresses[index]);
+            } else {
+                self.receiver
+                    .free
+                    .add(slot)
+                    .write_volatile(self.addresses[index] | id)
+            }
         }
         self.tail = (slot + 1) % 256;
         if self.tail % 8 == 0 {
@@ -393,7 +423,8 @@ impl<'a> Transport<'a> {
         if gp == u32::MAX || gp & (RF_ON | CLOCK | SLEEP) != RF_ON | CLOCK {
             return Err("Intel WLAN radio unavailable");
         }
-        let sequence = self.cmd;
+        let sequence = self.cmd as u8;
+        let slots = if self.receiver.gen3 { 128 } else { 32 };
         let mut desc = [0u8; 256];
         let first = payload.len().min(12);
         let rest = payload.len() - first;
@@ -407,7 +438,7 @@ impl<'a> Transport<'a> {
         }
         let mut head = [id, group, sequence, 0, 0, 0, 0, version];
         head[4..6].copy_from_slice(&(payload.len() as u16).to_le_bytes());
-        // DQA0 has 32 256-byte slots; its sequence advances modulo 256.
+        // DQA0 has 32 or 128 slots, its sequence advances modulo 256.
         // Only one command can refer to these two payload buffers at once.
         owned(bus)?;
         unsafe {
@@ -417,13 +448,13 @@ impl<'a> Transport<'a> {
             core::ptr::copy_nonoverlapping(payload.as_ptr().add(first), base.add(SECOND), rest);
             core::ptr::copy_nonoverlapping(
                 desc.as_ptr(),
-                self.receiver.commands.add(256 * (sequence as usize % 32)),
+                self.receiver.commands.add(256 * (sequence as usize % slots)),
                 256,
             );
         }
         fence(Ordering::Release);
         owned(bus)?;
-        self.cmd = self.cmd.wrapping_add(1);
+        self.cmd = self.cmd.wrapping_add(1) & if self.receiver.gen3 { u16::MAX } else { 255 };
         self.outstanding = Some((id, group, sequence));
         bus.write(0x460, u32::from(self.cmd));
         Ok(())
@@ -508,7 +539,8 @@ impl<'a> Transport<'a> {
             return Err("Intel WLAN firmware fault or blocked during scan");
         }
         let producer =
-            unsafe { self.receiver.status.cast::<u16>().read_volatile() } as usize & 0xfff;
+            unsafe { self.receiver.status.cast::<u16>().read_volatile() } as usize
+                & if self.receiver.gen3 { 0xff } else { 0xfff };
         if producer >= 256 {
             return Err("Intel WLAN invalid scan producer");
         }
@@ -517,13 +549,17 @@ impl<'a> Transport<'a> {
         let mut advance = false;
         while self.next != producer {
             let id = unsafe {
-                self.receiver
-                    .used
-                    .cast::<u32>()
-                    .add(self.next)
-                    .read_volatile()
-            } as usize
-                & 0xfff;
+                if self.receiver.gen3 {
+                    let entry = self.receiver.used.add(self.next * 32);
+                    if entry.add(6).read_volatile() & 1 != 0 {
+                        return Err("Intel WLAN fragmented completion");
+                    }
+                    usize::from(entry.add(4).cast::<u16>().read_volatile())
+                } else {
+                    let entry = self.receiver.used.cast::<u32>().add(self.next);
+                    entry.read_volatile() as usize & 0xfff
+                }
+            };
             if id == 0 || id > POSTED || core::mem::replace(&mut self.state[id - 1], true) {
                 return Err("Intel WLAN invalid scan buffer");
             }
@@ -533,6 +569,9 @@ impl<'a> Transport<'a> {
             // One receive buffer may hold a reply next to notifications.
             while let Some((header, len, next)) = unsafe { super::packet(page, offset)? } {
                 let ptr = unsafe { page.add(core::mem::replace(&mut offset, next)) };
+                if self.receiver.gen3 {
+                    offset = PAGE; // a single packet per buffer
+                }
                 let mut data = [0u8; PAGE];
                 let data = &mut data[..len - 4];
                 for (i, byte) in data.iter_mut().enumerate() {
@@ -568,8 +607,8 @@ impl<'a> Transport<'a> {
                         }
                         (0xfe, 4) => return Err("Intel WLAN thermal shutdown"),
                         (MPDU, 0) if self.bound.is_some() => {
-                            if let Some(ch) = self.bound.filter(|ch| data.get(34) == Some(ch)) {
-                                if let Some(frame) = downlink(data) {
+                            if let Some(ch) = self.bound.filter(|ch| data.get(self.rx.channel) == Some(ch)) {
+                                if let Some(frame) = downlink(self.rx, data) {
                                     // Beacon transmitter and BSSID must both identify our AP.
                                     // For downlink data address 3 is the original source.
                                     if self.selected.is_some_and(|p| {
@@ -581,14 +620,14 @@ impl<'a> Transport<'a> {
                             }
                         }
                         (MPDU, 0) if self.scanning => {
-                            if let Some((frame, rssi, ch)) = beacon(&self.channels, data) {
+                            if let Some((frame, rssi, ch)) = beacon(&self.channels, self.rx, data) {
                                 if !self.station.is_some_and(|mac| mac == frame[10..16]) {
                                     if self
                                         .selected
                                         .as_ref()
                                         .is_some_and(|peer| peer[..] == frame[10..16])
                                     {
-                                        self.candidate = Target::parse(frame, ch, word(data, 36));
+                                        self.candidate = Target::parse(frame, ch, word(data, self.rx.time));
                                         self.advertisement.clear();
                                         if self.candidate.is_some() {
                                             self.advertisement.extend_from_slice(frame);
@@ -630,7 +669,7 @@ impl<'a> Transport<'a> {
                     } else if let Some((_, step)) = &mut self.setup {
                         let ok = match *step {
                             QUEUE_MANAGEMENT | QUEUE_DATA => {
-                                self.queues.assign(*step == QUEUE_DATA, data)?;
+                                self.queues.assign(*step == QUEUE_DATA, self.receiver.gen3, data)?;
                                 true
                             }
                             BINDING => data == [0; 4],
@@ -748,7 +787,7 @@ impl Transport<'_> {
             .ok_or("Intel WLAN selected AP no longer matches")?;
         let local = self.station.ok_or("Intel WLAN missing station address")?;
         self.chain = info.tx & info.tx.wrapping_neg();
-        self.setup = Some((Config::new(info, board, local, target)?, 0));
+        self.setup = Some((Config::new(info, board, self.receiver.gen3, local, target)?, 0));
         self.advance_station(bus)
     }
 
@@ -762,8 +801,14 @@ impl Transport<'_> {
         }
         let (id, group, version, data): (u8, u8, u8, &[u8]) = match *step {
             0 => (0x98, 1, 0, &cfg.antenna),
-            1 => (0x9f, 1, 0, cfg.power.as_ref().ok_or("Intel WLAN missing limits")?),
-            REGIONAL => (5, 4, 0, cfg.regional.as_ref().ok_or("Intel WLAN missing offsets")?),
+            1 => {
+                let (bytes, size) = cfg.power.as_ref().ok_or("Intel WLAN missing limits")?;
+                (0x9f, 1, 0, &bytes[..*size])
+            }
+            REGIONAL => {
+                let (bytes, size) = cfg.regional.as_ref().ok_or("Intel WLAN missing offsets")?;
+                (5, 4, 0, &bytes[..*size])
+            }
             3 => (0x08, 1, 0, &cfg.phy),
             4 => (0x08, 5, 2, &cfg.rlc),
             5 => (0x28, 1, 0, &cfg.mac),

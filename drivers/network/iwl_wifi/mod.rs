@@ -148,7 +148,7 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
         Ok(radio) => RADIOS.lock().push(radio),
         Err(why) => {
             if preflight::pci_family(p.device_id)
-                .is_some_and(|f| f == Family::Ax200 || f.integrated())
+                .is_some_and(|f| f != Family::Ac9260)
             {
                 failure(why)
             }
@@ -170,6 +170,19 @@ fn load_image(family: Family) -> preflight::Result<Vec<u8>> {
         return Err("unexpected file size");
     }
     f.contents(family.bytes()).ok_or("firmware read failed")
+}
+
+/// Platform NVM of the Gen3 adapters, checked against its digest and SKU by
+/// the loader before the firmware may see it.
+fn platform_data(family: Family) -> preflight::Result<Option<Vec<u8>>> {
+    if !matches!(family, Family::Ax210 | Family::Ax211) {
+        return Ok(None);
+    }
+    let path = alloc::format!("/System/Drivers/wifi/{}", gen3::filename(family)?);
+    File::open(&path)
+        .and_then(|f| f.contents(65536))
+        .map(Some)
+        .ok_or("Intel PNVM missing or unreadable")
 }
 
 fn check_image(
@@ -194,19 +207,13 @@ fn check_image(
             .sections
             .as_ref()
             .ok_or("Intel firmware sections missing")?;
-        let platform;
-        let extra = if newer {
-            let name = gen3::filename(family)?;
-            let path = alloc::format!("/System/Drivers/wifi/{}", name);
-            platform = File::open(&path)
-                .and_then(|f| f.contents(65536))
-                .ok_or("Intel PNVM missing or unreadable")?;
-            Some((gen3::loader(&bytes)?, platform.as_slice()))
-        } else {
-            None
+        let platform = platform_data(family)?;
+        let extra = match &platform {
+            Some(pnvm) => Some((gen3::loader(&bytes)?, pnvm.as_slice())),
+            None => None,
         };
         if station {
-            if let Err(why) = ax200_pci::start_scan(radio, acpi, sections, client) {
+            if let Err(why) = ax200_pci::start_scan(radio, acpi, sections, extra, client) {
                 failure(why);
                 crate::serial_println!("Intel WLAN: scan worker unavailable: {}", why);
             }

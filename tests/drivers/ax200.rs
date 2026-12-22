@@ -238,7 +238,7 @@ fn gen3_iml_and_platform_completion() {
             ctx.pins[USED].data[4] = 1;
             ctx.pins[USED].data[36] = 2;
             ctx.pins[DATA].data[..12]
-                .copy_from_slice(&[132, 0, 0, 0, 1, 1, 0, 128, 0xfe, 0xca, 0, 0]);
+                .copy_from_slice(&[148, 0, 0, 0, 1, 1, 0, 128, 0xfe, 0xca, 0, 0]);
             ctx.pins[DATA].data[124..136].copy_from_slice(&board[8..20]);
             ctx.pins[DATA + 1].data[..12]
                 .copy_from_slice(&[8, 0, 0, 0, 0xfe, 12, 0, 128, 0, 0, 0, 0]);

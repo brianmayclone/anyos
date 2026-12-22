@@ -39,25 +39,25 @@ int main(int argc, char **argv)
     assert(probe(5, 1, data) == 4); // profile present but disabled
     for (unsigned i=0; i<QUZ_BOARD_BYTES; ++i) assert(!data[i]);
     assert(probe(3, 1, data) == 3);
-    for (unsigned i=0; i<10; ++i) assert(data[i] == 10 + i);
-    for (unsigned i=10; i<QUZ_BOARD_BYTES; ++i) assert(!data[i]);
+    for (unsigned i=0; i<5; ++i) assert(data[i] == 10 + i && data[11 + i] == 15 + i);
+    for (unsigned i=5; i<QUZ_BOARD_BYTES; ++i) assert((i >= 11 && i < 16) || !data[i]);
     // Revision 1 limits with alternatives, antenna gain and averaging
     // tables present, as shipped in notebooks. Only WRDS and WGDS apply.
     assert(probe(4, 1, data) == 3);
-    assert(data[0] == 1 && data[5] == 12); // 11 bands per chain
-    assert(data[10] == 2); // regional revision 1
-    for (unsigned i=0; i<18; ++i) assert(data[11 + i] == 100 + i);
-    for (unsigned i=18; i<48; ++i) assert(!data[11 + i]);
-    // Revision 3 lists its profile count and a 6 GHz band to skip.
-    assert(probe(6, 1, data) == 3 && data[10] == 1);
-    for (unsigned p=0; p<3; ++p) for (unsigned i=0; i<6; ++i)
-        assert(data[11 + 6 * p + i] == 1 + 9 * p + i);
+    for (unsigned i=0; i<22; ++i) assert(data[i] == 1 + i);
+    assert(data[22] == 2); // regional revision 1
+    for (unsigned p=0; p<3; ++p) for (unsigned i=0; i<9; ++i) // 6 GHz follows 5 GHz
+        assert(data[23 + 9 * p + i] == 100 + 6 * p + (i < 6 ? i : i - 3));
+    for (unsigned i=27; i<72; ++i) assert(!data[23 + i]);
+    // Revision 3 lists its profile count and its own 6 GHz band.
+    assert(probe(6, 1, data) == 3 && data[22] == 1);
+    for (unsigned i=0; i<27; ++i) assert(data[23 + i] == 1 + i);
     // A malformed regional table never weakens the chain limits.
-    assert(probe(7, 1, data) == 3 && data[0] == 10 && !data[10]);
+    assert(probe(7, 1, data) == 3 && data[0] == 10 && !data[22]);
     // A plug-in card finds its tables at the slot below the root port, and
     // never those of another port or of the integrated controller.
     const uint32_t slot[] = {0x001c0000, 0}, wrong[] = {0x001c0001, 0}, deep[] = {0x001c0000, 0, 0};
-    assert(probe_path(slot, 2, 1, data) == 3 && data[0] == 60 && data[9] == 69);
+    assert(probe_path(slot, 2, 1, data) == 3 && data[0] == 60 && data[15] == 69);
     memset(data, 0, sizeof data);
     assert(probe_path(wrong, 2, 1, data) == 4 && !data[0]);
     assert(probe_path(deep, 3, 1, data) == 4 && !data[0]);
