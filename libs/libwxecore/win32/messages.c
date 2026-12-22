@@ -52,6 +52,7 @@ typedef struct {
     u32 bitmap, resource_bitmap;
     ScrollState scroll[3];
     Annotation *annotations;
+    int imc_detached;
 } Owner;
 static u32 generation;
 static Owner owners[WINDOWS];
@@ -182,6 +183,53 @@ static Owner *find_window(u32 h) {
         if (owners[i].h == h)
             return &owners[i];
     return NULL;
+}
+
+// The current keyboard layout has no composition engine. A thread still
+// has a default input context, which a window can detach and reattach.
+static u32 thread_imc(u32 tid) { return 0x49000000u | (tid & 0xffffff); }
+
+u32 WIN(ImmGetContext, 4) ImmGetContext(u32 hwnd) {
+    enter();
+    Owner *o = find_window(hwnd);
+    u32 h = o && !o->imc_detached ? thread_imc(o->tid) : 0;
+    leave();
+    if (!o) SetLastError(1400);
+    return h;
+}
+
+u32 WIN(ImmAssociateContext, 8) ImmAssociateContext(u32 hwnd, u32 h) {
+    enter();
+    Owner *o = find_window(hwnd);
+    if (!o || o->tid != me() || (h && h != thread_imc(o->tid))) {
+        leave();
+        return fail(o ? 6 : 1400);
+    }
+    u32 previous = o->imc_detached ? 0 : thread_imc(o->tid);
+    o->imc_detached = !h;
+    leave();
+    SetLastError(0);
+    return previous;
+}
+
+int WIN(ImmReleaseContext, 8) ImmReleaseContext(u32 hwnd, u32 h) {
+    enter();
+    Owner *o = find_window(hwnd);
+    int valid = o && h == thread_imc(o->tid);
+    leave();
+    return valid;
+}
+
+int WIN(ImmGetOpenStatus, 4) ImmGetOpenStatus(u32 h) {
+    if (h != thread_imc(me())) SetLastError(6);
+    return 0;
+}
+
+int WIN(ImmGetConversionStatus, 12) ImmGetConversionStatus(u32 h, u32 *conversion, u32 *sentence) {
+    if (h != thread_imc(me())) return fail(6);
+    if (conversion) *conversion = 0;
+    if (sentence) *sentence = 0;
+    return 1;
 }
 
 // STM_SETIMAGE returns the old handle. Only bitmaps loaded by the dialog
