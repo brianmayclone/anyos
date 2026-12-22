@@ -4,10 +4,17 @@ use alloc::format;
 use anyos_std::{fs, sys::PciDeviceInfo};
 use libgpu::adapters;
 
-/// Boards that pair the integrated Comet Lake controller with an AX201.
+/// Boards that pair the integrated controller of 10th and 11th generation
+/// Core and related Atom platforms with an AX201.
 fn ax201(p: &PciDeviceInfo) -> bool {
-    matches!((p.product, p.subsystem), (0x02f0 | 0x06f0, Some([0x8086,
-        0x0070 | 0x0074 | 0x6074 | 0x0078 | 0x007c | 0x0310 | 0x2074 | 0x4070])))
+    p.vendor == 0x8086 && match (p.product, p.subsystem) {
+        (0x02f0 | 0x06f0 | 0x34f0 | 0x3df0 | 0x4df0 | 0x43f0 | 0xa0f0,
+            Some([0x8086, 0x0070 | 0x0074 | 0x0078 | 0x007c | 0x2074 | 0x4070])) => true,
+        (0x02f0 | 0x06f0 | 0x34f0 | 0x3df0 | 0x4df0, Some([0x8086, 0x0310])) => true,
+        (0x02f0 | 0x4df0 | 0xa0f0, Some([0x8086, 0x6074])) => true,
+        (0xa0f0, Some([0x8086, 0x0a10])) => true,
+        _ => false,
+    }
 }
 
 pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
@@ -17,7 +24,7 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
         (0x10ec, 0x522a) => "Realtek RTS522A SD",
         (0x8086, 0x15bf) => "Intel JHL6240 Thunderbolt 3",
         (0x8086, 0x2723) => "Intel Wi-Fi 6 AX200",
-        (0x8086, 0x02f0 | 0x06f0) if ax201(p) => "Intel Wi-Fi 6 AX201",
+        (0x8086, _) if ax201(p) => "Intel Wi-Fi 6 AX201",
         (0x8086, 0x0d4f) => "Intel Ethernet I219-V",
         (0x8086, 0x02ef | 0x51ef) => "Intel PCH Shared SRAM",
         (0x8086, 0x02e0 | 0x51e0) => "Intel Management Engine Interface",

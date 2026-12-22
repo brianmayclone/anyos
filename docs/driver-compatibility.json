@@ -1498,18 +1498,24 @@
     "bus": "pci",
     "devices": [
       "8086:02F0",
-      "8086:06F0"
+      "8086:06F0",
+      "8086:34F0",
+      "8086:3DF0",
+      "8086:4DF0",
+      "8086:43F0",
+      "8086:A0F0"
     ],
     "classes": [],
     "models": [
       "AX201",
       "QuZ HR2",
-      "8086:0074"
+      "8086:0074",
+      "Qu HR2"
     ],
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test for Comet Lake boards with Intel subsystem 0070, 0074, 0078, 007C, 0310, 2074, 4070 or 6074. Channels 1–11, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–11, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -1613,7 +1619,6 @@
     "category": "network",
     "bus": "pci",
     "devices": [
-      "8086:A0F0",
       "8086:272B",
       "8086:9DF0",
       "8086:A370",

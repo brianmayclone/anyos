@@ -11,7 +11,11 @@ const CSR_HW_RF_ID: u32 = 0x9c;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Family {
     Ax200,
+    /// QuZ MAC, Comet Lake
     Ax201,
+    /// Qu MAC B-step and C-step, Ice Lake through Tiger and Jasper Lake
+    Ax201QuB,
+    Ax201QuC,
     Ac9260,
     Ax210,
     Ax211,
@@ -32,6 +36,8 @@ impl Family {
         match self {
             Self::Ax200 => iwl_firmware::AX200,
             Self::Ax201 => iwl_firmware::AX201,
+            Self::Ax201QuB => iwl_firmware::AX201_QU_B,
+            Self::Ax201QuC => iwl_firmware::AX201_QU_C,
             Self::Ax210 => iwl_firmware::AX210,
             Self::Ax211 => iwl_firmware::AX211,
             Self::Ac9260 => iwl_firmware::AC9260,
@@ -42,6 +48,8 @@ impl Family {
         match self {
             Self::Ax200 => 1_368_096,
             Self::Ax201 => 1_406_716,
+            Self::Ax201QuB => 1_406_572,
+            Self::Ax201QuC => 1_406_588,
             Self::Ax210 => 1_594_276,
             Self::Ax211 => 1_641_260,
             Self::Ac9260 => 1_490_508,
@@ -51,6 +59,8 @@ impl Family {
     fn digest(self) -> &'static [u8; 64] {
         match self {
             Self::Ax201 => b"e90e20febb5d240fc1cd60f84fdae0ae5e7af27ae9566ab0e7f2431db8b0a7fe",
+            Self::Ax201QuB => b"a85f254a769166fef905b525c139d681b84f39ac5cde16dc46eab1f374154660",
+            Self::Ax201QuC => b"0ac0d331491932e6acb11c5bc291db5702e542f5fcdb9171c9ac99a4029572e6",
             Self::Ax210 => b"fd8977dbfacfe50b8a6601479aa9ffd21d01e274e4a9efd13935dd9d667fd45b",
             Self::Ax211 => b"87590ea9535a8939fddb296bc7622f3a900f28f47b45cb4e435a2a1d5f496ccd",
             Self::Ax200 => b"91287279674622f80a89dd31f49a489c74b7316c36f4f0ec57947cd504042341",
@@ -62,6 +72,8 @@ impl Family {
 pub(super) fn pci_family(device: u16) -> Option<Family> {
     Some(match device {
         0x02f0 | 0x06f0 => Family::Ax201,
+        // The step in CSR_HW_REV later selects the firmware image.
+        0x34f0 | 0x3df0 | 0x4df0 | 0x43f0 | 0xa0f0 => Family::Ax201QuB,
         0x2723 => Family::Ax200,
         0x2725 => Family::Ax210,
         0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0 => Family::Ax211,
@@ -102,17 +114,20 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
     {
         return Err("ambiguous subsystem");
     }
-    // 02f0 and 06f0 describe the integrated MAC, not the board. Only Intel AX201
-    // SKUs explicitly paired with QuZ/HR in Linux v6.8 iwlwifi/pcie/drv.c.
+    // These IDs describe the integrated MAC, not the board. Only Intel AX201
+    // SKUs explicitly paired with an HR radio in Linux v6.8 iwlwifi/pcie/drv.c.
     // In particular, do not report the Killer 1651/1652 or the JF radios.
-    if family == Family::Ax201
+    if family.integrated()
         && (subsystem as u16 != 0x8086
-            || !matches!(
-                subsystem >> 16,
-                0x0070 | 0x0074 | 0x6074 | 0x0078 | 0x007c | 0x0310 | 0x2074 | 0x4070
-            ))
+            || !match subsystem >> 16 {
+                0x0070 | 0x0074 | 0x0078 | 0x007c | 0x2074 | 0x4070 => true,
+                0x0310 => !matches!(device, 0x43f0 | 0xa0f0),
+                0x6074 => matches!(device, 0x02f0 | 0x4df0 | 0xa0f0),
+                0x0a10 => device == 0xa0f0,
+                _ => false,
+            })
     {
-        return Err("unsupported Comet Lake CNVi subsystem");
+        return Err("unsupported CNVi subsystem");
     }
     let flags = config(4);
     if flags == u32::MAX || flags & (1 << 20 | 2) != (1 << 20 | 2) {
@@ -184,6 +199,16 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
         || csr(CSR_HW_RF_ID) != rf
     {
         return Err("unavailable or unstable device identity");
+    }
+    // The first letter of the packaged image name follows the MAC type, the
+    // second its step. HR2 without concurrent dual-band in all cases.
+    if candidate.family.integrated() && (rf >> 12) & 0xfff == 0x10a && rf & (1 << 28) == 0 {
+        match (candidate.family, rev) {
+            (Family::Ax201QuB, 0x331) => return Ok(Family::Ax201QuB),
+            (Family::Ax201QuB, 0x332) => return Ok(Family::Ax201QuC),
+            (Family::Ax201QuB, 0x351) => return Ok(Family::Ax201),
+            _ => {}
+        }
     }
     match (candidate.family, (rev >> 4) & 0xfff, (rf >> 12) & 0xfff) {
         // QuZ B-step and HR2, without concurrent dual-band (CSR_HW_RFID_IS_CDB).
@@ -318,10 +343,29 @@ fn requested(params: &str, token: &str) -> bool {
         .filter(|t| t.starts_with("ax201="));
     flags.next() == Some(token) && flags.next().is_none()
 }
+impl Family {
+    /// CNVi module of the chipset, powered and clocked by the platform.
+    pub fn integrated(self) -> bool {
+        matches!(self, Self::Ax201 | Self::Ax201QuB | Self::Ax201QuC)
+    }
+}
+
+/// SOC_CONFIGURATION v2: flags and crystal latency in microseconds. The
+/// values depend on the chipset, not on the radio (Linux v6.8 cfg/22000.c).
+pub(super) fn soc(device: u16) -> [u32; 2] {
+    const DISCRETE: u32 = 1;
+    const LOW_LATENCY: u32 = 2;
+    match device {
+        0x02f0 | 0x06f0 => [1 << 2, 500],
+        0x34f0 | 0x3df0 | 0x4df0 => [3 << 2, 1820],
+        0x43f0 | 0xa0f0 => [2 << 2 | LOW_LATENCY, 12000],
+        _ => [DISCRETE, 0],
+    }
+}
 impl Candidate {
     /// Families whose packaged API 77 image offers the command versions
     /// implemented by the station. The subsystem was checked on inspection.
     pub fn station(&self) -> bool {
-        matches!(self.family, Family::Ax200 | Family::Ax201)
+        self.family == Family::Ax200 || self.family.integrated()
     }
 }

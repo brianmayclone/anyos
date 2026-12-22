@@ -150,13 +150,14 @@ fn prepare(
         return Err("Intel WLAN switch blocked");
     }
     let revision = bus.read(0x28);
-    if (revision == 0x351) != (radio.family == preflight::Family::Ax201) {
+    if matches!(revision, 0x331 | 0x332 | 0x351) != radio.family.integrated() {
         return Err("Intel WLAN transport changed");
     }
-    let context = match extra {
+    let mut context = match extra {
         Some(boot) => ax200::Context::prepare(revision, sections, Some(boot), Pages::allocate)?,
         None => ax200::Context::stage_mode(revision, sections, None, mode, Pages::allocate)?,
     };
+    context.soc = preflight::soc(radio.device);
     crate::serial_verbose_println!("Intel WLAN: {} pinned DMA blocks", context.blocks());
     if preflight::loader_candidate(radio.device, config)? != radio.candidate
         || config(4) as u16 != command
@@ -186,7 +187,7 @@ pub(super) fn run(
     sections: &Sections<'_>,
     extra: Option<(&[u8], &[u8])>,
 ) -> Result<Option<ax200::Info>> {
-    if radio.family == preflight::Family::Ax201 {
+    if radio.family.integrated() {
         return Err("Intel WLAN requires dedicated worker");
     }
     let domain = Remappers::new(acpi).ok_or("Intel WLAN DMA topology unavailable")?;

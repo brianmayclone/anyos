@@ -4,8 +4,10 @@
 //! A one-shot diagnostic, without RF transmission, scans or NVM writes.
 use super::{poll, set, Bus, Result, CLOCK, GP, OWN, RESET, RF_ON, SLEEP};
 
-/// CSR_HW_REV of the integrated QuZ B-step MAC.
-pub(super) const QUZ: u32 = 0x351;
+/// CSR_HW_REV of the integrated Qu B-step, Qu C-step and QuZ MACs.
+pub(super) fn integrated(revision: u32) -> bool {
+    matches!(revision, 0x331 | 0x332 | 0x351)
+}
 const DEBUG: u32 = 0xa03440;
 const HIPM: u32 = 0xa03458;
 const FORCE_ACTIVE: u32 = 1 << 10;
@@ -104,7 +106,7 @@ pub(super) fn configure(bus: &mut impl Bus, revision: u32) -> Result<()> {
     // Request 250 us for snoop and no-snoop. The discrete adapter has a
     // CSR for it, the integrated one uses the HPM block.
     let timing = 0x88fa88fa;
-    if revision != QUZ {
+    if !integrated(revision) {
         bus.write(0xd4, timing);
         return Ok(());
     }

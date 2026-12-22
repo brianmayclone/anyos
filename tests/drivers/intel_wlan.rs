@@ -368,6 +368,61 @@ fn comet_lake_integrated_mac_needs_both_board_and_radio_identity() {
 }
 
 #[test]
+fn qu_step_selects_image_and_chipset_selects_timing() {
+    for (device, soc) in [
+        (0x34f0, [12, 1820]),
+        (0x3df0, [12, 1820]),
+        (0x4df0, [12, 1820]),
+        (0x43f0, [10, 12000]),
+        (0xa0f0, [10, 12000]),
+    ] {
+        assert_eq!(preflight::soc(device), soc);
+        let mut pci = config(device);
+        pci[11] = 0x00748086;
+        let id = candidate(device, |a| pci[a as usize / 4]).unwrap();
+        assert!(id.station());
+        for (rev, rf, expected) in [
+            (0x331, 0x10a100, Some(Family::Ax201QuB)),
+            (0x332, 0x10a100, Some(Family::Ax201QuC)),
+            (0x351, 0x10a100, Some(Family::Ax201)),
+            (0x330, 0x10a100, None),
+            (0x340, 0x10a100, None),
+            (0x331, 0x105100, None),
+            (0x331, 0x10c100, None),
+            (0x331, 0x1010a100, None),
+        ] {
+            let found = identify(id, |a| if a == 0x28 { rev } else { rf }).ok();
+            assert_eq!(found, expected, "{device:x} {rev:x} {rf:x}");
+        }
+        for (board, allowed) in [
+            (0x0310, !matches!(device, 0x43f0 | 0xa0f0)),
+            (0x6074, matches!(device, 0x4df0 | 0xa0f0)),
+            (0x0a10, device == 0xa0f0),
+            (0x0030, false),
+            (0x1651, false),
+        ] {
+            pci[11] = board << 16 | 0x8086;
+            assert_eq!(candidate(device, |a| pci[a as usize / 4]).is_ok(), allowed);
+        }
+    }
+    assert_eq!(preflight::soc(0x02f0), [4, 500]);
+    assert_eq!(preflight::soc(0x2723), [1, 0]);
+}
+
+#[test]
+#[ignore = "requires the staged Intel Qu-HR API 77 files in ANYOS_WIFI_DIR"]
+fn qu_images_match_pins_and_never_stand_in_for_each_other() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
+    let all = [Family::Ax201, Family::Ax201QuB, Family::Ax201QuC];
+    for family in all {
+        let bytes = std::fs::read(dir.join(family.file().0)).unwrap();
+        for other in all {
+            assert_eq!(verify(other, &bytes).is_ok(), other == family);
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires the matching Intel QuZ-HR API 77 file in ANYOS_WIFI_DIR"]
 fn ax201_exact_quz_hr_runtime_and_paging() {
     let family = Family::Ax201;

@@ -40,6 +40,8 @@ pub(super) struct Context<B> {
     gen3: Option<super::gen3::Boot<B>>,
     quz: Option<ax201::Init>,
     revision: u32,
+    /// SOC_CONFIGURATION flags and crystal latency of this platform
+    pub(super) soc: [u32; 2],
     next: usize,
     seen: [bool; POSTED],
 }
@@ -91,7 +93,7 @@ impl<B: Block> Context<B> {
         // The station protocol runs on the integrated QuZ MAC and on the
         // discrete AX200. The latter also keeps its plain boot diagnostic.
         let discrete = (revision >> 4) & 0xfff == 0x34;
-        let station = extra.is_none() && (revision == ax201::QUZ || discrete && mode != Mode::Boot);
+        let station = extra.is_none() && (ax201::integrated(revision) || discrete && mode != Mode::Boot);
         if client && !station {
             return Err("Intel WLAN client requires a supported MAC");
         }
@@ -181,6 +183,7 @@ impl<B: Block> Context<B> {
         Ok(Self {
             quz,
             revision,
+            soc: [0; 2],
             pins,
             image,
             gen3,
@@ -436,7 +439,7 @@ pub(super) fn diagnose<B: Block>(
         return Err("Intel WLAN ownership unavailable");
     }
     let station = context.quz.is_some();
-    let integrated = station && context.revision == ax201::QUZ;
+    let integrated = station && ax201::integrated(context.revision);
     if integrated {
         if let Err(why) = ax201::available(bus) {
             let ctl = bus.read(0);

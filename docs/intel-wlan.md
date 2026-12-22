@@ -1,7 +1,7 @@
 # Intel PCIe WLAN preflight
 
 [Issue #23](https://github.com/brianmayclone/anyos/issues/23) tracks radio bring-up.
-The kernel can identify five Intel families and check the matching files on
+The kernel can identify several Intel families and check the matching files on
 the root filesystem. Normal boot leaves the radio inactive. The AX201
 client test below requires explicit selection and physical validation.
 
@@ -9,6 +9,7 @@ client test below requires explicit selection and physical validation.
 | --- | --- | --- | --- | --- | --- |
 | 8086:2723 AX200 | 0x34 | 0x10a | iwlwifi-cc-a0-77.ucode | 14 + 15 | 585728 bytes |
 | 8086:02f0 and 06f0 AX201 candidates | 0x35 | 0x10a | iwlwifi-QuZ-a0-hr-b0-77.ucode | 14 + 15 | 618496 bytes |
+| 8086:34f0, 3df0, 4df0, 43f0 and a0f0 AX201 candidates | 0x33 step B or C, 0x35 | 0x10a | iwlwifi-Qu-b0-hr-b0-77.ucode, iwlwifi-Qu-c0-hr-b0-77.ucode or the QuZ image | see tests | see tests |
 | 8086:2526 AC 9260 | 0x32 | 0x105 | iwlwifi-9260-th-b0-jf-b0-46.ucode | 4 + 4 | 241664 bytes |
 | 8086:2725 AX210 | 0x42 | 0x10d | iwlwifi-ty-a0-gf-a0-77.ucode | 15 + 16 | 720896 bytes |
 | AX211 candidates on 51f0, 51f1, 54f0, 7a70 and 7af0 | 0x37 | 0x10d | iwlwifi-so-a0-gf-a0-77.ucode | 15 + 16 | 749568 bytes |
@@ -33,7 +34,7 @@ Earlier installers could silently drop the client flag. The selection
 applies to the current boot.
 
 On the welcome screen, wait for the diagnostics. A discrete AX200 or an
-AX201 on a listed Comet Lake board that passes the firmware and board
+AX201 on a listed board that passes the firmware and board
 checks can enable the Wi-Fi button. Choose a visible 2.4 GHz
 network on channels 1 through 11. The dialog offers WPA2-Personal
 and open networks and does not save a profile. Open networks have
@@ -48,7 +49,9 @@ lease and actual network traffic separately on physical hardware.
 ### Station sequence on AX200 and AX201
 
 Both adapters use the same station code. The packaged images list identical
-command versions. The discrete AX200 is reset without the CNVi power path,
+command versions, including the Qu images for Ice, Tiger, Rocket and Jasper
+Lake. The MAC step selects the image, the chipset selects the crystal
+latency. The discrete AX200 is reset without the CNVi power path,
 takes its LTR value through a CSR and announces itself in the SoC
 configuration. Its ACPI tables are looked up at the slot device below the
 root port. The command versions and capability bits come from the packaged API 77
@@ -100,7 +103,7 @@ until the radio starts during a normal boot without any menu selection.
    use separate file families. There is no fallback to another image.
 4. Release the file and buffer. The boot diagnostic ends in
    `radio inactive`. The Ethernet driver retains its slot. The separate
-   `wifi firmware` command checks file structure offline for all five
+   `wifi firmware` command checks file structure offline for all packaged
    images.
 
 The digest detects divergence from the files already packaged in this
@@ -146,7 +149,7 @@ rustc +stable --edition 2021 -O --test tests/drivers/intel_wlan.rs -o "$out/iwl"
 ANYOS_WIFI_DIR=build/sysroot/System/Drivers/wifi "$out/iwl" --include-ignored >"$out/result.log" 2>&1
 ```
 
-The tests use synthetic PCI and CSR values, all five packaged images and a
+The tests use synthetic PCI and CSR values, all packaged images and a
 modified copy in memory. The AX200 tests check context offsets, DMA
 boundaries, completion IDs, reported lengths, clock and firmware failures,
 radio blocking and DMA quarantine. Physical firmware startup, board and

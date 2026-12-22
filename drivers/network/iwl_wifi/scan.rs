@@ -282,8 +282,7 @@ pub(crate) struct Transport<'a> {
     bound: Option<u8>,
     queues: super::traffic::Queues,
     chain: u32,
-    // Plug-in card with its own crystal, as opposed to the CNVi module.
-    discrete: bool,
+    soc: [u32; 2],
     associated: bool,
     scanning: bool,
     done: bool,
@@ -318,7 +317,7 @@ impl<'a> Transport<'a> {
             bound: None,
             queues: Default::default(),
             chain: 0,
-            discrete: ctx.revision != super::ax201::QUZ,
+            soc: ctx.soc,
             associated: false,
             scanning: false,
             done: false,
@@ -445,11 +444,12 @@ impl<'a> Transport<'a> {
             // BT_CONFIG v6: BT_COEX_NW with SYNC2SCO, MPLUT and
             // HIGH_BAND_RET. Bluetooth shares both antennas.
             0 => self.submit(bus, 0x9b, 1, 0, &[1, 0, 0, 0, 0x15, 0, 0, 0]),
-            // SOC_CONFIGURATION v2 for iwl_qu_trans_cfg: integrated,
-            // 200 us LTR delay, 500 us crystal latency.
-            // The discrete adapter only reports itself as such.
-            1 if self.discrete => self.submit(bus, 1, 2, 0, &[1, 0, 0, 0, 0, 0, 0, 0]),
-            1 => self.submit(bus, 1, 2, 0, &[4, 0, 0, 0, 0xf4, 1, 0, 0]),
+            1 => {
+                let mut soc = [0u8; 8];
+                put(&mut soc, 0, self.soc[0]);
+                put(&mut soc, 4, self.soc[1]);
+                self.submit(bus, 1, 2, 0, &soc)
+            }
             2 => self.send(bus, CFG, &config),
             _ => {
                 self.startup = None;

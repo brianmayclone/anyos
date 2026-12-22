@@ -107,7 +107,7 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
     let model = match radio.family {
         Family::Ac9260 => 9260,
         Family::Ax200 => 200,
-        Family::Ax201 => 201,
+        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC => 201,
         Family::Ax210 => 210,
         Family::Ax211 => 211,
     };
@@ -147,7 +147,9 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     match identify(p) {
         Ok(radio) => RADIOS.lock().push(radio),
         Err(why) => {
-            if matches!(p.device_id, 0x02f0 | 0x06f0 | 0x2723) {
+            if preflight::pci_family(p.device_id)
+                .is_some_and(|f| f == Family::Ax200 || f.integrated())
+            {
                 failure(why)
             }
             crate::serial_verbose_println!(

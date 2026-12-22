@@ -31,10 +31,10 @@ impl Bus for Device {
                 let address = self.csr[&0x444];
                 if address == 0x03005c44 {
                     assert!(self.master);
-                    if self.revision == 0x351 {
+                    if self.revision != 0x340 {
                         assert_eq!(self.prph[&0x0300348c], 15);
                         assert_eq!(self.prph[&0x03003480], 0x88fa88fa);
-                        assert_eq!(self.csr[&0] & 0xff8f, 0x9001);
+                        assert_eq!(self.csr[&0] & 0xff8f, 0x9000 | self.revision & 15);
                         assert_eq!(self.reset, 2);
                     } else {
                         // No CNVi power gating and no HPM on a card.
@@ -189,7 +189,7 @@ fn run(
     let blocks = c.blocks();
     let result = diagnose(&mut dev, c);
     assert!(!dev.master);
-    if revision != 0x351 {
+    if revision == 0x340 {
         // Firmware and queue protocol are shared, only the reset count and
         // the power path differ.
         assert!(dev.started && dev.hipm.is_empty() && dev.prph.is_empty());
@@ -247,6 +247,20 @@ fn reject_repeated_alive_and_rf_kill_before_command() {
     device.csr.insert(GP, 0);
     assert!(state.advance(&mut device).is_err());
     assert!(device.commands.is_empty());
+}
+
+#[test]
+#[ignore = "uses the pinned QuZ-HR API 77 image in ANYOS_WIFI_DIR"]
+fn qu_steps_share_the_cnvi_boot_sequence() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
+    for (family, revision) in [(Family::Ax201QuB, 0x331), (Family::Ax201QuC, 0x332)] {
+        let bytes = std::fs::read(dir.join(family.file().0)).unwrap();
+        let parts = verify(family, &bytes).unwrap().sections.unwrap();
+        for scenario in 0..=16 {
+            let (result, _) = run(&parts, scenario, revision);
+            assert_eq!(result.is_ok(), matches!(scenario, 0 | 9), "case {scenario}");
+        }
+    }
 }
 
 #[test]
@@ -311,7 +325,7 @@ fn discrete_ax200_shares_boot_protocol_without_cnvi_power_path() {
 fn discrete_card_reports_itself_in_soc_configuration() {
     let live = Cell::new(0);
     let mut ctx = scanner_context(&live, true);
-    ctx.revision = 0x340;
+    ctx.soc = crate::preflight::soc(0x2723);
     let rx = ctx.receiver().unwrap();
     let mut bus = Scanner::default();
     let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
@@ -443,6 +457,7 @@ fn scanner_context(live: &Cell<usize>, lar: bool) -> Context<Run<'_>> {
 fn api77_scan_respects_board_and_mcc_checks_completion_and_wraps() {
     let live = Cell::new(0);
     let mut ctx = scanner_context(&live, true);
+    ctx.soc = crate::preflight::soc(0x02f0);
     let rx = ctx.receiver().unwrap();
     let mut bus = Scanner::default();
     let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
