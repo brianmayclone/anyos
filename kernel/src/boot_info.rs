@@ -35,6 +35,19 @@ pub(crate) fn lpss_bar() -> Option<u64> {
 
 static INSTALLED_KIB: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(target_arch = "x86_64")]
+static SMBIOS_ADDRESS: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_arch = "x86_64")]
+static SMBIOS_SHAPE: AtomicU64 = AtomicU64::new(0); // version above the length
+
+/// Physical address, length and version of the SMBIOS structure table.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn smbios_location() -> Option<(u64, usize, u32)> {
+    let address = SMBIOS_ADDRESS.load(Ordering::Relaxed);
+    let shape = SMBIOS_SHAPE.load(Ordering::Relaxed);
+    (address != 0).then_some((address, shape as u32 as usize, (shape >> 32) as u32))
+}
+
 /// Firmware-reported capacity of installed system memory, independent of
 /// reserved pages, the allocator's current limit and free memory.
 pub fn installed_memory_kib() -> Option<u64> {
@@ -57,6 +70,18 @@ pub(crate) unsafe fn capture_installed_memory(address: u64) {
         None
     };
     LPSS_BAR.store(lpss_address.unwrap_or(0), Ordering::Relaxed);
+    let mut location = None;
+    // Firmware tables never share a page with memory the kernel may allocate.
+    if info.validate() && info.boot_mode == 1 {
+        let record = ((address as usize + smbios::OFFSET) as *const smbios::Handoff).read_unaligned();
+        location = record.location().filter(|l| {
+            let end = l.address + l.length as u64;
+            !info.memory_map().iter().any(|e| {
+                let (kind, base, length) = (e.entry_type, e.base_addr, e.length);
+                kind == E820_TYPE_USABLE && l.address < base.saturating_add(length) && base < end
+            })
+        });
+    }
     let value = match (info.validate(), info.boot_mode, info._padding) {
         (true, 1, smbios::MEMORY_TAG | pci::TAG | lpss::TAG | pmt::TAG | pmt::WITH_LPSS) => {
             let kib = ((address as *const BootInfo).add(1) as *const u64).read_unaligned();
@@ -76,10 +101,12 @@ pub(crate) unsafe fn capture_installed_memory(address: u64) {
                             .is_some_and(|end| end >= 0x100000)
                 })
             {
-                smbios::legacy_rom(core::slice::from_raw_parts(
+                let found = smbios::legacy_rom(core::slice::from_raw_parts(
                     smbios::ROM_START as *const u8,
                     0x10000,
-                ))
+                ));
+                location = found.map(|(_, location)| location);
+                found.map(|(kib, _)| kib)
             } else {
                 None
             }
@@ -87,6 +114,8 @@ pub(crate) unsafe fn capture_installed_memory(address: u64) {
         _ => None,
     };
     INSTALLED_KIB.store(value.unwrap_or(0), Ordering::Relaxed);
+    SMBIOS_ADDRESS.store(location.map_or(0, |l| l.address), Ordering::Relaxed);
+    SMBIOS_SHAPE.store(location.map_or(0, |l| l.length as u64 | (l.version as u64) << 32), Ordering::Relaxed);
 }
 
 /// Information block passed from the stage 2 bootloader at a known physical address.

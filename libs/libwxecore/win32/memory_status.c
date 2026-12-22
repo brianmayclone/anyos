@@ -76,8 +76,10 @@ typedef struct {
 } Stats;
 #ifdef _M_IX86
 static u32 WxeMemoryStats(Stats *s, u32 size) { return wxe_call(0x2b0, U(s), size, 0, 0); }
+static u32 WxeSmbios(void *out, u32 size) { return wxe_call(0x314, U(out), size, 0, 0); }
 #else
 DISPATCH_IMPORT u32 WxeMemoryStats(void *, u32);
+DISPATCH_IMPORT u32 WxeSmbios(void *, u32);
 DISPATCH_IMPORT u32 WxeCurrentProcessQuery(uintptr_t);
 #endif
 
@@ -185,6 +187,35 @@ int WIN(GetPhysicallyInstalledSystemMemory, 4) GetPhysicallyInstalledSystemMemor
     }
     *kib = memory.installed;
     return 1;
+}
+
+// Firmware tables: 'RSMB' is the SMBIOS data of the machine. ACPI tables and
+// firmware ROM ranges are not exposed.
+u32 WIN(GetSystemFirmwareTable, 16) GetSystemFirmwareTable(u32 provider, u32 id, void *out, u32 size) {
+    (void)id;
+    u32 length = provider == 0x52534d42 ? WxeSmbios(out, out ? size : 0) : 0;
+    if (!length) {
+        SetLastError(1); // ERROR_INVALID_FUNCTION: no such provider or table
+        return 0;
+    }
+    if (length == UINT32_MAX) {
+        SetLastError(998);
+        return 0;
+    }
+    if (!out || size < length) SetLastError(122);
+    return length;
+}
+u32 WIN(EnumSystemFirmwareTables, 12) EnumSystemFirmwareTables(u32 provider, void *out, u32 size) {
+    if (provider != 0x52534d42 || !WxeSmbios(NULL, 0)) {
+        SetLastError(1);
+        return 0;
+    }
+    if (!out || size < 4) {
+        SetLastError(122);
+        return 4;
+    }
+    *(u32 *)out = 0; // the single SMBIOS table
+    return 4;
 }
 
 int WIN(GetSystemPowerStatus, 4) GetSystemPowerStatus(u32 *out) {

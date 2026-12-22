@@ -462,6 +462,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
         "win32:child:send-section" => priv_syscall_stub(0x0311),
         "win32:security:file-owner" => priv_syscall_stub(0x0310),
+        "win32:system:smbios" => priv_syscall_stub(0x0314),
         "win32:com:activation" => priv_syscall_stub(0x0312),
         "win32:security:principal" => priv_syscall_stub(0x02aa),
         "win32:security:random" => priv_syscall_stub(0x02af),

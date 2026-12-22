@@ -10,7 +10,7 @@ pub const ROM_START: u64 = 0xf0000;
 
 /// Legacy entry points are 16-byte aligned in the last 64 KiB below 1 MiB.
 /// Never follow addresses into arbitrary reserved memory or PCI apertures.
-pub fn legacy_rom(rom: &[u8]) -> Option<u64> {
+pub fn legacy_rom(rom: &[u8]) -> Option<(u64, Location)> {
     let rom = rom.get(..0x10000)?;
     for marker in [b"_SM3_".as_slice(), b"_SM_".as_slice()] {
         for offset in (0..rom.len()).step_by(16) {
@@ -20,7 +20,7 @@ pub fn legacy_rom(rom: &[u8]) -> Option<u64> {
                     let start = usize::try_from(address.checked_sub(ROM_START)?).ok()?;
                     rom.get(start..start.checked_add(length)?)
                 }) {
-                    return Some(kib);
+                    return Some((kib, locate(header)?));
                 }
             }
         }
@@ -40,11 +40,57 @@ fn checksum(bytes: &[u8]) -> bool {
     bytes.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)) == 0
 }
 
-pub fn installed_kib<'a>(
-    header: &[u8],
-    resolve: impl FnOnce(u64, usize) -> Option<&'a [u8]>,
-) -> Option<u64> {
-    let (address, length, count) = if header.starts_with(b"_SM3_") {
+/// Where the structure table is, as told by a checked entry point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Location {
+    pub address: u64,
+    pub length: usize,
+    /// Major, minor and DMI revision in the low three bytes.
+    pub version: u32,
+    count: Option<usize>,
+}
+
+/// Handoff record at the end of the boot information page, independent of the
+/// tag. The loader always writes it; no signature means that there is no table.
+pub const OFFSET: usize = 4096 - core::mem::size_of::<Handoff>();
+const SIGNATURE: u32 = u32::from_le_bytes(*b"SMB1");
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Handoff {
+    signature: u32,
+    version: u32,
+    address: u64,
+    length: u32,
+    check: u32,
+}
+
+impl Handoff {
+    pub fn new(location: Option<Location>) -> Self {
+        let mut record = Self { signature: 0, version: 0, address: 0, length: 0, check: 0 };
+        if let Some(l) = location {
+            record = Self { signature: SIGNATURE, version: l.version, address: l.address, length: l.length as u32, check: 0 };
+            record.check = record.sum();
+        }
+        record
+    }
+
+    fn sum(&self) -> u32 {
+        !(self.version ^ self.address as u32 ^ (self.address >> 32) as u32 ^ self.length.rotate_left(16))
+    }
+
+    pub fn location(&self) -> Option<Location> {
+        let length = self.length as usize;
+        (self.signature == SIGNATURE && self.check == self.sum() && self.address != 0
+            && (6..=MAX_TABLE).contains(&length)
+            && self.address.checked_add(length as u64).is_some())
+            .then_some(Location { address: self.address, length, version: self.version, count: None })
+    }
+}
+
+/// Validate an SMBIOS 2 or 3 entry point.
+pub fn locate(header: &[u8]) -> Option<Location> {
+    let (address, length, count, version) = if header.starts_with(b"_SM3_") {
         let h = header.get(..HEADER_V3)?;
         if h[6] as usize != HEADER_V3 || h[7] != 3 || !checksum(h) {
             return None;
@@ -53,6 +99,7 @@ pub fn installed_kib<'a>(
             u64::from_le_bytes(h[16..24].try_into().ok()?),
             dword(h, 12)? as usize,
             None,
+            [h[7], h[8], 0, 0],
         )
     } else {
         let h = header.get(..HEADER_V2)?;
@@ -69,12 +116,21 @@ pub fn installed_kib<'a>(
             dword(h, 24)? as u64,
             word(h, 22)? as usize,
             Some(word(h, 28)? as usize),
+            [h[6], h[7], h[30], 0],
         )
     };
     if address == 0 || !(6..=MAX_TABLE).contains(&length) {
         return None;
     }
     address.checked_add(length as u64)?;
+    Some(Location { address, length, version: u32::from_le_bytes(version), count })
+}
+
+pub fn installed_kib<'a>(
+    header: &[u8],
+    resolve: impl FnOnce(u64, usize) -> Option<&'a [u8]>,
+) -> Option<u64> {
+    let Location { address, length, count, .. } = locate(header)?;
     let table = resolve(address, length)?.get(..length)?;
     let mut arrays = [(0u16, false, 0u16); 64];
     let mut n = 0;

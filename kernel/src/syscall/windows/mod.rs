@@ -535,6 +535,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
         #[cfg(target_arch = "x86_64")]
+        0x0314 => return crate::arch::x86::smbios::copy_raw(a1, a2 as u32) as u64,
+        #[cfg(target_arch = "x86_64")]
         0x0312 => return activation::dispatch(a1 as u32, a2, a3 as u32) as u64,
         #[cfg(target_arch = "x86_64")]
         0x0311 => return handles::send_section(a1, a2, a3),

@@ -141,7 +141,7 @@ fn bios_never_follows_tables_outside_the_rom() {
     for address in [0xefff0, 0xffff0, 0x12345678, 0xf0080] {
         rom[16..16 + HEADER_V2].copy_from_slice(&entry2(address, data.len(), 3));
         assert_eq!(
-            legacy_rom(&rom),
+            legacy_rom(&rom).map(|(kib, _)| kib),
             (address == 0xf0080).then_some(4096 * 1024)
         );
     }
@@ -152,7 +152,7 @@ fn capacity_handoff_preserves_the_legacy_prefix_and_rejects_bad_tags() {
     assert_eq!(size_of::<BootInfo>(), 248);
     assert_eq!(offset_of!(BootInfo, _padding), 31);
     assert_eq!(offset_of!(BootInfo, framebuffer_addr64), 240);
-    let mut block = [0u8; 256 + core::mem::size_of::<lpss::Snapshot>()];
+    let mut block = [0u8; 4096];
     block[..4].copy_from_slice(&BOOT_INFO_MAGIC.to_le_bytes());
     block[30] = 1;
     for (tag, value, expected) in [
@@ -194,4 +194,22 @@ fn capacity_handoff_preserves_the_legacy_prefix_and_rejects_bad_tags() {
     block[31] = MEMORY_TAG;
     unsafe { capture_installed_memory(block.as_ptr() as u64) };
     assert_eq!(lpss_bar(), None);
+}
+
+#[test]
+fn table_location_survives_the_handoff() {
+    let l = locate(&entry3(0x7f00_1234_5000, 900)).unwrap();
+    assert_eq!((l.address, l.length, l.version), (0x7f00_1234_5000, 900, 0x0005_03));
+    let record = Handoff::new(Some(l));
+    assert_eq!(record.location(), Some(l));
+    assert_eq!(Handoff::new(None).location(), None);
+    let bytes: [u8; size_of::<Handoff>()] = unsafe { core::mem::transmute(record) };
+    for at in 0..20 {
+        let mut bad = bytes;
+        bad[at] ^= 0x10;
+        let bad: Handoff = unsafe { core::mem::transmute(bad) };
+        assert_eq!(bad.location(), None, "byte {at}");
+    }
+    let old = locate(&entry2(0xf1000, 70, 3)).unwrap();
+    assert_eq!((old.address, old.length, old.version & 0xffff), (0xf1000, 70, 0x0802));
 }

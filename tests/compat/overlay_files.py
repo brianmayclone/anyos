@@ -256,12 +256,45 @@ class EspPartition(Partition):
         self.size, self.position, self.pages = (end - start + 1) * 512, 0, set()
 
 
-def inject_esp_kernel(base: Path, overlay: Path, kernel: Path):
+def _replace_esp_file(root, path: str, name: str, source: Path):
+    folder = root
+    for part in path.split("/"):
+        folder = folder.opendir(part)
+        if folder is None:
+            raise ValueError(f"baseline ESP has no {path}")
+    if folder.find(name) is None:
+        raise ValueError(f"baseline ESP has no {name}")
+    # FATtools 1.1.23's open() tests IsLabel against the first LFN slot
+    # instead of the final short slot. Validate the actual short entry and
+    # open its chain directly; keep its filename unchanged.
+    from FATtools.FAT import Handle, Chain
+    entry = folder.find(name)
+    if entry.IsDir() or entry.chDOSPerms & 0x08:
+        raise ValueError(f"invalid ESP entry {name}")
+    target = Handle()
+    target.IsValid, target.IsReadOnly = True, False
+    target.File = Chain(folder.boot, folder.fat, entry.Start(), entry.dwFileSize)
+    target.Entry, target.Dir = entry, folder
+    folder.filetable.append(target)
+    try:
+        with source.open("rb") as binary:
+            while chunk := binary.read(1024 * 1024):
+                target.write(chunk)
+        target.ftruncate(source.stat().st_size)
+        target.seek(0)
+        if target.read(source.stat().st_size) != source.read_bytes():
+            raise ValueError(f"ESP verification of {name} failed")
+    finally:
+        target.close()
+
+
+def inject_esp_kernel(base: Path, overlay: Path, kernel: Path, loader: Path | None = None):
     """Replace only the ESP kernel in a stopped overlay; never write the base.
 
     UEFI scans filesystem handles in firmware order and may find the ESP copy
     before the data-partition copy. Kernel tests therefore replace both copies.
     The ordinary injector still handles the data partition and test programs.
+    A loader replaces EFI/BOOT/BOOTX64.EFI as well.
     """
     packages = str(Path(__file__).resolve().parents[2] / "build/common-base/python")
     sys.path.append(packages)
@@ -284,31 +317,11 @@ def inject_esp_kernel(base: Path, overlay: Path, kernel: Path):
             raise ValueError("ESP already changed; create a fresh overlay")
         root = openvolume(part)
         try:
-            folder = root.opendir("System")
-            if folder is None or folder.find("kernel.bin") is None:
-                raise ValueError("baseline ESP has no kernel")
-            # FATtools 1.1.23's open() tests IsLabel against the first LFN
-            # slot instead of the final short slot. Validate the actual short
-            # entry and open its chain directly; keep its filename unchanged.
-            from FATtools.FAT import Handle, Chain
-            entry = folder.find("kernel.bin")
-            if entry.IsDir() or entry.chDOSPerms & 0x08:
-                raise ValueError("invalid ESP kernel entry")
-            target = Handle()
-            target.IsValid, target.IsReadOnly = True, False
-            target.File = Chain(folder.boot, folder.fat, entry.Start(), entry.dwFileSize)
-            target.Entry, target.Dir = entry, folder
-            folder.filetable.append(target)
-            try:
-                with kernel.open("rb") as binary:
-                    while chunk := binary.read(1024 * 1024):
-                        target.write(chunk)
-                target.ftruncate(kernel.stat().st_size)
-                target.seek(0)
-                if target.read(kernel.stat().st_size) != kernel.read_bytes():
-                    raise ValueError("ESP kernel verification failed")
-            finally:
-                target.close()
+            files = [("System", "kernel.bin", kernel)]
+            if loader is not None:
+                files.append(("EFI/BOOT", "BOOTX64.EFI", loader.resolve(strict=True)))
+            for path, name, source in files:
+                _replace_esp_file(root, path, name, source)
         finally:
             root.close()
         part.commit(overlay)

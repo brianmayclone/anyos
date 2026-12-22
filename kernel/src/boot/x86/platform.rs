@@ -61,6 +61,7 @@ pub(super) fn run_unit_tests() {
 pub(super) fn init_platform(boot_info: &BootInfo) -> Option<arch::x86::acpi::AcpiInfo> {
     let rsdp_addr = unsafe { core::ptr::addr_of!((*boot_info).rsdp_addr).read_unaligned() };
     let acpi_info = arch::x86::acpi::init(rsdp_addr);
+    arch::x86::smbios::init();
 
     if let Some(ref info) = acpi_info {
         arch::x86::apic::init_bsp(info.lapic_address);

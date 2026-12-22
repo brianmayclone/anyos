@@ -330,6 +330,10 @@ The bootloader passes a `BootInfo` structure at physical address `0x9000` to the
 | Boot mode | 40 | 4 | 0=BIOS, 1=UEFI |
 | Boot parameters | 44 | 64 | Null-terminated string from `params=` in boot.cfg |
 
+The last 24 bytes of the page (`0x9FE8`) hold the location, length and version of
+the SMBIOS structure table with a signature and checksum. The UEFI loader always
+writes this record, see `kernel/src/boot_info/smbios.rs`.
+
 ---
 
 ## Memory Layout

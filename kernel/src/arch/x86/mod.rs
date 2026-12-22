@@ -5,6 +5,7 @@
 
 pub mod acpi;
 pub mod acpi_pm;
+pub mod smbios;
 pub(crate) mod pad_aml;
 pub(crate) mod pad_host;
 pub mod apic;

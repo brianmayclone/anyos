@@ -28,6 +28,8 @@ mod lpss;
 mod pmt;
 #[path = "../../../kernel/src/boot_info/pmt.rs"]
 mod pmt_info;
+const _: () = assert!(inventory::OFFSET + core::mem::size_of::<inventory::Inventory>() <= smbios::OFFSET);
+const _: () = assert!(pmt_info::OFFSET + core::mem::size_of::<pmt_info::Report>() <= smbios::OFFSET);
 const _: () = assert!(lpss::OFFSET + core::mem::size_of::<lpss::Snapshot>() <= pmt_info::OFFSET);
 mod pci;
 
@@ -382,7 +384,7 @@ fn main() -> Status {
     }
 
     // -- Step 3: Fill BootInfo (before ExitBootServices) ----------------------
-    let installed_memory_kib = find_installed_memory();
+    let (installed_memory_kib, smbios_location) = find_smbios();
     let mut pci_inventory = None;
     if BOOT_ENTRIES[selected_entry].params.split(u8::is_ascii_whitespace)
         .any(|arg| matches!(arg, b"gpu=amd" | b"gpu=nvidia"))
@@ -550,6 +552,8 @@ fn main() -> Status {
     unsafe {
         let bi = &mut *(BOOT_INFO_ADDR as *mut BootInfo);
         bi.memory_map_count = e820_count;
+        let addr = BOOT_INFO_ADDR as usize + smbios::OFFSET;
+        (addr as *mut smbios::Handoff).write(smbios::Handoff::new(smbios_location));
         if let Some(mut list) = pci_inventory {
             list.seal();
             let addr = BOOT_INFO_ADDR as usize + inventory::OFFSET;
@@ -1304,10 +1308,11 @@ const ACPI2_GUID: uefi::Guid = uefi::Guid::parse_or_panic("8868e871-e4f1-11d3-bc
 
 /// Parse while the firmware still owns the tables. No pointer to boot
 /// services memory survives ExitBootServices.
-fn find_installed_memory() -> Option<u64> {
+/// Returns the installed memory and where the structure table is.
+fn find_smbios() -> (Option<u64>, Option<smbios::Location>) {
     use uefi::table::cfg::ConfigTableEntry as Table;
 
-    let map = boot::memory_map(MemoryType::LOADER_DATA).ok()?;
+    let Ok(map) = boot::memory_map(MemoryType::LOADER_DATA) else { return (None, None) };
     let read = |address: u64, length: usize| {
         let end = address.checked_add(length as u64)?;
         if address < 4096 || end > 1 << 47 {
@@ -1329,15 +1334,18 @@ fn find_installed_memory() -> Option<u64> {
         Some(unsafe { core::slice::from_raw_parts(address as *const u8, length) })
     };
     system::with_config_table(|tables| {
+        let mut location = None;
         for (guid, len) in [(Table::SMBIOS3_GUID, smbios::HEADER_V3), (Table::SMBIOS_GUID, smbios::HEADER_V2)] {
             if let Some(entry) = tables.iter().find(|t| t.guid == guid) {
-                if let Some(kib) = read(entry.address as u64, len)
-                    .and_then(|h| smbios::installed_kib(h, &read)) {
-                    return Some(kib);
+                let Some(header) = read(entry.address as u64, len) else { continue };
+                location = location.or_else(|| smbios::locate(header)
+                    .filter(|l| read(l.address, l.length).is_some()));
+                if let Some(kib) = smbios::installed_kib(header, &read) {
+                    return (Some(kib), location);
                 }
             }
         }
-        None
+        (None, location)
     })
 }
 

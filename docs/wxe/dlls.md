@@ -182,6 +182,23 @@ has not been verified. The native Win64 text mask handles up to 4096
 UTF-16 units on a thread with an active window. ANSI text and windowless
 DCs still use bitmap fallback.
 
+### DirectWrite text analysis
+
+`IDWriteTextAnalyzer` and `IDWriteTextAnalyzer1` split text into scripts,
+resolve the writing direction (UAX #9), find line breaks (UAX #14) and return
+glyphs, advances, spacing and justification
+([`dwrite_analysis.h`](../../libs/libwxecore/dwrite_analysis.h)). The
+algorithms in [`unicode_text.h`](../../libs/libwxecore/unicode_text.h) need no
+system functions and pass the Unicode 15.0 conformance files on the host, see
+[`unicode_text_test.c`](../../tests/compat/unicode_text_test.c).
+`tools/gen_dwrite_text.pl` generates their table. Applications can build their
+own font fallback with `IDWriteFontFallbackBuilder`.
+
+Limits: every code point gives one glyph. Ligatures, kerning, OpenType features
+and the joining of complex scripts are missing, as is
+`AnalyzeVerticalGlyphOrientation`. `build-pe-dwrite-text.sh` builds the guest
+test.
+
 ## Direct3D 11
 
 WXE provides a subset of the Win64 Direct3D 11 API.
@@ -226,6 +243,13 @@ grant access to anyOS kernel objects.
 algorithm, digest length and final digest. The guest probe checks SHA-256
 of `abc` across two updates, buffer resizing and stale handles. Persistent
 key containers, signing and keyed hashes are outside this subset.
+
+## Firmware tables
+
+`GetSystemFirmwareTable('RSMB')` returns the unchanged SMBIOS table of the
+machine. The UEFI loader passes its location to the kernel, a disk with an older
+loader therefore reports no table until the loader is updated. ACPI tables are
+not exposed. `build-pe-firmware.sh` builds the PE32 and PE32+ test.
 
 ## `ntdll.dll`
 
