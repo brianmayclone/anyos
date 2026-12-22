@@ -86,8 +86,6 @@ pub(super) fn init_storage_and_userspace(
     drivers::nt::start(acpi_info.as_ref());
     drivers::kdrv::probe_external_drivers();
     #[cfg(not(test))]
-    drivers::module::start(params);
-    #[cfg(not(test))]
     drivers::pci_hotplug::start();
     crate::drivers::rsod::stage(&"User accounts and input");
     task::users::init();
@@ -104,6 +102,9 @@ pub(super) fn init_storage_and_userspace(
 
     crate::drivers::rsod::stage(&"Secondary CPUs");
     start_application_processors(acpi_info.as_ref());
+    // Modules set up data for every processor, so all of them run by now.
+    #[cfg(not(test))]
+    drivers::module::start(params);
 
     if !NOGUI.load(Ordering::Relaxed) {
         crate::drivers::rsod::stage(&"System libraries");
