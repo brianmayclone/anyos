@@ -1394,11 +1394,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Display modes, framebuffer and page flipping. Software 3D.",
+    "scope": "Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/gpu/bochs_vga.rs",
     "evidence": [
       "tests/graphics/display_modes.py",
-      "tests/graphics/routing.md"
+      "tests/graphics/routing.md",
+      "tests/power/README.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1422,7 +1423,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "DISPI display modes and HGSMI cursor and update notifications.",
+    "scope": "DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/gpu/vbox_vga.rs",
     "evidence": [],
     "basis": "anyos",
@@ -1447,7 +1448,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "FIFO display and device cursor. Guest checks used QEMU emulation. Native SVGA3D is unverified.",
+    "scope": "FIFO display and device cursor. Guest checks used QEMU emulation. Native SVGA3D is unverified. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/gpu/vmware_svga.rs",
     "evidence": [
       "tests/graphics/virgl.md"
@@ -1476,7 +1477,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Guest scanout and cursor. VirGL 3D requires compatible host acceleration and negotiated features.",
+    "scope": "Guest scanout and cursor. VirGL 3D requires compatible host acceleration and negotiated features. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/gpu/virtio_gpu.rs",
     "evidence": [
       "tests/graphics/virgl.md",
@@ -1516,7 +1517,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Generations 6 through 11. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified.",
+    "scope": "Generations 6 through 11. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
     "source": "drivers/network/i219/mod.rs",
     "evidence": [
       "tests/drivers/i219.rs"
@@ -1545,10 +1546,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Guest DHCP and link cycle.",
+    "scope": "Guest DHCP and link cycle. Suspend to RAM: repeated cycles in a VM.",
     "source": "drivers/network/e1000/mod.rs",
     "evidence": [
-      "tests/drivers/pci_lan.py"
+      "tests/drivers/pci_lan.py",
+      "tests/power/README.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1572,7 +1574,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "E1000 probe candidate. Device operation unverified.",
+    "scope": "E1000 probe candidate. Device operation unverified. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/network/e1000/mod.rs",
     "evidence": [],
     "basis": "anyos",
@@ -1597,7 +1599,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "PCI II signature required. DHCP, DNS and bidirectional ICMP after reconnect.",
+    "scope": "PCI II signature required. DHCP, DNS and bidirectional ICMP after reconnect. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/network/pcnet/mod.rs",
     "evidence": [
       "tests/drivers/pci_lan.py"
@@ -1625,10 +1627,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Requires modern PCI capabilities including on transitional devices. Guest network transfers.",
+    "scope": "Requires modern PCI capabilities including on transitional devices. Guest network transfers. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/network/virtio_net.rs",
     "evidence": [
-      "tests/network/download.py"
+      "tests/network/download.py",
+      "tests/power/README.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1652,7 +1655,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Revision 20h or later. DHCP and link events in a guest.",
+    "scope": "Revision 20h or later. DHCP and link events in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/network/rtl8139cp/mod.rs",
     "evidence": [
       "tests/drivers/pci_lan.py"
@@ -1685,7 +1688,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Simulated descriptor and DMA path. Physical PHY unverified.",
+    "scope": "Simulated descriptor and DMA path. Physical PHY unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
     "source": "kernel/src/drivers/network/rtl8168.rs",
     "evidence": [
       "tests/drivers/ethernet.rs",
@@ -1714,7 +1717,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Simulated descriptor and DMA path. Physical PHY unverified.",
+    "scope": "Simulated descriptor and DMA path. Physical PHY unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
     "source": "kernel/src/drivers/network/rtl8125.rs",
     "evidence": [
       "tests/drivers/ethernet.rs",
@@ -1772,7 +1775,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "PCI candidates and simulated DMA checks only. Physical link and board compatibility unverified.",
+    "scope": "PCI candidates and simulated DMA checks only. Physical link and board compatibility unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
     "source": "drivers/network/igc.rs",
     "evidence": [
       "tests/drivers/ethernet.rs",
@@ -1809,7 +1812,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -1838,7 +1841,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -1867,7 +1870,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -1900,7 +1903,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection.",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
@@ -2047,7 +2050,7 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm.",
+    "scope": "Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/network/wlan/mod.rs",
     "evidence": [
       "tests/drivers/wlan/vfio.c",
@@ -2079,7 +2082,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads unmodified 64-bit Storport miniport drivers that the user supplies. Verified with viostor and vioscsi from virtio-win 0.1.302.",
+    "scope": "Loads unmodified 64-bit Storport miniport drivers that the user supplies. Verified with viostor and vioscsi from virtio-win 0.1.302. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/nt/storport.rs",
     "evidence": [
       "tests/drivers/nt/image.rs",
@@ -2110,11 +2113,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L.",
+    "scope": "Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L. The driver starts afresh after suspend to RAM. Repeated cycles in a VM with netkvm.",
     "source": "drivers/nt/ndis.rs",
     "evidence": [
       "tests/drivers/nt/image.rs",
-      "tests/drivers/nt/faulty.c"
+      "tests/drivers/nt/faulty.c",
+      "tests/power/README.md"
     ],
     "basis": "windows",
     "shipped": false,
@@ -2138,7 +2142,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads unmodified 64-bit WiFiCx and WDI drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. WDI drivers have only been started without their hardware. No WPA3, 6 GHz or power saving.",
+    "scope": "Loads unmodified 64-bit WiFiCx and WDI drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. WDI drivers have only been started without their hardware. No WPA3, 6 GHz or power saving. The driver starts afresh after suspend to RAM, not run on a device yet.",
     "source": "drivers/nt/wdi.rs",
     "evidence": [
       "tests/drivers/nt/image.rs"
@@ -2362,7 +2366,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only firmware status on 00:16.0. No mailbox transactions.",
+    "scope": "Read-only firmware status on 00:16.0. No mailbox transactions. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/platform/comet.rs",
     "evidence": [
       "tests/drivers/intel_platform.rs"
@@ -2388,7 +2392,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only flash lock monitoring on 00:1F.5. No flash commands.",
+    "scope": "Read-only flash lock monitoring on 00:1F.5. No flash commands. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/platform/comet.rs",
     "evidence": [
       "tests/drivers/intel_platform.rs"
@@ -2413,7 +2417,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Temperature telemetry on 00:12.0 with BAR validation.",
+    "scope": "Temperature telemetry on 00:12.0 with BAR validation. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/platform/comet.rs",
     "evidence": [
       "tests/drivers/intel_platform.rs"
@@ -2439,7 +2443,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Package digital thermal sensor or absolute temperature registers depending on controller. Firmware cooling policy stays in control.",
+    "scope": "Package digital thermal sensor or absolute temperature registers depending on controller. Firmware cooling policy stays in control. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/platform/comet.rs",
     "evidence": [
       "tests/drivers/intel_platform.rs"
@@ -2518,7 +2522,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "TPM2 table and bounded read-only controller probes. No key management or provisioning.",
+    "scope": "TPM2 table and bounded read-only controller probes. No key management or provisioning. The driver sends TPM2_Shutdown(STATE) before the sleep. Suspend to RAM: checked against a model only.",
     "source": "drivers/platform/tpm2.rs",
     "evidence": [
       "tests/drivers/platform.rs"
@@ -2569,7 +2573,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "ATA disk access through supported IDE interfaces.",
+    "scope": "ATA disk access through supported IDE interfaces. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/storage/ata.rs",
     "evidence": [],
     "basis": "anyos",
@@ -2590,11 +2594,13 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "AHCI controller and SATA disk I/O. Requires a usable AHCI register mapping.",
+    "scope": "AHCI controller and SATA disk I/O. Requires a usable AHCI register mapping. Suspend to RAM: repeated cycles in a VM. Files written during the cycles were read back and compared.",
     "source": "drivers/storage/ahci/mod.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/power/README.md"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -2619,11 +2625,13 @@
       "QEMU NVMe"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "PCI NVMe controller and block namespace I/O.",
+    "scope": "PCI NVMe controller and block namespace I/O. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/storage/nvme.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/power/README.md"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -2644,7 +2652,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only one-bit 3.3 V SDHC and SDXC. Host tests cover single-block transfers, overcurrent shutdown and invalidation of partial reads.",
+    "scope": "Read-only one-bit 3.3 V SDHC and SDXC. Host tests cover single-block transfers, overcurrent shutdown and invalidation of partial reads. Suspend to RAM: implemented, not run on a device yet. The card is detached and attached again.",
     "source": "drivers/storage/rts522a/mod.rs",
     "evidence": [
       "tests/drivers/rts522a.rs"
@@ -2669,7 +2677,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Fusion-MPT request and reply queues for SCSI disks.",
+    "scope": "Fusion-MPT request and reply queues for SCSI disks. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/storage/lsi_scsi.rs",
     "evidence": [],
     "basis": "anyos",
@@ -2692,7 +2700,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Legacy audio controller probe. Codec support depends on the controller.",
+    "scope": "Legacy audio controller probe. Codec support depends on the controller. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/audio/ac97.rs",
     "evidence": [],
     "basis": "anyos",
@@ -2713,11 +2721,13 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "HDA controller and codec routing. A controller match alone cannot confirm speaker output.",
+    "scope": "HDA controller and codec routing. A controller match alone cannot confirm speaker output. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.",
     "source": "kernel/src/drivers/audio/hda.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/power/README.md"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -2738,7 +2748,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/uhci.rs",
     "evidence": [],
     "basis": "anyos",
@@ -2761,7 +2771,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ohci.rs",
     "evidence": [],
     "basis": "anyos",
@@ -2784,7 +2794,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers.",
+    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ehci.rs",
     "evidence": [],
     "basis": "anyos",
@@ -2805,12 +2815,13 @@
     ],
     "models": [],
     "present": true,
-    "tested": "host",
+    "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks.",
+    "scope": "USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.",
     "source": "drivers/usb/xhci.rs",
     "evidence": [
-      "tests/drivers/xhci_legacy.rs"
+      "tests/drivers/xhci_legacy.rs",
+      "tests/power/README.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -2833,7 +2844,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Bulk-only transport for ATAPI and transparent SCSI devices.",
+    "scope": "Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then.",
     "source": "drivers/usb/storage.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3038,6 +3049,116 @@
     "firmware": ""
   },
   {
+    "id": "input.notebook-keys",
+    "name": "Notebook special keys",
+    "category": "input",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "IBM0068",
+      "LEN0068",
+      "LEN0268",
+      "VPC2004"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functions. Run against models only. Keys of other vendors are not supported.",
+    "source": "drivers/platform/acpi_events.h",
+    "evidence": [
+      "tests/power/README.md",
+      "tests/power/events.c"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "power.buttons",
+    "name": "Lid, power button and sleep button",
+    "category": "power",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "PNP0C0C",
+      "PNP0C0D",
+      "PNP0C0E"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried.",
+    "source": "drivers/platform/acpi_events.h",
+    "evidence": [
+      "tests/power/README.md",
+      "tests/power/notebook.asl",
+      "tests/power/events.c"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "power.backlight",
+    "name": "Panel brightness",
+    "category": "power",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "ACPI _BCM",
+      "Intel PCH PWM"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Intel chipset PWM with a GPU at 00:02.0, or the firmware method. A native graphics driver comes first. Brightness over DisplayPort AUX is not supported. Not run on a notebook.",
+    "source": "kernel/src/arch/x86/acpi_pm/backlight.rs",
+    "evidence": [
+      "tests/power/README.md",
+      "tests/power/events.c"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "power.sleep",
+    "name": "System sleep (S0 and S3)",
+    "category": "power",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "ACPI _S3"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Suspend to RAM if the firmware offers it and every active device supports it, otherwise a lighter sleep with devices on. Wakes by key and by request of the VM monitor. No hibernation (S4). Not run on a physical computer.",
+    "source": "kernel/src/arch/x86/acpi_pm/deep.rs",
+    "evidence": [
+      "tests/power/README.md"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "serial.16550",
     "name": "QEMU PCI 16550A",
     "category": "serial",
@@ -3052,7 +3173,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Optional single, dual and quad UARTs with a compatible I/O BAR.",
+    "scope": "Optional single, dual and quad UARTs with a compatible I/O BAR. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/serial/pci16550/src/main.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3076,7 +3197,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Virtual console through the supported VirtIO transport and negotiated features.",
+    "scope": "Virtual console through the supported VirtIO transport and negotiated features. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/virtio/serial.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3100,7 +3221,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Virtual input through the supported VirtIO transport and negotiated features.",
+    "scope": "Virtual input through the supported VirtIO transport and negotiated features. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/virtio/input.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3124,7 +3245,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Virtual memory balloon through the supported VirtIO transport and negotiated features.",
+    "scope": "Virtual memory balloon through the supported VirtIO transport and negotiated features. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/virtio/balloon.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3148,7 +3269,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Virtual entropy source through the supported VirtIO transport and negotiated features.",
+    "scope": "Virtual entropy source through the supported VirtIO transport and negotiated features. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/virtio/rng.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3171,14 +3292,15 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified.",
+    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
       "tests/drivers/ps2_led.rs",
       "tests/drivers/touchpad_aml.c",
       "tests/drivers/touchpad_dynamic_dsdt.asl",
-      "tests/compat/installer_boot.py"
+      "tests/compat/installer_boot.py",
+      "tests/power/README.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3223,7 +3345,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap.",
+    "scope": "Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. Suspend to RAM: implemented, not run on a device yet.",
     "source": "kernel/src/drivers/input/i2c_hid.rs",
     "evidence": [
       "kernel/src/drivers/pci_ecam.rs",
@@ -3451,11 +3573,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. For a restored 51e8 in reset, K releases the I2C core and configures fast-mode timing. No general BAR allocator. Physical input unverified.",
+    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. K can restore the validated UEFI BAR for LOQ 51e8 at 00:15.0 after firmware handoff. For a restored 51e8 in reset, K releases the I2C core and configures fast-mode timing. No general BAR allocator. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only.",
     "source": "kernel/src/drivers/input/i2c_hid/designware.rs",
     "evidence": [
       "tests/drivers/i2c_hid.rs",
-      "tests/drivers/lpss.rs"
+      "tests/drivers/lpss.rs",
+      "tests/drivers/i2c_sleep.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3484,7 +3607,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Companion controller for shared I2C access. Requires matching platform and ACPI resources. No general PSP service.",
+    "scope": "Companion controller for shared I2C access. Requires matching platform and ACPI resources. No general PSP service. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/input/amd_platform.rs",
     "evidence": [
       "tests/drivers/amd_pad.rs"
@@ -3564,7 +3687,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Routes selected multimedia controllers to the HDA probe. Host tests cover converter selection from short and long connection lists. No DSP firmware support.",
+    "scope": "Routes selected multimedia controllers to the HDA probe. Host tests cover converter selection from short and long connection lists. No DSP firmware support. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/audio/intel_cavs.rs",
     "evidence": [
       "tests/drivers/intel_cavs.rs"
@@ -3593,7 +3716,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Standard PCI SD host interface. Proprietary PCIe readers require their own drivers.",
+    "scope": "Standard PCI SD host interface. Proprietary PCIe readers require their own drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/storage/sdhci.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3623,10 +3746,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "I/O port access on selected Intel and AMD layouts. Guest result covers the Q35 controller.",
+    "scope": "I/O port access on selected Intel and AMD layouts. Guest result covers the Q35 controller. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/smbus.rs",
     "evidence": [
-      "docs/device-manager.md"
+      "docs/device-manager.md",
+      "tests/power/README.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3650,7 +3774,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Watchdog timer for supported PCI hardware.",
+    "scope": "Watchdog timer for supported PCI hardware. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/watchdog.rs",
     "evidence": [],
     "basis": "anyos",
@@ -3675,7 +3799,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "Host events, capability reporting and absolute pointer input.",
+    "scope": "Host events, capability reporting and absolute pointer input. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/vmmdev.rs",
     "evidence": [],
     "basis": "anyos",
@@ -9214,7 +9338,7 @@
     "models": [
       "netkvm.sys"
     ],
-    "scope": "Signed binary from virtio-win 0.1.302, unchanged. DHCP and repeated 64 MiB downloads in a VM. The native virtio driver keeps the device unless the user chooses this one.",
+    "scope": "Signed binary from virtio-win 0.1.302, unchanged. DHCP and repeated 64 MiB downloads in a VM. The native virtio driver keeps the device unless the user chooses this one. Starts afresh after suspend to RAM, repeated cycles in a VM.",
     "source": "third_party/virtio-win/SHA256SUMS",
     "classes": [],
     "present": true,
@@ -9222,7 +9346,8 @@
     "stable": null,
     "evidence": [
       "third_party/virtio-win/SHA256SUMS",
-      "docs/windows-drivers.md"
+      "docs/windows-drivers.md",
+      "tests/power/README.md"
     ],
     "basis": "windows",
     "shipped": true,
@@ -9243,7 +9368,7 @@
     "models": [
       "viostor.sys"
     ],
-    "scope": "Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by digest in a VM. Starts by itself. The system disk needs a native driver.",
+    "scope": "Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by digest in a VM. Starts by itself. The system disk needs a native driver. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "third_party/virtio-win/SHA256SUMS",
     "classes": [],
     "present": true,
@@ -9272,7 +9397,7 @@
     "models": [
       "vioscsi.sys"
     ],
-    "scope": "Signed binary from virtio-win 0.1.302, unchanged. Reads and writes in a VM. Starts by itself. The system disk needs a native driver.",
+    "scope": "Signed binary from virtio-win 0.1.302, unchanged. Reads and writes in a VM. Starts by itself. The system disk needs a native driver. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "third_party/virtio-win/SHA256SUMS",
     "classes": [],
     "present": true,
