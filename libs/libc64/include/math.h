@@ -102,6 +102,7 @@ float remainderf(float x, float y);
 float nanf(const char *tag);
 float nextafterf(float x, float y);
 float scalbnf(float x, int n);
+float ldexpf(float x, int exp);
 int ilogbf(float x);
 float logbf(float x);
 float rintf(float x);

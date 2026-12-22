@@ -408,6 +408,7 @@ float remainderf(float x, float y) { return (float)remainder((double)x, (double)
 float nanf(const char *tag) { (void)tag; return __builtin_nanf(""); }
 float nextafterf(float x, float y) { return (float)nextafter((double)x, (double)y); }
 float scalbnf(float x, int n) { return (float)scalbn((double)x, n); }
+float ldexpf(float x, int n) { return (float)ldexp((double)x, n); }
 int ilogbf(float x) { return ilogb((double)x); }
 float logbf(float x) { return (float)logb((double)x); }
 float rintf(float x) { return (float)rint((double)x); }
