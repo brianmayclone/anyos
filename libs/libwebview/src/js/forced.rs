@@ -150,6 +150,16 @@ impl DomBridge {
         self.resolve_node_id(id).or_else(|| self.forced.ids.get(&id).copied())
     }
 
+    /// The script changed the inline style and no layout has seen it.
+    pub(super) fn style_pending(&self, id: i64) -> bool {
+        let seen = if self.forced.owner.is_some() { self.forced.applied.min(self.mutations.len()) } else { 0 };
+        self.mutations[seen..].iter().any(|change| match change {
+            DomMutation::SetStyleProperty { node_id, .. } => *node_id == id,
+            DomMutation::SetAttribute { node_id, name, .. } => *node_id == id && name == "style",
+            _ => false,
+        })
+    }
+
     /// Bring `geometry` up to date with everything the script did so far.
     pub(super) fn update_layout(&mut self) {
         let Some(Owner(page)) = self.forced.owner else { return };

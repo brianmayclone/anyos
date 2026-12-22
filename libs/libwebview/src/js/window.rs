@@ -1631,6 +1631,9 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // Try to read computed styles from the layout engine via the DOM bridge.
     let node_id = el.get_property("__nodeId").to_number() as i64;
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.update_layout();
+    }
     if node_id >= 0 {
         if let Some(bridge) = get_bridge(vm) {
             let dom = bridge.dom();
@@ -1689,45 +1692,28 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
-    // A worker can query an offscreen control even without its own layout
-    // tree. As for display above, prefer pending inline values to the most
-    // recent committed stylesheet snapshot.
+    // The engine knows the cascade. Inline text only stands in for elements
+    // that no style pass has seen yet.
     if let Some(style) = get_bridge(vm).and_then(|bridge| {
-        let id = bridge.resolve_node_id(node_id)?;
+        let id = bridge.geometry_id(node_id)?;
         bridge.geometry.controls.get(id).copied()
     }) {
-        use crate::style::{Position, Visibility};
-        let position = match style.position {
-            Position::Static => "static",
-            Position::Relative => "relative",
-            Position::Absolute => "absolute",
-            Position::Fixed => "fixed",
-            Position::Sticky => "sticky",
-        };
-        let visibility = match style.visibility {
-            Visibility::Visible => "visible",
-            Visibility::Hidden => "hidden",
-            Visibility::Collapse => "collapse",
-        };
-        for (key, value) in [
-            ("position", position),
-            ("visibility", visibility),
-            ("pointerEvents", if style.pointer_events_none { "none" } else { "auto" }),
-        ] {
-            if obj.get(key).is_undefined() {
-                obj.set(key.into(), JsValue::String(value.into()));
-            }
-        }
-        if obj.get("opacity").is_undefined() {
-            // Recover the engine's hundredths from its 8-bit paint value.
-            let value = match (u32::from(style.opacity) * 100 + 127) / 255 {
-                0 => String::from("0"),
-                100 => String::from("1"),
-                n if n % 10 == 0 => alloc::format!("0.{}", n / 10),
-                n => alloc::format!("0.{n:02}"),
+        // A page's layout runs after the script. Until then what the script
+        // just wrote is newer than the cascade.
+        let pending = get_bridge(vm).is_some_and(|bridge| bridge.style_pending(node_id));
+        style.expose(|key, value| {
+            let written = obj.get(key);
+            let value = match &written {
+                JsValue::String(text) if pending && !text.contains("var(") => {
+                    match crate::css::try_parse_color_pub(text) {
+                        Some(color) => super::computed::color(color),
+                        None => return,
+                    }
+                }
+                _ => value,
             };
-            obj.set("opacity".into(), JsValue::String(value.into()));
-        }
+            obj.set(key.into(), JsValue::String(value.into()));
+        });
     }
 
     // Computed width/height resolve auto and percentages after layout,

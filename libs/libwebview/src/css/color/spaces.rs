@@ -10,8 +10,9 @@ fn ln_approx(x: f64) -> f64 {
     let mut exp = 0i32;
     while val >= 2.0 { val /= 2.0; exp += 1; }
     while val < 0.5 { val *= 2.0; exp -= 1; }
-    let u = val - 1.0;
-    let ln_val = u * (6.0 + u) / (6.0 + 4.0 * u);
+    let t = (val - 1.0) / (val + 1.0);
+    let t2 = t * t;
+    let ln_val = 2.0 * t * (1.0 + t2 * (1.0 / 3.0 + t2 * (0.2 + t2 * (1.0 / 7.0 + t2 / 9.0))));
     ln_val + (exp as f64) * 0.6931471805599453
 }
 
@@ -52,21 +53,13 @@ fn sin_f64(x: f64) -> f64 {
     cos_f64(x - 1.5707963267948966)
 }
 
+/// The number or percentage in units of 1/10000.
 fn parse_color_float(s: &str) -> Option<i64> {
     let t = s.trim();
-    if t.ends_with('%') {
-        let num = &t[..t.len() - 1];
-        if num.contains('.') {
-            let fp = parse_fixed_point(num)?;
-            return Some(fp as i64 * 100);
-        }
-        return Some(parse_int(num)? as i64 * 10000);
+    if t == "none" {
+        return Some(0);
     }
-    if t.contains('.') {
-        let fp = parse_fixed_point(t)?;
-        return Some(fp as i64 * 100);
-    }
-    Some(parse_int(t)? as i64 * 10000)
+    parse_decimal_scaled(t.strip_suffix('%').unwrap_or(t)).map(|value| div_round_i64(value, 100))
 }
 
 fn srgb_to_linear(c: f64) -> f64 {

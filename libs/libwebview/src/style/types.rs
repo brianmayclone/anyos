@@ -200,7 +200,7 @@ pub enum Position {
     Sticky,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoxSizing {
     ContentBox,
     BorderBox,
@@ -247,14 +247,14 @@ pub enum ContainerTypeVal {
     Size,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatVal {
     None,
     Left,
     Right,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClearVal {
     None,
     Left,
@@ -363,7 +363,7 @@ pub enum OverflowVal {
     Auto,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextTransform {
     None,
     Uppercase,
@@ -371,19 +371,19 @@ pub enum TextTransform {
     Capitalize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontWeight {
     Normal,
     Bold,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontStyleVal {
     Normal,
     Italic,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextAlignVal {
     Left,
     Center,
@@ -420,7 +420,7 @@ pub enum ListStylePosition {
     Inside,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WhiteSpace {
     Normal,
     Pre,
@@ -428,7 +428,7 @@ pub enum WhiteSpace {
     PreWrap,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BorderStyleVal {
     None,
     Solid,

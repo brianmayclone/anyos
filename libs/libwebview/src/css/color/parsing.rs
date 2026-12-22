@@ -4,6 +4,11 @@ fn try_parse_color(s: &str) -> Option<u32> {
         return parse_hex_color(&s[1..]);
     }
     let lower = to_ascii_lower(s);
+    if let Some((function, rest)) = lower.split_once('(') {
+        if let Some(rest) = rest.trim_start().strip_prefix("from ").and_then(|rest| rest.strip_suffix(')')) {
+            return relative_color(function, rest);
+        }
+    }
     if lower.starts_with("rgba(") && lower.ends_with(')') {
         return parse_rgba_func(&lower[5..lower.len() - 1]);
     }
@@ -158,34 +163,16 @@ fn split_color_alpha(args: &str) -> (&str, Option<&str>) {
 
 fn parse_alpha_value(s: &str) -> u32 {
     let t = s.trim();
-    if t.starts_with("var(") || t.contains("var(") {
-        return 255;
+    if t == "none" {
+        return 0;
     }
-    if t.ends_with('%') {
-        let num = &t[..t.len() - 1];
-        if num.contains('.') {
-            if let Some(fp) = parse_fixed_point(num) {
-                return ((fp as i64 * 255 / 10000).max(0).min(255)) as u32;
-            }
-        }
-        if let Some(pct) = parse_int(num) {
-            return ((pct.max(0).min(100) as u32) * 255) / 100;
-        }
-        return 255;
-    }
-    if t.contains('.') {
-        if let Some(fp) = parse_fixed_point(t) {
-            return ((fp * 255) / 100).max(0).min(255) as u32;
-        }
-        return 255;
-    }
-    if let Some(v) = parse_int(t) {
-        if v <= 1 {
-            return (v.max(0) as u32) * 255;
-        }
-        return v.max(0).min(255) as u32;
-    }
-    255
+    let (number, whole) = match t.strip_suffix('%') {
+        Some(number) => (number, 100_000_000),
+        None => (t, 1_000_000),
+    };
+    // Unresolved variables count as opaque.
+    let Some(value) = parse_decimal_scaled(number) else { return 255 };
+    ((value.clamp(0, whole) * 255 + whole / 2) / whole) as u32
 }
 
 fn parse_color_component(s: &str) -> Option<u32> {
