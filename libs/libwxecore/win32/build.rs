@@ -148,6 +148,7 @@ pub fn build() {
         "msdelta",
         "bcrypt",
         "once",
+        "rtl_bitmap",
         "apartment",
         "com",
         "automation",
@@ -183,7 +184,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "apartment" | "once" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
+                        "com" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -350,6 +351,9 @@ pub fn build() {
                 "msdelta32.obj",
                 "bcrypt32.obj",
                 "once32.obj",
+                "rtl_bitmap32.obj",
+                "/export:RtlNumberOfSetBits=_RtlNumberOfSetBits@4",
+                "/export:RtlFindNextForwardRunClear=_RtlFindNextForwardRunClear@12",
                 "/export:InitOnceBeginInitialize=_InitOnceBeginInitialize@16",
                 "/export:InitOnceComplete=_InitOnceComplete@12",
                 "/export:InitOnceExecuteOnce=_InitOnceExecuteOnce@16",

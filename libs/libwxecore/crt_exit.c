@@ -15,3 +15,14 @@ IMPORT void EnterCriticalSection(void *);
 IMPORT void LeaveCriticalSection(void *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #include "crt_exit.h"
+
+// The old start-up code reports its own failures and unhandled exceptions
+// here. No signal handler can take one, so the search goes on.
+CRT void _amsg_exit(int code) {
+    (void)code;
+    ExitProcess(255);
+}
+CRT int _XcptFilter(uint32_t code, void *pointers) {
+    (void)code, (void)pointers;
+    return 0;
+}
