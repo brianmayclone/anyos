@@ -377,6 +377,18 @@ pub fn session(machine: bool) {
     } else {
         None
     };
+    // The lock above makes this the only system runner since boot.
+    if machine {
+        let config = libwxecore::config::WxeConfig::defaults();
+        if let Some(path) = libwxecore::rootfs::automatic_services(&config) {
+            let tid = process::wxe_spawn(&path, "");
+            if tid == 0 || tid == u32::MAX {
+                anyos_std::log_warn!("wxe: cannot start the automatic Windows services");
+            } else {
+                process::detach(tid);
+            }
+        }
+    }
     let mut desktop = None;
     let mut idle = false;
     let mut tick = Tick {

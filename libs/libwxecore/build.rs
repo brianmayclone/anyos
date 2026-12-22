@@ -476,6 +476,9 @@ fn build_graphics() {
             // Both APIs expose the low 32 bits of monotonic milliseconds.
             dll.arg("/export:timeGetTime=kernel32.GetTickCount");
         }
+        if source == "secur32" {
+            link.arg("secur32.lib"); // GetUserNameW for LookupAccountSidW
+        }
         if matches!(source, "secur32" | "locale" | "winmm") {
             dll.arg("kernel32.lib");
         }
@@ -510,6 +513,7 @@ fn build_graphics() {
         assert!(dll.status().expect("linking WXE runtime library").success());
     }
     build_msi_service(&dir);
+    build_service_starter(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
     // socket table when an application mixes both generations of Winsock.
     println!("cargo:rerun-if-changed=win32/winsock32.h");
@@ -626,4 +630,23 @@ fn build_msi_service(dir: &std::path::Path) {
                "/timestamp:0", "/out:wxeinst.exe", "msi_service.obj",
                "service-msi.lib", "service-advapi32.lib", "kernel32.lib"])
         .status().expect("linking Installer service").success());
+}
+
+fn build_service_starter(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/services.c");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    std::fs::write(dir.join("starter.def"), "LIBRARY advapi32.dll\nEXPORTS\nRegOpenKeyExW\nRegEnumKeyExW\nRegQueryValueExW\nRegCloseKey\nOpenSCManagerW\nOpenServiceW\nStartServiceW\nCloseServiceHandle\n").unwrap();
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/lib", "/machine:x64", "/def:starter.def", "/out:starter.lib"])
+        .status().expect("linking WXE service starter imports").success());
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding",
+               "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+               "-c", "win32/services.c", "-o"])
+        .arg(dir.join("starter.obj"))
+        .status().expect("compiling service starter").success());
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
+               "/timestamp:0", "/out:services.exe", "starter.obj", "starter.lib", "kernel32.lib"])
+        .status().expect("linking service starter").success());
 }

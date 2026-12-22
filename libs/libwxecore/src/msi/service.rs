@@ -26,6 +26,19 @@ pub(crate) fn present(drive: &str) -> bool {
     path_exists(&format!("{drive}/{PATH}/KMSISERVER"))
 }
 
+/// True if the machine hive has a service that starts with the system.
+/// services.exe reads the complete configuration. This only avoids a PE
+/// launch during boot on systems without such a service.
+pub(crate) fn automatic(drive: &str) -> bool {
+    let root = format!("{drive}/{PATH}");
+    fs::read_dir(&root).is_ok_and(|mut entries| {
+        entries.any(|entry| {
+            fs::read_to_vec(&format!("{root}/{}/VSTART", entry.name))
+                .is_ok_and(|bytes| bytes == number(2))
+        })
+    })
+}
+
 pub(crate) fn seed(drive: &str) -> bool {
     // registry.c uses the HKLM 64-bit view and uppercase K/V components
     // for the service database, including requests from PE32.

@@ -3788,12 +3788,22 @@ const BASE_DLLS: &[&str] = &[
     "dhcpcsvc.dll",
 ];
 
+/// Native path of services.exe if it has an automatic service to start.
+pub fn automatic_services(config: &WxeConfig) -> Option<String> {
+    crate::msi::service::automatic(&config.drive_c)
+        .then(|| join(&config.system32(), "services.exe"))
+}
+
 /// Starting a second program must leave installed DLLs alone. Check the
 /// complete generated set so an interrupted first installation can resume.
 pub fn runtime_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
         || !fs::read_to_vec(&join(&config.system32(), "wxeinst.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == MSI_SERVICE) {
+        return false;
+    }
+    if !fs::read_to_vec(&join(&config.system32(), "services.exe"))
+        .is_ok_and(|bytes| bytes.as_slice() == SERVICES) {
         return false;
     }
     if !fs::read_to_vec(&join(&config.system32(), "wxemanaged.exe"))
@@ -3964,6 +3974,7 @@ pub fn expected_dlls() -> &'static [&'static str] {
 }
 
 const MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
+const SERVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/services.exe"));
 const MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
 const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
 const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
@@ -4004,6 +4015,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         ok &= fs::write_bytes(&join(&config.drive_c, path), WXE32).is_ok();
     }
     ok &= fs::write_bytes(&join(&config.system32(), "wxeinst.exe"), MSI_SERVICE).is_ok();
+    ok &= fs::write_bytes(&join(&config.system32(), "services.exe"), SERVICES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
     let mut seed = 1u32;
