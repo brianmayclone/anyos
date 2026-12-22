@@ -5,6 +5,7 @@ typedef uint16_t W;
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned __stdcall SearchPathW(const W *, const W *, const W *, unsigned, W *, W **);
 IMPORT unsigned __stdcall SearchPathA(const char *, const char *, const char *, unsigned, char *, char **);
+IMPORT int __stdcall GetVolumePathNameW(const W *, W *, unsigned);
 IMPORT unsigned __stdcall GetACP(void);
 IMPORT unsigned __stdcall GetLastError(void);
 IMPORT __declspec(noreturn) void __stdcall ExitProcess(unsigned);
@@ -22,6 +23,26 @@ static int same_a(const char *a, const char *b) {
         ++b;
     }
     return *a == *b;
+}
+
+static int volume_is(const W *path, const W *root) {
+    W out[64];
+    return GetVolumePathNameW(path, out, 64) && same(out, root);
+}
+static void volumes(void) {
+    W out[8] = {'Z'};
+    // Neither the file nor its directory has to exist.
+    if (!volume_is(L"C:\\Windows\\System32", L"C:\\") || !volume_is(L"C:\\missing\\file.txt", L"C:\\") ||
+        !volume_is(L"C:\\", L"C:\\") || !volume_is(L"relative.txt", L"C:\\"))
+        ExitProcess(30);
+    if (!volume_is(L"\\\\?\\C:\\Windows", L"\\\\?\\C:\\") ||
+        !volume_is(L"\\\\server\\share\\dir\\file", L"\\\\server\\share\\"))
+        ExitProcess(31);
+    if (GetVolumePathNameW(L"C:\\Windows", out, 3) || GetLastError() != 206 || out[0] != 'Z' ||
+        !GetVolumePathNameW(L"C:\\Windows", out, 4) || !same(out, L"C:\\"))
+        ExitProcess(32);
+    if (GetVolumePathNameW(L"", out, 8) || GetVolumePathNameW(0, out, 8))
+        ExitProcess(33);
 }
 
 static void check_ansi(const char *list, const char *full, unsigned required, unsigned base) {
@@ -86,5 +107,6 @@ void mainCRTStartup(void) {
     if (SearchPathW(0, L"does-not-exist-WXE", L".exe", 512, out, 0) || GetLastError() != 2)
         ExitProcess(7);
     ansi();
+    volumes();
     ExitProcess(0);
 }

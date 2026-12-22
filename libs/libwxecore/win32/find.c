@@ -313,6 +313,64 @@ u32 WIN(SearchPathW, 24) SearchPathW(const u16 *list, const u16 *name, const u16
     return found && found >= cap ? found + 1 : found;
 }
 
+// The volume mount point is a drive root or a network share, always with a
+// trailing backslash. The path itself does not have to exist. A \\?\ prefix
+// stays part of the result.
+int WIN(GetVolumePathNameW, 12) GetVolumePathNameW(const u16 *path, u16 *out, u32 cap) {
+    if (!path || !*path || !out || !cap) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t heap = GetProcessHeap();
+    u16 *full = HeapAlloc(heap, 0, PATH_CAP * sizeof(u16));
+    if (!full) {
+        SetLastError(8);
+        return 0;
+    }
+    u32 n = 0, error = 0, root = 0;
+    // Prefixed and network paths are complete already.
+    if (separator(path[0]) && separator(path[1])) {
+        for (; n < PATH_CAP && path[n]; ++n)
+            full[n] = path[n] == '/' ? '\\' : path[n];
+    } else {
+        n = GetFullPathNameW(path, PATH_CAP, full, NULL);
+    }
+    if (!n || n >= PATH_CAP) {
+        error = n ? 206 : 123;
+    } else {
+        int prefixed = n > 4 && separator(full[0]) && separator(full[1]) && full[2] == '?' && separator(full[3]);
+        u32 at = prefixed ? 4 : 0, share = 0;
+        if (prefixed && n > 8 && (full[4] | 32) == 'u' && (full[5] | 32) == 'n' &&
+            (full[6] | 32) == 'c' && separator(full[7]))
+            share = 8;
+        else if (!prefixed && n > 2 && separator(full[0]) && separator(full[1]) && full[2] != '.')
+            share = 2;
+        if (share) {
+            u32 host = share;
+            while (host < n && !separator(full[host]))
+                ++host;
+            root = host + 1;
+            while (root < n && !separator(full[root]))
+                ++root;
+            if (host == share || root <= host + 1)
+                root = 0;
+        } else if (n >= at + 2 && full[at + 1] == ':' && (full[at] | 32) >= 'a' && (full[at] | 32) <= 'z') {
+            root = at + 2;
+        }
+        error = !root ? 123 : root + 2 > cap ? 206 : 0;
+    }
+    if (!error) {
+        for (u32 i = 0; i < root; ++i)
+            out[i] = full[i];
+        out[root] = '\\';
+        out[root + 1] = 0;
+    }
+    HeapFree(heap, 0, full);
+    if (error)
+        SetLastError(error);
+    return !error;
+}
+
 // The return value and the file-part offset are measured in ACP bytes.
 // Do not modify either caller output for a sizing query or short buffer.
 u32 WIN(SearchPathA, 24) SearchPathA(const char *list, const char *name, const char *ext,
