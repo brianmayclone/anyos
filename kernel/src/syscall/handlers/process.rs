@@ -703,10 +703,8 @@ fn sys_mmap_impl(size: u64, high: bool, extra_flags: u64) -> u64 {
                 .checked_add(aligned_size)
                 .map_or(false, |end| end <= 0x0000_4000_0000_0000)
     } else {
-        base >= 0x7000_0000
-            && base
-                .checked_add(aligned_size)
-                .map_or(false, |end| end <= 0xBF00_0000)
+        let (low, limit) = crate::memory::vma::low_window(pd);
+        base >= low && base.checked_add(aligned_size).is_some_and(|end| end <= limit)
     };
     if !valid_range {
         crate::serial_println!(
@@ -793,6 +791,7 @@ pub fn sys_munmap64(addr: u64, size: u64) -> u64 {
 
 fn sys_munmap_impl(addr: u64, size: u64, high: bool) -> u64 {
     use crate::memory::user_vmap::{MMAP64_BASE, MMAP_BASE, MMAP_LIMIT};
+    let pd = crate::task::scheduler::current_thread_page_directory();
     const MMAP64_LIMIT: u64 = 0x0000_4000_0000_0000;
     const PAGE_SIZE: u64 = 4096;
 
@@ -804,7 +803,7 @@ fn sys_munmap_impl(addr: u64, size: u64, high: bool) -> u64 {
     let (range_base, range_limit) = if high {
         (MMAP64_BASE, MMAP64_LIMIT)
     } else {
-        (MMAP_BASE, MMAP_LIMIT)
+        pd.map_or((MMAP_BASE, MMAP_LIMIT), crate::memory::vma::low_window)
     };
     if addr < range_base || addr >= range_limit {
         return u64::MAX;

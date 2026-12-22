@@ -92,6 +92,7 @@ struct PeImageInfo {
     console: bool,
     i386: bool,
     is_dll: bool,
+    large_address: bool,
     entry_rva: u32,
     image_base: u64,
     size_of_image: u32,
@@ -232,8 +233,14 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
-    let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
-    crate::memory::vma::init_process(pd_phys, mmap_start);
+    use crate::memory::user_vmap::{MMAP_LIMIT, PE32_BASE, PE32_LIMIT};
+    let low = match (info.i386, info.large_address) {
+        (false, _) => (MMAP_BASE, MMAP_LIMIT),
+        (true, true) => (PE32_BASE, MMAP_LIMIT),
+        (true, false) => (PE32_BASE, PE32_LIMIT),
+    };
+    let mmap_start = low.0 + mmap_rand as u64 * PAGE_SIZE;
+    crate::memory::vma::init_process_in(pd_phys, mmap_start, low);
     let environment = environment.map(|vars| wow64_environment(vars, info.i386));
     let loaded = if info.i386 {
         pe32::load(data, pd_phys, info, path, args, environment)
@@ -846,7 +853,20 @@ fn write_env_w(
 }
 
 fn default_environment_entries(wow64: bool) -> Vec<String> {
-    profile_environment(wow64, true)
+    let mut entries = profile_environment(wow64, true);
+    // `wxe run --env NAME=VALUE` stores WXE_ENV_NAME in the native launcher.
+    // Only a first Windows process takes these. Its children inherit.
+    let mut own = alloc::vec![0u8; 8192];
+    let len = crate::task::scheduler::current_thread_page_directory()
+        .map_or(0, |pd| crate::task::env::list(pd.as_u64(), &mut own).min(own.len()));
+    for entry in own[..len].split(|&b| b == 0).filter_map(|e| core::str::from_utf8(e).ok()) {
+        let Some((name, value)) = entry.strip_prefix("WXE_ENV_").and_then(|e| e.split_once('=')) else {
+            continue;
+        };
+        entries.retain(|e| !e.split_once('=').is_some_and(|(n, _)| n.eq_ignore_ascii_case(name)));
+        entries.push(alloc::format!("{name}={value}"));
+    }
+    entries
 }
 
 /// The unqualified program directories and the processor names describe the
@@ -1094,7 +1114,7 @@ fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static st
     // that intersects an mmap arena before a heap or stack can use it.
     let end = start + pages * PAGE_SIZE;
     for (lo, hi) in [
-        (user_vmap::MMAP_BASE, user_vmap::MMAP_LIMIT),
+        vma::low_window(pd),
         (user_vmap::MMAP64_BASE, vma::MMAP64_LIMIT),
     ] {
         let (a, b) = (start.max(lo), end.min(hi));
@@ -2069,6 +2089,7 @@ fn inspect_pe_headers(
         console: subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI,
         i386,
         is_dll: read_u16(data, coff + 18)? & 0x2000 != 0,
+        large_address: read_u16(data, coff + 18)? & 0x20 != 0,
         entry_rva: read_u32(data, opt + 16)?,
         image_base,
         size_of_image,

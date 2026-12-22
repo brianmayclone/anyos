@@ -43,6 +43,13 @@ pub const MMAP_BASE: u64 = 0x7000_0000;
 /// One past the last byte of the 32-bit mmap region.
 pub const MMAP_LIMIT: u64 = 0xBF00_0000;
 
+/// Mapping window of an i386 Windows process. Its images, stack and TEB
+/// inside the window are reserved by the loader. Clients may treat
+/// pointers as signed values, so the window ends below 2 GiB unless the
+/// executable is marked large-address aware.
+pub const PE32_BASE: u64 = 0x4000_0000;
+pub const PE32_LIMIT: u64 = 0x7FFF_0000;
+
 /// Bottom of the 64-bit mmap region (above the historical 4 GiB ceiling).
 pub const MMAP64_BASE: u64 = 0x0000_0001_0000_0000;
 

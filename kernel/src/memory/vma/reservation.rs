@@ -1,7 +1,7 @@
 //! Anonymous and shared reservations with separate commit and release lifetimes.
 //! Keep allocation boundaries even when the main VMA map merges neighbors.
 use super::{
-    PhysAddr, Ranges, Spinlock, MMAP64_BASE, MMAP64_LIMIT, MMAP_BASE, MMAP_LIMIT, VMA_REGISTRY,
+    PhysAddr, Ranges, Spinlock, MMAP64_BASE, MMAP64_LIMIT, VMA_REGISTRY,
 };
 use alloc::{sync::Arc, vec::Vec};
 
@@ -227,7 +227,7 @@ fn reserve_region(
     let base = if let Some(base) = preferred {
         let end = base.checked_add(size)?;
         let (low, high) = if narrow {
-            (MMAP_BASE, MMAP_LIMIT)
+            proc.low
         } else {
             (MMAP64_BASE, MMAP64_LIMIT)
         };
@@ -244,7 +244,7 @@ fn reserve_region(
     } else {
         let padded = size.checked_add(0xf000)?;
         let (low, hint, high) = if narrow {
-            (MMAP_BASE, proc.mmap_hint, MMAP_LIMIT)
+            (proc.low.0, proc.mmap_hint, proc.low.1)
         } else {
             (MMAP64_BASE, proc.mmap64_hint, MMAP64_LIMIT)
         };

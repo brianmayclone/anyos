@@ -1522,6 +1522,11 @@ fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
         return 0;
     }
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return 0 };
+    let below_2g = crate::memory::vma::low_window(pd).1 == crate::memory::user_vmap::PE32_LIMIT;
+    let limit = if below_2g { crate::memory::user_vmap::PE32_LIMIT } else { limit };
+    if page >= limit {
+        return 0;
+    }
     let Some(end) = crate::memory::vma::gap_end(pd, page, limit) else { return 0 };
     let Some(proc_pd) = current_process_pd() else { return 0 };
     let end = {

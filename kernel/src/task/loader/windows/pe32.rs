@@ -23,6 +23,7 @@ const BAD_TLS: &str = "wxe: invalid PE32 TLS";
 const INVALID_ENTRY: &str = "wxe: PE32 entry must be executable";
 
 fn allocate(pd: PhysAddr, base: u64, pages: u64) -> Result<u32, &'static str> {
+    super::reserve_image(pd, base, pages)?;
     virtual_mem::map_pages_range_in_pd(
         pd,
         VirtAddr::new(base),
@@ -126,6 +127,9 @@ fn system(dll: &str) -> bool {
             | "ddraw.dll"
             | "dsound.dll"
             | "dinput8.dll"
+            | "dxgi.dll"
+            | "cfgmgr32.dll"
+            | "avifil32.dll"
             | "powrprof.dll"
             | "sppc.dll"
             | "slc.dll"
@@ -192,8 +196,9 @@ fn link(
             return Ok(());
         }
         let dll = read_cstr_rva(data, info, name, 256)?.to_ascii_lowercase();
-        let core = system(&dll);
         let local = modules.iter().find(|m| m.name == dll);
+        // An application module of a system name was selected explicitly.
+        let core = local.is_none() && system(&dll);
         let lookup = if original != 0 { original } else { iat };
         let mut terminated = false;
         for index in 0..MAX_IMPORTS_PER_DLL as u32 {
@@ -591,10 +596,15 @@ pub(super) fn load(
     pages += map_pe_module_into_pd(&mut runtime, pd, &mut rt)?;
     let stack = 0x6fff_0000 - random_page_offset(256) as u64 * PAGE_SIZE;
     let bottom = stack - USER_STACK_PAGES * PAGE_SIZE;
+    // Keep the guard below the stack out of the mapping window.
+    super::reserve_image(pd, bottom - 0x10000, 16)?;
     pages += allocate(pd, bottom, USER_STACK_PAGES)?;
     let mut block = alloc::vec![0u8;BLOCK];
     let symbols = exports(&runtime, &rt)?;
-    let modules = modules::load(pd, path, &data, &info, &mut pages)?;
+    let env = environment.unwrap_or_else(|| default_environment_entries(true));
+    let provider =
+        env.iter().any(|entry| entry.eq_ignore_ascii_case("WXE_D3D9_PROVIDER=application"));
+    let modules = modules::load(pd, path, &data, &info, provider, &mut pages)?;
     let mut missing = 0;
     link(
         pd,
@@ -653,7 +663,6 @@ pub(super) fn load(
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
     let nt_build = crate::syscall::windows::child_nt_build();
-    let env = environment.unwrap_or_else(|| default_environment_entries(true));
     crt_vectors(&mut block, &image, args, &env)?;
     if command.len() >= WXE_MAX_STRING_BYTES
         || command.encode_utf16().count() * 2 >= WXE_MAX_STRING_BYTES

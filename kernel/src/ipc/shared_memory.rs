@@ -556,7 +556,7 @@ pub fn is_shm_locked() -> bool {
 /// Try the high end first. After exhausting the arena, reuse holes. Inspect
 /// PTEs too (a fork may have made private copies at these addresses).
 fn find_free_shm_addr(pd: PhysAddr, regions: &[SharedRegion], size: u64) -> Option<u64> {
-    const END: u64 = crate::memory::user_vmap::MMAP_BASE;
+    let limit = crate::memory::vma::low_window(pd).0;
     let mappings = || {
         regions.iter().flat_map(|r| {
             r.mappings
@@ -567,7 +567,7 @@ fn find_free_shm_addr(pd: PhysAddr, regions: &[SharedRegion], size: u64) -> Opti
     };
     let high = mappings().map(|(_, end)| end).max().unwrap_or(SHM_BASE);
     for mut start in [high, SHM_BASE] {
-        'candidate: while start.checked_add(size)? <= END {
+        'candidate: while start.checked_add(size)? <= limit {
             if start < high {
                 for (lo, hi) in mappings() {
                     if start < hi && lo < start + size {

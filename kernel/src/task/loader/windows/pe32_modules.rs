@@ -1,5 +1,6 @@
 //! Static PE32 DLLs beside the executable. Never search the caller's current
 //! directory. The process runtime owns system imports, even on a name clash.
+//! Only an explicit provider selection maps an application's own d3d9.dll.
 use super::*;
 
 pub(super) struct Module {
@@ -68,7 +69,7 @@ impl Module {
     }
 }
 
-fn dependencies(data: &[u8], info: &PeImageInfo) -> Result<Vec<String>, &'static str> {
+fn dependencies(data: &[u8], info: &PeImageInfo, provider: bool) -> Result<Vec<String>, &'static str> {
     let mut names = Vec::new();
     if info.import_rva == 0 && info.import_size == 0 {
         return Ok(names);
@@ -80,7 +81,7 @@ fn dependencies(data: &[u8], info: &PeImageInfo) -> Result<Vec<String>, &'static
             return Ok(names);
         }
         let name = read_cstr_rva(data, info, rva, 256)?.to_ascii_lowercase();
-        if !system(&name)
+        if (!system(&name) || (provider && name == "d3d9.dll"))
             && !name.starts_with("api-ms-")
             && !name.starts_with("ext-ms-")
             && name.ends_with(".dll")
@@ -100,6 +101,7 @@ pub(super) fn load(
     path: &str,
     data: &[u8],
     info: &PeImageInfo,
+    provider: bool,
     pages: &mut u32,
 ) -> Result<Vec<Module>, &'static str> {
     use crate::fs::{permissions, vfs};
@@ -107,7 +109,7 @@ pub(super) fn load(
     let Some((dir, _)) = path.rsplit_once('/') else {
         return Ok(result);
     };
-    let mut pending = alloc::vec![(dependencies(data, info)?, None)];
+    let mut pending = alloc::vec![(dependencies(data, info, provider)?, None)];
     let mut seen = alloc::collections::BTreeSet::new();
     let mut base = align_up(
         (info.image_base + info.size_of_image as u64).max(0x3000_0000),
@@ -154,7 +156,7 @@ pub(super) fn load(
             return Err(INVALID_ENTRY);
         }
         *pages += map_pe_module_into_pd(&mut data, pd, &mut info)?;
-        let deps = dependencies(&data, &info)?;
+        let deps = dependencies(&data, &info, provider)?;
         let mut module = Module {
             name,
             path: local,

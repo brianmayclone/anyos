@@ -21,6 +21,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_many_remaps,
         },
         TestCase {
+            name: "pe32_window",
+            run: test_pe32_window,
+        },
+        TestCase {
             name: "init_process",
             run: test_init_process,
         },
@@ -333,4 +337,24 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
     );
     ctx.expect_eq(shared_files::any(), active, "last backing reference released");
     vma::destroy_process(child);
+}
+
+fn test_pe32_window(ctx: &mut TestContext) {
+    use crate::memory::user_vmap::{PE32_BASE, PE32_LIMIT};
+    let (pd, child) = (PhysAddr::new(0xDEAD_0001_1000), PhysAddr::new(0xDEAD_0001_2000));
+    vma::init_process_in(pd, PE32_BASE, (PE32_BASE, PE32_LIMIT));
+    ctx.expect_true(vma::alloc_fixed_region64(pd, 0x6100_0000, 0x100_0000), "runtime image reserved");
+    ctx.expect_true(!vma::alloc_fixed_region64(pd, PE32_LIMIT, 4096), "nothing above the window");
+    vma::clone_for_fork(pd, child);
+    for pd in [pd, child] {
+        let mut total = 0;
+        while let Some(addr) = vma::alloc_region(pd, 0x100_0000).map(u64::from) {
+            let end = addr + 0x100_0000;
+            ctx.expect_true(addr >= PE32_BASE && end <= PE32_LIMIT, "mapping has a positive 32-bit address");
+            ctx.expect_true(end <= 0x6100_0000 || addr >= 0x6200_0000, "mapping avoids the runtime");
+            total += 1;
+        }
+        ctx.expect_true(total >= 60, "most of the window is usable");
+        vma::destroy_process(pd);
+    }
 }

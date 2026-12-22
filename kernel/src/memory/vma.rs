@@ -130,6 +130,8 @@ struct ProcessVmas {
     files: Vec<shared_files::Mapping>,
     #[cfg(target_arch = "x86_64")]
     tmpfs: Vec<TmpfsMapping>,
+    /// Bounds of the low mapping window.
+    low: (u64, u64),
     /// Hint for next allocation search (replaces the old mmap_next bump pointer).
     mmap_hint: u64,
     /// Hint for native 64-bit high mmap allocations.
@@ -188,6 +190,16 @@ static VMA_REGISTRY: Spinlock<Vec<ProcessVmas>> = Spinlock::new(Vec::new());
 /// Called from `load_and_run_with_args()` after the page directory is created.
 /// `mmap_hint` includes ASLR randomization.
 pub fn init_process(pd: PhysAddr, mmap_hint: u64) {
+    init_process_in(pd, mmap_hint, (MMAP_BASE, MMAP_LIMIT));
+}
+
+/// Bounds of low mappings in this address space.
+pub(crate) fn low_window(pd: PhysAddr) -> (u64, u64) {
+    VMA_REGISTRY.lock().iter().find(|p| p.pd == pd).map_or((MMAP_BASE, MMAP_LIMIT), |p| p.low)
+}
+
+/// Create an empty VMA table whose low mappings stay inside `low`.
+pub(crate) fn init_process_in(pd: PhysAddr, mmap_hint: u64, low: (u64, u64)) {
     let mut reg = VMA_REGISTRY.lock();
     // Guard: don't double-init (shouldn't happen, but be safe).
     if reg.iter().any(|p| p.pd == pd) {
@@ -202,7 +214,8 @@ pub fn init_process(pd: PhysAddr, mmap_hint: u64) {
         files: Vec::new(),
         #[cfg(target_arch = "x86_64")]
         tmpfs: Vec::new(),
-        mmap_hint: mmap_hint.max(MMAP_BASE),
+        low,
+        mmap_hint: mmap_hint.max(low.0),
         mmap64_hint: MMAP64_BASE,
         #[cfg(target_arch = "x86_64")]
         swap: SwapMap::default(),
@@ -233,20 +246,15 @@ pub fn alloc_fixed_region64(pd: PhysAddr, addr: u64, size: u64) -> bool {
         Some(end) => end,
         None => return false,
     };
-    let (base, limit) = if addr >= MMAP64_BASE {
-        (MMAP64_BASE, MMAP64_LIMIT)
-    } else {
-        (MMAP_BASE, MMAP_LIMIT)
-    };
-    if addr < base || end > limit {
-        return false;
-    }
-
     let mut reg = VMA_REGISTRY.lock();
     let proc = match reg.iter_mut().find(|p| p.pd == pd) {
         Some(proc) => proc,
         None => return false,
     };
+    let (base, limit) = if addr >= MMAP64_BASE { (MMAP64_BASE, MMAP64_LIMIT) } else { proc.low };
+    if addr < base || end > limit {
+        return false;
+    }
     proc.vmas.insert(addr, end)
 }
 
@@ -259,7 +267,7 @@ fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     let (base, limit, hint) = if high {
         (MMAP64_BASE, MMAP64_LIMIT, proc.mmap64_hint)
     } else {
-        (MMAP_BASE, MMAP_LIMIT, proc.mmap_hint)
+        (proc.low.0, proc.low.1, proc.mmap_hint)
     };
 
     let hint = hint.clamp(base, limit);
@@ -340,6 +348,7 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
     reg.retain(|p| p.pd != dst_pd);
     let child = ProcessVmas {
         pd: dst_pd,
+        low: reg.iter().find(|p| p.pd == src_pd).map_or((MMAP_BASE, MMAP_LIMIT), |p| p.low),
         vmas: cloned_vmas,
         usage: reg.iter().find(|p| p.pd == src_pd)
             .map(|p| p.usage.fork()).unwrap_or_default(),

@@ -14,7 +14,7 @@ wxe init
 wxe init --bootstrap-ms --accept-microsoft-licenses
 wxe repair
 wxe bootstrap-ms --accept-microsoft-licenses
-wxe run [--compat-build 17763|19041] <windows-pe> [args...]
+wxe run [--env NAME=VALUE]... [--compat-build 17763|19041] <windows-pe> [args...]
 wxe gimp [--version]
 wxe libreoffice [--version | --writer | --calc | --draw | --impress]
 wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
@@ -306,6 +306,9 @@ wxe run -- C:/Program Files/Example/App.exe -- /a
 Use the first `--` to start a path containing spaces. A second `--` surrounded
 by spaces separates the path from the Windows command line. Omit the second
 separator when there are no arguments.
+
+`--env NAME=VALUE` adds a variable to the environment of this launch. Repeat
+it for several variables, before the other options.
 
 The CLI resolves obvious anyOS paths before calling `SYS_WXE_SPAWN`, but the
 kernel still validates the PE image, subsystem and import graph.

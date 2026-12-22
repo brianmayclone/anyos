@@ -119,8 +119,18 @@ pub fn run_cli(raw: &str) {
         Some("run") => {
             // Only opt into the delimited form with an initial "--". Existing
             // programs may receive their own "--" as a normal argument.
+            // Options for the Windows environment come before either form.
+            let mut skip = 1;
+            while argv.get(skip) == Some(&"--env") {
+                if !argv.get(skip + 1).is_some_and(|entry| windows_env(entry)) {
+                    log_error!("wxe run: expected --env NAME=VALUE");
+                    process::exit(1);
+                }
+                skip += 2;
+            }
+            let argv = &argv[skip - 1..];
             let started = if argv.get(1) == Some(&"--") {
-                let text = raw.split_once("--").map_or("", |(_, rest)| rest.trim_start());
+                let text = raw.split_once(" -- ").map_or("", |(_, rest)| rest.trim_start());
                 let (path, tail) = text.split_once(" -- ").unwrap_or((text, ""));
                 let path = path.trim().trim_matches('"');
                 if path.is_empty() {
@@ -175,6 +185,7 @@ fn usage() {
     println!("  wxe inspect <windows-pe>");
     println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
     println!("  wxe run -- <path with spaces> [-- args...]");
+    println!("  wxe run --env NAME=VALUE ...    (repeatable, before the other options)");
     println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (experimental, installed x64 Geekbench 7)");
     println!("  wxe gimp [--version]    (experimental, installed x64 GIMP)");
     println!("  wxe shell");
@@ -534,6 +545,18 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
         Some(1602) => Ok(()), // User cancelled.
         _ => Err("Windows Installer could not install this package."),
     }
+}
+
+/// Hand NAME=VALUE to the first Windows process, see the kernel's
+/// `default_environment_entries`. The caller's own environment is unchanged.
+fn windows_env(entry: &str) -> bool {
+    let Some((name, value)) = entry.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name.len() <= 56
+        && value.len() <= 256
+        && anyos_std::env::set(&anyos_std::format!("WXE_ENV_{}", name), value) == 0
 }
 
 fn run(config: &WxeConfig, args: &[&str]) -> bool {
