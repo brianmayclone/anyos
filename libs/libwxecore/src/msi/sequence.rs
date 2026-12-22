@@ -888,7 +888,9 @@ fn cost_for_user<'a>(
                                     | "RegisterClassInfo"
                                     | "RegisterProgIdInfo"
                                     | "MsiPublishAssemblies"
-                            ) || (a.name == "InstallServices"
+                            ) || (a.name == "SelfRegModules"
+                                && db.get("!SelfReg").is_some_and(|t| !t.is_empty()))
+                                || (a.name == "InstallServices"
                                 && db.get("!ServiceInstall").is_some_and(|t| !t.is_empty()))
                         };
                         let mut writes = actions.iter().filter(publication);

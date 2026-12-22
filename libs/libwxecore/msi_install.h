@@ -125,11 +125,12 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
 }
 
 #include "msi_schedule.h"
+#include "msi_selfreg.h"
 
 // Operation 10 (8 plus client-side action support) sends package and property bytes
 // but only on demand. A worker that cannot open its private scratch (or
 // predates this protocol) can reject the header without a blocked writer.
-enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_BLOCK = 65536 };
+enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_BLOCK = 65536 };
 static int send_package_block(unsigned out, uintptr_t file, Byte *buf, unsigned *remaining) {
     unsigned count = *remaining < MSI_BLOCK ? *remaining : MSI_BLOCK;
     if (!count)
@@ -230,6 +231,11 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             if (!status || status >= REG_QUERY)
                 ok = 0;
             break;
+        }
+        if (status == MSI_SELFREG) {
+            // Rollback can request the opposite operation on either path.
+            ok = (action == 1 || action == 2) && selfreg_request(out[0], in[1]);
+            continue;
         }
         if (status == 0x52564736u) {
             ok = action == 1 && deferred_request(out[0], in[1], &source);

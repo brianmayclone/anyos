@@ -169,6 +169,7 @@ mod tests {
         let file = root.join("sub/data");
         let package = Package {
             multi_root: false,
+            selfreg: vec![],
             script: vec![],
             registry: vec![],
             name: "Demo".into(),

@@ -461,6 +461,7 @@ fn build_graphics() {
                 println!("cargo:rerun-if-changed=msi_cost.h");
                 println!("cargo:rerun-if-changed=msi_dirs.h");
                 println!("cargo:rerun-if-changed=msi_install.h");
+                println!("cargo:rerun-if-changed=msi_selfreg.h");
                 println!("cargo:rerun-if-changed=msi_schedule.h");
                 println!("cargo:rerun-if-changed=msi_assembly.h");
             }

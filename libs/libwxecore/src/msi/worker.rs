@@ -792,6 +792,27 @@ fn prepare(
     Ok(options)
 }
 
+fn register_module(path: &str, remove: bool) -> Result<(), u32> {
+    let len = path.encode_utf16().count();
+    if !(1..=255).contains(&len) {
+        return Err(BAD_PACKAGE);
+    }
+    let mut request = Vec::with_capacity(12 + len * 2);
+    for value in [0x52564739, remove as u32, len as u32] {
+        request.extend_from_slice(&value.to_le_bytes());
+    }
+    for unit in path.encode_utf16() {
+        request.extend_from_slice(&unit.to_le_bytes());
+    }
+    send(&request)?;
+    let mut reply = [0; 4];
+    receive(&mut reply)?;
+    match u32::from_le_bytes(reply) {
+        0 => Ok(()),
+        status => Err(status),
+    }
+}
+
 fn complete<T: super::staged::Source>(
     package: super::Package<T>,
     source: Input<'_>,
@@ -875,7 +896,28 @@ fn complete<T: super::staged::Source>(
     }
     let mut failure = FAILED;
     use super::{deferred, staged};
-    staged::apply_phased(
+    // A previous callback or partial rollback may have modified an image.
+    // Recheck the selected file against its staged bytes before every call.
+    let dispatch = |path: &str, remove| {
+        let local = path.strip_prefix("C:\\").ok_or(BAD_PACKAGE)?.replace('\\', "/");
+        let prefix = format!("Program Files (x86)/{}/", package.directory);
+        let relative = if package.multi_root {
+            local.as_str()
+        } else {
+            local.strip_prefix(&prefix).ok_or(BAD_PACKAGE)?
+        };
+        let (_, file) = package.files.iter().find(|f| f.0 == relative).ok_or(BAD_PACKAGE)?;
+        if !file.input().matches(&format!("{drive}/{local}")) {
+            return Err(FAILED);
+        }
+        register_module(path, remove)
+    };
+    if op == 2 && !package.selfreg.is_empty() {
+        staged::apply(&package, drive, &selected, source, Mode::Verify, || false)
+            .map_err(|_| FAILED)?;
+        super::selfreg::apply(&package.selfreg, true, dispatch)?;
+    }
+    let result = staged::apply_phased(
         &package,
         &drive,
         &selected,
@@ -908,9 +950,16 @@ fn complete<T: super::staged::Source>(
                 return false;
             }
             if op == 1 {
-                if let Err(status) =
+                let registered = super::selfreg::apply(&package.selfreg, false, dispatch);
+                let actions = registered.and_then(|_| {
                     deferred::execute_phase(&package.script, deferred::Phase::Late, run_deferred)
-                {
+                });
+                if let Err(status) = actions {
+                    if registered.is_ok() {
+                        for path in package.selfreg.iter().rev() {
+                            let _ = dispatch(path, true);
+                        }
+                    }
                     failure = status;
                     for v in package.registry.iter().rev() {
                         update(v, true);
@@ -921,7 +970,13 @@ fn complete<T: super::staged::Source>(
             true
         },
     )
-    .map_err(|_| failure)
+    .map_err(|_| failure);
+    if op == 2 && result.is_err() {
+        for path in &package.selfreg {
+            let _ = dispatch(path, false);
+        }
+    }
+    result
 }
 
 pub(crate) fn run() {

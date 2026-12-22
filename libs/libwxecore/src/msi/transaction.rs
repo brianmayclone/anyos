@@ -198,7 +198,7 @@ impl Input<'_> {
         true
     }
 
-    fn matches(self, path: &str) -> bool {
+    pub(super) fn matches(self, path: &str) -> bool {
         match self {
             Self::Memory(bytes) => read(path, bytes.len()).as_deref() == Some(bytes),
             Self::Staged { len, .. } => {

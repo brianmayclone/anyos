@@ -417,6 +417,13 @@ fn decode_storage(
                 if keep { Some(&mut read) } else { None },
             )?
         };
+        // Preserve only existence for opaque installer resources. Payloads
+        // are opened separately by name, never from this metadata marker.
+        let data = if metadata && len > 0 && name.starts_with("Icon.") {
+            alloc::vec![1]
+        } else {
+            data
+        };
         if streams.insert(name, data).is_some() {
             return None;
         }
@@ -425,7 +432,7 @@ fn decode_storage(
         return Some(streams);
     }
     if metadata {
-        streams.retain(|name, _| metadata_name(name));
+        streams.retain(|name, _| metadata_name(name) || name.starts_with("Icon."));
     }
     normalize_pool(&mut streams)?;
     Some(streams)

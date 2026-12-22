@@ -7,11 +7,13 @@ mod compound;
 mod deferred;
 mod duplicate;
 mod folders;
+mod metadata;
 mod native_image;
 mod options;
 mod registry;
 mod resources;
 mod schedule;
+mod selfreg;
 mod sequence;
 pub mod stream;
 pub use sequence::Preview;
@@ -119,6 +121,7 @@ pub(crate) mod service;
 
 pub struct Package<T = Vec<u8>> {
     multi_root: bool,
+    selfreg: Vec<String>,
     script: Vec<deferred::Action>,
     registry: Vec<registry::Value>,
     pub name: String,
@@ -677,6 +680,7 @@ fn plan_with<T: Content>(
         if !value.is_empty()
             && key.starts_with('!')
             && !(key == native_image::TABLE && options.empty_native_schedule)
+            && !(key == "!SelfReg" && options.registry && options.deferred)
             && !(key == "!Binary" && (options.immediate || options.deferred))
             && !matches!(
                 key.as_str(),
@@ -685,6 +689,7 @@ fn plan_with<T: Content>(
                     | "!_StringData"
                     | "!_StringPool"
                     | "!Property"
+                    | "!Icon" | "!ModuleComponents" | "!ModuleSignature"
                     | "!Directory"
                     | "!DuplicateFile"
                     // Presentation tables do not participate in the execute sequence.
@@ -726,6 +731,7 @@ fn plan_with<T: Content>(
         }
     }
     let pool = strings(db)?;
+    metadata::validate(db, &pool)?;
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
     let props = db.get("!Property")?;
     if props.len() % 4 != 0 {
@@ -752,7 +758,10 @@ fn plan_with<T: Content>(
     let (mut publish_assembly, mut unpublish_assembly) = (false, false);
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
-    for step in sequence::steps(db, &pool, &preview.assignments)? {
+    let steps = sequence::steps(db, &pool, &preview.assignments)?;
+    let modules = selfreg::rows(db, &pool, &steps)?;
+    let mut module_paths = BTreeMap::new();
+    for step in steps {
         if step.order < 0 && options.immediate && preview.handled_actions.contains(&step.name) {
             // Terminal Type 1 callbacks are dispatched once by the live PE host.
             continue;
@@ -767,7 +776,7 @@ fn plan_with<T: Content>(
             "LaunchConditions" | "FindRelatedProducts" | "CCPSearch" | "RMCCPSearch" | "IsolateComponents") {
             continue;
         }
-        // The preflight table allowlist excludes nonempty SelfReg and
+        // The preflight table allowlist excludes
         // all other unsupported data tables. Costing verifies InstallFiles
         // and ResolveSource conditions. The private assembly index follows
         // package ownership even when there is no Fusion unpublish job.
@@ -993,7 +1002,7 @@ fn plan_with<T: Content>(
             return None;
         }
         if *active {
-            if registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
+            if !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -1003,6 +1012,10 @@ fn plan_with<T: Content>(
                         path.replace('/', "\\")
                     )
                 };
+                if modules.contains(&id) {
+                    selfreg::validate(&target, &bytes)?;
+                    module_paths.insert(id, (files.len(), target.clone()));
+                }
                 if installed.insert(id, target).is_some() {
                     return None;
                 }
@@ -1017,6 +1030,18 @@ fn plan_with<T: Content>(
     duplicate::append(db, &pool, &paths, &preview.aliases,
         if multi_root { None } else { Some(directory.as_str()) },
         duplicate_files, &folders, rows, &mut files)?;
+    let mut selfreg = Vec::new();
+    for id in modules {
+        if let Some((index, path)) = module_paths.remove(id) {
+            // An architecture collision would make the selected DLL ambiguous.
+            if files.iter().filter(|f| f.0.eq_ignore_ascii_case(&files[index].0)).count() != 1 {
+                return None;
+            }
+            selfreg.push(path);
+        } else if !(0..rows).any(|r| text(table, 2 * r) == Some(id)) {
+            return None;
+        }
+    }
     select_architecture(&mut files, &versions)?;
     let mut directories = BTreeMap::new();
     let mut component_dirs = BTreeMap::new();
@@ -1097,6 +1122,7 @@ fn plan_with<T: Content>(
     }
     Some(Package {
         multi_root,
+        selfreg,
         script: preview.script,
         registry,
         name: name.into(),
