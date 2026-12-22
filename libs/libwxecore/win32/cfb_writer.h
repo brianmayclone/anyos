@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Flat CFB v3. The caller owns the input and frees the returned image.
+// CFB v3. The caller owns the input and frees the returned image.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -8,6 +8,8 @@ typedef struct {
     uint16_t name[32];
     const uint8_t *data;
     uint32_t size;
+    uint8_t parent;  // 0 for root, otherwise the 1-based ID of an earlier storage
+    uint8_t storage; // 1 for storage, 0 for stream
 } CfbItem;
 
 extern uint16_t wxe_uppercase(uint16_t);
@@ -76,6 +78,9 @@ static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, 
     uint32_t bytes = 0, mini = 0, regular = 0;
     for (uint32_t i = 0; i < count; ++i) {
         const CfbItem *it = items + i;
+        if (it->storage > 1 || (it->storage && it->size) || it->parent > i ||
+            (it->parent && !items[it->parent - 1].storage))
+            return 0x80030057u; // STG_E_INVALIDPARAMETER
         if (it->size > CFB_PAYLOAD_LIMIT - bytes) return 0x80030070u;
         if (it->size && !it->data) return 0x80030009u;
         bytes += it->size;
@@ -87,7 +92,9 @@ static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, 
         if (!n || n == 32) return 0x800300fcu; // STG_E_INVALIDNAME
         uint32_t j = i;
         while (j) {
-            int cmp = cfb_compare(it->name, items[ids[j - 1] - 1].name);
+            const CfbItem *prev = items + ids[j - 1] - 1;
+            int cmp = (int)it->parent - (int)prev->parent;
+            if (!cmp) cmp = cfb_compare(it->name, prev->name);
             if (!cmp) return 0x80030050u; // STG_E_FILEALREADYEXISTS
             if (cmp > 0) break;
             ids[j] = ids[j - 1];
@@ -140,13 +147,27 @@ static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, 
     cfb_entry(dir, root_name, root ? dirs + mf : CFB_END, mini * 64);
     dir[66] = 5;
     dir[67] = 1;
-    unsigned depth = 0;
-    for (unsigned n = count; n > 1; n /= 2) ++depth;
-    cfb_put32(dir + 76, cfb_tree(dir, ids, count, count == 1 ? 1 : depth));
+    // Sorted IDs group siblings, so each storage owns an independent tree.
+    // Empty storages retain NOSTREAM in their child field.
+    for (unsigned end = 0; end < count;) {
+        unsigned begin = end;
+        unsigned parent = items[ids[begin] - 1].parent;
+        do { ++end; } while (end < count && items[ids[end] - 1].parent == parent);
+        unsigned siblings = end - begin, depth = 0;
+        for (unsigned n = siblings; n > 1; n /= 2) ++depth;
+        cfb_put32(dir + 128 * parent + 76,
+                  cfb_tree(dir, ids + begin, siblings, siblings == 1 ? 1 : depth));
+    }
 
     uint32_t next_mini = 0, next_sector = dirs + mf + root;
     for (uint32_t i = 0; i < count; ++i) {
         const CfbItem *it = items + i;
+        uint8_t *entry = dir + (i + 1) * 128;
+        if (it->storage) {
+            cfb_entry(entry, it->name, 0, 0);
+            entry[66] = 1; // STGTY_STORAGE
+            continue;
+        }
         uint32_t first = CFB_END;
         if (it->size >= 4096) {
             uint32_t n = (it->size + 511) / 512;
@@ -161,7 +182,7 @@ static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, 
             __builtin_memcpy(pool + first * 64, it->data, it->size);
             next_mini += n;
         }
-        cfb_entry(dir + (i + 1) * 128, it->name, first, it->size);
+        cfb_entry(entry, it->name, first, it->size);
     }
     *out = file;
     *len = size;

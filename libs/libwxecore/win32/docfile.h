@@ -1,25 +1,34 @@
 // SPDX-License-Identifier: MIT
-// Direct-mode root IStorage. Stream cursors share a backing block and
+// Direct-mode IStorage. Stream cursors share a backing block and
 // retain their document, so the final release can persist outstanding writes.
 extern void *malloc(size_t);
 extern void free(void *);
 extern u16 wxe_uppercase(u16);
 #include "cfb_writer.h"
 
-typedef struct {
+typedef struct Document Document;
+typedef struct Doc {
     void *const *vt;
-    u32 refs, count, remaining;
+    u32 refs, id;
+    Document *root;
+    struct Doc *parent;
+    Byte readonly;
+} Doc;
+struct Document {
+    Doc handle;
+    u32 count, remaining;
+    Byte opened[64];
     Byte busy;
     Stream *file;
     Stream *streams[64];
     CfbItem items[64];
-} Doc;
+};
 typedef struct { Stream stream; Doc *doc; } DocCursor;
 
-static void doc_lock(Doc *d) {
+static void doc_lock(Document *d) {
     while (__atomic_test_and_set(&d->busy, __ATOMIC_ACQUIRE)) Sleep(0);
 }
-static void doc_unlock(Doc *d) { __atomic_clear(&d->busy, __ATOMIC_RELEASE); }
+static void doc_unlock(Document *d) { __atomic_clear(&d->busy, __ATOMIC_RELEASE); }
 static u32 __stdcall doc_add(Doc *d) {
     return __atomic_add_fetch(&d->refs, 1, __ATOMIC_RELAXED);
 }
@@ -36,12 +45,14 @@ static u32 __stdcall doc_query(Doc *d, const void *iid, void **out) {
     return 0;
 }
 
-static u32 __stdcall doc_commit(Doc *d, u32 flags) {
+static u32 __stdcall doc_commit(Doc *handle, u32 flags) {
+    Document *d = handle->root;
     if (flags & ~1u) return 0x800300ff;
     doc_lock(d);
     // Only private backing streams are locked. Never call foreign COM
     // methods while the document or any of its blocks are locked.
     for (u32 i = 0; i < d->count; ++i) {
+        if (!d->streams[i]) continue;
         Block *b = d->streams[i]->block;
         lock(b);
         d->items[i].data = b->bytes;
@@ -52,7 +63,7 @@ static u32 __stdcall doc_commit(Doc *d, u32 flags) {
     u32 hr = cfb_encode(d->items, d->count, &bytes, &size);
     for (u32 i = 0; i < d->count; ++i) {
         d->items[i].data = NULL;
-        unlock(d->streams[i]->block);
+        if (d->streams[i]) unlock(d->streams[i]->block);
     }
     if (!hr) hr = disk_seek(d->file, 0, 0, NULL);
     if (!hr) hr = disk_write(d->file, bytes, size, NULL);
@@ -64,11 +75,21 @@ static u32 __stdcall doc_commit(Doc *d, u32 flags) {
 }
 static u32 __stdcall doc_release(Doc *d) {
     u32 n = __atomic_sub_fetch(&d->refs, 1, __ATOMIC_ACQ_REL);
-    if (!n) {
-        doc_commit(d, 0);
-        for (u32 i = 0; i < d->count; ++i) release(d->streams[i]);
-        disk_release(d->file);
+    if (n) return n;
+    Document *root = d->root;
+    if (d->parent) {
+        Doc *parent = d->parent;
+        doc_lock(root);
+        root->opened[d->id - 1] = 0;
+        doc_unlock(root);
         drop(d);
+        doc_release(parent);
+    } else {
+        doc_commit(d, 0);
+        for (u32 i = 0; i < root->count; ++i)
+            if (root->streams[i]) release(root->streams[i]);
+        disk_release(root->file);
+        drop(root);
     }
     return n;
 }
@@ -138,40 +159,50 @@ static u32 doc_name_length(const u16 *name) {
     }
     return len;
 }
-static u32 __stdcall doc_open(Doc *d, const u16 *name, void *reserved, u32 mode, u32 r2, Stream **out) {
+// Directory IDs are stable for the document lifetime. ID zero is the root.
+static u32 doc_find(Doc *handle, const u16 *name) {
+    Document *d = handle->root;
+    for (u32 i = 0; i < d->count; ++i)
+        if (d->items[i].parent == handle->id && same_name(name, d->items[i].name))
+            return i;
+    return d->count;
+}
+static u32 __stdcall doc_open(Doc *handle, const u16 *name, void *reserved, u32 mode, u32 r2, Stream **out) {
     if (!out) return BAD_POINTER;
     *out = NULL;
     if (reserved || r2) return 0x80030057;
     if (!doc_name_length(name)) return 0x800300fc;
     if (mode != 0x10 && mode != 0x12) return 0x800300ff;
+    if (handle->readonly && mode != 0x10) return 0x80030005;
+    Document *d = handle->root;
     doc_lock(d);
     u32 hr = 0x80030002;
-    for (u32 i = 0; i < d->count; ++i) {
-        if (!same_name(name, d->items[i].name)) continue;
+    u32 i = doc_find(handle, name);
+    if (i < d->count && d->streams[i]) {
         Stream *base = d->streams[i];
         lock(base->block);
         int busy = base->block->streams > 1;
         unlock(base->block);
-        hr = busy ? 0x80030005 : doc_cursor(d, base,
+        hr = busy ? 0x80030005 : doc_cursor(handle, base,
             mode == 0x10 ? &readonly_cursor : &cursor_methods, out);
-        break;
     }
     doc_unlock(d);
     return hr;
 }
-static u32 __stdcall doc_create(Doc *d, const u16 *name, u32 mode, u32 r1, u32 r2, Stream **out) {
+static u32 __stdcall doc_create(Doc *handle, const u16 *name, u32 mode, u32 r1, u32 r2, Stream **out) {
     if (!out) return BAD_POINTER;
     *out = NULL;
     if (r1 || r2) return 0x80030057;
     u32 len = doc_name_length(name);
     if (!len) return 0x800300fc;
     if ((mode & ~0x1000u) != 0x12) return 0x800300ff;
+    Document *d = handle->root;
     doc_lock(d);
-    u32 i = 0;
-    while (i < d->count && !same_name(name, d->items[i].name)) ++i;
+    u32 i = doc_find(handle, name);
     u32 hr = 0;
-    if (i == 64) hr = MEDIUM_FULL;
-    else if (i < d->count && !(mode & 0x1000)) hr = 0x80030050;
+    if (handle->readonly) hr = 0x80030005;
+    else if (i == 64) hr = MEDIUM_FULL;
+    else if (i < d->count && (!(mode & 0x1000) || !d->streams[i])) hr = 0x80030050;
     else if (i < d->count) {
         Block *b = d->streams[i]->block;
         lock(b);
@@ -181,12 +212,13 @@ static u32 __stdcall doc_create(Doc *d, const u16 *name, u32 mode, u32 r1, u32 r
     if (!hr) {
         Stream *base = NULL;
         hr = CreateStreamOnHGlobal(NULL, 1, &base);
-        if (!hr) hr = doc_cursor(d, base, &cursor_methods, out);
+        if (!hr) hr = doc_cursor(handle, base, &cursor_methods, out);
         if (!hr) {
             if (i < d->count) release(d->streams[i]);
             else ++d->count;
             base->block->doc_remaining = &d->remaining;
             d->streams[i] = base;
+            d->items[i].parent = handle->id;
             __builtin_memcpy(d->items[i].name, name, (len + 1) * sizeof(u16));
         } else if (base) release(base);
     }
@@ -202,15 +234,57 @@ static u32 __stdcall doc_no3(Doc *d, u32 a, u32 b) { (void)b; return doc_no2(d, 
 static u32 __stdcall doc_no5(Doc *d, u32 a, u32 b, u32 c, u32 e) {
     (void)c; (void)e; return doc_no3(d, a, b);
 }
-static u32 __stdcall doc_no6(Doc *d, u32 a, u32 b, u32 c, u32 e, void **out) {
-    if (out) *out = NULL;
-    return doc_no5(d, a, b, c, e);
+// Each open storage retains its parent, including while a descendant
+// cursor is alive. This also keeps exclusive access in force until close.
+static u32 doc_child(Doc *parent, const u16 *name, u32 mode, int create, Doc **out) {
+    u32 len = doc_name_length(name);
+    if (!len) return 0x800300fc;
+    if (mode != 0x12 && mode != (create ? 0x1012u : 0x10u)) return 0x800300ff;
+    if (parent->readonly && mode != 0x10) return 0x80030005;
+    Document *d = parent->root;
+    doc_lock(d);
+    u32 i = doc_find(parent, name), hr = 0;
+    if (i == d->count) {
+        if (!create) hr = 0x80030002;
+        else if (i == 64) hr = MEDIUM_FULL;
+    } else if (!d->items[i].storage) hr = create ? 0x80030050 : 0x80030002;
+    else if (d->opened[i]) hr = 0x80030005;
+    else if (create) hr = 0x80030050; // Replacing an entire subtree is unsupported.
+    if (!hr) {
+        Doc *child = allocate(sizeof *child);
+        if (!child) hr = NO_MEMORY;
+        else {
+            if (create) {
+                d->items[i].storage = 1;
+                d->items[i].parent = parent->id;
+                __builtin_memcpy(d->items[i].name, name, (len + 1) * sizeof(u16));
+                ++d->count;
+            }
+            d->opened[i] = 1;
+            doc_add(parent);
+            *child = (Doc){parent->vt, 1, i + 1, d, parent, mode == 0x10};
+            *out = child;
+        }
+    }
+    doc_unlock(d);
+    return hr;
 }
-static u32 __stdcall doc_no7(Doc *d, u32 a, u32 b, u32 c, u32 e, u32 f, void **out) {
-    (void)f; return doc_no6(d, a, b, c, e, out);
+static u32 __stdcall doc_create_storage(Doc *d, const u16 *name, u32 mode, u32 r1, u32 r2, Doc **out) {
+    if (!out) return BAD_POINTER;
+    *out = NULL;
+    if (r1 || r2) return 0x80030057;
+    return doc_child(d, name, mode, 1, out);
+}
+static u32 __stdcall doc_open_storage(Doc *d, const u16 *name, Doc *priority, u32 mode,
+                                     void *exclude, u32 reserved, Doc **out) {
+    if (!out) return BAD_POINTER;
+    *out = NULL;
+    if (reserved) return 0x80030057;
+    if (priority || exclude) return DOC_UNSUPPORTED;
+    return doc_child(d, name, mode, 0, out);
 }
 static void *const doc_methods[] = {
-    doc_query, doc_add, doc_release, doc_create, doc_open, doc_no6, doc_no7,
+    doc_query, doc_add, doc_release, doc_create, doc_open, doc_create_storage, doc_open_storage,
     doc_no5, doc_no5, doc_commit, doc_no1, doc_no5, doc_no2, doc_no3,
     doc_no5, doc_no2, doc_no3, doc_no3
 };
@@ -220,18 +294,17 @@ u32 WIN(StgCreateDocfile, 16) StgCreateDocfile(const u16 *path, u32 mode, u32 re
     if (reserved) return 0x80030057;
     if (!path || !*path) return 0x800300fc;
     if ((mode & ~0x1000u) != 0x12) return 0x800300ff;
-    Doc *d = allocate(sizeof *d);
+    Document *d = allocate(sizeof *d);
     if (!d) return NO_MEMORY;
-    d->vt = doc_methods;
-    d->refs = 1;
+    d->handle = (Doc){doc_methods, 1, 0, d, NULL, 0};
     d->remaining = CFB_PAYLOAD_LIMIT;
     u32 hr = SHCreateStreamOnFileEx(path, mode, 0, 1, NULL, &d->file);
-    if (!hr) hr = doc_commit(d, 0);
+    if (!hr) hr = doc_commit(&d->handle, 0);
     if (hr) {
         if (d->file) disk_release(d->file);
         drop(d);
         return hr;
     }
-    *out = d;
+    *out = &d->handle;
     return 0;
 }

@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Item(c.Structure):
-    _fields_ = [('name', c.c_uint16 * 32), ('data', c.c_char_p), ('size', c.c_uint32)]
+    _fields_ = [('name', c.c_uint16 * 32), ('data', c.c_char_p), ('size', c.c_uint32),
+                ('parent', c.c_uint8), ('storage', c.c_uint8)]
 
 
 class CompoundWriter(unittest.TestCase):
@@ -48,7 +49,9 @@ void release(void *out) { free(out); }
 
     def encode(self, entries, expected=0):
         items = (Item * len(entries))()
-        for item, (name, data) in zip(items, entries):
+        for item, (name, data, *location) in zip(items, entries):
+            if location:
+                item.parent, item.storage = location
             raw = name.encode('utf-16-le')
             self.assertLessEqual(len(raw), c.sizeof(item.name))
             c.memmove(item.name, raw, len(raw))
@@ -73,6 +76,34 @@ void release(void *out) { free(out); }
         self.encode([('a', b''), ('A', b'')], 0x80030050)
         self.encode([(str(i), b'') for i in range(65)], 0x80030070)
         self.encode([('a', bytes(1 << 22)), ('b', b'1')], 0x80030070)
+
+    def test_invalid_tree(self):
+        folder = ('folder', b'', 0, 1)
+        for entries in [
+                [('x', b'', 1, 1)],
+                [('x', b'', 2, 0), folder],
+                [('x', b''), ('y', b'', 1, 0)],
+                [('x', b'', 255, 0)],
+                [('x', b'', 0, 2)],
+                [('x', b'data', 0, 1)]]:
+            self.encode(entries, 0x80030057)
+        self.encode([folder, ('X', b'', 1, 1), ('x', b'', 1, 0)], 0x80030050)
+
+    @unittest.skipUnless(olefile, 'install python3-olefile for independent CFB readback')
+    def test_nested_storages(self):
+        large = bytes(range(256)) * 17
+        image = self.encode([
+            ('Left', b'', 0, 1), ('Right', b'', 0, 1), ('Child', b'', 1, 1),
+            ('Data', b'right', 2, 0), ('Data', b'root'), ('Data', large, 3, 0),
+            ('Empty', b'', 2, 1), ('Data', b'left', 1, 0), ('Child', b'', 2, 0)])
+        expected = {'Data': b'root', 'Left/Data': b'left', 'Right/Data': b'right',
+                    'Left/Child/Data': large, 'Right/Child': b''}
+        with olefile.OleFileIO(io.BytesIO(image), raise_defects=olefile.DEFECT_UNSURE) as doc:
+            self.assertEqual({'/'.join(p) for p in doc.listdir()}, set(expected))
+            self.assertEqual({'/'.join(p) for p in doc.listdir(streams=False, storages=True)},
+                             {'Left', 'Right', 'Left/Child', 'Right/Empty'})
+            for path, data in expected.items():
+                self.assertEqual(doc.openstream(path).read(), data)
 
     def test_all_tree_sizes(self):
         rng = random.Random(123)

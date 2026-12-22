@@ -33,7 +33,9 @@ struct Storage {
         U (__stdcall *release)(Storage *);
         U (__stdcall *create)(Storage *, const W *, U, U, U, Stream **);
         U (__stdcall *open)(Storage *, const W *, void *, U, U, Stream **);
-        void *create_storage, *open_storage, *copy, *move;
+        U (__stdcall *create_storage)(Storage *, const W *, U, U, U, Storage **);
+        U (__stdcall *open_storage)(Storage *, const W *, Storage *, U, W **, U, Storage **);
+        void *copy, *move;
         U (__stdcall *commit)(Storage *, U);
     } *v;
 };
@@ -126,6 +128,53 @@ static void check_open(Storage *file) {
     s->v->release(s);
 }
 
+static void check_nested(Storage *file) {
+    Storage *child = (Storage *)1, *bad = (Storage *)1;
+    if (file->v->open_storage(file, L"Child", NULL, 0x12, NULL, 0, &child)
+        != 0x80030002 || child) ExitProcess(80);
+    if (file->v->create_storage(file, L"Child", MODE, 0, 0, &child) || !child)
+        ExitProcess(81);
+    // The same name in the root must remain independent.
+    Stream *s = NULL;
+    if (child->v->create(child, L"Small", MODE, 0, 0, &s) || !s) ExitProcess(82);
+    U done = 0;
+    if (s->v->write(s, "A", 1, &done) || done != 1) ExitProcess(83);
+    if (file->v->open_storage(file, L"child", NULL, 0x12, NULL, 0, &bad)
+        != 0x80030005 || bad) ExitProcess(84);
+    child->v->release(child);
+    bad = (Storage *)1;
+    if (file->v->open_storage(file, L"CHILD", NULL, 0x10, NULL, 0, &bad)
+        != 0x80030005 || bad) ExitProcess(85);
+    if (s->v->write(s, "B", 1, &done) || done != 1) ExitProcess(86);
+    s->v->release(s);
+
+    if (file->v->open_storage(file, L"child", NULL, 0x12, NULL, 0, &child) || !child)
+        ExitProcess(87);
+    if (child->v->open(child, L"SMALL", NULL, 0x12, 0, &s) || !s) ExitProcess(88);
+    if (s->v->write(s, "C", 1, &done) || done != 1) ExitProcess(89);
+    s->v->release(s);
+    child->v->release(child);
+
+    if (file->v->open_storage(file, L"Child", NULL, 0x10, NULL, 0, &child) || !child)
+        ExitProcess(90);
+    Stream *denied = (Stream *)1;
+    if (child->v->open(child, L"Small", NULL, 0x12, 0, &denied)
+        != 0x80030005 || denied) ExitProcess(91);
+    denied = (Stream *)1;
+    if (child->v->create(child, L"New", MODE, 0, 0, &denied)
+        != 0x80030005 || denied) ExitProcess(92);
+    bad = (Storage *)1;
+    if (child->v->create_storage(child, L"New", MODE, 0, 0, &bad)
+        != 0x80030005 || bad) ExitProcess(93);
+    if (child->v->open(child, L"Small", NULL, 0x10, 0, &s) || !s) ExitProcess(94);
+    uint8_t bytes[2];
+    if (s->v->read(s, bytes, 2, &done) || done != 2 || bytes[0] != 'C' || bytes[1] != 'B')
+        ExitProcess(95);
+    if (s->v->write(s, "!", 1, &done) != 0x80030005 || done) ExitProcess(96);
+    s->v->release(s);
+    child->v->release(child);
+}
+
 static void check_file(void) {
     static const uint8_t signature[8] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
     U h = CreateFileW(path, 0x80000000u, 0, NULL, 3, 0, 0);
@@ -152,6 +201,7 @@ void mainCRTStartup(void) {
     // Both cursors are gone, so STGM_CREATE must now replace the stream.
     check_stream(file, L"Small", 73, 20);
     check_stream(file, L"Large", 4608, 30);
+    check_nested(file);
     check_open(file);
     bad = (Stream *)1;
     if (file->v->create(file, L"small", 0x12, 0, 0, &bad) != 0x80030050 || bad)
