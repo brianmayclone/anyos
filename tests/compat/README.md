@@ -6,6 +6,16 @@ Der zweite Start verwendet dieselbe Platte ohne externen Netzwerkzugriff.
 Das Skript bedient das Terminal über die emulierte Tastatur und prüft sowohl
 die Konsolenausgabe als auch die grafischen Anwendungen.
 
+`--lxe-only` lässt die Windows-Programme aus. Einen kurzen Rundgang durch viele
+Debian-Programme startet [`linux_apps.py`](linux_apps.py). Er installiert sie
+mit APT, öffnet jedes Fenster und meldet Abstürze:
+
+```bash
+python3 tests/compat/common_base.py refresh --integrated
+python3 tests/compat/linux_apps.py --output build/apps-1 --shard 1/2
+python3 tests/compat/linux_apps.py --output build/apps-2 --shard 2/2
+```
+
 ## Voraussetzungen
 
 Auf dem Linux-Host werden QEMU für x86, OVMF, Python 3, CMake, Ninja, NASM,
