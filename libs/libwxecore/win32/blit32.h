@@ -58,7 +58,7 @@ int WIN(SaveDC, 4) SaveDC(u32 dc) {
     enter_dc();
     d->saved[d->depth++] = (SavedDC){d->font, d->brush, d->pen, d->bitmap, d->text,
                                     d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch, d->brush_origin, d->palette,
-                                    d->window_org, d->viewport_org};
+                                    d->window_org, d->viewport_org, d->position, d->align};
     leave_dc();
     return d->depth;
 }
@@ -90,6 +90,8 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     d->opaque = s.opaque;
     d->stretch = s.stretch;
     d->brush_origin = s.brush_origin;
+    d->position = s.position;
+    d->align = s.align;
     discard_levels(d, index);
     leave_dc();
     return 1;
@@ -156,6 +158,21 @@ u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
     return swap_rb(pixels[y * w + x]);
 }
 
+// A thread without the window's message loop never reaches a later flush.
+// Its frames become visible at once, like a copy to the screen in Windows.
+u32 __stdcall GetWindowThreadProcessId(uintptr_t, u32 *);
+static int send_frame(u32 window, u32 w, u32 h, const u32 *pixels);
+static int presents(const Context *d) {
+    if (d->local_pixels || d->bitmap || !d->owner) return 0;
+    u32 owner = GetWindowThreadProcessId(d->owner, NULL);
+    return owner && owner != current_tid();
+}
+static int finish_blit(Context *d) {
+    if (d->local_pixels) return 1;
+    wxe_dc_dirty(d->handle);
+    return presents(d) ? flush_window(d->surface) : 1;
+}
+
 int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx, int sy, u32 op) {
     if (op != 0xcc0020 && op != 0x8800c6 && op != 0xee0086 && op != 0x660046) {
         SetLastError(50);
@@ -168,6 +185,16 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     }
     Context *d = context(dst);
     if (!d) return 0;
+    if (op == 0xcc0020 && !x && !y && !sx && !sy && presents(d)) {
+        // Pass a complete frame on directly. The service rejects any size
+        // other than the client area, which then takes the general path.
+        enter_dc();
+        Context *s = contexts + (src & 31);
+        int whole = src && s->handle == src && s->local_pixels && s->width == (u32)w && s->height == (u32)h;
+        const u32 *frame = s->local_pixels;
+        leave_dc();
+        if (whole && send_frame(d->surface, w, h, frame)) return 1;
+    }
     int dw, dh, sw, sh;
     u32 *to = wxe_dc_pixels(dst, &dw, &dh);
     if (!to) return 0;
@@ -230,8 +257,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         }
     }
     if (foreign) leave_dc();
-    if (!d->local_pixels) wxe_dc_dirty(dst);
-    return 1;
+    return finish_blit(d);
 }
 
 u32 WIN(CreateDIBitmap, 24)

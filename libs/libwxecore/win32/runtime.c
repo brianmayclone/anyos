@@ -57,6 +57,14 @@ u32 WIN(GetStdHandle, 4) GetStdHandle(int id) {
     SetLastError(87);
     return UINT32_MAX;
 }
+int WIN(SetStdHandle, 8) SetStdHandle(int id, u32 handle) {
+    if (id < -12 || id > -10) {
+        SetLastError(87);
+        return 0;
+    }
+    DWORD(process_block() + 0x2018 + (-10 - id) * 4) = handle;
+    return 1;
+}
 int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *written, void *reserved) {
     if (reserved) {
         SetLastError(87);
@@ -178,7 +186,13 @@ static int dll_notify(u32 reason) {
     return ok;
 }
 void release_children(void);
+// DLL clients skip waiting for worker threads once the process is ending.
+static u8 process_shutdown;
+u8 WIN(RtlDllShutdownInProgress, 0) RtlDllShutdownInProgress(void) {
+    return __atomic_load_n(&process_shutdown, __ATOMIC_ACQUIRE);
+}
 __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
+    __atomic_store_n(&process_shutdown, 1, __ATOMIC_RELEASE);
     dll_notify(0);
     release_children();
     wxe_call(1, 0, code, 0, 0);
@@ -951,7 +965,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
-         equals(name, "winmm.dll") || equals(name, "d3d9.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dpnhpast.dll") ||
+         equals(name, "winmm.dll") || equals(name, "d3d9.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
@@ -1497,60 +1511,6 @@ static u32 change_period(u32 period, int begin) {
 u32 WIN(timeBeginPeriod, 4) timeBeginPeriod(u32 period) { return change_period(period, 1); }
 u32 WIN(timeEndPeriod, 4) timeEndPeriod(u32 period) { return change_period(period, 0); }
 
-// Unbuffered standard streams. UCRT clients request the addresses of the
-// three buffer fields and take their slow path while the count is zero.
-typedef struct {
-    char *ptr, *base;
-    int count;
-    u32 fd;
-    int error;
-    u8 readable, writable, text, append, eof;
-    CS lock;
-} Stream;
-static Stream standard[3];
-CRT Stream *__acrt_iob_func(unsigned i) {
-    if (i >= 3) {
-        crt_errno = 22;
-        return NULL;
-    }
-    Stream *s = &standard[i];
-    if (!s->lock.lock && !s->lock.depth) {
-        s->fd = GetStdHandle(-10 - (int)i);
-        s->readable = i == 0;
-        s->writable = i != 0;
-        InitializeCriticalSection(&s->lock);
-    }
-    return s;
-}
-CRT int _get_stream_buffer_pointers(Stream *s, char ***base, char ***ptr, int **count) {
-    if (!s)
-        return crt_errno = 22;
-    if (base)
-        *base = &s->base;
-    if (ptr)
-        *ptr = &s->ptr;
-    if (count)
-        *count = &s->count;
-    return 0;
-}
-CRT void _lock_file(Stream *s) { EnterCriticalSection(&s->lock); }
-CRT void _unlock_file(Stream *s) { LeaveCriticalSection(&s->lock); }
-CRT int _fileno(Stream *s) { return s ? (int)s->fd : -1; }
-CRT int fflush(Stream *s) { return s && s->error ? -1 : 0; }
-CRT int ferror(Stream *s) { return s ? s->error : 1; }
-#include "stdio_files.h"
-#include "lowio.h"
-CRT int fputc(int c, Stream *s) {
-    u8 ch = (u8)c;
-    return fwrite(&ch, 1, 1, s) == 1 ? ch : -1;
-}
-CRT int fputs(const char *text, Stream *s) {
-    unsigned n = 0;
-    while (text[n])
-        n++;
-    return fwrite(text, 1, n, s) == n ? 0 : -1;
-}
-
 static CS locale_lock;
 CRT void _lock_locales(void) {
     if (!locale_lock.lock && !locale_lock.depth)
@@ -1806,6 +1766,24 @@ void *WIN(LocalAlloc, 8) LocalAlloc(u32 flags, u32 n) {
         return NULL;
     }
     return malloc(n);
+}
+
+// A fixed block only grows with LMEM_MOVEABLE, which may change the pointer.
+void *WIN(LocalReAlloc, 12) LocalReAlloc(void *p, u32 n, u32 flags) {
+    enum { MOVEABLE = 2, ZEROINIT = 0x40 };
+    u32 old = p ? HeapSize(GetProcessHeap(), 0, p) : UINT32_MAX;
+    if (old == UINT32_MAX || flags & ~(MOVEABLE | ZEROINIT)) {
+        SetLastError(old == UINT32_MAX ? 6 : 50);
+        return NULL;
+    }
+    if (!(flags & MOVEABLE)) {
+        if (n <= old) return p;
+        SetLastError(8);
+        return NULL;
+    }
+    void *next = realloc(p, n ? n : 1);
+    if (!next) SetLastError(8);
+    return next;
 }
 
 u32 WIN(GetTempPath2W, 8) GetTempPath2W(u32 cap, u16 *out) { return GetTempPathW(cap, out); }

@@ -400,12 +400,18 @@ u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     return wxe_call(0x12c, hwnd, 0, 0, 0);
 }
 int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
+    // A root without a caption that covers the monitor becomes fullscreen.
+    // The kernel checks the bounds, this private bit only names candidates.
+    if (hwnd > 1 && hwnd < 0x40000000 && !(GetWindowLongW(hwnd, -16) & 0x40c00000)) flags |= 0x80000000u;
     int ok = wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
     if (ok && !(flags & 1))
         wxe_dc_resized(hwnd, w, h);
     return ok;
 }
 int WIN(MoveWindow, 24) MoveWindow(u32 hwnd, int x, int y, int w, int h, int repaint) {
+    // Roots share the fullscreen detection of SetWindowPos.
+    if (hwnd > 1 && hwnd < 0x40000000)
+        return SetWindowPos(hwnd, 0, x, y, w, h, 0x14 | (repaint ? 0 : 8));
     int ok = wxe_call12(0x129, hwnd, x, y, w, h, repaint, 0, 0, 0, 0, 0, 0);
     if (ok)
         wxe_dc_resized(hwnd, w, h);
@@ -962,9 +968,6 @@ int WIN(AddClipboardFormatListener, 4) AddClipboardFormatListener(u32 hwnd) {
 }
 int WIN(RemoveClipboardFormatListener, 4) RemoveClipboardFormatListener(u32 hwnd) {
     return wxe_call(0x173, hwnd, 0, 0, 0);
-}
-u32 WIN(GetClipboardSequenceNumber, 0) GetClipboardSequenceNumber(void) {
-    return wxe_call(0x174, 0, 0, 0, 0);
 }
 u32 WIN(RegisterClipboardFormatW, 4) RegisterClipboardFormatW(const u16 *name) {
     return RegisterWindowMessageW(name);

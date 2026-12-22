@@ -73,6 +73,8 @@ pub(super) struct Desktop {
     children: Vec<ChildClass>,
     trays: Vec<WindowState>,
     colors: Option<(u32, [u32; SYSTEM_COLOR_COUNT])>,
+    // ChangeDisplaySettings is local to the process and ends with it.
+    display_mode: Option<(u32, u32)>,
     dpi_policy: Option<u32>,
     manifest_checked: bool,
     // Explicit overrides are local to the UI thread, not to an HWND.
@@ -808,10 +810,8 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             // The PE dispatcher marks borderless popup layouts. A desktop
             // fullscreen transition also needs a full monitor-sized move.
             let fullscreen = flags & 0x8000_0003 == 0x8000_0000 && x as u32 == 0 && y as u32 == 0
-                && screen_size().is_some_and(|screen| {
-                    let display = s.metrics(screen);
-                    (w as u32, h as u32) == (display.metric(0, display.dpi), display.metric(1, display.dpi))
-                });
+                && screen_size().is_some()
+                && current_process_pd().is_some_and(|pd| (w as u32, h as u32) == display_for(pd, &s).size());
             let (w, h) = if fullscreen {
                 (w as u32, h as u32)
             } else if flags & 1 == 0 {
@@ -1207,6 +1207,40 @@ fn screen_size() -> Option<(u32, u32)> {
     size
 }
 
+fn display_for(pd: u64, s: &WindowState) -> DisplayMetrics {
+    s.metrics(screen_size().unwrap_or_default())
+        .with_mode(desktop(pd, |d| d.display_mode).flatten())
+}
+
+const WM_DISPLAYCHANGE: u32 = 0x7e;
+
+/// Select a mode for the calling process. The monitor keeps its signal;
+/// the window host stretches a window that fills the mode.
+fn set_display_mode(pd: u64, native: (u32, u32), packed: u32) -> bool {
+    let wanted = (packed & 0xffff, packed >> 16);
+    let mode = match wanted {
+        (0, 0) => None,
+        size if size == native => None,
+        size if libwxeui::display::valid_mode(native, size) => Some(size),
+        _ => return false,
+    };
+    let Some(windows) = desktop(pd, |d| {
+        (d.display_mode != mode).then(|| {
+            d.display_mode = mode;
+            d.windows.clone()
+        })
+    }) else { return false };
+    let (w, h) = mode.unwrap_or(native);
+    for window in windows.into_iter().flatten().filter(|w| w.host != 0 && !w.close_sent) {
+        if helpers::is_user_range_accessible(window.address, PIXELS as u64) {
+            let surface = unsafe { &*(window.address as *const Surface) };
+            surface.display_mode.store(mode.map_or(0, |_| packed), Ordering::Release);
+            surface.push(WM_DISPLAYCHANGE, 32, w | (h << 16));
+        }
+    }
+    true
+}
+
 fn thread_policy(d: &Desktop, tid: u32) -> Option<u32> {
     d.thread_dpi.iter().find(|(owner, _)| *owner == tid).map(|(_, scale)| *scale).or(d.dpi_policy)
 }
@@ -1450,8 +1484,8 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // Fit oversized resizable windows before exposing the client geometry.
     // Leave space for native chrome, the menu bar and the dock.
     if regs.r9 & 0x40000 != 0 && stack_arg(regs, 5)? as u32 == 0x80000000 {
-        if let Some(screen) = screen_size() {
-            let display = s.metrics(screen);
+        if screen_size().is_some() {
+            let display = display_for(pd, &s);
             let w = display.metric(0, display.dpi);
             let h = display.metric(1, display.dpi);
             width = width.min(w);
@@ -1535,6 +1569,8 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     }
     surface.window_ex_style.store(regs.r10 as u32, Ordering::Relaxed);
     surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
+    let mode = desktop(pd, |d| d.display_mode).flatten().map_or(0, |(w, h)| w | (h << 16));
+    surface.display_mode.store(mode, Ordering::Relaxed);
     surface.window_style.store(regs.r9 as u32, Ordering::Release);
     let initial = creation[5].rotate_left(32);
     if initial as u32 != 0x80000000 {
@@ -1652,7 +1688,16 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
             return u32::MAX as u64;
         }
         let surface = unsafe { &*(s.address as *const Surface) };
+        let outdated = surface.next_precedes_placement();
         if let Some((hwnd, message, w, l)) = surface.pop_target() {
+            if message == NATIVE_RESIZE && outdated {
+                // SetWindowPos has replaced this size since. Report the
+                // current one instead of restoring the old client area.
+                let Some(size) = state(pd, s.shm, |owner| owner.width | (owner.height << 16)) else {
+                    continue;
+                };
+                break (WM_SIZE, 0, size);
+            }
             if message == NATIVE_RESIZE {
                 let (width, height) = (l & 0xffff, l >> 16);
                 if !surface_size(width, height).is_some_and(|len| len <= s.capacity) {
@@ -2525,6 +2570,15 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == GET_DC && matches!(arg, 0 | 1) && s.host == 0 {
         return u32::MAX as u64;
     }
+    if nr == DISPLAY_CAPS && matches!(arg as u32, CAP_MODE | CAP_SET_MODE) {
+        let native = s.metrics(screen_size().unwrap_or_default()).size();
+        let value = regs.rdx as u32;
+        if arg as u32 == CAP_SET_MODE {
+            return set_display_mode(pd, native, value) as u64;
+        }
+        let mode = if value == CAP_MODE_NATIVE { Some(native) } else { libwxeui::display::mode(native, value) };
+        return mode.map_or(0, |(w, h)| u64::from(w | (h << 16)));
+    }
     if matches!(nr, METRICS | DPI_METRICS | DISPLAY_CAPS) {
         // Most callers ask about fonts, icons or borders. Avoid taking
         // the GPU lock unless the requested value depends on its mode.
@@ -2533,8 +2587,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         } else {
             matches!(arg as u32, 0 | 1 | 16 | 17 | 78..=80)
         };
-        let screen = if needs_mode { screen_size().unwrap_or_default() } else { (0, 0) };
-        let display = s.metrics(screen);
+        let display = if needs_mode { display_for(pd, &s) } else { s.metrics((0, 0)) };
         return match nr {
             DISPLAY_CAPS => display.caps(arg as u32),
             DPI_METRICS => display.metric(arg as u32, regs.rdx as u32),

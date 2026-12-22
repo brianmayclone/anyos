@@ -85,19 +85,23 @@ static uintptr_t publish(Icon *i, uintptr_t group) {
     return h;
 }
 
-#ifdef _M_X64
+#ifdef _M_IX86
+static const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+u32 __stdcall CreateBitmap(u32, u32, u32, u32, const u8 *);
+int __stdcall DeleteObject(u32);
+#else
+extern const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
 extern uintptr_t CreateBitmap(int, int, unsigned, unsigned, const void *);
 extern int DeleteObject(uintptr_t);
+#endif
 typedef struct {
     u32 icon, x, y;
     uintptr_t mask, color;
-} IconInfo64;
-
-extern const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+} IconInfo;
 
 // Color icons and cursors have independent caller-owned color and mask
 // bitmaps. Normalize bottom-up DIBs and retain a private ARGB copy.
-uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo64 *info) {
+uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo *info) {
     int w, h, stride, mw, mh, mask_stride;
     const u32 *color = info ? wxe_bitmap_pixels(info->color, &w, &h, &stride) : NULL;
     const u32 *mask = info ? wxe_bitmap_pixels(info->mask, &mw, &mh, &mask_stride) : NULL;
@@ -133,7 +137,7 @@ uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo64 *info) 
 
 // CreateBitmap copies both planes. The caller owns the returned bitmaps
 // even when the source icon is shared or destroyed before either bitmap.
-int WIN(GetIconInfo, 8) GetIconInfo(uintptr_t h, IconInfo64 *out) {
+int WIN(GetIconInfo, 8) GetIconInfo(uintptr_t h, IconInfo *out) {
     if (!out) {
         SetLastError(87);
         return 0;
@@ -156,18 +160,17 @@ int WIN(GetIconInfo, 8) GetIconInfo(uintptr_t h, IconInfo64 *out) {
                 bits[y * stride + x / 8] |= 128 >> (x % 8);
     uintptr_t mask = CreateBitmap(w, height, 1, 1, bits);
     free(bits);
-    uintptr_t color = mask ? CreateBitmap(w, height, 1, 32, i->pixels) : 0;
+    uintptr_t color = mask ? CreateBitmap(w, height, 1, 32, (const void *)i->pixels) : 0;
     release(i);
     if (!color) {
         if (mask)
             DeleteObject(mask);
         return 0;
     }
-    *out = (IconInfo64){!shape, shape ? (shape >> 16) & 255 : w / 2,
+    *out = (IconInfo){!shape, shape ? (shape >> 16) & 255 : w / 2,
                        shape ? shape >> 24 : height / 2, mask, color};
     return 1;
 }
-#endif
 
 static uintptr_t copy_cursor(uintptr_t);
 uintptr_t WIN(CopyIcon, 4) CopyIcon(uintptr_t h) {
@@ -947,7 +950,6 @@ static uintptr_t copy_cursor(uintptr_t h) {
 }
 int WIN(DestroyCursor, 4) DestroyCursor(uintptr_t h) {
     cursor_lock();
-#ifdef _M_X64
     if ((h >> 24) == 0x59) {
         Icon *i = acquire(h);
         int valid = i && i->cursor_shape && h != GetCursor();
@@ -957,7 +959,6 @@ int WIN(DestroyCursor, 4) DestroyCursor(uintptr_t h) {
         if (!ok) SetLastError(1403);
         return ok;
     }
-#endif
     int ok = valid_cursor(h);
     if (ok && h != ARROW) {
         if (h == GetCursor()) ok = 0;
@@ -967,19 +968,22 @@ int WIN(DestroyCursor, 4) DestroyCursor(uintptr_t h) {
     if (!ok) SetLastError(1403);
     return ok;
 }
-static int cursor_visible(uintptr_t handle) {
+static int set_pointer(u32 mode, u32 shape, const u32 *pixels) {
 #ifdef _M_IX86
-    return wxe_call(0x150, !!handle, 0, 0, 0);
+    return wxe_call(0x150, mode, shape, U(pixels), 0);
 #else
+    return WxeSetCursorVisible(mode, shape, pixels);
+#endif
+}
+static int cursor_visible(uintptr_t handle) {
     if ((handle >> 24) == 0x59) {
         Icon *i = acquire(handle);
         if (!i) return 0;
-        int ok = i->cursor_shape && WxeSetCursorVisible(2, i->cursor_shape, i->pixels);
+        int ok = i->cursor_shape && set_pointer(2, i->cursor_shape, i->pixels);
         release(i);
         return ok;
     }
-    return WxeSetCursorVisible(!!handle, 0, NULL);
-#endif
+    return set_pointer(!!handle, 0, NULL);
 }
 int WIN(ShowCursor, 4) ShowCursor(int show) {
     cursor_lock();
@@ -994,13 +998,11 @@ int WIN(ShowCursor, 4) ShowCursor(int show) {
 uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
     cursor_lock();
     int valid = !handle || valid_cursor(handle);
-#ifdef _M_X64
     if ((handle >> 24) == 0x59) {
         Icon *i = acquire(handle);
         valid = i && i->cursor_shape;
         if (i) release(i);
     }
-#endif
     if (!valid) {
         __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
         SetLastError(1403);

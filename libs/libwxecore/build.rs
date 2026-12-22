@@ -363,7 +363,7 @@ fn build_graphics() {
         "cfgmgr32",
         "once",
         "aligned",
-        "stdio64",
+        "stdio",
         "typeinfo",
         "apartment",
         "winrt",
@@ -388,7 +388,7 @@ fn build_graphics() {
     ] {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
-            "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
+            "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"

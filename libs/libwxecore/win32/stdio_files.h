@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Unbuffered UCRT file streams. The descriptor is the native WXE handle.
-// This file shares Stream, errno and critical sections with runtime.c.
+// This file shares Stream, errno and stream locks with stdio.c.
+// MinGW locks opened MSVCRT streams through a critical section after FILE.
+static Stream *new_stream(void) {
 #ifdef _M_IX86
-u32 __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
-int __stdcall CloseHandle(u32);
-u32 __stdcall SetFilePointer(u32, int, int *, u32);
-
+    void __stdcall InitializeCriticalSection(void *);
+    Stream *s = calloc(1, sizeof *s + 24);
+    if (s) InitializeCriticalSection(s + 1);
+    return s;
+#else
+    return calloc(1, sizeof(Stream));
 #endif
+}
 
 static Stream *open_failed(int code) {
     crt_errno = code;
@@ -58,7 +63,7 @@ CRT Stream *_wfsopen(const u16 *path, const u16 *mode, int sharing) {
     case 0x80: share = write ? 0 : 1; break; // _SH_SECURE
     default: return open_failed(22);
     }
-    Stream *s = calloc(1, sizeof *s);
+    Stream *s = new_stream();
     if (!s)
         return open_failed(12);
     u32 creation = action == 'r' ? 3 : action == 'a' ? 4 : exclusive ? 1 : 2;
@@ -79,9 +84,6 @@ CRT Stream *_wfsopen(const u16 *path, const u16 *mode, int sharing) {
     s->writable = write;
     s->text = format != 'b';
     s->append = action == 'a';
-#ifdef _M_IX86
-    InitializeCriticalSection(&s->lock);
-#endif
     return s;
 }
 
@@ -98,9 +100,6 @@ CRT int fclose(Stream *s) {
     s->readable = s->writable = 0;
     _unlock_file(s);
     if (s != standard && s != standard + 1 && s != standard + 2) {
-#ifdef _M_IX86
-        DeleteCriticalSection(&s->lock);
-#endif
         free(s);
     }
     if (!ok)
@@ -136,16 +135,12 @@ CRT int _fseeki64(Stream *s, int64_t offset, int method) {
         return -1;
     }
     _lock_file(s);
-#ifndef _M_IX86
     if (method == 1 && s->pending && offset != INT64_MIN)
         offset--;
-#endif
     int ok = seek_stream(s, offset, method) >= 0;
     if (ok) {
         s->eof = 0;
-#ifndef _M_IX86
         s->pending = 0;
-#endif
     }
     _unlock_file(s);
     return ok ? 0 : -1;
@@ -158,10 +153,8 @@ CRT int64_t _ftelli64(Stream *s) {
     }
     _lock_file(s);
     int64_t pos = seek_stream(s, 0, 1);
-#ifndef _M_IX86
     if (pos > 0 && s->pending)
         pos--;
-#endif
     _unlock_file(s);
     return pos;
 }
@@ -204,12 +197,10 @@ CRT size_t fread(void *dest, size_t width, size_t count, Stream *s) {
     u8 *out = dest;
     if (!s->readable)
         io_failure(s, 9);
-#ifndef _M_IX86
     if (s->pending && s->readable) {
         s->pending = 0;
         out[used++] = s->pushed;
     }
-#endif
     while (s->readable && !s->eof && used < bytes) {
         u32 n = bytes - used, got;
         if (!stream_read(s, out + used, n > 65536 ? 65536 : n, &got))

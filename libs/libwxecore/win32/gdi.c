@@ -46,7 +46,8 @@ typedef struct {
     int opaque, stretch;
     Point brush_origin;
     u32 palette;
-    Point window_org, viewport_org;
+    Point window_org, viewport_org, position;
+    u32 align;
 } SavedDC;
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
@@ -54,7 +55,8 @@ typedef struct {
     int opaque, painting, stretch, display;
     Point brush_origin;
     u32 palette;
-    Point window_org, viewport_org;
+    Point window_org, viewport_org, position;
+    u32 align;
     u32 *local_pixels;
     u32 bitmap, stock_pixel;
     u32 width, height;
@@ -72,10 +74,13 @@ static void enter_dc(void) {
 static void leave_dc(void) { __atomic_store_n(&dc_lock, 0, __ATOMIC_RELEASE); }
 static u32 current_tid(void) { return DWORD(teb() + 0x24); }
 
+// Any thread may draw through a window DC, as presentation threads do. The
+// pixels are per thread. A memory DC stays with the thread that created it.
 static Context *context(u32 dc) {
     Context *d = contexts + (dc & 31);
     enter_dc();
-    int valid = dc && d->handle == dc && d->tid == current_tid();
+    int valid = dc && d->handle == dc &&
+                (d->tid == current_tid() || (!d->bitmap && !d->local_pixels));
     leave_dc();
     if (!valid) {
         SetLastError(6);
@@ -107,8 +112,12 @@ static u32 allocate_dc(u32 owner, u32 surface) {
     SetLastError(8);
     return 0;
 }
+int __stdcall IsWindow(u32);
+// A valid window without pixels, such as a message-only or hidden helper,
+// gets a metric DC. It selects fonts and reports capabilities.
 u32 WIN(GetDC, 4) GetDC(u32 owner) {
     u32 surface = wxe_call(0x118, owner, 0, 0, 0);
+    if (!surface && owner && IsWindow(owner)) surface = UINT32_MAX;
     if (!surface) {
         SetLastError(1400);
         return 0;
@@ -193,7 +202,74 @@ u32 WIN(GetNearestColor, 8) GetNearestColor(u32 handle, u32 color) {
 static Rect screen_rect(void) {
     return (Rect){0, 0, wxe_call(0x144, 8, 0, 0, 0), wxe_call(0x144, 10, 0, 0, 0)};
 }
+static u32 display_mode_cap(u32 cap, u32 value) { return wxe_call(0x144, cap, value, 0, 0); }
+static int WxeGetDisplayCaps(int cap) { return wxe_call(0x144, cap, 0, 0, 0); }
+static int display_frequency(void) {
+    int hz = WxeGetDisplayCaps(116);
+    return hz > 1 ? hz : 60;
+}
+// One logical adapter for all processes. Low LUID values are reserved.
+static uint64_t wxe_display_luid(void) { return 0x577845; }
+#include "../display_name.h"
 #include "../monitor.h"
+#include "../display_config.h"
+typedef int(__stdcall *MonitorProc)(u32, u32, const Rect *, u32);
+int WIN(EnumDisplayMonitors, 16) EnumDisplayMonitors(u32 dc, const Rect *clip, MonitorProc callback, u32 data) {
+    if (!callback || (dc && !context(dc))) return 0;
+    Rect r = screen_rect();
+    if (clip) r = (Rect){max_i(r.left, clip->left), max_i(r.top, clip->top), min_i(r.right, clip->right),
+                         min_i(r.bottom, clip->bottom)};
+    return r.left >= r.right || r.top >= r.bottom || callback(1, dc, &r, data);
+}
+// Select a mode for this process. A field that is not given keeps its value.
+static int change_mode(const DisplayModeW *mode, u32 flags) {
+    enum { SUCCESS = 0, FAILED = -1, BAD_MODE = -2, BAD_FLAGS = -4, TEST = 2 };
+    if (flags & ~0x5000001fu) return BAD_FLAGS;
+    u32 wanted = 0;
+    if (mode && mode->fields & 0x1c0000) {
+        Rect r = screen_rect();
+        u32 w = mode->fields & 0x80000 ? mode->width : (u32)r.right;
+        u32 h = mode->fields & 0x100000 ? mode->height : (u32)r.bottom;
+        if ((mode->fields & 0x40000) && mode->bits != 32) return BAD_MODE;
+        if (!w || !h || w > 0xffff || h > 0xffff) return BAD_MODE;
+        if ((mode->fields & 0x400000) && mode->frequency > 1 && mode->frequency != (u32)display_frequency())
+            return BAD_MODE;
+        wanted = w | h << 16;
+        u32 offered = 0;
+        for (u32 i = 0; offered != wanted; ++i)
+            if (!(offered = display_mode_cap(CAP_MODE, i))) return BAD_MODE;
+    }
+    if (flags & TEST) return SUCCESS;
+    return display_mode_cap(CAP_SET_MODE, wanted) ? SUCCESS : FAILED;
+}
+int WIN(ChangeDisplaySettingsExW, 20)
+ChangeDisplaySettingsExW(const u16 *device, const DisplayModeW *mode, u32 window, u32 flags, void *data) {
+    (void)device;
+    (void)window;
+    (void)data;
+    return change_mode(mode, flags);
+}
+int WIN(ChangeDisplaySettingsW, 8) ChangeDisplaySettingsW(const DisplayModeW *mode, u32 flags) {
+    return change_mode(mode, flags);
+}
+int WIN(ChangeDisplaySettingsA, 8) ChangeDisplaySettingsA(const DisplayModeA *mode, u32 flags) {
+    DisplayModeW wide = {0};
+    if (mode) {
+        wide.fields = mode->fields;
+        wide.width = mode->width;
+        wide.height = mode->height;
+        wide.bits = mode->bits;
+        wide.frequency = mode->frequency;
+    }
+    return change_mode(mode ? &wide : NULL, flags);
+}
+// Clipping regions and class DCs do not exist here. The flags only narrow
+// what a window DC may draw, so a plain client DC satisfies every request.
+u32 WIN(GetDCEx, 12) GetDCEx(u32 window, u32 region, u32 flags) {
+    (void)region;
+    (void)flags;
+    return GetDC(window);
+}
 
 int __stdcall GetWindowRect(u32 window, void *rect);
 u32 WIN(MonitorFromWindow, 8) MonitorFromWindow(u32 window, u32 flags) {
@@ -904,15 +980,15 @@ void wxe_dc_dirty(u32 dc) {
     Canvas *c = d && !d->local_pixels ? find_canvas(d->surface) : NULL;
     if (c) c->dirty = 1;
 }
+static int send_frame(u32 window, u32 w, u32 h, const u32 *pixels) {
+    u32 info[10] = {40, w, 0u - h, 0x00200001};
+    if (window >= 0x40000000) return wxe_call(0x160, window, w, h, U(pixels)) != 0;
+    return wxe_call12(0x115, window, 0, 0, w, h, 0, 0, 0, h, U(pixels), U(info), 0) == h;
+}
 static int flush_canvas(Canvas *c) {
     if (!c->dirty)
         return 1;
-    u32 w = c->width, h = c->height;
-    u32 info[10] = {40, w, 0u - h, 0x00200001};
-    if (c->window >= 0x40000000) {
-        if (!wxe_call(0x160, c->window, w, h, U(c->pixels))) return 0;
-    } else if (wxe_call12(0x115, c->window, 0, 0, w, h, 0, 0, 0, h, U(c->pixels), U(info), 0) != h)
-        return 0;
+    if (!send_frame(c->window, c->width, c->height, c->pixels)) return 0;
     c->dirty = 0;
     return 1;
 }
@@ -1238,6 +1314,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     return result;
 }
 
+#include "text32.h"
 // TextOut takes a byte count in the A entry point and treats '&' literally.
 // DT_NOCLIP measures a line anchored at (x,y) and clips to the DC only.
 int WIN(TextOutW, 20) TextOutW(u32 dc, int x, int y, const u16 *s, int n) {
@@ -1246,6 +1323,8 @@ int WIN(TextOutW, 20) TextOutW(u32 dc, int x, int y, const u16 *s, int n) {
         SetLastError(87);
         return 0;
     }
+    Context *d = context(dc);
+    if (d && d->align) return ExtTextOutW(dc, x, y, 0, NULL, s, n, NULL);
     Rect line = {x, y, x, y};
     return DrawTextW(dc, s, n, &line, 0x920) != 0;
 }
@@ -1296,25 +1375,23 @@ int WIN(TextOutA, 20) TextOutA(u32 dc, int x, int y, const char *s, int n) {
 #define DRAW_EX int WIN(DrawTextExW, 24)
 #include "../gdi_draw_ex.h"
 
-static u32 display_dc(const void *name, int wide) {
-    const char expected[] = "DISPLAY";
-    if (!name) return 0;
-    for (unsigned i = 0; i < sizeof expected; ++i) {
-        u32 c = wide ? ((const u16 *)name)[i] : ((const u8 *)name)[i];
-        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
-        if (c != (u32)expected[i]) return 0;
-    }
-    u32 handle = GetDC(0);
+// Screen DCs ignore the output port and an initialization DEVMODE.
+static u32 display_dc(const void *driver, const void *device, int wide) {
+    u32 handle = display_dc_name(driver, device, wide) ? GetDC(0) : 0;
     if (handle) context(handle)->display = 1;
     return handle;
 }
 
 u32 WIN(CreateDCA, 16) CreateDCA(const char *driver, const char *device, const char *output, const void *mode) {
-    return device || output || mode ? 0 : display_dc(driver, 0);
+    (void)output;
+    (void)mode;
+    return display_dc(driver, device, 0);
 }
 
 u32 WIN(CreateDCW, 16) CreateDCW(const u16 *driver, const u16 *device, const u16 *output, const void *mode) {
-    return device || output || mode ? 0 : display_dc(driver, 1);
+    (void)output;
+    (void)mode;
+    return display_dc(driver, device, 1);
 }
 
 int WIN(GetStretchBltMode, 4) GetStretchBltMode(u32 dc) {
@@ -1360,7 +1437,48 @@ int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
         }
     }
     if (snapshot) free(snapshot);
-    wxe_dc_dirty(dst);
-    return 1;
+    return finish_blit(to_dc);
+}
+
+// Uncompressed 24 and 32-bit rows with point sampling. An unscaled frame that
+// covers the client area goes to the window host without a canvas copy.
+int WIN(StretchDIBits, 52)
+StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh,
+              const u8 *bits, const u32 *info, u32 usage, u32 op) {
+    Context *d = context(dc);
+    u32 depth = info ? info[3] >> 16 : 0;
+    int columns = info ? (int)info[1] : 0, rows = info ? (int)info[2] : 0, down = rows < 0;
+    // BI_BITFIELDS with the usual masks describes the same pixels.
+    int plain = info && info[0] >= 40 && (!info[4] || (info[4] == 3 && depth == 32 && info[10] == 0xff0000 &&
+                                                      info[11] == 0xff00 && info[12] == 0xff));
+    if (down) rows = -rows;
+    if (!d || !bits || usage || op != 0xcc0020 || !plain || (depth != 24 && depth != 32) || w <= 0 || h <= 0 ||
+        sw <= 0 || sh <= 0 || sx < 0 || sy < 0 || columns <= 0 || columns > 8192 || rows <= 0 || rows > 8192 ||
+        sw > columns - sx || sh > rows - sy || !limited(x) || !limited(y) || !limited(w) || !limited(h) ||
+        !device_point(d, &x, &y)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
+        !d->local_pixels && !d->bitmap && d->owner && send_frame(d->surface, w, h, (const u32 *)bits)) {
+        // The frame replaced everything this thread had drawn before.
+        discard_canvas(d->surface);
+        return sh;
+    }
+    int dw, dh;
+    u32 *to = wxe_dc_pixels(dc, &dw, &dh);
+    if (!to) return 0;
+    u32 size = depth / 8, stride = (columns * size + 3) & ~3u;
+    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j) {
+        int v = (int)((u32)j * sh / h);
+        const u8 *line = bits + stride * (sy + (down ? v : sh - 1 - v));
+        u32 *out = to + (j + y) * dw + x;
+        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+            const u8 *p = line + (sx + (int)((u32)i * sw / w)) * size;
+            out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | 0xff000000;
+        }
+    }
+    finish_blit(d);
+    return sh;
 }
 #include "private_fonts.h"

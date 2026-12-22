@@ -31,6 +31,20 @@ impl DisplayMetrics {
         }
     }
 
+    /// Replace the desktop size by the mode a process selected with
+    /// ChangeDisplaySettings, in that process's own pixels.
+    pub fn with_mode(mut self, mode: Option<(u32, u32)>) -> Self {
+        if let Some(mode) = mode {
+            self.screen = mode;
+            self.physical = mode;
+        }
+        self
+    }
+
+    pub fn size(self) -> (u32, u32) {
+        self.screen
+    }
+
     pub fn metric(self, index: u32, dpi: u32) -> u32 {
         if dpi == 0 {
             return 0;
@@ -90,6 +104,41 @@ impl DisplayMetrics {
             _ => 0,
         }
     }
+}
+
+/// Modes offered beside the desktop's own size. A window that fills one of
+/// them is stretched over the monitor, whose signal never changes.
+const MODES: [(u32, u32); 17] = [
+    (640, 480), (800, 600), (1024, 768), (1152, 864), (1280, 720), (1280, 800),
+    (1280, 960), (1280, 1024), (1366, 768), (1440, 900), (1600, 900), (1600, 1200),
+    (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440), (2560, 1600),
+];
+
+/// Mode `index` for a desktop of size `native`, ascending, native last.
+pub fn mode(native: (u32, u32), index: u32) -> Option<(u32, u32)> {
+    let fits = |m: &(u32, u32)| m.0 <= native.0 && m.1 <= native.1 && *m != native;
+    if native.0 == 0 || native.1 == 0 {
+        return None;
+    }
+    MODES.iter().copied().filter(fits).chain(core::iter::once(native)).nth(index as usize)
+}
+
+pub fn valid_mode(native: (u32, u32), wanted: (u32, u32)) -> bool {
+    (0..).map_while(|i| mode(native, i)).any(|m| m == wanted)
+}
+
+#[test]
+fn display_modes_fit_the_monitor() {
+    let native = (1024, 768);
+    assert_eq!(mode(native, 0), Some((640, 480)));
+    assert_eq!(mode(native, 1), Some((800, 600)));
+    assert_eq!(mode(native, 2), Some(native));
+    assert_eq!(mode(native, 3), None);
+    assert!(valid_mode(native, (800, 600)) && !valid_mode(native, (1280, 720)));
+    assert_eq!(mode((1000, 700), 2), Some((1000, 700)));
+    assert_eq!(mode((0, 0), 0), None);
+    let m = DisplayMetrics::new((3840, 2160), 200, 100).with_mode(Some((800, 600)));
+    assert_eq!((m.metric(0, 96), m.metric(1, 96), m.caps(8), m.caps(118)), (800, 600, 800, 800));
 }
 
 /// Read the two plain-text DPI policy elements in a Windows application

@@ -7,6 +7,9 @@ DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
 DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 
 static Slot bitmaps[128];
+// Drawing treats device bitmaps as opaque. A 32-bit bitmap created with bits
+// keeps the caller's alpha in a second plane until a DC can change it.
+enum { ALPHA_PLANE = 0x100 };
 
 static Icon *bitmap_ref(u32 h, int remove) {
     lock();
@@ -56,7 +59,7 @@ int wxe_bitmap_info(u32 h, int size, u8 *out) {
     Icon *image = bitmap_ref(h, 0);
     if (!image)
         return 0;
-    u32 depth = image->bitmap_depth ? image->bitmap_depth : 32;
+    u32 depth = image->bitmap_depth ? image->bitmap_depth & 255 : 32;
     u32 stride = ((image->width * depth + 15) / 16) * 2;
     u32 info[6] = {0, image->width, image->height, stride, (depth << 16) | 1, 0};
     release(image);
@@ -112,12 +115,13 @@ u32 WIN(CreateBitmap, 20) CreateBitmap(u32 w, u32 h, u32 planes, u32 depth, cons
         SetLastError(87);
         return 0;
     }
-    Icon *image = malloc(sizeof(Icon) + 4 * w * h);
+    int alpha = bits && depth == 32;
+    Icon *image = malloc(sizeof(Icon) + (4 * w * h << alpha));
     if (!image) {
         SetLastError(8);
         return 0;
     }
-    *image = (Icon){w, h, 1, {.bitmap_depth = depth}};
+    *image = (Icon){w, h, 1, {.bitmap_depth = depth | (alpha ? ALPHA_PLANE : 0)}};
     // Unlike DIBs, DDB scan lines are top-down and WORD aligned.
     u32 stride = ((w * depth + 15) / 16) * 2;
     for (u32 y = 0; y < h; ++y) {
@@ -131,9 +135,50 @@ u32 WIN(CreateBitmap, 20) CreateBitmap(u32 w, u32 h, u32 planes, u32 depth, cons
                 rgb = word(p) | p[2] << 16;
             }
             image->pixels[y * w + x] = 0xff000000 | rgb;
+            if (alpha) image->pixels[(h + y) * w + x] = dword(row + x * 4);
         }
     }
     return publish_bitmap(image);
+}
+
+static const u32 *wxe_bitmap_pixels(uintptr_t h, int *width, int *height, int *stride) {
+    Icon *image = bitmap_ref(h, 0);
+    if (!image) return NULL;
+    *width = *stride = image->width;
+    *height = image->height;
+    const u32 *pixels = image->pixels;
+    if (image->bitmap_depth & ALPHA_PLANE) pixels += image->width * image->height;
+    release(image); // The caller must not delete the bitmap during this call.
+    return pixels;
+}
+
+const u32 *wxe_pixels_of(u32 h, int *width, int *height) {
+    int stride;
+    return wxe_bitmap_pixels(h, width, height, &stride);
+}
+
+// The section's memory is the bitmap itself: top-down 32-bit BGRX rows.
+u32 WIN(CreateDIBSection, 24) CreateDIBSection(u32 dc, const u8 *info, u32 usage, void **out, u32 mapping, u32 offset) {
+    (void)dc;
+    (void)offset;
+    if (out) *out = NULL;
+    if (!out || !info || usage || dword(info) < 40 || word(info + 12) != 1) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 compression = dword(info + 16);
+    int height = (int)dword(info + 8);
+    if (mapping || height >= 0 || word(info + 14) != 32 || (compression && compression != 3) ||
+        (compression && (dword(info + 40) != 0xff0000 || dword(info + 44) != 0xff00 || dword(info + 48) != 0xff))) {
+        SetLastError(50);
+        return 0;
+    }
+    u32 h = CreateBitmap(dword(info + 4), 0u - (u32)height, 1, 32, NULL);
+    Icon *image = h ? bitmap_ref(h, 0) : NULL;
+    if (!image) return 0;
+    *out = image->pixels;
+    release(image);
+    return h;
 }
 
 u32 wxe_create_bitmap(u32 w, u32 h) {
@@ -180,6 +225,7 @@ int wxe_bind_bitmap(u32 dc, u32 old, u32 next, u32 **pixels, u32 *width, u32 *he
     if (old) from->group = 0;
     if (next) {
         to->group = dc;
+        to->image->bitmap_depth &= ~ALPHA_PLANE;
         *pixels = to->image->pixels;
         *width = to->image->width;
         *height = to->image->height;

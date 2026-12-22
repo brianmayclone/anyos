@@ -116,7 +116,6 @@ static float narrow_result(double value) {
 CRT double exp2(double x) { return pow(2.0, x); }
 CRT float exp2f(float x) { return narrow_result(exp2(x)); }
 CRT float powf(float x, float y) { return narrow_result(pow(x, y)); }
-#ifndef _M_IX86
 CRT float expf(float x) { return narrow_result(exp(x)); }
 
 // Decompose by bits so even the smallest subnormal is normalized without
@@ -191,7 +190,6 @@ CRT double ldexp(double x, int n) {
                      : "=m"(out) : "m"(x), "m"(n) : "st", "st(1)");
     return out == 0 || __builtin_isinf(out) ? range(out) : out;
 }
-#endif
 
 static double logarithm(double x, int base) {
     if (x < 0)
@@ -264,7 +262,6 @@ CRT short _fdclass(float x) {
         return -1; // normal
     return magnitude == 0x7f800000u ? 1 : 2; // infinity or NaN
 }
-#ifndef _M_IX86
 CRT int _dsign(double x) { return ((Real){.x = x}.bits >> 48) & 0x8000; }
 CRT double trunc(double x) { return integral(x, 0xc00); }
 CRT float truncf(float x) {
@@ -304,7 +301,6 @@ CRT double cbrt(double x) {
     }
     return ldexp(bits & SIGN ? -y : y, e / 3);
 }
-#endif
 CRT short _fdtest(const float *x) { return _fdclass(*x); }
 CRT double round(double x) {
     double whole = integral(x, 0xc00);
@@ -432,7 +428,6 @@ CRT float atanf(float x) { return (float)atan(x); }
 CRT float asinf(float x) { return (float)asin(x); }
 CRT float acosf(float x) { return (float)acos(x); }
 CRT float atan2f(float y, float x) { return (float)atan2(y, x); }
-#ifndef _M_IX86
 // A single NaN is ignored. Prefer the corresponding signed zero on ties.
 CRT float fminf(float x, float y) {
     if (x != x) return y;
@@ -444,5 +439,4 @@ CRT float fmaxf(float x, float y) {
     if (y != y) return x;
     return x > y || (x == y && !__builtin_signbit(x)) ? x : y;
 }
-#endif
 CRT float fmodf(float x, float y) { return (float)fmod(x, y); }

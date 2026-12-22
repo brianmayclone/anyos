@@ -788,7 +788,7 @@ MoveFileWithProgressA(const char *from, const char *to, CopyProgress progress, v
     return MoveFileExA(from, to, flags);
 }
 
-#ifndef _M_IX86
+DISPATCH_IMPORT int *_errno(void);
 __declspec(dllexport) int remove(const char *path) {
     u16 name[1024];
     if (!path || !MultiByteToWideChar(0, 0, path, -1, name, 1024)) {
@@ -800,4 +800,3 @@ __declspec(dllexport) int remove(const char *path) {
     *_errno() = error == 2 || error == 3 ? 2 : error == 87 ? 22 : 13;
     return -1;
 }
-#endif

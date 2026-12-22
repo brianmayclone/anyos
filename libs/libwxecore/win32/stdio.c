@@ -1,37 +1,74 @@
 // SPDX-License-Identifier: MIT
-// Win64 UCRT file streams. Match the first three FILE fields exposed by
-// _get_stream_buffer_pointers and the shared legacy standard-stream stride.
+// CRT file streams for both architectures. The first three FILE fields follow
+// MSVCRT, where a zero count sends the inline getc and putc macros into the
+// library. The element size matches the legacy standard-stream array.
 #include <stddef.h>
 #include <stdint.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 #define CRT __declspec(dllexport)
+#ifdef _M_IX86
+#define IMPORT
+#define API __stdcall
+#else
 #define IMPORT __declspec(dllimport)
+#define API
+#endif
 IMPORT int *_errno(void);
 #define crt_errno (*_errno())
 IMPORT void *calloc(size_t, size_t);
+IMPORT void *malloc(size_t);
 IMPORT void free(void *);
-IMPORT uintptr_t CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
-IMPORT int CloseHandle(uintptr_t);
-IMPORT int ReadFile(uintptr_t, void *, u32, u32 *, void *);
-IMPORT int WriteFile(uintptr_t, const void *, u32, u32 *, void *);
-IMPORT u32 SetFilePointer(uintptr_t, int, int *, u32);
-IMPORT u32 GetLastError(void);
-IMPORT void SetLastError(u32);
-IMPORT uintptr_t GetStdHandle(u32);
-IMPORT u32 GetCurrentThreadId(void);
-IMPORT void Sleep(u32);
+IMPORT uintptr_t API CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
+IMPORT int API CloseHandle(uintptr_t);
+IMPORT int API ReadFile(uintptr_t, void *, u32, u32 *, void *);
+IMPORT int API WriteFile(uintptr_t, const void *, u32, u32 *, void *);
+IMPORT u32 API SetFilePointer(uintptr_t, int, int *, u32);
+IMPORT u32 API GetLastError(void);
+IMPORT void API SetLastError(u32);
+IMPORT uintptr_t API GetStdHandle(int);
+IMPORT u32 API GetCurrentThreadId(void);
+#ifdef _M_IX86
+u32 API GetFileType(u32);
+#endif
+IMPORT void API Sleep(u32);
 typedef struct {
     char *ptr;
+#ifdef _M_IX86
+    int count;
+#else
     int count, error;
+#endif
     char *base;
     uintptr_t fd;
     u8 readable, writable, text, append, eof, pushed, pending;
+#ifdef _M_IX86
+    u8 error;
+#endif
     u32 owner, depth;
 } Stream;
+#ifdef _M_IX86
+_Static_assert(sizeof(Stream) == 32 && offsetof(Stream, base) == 8, "FILE ABI");
+static Stream iob[20];
+CRT Stream *__p__iob(void) { return iob; }
+CRT Stream *__iob_func(void) { return iob; }
+CRT Stream *__acrt_iob_func(unsigned i) {
+    if (i < 3) return iob + i;
+    crt_errno = 22;
+    return NULL;
+}
+CRT int _get_stream_buffer_pointers(Stream *s, char ***base, char ***ptr, int **count) {
+    if (!s) return crt_errno = 22;
+    if (base) *base = &s->base;
+    if (ptr) *ptr = &s->ptr;
+    if (count) *count = &s->count;
+    return 0;
+}
+#else
 _Static_assert(sizeof(Stream) == 48 && offsetof(Stream, base) == 16, "FILE ABI");
 IMPORT Stream *__acrt_iob_func(unsigned);
+#endif
 #define standard (__acrt_iob_func(0))
 
 CRT void _lock_file(Stream *s) {
@@ -54,7 +91,7 @@ CRT void _unlock_file(Stream *s) {
         __atomic_store_n(&s->owner, 0, __ATOMIC_RELEASE);
 }
 
-#include "win32/stdio_files.h"
+#include "stdio_files.h"
 
 CRT int _wfopen_s(Stream **out, const u16 *path, const u16 *mode) {
     if (!out)
@@ -64,11 +101,19 @@ CRT int _wfopen_s(Stream **out, const u16 *path, const u16 *mode) {
 }
 CRT int fflush(Stream *s) { return s && s->error ? -1 : 0; }
 CRT int ferror(Stream *s) { return s ? s->error : 1; }
+// Streams write through, so every requested buffer mode is already satisfied.
+CRT int setvbuf(Stream *s, char *buffer, int mode, size_t size) {
+    (void)buffer;
+    if (s && (mode == 4 || ((!mode || mode == 0x40) && size >= 2 && size <= INT32_MAX))) return 0;
+    crt_errno = 22;
+    return -1;
+}
 CRT int fgetc(Stream *s) {
     u8 byte;
     return fread(&byte, 1, 1, s) ? byte : -1;
 }
 
+CRT int getc(Stream *s) { return fgetc(s); }
 CRT char *fgets(char *buf, int capacity, Stream *s) {
     if (!buf || !s || capacity < 1) {
         crt_errno = 22;
@@ -117,6 +162,7 @@ CRT int fputs(const char *text, Stream *s) {
         n++;
     return fwrite(text, 1, n, s) == n ? 0 : -1;
 }
+CRT int puts(const char *text) { return fputs(text, __acrt_iob_func(1)) < 0 || fputs("\n", __acrt_iob_func(1)) < 0 ? -1 : 0; }
 int __stdio_common_vsprintf(uint64_t, char *, size_t, const char *, void *, const uintptr_t *);
 CRT int __stdio_common_vfprintf(uint64_t opts, Stream *s, const char *fmt, void *locale, const uintptr_t *args) {
     int n = __stdio_common_vsprintf(opts, NULL, 0, fmt, locale, args);
@@ -133,7 +179,7 @@ CRT int __stdio_common_vfprintf(uint64_t opts, Stream *s, const char *fmt, void 
     return ok ? n : -1;
 }
 
-IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+IMPORT int API WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 
 static int write_wide(Stream *s, const u16 *text, int len) {
     if (!s)
@@ -178,11 +224,11 @@ CRT int __stdio_common_vfwprintf(uint64_t opts, Stream *s, const u16 *fmt, void 
     return ok ? n : -1;
 }
 
-#include "win32/lowio.h"
+#include "lowio.h"
 
 // Legacy Win64 MSVCRT callers share the UCRT unbuffered streams. Narrow
 // paths use the process ANSI code page, including its terminating NUL.
-IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+IMPORT int API MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 CRT Stream *_fsopen(const char *path, const char *mode, int sharing) {
     u16 name[1024], flags[64];
     if (!path || !mode || !MultiByteToWideChar(0, 0, path, -1, name, 1024) ||
@@ -205,6 +251,23 @@ CRT int _fileno(Stream *s) {
     return (int)s->fd;
 }
 
+// The stream takes ownership of the descriptor.
+CRT Stream *_fdopen(int fd, const char *mode) {
+    if (fd < 0 || !mode || (*mode != 'r' && *mode != 'w' && *mode != 'a')) return open_failed(fd < 0 ? 9 : 22);
+    Stream *s = new_stream();
+    if (!s) return open_failed(12);
+    int update = 0, binary = 0;
+    for (const char *p = mode + 1; *p; ++p) {
+        update |= *p == '+';
+        binary |= *p == 'b';
+    }
+    s->fd = fd < 3 ? GetStdHandle(-10 - fd) : (uintptr_t)fd;
+    s->readable = *mode == 'r' || update;
+    s->writable = *mode != 'r' || update;
+    s->append = *mode == 'a';
+    s->text = !binary;
+    return s;
+}
 CRT int64_t _telli64(int fd) { return _lseeki64(fd, 0, 1); }
 CRT int fgetpos(Stream *s, int64_t *pos) {
     if (!pos) {
@@ -245,7 +308,7 @@ CRT int _sopen(const char *path, int flags, int sharing, ...) {
     return _wsopen_s(&fd, name, flags, sharing, mode) ? -1 : fd;
 }
 
-IMPORT int DuplicateHandle(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+IMPORT int API DuplicateHandle(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 CRT int _dup(int fd) {
     uintptr_t copy;
     // Duplicate only the current process's descriptor with identical access.
@@ -256,3 +319,13 @@ CRT int _dup(int fd) {
     }
     return (int)copy;
 }
+
+#ifdef _M_IX86
+CRT int fprintf(Stream *s, const char *fmt, ...) {
+    __builtin_va_list args;
+    __builtin_va_start(args, fmt);
+    int n = vfprintf(s, fmt, (const uintptr_t *)args);
+    __builtin_va_end(args);
+    return n;
+}
+#endif

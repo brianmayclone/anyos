@@ -298,7 +298,10 @@ pub fn run(args: &str) {
         win.set_fullscreen_capable(false);
     }
     let mut fullscreen = false;
-    let mut pending_fullscreen = false;
+    // Transitions complete asynchronously. Keep the state the program wants
+    // apart from the request in flight, so quick changes are not lost.
+    let mut wanted = false;
+    let mut asked: Option<(bool, u32)> = None;
     let mut desktop_client = false;
     let mut custom_frame = frame != 0;
     let mut pump = move || {
@@ -312,6 +315,18 @@ pub fn run(args: &str) {
         let transition = fullscreen_event.take();
         if let Some(active) = transition {
             fullscreen = active;
+            // Without a request of ours the user changed the state.
+            if asked.take().is_none_or(|(target, _)| target != active) {
+                wanted = active;
+            }
+        }
+        if asked.is_some_and(|(_, at)| anyos_std::sys::uptime_ms().wrapping_sub(at) > 1000) {
+            asked = None; // the compositor refused the request
+            // Only the focused window may cover the monitor. Keep the wish of
+            // a window in the background until the user returns to it.
+            if fullscreen || surface.foreground.load(Ordering::Acquire) != 0 {
+                wanted = fullscreen;
+            }
         }
         let mut resize = |w: u32, h: u32, native: bool, desktop: bool| {
             if dimensions != (w, h) {
@@ -353,7 +368,7 @@ pub fn run(args: &str) {
                     &[0x103d, anyos_std::process::getpid(), mode, 0, 0]);
             }
         }
-        if resized.replace(false) || transition.is_some() {
+        if wanted == fullscreen && (resized.replace(false) || transition.is_some()) {
             let (mut lw, mut lh) = win.get_size();
             if desktop_client {
                 // Desktop mode may be the first window request. In that
@@ -378,7 +393,7 @@ pub fn run(args: &str) {
                 if ((lw, lh) != previous || transition.is_some()) && lw != 0 && lh != 0
                     && !resize(dpi::scale_size(lw, scale), dpi::scale_size(lh, scale), true, fullscreen)
                 {
-                    if fullscreen { win.exit_fullscreen(); }
+                    if fullscreen { wanted = false; }
                     else { win.resize(previous.0, previous.1); }
                 }
             }
@@ -391,9 +406,16 @@ pub fn run(args: &str) {
             }
             if !resize(w, h, false, desktop) { return false; }
             desktop_client = desktop;
-            viewport.set(None);
-            pending_fullscreen = desktop && !fullscreen;
-            if fullscreen && !desktop { win.exit_fullscreen(); }
+            if desktop && fullscreen {
+                // No further transition follows. Keep filling the monitor.
+                let (lw, lh) = win.get_size();
+                canvas.set_size(lw, lh);
+                viewport.set(Some((w, h, lw, lh)));
+            } else {
+                viewport.set(None);
+            }
+            wanted = desktop;
+            surface.mark_placed();
             true
         });
         let style = surface.window_style.load(Ordering::Acquire);
@@ -430,17 +452,29 @@ pub fn run(args: &str) {
                 surface.window_ex_style.load(Ordering::Acquire),
                 surface.window_owned.load(Ordering::Acquire) != 0,
                 surface.window_position.load(Ordering::Acquire),
-                (dpi::logical_size(dimensions.0, scale), dpi::logical_size(dimensions.1, scale)),
-                ui::screen_size(),
+                match surface.display_mode.load(Ordering::Acquire) {
+                    0 => (dpi::logical_size(dimensions.0, scale), dpi::logical_size(dimensions.1, scale)),
+                    _ => dimensions,
+                },
+                match surface.display_mode.load(Ordering::Acquire) {
+                    0 => ui::screen_size(),
+                    mode => (mode & 0xffff, mode >> 16),
+                },
             )
         {
             desktop_client = true;
-            pending_fullscreen = !fullscreen;
+            wanted = true;
         }
-        if visible && pending_fullscreen {
-            first_show = false;
-            pending_fullscreen = false;
-            win.set_fullscreen_capable(true);
+        if wanted != fullscreen && asked.is_none()
+            && (!wanted || (visible && surface.foreground.load(Ordering::Acquire) != 0))
+        {
+            if wanted {
+                first_show = false;
+                win.set_fullscreen_capable(true);
+            } else {
+                win.exit_fullscreen();
+            }
+            asked = Some((wanted, anyos_std::sys::uptime_ms()));
         }
         // A move queued while the PE was hidden refers to its old frame.
         // Never apply it over the compositor's monitor-sized placement.

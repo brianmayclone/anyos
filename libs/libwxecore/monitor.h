@@ -54,11 +54,10 @@ int MONITOR_API(GetMonitorInfoA, 8) GetMonitorInfoA(uintptr_t monitor, MonitorIn
 int MONITOR_API(GetMonitorInfoW, 8) GetMonitorInfoW(uintptr_t monitor, MonitorInfo *info) {
   return monitor_info(monitor, info, 1);
 }
-#undef MONITOR_API
 
-#ifndef _M_IX86
-// DEVMODEW through dmDisplayFrequency. Only the active logical desktop
-// mode is available. Leave caller-owned driver-private bytes untouched.
+// DEVMODEW through dmDisplayFrequency. Modes belong to this process and are
+// stretched over the monitor. Leave driver-private bytes untouched.
+enum { CAP_MODE = 0x10000, CAP_SET_MODE = 0x10001 };
 typedef struct {
   uint16_t device[32], spec, driver, size, extra;
   uint32_t fields;
@@ -67,10 +66,10 @@ typedef struct {
   uint16_t printer[5], form[32], dpi;
   uint32_t bits, width, height, flags, frequency;
 } DisplayModeW;
-_Static_assert(sizeof(DisplayModeW) == 188, "Win64 DEVMODEW display prefix");
+_Static_assert(sizeof(DisplayModeW) == 188, "DEVMODEW display prefix");
 
-EXPORT int EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayModeW *mode) {
-  if (!mode || mode->size < sizeof(*mode) || (index && index != 0xffffffff && index != 0xfffffffe))
+int MONITOR_API(EnumDisplaySettingsW, 12) EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayModeW *mode) {
+  if (!mode || mode->size < sizeof(*mode))
     return 0;
   static const char name[] = "\\\\.\\DISPLAY1";
   if (device) {
@@ -80,8 +79,11 @@ EXPORT int EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayM
       if (c != (unsigned)name[i]) return 0;
     }
   }
+  // ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS, or a list index.
   Rect screen = screen_rect();
-  if (screen.right <= screen.left || screen.bottom <= screen.top)
+  uint32_t dims = index == 0xffffffff ? (uint32_t)screen.right | (uint32_t)screen.bottom << 16
+                                      : display_mode_cap(CAP_MODE, index == 0xfffffffe ? 0xffffffff : index);
+  if (!(dims & 0xffff) || !(dims >> 16))
     return 0;
   unsigned size = mode->size;
   for (unsigned i = 0; i < size && i < 220; ++i)
@@ -93,8 +95,8 @@ EXPORT int EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayM
   mode->fields = 0x7c00a0; // position, orientation, depth, width, height, flags, frequency
   mode->x = screen.left;
   mode->y = screen.top;
-  mode->width = screen.right - screen.left;
-  mode->height = screen.bottom - screen.top;
+  mode->width = dims & 0xffff;
+  mode->height = dims >> 16;
   mode->bits = WxeGetDisplayCaps(12);
   mode->frequency = display_frequency();
   return 1;
@@ -112,9 +114,9 @@ typedef struct {
   uint16_t dpi;
   uint32_t bits, width, height, flags, frequency;
 } DisplayModeA;
-_Static_assert(sizeof(DisplayModeA) == 124, "Win64 DEVMODEA display prefix");
+_Static_assert(sizeof(DisplayModeA) == 124, "DEVMODEA display prefix");
 
-EXPORT int EnumDisplaySettingsA(const char *device, uint32_t index, DisplayModeA *mode) {
+int MONITOR_API(EnumDisplaySettingsA, 12) EnumDisplaySettingsA(const char *device, uint32_t index, DisplayModeA *mode) {
   if (!mode || mode->size < sizeof(*mode))
     return 0;
   uint16_t name[32];
@@ -147,4 +149,3 @@ EXPORT int EnumDisplaySettingsA(const char *device, uint32_t index, DisplayModeA
   mode->frequency = wide.frequency;
   return 1;
 }
-#endif

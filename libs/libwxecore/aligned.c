@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: MIT
-// Win64 CRT aligned allocations share the process heap. Keep the original
+// CRT aligned allocations share the process heap. Keep the original
 // pointer in a naturally aligned slot immediately before the payload.
 #include <stdint.h>
 #include <stddef.h>
 
 typedef struct { size_t size; void *base; } Aligned;
 
-__declspec(dllimport) void *GetProcessHeap(void);
-__declspec(dllimport) void *HeapAlloc(void *, unsigned, size_t);
-__declspec(dllimport) int HeapFree(void *, unsigned, void *);
+#ifdef _M_IX86
+#define IMPORT(type) type __stdcall
+#else
+#define IMPORT(type) __declspec(dllimport) type
+#endif
+IMPORT(void *) GetProcessHeap(void);
+IMPORT(void *) HeapAlloc(void *, unsigned, size_t);
+IMPORT(int) HeapFree(void *, unsigned, void *);
 
 __declspec(dllexport) void *_aligned_malloc(size_t size, size_t alignment) {
     // Legacy msvcrt allows a freeable allocation for an empty buffer.

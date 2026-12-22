@@ -784,7 +784,7 @@ int WIN(IsChild, 8) IsChild(uintptr_t parent, uintptr_t hwnd) {
 
 #ifdef _M_IX86
 typedef int (__stdcall *EnumChildProc)(u32, intptr_t);
-int WIN(EnumChildWindows, 12) EnumChildWindows(u32 parent, EnumChildProc callback, intptr_t data) {
+static int enumerate_windows(u32 parent, u32 tid, EnumChildProc callback, intptr_t data) {
     if (!callback) return fail(87);
     // Snapshot generations under the queue lock. A callback can destroy
     // an entire page and create new controls in those same slots.
@@ -793,7 +793,7 @@ int WIN(EnumChildWindows, 12) EnumChildWindows(u32 parent, EnumChildProc callbac
     enter();
     for (unsigned i = 0; i < WINDOWS; ++i) {
         const Owner *o = owners + i;
-        if (!o->h || o->info.parent == UINT32_MAX - 2)
+        if (!o->h || o->info.parent == UINT32_MAX - 2 || (tid && o->tid != tid))
             continue;
         if (parent ? child_locked(parent, o->h) : !(o->info.style & 0x40000000u)) {
             items[count].slot = i;
@@ -809,8 +809,17 @@ int WIN(EnumChildWindows, 12) EnumChildWindows(u32 parent, EnumChildProc callbac
         if (h && !callback(h, data))
             return 0;
     }
-    return 1;
+    return !tid || count;
 }
+int WIN(EnumChildWindows, 12) EnumChildWindows(u32 parent, EnumChildProc callback, intptr_t data) {
+    return enumerate_windows(parent, 0, callback, data);
+}
+int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback, intptr_t data) {
+    return enumerate_windows(0, tid ? tid : me(), callback, data);
+}
+#include "keynames32.h"
+#include "ime32.h"
+#include "clipboard64.h"
 #endif
 
 // Take one snapshot under the message queue lock. GA_PARENT excludes

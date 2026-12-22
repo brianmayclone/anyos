@@ -44,7 +44,8 @@ IMPORT Handle WxeGetSurface(Handle);
 int IsWindow(Handle);
 IMPORT unsigned GetCurrentThreadId(void);
 IMPORT int WxeControlPixels(Handle, unsigned, unsigned, const Color *);
-IMPORT int WxeGetDisplayCaps(int);
+IMPORT int WxeGetDisplayCaps(int, ...);
+static uint32_t display_mode_cap(uint32_t cap, uint32_t value) { return (uint32_t)WxeGetDisplayCaps((int)cap, value); }
 IMPORT int GetClientRect(Handle, Rect *);
 IMPORT int SetDIBitsToDevice(Handle, int, int, unsigned, unsigned, int, int,
                              unsigned, unsigned, const void *, const Header *,

@@ -245,13 +245,13 @@ CRT double wcstod(const u16 *text, u16 **end) {
     return result.number;
 }
 
+CRT double atof(const char *text) { return strtod(text, NULL); }
 #ifndef _M_IX86
 // The only supported numeric locale is C.
 CRT double _strtod_l(const char *text, char **end, const void *locale) {
     (void)locale;
     return strtod(text, end);
 }
-CRT double atof(const char *text) { return strtod(text, NULL); }
 
 CRT float strtof(const char *text, char **end) {
     size_t used;

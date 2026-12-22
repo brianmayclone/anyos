@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Win64 CCD describes WXE's single active logical display. The compositor
+// CCD describes WXE's single active logical display. The compositor
 // supplies a source mode, but no physical encoder, EDID or scan-out timings.
 typedef struct { uint32_t low, high; } DisplayLuid;
 typedef struct {
@@ -41,7 +41,9 @@ _Static_assert(sizeof(DisplayConfigMode) == 64, "DISPLAYCONFIG_MODE_INFO");
 _Static_assert(sizeof(DisplayHeader) == 20, "DISPLAYCONFIG_DEVICE_INFO_HEADER");
 _Static_assert(sizeof(DisplayTargetName) == 420, "DISPLAYCONFIG_TARGET_DEVICE_NAME");
 
+#ifndef _M_IX86
 extern uint64_t wxe_display_luid(void);
+#endif
 static DisplayLuid display_adapter(void) {
   uint64_t id = wxe_display_luid();
   return (DisplayLuid){(uint32_t)id, (uint32_t)(id >> 32)};
@@ -56,7 +58,7 @@ static int display_query_flags(unsigned flags) {
   return kind == 1 || kind == 2 ? 0 : 87;
 }
 
-EXPORT int GetDisplayConfigBufferSizes(unsigned flags, unsigned *paths, unsigned *modes) {
+int MONITOR_API(GetDisplayConfigBufferSizes, 12) GetDisplayConfigBufferSizes(unsigned flags, unsigned *paths, unsigned *modes) {
   if (!paths || !modes) return 87;
   int status = display_query_flags(flags);
   if (status) return status;
@@ -64,7 +66,7 @@ EXPORT int GetDisplayConfigBufferSizes(unsigned flags, unsigned *paths, unsigned
   return 0;
 }
 
-EXPORT int QueryDisplayConfig(unsigned flags, unsigned *paths, DisplayPath *path,
+int MONITOR_API(QueryDisplayConfig, 24) QueryDisplayConfig(unsigned flags, unsigned *paths, DisplayPath *path,
                               unsigned *modes, DisplayConfigMode *mode, unsigned *topology) {
   int status = display_query_flags(flags);
   if (status) return status;
@@ -89,7 +91,7 @@ EXPORT int QueryDisplayConfig(unsigned flags, unsigned *paths, DisplayPath *path
   return 0;
 }
 
-EXPORT int DisplayConfigGetDeviceInfo(DisplayHeader *request) {
+int MONITOR_API(DisplayConfigGetDeviceInfo, 4) DisplayConfigGetDeviceInfo(DisplayHeader *request) {
   if (!request || request->bytes < sizeof *request || request->id) return 87;
   DisplayLuid adapter = display_adapter();
   if (request->adapter.low != adapter.low || request->adapter.high != adapter.high) return 87;
@@ -141,7 +143,7 @@ static int display_device(const void *device, unsigned index, int wide, DisplayD
   return 1;
 }
 
-EXPORT int EnumDisplayDevicesW(const uint16_t *device, unsigned index, DisplayDeviceW *out,
+int MONITOR_API(EnumDisplayDevicesW, 16) EnumDisplayDevicesW(const uint16_t *device, unsigned index, DisplayDeviceW *out,
                                unsigned flags) {
   (void)flags;
   if (!out || out->bytes < sizeof *out) return 0;
@@ -151,7 +153,7 @@ EXPORT int EnumDisplayDevicesW(const uint16_t *device, unsigned index, DisplayDe
   return 1;
 }
 
-EXPORT int EnumDisplayDevicesA(const char *device, unsigned index, DisplayDeviceA *out,
+int MONITOR_API(EnumDisplayDevicesA, 16) EnumDisplayDevicesA(const char *device, unsigned index, DisplayDeviceA *out,
                                unsigned flags) {
   (void)flags;
   DisplayDeviceW wide;
@@ -168,12 +170,12 @@ EXPORT int EnumDisplayDevicesA(const char *device, unsigned index, DisplayDevice
 
 // EDS_RAWMODE and EDS_ROTATEDMODE only widen the list of enumerated modes.
 // The one active mode has no such variants.
-EXPORT int EnumDisplaySettingsExW(const uint16_t *device, uint32_t index, DisplayModeW *mode,
+int MONITOR_API(EnumDisplaySettingsExW, 16) EnumDisplaySettingsExW(const uint16_t *device, uint32_t index, DisplayModeW *mode,
                                   unsigned flags) {
   (void)flags;
   return EnumDisplaySettingsW(device, index, mode);
 }
-EXPORT int EnumDisplaySettingsExA(const char *device, uint32_t index, DisplayModeA *mode,
+int MONITOR_API(EnumDisplaySettingsExA, 16) EnumDisplaySettingsExA(const char *device, uint32_t index, DisplayModeA *mode,
                                   unsigned flags) {
   (void)flags;
   return EnumDisplaySettingsA(device, index, mode);

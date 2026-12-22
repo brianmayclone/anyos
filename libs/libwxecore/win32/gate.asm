@@ -153,3 +153,75 @@ _wxe_atl_entries:
     align 16, db 0xcc
 %assign atl_index atl_index+1
 %endrep
+
+; MSVC _JUMP_BUFFER: EBP EBX EDI ESI ESP EIP, the SEH registration and its
+; try level, a cookie and the compiler's unwind function with its data.
+global __setjmp3
+__setjmp3:
+    mov edx, [esp+4]
+    mov [edx], ebp
+    mov [edx+4], ebx
+    mov [edx+8], edi
+    mov [edx+12], esi
+    mov [edx+16], esp
+    mov eax, [esp]
+    mov [edx+20], eax
+    mov dword [edx+32], 0x56433230
+    mov dword [edx+36], 0
+    or ecx, -1
+    mov eax, [fs:0]
+    mov [edx+24], eax
+    cmp eax, ecx
+    je .level
+    cmp dword [esp+8], 0
+    je .registered
+    mov ecx, [esp+12]
+    mov [edx+36], ecx
+    cmp dword [esp+8], 1
+    jbe .registered
+    mov ecx, [esp+16]
+    jmp .level
+.registered:
+    mov ecx, [eax+12]
+.level:
+    mov [edx+28], ecx
+    xor eax, eax
+    ret
+
+; Run the handlers of the abandoned frames, then the target frame's own
+; unwind function, before restoring the saved registers.
+global _longjmp
+_longjmp:
+    mov ebx, [esp+4]
+    mov esi, [esp+8]
+    mov eax, [ebx+24]
+    cmp eax, [fs:0]
+    je .local
+    push dword 0
+    push dword 0
+    push dword 0
+    push eax
+    call _RtlUnwind@16
+.local:
+    cmp dword [ebx+24], -1
+    je .restore
+    mov eax, [ebx+36]
+    test eax, eax
+    jz .restore
+    push ebx
+    call eax
+    add esp, 4
+.restore:
+    mov edx, ebx
+    mov eax, esi
+    test eax, eax
+    jnz .value
+    inc eax
+.value:
+    mov ebp, [edx]
+    mov ebx, [edx+4]
+    mov edi, [edx+8]
+    mov esi, [edx+12]
+    mov esp, [edx+16]
+    add esp, 4
+    jmp [edx+20]

@@ -2,9 +2,16 @@
 // The compositor publishes a sequence counter, not data. Advertise only
 // HGLOBAL formats supplied within this process. A change outside WXE
 // invalidates them once the reading thread closes the clipboard.
+#ifdef _M_IX86
+static u32 WxeClipboardSequenceNumber(void) { return wxe_call(0x174, 0, 0, 0, 0); }
+void *__stdcall GlobalFree(void *);
+size_t __stdcall GlobalSize(void *);
+#define binding(h) find_window(h)
+#else
 DISPATCH_IMPORT u32 WxeClipboardSequenceNumber(void);
 void *GlobalFree(void *);
 size_t GlobalSize(void *);
+#endif
 static u32 clipboard_thread, clipboard_native, clipboard_changes;
 static uintptr_t clipboard_window, clipboard_owner;
 enum { CLIP_FORMATS = 32 };
@@ -147,3 +154,6 @@ int WIN(CloseClipboard, 0) CloseClipboard(void) {
     leave();
     return opened ? 1 : fail(1418);
 }
+#ifdef _M_IX86
+#undef binding
+#endif

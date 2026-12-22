@@ -59,6 +59,12 @@ pub const SET_DPI_AWARE: u32 = 0x0141;
 pub const SET_DPI_CONTEXT: u32 = 0x0142;
 pub const IS_DPI_AWARE: u32 = 0x0143;
 pub const DISPLAY_CAPS: u32 = 0x0144;
+/// Private DISPLAY_CAPS queries, packed as width | height << 16.
+/// CAP_MODE takes a mode index, or CAP_MODE_NATIVE for the desktop size.
+/// CAP_SET_MODE takes a packed mode for this process, zero to restore.
+pub const CAP_MODE: u32 = 0x10000;
+pub const CAP_SET_MODE: u32 = 0x10001;
+pub const CAP_MODE_NATIVE: u32 = 0xffff_ffff;
 pub const REGISTER_CLIPBOARD_FORMAT_W: u32 = 0x0145;
 pub const CLIPBOARD_FORMAT_NAME_W: u32 = 0x0146;
 pub const ENABLE_WINDOW: u32 = 0x0147;
@@ -379,6 +385,8 @@ pub struct Surface {
     /// Appended for compatibility with existing surfaces (zero means unowned).
     pub window_ex_style: AtomicU32,
     pub window_owned: AtomicU32,
+    /// Mode selected by the process, width | height << 16, or zero.
+    pub display_mode: AtomicU32,
     /// Host advertises support for publishing frames to registered children
     /// on the root pixel buffer, independently of synchronous UI commands.
     pub frame_protocol: AtomicU32,
@@ -402,6 +410,9 @@ pub struct Surface {
     // upper half. Zero (including an older host) always takes the IPC path.
     root_item: AtomicU64,
     progress_pos: AtomicU64,
+    // Queue position at which the program last chose the client size.
+    // Zero in older hosts, where every native resize stays current.
+    placed: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -581,6 +592,18 @@ fn dialog_mutation_invalidates_even_if_the_child_handle_is_reused() {
 }
 
 #[test]
+fn program_sizes_outdate_only_earlier_native_resizes() {
+    let s: Surface = unsafe { core::mem::zeroed() };
+    s.push(NATIVE_RESIZE, 0, 640 | (480 << 16));
+    assert!(!s.next_precedes_placement());
+    s.mark_placed();
+    s.push(NATIVE_RESIZE, 0, 1024 | (768 << 16));
+    assert!(s.next_precedes_placement());
+    s.pop();
+    assert!(!s.next_precedes_placement());
+}
+
+#[test]
 fn child_bounds_preserve_signed_coordinates_and_fall_back_on_overflow() {
     // Surface is a zero-initialized shared-memory layout of integer fields.
     let s: Surface = unsafe { core::mem::zeroed() };
@@ -699,6 +722,19 @@ impl Surface {
         e.lparam.store(lparam, Ordering::Relaxed);
         self.write.store(p.wrapping_add(1), Ordering::Release);
     }
+    /// Called by the host after applying a size requested by the program,
+    /// before it answers the request.
+    pub fn mark_placed(&self) {
+        self.placed.store(self.write.load(Ordering::Relaxed), Ordering::Release);
+    }
+
+    /// Whether the next event was queued before the program chose its size.
+    /// A native resize from that time no longer describes the client area.
+    pub fn next_precedes_placement(&self) -> bool {
+        let next = self.read.load(Ordering::Relaxed);
+        (next.wrapping_sub(self.placed.load(Ordering::Acquire)) as i32) < 0
+    }
+
     pub fn pop(&self) -> Option<(u32, u32, u32)> {
         self.pop_target().map(|(_, msg, w, l)| (msg, w, l))
     }

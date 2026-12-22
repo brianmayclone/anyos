@@ -219,3 +219,176 @@ int WIN(UrlIsW, 8) UrlIsW(const u16 *s, u32 kind) {
         return 0;
     }
 }
+
+#ifdef _M_IX86 // PE32+ has its own versions in shlwapi64.c.
+// Resolve "." and ".." in a hierarchical path of n units, in place.
+static u32 shu_simplify(u16 *p, u32 n) {
+    u32 out = 0, i = 0;
+    while (i < n) {
+        // At a segment start, p[out - 1] is a separator or out is zero.
+        u32 end = i;
+        while (end < n && p[end] != '/') ++end;
+        int dots = end - i <= 2 && end > i && p[i] == '.' && p[end - 1] == '.' ? (int)(end - i) : 0;
+        if (dots == 2 && out > 1) {
+            --out;
+            while (out && p[out - 1] != '/') --out;
+        }
+        if (!dots) while (i < end) p[out++] = p[i++];
+        i = end;
+        if (i < n) {
+            if (!dots) p[out++] = '/';
+            ++i;
+        }
+    }
+    return out;
+}
+static u32 shu_find(const u16 *s, u32 from, const char *stops) {
+    for (; s[from]; ++from)
+        for (const char *c = stops; *c; ++c)
+            if (s[from] == (u16)*c) return from;
+    return from;
+}
+// End of "scheme://authority", or of "scheme:" without an authority.
+static u32 shu_root(const u16 *s) {
+    u32 at = shu_protocol(s) + 1;
+    if (!shu_sep(s[at]) || !shu_sep(s[at + 1])) return at;
+    return shu_find(s, at + 2, "/\\?#");
+}
+enum { SHU_NO_SIMPLIFY = 0x08000000, SHU_UNSAFE = 0x20000000, SHU_SPACES = 0x04000000, SHU_DECODE = 0x10000000 };
+
+// Finish an absolute URL of n units in a buffer the caller frees.
+static u32 shu_finish(u16 *url, u32 n, u16 *out, u32 *size, u32 flags) {
+    u32 root = shu_root(url);
+    int opaque = UrlIsW(url, 1);
+    if (!opaque) {
+        u32 end = shu_find(url, root, "?#");
+        for (u32 i = shu_protocol(url); i < end; ++i)
+            if (url[i] == '\\') url[i] = '/';
+        if (!(flags & SHU_NO_SIMPLIFY) && end > root && url[root] == '/') {
+            u32 kept = root + 1 + shu_simplify(url + root + 1, end - root - 1);
+            for (u32 i = end; i <= n; ++i) url[kept + i - end] = url[i];
+            n -= end - kept;
+        }
+    }
+    if (flags & SHU_DECODE) {
+        UrlUnescapeW(url, NULL, NULL, 0x02100000);
+        n = shu_length(url);
+    }
+    if (opaque || !(flags & (SHU_UNSAFE | SHU_SPACES))) return shu_copy(out, size, url, n);
+    u16 *tmp = malloc((3 * n + 1) * sizeof(u16));
+    if (!tmp) return SHU_NOMEM;
+    static const char digits[] = "0123456789ABCDEF";
+    u32 used = 0;
+    int query = 0;
+    for (u32 i = 0; i < n; ++i) {
+        u16 c = url[i];
+        if (c == '?' || c == '#') query = 1;
+        int escape = c == ' ' || (!(flags & SHU_SPACES) && c != '%' && c != '#' && c != '&' && shu_escape(c));
+        if (!query && i > root && escape) {
+            tmp[used++] = '%';
+            tmp[used++] = digits[(c >> 4) & 15];
+            tmp[used++] = digits[c & 15];
+        } else {
+            tmp[used++] = c;
+        }
+    }
+    u32 hr = shu_copy(out, size, tmp, used);
+    free(tmp);
+    return hr;
+}
+static int shu_dos(const u16 *s) { return shu_drive(s) || (s[0] == '\\' && s[1] == '\\'); }
+
+u32 WIN(UrlCanonicalizeW, 16) UrlCanonicalizeW(const u16 *url, u16 *out, u32 *size, u32 flags) {
+    if (!url || !out || !size || !*size) return SHU_INVALID;
+    while (*url && *url <= ' ') ++url;
+    u32 n = shu_length(url);
+    if (n == UINT32_MAX) return SHU_INVALID;
+    while (n && url[n - 1] <= ' ') --n;
+    u32 capacity = 3 * n + 10;
+    u16 *tmp = malloc(capacity * sizeof(u16));
+    if (!tmp) return SHU_NOMEM;
+    for (u32 i = 0; i < n; ++i) tmp[i] = url[i];
+    tmp[n] = 0;
+    u32 hr = 0;
+    if (shu_dos(tmp)) {
+        // A DOS path becomes a file URL, escaped by its own rules.
+        n = capacity;
+        hr = UrlCreateFromPathW(url, tmp, &n, 0);
+        flags &= ~(u32)(SHU_UNSAFE | SHU_SPACES);
+    }
+    if (!(hr >> 31)) hr = shu_protocol(tmp) ? shu_finish(tmp, n, out, size, flags) : shu_copy(out, size, tmp, n);
+    free(tmp);
+    return hr;
+}
+
+// RFC 3986 reference resolution against an absolute base.
+u32 WIN(UrlCombineW, 20) UrlCombineW(const u16 *base, const u16 *relative, u16 *out, u32 *size, u32 flags) {
+    if (!base || !relative || !out || !size) return SHU_INVALID;
+    if (shu_protocol(relative) || shu_dos(relative)) return UrlCanonicalizeW(relative, out, size, flags);
+    u32 b = shu_length(base), r = shu_length(relative);
+    if (b == UINT32_MAX || r == UINT32_MAX) return SHU_INVALID;
+    u32 capacity = 3 * b + 10;
+    u16 *tmp = malloc((capacity + r + 2) * sizeof(u16));
+    if (!tmp) return SHU_NOMEM;
+    u32 n = capacity;
+    u32 hr = UrlCanonicalizeW(base, tmp, &n, flags & SHU_NO_SIMPLIFY);
+    if (hr >> 31 || !shu_protocol(tmp)) {
+        free(tmp);
+        return hr >> 31 ? hr : SHU_INVALID;
+    }
+    u32 root = shu_root(tmp);
+    int slash = 0;
+    if (shu_sep(relative[0]) && shu_sep(relative[1])) {
+        n = shu_protocol(tmp) + 1;
+    } else if (shu_sep(relative[0])) {
+        n = root;
+        // Keep the drive of a file URL.
+        if (shu_file(tmp) && tmp[root] == '/' && shu_drive(tmp + root + 1)) n = root + 3;
+    } else if (relative[0] == '?') {
+        n = shu_find(tmp, root, "?#");
+    } else if (relative[0] == '#' || !relative[0]) {
+        n = shu_find(tmp, root, "#");
+    } else {
+        n = shu_find(tmp, root, "?#");
+        while (n > root && tmp[n - 1] != '/') --n;
+        slash = n == root;
+    }
+    if (slash) tmp[n++] = '/';
+    for (u32 i = 0; i <= r; ++i) tmp[n + i] = relative[i];
+    hr = shu_finish(tmp, n + r, out, size, flags);
+    free(tmp);
+    return hr;
+}
+
+u32 __stdcall SearchPathW(const u16 *, const u16 *, const u16 *, u32, u16 *, u16 **);
+u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
+int WIN(PathSearchAndQualifyW, 12) PathSearchAndQualifyW(const u16 *path, u16 *out, u32 cap) {
+    if (!path || !out || !cap) return 0;
+    u32 n = 0;
+    if (!shu_find(path, 0, "/\\:") || path[shu_find(path, 0, "/\\:")] == 0)
+        n = SearchPathW(NULL, path, NULL, cap, out, NULL);
+    if (!n || n >= cap) n = GetFullPathNameW(path, cap, out, NULL);
+    if (n && n < cap) return 1;
+    *out = 0;
+    return 0;
+}
+
+u16 *WIN(StrCpyW, 8) StrCpyW(u16 *out, const u16 *src) {
+    if (out && src)
+        for (u32 i = 0; (out[i] = src[i]) != 0; ++i) {}
+    return out;
+}
+u16 *WIN(StrCatW, 8) StrCatW(u16 *out, const u16 *src) {
+    if (out) StrCpyW(out + shu_find(out, 0, ""), src);
+    return out;
+}
+int WIN(StrToIntW, 4) StrToIntW(const u16 *s) {
+    if (!s) return 0;
+    while (*s == ' ' || *s == '\t' || *s == '\n') ++s;
+    int negative = *s == '-';
+    if (*s == '-' || *s == '+') ++s;
+    u32 value = 0;
+    while (*s >= '0' && *s <= '9') value = value * 10 + (*s++ - '0');
+    return (int)(negative ? 0u - value : value);
+}
+#endif

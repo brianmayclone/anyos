@@ -887,7 +887,6 @@ EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
     sort_items(base, count, width, (SortOrder){cmp, NULL, NULL});
 }
 
-#ifndef _M_IX86
 EXPORT void *bsearch(const void *key, const void *base, size_t count, size_t width, Compare cmp) {
     if (!cmp || !width || (!base && count) || count > SIZE_MAX / width ||
         (count && (uintptr_t)base > UINTPTR_MAX - (count * width - 1))) {
@@ -910,6 +909,7 @@ EXPORT void *bsearch(const void *key, const void *base, size_t count, size_t wid
     return NULL;
 }
 
+#ifndef _M_IX86
 EXPORT void qsort_s(void *base, size_t count, size_t width, CompareCtx cmp, void *ctx) {
     sort_items(base, count, width, (SortOrder){NULL, cmp, ctx});
 }
@@ -1010,10 +1010,13 @@ EXPORT int _wstat64(const Unit *path, Stat64 *out) {
 }
 #endif
 
-#ifndef _M_IX86
 // Use the calling thread's LC_CTYPE, independent of the process ANSI page.
 // Win64 wchar_t holds one UTF-16 unit, so mbtowc cannot return a surrogate pair.
+#ifdef _M_IX86
+int ___mb_cur_max_func(void);
+#else
 IMPORT int ___mb_cur_max_func(void);
+#endif
 // A byte converts only if it encodes one complete LC_CTYPE character.
 // The C locale uses a single byte. UTF-8 only has ASCII single-byte units.
 EXPORT Unit btowc(int byte) {
@@ -1098,7 +1101,6 @@ EXPORT size_t wcstombs(char *out, const Unit *text, size_t limit) {
     }
     return n;
 }
-#endif
 
 #ifndef _M_IX86
 IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);

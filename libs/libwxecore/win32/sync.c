@@ -53,3 +53,19 @@ int WIN(SleepConditionVariableSRW, 16) SleepConditionVariableSRW(u32 *cv, u32 *l
         AcquireSRWLockExclusive(lock);
     return status;
 }
+void __stdcall EnterCriticalSection(void *);
+void __stdcall LeaveCriticalSection(void *);
+int WIN(SleepConditionVariableCS, 12) SleepConditionVariableCS(u32 *cv, void *section, u32 ms) {
+    if (!cv || !section) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!wxe_call(0x280, U(cv), 0, 0, 0)) {
+        SetLastError(8);
+        return 0;
+    }
+    LeaveCriticalSection(section);
+    int status = wxe_call(0x281, U(cv), ms, 0, 0);
+    EnterCriticalSection(section);
+    return status;
+}

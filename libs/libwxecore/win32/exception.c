@@ -41,6 +41,31 @@ static void report(u32 code) {
         text[sizeof text - 3 - i] = "0123456789ABCDEF"[(code >> (i * 4)) & 15];
     OutputDebugStringA(text);
 }
+// Name the faulting instruction, the data address and the caller chain.
+// Every frame pointer is range-checked against the current stack.
+static void report_context(const Record *r, const Context *c) {
+    static const char digits[] = "0123456789ABCDEF";
+    u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4), frame = c->ebp;
+    u32 values[12] = {c->eip, r->count > 1 ? r->args[1] : 0};
+    unsigned count = 2;
+    while (count < 12 && !(frame & 3) && frame >= low && high >= 8 && frame <= high - 8) {
+        values[count++] = DWORD(frame + 4);
+        u32 outer = DWORD(frame);
+        if (outer <= frame)
+            break;
+        frame = outer;
+    }
+    char text[160] = "WXE32: at, data, callers:";
+    unsigned n = 25;
+    for (unsigned i = 0; i < count; ++i) {
+        text[n++] = ' ';
+        for (int shift = 28; shift >= 0; shift -= 4)
+            text[n++] = digits[values[i] >> shift & 15];
+    }
+    text[n++] = '\n';
+    text[n] = 0;
+    OutputDebugStringA(text);
+}
 static Context capture(const Saved *s) {
     Context c = {0};
     c.flags = 0x10007;
@@ -150,6 +175,7 @@ void dispatch_raised(Saved *s) {
         resume = UnhandledExceptionFilter(&info) == -1;
     if (!resume) {
         report(r.code);
+        report_context(&r, &c);
         ExitProcess(r.code);
     }
     if (r.flags & 1) {

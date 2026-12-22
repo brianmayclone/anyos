@@ -531,8 +531,22 @@ void mainCRTStartup(void) {
   if (!display_mode(0, 0xffffffff, devmode) || devmode[17] != 220 || devmode[42] != 32 ||
       devmode[46] <= 1 || !(devmode[18] & 0x400000) ||
       devmode[43] != (DWORD)metric(0) || devmode[44] != (DWORD)metric(1) ||
-      !display_mode(L"\\\\.\\DISPLAY1", 0, devmode) || display_mode(0, 1, devmode) ||
       display_mode(L"unknown", 0, devmode) || devmode[55] != 123456)
+    ExitProcess(608);
+  // The list ends, has no duplicates and contains the current mode.
+  static DWORD listed[56], sizes[64];
+  DWORD modes = 0, current = 0;
+  listed[17] = 220;
+  for (; modes < 64 && display_mode(L"\\\\.\\DISPLAY1", modes, listed); ++modes) {
+    sizes[modes] = listed[43] | listed[44] << 16;
+    if (!listed[43] || !listed[44] || listed[42] != 32 || listed[17] != 220)
+      ExitProcess(608);
+    for (DWORD i = 0; i < modes; ++i)
+      if (sizes[i] == sizes[modes])
+        ExitProcess(608);
+    current += listed[43] == devmode[43] && listed[44] == devmode[44];
+  }
+  if (!modes || modes == 64 || current != 1 || display_mode(0, modes, listed))
     ExitProcess(608);
   int (*display_mode_a)(const char *, DWORD, void *) =
       GetProcAddress(display_user, "EnumDisplaySettingsA");
@@ -545,8 +559,10 @@ void mainCRTStartup(void) {
   if (!display_mode_a(0, 0xffffffff, devmode_a) || devmode_a[9] != 156 ||
       devmode_a[26] != devmode[42] || devmode_a[27] != devmode[43] ||
       devmode_a[28] != devmode[44] || devmode_a[30] != devmode[46] ||
-      !display_mode_a("\\\\.\\display1", 0, devmode_a) || display_mode_a(0, 1, devmode_a) ||
-      display_mode_a("unknown", 0, devmode_a) || devmode_a[39] != 13579)
+      display_mode_a("unknown", 0, devmode_a) || devmode_a[39] != 13579 ||
+      !display_mode_a("\\\\.\\display1", modes - 1, devmode_a) ||
+      (devmode_a[27] | devmode_a[28] << 16) != sizes[modes - 1] ||
+      display_mode_a(0, modes, devmode_a))
     ExitProcess(633);
   HANDLE display_gdi = LoadLibraryA("gdi32.dll");
   HANDLE (*create_dib)(HANDLE, const DWORD *, DWORD, DWORD **, HANDLE, DWORD) =

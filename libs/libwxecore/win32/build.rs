@@ -115,6 +115,8 @@ pub fn build() {
         "ddraw",
         "dsound32",
         "dinput32",
+        "dxgi32",
+        "venus32",
         "gdiplus",
         "png",
         "icons",
@@ -152,6 +154,11 @@ pub fn build() {
         "xml_parser",
         "xml_dom",
         "strings",
+        "aligned",
+        "stdio",
+        "legacy_crt",
+        "legacy_kernel",
+        "system_info",
         "services",
         "registry",
         "ws2_32",
@@ -176,7 +183,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "apartment" | "once" | "strings" | "services" | "registry" | "msi" | "ws2_32"
+                        "com" | "apartment" | "once" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -248,6 +255,8 @@ pub fn build() {
                 "ddraw32.obj",
                 "dsound3232.obj",
                 "dinput3232.obj",
+                "dxgi3232.obj",
+                "venus3232.obj",
                 "gdiplus32.obj",
                 "png32.obj",
                 "icons32.obj",
@@ -415,6 +424,14 @@ pub fn build() {
                 "xml_parser32.obj",
                 "xml_dom32.obj",
                 "strings32.obj",
+                "aligned32.obj",
+                "stdio32.obj",
+                "legacy_crt32.obj",
+                "legacy_kernel32.obj",
+                "/export:_adjust_fdiv,DATA",
+                "system_info32.obj",
+                "/export:_setjmp3",
+                "/export:longjmp",
                 "services32.obj",
                 "registry32.obj",
                 "gate32.obj",
