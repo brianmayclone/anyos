@@ -5089,8 +5089,10 @@ fn run_javascript(
         }
     }
 
-    // Execute all scripts.
+    // Execute all scripts. The stages before load follow on the next tick.
+    wv.js_runtime().begin_loading();
     let changed = wv.execute_indexed_js(&scripts, limits, &slots);
+    wv.js_runtime().queue_window_load();
     apply_host_js_mutations(wv, base_url, cookies);
 
     // Print console output.

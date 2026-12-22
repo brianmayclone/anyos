@@ -369,6 +369,8 @@ pub(crate) struct PageLoadState {
     pub(crate) pending_stylesheet_count: usize,
     /// Number of ES module chunk fetches still outstanding.
     pub(crate) pending_module_count: usize,
+    /// Number of async script fetches still outstanding. They delay load.
+    pub(crate) pending_async_count: usize,
 }
 
 #[derive(Clone)]
@@ -423,6 +425,7 @@ impl PageLoadState {
             pending_script_count: 0,
             pending_stylesheet_count: 0,
             pending_module_count: 0,
+            pending_async_count: 0,
         }
     }
 
@@ -435,6 +438,7 @@ impl PageLoadState {
         self.pending_script_count = 0;
         self.pending_stylesheet_count = 0;
         self.pending_module_count = 0;
+        self.pending_async_count = 0;
     }
 
     pub(crate) fn begin_parse(&mut self) {
@@ -450,6 +454,7 @@ impl PageLoadState {
         self.pending_stylesheet_count = stylesheets;
         self.pending_script_count = scripts;
         self.pending_module_count = 0;
+        self.pending_async_count = 0;
     }
 
     pub(crate) fn on_stylesheets_added(&mut self, count: usize) {
@@ -488,6 +493,7 @@ impl PageLoadState {
         self.phase = PageLoadPhase::Interactive;
         self.pending_script_count = 0;
         self.pending_module_count = 0;
+        self.pending_async_count = 0;
     }
 
     pub(crate) fn mark_failed(&mut self) {
@@ -495,6 +501,7 @@ impl PageLoadState {
         self.pending_script_count = 0;
         self.pending_stylesheet_count = 0;
         self.pending_module_count = 0;
+        self.pending_async_count = 0;
     }
 
     pub(crate) fn generation_matches(&self, generation: u32) -> bool {
@@ -1059,6 +1066,7 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].pending_script_labels = labels;
     crate::devtools::sources_updated(tab_idx);
     st.tabs[tab_idx].load_state.begin_subresource_load(0, 0);
+    st.tabs[tab_idx].webview.js_runtime().begin_loading();
     crate::surf_log!(
         "[surf] local subresources ready: tab={} scripts_total={} inline_scripts={} external_scripts={} async_scripts={} gen={}",
         tab_idx,

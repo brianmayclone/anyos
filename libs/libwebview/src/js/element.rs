@@ -3180,7 +3180,10 @@ pub(super) fn dispatch_synthetic_event(
     };
     evt.set_property(String::from("target"), target.clone());
 
-    let path = live_event_path(vm, &target, node_id, evt.get_property("composed").to_boolean());
+    let mut path = live_event_path(vm, &target, node_id, evt.get_property("composed").to_boolean());
+    if evt.get_property("type").to_js_string() == "load" && path.len() > 1 {
+        path.retain(|entry| entry.key != usize::MAX);
+    }
     // Propagation flags are scoped to this event. A listener may dispatch
     // another event while the outer event is still being delivered.
     let saved = get_bridge(vm).map(|b| {

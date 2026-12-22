@@ -142,6 +142,10 @@ impl Queue {
         !self.pending.borrow().is_empty()
     }
 
+    pub(super) fn scripts_pending(&self) -> bool {
+        self.pending.borrow().iter().any(|(target, _)| matches!(target, Target::Script { .. }))
+    }
+
     pub(super) fn submit(&self, target: Target, request: Option<Prepared>) -> bool {
         if self.pending.borrow().len() >= MAX_PENDING {
             return false;

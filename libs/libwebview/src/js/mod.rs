@@ -28,7 +28,9 @@ mod storage;
 mod wrappers;
 use wrappers::Wrappers;
 mod transport;
+mod errors;
 mod images;
+mod ready;
 mod webapi;
 pub mod websocket;
 pub mod event_source;
@@ -1118,6 +1120,7 @@ fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_t
         }
         _ => {}
     }
+    errors::settle(vm, "listener");
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1695,6 +1698,8 @@ pub struct JsRuntime {
     parent_messages: Option<element::live_frame::messages::Outbox>,
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     pub event_listeners: Vec<EventListener>,
+    loading: bool,
+    document_ready_pending: bool,
     window_load_pending: bool,
     window_load_fired: bool,
     pub(super) video_events: alloc::collections::VecDeque<media::VideoUpdate>,
@@ -1976,6 +1981,8 @@ impl JsRuntime {
             parent_messages: None,
             parsed_docs: BTreeMap::new(),
             event_listeners: Vec::new(),
+            loading: false,
+            document_ready_pending: false,
             window_load_pending: false,
             window_load_fired: false,
             video_events: Default::default(),
@@ -2158,14 +2165,15 @@ impl JsRuntime {
                     .map(|a| a.value.as_str());
                 let has_async = attrs.iter().any(|a| a.name == "async");
                 let has_defer = attrs.iter().any(|a| a.name == "defer");
+                // Without src both attributes have no effect on a classic script.
                 let mode = if is_module {
                     // Module scripts are deferred by default and must execute
                     // through the module loader so imports, exports, and
                     // once-per-module evaluation semantics are preserved.
                     ScriptMode::Module
-                } else if has_async {
+                } else if has_async && src.is_some() {
                     ScriptMode::Async
-                } else if has_defer {
+                } else if has_defer && src.is_some() {
                     ScriptMode::Defer
                 } else {
                     ScriptMode::Blocking
@@ -2177,6 +2185,13 @@ impl JsRuntime {
                 entries.push((i, mode, src));
             }
         }
+        // Parser-blocking scripts run first, then the deferred ones, each
+        // group in document order. Async scripts depend on nobody.
+        entries.sort_by_key(|(_, mode, _)| match mode {
+            ScriptMode::Blocking => 0,
+            ScriptMode::Defer | ScriptMode::Module => 1,
+            ScriptMode::Async => 2,
+        });
         entries
     }
 
@@ -2414,6 +2429,9 @@ forced: self.forced_turn(),
                 }
                 _ => JsValue::Null,
             };
+            if let Some((_, mode, _)) = slot.and_then(|slot| nodes.get(slot)) {
+                ready::before_script(self.engine.vm(), mode);
+            }
             doc.set_property(String::from("currentScript"), current);
             let result = match (hook.take(), slot) {
                 (Some(callback), Some(index)) => self.engine.eval_debug(script, index as u32, callback),
@@ -2443,8 +2461,9 @@ forced: self.forced_turn(),
             // Check for unhandled exceptions.
             if self.engine.vm().last_exception.is_some() {
                 anyos_std::println!("[js] !! script #{} EXCEPTION", idx);
-                // Clear last_exception so next script can run fresh.
-                self.engine.vm().last_exception = None;
+                // The next script runs fresh, also after a failing handler.
+                self.engine.vm().steps = 0;
+                errors::settle(self.engine.vm(), "script");
             }
 
             // Print engine log messages from this script.
@@ -2598,6 +2617,8 @@ forced: self.forced_turn(),
         js_trace!("[js] setup native api: document make done");
         js_trace!("[js] setup native api: document global begin");
         vm.set_global("document", doc.clone());
+        self.install_stage();
+        let vm = self.engine.vm();
         js_trace!("[js] setup native api: document global done");
 
         // Extract origin (scheme + "://" + host) for localStorage key isolation.
@@ -3013,16 +3034,7 @@ forced: self.forced_turn(),
 
         let hooks = unsafe { HookScope::enter(core::ptr::addr_of_mut!(bridge)) };
         let result = action(&mut self.engine);
-        if let Some(exc) = self.engine.vm().last_exception.take() {
-            self.console
-                .push(alloc::format!("[exception] {}", js_exception_summary(&exc)));
-        }
-        if let Some(exc) = self.engine.vm().pending_exception.take() {
-            self.console.push(alloc::format!(
-                "[pending exception] {}",
-                js_exception_summary(&exc)
-            ));
-        }
+        errors::settle(self.engine.vm(), "exception");
         drop(hooks);
 
         self.collect_engine_console();
@@ -3078,6 +3090,8 @@ forced: self.forced_turn(),
         self.parent_messages = None;
         self.parsed_docs.clear();
         self.event_listeners.clear();
+        self.loading = false;
+        self.document_ready_pending = false;
         self.window_load_pending = false;
         self.window_load_fired = false;
         self.video_events.clear();
@@ -3784,6 +3798,8 @@ forced: self.forced_turn(),
         // ancestor during both capture and bubbling.
         let listeners: Vec<_> = self.event_listeners.iter()
             .filter(|listener| listener.on_path(&path, event_name))
+            // The load of an element never visits the window.
+            .filter(|listener| event_name != "load" || listener.node_id != usize::MAX)
             .collect();
         let dismiss = if event_name == "keydown" && matches!(data, EventData::Keyboard { key_code: 27, .. }) {
             dom.active_modal()
@@ -4001,32 +4017,6 @@ forced: self.forced_turn(),
         false
     }
 
-    /// Called by the host after the document's script queue finishes.
-    /// The actual property handler must execute on the JS worker.
-    pub fn queue_window_load(&mut self) {
-        if !self.window_load_fired {
-            self.window_load_pending = true;
-        }
-    }
-
-    fn fire_window_load(&mut self, dom: &Dom) {
-        self.window_load_pending = false;
-        self.window_load_fired = true;
-        self.run_with_dom(dom, |engine| {
-            let vm = engine.vm();
-            let window = vm.get_global("window");
-            let handler = window.get_property("onload");
-            if matches!(handler, JsValue::Function(_)) {
-                let document = vm.get_global("document");
-                let evt = build_event_object(vm, "load", &EventData::None, document, false, false);
-                evt.set_property(String::from("currentTarget"), window.clone());
-                evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
-                call_event_listener(vm, &handler, &evt, &window);
-            }
-            JsValue::Undefined
-        });
-    }
-
     // Update retained element references after layout actually scrolled.
     // Mutating existing data values avoids invoking the JS setter hook and
     // feeding the movement back to the renderer as another request.
@@ -4056,7 +4046,7 @@ forced: self.forced_turn(),
     pub fn has_pending_js_work(&self) -> bool {
         self.intersections.borrow().dirty || self.xhr_queue().is_some_and(|queue| queue.pending())
             || !self.scroll_events.is_empty()
-            || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
+            || self.document_ready_pending || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
@@ -4287,8 +4277,7 @@ forced: self.forced_turn(),
             self.run_with_dom(dom, |engine| intersection::sample(engine.vm(), viewport, time));
             fired += 1;
         }
-        if self.window_load_pending && fired < event_budget {
-            self.fire_window_load(dom);
+        while fired < event_budget && self.deliver_stage(dom) {
             fired += 1;
         }
         if self.timers.is_empty() {
@@ -4453,11 +4442,7 @@ forced: self.forced_turn(),
 
                 // Report uncaught callback errors before the next timer resets
                 // the execution stack. Do not lose errors on the guest worker.
-                let vm = self.engine.vm();
-                let error = vm.last_exception.take().or(vm.pending_exception.take());
-                if let Some(exc) = error {
-                    self.push_console_line(alloc::format!("[timer {}] {}", t.id, js_exception_summary(&exc)));
-                }
+                errors::settle(self.engine.vm(), &alloc::format!("timer {}", t.id));
                 self.engine.vm().frames.clear();
                 self.engine.vm().stack.clear();
 
@@ -7859,7 +7844,7 @@ mod tests {
             "https://example.test/a/page",
             &[String::from("window.activeScript = document.currentScript; window.absSrc = document.currentScript.src; window.same = document.currentScript === document.querySelector('#second');"),
               String::from("window.isModule = document.currentScript === null")],
-            super::ScriptExecutionLimits::default(), &[Some(1), Some(2)]);
+            super::ScriptExecutionLimits::default(), &[Some(2), Some(1)]);
         let window = runtime.engine.vm().get_global("window");
         assert_eq!(window.get_property("absSrc").to_js_string(), "https://example.test/second.js");
         assert!(window.get_property("same").to_boolean());

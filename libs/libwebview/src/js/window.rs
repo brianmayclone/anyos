@@ -1157,9 +1157,7 @@ pub(super) fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // Third argument: boolean or EventListenerOptions { capture: bool }.
     let (capture, once) = super::listener_options(vm, args);
 
-    // For load/DOMContentLoaded, fire immediately.
-    if event == "load" || event == "DOMContentLoaded" {
-        super::call_ready_listener(vm, &callback, &event, true, capture);
+    if super::ready::run_now(vm, &callback, &event, true, capture) {
         return JsValue::Undefined;
     }
 

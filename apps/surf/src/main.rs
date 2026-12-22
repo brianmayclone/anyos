@@ -1598,10 +1598,15 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
     }
     if st.config.js_enabled
         && !st.tabs[tab_index].pending_scripts.is_empty()
-        && !tab_has_pending_script_kind(tab_index, true)
         && st.tabs[tab_index].load_state.ready_for_script_execution()
     {
-        st.tabs[tab_index].webview.js_runtime().queue_window_load();
+        let complete = !tab_has_pending_script_kind(tab_index, true)
+            && st.tabs[tab_index].load_state.pending_async_count == 0;
+        let runtime = st.tabs[tab_index].webview.js_runtime();
+        runtime.queue_document_ready();
+        if complete {
+            runtime.queue_window_load();
+        }
         schedule_js_runtime_timer();
     }
     schedule_script_pump_for_tab(tab_index);
@@ -2737,6 +2742,8 @@ fn handle_nav_done(
         st.tabs[tab_idx]
             .load_state
             .begin_subresource_load(pending_stylesheet_count, ext_count);
+        st.tabs[tab_idx].load_state.pending_async_count = async_count;
+        st.tabs[tab_idx].webview.js_runtime().begin_loading();
         crate::surf_log!(
             "[surf] subresources queued: tab={} stylesheets={} scripts_total={} inline_scripts={} external_blocking_or_defer={} async_scripts={}",
             tab_idx,
@@ -3462,6 +3469,9 @@ fn handle_script_done(
         .unwrap_or(libwebview::js::ScriptMode::Blocking);
     if !matches!(mode, libwebview::js::ScriptMode::Async) {
         st.tabs[tab_index].load_state.on_script_finished();
+    } else {
+        let count = &mut st.tabs[tab_index].load_state.pending_async_count;
+        *count = count.saturating_sub(1);
     }
 
     crate::surf_log!(
