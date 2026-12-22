@@ -50,7 +50,7 @@ int WIN(SaveDC, 4) SaveDC(u32 dc) {
     }
     enter_dc();
     d->saved[d->depth++] = (SavedDC){d->font, d->brush, d->pen, d->bitmap, d->text,
-                                    d->background, d->dc_brush, d->dc_pen, d->opaque};
+                                    d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch};
     leave_dc();
     return d->depth;
 }
@@ -74,6 +74,7 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     d->dc_brush = s.dc_brush;
     d->dc_pen = s.dc_pen;
     d->opaque = s.opaque;
+    d->stretch = s.stretch;
     discard_levels(d, index);
     leave_dc();
     return 1;
@@ -102,7 +103,8 @@ u32 WIN(CreateCompatibleBitmap, 12) CreateCompatibleBitmap(u32 dc, int w, int h)
 
 int WIN(DeleteDC, 4) DeleteDC(u32 handle) {
     Context *d = context(handle);
-    if (!d || !select_bitmap(d, DEFAULT_BITMAP)) return 0;
+    if (!d || (!d->display && !select_bitmap(d, DEFAULT_BITMAP))) return 0;
+    if (d->display) flush_window(d->surface);
     enter_dc();
     discard_levels(d, 0);
     *d = (Context){0};
@@ -125,6 +127,7 @@ void wxe_release_thread_dcs(void) {
     }
     leave_dc();
     while (n) DeleteDC(handles[--n]);
+    discard_canvas(0);
 }
 
 u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
@@ -162,7 +165,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         const u32 *in = from + (sy + row_index) * sw + (sx + l);
         __builtin_memmove(out, in, (r - l) * sizeof(*out));
     }
-    if (!d->local_pixels) wxe_dc_dirty();
+    if (!d->local_pixels) wxe_dc_dirty(dst);
     return 1;
 }
 

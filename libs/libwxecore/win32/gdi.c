@@ -43,12 +43,12 @@ enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000, DEFAULT_BITMAP = STOCK + 20 };
 // Save drawing attributes and selections, never the surface or paint lifetime.
 typedef struct {
     u32 font, brush, pen, bitmap, text, background, dc_brush, dc_pen;
-    int opaque;
+    int opaque, stretch;
 } SavedDC;
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
-    int opaque, painting;
+    int opaque, painting, stretch, display;
     u32 *local_pixels;
     u32 bitmap, stock_pixel;
     u32 width, height;
@@ -92,7 +92,7 @@ static u32 allocate_dc(u32 owner, u32 surface) {
                                 .pen = STOCK + 7,
                                 .background = 0xffffff,
                                 .dc_brush = 0xffffff,
-                                .opaque = 2};
+                                .opaque = 2, .stretch = 1};
         leave_dc();
         return handle;
     }
@@ -108,6 +108,8 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
     }
     return allocate_dc(owner, surface);
 }
+static void discard_canvas(u32 window);
+static int flush_window(u32 window);
 #include "blit32.h"
 
 // Owner drawing has local coordinates and independent clipping. Retain the
@@ -124,11 +126,11 @@ u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height) {
 }
 int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
     Context *d = context(handle);
-    if (!d || d->bitmap || d->owner != owner || d->painting) {
+    if (!d || d->bitmap || d->display || d->owner != owner || d->painting) {
         SetLastError(6);
         return 0;
     }
-    int ok = d->local_pixels || GdiFlush();
+    int ok = d->local_pixels || flush_window(d->surface);
     enter_dc();
     *d = (Context){0};
     leave_dc();
@@ -596,23 +598,34 @@ u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
 // ordinary GDI and GDI+. Only the checked DIB service sees the final frame.
 void *malloc(size_t);
 void free(void *);
-typedef struct {
+typedef struct Canvas {
+    struct Canvas *next;
     u32 window, width, height, *pixels;
     int dirty;
 } Canvas;
-// The UI thread owns one native top-level. Its private TEB storage follows
-// the thread exit flag (0x814) and precedes the TLS generations (0x900).
-_Static_assert(0x818 + sizeof(Canvas) <= 0x900, "TEB canvas storage");
-#define canvas (*(Canvas *)PTR(teb() + 0x818))
+// Per-thread retained surfaces. Only the head lives in the TEB, after
+// the exit flag (0x814) and before the TLS generations (0x900).
+#define canvas_head (*(Canvas **)PTR(teb() + 0x818))
+static Canvas *find_canvas(u32 window) {
+    for (Canvas *c = canvas_head; c; c = c->next)
+        if (c->window == window) return c;
+    return NULL;
+}
 static void discard_canvas(u32 window) {
-    if (canvas.pixels && canvas.window == window) {
-        free(canvas.pixels);
-        __builtin_memset(&canvas, 0, sizeof(canvas));
+    Canvas **link = &canvas_head;
+    while (*link) {
+        Canvas *c = *link;
+        if (!window || c->window == window) {
+            *link = c->next;
+            free(c);
+        } else {
+            link = &c->next;
+        }
     }
 }
 void wxe_dc_resized(u32 window, u32 w, u32 h) {
-    if (canvas.width != w || canvas.height != h)
-        discard_canvas(window);
+    Canvas *c = find_canvas(window);
+    if (c && (c->width != w || c->height != h)) discard_canvas(window);
 }
 u32 wxe_class_background(u32 window);
 static u32 canvas_background(Context *d) {
@@ -636,50 +649,73 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
         *height = d->height;
         return d->local_pixels;
     }
-    if (!canvas.pixels) {
+    Canvas *c = find_canvas(d->surface);
+    if (!c) {
         u32 rect[4];
         if (!wxe_call(0x11d, d->surface, U(rect), 0, 0))
             return NULL;
         u32 w = rect[2], h = rect[3];
         if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216)
             return NULL;
-        u32 *pixels = malloc(4 * w * h);
-        if (!pixels) {
+        c = malloc(sizeof *c + 4 * w * h);
+        if (!c) {
             SetLastError(8);
             return NULL;
         }
+        u32 *pixels = (u32 *)(c + 1);
         // Never publish uninitialized PE heap memory to the window host.
         u32 background = canvas_background(d);
         for (u32 i = 0; i < w * h; i++)
             pixels[i] = background;
-        canvas.pixels = pixels;
-        canvas.width = w;
-        canvas.height = h;
-        canvas.window = d->surface;
+        c->next = canvas_head;
+        c->dirty = 0;
+        c->pixels = pixels;
+        c->width = w;
+        c->height = h;
+        c->window = d->surface;
+        canvas_head = c;
     }
-    if (d->surface != canvas.window)
+    if (d->surface != c->window)
         return NULL;
-    *width = canvas.width;
-    *height = canvas.height;
-    return canvas.pixels;
+    *width = c->width;
+    *height = c->height;
+    return c->pixels;
 }
 int wxe_dc_valid(u32 handle, const u32 *bits, u32 width, u32 height) {
     Context *d = context(handle);
     if (d && d->local_pixels)
         return bits == d->local_pixels && width == d->width && height == d->height;
-    return d && bits && bits == canvas.pixels && canvas.window == d->surface &&
-           width == canvas.width && height == canvas.height;
+    Canvas *c = d ? find_canvas(d->surface) : NULL;
+    return c && bits && bits == c->pixels && c->window == d->surface &&
+           width == c->width && height == c->height;
 }
-void wxe_dc_dirty(void) { if (canvas.pixels) canvas.dirty = 1; }
-int WIN(GdiFlush, 0) GdiFlush(void) {
-    if (!canvas.dirty)
+void wxe_dc_dirty(u32 dc) {
+    Context *d = context(dc);
+    Canvas *c = d && !d->local_pixels ? find_canvas(d->surface) : NULL;
+    if (c) c->dirty = 1;
+}
+static int flush_canvas(Canvas *c) {
+    if (!c->dirty)
         return 1;
-    u32 w = canvas.width, h = canvas.height;
+    u32 w = c->width, h = c->height;
     u32 info[10] = {40, w, 0u - h, 0x00200001};
-    if (wxe_call12(0x115, canvas.window, 0, 0, w, h, 0, 0, 0, h, U(canvas.pixels), U(info), 0) != h)
+    if (c->window >= 0x40000000) {
+        if (!wxe_call(0x160, c->window, w, h, U(c->pixels))) return 0;
+    } else if (wxe_call12(0x115, c->window, 0, 0, w, h, 0, 0, 0, h, U(c->pixels), U(info), 0) != h)
         return 0;
-    canvas.dirty = 0;
+    c->dirty = 0;
     return 1;
+}
+
+static int flush_window(u32 window) {
+    Canvas *c = find_canvas(window);
+    return !c || flush_canvas(c);
+}
+int WIN(GdiFlush, 0) GdiFlush(void) {
+    int ok = 1;
+    for (Canvas *c = canvas_head; c; c = c->next)
+        ok &= flush_canvas(c);
+    return ok;
 }
 
 typedef struct {
@@ -857,7 +893,7 @@ int WIN(FillRect, 12) FillRect(u32 dc, const Rect *rect, u32 handle) {
         return 0;
     Image im = {pixels, w, h, 0};
     fill(&im, rect->left, rect->top, rect->right, rect->bottom, opaque_color(color));
-    if (!d->local_pixels) wxe_dc_dirty();
+    if (!d->local_pixels) wxe_dc_dirty(dc);
     return 1;
 }
 
@@ -895,7 +931,7 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
         }
         raster_rectangle(&im, image_bounds(&im), l, t, r, b, !br[0], interior, p->style, width, outline, 13);
     }
-    if (!d->local_pixels) wxe_dc_dirty();
+    if (!d->local_pixels) wxe_dc_dirty(dc);
     return 1;
 }
 
@@ -961,7 +997,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
                            opaque_color(d->text), opaque_color(d->background), d->opaque == 2,
                            (Rect){0, 0, width, height});
     if (pixels && result && !d->local_pixels)
-        wxe_dc_dirty();
+        wxe_dc_dirty(dc);
     return result;
 }
 
@@ -1022,3 +1058,69 @@ int WIN(TextOutA, 20) TextOutA(u32 dc, int x, int y, const char *s, int n) {
 
 #define DRAW_EX int WIN(DrawTextExW, 24)
 #include "../gdi_draw_ex.h"
+
+static u32 display_dc(const void *name, int wide) {
+    const char expected[] = "DISPLAY";
+    if (!name) return 0;
+    for (unsigned i = 0; i < sizeof expected; ++i) {
+        u32 c = wide ? ((const u16 *)name)[i] : ((const u8 *)name)[i];
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        if (c != (u32)expected[i]) return 0;
+    }
+    u32 handle = GetDC(0);
+    if (handle) context(handle)->display = 1;
+    return handle;
+}
+
+u32 WIN(CreateDCA, 16) CreateDCA(const char *driver, const char *device, const char *output, const void *mode) {
+    return device || output || mode ? 0 : display_dc(driver, 0);
+}
+
+u32 WIN(CreateDCW, 16) CreateDCW(const u16 *driver, const u16 *device, const u16 *output, const void *mode) {
+    return device || output || mode ? 0 : display_dc(driver, 1);
+}
+
+int WIN(GetStretchBltMode, 4) GetStretchBltMode(u32 dc) {
+    Context *d = context(dc);
+    return d ? d->stretch : 0;
+}
+
+int WIN(SetStretchBltMode, 8) SetStretchBltMode(u32 dc, int mode) {
+    Context *d = context(dc);
+    if (!d || mode < 1 || mode > 4) return 0;
+    int old = d->stretch;
+    d->stretch = mode;
+    return old;
+}
+
+// RGB SRCCOPY uses point sampling with clipping in destination coordinates.
+int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
+                                 int sx, int sy, int sw, int sh, u32 op) {
+    if (w == sw && h == sh) return BitBlt(dst, x, y, w, h, src, sx, sy, op);
+    if (op != 0xcc0020 || w <= 0 || h <= 0 || sw <= 0 || sh <= 0 ||
+        !limited(x) || !limited(y) || !limited(sx) || !limited(sy) ||
+        !limited(w) || !limited(h) || !limited(sw) || !limited(sh)) return 0;
+    int dw, dh, iw, ih;
+    u32 *to = wxe_dc_pixels(dst, &dw, &dh);
+    u32 *from = wxe_dc_pixels(src, &iw, &ih);
+    if (!to || !from) return 0;
+    u32 *snapshot = NULL;
+    if (from == to) {
+        snapshot = malloc(iw * ih * 4);
+        if (!snapshot) return 0;
+        __builtin_memcpy(snapshot, from, iw * ih * 4);
+        from = snapshot;
+    }
+    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j) {
+        int row = sy + (int)((u32)j * sh / h);
+        if ((u32)row >= (u32)ih) continue;
+        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+            int col = sx + (int)((u32)i * sw / w);
+            if ((u32)col < (u32)iw)
+                to[(j + y) * dw + i + x] = from[row * iw + col];
+        }
+    }
+    if (snapshot) free(snapshot);
+    wxe_dc_dirty(dst);
+    return 1;
+}

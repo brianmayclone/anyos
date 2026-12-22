@@ -708,11 +708,7 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
     if (!w || !h || x >= dst->width || y >= dst->height || x <= -w || y <= -h)
         return OK;
     if (g->dc)
-#ifdef _M_IX86
-        wxe_dc_dirty();
-#else
         wxe_dc_dirty(g->dc);
-#endif
     for (int j = y < 0 ? -y : 0; j < h && y + j < dst->height; j++) {
         for (int i = x < 0 ? -x : 0; i < w && x + i < dst->width; i++) {
             u32 *out = pixel(dst, x + i, y + j);
