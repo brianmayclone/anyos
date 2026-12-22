@@ -755,18 +755,26 @@ fn setup_gop(gop_handle: Handle, intel: bool) -> (u64, u32, u32, u32, u8, Frameb
     let mut gop =
         boot::open_protocol_exclusive::<GraphicsOutput>(gop_handle).expect("Failed to open GOP");
 
-    let best = gop.modes().filter_map(|m| {
+    let modes = gop.modes().filter_map(|m| {
         let info = m.info();
         if !matches!(info.pixel_format(), PixelFormat::Bgr | PixelFormat::Rgb) {
             return None;
         }
-        let rank = mode::rank(intel, native, info.resolution(), info.stride())?;
-        Some((rank, m))
-    }).max_by_key(|(rank, _)| *rank);
-    if let Some((_, mode)) = best {
-        if gop.set_mode(&mode).is_err() {
-            serial_print("[UEFI] GOP rejected mode, retaining firmware output\n");
+        Some((info.resolution(), info.stride(), m))
+    });
+    for candidate in mode::candidates(intel, native, modes).into_iter().flatten() {
+        let current = gop.current_mode_info();
+        let requested = candidate.info();
+        if current.resolution() == requested.resolution()
+            && current.stride() == requested.stride()
+            && current.pixel_format() == requested.pixel_format()
+        {
+            break;
         }
+        if gop.set_mode(&candidate).is_ok() {
+            break;
+        }
+        serial_print("[UEFI] GOP rejected advertised mode\n");
     }
 
     let mode_info = gop.current_mode_info();

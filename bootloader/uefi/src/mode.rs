@@ -28,6 +28,38 @@ pub fn rank(
     (preferred || (w <= 1920 && h <= 1080)).then_some((preferred, w * h))
 }
 
+/// Keep one advertised native timing, one bounded alternative and the
+/// compatibility mode. Some firmware advertises modes it cannot set.
+/// Store actual GOP mode descriptors, never synthesize a mode number.
+pub fn candidates<M>(
+    intel: bool,
+    native: Option<(usize, usize)>,
+    modes: impl Iterator<Item = ((usize, usize), usize, M)>,
+) -> [Option<M>; 3] {
+    let mut preferred = None;
+    let mut fallback = None;
+    let mut compat = None;
+    let mut best = 0;
+    for (size, stride, mode) in modes {
+        let Some((exact, area)) = rank(intel, native, size, stride) else {
+            continue;
+        };
+        if exact {
+            preferred = Some(mode);
+        } else if size == (1024, 768) {
+            compat = Some(mode);
+        } else if area >= best {
+            fallback = Some(mode);
+            best = area;
+        }
+    }
+    if compat.is_some() && best < 1024 * 768 {
+        [preferred, compat, fallback]
+    } else {
+        [preferred, fallback, compat]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,5 +91,22 @@ mod tests {
         assert_eq!(pick(false), (1024, 768));
         assert!(rank(true, None, (1920, 1080), usize::MAX).is_none());
         assert!(rank(true, None, (1920, 1080), 1024).is_none());
+    }
+
+    #[test]
+    fn rejected_panel_mode_can_fall_back_without_repeating_the_request() {
+        let modes = [
+            ((1024, 768), 1024, 0),
+            ((3840, 2160), 4096, 1),
+            ((1920, 1080), 1920, 2),
+            ((1280, 720), 1280, 3),
+            ((3840, 2160), 1024, 4),
+        ];
+        let panel = Some((3840, 2160));
+        let list = candidates(true, panel, modes.into_iter());
+        assert_eq!(list, [Some(1), Some(2), Some(0)]);
+        assert_eq!(candidates(false, panel, modes.into_iter()), [None, Some(0), None]);
+        assert_eq!(candidates(true, None, modes.into_iter()), [None, Some(2), Some(0)]);
+        assert_eq!(candidates(true, Some((1920, 1080)), modes.into_iter()), [Some(2), Some(3), Some(0)]);
     }
 }
