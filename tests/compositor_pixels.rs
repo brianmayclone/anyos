@@ -464,6 +464,41 @@ fn shadow_continues_through_transparent_corners_without_darkening_the_interior()
     }
 }
 
+/// The bright background must not shine through between a card and its shadow.
+#[test]
+fn card_corners_have_no_bright_rim() {
+    use compositor::corners::{bottom, radius, solid, top};
+    let (fb, mut c) = scene();
+    c.layers[0].pixels.fill(0xffffffff);
+    let id = paint(&mut c, 30, 20, 64, 54, 0xff000000, true, 0);
+    let r = radius();
+    let layer = c.get_layer_mut(id).unwrap();
+    let all = Rect::new(0, 0, 64, 54);
+    bottom(&mut layer.pixels, 64, 54, r, all);
+    top(&mut layer.pixels, 64, 54, r, all);
+    let coverage: Vec<u32> = layer.pixels.iter().map(|p| p >> 24).collect();
+    c.focused_layer_id = Some(id);
+    c.damage_all();
+    assert_frame(&fb, &mut c);
+    let mut edges = 0;
+    for y in 0..54 {
+        for x in (0..r as usize).chain(64 - r as usize..64) {
+            let alpha = coverage[y * 64 + x];
+            if alpha > 0 && alpha < 255 {
+                edges += 1;
+                let plain = 255 - alpha;
+                let seen = c.back_buffer[(y + 20) * WIDTH as usize + x + 30] & 255;
+                assert!(seen < plain, "no shadow below ({x},{y})");
+            }
+        }
+    }
+    assert!(edges > 20);
+    // Glass keeps its cutout.
+    let mut row = [0x80ff_ffff; 40];
+    row[0] = 0x20ff_ffff;
+    assert_eq!(solid(&row, (0, 40), 10), (0, 40));
+}
+
 #[test]
 fn borderless_corners_keep_the_unblurred_shadow_across_damage() {
     fn frame(radius: u32) -> Vec<u32> {

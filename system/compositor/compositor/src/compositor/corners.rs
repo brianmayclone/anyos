@@ -21,6 +21,22 @@ fn mask(pixel: u32, x: u32, y: u32, r: u32) -> u32 {
     }
 }
 
+/// Leave out partly covered pixels at both ends of `span`, at most `radius`.
+pub(crate) fn solid(row: &[u32], span: (u32, u32), radius: u32) -> (u32, u32) {
+    let full = |x: u32| row[x as usize] >> 24 == 255;
+    let (mut left, mut right) = span;
+    if right - left <= 2 * radius || !full((left + right) / 2) {
+        return span;
+    }
+    while left < span.0 + radius && !full(left) {
+        left += 1;
+    }
+    while right > span.1 - radius && !full(right - 1) {
+        right -= 1;
+    }
+    (left, right)
+}
+
 /// Replace the row, including transparent pixels left by previous frames.
 pub(crate) fn title_row(row: &mut [u32], y: u32, radius: u32, color: u32) {
     row.fill(color);

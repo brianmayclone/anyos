@@ -189,6 +189,19 @@ impl Layer {
         saved
     }
 
+    /// The shadow continues below the partly covered pixels of a round corner.
+    /// Without it the background shines through as a bright rim. Rows with a
+    /// translucent middle are glass and keep their cutout.
+    fn solid_span(&self, row: u32, span: (u32, u32)) -> (u32, u32) {
+        let start = (row * self.width) as usize;
+        match self.pixel_slice().get(start..start + self.width as usize) {
+            Some(pixels) if !self.is_vram && !self.opaque => {
+                super::corners::solid(pixels, span, super::corners::radius())
+            }
+            _ => span,
+        }
+    }
+
     /// The window can only occlude the shadow within its visible silhouette.
     #[inline]
     pub(crate) fn shadow_span(&self, row: u32) -> (u32, u32) {
@@ -196,7 +209,7 @@ impl Layer {
             // An empty row has no contour to follow. Preserve the cutout
             // of deliberately transparent rectangular windows.
             let span = self.surface_span(row);
-            return if span.0 == span.1 { (0, self.width) } else { span };
+            return if span.0 == span.1 { (0, self.width) } else { self.solid_span(row, span) };
         }
         let r = super::corners::radius().min(self.width / 2).min(self.height / 2);
         let y = row.min(self.height - 1 - row);
