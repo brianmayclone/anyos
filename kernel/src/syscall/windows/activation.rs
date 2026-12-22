@@ -42,6 +42,7 @@ impl Peer {
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Published,
+    Offered,
     Claimed,
     Requested,
     Creating,
@@ -53,6 +54,7 @@ enum Key {
     Factory([u8; 16]),
     Item(Vec<u8>),
     Lookup(u32),
+    Reverse { parent: u32, call: u64 },
 }
 
 struct Slot {
@@ -62,6 +64,7 @@ struct Slot {
     client: Option<Peer>,
     phase: Phase,
     exchange: Exchange,
+    call: u64,
 }
 impl Slot {
     fn no_owner_reference(&self) -> bool {
@@ -110,6 +113,7 @@ impl Broker {
         self.slots.push(Slot {
             key,
             exchange: Exchange::Idle,
+            call: 0,
             ticket: self.seq,
             server: p,
             client,
@@ -173,20 +177,21 @@ impl Broker {
         }
         self.insert(s.server, Key::Lookup(s.ticket), Some(p))
     }
-    fn channel(&mut self, p: Peer, op: u32, ticket: u32) -> Result<&mut Exchange, u32> {
+    fn channel(&mut self, p: Peer, op: u32, ticket: u32) -> Result<&mut Slot, u32> {
         self.slots
             .iter_mut()
             .find(|s| {
                 s.ticket == ticket
-                    && matches!(s.key, Key::Lookup(_) | Key::Class(_))
-                    && s.phase == Phase::Ready(0)
+                    && matches!(s.key, Key::Lookup(_) | Key::Class(_) | Key::Reverse { .. })
+                    // An owner pumping its STA before acceptance sees an
+                    // idle offer, never a disconnected callback channel.
+                    && (s.phase == Phase::Ready(0) || (op == 14 && s.phase == Phase::Offered))
                     && match op {
                         13 | 16 => s.client == Some(p),
                         14 | 15 => s.server == p,
                         _ => false,
                     }
             })
-            .map(|s| &mut s.exchange)
             .ok_or(OFFLINE)
     }
 
@@ -200,8 +205,14 @@ impl Broker {
         let Ok(channel) = self.channel(p, op, ticket) else {
             return OFFLINE;
         };
-        *channel = match (op, &*channel) {
-            (13, Exchange::Idle) => Exchange::Queued(packet),
+        channel.exchange = match (op, &channel.exchange) {
+            (13, Exchange::Idle) => {
+                let Some(next) = channel.call.checked_add(1) else {
+                    return BUSY;
+                };
+                channel.call = next;
+                Exchange::Queued(packet)
+            }
             (15, Exchange::Processing) => Exchange::Replied(packet),
             _ => return 0x80010001, // RPC_E_CALL_REJECTED
         };
@@ -211,7 +222,7 @@ impl Broker {
     // Pin the packet across a fallible copyout. Failed reads leave the
     // packet available to retry. Never touch userspace under the BUS lock.
     fn peek(&mut self, p: Peer, op: u32, ticket: u32, capacity: usize) -> Result<Arc<[u8]>, u32> {
-        match (op, self.channel(p, op, ticket)?) {
+        match (op, &self.channel(p, op, ticket)?.exchange) {
             (14, Exchange::Queued(packet)) | (16, Exchange::Replied(packet)) => {
                 if packet.len() - 4 > capacity {
                     Err(TOO_SMALL)
@@ -227,7 +238,7 @@ impl Broker {
         let Ok(channel) = self.channel(p, op, ticket) else {
             return OFFLINE;
         };
-        *channel = match (op, &*channel) {
+        channel.exchange = match (op, &channel.exchange) {
             (14, Exchange::Queued(current)) if Arc::ptr_eq(current, packet) => Exchange::Processing,
             (16, Exchange::Replied(current)) if Arc::ptr_eq(current, packet) => Exchange::Idle,
             _ => return OFFLINE,
@@ -240,14 +251,75 @@ impl Broker {
         // a method already dispatched to its server, without consuming data.
         if op == 17 {
             return match self.channel(p, 16, ticket) {
-                Ok(Exchange::Processing | Exchange::Replied(_)) => 0,
-                Ok(Exchange::Queued(_)) => PENDING,
+                Ok(s) if matches!(s.exchange, Exchange::Processing | Exchange::Replied(_)) => 0,
+                Ok(s) if matches!(s.exchange, Exchange::Queued(_)) => PENDING,
                 _ => OFFLINE,
             };
         }
         let Some(i) = self.slots.iter().position(|s| s.ticket == ticket) else {
             return OFFLINE;
         };
+        if op == 20 && hr == 0 {
+            // Reserve a callback for exactly the next request, even on a
+            // reusable channel. The exporting STA becomes the new server.
+            let Ok(parent) = self.channel(p, 13, ticket) else {
+                return OFFLINE;
+            };
+            if !matches!(parent.exchange, Exchange::Idle) {
+                return OFFLINE;
+            }
+            let Some(call) = parent.call.checked_add(1) else {
+                return BUSY;
+            };
+            let remote = parent.server;
+            let export = self.insert(
+                p,
+                Key::Reverse {
+                    parent: ticket,
+                    call,
+                },
+                Some(remote),
+            );
+            if export != BUSY {
+                self.slots.last_mut().unwrap().phase = Phase::Offered;
+            }
+            return export;
+        }
+        let slot = &self.slots[i];
+        if let Key::Reverse { parent, call } = slot.key {
+            if op == 21 && hr == parent && slot.client == Some(p) && slot.phase == Phase::Offered {
+                // Check and accept under the same lock as parent reply,
+                // cancellation, process teardown and owner-side discard.
+                if !self.slots.iter().any(|s| {
+                    s.ticket == parent
+                        && s.call == call
+                        && s.server == p
+                        && s.client == Some(slot.server)
+                        && s.phase == Phase::Ready(0)
+                        && matches!(s.exchange, Exchange::Processing)
+                }) {
+                    return OFFLINE;
+                }
+                self.slots[i].phase = Phase::Ready(0);
+                return 0;
+            }
+            if op == 22 && hr == 0 && slot.server == p {
+                if slot.phase == Phase::Ready(0) {
+                    return 1;
+                }
+                self.slots.swap_remove(i);
+                return 0;
+            }
+            if op == 3 && slot.server == p && slot.phase == Phase::Offered {
+                return 0;
+            }
+            // Only the designated callback STA can release the proxy.
+            if (slot.phase == Phase::Offered && !(op == 5 && slot.server == p))
+                || (slot.server != p && slot.client != Some(p))
+            {
+                return OFFLINE;
+            }
+        }
         if matches!(self.slots[i].key, Key::Item(_) | Key::Factory(_)) {
             if self.slots[i].server != p {
                 return OFFLINE;
@@ -404,6 +476,9 @@ pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
             BUS.lock().request(p, cls)
         };
     }
+    if matches!(op, 20..=22) && arg > u32::MAX as u64 {
+        return OFFLINE;
+    }
     BUS.lock().command(p, op, arg as u32, hr)
 }
 
@@ -509,6 +584,31 @@ mod tests {
         assert_eq!(b.command(CLIENT, 7, k, 0), 0);
         assert_eq!(b.send(CLIENT, 13, k, packet()), OFFLINE);
     }
+    #[test]
+    fn callback_requires_successful_class_activation_and_survives_reply() {
+        let mut b = Broker::new();
+        let k = b.publish(SERVER, CLASS);
+        assert_eq!(b.request(CLIENT, CLASS), k);
+        assert_eq!(b.command(CLIENT, 20, k, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 8, k, 0), 0);
+        assert_eq!(b.command(SERVER, 3, k, 0), 1);
+        assert_eq!(b.command(CLIENT, 20, k, 0), OFFLINE);
+        assert_eq!(b.command(SERVER, 4, k, 0), 0);
+        let cb = b.command(CLIENT, 20, k, 0);
+        let packet = || Arc::from([1u8, 0, 0, 0, 42]);
+        assert_eq!(b.send(CLIENT, 13, k, packet()), 0);
+        let msg = b.peek(SERVER, 14, k, 1).unwrap();
+        assert_eq!(b.consume(SERVER, 14, k, &msg), 0);
+        assert_eq!(b.command(SERVER, 21, cb, k), 0);
+        assert_eq!(b.send(SERVER, 15, k, packet()), 0);
+        let reply = b.peek(CLIENT, 16, k, 1).unwrap();
+        assert_eq!(b.consume(CLIENT, 16, k, &reply), 0);
+        assert_eq!(b.command(CLIENT, 22, cb, 0), 1);
+        assert_eq!(b.command(SERVER, 7, cb, 0), 0);
+        assert_eq!(b.command(CLIENT, 3, cb, 0), 2);
+        assert_eq!(b.command(CLIENT, 5, cb, 0), 0);
+    }
+
     #[test]
     fn reusable_factory_owns_separate_claims_and_revoke_keeps_live_instances() {
         let mut b = Broker::new();
@@ -627,6 +727,151 @@ mod running_tests {
         let mut bytes = vec![37; len + 4];
         bytes[..4].copy_from_slice(&(len as u32).to_le_bytes());
         bytes.into()
+    }
+
+    fn process(b: &mut Broker, ticket: u32) {
+        assert_eq!(b.send(CLIENT, 13, ticket, packet(8)), 0);
+        let packet = b.peek(STA, 14, ticket, 8).unwrap();
+        assert_eq!(b.consume(STA, 14, ticket, &packet), 0);
+    }
+
+    #[test]
+    fn apartment_shutdown_can_withdraw_an_unaccepted_callback() {
+        let mut b = Broker::new();
+        let parent = lease(&mut b);
+        let t = b.command(CLIENT, 20, parent, 0);
+        assert_eq!(b.command(STA, 5, t, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 5, t, 0), 0);
+        assert_eq!(b.command(STA, 21, t, parent), OFFLINE);
+        assert_eq!(b.command(CLIENT, 22, t, 0), OFFLINE);
+    }
+
+    #[test]
+    fn reverse_requires_exact_stas_and_dispatch_of_the_matching_call() {
+        let mut b = Broker::new();
+        let parent = lease(&mut b);
+        let other = lease(&mut b);
+        let sibling = Peer { tid: 8, ..STA };
+        let wrong = Peer { tid: 7, ..CLIENT };
+        assert_eq!(b.command(wrong, 20, parent, 0), OFFLINE);
+        assert_eq!(b.command(STA, 20, parent, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 20, parent, 1), OFFLINE);
+        let reverse = b.command(CLIENT, 20, parent, 0);
+        assert!(reverse > 0 && reverse < 0x80000000 && reverse != parent);
+        assert_eq!(b.command(CLIENT, 3, reverse, 0), 0);
+        assert_eq!(b.peek(CLIENT, 14, reverse, 8), Err(PENDING));
+        assert_eq!(b.peek(wrong, 14, reverse, 8), Err(OFFLINE));
+        assert_eq!(b.send(STA, 13, reverse, packet(1)), OFFLINE);
+        assert_eq!(b.command(STA, 7, reverse, 0), OFFLINE);
+        assert_eq!(b.command(STA, 21, reverse, parent), OFFLINE);
+        process(&mut b, other);
+        assert_eq!(b.command(STA, 21, reverse, other), OFFLINE);
+        assert_eq!(b.send(CLIENT, 13, parent, packet(8)), 0);
+        assert_eq!(b.command(CLIENT, 20, parent, 0), OFFLINE);
+        let msg = b.peek(STA, 14, parent, 8).unwrap();
+        assert_eq!(b.command(STA, 21, reverse, parent), OFFLINE);
+        assert_eq!(b.consume(STA, 14, parent, &msg), 0);
+        assert_eq!(b.command(CLIENT, 20, parent, 0), OFFLINE);
+        for imposter in [
+            sibling,
+            Peer { uid: 3, ..STA },
+            Peer { gid: 4, ..STA },
+            Peer { pd: 222, ..STA },
+            CLIENT,
+        ] {
+            assert_eq!(b.command(imposter, 21, reverse, parent), OFFLINE);
+        }
+        assert_eq!(b.command(STA, 21, reverse, parent), 0);
+        assert_eq!(b.command(STA, 21, reverse, parent), OFFLINE);
+        assert_eq!(b.command(wrong, 22, reverse, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 22, reverse, 0), 1);
+        assert_eq!(b.command(sibling, 7, reverse, 0), OFFLINE);
+        assert_eq!(b.command(CLIENT, 7, parent, 0), 0);
+        assert_eq!(b.command(STA, 5, parent, 0), 0);
+
+        // Independent, reversed channel after the parent has gone away.
+        assert_eq!(b.send(sibling, 13, reverse, packet(4)), OFFLINE);
+        assert_eq!(b.send(STA, 13, reverse, packet(4)), 0);
+        let msg = b.peek(CLIENT, 14, reverse, 4).unwrap();
+        assert_eq!(b.consume(CLIENT, 14, reverse, &msg), 0);
+        assert_eq!(b.send(CLIENT, 15, reverse, packet(12)), 0);
+        let msg = b.peek(STA, 16, reverse, 12).unwrap();
+        assert_eq!(b.consume(STA, 16, reverse, &msg), 0);
+        assert_eq!(b.command(STA, 7, reverse, 0), 0);
+        assert_eq!(b.command(CLIENT, 3, reverse, 0), 2);
+        assert_eq!(b.command(CLIENT, 22, reverse, 0), 0);
+        assert_eq!(b.command(CLIENT, 22, reverse, 0), OFFLINE);
+    }
+
+    #[test]
+    fn expired_export_never_transfers_to_the_next_method() {
+        let mut b = Broker::new();
+        let parent = lease(&mut b);
+        let stale = b.command(CLIENT, 20, parent, 0);
+        process(&mut b, parent);
+        assert_eq!(b.send(STA, 15, parent, packet(4)), 0);
+        assert_eq!(b.command(STA, 21, stale, parent), OFFLINE);
+        let msg = b.peek(CLIENT, 16, parent, 4).unwrap();
+        assert_eq!(b.consume(CLIENT, 16, parent, &msg), 0);
+        let next = b.command(CLIENT, 20, parent, 0);
+        process(&mut b, parent);
+        assert_eq!(b.command(STA, 21, stale, parent), OFFLINE);
+        assert_eq!(b.command(CLIENT, 22, stale, 0), 0);
+        assert_eq!(b.command(CLIENT, 7, parent, 0), 0);
+        assert_eq!(b.command(STA, 21, next, parent), OFFLINE);
+        assert_eq!(b.command(CLIENT, 22, next, 0), 0);
+        assert_eq!(b.command(STA, 5, parent, 0), 0);
+        assert!(b.slots.is_empty());
+    }
+
+    #[test]
+    fn reverse_discard_and_accept_race_has_one_winner() {
+        use std::sync::{Barrier, Mutex};
+        let mut b = Broker::new();
+        let parent = lease(&mut b);
+        let ticket = b.command(CLIENT, 20, parent, 0);
+        process(&mut b, parent);
+        let gate = Barrier::new(2);
+        let broker = Mutex::new(b);
+        std::thread::scope(|scope| {
+            let accept = scope.spawn(|| {
+                gate.wait();
+                broker.lock().unwrap().command(STA, 21, ticket, parent)
+            });
+            gate.wait();
+            let discard = broker.lock().unwrap().command(CLIENT, 22, ticket, 0);
+            let accepted = accept.join().unwrap();
+            assert!(matches!((accepted, discard), (0, 1) | (OFFLINE, 0)));
+        });
+    }
+
+    #[test]
+    fn reverse_process_teardown_and_export_quota() {
+        for exit in [STA.pd, CLIENT.pd] {
+            let mut b = Broker::new();
+            let parent = lease(&mut b);
+            let live = b.command(CLIENT, 20, parent, 0);
+            let offered = b.command(CLIENT, 20, parent, 0);
+            for _ in 2..64 {
+                assert!(b.command(CLIENT, 20, parent, 0) < 0x80000000);
+            }
+            assert_eq!(b.command(CLIENT, 20, parent, 0), BUSY);
+            process(&mut b, parent);
+            assert_eq!(b.command(STA, 21, live, parent), 0);
+            b.cleanup(exit);
+            assert_eq!(b.command(STA, 21, offered, parent), OFFLINE);
+            assert_eq!(b.send(STA, 13, live, packet(4)), OFFLINE);
+            if exit == STA.pd {
+                assert_eq!(b.command(CLIENT, 3, live, 0), 2);
+                assert_eq!(b.command(CLIENT, 5, live, 0), 0);
+                assert_eq!(b.command(CLIENT, 22, offered, 0), 0);
+            } else {
+                assert_eq!(b.command(CLIENT, 22, live, 0), OFFLINE);
+                assert_eq!(b.command(STA, 3, parent, 0), 2);
+            }
+            b.cleanup(if exit == STA.pd { CLIENT.pd } else { STA.pd });
+            assert!(b.slots.is_empty());
+        }
     }
 
     #[test]
