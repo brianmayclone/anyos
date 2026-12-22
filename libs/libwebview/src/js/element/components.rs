@@ -428,7 +428,11 @@ pub(in crate::js) fn upgrade_defined(vm: &mut Vm, tag: &str) {
             ids.push(id);
         }
         pending.extend(read_all_child_ids(vm, id).into_iter().rev());
-        if let Some(&shadow) = shadows.get(&id) {
+        let committed = get_bridge(vm).and_then(|bridge| {
+            let node = bridge.dom().nodes.get(usize::try_from(id).ok()?)?;
+            node.children.iter().find(|&&child| bridge.dom().is_shadow_root(child)).map(|&child| child as i64)
+        });
+        if let Some(shadow) = shadows.get(&id).copied().or(committed) {
             pending.push(shadow);
         }
     }

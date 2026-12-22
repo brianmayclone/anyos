@@ -64,7 +64,7 @@ pub(in crate::js) fn serialize(dom: &Dom, id: usize, out: &mut String) {
             if tag.is_void() {
                 return;
             }
-            for &child in &node.children {
+            for &child in node.children.iter().filter(|&&id| !dom.is_shadow_root(id)) {
                 serialize(dom, child, out);
             }
             out.push_str("</");
@@ -72,6 +72,15 @@ pub(in crate::js) fn serialize(dom: &Dom, id: usize, out: &mut String) {
             out.push('>');
         }
     }
+}
+
+/// Serialize what a node contains.
+pub(in crate::js) fn contents(dom: &Dom, id: usize) -> String {
+    let mut out = String::new();
+    for &child in dom.nodes[id].children.iter().filter(|&&id| !dom.is_shadow_root(id)) {
+        serialize(dom, child, &mut out);
+    }
+    out
 }
 
 fn spelling(name: &str) -> String {

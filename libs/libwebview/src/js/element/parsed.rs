@@ -575,11 +575,7 @@ fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             make_array(attrs.iter().map(|a| attr_node(a, &owner)).collect())
         }
         "innerHTML" => {
-            let mut html = String::new();
-            for &child in &node.children {
-                super::markup::serialize(&doc.dom, child, &mut html);
-            }
-            JsValue::String(html.into())
+            JsValue::String(super::markup::contents(&doc.dom, id).into())
         }
         _ => {
             let mut ids = node.children.clone();

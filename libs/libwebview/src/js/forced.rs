@@ -1,0 +1,238 @@
+//! Layout on demand while a script of a child frame is running.
+//!
+//! The script's changes are only committed at the end of its turn, and the
+//! document is borrowed until then. Geometry reads therefore lay out a
+//! private copy which receives the queued changes early. The copy survives
+//! between turns, so each pass only styles and measures what is different.
+use super::{find_virtual, virtual_element_type, DomBridge, DomMutation};
+use crate::{
+    dom::{Dom, NodeType, Tag},
+    WebView,
+};
+use alloc::{boxed::Box, collections::BTreeMap, rc::Rc};
+use core::cell::RefCell;
+
+/// The page a runtime belongs to. Only child frames set it: they live on the
+/// thread that runs their scripts.
+#[derive(Clone, Copy)]
+pub(super) struct Owner(pub(super) *mut WebView);
+
+pub(super) type Slot = Rc<RefCell<Option<Copy>>>;
+
+pub(super) struct Copy {
+    view: Box<WebView>,
+}
+
+/// Progress within one script turn.
+#[derive(Default)]
+pub(super) struct Turn {
+    pub(super) owner: Option<Owner>,
+    pub(super) slot: Slot,
+    /// The committed document has changes its last layout does not include.
+    pub(super) stale: bool,
+    pub(super) synced: bool,
+    pub(super) applied: usize,
+    pub(super) ids: BTreeMap<i64, usize>,
+}
+
+/// A page with more nodes keeps the values of its last layout.
+const NODE_LIMIT: usize = 40_000;
+
+fn same_node(a: &NodeType, b: &NodeType) -> bool {
+    match (a, b) {
+        (NodeType::Element { tag, attrs }, NodeType::Element { tag: other, attrs: others }) => {
+            tag == other
+                && attrs.len() == others.len()
+                && attrs.iter().zip(others).all(|(a, b)| a.name == b.name && a.value == b.value)
+        }
+        (NodeType::Comment(a), NodeType::Comment(b)) | (NodeType::Text(a), NodeType::Text(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Make `copy` equal to `dom`. Node numbers are the same in both.
+fn synchronize(copy: &mut Dom, dom: &Dom) {
+    copy.nodes.truncate(dom.nodes.len());
+    for (id, node) in dom.nodes.iter().enumerate() {
+        if id == copy.nodes.len() {
+            copy.add_node(node.node_type.clone(), None);
+        }
+        let target = &mut copy.nodes[id];
+        if !same_node(&target.node_type, &node.node_type) {
+            target.node_type = node.node_type.clone();
+        }
+        target.parent = node.parent;
+        if target.children != node.children {
+            target.children.clone_from(&node.children);
+        }
+    }
+    copy.has_doctype = dom.has_doctype;
+    copy.modal_dialogs.clone_from(&dom.modal_dialogs);
+}
+
+fn affects_layout(change: &DomMutation) -> bool {
+    !matches!(
+        change,
+        DomMutation::SetCookie { .. }
+            | DomMutation::SetScrollTop { .. }
+            | DomMutation::SetScrollLeft { .. }
+            | DomMutation::FormSubmit { .. }
+            | DomMutation::FormReset { .. }
+    )
+}
+
+fn replace_children(dom: &mut Dom, parent: usize, html: &str) {
+    for child in dom.nodes[parent].children.clone() {
+        dom.remove_child(parent, child);
+    }
+    if !html.is_empty() {
+        dom.adopt_children_from(parent, &crate::html::parse_fragment(html));
+    }
+}
+
+fn apply(dom: &mut Dom, change: &DomMutation, resolve: impl Fn(&i64) -> Option<usize>) -> Option<()> {
+    use DomMutation::*;
+    match change {
+        PromoteDialog { node_id } => {
+            let id = resolve(node_id)?;
+            dom.modal_dialogs.retain(|&other| other != id);
+            dom.modal_dialogs.push(id);
+        }
+        SetAttribute { node_id, name, value } => dom.set_attr(resolve(node_id)?, name, value),
+        RemoveAttribute { node_id, name } => dom.remove_attr(resolve(node_id)?, name),
+        SetTextContent { node_id, text } => dom.set_text(resolve(node_id)?, text),
+        AppendChild { parent_id, child_id } => dom.append_child(resolve(parent_id)?, resolve(child_id)?),
+        RemoveChild { parent_id, child_id } => dom.remove_child(resolve(parent_id)?, resolve(child_id)?),
+        InsertBefore { parent_id, new_child_id, ref_child_id } => {
+            let (parent, child) = (resolve(parent_id)?, resolve(new_child_id)?);
+            match resolve(ref_child_id) {
+                Some(reference) => dom.insert_before(parent, child, reference),
+                None => dom.append_child(parent, child),
+            }
+        }
+        ReplaceChild { parent_id, new_child_id, old_child_id } => {
+            let (parent, new, old) = (resolve(parent_id)?, resolve(new_child_id)?, resolve(old_child_id)?);
+            if new != old && dom.get(old).parent == Some(parent) {
+                dom.insert_before(parent, new, old);
+                if dom.get(new).parent == Some(parent) {
+                    dom.remove_child(parent, old);
+                }
+            }
+        }
+        RemoveNode { node_id } => {
+            let id = resolve(node_id)?;
+            dom.remove_child(dom.nodes.get(id)?.parent?, id);
+        }
+        SetInnerHTML { node_id, html } => replace_children(dom, resolve(node_id)?, html),
+        SetOuterHTML { node_id, html } => {
+            let id = resolve(node_id)?;
+            let parent = dom.nodes.get(id)?.parent?;
+            let at = dom.nodes[parent].children.iter().position(|&child| child == id)?;
+            dom.remove_child(parent, id);
+            let before = dom.nodes[parent].children.len();
+            dom.adopt_children_from(parent, &crate::html::parse_fragment(html));
+            let added = dom.nodes[parent].children.split_off(before);
+            dom.nodes[parent].children.splice(at..at, added);
+        }
+        SetStyleProperty { node_id, property, value } => {
+            let id = resolve(node_id)?;
+            let style = crate::css::update_inline_style(dom.attr(id, "style").unwrap_or(""), property, value);
+            dom.set_attr(id, "style", &style);
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+impl DomBridge {
+    /// The number a node has in `geometry`.
+    pub(super) fn geometry_id(&self, id: i64) -> Option<usize> {
+        self.resolve_node_id(id).or_else(|| self.forced.ids.get(&id).copied())
+    }
+
+    /// Bring `geometry` up to date with everything the script did so far.
+    pub(super) fn update_layout(&mut self) {
+        let Some(Owner(page)) = self.forced.owner else { return };
+        if self.mutations.len() < self.forced.applied {
+            // Committed in between. The document contains the changes now.
+            self.forced.synced = false;
+            self.forced.stale = true;
+            self.forced.applied = 0;
+        }
+        let changed = self.mutations[self.forced.applied..].iter().any(affects_layout);
+        if !changed && (self.forced.synced || !self.forced.stale) || self.dom().nodes.len() > NODE_LIMIT {
+            return;
+        }
+        // SAFETY: the frame owns this runtime and stays in its box while a
+        // script runs. Only fields apart from the runtime are touched.
+        let page = unsafe { &mut *page };
+        let Ok(mut slot) = self.forced.slot.clone().try_borrow_mut().map(|mut slot| slot.take()) else { return };
+        let (width, height) = (page.viewport_width.max(1), page.viewport_height);
+        slot = slot.filter(|copy| {
+            copy.view.viewport_width == width
+                && copy.view.viewport_height == height
+                && copy.view.current_url == page.current_url
+                && copy.view.external_sheets.len() == page.external_sheets.len()
+        });
+        let mut view = slot.map_or_else(
+            || {
+                let mut view = Box::new(WebView::new_headless(width as u32, height));
+                view.current_url = page.current_url.clone();
+                view.skip_progressive_layout = true;
+                view.external_sheets = page.external_sheets.clone();
+                view
+            },
+            |copy| copy.view,
+        );
+        view.web_fonts = page.web_fonts.clone();
+        let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);
+        if !self.forced.synced {
+            synchronize(&mut dom, self.dom());
+            self.forced.synced = true;
+            self.forced.ids.clear();
+        }
+        self.apply_queued(&mut dom);
+
+        view.inline_style_cache.clear();
+        view.inline_sheets_dirty = true;
+        view.js_runtime.element_wrappers = Default::default();
+        for id in 0..dom.nodes.len() {
+            // Rules edited by script belong to the style element's wrapper.
+            if dom.tag(id) == Some(Tag::Style) {
+                if let Some(wrapper) = self.element_wrappers.get(&(id as i64)) {
+                    view.js_runtime.element_wrappers.insert(id as i64, wrapper.clone());
+                }
+            }
+        }
+        view.prev_styles = Default::default();
+        view.js_runtime.active_animations.clear();
+        view.js_runtime.completed_animations.clear();
+        core::mem::swap(&mut view.images, &mut page.images);
+        view.layout_document(&dom, None, false);
+        core::mem::swap(&mut view.images, &mut page.images);
+        view.dom_val = Some(dom);
+        self.geometry = view.js_runtime.geometry.clone();
+        *self.forced.slot.borrow_mut() = Some(Copy { view });
+    }
+
+    fn apply_queued(&mut self, dom: &mut Dom) {
+        let queued: &[DomMutation] = &self.mutations[self.forced.applied..];
+        for change in queued {
+            let (id, node) = match change {
+                DomMutation::CreateElement { virtual_id, tag } =>
+                    (*virtual_id, virtual_element_type(tag, find_virtual(&self.virtual_nodes, *virtual_id))),
+                DomMutation::CreateTextNode { virtual_id, text } => (*virtual_id, NodeType::Text(text.clone())),
+                DomMutation::CreateComment { virtual_id, text } => (*virtual_id, NodeType::Comment(text.clone())),
+                _ => continue,
+            };
+            let copy = dom.add_node(node, None);
+            self.forced.ids.insert(id, copy);
+        }
+        for change in queued {
+            // Numbers such as -9999 stand for a missing node.
+            let count = dom.nodes.len();
+            let _ = apply(dom, change, |&id| self.geometry_id(id).filter(|&id| id < count));
+        }
+        self.forced.applied = self.mutations.len();
+    }
+}

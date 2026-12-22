@@ -12,6 +12,7 @@ mod classlist;
 mod document;
 mod node_iterator;
 mod element;
+mod forced;
 mod measurement;
 mod realm;
 mod mutation_observer;
@@ -711,6 +712,7 @@ struct DomBridge {
     // and event delegation metadata on the DOM object itself.
     geometry: Arc<Geometry>,
     measurement: measurement::PendingLayout,
+    forced: forced::Turn,
     sheet_cache: Option<(usize, Vec<i64>)>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
@@ -1682,6 +1684,9 @@ pub struct JsRuntime {
     // and event delegation metadata on the DOM object itself.
     pub(super) geometry: Arc<Geometry>,
     measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
+    layout_owner: Option<forced::Owner>,
+    layout_copy: forced::Slot,
+    pub(super) layout_stale: bool,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     history: Rc<RefCell<History>>,
@@ -1878,6 +1883,15 @@ impl Geometry {
 impl JsRuntime {
     /// Keep a compact geometry snapshot with the JS worker. Layout trees are
     /// owned by the UI and can be replaced while a script is running.
+    fn forced_turn(&self) -> forced::Turn {
+        forced::Turn {
+            owner: self.layout_owner,
+            slot: self.layout_copy.clone(),
+            stale: self.layout_stale,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize, styles: &[crate::style::ComputedStyle], css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
         self.intersections.borrow_mut().invalidate();
@@ -1950,6 +1964,9 @@ impl JsRuntime {
             real_node_ids: BTreeMap::new(),
             geometry: Arc::new(Geometry::default()),
             measurement_css: None,
+            layout_owner: None,
+            layout_copy: Default::default(),
+            layout_stale: false,
             mouse_pointer: Rc::default(),
             media: Rc::default(),
             history: Rc::default(),
@@ -2252,6 +2269,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
+forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -2960,6 +2978,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
+forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -3795,6 +3814,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
+forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -4052,6 +4072,7 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
+forced: self.forced_turn(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -4338,6 +4359,7 @@ impl JsRuntime {
                     real_node_ids: core::mem::take(&mut self.real_node_ids),
                     geometry: self.geometry.clone(),
                     measurement: measurement::PendingLayout::new(self),
+forced: self.forced_turn(),
                     sheet_cache: None,
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),
@@ -5059,11 +5081,7 @@ fn read_inner_html(vm: &mut Vm, node_id: i64) -> String {
         };
         let dom = bridge.dom();
         if nid < dom.nodes.len() {
-            let mut html = String::new();
-            for &cid in &dom.get(nid).children {
-                element::markup::serialize(dom, cid, &mut html);
-            }
-            return html;
+            return element::markup::contents(dom, nid);
         }
     }
     String::new()

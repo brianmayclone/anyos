@@ -1761,6 +1761,7 @@ pub(super) fn read_all_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
                 return dom.nodes[nid]
                     .children
                     .iter()
+                    .filter(|&&cid| !dom.is_shadow_root(cid))
                     .map(|&cid| cid as i64)
                     .collect();
             }
@@ -2662,6 +2663,7 @@ fn frame_element_fields(owner_document: JsValue, tag: String) -> JsValue {
         String::from("nodeName"),
         JsValue::String(tag.clone().into()),
     );
+    obj.set_property("localName".into(), JsValue::String(tag.to_ascii_lowercase().into()));
     obj.set_property(
         String::from("tagName"),
         JsValue::String(tag.into()),
@@ -3955,7 +3957,8 @@ fn el_set_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Prefer the last committed layout over the fallback for detached elements.
 pub(super) fn committed_rect(vm: &mut Vm, node_id: i64) -> Option<[i32; 4]> {
     let bridge = get_bridge(vm)?;
-    let id = bridge.resolve_node_id(node_id)?;
+    bridge.update_layout();
+    let id = bridge.geometry_id(node_id)?;
     bridge.geometry.get(id).copied().flatten()
 }
 
@@ -4027,12 +4030,15 @@ fn root_dimension(vm: &mut Vm, node: i64, name: &str) -> Option<i32> {
 fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
     let width = name.ends_with("Width");
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.update_layout();
+    }
     if !name.starts_with("offset") {
         let node = this_node_id(vm);
         if let Some(size) = root_dimension(vm, node, &name) {
             return JsValue::Number(size as f64);
         }
-        if let Some(sizes) = get_bridge(vm).and_then(|b| b.geometry.scroll_sizes.get(&b.resolve_node_id(node)?)) {
+        if let Some(sizes) = get_bridge(vm).and_then(|b| b.geometry.scroll_sizes.get(&b.geometry_id(node)?)) {
             let axis = usize::from(!width) + 2 * usize::from(name.starts_with("scroll"));
             return JsValue::Number(sizes[axis] as f64);
         }
@@ -4495,7 +4501,7 @@ fn el_closest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut node = vm.current_this.clone();
     for _ in 0..4096 {
         let id = extract_node_id(&node);
-        if id == -9999 || read_node_type(vm, id) != 1.0 {
+        if id == -9999 || read_node_type(vm, id) != 1.0 || node.get_property("__shadowHost").is_object() {
             break;
         }
         if element_matches_simple_selector(vm, id, &sel) {

@@ -589,6 +589,11 @@ fn web_font_is_renderable(font_id: u32) -> bool {
 
 // ── Navigation ────────────────────────────────────────────────────────────────
 
+thread_local! {
+    /// Frames each page has loaded: page, element and address.
+    static LOADED_FRAMES: std::cell::RefCell<HashSet<(usize, usize, String)>> = Default::default();
+}
+
 /// Load a URL: fetch HTML, load resources, run JS.  Returns (html, base_url).
 /// This is the common pipeline used both at startup and during navigation.
 fn load_page(
@@ -619,6 +624,8 @@ fn load_page_inner(
     cookies: &mut HostCookieJar,
     redirect_depth: u8,
 ) -> PendingImages {
+    let page = std::ptr::from_ref(&*wv) as usize;
+    LOADED_FRAMES.with_borrow_mut(|loaded| loaded.retain(|(owner, _, _)| *owner != page));
     eprintln!("[surf-host] loading: {}", url);
     eprintln!("[surf-host] image backend: {:?}", image_backend);
     let (html, base_url) = fetch_page(url, cookies);
@@ -690,7 +697,6 @@ fn load_page_inner(
         if rasterize_inline_svgs(wv, &base_url, image_backend) {
             wv.relayout();
         }
-        let mut loaded_frames = HashSet::new();
         if load_iframe_snapshots(
             wv,
             &base_url,
@@ -698,7 +704,6 @@ fn load_page_inner(
             image_backend,
             load_web_fonts,
             cookies,
-            &mut loaded_frames,
         ) {
             wv.relayout();
         }
@@ -949,7 +954,6 @@ fn load_iframe_snapshots(
     image_backend: ImageBackend,
     load_web_fonts: bool,
     cookies: &mut HostCookieJar,
-    loaded_frames: &mut HashSet<String>,
 ) -> bool {
     let frames = {
         let Some(dom) = wv.dom() else {
@@ -1013,8 +1017,8 @@ fn load_iframe_snapshots(
 
     let mut changed = false;
     for (node_id, src, url, width, height) in frames {
-        let cache_key = format!("{}:{}", node_id, url);
-        if !loaded_frames.insert(cache_key) {
+        let key = (std::ptr::from_ref(&*wv) as usize, node_id, url.clone());
+        if !LOADED_FRAMES.with_borrow_mut(|loaded| loaded.insert(key)) {
             continue;
         }
         let image_key = libwebview::iframe_snapshot_key(node_id);
@@ -1181,7 +1185,6 @@ struct BrowserHostApp {
     js_enabled: bool,
     load_web_fonts: bool,
     image_backend: ImageBackend,
-    loaded_frames: HashSet<String>,
     screenshot_count: u32,
     status: String,
     needs_redraw: bool,
@@ -1225,7 +1228,6 @@ impl BrowserHostApp {
             js_enabled,
             load_web_fonts,
             image_backend,
-            loaded_frames: HashSet::new(),
             screenshot_count: 0,
             status: String::from("ready"),
             needs_redraw: true,
@@ -1246,7 +1248,6 @@ impl BrowserHostApp {
         self.current_url = abs.clone();
         self.url_input = abs.clone();
         self.focused_control = None;
-        self.loaded_frames.clear();
         self.pending = load_page(
             &mut self.wv,
             &abs,
@@ -1348,7 +1349,6 @@ impl BrowserHostApp {
                 self.image_backend,
                 self.load_web_fonts,
                 &mut self.cookies,
-                &mut self.loaded_frames,
             ) {
                 self.wv.relayout();
             }
@@ -2045,7 +2045,6 @@ fn main() {
 
     // ── Screenshot-only mode ─────────────────────────────────────────────
     if let Some(ref path) = args.screenshot {
-        let mut loaded_frames = HashSet::new();
         if let Some((x, y)) = args.click {
             let mut hit_info = String::from("<none>");
             let hit_node_id = wv.hit_test_node_viewport(x, y, 0);
@@ -2089,7 +2088,6 @@ fn main() {
                 args.image_backend,
                 args.load_web_fonts,
                 &mut cookies,
-                &mut loaded_frames,
             ) {
                 wv.relayout();
             }
@@ -2186,7 +2184,7 @@ fn main() {
                 // A timer can insert or navigate a frame. Attach it before
                 // the next callback so the document and its handlers are live.
                 if load_iframe_snapshots(&mut wv, &current_url, args.js_enabled,
-                    args.image_backend, args.load_web_fonts, &mut cookies, &mut loaded_frames) {
+                    args.image_backend, args.load_web_fonts, &mut cookies) {
                     wv.relayout();
                 }
                 unpainted += step;
@@ -2208,7 +2206,6 @@ fn main() {
                 args.image_backend,
                 args.load_web_fonts,
                 &mut cookies,
-                &mut loaded_frames,
             ) {
                 wv.relayout();
             }

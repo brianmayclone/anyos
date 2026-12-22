@@ -984,6 +984,11 @@ impl Dom {
 
     // -- private helpers ----------------------------------------------------
 
+    /// The private container of a shadow tree, never a child to scripts.
+    pub(crate) fn is_shadow_root(&self, id: NodeId) -> bool {
+        self.attr(id, "\0shadow").is_some()
+    }
+
     fn collect_text(&self, id: NodeId, out: &mut String) {
         match &self.nodes[id].node_type {
             NodeType::Comment(_) => {}
@@ -994,7 +999,9 @@ impl Dom {
                 let len = self.nodes[id].children.len();
                 for ci in 0..len {
                     let child = self.nodes[id].children[ci];
-                    self.collect_text(child, out);
+                    if !self.is_shadow_root(child) {
+                        self.collect_text(child, out);
+                    }
                 }
             }
         }

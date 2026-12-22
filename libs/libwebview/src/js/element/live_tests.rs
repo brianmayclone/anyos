@@ -182,3 +182,48 @@ fn custom_elements_learn_about_every_connection_change() {
         "+true\n-true,+true\n-false\n+true\n-false\n+true\n-false\n+true,-false\n+true,-false"
     );
 }
+
+#[test]
+fn shadow_trees_stay_out_of_markup_and_text() {
+    assert_eq!(
+        run(
+            "<body><p id=h>light</p></body>",
+            r#"const h=at('h');h.attachShadow({mode:'open'}).innerHTML='<b>dark</b>';
+            console.log(h.outerHTML,h.textContent,h.shadowRoot.innerHTML);"#
+        ),
+        "<p id=\"h\">light</p> light <b>dark</b>"
+    );
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html_no_js("<body><p id=h>light</p></body>");
+    page.execute_js(&["h=document.getElementById('h');h.attachShadow({mode:'open'}).innerHTML='<b>dark</b>'".into()]);
+    page.execute_js(&["console.log(h.outerHTML,h.textContent,h.shadowRoot.innerHTML)".into()]);
+    assert_eq!(page.js_console().join(""), "<p id=\"h\">light</p> light <b>dark</b>");
+}
+
+#[test]
+fn frame_scripts_read_geometry_of_their_latest_changes() {
+    let url = "https://frame.example/";
+    let mut child = crate::WebView::new_headless(300, 200);
+    child.set_url(url);
+    child.set_html_no_js("<body style='margin:0'><main></main></body>");
+    child.execute_js(&["0".into()]);
+    child.relayout();
+    let mut page = crate::WebView::new_headless(500, 400);
+    page.set_url(url);
+    page.set_html_no_js("<body></body>");
+    page.relayout();
+    page.execute_js(&["f=document.createElement('iframe');document.body.append(f);f.src='in.html'".into()]);
+    let id = (0..page.dom().unwrap().nodes.len())
+        .find(|&id| page.dom().unwrap().tag(id) == Some(crate::dom::Tag::Iframe))
+        .unwrap();
+    assert!(page.attach_child_frame(id, "in.html", url, alloc::boxed::Box::new(child)));
+    page.execute_js(&[r#"console.log(f.contentWindow.eval(`(function(){
+        const m=document.querySelector('main'),out=[];
+        const box=document.createElement('div');box.style.height='30px';m.append(box);
+        out.push(box.offsetWidth,box.offsetHeight,document.body.offsetHeight);
+        box.style.cssText='height:50px;width:40px';const two=box.cloneNode();m.append(two);
+        out.push(two.getBoundingClientRect().top,two.offsetWidth);
+        box.remove();out.push(two.getBoundingClientRect().top);
+        window.later=5;return out.join()})()`),f.contentWindow.later)"#.into()]);
+    assert_eq!(page.js_console().join(""), "300,30,30,50,40,0 5");
+}

@@ -33,6 +33,8 @@ pub(crate) struct LiveFrame {
     layout_pending: bool,
     paint_pending: bool,
     projection: Option<LayoutProjection>,
+    /// Window properties seen when exposing them last.
+    exported: usize,
 }
 
 // Keep native methods in the parent realm, shared only by proxies of this
@@ -325,6 +327,7 @@ impl WebView {
             layout_pending: unfinished,
             paint_pending: false,
             projection: None,
+            exported: 0,
         };
         document.set_hidden_property("__frameId".into(), JsValue::Number(id as f64));
         document.set_property(
@@ -335,6 +338,8 @@ impl WebView {
         document.set_property("body".into(), frame.proxy(vm, body));
         document.set_property("documentElement".into(), frame.proxy(vm, 0));
         frame.expose_window_functions();
+        frame.page.js_runtime.layout_owner = Some(super::super::forced::Owner(&mut *frame.page));
+        frame.page.js_runtime.layout_stale = unfinished;
         self.js_runtime.live_frames.insert(id, frame);
         self.queue_frame_load(target, document, src);
         true
@@ -479,6 +484,7 @@ impl LiveFrame {
     fn flush_layout(&mut self, paint: bool) {
         if self.layout_pending {
             self.layout_pending = false;
+            self.page.js_runtime.layout_stale = false;
             self.projection = LayoutProjection::build(self.projection.take(), &mut self.page, paint);
             self.paint_pending = self.projection.is_some() && !paint;
             if self.projection.is_none() {
@@ -606,7 +612,7 @@ impl LiveFrame {
         }
     }
 
-    /// Expose script-defined functions on a same-origin Window. A parent
+    /// Expose script-defined values on a same-origin Window. A parent
     /// handle stores only the frame document and name. In particular, it
     /// never retains a pointer into the child VM across a navigation.
     fn expose_window_functions(&mut self) {
@@ -614,22 +620,59 @@ impl LiveFrame {
         let JsValue::Object(child) = self.page.js_runtime.engine.vm().get_global("window") else {
             return;
         };
+        let JsValue::Object(exports) = &window else { return };
+        let count = child.borrow().properties.len();
+        if core::mem::replace(&mut self.exported, count) == count {
+            return;
+        }
         for (name, property) in &child.borrow().properties {
-            // The child can export native callbacks too, e.g. a Promise resolver.
-            if !property.value.is_function()
-                || name.starts_with("__")
+            if name.starts_with("__")
+                || property.is_accessor()
                 || !matches!(window.get_property(name), JsValue::Undefined)
+                || exports.borrow().properties.contains_key(name)
             {
                 continue;
             }
-            let handle = native_fn(name, call_child_window);
-            if let JsValue::Function(func) = &handle {
-                let mut func = func.borrow_mut();
-                func.this_binding = Some(self.document.clone());
-                func.bound_args.push(JsValue::String(name.clone()));
-            }
-            window.set_property(name.clone().into(), handle);
+            // Scripts assign variables at any time, e.g. a Promise resolver.
+            let get = self.handle(name, child_window_value);
+            let mut exports = exports.borrow_mut();
+            exports.properties.insert(name.clone().into(), libjs::value::Property::accessor(Some(get), None));
+            exports.invalidate_shape();
         }
+    }
+
+    fn handle(&self, name: &str, function: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
+        let handle = native_fn(name, function);
+        if let JsValue::Function(func) = &handle {
+            let mut func = func.borrow_mut();
+            func.this_binding = Some(self.document.clone());
+            func.bound_args.push(JsValue::String(name.into()));
+        }
+        handle
+    }
+
+    fn window_value(&mut self, parent: &mut Vm, name: &str) -> JsValue {
+        let value = self.page.js_runtime.engine.vm().get_global("window").get_property(name);
+        if value.is_function() {
+            return self.handle(name, call_child_window);
+        }
+        if is_scalar(&value) {
+            return value;
+        }
+        self.node_number(&value).map_or(JsValue::Undefined, |id| self.proxy(parent, id))
+    }
+
+    /// The document node a value of the child stands for.
+    fn node_number(&self, value: &JsValue) -> Option<usize> {
+        let JsValue::Number(raw) = value.get_property("__nodeId") else { return None };
+        let runtime = &self.page.js_runtime;
+        runtime.resolve_style_node(raw as i64).filter(|&id| {
+            runtime
+                .element_wrappers
+                .get(&(id as i64))
+                .or_else(|| runtime.element_wrappers.get(&(raw as i64)))
+                .is_some_and(|node| node.strict_eq(value))
+        })
     }
 
     fn call_window(&mut self, parent: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
@@ -674,18 +717,7 @@ impl LiveFrame {
         });
         hold_microtasks(runtime, held);
         self.commit_changes();
-        let runtime = &self.page.js_runtime;
-        let result_id = if let JsValue::Number(raw) = result.get_property("__nodeId") {
-            runtime.resolve_style_node(raw as i64).filter(|&id| {
-                runtime
-                    .element_wrappers
-                    .get(&(id as i64))
-                    .or_else(|| runtime.element_wrappers.get(&(raw as i64)))
-                    .is_some_and(|node| node.strict_eq(&result))
-            })
-        } else {
-            None
-        };
+        let result_id = self.node_number(&result);
         self.dirty = true;
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
@@ -719,6 +751,7 @@ impl LiveFrame {
     }
 
     fn commit_changes(&mut self) {
+        self.expose_window_functions();
         if self.page.js_runtime.mutations.is_empty() { return; }
         let Some(dom) = self.page.dom_val.as_mut() else { return };
         let runtime = &mut self.page.js_runtime;
@@ -740,6 +773,7 @@ impl LiveFrame {
             self.page.prepared_stylesheets = None;
         }
         self.layout_pending = true;
+        self.page.js_runtime.layout_stale = true;
     }
 
     fn dispatch(&mut self, id: usize, name: &str, event: &JsValue) -> bool {
@@ -771,6 +805,7 @@ impl LiveFrame {
                 };
                 if dom.attr(id, "value") != Some(value.as_str()) {
                     self.layout_pending = true;
+                    runtime.layout_stale = true;
                     dom.set_attr(id, "value", &value);
                 }
                 if let Some(node) = &control {
@@ -805,6 +840,7 @@ impl LiveFrame {
                 set_checked(dom, was_checked);
             }
             self.layout_pending = true;
+            runtime.layout_stale = true;
         }
         hold_microtasks(runtime, held);
         let target = target.clone();
@@ -860,6 +896,13 @@ fn proxy_id(nodes: &BTreeMap<usize, JsValue>, value: &JsValue) -> Option<usize> 
     let JsValue::Number(raw) = value.get_property("__childNode") else { return None };
     let id = raw as usize;
     nodes.get(&id)?.strict_eq(value).then_some(id)
+}
+
+fn child_window_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(JsValue::String(name)) = args.first() else {
+        return JsValue::Undefined;
+    };
+    with_frame(vm, |frame, vm, _| frame.window_value(vm, name)).unwrap_or(JsValue::Undefined)
 }
 
 fn call_child_window(vm: &mut Vm, args: &[JsValue]) -> JsValue {
