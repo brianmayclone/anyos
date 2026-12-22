@@ -81,6 +81,8 @@ pub(super) fn work() {
         }
     }
     quiet::set(false);
+    // The last reading may be old. Applications expect a current one.
+    super::sample(super::DYNAMIC.load(Ordering::Relaxed));
     // What was pressed to wake it is not meant for an application.
     while keyboard::read_event().is_some() {}
     while mouse::read_event().is_some() {}
