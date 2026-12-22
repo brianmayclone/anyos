@@ -3467,5 +3467,8 @@
   "Preparing memory…": "Speicher wird vorbereitet…",
   "Starting services…": "Dienste werden gestartet…",
   "Finishing an interrupted update…": "Eine unterbrochene Aktualisierung wird abgeschlossen…",
-  "The update could not be finished.": "Die Aktualisierung konnte nicht abgeschlossen werden."
+  "The update could not be finished.": "Die Aktualisierung konnte nicht abgeschlossen werden.",
+  "Lock": "Sperren",
+  "Password after waking": "Passwort nach dem Aufwachen",
+  "Unlock": "Entsperren"
 }

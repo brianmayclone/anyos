@@ -38,6 +38,7 @@ const POWER_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
         default_int("rest/display_adapter", 15),
         default_int("rest/sleep_battery", 15),
         default_int("rest/sleep_adapter", 0),
+        default_int("rest/lock", 1),
     ],
     &[],
 );
@@ -226,6 +227,7 @@ fn apply_power_config() {
         lid: action("rest/lid", 1),
         display_off: [minutes("rest/display_battery", 5), minutes("rest/display_adapter", 15)],
         sleep: [minutes("rest/sleep_battery", 15), minutes("rest/sleep_adapter", 0)],
+        lock: read("rest/lock", 1) != 0,
     }
     .apply();
     if anyos_std::sys::set_cpu_power_profile(profile) {

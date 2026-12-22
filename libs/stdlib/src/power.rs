@@ -56,6 +56,8 @@ pub struct Policy {
     /// Battery first, then power adapter
     pub display_off: [u8; 2],
     pub sleep: [u8; 2],
+    /// Ask for the password after waking.
+    pub lock: bool,
 }
 impl Policy {
     pub const DEFAULT: Self = Self {
@@ -63,10 +65,11 @@ impl Policy {
         lid: Action::Sleep,
         display_off: [5, 15],
         sleep: [15, 0],
+        lock: true,
     };
     fn words(self) -> [u32; 2] {
         [
-            1 << 30 | self.button as u32 | (self.lid as u32) << 2,
+            1 << 30 | self.button as u32 | (self.lid as u32) << 2 | (!self.lock as u32) << 4,
             u32::from_le_bytes([self.display_off[0], self.display_off[1], self.sleep[0], self.sleep[1]]),
         ]
     }
@@ -80,6 +83,7 @@ impl Policy {
             lid: Action::from_index(actions >> 2),
             display_off: [a, b],
             sleep: [c, d],
+            lock: actions & 1 << 4 == 0,
         }
     }
     /// What applies now

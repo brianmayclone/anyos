@@ -542,7 +542,9 @@ pub fn is_sessionhost(tid: u32) -> bool {
 /// Only the trusted login process (still UID 0) needs directory configuration.
 /// No password is passed through this syscall.
 pub fn sys_directory_profile(uid: u32, ptr: u64, len: u32) -> u32 {
-    if crate::task::scheduler::current_thread_uid() != 0 || uid >= u16::MAX as u32 {
+    // Users may see their own binding. The lock screen checks their password.
+    let own = crate::task::scheduler::current_thread_uid();
+    if (own != 0 && u32::from(own) != uid) || uid >= u16::MAX as u32 {
         return u32::MAX;
     }
     if ptr == 0 && len == 0 {

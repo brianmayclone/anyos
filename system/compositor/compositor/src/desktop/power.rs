@@ -35,8 +35,15 @@ impl Desktop {
         true
     }
 
+    pub(super) fn power_note_unlock(&mut self) {
+        self.power.last_input = sys::uptime_ms();
+    }
+
     pub(crate) fn power_event(&mut self, kind: u32, value: u32) {
         match kind {
+            // These open a window of the session.
+            event::WIRELESS | event::BLUETOOTH | event::DISPLAY | event::SETTINGS if self.locked() => {}
+            event::LOCK => self.lock_session(false),
             event::POWER_BUTTON => self.power_action(power::Policy::current().button),
             event::SLEEP_BUTTON => self.power_action(power::Action::Sleep),
             // With another display attached the computer stays in use.
@@ -86,8 +93,20 @@ impl Desktop {
                 self.dragging = None;
                 self.resizing = None;
                 self.compositor.damage_all();
+                // Normally locked before. This covers any other way to sleep.
+                if power::Policy::current().lock {
+                    self.lock_session(false);
+                }
             }
             _ => {}
+        }
+    }
+
+    fn rest(&mut self) {
+        if power::Policy::current().lock {
+            self.lock_session(true);
+        } else {
+            power::sleep();
         }
     }
 
@@ -101,9 +120,7 @@ impl Desktop {
                 self.draw_menubar();
                 self.compositor.damage_all();
             }
-            power::Action::Ask | power::Action::Sleep => {
-                power::sleep();
-            }
+            power::Action::Ask | power::Action::Sleep => self.rest(),
             power::Action::ShutDown => self.shutdown_mode = 1,
             power::Action::Nothing => {}
         }
@@ -146,7 +163,7 @@ impl Desktop {
         // somebody over the network.
         if sources.is_some_and(|s| s.slots > 0) && due(policy.sleep[column], idle) {
             self.power.last_input = now;
-            power::sleep();
+            self.rest();
         }
     }
 }

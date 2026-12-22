@@ -393,6 +393,9 @@ pub(crate) fn management_loop(
                         login_failed = true;
                         continue;
                     }
+                    acquire_lock();
+                    unsafe { desktop_ref() }.session = true;
+                    release_lock();
                     load_profile(uid);
                     if uid as u32 == exit_uid {
                         process::publish_desktop_session(true);
@@ -462,6 +465,8 @@ pub(crate) fn management_loop(
 
         let pending = anyos_std::authorization::Prompt::pending();
         acquire_lock();
+        // A question of the session waits until it is unlocked.
+        let pending = pending.filter(|_| !unsafe { desktop_ref() }.locked());
         let changed = unsafe { desktop_ref() }.poll_authorization(pending);
         release_lock();
         if changed { signal_render(); }
@@ -613,11 +618,15 @@ pub(crate) fn management_loop(
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
             desktop.power_tick();
+            let lock_changed = desktop.lock_tick();
             let mode = desktop.shutdown_mode;
             if mode != 0 {
                 desktop.shutdown_mode = 0;
             }
             release_lock();
+            if lock_changed {
+                signal_render();
+            }
 
             if mode != 0 {
                 perform_shutdown(mode, service_tids);

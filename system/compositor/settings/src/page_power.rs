@@ -25,6 +25,7 @@ const POWER_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
         default_int("rest/display_adapter", 15),
         default_int("rest/sleep_battery", 15),
         default_int("rest/sleep_adapter", 0),
+        default_int("rest/lock", 1),
     ],
     &[],
 );
@@ -185,6 +186,14 @@ fn build_rest_card(panel: &ui::View) {
         minutes(&card, "Sleep on battery", "rest/sleep_battery", false, |p| &mut p.sleep[0]);
         minutes(&card, "Sleep with power adapter", "rest/sleep_adapter", false, |p| &mut p.sleep[1]);
     }
+    layout::build_separator(&card);
+    let row = layout::build_setting_row(&card, i18n::t("Password after waking"), false);
+    layout::add_toggle_to_row(&row, power::Policy::current().lock).on_checked_changed(|e| {
+        let mut policy = power::Policy::current();
+        policy.lock = e.checked;
+        policy.apply();
+        let _ = POWER_SCHEMA.write_i64("rest/lock", e.checked as i64);
+    });
 }
 
 fn build_status_card(panel: &ui::View) {

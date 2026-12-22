@@ -66,8 +66,16 @@ timers slow down to about 20 per second, the panel is dark and idle CPUs
 use their deepest MWAIT state. A key, the power button or opening the lid
 ends it. The battery is read once a minute. S3 and hibernation are not
 implemented, and devices do not enter low-power states, so a sleeping
-notebook uses noticeably more power than one in S3. There is no lock
-screen after waking.
+notebook uses noticeably more power than one in S3.
+
+The session is locked before it sleeps, unless "Password after waking" is
+off in Settings → Power. The menu, Super+L and the lock key lock it too. The
+sign-in program runs as the user of the session and asks for that password
+(`/System/login` with the argument `lock`). The desktop draws only the
+wallpaper and windows of this process, and sends input nowhere else. The
+session opens only when it exits with its success code. If it crashes or is
+killed, the desktop starts it again. Accounts without a password open with
+Enter. Unlocking a directory account has not been run against a server.
 
 Settings → Power selects what the power button and the lid do and when
 display and computer rest. Computers without a battery never sleep by

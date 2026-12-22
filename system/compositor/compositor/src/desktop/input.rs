@@ -120,7 +120,7 @@ impl Desktop {
     }
 
     fn pointer_locked_window(&self) -> Option<u32> {
-        if self.approval.is_some() || self.current_cursor != CursorShape::Hidden {
+        if self.approval.is_some() || self.locked() || self.current_cursor != CursorShape::Hidden {
             return None;
         }
         if let Some(fs_win_id) = self.fullscreen_window {
@@ -143,7 +143,7 @@ impl Desktop {
             if win.minimized_at.is_some() || self.fullscreen_window.is_some_and(|id| id != win.id) {
                 continue;
             }
-            if ipc_only && win.owner_tid == 0 {
+            if (ipc_only && win.owner_tid == 0) || !self.window_allowed(win.owner_tid) {
                 continue;
             }
             if !predicate(win) {
@@ -1239,6 +1239,9 @@ impl Desktop {
     }
 
     fn handle_key(&mut self, scancode: u32, chr: u32, mods: u32, down: bool) {
+        if self.locked() {
+            return self.locked_key(scancode, chr, mods, down);
+        }
         self.current_modifiers = mods;
         let key_code = encode_scancode(scancode);
         let ctrl = mods & 2 != 0;
@@ -1420,6 +1423,12 @@ impl Desktop {
                 }
                 let shift = mods & 1 != 0;
                 self.cycle_window_focus(shift);
+                return;
+            }
+
+            // Super+L: Lock
+            if self.super_held && !alt && !ctrl && key_code == 0x26 {
+                self.lock_session(false);
                 return;
             }
 
@@ -1683,7 +1692,7 @@ impl Desktop {
                             self.tile_all_windows();
                         }
                         crate::config::ShortcutAction::LockScreen => {
-                            // TODO: implement lock screen
+                            self.lock_session(false);
                         }
                     }
                     return;
@@ -1814,6 +1823,7 @@ impl Desktop {
             crate::menu::SYS_MENU_SETTINGS => {
                 anyos_std::process::spawn("/Applications/Settings.app", "settings");
             }
+            crate::menu::types::SYS_MENU_LOCK => self.lock_session(false),
             crate::menu::SYS_MENU_SLEEP => self.power_action(anyos_std::power::Action::Sleep),
             crate::menu::SYS_MENU_SHUTDOWN => {
                 self.shutdown_mode = 1;

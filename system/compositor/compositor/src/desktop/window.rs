@@ -1079,6 +1079,9 @@ impl Desktop {
             }
         }
 
+        if !self.focus_allowed(target_id) {
+            return;
+        }
         self.leave_fullscreen_on_switch(target_id);
         if let Some(old_id) = self.focused_window {
             if old_id != target_id {
@@ -1131,6 +1134,9 @@ impl Desktop {
 
     /// Focus a window without re-rendering it (used when chrome was pre-rendered).
     pub(crate) fn focus_window_no_render(&mut self, id: u32) {
+        if !self.focus_allowed(id) {
+            return;
+        }
         self.leave_fullscreen_on_switch(id);
         if let Some(old_id) = self.focused_window {
             if old_id != id {

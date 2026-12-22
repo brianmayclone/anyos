@@ -53,6 +53,7 @@ pub(crate) fn perform_logout(
             desktop.destroy_window(id);
         }
 
+        desktop.session = false;
         desktop.app_subs.clear();
         desktop.menu_bar = crate::menu::MenuBar::new(desktop.screen_width);
         desktop.focused_window = None;

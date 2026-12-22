@@ -58,6 +58,13 @@ const GLASS: u32 = 0x26FFFFFF;
 const ACCENT: u32 = 0xFF2F7CF6;
 
 static mut LOGIN_UID: u32 = u32::MAX;
+/// Lock screen of a running session: only its user, and success is reported
+/// with this code to the desktop, which keeps everything else hidden.
+const UNLOCKED: u32 = 0x4C4B;
+static mut LOCK: bool = false;
+fn lock() -> bool {
+    unsafe { LOCK }
+}
 static mut USERS: Option<Vec<(u32, String, String)>> = None;
 static mut CURRENT_USER: usize = 0;
 static mut SCREEN: Option<Screen> = None;
@@ -177,6 +184,8 @@ fn user_list() -> &'static mut Vec<(u32, String, String)> {
 }
 
 fn main() -> u32 {
+    let mut args = [0u8; 64];
+    unsafe { LOCK = process::args(&mut args).split_ascii_whitespace().any(|a| a == "lock") };
     match login_schema().register() {
         Ok(_) => println!("login: schema register OK"),
         Err(err) => println!("login: schema register FAILED: {:?}", err),
@@ -184,7 +193,9 @@ fn main() -> u32 {
     if !ui::init() {
         return u32::MAX;
     }
-    ui::set_menubar_visible(false);
+    if !lock() {
+        ui::set_menubar_visible(false);
+    }
     i18n::init();
 
     // ── Load users (uid:username:fullname per line) ─────────────────────
@@ -214,6 +225,16 @@ fn main() -> u32 {
             }
         }
     }
+    if lock() {
+        let own = process::getuid() as u32;
+        list.retain(|u| u.0 == own);
+        if list.is_empty() {
+            let mut name = [0u8; 64];
+            let len = process::getusername(own as u16, &mut name) as usize;
+            let name = name.get(..len).and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("");
+            list.push((own, name.to_string(), name.to_string()));
+        }
+    }
     if list.is_empty() {
         // Fallback so we can still try to authenticate manually if needed.
         list.push((1000, "user".to_string(), "User".to_string()));
@@ -231,6 +252,8 @@ fn main() -> u32 {
             }
         }
     }
+
+    has_last_user |= lock();
 
     unsafe {
         USERS = Some(list);
@@ -260,6 +283,7 @@ fn main() -> u32 {
 
     let power = icon(&win, "power", sw as i32 - 60, 18, 21);
     power.on_click(|_| process::shutdown());
+    power.set_visible(!lock());
 
     let mut accounts = Vec::new();
     for (idx, (uid, username, display)) in user_list().iter().enumerate() {
@@ -309,7 +333,7 @@ fn main() -> u32 {
     win.add(&field);
     let submit = icon(&win, "arrow-right", 0, 0, 18);
     submit.set_size(SUBMIT, SUBMIT);
-    submit.set_tooltip(i18n::t("Sign in"));
+    submit.set_tooltip(i18n::t(if lock() { "Unlock" } else { "Sign in" }));
     let other = i18n::t("Other user");
     let back = ui::IconButton::new(other);
     back.set_system_icon("chevron-left", IconType::Outline, 0xFFFFFFFF, 16);
@@ -393,12 +417,18 @@ fn main() -> u32 {
     ui::run();
 
     let login_uid = unsafe { LOGIN_UID };
+    if lock() {
+        return if login_uid == u32::from(list_uid()) { UNLOCKED } else { 1 };
+    }
     if login_uid != u32::MAX {
         ui::set_menubar_visible(true);
     }
     login_uid
 }
 
+fn list_uid() -> u16 {
+    user_list()[0].0 as u16
+}
 fn current_username() -> &'static str {
     let users = user_list();
     let idx = unsafe { CURRENT_USER };
@@ -500,7 +530,7 @@ impl Screen {
     fn set_form(&self, visible: bool) {
         self.name.set_visible(visible);
         self.field.set_visible(visible);
-        self.back.set_visible(visible);
+        self.back.set_visible(visible && !lock());
         self.submit.set_visible(visible);
         self.error.set_visible(visible);
     }
@@ -632,7 +662,7 @@ impl Screen {
     }
 
     fn close(&mut self) {
-        if self.pending.is_some() { return; }
+        if self.pending.is_some() || lock() { return; }
         let Some(idx) = self.selected.take() else {
             return;
         };
@@ -768,7 +798,7 @@ fn attempt_login(pf_id: u32) -> bool {
     }
     let uid = user_list()[unsafe { CURRENT_USER }].0;
     if process::is_directory_user(uid as u16) {
-        if len > 0 && (1000..65535).contains(&uid) && process::getuid() == 0 {
+        if len > 0 && (1000..65535).contains(&uid) && (process::getuid() == 0 || lock()) {
             screen().pending = ldaps::Pending::begin(uid as u16, username, &pbuf[..len]);
         }
         directory::wipe(&mut pbuf);

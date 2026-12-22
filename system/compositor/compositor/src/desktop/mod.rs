@@ -1,6 +1,7 @@
 //! Desktop manager — coordinates window management, menubar, wallpaper, cursor, and input.
 
 mod actions;
+mod lock;
 mod authorization;
 mod title_layout;
 pub mod cursors;
@@ -191,6 +192,9 @@ pub struct Desktop {
     approval: Option<authorization::Dialog>,
     pub(crate) volume_hud: volume_hud::VolumeHud,
     power: power::State,
+    lock: Option<lock::Lock>,
+    /// Somebody is signed in.
+    pub(crate) session: bool,
     /// Frame ACK queue: (reply target, window_id) pairs to emit after compose.
     /// Populated during compose(), drained by render thread via evt_chan_emit_to.
     pub(crate) frame_ack_queue: Vec<(AppIpcTarget, u32)>,
@@ -329,6 +333,8 @@ impl Desktop {
             approval: None,
             volume_hud: volume_hud::VolumeHud::new(),
             power: power::State::new(),
+            lock: None,
+            session: false,
             frame_ack_queue: Vec::new(),
             logout_requested: false,
             shutdown_mode: 0,
@@ -818,7 +824,7 @@ impl Desktop {
     }
 
     pub(crate) fn menubar_effective_visible(&self) -> bool {
-        self.menubar_visible && self.fullscreen_window.is_none()
+        self.menubar_visible && self.fullscreen_window.is_none() && self.lock.is_none()
     }
 
     pub(crate) fn menubar_reserved_height(&self) -> u32 {
@@ -1007,6 +1013,17 @@ impl Desktop {
                         self.compositor.layers[i].visible = false;
                         self.fullscreen_hidden.push(i);
                     }
+                }
+            }
+        }
+        // Locked: the wallpaper and the sign-in window, nothing else.
+        if self.lock.is_some() {
+            let mut shown = alloc::vec![self.bg_layer_id];
+            shown.extend(self.windows.iter().filter(|w| self.window_allowed(w.owner_tid)).map(|w| w.layer_id));
+            for (i, layer) in self.compositor.layers.iter_mut().enumerate() {
+                if layer.visible && !shown.contains(&layer.id) {
+                    layer.visible = false;
+                    self.fullscreen_hidden.push(i);
                 }
             }
         }

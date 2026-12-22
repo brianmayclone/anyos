@@ -111,6 +111,7 @@ pub const SYS_MENU_ABOUT: u32 = 0xFFE0;
 pub const SYS_MENU_SETTINGS: u32 = 0xFFE1;
 pub const SYS_MENU_LOGOUT: u32 = 0xFFE2;
 pub const SYS_MENU_SLEEP: u32 = 0xFFE3;
+pub const SYS_MENU_LOCK: u32 = 0xFFD9;
 pub const SYS_MENU_RESTART: u32 = 0xFFE4;
 pub const SYS_MENU_SHUTDOWN: u32 = 0xFFE5;
 pub const SYS_MENU_TILE_WINDOWS: u32 = 0xFFE6;

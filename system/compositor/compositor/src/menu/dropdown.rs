@@ -228,6 +228,11 @@ impl MenuBar {
                 label: String::new(),
             },
             super::MenuItem {
+                item_id: super::types::SYS_MENU_LOCK,
+                flags: 0,
+                label: String::from(anyos_std::i18n::t("Lock")),
+            },
+            super::MenuItem {
                 item_id: SYS_MENU_LOGOUT,
                 flags: 0,
                 label: String::from(anyos_std::i18n::t("Log Out")),

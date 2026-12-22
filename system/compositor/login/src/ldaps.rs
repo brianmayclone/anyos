@@ -71,7 +71,7 @@ impl Pending {
         self.thread.try_join()?;
         Some(
             SUCCESS.swap(false, AcqRel)
-                && process::set_identity(self.uid) == 0
+                && (process::getuid() == self.uid || process::set_identity(self.uid) == 0)
                 && process::getuid() == self.uid,
         )
     }
