@@ -1799,6 +1799,9 @@ pub(super) struct Geometry {
     rects: Vec<Option<[i32; 4]>>,
     fixed: Vec<bool>,
     displays: Vec<crate::style::Display>,
+    /// CSS pixel dimensions of unboxed nodes (e.g. behind display:none).
+    /// These are computed values, never bounds for offset* or hit testing.
+    unboxed_sizes: BTreeMap<usize, [Option<i32>; 2]>,
     /// [client width, client height, scroll width, scroll height] in CSS px.
     /// Boxes where all sizes match their border box need no extra storage.
     scroll_sizes: BTreeMap<usize, [i32; 4]>,
@@ -1865,6 +1868,12 @@ impl JsRuntime {
         snapshot.displays.clear();
         snapshot.displays.extend(styles.iter().map(|style| style.display));
         snapshot.measure(root, node_count);
+        snapshot.unboxed_sizes.clear();
+        for (id, (rect, style)) in snapshot.rects.iter().zip(styles).enumerate() {
+            if rect.is_none() && (style.width.is_some() || style.height.is_some()) {
+                snapshot.unboxed_sizes.insert(id, [style.width, style.height]);
+            }
+        }
     }
 
     pub fn push_console_line(&mut self, msg: String) {

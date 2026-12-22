@@ -57,6 +57,21 @@ impl DomBridge {
     }
 
     pub(super) fn revealed_size(&mut self, node: i64) -> Option<[i32; 2]> {
+        // Estimates for detached elements do not describe descendants of
+        // display:none. Give a pending reveal the first chance to lay out.
+        self.pending_size(node).or_else(|| {
+            let mut id = self.resolve_node_id(node)?;
+            for _ in 0..96 {
+                if self.geometry.displays.get(id) == Some(&Display::None) {
+                    return Some([0, 0]);
+                }
+                id = self.dom().nodes.get(id)?.parent?;
+            }
+            None
+        })
+    }
+
+    fn pending_size(&mut self, node: i64) -> Option<[i32; 2]> {
         let key = self.resolve_node_id(node).map_or(node, |i| i as i64);
         let revision = self.mutations.len();
         if self.measurement.revision == revision {
@@ -330,4 +345,20 @@ fn revealed_panel_keeps_rules_owned_outside_the_measurement_tree() {
         console.log(panel.offsetHeight, panel.getBoundingClientRect().height);
     "#)]);
     assert_eq!(page.js_console().join(" "), "72 72");
+}
+
+#[test]
+fn hidden_table_keeps_computed_css_sizes_without_a_layout_box() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js(r#"<!doctype html><body>
+        <section style="display:none"><table><tr><td>item</td></tr></table></section>
+        <style>section table{width:420px;height:72px}</style>
+    </body>"#);
+    page.relayout();
+    page.execute_js(&[String::from(r#"
+        const table = document.querySelector("table");
+        const style = window.getComputedStyle(table);
+        console.log(style.width, style.height, table.offsetHeight, table.getBoundingClientRect().width);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "420px 72px 0 0");
 }

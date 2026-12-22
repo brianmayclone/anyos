@@ -1699,6 +1699,21 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    // A hidden element has no used box, but fixed CSS dimensions remain
+    // observable while a script prepares to reveal the element.
+    if let Some([width, height]) = get_bridge(vm).and_then(|bridge| {
+        let id = bridge.resolve_node_id(node_id)?;
+        bridge.geometry.unboxed_sizes.get(&id).copied()
+    }) {
+        for (name, value) in [("width", width), ("height", height)] {
+            if let Some(px) = value {
+                if obj.get(name).is_undefined() {
+                    obj.set(name.into(), JsValue::String(alloc::format!("{px}px")));
+                }
+            }
+        }
+    }
+
     // A framework may synchronously measure a new block before the UI
     // receives the mutation. Auto-width blocks fill their containing block.
     if !obj.get("width").to_js_string().ends_with("px")
