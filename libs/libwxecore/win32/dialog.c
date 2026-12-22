@@ -698,7 +698,10 @@ static void close_session(Session *s) {
     }
 }
 
-static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc, u32 param, int blocking) {
+u32 __stdcall VirtualQuery(const void *, u32 *, u32);
+
+static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc proc,
+                         u32 param, int blocking, int indirect) {
     if (!key || !proc) {
         SetLastError(87);
         return -1;
@@ -708,10 +711,27 @@ static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc
         return -1;
     }
     u32 len = 0;
-    u32 ptr = wxe_call(0x2a2, instance, 5, U(key), U(&len));
-    if (!ptr || len > 1024 * 1024 || len > UINT32_MAX - ptr) {
-        SetLastError(1814);
-        return -1;
+    u32 ptr = U(key);
+    if (indirect) {
+        // DLGTEMPLATE strings are UTF-16 for both A and W. Bound the reader
+        // by the readable mapping and, for heap blocks, the allocation.
+        u32 region[7];
+        if (VirtualQuery(key, region, sizeof region) != sizeof region ||
+            region[4] != 0x1000 || !(region[5] & 0xee) || (region[5] & 0x100) ||
+            ptr < region[0] || ptr - region[0] >= region[3]) {
+            SetLastError(87);
+            return -1;
+        }
+        len = region[3] - (ptr - region[0]);
+        u32 bytes = wxe_call(0x203, ptr, 0, 0, 0); // WxeHeapSize, preserves LastError
+        if (bytes && bytes < len) len = bytes;
+        if (len > 1024 * 1024) len = 1024 * 1024;
+    } else {
+        ptr = wxe_call(0x2a2, instance, 5, U(key), U(&len));
+        if (!ptr || len > 1024 * 1024 || len > UINT32_MAX - ptr) {
+            SetLastError(1814);
+            return -1;
+        }
     }
     Template *t = malloc(sizeof *t);
     if (!t) {
@@ -742,6 +762,31 @@ static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc
         close_session(session);
     free(t);
     return result;
+}
+
+static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc, u32 param, int blocking) {
+    return open_template(instance, key, parent, proc, param, blocking, 0);
+}
+
+u32 WIN(CreateDialogIndirectParamW, 20)
+CreateDialogIndirectParamW(u32 instance, const u16 *data, u32 parent, DialogProc proc, u32 param) {
+    int result = open_template(instance, data, parent, proc, param, 0, 1);
+    return result == -1 ? 0 : (u32)result;
+}
+
+int WIN(DialogBoxIndirectParamW, 20)
+DialogBoxIndirectParamW(u32 instance, const u16 *data, u32 parent, DialogProc proc, u32 param) {
+    return open_template(instance, data, parent, proc, param, 1, 1);
+}
+
+u32 WIN(CreateDialogIndirectParamA, 20)
+CreateDialogIndirectParamA(u32 instance, const u16 *data, u32 parent, DialogProc proc, u32 param) {
+    return CreateDialogIndirectParamW(instance, data, parent, proc, param);
+}
+
+int WIN(DialogBoxIndirectParamA, 20)
+DialogBoxIndirectParamA(u32 instance, const u16 *data, u32 parent, DialogProc proc, u32 param) {
+    return DialogBoxIndirectParamW(instance, data, parent, proc, param);
 }
 
 int WIN(DialogBoxParamW, 20)

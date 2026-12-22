@@ -179,6 +179,12 @@ CreateDialogIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
     return create_indirect(instance, ptr, parent, proc, param, 0);
 }
 
+uintptr_t WIN(CreateDialogIndirectParamA, 20)
+CreateDialogIndirectParamA(uintptr_t instance, const u8 *ptr, uintptr_t parent,
+                           WindowProc64 proc, uintptr_t param) {
+    return CreateDialogIndirectParamW(instance, ptr, parent, proc, param);
+}
+
 int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *, uintptr_t, u32, u32, u32);
 void WIN(PostQuitMessage, 4) PostQuitMessage(int);
@@ -244,6 +250,12 @@ uintptr_t WIN(DialogBoxIndirectParamW, 20)
 DialogBoxIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
                         WindowProc64 proc, uintptr_t param) {
     return modal_dialog(instance, ptr, 0, parent, proc, param);
+}
+
+uintptr_t WIN(DialogBoxIndirectParamA, 20)
+DialogBoxIndirectParamA(uintptr_t instance, const u8 *ptr, uintptr_t parent,
+                        WindowProc64 proc, uintptr_t param) {
+    return DialogBoxIndirectParamW(instance, ptr, parent, proc, param);
 }
 
 uintptr_t WIN(DialogBoxParamW, 20)

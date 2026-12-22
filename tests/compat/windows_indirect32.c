@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// Both ANSI and wide indirect dialog APIs take a UTF-16 template in memory.
+#include <stdint.h>
+typedef uint32_t U;
+typedef int (__stdcall *Proc)(U, U, U, U);
+#define API __declspec(dllimport) __stdcall
+API __declspec(noreturn) void ExitProcess(U);
+API U GetModuleHandleW(const uint16_t *);
+API U GetProcessHeap(void);
+API void *HeapAlloc(U, U, U);
+API int HeapFree(U, U, void *);
+API U CreateDialogIndirectParamA(U, const uint16_t *, U, Proc, U);
+API U CreateDialogIndirectParamW(U, const uint16_t *, U, Proc, U);
+API int DialogBoxIndirectParamA(U, const uint16_t *, U, Proc, U);
+API int DialogBoxIndirectParamW(U, const uint16_t *, U, Proc, U);
+API U GetDlgItem(U, int);
+API int GetWindowTextW(U, uint16_t *, int);
+API int EndDialog(U, int);
+API int DestroyWindow(U);
+API int IsWindow(U);
+
+static _Alignas(4) const uint16_t dialog[] = {
+    0, 0x80c8, 0, 0, 1, 0, 0, 160, 80, // WS_POPUP | WS_CAPTION | WS_SYSMENU
+    0, 0, 'D', 'l', 'g', 0, 0,         // default class, title, DWORD padding
+    0, 0x5001, 0, 0, 8, 8, 64, 18, 42, // visible tab-stop button
+    0xffff, 0x80, 'O', 'K', 0, 0,
+};
+
+static U base, state, window, child;
+static int __stdcall callback(U h, U msg, U w, U l) {
+    if (msg == 0x110) { // WM_INITDIALOG
+        if (!h || state || l != 0xabc00000u + base) ExitProcess(base + 1);
+        window = h;
+        child = GetDlgItem(h, 42);
+        if (!child || child != w) ExitProcess(base + 2);
+        uint16_t text[8];
+        if (GetWindowTextW(child, text, 8) != 2 || text[0] != 'O' || text[1] != 'K' || text[2])
+            ExitProcess(base + 3);
+        state = 1;
+        if (base >= 30 && !EndDialog(h, 0x12340000 + base)) ExitProcess(base + 4);
+        return 1;
+    }
+    if (msg == 2 || msg == 0x82) { // WM_DESTROY, then WM_NCDESTROY
+        if (window != h || state != (msg == 2 ? 1u : 2u)) ExitProcess(base + 5);
+        ++state;
+    }
+    return 0;
+}
+
+void mainCRTStartup(void) {
+    U instance = GetModuleHandleW(0);
+    if (!instance) ExitProcess(1);
+    U heap = GetProcessHeap();
+    uint16_t *short_data = HeapAlloc(heap, 0, 16);
+    if (!short_data) ExitProcess(2);
+    for (U i = 0; i < 8; ++i) short_data[i] = dialog[i];
+    if (CreateDialogIndirectParamA(instance, short_data, 0, callback, 0)) ExitProcess(3);
+    HeapFree(heap, 0, short_data);
+    if (DialogBoxIndirectParamW(instance, 0, 0, callback, 0) != -1) ExitProcess(4);
+    for (base = 10; base <= 40; base += 10) {
+        state = window = child = 0;
+        U param = 0xabc00000u + base;
+        if (base < 30) {
+            U h = base == 10 ? CreateDialogIndirectParamA(instance, dialog, 0, callback, param)
+                             : CreateDialogIndirectParamW(instance, dialog, 0, callback, param);
+            if (!h || window != h || state != 1 || !IsWindow(h) || !IsWindow(child))
+                ExitProcess(base + 6);
+            if (!DestroyWindow(h)) ExitProcess(base + 7);
+        } else {
+            int result = base == 30 ? DialogBoxIndirectParamA(instance, dialog, 0, callback, param)
+                                    : DialogBoxIndirectParamW(instance, dialog, 0, callback, param);
+            if ((U)result != 0x12340000 + base) ExitProcess(base + 6);
+        }
+        if (state != 3 || IsWindow(window) || IsWindow(child)) ExitProcess(base + 8);
+    }
+    ExitProcess(0);
+}
