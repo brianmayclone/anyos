@@ -6,6 +6,7 @@ use super::{
     context::{self, Context},
     interrupt::{self, Line, Message},
     memory::{self, Run},
+    system,
 };
 use crate::{
     arch::x86::{pad_host::DeviceMapping, pit},
@@ -27,12 +28,15 @@ const DEVICE: u8 = 5;
 const INIT_BYTES: usize = 0xd0;
 const UNSUPPORTED: u32 = 0xc100_0002;
 const INVALID: u32 = 0xc100_0004;
+const NO_MEMORY: u32 = 0xc100_0003;
 const TIMEOUT_MS: u64 = 30_000;
 
 type Find = unsafe extern "win64" fn(*mut u8, u64, u64, u64, *mut u8, *mut u8) -> u32;
 type Simple = unsafe extern "win64" fn(*mut u8) -> u8;
 type Request = unsafe extern "win64" fn(*mut u8, *mut u8) -> u8;
 type OnMessage = unsafe extern "win64" fn(*mut u8, u32) -> u8;
+type Later = unsafe extern "win64" fn(*mut u8, u64);
+type Work = unsafe extern "win64" fn(*mut u8, u64, u64);
 type Deferred = unsafe extern "win64" fn(*mut u8, *mut u8, u64, u64);
 
 const FREE: u8 = 0;
@@ -65,6 +69,15 @@ struct Worker {
     messages: Vec<Message>,
     deferred: Vec<(*mut u8, u64, u64)>,
     passive: Option<Simple>,
+    /// Handle, time in units of 100 ns, routine and its argument. The one
+    /// timer of the old interface has handle zero.
+    timers: Vec<(u64, u64, u64, u64)>,
+    /// Routine, its argument, and the handle of the work item
+    works: Vec<(u64, u64, u64)>,
+    /// Device object of the adapter, which some drivers hand to the kernel
+    object: u64,
+    /// The driver reports that disks came or went.
+    rescan: bool,
 }
 
 /// Bus, target and unit number of a disk behind the adapter
@@ -189,6 +202,24 @@ impl Adapter {
             let run: u64 = unsafe { field(dpc, 0x18) };
             let run: Deferred = unsafe { core::mem::transmute(run) };
             self.context.at(DISPATCH, || unsafe { run(dpc, extension, a, b) });
+            busy = true;
+        }
+        let now = pit::elapsed_100ns();
+        while let Some(i) = self.worker().timers.iter().position(|t| t.1 <= now) {
+            let (handle, _, run, argument) = self.worker().timers.swap_remove(i);
+            // The old interface has no argument.
+            self.context.at(DISPATCH, || unsafe {
+                if handle == 0 {
+                    core::mem::transmute::<u64, Simple>(run)(extension);
+                } else {
+                    core::mem::transmute::<u64, Later>(run)(extension, argument);
+                }
+            });
+            busy = true;
+        }
+        while !self.worker().works.is_empty() {
+            let (run, argument, item) = self.worker().works.remove(0);
+            unsafe { core::mem::transmute::<u64, Work>(run)(extension, argument, item) };
             busy = true;
         }
         for i in 0..self.slots.len() {
@@ -453,6 +484,31 @@ unsafe extern "win64" fn registry_read(
     *bytes = 0;
     0
 }
+unsafe extern "win64" fn set_bus_data(
+    x: *mut u8, kind: u32, _bus: u32, _slot: u32, from: *const u8, at: u32, bytes: u32,
+) -> u32 {
+    // Only configuration space exists here.
+    if kind != 4 || at >= 256 {
+        return 0;
+    }
+    super::objects::write_config(&Adapter::of(x).device, at, from, bytes)
+}
+extern "win64" fn nothing() {}
+extern "win64" fn refuse() -> u8 {
+    0
+}
+unsafe extern "win64" fn now(out: *mut u64) {
+    system::system_time(out);
+}
+extern "win64" fn wide(address: u32) -> u64 {
+    address.into()
+}
+unsafe extern "win64" fn read_register(_x: u64, register: *const u32) -> u32 {
+    register.read_volatile()
+}
+unsafe extern "win64" fn write_register(_x: u64, register: *mut u32, value: u32) {
+    register.write_volatile(value);
+}
 extern "win64" fn accept() -> u8 {
     1
 }
@@ -464,6 +520,16 @@ unsafe extern "win64" fn notify(kind: u32, x: *mut u8, a: u64, b: u64, c: u64, d
     let adapter = Adapter::of(x);
     match kind {
         0 => adapter.complete(a as *mut u8),
+        6 => {
+            let timers = &mut adapter.worker().timers;
+            timers.retain(|t| t.0 != 0);
+            // Zero microseconds cancel the timer.
+            if a != 0 && b as u32 != 0 {
+                let due = pit::elapsed_100ns() + u64::from(b as u32) * 10;
+                timers.push((0, due, a, 0));
+            }
+        }
+        7 => adapter.worker().rescan = true,
         0x1000 => {
             adapter.worker().passive = (a != 0).then(|| core::mem::transmute(a));
             *(b as *mut u8) = 1;
@@ -493,7 +559,18 @@ unsafe extern "win64" fn notify(kind: u32, x: *mut u8, a: u64, b: u64, c: u64, d
         other => crate::serial_verbose_println!("NT driver: notification {:#x} ignored", other),
     }
 }
-unsafe extern "win64" fn extended(code: u32, x: *mut u8, a: u64, b: u64, c: u64) -> u32 {
+/// Data address and length of a request block of either kind
+unsafe fn buffer_of(block: *const u8) -> (u64, u32) {
+    if field::<u8>(block, 2) == 0x28 {
+        (field(block, 0x40), field(block, 0x3c))
+    } else {
+        (field(block, 0x18), field(block, 0x10))
+    }
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "win64" fn extended(
+    code: u32, x: *mut u8, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64,
+) -> u32 {
     if x.is_null() {
         return INVALID;
     }
@@ -519,7 +596,106 @@ unsafe extern "win64" fn extended(code: u32, x: *mut u8, a: u64, b: u64, c: u64)
             set(out, 20, u32::from(DEVICE));
             set(out, 24, 1u32);
         }
-        0x10 | 0x2e => {}
+        2 => {
+            let mdl = system::mdl_allocate(a, b as u32, 0, 0, 0);
+            *(c as *mut u64) = mdl as u64;
+            if mdl.is_null() {
+                return NO_MEMORY;
+            }
+        }
+        3 => system::mdl_free(a as *mut u8),
+        4 => system::mdl_build(a as *mut u8),
+        // Transfers use memory that the kernel sees anyway.
+        5 => *(b as *mut u64) = buffer_of(a as *const u8).0,
+        6 | 0x2a => {
+            let (data, bytes) = buffer_of(a as *const u8);
+            let mdl = system::mdl_allocate(data, bytes, 0, 0, 0);
+            if mdl.is_null() || data == 0 {
+                return INVALID;
+            }
+            system::mdl_build(mdl);
+            *(b as *mut u64) = mdl as u64;
+        }
+        8 => {
+            let w = adapter.worker();
+            if w.object == 0 {
+                let mut object = 0;
+                super::objects::new_device(0, 0, 0, 4, 0, 0, &mut object);
+                w.object = object;
+            }
+            for out in [a, b, c] {
+                *(out as *mut u64) = w.object;
+            }
+        }
+        // One processor in one group and one memory node
+        0x11 => *(a as *mut u32) = 0,
+        0x12 => *(a as *mut u16) = 1,
+        0x13 => *(b as *mut u64) = 1,
+        0x14 => *(a as *mut u32) = 1,
+        0x15 => {
+            set(b as *mut u8, 0, 1u64);
+            set(b as *mut u8, 8, 0u64);
+        }
+        0x16 => *(a as *mut u32) = 0,
+        0x38 => *(b as *mut u32) = 0,
+        0x5c => *(a as *mut u32) = 0,
+        0x5e => *(a as *mut u32) = 1,
+        // Contiguous memory: size, lowest and highest address, boundary
+        0x18 | 0x52 => {
+            let Some(run) = Run::new(a as usize) else { return NO_MEMORY };
+            let (first, last) = (run.physical(), run.physical() + a.max(1) - 1);
+            let (low, high, boundary) = (b, c, d);
+            if first < low || last > high || boundary != 0 && first / boundary != last / boundary {
+                return NO_MEMORY;
+            }
+            *(g as *mut u64) = run.ptr as u64;
+            if code == 0x52 {
+                *(h as *mut u64) = first;
+            }
+            let _ = (e, f); // cache type and node
+            adapter.worker().pool.push(run);
+        }
+        0x19 | 0x53 => adapter.worker().pool.retain(|r| r.ptr as u64 != a),
+        // Work items and timers: the handle is a small block of the driver.
+        0x1d | 0x20 => {
+            let p = memory::allocate(16);
+            if p.is_null() {
+                return NO_MEMORY;
+            }
+            *(a as *mut u64) = p as u64;
+        }
+        0x1e => adapter.worker().works.push((a, c, b)),
+        0x1f => {
+            adapter.worker().works.retain(|w| w.2 != a);
+            memory::free(a as *mut u8);
+        }
+        0x21 => {
+            let timers = &mut adapter.worker().timers;
+            timers.retain(|t| t.0 != a);
+            if b != 0 && d != 0 {
+                timers.push((a, pit::elapsed_100ns() + d * 10, b, c));
+            }
+        }
+        0x22 => {
+            adapter.worker().timers.retain(|t| t.0 != a);
+            memory::free(a as *mut u8);
+        }
+        0x23 => (a as *mut u8).write_bytes(0, 16),
+        0x24 => *(b as *mut u64) = super::library::list_flush(a as *mut u64),
+        0x25 => *(b as *mut u64) = super::library::list_pop(a as *mut u64),
+        0x26 => *(c as *mut u64) = super::library::list_push(a as *mut u64, b as *mut u64),
+        0x27 => *(b as *mut u16) = super::library::list_depth(a as *const u64),
+        0x29 => {} // number of the adapter, zero is in place
+        0x37 => *(c as *mut u32) = 1,
+        0x3d => *(a as *mut u8) = 0,
+        0x43 => *(b as *mut u8) = 0,
+        0x4b => *(a as *mut u64) = 0,
+        0x51 => context::outside(|| pause((a as u32).div_ceil(1000).max(1))),
+        0x6a => (a as *mut u8).write_bytes(0, 0x14),
+        0x6d => *(a as *mut u32) = context::irql().into(),
+        // Reports, hints and settings without an effect here
+        0x10 | 0x1a | 0x28 | 0x2d | 0x2e | 0x36 | 0x39..=0x3c | 0x40 | 0x4f | 0x50 | 0x54
+        | 0x55..=0x57 | 0x60 | 0x62 | 0x67 | 0x69 | 0x73 => {}
         // Performance counter: ticks of 100 ns
         0x2f => {
             if a != 0 {
@@ -549,8 +725,19 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "StorPortGetScatterGatherList" => transfer_list as *const () as usize,
         // A busy answer comes back with the request and is repeated.
         // A pause is short, and the driver answers busy meanwhile.
-        "StorPortBusy" | "StorPortPause" | "StorPortResume" | "StorPortSetDeviceQueueDepth" => {
+        "StorPortBusy" | "StorPortPause" | "StorPortResume" | "StorPortSetDeviceQueueDepth"
+        | "StorPortReady" | "StorPortDeviceBusy" | "StorPortDeviceReady"
+        | "StorPortPauseDevice" | "StorPortResumeDevice" => {
             accept as *const () as usize
+        }
+        "StorPortSetBusDataByOffset" => set_bus_data as *const () as usize,
+        "StorPortRegistryWrite" => refuse as *const () as usize,
+        "StorPortQuerySystemTime" => now as *const () as usize,
+        "StorPortConvertUlongToPhysicalAddress" => wide as *const () as usize,
+        "StorPortReadRegisterUlong" => read_register as *const () as usize,
+        "StorPortWriteRegisterUlong" => write_register as *const () as usize,
+        "StorPortDebugPrint" | "StorPortLogError" | "StorPortFreeDeviceBase" => {
+            nothing as *const () as usize
         }
         "StorPortSynchronizeAccess" => synchronize as *const () as usize,
         "StorPortAllocateRegistryBuffer" => registry_buffer as *const () as usize,
@@ -616,6 +803,10 @@ pub(super) fn serve(device: PciDevice, context: impl FnOnce(&'static Context)) -
             messages: Vec::new(),
             deferred: Vec::new(),
             passive: None,
+            timers: Vec::new(),
+            works: Vec::new(),
+            object: 0,
+            rescan: false,
         })),
     }));
     adapter.line.thread.store(tid, Ordering::Release);
@@ -638,7 +829,13 @@ pub(super) fn serve(device: PciDevice, context: impl FnOnce(&'static Context)) -
                 core::hint::spin_loop();
             }
         } else {
-            pause(if adapter.active() { 1 } else { 250 });
+            if core::mem::take(&mut adapter.worker().rescan) {
+                let _ = discover(adapter);
+                continue;
+            }
+            let next = adapter.worker().timers.iter().map(|t| t.1).min().unwrap_or(u64::MAX);
+            let ms = next.saturating_sub(pit::elapsed_100ns()) / 10_000 + 1;
+            pause(if adapter.active() { 1 } else { ms.min(250) as u32 });
         }
     }
 }
@@ -738,6 +935,9 @@ fn discover(adapter: &'static Adapter) -> Result<(), &'static str> {
 
 /// `Ok(false)` where nothing answers.
 fn publish(adapter: &'static Adapter, at: Address) -> Result<bool, &'static str> {
+    if adapter.units.lock().iter().any(|u| u.address == at) {
+        return Ok(true);
+    }
     let mut inquiry = [0u8; 36];
     let n = adapter.transfer(at, &[0x12, 0, 0, 0, 36, 0], None, Some(&mut inquiry));
     if n.is_none_or(|n| n < 32) || inquiry[0] >> 5 != 0 {

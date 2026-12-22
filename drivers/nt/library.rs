@@ -443,7 +443,13 @@ pub(super) unsafe extern "win64" fn list_pop(head: *mut u64) -> u64 {
     }
     first
 }
-unsafe extern "win64" fn list_depth(head: *const u64) -> u16 {
+/// Take all entries at once. Returns the first one, linked to the others.
+pub(super) unsafe extern "win64" fn list_flush(head: *mut u64) -> u64 {
+    let first = head.add(1).read() & !15;
+    list_init(head);
+    first
+}
+pub(super) unsafe extern "win64" fn list_depth(head: *const u64) -> u16 {
     head.read() as u16
 }
 /// Doubly linked: a new first entry

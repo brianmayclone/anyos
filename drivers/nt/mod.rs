@@ -14,6 +14,7 @@ mod memory;
 mod ndis;
 mod objects;
 mod storport;
+mod support;
 mod system;
 mod trace;
 mod wdf;
@@ -399,8 +400,11 @@ pub(crate) fn claims(p: &PciDevice) -> bool {
 /// Stop the built-in driver. Its class has to support that.
 fn take_over(package: &Package, p: &PciDevice) -> bool {
     let name = hal::pci_driver_name(p);
-    let stopped = package.class == "ndis"
-        && name.is_some_and(|n| crate::drivers::network::retire_wired(&n));
+    let stopped = match package.class.as_str() {
+        "ndis" => name.is_some_and(|n| crate::drivers::network::retire_wired(&n)),
+        "storport" => crate::drivers::storage::ahci::release_secondary(p),
+        _ => false,
+    };
     if stopped {
         drop(hal::take_pci_driver(p));
     } else {

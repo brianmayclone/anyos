@@ -292,7 +292,7 @@ pub(super) unsafe fn run_timers(domain: &Domain, context: &Context) -> bool {
 }
 
 // ---- clocks -----------------------------------------------------------------------------------
-unsafe extern "win64" fn system_time(out: *mut u64) {
+pub(super) unsafe extern "win64" fn system_time(out: *mut u64) {
     out.write(memory::system_time());
 }
 unsafe extern "win64" fn interrupt_time(counter: *mut u64) -> u64 {
@@ -363,7 +363,7 @@ unsafe extern "win64" fn contiguous(
 unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
     RUNS.lock().retain(|r| r.ptr as u64 != address);
 }
-unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _irp: u64) -> *mut u8 {
+pub(super) unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _irp: u64) -> *mut u8 {
     let pages = ((address & 4095) + u64::from(bytes)).div_ceil(4096) as usize;
     let p = memory::allocate(0x30 + pages.max(1) * 8);
     if !p.is_null() {
@@ -374,12 +374,12 @@ unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _i
     }
     p
 }
-unsafe extern "win64" fn mdl_build(p: *mut u8) {
+pub(super) unsafe extern "win64" fn mdl_build(p: *mut u8) {
     let next = field::<u64>(p, 0);
     describe(p, field::<u64>(p, 0x20) + u64::from(field::<u32>(p, 0x2c)), field(p, 0x28));
     set(p, 0, next);
 }
-unsafe extern "win64" fn mdl_free(p: *mut u8) {
+pub(super) unsafe extern "win64" fn mdl_free(p: *mut u8) {
     memory::free(p);
 }
 extern "win64" fn pool3(_flags: u64, bytes: usize, _tag: u32, _more: u64, _count: u32) -> *mut u8 {
@@ -658,7 +658,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeQueryTimeIncrement" => clock_step as *const () as usize,
         "PsGetCurrentThreadId" => thread_number as *const () as usize,
         "IoAllocateWorkItem" => work_allocate as *const () as usize,
-        "IoQueueWorkItemEx" => work_queue as *const () as usize,
+        "IoQueueWorkItemEx" | "IoQueueWorkItem" => work_queue as *const () as usize,
         "IoFreeWorkItem" | "IoFreeMdl" => mdl_free as *const () as usize,
         "MmAllocateContiguousMemorySpecifyCache" => contiguous as *const () as usize,
         "MmFreeContiguousMemorySpecifyCache" => contiguous_free as *const () as usize,
@@ -712,7 +712,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "ObDereferenceObjectDeferDelete"
         | "ProbeForRead"
         | "ProbeForWrite" => zero as *const () as usize,
-        _ => return super::library::find(name),
+        _ => return super::library::find(name).or_else(|| super::support::find(name)),
     };
     Some(f as u64)
 }

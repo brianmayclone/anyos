@@ -251,6 +251,8 @@ const MAX_SECONDARY_CONTROLLERS: usize = 4;
 
 /// State for a secondary AHCI controller (separate PCI device / MMIO base).
 struct SecondaryAhci {
+    /// Bus, device and function
+    at: (u8, u8, u8),
     mmio_base: u64,
     port: u32,
     clb_phys: u64,
@@ -2231,6 +2233,27 @@ fn allocate_port_dma() -> Option<(u64, u64, u64, u64)> {
     None
 }
 
+/// Give an additional controller to another driver. Fails while one of its
+/// disks is in use, and for the controller of the first disk.
+pub(crate) fn release_secondary(pci: &PciDevice) -> bool {
+    use super::blockdev;
+    let at = (pci.bus, pci.device, pci.function);
+    let all = unsafe { &mut *core::ptr::addr_of_mut!(SECONDARY_AHCI) };
+    let mut found = false;
+    for entry in all.iter_mut() {
+        let Some(disk) = entry.as_ref().filter(|d| d.at == at) else { continue };
+        blockdev::mark_removable(disk.disk_id);
+        if !blockdev::detach(disk.disk_id, false) {
+            return false;
+        }
+        // The DMA memory stays allocated in case the port does not stop.
+        unsafe { stop_port(disk.mmio_base, disk.port) };
+        *entry = None;
+        found = true;
+    }
+    found
+}
+
 /// Probe all attached ATA disks on a polled secondary controller.
 /// This is called when `AHCI` (the primary controller) is already set.
 fn init_secondary_controller(pci: &PciDevice) {
@@ -2341,6 +2364,7 @@ fn init_secondary_controller(pci: &PciDevice) {
             };
 
             SECONDARY_AHCI[index] = Some(SecondaryAhci {
+                at: (pci.bus, pci.device, pci.function),
                 mmio_base,
                 port,
                 clb_phys,
